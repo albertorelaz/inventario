@@ -1,0 +1,97 @@
+# Lo que añade el bastionado a compose.yaml. Lo pone aplica_bastionado.sh en la carpeta del inventario y docker
+# compose lo lee solo, junto a compose.yaml (también actualizar.sh y copia_bd.sh). No se edita a mano: se cambia
+# /etc/bastionado/bastionado.conf y se vuelve a lanzar aplica_bastionado.sh (docs/bastionado.md).
+#   - Memoria y procesos máximos de cada contenedor: uno que se vuelve loco no tumba el servidor ni a los demás.
+#   - Healthcheck del proxy, de la redirección y del descubrimiento (db y web ya lo tienen en compose.yaml).
+#   - La base sin root, sin ningún permiso especial y de solo lectura salvo sus datos (como la web y el proxy). Y que
+#     apunte quién se conecta y cada cambio de estructura o de configuración (CREATE, ALTER, DROP, ALTER SYSTEM...): va
+#     al diario por Docker y de ahí al syslog interno, fuera del alcance de quien entre en la base.
+#   - Dos redes en lugar de una: «frontal» (proxy y web) y «datos» (web y base). El proxy, que es lo que ven los
+#     usuarios, no llega a la base. Con IP fija para la base, el proxy y la redirección: así el cortafuegos sabe quién
+#     es quién y solo deja salir a la web (DNS, el SNMP de «Probar»...); la base y el proxy no salen a nada. La web (y
+#     los «docker compose run» de actualizar.sh) cogen IP en el tramo de arriba de cada red.
+@PULL_COMENTARIO@
+services:
+  db:
+    # el command de compose.yaml (conexiones y desconexiones) y, además, los cambios de estructura y de configuración
+    command: [postgres, -c, log_connections=on, -c, log_disconnections=on, -c, log_statement=ddl]
+    user: "999:999"
+    read_only: true
+    tmpfs: [/tmp, /var/run/postgresql]
+    cap_drop: [ALL]
+    # sin las capacidades que le da compose.yaml para su arranque como root (con el usuario 999 no hacen falta): docker
+    # compose suma los cap_add de los dos ficheros y !reset quita los de compose.yaml (Docker Compose 2.24.4 o
+    # posterior)
+    cap_add: !reset []
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: @MEMORIA_DB@
+    pids_limit: 512
+    networks:
+      datos:
+        ipv4_address: @IP_DB@
+@PULL@
+  web:
+    mem_limit: @MEMORIA_WEB@
+    pids_limit: 256
+    networks: [frontal, datos]
+@PULL@
+  descubrimiento:
+    mem_limit: @MEMORIA_DESCUBRIMIENTO@
+    pids_limit: 256
+    # vivo si sigue en marcha la escucha de ARP (el escáner y los puertos van y vienen en sus propios procesos)
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import os, sys
+          def escucha(p):
+              try:
+                  return b'escucha' in open(f'/proc/{p}/cmdline', 'rb').read().split(b'\0')
+              except OSError:
+                  return False
+          sys.exit(0 if any(escucha(p) for p in os.listdir('/proc') if p.isdigit()) else 1)
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+@PULL@
+  proxy:
+    mem_limit: @MEMORIA_PROXY@
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "443"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      frontal:
+        ipv4_address: @IP_PROXY@
+@PULL@
+  redireccion:
+    mem_limit: 128m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8443"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      frontal:
+        ipv4_address: @IP_REDIRECCION@
+@PULL@
+
+networks:
+  frontal:
+    ipam:
+      config:
+        - subnet: @BASE@.0/25
+          ip_range: @BASE@.64/26
+          gateway: @BASE@.1
+  datos:
+    ipam:
+      config:
+        - subnet: @BASE@.128/25
+          ip_range: @BASE@.192/26
+          gateway: @BASE@.129
