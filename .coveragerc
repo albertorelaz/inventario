@@ -1,7 +1,12 @@
-# Qué código ejecutan las pruebas: coverage run manage.py test (en el pipeline). El informe coverage.xml lo lee Sonar.
+# Qué código ejecutan las pruebas: coverage run manage.py test --parallel 2 (en el pipeline y en docker/local/
+# pipeline.sh). Cada proceso de las pruebas deja su .coverage.<equipo>.<proceso>.<azar> (concurrency y parallel) y
+# coverage combine los junta en .coverage antes de coverage report y coverage xml. El informe coverage.xml lo lee Sonar.
+# thread, también: sin él, coverage no mira lo que corre en otros hilos (las consultas DNS de escaner/sondas.py)
 [run]
 branch = true
 source = .
+concurrency = multiprocessing, thread
+parallel = true
 omit =
     */migrations/*
     */tests*.py

@@ -222,13 +222,28 @@ class Copias(SimpleTestCase):
         # en un servidor nuevo, con la clave privada que se guardó fuera
         nuevo = self.llavero.parent / 'nuevo'
         nuevo.mkdir(mode=0o700)
-        subprocess.run(['gpg', '--homedir', str(nuevo), '--batch', '--import', str(self.llavero / 'clave-privada.asc')],
-                       check=True, capture_output=True)
+        importa = subprocess.run(['gpg', '--homedir', str(nuevo), '--batch', '--import',
+                                  str(self.llavero / 'clave-privada.asc')], check=True, capture_output=True, text=True)
         para_el_agente(nuevo)      # el que arrancó la importación
         mala = self.abre(copia, 'Prueba-de-otra-61', nuevo)
         self.assertEqual(mala.returncode, 2, mala.stderr.decode(errors='replace'))
         buena = self.abre(copia, CONTRASENA, nuevo)
-        self.assertEqual(buena.stdout, VOLCADO, buena.stderr.decode(errors='replace'))
+        self.assertEqual(buena.stdout, VOLCADO, self.que_ve_gpg(nuevo, importa, mala, buena))
+
+    def que_ve_gpg(self, llavero, *salidas):
+        """Si no se abre la copia, todo lo que ayuda a ver por qué (en el runner de GitHub no se reproduce): lo que
+        dijo gpg, cómo quedó guardada la clave privada (formato, sin la clave) y dónde está el socket del agente."""
+        lineas = [getattr(r, 'stderr', '') if isinstance(r.stderr, str) else r.stderr.decode(errors='replace')
+                  for r in salidas]
+        for fichero in sorted((llavero / 'private-keys-v1.d').glob('*')):
+            lineas.append(f'{fichero.name}: {fichero.read_bytes()[:60]!r} ({fichero.stat().st_size} bytes)')
+        for orden in (['gpg', '--homedir', str(llavero), '-K', '--with-keygrip'],
+                      ['gpgconf', '--homedir', str(llavero), '--list-dirs'],
+                      ['gpg-connect-agent', '--homedir', str(llavero), '--no-autostart', 'getinfo version', '/bye']):
+            r = subprocess.run(orden, capture_output=True, text=True)
+            lineas.append(f'$ {" ".join(orden[:1] + orden[3:])}\n{r.stdout}{r.stderr}')
+        lineas.append(f'env: { {k: v for k, v in os.environ.items() if "GPG" in k or "GNUPG" in k or k in ("LANG", "LC_ALL", "XDG_RUNTIME_DIR")} }')
+        return '\n'.join(lineas)
 
     def test_vacia_o_fallida_no_deja_nada(self):
         self.crea_la_clave()

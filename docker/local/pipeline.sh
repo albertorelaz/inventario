@@ -1,11 +1,15 @@
 #!/bin/bash
-# El pipeline de GitHub (.github/workflows/pipeline.yml) en el PC, para probar una rama sin gastar minutos de Actions.
-# Hace lo mismo que él, sin Sonar y sin subir nada, en tres etapas:
+# El pipeline de GitHub (.github/workflows/pipeline.yml) en el PC, para probar una rama o una pull request (también las
+# de Dependabot) antes de fusionarla en main: en GitHub el pipeline solo corre en main (lo que va a producción), así que
+# esto es lo único que prueba lo demás, sin gastar minutos de Actions. Pasa las mismas pruebas y los mismos exámenes,
+# pero sin Sonar, sin subir nada y sin ejecutar los cambios de .github/workflows; para una pull request, mejor sobre su
+# fusión con main que sobre la rama sola (docs/contribuir.md). En tres etapas:
 #   examenes  los exámenes de seguridad del código (docker/seguridad/examenes.sh: gitleaks en toda la historia,
 #             bandit, semgrep, pip-audit, osv-scanner, guarddog, la prueba de puertas traseras, Trivy de la
 #             configuración, checkov, hadolint y shellcheck)
-#   pruebas   check --deploy, check, makemigrations --check y todas las pruebas con cobertura, con un PostgreSQL de
-#             usar y tirar, sobre el código de esta carpeta tal cual (también lo que no tiene commit)
+#   pruebas   check --deploy, check, makemigrations --check y todas las pruebas con cobertura (en dos procesos, como en
+#             GitHub), con un PostgreSQL de usar y tirar, sobre el código de esta carpeta tal cual (también lo que no
+#             tiene commit)
 #   imagenes  construye las tres imágenes (las :pipeline; las :local de arrancar.sh no se tocan), las revisa con Trivy
 #             y examina la aplicación arrancada con OWASP ZAP (si Docker Hub no da la base al día por su límite, 429,
 #             con la que ya está en el PC o con la de mirror.gcr.io, y lo dice)
@@ -98,7 +102,9 @@ pruebas() {
     "$PYTHON" bash -c "$(cat <<'EOF'
 set -euo pipefail
 mkdir -p /trabajo/inventario
-tar -C /repo --exclude=./.git --exclude=__pycache__ --exclude=./informes -cf - . | tar -C /trabajo/inventario -xf -
+# sin los datos de cobertura que haya en la carpeta (de otra vuelta): coverage combine los juntaría con estos
+tar -C /repo --exclude=./.git --exclude=__pycache__ --exclude=./informes \
+  --exclude=./.coverage --exclude='./.coverage.*' -cf - . | tar -C /trabajo/inventario -xf -
 cd /trabajo/inventario
 # gpg, pg_dump y jq, que la imagen no trae y ubuntu-latest sí: sin gpg se saltan las pruebas de las copias cifradas,
 # y las de la copia de antes de sobrescribir (importacion/copia.py) necesitan los dos. El pg_dump de trixie es el 17,
@@ -116,7 +122,8 @@ echo "-- Comprobaciones de Django"
 python manage.py check
 python manage.py makemigrations --check --dry-run
 echo "-- Pruebas"
-coverage run manage.py test --noinput -v 2
+coverage run manage.py test --noinput -v 2 --parallel 2
+coverage combine
 coverage report
 coverage xml
 cp coverage.xml /salida/
@@ -151,11 +158,11 @@ construye() {
 imagenes() {
   local fallos=0
   echo "== imagenes: aplicación, proxy y base de datos"
-  # con la red del PC, como Trivy: así llegan al proxy del PC aunque esté en localhost. PARCHES: la semana, como en
-  # GitHub (la capa de los parches de Debian se rehace cada semana)
-  construye inventario:pipeline "$REPO" --build-arg PARCHES="$(date +%G-%V)" || fallos=$((fallos + 1))
+  # con la red del PC, como Trivy: así llegan al proxy del PC aunque esté en localhost. PARCHES: el día, como en
+  # GitHub (la capa de los parches de Debian se rehace cada día)
+  construye inventario:pipeline "$REPO" --build-arg PARCHES="$(date -u +%F)" || fallos=$((fallos + 1))
   construye inventario-proxy:pipeline "$REPO/docker/proxy" || fallos=$((fallos + 1))
-  construye inventario-db:pipeline "$REPO/docker/db" --build-arg PARCHES="$(date +%G-%V)" || fallos=$((fallos + 1))
+  construye inventario-db:pipeline "$REPO/docker/db" --build-arg PARCHES="$(date -u +%F)" || fallos=$((fallos + 1))
   # los exámenes, aunque alguna no se haya construido (su examen saldrá «no se ejecutó»)
   bash "$EXAMENES" trivy-imagen app inventario:pipeline
   bash "$EXAMENES" trivy-imagen proxy inventario-proxy:pipeline

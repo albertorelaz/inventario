@@ -24,26 +24,29 @@ instalado), el que enseña es el de su manifiesto. El bueno lo dice `comprueba_i
 
 ## Dónde está la huella de cada versión
 
-Cada vez que el pipeline publica las imágenes (en `main`, con `PUBLICAR_IMAGENES=si`) deja su huella en tres sitios:
+Cada vez que el pipeline publica las imágenes (en `main`, con `PUBLICAR_IMAGENES=si`: un push a `main` o «Run
+workflow» en `main`; las pull requests y las demás ramas no publican nunca) deja su huella en dos sitios, y en tres si
+el repositorio es público:
 
 - **El resumen de la ejecución**, en la pestaña Actions de GitHub (la ejecución, «Summary»): la tabla «Imágenes
-  publicadas», con la huella del registro y el id de cada imagen, y si tienen atestación.
+  publicadas», con la huella del registro y el id de cada imagen, y si tienen atestación o por qué no.
 - **El artefacto `imagenes-<versión>`** de esa ejecución, abajo en el mismo resumen: `imagenes.sha256`, con las
   líneas del `.env` del servidor, y el SBOM de cada imagen (`sbom-aplicacion.cdx.json`, `sbom-proxy.cdx.json` y
   `sbom-db.cdx.json`, en CycloneDX: los paquetes del sistema y de Python que lleva, con su versión). GitHub borra
   los artefactos a los 90 días: guarda `imagenes.sha256` con la instalación (en `/srv/inventario/imagenes.sha256`).
-- **La atestación de procedencia** de cada una: un documento firmado (con un certificado de Sigstore para esa
-  ejecución) que dice que la imagen de esa huella la construyó el pipeline de ese repositorio, en ese commit. La hace
-  un trabajo aparte del que construye y del que publica, el único con permiso para firmar. En un repositorio
-  privado, GitHub solo las hace con el plan Enterprise Cloud: si no, el resumen lo dice y la huella sigue valiendo
-  igual.
+- **La atestación de procedencia** de cada una, solo si el repositorio es público: un documento firmado (con un
+  certificado de Sigstore para esa ejecución) que dice que la imagen de esa huella la construyó el pipeline de ese
+  repositorio, en ese commit. La hace un trabajo aparte del que construye y del que publica, el único con permiso para
+  firmar. En un repositorio privado, GitHub solo las hace con el plan Enterprise Cloud: el pipeline no la pide (el
+  trabajo sale «skipped»), el resumen lo dice y la huella sigue valiendo igual.
 
 `latest` pasa a la que se publica al final, cuando ya se ha comprobado que lo que hay en ghcr.io es lo que se ha
 examinado y se ha publicado `imagenes.sha256`, y por su huella (sin volver a subirla). Si algo falla antes, se queda
 donde estaba.
 
-Así es `imagenes.sha256` (la versión es el principio del commit; las que rehace el pipeline cada lunes con los parches
-de la semana llevan la semana detrás, `1a2b3c4-2026-48`, para no pisar la del commit):
+Así es `imagenes.sha256` (la versión es el principio del commit; las que se rehacen a mano, con «Run workflow» en
+`main` y los parches de ese día, llevan detrás el día y el número de la ejecución, `1a2b3c4-2026-12-01-e57`, y las de
+una ejecución relanzada, el intento, `1a2b3c4-r2`: así una etiqueta nunca pisa la de otra versión):
 
 ```
 # Imágenes del inventario publicadas por el pipeline: versión 1a2b3c4 (commit 1a2b3c4…),
@@ -100,8 +103,8 @@ docker login ghcr.io
 docker buildx imagetools inspect ghcr.io/USUARIO/REPOSITORIO:1a2b3c4
 ```
 
-Su `Digest` es la huella del registro: tiene que ser la del resumen de la ejecución. La atestación, con la
-[CLI de GitHub](https://cli.github.com/) (`gh auth login` antes):
+Su `Digest` es la huella del registro: tiene que ser la del resumen de la ejecución. Si el repositorio es público, la
+atestación, con la [CLI de GitHub](https://cli.github.com/) (`gh auth login` antes):
 
 ```
 gh attestation verify oci://ghcr.io/USUARIO/REPOSITORIO@sha256:<huella del registro> -R USUARIO/REPOSITORIO

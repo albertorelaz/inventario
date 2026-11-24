@@ -87,6 +87,24 @@ class Dependencias(SimpleTestCase):
         self.assertIn('package-ecosystem: npm\n    directory: /docker/vendor', texto)
         self.assertEqual(texto.count('default-days: 7'), texto.count('package-ecosystem:'))
 
+    def test_dependabot_una_vez_al_mes_y_agrupado(self):
+        """Las versiones, el día 1 de cada mes y una sola pull request por ecosistema (todo agrupado), con un límite de
+        abiertas; las alertas de seguridad no dependen de esto (llegan al momento). Sus pull requests no lanzan el
+        pipeline: se prueban en el PC (docs/contribuir.md)."""
+        texto = (RAIZ / '.github' / 'dependabot.yml').read_text(encoding='utf-8')
+        ecosistemas = re.findall(r'(?m)^  - package-ecosystem: (\S+)$', texto)
+        self.assertEqual(ecosistemas, ['pip', 'github-actions', 'docker', 'npm'])
+        bloques = re.split(r'(?m)^  - package-ecosystem: ', texto)[1:]
+        for ecosistema, bloque in zip(ecosistemas, bloques):
+            with self.subTest(ecosistema):
+                self.assertIn('    schedule:\n      interval: monthly\n', bloque)
+                self.assertRegex(bloque, r'(?m)^    open-pull-requests-limit: [1-3]$')
+                self.assertRegex(bloque, r'    groups:\n      [\w-]+:\n        patterns: \["\*"\]\n')
+                self.assertIn('    cooldown:\n      default-days: 7\n', bloque)
+        for intervalo in ('daily', 'weekly', 'day:'):
+            self.assertNotIn(intervalo, texto)
+        self.assertIn('docker/local/pipeline.sh', texto)
+
 
 class Gitignore(SimpleTestCase):
     def ignorado(self, ruta):

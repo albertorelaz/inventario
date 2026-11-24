@@ -12,10 +12,11 @@ Lee los informes crudos que deja docker/seguridad/examenes.sh en una carpeta (in
 - veredicto.json: lo mismo, para máquinas.
 Sale con 1 si hay algo que impide publicar: un hallazgo de severidad crítica o alta que no esté aceptado (en
 docker/seguridad/aceptados.toml, con su motivo), o un examen que no se ha ejecutado o ha fallado. Un examen que no
-corrió sale «no se ejecutó», en rojo: nunca en verde.
+corrió sale «no se ejecutó», en rojo: nunca en verde. Con --solo, solo cuentan (y salen) los exámenes que se le dicen:
+el pipeline lo usa el día 1 de cada mes para los de las imágenes publicadas (trivy-app,trivy-proxy,trivy-db).
 
 Solo la biblioteca estándar de Python (3.11 o más nuevo): no instala nada.
-    python3 docker/seguridad/informe_seguridad.py [--carpeta informes/seguridad] [--commit X] [--rama Y]
+    python3 docker/seguridad/informe_seguridad.py [--carpeta informes/seguridad] [--commit X] [--rama Y] [--solo A,B]
 """
 import argparse
 import datetime
@@ -409,6 +410,12 @@ def lo_que_no_mira(clave, datos, carpeta):
                       for i in (datos if isinstance(datos, list) else [datos]))
         if errores:
             notas.append(_n(errores, 'fichero', 'ficheros') + ' que checkov no ha podido leer.')
+        # un pipeline que no cumple su esquema (checkov 3.4 no conoce el permiso attestations: write) se lo salta
+        # entero y sin avisar: ni pasa ni falla nada de github_actions
+        tipos = {i.get('check_type') for i in (datos if isinstance(datos, list) else [datos]) if isinstance(i, dict)}
+        if 'github_actions' not in tipos:
+            notas.append('No ha mirado el pipeline (.github/workflows): no da ningún resultado de github_actions '
+                         '(checkov 3.4 se salta un pipeline con el permiso attestations, que su esquema no conoce).')
     elif clave == 'guarddog':
         sin_descarga = [f'{d.get("dependency")} {d.get("version")}' for d in datos or []
                         if 'download-package' in ((d.get('result') or {}).get('errors') or {})]
@@ -580,6 +587,8 @@ def resumen_md(examenes, meta):
               + f' (rama `{meta["rama"]}`)']
     if meta['ejecucion']:
         lineas.append(f'- Ejecución: {meta["ejecucion"]}')
+    if meta.get('solo'):
+        lineas.append(f'- Solo estos exámenes: {", ".join(e.nombre for e in examenes)} (los demás no se han pasado)')
     for nombre, huella in meta['imagenes'].items():
         lineas.append(f'- Imagen {nombre}: `{huella}`')
     lineas += ['', '| | Examen | Herramienta | Qué hace | Resultado (sin aceptar) | Aceptados (motivo) |',
@@ -638,6 +647,9 @@ def informe_html(examenes, meta):
               + f' · rama <code>{e_(meta["rama"])}</code></li>']
     if meta['ejecucion']:
         partes.append(f'<li>Ejecución: <code>{e_(meta["ejecucion"])}</code></li>')
+    if meta.get('solo'):
+        partes.append(f'<li>Solo estos exámenes: {e_(", ".join(e.nombre for e in examenes))} (los demás no se han '
+                      'pasado)</li>')
     for nombre, huella in meta['imagenes'].items():
         partes.append(f'<li>Imagen {e_(nombre)}: <code>{e_(huella)}</code></li>')
     partes.append('</ul><h2>Resumen</h2><table><thead><tr><th></th><th>Examen</th><th>Herramienta</th>'
@@ -702,12 +714,23 @@ def main(argv=None):
     parser.add_argument('--commit')
     parser.add_argument('--rama')
     parser.add_argument('--con-cambios', action='store_true', help='El código tiene cambios sin commit.')
+    parser.add_argument('--solo', metavar='EXAMEN,...',
+                        help='Solo estos exámenes (sus claves, separadas por comas): los demás ni salen ni cuentan para '
+                             'el veredicto. El de cada mes de las imágenes publicadas: trivy-app,trivy-proxy,trivy-db.')
     args = parser.parse_args(argv)
+    solo = [c.strip() for c in (args.solo or '').split(',') if c.strip()]
+    desconocidos = [c for c in solo if c not in {e[0] for e in EXAMENES}]
+    if args.solo is not None and (not solo or desconocidos):
+        parser.error(f'--solo: no conozco el examen «{", ".join(desconocidos)}»' if desconocidos else
+                     '--solo: falta qué exámenes')
     carpeta = Path(args.carpeta)
     carpeta.mkdir(parents=True, exist_ok=True)
     examenes = lee_todo(carpeta, Path(args.aceptados))
+    if solo:
+        examenes = [e for e in examenes if e.clave in solo]
     meta = datos_de_la_ejecucion(carpeta, args.commit, args.rama)
     meta['cambios_sin_commit'] = meta['cambios_sin_commit'] or args.con_cambios
+    meta['solo'] = solo
     veredicto = escribe(carpeta, examenes, meta)
     for e in examenes:
         icono, texto = resultado_texto(e)

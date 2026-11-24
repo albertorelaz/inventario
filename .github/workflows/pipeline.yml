@@ -1,8 +1,24 @@
-# Pipeline del inventario (lo que en GitLab sería el .gitlab-ci.yml), con tres trabajos (y la atestación, al publicar):
+# Pipeline del inventario (lo que en GitLab sería el .gitlab-ci.yml). En GitHub solo corre lo que va a producción; todo
+# lo demás se prueba en el PC:
+#  - cada push a main (si el mensaje de su último commit no lleva [skip ci] ni [ci skip], [no ci], [skip actions],
+#    [actions skip] o skip-checks: true, en el título o en el cuerpo) y a mano en main (pestaña Actions, «Run
+#    workflow»): las pruebas, Sonar y los exámenes de seguridad, y publica las imágenes que descarga el servidor;
+#  - el día 1 de cada mes, solo los exámenes de las imágenes ya publicadas (las «latest», las del servidor) con las
+#    bases de datos de fallos del día: sin pruebas, sin Sonar, sin construir nada y sin publicar.
+# Las pull requests (también las de Dependabot) y las demás ramas no lo lanzan: se prueban antes de fusionarlas con
+# docker/local/pipeline.sh, en el PC y sin gastar minutos de Actions: las mismas pruebas y los mismos exámenes, pero
+# sin Sonar y sin ejecutar los cambios de este fichero (docs/contribuir.md). «Run workflow» en otra rama no hace nada:
+# todos los trabajos salen «skipped» y no gasta minutos.
+# Ningún push se salta por los ficheros que cambia (no hay paths-ignore): todos los del repositorio entran en las
+# pruebas o en los exámenes, también docs/ y los .md (la guía y el README los comprueba la batería, que además mira que
+# ningún fichero de texto nombre otra aplicación, y gitleaks y semgrep los revisan todos), y lo que llega a main tiene
+# que quedar en verde para la próxima publicación.
+# Los trabajos:
 #  1. Sonar check: ajustes de seguridad de producción de Django (check --deploy), comprobaciones de Django, que no falte
-#     ninguna migración y todas las pruebas automáticas, con un PostgreSQL de usar y tirar, midiendo qué código
-#     ejecutan (cobertura). En main, además, el análisis de SonarQube Cloud si está el secreto SONAR_TOKEN.
-#  2. Exámenes de seguridad: los del código (docker/seguridad/examenes.sh, un paso por examen: secretos con gitleaks,
+#     ninguna migración y todas las pruebas automáticas (en dos procesos), con un PostgreSQL de usar y tirar, midiendo
+#     qué código ejecutan (cobertura). En main, además, el análisis de SonarQube Cloud si está el secreto SONAR_TOKEN.
+#  2. Exámenes de seguridad, después de Sonar check y solo si ha ido bien (si fallan las pruebas no se publica, y
+#     así no se gastan sus 7-8 minutos): los del código (docker/seguridad/examenes.sh, un paso por examen: secretos con gitleaks,
 #     bandit, semgrep, pip-audit, osv-scanner, guarddog, la prueba de puertas traseras, Trivy de la configuración,
 #     checkov, hadolint y shellcheck); construye las tres imágenes (aplicación, proxy y base de datos) y las revisa con
 #     Trivy; y arranca la aplicación como en producción y la examina con OWASP ZAP. Ninguno impide que corran los
@@ -16,38 +32,51 @@
 #     volver atrás), y deja la huella de cada una (la del registro y su id, sha256) en el resumen de la ejecución y en
 #     el artefacto imagenes-<versión> (imagenes.sha256, para el .env del servidor, y el SBOM de cada imagen); "latest"
 #     (la que descarga el servidor) pasa a la nueva solo después de comprobarla. Es el único trabajo con permiso para
-#     escribir en ghcr.io. Y un trabajo aparte, el único con permiso para firmar, hace una atestación de procedencia
-#     firmada de cada una (docs/guia/huella-de-las-imagenes.md).
-# Se lanza con cada push a main, con cada pull request, a mano desde la pestaña Actions y cada lunes de madrugada:
-# aunque no haya commits, las imágenes se rehacen con los parches de la semana (su versión lleva la semana detrás, para
-# no pisar la del commit) y los exámenes se repiten con las bases de datos de fallos del día. Los push a las demás
-# ramas no lo lanzan: así se pueden guardar ramas de trabajo en GitHub sin gastar minutos de Actions. Sonar solo
-# analiza main: el plan gratuito de SonarQube Cloud, con repositorios privados, no analiza otras ramas.
+#     escribir en ghcr.io.
+#  4. Atestación de procedencia: solo si el repositorio es público (en uno privado, GitHub solo las hace con el plan
+#     Enterprise Cloud, y el trabajo fallaría siempre). Aparte, el único con permiso para firmar, hace una atestación
+#     de procedencia firmada de cada imagen (docs/guia/huella-de-las-imagenes.md). En uno privado no se lanza: sale
+#     «skipped», sin avisos, y la huella vale igual.
+#  5. Exámenes de las imágenes publicadas: el del día 1 de cada mes (y solo con PUBLICAR_IMAGENES=si). Descarga las
+#     tres «latest» y las revisa con Trivy; si hay algo crítico o alto con arreglo, falla (GitHub lo avisa por correo):
+#     entonces «Run workflow» en main las rehace con los parches del día y las publica (docs/contribuir.md).
+# Cada trabajo tiene su límite de tiempo (timeout-minutes, el doble de lo que tarda o algo más): sin él, uno que se
+# cuelga gasta hasta 6 horas de minutos.
 # Las acciones van fijadas por su commit (la versión, en el comentario) y las herramientas de los exámenes por su
-# huella (docker/seguridad/Dockerfile y requirements*.txt); Dependabot (.github/dependabot.yml) propone las nuevas.
+# huella (docker/seguridad/Dockerfile y requirements*.txt); Dependabot (.github/dependabot.yml) propone las nuevas una
+# vez al mes. Sonar solo analiza main: el plan gratuito de SonarQube Cloud, con repositorios privados, no analiza otras
+# ramas.
 name: Pipeline
 
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
   schedule:
-    - cron: '17 3 * * 1'
+    - cron: '17 3 1 * *'
 
-# Un push nuevo a la misma rama o PR cancela el que aún está en marcha (no se gastan minutos en uno que ya no vale).
-concurrency:
-  group: pipeline-${{ github.ref }}
-  cancel-in-progress: true
+# La concurrencia, en cada trabajo (no en todo el flujo): un push nuevo a main (o «Run workflow» en main) cancela las
+# pruebas o los exámenes del anterior que aún estén en marcha (grupo pruebas-…: no se gastan minutos en uno que ya no
+# vale), pero no una publicación empezada (grupo publicar-…, sin cancelar): la siguiente espera a que acabe, así que
+# latest nunca se queda a medias (una imagen nueva y otra vieja) y acaba en la más nueva. El examen de cada mes va
+# aparte (grupo mensual-…): ni cancela un push ni lo cancela uno.
 
-# lo mínimo: leer el código. Solo «publicar» puede escribir (en ghcr.io) y solo «atestacion», firmar
+# lo mínimo: leer el código. Solo «publicar» puede escribir (en ghcr.io), solo «atestacion», firmar, y solo
+# «imagenes-publicadas», leer de ghcr.io
 permissions:
   contents: read
 
 jobs:
   sonar-check:
     name: Sonar check
+    # solo en main: lanzado a mano en otra rama, no gasta minutos (se prueba en el PC)
+    if: github.event_name != 'schedule' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: pruebas-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
+    # tarda unos 10 minutos (las pruebas, unos 8; Sonar espera su «quality gate» hasta 5)
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17@sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf
@@ -74,11 +103,10 @@ jobs:
         with:
           fetch-depth: 0              # Sonar mira toda la historia
           persist-credentials: false  # el token de GitHub no se queda en .git/config
+      # sin caché de pip: instalar desde PyPI tarda 6-7 s, y la caché solo se guarda cuando el trabajo acaba en verde
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
-          cache: pip
-          cache-dependency-path: requirements*.txt
       - name: Dependencias
         # exactamente las de requirements-dev.txt, comprobando la huella de cada fichero
         run: pip install --require-hashes -r requirements-dev.txt
@@ -90,7 +118,6 @@ jobs:
             python manage.py check --deploy --fail-level WARNING
       - name: Comprobaciones de Django
         run: |
-          mkdir -p ../vendor ../estaticos
           python manage.py check
           python manage.py makemigrations --check --dry-run
       - name: pg_dump de la versión del PostgreSQL de las pruebas
@@ -107,8 +134,12 @@ jobs:
         env:
           # las pruebas de importación dejan aquí las plantillas de Excel, para revisarlas (paso siguiente)
           INVENTARIO_GUARDAR_PLANTILLAS: ${{ runner.temp }}/plantillas
+        # en dos procesos (los dos núcleos del runner: la mitad de tiempo), cada uno con su copia de la base de
+        # pruebas; coverage mide los dos y sus hilos (.coveragerc: concurrency = multiprocessing, thread) y combine los
+        # junta en un .coverage antes del informe y del coverage.xml de Sonar, con las mismas rutas que en uno solo
         run: |
-          coverage run manage.py test --noinput -v 2
+          coverage run manage.py test --noinput -v 2 --parallel 2
+          coverage combine
           coverage report
           coverage xml
       - name: Plantillas de importación (para descargarlas y revisarlas)
@@ -139,7 +170,16 @@ jobs:
 
   seguridad:
     name: Exámenes de seguridad
+    # después de las pruebas: si fallan no se publica, y los exámenes no gastan sus minutos (salen «skipped»). Mismo
+    # grupo que sonar-check (nunca corren a la vez en una ejecución): el push siguiente los cancela igual
+    needs: sonar-check
+    if: github.event_name != 'schedule' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: pruebas-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
+    # tarda unos 7 minutos (ZAP espera hasta 3 a que arranque la aplicación y mira 2)
+    timeout-minutes: 25
     permissions:
       contents: read
     outputs:
@@ -153,8 +193,13 @@ jobs:
         with:
           fetch-depth: 0              # gitleaks mira toda la historia
           persist-credentials: false
+      # los entornos de Python de bandit, semgrep, pip-audit, shellcheck, guarddog y checkov (clave: la huella de sus
+      # requirements*.txt y de docker/seguridad/Dockerfile, la misma que lleva el nombre de cada entorno): se instalan
+      # solo cuando cambian. Solo los escriben ejecuciones de main (sin pull_request, ninguna de otra rama llega a las
+      # cachés de main) y se instalan comprobando la huella de cada fichero. La base de fallos de Trivy no va en caché:
+      # cambia varias veces al día y bajarla de la caché costaría lo mismo que de su registro
       - name: Herramientas de Python de los exámenes (caché)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning]
         with:
           path: ~/.cache/inventario-seguridad/python-*
           key: seguridad-${{ hashFiles('docker/seguridad/requirements*.txt', 'docker/seguridad/Dockerfile') }}
@@ -187,24 +232,28 @@ jobs:
       - name: Nombre y versión de las imágenes
         id: nombre
         run: |
-          # la capa de los parches de Debian se rehace cada semana aunque esté en la caché (ARG PARCHES)
-          semana=$(date -u +%G-%V)
-          # la versión, el commit; las de cada lunes (el mismo commit con los parches de la semana), con la semana
-          # detrás: así no pisan en ghcr.io la de la versión, que es la de su huella (imagenes.sha256)
+          # la capa de los parches de Debian se rehace cada día aunque esté en la caché (ARG PARCHES)
+          parches=$(date -u +%F)
+          # la versión, el commit; a mano (Run workflow), con el día y el número de la ejecución detrás, y al relanzarla
+          # (Re-run), con el intento: el mismo commit reconstruido otro día o con otros parches no pisa en ghcr.io la
+          # etiqueta de otra versión, que es siempre la imagen de su huella (imagenes.sha256)
           version=${GITHUB_SHA::7}
-          [ "$GITHUB_EVENT_NAME" != schedule ] || version=$version-$semana
+          [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || version=$version-$parches-e$GITHUB_RUN_NUMBER
+          [ "${GITHUB_RUN_ATTEMPT:-1}" = 1 ] || version=$version-r$GITHUB_RUN_ATTEMPT
           {
             echo "app=ghcr.io/${GITHUB_REPOSITORY,,}"
             echo "proxy=ghcr.io/${GITHUB_REPOSITORY,,}/proxy"
             echo "db=ghcr.io/${GITHUB_REPOSITORY,,}/db"
             echo "version=$version"
-            echo "semana=$semana"
+            echo "parches=$parches"
             # el Trivy de los exámenes (docker/seguridad/Dockerfile), para el SBOM al publicar
             echo "trivy=$(sed -n 's/^FROM \(\S*\) AS trivy$/\1/p' docker/seguridad/Dockerfile)"
           } >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       # la versión y el commit, en sus etiquetas (comprueba_imagen.sh las enseña; lo que prueba que es la imagen es su
-      # huella, no esto)
+      # huella, no esto). Caché de las capas en la de GitHub (type=gha, una por imagen): la base, los parches del día,
+      # las librerías y lo de docker/vendor no se rehacen en cada push del mismo día. El proxy va sin caché: su capa
+      # de los parches de Alpine (apk upgrade) se rehace siempre, y tarda segundos
       - name: Imagen de la aplicación
         if: always()
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -212,7 +261,7 @@ jobs:
           context: .
           load: true
           tags: ${{ steps.nombre.outputs.app }}:${{ steps.nombre.outputs.version }}
-          build-args: PARCHES=${{ steps.nombre.outputs.semana }}
+          build-args: PARCHES=${{ steps.nombre.outputs.parches }}
           labels: |
             org.opencontainers.image.version=${{ steps.nombre.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -237,7 +286,7 @@ jobs:
           context: docker/db
           load: true
           tags: ${{ steps.nombre.outputs.db }}:${{ steps.nombre.outputs.version }}
-          build-args: PARCHES=${{ steps.nombre.outputs.semana }}
+          build-args: PARCHES=${{ steps.nombre.outputs.parches }}
           labels: |
             org.opencontainers.image.version=${{ steps.nombre.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -315,13 +364,20 @@ jobs:
 
   publicar:
     name: Publicar imágenes
-    # sin las pruebas y Sonar (sonar-check) y sin el veredicto de seguridad en verde (seguridad), no se publica
+    # sin las pruebas y Sonar (sonar-check) y sin el veredicto de seguridad en verde (seguridad), no se publica; y nunca
+    # desde el examen de cada mes ni desde otra rama
     needs: [sonar-check, seguridad]
-    if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si'
+    if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si' && github.event_name != 'schedule'
+    # una publicación empezada no se cancela: la del push siguiente espera a que acabe
+    concurrency:
+      group: publicar-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
+    # tarda unos 3 minutos
+    timeout-minutes: 15
     permissions:
       contents: read
-      packages: write
+      packages: write   # subir las imágenes a ghcr.io y mover latest
     # para la atestación (el trabajo atestacion): las imágenes y su huella del registro
     outputs:
       app: ${{ needs.seguridad.outputs.app }}
@@ -362,6 +418,7 @@ jobs:
           DB: ${{ needs.seguridad.outputs.db }}
           VERSION: ${{ needs.seguridad.outputs.version }}
           CARPETA: ${{ runner.temp }}/imagenes
+          VISIBILIDAD: ${{ github.event.repository.visibility }}
         run: |
           # leídas de ghcr.io: la huella del registro es el sha256 del manifiesto que se ha subido (con ella se
           # descarga, …@sha256:…, y se comprueba la atestación) y el id, el de la configuración de la imagen (el mismo
@@ -414,11 +471,18 @@ jobs:
             echo "| \`$imagen:$VERSION\` | \`$huella\` | \`$id\` |" >> "$GITHUB_STEP_SUMMARY"
             echo "$salida=$huella" >> "$GITHUB_OUTPUT"
           done
+          # la atestación, solo en un repositorio público (trabajo atestacion)
+          if [ "$VISIBILIDAD" = public ]; then
+            atestacion="y \`gh attestation verify oci://<imagen>@<huella> -R $GITHUB_REPOSITORY\`"
+          else
+            atestacion="(sin atestación de procedencia: el repositorio es privado y GitHub solo las hace en uno público"
+            atestacion="$atestacion o con Enterprise Cloud; la huella vale igual)"
+          fi
           {
             echo
             echo "Las líneas del \`.env\` del servidor, en \`imagenes.sha256\` (artefacto \`imagenes-$VERSION\`, con el SBOM"
             echo "de cada imagen). Comprobarlas: desde un puesto con internet, \`docker buildx imagetools inspect\` (su"
-            echo "Digest es la huella del registro) y \`gh attestation verify oci://<imagen>@<huella> -R $GITHUB_REPOSITORY\`;"
+            echo "Digest es la huella del registro) $atestacion;"
             echo "en el servidor, \`bash comprueba_imagen.sh imagenes.sha256\` (docs/guia/huella-de-las-imagenes.md)."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: SBOM de las imágenes (Trivy, CycloneDX)
@@ -452,9 +516,12 @@ jobs:
           retention-days: 90
       # latest, a la imagen de la huella comprobada (en el registro, sin volver a subirla): hasta aquí sigue donde
       # estaba, y si algo de lo de antes falla, se queda ahí. Un solo manifiesto: --prefer-index=false,
-      # para que no lo meta en un índice (que tendría otra huella)
+      # para que no lo meta en un índice (que tendría otra huella). Solo si este commit sigue siendo el de main: una
+      # ejecución vieja relanzada (Re-run) después de publicar otra más nueva publica su versión, pero no se lleva
+      # latest atrás
       - name: latest, a las imágenes comprobadas
         env:
+          GH_TOKEN: ${{ github.token }}
           APP: ${{ needs.seguridad.outputs.app }}
           PROXY: ${{ needs.seguridad.outputs.proxy }}
           DB: ${{ needs.seguridad.outputs.db }}
@@ -462,7 +529,21 @@ jobs:
           HUELLA_PROXY: ${{ steps.huellas.outputs.proxy }}
           HUELLA_DB: ${{ steps.huellas.outputs.db }}
           SBOM: ${{ steps.sbom.outcome }}
+          VERSION: ${{ needs.seguridad.outputs.version }}
         run: |
+          if [ "$SBOM" != success ]; then
+            echo "::warning::Sin el SBOM de las imágenes (el paso ha fallado): imagenes.sha256 sí está en el artefacto."
+            echo "**Sin el SBOM de las imágenes (el paso ha fallado): \`imagenes.sha256\` sí está en el artefacto.**" \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # si no se puede saber cuál es el commit de main, falla (latest no se mueve y se ve en rojo)
+          cabeza=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$cabeza" != "$GITHUB_SHA" ]; then
+            aviso="main ya va por el commit $cabeza: la versión $VERSION se ha publicado, pero latest no se mueve"
+            echo "::warning::$aviso"
+            echo "**$aviso.**" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           for par in "$APP $HUELLA_APP" "$PROXY $HUELLA_PROXY" "$DB $HUELLA_DB"; do
             read -r imagen huella <<<"$par"
             docker buildx imagetools create --prefer-index=false -t "$imagen:latest" "$imagen@$huella"
@@ -472,27 +553,24 @@ jobs:
               exit 1
             fi
           done
-          if [ "$SBOM" != success ]; then
-            echo "::warning::Sin el SBOM de las imágenes (el paso ha fallado): imagenes.sha256 sí está en el artefacto."
-            echo "**Sin el SBOM de las imágenes (el paso ha fallado): \`imagenes.sha256\` sí está en el artefacto.**" \
-              >> "$GITHUB_STEP_SUMMARY"
-          fi
 
   # la atestación de procedencia de cada imagen, firmada con un certificado de Sigstore para esta ejecución (el token
   # OIDC) y guardada en GitHub: gh attestation verify comprueba que la imagen de esa huella la ha construido este
   # pipeline, en este repositorio y en este commit. Aparte de publicar, para que solo esto tenga permiso de pedir ese
-  # token y de guardarla (ni la construcción, ni la subida, ni las acciones que la hacen). En un repositorio privado,
-  # GitHub solo las hace con el plan Enterprise Cloud: si no, el paso falla sin parar nada (lo dice el resumen) y la
-  # huella sigue valiendo
+  # token y de guardarla (ni la construcción, ni la subida, ni las acciones que la hacen). Solo en un repositorio
+  # público: en uno privado, GitHub solo las hace con el plan Enterprise Cloud, y sin él fallaría siempre (gastando su
+  # minuto y llenando la ejecución de avisos); así sale «skipped» y el resumen de publicar lo explica
   atestacion:
     name: Atestación de procedencia
     needs: publicar
-    if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si'
+    if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si' && github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
+    # tarda menos de un minuto
+    timeout-minutes: 10
     permissions:
       contents: read
-      id-token: write
-      attestations: write
+      id-token: write       # el token OIDC con el que Sigstore firma
+      attestations: write   # guardar la atestación en GitHub
     steps:
       - name: Atestación de procedencia (aplicación)
         id: atestacion_app
@@ -524,9 +602,70 @@ jobs:
           if [ "$APP" = success ] && [ "$PROXY" = success ] && [ "$DB" = success ]; then
             echo "Con atestación de procedencia firmada, las tres." >> "$GITHUB_STEP_SUMMARY"
           else
-            aviso="Sin atestación de procedencia (aplicación: $APP, proxy: $PROXY, base de datos: $DB). En un"
-            aviso="$aviso repositorio privado, GitHub solo las hace con el plan Enterprise Cloud. La huella de cada"
-            aviso="$aviso imagen sigue valiendo."
+            aviso="Sin atestación de procedencia (aplicación: $APP, proxy: $PROXY, base de datos: $DB). La huella de"
+            aviso="$aviso cada imagen sigue valiendo."
             echo "::warning::$aviso"
             echo "**$aviso**" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  # el día 1 de cada mes: los fallos publicados desde entonces en lo que llevan las imágenes que descarga el servidor
+  # (latest), sin construir nada. Las librerías de Python ya las vigila Dependabot (sus alertas llegan al momento, sin
+  # minutos de Actions); esto mira además el sistema de cada imagen (Debian y Alpine). Los exámenes del código no se
+  # repiten: el código no ha cambiado
+  imagenes-publicadas:
+    name: Exámenes de las imágenes publicadas
+    if: github.event_name == 'schedule' && vars.PUBLICAR_IMAGENES == 'si'
+    concurrency:
+      group: mensual-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    # tarda unos 3 minutos
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read   # descargar las imágenes de ghcr.io (son privadas)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fallos conocidos en las imágenes publicadas (Trivy)
+        run: |
+          # la que no se pueda descargar sale «no se ejecutó» en el informe, y el veredicto falla
+          base=ghcr.io/${GITHUB_REPOSITORY,,}
+          for par in "app $base" "proxy $base/proxy" "db $base/db"; do
+            read -r nombre imagen <<<"$par"
+            docker pull --quiet "$imagen:latest" || echo "::error::No se ha podido descargar $imagen:latest"
+            bash docker/seguridad/examenes.sh trivy-imagen "$nombre" "$imagen:latest"
+          done
+      - name: Informe de seguridad
+        id: informe
+        if: always()
+        run: |
+          set +e
+          python3 docker/seguridad/informe_seguridad.py --carpeta informes/seguridad --solo trivy-app,trivy-proxy,trivy-db
+          echo "codigo=$?" >> "$GITHUB_OUTPUT"
+          cat informes/seguridad/resumen.md >> "$GITHUB_STEP_SUMMARY" ||
+            echo "## ❌ No se ha podido hacer el informe de seguridad (ver este paso)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Informe de seguridad (artefacto, 90 días)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: informe-seguridad
+          path: informes/seguridad
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Veredicto de las imágenes publicadas
+        if: always()
+        env:
+          CODIGO: ${{ steps.informe.outputs.codigo }}
+        run: |
+          if [ "${CODIGO:-1}" != 0 ]; then
+            echo "::error::Las imágenes publicadas tienen algo crítico o alto con arreglo (o no se han podido examinar): rehazlas con «Run workflow» en main (docs/contribuir.md)."
+            exit 1
+          fi
+          echo "Las imágenes publicadas siguen sin nada crítico ni alto con arreglo."

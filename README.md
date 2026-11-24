@@ -155,13 +155,17 @@ y en `docker/servidor/bastionado/`.
 
 ## Pipeline (GitHub Actions)
 
-Los push a `main`, las pull requests y el botón «Run workflow» lanzan `.github/workflows/pipeline.yml` (en el PC,
-lo mismo sin gastar minutos de Actions: `bash docker/local/pipeline.sh`, ver [Contribuir](docs/contribuir.md)):
+En GitHub solo corre lo que va a producción: los push a `main` (los que no llevan `[skip ci]` ni sus otras formas en
+el mensaje de su último commit) y el botón «Run workflow» en `main` lanzan `.github/workflows/pipeline.yml`. Las pull
+requests (también las de Dependabot) y las demás ramas no lo lanzan: se prueban en el PC, antes de fusionarlas, con
+`bash docker/local/pipeline.sh`, que pasa las mismas pruebas y los mismos exámenes sin gastar minutos de Actions (sin
+Sonar y sin ejecutar los cambios del propio pipeline: [Contribuir](docs/contribuir.md#probar-una-pull-request-o-una-rama)).
 
 1. **Sonar check**: `check --deploy`, `manage.py check`, que no falte ninguna migración y todas las pruebas con
-   cobertura, con un PostgreSQL de usar y tirar. En `main`, el análisis de SonarQube Cloud si está el secreto
-   `SONAR_TOKEN`.
-2. **Exámenes de seguridad**: los del código (gitleaks, bandit, semgrep, pip-audit, osv-scanner, guarddog, la prueba
+   cobertura (en dos procesos), con un PostgreSQL de usar y tirar. En `main`, el análisis de SonarQube Cloud si está el
+   secreto `SONAR_TOKEN`.
+2. **Exámenes de seguridad**, después de Sonar check y solo si ha ido bien (con las pruebas en rojo no se publica, y
+   así no gastan minutos): los del código (gitleaks, bandit, semgrep, pip-audit, osv-scanner, guarddog, la prueba
    de puertas traseras, Trivy, checkov, hadolint y shellcheck), construye las imágenes de la aplicación, del proxy y de
    la base de datos y las revisa con Trivy, y examina la aplicación arrancada con OWASP ZAP. El **Veredicto de
    seguridad** deja la tabla de resultados en la página de la ejecución y el informe completo en el artefacto
@@ -171,11 +175,15 @@ lo mismo sin gastar minutos de Actions: `bash docker/local/pipeline.sh`, ver [Co
    de cada una (la del registro y su id) en el resumen de la ejecución y en el artefacto `imagenes-<versión>`
    (`imagenes.sha256`, con las líneas del `.env` del servidor, y el SBOM de cada imagen en CycloneDX). `latest` pasa
    a la nueva al final, ya comprobada. Ver [La huella de las imágenes](docs/guia/huella-de-las-imagenes.md).
-4. **Atestación de procedencia**: después de publicar, un trabajo aparte (el único con permiso para firmar) hace una
-   atestación de procedencia firmada de cada imagen (en un repositorio privado, solo con GitHub Enterprise Cloud).
+4. **Atestación de procedencia**: solo si el repositorio es público (en uno privado, GitHub solo las hace con
+   Enterprise Cloud): después de publicar, un trabajo aparte (el único con permiso para firmar) hace una atestación de
+   procedencia firmada de cada imagen. En uno privado sale «skipped» y la huella vale igual.
 
-También se lanza cada lunes de madrugada (las imágenes, con los parches de la semana). Dependabot abre cada lunes las
-pull requests de las librerías, las acciones, las imágenes base y las herramientas de los exámenes.
+Además, el día 1 de cada mes revisa con Trivy las imágenes publicadas (`latest`, las del servidor) con los fallos
+del día, sin pruebas, sin construir y sin publicar: si falla, «Run workflow» en `main` las rehace con los parches del
+día. Dependabot abre el día 1 de cada mes una pull request por ecosistema (las librerías, las acciones, las imágenes
+base y las herramientas de los exámenes, y las librerías web); sus alertas de seguridad llegan en cuanto se publica el
+fallo. Lanzado a mano en otra rama, no lanza ningún trabajo (no gasta minutos: las ramas se prueban en el PC).
 
 ## Desarrollar
 

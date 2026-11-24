@@ -59,6 +59,7 @@ desktop.ini
 # pruebas y análisis (los genera el pipeline): también los informes de los exámenes de seguridad
 informes/
 .coverage
+.coverage.*
 coverage.xml
 htmlcov/
 .scannerwork/

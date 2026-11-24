@@ -4,7 +4,7 @@
 # La construye el pipeline junto a las otras dos, la revisa con Trivy y la sube a ghcr.io (…/db); el servidor la usa
 # si INVENTARIO_BD_IMAGEN lo dice (docker/servidor/compose.yaml). Mismo PostgreSQL, misma carpeta de datos y mismo
 # arranque que la oficial (salvo que no empieza como root): se puede cambiar de una a otra sin tocar la base.
-# PARCHES (la semana, la pone el pipeline) hace que la capa de los parches se rehaga cada semana aunque esté en caché.
+# PARCHES (el día, lo pone el pipeline) hace que la capa de los parches se rehaga cada día aunque esté en caché.
 FROM postgres:17@sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf
 ARG PARCHES=
 # Arranca ya como postgres (uid 999, el dueño de la carpeta de datos), no como root: la oficial empieza como root solo

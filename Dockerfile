@@ -1,7 +1,8 @@
 # Inventario de red: una sola imagen para la web (gunicorn) y para el descubrimiento (escáner + escucha
 # de ARP). La construye GitHub Actions (.github/workflows/pipeline.yml) y se guarda en ghcr.io.
 # La imagen base va fijada por su huella (@sha256): cada construcción parte de la misma, y Dependabot propone la nueva
-# cuando la reconstruyen (con sus parches) en una pull request que pasa el pipeline.
+# cuando la reconstruyen (con sus parches) en una pull request, que se prueba en el PC (docker/local/pipeline.sh) antes
+# de fusionarla.
 
 # --- Tabler, sus iconos y htmx: las mismas versiones y huellas que ../vendor para desarrollar fuera de Docker (README)
 FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS vendor
@@ -46,7 +47,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # (importacion/copia.py, pg_dump | gpg); el pg_dump de trixie es el 17, el mismo PostgreSQL que el de compose.yaml
 # (no copia una base de una versión más nueva que la suya). Antes, las actualizaciones de seguridad de Debian: la
 # imagen de Python tarda unos días en rehacerse cuando sale un arreglo (zlib en noviembre de 2026) y Trivy pararía el
-# pipeline. PARCHES (la semana, la pone el pipeline) hace que esta capa se rehaga cada semana aunque la caché de la
+# pipeline. PARCHES (el día, lo pone el pipeline) hace que esta capa se rehaga cada día aunque la caché de la
 # construcción la tenga: así entran los arreglos de Debian aunque no cambie nada más
 ARG PARCHES=
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \

@@ -95,7 +95,7 @@ reglas del escáner valen solo para root, y ningún otro usuario del servidor la
 | **El contenedor `descubrimiento` comprometido** | Todo lo que puede el servidor en la red | Ver abajo: es el más delicado |
 | **Un agente o un proceso del servidor que se vuelve loco** (un agente de monitorización, de copias, de IA, un script) | Salir a internet, borrar sus huellas, usar credenciales que haya en el servidor | Ver abajo |
 | **Robo de una copia** | Leer todo el inventario | Va cifrada: sin la clave privada (fuera del servidor) y su contraseña no se abre |
-| **Una imagen o un paquete cambiado** (cadena de suministro) | Meter código | Las imágenes las construye el pipeline (con sus exámenes) y se preparan por su **digest** (la huella del registro que da el pipeline al publicarlas, en `imagenes.sha256`: con él, Docker solo acepta esa imagen exacta); en el servidor, `carga_imagenes.sh` comprueba que son las que se prepararon (por sus capas) y `comprueba_imagen.sh` y `actualizar.sh`, que son las del id de `imagenes.sha256` ([La huella de las imágenes](guia/huella-de-las-imagenes.md)). La huella del fichero (`.sha256`) viaja con él: protege de un fichero roto, no de quien pueda cambiar los dos. El pipeline publica una atestación de procedencia firmada de cada imagen (`gh attestation verify`); `carga_imagenes.sh` aún no la comprueba ([Pendiente](#pendiente)). Los paquetes de Debian van firmados por Debian, también desde la réplica |
+| **Una imagen o un paquete cambiado** (cadena de suministro) | Meter código | Las imágenes las construye el pipeline (con sus exámenes) y se preparan por su **digest** (la huella del registro que da el pipeline al publicarlas, en `imagenes.sha256`: con él, Docker solo acepta esa imagen exacta); en el servidor, `carga_imagenes.sh` comprueba que son las que se prepararon (por sus capas) y `comprueba_imagen.sh` y `actualizar.sh`, que son las del id de `imagenes.sha256` ([La huella de las imágenes](guia/huella-de-las-imagenes.md)). La huella del fichero (`.sha256`) viaja con él: protege de un fichero roto, no de quien pueda cambiar los dos. Con el repositorio público, el pipeline publica además una atestación de procedencia firmada de cada imagen (`gh attestation verify`; en uno privado GitHub solo las hace con Enterprise Cloud, y el pipeline no la pide); `carga_imagenes.sh` aún no la comprueba ([Pendiente](#pendiente)). Los paquetes de Debian van firmados por Debian, también desde la réplica |
 | **Acceso físico o al hipervisor** | Todo | Fuera de este documento (medidas mp.if y del hipervisor). Recomendable: disco cifrado en el hipervisor |
 
 #### El contenedor de descubrimiento
@@ -456,9 +456,9 @@ Y se manda al syslog (`audisp-syslog`). Más adelante, si se quiere, `-e 2` hace
    la imagen a la que construyó el pipeline; la huella del fichero (`.sha256`, que viaja con él) solo protege de un
    fichero roto o de una equivocación, no de quien pueda cambiar los dos. Ya cargadas,
    `sudo bash /srv/inventario/comprueba_imagen.sh imagenes.sha256` las compara con el id que dio el pipeline (el mismo
-   tras `docker load`), y `actualizar.sh` no arranca una que no sea la de su huella. El pipeline publica además una
-   atestación de procedencia firmada de cada imagen; comprobarla en `carga_imagenes.sh --prepara`, en
-   [Pendiente](#pendiente).
+   tras `docker load`), y `actualizar.sh` no arranca una que no sea la de su huella. Con el repositorio público, el
+   pipeline publica además una atestación de procedencia firmada de cada imagen; comprobarla en
+   `carga_imagenes.sh --prepara`, en [Pendiente](#pendiente).
 2. **`registro`**: un registro interno de imágenes; el `.env` apunta a él y el cortafuegos deja ir a su IP y puerto
    (`REGISTRO_DESTINOS`), solo a Docker (root). Que tenga **solo las imágenes que sube el pipeline**: un registro con
    réplica abierta («proxy-cache») de `ghcr.io` o de Docker Hub traería cualquier imagen de internet, que es otra salida.
@@ -1177,9 +1177,10 @@ Lo que mejoraría más, y por qué no se hace hoy:
 - **Un gid propio para el proxy** (`user: "101:10101"` en el override y el mismo `chgrp` en `actualizar.sh`), para que
   la clave del certificado no dependa de qué grupo es el 101 en el servidor. Toca `actualizar.sh` y hay que comprobar
   que nginx-unprivileged arranca con ese gid. Mientras, `comprueba_bastionado.sh` mira quién tiene el 101.
-- **Comprobar la firma de las imágenes al prepararlas**: el pipeline ya publica una atestación de procedencia firmada
-  de cada una (Sigstore, con la identidad del propio pipeline); falta comprobarla en `carga_imagenes.sh --prepara`
-  (`gh attestation verify`). Hoy lo que ata la imagen al pipeline es el digest, y el id de `imagenes.sha256`.
+- **Comprobar la firma de las imágenes al prepararlas**: con el repositorio público (en uno privado, solo con
+  Enterprise Cloud), el pipeline publica una atestación de procedencia firmada de cada una (Sigstore, con la identidad
+  del propio pipeline); falta comprobarla en `carga_imagenes.sh --prepara` (`gh attestation verify`). Hoy lo que ata la
+  imagen al pipeline es el digest, y el id de `imagenes.sha256`.
 - **Doble factor en SSH**: claves FIDO2 (`ed25519-sk`, una llave física por administrador) o clave + TOTP. Depende de
   tener las llaves; si la categoría del sistema lo exige (op.acc.6), es lo primero.
 - **Doble factor en la aplicación** o entrar con la cuenta corporativa: un cambio de la aplicación.

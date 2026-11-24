@@ -6,7 +6,9 @@ inventados de cada herramienta (ningún dato de verdad: ficheros del propio repo
   ejecutó», en rojo: nunca verde); no para con lo aceptado (con su motivo) ni con lo que no tiene arreglo publicado;
 - resumen.md (una fila por examen) e informe.html (autocontenido: nada de fuera y sin JavaScript).
 """
+import contextlib
 import importlib.util
+import io
 import json
 import re
 import tempfile
@@ -176,6 +178,12 @@ class Informe(SimpleTestCase):
         self.assertEqual(informe.resultado_texto(e['trivy-app']),
                          ('✅', '0 críticas · 0 altas · 0 medias · 1 baja · 1 informativa'))
         self.assertEqual(informe.resultado_texto(e['bandit'])[1], '0 críticas · 0 altas · 1 media · 1 baja')
+        # checkov sin nada de github_actions (se ha saltado el pipeline entero): se dice, pero no para
+        self.assertEqual(e['checkov'].nota, '')
+        self.pon('checkov', CRUDOS['checkov'][:1])
+        checkov = self.examenes()['checkov']
+        self.assertIn('No ha mirado el pipeline (.github/workflows)', checkov.nota)
+        self.assertTrue(checkov.bien)
         # y la nota sale en resumen.md
         informe.main(['--carpeta', str(self.carpeta), '--aceptados', str(self.aceptados)])
         resumen = (self.carpeta / 'resumen.md').read_text(encoding='utf-8')
@@ -252,6 +260,34 @@ class Informe(SimpleTestCase):
         self.pon('secretos', [])
         self.assertEqual(informe.main(['--carpeta', str(self.carpeta), '--aceptados', str(self.aceptados)]), 0)
         self.assertIn('✅ se puede publicar', (self.carpeta / 'resumen.md').read_text(encoding='utf-8'))
+
+    def test_solo_algunos_examenes(self):
+        """--solo (el examen de cada mes de las imágenes publicadas): solo esos salen y cuentan; los demás, aunque no
+        estén o estén mal, no paran. Uno de esos que no se ejecuta, sí. Un examen que no existe es un error."""
+        for clave, *_ in informe.EXAMENES:
+            if not clave.startswith('trivy-') or clave == 'trivy-config':
+                (self.carpeta / f'{clave}.codigo').unlink()
+        self.pon('trivy-app', {'Results': []})
+        solo = ['--carpeta', str(self.carpeta), '--aceptados', str(self.aceptados), '--solo',
+                'trivy-app,trivy-proxy,trivy-db']
+        self.assertEqual(informe.main(solo), 0)
+        resumen = (self.carpeta / 'resumen.md').read_text(encoding='utf-8')
+        self.assertIn('✅ se puede publicar', resumen)
+        self.assertIn('- Solo estos exámenes: Imagen de la aplicación, Imagen del proxy, Imagen de la base de datos', resumen)
+        filas = [linea for linea in resumen.splitlines() if linea.startswith('| ✅') or linea.startswith('| ❌')]
+        self.assertEqual(len(filas), 3)
+        self.assertNotIn('gitleaks', resumen)
+        self.assertIn('Solo estos exámenes', (self.carpeta / 'informe.html').read_text(encoding='utf-8'))
+        veredicto = json.loads((self.carpeta / 'veredicto.json').read_text(encoding='utf-8'))
+        self.assertEqual([e['clave'] for e in veredicto['examenes']], ['trivy-app', 'trivy-proxy', 'trivy-db'])
+        # sin --solo, los que no se han ejecutado paran
+        self.assertEqual(informe.main(solo[:-2]), 1)
+        # uno de los pedidos que no se ha ejecutado, también
+        (self.carpeta / 'trivy-db.codigo').unlink()
+        self.assertEqual(informe.main(solo), 1)
+        for malo in ('trivy-app,no-existe', ',', ''):
+            with self.subTest(malo), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                informe.main(solo[:-1] + [malo])
 
     def test_los_aceptados_de_verdad_llevan_motivo(self):
         lista = informe.aceptados()

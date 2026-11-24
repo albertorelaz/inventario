@@ -286,11 +286,20 @@ class Scripts(SimpleTestCase):
         sh = (DOCKER / 'local' / 'pipeline.sh').read_text(encoding='utf-8')
         for orden in ('pip install --require-hashes -r requirements-dev.txt', 'check --deploy --fail-level WARNING',
                       'python manage.py check\n', 'makemigrations --check --dry-run',
-                      'coverage run manage.py test --noinput -v 2', 'coverage report', 'coverage xml',
-                      'docker/seguridad/informe_seguridad.py --carpeta'):
+                      'coverage run manage.py test --noinput -v 2 --parallel 2\ncoverage combine\ncoverage report\n'
+                      'coverage xml\n', 'docker/seguridad/informe_seguridad.py --carpeta'):
             with self.subTest(orden):
-                self.assertIn(orden, yml)
+                # en pipeline.yml, en su run: |, con la sangría del paso
+                self.assertIn(orden.rstrip('\n').replace('\n', '\n          ') + '\n' if orden.startswith('coverage')
+                              else orden, yml)
                 self.assertIn(orden, sh)
+        # sin los datos de cobertura de otra vuelta, que combine juntaría con los de esta
+        self.assertIn("--exclude=./.coverage --exclude='./.coverage.*'", sh)
+        # con --parallel, una prueba que falla en otro proceso solo se puede contar con tblib (si no, para la batería)
+        self.assertRegex((RAIZ / 'requirements-dev.txt').read_text(encoding='utf-8'), r'(?m)^tblib==\S+ \\$')
+        # la capa de los parches, la del día en los dos
+        self.assertIn('parches=$(date -u +%F)', yml)
+        self.assertEqual(sh.count('--build-arg PARCHES="$(date -u +%F)"'), 2)
         # todos los exámenes de examenes.sh, en los dos (en GitHub, un paso cada uno)
         examenes = (DOCKER / 'seguridad' / 'examenes.sh').read_text(encoding='utf-8')
         del_codigo = re.search(r'(?m)^EXAMENES="([^"]+)"$', examenes).group(1).split()
@@ -336,11 +345,13 @@ class Scripts(SimpleTestCase):
         como texto (PyYAML no está en requirements)."""
         yml = PIPELINE.read_text(encoding='utf-8')
         trabajos = dict(re.findall(r'(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)', yml.split('\njobs:\n', 1)[1]))
-        self.assertEqual(list(trabajos), ['sonar-check', 'seguridad', 'publicar', 'atestacion'])
+        self.assertEqual(list(trabajos), ['sonar-check', 'seguridad', 'publicar', 'atestacion', 'imagenes-publicadas'])
         self.assertIn('\npermissions:\n  contents: read\n\njobs:', yml)
         # solo «publicar» escribe en ghcr.io, y solo después de las pruebas, Sonar y el veredicto de seguridad
         self.assertEqual([t for t, texto in trabajos.items() if 'packages: write' in texto], ['publicar'])
         self.assertIn('    needs: [sonar-check, seguridad]\n', trabajos['publicar'])
+        # los exámenes, después de las pruebas: si fallan, no gastan sus minutos (no se publicaría nada)
+        self.assertIn('    needs: sonar-check\n', trabajos['seguridad'])
         self.assertNotIn('/var/run/docker.sock', yml)
         seguridad = trabajos['seguridad']
         # el resumen, en la página de la ejecución, y el informe, como artefacto, aunque algo falle
@@ -357,8 +368,8 @@ class Scripts(SimpleTestCase):
             self.assertRegex(uso, r'@[0-9a-f]{40}$')
         self.assertEqual(yml.count('uses: actions/checkout@'), yml.count('persist-credentials: false'))
         self.assertEqual(yml.count('secrets.SONAR_TOKEN'), 2)
-        # cada lunes, aunque no haya commits (las imágenes con los parches de la semana)
-        self.assertIn("  schedule:\n    - cron: '17 3 * * 1'", yml)
+        # el día 1 de cada mes, aunque no haya commits: solo los exámenes de las imágenes publicadas (Disparadores)
+        self.assertIn("  schedule:\n    - cron: '17 3 1 * *'", yml)
 
 # docker, chgrp y systemctl (en el PATH) y clave_copias.sh, copia_bd.sh y comprueba_imagen.sh (junto a actualizar.sh)
 # de mentira: apuntan desde dónde y con qué se les llama, y hacen lo justo. La llamada que sea FALLA, falla
@@ -1210,21 +1221,22 @@ class Pipeline(SimpleTestCase):
 
     def test_los_permisos_de_la_atestacion_solo_en_su_trabajo(self):
         """id-token y attestations write, solo en el trabajo que firma: ni en el que construye (que también corre en las
-        pull requests), ni en el que publica, ni en los demás."""
+        examen de cada mes), ni en el que publica, ni en los demás."""
         trabajos = self.trabajos()
-        self.assertEqual(sorted(trabajos), ['atestacion', 'publicar', 'seguridad', 'sonar-check'])
+        self.assertEqual(sorted(trabajos), ['atestacion', 'imagenes-publicadas', 'publicar', 'seguridad', 'sonar-check'])
         self.assertIn('\npermissions:\n  contents: read\n\njobs:\n', self.yml)
         atestacion = trabajos['atestacion']
         self.assertIn('    needs: publicar\n', atestacion)
-        self.assertIn("    if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si'\n", atestacion)
-        self.assertIn('    permissions:\n      contents: read\n      id-token: write\n      attestations: write\n',
-                      atestacion)
+        self.assertIn("    if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si' && "
+                      "github.event.repository.visibility == 'public'\n", atestacion)
+        self.assertRegex(atestacion, r'    permissions:\n      contents: read\n      id-token: write +#[^\n]+\n'
+                                     r'      attestations: write +#[^\n]+\n')
         self.assertNotIn('actions/checkout', atestacion)
         for nombre, trabajo in trabajos.items():
             if nombre != 'atestacion':
                 for permiso in ('id-token', 'attestations', 'attest-build-provenance'):
                     self.assertNotIn(permiso, trabajo, nombre)
-        self.assertIn('    permissions:\n      contents: read\n      packages: write\n', self.publicar)
+        self.assertRegex(self.publicar, r'    permissions:\n      contents: read\n      packages: write +#[^\n]+\n')
         self.assertIn('    permissions:\n      contents: read\n    outputs:\n', trabajos['seguridad'])
         # quien publica no lee el código del repositorio: solo las imágenes examinadas (el artefacto)
         self.assertNotIn('actions/checkout', self.publicar)
@@ -1241,8 +1253,10 @@ class Pipeline(SimpleTestCase):
             self.assertIn(f'      huella_{nombre}: ${{{{ steps.huellas.outputs.{nombre} }}}}\n', self.publicar)
             self.assertIn(f'      {nombre}: ${{{{ needs.seguridad.outputs.{nombre} }}}}\n', self.publicar)
             self.assertIn(f'      {nombre}: ${{{{ steps.nombre.outputs.{nombre} }}}}\n', trabajos['seguridad'])
-        # todo lo que sube, firma o etiqueta, solo en el trabajo que publica: en main, con PUBLICAR_IMAGENES=si
-        publicar = "if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si'"
+        # todo lo que sube, firma o etiqueta, solo en el trabajo que publica: en main, con PUBLICAR_IMAGENES=si, y nunca
+        # desde el examen de cada mes
+        publicar = ("if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si' && "
+                    "github.event_name != 'schedule'")
         self.assertIn(f'    {publicar}\n', self.publicar)
         self.assertIn('    needs: [sonar-check, seguridad]\n', self.publicar)
         for nombre, trabajo in trabajos.items():
@@ -1267,20 +1281,27 @@ class Pipeline(SimpleTestCase):
         self.assertIn('path: ${{ runner.temp }}/imagenes', artefacto)
         self.assertIn('if-no-files-found: error', artefacto)
 
-    def test_la_version_de_cada_lunes_no_pisa_la_del_commit(self):
-        """Las imágenes de cada lunes (el mismo commit, con los parches de la semana) llevan la semana detrás: la
-        etiqueta de una versión es siempre la imagen de su huella (imagenes.sha256)."""
-        self.assertIn("    - cron: '17 3 * * 1'", self.yml)
+    def test_la_version_hecha_a_mano_no_pisa_la_del_commit(self):
+        """Las imágenes que se rehacen a mano (Run workflow: el mismo commit, con los parches del día) llevan el día y
+        el número de la ejecución detrás, y las de una ejecución relanzada (Re-run), el intento: la etiqueta de una
+        versión es siempre la imagen de su huella (imagenes.sha256), aunque el mismo commit se reconstruya otro día o
+        dos veces el mismo día. La capa de los parches, la del día (PARCHES)."""
+        self.assertEqual(self.yml.count('build-args: PARCHES=${{ steps.nombre.outputs.parches }}'), 2)
         carpeta = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
         (carpeta / 'docker' / 'seguridad').mkdir(parents=True)
         shutil.copy(DOCKER / 'seguridad' / 'Dockerfile', carpeta / 'docker' / 'seguridad' / 'Dockerfile')
         trivy = re.search(r'(?m)^FROM (\S+) AS trivy$', (DOCKER / 'seguridad' / 'Dockerfile').read_text()).group(1)
-        for evento, version in (('push', r'abcdef1'), ('workflow_dispatch', r'abcdef1'),
-                                ('schedule', r'abcdef1-\d{4}-\d{2}')):
-            with self.subTest(evento):
+        vistas = set()
+        for evento, numero, intento, version in (
+                ('push', '57', '1', r'abcdef1'), ('push', '57', '', r'abcdef1'), ('push', '57', '2', r'abcdef1-r2'),
+                ('workflow_dispatch', '58', '1', r'abcdef1-\d{4}-\d{2}-\d{2}-e58'),
+                ('workflow_dispatch', '59', '1', r'abcdef1-\d{4}-\d{2}-\d{2}-e59'),
+                ('workflow_dispatch', '59', '3', r'abcdef1-\d{4}-\d{2}-\d{2}-e59-r3')):
+            with self.subTest(evento=evento, numero=numero, intento=intento):
                 (carpeta / 'salida').write_text('')
                 entorno = {**os.environ, 'GITHUB_SHA': 'abcdef1' + '0' * 33, 'GITHUB_EVENT_NAME': evento,
+                           'GITHUB_RUN_NUMBER': numero, 'GITHUB_RUN_ATTEMPT': intento,
                            'GITHUB_REPOSITORY': 'Ejemplo/Inventario', 'GITHUB_OUTPUT': str(carpeta / 'salida')}
                 r = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c',
                                     bloque_run(self.yml, 'Nombre y versión de las imágenes')],
@@ -1288,8 +1309,15 @@ class Pipeline(SimpleTestCase):
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 salida = dict(linea.split('=', 1) for linea in (carpeta / 'salida').read_text().splitlines())
                 self.assertRegex(salida['version'], rf'^{version}$')
+                self.assertRegex(salida['parches'], r'^\d{4}-\d{2}-\d{2}$')
+                if evento == 'workflow_dispatch':
+                    self.assertTrue(salida['version'].startswith(f'abcdef1-{salida["parches"]}-e{numero}'))
+                if intento != '':
+                    vistas.add(salida['version'])
                 self.assertEqual(salida['db'], 'ghcr.io/ejemplo/inventario/db')
                 self.assertEqual(salida['trivy'], trivy)
+        # cada ejecución y cada intento, su versión
+        self.assertEqual(len(vistas), 5)
 
     def test_latest_solo_al_final_y_por_la_huella_comprobada(self):
         """Se sube solo la versión; latest pasa a ella al final, por su huella (sin volver a subirla), después de la
@@ -1305,13 +1333,14 @@ class Pipeline(SimpleTestCase):
         self.assertNotIn('latest"', subir)
         self.assertNotIn('docker tag', subir)
         self.assertNotIn(':latest', bloque_run(self.yml, self.PASO))
-        self.assertEqual(self.yml.count(':latest"'), 2)        # el create y el inspect del último paso
+        self.assertEqual(self.publicar.count(':latest"'), 2)   # el create y el inspect del último paso
         carpeta = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
         (carpeta / 'bin').mkdir()
         docker = carpeta / 'bin' / 'docker'
         docker.write_text(DOCKER_DE_IMAGENES.replace('{python}', sys.executable))
         docker.chmod(0o755)
+        self.gh_de_mentira(carpeta)
         script = carpeta / 'latest.sh'
         script.write_text(bloque_run(self.yml, 'latest, a las imágenes comprobadas'))
         app, proxy, db = 'ghcr.io/ejemplo/inventario', 'ghcr.io/ejemplo/inventario/proxy', 'ghcr.io/ejemplo/inventario/db'
@@ -1324,7 +1353,8 @@ class Pipeline(SimpleTestCase):
                 entorno = {**os.environ, 'PATH': f'{carpeta / "bin"}:{os.environ["PATH"]}', 'APP': app, 'PROXY': proxy,
                            'DB': db, 'HUELLA_APP': huella('2'), 'HUELLA_PROXY': huella('4'), 'HUELLA_DB': huella('6'),
                            'SBOM': sbom, 'REGISTRO': str(carpeta / 'r'), 'IMAGENES': str(carpeta / 'imagenes.json'),
-                           'GITHUB_STEP_SUMMARY': str(carpeta / 'resumen')}
+                           'GITHUB_STEP_SUMMARY': str(carpeta / 'resumen'), 'GITHUB_REPOSITORY': 'ejemplo/inventario',
+                           'GITHUB_SHA': 'a' * 40, 'CABEZA': 'a' * 40, 'VERSION': 'aaaaaaa'}
                 r = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', str(script)],
                                    capture_output=True, text=True, env=entorno, cwd=carpeta)
                 self.assertEqual(r.returncode, sale, r.stdout + r.stderr)
@@ -1342,6 +1372,52 @@ class Pipeline(SimpleTestCase):
                 self.assertEqual(etiquetas, {f'{app}:latest': huella('2'), f'{proxy}:latest': huella('4'),
                                              f'{db}:latest': huella('6')})
                 self.assertEqual('Sin el SBOM' in (carpeta / 'resumen').read_text(), sbom != 'success')
+                self.assertIn('gh api repos/ejemplo/inventario/commits/main --jq .sha', llamadas)
+
+    @staticmethod
+    def gh_de_mentira(carpeta):
+        """gh en el PATH: apunta la llamada y contesta con el commit de main (CABEZA); sin CABEZA, falla."""
+        gh = carpeta / 'bin' / 'gh'
+        gh.write_text('#!/bin/sh\nprintf "gh %s\\n" "$*" >> "$REGISTRO"\n[ -n "$CABEZA" ] || exit 1\necho "$CABEZA"\n')
+        gh.chmod(0o755)
+
+    def test_una_ejecucion_vieja_no_se_lleva_latest_atras(self):
+        """Relanzada (Re-run) cuando main ya va por otro commit, publica su versión pero latest no se mueve (aviso en
+        el resumen); si no se puede saber el commit de main, falla sin mover latest."""
+        paso = self.pasos(self.publicar)[-1]
+        self.assertIn('GH_TOKEN: ${{ github.token }}', paso)
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        (carpeta / 'bin').mkdir()
+        docker = carpeta / 'bin' / 'docker'
+        docker.write_text(DOCKER_DE_IMAGENES.replace('{python}', sys.executable))
+        docker.chmod(0o755)
+        self.gh_de_mentira(carpeta)
+        script = carpeta / 'latest.sh'
+        script.write_text(bloque_run(self.yml, 'latest, a las imágenes comprobadas'))
+        app, proxy, db = 'ghcr.io/ejemplo/inventario', 'ghcr.io/ejemplo/inventario/proxy', 'ghcr.io/ejemplo/inventario/db'
+        for cabeza, sale in (('b' * 40, 0), ('', 1)):
+            with self.subTest(cabeza=cabeza):
+                latest = {f'{app}:latest': huella('7'), f'{proxy}:latest': huella('7'), f'{db}:latest': huella('7')}
+                (carpeta / 'imagenes.json').write_text(json.dumps({'create_da': '', 'etiquetas': dict(latest)}))
+                for f in ('resumen', 'r'):
+                    (carpeta / f).write_text('')
+                entorno = {**os.environ, 'PATH': f'{carpeta / "bin"}:{os.environ["PATH"]}', 'APP': app, 'PROXY': proxy,
+                           'DB': db, 'HUELLA_APP': huella('2'), 'HUELLA_PROXY': huella('4'), 'HUELLA_DB': huella('6'),
+                           'SBOM': 'success', 'REGISTRO': str(carpeta / 'r'),
+                           'IMAGENES': str(carpeta / 'imagenes.json'), 'GITHUB_STEP_SUMMARY': str(carpeta / 'resumen'),
+                           'GITHUB_REPOSITORY': 'ejemplo/inventario', 'GITHUB_SHA': 'a' * 40, 'CABEZA': cabeza,
+                           'VERSION': 'aaaaaaa'}
+                r = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', str(script)],
+                                   capture_output=True, text=True, env=entorno, cwd=carpeta)
+                self.assertEqual(r.returncode, sale, r.stdout + r.stderr)
+                llamadas = (carpeta / 'r').read_text().splitlines()
+                self.assertEqual(llamadas, ['gh api repos/ejemplo/inventario/commits/main --jq .sha'])
+                self.assertEqual(json.loads((carpeta / 'imagenes.json').read_text())['etiquetas'], latest)
+                if cabeza:
+                    self.assertIn(f'::warning::main ya va por el commit {cabeza}: la versión aaaaaaa se ha publicado, '
+                                  'pero latest no se mueve', r.stdout)
+                    self.assertIn('latest no se mueve', (carpeta / 'resumen').read_text())
 
     def lanza_paso(self, paso, carpeta, datos, **entorno):
         """Un paso de pipeline.yml con el docker de mentira (lo que sabe, en datos) y lo que pone GitHub."""
@@ -1440,6 +1516,280 @@ class Pipeline(SimpleTestCase):
                                    capture_output=True, text=True, env=entorno, cwd=carpeta)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
+
+
+FICHA = re.compile(r"\s*(==|!=|&&|\|\||\(|\)|'[^']*'|[\w.-]+)")
+
+
+def evalua(expresion, contexto):
+    """El if: de un trabajo de pipeline.yml, como lo evalúa GitHub: ==, != (las cadenas, sin distinguir mayúsculas),
+    &&, || y paréntesis, con cadenas entre comillas simples y las variables de contexto (la que no está, vacía). Sin
+    funciones: un trabajo no lleva always() ni success() en su if."""
+    fichas, pos = FICHA.findall(expresion), 0
+    if FICHA.sub('', expresion).strip():
+        raise ValueError(f'no sé leer «{expresion}»')
+
+    def termino():
+        nonlocal pos
+        ficha = fichas[pos]
+        pos += 1
+        if ficha == '(':
+            valor = o()
+            if fichas[pos] != ')':
+                raise ValueError(expresion)
+            pos += 1
+            return valor
+        if ficha.startswith("'"):
+            return ficha[1:-1]
+        if ficha in ('==', '!=', '&&', '||', ')') or '(' in ficha:
+            raise ValueError(expresion)
+        return contexto.get(ficha, '')
+
+    def comparacion():
+        nonlocal pos
+        izquierda = termino()
+        if pos < len(fichas) and fichas[pos] in ('==', '!='):
+            igual = fichas[pos] == '=='
+            pos += 1
+            return (str(izquierda).lower() == str(termino()).lower()) == igual
+        return bool(izquierda)
+
+    def y():
+        nonlocal pos
+        valor = comparacion()
+        while pos < len(fichas) and fichas[pos] == '&&':
+            pos += 1
+            valor = comparacion() and valor
+        return valor
+
+    def o():
+        nonlocal pos
+        valor = y()
+        while pos < len(fichas) and fichas[pos] == '||':
+            pos += 1
+            valor = y() or valor
+        return valor
+
+    resultado = o()
+    if pos != len(fichas):
+        raise ValueError(expresion)
+    return resultado
+
+
+@unittest.skipUnless(PIPELINE.is_file(), 'sin .github/')
+class Disparadores(SimpleTestCase):
+    """En GitHub solo gasta minutos lo que va a producción: los push a main y «Run workflow» (en main, publican) y, el
+    día 1 de cada mes, los exámenes de las imágenes publicadas. Las pull requests y las demás ramas se prueban en el PC
+    (docker/local/pipeline.sh). Cada trabajo, con su límite de tiempo; la atestación, solo en un repositorio público."""
+
+    def setUp(self):
+        self.yml = PIPELINE.read_text(encoding='utf-8')
+        self.trabajos = dict(re.findall(r'(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)',
+                                        self.yml.split('\njobs:\n', 1)[1]))
+        self.on = self.yml.split('\non:\n', 1)[1].split('\n\n', 1)[0]
+
+    def corren(self, evento, rama='main', publicar='si', visibilidad='private'):
+        """Los trabajos que corren con ese evento, en esa rama, con PUBLICAR_IMAGENES y la visibilidad del repositorio
+        (un trabajo con needs, solo si han corrido los que necesita)."""
+        contexto = {'github.event_name': evento, 'github.ref': f'refs/heads/{rama}', 'vars.PUBLICAR_IMAGENES': publicar,
+                    'github.event.repository.visibility': visibilidad}
+        corren = []
+        for nombre, texto in self.trabajos.items():
+            condicion = re.search(r'(?m)^    if: (.+)$', texto)
+            needs = re.search(r'(?m)^    needs: (?:\[([^\]]+)\]|(\S+))$', texto)
+            necesita = [n.strip() for n in (needs.group(1) or needs.group(2)).split(',')] if needs else []
+            if all(n in corren for n in necesita) and (not condicion or evalua(condicion.group(1), contexto)):
+                corren.append(nombre)
+        return corren
+
+    def test_el_evaluador(self):
+        contexto = {'a': 'x', 'b': 'Y'}
+        for expresion, valor in (("a == 'x'", True), ("a != 'x'", False), ("b == 'y'", True), ("c == ''", True),
+                                 ("a == 'x' && b == 'z'", False), ("a == 'z' || b == 'y'", True),
+                                 ("(a == 'z' || b == 'y') && c != ''", False), ("c", False), ("a", True)):
+            with self.subTest(expresion):
+                self.assertEqual(evalua(expresion, contexto), valor)
+        for mala in ("always()", "a == ", "a 'x'", "(a == 'x'"):
+            with self.subTest(mala), self.assertRaises((ValueError, IndexError)):
+                evalua(mala, contexto)
+
+    def test_solo_push_a_main_a_mano_y_cada_mes(self):
+        """Sin pull_request (ni pull_request_target): las pull requests, también las de Dependabot, no gastan minutos;
+        el push, solo el de main; y a mano."""
+        self.assertEqual(re.findall(r'(?m)^  ([\w-]+):', self.on), ['push', 'workflow_dispatch', 'schedule'])
+        self.assertIn('  push:\n    branches: [main]\n', self.on)
+        self.assertNotIn('pull_request', self.on)
+        self.assertNotIn('tags', self.on)
+
+    def test_ningun_push_se_salta_por_lo_que_cambia(self):
+        """Sin paths ni paths-ignore: todos los ficheros del repositorio entran en la batería o en los exámenes. Los de
+        texto (también docs/, los .md y .github/) los lee tests_generico.py (y gitleaks y semgrep, los de secretos); la
+        guía y el README, además, tests_guia.py, tests_bastionado.py y la tabla de variables de Compose; y lo que no es
+        texto son las capturas de la guía, que mira tests_guia.py (su tamaño, su ancho y que alguna página las use), y
+        el lock de npm, que revisa osv-scanner. Un push que solo cambie la guía puede romper la batería: si no la
+        pasara, el siguiente push a main no publicaría."""
+        self.assertNotIn('paths', self.on)
+        from nucleo.tests_generico import de_texto, ficheros
+        todos = [str(f) for f in ficheros()]
+        textos = {f for f in todos if de_texto(Path(f))}
+        for fichero in ('README.md', 'docs/contribuir.md', 'docs/bastionado.md', 'docs/guia/instalar.md',
+                        '.github/dependabot.yml', '.github/workflows/pipeline.yml', '.coveragerc'):
+            self.assertIn(fichero, textos)
+        capturas = [f for f in todos if re.fullmatch(r'docs/guia/img/[\w-]+\.png', f)]
+        self.assertTrue(capturas)
+        self.assertEqual(sorted(set(todos) - textos - set(capturas)), ['docker/vendor/package-lock.json'])
+
+    def test_el_cron_es_mensual_y_no_publica(self):
+        """El día 1 de cada mes (no cada lunes) y solo el trabajo de los exámenes de las imágenes publicadas: ni
+        pruebas, ni Sonar, ni construir, ni publicar."""
+        cron = re.search(r"(?m)^    - cron: '([^']+)'$", self.on).group(1).split()
+        self.assertEqual(len(cron), 5)
+        minuto, hora, dia, mes, semana = cron
+        self.assertTrue(minuto.isdigit() and hora.isdigit() and dia.isdigit() and 1 <= int(dia) <= 28, cron)
+        self.assertEqual((mes, semana), ('*', '*'))
+        for publicar in ('si', 'no'):
+            for visibilidad in ('private', 'public'):
+                with self.subTest(publicar=publicar, visibilidad=visibilidad):
+                    self.assertEqual(self.corren('schedule', publicar=publicar, visibilidad=visibilidad),
+                                     ['imagenes-publicadas'] if publicar == 'si' else [])
+        mensual = self.trabajos['imagenes-publicadas']
+        for nada in ('manage.py', 'coverage', 'sonarqube', 'build-push-action', 'docker push', 'imagetools',
+                     'docker save', 'packages: write', 'id-token', 'zap', 'name: imagenes'):
+            self.assertNotIn(nada, mensual)
+        self.assertRegex(mensual, r'    permissions:\n      contents: read\n      packages: read +#[^\n]+\n    steps:')
+        self.assertIn('informe_seguridad.py --carpeta informes/seguridad --solo trivy-app,trivy-proxy,trivy-db\n',
+                      mensual)
+        veredicto = mensual.split('      - name: Veredicto de las imágenes publicadas\n', 1)[1]
+        self.assertIn('if: always()', veredicto)
+        self.assertIn('exit 1', veredicto)
+        # el examen de cada mes va en su propio grupo: ni cancela un push a main ni lo cancela uno
+        self.assertEqual(self.concurrencia('imagenes-publicadas'), ('mensual-${{ github.ref }}', 'true'))
+
+    def concurrencia(self, trabajo):
+        """El grupo de concurrencia de un trabajo y si cancela el que está en marcha."""
+        bloque = re.search(r'(?m)^    concurrency:\n      group: (.+)\n      cancel-in-progress: (\w+)\n',
+                           self.trabajos[trabajo])
+        return bloque.groups() if bloque else None
+
+    def test_un_push_nuevo_no_deja_una_publicacion_a_medias(self):
+        """La concurrencia va en cada trabajo, no en el flujo: el push siguiente cancela las pruebas y los exámenes del
+        anterior (no gastan minutos en lo que ya no vale), pero no su publicación, que mueve latest imagen a imagen: la
+        siguiente espera a que acabe. La atestación, sin grupo: si fuera en el de publicar, al llegar dejaría fuera la
+        publicación que espera."""
+        self.assertNotRegex(self.yml, r'(?m)^concurrency:')
+        self.assertEqual(self.concurrencia('sonar-check'), ('pruebas-${{ github.ref }}', 'true'))
+        self.assertEqual(self.concurrencia('seguridad'), ('pruebas-${{ github.ref }}', 'true'))
+        self.assertEqual(self.concurrencia('publicar'), ('publicar-${{ github.ref }}', 'false'))
+        self.assertIsNone(self.concurrencia('atestacion'))
+        self.assertNotIn('concurrency:', self.trabajos['atestacion'])
+        # sonar-check y seguridad comparten grupo porque nunca corren a la vez en una ejecución
+        self.assertIn('    needs: sonar-check\n', self.trabajos['seguridad'])
+
+    @unittest.skipUnless(shutil.which('bash'), 'sin bash')
+    def test_el_examen_de_cada_mes_mira_las_latest_de_ghcr(self):
+        """El paso, con un docker y un examenes.sh de mentira: descarga las tres latest (el nombre del repositorio, en
+        minúsculas) y pasa Trivy a cada una con su nombre en el informe; la que no se descarga, sale en el aviso."""
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        (carpeta / 'bin').mkdir()
+        (carpeta / 'docker' / 'seguridad').mkdir(parents=True)
+        no_se_descarga = '[ "$*" != "pull --quiet ghcr.io/ejemplo/inventario/proxy:latest" ]'
+        for falso, sale in ((carpeta / 'bin' / 'docker', no_se_descarga),
+                            (carpeta / 'docker' / 'seguridad' / 'examenes.sh', 'true')):
+            falso.write_text(f'#!/bin/sh\nprintf "%s %s\\n" "$(basename "$0")" "$*" >> "$REGISTRO"\n{sale}\n')
+            falso.chmod(0o755)
+        script = carpeta / 'paso.sh'
+        script.write_text(bloque_run(self.yml, 'Fallos conocidos en las imágenes publicadas (Trivy)'))
+        entorno = {**os.environ, 'PATH': f'{carpeta / "bin"}:{os.environ["PATH"]}', 'REGISTRO': str(carpeta / 'r'),
+                   'GITHUB_REPOSITORY': 'Ejemplo/Inventario'}
+        r = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', str(script)], capture_output=True,
+                           text=True, env=entorno, cwd=carpeta)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        base = 'ghcr.io/ejemplo/inventario'
+        self.assertEqual((carpeta / 'r').read_text().splitlines(), [
+            f'docker pull --quiet {base}:latest', f'examenes.sh trivy-imagen app {base}:latest',
+            f'docker pull --quiet {base}/proxy:latest', f'examenes.sh trivy-imagen proxy {base}/proxy:latest',
+            f'docker pull --quiet {base}/db:latest', f'examenes.sh trivy-imagen db {base}/db:latest'])
+        self.assertIn(f'::error::No se ha podido descargar {base}/proxy:latest', r.stdout)
+
+    def test_publicar_exige_main_y_publicar_imagenes(self):
+        """Publica (y firma) solo un push a main o «Run workflow» en main, con PUBLICAR_IMAGENES=si y después de las
+        pruebas y los exámenes. «Run workflow» en otra rama no lanza nada: no gasta minutos (se prueba en el PC)."""
+        for evento in ('push', 'workflow_dispatch'):
+            for rama in ('main', 'otra', 'claude/una-rama', 'dependabot/pip/librerias'):
+                for publicar in ('si', 'no', ''):
+                    with self.subTest(evento=evento, rama=rama, publicar=publicar):
+                        corren = self.corren(evento, rama, publicar)
+                        if rama != 'main':
+                            self.assertEqual(corren, [])
+                            continue
+                        self.assertEqual(corren[:2], ['sonar-check', 'seguridad'])
+                        self.assertEqual('publicar' in corren, publicar == 'si')
+                        self.assertNotIn('imagenes-publicadas', corren)
+        # y en el trabajo seguridad, las imágenes para publicar (su artefacto), igual: main y PUBLICAR_IMAGENES=si
+        seguridad = self.trabajos['seguridad']
+        condicion = ("if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si' && "
+                     "steps.informe.outputs.codigo == '0'")
+        self.assertEqual(seguridad.count(condicion), 2)
+        self.assertEqual(seguridad.count('vars.PUBLICAR_IMAGENES'), 2)
+
+    def test_la_atestacion_solo_en_un_repositorio_publico(self):
+        """En uno privado (sin Enterprise Cloud) GitHub no las hace: no se lanza, sale «skipped», sin avisos; el resumen
+        de publicar lo dice y la huella vale igual."""
+        for visibilidad, con in (('private', False), ('internal', False), ('public', True), ('', False)):
+            with self.subTest(visibilidad):
+                corren = self.corren('push', visibilidad=visibilidad)
+                self.assertIn('publicar', corren)
+                self.assertEqual('atestacion' in corren, con)
+        self.assertNotIn('Enterprise', self.trabajos['atestacion'].split('    steps:\n', 1)[1])
+        huella = bloque_run(self.yml, 'Huella de las imágenes (en el resumen y en imagenes.sha256)')
+        self.assertIn('if [ "$VISIBILIDAD" = public ]; then', huella)
+        self.assertIn('VISIBILIDAD: ${{ github.event.repository.visibility }}', self.trabajos['publicar'])
+
+    def test_cada_trabajo_con_su_limite_de_tiempo(self):
+        """Sin timeout-minutes, un trabajo colgado gasta hasta 6 horas."""
+        self.assertEqual(len(self.trabajos), 5)
+        for nombre, texto in self.trabajos.items():
+            with self.subTest(nombre):
+                limite = re.search(r'(?m)^    timeout-minutes: (\d+)$', texto)
+                self.assertTrue(limite, nombre)
+                self.assertTrue(5 <= int(limite.group(1)) <= 45, limite.group(1))
+
+    def test_lo_que_dicen_los_documentos(self):
+        """Cuándo corre: en GitHub, solo lo que va a producción; en el PC, lo demás (y cómo probar una pull request)."""
+        readme = (RAIZ / 'README.md').read_text(encoding='utf-8').split('## Pipeline (GitHub Actions)', 1)[1]
+        readme = readme.split('\n## ', 1)[0]
+        for texto in ('En GitHub solo corre lo que va a producción', 'día 1 de cada mes', 'bash docker/local/pipeline.sh',
+                      '(docs/contribuir.md#probar-una-pull-request-o-una-rama)'):
+            self.assertIn(texto, readme)
+        contribuir = (RAIZ / 'docs' / 'contribuir.md').read_text(encoding='utf-8')
+        self.assertIn('\n## Probar una pull request o una rama\n', contribuir)
+        prueba = contribuir.split('\n## Probar una pull request o una rama\n', 1)[1].split('\n## ', 1)[0]
+        for orden in ('git fetch origin', 'git switch --detach origin/', 'bash docker/local/pipeline.sh'):
+            self.assertIn(orden, prueba)
+        for ruta in ('README.md', 'docs/contribuir.md', 'docs/guia/huella-de-las-imagenes.md',
+                     '.github/workflows/pipeline.yml', '.github/dependabot.yml', 'Dockerfile', 'docker/db/Dockerfile',
+                     'docker/local/pipeline.sh'):
+            texto = (RAIZ / ruta).read_text(encoding='utf-8')
+            for viejo in ('cada lunes', 'cada semana', 'Cada pull request pasa', 'interval: weekly'):
+                with self.subTest(ruta=ruta, viejo=viejo):
+                    self.assertNotIn(viejo, texto)
+        rc = (RAIZ / '.coveragerc').read_text(encoding='utf-8')
+        self.assertIn('\nconcurrency = multiprocessing, thread\nparallel = true\n', rc)
+        # [skip ci] vale en el título y en el cuerpo, y tiene otras formas; un squash lo trae de los commits que junta
+        ramas = contribuir.split('\n## Ramas y pull requests\n', 1)[1].split('\n## ', 1)[0]
+        for forma in ('[skip ci]', '[ci skip]', '[no ci]', '[skip actions]', '[actions skip]', 'skip-checks: true',
+                      'squash', "git log -1 --format=%B | grep -ciE"):
+            self.assertIn(forma, ramas)
+        # pipeline.sh no es todo el pipeline: lo que no hace, dicho; y se prueba la fusión, no la rama
+        for falta in ('Sonar', 'no ejecuta los cambios de `.github/workflows`', 'una costumbre, no un control'):
+            self.assertIn(falta, prueba)
+        self.assertIn('git merge --no-ff -m "Prueba de la fusión" origin/', prueba)
+        # «Run workflow» en otra rama ya no prueba nada en GitHub
+        for texto in (readme, contribuir, self.yml):
+            self.assertNotIn('también la prueba en GitHub', texto)
+            self.assertNotIn('pasa las pruebas y los exámenes pero no publica', texto)
+            self.assertNotIn('prueba y examina pero no publica', texto)
 
 
 # la imagen de Docker no lleva docker/ (.dockerignore): ahí no hay nada que comprobar

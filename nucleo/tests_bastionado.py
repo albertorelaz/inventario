@@ -144,6 +144,15 @@ class Genera(SimpleTestCase):
             with self.subTest(linea):
                 self.assertRegex(ssh, rf'(?m)^{linea}$')
 
+    def test_el_aviso_del_ssh_sin_tildes(self):
+        # el cliente ssh enseña el aviso (Banner) con escapes como «\303\251» si su terminal no está en UTF-8 (LANG=C,
+        # muchas consolas de Windows): solo ASCII, para que se lea en cualquier puesto
+        aviso = self.lee('/etc/ssh/bastionado-aviso.txt')
+        self.assertTrue(aviso.strip())
+        self.assertTrue(aviso.isascii(), aviso)
+        self.assertRegex(self.lee('/etc/ssh/sshd_config.d/01-bastionado.conf'),
+                         r'(?m)^Banner /etc/ssh/bastionado-aviso\.txt$')
+
     def test_sudo_siempre_con_contrasena(self):
         self.assertNotIn('NOPASSWD', self.lee('/etc/sudoers.d/90-bastionado'))
 
