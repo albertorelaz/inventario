@@ -4,7 +4,7 @@
 # aplicación; Dependabot avisa cuando sale otra versión, y cuando la reconstruyen (va fijada por su huella).
 # Como no es root, la clave del certificado tiene que poder leerla el grupo 101: lo preparan actualizar.sh (en el
 # servidor) y docker/local/arrancar.sh (en el PC).
-FROM nginxinc/nginx-unprivileged:1.30-alpine-slim@sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6
+FROM nginxinc/nginx-unprivileged:1.31-alpine-slim@sha256:a8cb0f33d51fa107c96fd2bd3a71aaf564ec131e9d2bdf8700944f0ed8b170d7
 USER root
 # Arreglos de seguridad publicados después de la imagen base (Trivy no deja subir la imagen sin ellos). La imagen
 # oficial tarda en rehacerse: nginx 1.30.7 salió el 18/11/2026 con 4 fallos críticos arreglados y la etiqueta
