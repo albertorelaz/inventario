@@ -1,0 +1,256 @@
+from django import forms
+from django.core.exceptions import ValidationError
+from django.utils.text import capfirst
+
+from escaner.snmp.cliente import CLAVE_MINIMA, Credenciales, ErrorSNMP
+from maquinas.formularios import MaquinaFormulario
+from nucleo.formularios import FormularioBase
+
+from . import cifrado
+from .models import DETECTADOS, MAS_ADELANTE, SECRETOS, VERSION_SNMP, EquipoDescubierto, PerfilAcceso, TipoPerfil
+
+# el campo del formulario de cada secreto: no se llaman como los del modelo, para que no salgan en su plantilla ni en
+# lo exportado (que se sacan de los campos del formulario que son del modelo)
+CAMPO_SECRETO = {s: f'nueva_{s}' for s in SECRETOS}
+# de qué campo es cada error de Credenciales.comprueba() (escaner/snmp/cliente.py), por lo que dice
+DONDE_VA = (('comunidad', CAMPO_SECRETO['comunidad']), ('usuario', 'usuario'), ('sin autenticación', 'cifrado'),
+            ('clave de autenticación', CAMPO_SECRETO['clave_autenticacion']),
+            ('clave de cifrado', CAMPO_SECRETO['clave_cifrado']))
+SOLO_SE_ESCRIBE = 'Solo se escribe: no se vuelve a enseñar. Al editar, vacía = se queda la que había.'
+
+
+class TiposMasAdelante(forms.Select):
+    """El desplegable del tipo, con los que llegarán más adelante a la vista pero sin poder elegirlos."""
+
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        opcion = super().create_option(name, value, label, selected, index, subindex=subindex, attrs=attrs)
+        if value in MAS_ADELANTE:
+            opcion['attrs']['disabled'] = True
+            opcion['label'] = f'{label} (más adelante)'
+        return opcion
+
+
+def _secreto(etiqueta, ayuda):
+    """Un campo de contraseña: no enseña lo guardado ni, si el formulario vuelve con errores, lo escrito."""
+    return forms.CharField(label=etiqueta, required=False, strip=False, max_length=200, help_text=ayuda,
+                           widget=forms.PasswordInput(render_value=False, attrs={'autocomplete': 'new-password'}))
+
+
+class PerfilAccesoFormulario(FormularioBase):
+    nueva_comunidad = _secreto('comunidad', f'SNMP v2c. {SOLO_SE_ESCRIBE}')
+    nueva_clave_autenticacion = _secreto('clave de autenticación',
+                                         f'Al menos {CLAVE_MINIMA} caracteres. {SOLO_SE_ESCRIBE}')
+    nueva_clave_cifrado = _secreto('clave de cifrado', f'Al menos {CLAVE_MINIMA} caracteres. {SOLO_SE_ESCRIBE}')
+
+    GRUPOS = [
+        ('Perfil', ['nombre', 'tipo', 'puerto', 'espera', 'reintentos']),
+        ('SNMP v2c', [CAMPO_SECRETO['comunidad']], TipoPerfil.SNMP_V2C),
+        ('SNMP v3', ['usuario', 'autenticacion', CAMPO_SECRETO['clave_autenticacion'], 'cifrado',
+                     CAMPO_SECRETO['clave_cifrado']], TipoPerfil.SNMP_V3),
+        ('Comentarios', ['comentarios']),
+    ]
+
+    class Meta:
+        model = PerfilAcceso
+        fields = ['nombre', 'tipo', 'usuario', 'autenticacion', 'cifrado', 'puerto', 'espera', 'reintentos',
+                  'comentarios']
+        widgets = {'tipo': TiposMasAdelante}
+
+    def clean(self):
+        datos = super().clean()
+        motivo = cifrado.problema()
+        if motivo:
+            raise ValidationError(motivo)       # sin la clave del .env no se guarda nada
+        tipo = datos.get('tipo')
+        if tipo not in VERSION_SNMP:
+            return datos                        # un tipo de más adelante: lo dice el modelo
+        perfil = PerfilAcceso(tipo=tipo, autenticacion=datos.get('autenticacion') or '',
+                              cifrado=datos.get('cifrado') or '')
+        valores = {}
+        for secreto, campo in CAMPO_SECRETO.items():
+            valores[secreto] = self._valor(secreto, campo, datos) if perfil.usa(secreto) else ''
+        if any(v is None for v in valores.values()):
+            return datos                        # el error ya está en su campo
+        try:
+            Credenciales(version=VERSION_SNMP[tipo], comunidad=valores['comunidad'], usuario=datos.get('usuario') or '',
+                         auth=perfil.autenticacion, auth_clave=valores['clave_autenticacion'], priv=perfil.cifrado,
+                         priv_clave=valores['clave_cifrado']).comprueba()
+        except ErrorSNMP as e:
+            # sus mensajes no llevan nunca la clave (escaner/snmp/cliente.py)
+            texto = str(e)
+            campo = next((c for que, c in DONDE_VA if que in texto), None)
+            self.add_error(campo, f'{capfirst(texto)}.')
+        return datos
+
+    def _valor(self, secreto, campo, datos):
+        """El secreto con el que va a quedar el perfil: lo escrito o, si se deja vacío, lo que ya tenía. None (con el
+        error en su campo) si lo que tenía no se puede leer con la clave del .env: hay que volver a escribirlo."""
+        escrito = datos.get(campo) or ''
+        if escrito or not getattr(self.instance, secreto):
+            return escrito
+        try:
+            return self.instance.lee(secreto)
+        except (cifrado.SinClave, cifrado.NoSeDescifra):
+            self.add_error(campo, 'La que había no se puede leer con la clave de cifrado del servidor (se guardó con '
+                                  'otra): escríbela otra vez.')
+            return None
+
+    def save(self, commit=True):
+        perfil = super().save(commit=False)
+        for secreto, campo in CAMPO_SECRETO.items():
+            escrito = self.cleaned_data.get(campo)
+            if escrito and perfil.usa(secreto):
+                perfil.pon(secreto, escrito)
+        if commit:
+            perfil.save()
+            self._save_m2m()
+        return perfil
+
+
+LO_RELLENA = 'Lo rellena el descubrimiento.'
+
+
+class EquipoDescubiertoFormulario(FormularioBase):
+    """Lo detectado, para corregirlo. Lo de la revisión (estado, motivo, máquina, quién y cuándo) y cuándo se vio
+    no salen: los ponen el descubrimiento y los botones de su ficha. La IP solo ofrece las que no son de ninguna máquina
+    (y la que ya tiene)."""
+
+    class Meta:
+        model = EquipoDescubierto
+        fields = ['mac', 'ip', *DETECTADOS, 'comentarios']
+
+    def __init__(self, *args, **kwargs):
+        from django.db.models import Q
+
+        from red.models import DireccionIP
+        super().__init__(*args, **kwargs)
+        for nombre in ('mac', 'ip', *DETECTADOS):
+            campo = self.fields[nombre]
+            campo.help_text = f'{campo.help_text} {LO_RELLENA}'.strip()
+        self.fields['ip'].queryset = (DireccionIP.objects.filter(Q(maquina__isnull=True) | Q(pk=self.instance.ip_id))
+                                      .select_related('vrf'))
+        self.fields['ip'].error_messages['invalid_choice'] = ('Esa IP no se puede elegir: es de una máquina (asócialo '
+                                                              'a ella) o no existe.')
+
+
+# ---------------------------------------------------------------------------------------------- revisar
+def _con_el_modelo_nuevo(grupos):
+    """Los bloques del formulario de máquina, con el fabricante y el modelo nuevos detrás del «Modelo»."""
+    salida = []
+    for titulo, campos, *resto in grupos:
+        if 'modelo' in campos:
+            n = campos.index('modelo') + 1
+            campos = [*campos[:n], 'fabricante_nuevo', 'modelo_nuevo', *campos[n:]]
+        salida.append((titulo, campos, *resto))
+    return salida
+
+
+class DarDeAltaFormulario(MaquinaFormulario):
+    """
+    El formulario de la máquina nueva, relleno con lo detectado (revision.iniciales_del_alta). Si el modelo no está
+    en el catálogo, se escriben su fabricante y su modelo y se crean al guardar (con aviso, como en la importación:
+    piden crear fabricantes y modelos). En una virtual no se crean (no llevan modelo).
+    """
+    fabricante_nuevo = forms.CharField(label='fabricante del modelo nuevo', required=False, max_length=100,
+                                       help_text='Si el modelo no está en el catálogo. Si tampoco está el fabricante, '
+                                                 'se crea al guardar.')
+    modelo_nuevo = forms.CharField(label='modelo nuevo', required=False, max_length=100,
+                                   help_text='Si no está en el catálogo (el desplegable «Modelo» vacío): se crea al '
+                                             'guardar, con su fabricante.')
+
+    GRUPOS = _con_el_modelo_nuevo(MaquinaFormulario.GRUPOS)
+
+    def __init__(self, *args, usuario=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.usuario = usuario
+        self.nuevo = None                   # importacion.reglas.Nuevo: lo que se crea al guardar
+        self.modelo_del_catalogo = None     # el modelo escrito, que sí estaba en el catálogo
+        self.avisos = []
+
+    def clean(self):
+        from importacion.reglas import Nuevo
+        from maquinas.models import Fabricante, Modelo
+        datos = super().clean()
+        fab = ' '.join((datos.get('fabricante_nuevo') or '').split())
+        mod = ' '.join((datos.get('modelo_nuevo') or '').split())
+        if datos.get('modelo') or datos.get('tipo') != 'fisica' or not (fab or mod):
+            return datos
+        if not fab:
+            self.add_error('fabricante_nuevo', 'Falta: el modelo va con su fabricante.')
+            return datos
+        if not mod:
+            self.avisos.append(f'«{fab}» sin modelo: el fabricante no se guarda (en el inventario va con el modelo).')
+            return datos
+        fabricante = Fabricante.objects.filter(nombre__iexact=fab).first()
+        modelo = Modelo.objects.filter(fabricante=fabricante, nombre__iexact=mod).first() if fabricante else None
+        if modelo is not None:
+            self.modelo_del_catalogo = modelo
+            return datos
+        texto = f'{fabricante.nombre if fabricante else fab} {mod}'
+        if self.usuario is not None:
+            if not self.usuario.has_perm('maquinas.add_modelo'):
+                self.add_error('modelo_nuevo', f'No tienes permiso para crear el modelo «{texto}»: elige uno del '
+                                               f'catálogo o déjalo vacío.')
+            elif fabricante is None and not self.usuario.has_perm('maquinas.add_fabricante'):
+                self.add_error('fabricante_nuevo', f'No tienes permiso para crear el fabricante «{fab}».')
+        self.nuevo = Nuevo(fabricante.nombre if fabricante else fab, mod)
+        return datos
+
+
+class AsociarFormulario(forms.Form):
+    """La máquina que ya existe a la que se asocia."""
+    maquina = forms.ModelChoiceField(label='máquina', queryset=None,
+                                     help_text='Se propone la que ya tiene su MAC; si no, la de su mismo nº de serie; '
+                                               'y si no, la que se llama como él.')
+
+    def __init__(self, *args, **kwargs):
+        from maquinas.models import Maquina
+        super().__init__(*args, **kwargs)
+        self.fields['maquina'].queryset = Maquina.objects.order_by('nombre', 'pk')
+
+
+class IgnorarFormulario(forms.Form):
+    """Ignorar pide el motivo: es lo que verá quien lo revise después."""
+    motivo = forms.CharField(label='motivo', max_length=300,
+                             help_text='Por ejemplo, «Móvil de un invitado» o «Equipo de pruebas del proveedor».',
+                             error_messages={'required': 'Di por qué se ignora: es lo que verá quien lo revise '
+                                                        'después.'})
+
+
+# ---------------------------------------------------------------------------------------------- probar un perfil
+class ProbarFormulario(forms.Form):
+    """
+    El equipo que se lee al probar un perfil (probar.py). Mientras las máquinas no tengan su perfil de acceso, se
+    escribe su IP o su nombre; cuando lo tengan (maquinas, las de ese perfil), solo se elige una de ellas.
+    """
+
+    def __init__(self, *args, maquinas=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.con_maquinas = maquinas is not None
+        if self.con_maquinas:
+            self.fields['maquina'] = forms.ModelChoiceField(
+                label='máquina', queryset=maquinas, help_text='Solo las que se leen con este perfil.',
+                error_messages={'invalid_choice': 'Esa máquina no se lee con este perfil.'})
+        else:
+            self.fields['equipo'] = forms.CharField(
+                label='equipo', max_length=253,
+                help_text='Su IP o su nombre: se le mandan la comunidad o las claves del perfil para leerlo.')
+
+    def clean_equipo(self):
+        from .probar import DestinoNoValido, es_equipo, ip_del_destino
+        texto = self.cleaned_data['equipo'].strip()
+        if not es_equipo(texto):
+            raise ValidationError('Escribe una IP (192.0.2.1) o un nombre de equipo (sw-planta1.example.org).')
+        try:
+            self.ip = ip_del_destino(texto)
+        except DestinoNoValido as e:
+            raise ValidationError(str(e)) from None
+        return texto
+
+    def donde(self):
+        """(equipo que se lee, con la espera corta propia, IP en la que se lee o None): la máquina elegida, en su IP
+        principal o por su nombre, o lo escrito, en la IP que se comprobó al validarlo."""
+        from .probar import donde
+        if self.con_maquinas:
+            return donde(self.cleaned_data['maquina']), True, None
+        return self.cleaned_data['equipo'], False, self.ip

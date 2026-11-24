@@ -1,0 +1,10 @@
+# sudo en el servidor del inventario (lo pone aplica_bastionado.sh): siempre con la contraseña de cada uno, en un
+# terminal propio y con cada orden apuntada (también en auditd y en el syslog interno)
+Defaults	use_pty
+Defaults	logfile="/var/log/sudo.log"
+Defaults	log_year
+Defaults	timestamp_timeout=5
+Defaults	passwd_tries=3
+Defaults	!visiblepw
+Defaults	env_reset
+@REGLA@

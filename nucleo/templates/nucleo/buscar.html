@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+
+{% block contenido %}
+{% if not q %}
+  <div class="empty">
+    <p class="empty-title">Escribe arriba lo que buscas</p>
+    <p class="empty-subtitle text-secondary">Una IP o su principio (10.20.0.), una MAC escrita como quieras, un trozo del nombre de una máquina, un segmento...</p>
+  </div>
+{% elif not grupos %}
+  <div class="empty">
+    <p class="empty-title">No hay nada que coincida con «{{ q }}»</p>
+    <p class="empty-subtitle text-secondary">Prueba con un trozo del nombre, de la IP o de la MAC.</p>
+  </div>
+{% else %}
+  <p class="text-secondary">{{ total }} resultado{{ total|pluralize }}.</p>
+  <div class="row row-cards">
+    {% for g in grupos %}
+      <div class="col-lg-6">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title"><i class="ti {{ g.icono }} me-1" aria-hidden="true"></i>{{ g.titulo }}</h3>
+            <div class="card-actions text-secondary small">{{ g.filas|length }}{% if g.mas %} o más{% endif %}</div>
+          </div>
+          <div class="list-group list-group-flush">
+            {% for f in g.filas %}
+              <a href="{{ f.url }}" class="list-group-item list-group-item-action">
+                <div class="d-flex align-items-center gap-2"><b>{{ f.icono }}{{ f.texto }}</b> {{ f.estado }}</div>
+                {% if f.detalle %}<div class="text-secondary small">{{ f.detalle }}</div>{% endif %}
+              </a>
+            {% endfor %}
+          </div>
+          {% if g.mas and g.url_lista %}
+            <div class="card-footer"><a href="{{ g.url_lista }}?q={{ q|urlencode }}">Ver todos en la lista</a></div>
+          {% endif %}
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+{% endif %}
+{% endblock %}

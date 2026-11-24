@@ -1,0 +1,74 @@
+{% extends 'base.html' %}
+{# Probar un perfil de acceso: lee un equipo con él y enseña lo que lee, sin guardar nada #}
+
+{% block migas %}
+  <div class="page-pretitle"><a href="{{ url_lista }}" class="text-reset">{{ meta.verbose_name_plural|capfirst }}</a></div>
+{% endblock %}
+
+{% block contenido %}
+{% if sin_clave %}
+  <div class="alert alert-warning" role="alert">{{ sin_clave }}</div>
+{% elif aviso_claves %}
+  <div class="alert alert-danger" role="alert">{{ aviso_claves }}</div>
+{% endif %}
+
+<div class="row row-cards">
+  <div class="col-lg-6">
+    <form method="post" novalidate class="inv-formulario">
+      {% csrf_token %}
+      {% if form.non_field_errors %}
+        <div class="alert alert-danger" role="alert">{% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}</div>
+      {% endif %}
+      <div class="card mb-3">
+        <div class="card-body">
+          <p class="text-secondary">
+            Lee el equipo por {{ object.get_tipo_display }} con este perfil y enseña su nombre, su fabricante, su modelo,
+            su nº de serie y cuántos puertos tiene. No guarda nada ni escribe en el equipo.
+            {% if con_maquinas %}
+              Solo las máquinas que se leen con este perfil, con una espera de {{ espera_corta }} s y
+              {{ reintentos_cortos }} reintento{{ reintentos_cortos|pluralize }}.
+            {% else %}
+              Con la espera ({{ object.espera }} s) y los reintentos ({{ object.reintentos }}) del perfil.
+            {% endif %}
+          </p>
+          {% if aviso_espera %}<div class="alert alert-warning" role="alert">{{ aviso_espera }}</div>{% endif %}
+          {% if con_maquinas and not form.maquina.field.queryset.exists %}
+            <p class="text-secondary">Ninguna máquina se lee todavía con este perfil.</p>
+          {% endif %}
+          {% for c in form %}
+            <div class="mb-3">{% include 'nucleo/inc/campo.html' with campo=c %}</div>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="d-flex gap-2 justify-content-end mb-4">
+        <a href="{{ volver }}" class="btn btn-link">Volver al perfil</a>
+        <button type="submit" class="btn btn-primary"><i class="ti ti-plug-connected" aria-hidden="true"></i> Probar</button>
+      </div>
+    </form>
+  </div>
+  <div class="col-lg-6">
+    {% if resultado %}
+      <div class="card mb-3">
+        <div class="card-header"><h3 class="card-title">Lo leído de {{ resultado.equipo }}</h3></div>
+        <div class="card-body">
+          {% if resultado.error %}
+            <div class="alert alert-danger mb-0" role="alert">{{ resultado.error }}</div>
+          {% else %}
+            <dl class="row mb-0">
+              <dt class="col-5">Nombre</dt><dd class="col-7">{{ resultado.nombre|default:'—' }}</dd>
+              <dt class="col-5">Descripción</dt><dd class="col-7">{{ resultado.descripcion|default:'—' }}</dd>
+              <dt class="col-5">Fabricante</dt><dd class="col-7">{{ resultado.fabricante|default:'—' }}</dd>
+              <dt class="col-5">Modelo</dt><dd class="col-7">{{ resultado.modelo|default:'—' }}</dd>
+              <dt class="col-5">Nº de serie</dt><dd class="col-7">{{ resultado.num_serie|default:'—' }}</dd>
+              <dt class="col-5">Versión</dt><dd class="col-7">{{ resultado.version|default:'—' }}</dd>
+              <dt class="col-5">Puertos</dt><dd class="col-7">{{ resultado.puertos }}</dd>
+            </dl>
+            {% for aviso in resultado.avisos %}<div class="text-warning small mt-2">{{ aviso }}</div>{% endfor %}
+            <div class="text-secondary small mt-3">Responde: el perfil vale para este equipo. No se ha guardado nada.</div>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

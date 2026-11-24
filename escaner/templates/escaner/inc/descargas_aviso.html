@@ -1,0 +1,3 @@
+{% for e in exportaciones %}{% if e.aviso %}
+<div class="alert alert-warning">Exportar «{{ e.titulo }}»: {{ e.aviso }}</div>
+{% endif %}{% endfor %}

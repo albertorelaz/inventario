@@ -1,0 +1,8 @@
+# Si una parte del bastionado no arranca (el cortafuegos, la guarda de capa 2), lo apunta como crítico en el registro
+# del sistema, que va al syslog interno: «bastionado: FALLO ...». Lo pone aplica_bastionado.sh.
+[Unit]
+Description=Aviso de que %i no ha arrancado
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger -p auth.crit -t bastionado "FALLO: %i no ha arrancado; el servidor puede estar sin cortafuegos (systemctl status %i)"

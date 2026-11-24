@@ -1,0 +1,84 @@
+{% extends 'base.html' %}
+{% load inventario %}
+
+{% block subtitulo %}<div class="text-secondary mt-1">Todo lo que ha cambiado en el inventario. Lo apunta la propia base de datos: también lo que hacen el escáner y los scripts.</div>{% endblock %}
+
+{% block acciones %}
+  <div class="dropdown">
+    <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+      <i class="ti ti-table-export" aria-hidden="true"></i> Exportar
+    </button>
+    <div class="dropdown-menu dropdown-menu-end">
+      <h6 class="dropdown-header">Los cambios, con estos filtros (una fila por dato)</h6>
+      <a class="dropdown-item" href="{{ url_exportar }}formato=xlsx"><i class="ti ti-file-spreadsheet dropdown-item-icon" aria-hidden="true"></i> Excel</a>
+      <a class="dropdown-item" href="{{ url_exportar }}formato=csv"><i class="ti ti-file-text dropdown-item-icon" aria-hidden="true"></i> CSV</a>
+      <div class="dropdown-divider"></div>
+      <h6 class="dropdown-header">Las notas, con estos filtros</h6>
+      <a class="dropdown-item" href="{{ url_notas }}formato=xlsx"><i class="ti ti-file-spreadsheet dropdown-item-icon" aria-hidden="true"></i> Excel</a>
+      <a class="dropdown-item" href="{{ url_notas }}formato=csv"><i class="ti ti-file-text dropdown-item-icon" aria-hidden="true"></i> CSV</a>
+    </div>
+  </div>
+{% endblock %}
+
+{% block contenido %}
+{% if aviso_tope %}<div class="alert alert-warning">Cambios: {{ aviso_tope }}</div>{% endif %}
+{% if aviso_tope_notas %}<div class="alert alert-warning">Notas: {{ aviso_tope_notas }}</div>{% endif %}
+<div class="card">
+  <div class="card-body border-bottom py-3">
+    <form method="get" class="inv-filtros">
+      <div class="inv-filtro">
+        <label for="f-autor">Quién</label>
+        <select name="autor" id="f-autor" class="form-select" data-inv-envia>
+          <option value="">Todos</option>
+          {% for valor, texto in autores %}<option value="{{ valor }}"{% if valor == autor %} selected{% endif %}>{{ texto }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="inv-filtro">
+        <label for="f-tipo">Qué</label>
+        <select name="tipo" id="f-tipo" class="form-select" data-inv-envia>
+          <option value="">Todo</option>
+          {% for valor, texto in tipos %}<option value="{{ valor }}"{% if valor == tipo %} selected{% endif %}>{{ texto }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="inv-filtro">
+        <label for="f-dias">Cuándo</label>
+        <select name="dias" id="f-dias" class="form-select" data-inv-envia>
+          {% for d, texto in opciones_dias %}
+            <option value="{{ d }}"{% if d == dias %} selected{% endif %}>{{ texto }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <noscript><button class="btn">Filtrar</button></noscript>
+    </form>
+  </div>
+  {% if filas %}
+    <div class="text-secondary small px-3 pt-2">{{ total }} cambio{{ total|pluralize }}{% if total > en_pagina %} (se enseñan los {{ en_pagina }} más recientes){% endif %}</div>
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table table-hover">
+        <thead><tr><th>Cuándo</th><th>Quién</th><th>Qué</th><th>Objeto</th><th>Motivo</th></tr></thead>
+        <tbody>
+          {% for f in filas %}
+            <tr>
+              <td class="text-nowrap">{{ f.cuando|date:"d/m/Y H:i" }}<div class="text-secondary small">{{ f.cuando|hace }}</div></td>
+              <td>{{ f.quien }}</td>
+              <td class="text-nowrap">
+                {% if f.accion == 'insert' %}<span class="badge bg-green-lt">Alta</span>{% elif f.accion == 'delete' %}<span class="badge bg-red-lt">Baja</span>{% else %}<span class="badge bg-azure-lt">Cambio</span>{% endif %}
+                <span class="text-secondary small">{{ f.tipo }}</span>
+              </td>
+              <td>
+                <span class="text-nowrap">{% if f.url %}<a href="{{ f.url }}">{{ f.nombre }}</a> · <a href="{{ f.url_historial }}" class="small">historial</a>{% else %}{{ f.nombre }}{% endif %}</span>
+                {% for n in f.notas %}
+                  <div class="small mt-1 inv-nota"><span class="badge bg-{{ n.color }}-lt">Nota · {{ n.get_tipo_display }}</span> {{ n.texto|linebreaksbr }} <span class="text-secondary">— {{ n.autor|default:"Sistema" }}, {{ n.creado|date:"d/m/Y H:i" }}</span></div>
+                {% endfor %}
+              </td>
+              <td class="small">{% if f.url_importacion %}<a href="{{ f.url_importacion }}">{{ f.motivo }}</a>{% else %}{{ f.motivo }}{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="card-body text-secondary">No hay cambios con estos filtros.</div>
+  {% endif %}
+</div>
+{% endblock %}

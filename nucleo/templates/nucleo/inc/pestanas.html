@@ -1,0 +1,11 @@
+<nav class="inv-pestanas mt-3" aria-label="Pestañas de la ficha">
+  <ul class="nav nav-underline">
+    {% for p in pestanas %}
+      <li class="nav-item">
+        <a href="{{ p.url }}" class="nav-link{% if p.activa %} active{% endif %}"{% if p.activa %} aria-current="page"{% endif %}>
+          {{ p.texto }}{% if p.n is not None %} <span class="badge bg-secondary-lt ms-1">{{ p.n }}</span>{% endif %}
+        </a>
+      </li>
+    {% endfor %}
+  </ul>
+</nav>

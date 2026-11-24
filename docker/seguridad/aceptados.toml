@@ -1,0 +1,95 @@
+# Lo aceptado de los exámenes de seguridad (docker/seguridad/informe_seguridad.py): hallazgos revisados que no se
+# arreglan, cada uno con su motivo. Salen en el informe como «aceptados», con ese motivo, y no paran el pipeline.
+# Cada [[aceptado]]: examen (el de informe_seguridad.EXAMENES), regla (la de la herramienta; admite *), y si hace
+# falta fichero o paquete (admiten *), y el motivo. Lo que no está aquí y es de severidad crítica o alta, para.
+# Además, en las imágenes (Trivy) lo que aún no tiene arreglo publicado se cuenta pero no para (no se puede arreglar):
+# se vuelve a mirar en cada ejecución.
+
+# --- imágenes: comprobaciones de salud
+[[aceptado]]
+examen = "checkov"
+regla = "CKV_DOCKER_2"
+motivo = "La salud se comprueba en docker/servidor/compose.yaml (db y web), no en la imagen: la de la aplicación corre también como descubrimiento, que no tiene web; y si nginx o PostgreSQL se paran, Docker los vuelve a arrancar (restart: unless-stopped)."
+
+[[aceptado]]
+examen = "trivy-config"
+regla = "DS-0026"
+motivo = "La salud se comprueba en docker/servidor/compose.yaml (db y web), no en la imagen (lo mismo que CKV_DOCKER_2 de checkov)."
+
+# --- bandit: revisados a mano en el examen de código (sast), ninguno explotable
+[[aceptado]]
+examen = "bandit"
+regla = "B608"
+fichero = "importacion/sobrescribir.py"
+motivo = "SQL con los nombres de las tablas y columnas de los propios modelos (_meta), entre comillas de PostgreSQL (q()): nada que escriba un usuario."
+
+[[aceptado]]
+examen = "bandit"
+regla = "B610"
+fichero = "importacion/exportar.py"
+motivo = "No es QuerySet.extra() de Django sino un método propio que se llama extra (los campos personalizados de la exportación)."
+
+[[aceptado]]
+examen = "bandit"
+regla = "B104"
+fichero = "escaner/escucha.py"
+motivo = "No abre ningún puerto: compara la IP de origen de una trama ARP con 0.0.0.0 (los equipos que aún no tienen IP)."
+
+[[aceptado]]
+examen = "bandit"
+regla = "B703"
+fichero = "nucleo/iconos.py"
+motivo = "mark_safe de un dibujo SVG fijo del propio módulo (los iconos), sin nada que venga de un usuario; el resto va por format_html."
+
+[[aceptado]]
+examen = "bandit"
+regla = "B308"
+fichero = "nucleo/iconos.py"
+motivo = "El mismo mark_safe del SVG fijo de los iconos (ver B703)."
+
+# --- semgrep: falsos positivos revisados
+[[aceptado]]
+examen = "semgrep"
+regla = "django-no-csrf-token"
+motivo = "Falso positivo: esos formularios llevan {% csrf_token %} en la línea siguiente (semgrep no entiende del todo las plantillas de Django), y CsrfViewMiddleware rechaza cualquier POST sin él (nucleo/tests_seguridad.py lo prueba en todos)."
+
+[[aceptado]]
+examen = "semgrep"
+regla = "request-host-used"
+fichero = "docker/proxy/nginx.conf"
+motivo = "Las redirecciones a https:// del mismo nombre que ha pedido el navegador (también desde 8443 y 8444): solo afectan a quien manda la petición, no hay caché compartida que se pueda envenenar, y la aplicación rechaza cualquier nombre que no esté en INVENTARIO_HOSTS."
+
+[[aceptado]]
+examen = "semgrep"
+regla = "missing-ssl-version"
+fichero = "docker/proxy/nginx.conf"
+motivo = "Falso positivo: ssl_protocols TLSv1.2 TLSv1.3 está una vez, fuera de los server (vale para todos: nucleo/tests_seguridad_proxy.py lo comprueba)."
+
+# --- hadolint y shellcheck
+[[aceptado]]
+examen = "hadolint"
+regla = "DL3008"
+motivo = "No se fija la versión de cada paquete de Debian: así entran siempre sus parches de seguridad (apt-get upgrade, cada semana); la base va fijada por su huella y Trivy revisa lo que queda en la imagen."
+
+[[aceptado]]
+examen = "shellcheck"
+regla = "SC2174"
+fichero = "docker/servidor/actualizar.sh"
+motivo = "COPIAS es /root/backups: la carpeta de arriba (/root) ya existe, así que -m 700 se aplica a la única que se crea."
+
+# --- OWASP ZAP (la aplicación arrancada)
+[[aceptado]]
+examen = "zap"
+regla = "10055 CSP: style-src unsafe-inline"
+motivo = "Los estilos escritos en la página (los colores de las etiquetas y del mapa de ocupación, en atributos style): un estilo no ejecuta código. Los scripts sí están cerrados: script-src 'self', sin nada en línea (nucleo/tests_seguridad_cabeceras.py)."
+
+[[aceptado]]
+examen = "zap"
+regla = "10035"
+motivo = "HSTS se activa con INVENTARIO_HSTS_SEGUNDOS cuando el certificado sea el de la CA de la organización (docs/guia/instalar.md); con uno autofirmado, como el de este examen, no serviría de nada (el navegador no hace caso de HSTS si el certificado da error)."
+
+[[aceptado]]
+examen = "zap"
+regla = "10096"
+fichero = "*/static/vendor/*"
+motivo = "Falso positivo: un número de la hoja de estilos de Tabler que parece una fecha; no es información del servidor."

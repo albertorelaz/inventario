@@ -1,0 +1,308 @@
+"""
+Las páginas del descubrimiento que cambian algo de las genéricas (nucleo/vistas.py): sin la clave de cifrado del
+servidor, la lista y el formulario de los perfiles de acceso lo dicen, y la ficha, también si sus claves ya no se
+pueden leer; la administración prueba un perfil leyendo un equipo con él. La lista de equipos descubiertos
+abre los pendientes y su ficha enseña lo que se calcula y, si volvió a pendiente, con qué máquina se revisó.
+"""
+from functools import cached_property
+
+from django.contrib import messages
+from django.shortcuts import get_object_or_404, redirect
+from django.utils.decorators import method_decorator
+from django.views import generic
+from django.views.decorators.debug import sensitive_post_parameters
+
+from nucleo import vistas
+from nucleo.ficha import url_de
+
+from . import cifrado, probar, revision
+from .formularios import CAMPO_SECRETO, AsociarFormulario, DarDeAltaFormulario, IgnorarFormulario, ProbarFormulario
+from .models import VERSION_SNMP, EquipoDescubierto, EstadoDescubierto, PerfilAcceso
+
+# si algo fallara al guardar, el informe del error no lleva lo escrito en la comunidad ni en las claves
+SIN_SECRETOS = method_decorator(sensitive_post_parameters(*CAMPO_SECRETO.values()), name='dispatch')
+
+
+class ConAvisoDeClave:
+    """Pone en la página por qué no se pueden guardar perfiles ahora (sin_clave; vacío si se puede)."""
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['sin_clave'] = cifrado.problema()
+        return ctx
+
+
+class PerfilAccesoLista(ConAvisoDeClave, vistas.Lista):
+    template_name = 'descubrimiento/perfilacceso_lista.html'
+
+
+@SIN_SECRETOS
+class PerfilAccesoNuevo(ConAvisoDeClave, vistas.Nuevo):
+    template_name = 'descubrimiento/perfilacceso_formulario.html'
+
+
+@SIN_SECRETOS
+class PerfilAccesoEditar(ConAvisoDeClave, vistas.Editar):
+    template_name = 'descubrimiento/perfilacceso_formulario.html'
+
+
+class PerfilAccesoFicha(ConAvisoDeClave, vistas.Ficha):
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['aviso_claves'] = '' if ctx['sin_clave'] else self.object.aviso_claves()
+        # «Probar»: solo la administración, y solo los de SNMP
+        ctx['url_probar'] = (url_de(PerfilAcceso, 'probar', self.object.pk)
+                             if self.request.user.has_perm(probar.PERMISO) and self.object.tipo in VERSION_SNMP else '')
+        return ctx
+
+
+class PerfilAccesoProbar(ConAvisoDeClave, vistas.Comun, generic.FormView):
+    """
+    Lee un equipo con el perfil y enseña lo que lee, sin guardar nada (probar.py). Solo la administración (la que
+    cambia los perfiles): manda sus credenciales al equipo. Se lee al enviar el formulario (POST), nunca al abrir la
+    página.
+    """
+    model = PerfilAcceso
+    accion = 'change'
+    template_name = 'descubrimiento/perfilacceso_probar.html'
+    form_class = ProbarFormulario
+
+    @cached_property
+    def perfil(self):
+        return get_object_or_404(PerfilAcceso, pk=self.kwargs['pk'])
+
+    @cached_property
+    def maquinas(self):
+        return probar.maquinas_del_perfil(self.perfil)
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'maquinas': self.maquinas}
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        p = self.perfil
+        ctx.update({'object': p, 'titulo': f'Probar «{p}»', 'volver': p.get_absolute_url(),
+                    'aviso_claves': '' if ctx['sin_clave'] else p.aviso_claves(), 'espera_corta': probar.ESPERA,
+                    'reintentos_cortos': probar.REINTENTOS, 'con_maquinas': self.maquinas is not None,
+                    # con las máquinas del perfil, la espera corta propia: nunca se corta
+                    'aviso_espera': probar.aviso_de_espera(p) if self.maquinas is None else ''})
+        return ctx
+
+    def form_valid(self, form):
+        equipo, corta, ip = form.donde()
+        resultado = probar.prueba(self.perfil, equipo, corta=corta, ip=ip)
+        probar.apunta(self.request.user.get_username(), self.perfil, equipo, ip or equipo, resultado)
+        return self.render_to_response(self.get_context_data(form=form, resultado=resultado))
+
+
+# ---------------------------------------------------------------------------------------------- equipos descubiertos
+NO_FILTRAN = ('page', 'sort', 'per_page')
+
+
+class EquipoDescubiertoLista(vistas.Lista):
+    """La cola: sin ningún filtro, abre los pendientes. Con «Estado: Todos» (o cualquier otro filtro, como los
+    de la tarjeta «Relacionado» de una máquina o una IP), los de todos los estados."""
+
+    def sin_filtros(self):
+        return not any(k not in NO_FILTRAN for k in self.request.GET)
+
+    def get_filterset_kwargs(self, filterset_class):
+        kwargs = super().get_filterset_kwargs(filterset_class)
+        if self.sin_filtros():
+            datos = self.request.GET.copy()
+            datos['estado'] = EstadoDescubierto.PENDIENTE
+            kwargs['data'] = datos
+        return kwargs
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        if self.sin_filtros():
+            ctx['url_exportar'] = f'{url_de(self.model, "exportar")}?estado={EstadoDescubierto.PENDIENTE}&'
+            ctx['table'].empty_text = 'No hay ningún equipo pendiente de revisar.'
+        return ctx
+
+
+class EquipoDescubiertoFicha(vistas.Ficha):
+    def get_queryset(self):
+        return super().get_queryset().select_related('ip__vrf')
+
+    def get_context_data(self, **kwargs):
+        from .catalogo import calcula
+        from .tablas import html_fabricante
+        ctx = super().get_context_data(**kwargs)
+        o, u = self.object, self.request.user
+        c = calcula([o])[o.pk]
+        ctx.update({'calculado': c, 'fabricante_calculado': html_fabricante(c),
+                    'revisado_con': o.revisado_con() if o.revisado or o.maquina_id else None})
+        # los botones de la revisión: cambiar equipos descubiertos y, para dar de alta o asociar, crear o cambiar
+        # máquinas (lo que pide la MAC y la IP se comprueba al hacerlo)
+        revisa = u.has_perm(revision.PERMISO_REVISAR)
+        ctx.update({
+            'se_revisa': revision.se_revisa(o), 'puede_revisar': revisa,
+            'puede_dar_de_alta': revisa and u.has_perm(revision.PERMISO_DAR_DE_ALTA),
+            'puede_asociar': revisa and u.has_perm(revision.PERMISO_ASOCIAR),
+            **{f'url_{accion}': url_de(EquipoDescubierto, accion, o.pk)
+               for accion in ('alta', 'asociar', 'ignorar', 'pendiente')},
+        })
+        return ctx
+
+
+class Revision(vistas.Comun, generic.FormView):
+    """
+    Una página de la revisión de un equipo descubierto: pide cambiar equipos descubiertos y, según el botón,
+    crear o cambiar máquinas. Solo se revisan los pendientes y los ignorados (`estados`); de los demás se vuelve a
+    su ficha diciendo por qué.
+    """
+    accion = 'change'
+    model = EquipoDescubierto
+    template_name = 'descubrimiento/equipodescubierto_revision.html'
+    permisos = ()                   # además del de cambiar equipos descubiertos
+    estados = revision.SE_REVISAN
+    titulo = ''
+    boton = ''
+    explica = ''                    # lo que se dice antes del formulario
+
+    def get_permission_required(self):
+        return [*super().get_permission_required(), *self.permisos]
+
+    @cached_property
+    def equipo(self):
+        return get_object_or_404(self.get_queryset().select_related('ip__vrf', 'visto_por__categoria'),
+                                 pk=self.kwargs['pk'])
+
+    def dispatch(self, request, *args, **kwargs):
+        # primero, que haya entrado y pueda (LoginRequiredMixin y PermissionRequiredMixin, en vistas.Comun)
+        if not request.user.is_authenticated or not self.has_permission():
+            return super().dispatch(request, *args, **kwargs)
+        if self.equipo.estado not in self.estados:
+            messages.error(request, self.no_se_puede())
+            return redirect(self.equipo.get_absolute_url())
+        return super().dispatch(request, *args, **kwargs)
+
+    def no_se_puede(self):
+        return revision.ya_revisado(self.equipo)
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx.update({'object': self.equipo, 'titulo': f'{self.titulo} «{self.equipo}»', 'boton': self.boton,
+                    'explica': self.explica, 'volver': self.equipo.get_absolute_url()})
+        return ctx
+
+    def vuelve(self, texto, avisos=()):
+        messages.success(self.request, texto)
+        for aviso in avisos:
+            messages.info(self.request, aviso)
+        return redirect(self.equipo.get_absolute_url())
+
+
+class EquipoDescubiertoAlta(Revision):
+    """La máquina nueva, con el formulario de máquina relleno con lo detectado. Si su MAC o su IP ya son de otra
+    máquina, no se puede (y se dice por qué)."""
+    template_name = 'descubrimiento/equipodescubierto_alta.html'
+    form_class = DarDeAltaFormulario
+    permisos = (revision.PERMISO_DAR_DE_ALTA,)
+    titulo = 'Dar de alta'
+
+    def get(self, request, *args, **kwargs):
+        # antes de rellenar el formulario: si su MAC o su IP son de otra máquina, o falta un permiso para lo que se hace
+        # con ellas, se dice ya (y se vuelve a comprobar al guardar)
+        try:
+            revision.que_pide(self.equipo, None, request.user)
+        except revision.NoSePuede as e:
+            messages.error(request, str(e))
+            return redirect(self.equipo.get_absolute_url())
+        return super().get(request, *args, **kwargs)
+
+    def get_initial(self):
+        return revision.iniciales_del_alta(self.equipo)
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'usuario': self.request.user}
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['lo_que_pasa'] = revision.lo_que_pasa(self.equipo, alta=True)
+        ctx['titulo'] = f'Dar de alta «{self.equipo}» como máquina'
+        return ctx
+
+    def form_valid(self, form):
+        try:
+            maquina, avisos = revision.da_de_alta(self.equipo, form, self.request.user)
+        except revision.NoSePuede as e:
+            form.add_error(None, str(e))
+            return self.form_invalid(form)
+        messages.success(self.request, f'Se ha dado de alta «{maquina}» desde el descubrimiento.')
+        for aviso in avisos:
+            messages.info(self.request, aviso)
+        return redirect(maquina.get_absolute_url())
+
+
+class EquipoDescubiertoAsociar(Revision):
+    """Lo asocia a una máquina que ya existe (se propone la de su MAC, la de su nº de serie o la que se llama como
+    él: catalogo.calcula)."""
+    form_class = AsociarFormulario
+    permisos = (revision.PERMISO_ASOCIAR,)
+    titulo = 'Asociar'
+    boton = 'Asociar'
+    explica = 'A una máquina que ya está en el inventario: su MAC y su IP pasan a ella.'
+
+    def get_initial(self):
+        from .catalogo import calcula
+        c = calcula([self.equipo])[self.equipo.pk]
+        self.propuesta = c.propuesta, c.propuesta_por
+        return {'maquina': c.propuesta.pk} if c.propuesta is not None else {}
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        form = ctx['form']
+        elegida = getattr(form, 'cleaned_data', {}).get('maquina')
+        ctx['lo_que_pasa'] = revision.lo_que_pasa(self.equipo, elegida)
+        ctx['propuesta'] = getattr(self, 'propuesta', (None, ''))
+        return ctx
+
+    def form_valid(self, form):
+        maquina = form.cleaned_data['maquina']
+        try:
+            avisos = revision.asocia(self.equipo, maquina, self.request.user)
+        except revision.NoSePuede as e:
+            form.add_error(None, str(e))
+            return self.form_invalid(form)
+        return self.vuelve(f'«{self.equipo}» asociado a «{maquina}».', avisos)
+
+
+class EquipoDescubiertoIgnorar(Revision):
+    """Lo ignora: pide el motivo."""
+    form_class = IgnorarFormulario
+    estados = (EstadoDescubierto.PENDIENTE,)
+    titulo = 'Ignorar'
+    boton = 'Ignorar'
+    explica = ('No cambia nada del inventario. Sigue en la lista con «Estado: Ignorado» (la limpieza lo borra si no se '
+               've en 180 días) y se puede volver a pendientes, dar de alta o asociar.')
+
+    def no_se_puede(self):
+        return f'«{self.equipo}» ya está {self.equipo.get_estado_display().lower()}: solo se ignora uno pendiente.'
+
+    def form_valid(self, form):
+        try:
+            revision.ignora(self.equipo, form.cleaned_data['motivo'], self.request.user)
+        except revision.NoSePuede as e:
+            form.add_error(None, str(e))
+            return self.form_invalid(form)
+        return self.vuelve(f'«{self.equipo}» ignorado. Sigue en la lista (Estado: Ignorado) por si hay que deshacerlo.')
+
+
+class EquipoDescubiertoPendiente(Revision):
+    """Un ignorado vuelve a pendientes (solo por POST, desde el botón de su ficha)."""
+    http_method_names = ['post']
+    estados = (EstadoDescubierto.IGNORADO,)
+
+    def no_se_puede(self):
+        return f'«{self.equipo}» no está ignorado: no hay nada que deshacer.'
+
+    def post(self, request, *args, **kwargs):
+        try:
+            revision.vuelve_a_pendientes(self.equipo, request.user)
+        except revision.NoSePuede as e:
+            messages.error(request, str(e))
+            return redirect(self.equipo.get_absolute_url())
+        return self.vuelve(f'«{self.equipo}» vuelve a pendientes.')

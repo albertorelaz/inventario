@@ -1,0 +1,19 @@
+{% if exportaciones %}
+<div class="dropdown">
+  <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+    <i class="ti ti-table-export" aria-hidden="true"></i> Exportar
+  </button>
+  <div class="dropdown-menu dropdown-menu-end">
+    {% for e in exportaciones %}
+      {% if not forloop.first %}<div class="dropdown-divider"></div>{% endif %}
+      <h6 class="dropdown-header">{{ e.titulo }}</h6>
+      <a class="dropdown-item" href="{{ e.url }}formato=xlsx">
+        <i class="ti ti-file-spreadsheet dropdown-item-icon" aria-hidden="true"></i> Excel
+      </a>
+      <a class="dropdown-item" href="{{ e.url }}formato=csv">
+        <i class="ti ti-file-text dropdown-item-icon" aria-hidden="true"></i> CSV
+      </a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}

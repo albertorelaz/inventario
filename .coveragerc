@@ -1,0 +1,15 @@
+# Qué código ejecutan las pruebas: coverage run manage.py test (en el pipeline). El informe coverage.xml lo lee Sonar.
+[run]
+branch = true
+source = .
+omit =
+    */migrations/*
+    */tests*.py
+    nucleo/pruebas.py
+    manage.py
+    config/wsgi.py
+    config/gunicorn.conf.py
+
+[report]
+show_missing = true
+skip_covered = true

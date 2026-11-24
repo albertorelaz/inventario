@@ -1,0 +1,9 @@
+<div class="progress progress-separated mb-2 inv-barra-grande" role="img" aria-label="Ocupación del segmento por estado">
+  {% for b in r.barra %}<div class="progress-bar" style="width: {{ b.pct_css }}%; background: {{ b.color }}" title="{{ b.texto }}: {{ b.n }}"></div>{% endfor %}
+</div>
+<div class="inv-barra-ley mb-2">
+  {% for b in r.barra %}
+    <a href="{{ b.url }}" class="inv-ley"><span class="inv-muestra" style="background: {{ b.color }}"></span>{{ b.texto }} <b>{{ b.n }}</b></a>
+  {% endfor %}
+</div>
+<div class="text-secondary small">{{ r.total }} direcciones utilizables · {{ r.pct_ocupado }} % ocupado</div>

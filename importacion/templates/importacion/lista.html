@@ -1,0 +1,8 @@
+{% extends 'nucleo/lista.html' %}
+
+{% block subtitulo %}<div class="text-secondary mt-1">{% if todas %}Todos los ficheros subidos para importar, de todas las cuentas{% else %}Los ficheros que has subido para importar{% endif %}: quién, cuándo, de qué plantilla, en qué modo y qué pasó. Los que no se importan se descartan solos a los {{ dias_sin_importar }} días.</div>{% endblock %}
+
+{% block contenido %}
+{% if aviso_tope %}<div class="alert alert-warning">{{ aviso_tope }}</div>{% endif %}
+{{ block.super }}
+{% endblock %}

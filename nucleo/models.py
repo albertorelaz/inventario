@@ -1,0 +1,509 @@
+import re
+import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
+from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
+from django.db import models
+from django.db.models.functions import Lower
+from django.urls import reverse
+from django.utils import timezone
+
+from .campos import VariasOpcionesField
+from .historial import seguir
+
+_TAL_CUAL = ContextVar('tal_cual', default=False)
+
+
+@contextmanager
+def tal_cual():
+    """Lo que se guarda dentro no pasa las comprobaciones de los modelos (full_clean): importa_global carga lo que trae
+    el Excel de inventario (el de exporta_global) y entra igual, aunque las reglas de la web no lo dejen escribir
+    (una VLAN 0, un login con espacios...). La base de datos sigue comprobando lo suyo."""
+    marca = _TAL_CUAL.set(True)
+    try:
+        yield
+    finally:
+        _TAL_CUAL.reset(marca)
+
+
+class Base(models.Model):
+    """Lo que tienen todos los objetos del inventario: comentarios, fechas, su ficha y su color de estado."""
+    comentarios = models.TextField('comentarios', blank=True)
+    # los valores de los campos personalizados de su tabla (CampoPersonalizado): {clave: valor}
+    campos_extra = models.JSONField('campos personalizados', default=dict, blank=True, editable=False)
+    creado = models.DateTimeField('creado', auto_now_add=True)
+    modificado = models.DateTimeField('modificado', auto_now=True)
+    # sus notas (las de la pestaña Historial): se borran con él. No es un campo de la tabla (ni de su historial, sus
+    # formularios o sus plantillas). No se llama «notas»: Despliegue y Asignación de licencia tienen un campo así
+    notas_objeto = GenericRelation('nucleo.Nota', content_type_field='tipo_objeto', object_id_field='id_objeto')
+
+    URL = None                 # tramo de la URL de la lista: 'segmentos' -> /red/segmentos/
+    ICONO = 'ti-point'         # icono de Tabler
+    COLORES_ESTADO = {}        # estado -> color de Tabler (azure, yellow...)
+    RELACIONADOS = ()          # select_related de la lista y de la ficha
+    PREFETCH = ()              # prefetch_related de la lista (lo que enseña cada fila de otras tablas)
+    NO_FICHA = ()              # campos que la ficha no enseña en "Datos"
+    RELACIONADO_COMO = {}      # en la tarjeta "Relacionado" del otro objeto: {'responsable': 'a su cargo'}
+
+    class Meta:
+        abstract = True
+
+    def full_clean(self, *args, **kwargs):
+        if not _TAL_CUAL.get():
+            super().full_clean(*args, **kwargs)
+
+    def get_absolute_url(self):
+        return reverse(f'{self._meta.app_label}:{self._meta.model_name}', args=[self.pk])
+
+    def color_estado(self):
+        return self.COLORES_ESTADO.get(getattr(self, 'estado', None), 'secondary')
+
+    def pestanas_extra(self):
+        """Pestañas propias de la ficha entre "General" e "Historial": [(clave, texto, url, contador)]."""
+        return []
+
+    def clave_menu(self):
+        """La opción del menú que marcan sus páginas, si no es la de su tipo (un segmento marca su sitio en la
+        lista de segmentos del menú). None = la de su tipo."""
+        return None
+
+
+# lo que no puede llevar el nombre de una etiqueta: en las plantillas separan una etiqueta de otra
+SEPARA_ETIQUETAS = re.compile(r'[,;\r\n]')
+COLOR_POR_DEFECTO = '9e9e9e'
+
+
+def tablas_con_etiquetas():
+    """[(app.Modelo, nombre)] de las tablas que llevan etiquetas, por nombre: las opciones de «Se usa en». Salen de
+    los modelos (los que tienen un campo de varios a Etiqueta): una tabla que gana etiquetas sale sola."""
+    from django.utils.text import capfirst
+    tablas = {r.related_model._meta.label: capfirst(str(r.related_model._meta.verbose_name_plural))
+              for r in Etiqueta._meta.related_objects if r.many_to_many}
+    return sorted(tablas.items(), key=lambda t: t[1])
+
+
+@seguir()
+class Etiqueta(Base):
+    """Etiqueta libre para cualquier objeto (por ejemplo el departamento "Informática")."""
+    nombre = models.CharField('nombre', max_length=100)
+    color = models.CharField('color', max_length=6, default=COLOR_POR_DEFECTO,
+                             help_text='Seis cifras hexadecimales, con o sin #: 2196f3.')
+    descripcion = models.CharField('descripción', max_length=200, blank=True)
+    se_usa_en = VariasOpcionesField(
+        models.CharField(max_length=60, choices=tablas_con_etiquetas), verbose_name='se usa en', blank=True,
+        default=list, help_text='Las tablas en cuyos desplegables sale (por su nombre, como en el menú: Máquinas, '
+                                'Segmentos...). Vacío: en todas.')
+
+    URL = 'etiquetas'
+    ICONO = 'ti-tags'
+    CLAVE_NATURAL = ('nombre',)     # importar: la restricción única es sin mayúsculas (por expresión)
+
+    class Meta:
+        ordering = ['nombre']
+        verbose_name = 'etiqueta'
+        verbose_name_plural = 'etiquetas'
+        constraints = [models.UniqueConstraint(Lower('nombre'), name='etiqueta_nombre_unico',
+                                               violation_error_message='Ya hay una etiqueta con ese nombre.')]
+
+    def __str__(self):
+        return self.nombre
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        nombre = (self.nombre or '').strip()
+        if SEPARA_ETIQUETAS.search(nombre):
+            raise ValidationError({'nombre': 'Sin comas, puntos y comas ni saltos de línea: en las plantillas separan '
+                                             'una etiqueta de otra.'})
+        if nombre and Etiqueta.objects.filter(nombre__iexact=nombre).exclude(pk=self.pk).exists():
+            raise ValidationError({'nombre': 'Ya hay una etiqueta con ese nombre (aunque cambien las mayúsculas).'})
+
+    @classmethod
+    def de_la_tabla(cls, tabla, tambien=()):
+        """Las que salen en los desplegables de una tabla ('app.Modelo'): las de todas («Se usa en» vacío), las de
+        esa tabla y las de `tambien` (ids o una subconsulta: las que ya tiene la fila, aunque no sean de su tabla)."""
+        condicion = models.Q(se_usa_en=[]) | models.Q(se_usa_en__contains=[tabla])
+        if isinstance(tambien, models.QuerySet) or tambien:
+            condicion |= models.Q(pk__in=tambien)
+        return cls.objects.filter(condicion)
+
+
+class TipoProveedor(models.TextChoices):
+    DISTRIBUIDOR = 'distribuidor', 'Distribuidor'
+    SOPORTE = 'soporte', 'Soporte'
+    OPERADOR = 'operador', 'Operador'
+    OTRO = 'otro', 'Otro'
+
+
+@seguir()
+class Proveedor(Base):
+    """
+    Quién vende, mantiene o da soporte: distribuidores, empresas de soporte, operadores de telefonía.
+
+    Quién fabrica algo es otra cosa: Fabricante. Lo que se le compra o lo que soporta (licencias, certificados,
+    aplicaciones, máquinas, periféricos) apunta aquí y sale en su ficha, en «Relacionado».
+    """
+    nombre = models.CharField('nombre', max_length=150)
+    tipo = VariasOpcionesField(
+        models.CharField(max_length=15, choices=TipoProveedor.choices), verbose_name='tipo', blank=True, default=list,
+        help_text='Uno o varios (un distribuidor que además da soporte): Distribuidor, Soporte, Operador u Otro.')
+    web = models.URLField('web', blank=True)
+    soporte = models.CharField('teléfono o correo de soporte', max_length=150, blank=True)
+    num_cliente = models.CharField('nº de cliente', max_length=60, blank=True,
+                                   help_text='El nuestro con este proveedor (lo piden al llamar a soporte).')
+    etiquetas = models.ManyToManyField(Etiqueta, blank=True, related_name='proveedores', verbose_name='etiquetas')
+
+    URL = 'proveedores'
+    ICONO = 'ti-truck-delivery'
+    CLAVE_NATURAL = ('nombre',)     # importar: la restricción única es sin mayúsculas (por expresión)
+
+    class Meta:
+        ordering = ['nombre']
+        verbose_name = 'proveedor'
+        verbose_name_plural = 'proveedores'
+        constraints = [models.UniqueConstraint(Lower('nombre'), name='proveedor_nombre_unico',
+                                               violation_error_message='Ya hay un proveedor con ese nombre.')]
+
+    def __str__(self):
+        return self.nombre
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        nombre = (self.nombre or '').strip()
+        if nombre and Proveedor.objects.filter(nombre__iexact=nombre).exclude(pk=self.pk).exists():
+            raise ValidationError({'nombre': 'Ya hay un proveedor con ese nombre (aunque cambien las mayúsculas).'})
+
+    def tipos(self):
+        """'Distribuidor, Soporte'."""
+        return self._meta.get_field('tipo').texto(self.tipo)
+
+    @property
+    def contactos(self):
+        """Las personas cuya «Empresa» es este proveedor (las externas: el comercial, el técnico de soporte...). Esa
+        relación la pone la tabla de personas, con su campo «empresa»; mientras no lo tenga, None."""
+        relacion = next((r for r in self._meta.related_objects if r.one_to_many and r.field.name == 'empresa'), None)
+        if relacion is None:
+            return None
+        return relacion.related_model._default_manager.filter(empresa=self)
+
+
+class Nota(models.Model):
+    """Nota sobre cualquier objeto. Se ven en la pestaña Historial."""
+    class Tipo(models.TextChoices):
+        INFO = 'info', 'Información'
+        EXITO = 'exito', 'Correcto'
+        AVISO = 'aviso', 'Atención'
+        PELIGRO = 'peligro', 'Importante'
+
+    COLORES = {'info': 'azure', 'exito': 'green', 'aviso': 'yellow', 'peligro': 'red'}
+    NO_SE_IMPORTA = True        # las notas solo se escriben en la aplicación (y las antiguas no se importan)
+
+    tipo_objeto = models.ForeignKey(ContentType, models.CASCADE, verbose_name='tipo de objeto')
+    id_objeto = models.PositiveBigIntegerField('objeto')
+    objeto = GenericForeignKey('tipo_objeto', 'id_objeto')
+    tipo = models.CharField('tipo', max_length=10, choices=Tipo.choices, default=Tipo.INFO)
+    texto = models.TextField('texto')
+    autor = models.CharField('autor', max_length=150, blank=True)
+    creado = models.DateTimeField('creada', default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ('-creado',)
+        verbose_name = 'nota'
+        verbose_name_plural = 'notas'
+        indexes = [models.Index(fields=['tipo_objeto', 'id_objeto'], name='nota_objeto')]
+
+    def __str__(self):
+        return self.texto[:60]
+
+    @property
+    def color(self):
+        return self.COLORES.get(self.tipo, 'secondary')
+
+
+# el proyecto: lo que enlaza el pie si el administrador no pone otra dirección
+URL_PROYECTO = 'https://github.com/albertorelaz/inventario'
+
+
+SEPARADORES_DECIMALES = [(',', 'Coma: 1.250,50'), ('.', 'Punto: 1,250.50')]
+
+
+@seguir('logo', 'ultimo_escaneo_puertos')
+class Ajustes(models.Model):
+    """
+    La ventana de Ajustes: lo que cambia el administrador desde la aplicación, sin tocar el servidor. Hay una sola
+    fila (pk=1), que crea su migración (nucleo 0002_datos_iniciales) con los valores por defecto; Ajustes.actuales() la
+    vuelve a crear si falta (una base vaciada a mano, las pruebas que vacían las tablas).
+    """
+    nombre = models.CharField('nombre de la organización', max_length=80, blank=True,
+                              help_text='Arriba a la izquierda y en el título de cada página. Vacío: «Inventario».')
+    subtitulo = models.CharField('subtítulo', max_length=80, blank=True, default='Red e inventario',
+                                 help_text='Debajo del nombre.')
+    pie = models.CharField('texto del pie', max_length=150, blank=True,
+                           help_text='Al pie de cada página, junto al nombre (por ejemplo, el departamento).')
+    # la imagen va en la base (sin carpeta de ficheros que guardar aparte); el historial guarda solo su nombre
+    logo = models.BinaryField('logo', blank=True, null=True)
+    logo_nombre = models.CharField('logo', max_length=120, blank=True)
+    enlace_codigo = models.BooleanField('enlace al código fuente', default=True,
+                                        help_text='Un icono de GitHub y «Código fuente» al pie de cada página.')
+    url_codigo = models.URLField('dirección del código fuente', blank=True, default=URL_PROYECTO)
+    puertos_escaner = models.CharField(
+        'puertos que busca el escáner', max_length=500, blank=True,
+        help_text='Vacío: los casi 200 más comunes (servicios, gestión, bases de datos, hipervisores...). O una lista '
+                  'con rangos: 1-1024, 3389, 8006.')
+    frecuencia_puertos = models.PositiveIntegerField(
+        'frecuencia del escaneo de puertos', default=3,
+        choices=[(1, 'Cada hora'), (3, 'Cada 3 horas'), (6, 'Cada 6 horas'), (24, 'Diaria'), (168, 'Semanal')],
+        help_text='El ping y el ARP siguen con sus pasadas (los minutos entre pasadas del escáner).')
+    ultimo_escaneo_puertos = models.DateTimeField('último escaneo de puertos', null=True, blank=True, editable=False)
+    usa_vrf = models.BooleanField('usa VRF', default=False,
+                                  help_text='Tablas de enrutamiento virtuales (casi ninguna organización las usa). Sin '
+                                            'marcar, no sale nada de VRF: ni su página ni su columna en segmentos, '
+                                            'rangos e IPs.')
+    primeros_pasos = models.BooleanField(
+        'primeros pasos en Inicio', default=True,
+        help_text='La lista de lo que conviene hacer al empezar (sedes, segmentos, personas, máquinas...). Se quita '
+                  'sola cuando está todo hecho.')
+    # lo que el escáner y el descubrimiento hacen solos (los leen sus fases: aquí, solo el valor)
+    horas_apagada = models.PositiveIntegerField(
+        'horas sin responder para Apagada', default=24, validators=[MinValueValidator(1)],
+        help_text='Una máquina que lleva estas horas sin responder pasa a Apagada (y a Activa cuando vuelve). Con 24, '
+                  'un PC que se apaga por la noche no cambia de estado cada tarde.')
+    macs_por_puerto = models.PositiveIntegerField(
+        'MACs por puerto sin avisar', default=5, validators=[MinValueValidator(1)],
+        help_text='Un puerto de switch donde se ven más MACs a la vez (un punto de acceso, un hipervisor, un switch sin '
+                  'gestión) no da avisos de equipo desconocido.')
+    dias_avistamientos = models.PositiveIntegerField(
+        'días que se guardan los avistamientos', default=365, validators=[MinValueValidator(1)],
+        help_text='Cuándo respondió cada IP (su histórico): lo más antiguo se borra.')
+    # el formato de los números y los importes (nucleo/formato.py; al leer, importacion/valores.py)
+    moneda = models.CharField(
+        'moneda', max_length=3, default='EUR',
+        validators=[RegexValidator(r'^[A-Z]{3}$', 'Tres letras: el código ISO de la moneda (EUR, USD, GBP, CHF...).')],
+        help_text='El código ISO de tres letras (EUR, USD, GBP, CHF...): la de los importes de licencias, certificados '
+                  'y líneas móviles. EUR, USD, GBP y JPY salen con su símbolo (1.250,50 €); las demás, con su código '
+                  '(1.250,50 CHF).')
+    separador_decimal = models.CharField(
+        'separador decimal', max_length=1, default=',', choices=SEPARADORES_DECIMALES,
+        help_text='El de los decimales al importar un CSV o un Excel, en los CSV que se descargan y en los importes de '
+                  'las fichas y las listas. Con la coma, «1.250» es mil doscientos cincuenta; con el punto, uno con '
+                  'veinticinco. El Excel que se descarga lleva números: el separador lo pone Excel.')
+    # los plazos que el código daba por hechos (los leen sus apps: la caducidad, la red, el escáner y el SNMP)
+    dias_aviso = models.PositiveIntegerField(
+        'días de aviso de lo que caduca', default=90, validators=[MinValueValidator(1), MaxValueValidator(3650)],
+        help_text='Una licencia o un certificado que caduca en estos días o menos sale «Caduca pronto», en Pendientes '
+                  'y en el filtro «Por renovar».')
+    dias_ip_reciente = models.PositiveIntegerField(
+        'días de IP reciente', default=7, validators=[MinValueValidator(1), MaxValueValidator(365)],
+        help_text='Una IP que ha respondido en estos días está en uso (●); si respondió antes, es dudosa (◐).')
+    dias_candidata = models.PositiveIntegerField(
+        'días sin responder para candidata a liberar', default=45,
+        validators=[MinValueValidator(1), MaxValueValidator(3650)],
+        help_text='Una IP asignada que lleva estos días sin responder pasa a «Candidata a liberar» (○). Más que los '
+                  'días de IP reciente.')
+    minutos_escaner = models.PositiveIntegerField(
+        'minutos entre pasadas del escáner', default=5, validators=[MinValueValidator(1), MaxValueValidator(60)],
+        help_text='Cada cuánto hace el escáner su ping y su ARP. Los plazos que cuentan pasadas (un segmento que va '
+                  'con retraso, un corte del histórico) se calculan con este valor.')
+    minutos_snmp = models.PositiveIntegerField(
+        'minutos entre consultas SNMP', default=60, validators=[MinValueValidator(5), MaxValueValidator(1440)],
+        help_text='Cada cuánto se leen por SNMP los switches (sus puertos, las MACs que ven y sus vecinos). Para el '
+                  'aviso de equipo desconocido, «a la vez» es lo visto con un margen de estos minutos (una hora como '
+                  'mucho).')
+    id_instalacion = models.UUIDField('identificador de la instalación', default=uuid.uuid4, editable=False)
+    modificado = models.DateTimeField('modificado', auto_now=True)
+
+    NOMBRE_POR_DEFECTO = 'Inventario'
+    NO_SE_IMPORTA = True        # se cambian en su página
+
+    class Meta:
+        verbose_name = 'ajustes'
+        verbose_name_plural = 'ajustes'
+
+    def __str__(self):
+        return 'Ajustes'
+
+    def clean(self):
+        super().clean()
+        if self.dias_candidata is not None and self.dias_ip_reciente is not None \
+                and self.dias_candidata <= self.dias_ip_reciente:
+            # una IP no puede estar en uso y ser candidata a liberar a la vez
+            raise ValidationError({'dias_candidata': f'Tienen que ser más que los días de IP reciente '
+                                                     f'({self.dias_ip_reciente}).'})
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def actuales(cls):
+        """La fila de Ajustes (la crea su migración; si falta, se vuelve a crear con los valores por defecto)."""
+        return cls.objects.get_or_create(pk=1)[0]
+
+    @property
+    def nombre_visible(self):
+        return self.nombre or self.NOMBRE_POR_DEFECTO
+
+    @property
+    def tiene_logo(self):
+        return bool(self.logo)
+
+
+class TipoDato(models.TextChoices):
+    TEXTO = 'texto', 'Texto'
+    TEXTO_LARGO = 'texto_largo', 'Texto largo'
+    NUMERO = 'numero', 'Número'
+    SI_NO = 'si_no', 'Sí/no'
+    FECHA = 'fecha', 'Fecha'
+    LISTA = 'lista', 'Lista de valores'
+    URL = 'url', 'URL'
+    CORREO = 'correo', 'Correo'
+
+
+@seguir()
+class CampoPersonalizado(Base):
+    """
+    Un atributo que el administrador añade a una tabla desde la aplicación, sin programar (Persona: «Extensión»;
+    Impresora: «Modelo de tóner»). Puede limitarse a una categoría de máquina o a un tipo de periférico. Sale en el
+    formulario, la ficha, la lista (si se marca), los filtros y las plantillas de importación. Los valores van en
+    cada fila (campos_extra) y quedan en el historial. No enlaza con otras tablas: eso se programa.
+    """
+    tabla = models.CharField('tabla', max_length=60, help_text='En qué tabla va.')
+    categoria = models.ForeignKey('maquinas.CategoriaMaquina', models.CASCADE, null=True, blank=True,
+                                  related_name='campos_personalizados', verbose_name='solo para la categoría',
+                                  help_text='Opcional, en Máquinas: solo las de esa categoría lo llevan.')
+    tipo_periferico = models.CharField('solo para el tipo de periférico', max_length=20, blank=True,
+                                       help_text='Opcional, en Periféricos.')
+    nombre = models.CharField('nombre', max_length=60, help_text='Lo que sale como columna y en el formulario.')
+    clave = models.SlugField('clave', max_length=60, editable=False)
+    tipo = models.CharField('tipo de dato', max_length=12, choices=TipoDato.choices, default=TipoDato.TEXTO)
+    valores = models.TextField('valores posibles', blank=True, help_text='Para «Lista de valores»: uno por línea.')
+    obligatorio = models.BooleanField('obligatorio', default=False)
+    en_lista = models.BooleanField('columna en la lista', default=False,
+                                   help_text='Sale como columna en la página de su tabla.')
+    filtrable = models.BooleanField('se puede filtrar', default=False)
+
+    URL = 'campos-personalizados'
+    ICONO = 'ti-forms'
+    CLAVE_NATURAL = ('tabla', 'categoria', 'tipo_periferico', 'nombre')    # importar: la clave no va en la plantilla
+    RELACIONADOS = ('categoria',)
+
+    class Meta:
+        ordering = ['pk']           # en el orden en que se crearon
+        verbose_name = 'campo personalizado'
+        verbose_name_plural = 'campos personalizados'
+        constraints = [models.UniqueConstraint(fields=['tabla', 'clave'], name='campo_personalizado_unico',
+                                               violation_error_message='Esa tabla ya tiene un campo con ese nombre.')]
+
+    def __str__(self):
+        return self.nombre
+
+    @property
+    def nombre_campo(self):
+        """El nombre del campo en los formularios y en las plantillas de importación."""
+        return f'extra_{self.clave}'
+
+    @property
+    def lista_valores(self):
+        return [v.strip() for v in self.valores.splitlines() if v.strip()]
+
+    @staticmethod
+    def tablas():
+        """[(app.Modelo, nombre)] de las tablas que pueden llevar campos personalizados (las que tienen páginas)."""
+        from django.urls import get_resolver
+        from django.utils.text import capfirst
+
+        from .rutas import PAGINAS
+        get_resolver().url_patterns         # registra las páginas, si no se habían cargado
+        return sorted(((m._meta.label, capfirst(str(m._meta.verbose_name_plural))) for m in PAGINAS
+                       if issubclass(m, Base) and m is not CampoPersonalizado), key=lambda x: x[1])
+
+    def save(self, *args, **kwargs):
+        # la clave se fija al crearlo: si se cambia el nombre, las filas siguen teniendo sus valores
+        if not self.clave:
+            self.clave = self.clave_libre()
+        super().save(*args, **kwargs)
+
+    def clave_libre(self):
+        """La clave para un campo nuevo: su nombre en minúsculas y sin tildes, sin repetir otra de su tabla."""
+        from django.utils.text import slugify
+        base = slugify(self.nombre).replace('-', '_')[:55] or 'campo'
+        clave, n = base, 2
+        while CampoPersonalizado.objects.filter(tabla=self.tabla, clave=clave).exclude(pk=self.pk).exists():
+            clave, n = f'{base}_{n}', n + 1
+        return clave
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        errores = {}
+        if self.categoria_id and self.tabla != 'maquinas.Maquina':
+            errores['categoria'] = 'La categoría solo vale para campos de Máquinas.'
+        if self.tipo_periferico and self.tabla != 'perifericos.Periferico':
+            errores['tipo_periferico'] = 'El tipo de periférico solo vale para campos de Periféricos.'
+        if self.tipo == TipoDato.LISTA and not self.lista_valores:
+            errores['valores'] = 'Pon los valores de la lista, uno por línea.'
+        if self.nombre and CampoPersonalizado.objects.filter(tabla=self.tabla, nombre__iexact=self.nombre.strip()
+                                                             ).exclude(pk=self.pk).exists():
+            errores['nombre'] = 'Esa tabla ya tiene un campo con ese nombre.'
+        if errores:
+            raise ValidationError(errores)
+
+    def campo_formulario(self):
+        """El campo del formulario que le corresponde (impide valores equivocados)."""
+        from django import forms
+        comun = {'label': self.nombre, 'required': self.obligatorio and self.tipo != TipoDato.SI_NO}
+        if self.tipo == TipoDato.TEXTO_LARGO:
+            return forms.CharField(widget=forms.Textarea(attrs={'rows': 3}), **comun)
+        if self.tipo == TipoDato.NUMERO:
+            return forms.DecimalField(**comun)
+        if self.tipo == TipoDato.SI_NO:
+            return forms.BooleanField(**comun)
+        if self.tipo == TipoDato.FECHA:
+            return forms.DateField(widget=forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'), **comun)
+        if self.tipo == TipoDato.LISTA:
+            return forms.ChoiceField(choices=[('', '---------'), *((v, v) for v in self.lista_valores)], **comun)
+        if self.tipo == TipoDato.URL:
+            return forms.URLField(**comun)
+        if self.tipo == TipoDato.CORREO:
+            return forms.EmailField(**comun)
+        return forms.CharField(max_length=300, **comun)
+
+    def a_guardar(self, valor):
+        """Del valor del formulario a lo que se guarda en campos_extra (None = no se guarda)."""
+        from datetime import date
+        from decimal import Decimal
+        if valor in (None, ''):
+            return None
+        if isinstance(valor, Decimal):
+            return format(valor.normalize(), 'f')      # 100, no 1E+2; 1.50 -> 1.5
+        if isinstance(valor, date):
+            return valor.isoformat()
+        return valor
+
+    def de_guardado(self, valor):
+        """De lo guardado al valor inicial del formulario."""
+        from datetime import date
+        if valor in (None, ''):
+            return None
+        if self.tipo == TipoDato.FECHA:
+            try:
+                return date.fromisoformat(str(valor))
+            except ValueError:
+                return None
+        return valor
+
+    def visible(self, valor):
+        """Cómo se enseña en la ficha y en la lista."""
+        from datetime import date
+        if valor in (None, ''):
+            return None
+        if self.tipo == TipoDato.SI_NO:
+            return 'Sí' if valor else 'No'
+        if self.tipo == TipoDato.FECHA:
+            try:
+                return date.fromisoformat(str(valor)).strftime('%d/%m/%Y')
+            except ValueError:
+                return str(valor)
+        return str(valor)

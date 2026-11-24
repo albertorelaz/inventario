@@ -1,0 +1,3 @@
+# La hora, de los servidores NTP internos (lo pone aplica_bastionado.sh; los «pool» de internet de chrony.conf quedan
+# comentados)
+@SERVIDORES@

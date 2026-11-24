@@ -1,0 +1,50 @@
+{% load plazos %}{% plazos as p %}
+<details class="card inv-guia mb-3" data-guia="conflictos" open>
+  <summary class="card-header"><h3 class="card-title"><i class="ti ti-chevron-down inv-flecha" aria-hidden="true"></i> Qué significa cada cosa</h3></summary>
+  <div class="card-body">
+    <div class="inv-fichas mb-3">
+      <div class="inv-ficha" style="--c:#d63939">
+        <h4><span class="inv-etq" style="background:#d63939">Conflicto de IP</span></h4>
+        <p>El conflicto <b>se repite</b> (ver los tres tipos de abajo) y ha dado señales en las últimas 24 h. La IP se pone en rojo y salta un aviso D.</p>
+        <p class="inv-hacer">Vuelve sola a su estado anterior tras 24 h sin señales, o al pulsar <b>Revisado</b>.</p>
+      </div>
+      <div class="inv-ficha" style="--c:#6b7280">
+        <h4><span class="inv-etq" style="background:#6b7280">Puntual</span></h4>
+        <p>Una MAC apareció un momento y no ha vuelto. Solo se enseña aquí: la IP <b>no cambia</b> de estado.</p>
+        <p class="inv-hacer">Si vuelve a pasar, se convertirá en Conflicto de IP.</p>
+      </div>
+      <div class="inv-ficha" style="--c:#2fb344">
+        <h4><i class="ti ti-circle-check inv-icono" aria-hidden="true"></i> Cómo se resuelve</h4>
+        <p>Quita la IP al equipo que no debe tenerla (configuración a mano o reserva DHCP equivocada) y deja que el escáner lo compruebe.</p>
+        <p class="inv-hacer"><b>Revisado</b> = «ya lo he visto»: no vuelve a salir salvo que aparezca otra MAC distinta.</p>
+      </div>
+    </div>
+
+    <h4 class="mb-2">Los tres tipos (en los últimos 7 días)</h4>
+    <div class="inv-fichas">
+      <div class="inv-ficha" style="--c:#d63939">
+        <h4><i class="ti ti-copy inv-icono" aria-hidden="true"></i> IP duplicada (a la vez)</h4>
+        <div class="inv-linea"><span>MAC A</span><span class="inv-pista"><span class="inv-tramo" style="left:0;width:100%;background:#4299e1"></span></span></div>
+        <div class="inv-linea"><span>MAC B</span><span class="inv-pista"><span class="inv-tramo" style="left:30%;width:45%;background:#d63939"></span></span></div>
+        <p class="mt-2">Dos equipos responden con la misma IP al mismo tiempo.</p>
+        <p class="inv-hacer">Es <b>Conflicto de IP</b> si coinciden {{ p.texto_simultaneo }} o más (3 pasadas del escáner).</p>
+      </div>
+      <div class="inv-ficha" style="--c:#f59f00">
+        <h4><i class="ti ti-user-exclamation inv-icono" aria-hidden="true"></i> Otro equipo intentó usarla</h4>
+        <div class="inv-linea"><span>MAC A</span><span class="inv-pista"><span class="inv-tramo" style="left:0;width:100%;background:#4299e1"></span></span></div>
+        <div class="inv-linea"><span>MAC B</span><span class="inv-pista"><span class="inv-sonda" style="left:25%;background:#d63939"></span><span class="inv-sonda" style="left:70%;background:#d63939"></span></span></div>
+        <p class="mt-2">Un equipo pidió la IP («sonda ARP»), vio que estaba cogida y se retiró: es cuando Windows enseña «conflicto de dirección IP».</p>
+        <p class="inv-hacer">Es <b>Conflicto de IP</b> si lo intenta 2 veces o más; una sola vez es puntual.</p>
+      </div>
+      <div class="inv-ficha" style="--c:#6b7280">
+        <h4><i class="ti ti-arrows-left-right inv-icono" aria-hidden="true"></i> Cambio de equipo / se turnan</h4>
+        <div class="inv-linea"><span>MAC A</span><span class="inv-pista"><span class="inv-tramo" style="left:0;width:30%;background:#4299e1"></span><span class="inv-tramo" style="left:68%;width:32%;background:#4299e1"></span></span></div>
+        <div class="inv-linea"><span>MAC B</span><span class="inv-pista"><span class="inv-tramo" style="left:34%;width:30%;background:#d63939"></span></span></div>
+        <p class="mt-2">Las MACs se turnan sin coincidir. Un solo cambio (A → B) es un equipo sustituido: puntual.</p>
+        <p class="inv-hacer">Es <b>Conflicto de IP</b> si vuelve el primero (A → B → A): dos equipos comparten la IP por turnos.</p>
+      </div>
+    </div>
+    <p class="text-secondary small mt-3 mb-0">En el rango DHCP dinámico solo cuenta la IP duplicada (que una IP dinámica cambie de equipo es lo normal).
+      Datos: el escáner pregunta cada {{ p.texto_pasada }} y la escucha pasiva oye el ARP del cable continuamente (no ve las redes que hay detrás de un router o un cortafuegos).</p>
+  </div>
+</details>

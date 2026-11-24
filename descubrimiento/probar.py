@@ -1,0 +1,163 @@
+"""
+«Probar» un perfil de acceso: lee un equipo con el perfil y enseña su nombre, su fabricante, su modelo, su nº de
+serie y cuántos puertos tiene, sin guardar nada (escaner/snmp/cliente.lee_ya, sin la tabla de MACs, los vecinos ni la
+tabla ARP). Solo la administración (la que cambia los perfiles): manda las credenciales guardadas al equipo.
+
+- Mientras las máquinas no tengan su perfil de acceso (Maquina.perfil_de_acceso, de b-maq), el equipo se escribe (su
+  IP o su nombre) y se lee con la espera y los reintentos del perfil; si con ellos la página se cortaría antes de saber
+  que un equipo no responde, se dice antes de probar.
+- Cuando lo tengan, solo se eligen máquinas de ese perfil y se leen con una espera corta propia (ESPERA, REINTENTOS):
+  nadie manda las credenciales a un equipo cualquiera, y el «no responde» llega siempre antes de que se corte.
+
+Mientras se escribe, las credenciales solo van a un equipo del inventario (ip_del_destino): una IP de alguno de sus
+segmentos o una IP registrada, nunca una del propio servidor (bucle local), de enlace local, de multidifusión, sin
+especificar o reservada. Un nombre se resuelve una vez y se lee esa IP (no se vuelve a preguntar al DNS). Así nadie
+saca la comunidad guardada (que la interfaz no enseña) mandándola a su propio PC o fuera de la red. Cada prueba se
+apunta en el registro de la aplicación (logger «nucleo.auditoria»): quién, qué perfil, contra qué equipo y cómo fue.
+"""
+import ipaddress
+import logging
+import re
+import socket
+from dataclasses import dataclass, field, replace
+
+from escaner.snmp.cliente import ErrorSNMP, lee_ya
+
+from . import cifrado
+from .models import VERSION_SNMP
+
+PERMISO = 'descubrimiento.change_perfilacceso'      # el de cambiar los perfiles: solo la administración
+ESPERA, REINTENTOS = 3, 1           # la espera corta propia, con las máquinas del perfil
+LIMITE = 60                         # lo que espera el servidor web antes de cortar una página (config/gunicorn.conf.py)
+MARGEN = 10                         # lo que tarda lo demás: leer el sistema y las interfaces de uno que sí responde
+# lo que nunca es un equipo del inventario, aunque caiga dentro de un segmento: (atributo de ipaddress, qué es)
+PROHIBIDAS = (('is_loopback', 'de bucle local (el propio servidor)'), ('is_link_local', 'de enlace local'),
+              ('is_multicast', 'de multidifusión'), ('is_unspecified', 'sin especificar'),
+              ('is_reserved', 'reservada'))
+registro = logging.getLogger('nucleo.auditoria')
+NOMBRE = re.compile(r'^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9_-]{0,62})(\.[A-Za-z0-9]([A-Za-z0-9_-]{0,62}))*\.?$')
+
+
+def maquinas_del_perfil(perfil):
+    """Las máquinas que se leen con ese perfil; None mientras las máquinas no tengan su perfil de acceso (entonces el
+    equipo se escribe)."""
+    from maquinas.models import Maquina
+    if not hasattr(Maquina, 'perfil_de_acceso'):
+        return None
+    return Maquina.objects.filter(perfil_de_acceso=perfil).select_related('ip_principal').order_by('nombre')
+
+
+def donde(maquina):
+    """Dónde se lee una máquina: en su IP principal o, si no tiene, por su nombre."""
+    return str(maquina.ip_principal) if maquina.ip_principal_id else maquina.nombre
+
+
+def es_equipo(texto):
+    """¿Es una IP o un nombre de equipo (sin espacios, ni nada que no lleve un nombre DNS)?"""
+    try:
+        ipaddress.ip_address(texto)
+        return True
+    except ValueError:
+        return bool(NOMBRE.match(texto))
+
+
+class DestinoNoValido(ValueError):
+    """El equipo escrito no es uno al que se puedan mandar las credenciales (el texto dice por qué)."""
+
+
+def resuelve(texto):
+    """La IP de `texto` (una IP o un nombre, que se resuelve aquí, una vez)."""
+    try:
+        ip = ipaddress.ip_address(texto)
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(texto, None, proto=socket.IPPROTO_UDP)
+        except (OSError, UnicodeError):
+            raise DestinoNoValido(f'«{texto}» no se encuentra en el DNS del servidor.') from None
+        ip = ipaddress.ip_address(infos[0][4][0].split('%', 1)[0])
+    return ip.ipv4_mapped if getattr(ip, 'ipv4_mapped', None) else ip
+
+
+def ip_del_destino(texto):
+    """La IP a la que se mandan las credenciales al probar `texto`; DestinoNoValido si no es un equipo del inventario."""
+    from red.models import DireccionIP, Segmento
+    ip = resuelve(texto)
+    for atributo, que in PROHIBIDAS:
+        if getattr(ip, atributo):
+            raise DestinoNoValido(f'{ip} es una dirección {que}: ahí no se mandan las credenciales del perfil.')
+    if not (Segmento.objects.filter(red__contiene=str(ip)).exists()
+            or DireccionIP.objects.filter(direccion__host_es=str(ip)).exists()):
+        raise DestinoNoValido(f'{ip} no es de ningún segmento del inventario ni una IP registrada: las credenciales '
+                              'del perfil solo se mandan a los equipos de la red de la organización. Si es uno de '
+                              'ellos, da de alta antes su segmento (Red → Segmentos).')
+    return str(ip)
+
+
+def apunta(usuario, perfil, equipo, ip, resultado):
+    """La línea del registro de la aplicación de una prueba (sin las credenciales)."""
+    como = f'error: {resultado.error}' if resultado.error else f'responde ({resultado.nombre or "sin nombre"})'
+    registro.info('Probar perfil de acceso: usuario=%r perfil=%r (%s) equipo=%r ip=%s %s', usuario, str(perfil),
+                  perfil.pk, equipo, ip, como)
+
+
+def aviso_de_espera(perfil):
+    """Si con la espera y los reintentos del perfil la página se cortaría antes de saber que un equipo no responde, lo
+    que hay que saber ('' si no)."""
+    segundos = perfil.espera * (perfil.reintentos + 1)
+    if segundos <= LIMITE - MARGEN:
+        return ''
+    reintentos = f'{perfil.reintentos} reintento{"s" if perfil.reintentos != 1 else ""}'
+    return (f'Con una espera de {perfil.espera} s y {reintentos}, un equipo que no responde tarda hasta {segundos} s '
+            f'en decirlo, y esta página se corta a los {LIMITE} s: si no responde, aquí no se llegará a saber. Para '
+            'probarlo, baja la espera o los reintentos del perfil.')
+
+
+@dataclass
+class Resultado:
+    """Lo que se ha leído de un equipo (o por qué no se ha podido)."""
+    equipo: str
+    error: str = ''
+    nombre: str = ''
+    descripcion: str = ''
+    fabricante: str = ''
+    modelo: str = ''
+    num_serie: str = ''
+    version: str = ''
+    puertos: int = 0
+    avisos: list = field(default_factory=list)
+
+
+def _frase(texto):
+    """Con mayúscula y punto al final (si no acaba ya en uno, o en «?» o «!»)."""
+    texto = str(texto).strip()
+    texto = f'{texto[:1].upper()}{texto[1:]}'
+    return texto if texto.endswith(('.', '?', '!')) else f'{texto}.'
+
+
+def prueba(perfil, equipo, corta=False, ip=None):
+    """Lee el equipo (su IP o su nombre) con el perfil, sin guardar nada: un Resultado. corta = con la espera corta
+    propia (las máquinas del perfil); ip = la IP en la que se lee (la de ip_del_destino), si no es la del equipo. Los
+    errores nunca llevan la comunidad ni las claves (escaner/snmp/cliente.py)."""
+    if perfil.tipo not in VERSION_SNMP:
+        return Resultado(equipo, error=f'Un perfil «{perfil.get_tipo_display()}» todavía no se puede probar.')
+    try:
+        credenciales = perfil.credenciales()
+    except (cifrado.SinClave, cifrado.NoSeDescifra):
+        return Resultado(equipo, error=cifrado.problema() or perfil.aviso_claves()
+                         or 'No se pueden leer sus claves: hay que volver a escribirlas (Editar).')
+    if corta:
+        credenciales = replace(credenciales, espera=float(ESPERA), reintentos=REINTENTOS)
+    try:
+        credenciales.comprueba()
+    except ErrorSNMP as e:
+        return Resultado(equipo, error=f'El perfil no vale para leer: {_frase(e)} Corrígelo (Editar).')
+    try:
+        lectura = lee_ya(ip or equipo, credenciales, macs=False, vecinos=False, arp=False)
+    except ErrorSNMP as e:
+        return Resultado(equipo, error=f'{equipo}: {_frase(e)}')
+    except OSError as e:            # la red del servidor no llega (sin ruta, sin red...)
+        motivo = e.strerror or e.__class__.__name__
+        return Resultado(equipo, error=f'{equipo}: no se llega desde el servidor ({motivo}).')
+    s = lectura.sistema
+    return Resultado(equipo, nombre=s.nombre, descripcion=s.descripcion, fabricante=s.fabricante, modelo=s.modelo,
+                     num_serie=s.num_serie, version=s.version, puertos=len(lectura.puertos()), avisos=lectura.avisos)

@@ -1,0 +1,41 @@
+{% load static inventario %}<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Primer acceso · {{ ajustes.nombre_visible }}</title>
+  <script src="{% static 'inventario/tema.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'vendor/tabler/tabler.min.css' %}">
+  <link rel="stylesheet" href="{% static 'inventario/inventario.css' %}">
+</head>
+<body class="d-flex flex-column">
+<div class="page page-center">
+  <div class="container container-tight py-4">
+    <div class="text-center mb-4 inv-marca inv-marca-acceso">
+      {% include 'nucleo/inc/marca.html' %}
+    </div>
+    <div class="card card-md">
+      <div class="card-body">
+        <h2 class="h2 text-center mb-2">Crea tu cuenta de administrador</h2>
+        <p class="text-secondary text-center mb-4">Es la primera cuenta de la aplicación. Elige tú el usuario y la contraseña: son los que usarás para entrar.</p>
+        {% if form.non_field_errors %}
+          <div class="alert alert-danger" role="alert">{% for e in form.non_field_errors %}<div>{{ e }}</div>{% endfor %}</div>
+        {% endif %}
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {% for campo in form %}
+            <div class="mb-3">
+              <label class="form-label{% if campo.field.required %} required{% endif %}" for="{{ campo.id_for_label }}">{{ campo.label }}</label>
+              {{ campo|campo }}
+              {% if campo.help_text %}<small class="form-hint">{{ campo.help_text }}</small>{% endif %}
+              {% for e in campo.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
+            </div>
+          {% endfor %}
+          <div class="form-footer"><button type="submit" class="btn btn-primary w-100">Crear la cuenta y entrar</button></div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,99 @@
+{% extends 'nucleo/ficha.html' %}
+{% load inventario %}
+
+{% block subtitulo %}
+  <div class="text-secondary mt-1">
+    {% if object.criticidad %}<span class="badge bg-{{ object.color_criticidad }}-lt">Criticidad {{ object.get_criticidad_display|lower }}</span> {% endif %}
+    {{ object.descripcion }}
+    {% if object.url|es_web %} · <a href="{{ object.url }}" target="_blank" rel="noopener">{{ object.url }}</a>{% elif object.url %} · {{ object.url }}{% endif %}
+  </div>
+{% endblock %}
+
+{% block contenido %}
+{% if grafo %}
+<div class="card mb-3" id="diagrama">
+  <div class="card-header">
+    <h3 class="card-title">Dependencias y despliegues</h3>
+    <div class="card-actions small"><a href="{% url 'aplicaciones:mapa' %}">Mapa de todas las aplicaciones</a></div>
+  </div>
+  <div class="card-body">{% include 'aplicaciones/inc/grafo.html' with g=grafo %}</div>
+</div>
+{% endif %}
+{{ block.super }}
+{% endblock %}
+
+{% block derecha %}
+{% if no_responden %}
+  <div class="alert alert-warning" role="alert">
+    <i class="ti ti-plug-x me-1" aria-hidden="true"></i>
+    {% for d in no_responden %}<div>{{ d.maquina }}:{{ d.puerto }} no responde</div>{% endfor %}
+    <div class="small text-secondary">El escáner busca ese puerto y no lo ve abierto en las IPs de la máquina.</div>
+  </div>
+{% endif %}
+{% with c=certificado_url %}
+{% if c.estado == 'caducada' %}
+  <div class="alert alert-danger" role="alert">
+    <i class="ti ti-certificate-off me-1" aria-hidden="true"></i>
+    El certificado de su URL, <a href="{{ c.get_absolute_url }}">{{ c }}</a>, caducó el {{ c.caducidad|date:"d/m/Y" }} ({{ c.falta }}).
+  </div>
+{% elif c.estado == 'pronto' %}
+  <div class="alert {% if c.solo_aviso %}alert-info{% else %}alert-warning{% endif %}" role="alert">
+    <i class="ti ti-certificate me-1" aria-hidden="true"></i>
+    El certificado de su URL, <a href="{{ c.get_absolute_url }}">{{ c }}</a>, caduca el {{ c.caducidad|date:"d/m/Y" }} ({{ c.falta }}){% if c.solo_aviso %}: se renueva solo{% endif %}.
+  </div>
+{% endif %}
+{% endwith %}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Dónde está desplegada</h3>
+    {% if perms.aplicaciones.add_despliegue %}
+      <div class="card-actions"><a href="{% url 'aplicaciones:despliegue_nuevo' %}?aplicacion={{ object.pk }}&amp;volver={{ object.get_absolute_url|urlencode }}" class="btn btn-sm"><i class="ti ti-plus" aria-hidden="true"></i> Servidor</a></div>
+    {% endif %}
+  </div>
+  <div class="list-group list-group-flush">
+    {% for d in object.despliegues.all %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        {% if d.funcion %}<span class="badge bg-{{ d.color_funcion }}-lt">{{ d.funcion }}</span>{% endif %}
+        <a href="{{ d.maquina.get_absolute_url }}" class="text-nowrap"><b>{{ d.maquina }}</b></a>
+        <span class="text-secondary small">{{ d.get_entorno_display }}{% if d.maquina.ip_principal %} · {{ d.maquina.ip_principal.direccion.ip }}{% endif %}{% if d.puerto %} · puerto {{ d.puerto }}{% endif %}{% if d.sobre %} · sobre <a href="{{ d.sobre.get_absolute_url }}" class="text-reset">{{ d.sobre }}</a>{% endif %}{% if d.notas %} · {{ d.notas }}{% endif %}</span>
+        {% include 'aplicaciones/inc/responde.html' %}
+        <span class="ms-auto">{% estado d.maquina %}</span>
+        {% if perms.aplicaciones.change_despliegue %}<a href="{% url 'aplicaciones:despliegue_editar' d.pk %}?volver={{ object.get_absolute_url|urlencode }}" class="btn btn-sm btn-icon btn-ghost-secondary" title="Cambiar" aria-label="Cambiar este despliegue"><i class="ti ti-edit" aria-hidden="true"></i></a>{% endif %}
+      </div>
+    {% empty %}
+      {% if object.en_la_nube %}
+        <div class="list-group-item text-secondary">Está en la nube (SaaS): no tener despliegues es lo normal.</div>
+      {% else %}
+        <div class="list-group-item text-secondary">Todavía no se ha indicado en qué servidores está.</div>
+      {% endif %}
+    {% endfor %}
+  </div>
+</div>
+
+{% if certificados %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Certificados</h3></div>
+  <div class="list-group list-group-flush">
+    {% for c in certificados %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        <a href="{{ c.get_absolute_url }}" class="text-nowrap"><b>{{ c }}</b></a>
+        <span class="text-secondary small">caduca el {{ c.caducidad|date:"d/m/Y" }}{% if c == certificado_url %} · el de su URL{% endif %}</span>
+        <span class="ms-auto">{% estado c %}</span>
+      </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% with dependencias=object.depende_de.all necesitada=object.necesitada_por.all %}
+{% if dependencias or necesitada %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Dependencias</h3></div>
+  <div class="card-body">
+    {% if dependencias %}<div class="mb-2"><span class="text-secondary">Necesita:</span> {% for a in dependencias %}<a href="{{ a.get_absolute_url }}">{{ a }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+    {% if necesitada %}<div><span class="text-secondary">La necesitan:</span> {% for a in necesitada %}<a href="{{ a.get_absolute_url }}">{{ a }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+  </div>
+</div>
+{% endif %}
+{% endwith %}
+{% endblock %}

@@ -1,0 +1,113 @@
+import django_filters as df
+from django.db.models import CharField, F, Func, Q
+from django.db.models.functions import Cast
+from django.utils import timezone
+
+from aplicaciones.models import Aplicacion
+from escaner.parametros import Plazos
+from maquinas.models import Maquina
+from nucleo.filtros import FiltroBase, oculto, si_no
+
+from .models import VRF, DireccionIP, PuertoAbierto, Rango, Segmento, actividades
+
+
+class SegmentoFiltro(FiltroBase):
+    escanear = si_no('Escanear')
+
+    def buscar(self, queryset, nombre, valor):
+        valor = (valor or '').strip()
+        if not valor:
+            return queryset
+        return (queryset.annotate(texto=Cast('red', CharField()))
+                .filter(Q(texto__startswith=valor) | Q(descripcion__unaccent__icontains=valor)))
+
+    class Meta:
+        model = Segmento
+        fields = ['q', 'estado', 'vrf', 'escanear', 'sede', 'etiquetas']
+
+
+class DireccionIPFiltro(FiltroBase):
+    OCULTOS = {'maquina': Maquina}
+    INICIALES = ('maquina', 'vrf', 'estado')
+    MENU_DE = {'segmento': Segmento}       # las IPs de un segmento marcan ese segmento en el menú
+
+    segmento = df.ModelChoiceFilter(queryset=Segmento.objects.all(), method='filtra_segmento', label='Segmento')
+    # las opciones dicen los días de Ajustes: se ponen al crear el filtro (__init__)
+    actividad = df.ChoiceFilter(choices=[], method='filtra_actividad', label='Actividad')
+    sin_maquina = si_no('Sin máquina', field_name='maquina', lookup_expr='isnull')
+    maquina = oculto('maquina', 'Máquina')
+
+    class Meta:
+        model = DireccionIP
+        fields = ['q', 'segmento', 'estado', 'actividad', 'vrf', 'sin_maquina', 'etiquetas', 'maquina']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.plazos = Plazos()
+        filtro = self.filters['actividad']
+        filtro.extra['choices'] = [(k, f'{v[0]} {v[2]}') for k, v in actividades(self.plazos).items()]
+        filtro.__dict__.pop('_field', None)         # si ya se hubiera creado su campo, con las opciones de antes
+
+    def buscar(self, queryset, nombre, valor):
+        valor = (valor or '').strip()
+        if not valor:
+            return queryset
+        return (queryset.annotate(texto=Func(F('direccion'), function='host', output_field=CharField()))
+                .filter(Q(texto__startswith=valor) | Q(nombre_dns__unaccent__icontains=valor)
+                        | Q(descripcion__unaccent__icontains=valor) | Q(reserva_nombre__unaccent__icontains=valor)))
+
+    def filtra_segmento(self, queryset, nombre, segmento):
+        if not segmento:
+            return queryset
+        return queryset.filter(direccion__en_red=segmento.red, vrf_id=segmento.vrf_id)
+
+    def filtra_actividad(self, queryset, nombre, valor):
+        ahora = timezone.now()
+        reciente, vieja = ahora - self.plazos.reciente, ahora - self.plazos.candidata
+        if valor == 'reciente':
+            return queryset.filter(ultima_respuesta__gte=reciente)
+        if valor == 'dudosa':
+            return queryset.filter(ultima_respuesta__lt=reciente, ultima_respuesta__gte=vieja)
+        if valor == 'inactiva':
+            return queryset.filter(Q(ultima_respuesta__isnull=True) | Q(ultima_respuesta__lt=vieja))
+        return queryset
+
+
+class RangoFiltro(FiltroBase):
+    # los que reparte una máquina: el «Relacionado» de su ficha lleva a ?servidor_dhcp=<id>
+    OCULTOS = {'servidor_dhcp': Maquina}
+    INICIALES = ('servidor_dhcp',)
+    BUSCAR_EN = ('descripcion', 'servidor_dhcp__nombre')
+    servidor_dhcp = oculto('servidor_dhcp', 'Servidor DHCP')
+
+    class Meta:
+        model = Rango
+        fields = ['q', 'uso', 'vrf', 'servidor_dhcp']
+
+
+class VRFFiltro(FiltroBase):
+    BUSCAR_EN = ('nombre', 'rd', 'descripcion')
+
+    class Meta:
+        model = VRF
+        fields = ['q']
+
+
+class PuertoAbiertoFiltro(FiltroBase):
+    # la máquina se calcula (la de su IP): su pestaña en la ficha de la máquina lleva a ?maquina=<id>
+    OCULTOS = {'ip': DireccionIP, 'maquina': Maquina, 'aplicacion': Aplicacion}
+    INICIALES = ('ip',)
+    BUSCAR_EN = ('servicio', 'descripcion', 'ip__maquina__nombre')
+    ip = oculto('ip', 'IP')
+    maquina = oculto('ip__maquina', 'Máquina')
+    aplicacion = oculto('aplicacion', 'Aplicación')
+    segmento = df.ModelChoiceFilter(queryset=Segmento.objects.all(), method='filtra_segmento', label='Segmento')
+
+    class Meta:
+        model = PuertoAbierto
+        fields = ['q', 'estado', 'segmento', 'puerto', 'ip', 'maquina', 'aplicacion']
+
+    def filtra_segmento(self, queryset, nombre, segmento):
+        if not segmento:
+            return queryset
+        return queryset.filter(ip__direccion__en_red=segmento.red, ip__vrf_id=segmento.vrf_id)

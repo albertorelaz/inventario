@@ -1,0 +1,63 @@
+## Auditoría del servidor del inventario (lo pone aplica_bastionado.sh en /etc/audit/rules.d/50-bastionado.rules).
+## Cada regla lleva una clave (-k) para buscar: ausearch -k docker -i, ausearch -k inventario_secretos -i...
+## Las líneas -w de un fichero que no existe en este servidor las quita aplica_bastionado.sh al generarlas.
+
+## Docker: quién usa docker (es como ser root) y quién cambia su configuración
+-w /usr/bin/docker -p x -k docker
+-w /usr/sbin/dockerd -p x -k docker
+-w /usr/bin/dockerd -p x -k docker
+-w /run/docker.sock -p rwxa -k docker
+-w /etc/docker -p wa -k docker
+-w /usr/lib/systemd/system/docker.service -p wa -k docker
+-w /usr/lib/systemd/system/docker.socket -p wa -k docker
+-w /etc/containerd -p wa -k docker
+
+## sudo y quién puede ser root
+-w /etc/sudoers -p wa -k sudoers
+-w /etc/sudoers.d -p wa -k sudoers
+-w /usr/bin/sudo -p x -k sudo
+
+## SSH: su configuración y las claves con las que se entra
+-w /etc/ssh/sshd_config -p wa -k ssh
+-w /etc/ssh/sshd_config.d -p wa -k ssh
+-w /root/.ssh -p wa -k ssh_claves
+@CLAVES_SSH@
+
+## Cuentas y contraseñas
+-w /etc/passwd -p wa -k cuentas
+-w /etc/shadow -p wa -k cuentas
+-w /etc/group -p wa -k cuentas
+-w /etc/gshadow -p wa -k cuentas
+-w /etc/security/opasswd -p wa -k cuentas
+
+## El inventario: sus secretos (quién los lee), su configuración y sus copias
+-w @INVENTARIO_DIR@/.env -p rwa -k inventario_secretos
+-w @INVENTARIO_DIR@/certs -p rwa -k inventario_secretos
+-w @INVENTARIO_DIR@ -p wa -k inventario
+-w /root/.inventario-copias -p rwa -k inventario_copias
+-w /root/backups -p wa -k inventario_copias
+
+## El bastionado: el cortafuegos, sus ficheros y los servicios del sistema
+-w /etc/bastionado -p wa -k bastionado
+-w /usr/sbin/nft -p x -k cortafuegos
+-w /etc/nftables.conf -p wa -k cortafuegos
+-w /etc/systemd/system -p wa -k systemd
+-w /etc/audit -p wa -k auditoria
+-w /etc/rsyslog.conf -p wa -k registros
+-w /etc/rsyslog.d -p wa -k registros
+-w /etc/systemd/journald.conf.d -p wa -k registros
+-w /etc/apt/sources.list -p wa -k paquetes
+-w /etc/apt/sources.list.d -p wa -k paquetes
+-w /etc/apt/apt.conf.d -p wa -k paquetes
+-w /etc/cron.d -p wa -k tareas
+-w /etc/crontab -p wa -k tareas
+-w /var/spool/cron -p wa -k tareas
+
+## Módulos del núcleo (cargar uno es una forma de saltarse todo lo demás)
+-a always,exit -F arch=b64 -S init_module -S finit_module -S delete_module -k modulos
+-w /usr/sbin/modprobe -p x -k modulos
+-w /usr/sbin/insmod -p x -k modulos
+
+## Todo lo que una persona hace como root (con sudo o su): cada orden, con quién la lanzó (auid)
+-a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=unset -k comandos_root
+-a always,exit -F arch=b32 -S execve -F euid=0 -F auid>=1000 -F auid!=unset -k comandos_root

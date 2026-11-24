@@ -1,0 +1,5 @@
+{% if ajustes.tiene_logo %}<img src="{% url 'nucleo:logo' %}?v={{ ajustes.modificado|date:'U' }}" alt="" class="inv-marca-logo">{% endif %}
+<span class="inv-marca-texto{% if ajustes.nombre_visible|length > 12 %} inv-marca-largo{% endif %}">
+  <span class="inv-marca-nombre">{{ ajustes.nombre_visible }}</span>
+  {% if ajustes.subtitulo %}<span class="inv-marca-sub">{{ ajustes.subtitulo }}</span>{% endif %}
+</span>

@@ -1,0 +1,175 @@
+"""Piezas comunes de las fichas: los datos del objeto, sus pestañas y lo que tiene relacionado."""
+import ipaddress
+
+import pghistory.models
+from django.db import models
+from django.urls import NoReverseMatch, reverse
+from django.utils import timezone
+from django.utils.html import format_html, format_html_join
+from django.utils.text import capfirst
+
+from .campos import VariasOpcionesField
+from .formato import importe, importes
+
+NO_MOSTRAR = {'id', 'creado', 'modificado', 'comentarios', 'campos_extra'}
+
+
+def permiso(modelo, accion):
+    return f'{modelo._meta.app_label}.{accion}_{modelo._meta.model_name}'
+
+
+def es_web(valor):
+    """Se puede enlazar: empieza por http:// o https://, en mayúsculas o minúsculas. Lo demás (javascript:, data:...)
+    se enseña como texto: un enlace así ejecutaría código en la sesión de quien lo pinche. La misma regla en las
+    fichas, las listas y las plantillas (el filtro es_web), para que un mismo campo no salga de tres maneras."""
+    return isinstance(valor, str) and valor.lower().startswith(('http://', 'https://'))
+
+
+def url_de(modelo, vista, *args):
+    """URL de una vista de un modelo ('lista', 'nuevo', 'editar'...), o None si no la tiene."""
+    nombre = f'{modelo._meta.app_label}:{modelo._meta.model_name}' + (f'_{vista}' if vista else '')
+    try:
+        return reverse(nombre, args=args)
+    except NoReverseMatch:
+        return None
+
+
+def hace(momento, ahora=None):
+    """'hace 3 min', 'hoy 10:36', 'ayer 23:10', '07/10/2026 (hace 5 días)'. Los días son de calendario: a la
+    01:00, algo de las 22:00 es de ayer (no de hoy, aunque solo hayan pasado 3 horas)."""
+    if not momento:
+        return ''
+    ahora = ahora or timezone.now()
+    delta = ahora - momento
+    local = timezone.localtime(momento)
+    if delta.total_seconds() < 3600:
+        return f'hace {max(0, int(delta.total_seconds() // 60))} min'
+    dias = (timezone.localtime(ahora).date() - local.date()).days
+    if dias <= 0:
+        return f'hoy {local:%H:%M}'
+    if dias == 1:
+        return f'ayer {local:%H:%M}'
+    return f'{local:%d/%m/%Y} (hace {dias} días)'
+
+
+def badge_estado(obj):
+    return format_html('<span class="badge bg-{}-lt">{}</span>', obj.color_estado(), obj.get_estado_display())
+
+
+def valor_html(obj, campo):
+    """Valor de un campo listo para la ficha, o None si está vacío (las casillas en "no" cuentan como vacías)."""
+    valor = getattr(obj, campo.name)
+    if isinstance(campo, models.BooleanField):
+        return 'Sí' if valor else None
+    if valor is None or valor == '' or valor == []:
+        return None
+    propio = getattr(obj, f'html_{campo.name}', None)      # el modelo sabe pintarlo (el logo del sistema operativo)
+    if propio:
+        return propio()
+    if campo.name in importes(type(obj)):                   # con la moneda y el separador de Ajustes
+        return importe(valor)
+    if campo.name == 'estado' and hasattr(obj, 'get_estado_display'):
+        return badge_estado(obj)
+    if isinstance(campo, VariasOpcionesField):
+        return campo.texto(valor)
+    if campo.choices:
+        return getattr(obj, f'get_{campo.name}_display')()
+    if isinstance(campo, (models.ForeignKey, models.OneToOneField)):
+        url = valor.get_absolute_url() if hasattr(valor, 'get_absolute_url') else None
+        return format_html('<a href="{}">{}</a>', url, valor) if url else str(valor)
+    if isinstance(campo, models.DateTimeField):
+        return format_html('{} <span class="text-secondary">· {}</span>',
+                           f'{timezone.localtime(valor):%d/%m/%Y %H:%M}', hace(valor))
+    if isinstance(campo, models.DateField):
+        return f'{valor:%d/%m/%Y}'
+    if campo.get_internal_type() == 'MacField':
+        return str(valor).upper()
+    if isinstance(valor, list):
+        return ', '.join(str(v) for v in valor)
+    if isinstance(valor, (ipaddress.IPv4Interface, ipaddress.IPv6Interface, ipaddress.IPv4Network, ipaddress.IPv6Network)):
+        return str(valor)
+    if es_web(valor):
+        return format_html('<a href="{}" target="_blank" rel="noopener">{}</a>', valor, valor)
+    return str(valor)
+
+
+def varios_html(obj, campo):
+    """Valor de un campo de varios (etiquetas, grupos, dependencias...): etiquetas de color o enlaces."""
+    objetos = list(getattr(obj, campo.name).all())
+    if not objetos:
+        return None
+    if campo.related_model._meta.model_name == 'etiqueta':
+        return format_html_join(' ', '<a href="{}" class="badge inv-etiqueta" style="--c:#{}">{}</a>',
+                                ((o.get_absolute_url(), o.color, o) for o in objetos))
+    return format_html_join(', ', '<a href="{}">{}</a>', ((o.get_absolute_url(), o) for o in objetos))
+
+
+def campos_ficha(obj):
+    from .ajustes import usa_vrf
+    filas = []
+    sin_vrf = not usa_vrf()
+    for campo in obj._meta.concrete_fields:
+        if campo.name in NO_MOSTRAR or campo.name in obj.NO_FICHA or (sin_vrf and campo.name == 'vrf'):
+            continue
+        valor = valor_html(obj, campo)
+        filas.append({'campo': campo.name, 'etiqueta': capfirst(campo.verbose_name), 'valor': valor,
+                      'vacio': valor is None})
+    for campo in obj._meta.many_to_many:
+        if campo.name in obj.NO_FICHA:
+            continue
+        valor = varios_html(obj, campo)
+        filas.append({'campo': campo.name, 'etiqueta': capfirst(campo.verbose_name), 'valor': valor,
+                      'vacio': valor is None})
+    filas.extend(campos_personalizados(obj))
+    return filas
+
+
+def campos_personalizados(obj):
+    """Las filas de sus campos personalizados (los de su tabla y los de su categoría o tipo)."""
+    from .models import CampoPersonalizado
+    from .peticion import campos_de
+    if not hasattr(obj, 'campos_extra') or isinstance(obj, CampoPersonalizado):
+        return []
+    categoria = getattr(obj, 'categoria_id', None) if obj._meta.label == 'maquinas.Maquina' else None
+    tipo = getattr(obj, 'tipo', '') if obj._meta.label == 'perifericos.Periferico' else ''
+    valores = obj.campos_extra or {}
+    filas = []
+    for c in campos_de(obj.__class__, categoria, tipo):
+        valor = c.visible(valores.get(c.clave))
+        filas.append({'etiqueta': c.nombre, 'valor': valor, 'vacio': valor is None})
+    return filas
+
+
+def relacionados(obj, usuario):
+    """Lo que apunta a este objeto (máquinas de un rol, IPs de un VRF...) con su número y enlace a la lista filtrada."""
+    salida = []
+    for rel in obj._meta.related_objects:
+        modelo = rel.related_model
+        if not (rel.one_to_many or rel.many_to_many) or issubclass(modelo, pghistory.models.Event):
+            continue
+        if not usuario.has_perm(permiso(modelo, 'view')):
+            continue
+        n = modelo.objects.filter(**{rel.field.name: obj}).count()
+        url = url_de(modelo, 'lista')
+        texto = capfirst(modelo._meta.verbose_name_plural)
+        como = getattr(modelo, 'RELACIONADO_COMO', {}).get(rel.field.name)
+        if como:
+            texto += f' ({como})'
+        elif modelo is type(obj) or sum(1 for r in obj._meta.related_objects if r.related_model is modelo) > 1:
+            texto += f' ({rel.field.verbose_name})'
+        # una lista que por defecto oculta parte de sus filas (las personas que ya no están) se abre con todas, las
+        # que se cuentan aquí
+        completa = f'&{modelo.LISTA_COMPLETA}' if getattr(modelo, 'LISTA_COMPLETA', '') else ''
+        salida.append({'texto': texto, 'n': n, 'url': f'{url}?{rel.field.name}={obj.pk}{completa}' if url else None,
+                       'icono': getattr(modelo, 'ICONO', 'ti-point')})
+    return salida
+
+
+def pestanas(obj, activa):
+    lista = [{'clave': 'general', 'texto': 'General', 'url': obj.get_absolute_url(), 'n': None}]
+    for clave, texto, url, n in obj.pestanas_extra():
+        lista.append({'clave': clave, 'texto': texto, 'url': url, 'n': n})
+    lista.append({'clave': 'historial', 'texto': 'Historial', 'url': url_de(type(obj), 'historial', obj.pk), 'n': None})
+    for p in lista:
+        p['activa'] = p['clave'] == activa
+    return lista

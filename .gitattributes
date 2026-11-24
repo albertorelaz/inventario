@@ -1,0 +1,8 @@
+# saltos de línea de Linux siempre (los scripts se ejecutan en el servidor y en las imágenes)
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary

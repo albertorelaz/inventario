@@ -1,0 +1,9 @@
+[Unit]
+Description=Copia diaria de la base de datos del inventario (Docker)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /srv/inventario/copia_bd.sh
+Nice=10

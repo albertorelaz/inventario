@@ -1,0 +1,9 @@
+# El latido del servidor del inventario: una línea en el registro cada 15 minutos (bastionado-latido.timer), que llega
+# al syslog interno. Si deja de llegar, el servidor ha dejado de mandar registros (o lo han parado): el SIEM avisa de
+# «sin latido en 30 minutos». Lo pone aplica_bastionado.sh.
+[Unit]
+Description=Latido del servidor del inventario hacia el syslog interno
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger -p auth.info -t bastionado latido

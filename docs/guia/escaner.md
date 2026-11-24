@@ -1,0 +1,319 @@
+# El escáner
+
+El escáner mantiene al día el estado de las IPs: mira cada 5 minutos quién responde en cada segmento y con qué MAC,
+compara con lo que dice el inventario y avisa de lo que no cuadra. Da de alta las IPs que responden sin estar
+registradas (en «Asignada» y en su máquina si responden con la MAC de una del inventario; si no, en «Revisar»), pero
+nunca borra ni libera una IP: eso lo decide siempre una persona. Cada cambio que hace queda en el
+[historial](historial.md), firmado «Escáner» y con su motivo.
+
+![IPs → Avisos del escáner: el estado del escáner, los avisos sin revisar y cómo ve cada segmento](img/escaner.png)
+
+## Cómo funciona
+
+Va en el contenedor `descubrimiento`, que solo arranca con `COMPOSE_PROFILES=descubrimiento` en el `.env` (ver
+[Instalar](instalar.md)). Usa la red del propio servidor, con todas sus tarjetas de red con IPv4, y hace tres cosas:
+
+- **Una pasada cada 5 minutos**, en punto (:00, :05, :10...). Si una no ha acabado, la siguiente espera.
+- **La escucha de ARP**, siempre en marcha. Oye lo que los equipos del mismo cable anuncian por ARP, también las
+  «sondas» de un equipo que intenta coger una IP ocupada (es cuando Windows enseña el aviso de conflicto de IP). Un
+  barrido no las ve nunca. Oye todas las tarjetas del servidor y solo apunta las IPs de los segmentos que el escáner
+  ve por ARP.
+- **El escaneo de puertos**, cada 3 horas si no se cambia en Ajustes (ver [Puertos abiertos](#puertos-abiertos)).
+
+Los plazos de esta página (los 5 minutos entre pasadas, los 7 días de una IP que ha respondido hace poco y los 45
+días sin responder para pasar a Candidata a liberar) son los de siempre y salen de [Ajustes](ajustes.md). Lo que
+depende de cada cuánto pasa se cuenta en pasadas, así que cambia con ellos: el escáner «no ha pasado» a las 3 pasadas
+(15 minutos), la General de un segmento lo da por retrasado a las 4 (20 minutos), más de 4 pasadas sin verse abre otro
+rato en el histórico, y dos equipos a la vez durante 2 pasadas (10 minutos) son un conflicto de IP. Las páginas
+enseñan siempre los de Ajustes.
+
+### Qué segmentos recorre
+
+Los que tienen marcado **Escanear** (viene sin marcar), de IPv4 y sin VRF. Un segmento que agrupa otros (un /16 con
+sus /24) no se recorre él mismo: se recorren sus subsegmentos.
+
+**El escáner solo ve la tabla global.** Un segmento de un VRF se puede marcar «Escanear», pero no se recorre: sale
+«Sin escanear (el escáner solo ve la tabla global)», también en IPs → Avisos del escáner, y el formulario y la
+importación lo avisan al marcarlo. Lo que guarda el escáner (el histórico, los avisos, los conflictos) va por la
+dirección, sin VRF, así que es de la tabla global: en una IP, un segmento o un rango de un VRF no se lee nunca (la
+10.0.0.5 de un VRF no enseña lo de la 10.0.0.5 global). Sus pestañas Histórico, Avisos, Conflictos de IP y Cambios
+del escáner salen vacías, con la nota «El escáner solo ve la tabla global», y la ocupación de un rango de un VRF solo
+cuenta sus IPs registradas.
+
+En cada pasada averigua solo cómo ve cada segmento:
+
+| Método | Cuándo | Qué hace |
+|---|---|---|
+| **ARP y ping** | Alguien contesta al ARP: el segmento llega a una tarjeta de red del servidor | Barrido ARP, que da la MAC de cada equipo y no lo para ningún cortafuegos. Si no es la red de ninguna tarjeta del servidor, las IPs registradas que no contestan al ARP se prueban además con ping y puertos |
+| **Ping y puertos** | Nadie contesta al ARP: el segmento está detrás de un router | Ping a todas las direcciones; las IPs registradas que no contestan al ping se prueban en unos puertos TCP comunes (22, 80, 135, 443, 445, 3389 y 9100) |
+
+El ARP de cada segmento sale por la tarjeta del servidor que tiene una dirección en él; si ninguna, por la que está en
+una red que lo toca y, si no, por la principal (la de la ruta por defecto). Así un servidor con una tarjeta en cada
+VLAN las ve todas por ARP.
+
+Por ping y puertos no se ve la MAC, así que el escáner sabe que la IP está viva, pero no qué equipo es.
+
+### Pasadas descartadas
+
+Una pasada solo cuenta si contestan al menos la mitad de los equipos «fijos» del segmento (los que llevaban más de un
+día respondiendo sin parar; con menos de tres, no se mira). Si no, se descarta, no se cambia nada y sale un aviso E:
+así un corte de red no da por apagados todos los equipos.
+
+### Lo que apunta en cada IP
+
+La última respuesta, cómo respondió (ARP, Escucha ARP, Ping o Puertos TCP) y la MAC vista. Eso cambia en cada pasada
+y no va al historial. Lo que sí queda es la pestaña **Histórico** de la IP: cada rato seguido en que respondió, con qué
+MAC y cómo.
+
+La actividad de una IP sale con un símbolo: ● ha respondido en los últimos 7 días, ◐ entre 7 y 45 días, ○ hace más
+de 45 días o nunca.
+
+## Los estados de una IP
+
+Lo que el escáner compara es la **MAC esperada** de cada IP: las MACs de su máquina o, si no tiene máquina (o la
+máquina no tiene MACs), la última MAC vista.
+
+| Estado | Qué significa | Cómo cambia |
+|---|---|---|
+| **Asignada** | En uso por un equipo conocido. Es el estado al registrar una IP | Si pasa 45 días sin responder, el escáner la pasa a Candidata a liberar. Si responde otra MAC y no la de su equipo, a Revisar (con aviso D); si esa MAC es de otra máquina del inventario, no cambia nada y sale el aviso A |
+| **Revisar** | Hay algo que mirar: responde una MAC que no es la esperada, o apareció sin estar registrada | Lo quita una persona, cuando sabe de quién es la IP: la asigna a su máquina y la pasa a Asignada, la marca como Reservada o la borra. Si no tiene máquina y responde con la MAC de una sola, el escáner la enlaza a ella y la pasa a Asignada (sin aviso) |
+| **Candidata a liberar** | Lleva 45 días o más sin responder | Si vuelve a responder con su MAC, pasa sola a Asignada; con otra MAC, o sin MAC (por ping o puertos), a Revisar. Liberarla (borrarla) lo decide siempre una persona |
+| **Reservada** | Ocupada aunque no responda: un equipo apagado, de reserva, de alguien de baja... | El escáner nunca la envejece. Si responde con la MAC prevista, pasa a Asignada; si no se puede confirmar quién es, a Revisar |
+| **Rango DHCP** | La reparte el servidor DHCP | El escáner apunta si responde, pero nunca le cambia el estado |
+| **Conflicto de IP** | Dos equipos la usan a la vez o se la disputan, y se repite | La pone y la quita el escáner: vuelve a su estado anterior tras 24 horas sin señales o al marcar el conflicto como revisado (o a Revisar, si ahora responde una MAC que no es la de su equipo). No se puede poner a mano |
+| **Libre** | No es un estado guardado: una dirección del segmento sin registrar y fuera de los rangos DHCP y reservados | Si responde (fuera del rango DHCP), el escáner la da de alta: en Asignada y en su máquina si responde con la MAC de una sola (con aviso A); si no, en Revisar, con aviso B (o A si la MAC es de una máquina conocida) |
+
+Algunos detalles:
+
+- **Los 45 días solo cuentan con el escáner viendo el segmento**. Se cuentan desde la última respuesta o desde que
+  empezó la «cobertura» del segmento, lo que sea más tarde; un corte de más de un día vuelve a empezar la cuenta. En
+  una instalación nueva, ninguna IP pasa a Candidata antes de 45 días.
+- **Los rangos cuentan en la ocupación**. Las direcciones sin registrar de un rango «DHCP dinámico» salen como DHCP
+  dinámico, y las de un rango «Reservado», como Reservada: ninguna de las dos se propone como libre.
+- Las IPs que responden dentro del rango DHCP no se dan de alta: solo quedan en el histórico.
+- **Enlazar por la MAC**: una IP se enlaza a una máquina solo si todas las MACs con que responde son de esa máquina y
+  la máquina no tiene «Excluir del descubrimiento». Si responden MACs de varias máquinas, o una que no es de ninguna,
+  la IP nueva entra en Revisar (y una que ya estaba en Revisar se queda así). Queda en su historial: «Enlazada a X
+  por su MAC Y». Si era la IP principal de otra máquina, esa la pierde.
+- **Sin Escanear, las libres no están comprobadas**: puede haber un equipo usándolas sin que nadie lo sepa.
+
+## Dónde se ve
+
+### En cada segmento
+
+IPs → Segmentos, y el segmento. Sus pestañas:
+
+- **General**: la ocupación, lo pendiente (a revisar, candidatas, conflictos y avisos), las libres agrupadas en
+  tramos (un clic en un tramo registra su primera dirección), el DHCP (cuántas del rango dinámico se usan ahora mismo,
+  reservas de equipos que nunca aparecen y reservas que usa otra MAC), las candidatas «para liberar primero» (de más a
+  menos días sin responder, con el motivo de cada una), los avisos, los últimos cambios del escáner y los datos de la
+  red: la máscara, la puerta de enlace y, junto a ella, el **Router** (la máquina de la IP registrada con esa
+  dirección en su VRF, con su enlace; «—» si esa IP no está registrada o no tiene máquina).
+- **Ocupación**: el mapa de casillas, de segmentos de hasta /22 (1024 direcciones) en IPv4. Al pasar el ratón por una
+  casilla salen sus datos; un clic en una libre la registra.
+- **Direcciones IP**, **Avisos** y **Conflictos de IP** de ese segmento. Las dos últimas tienen **Exportar**: sus
+  avisos y el histórico de respuestas de sus direcciones (ver [Descargar lo del escáner](#descargar-lo-del-escáner)).
+- **Cambios del escáner**: cada cambio de estado y cada alta que ha hecho, con el estado de antes, el nuevo y el
+  motivo, de los últimos 7, 30, 90 o 365 días.
+
+![El mapa de ocupación de un /23: asignadas, una a revisar, el rango DHCP y las libres](img/ocupacion.png)
+
+### En cada IP
+
+La ficha dice por qué está en su estado, si ha respondido hace poco, la MAC vista, su equipo, sus avisos, su reserva
+DHCP y sus últimas respuestas. Sus pestañas: **Histórico** (todas sus respuestas; enseña las 500 últimas y
+**Exportar** las baja todas), **Avisos** (con su **Exportar**), **Puertos abiertos** e **Historial**.
+
+![La ficha de una IP en «Revisar»: la detectó el escáner y no está asignada a ninguna máquina](img/ip-revisar.png)
+
+### En cada máquina
+
+La tarjeta **Avisos del escáner** de su ficha reúne los avisos sin revisar de sus IPs y de sus MACs (solo sale si hay
+alguno). Se calculan con las IPs y las MACs que tiene hoy: si la MAC de una máquina responde en la IP de otra, el
+aviso sale en las dos fichas. Las IPs con VRF no cuentan, porque el escáner solo ve la tabla global.
+
+### En IPs → Avisos del escáner
+
+Arriba dice si el escáner funciona (si lleva 3 pasadas sin pasar, 15 minutos con los plazos de siempre, sale en
+rojo). Debajo, los avisos sin
+revisar y cómo ve cada segmento: el método, cuántos responden, la media y la última pasada buena (o por qué se
+descartó). La explicación de cada aviso y de cada cambio de estado se despliega en la propia página. **Exportar**
+baja los avisos (con el tipo elegido), el histórico de respuestas de todas las IPs y cómo ve el escáner cada segmento.
+
+## Los avisos
+
+| Aviso | Cuándo sale | Qué hacer |
+|---|---|---|
+| **A · MAC conocida en otra IP** | Una máquina del inventario responde en una IP que no estaba registrada: la IP se da de alta en Asignada, ya en esa máquina (en Revisar si son MACs de varias máquinas o la máquina está excluida del descubrimiento). O responde solo la MAC de otra máquina en una IP asignada: no se cambia nada | Si es otra IP del mismo equipo, nada. Si la IP es de otra máquina, mira cuál de las dos la tiene mal puesta. El aviso sale en las fichas de las dos máquinas |
+| **B · IP sin registrar que responde** | Contesta una IP sin registrar, fuera del rango DHCP. Se da de alta en Revisar | Averigua de quién es (el fabricante de la MAC, la pestaña Histórico) y regístrala, o desconecta el equipo |
+| **D · Otra MAC o conflicto de IP** | Una IP Asignada responde con una MAC que no es la de su equipo, o hay un conflicto de IP que se repite | Mira la pestaña Conflictos de IP o el Histórico de la IP: un equipo cambiado, una IP puesta a mano en dos sitios... |
+| **E · Escáner sin visibilidad** | Se ha descartado una pasada de un segmento (ver arriba) | Si se repite, revisa la conexión del servidor o del segmento. Se cierra solo cuando el escáner vuelve a verlo |
+| **P · Puerto nuevo abierto** | El escaneo de puertos (o un resultado de escaneo que se importa) ve un puerto que no estaba, o uno cerrado que se abre otra vez | Mira qué es y confírmalo (ver [Puertos abiertos](#puertos-abiertos)). Se cierra solo al confirmarlo o al cerrarse el puerto |
+| **U · Equipo desconocido en un puerto** | La tabla de MACs de un switch (por SNMP) tiene, en un puerto que no es un enlace, la MAC de un equipo que no es de ninguna máquina. Solo en los puertos con pocas MACs a la vez (las de «MACs por puerto sin avisar» de [Ajustes](ajustes.md), o menos): en uno con más, un punto de acceso o un hipervisor, no se avisa | Averigua qué es (el fabricante de la MAC, el switch y el puerto del aviso) y apúntalo en el inventario con su MAC, o desconéctalo |
+| **L · Enlace distinto del apuntado (LLDP/CDP)** | Un switch anuncia por LLDP/CDP un vecino distinto del apuntado a mano o por plantilla en ese enlace. Gana lo que anuncia el equipo: el enlace se cambia (pasa a ser de LLDP/CDP) y el cambio queda en su historial | Mira el historial del enlace: si lo apuntado era lo bueno, revisa el cableado; si no, nada |
+
+- **Revisado** solo quita el aviso de pendientes: no cambia nada en la IP. «Marcar todos como revisados» lo hace con
+  todos (o con los del segmento, desde su pestaña Avisos: exactamente los que enseña, así que desde un segmento que
+  agrupa otros, también los de sus subsegmentos).
+- La pestaña Avisos de un segmento que agrupa otros (un /16 con sus /24) enseña también los de sus subsegmentos:
+  los de sus IPs y los que son de todo un subsegmento (como el E).
+- El mismo aviso no se repite en 7 días.
+- Pueden marcar avisos como revisados el grupo «Uso diario» y los superusuarios.
+
+## Conflictos de IP
+
+IPs → Conflictos de IP enseña las IPs que han tenido más de una MAC en los últimos 30 días, según el escáner y la
+escucha de ARP. Hay tres tipos:
+
+- **IP duplicada (a la vez)**: dos equipos responden con la misma IP al mismo tiempo.
+- **Otro equipo intentó usarla**: un equipo pidió la IP (la «sonda ARP»), vio que estaba cogida y se retiró.
+- **Cambio de equipo**: las MACs se turnan sin coincidir. Un solo cambio es un equipo sustituido.
+
+Un conflicto es **real** si se repite en los últimos 7 días y ha dado señales en las últimas 24 horas: dos MACs
+respondiendo a la vez 10 minutos o más (tres pasadas), otra MAC que ha intentado coger la IP dos veces o más, o MACs
+que se turnan y vuelven (A → B → A). Entonces la IP pasa a «Conflicto de IP» y sale un aviso D. Los demás son
+**puntuales**: solo se enseñan en la página y la IP no cambia. En el rango DHCP dinámico solo cuenta la IP duplicada
+(que una IP dinámica cambie de equipo es lo normal).
+
+Para resolverlo, quita la IP al equipo que no debe tenerla (una IP puesta a mano o una reserva DHCP equivocada) y deja
+que el escáner lo compruebe. **Revisado** quiere decir «ya lo he visto»: el conflicto no vuelve a salir salvo que
+aparezca otra MAC, y si la IP estaba en «Conflicto de IP», vuelve a su estado anterior en la siguiente pasada. «Ver
+también los revisados» los enseña otra vez.
+
+Una IP que llega en «Conflicto de IP» sin que lo haya puesto este escáner (en el Excel entero de otra instalación,
+que no trae lo que vio su escáner) pasa a **Revisar** en la primera pasada buena de su segmento que no vea en ella
+ningún conflicto real: no se sabe cuál era su estado anterior. Si el conflicto sigue, se queda hasta que deje de
+verse. Fuera de los segmentos que recorre el escáner no cambia: cámbiala en su ficha.
+
+## Descargar lo del escáner
+
+Lo que guarda el escáner no se importa, pero se puede bajar entero, en Excel o en CSV, desde el botón **Exportar** de
+sus páginas:
+
+| Qué | Desde dónde | Columnas |
+|---|---|---|
+| **Histórico de respuestas** | La pestaña Histórico de una IP, las pestañas Avisos y Conflictos de IP de un segmento (lo de sus direcciones, registradas o no) e IPs → Avisos del escáner (el de todas las IPs) | IP, MAC, Fabricante, Fuente, Cómo, Desde, Hasta, Veces |
+| **Avisos** | IPs → Avisos del escáner (con el tipo elegido), la pestaña Avisos de un segmento (con los de sus subsegmentos) y la de una IP. Los sin revisar o, en «también los revisados», todos | Tipo, IP, MAC, Red, Texto, Creado, Revisado, Revisado por |
+| **Conflictos revisados** | IPs → Conflictos de IP | IP, MACs, Revisado, Revisado por |
+| **IPs en conflicto** | IPs → Conflictos de IP | IP, Estado anterior, Motivo, Desde |
+| **Cómo ve el escáner cada segmento** | IPs → Avisos del escáner | Segmento, Método, Cobertura desde, Última pasada buena, Última pasada, Respuestas, Media, Nota, Estado |
+
+- **Lo más reciente primero**, y como mucho **100.000 filas**. Si hay más, el fichero lo dice en su primera fila y la
+  página, encima: «Solo las 100.000 filas más recientes: filtra para descargar el resto» (por ejemplo, el histórico de
+  un segmento o de una IP en vez del de todas).
+- Las fechas van en la **hora local**, la que se ve en las páginas. El CSV, separado por `;`, como el de las listas.
+- El **Estado** de cada segmento se calcula al descargar: **Buena** (la última pasada es reciente y contó), **Descartada**
+  (la última pasada no contó: contestaron muy pocos de sus equipos fijos o falló el barrido), **Retrasada** (la última
+  pasada es de hace más de 4 pasadas, 20 minutos con los plazos de siempre) o **Sin escanear** (sin Escanear, de un VRF,
+  un segmento que agrupa otros, que se recorre por sus subsegmentos, o todavía sin ninguna pasada).
+- Lo de una IP o un segmento de un VRF sale vacío: el escáner solo ve la tabla global.
+- Las puede bajar quien ve las direcciones IP (los grupos «Solo lectura» y «Uso diario»).
+
+### Cuánto se guarda
+
+La limpieza diaria borra los periodos del histórico de respuestas que acabaron hace más de **«Días que se guardan los
+avistamientos»** de [Ajustes](ajustes.md) (365 si no se cambia). Un periodo que sigue abierto (la IP sigue
+respondiendo) no se borra, aunque empezara antes. Los avisos, los conflictos revisados y lo demás del escáner no se
+borran por antigüedad.
+
+## Excluir del descubrimiento
+
+Es una casilla de cada máquina, en el bloque «Software y administración» de su formulario. Sirve para equipos
+delicados (electromedicina, industriales) o que no se pueden leer. Con ella marcada:
+
+- el escáner no hace ping a sus IPs ni prueba sus puertos, y el escaneo de puertos se las salta;
+- si su segmento se ve por ARP, el barrido ARP les pregunta como a cualquier otra IP (es lo que hace cualquier equipo
+  de la red) y la escucha oye lo que anuncian: se apunta que han respondido;
+- su estado no cambia nunca por el escáner: ni pasan a Candidata, ni a Revisar, ni a Conflicto de IP.
+
+## Puertos abiertos
+
+El escaneo de puertos busca puertos TCP abiertos en las IPs **registradas** de los segmentos que se escanean (salvo
+las de máquinas excluidas del descubrimiento). Se ven en IPs → Puertos abiertos, en la pestaña Puertos abiertos de
+cada IP y en la de cada máquina (los que no están cerrados, de todas sus IPs). La lista tiene la columna Máquina (la de
+la IP del puerto: se calcula), que se puede ordenar. Nadie los da de alta a mano: los pone el escáner o un fichero de
+escaneo que se importa (ver abajo).
+
+**Cuándo**: según Ajustes → Escaneo de puertos → «Frecuencia del escaneo de puertos»: Cada hora, Cada 3 horas (la de
+siempre), Cada 6 horas, Diaria o Semanal. El ping y el ARP siguen con sus pasadas (cada 5 minutos, o los de Ajustes).
+El descubrimiento mira cada hora si ya toca.
+
+**Qué puertos**: «Puertos que busca el escáner». Vacío, los casi 200 más comunes (servicios, gestión, bases de datos,
+hipervisores, equipos de red...). O una lista con rangos: `1-1024, 3389, 8006`, hasta 20.000 puertos (con más, cada
+escaneo tardaría horas). Ver [Ajustes](ajustes.md).
+
+Cada puerto tiene un estado:
+
+| Estado | Qué significa |
+|---|---|
+| **Nuevo** | El escáner lo acaba de ver (o se ha vuelto a abrir). Da un aviso P hasta que alguien lo confirma |
+| **Confirmado** | Alguien ha dicho que está bien que esté abierto |
+| **Cerrado** | Dejó de verse. Solo se cierra si la IP sigue viva: si el equipo está apagado, sus puertos no se cierran |
+
+Lo que hace una persona: abrir el puerto, **Editar**, decir qué hay en él (Descripción, y la Aplicación si es de una
+del inventario) y pasarlo a Confirmado. Al confirmarlo se cierra su aviso. También puede corregir el **Servicio**, que
+el escáner solo supone por el número del puerto. La IP, el puerto y el protocolo se ven pero no se cambian, y un
+puerto Confirmado o Cerrado ya no cambia de estado a mano: es el registro de lo que vio el escáner. Hace falta permiso
+para cambiar puertos abiertos (los superusuarios lo tienen; el grupo «Uso diario», no).
+
+El escaneo de puertos pone el servicio a los que encuentra nuevos; en uno que ya estaba, solo si no tenía (así no
+pisa el que corrigió una persona).
+
+**Importar un resultado de escaneo** (la plantilla «Puertos abiertos»): la IP tiene que estar registrada (se busca
+por su dirección, sin la máscara, en su VRF) o darla de alta otra hoja del mismo Excel (Direcciones IP, o la columna
+IP de una hoja de máquinas). Lo nuevo entra como Nuevo, con su aviso de puerto nuevo, aunque el
+fichero diga Confirmado (el de una IP de un VRF entra Nuevo sin aviso: los avisos son de la tabla global). Lo que ya
+está depende del fichero:
+
+- **sin la columna Estado** es un resultado de escaneo: el puerto cuenta como visto otra vez (su «Última vez visto»
+  pasa a ser ahora y, si estaba Cerrado, vuelve a Nuevo con su aviso), su servicio pasa a ser el del fichero y la
+  descripción, la aplicación y los comentarios solo se ponen si no tenía. Esto pide permiso para cambiar puertos
+  abiertos: sin él, la revisión lo avisa y el puerto no se toca;
+- **con la columna Estado** es una exportación de la lista: lo que ya está sale «Ya está» y no se toca (ni su estado
+  ni sus fechas); si trae otra descripción, aplicación, comentarios o servicio, la revisión avisa de que eso se cambia
+  en el propio puerto. Un puerto que no está y viene como Cerrado es un error.
+
+Así, exportar la lista y volver a importarla no cambia nada.
+
+Los puertos de gestión crean solos el **acceso** que les corresponde en la máquina de la IP, si no lo tenía, con la
+descripción «Lo encontró el escáner»: SSH (22), RDP (3389), web (80, 443 y 8443), la consola de Proxmox (8006) y la
+gestión remota de iLO (17988) e Intel AMT (16992).
+
+### El nombre DNS
+
+Con los puertos, el escaneo lee el **nombre DNS** de cada una de esas IPs por DNS inverso (no en cada pasada del
+escáner: el DNS no cambia tan a menudo). Pregunta pocas a la vez y no espera más de 2 segundos por cada una.
+
+- Si el DNS da otro nombre, sustituye al que tenía la IP, también al que escribió una persona: es un dato del
+  descubrimiento. Queda en el historial de la IP, firmado «Escáner», con el nombre de antes («DNS inverso: antes
+  ...»). Solo mayúsculas distintas no cuentan como otro nombre.
+- Si no da ninguno (o no contesta), se deja el que hubiera: un fallo pasajero del DNS no borra nombres.
+
+La línea del resultado de `manage.py puertos` dice cuántos nombres DNS ha cambiado.
+
+### ¿Responde? de los despliegues
+
+Cada despliegue de una aplicación con puerto dice si responde, según lo que ha visto el escáner de puertos (solo TCP)
+en las IPs de su máquina:
+
+| ¿Responde? | Cuándo |
+|---|---|
+| **Sí** | El escáner ve ese puerto abierto (Nuevo o Confirmado) en alguna IP de la máquina |
+| **No** | El escáner ya ha visto algún puerto en esa máquina, el del despliegue es de los que busca y no lo ve abierto (o lo vio y se cerró) |
+| **Sin datos** | Lo demás: el despliegue no tiene puerto, la máquina no tiene IPs, el escáner nunca ha visto ningún puerto en ella o el puerto no es de los que busca |
+
+Sale en la lista de despliegues (con su filtro), en la tarjeta «Dónde está desplegada» de la aplicación y en la de
+aplicaciones de la máquina. Solo con «No» la ficha de la aplicación avisa: «srv-web01:443 no responde». Un puerto que
+el escáner no busca nunca da «No»: así no salen falsas alarmas.
+
+## Probarlo a mano
+
+En el servidor, en `/srv/inventario`:
+
+```
+sudo docker compose exec descubrimiento python manage.py escaner --simular --detalle
+sudo docker compose exec descubrimiento python manage.py puertos --ya
+```
+
+- `escaner --simular` barre y calcula, pero no guarda nada; `--detalle` añade el informe de cada segmento.
+- `puertos --ya` escanea los puertos ahora, aunque no toque.

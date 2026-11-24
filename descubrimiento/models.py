@@ -1,0 +1,401 @@
+"""
+El descubrimiento: cómo entra la aplicación a leer los equipos (Perfil de acceso) y lo que encuentra la red y aún no
+está en el inventario (Equipo descubierto: la cola que se revisa).
+"""
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+from django.db.models import Q
+from django.db.models.functions import Lower
+from django.db.models.query import ModelIterable
+from django.utils import timezone
+from django.utils.html import format_html
+
+from escaner.snmp.cliente import AUTH, PRIV
+from nucleo.campos import MacField
+from nucleo.historial import seguir
+from nucleo.models import Base
+
+from . import cifrado
+
+
+class TipoPerfil(models.TextChoices):
+    SNMP_V2C = 'snmp_v2c', 'SNMP v2c'
+    SNMP_V3 = 'snmp_v3', 'SNMP v3'
+    VCENTER = 'vcenter', 'API de vCenter/ESXi'
+    PROXMOX = 'proxmox', 'API de Proxmox'
+
+
+# se ven en el desplegable del tipo, pero todavía no se pueden elegir
+MAS_ADELANTE = (TipoPerfil.VCENTER, TipoPerfil.PROXMOX)
+# la versión de SNMP de cada tipo, como la pide el cliente (escaner/snmp/cliente.py)
+VERSION_SNMP = {TipoPerfil.SNMP_V2C: '2c', TipoPerfil.SNMP_V3: '3'}
+AUTENTICACIONES = [('', 'Ninguna'), *((p, p) for p in AUTH)]
+CIFRADOS = [('', 'Ninguno'), *((p, p) for p in PRIV)]
+# la comunidad y las claves, con su artículo (para los avisos)
+NOMBRES_SECRETOS = {'comunidad': 'la comunidad', 'clave_autenticacion': 'la clave de autenticación',
+                    'clave_cifrado': 'la clave de cifrado'}
+SECRETOS = tuple(NOMBRES_SECRETOS)
+
+
+def _enumera(partes):
+    """«a», «a y b», «a, b y c»."""
+    return partes[0] if len(partes) == 1 else f'{", ".join(partes[:-1])} y {partes[-1]}'
+
+
+def escrita(secreto):
+    """El campo que dice cuándo se escribió un secreto (el historial enseña ese, no el secreto)."""
+    return f'{secreto}_escrita'
+
+
+# los secretos no entran en el historial, ni cifrados (no se guardan credenciales que ya no se usan); cuándo se
+# escribió cada uno, sí: así el historial dice que cambió una clave sin enseñarla
+@seguir(*SECRETOS)
+class PerfilAcceso(Base):
+    """
+    Cómo entra la aplicación a leer un equipo: SNMP v2c o v3 (y más adelante la API de vCenter/ESXi o de Proxmox).
+
+    Solo lectura: la aplicación nunca escribe en los equipos. Varios equipos comparten un perfil. La comunidad y las
+    claves se guardan cifradas con la clave del .env (cifrado.py) y solo se escriben: no salen en la ficha, la lista, el
+    historial (dice cuándo se escribió cada una, sin su valor) ni la exportación. Lo que el tipo, la autenticación o el
+    cifrado dejan sin usar se borra al guardar. No se importa: las claves no van en un Excel.
+    """
+    nombre = models.CharField('nombre', max_length=100,
+                              help_text='Por ejemplo, «Switches de planta»: varios equipos comparten un perfil.')
+    tipo = models.CharField('tipo', max_length=10, choices=TipoPerfil.choices, default=TipoPerfil.SNMP_V2C,
+                            help_text='Las API de vCenter/ESXi y de Proxmox llegarán más adelante.')
+    # cifradas (cifrado.py): nunca se enseñan ni salen en un formulario; se escriben con pon()
+    comunidad = models.TextField('comunidad', blank=True, editable=False, help_text='SNMP v2c. Cifrada.')
+    comunidad_escrita = models.DateTimeField('comunidad (escrita el)', null=True, blank=True, editable=False)
+    usuario = models.CharField('usuario', max_length=100, blank=True, help_text='SNMP v3.')
+    autenticacion = models.CharField('autenticación', max_length=10, choices=AUTENTICACIONES, blank=True, default='',
+                                     help_text='SNMP v3.')
+    clave_autenticacion = models.TextField('clave de autenticación', blank=True, editable=False,
+                                           help_text='SNMP v3. Cifrada.')
+    clave_autenticacion_escrita = models.DateTimeField('clave de autenticación (escrita el)', null=True, blank=True,
+                                                       editable=False)
+    cifrado = models.CharField('cifrado', max_length=10, choices=CIFRADOS, blank=True, default='',
+                               help_text='SNMP v3. Sin autenticación no hay cifrado.')
+    clave_cifrado = models.TextField('clave de cifrado', blank=True, editable=False, help_text='SNMP v3. Cifrada.')
+    clave_cifrado_escrita = models.DateTimeField('clave de cifrado (escrita el)', null=True, blank=True, editable=False)
+    puerto = models.PositiveIntegerField('puerto', default=161,
+                                         validators=[MinValueValidator(1), MaxValueValidator(65535)])
+    espera = models.PositiveSmallIntegerField('espera (s)', default=2,
+                                              validators=[MinValueValidator(1), MaxValueValidator(60)],
+                                              help_text='Segundos por intento, de 1 a 60.')
+    reintentos = models.PositiveSmallIntegerField('reintentos', default=1, validators=[MaxValueValidator(10)],
+                                                  help_text='Cuántas veces se repite una consulta sin respuesta, '
+                                                            'hasta 10.')
+
+    URL = 'perfiles'
+    ICONO = 'ti-key'
+    CLAVE_NATURAL = ('nombre',)     # la restricción única es sin mayúsculas (por expresión)
+    NO_SE_IMPORTA = True            # las claves no van en un Excel (lo lee el motor de importación)
+    # cuándo se escribió cada secreto: la ficha lo dice junto al secreto
+    NO_FICHA = tuple(escrita(s) for s in SECRETOS)
+
+    class Meta:
+        ordering = ['nombre']
+        verbose_name = 'perfil de acceso'
+        verbose_name_plural = 'perfiles de acceso'
+        constraints = [models.UniqueConstraint(Lower('nombre'), name='perfilacceso_nombre_unico',
+                                               violation_error_message='Ya hay un perfil de acceso con ese nombre.')]
+
+    def __str__(self):
+        return self.nombre
+
+    def clean(self):
+        nombre = (self.nombre or '').strip()
+        if nombre and PerfilAcceso.objects.filter(nombre__iexact=nombre).exclude(pk=self.pk).exists():
+            raise ValidationError({'nombre': 'Ya hay un perfil de acceso con ese nombre (aunque cambien las '
+                                             'mayúsculas).'})
+        if self.tipo in MAS_ADELANTE:
+            raise ValidationError({'tipo': 'Ese tipo todavía no se puede elegir: llegará más adelante.'})
+
+    def save(self, *args, **kwargs):
+        self.olvida_lo_que_no_usa()
+        super().save(*args, **kwargs)
+
+    def usa(self, secreto):
+        """El perfil, tal como está, usa ese secreto: la comunidad en SNMP v2c; las claves en v3, si tiene esa
+        autenticación o ese cifrado."""
+        if secreto == 'comunidad':
+            return self.tipo == TipoPerfil.SNMP_V2C
+        if self.tipo != TipoPerfil.SNMP_V3:
+            return False
+        return bool(self.autenticacion if secreto == 'clave_autenticacion' else self.cifrado)
+
+    def olvida_lo_que_no_usa(self):
+        """No se guardan credenciales que el perfil ya no usa: la comunidad, si no es SNMP v2c; el usuario y lo
+        de SNMP v3, si es v2c; la clave de la autenticación o del cifrado que está en «Ninguno»."""
+        if self.tipo == TipoPerfil.SNMP_V2C:
+            self.usuario = ''
+        if self.tipo != TipoPerfil.SNMP_V3:
+            self.autenticacion = self.cifrado = ''
+        for secreto in SECRETOS:
+            if not self.usa(secreto):
+                setattr(self, secreto, '')
+            if not getattr(self, secreto):
+                setattr(self, escrita(secreto), None)
+
+    # ------------------------------------------------------------------ las credenciales cifradas
+    def pon(self, secreto, texto):
+        """Guarda cifrado un secreto (comunidad, clave_autenticacion o clave_cifrado) y apunta cuándo se escribió.
+        cifrado.SinClave si falta la clave del .env."""
+        if secreto not in SECRETOS:
+            raise ValueError(secreto)
+        setattr(self, secreto, cifrado.cifra(texto))
+        setattr(self, escrita(secreto), timezone.now() if texto else None)
+
+    def lee(self, secreto):
+        """Un secreto en claro. cifrado.SinClave o cifrado.NoSeDescifra si no se puede leer."""
+        if secreto not in SECRETOS:
+            raise ValueError(secreto)
+        return cifrado.descifra(getattr(self, secreto))
+
+    def guardados(self):
+        """Los secretos que tiene guardados."""
+        return [s for s in SECRETOS if getattr(self, s)]
+
+    def ilegibles(self):
+        """Los secretos guardados que no se pueden leer con la clave del .env (hay que volver a
+        escribirlos)."""
+        return [s for s in self.guardados() if not cifrado.se_lee(getattr(self, s))]
+
+    def aviso_claves(self):
+        """Qué pasa con sus secretos, si no se pueden leer ('' si se leen todos)."""
+        malos = self.ilegibles()
+        if not malos:
+            return ''
+        nombres = _enumera([NOMBRES_SECRETOS[s] for s in malos])
+        verbo = 'No se puede leer' if len(malos) == 1 else 'No se pueden leer'
+        if cifrado.problema():
+            return f'{verbo} {nombres}: falta la clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO) o no vale.'
+        guardo, cual = ('se guardó', 'escribirla') if len(malos) == 1 else ('se guardaron', 'escribirlas')
+        return (f'{verbo} {nombres} con la clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO): {guardo} con '
+                f'otra. Hay que volver a {cual} (Editar).')
+
+    def estado_claves(self):
+        """(texto, color) de sus claves, para la lista: guardadas, que no se pueden leer o que faltan."""
+        if self.ilegibles():
+            return 'No se pueden leer', 'red'
+        if any(self.usa(s) and not getattr(self, s) for s in SECRETOS):
+            return 'Faltan', 'orange'
+        if self.guardados():
+            return 'Guardadas', 'green'
+        return 'No lleva', 'secondary'
+
+    def credenciales(self):
+        """Las credenciales del cliente SNMP (escaner/snmp/cliente.Credenciales), con los secretos en claro. ErrorSNMP
+        si el tipo no es de SNMP; cifrado.SinClave o cifrado.NoSeDescifra si no se pueden leer."""
+        from escaner.snmp.cliente import Credenciales, ErrorSNMP
+        if self.tipo not in VERSION_SNMP:
+            raise ErrorSNMP(f'el tipo «{self.get_tipo_display()}» todavía no se puede usar')
+        return Credenciales(version=VERSION_SNMP[self.tipo], comunidad=self.lee('comunidad'), usuario=self.usuario,
+                            auth=self.autenticacion, auth_clave=self.lee('clave_autenticacion'), priv=self.cifrado,
+                            priv_clave=self.lee('clave_cifrado'), puerto=self.puerto, espera=float(self.espera),
+                            reintentos=self.reintentos)
+
+    # ------------------------------------------------------------------ la ficha (nucleo/ficha.valor_html)
+    def _html_secreto(self, secreto):
+        if secreto in self.ilegibles():
+            return format_html('<span class="text-danger">No se puede leer: hay que volver a escribirla</span>')
+        cuando = getattr(self, escrita(secreto))
+        el = f' el {timezone.localtime(cuando):%d/%m/%Y %H:%M}' if cuando else ''
+        return format_html('Guardada{} <span class="text-secondary">· solo se escribe: no se enseña</span>', el)
+
+    def html_comunidad(self):
+        return self._html_secreto('comunidad')
+
+    def html_clave_autenticacion(self):
+        return self._html_secreto('clave_autenticacion')
+
+    def html_clave_cifrado(self):
+        return self._html_secreto('clave_cifrado')
+
+
+# ---------------------------------------------------------------------------------------------- equipos descubiertos
+class EstadoDescubierto(models.TextChoices):
+    PENDIENTE = 'pendiente', 'Pendiente'
+    DADO_DE_ALTA = 'dado_de_alta', 'Dado de alta'
+    ASOCIADO = 'asociado', 'Asociado'
+    IGNORADO = 'ignorado', 'Ignorado'
+
+
+# los que se revisaron con una máquina: dicen de dónde salió cada una (la limpieza no los borra nunca)
+CON_MAQUINA = (EstadoDescubierto.DADO_DE_ALTA, EstadoDescubierto.ASOCIADO)
+
+
+class FuenteDescubierto(models.TextChoices):
+    ESCANER = 'escaner', 'Escáner (ARP o ping)'
+    SNMP_MACS = 'snmp_macs', 'SNMP: tabla de MACs'
+    SNMP_ARP = 'snmp_arp', 'SNMP: tabla ARP'
+    SNMP_VECINO = 'snmp_vecino', 'SNMP: vecino LLDP/CDP'
+    RESULTADO = 'resultado', 'Resultado de escaneo'
+
+
+class ConLoQueSeCalcula(ModelIterable):
+    """Al leer los equipos descubiertos, cada uno con lo que se calcula (catalogo.calcula) ya puesto: unas pocas
+    consultas para todos (EquipoDescubierto.para_exportar)."""
+
+    def __iter__(self):
+        from .catalogo import calcula
+        equipos = list(super().__iter__())
+        calculados = calcula(equipos)
+        for e in equipos:
+            e._calculado = calculados[e.pk]
+            yield e
+
+
+# lo que trae quien lo ve (apuntar.apunta): se corrige a mano, y lo vuelve a poner el descubrimiento al verlo. El
+# sistema operativo, el fabricante y el modelo llevan «_detectado» en el nombre: no son los del catálogo (se calculan,
+# catalogo.py), y una columna «modelo» o «fabricante» se exporta como la de las máquinas (importacion/exportar.py)
+DETECTADOS = ('nombre', 'sistema_detectado', 'fabricante_detectado', 'modelo_detectado', 'num_serie')
+
+
+# la última vez que se vio, de dónde y quién lo vio cambian en cada pasada: no cuentan como cambio en el historial
+@seguir('ultima_vez', 'fuente', 'visto_por')
+class EquipoDescubierto(Base):
+    """
+    Lo que el descubrimiento (o un resultado de escaneo) encuentra en la red y no está en el inventario: la cola que
+    una persona revisa.
+
+    Una fila por equipo: por su MAC o, si no la tiene, por su IP (lo exige la base de datos). La llena
+    apuntar.apunta(), a la que llaman el escáner, las tablas de MACs y ARP de los switches y routers, sus vecinos
+    LLDP/CDP y la plantilla Resultado de escaneo; no se añade a mano. Nada entra solo en el inventario: se da de
+    alta como máquina, se asocia a una que ya existe o se ignora. Los pendientes que no se ven en 30 días y los
+    ignorados que no se ven en 180 se borran; los dados de alta y los asociados, nunca (limpiezas.py).
+    """
+    ip = models.ForeignKey('red.DireccionIP', models.SET_NULL, null=True, blank=True, related_name='descubiertos',
+                           verbose_name='IP',
+                           help_text='La IP en «Revisar» que se da de alta al verlo (o la que trae el resultado de '
+                                     'escaneo).')
+    mac = MacField('MAC', null=True, blank=True)
+    nombre = models.CharField('nombre detectado', max_length=255, blank=True, help_text='Hostname, DNS o NetBIOS.')
+    sistema_detectado = models.CharField('sistema operativo detectado', max_length=255, blank=True,
+                                         help_text='Tal cual lo devuelve la herramienta.')
+    fabricante_detectado = models.CharField('fabricante detectado', max_length=200, blank=True)
+    modelo_detectado = models.CharField('modelo detectado', max_length=200, blank=True)
+    num_serie = models.CharField('nº de serie detectado', max_length=100, blank=True)
+    visto_por = models.ForeignKey('maquinas.Maquina', models.SET_NULL, null=True, blank=True,
+                                  related_name='equipos_vistos', verbose_name='visto por',
+                                  help_text='El switch o router de cuya tabla (SNMP) sale; vacío si lo vio el propio '
+                                            'servidor (ARP, ping).')
+    fuente = models.CharField('fuente', max_length=15, choices=FuenteDescubierto.choices,
+                              help_text='Qué lo descubrió (la última vez que se vio).')
+    primera_vez = models.DateTimeField('primera vez visto', default=timezone.now)
+    ultima_vez = models.DateTimeField('última vez visto', default=timezone.now)
+    estado = models.CharField('estado', max_length=15, choices=EstadoDescubierto.choices,
+                              default=EstadoDescubierto.PENDIENTE)
+    motivo = models.CharField('motivo (si se ignora)', max_length=300, blank=True)
+    maquina = models.ForeignKey('maquinas.Maquina', models.SET_NULL, null=True, blank=True,
+                                related_name='descubrimientos', verbose_name='máquina',
+                                help_text='La creada o asociada al revisarlo.')
+    revisado_por = models.ForeignKey(settings.AUTH_USER_MODEL, models.SET_NULL, null=True, blank=True,
+                                     related_name='+', verbose_name='revisado por')
+    revisado = models.DateTimeField('revisado el', null=True, blank=True)
+
+    URL = 'equipos'
+    ICONO = 'ti-zoom-question'
+    COLORES_ESTADO = {'pendiente': 'yellow', 'dado_de_alta': 'green', 'asociado': 'azure', 'ignorado': 'secondary'}
+    RELACIONADOS = ('ip', 'visto_por', 'maquina', 'revisado_por')
+    RELACIONADO_COMO = {'visto_por': 'vistos por ella', 'maquina': 'revisados con ella'}
+    # su plantilla es «Resultado de escaneo» (importacion/reglas.ReglaResultadoEscaneo), que pasa cada fila por
+    # apunta(). Lleva también lo que pusieron el descubrimiento y la revisión (la fuente, quién lo vio, cuándo, el
+    # estado, el motivo, la máquina, quién lo revisó y cuándo): al importar en la web no se lee (lo ponen el
+    # descubrimiento y los botones de su ficha), pero el Excel de todo el inventario (importa_global) lo carga
+    # tal cual, para que una instalación nueva no pierda de dónde salió cada máquina
+    # lo que solo sale al exportar la lista (la importación lo reconoce y no lo lee): lo que se calcula. Se lee
+    # para todas las filas a la vez (para_exportar)
+    SOLO_EXPORTACION = [
+        ('Fabricante (calculado)', 'fabricante_calculado'), ('Sistema operativo (calculado)', 'sistema_calculado'),
+        ('Segmento', 'segmento_calculado'),
+    ]
+
+    class Meta:
+        ordering = ['-ultima_vez', '-pk']
+        verbose_name = 'equipo descubierto'
+        verbose_name_plural = 'equipos descubiertos'
+        constraints = [
+            models.UniqueConstraint(fields=['mac'], name='equipodescubierto_mac_unica',
+                                    violation_error_message='Ya hay un equipo descubierto con esa MAC.'),
+            models.UniqueConstraint(fields=['ip'], condition=Q(mac__isnull=True),
+                                    name='equipodescubierto_ip_unica_sin_mac',
+                                    violation_error_message='Ya hay un equipo descubierto sin MAC con esa IP.'),
+            models.CheckConstraint(condition=Q(mac__isnull=False) | Q(ip__isnull=False),
+                                   name='equipodescubierto_con_mac_o_ip',
+                                   violation_error_message='Un equipo descubierto necesita su MAC o su IP.'),
+        ]
+
+    def __str__(self):
+        if self.nombre:
+            return self.nombre
+        if self.mac:
+            return str(self.mac).upper()
+        if self.ip_id:
+            return str(self.ip)
+        return f'Equipo descubierto {self.pk}'
+
+    def html_revisado_por(self):
+        return self.revisado_por.get_full_name() or self.revisado_por.username
+
+    # ------------------------------------------------------------------ lo que se calcula (catalogo.py)
+    @classmethod
+    def para_exportar(cls, objetos):
+        """Los equipos de la exportación, cada uno con lo que se calcula ya puesto al leerlos: unas pocas consultas
+        para todos, no unas cuantas por fila (lo llama la exportación por SOLO_EXPORTACION)."""
+        objetos = objetos.select_related('ip', 'visto_por', 'maquina', 'revisado_por')
+        objetos._iterable_class = ConLoQueSeCalcula
+        return objetos
+
+    def calculado(self):
+        """Lo que se calcula de él (catalogo.Calculado): el que trae para_exportar() o, si no, solo el suyo."""
+        if getattr(self, '_calculado', None) is None:
+            from .catalogo import calcula
+            self._calculado = calcula([self])[self.pk]
+        return self._calculado
+
+    def fabricante_calculado(self):
+        """El del catálogo; si no está, lo que dice la lista de su MAC."""
+        c = self.calculado()
+        if c.fabricante is not None:
+            return str(c.fabricante)
+        return f'{c.de_la_mac} (por la MAC)' if c.de_la_mac else ''
+
+    def sistema_calculado(self):
+        return self.calculado().sistema
+
+    def segmento_calculado(self):
+        s = self.calculado().segmento
+        return str(s) if s is not None else ''
+
+    def ya_no_lo_tiene(self):
+        """La máquina con la que se revisó ya no lo tiene en el inventario: se borró, ya no tiene su MAC o, si no
+        tiene MAC, su IP ya no es de esa máquina."""
+        from maquinas.models import MAC
+        if self.maquina_id is None:
+            return True
+        if self.mac:
+            return not MAC.objects.filter(direccion=self.mac, maquina_id=self.maquina_id).exists()
+        return self.ip_id is None or self.ip.maquina_id != self.maquina_id
+
+    def volvio(self):
+        """Se revisó con una máquina y ha vuelto a pendiente porque esa máquina ya no lo tiene."""
+        return self.estado == EstadoDescubierto.PENDIENTE and self.revisado is not None
+
+    def revisado_con(self):
+        """(nombre, URL o None) de la máquina con la que se revisó: la de ahora o, si se borró, la que dice su
+        historial. None si nunca se revisó con una."""
+        if self.maquina_id:
+            return str(self.maquina), self.maquina.get_absolute_url()
+        from maquinas.models import Maquina
+        from nucleo.historial import modelo_eventos
+        evento, de_maquina = modelo_eventos(EquipoDescubierto), modelo_eventos(Maquina)
+        cual = (evento.objects.filter(pgh_obj_id=self.pk, maquina_id__isnull=False).order_by('-pgh_id')
+                .values_list('maquina_id', flat=True).first()) if evento and self.pk else None
+        if cual is None:
+            return None
+        nombre = (de_maquina.objects.filter(pgh_obj_id=cual).order_by('-pgh_id').values_list('nombre', flat=True)
+                  .first()) if de_maquina else None
+        return (nombre or f'la máquina {cual}'), None

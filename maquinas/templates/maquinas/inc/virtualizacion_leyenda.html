@@ -1,0 +1,7 @@
+{# qué quiere decir cada color de los diagramas de virtualización (solo los estados que salen) #}
+<div class="inv-leyenda-diagrama">
+  {% for l in leyenda %}
+    <span class="inv-ley"><span class="inv-muestra" style="background: var(--tblr-{{ l.color }})"></span>{{ l.texto }} <span class="text-secondary">({{ l.n }})</span></span>
+  {% endfor %}
+  <span class="text-secondary">El borde de cada máquina es el color de su estado (las activas no lo escriben).{% if avisos %} <i class="ti ti-alert-triangle inv-nodo-icono-aviso" aria-hidden="true"></i> Su ficha no dice el clúster en el que está alojada.{% endif %}</span>
+</div>

@@ -1,0 +1,60 @@
+{% extends 'base.html' %}
+
+{% block contenido %}
+{% if catalogos %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Catálogos</h3></div>
+  <div class="card-body">
+    <p class="text-secondary">Las listas de las que se eligen los valores en el resto del inventario.</p>
+    <div class="d-flex flex-wrap gap-2">
+      {% for c in catalogos %}
+        <a href="{{ c.url }}" class="btn"><i class="ti {{ c.icono }}" aria-hidden="true"></i> {{ c.nombre }}</a>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
+<form method="post" enctype="multipart/form-data" novalidate class="inv-formulario">
+  {% csrf_token %}
+  {% if form.non_field_errors %}
+    <div class="alert alert-danger" role="alert">{% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}</div>
+  {% endif %}
+  {% for grupo in form.bloques %}
+    <div class="card mb-3">
+      <div class="card-header"><h3 class="card-title">{{ grupo.titulo }}</h3></div>
+      <div class="card-body">
+        <div class="row">
+          {% for c in grupo.campos %}
+            <div class="col-md-6 mb-3">
+              {% if c.name == 'logo_fichero' and ajustes.tiene_logo %}
+                <div class="d-flex align-items-center gap-3 mb-2">
+                  <span class="avatar avatar-lg bg-dark"><img src="{% url 'nucleo:logo' %}?v={{ ajustes.modificado|date:'U' }}" alt="Logo actual"></span>
+                  <span class="text-secondary small">Logo actual: {{ ajustes.logo_nombre|default:'sin nombre' }}</span>
+                </div>
+              {% endif %}
+              {% if c.name != 'quitar_logo' or ajustes.tiene_logo %}
+                {% include 'nucleo/inc/campo.html' with campo=c %}
+              {% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  {% endfor %}
+  <div class="d-flex gap-2 justify-content-end mb-4">
+    <button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy" aria-hidden="true"></i> Guardar</button>
+  </div>
+</form>
+<div class="card mb-4">
+  <div class="card-header"><h3 class="card-title">Configuración</h3></div>
+  <div class="card-body">
+    <p class="text-secondary">Todos estos ajustes, con el logo, en un fichero JSON: para guardarlos o pasarlos a otra instalación.</p>
+    <form method="post" action="{% url 'nucleo:cargar_configuracion' %}" enctype="multipart/form-data" class="d-flex flex-wrap gap-2">
+      {% csrf_token %}
+      <a href="{% url 'nucleo:descargar_configuracion' %}" class="btn"><i class="ti ti-download" aria-hidden="true"></i> Descargar la configuración</a>
+      <input type="file" name="configuracion" accept=".json,application/json" class="form-control w-auto" aria-label="Fichero de la configuración" required>
+      <button type="submit" class="btn"><i class="ti ti-upload" aria-hidden="true"></i> Cargar la configuración</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

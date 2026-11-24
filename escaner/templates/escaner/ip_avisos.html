@@ -1,0 +1,21 @@
+{% extends 'nucleo/ficha.html' %}
+
+{% block acciones %}{% include 'escaner/inc/descargas.html' %}{{ block.super }}{% endblock %}
+
+{% block contenido %}
+{% include 'escaner/inc/descargas_aviso.html' %}
+<div class="card">
+  <div class="card-header"><h3 class="card-title">Avisos sin revisar de esta IP</h3></div>
+  {% if solo_global %}
+    {% include 'escaner/inc/avisos_lista.html' with vacio="El escáner solo ve la tabla global: una IP de un VRF no tiene avisos." %}
+  {% else %}
+    {% include 'escaner/inc/avisos_lista.html' %}
+  {% endif %}
+</div>
+{% if revisados %}
+<div class="card mt-3">
+  <div class="card-header"><h3 class="card-title">Avisos ya revisados</h3></div>
+  {% include 'escaner/inc/avisos_lista.html' with avisos=revisados %}
+</div>
+{% endif %}
+{% endblock %}

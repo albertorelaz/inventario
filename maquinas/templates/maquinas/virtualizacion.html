@@ -1,0 +1,60 @@
+{% extends 'base.html' %}
+{% load inventario %}
+
+{% block subtitulo %}<div class="text-secondary mt-1">Cada clúster con sus hosts (sus máquinas físicas) y, debajo de cada host, las máquinas virtuales alojadas en él.</div>{% endblock %}
+
+{% block contenido %}
+<div class="row row-cards mb-3">
+  {% if puede_ver_clusteres %}
+    {% url 'maquinas:cluster_lista' as url_clusteres %}
+    {% include 'maquinas/inc/virtualizacion_cifra.html' with n=n_clusteres texto='clúster' plural='clústeres' url=url_clusteres %}
+  {% else %}
+    {% include 'maquinas/inc/virtualizacion_cifra.html' with n=n_clusteres texto='clúster' plural='clústeres' %}
+  {% endif %}
+  {% include 'maquinas/inc/virtualizacion_cifra.html' with n=n_hosts texto='host en clústeres' plural='hosts en clústeres' %}
+  {% include 'maquinas/inc/virtualizacion_cifra.html' with n=n_virtuales texto='máquina virtual' plural='máquinas virtuales' url=url_virtuales %}
+  {% include 'maquinas/inc/virtualizacion_cifra.html' with n=n_sin_host texto='virtual sin host' plural='virtuales sin host' aviso=True %}
+  {% include 'maquinas/inc/virtualizacion_cifra.html' with n=n_sin_cluster texto='virtual sin clúster' plural='virtuales sin clúster' aviso=True %}
+</div>
+
+{% if leyenda %}<div class="inv-leyenda-arriba">{% include 'maquinas/inc/virtualizacion_leyenda.html' with avisos=hay_avisos %}</div>{% endif %}
+
+{% for dg in diagramas %}
+  <section class="card mb-3" id="cluster-{{ dg.cluster.pk }}" aria-labelledby="titulo-{{ dg.clave }}">
+    <div class="card-header">
+      <h3 class="card-title" id="titulo-{{ dg.clave }}">{% icono_de dg.cluster 'me-2' %}{% if puede_ver_clusteres %}<a href="{{ dg.cluster.get_absolute_url }}" class="text-reset">{{ dg.cluster }}</a>{% else %}{{ dg.cluster }}{% endif %} {% estado dg.cluster %}</h3>
+      <div class="card-actions text-secondary small">{{ dg.n_hosts }} host{{ dg.n_hosts|pluralize }} · {{ dg.n_vms }} virtual{{ dg.n_vms|pluralize:"es" }}{% if dg.n_avisos %} · <span class="text-warning">{{ dg.n_avisos }} por revisar</span>{% endif %}</div>
+    </div>
+    <div class="card-body">{% include 'maquinas/inc/virtualizacion.html' with enlazar=puede_ver_clusteres %}</div>
+  </section>
+{% empty %}
+  <div class="card mb-3"><div class="card-body text-secondary">
+    Todavía no hay ningún clúster{% if puede_ver_clusteres %}: se dan de alta en <a href="{% url 'maquinas:cluster_lista' %}">Todo el inventario → Clústeres</a>{% endif %}.
+    Cada host lleva su clúster en su ficha, y cada máquina virtual, su clúster y el host en el que está alojada.
+  </div></div>
+{% endfor %}
+
+{% if sin_cluster %}
+  <section class="card mb-3" id="sin-cluster" aria-labelledby="titulo-sueltos">
+    <div class="card-header">
+      <h3 class="card-title" id="titulo-sueltos">Hosts sin clúster</h3>
+      <div class="card-actions text-secondary small">Equipos físicos que alojan virtuales y no son de ningún clúster</div>
+    </div>
+    <div class="card-body">{% include 'maquinas/inc/virtualizacion.html' with dg=sin_cluster enlazar=False %}</div>
+  </section>
+{% endif %}
+
+{% if perdidas %}
+  <section class="card mb-3" id="sin-host-ni-cluster" aria-labelledby="titulo-perdidas">
+    <div class="card-header">
+      <h3 class="card-title" id="titulo-perdidas">Virtuales sin host ni clúster</h3>
+      <div class="card-actions text-secondary small">{{ perdidas|length }} · en su ficha falta dónde está</div>
+    </div>
+    <div class="card-body">
+      <ul class="inv-sueltas">
+        {% for m in perdidas %}<li>{% include 'maquinas/inc/virtualizacion_nodo.html' with clase='' %}</li>{% endfor %}
+      </ul>
+    </div>
+  </section>
+{% endif %}
+{% endblock %}

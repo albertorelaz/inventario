@@ -1,0 +1,7 @@
+# Lo que hace falta para las pruebas del pipeline (GitHub Actions). No va en la imagen. Los exámenes de seguridad
+# van aparte, con sus propias versiones fijas (docker/seguridad/requirements.in). De aquí sale
+# requirements-dev.txt (versiones exactas y huellas, como requirements.txt: ver requirements.in), con las mismas
+# versiones de la aplicación que requirements.txt (-c)
+-c requirements.txt
+-r requirements.in
+coverage>=7.17.0,<8

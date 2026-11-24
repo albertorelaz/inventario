@@ -1,0 +1,1061 @@
+# Bastionado del servidor del inventario
+
+Cómo se deja el servidor del inventario (Debian 12 o 13 con Docker) para que solo haga lo que tiene que hacer: qué se
+protege y de quién, cada capa, lo que no se puede evitar, la correspondencia con el Esquema Nacional de Seguridad
+(RD 311/2022, anexo II), cómo se ha probado (también lo que encontró una auditoría independiente y cómo se ha
+arreglado), la lista de comprobación del día que se aplica y el [paso a paso](#paso-a-paso-para-aplicarlo-hoy) con la
+vuelta atrás de cada paso.
+
+Todo es genérico: ni este documento ni los scripts llevan IPs ni nombres de ninguna organización. Lo de cada una (la red
+de administración, los rangos que escanea, sus servidores DNS, NTP, syslog, la réplica de paquetes...) va en
+`/etc/bastionado/bastionado.conf`, que se rellena en el servidor a partir de
+[`bastionado.conf.ejemplo`](../docker/servidor/bastionado/bastionado.conf.ejemplo) y no va a git. Las direcciones de los
+ejemplos son de documentación (192.0.2.0/24, 198.51.100.0/24 y 203.0.113.0/24): no existen.
+
+## En una página
+
+| Objetivo | Cómo queda |
+|---|---|
+| **Solo los puertos que hacen falta hacia dentro** | HTTPS 443 y el 80 (que solo redirige a https) desde las redes de los usuarios; SSH solo desde la red de administración (y el servidor de copias, que solo puede leer su carpeta); los de la redirección (8443 y 8444 si no se dicen otros) solo si se usan. Nada más: ni la base, ni nada que abra un proceso |
+| **Sin salida a internet** | El cortafuegos del servidor tira todo lo que sale salvo lo que necesita, que es interno: DNS, NTP, syslog, la réplica de paquetes y, para el escáner, ping, TCP y SNMP a los rangos que escanea. Lo del escáner, los contenedores y los paquetes, **solo para root**: un agente o una cuenta sin root no llega a los equipos escaneados. Lo que se fabrica a mano por debajo del cortafuegos (tramas con NET_RAW) lo para una **guarda en cada tarjeta**. Los DNS internos no tienen que resolver internet para el servidor (si lo hacen, `comprueba_bastionado.sh` da FALLO). Lo mismo en el cortafuegos perimetral. Lo que se intenta y no sale queda apuntado, con el usuario que lo intentó |
+| **Si algo se vuelve loco o lo comprometen, que no pueda hacer nada** | Ningún contenedor abre conexiones a internet; el de descubrimiento, que puede fabricar tramas (NET_RAW), solo las saca con la MAC y la IP del servidor y hacia las redes internas de `bastionado.conf`; la base y el proxy no salen a ningún sitio; el proxy no llega a la base. Ningún contenedor tiene permisos de más (el de descubrimiento, solo NET_RAW). El servidor no guarda ninguna cuenta de administración de otros equipos: SNMP de solo lectura, LDAP de solo lectura (si se usa), ninguna clave SSH hacia otros servidores, sudo siempre con contraseña y nadie en el grupo docker. Si el cortafuegos no carga al arrancar, Docker no arranca (falla cerrado). Lo que pasa se registra fuera (syslog, con un latido cada 15 minutos para saber que sigue llegando) y las copias las recoge otro servidor, que no deja que le cambien las que ya tiene |
+| **Se actualiza sin abrir internet** | Paquetes de Debian desde una réplica o un proxy de paquetes interno, cada día y solos (los de seguridad). Imágenes de Docker con `docker save` en el puesto de administración y `docker load` en el servidor (`carga_imagenes.sh`), o desde un registro interno. Si alguna vez hace falta salir, una ventana con hora de cierre (`--ventana`) |
+
+Se aplica con tres órdenes y se puede deshacer:
+
+```
+sudo bash aplica_bastionado.sh              # enseña lo que cambiaría, sin cambiar nada
+sudo bash aplica_bastionado.sh --aplicar    # lo hace; el cortafuegos y el SSH quedan «a prueba» unos minutos
+sudo bash aplica_bastionado.sh --confirmar  # desde una sesión SSH NUEVA: se quedan (si no, vuelven solos)
+sudo bash comprueba_bastionado.sh           # lo comprueba todo: OK, AVISO o FALLO
+sudo bash deshace_bastionado.sh --aplicar   # todo como estaba antes del primer --aplicar
+```
+
+## Qué hay en el servidor y qué necesita
+
+El inventario son cinco contenedores ([`compose.yaml`](../docker/servidor/compose.yaml)) y unos pocos ficheros en
+`/srv/inventario`:
+
+| Contenedor | Qué es | Red | Usuario y permisos |
+|---|---|---|---|
+| `proxy` | nginx: HTTPS en el 443, el 80 manda a https | «frontal» | 101 (sin root), sin ningún permiso, sistema de ficheros de solo lectura. **No tiene los secretos del `.env`**: solo el certificado |
+| `redireccion` | Dos puertos más (8443 y 8444 si no se dicen otros) que solo mandan al 443; solo con el perfil `redireccion` | «frontal» | Como el proxy |
+| `web` | La aplicación (Django con gunicorn) | «frontal» y «datos» | 10001 (sin root), sin ningún permiso, solo lectura |
+| `db` | PostgreSQL 17; sus datos en el volumen `datos` | «datos»; publicada solo en 127.0.0.1:5433 | Con el bastionado: 999 (sin root), sin ningún permiso, solo lectura salvo sus datos |
+| `descubrimiento` | El escáner y la escucha de ARP | **La del servidor** (`network_mode: host`) | root con un solo permiso, NET_RAW (para ARP y ping); solo lectura |
+
+Todas las conexiones que necesita, y nada más (es lo que deja pasar el cortafuegos):
+
+| Quién | A dónde | Protocolo y puerto | Para qué |
+|---|---|---|---|
+| Usuarios | Servidor | TCP 443 y 80 (o los del `.env`) | La web (el 80 solo redirige a https) |
+| Administración | Servidor | TCP 22, ping | Administrar (SSH con clave) |
+| Servidor de copias | Servidor | TCP 22 | Recoger las copias cifradas (solo lectura, solo su carpeta) |
+| Monitorización | Servidor | Ping y lo de `ENTRADA_EXTRA` (por ejemplo TCP 10050) | El agente de monitorización, si lo hay |
+| Servidor (descubrimiento) | Rangos que escanea | ARP, ICMP eco, TCP | Ver quién responde y qué puertos tiene abiertos (escaneo de puertos: los de Ajustes) |
+| Servidor (descubrimiento) y web | Switches y routers | UDP 161 (`PUERTOS_SNMP`) | SNMP, solo lectura (la tabla de MACs, LLDP/CDP...); la web, para «Probar» un perfil de acceso |
+| Servidor (descubrimiento) | Rangos que escanea | TCP 443 | Leer certificados de los equipos (cuando se use) |
+| Servidor y web | DNS internos | UDP/TCP 53 | Nombres por DNS inverso; los equipos que se escriben en «Probar» |
+| Servidor | NTP internos | UDP 123 | La hora (registros, copias) |
+| Servidor | Syslog interno | TCP 514 (o UDP, o 6514 con TLS) | Copia de todos los registros |
+| Servidor | Réplica o proxy de paquetes | TCP 80/443 (o 3142) | Actualizaciones de Debian |
+| Servidor | Registro interno de imágenes | TCP 443 | Solo si las imágenes no llegan con `docker load` |
+| Web | LDAP | TCP 636 | Solo si algún día se usa (hoy la aplicación no usa LDAP) |
+| Servidor y web | Relé de correo | TCP 25 | Solo si se usa (hoy la aplicación no manda correo) |
+
+El `descubrimiento` usa la red del propio servidor, así que lo que puede hacer en la red es lo que puede hacer el
+servidor: el cortafuegos de salida del servidor es el suyo. Es root en el servidor (no hay `userns-remap`): las
+reglas del escáner valen solo para root, y ningún otro usuario del servidor las aprovecha.
+
+## Modelo de amenazas
+
+### Qué se protege
+
+- **El mapa de la red**: segmentos, IPs, MACs, qué hay en cada puerto de cada switch, puertos abiertos de cada equipo,
+  versiones de software, certificados y sus caducidades. Para un atacante es el plano para moverse por la red: es lo
+  más valioso del servidor.
+- **Datos personales** (RGPD): nombre y apellidos, login, correo, teléfono, cargo y departamento de las personas, y a
+  quién está asignado cada equipo y cada licencia.
+- **Los secretos del `.env`**: la clave de Django (`INVENTARIO_SECRET_KEY`: con ella se fabrican sesiones), la de la
+  base y la que cifra las credenciales SNMP (`INVENTARIO_CLAVE_CIFRADO`). Y la clave privada del certificado HTTPS.
+- **Las credenciales SNMP** de los perfiles de acceso: cifradas en la base, solo se escriben, nunca se enseñan. Son de
+  solo lectura (ver [Lo que no se puede evitar](#lo-que-no-se-puede-evitar-y-cómo-se-limita)).
+- **La posición del escáner**: llega a todos los segmentos que escanea. Es lo que lo hace útil y lo que lo hace
+  peligroso si se compromete.
+- **Las copias de la base**: cifradas con la clave pública de las copias; la privada no tiene que estar en el servidor.
+
+### De qué
+
+| Amenaza | Qué podría hacer sin bastionado | Qué puede hacer con él |
+|---|---|---|
+| **Alguien en la red de usuarios** prueba contraseñas o fallos de la web | Llegar a cualquier puerto del servidor (SSH, lo que abra un proceso) | Solo ve 80 y 443. Al entrar, 10 intentos por minuto (nginx), contraseñas con Argon2 y de 10 caracteres o más. SSH ni lo ve |
+| **Una cuenta de la aplicación robada** | Lo que permita su grupo | Lo mismo (es control de acceso de la aplicación: grupos «Solo lectura» y «Uso diario»), y queda en el historial de la aplicación con su nombre |
+| **El contenedor `proxy` comprometido** (un fallo de nginx) | Salir a internet, llegar a la base, a la red interna | Nada de eso: no sale a ningún sitio, no llega a la base (otra red) y no tiene los secretos del `.env`. Solo ve la web por el 8000 y la clave del certificado |
+| **El contenedor `web` comprometido** (un fallo de Django o de una librería) | Leer la base, salir a internet, ir a por otros servidores | Lee la base (es su trabajo) y tiene los secretos del `.env`, pero no sale a internet: solo a DNS interno y SNMP a los switches. Sin root ni permisos, sistema de ficheros de solo lectura, 2 GB y 256 procesos como mucho. **Ojo**: entra en la base con una cuenta que hoy es superusuario de PostgreSQL, así que podría ejecutar órdenes dentro del contenedor de la base (`COPY ... FROM PROGRAM`, como el usuario 999 y sin salida a ningún sitio) o cambiar su configuración. Queda apuntado fuera (cada conexión y cada cambio de estructura o de configuración, al syslog); quitarle el superusuario es lo primero de [Pendiente](#pendiente) |
+| **El contenedor `descubrimiento` comprometido** | Todo lo que puede el servidor en la red | Ver abajo: es el más delicado |
+| **Un agente o un proceso del servidor que se vuelve loco** (un agente de monitorización, de copias, de IA, un script) | Salir a internet, borrar sus huellas, usar credenciales que haya en el servidor | Ver abajo |
+| **Robo de una copia** | Leer todo el inventario | Va cifrada: sin la clave privada (fuera del servidor) y su contraseña no se abre |
+| **Una imagen o un paquete cambiado** (cadena de suministro) | Meter código | Las imágenes las construye el pipeline (con sus exámenes) y se preparan por su **digest** (la huella del registro que da el pipeline al publicarlas, en `imagenes.sha256`: con él, Docker solo acepta esa imagen exacta); en el servidor, `carga_imagenes.sh` comprueba que son las que se prepararon (por sus capas) y `comprueba_imagen.sh` y `actualizar.sh`, que son las del id de `imagenes.sha256` ([La huella de las imágenes](guia/huella-de-las-imagenes.md)). La huella del fichero (`.sha256`) viaja con él: protege de un fichero roto, no de quien pueda cambiar los dos. El pipeline publica una atestación de procedencia firmada de cada imagen (`gh attestation verify`); `carga_imagenes.sh` aún no la comprueba ([Pendiente](#pendiente)). Los paquetes de Debian van firmados por Debian, también desde la réplica |
+| **Acceso físico o al hipervisor** | Todo | Fuera de este documento (medidas mp.if y del hipervisor). Recomendable: disco cifrado en el hipervisor |
+
+#### El contenedor de descubrimiento
+
+Es el que más puede: corre como root (con un solo permiso, NET_RAW) en la red del propio servidor. Si se compromete:
+
+- **Tiene la cuenta de la base de la web** (el mismo `.env`; hoy superusuario de PostgreSQL), aunque no la clave de
+  Django de la web ni la de las credenciales SNMP (`compose.yaml` se las cambia por una al azar y por ninguna).
+  Comprometerlo es comprometer los datos de la aplicación.
+- **Puede escuchar el tráfico del servidor**, también el de los puentes de Docker: el proxy habla con la web en HTTP
+  dentro del servidor, así que vería las contraseñas y las cookies de quien entra en la web. TLS entre el proxy y la web
+  está en [Pendiente](#pendiente).
+- **Puede fabricar tramas a mano** (AF_PACKET, como hace arp-scan). Esas tramas **no pasan por las cadenas de IP del
+  cortafuegos**, ni a la ida ni a la vuelta (la respuesta la recibe antes que la cadena `entrada`). Sin nada más, tendría
+  ida y vuelta con cualquier IP, también de internet si el perimetral la deja, con su IP o suplantando otra, y podría
+  suplantar por ARP a otros equipos del segmento (la auditoría lo probó). Lo para la **guarda de capa 2** (ver
+  [capa 2](#2-cortafuegos-del-servidor-nftables)): por cada tarjeta del servidor solo salen tramas con su MAC y su IP
+  (ARP incluido) y hacia las redes de `bastionado.conf`. Además, el perimetral y, en el puerto del switch del servidor,
+  inspección de ARP (DAI) o seguridad de puerto.
+- **No puede**: abrir conexiones a internet ni a nada que no sea lo de la tabla de arriba (el cortafuegos del
+  servidor); sacar tramas hechas a mano con otra MAC u otra IP, o hacia redes que no son las del `.conf` (la guarda de
+  capa 2); abrir un puerto que se vea desde fuera (la entrada lo tira todo); cambiar el cortafuegos (no tiene
+  NET_ADMIN); cargar módulos, montar discos o ver los procesos del servidor; escribir en su sistema de ficheros; ganar
+  privilegios con un programa setuid (no-new-privileges); entrar en otros equipos con credenciales (no hay ninguna de
+  administración).
+
+#### Un agente que se vuelve loco
+
+Cualquier proceso del servidor (un agente de monitorización o de copias, un agente de IA, un script de alguien) que
+falla o lo comprometen:
+
+- **Sin root**: no sale a internet (la salida del cortafuegos vale para todos los procesos del servidor, y lo que
+  intenta queda en el registro con su usuario: `bastionado-salida ... UID=`); **no llega a los equipos escaneados**
+  (SSH, SMB, RDP, WinRM, SNMP...), ni a la base, ni a la web sin pasar por el proxy, ni al proxy o la réplica de
+  paquetes: esas reglas valen solo para root (`meta skuid`); no puede usar sudo (pide contraseña); no está en el grupo
+  docker (que sería ser root sin contraseña); no puede borrar lo que hizo (el registro ya está en el syslog interno);
+  AIDE ve lo que cambie en el sistema. Le queda el DNS interno (por eso los DNS internos no tienen que resolver
+  internet para este servidor: [El DNS](#el-dns)).
+- **Con root** puede con este servidor (puede quitar el cortafuegos del servidor, parar rsyslog y auditd). Entonces
+  cuenta lo que hay fuera: el cortafuegos perimetral sigue sin dejarle salir a internet; lo que pasó hasta entonces ya
+  está en el syslog interno, y si para los registros deja de llegar el latido y el SIEM avisa a los 30 minutos; las
+  copias están en otro servidor, que las recoge sin sobrescribir las que ya tiene (aunque cambie las que esperan aquí,
+  las recogidas no cambian); y en el servidor **no hay nada con lo que entrar en otros**: ninguna clave SSH, ninguna
+  cuenta de administración, SNMP de solo lectura. Lo que no está no se puede robar.
+- Por eso: **ningún agente corre como root ni en el grupo de administración**, y un agente que necesita internet (uno
+  de IA que llama a su servicio) no va en este servidor: va en el puesto de administración, y lo que haga se revisa
+  antes de llevarlo al servidor.
+
+## Las capas
+
+### 1. Cortafuegos perimetral
+
+La primera barrera, y la única que no se puede quitar desde el propio servidor. Reglas por objeto y servicio (los
+objetos se crean en el cortafuegos con las IPs de verdad):
+
+| # | Origen | Destino | Servicio | Acción |
+|---|---|---|---|---|
+| 1 | RED-USUARIOS | SRV-INVENTARIO | TCP 443, TCP 80 (o los del `.env`) | Permitir |
+| 2 | RED-ADMINISTRACION | SRV-INVENTARIO | TCP 22, ICMP eco | Permitir |
+| 3 | SRV-COPIAS | SRV-INVENTARIO | TCP 22 | Permitir |
+| 4 | MONITORIZACION | SRV-INVENTARIO | ICMP eco y el puerto del agente (`ENTRADA_EXTRA`, por ejemplo TCP 10050) | Solo si se usa |
+| 5 | SRV-INVENTARIO | RANGOS-ESCANEADOS | ICMP eco, TCP (los puertos del escaneo, o todos) | Permitir |
+| 6 | SRV-INVENTARIO | EQUIPOS-SNMP | UDP 161 (`PUERTOS_SNMP`) | Permitir |
+| 7 | SRV-INVENTARIO | DNS-INTERNOS | UDP/TCP 53 | Permitir, y que esos DNS **no reenvíen a internet** las preguntas de esta IP ([El DNS](#el-dns)) |
+| 8 | SRV-INVENTARIO | NTP-INTERNOS | UDP 123 | Permitir |
+| 9 | SRV-INVENTARIO | SYSLOG-INTERNO | TCP 514 (o 6514) | Permitir |
+| 10 | SRV-INVENTARIO | REPLICA-PAQUETES | TCP 80/443 (o 3142) | Permitir (un proxy, solo si no trae lo que no es de Debian: capa 9) |
+| 11 | SRV-INVENTARIO | LDAP, RELE-CORREO, REGISTRO-IMAGENES | TCP 636, 25, 443 | Solo si se usan |
+| 12 | SRV-INVENTARIO | Internet | Todo | **Denegar y registrar** |
+| 13 | Cualquiera | SRV-INVENTARIO | Todo | **Denegar y registrar** |
+
+- La regla 12 es la que importa: un aviso en la consola del cortafuegos cada vez que el servidor intenta salir.
+- Si un día hay que bajar imágenes desde el servidor (no es lo previsto), una regla temporal con fecha de caducidad y
+  con objetos por nombre (FQDN) solo de los registros que hagan falta (por ejemplo el de GitHub, `ghcr.io` y
+  `pkg-containers.githubusercontent.com`), y la ventana del servidor (`--ventana`, abajo).
+- Los equipos que se leen por SNMP: con su lista de acceso (ACL) que solo deje consultar desde la IP del servidor, y
+  con una vista de solo lectura.
+
+### 2. Cortafuegos del servidor (nftables)
+
+Lo genera y lo carga `aplica_bastionado.sh` a partir de [la plantilla](../docker/servidor/bastionado/plantillas/cortafuegos.nft)
+y de `bastionado.conf`. Son dos tablas de nftables: `inet bastionado`, con tres cadenas, y `netdev bastionado_l2`, la
+guarda de capa 2, con una cadena por tarjeta. Todas con política **drop** (lo que no está permitido, fuera):
+
+| Cadena | Punto | Qué deja pasar |
+|---|---|---|
+| `entrada` | Lo que llega al propio servidor | Las respuestas de lo que el servidor ha empezado; SSH desde `RED_ADMIN` y desde el servidor de copias; ping desde la administración y la monitorización; lo de `ENTRADA_EXTRA` (el agente de monitorización). Nada más: ni la base, ni un puerto que abra un proceso, ni nada desde los contenedores al servidor |
+| `salida` | Lo que sale del propio servidor (también del contenedor descubrimiento) | DNS y NTP a sus IPs internas (cualquier usuario); syslog y correo (si lo hay); la réplica o el proxy de paquetes, solo root y `_apt`; el registro (si lo hay), los contenedores y, para el escáner, ping, TCP y SNMP a los rangos que escanea, **solo root**. Nada más |
+| `adelante` | Lo que cruza el servidor: los contenedores en las redes de Docker | Los puertos que publica Docker (los del `.env`: 80 y 443 si no dice otros; los de la redirección si se usan; `PUERTOS_WEB_EXTRA`) solo desde las redes de los usuarios; lo que sale de la web, solo a DNS, SNMP, LDAP y correo; entre contenedores, lo que deje Docker. La base y el proxy no salen a ningún sitio |
+| `egreso_N` (tabla `netdev bastionado_l2`) | Lo que sale por cada tarjeta del servidor, **también las tramas hechas a mano** (AF_PACKET), que no pasan por las otras tres | Solo tramas con la MAC de la tarjeta: ARP con su MAC y su IP, IPv4 con su IP de origen y hacia las redes de `bastionado.conf` (todas: usuarios, administración, servicios internos, rangos escaneados...). Nada más: ni otra MAC, ni otra IP, ni IPv6, ni internet |
+
+Por qué así:
+
+- **Su propia tabla, sin `flush ruleset`**: Docker tiene sus tablas (`ip filter`, `ip nat`) y no se tocan. En un mismo
+  punto de paso se recorren todas las cadenas: un drop en cualquiera es definitivo, un accept solo deja pasar a la
+  siguiente. Así Docker sigue decidiendo lo suyo y esta tabla quita todo lo que no hace falta. Funciona igual con el
+  Docker de Debian (que usa iptables-nft) y con el motor nftables de las versiones recientes de Docker, y no depende de la
+  cadena `DOCKER-USER`.
+- **Los puertos publicados** pasan por `adelante` (Docker los traslada a la IP del contenedor antes de filtrar), así
+  que se miran por su puerto original (`ct original proto-dst`) y su origen.
+- **Lo que sale de los contenedores** se reconoce por su IP: `compose.override.yaml` fija las redes y las IPs de la
+  base, el proxy y la redirección, y la web es la única con IP en el tramo dinámico de las dos redes.
+- **Quién conecta** (`meta skuid`): en la salida, lo que solo hace root lleva el usuario en la regla: el escáner (el
+  contenedor descubrimiento es root en el servidor), los contenedores (Docker, y el descubrimiento, que llega a la base
+  publicada en 127.0.0.1), el registro de imágenes (Docker) y los paquetes (root y `_apt`, el usuario con el que apt
+  descarga). Sin eso, cualquier proceso del servidor (un agente, una cuenta comprometida) llegaría a SSH, SMB, RDP o
+  WinRM de todos los equipos escaneados, aunque no haya credenciales en el servidor (la auditoría lo probó). DNS y NTP
+  no se pueden limitar así (cada proceso resuelve nombres; chrony no es root), y el syslog no gana nada (cualquiera
+  escribe en él con `logger`). Lo que sale de la web cruza el servidor y no tiene usuario en él: se reconoce por su IP.
+- **La guarda de capa 2** (`/etc/bastionado/guarda-l2.nft`, tabla `netdev bastionado_l2`): una cadena `egress` en cada
+  tarjeta del servidor (las que tienen IPv4, salvo las de Docker; o las de `TARJETAS`), generada con su MAC y su IP. Es
+  lo único que para las tramas que fabrica a mano el descubrimiento (NET_RAW), que no pasan por las cadenas de IP; a las
+  normales también las mira, y todas cumplen. Lo que tira se apunta como `bastionado-l2`. Necesita núcleo 5.16 y
+  nftables 1.0.1 o más nuevos (Debian 12 y 13 cumplen); la carga `bastionado-guarda-l2.service`, que espera a que estén
+  las tarjetas. Límites: con `USA_DHCP="si"` no mira la IP de origen (puede cambiar), solo la MAC y el destino; con
+  `REDES_USUARIOS` vacío no corta internet (los usuarios pueden ser cualquiera), solo la suplantación; si la tarjeta es
+  una VLAN, un bond o un puente, una trama hecha a mano en la de debajo no pasa por ella (`aplica_bastionado.sh` avisa;
+  lo para el switch). Tira también lo que no sea IPv4 ni ARP (IPv6, LLDP): si la organización usa `lldpd` en el
+  servidor, hay que saberlo. Se puede quitar con `GUARDA_L2="no"`.
+- **Falla cerrado**: si al arrancar el cortafuegos no carga (un fichero roto, un nftables nuevo que no lo acepta),
+  `bastionado-alarma@` lo apunta como crítico (`auth.crit`: «bastionado: FALLO: bastionado-cortafuegos no ha
+  arrancado...») y **Docker no arranca** (`/etc/systemd/system/docker.service.d/bastionado.conf` comprueba antes que la
+  tabla esté cargada): la web no responde, pero no queda abierta a todos ni con la salida sin filtrar. Lo mismo, el
+  aviso, si no carga la guarda de capa 2. Ese fichero de Docker se pone al confirmar el cortafuegos; para arrancar
+  Docker sin cortafuegos, a sabiendas: borrarlo y `systemctl daemon-reload`.
+- **Los puertos de la web** se leen del `.env` del inventario (`PUERTO_HTTP` y `PUERTO_HTTPS`; con
+  `PUERTOS_REDIRECCION="si"`, también `PUERTO_REDIRECCION_1` y `PUERTO_REDIRECCION_2`; 80, 443, 8443 y 8444 si no dice
+  otros) y se añaden los de `PUERTOS_WEB_EXTRA`. El SNMP, los de `PUERTOS_SNMP`
+  (161 de serie; si un perfil de acceso usa otro, se añade aquí). Ver también
+  [Una segunda instalación](#una-segunda-instalación-en-el-mismo-servidor).
+- **Lo que se tira se apunta** (con límite, para no llenar el disco): `bastionado-entrada`, `bastionado-salida` (con el
+  UID del proceso), `bastionado-adelante` y `bastionado-l2`, en el registro del núcleo, que va al syslog interno. Es la
+  alarma de «algo intenta salir».
+- **No se queda nadie fuera**: al aplicarlo, el cortafuegos (y el SSH) quedan a prueba `MINUTOS_CONFIRMAR` minutos; si
+  nadie confirma desde una sesión SSH nueva (que demuestra que se puede entrar), vuelven solos a como estaban. Antes de
+  aplicarlo, el script comprueba que la sesión desde la que se lanza viene de la red de administración (también con
+  `sudo`, que no pasa la dirección de la sesión: la busca en los procesos de la sesión). La guarda de capa 2 queda a
+  prueba con el resto. Al confirmar se instalan `bastionado-cortafuegos.service` y `bastionado-guarda-l2.service`, que
+  los cargan al arrancar, antes que la red y que Docker, y el fichero que hace que Docker no arranque sin ellos.
+- **Ventanas**: `aplica_bastionado.sh --ventana 30 tcp:192.0.2.90:443` abre esa salida 30 minutos (y se cierra sola;
+  `--ventana 0` la cierra antes). Solo al propio servidor, no a los contenedores. Una ventana nueva cierra la anterior a
+  su hora. Queda en el registro quién la abrió.
+- **IPv6**: no se usa. El núcleo lo apaga (sysctl, sin anuncios de router: nadie del segmento le puede dar una IPv6
+  global) y, si alguien lo vuelve a encender, el cortafuegos solo deja la vecindad del enlace local (`fe80::/10`, sin
+  anuncios de router) y la guarda de capa 2 no deja salir nada de IPv6.
+- Ojo con `nftables.service` de Debian: su `/etc/nftables.conf` de serie empieza con `flush ruleset`, que borra también
+  las reglas de Docker. El servicio del bastionado se carga después, pero un `systemctl restart nftables` a mano lo
+  borraría todo: mejor `systemctl disable nftables` (los dos scripts avisan).
+
+### 3. Docker
+
+[`daemon.json`](../docker/servidor/bastionado/plantillas/daemon.json) (se añade a lo que ya había, como las redes
+10.254.0.0/16):
+
+| Opción | Para qué |
+|---|---|
+| `"no-new-privileges": true` | Ningún contenedor (tampoco uno que se lance a mano) gana privilegios con un programa setuid |
+| `"icc": false` | Sin tráfico entre contenedores en la red por defecto (`docker0`). Las del inventario son redes propias: su separación la ponen las dos redes y el cortafuegos |
+| `"userland-proxy": false` | Los puertos publicados los lleva el núcleo, sin un proceso `docker-proxy` por puerto (dockerd sigue reservando el puerto: por eso sale en `ss`) |
+| `"live-restore": true` | Reiniciar o actualizar Docker no para los contenedores |
+| `"log-driver": "journald"` | Lo que escriben los contenedores (accesos a la web, errores) va al diario del sistema, con sus límites de tamaño, y de ahí al syslog interno. `docker compose logs` sigue funcionando |
+| `"dns": [...]` | Los DNS internos. Sin esto, si el servidor solo tiene DNS en 127.0.0.x, Docker puede usar los públicos de Google |
+
+No se activa todavía `userns-remap` (que el root de un contenedor sea un usuario sin privilegios en el servidor): el
+contenedor de descubrimiento usa la red del servidor, que no es compatible, y cambiar el almacenamiento de Docker el día
+de la puesta en marcha deja la base «vacía» hasta moverla. Queda en [Pendiente](#pendiente).
+
+Nadie está en el grupo `docker`: estar en él es ser root sin contraseña. `aplica_bastionado.sh` saca a quien esté (y
+`deshace_bastionado.sh` lo vuelve a meter); se usa `sudo docker ...`, con contraseña y con registro.
+
+### 4. Los contenedores
+
+`compose.yaml` ya los tenía endurecidos (sin root salvo el descubrimiento, `cap_drop: [ALL]`, solo lectura,
+no-new-privileges, la base solo en 127.0.0.1). El bastionado añade
+[`compose.override.yaml`](../docker/servidor/bastionado/plantillas/compose.override.yaml), que Docker Compose lee solo
+junto a `compose.yaml` (no se toca `compose.yaml`):
+
+| | db | web | proxy | redireccion | descubrimiento |
+|---|---|---|---|---|---|
+| Usuario | 999 (antes root al arrancar) | 10001 | 101 | 101 | root |
+| Permisos añadidos | ninguno (sin el bastionado, los de su arranque como root: CHOWN, DAC_OVERRIDE, FOWNER, SETGID y SETUID) | ninguno | ninguno | ninguno | NET_RAW |
+| Solo lectura | sí (antes no) | sí | sí | sí | sí |
+| Memoria máxima | 2 GB | 2 GB | 256 MB | 128 MB | 1 GB |
+| Procesos máximos | 512 | 256 | 128 | 64 | 256 |
+| Healthcheck | sí | sí | nuevo | nuevo | nuevo |
+| Red | «datos» (IP fija) | «frontal» y «datos» | «frontal» (IP fija) | «frontal» (IP fija) | la del servidor |
+| Sale a | nada | DNS, SNMP (LDAP, correo) | nada | nada | lo del servidor |
+
+- **La base sin ningún permiso**: `compose.yaml` le da los que necesita para arrancar como root (dejar sus datos a
+  nombre de postgres y pasar a ese usuario); con el usuario 999 no hacen falta, y el override los quita con
+  `cap_add: !reset []` (Docker Compose suma los `cap_add` de los dos ficheros: sin `!reset`, se quedarían). Hace falta
+  **Docker Compose 2.24.4 o posterior** (el de Debian 13 es el 2.26); con uno más antiguo, `aplica_bastionado.sh` no
+  deja el override («docker compose no acepta compose.override.yaml»).
+- **Dos redes**: el proxy, que es lo que ven los usuarios, no llega a la base.
+- **La base apunta** cada conexión y desconexión (`log_connections` y `log_disconnections`, como en `compose.yaml`) y
+  cada cambio de estructura o de configuración (`log_statement=ddl`: CREATE, ALTER, DROP, `ALTER SYSTEM`): va al diario
+  por Docker y de ahí al syslog interno, donde quien entre en la base no lo puede borrar. No apunta las consultas ni los cambios de datos (serían datos personales en el syslog) ni
+  `COPY ... FROM PROGRAM`: para eso, la cuenta de la aplicación sin superusuario ([Pendiente](#pendiente)).
+- **Memoria y procesos**: un contenedor que se vuelve loco (un Excel enorme, un bucle) no tumba el servidor ni a los
+  demás.
+- Con `IMAGENES="carga"`, `pull_policy: never`: Docker no intenta nunca descargar las imágenes, y el
+  `docker compose pull` de `actualizar.sh` se las salta (sale «Skipped»), así que `actualizar.sh` funciona sin internet
+  con las imágenes que se han cargado antes.
+
+### 5. SSH
+
+[`sshd_config.d/01-bastionado.conf`](../docker/servidor/bastionado/plantillas/sshd-bastionado.conf) (va antes que el
+resto: en sshd manda el primer valor que se lee):
+
+- Solo con clave (`AuthenticationMethods publickey`), nunca con contraseña; root no entra.
+- Solo entran los del grupo de administración (`AllowGroups`) y la cuenta que recoge las copias.
+- Sin reenvíos de ningún tipo (`DisableForwarding yes`): el servidor no sirve de puente hacia otros equipos.
+- 3 intentos por conexión y 30 segundos para entrar; una conexión que deja de responder se cierra a los 10 minutos, y
+  una sesión sin usar, a los 15 (`TMOUT` en `/etc/profile.d`: solo cuenta el tiempo en el indicador, una orden larga no
+  se corta).
+- `LogLevel VERBOSE`: la huella de la clave con la que entra cada uno, en el registro.
+- Sin los algoritmos viejos (CBC, SHA-1, MD5, grupos Diffie-Hellman pequeños). Probado con OpenSSH 9.2 (Debian 12) y
+  10.0 (Debian 13).
+- Aviso de uso restringido al entrar.
+
+Antes de cambiarlo, `aplica_bastionado.sh` comprueba que alguien del grupo de administración tiene clave (y que quien
+lo lanza está en el grupo y tiene clave); si no, no lo cambia. Lo comprueba con `sshd -t` y, si no vale, deja el de
+antes. Y queda a prueba como el cortafuegos.
+
+### 6. Cuentas y sudo
+
+- **Cuentas personales**, una por persona, en el grupo de administración (`GRUPO_ADMIN`, el `sudo` de Debian si no se
+  dice otro). Nada de cuentas compartidas.
+- **sudo siempre con contraseña** ([`sudoers.d/90-bastionado`](../docker/servidor/bastionado/plantillas/sudoers-bastionado)):
+  en un terminal propio (`use_pty`), con cada orden en `/var/log/sudo.log` (y en auditd y el syslog), 5 minutos de
+  validez. `comprueba_bastionado.sh` da FALLO si hay algún `NOPASSWD`.
+- **root**: no entra por SSH; su contraseña, solo para la consola del hipervisor, en el gestor de contraseñas o en sobre
+  cerrado.
+- **La aplicación no tiene cuenta en el servidor**: corre dentro de los contenedores con su usuario (10001, sin shell).
+- **`recogida-copias`**: la crea el bastionado si hay servidor de copias. Sin contraseña; su clave la pone root
+  (`restrict`, solo desde la IP del servidor de copias, y la orden forzada `rrsync -ro`: solo puede leer la carpeta de
+  las copias).
+- **Ninguna clave SSH privada en el servidor**: no tiene que entrar en ningún otro equipo. Los dos scripts avisan si
+  encuentran alguna.
+
+### 7. Auditoría (auditd)
+
+[`rules.d/50-bastionado.rules`](../docker/servidor/bastionado/plantillas/auditd-bastionado.rules), cada regla con su
+clave para buscar (`sudo ausearch -k docker -i`):
+
+| Clave | Qué |
+|---|---|
+| `docker` | Quién usa `docker` y quién toca su configuración, su servicio o su socket |
+| `sudoers`, `sudo` | Cambios en sudoers y cada uso de sudo |
+| `ssh`, `ssh_claves` | La configuración de SSH y las claves con las que se entra (de root y de cada administrador) |
+| `cuentas` | passwd, shadow, group |
+| `inventario_secretos` | **Quién lee** el `.env` y el certificado |
+| `inventario`, `inventario_copias` | Cambios en `/srv/inventario`, en la clave de las copias y en las copias |
+| `bastionado`, `cortafuegos`, `registros`, `paquetes`, `tareas`, `systemd`, `auditoria` | Cambios en el propio bastionado, el cortafuegos, los registros, apt, cron, los servicios y auditd |
+| `modulos` | Cargar o quitar módulos del núcleo |
+| `comandos_root` | Cada orden que una persona lanza como root (con sudo), con quién la lanzó |
+
+Y se manda al syslog (`audisp-syslog`). Más adelante, si se quiere, `-e 2` hace las reglas inmutables hasta reiniciar.
+
+### 8. Registros
+
+- El diario del sistema se guarda en disco (2 GB como mucho) y pasa a rsyslog
+  ([`journald`](../docker/servidor/bastionado/plantillas/journald-bastionado.conf)).
+- rsyslog manda una copia de todo al syslog interno, con una cola en disco de hasta 1 GB si no responde
+  ([`rsyslog.d/90-bastionado.conf`](../docker/servidor/bastionado/plantillas/rsyslog-bastionado.conf)). Lo que ya ha
+  salido no se puede borrar desde el servidor.
+- Van: el sistema, SSH, sudo, auditd, el cortafuegos (`bastionado-*`) y los contenedores (`docker-inventario-web-1`...;
+  sin «/», que rsyslog corta ahí el nombre y en el syslog interno solo saldría «docker»).
+- **Latido**: `bastionado-latido.timer` escribe «bastionado: latido» cada 15 minutos. Si deja de llegar al syslog
+  interno, el servidor ha dejado de mandar registros (o alguien con root ha parado rsyslog): en el SIEM, una regla
+  «sin latido del servidor del inventario en 30 minutos».
+- Qué vigilar en el syslog: **el silencio** (sin latido en 30 minutos), `bastionado-salida` (algo intenta salir),
+  `bastionado-l2` (alguien fabrica tramas con otra MAC, otra IP o hacia fuera: el descubrimiento comprometido),
+  «bastionado: FALLO» (`auth.crit`: el cortafuegos o la guarda no han cargado al arrancar, o Docker no arranca por
+  eso), `bastionado-entrada` repetido (alguien prueba puertos), fallos de SSH, `sudo` fuera de horario,
+  `inventario_secretos` (quién lee el `.env`), `docker`, los `statement:` de la base (un `ALTER SYSTEM`, un `DROP` o un
+  `CREATE FUNCTION` que no sea de una actualización) y «Sin confirmar en ... minutos» (un bastionado que volvió atrás
+  solo).
+- Si el syslog interno admite TLS (6514), mejor: hace falta `rsyslog-gnutls` y su certificado de CA (ver
+  [Pendiente](#pendiente)).
+
+### 9. Actualizaciones sin internet
+
+**Paquetes de Debian** (`APT_MODO`):
+
+- `replica` (**la recomendada**): `sources.list.d/debian.sources` apunta a la réplica interna (de `deb.debian.org` y
+  `security.debian.org`); las líneas de `sources.list` quedan comentadas. Un espejo estático no pide nada a nadie.
+- `proxy`: los orígenes no cambian y apt va por el proxy de paquetes (por ejemplo apt-cacher-ng). **Cuidado**: un proxy
+  de caché con su configuración de serie descarga cualquier URL con forma de paquete de cualquier servidor, no solo de
+  Debian: sería una salida a internet de ida y vuelta (se saca información en la URL, se traen herramientas). Con
+  apt-cacher-ng: `ForceManaged: 1`, solo los `Remap` de `deb.debian.org` y `security.debian.org`, sin
+  `PassThroughPattern` (nada de CONNECT) y con su lista de acceso para la IP del servidor. Se comprueba desde el
+  servidor con `curl -x "$APT_PROXY_URL" http://example.org/x.deb`, que tiene que fallar (403); `comprueba_bastionado.sh`
+  lo prueba y da FALLO si lo trae. En el cortafuegos del servidor, el proxy solo lo pueden usar root y `_apt`.
+- En los dos casos **las firmas siguen siendo las de Debian** (`Signed-By`): ni la réplica ni el proxy pueden colar un
+  paquete cambiado.
+- `unattended-upgrades` instala cada día las actualizaciones de seguridad y de la versión estable, y lo apunta en el
+  syslog. Sin reinicio automático salvo que se pida (`REINICIO_AUTOMATICO`, a la hora de `HORA_REINICIO`); una
+  actualización de seguridad de Docker no para los contenedores (live-restore).
+
+**Imágenes de Docker** (`IMAGENES`), tres formas, de mejor a peor:
+
+1. **`carga`** (la de serie): en el puesto de administración, que sí tiene internet,
+   `bash carga_imagenes.sh --prepara inventario-imagenes.tar.gz IMAGEN_APP@sha256:... IMAGEN_PROXY@sha256:... IMAGEN_DB@sha256:...`
+   descarga las tres imágenes **por su digest** y deja el fichero, su huella y, de cada imagen, su identificador, sus
+   capas y su digest. Las tres (la aplicación, el proxy y la base, `…/db`) las publica el pipeline: cada una con la
+   etiqueta de su versión, la que va en el `.env`, y su digest, la «huella del registro» del resumen de la ejecución
+   y de `imagenes.sha256` ([La huella de las imágenes](guia/huella-de-las-imagenes.md)). Con el
+   digest, Docker solo acepta esa imagen exacta: si alguien cambia la del registro, no coincide. Sin digest (solo la
+   etiqueta) prepara la que haya en ese momento y avisa. Se copian al servidor por SSH y allí
+   `sudo bash carga_imagenes.sh inventario-imagenes.tar.gz` comprueba la huella, las carga y comprueba que cada imagen
+   es la que se preparó (por sus capas: el identificador cambia de un Docker a otro, por ejemplo de un Docker Desktop
+   o un Docker 29 en el puesto al Docker de Debian en el servidor) y la del `.env`, y enseña el digest con el que se
+   preparó. Después, `sudo bash /srv/inventario/actualizar.sh` como siempre. Lo que protege cada cosa: el digest ata
+   la imagen a la que construyó el pipeline; la huella del fichero (`.sha256`, que viaja con él) solo protege de un
+   fichero roto o de una equivocación, no de quien pueda cambiar los dos. Ya cargadas,
+   `sudo bash /srv/inventario/comprueba_imagen.sh imagenes.sha256` las compara con el id que dio el pipeline (el mismo
+   tras `docker load`), y `actualizar.sh` no arranca una que no sea la de su huella. El pipeline publica además una
+   atestación de procedencia firmada de cada imagen; comprobarla en `carga_imagenes.sh --prepara`, en
+   [Pendiente](#pendiente).
+2. **`registro`**: un registro interno de imágenes; el `.env` apunta a él y el cortafuegos deja ir a su IP y puerto
+   (`REGISTRO_DESTINOS`), solo a Docker (root). Que tenga **solo las imágenes que sube el pipeline**: un registro con
+   réplica abierta («proxy-cache») de `ghcr.io` o de Docker Hub traería cualquier imagen de internet, que es otra salida.
+3. **Ventana temporal**: regla temporal en el perimetral (por FQDN) y `--ventana` en el servidor, solo mientras dura la
+   actualización. Es la última opción: mientras está abierta, cualquier proceso del servidor puede salir a ese destino.
+
+### 10. La hora
+
+chrony (o systemd-timesyncd, si es el que hay) con los NTP internos, sin los de internet de serie
+(`pool 2.debian.pool.ntp.org` queda comentado). La hora buena importa para los registros, las copias y los
+certificados.
+
+### 11. Integridad (AIDE)
+
+AIDE guarda la huella de los ficheros del sistema y de `/srv/inventario` (scripts, compose, `.env`, certificado), sin
+lo que cambia solo (los datos de Docker, las copias). Debian lo comprueba cada día (`dailyaidecheck.timer`) y avisa de
+lo que cambie. La base de AIDE se hace al final del bastionado (unos minutos, en segundo plano); conviene guardar una
+copia fuera (`/var/lib/aide/aide.db`). Después de un cambio previsto (una actualización), se rehace: `sudo aideinit -y -f`.
+
+### 12. Copias
+
+Ya eran cifradas (ver [Copias de seguridad](guia/copias.md)). El bastionado añade:
+
+- **Las recoge otro servidor**: después de cada copia diaria, las cifradas de los últimos `RECOGIDA_DIAS` días se dejan
+  en `/var/lib/inventario-recogida`, y el servidor de copias las recoge con su clave:
+
+  ```
+  rsync -a --ignore-existing --exclude='.*' -e ssh recogida-copias@SRV-INVENTARIO: /copias/inventario/
+  ```
+
+  Solo puede leer esa carpeta; el servidor del inventario no tiene ninguna credencial para llevarlas a otro sitio, ni
+  para borrar las de fuera. **`--ignore-existing` es imprescindible**: sin él, un root del servidor del inventario (un
+  ransomware) cambiaría las copias que esperan en la carpeta y la siguiente recogida sustituiría por basura las que el
+  servidor de copias ya tenía (la auditoría lo probó con `rsync -a`). Con él, una copia ya recogida no se toca nunca
+  (cada copia tiene un nombre nuevo, con su fecha). `--exclude='.*'`: los ficheros a medio dejar (`.….parcial`) no se
+  recogen. Sin `--delete`.
+- **En el servidor de copias**: instantáneas o almacenamiento inmutable (WORM) con su propia retención, y un aviso si la
+  copia nueva es mucho más pequeña que la anterior o no se descifra (con la restauración trimestral, abajo).
+- **La clave privada de las copias, fuera**: `clave_copias.sh` deja una copia en
+  `/root/.inventario-copias/clave-privada.asc` para sacarla. Una vez guardada fuera, se borra
+  (`sudo shred -u /root/.inventario-copias/clave-privada.asc`); `comprueba_bastionado.sh` avisa mientras siga ahí. La
+  copia del llavero sigue protegida por su contraseña (quitarla del todo, en [Pendiente](#pendiente)).
+- Una vez al trimestre, **restaurar una copia** en un PC (`docker/local/cargar_copia.sh`): una copia que no se ha
+  probado no es una copia.
+
+### 13. El núcleo
+
+[`sysctl.d/90-bastionado.conf`](../docker/servidor/bastionado/plantillas/sysctl-bastionado.conf): sin punteros del
+núcleo ni `dmesg` para quien no es root, ptrace solo entre padre e hijo, sin `kexec` ni BPF sin privilegios, sin
+espacios de nombres de usuario para quien no es root, enlaces y FIFOs protegidos, sin volcados de procesos setuid, sin
+redirecciones ICMP ni rutas de origen, filtro de origen «flexible» (el escáner puede tener una tarjeta en cada VLAN) e
+IPv6 apagado (también los anuncios de router; `lo` sigue con `::1`). Si la sesión SSH desde la que se aplica viene por
+IPv6, esta parte no se aplica (se cortaría a medias) y lo avisa.
+El reenvío de paquetes no se toca: lo necesita Docker.
+
+### Una segunda instalación en el mismo servidor
+
+El README permite una segunda instalación en el mismo servidor (otra carpeta, su `COMPOSE_PROJECT_NAME` y sus puertos,
+por ejemplo 9080 y 9443). El bastionado se pensó para una: el cortafuegos lee los puertos del `.env` de
+`INVENTARIO_DIR` y solo deja salir a la web de esa. Para la segunda:
+
+- Sus puertos, en `PUERTOS_WEB_EXTRA` («9080 9443»); si no, los usuarios no llegan a ella y `comprueba_bastionado.sh`
+  da FALLO («publica ..., que no es de los previstos»).
+- Su web no sale a ningún sitio (no está en las redes de `compose.override.yaml`): no resuelve nombres por DNS ni hace
+  el «Probar» SNMP de un perfil de acceso. Para una instalación de prueba vale así; si tiene que hacerlo, necesita su
+  propio `compose.override.yaml` con otra `RED_CONTENEDORES`, que hoy el bastionado no genera.
+- Sin el escáner (`COMPOSE_PROFILES` sin `descubrimiento`), como dice `compose.yaml` para una segunda instalación del mismo servidor.
+
+### Qué datos guarda la aplicación y cómo se protegen
+
+| Datos | Dónde | Cómo se protegen |
+|---|---|---|
+| Inventario de red (segmentos, IPs, MACs, puertos, enlaces, puertos abiertos), máquinas, aplicaciones, licencias, certificados (sin sus claves privadas) | PostgreSQL, en el volumen `datos` | La base solo escucha en la red «datos» y en 127.0.0.1; solo la ven la web y el descubrimiento. Control de acceso por grupos en la aplicación; historial de cada cambio con quién lo hizo |
+| Personas: nombre, login, correo, teléfono, cargo, departamento, qué tienen asignado (datos personales) | PostgreSQL | Lo mismo; solo lo que hace falta para el inventario (minimización). Entran en el registro de actividades de tratamiento de la organización |
+| Cuentas de la aplicación | PostgreSQL | Contraseñas con Argon2, 10 caracteres o más; sesiones de 12 horas, cookies solo por HTTPS; 10 intentos por minuto |
+| Credenciales SNMP de los perfiles de acceso | PostgreSQL, cifradas | Cifradas con `INVENTARIO_CLAVE_CIFRADO` (que no va en las copias); solo se escriben, no se enseñan nunca; de solo lectura en los equipos |
+| Secretos (`.env`) y clave del certificado | `/srv/inventario` | `.env` 600 de root; clave del certificado 640 (grupo 101, el del proxy: en el servidor ese número puede ser de otro grupo, en Debian 13 `_ssh`; `comprueba_bastionado.sh` da FALLO si tiene cuentas y avisa con su nombre); auditd apunta quién los lee |
+| Copias | `/root/backups` y el servidor de copias | Cifradas con la clave pública; la privada, fuera |
+| Registros | Diario del sistema y syslog interno | Fuera del servidor en cuanto se escriben |
+| En tránsito | | HTTPS (TLS 1.2 y 1.3), SSH, SNMP v3 authPriv cuando el equipo lo admite, LDAPS (si se usa) |
+
+### El DNS
+
+El servidor, la web y el escáner necesitan DNS, pero solo de lo interno: los nombres de los equipos (las zonas
+internas) y el DNS inverso de los rangos que escanea (`in-addr.arpa`). Si los DNS de `SERVIDORES_DNS` resuelven
+también nombres de internet para la IP del servidor, cualquier proceso (también uno sin root, también la web) puede
+sacar información en las preguntas (`datos-robados.dominio-del-atacante.example`) aunque no haya ninguna otra salida.
+Por eso:
+
+- En los DNS internos, para la IP del servidor, **sin recursión hacia internet**: una vista sin recursión (BIND), una
+  política de recursión por subred cliente (DNS de Windows Server 2016 o más nuevo:
+  `Add-DnsServerRecursionScope` y `Add-DnsServerQueryResolutionPolicy`), o una zona de respuesta (RPZ) que solo deje
+  las zonas internas. Que tampoco reenvíen a otro DNS las preguntas de esa IP.
+- Las zonas internas y las inversas de los rangos, en esos mismos DNS (o con reenvío condicional solo a los internos).
+- `comprueba_bastionado.sh` pregunta por `www.debian.org` desde el servidor: si lo resuelve, **FALLO**.
+- En el perimetral, la regla 7: DNS solo a los internos.
+
+### Lo que no se puede evitar y cómo se limita
+
+| Lo que no se puede evitar | Cómo se limita |
+|---|---|
+| **El escáner llega a los segmentos que escanea**: es su trabajo | Solo a `RANGOS_ESCANEO`, solo ping, TCP y SNMP (UDP 161), solo como root (ningún otro usuario del servidor), y lo mismo en el perimetral. Marcar «Excluir del descubrimiento» en los equipos delicados |
+| **El descubrimiento puede fabricar tramas** (NET_RAW: ARP para el escáner, pero también cualquier otra), que no pasan por las cadenas de IP del cortafuegos; sin más, tendría ida y vuelta con cualquier IP | La guarda de capa 2: solo con la MAC y la IP del servidor y solo hacia las redes de `bastionado.conf` (con `REDES_USUARIOS` vacío, cualquier IP: entonces lo para el perimetral). DAI o seguridad de puerto en el switch del servidor |
+| **El descubrimiento ve el tráfico de los puentes de Docker**, también el HTTP entre el proxy y la web (contraseñas y cookies de quien entra) | Contenedor de solo lectura, con un solo permiso; lo que haga hacia fuera lo para la guarda de capa 2. TLS entre el proxy y la web: [Pendiente](#pendiente) |
+| **La cuenta de la base de la web y del descubrimiento es superusuario de PostgreSQL** (la que crea la imagen oficial) | Su contraseña solo está en el `.env` (600 de root); la base no sale a ningún sitio y corre sin root ni permisos; cada conexión y cada cambio de estructura o de configuración van al syslog. Una cuenta sin superusuario para la aplicación: [Pendiente](#pendiente), lo primero |
+| **El descubrimiento tiene los secretos de la aplicación** (el mismo `.env`) | Contenedor de solo lectura, con un solo permiso, sin salida a internet. Separar sus secretos de los de la web es un cambio de la aplicación ([Pendiente](#pendiente)) |
+| **Las credenciales SNMP están en el servidor** (cifradas) | Solo lectura (una vista RO, v3 authPriv), con ACL en cada equipo para la IP del servidor: con ellas no se cambia nada en ningún equipo |
+| **El DNS**: es la única salida que tienen todos (la web, el descubrimiento y cualquier usuario del servidor). Si los DNS internos resuelven nombres de internet, se puede sacar información escondida en las preguntas (túnel DNS) | Que los DNS que usa este servidor **no resuelvan internet para su IP** ([El DNS](#el-dns)); `comprueba_bastionado.sh` da **FALLO** si resuelve `www.debian.org` |
+| **El escaneo de puertos llena la tabla de conexiones** (conntrack) si se piden muchos puertos en muchos equipos | Limitar «Puertos que busca el escáner» en Ajustes; si hace falta, subir `net.netfilter.nf_conntrack_max` |
+| **Quien administra el servidor (root) puede con todo en el servidor** | Lo que hace queda fuera (syslog), AIDE, las copias fuera, y nada en el servidor da acceso a otros equipos |
+| **Quien es superusuario de la aplicación ve todo el inventario** | Es organizativo: pocos superusuarios, grupos para lo demás, y el historial de cambios |
+
+## Correspondencia con el ENS (RD 311/2022, anexo II)
+
+Orientativa: qué medidas del anexo II cubre lo que hay aquí. La declaración de aplicabilidad, con la categoría del
+sistema, la hace el responsable de seguridad.
+
+| Medida | Qué pide (resumido) | Cómo se cubre aquí | Dónde se ve |
+|---|---|---|---|
+| op.pl.2 Arquitectura de seguridad | Documentar el sistema, sus flujos y sus líneas de defensa | Este documento: componentes, flujos, capas | Este documento |
+| op.acc.1 Identificación | Cada usuario, una identidad única | Cuentas personales en el servidor y en la aplicación; una clave SSH por persona | `comprueba` (Cuentas) |
+| op.acc.2 Requisitos de acceso | Acceso solo a lo autorizado | `AllowGroups`, SSH solo desde administración, la web solo desde usuarios, grupos de la aplicación | Cortafuegos, SSH |
+| op.acc.3 Segregación de funciones | Separar quién administra, quién opera, quién audita | Administración del servidor (sudo), de la aplicación (superusuarios), recogida de copias (solo lectura); nadie en el grupo docker | Cuentas y sudo |
+| op.acc.4 Gestión de derechos de acceso | Mínimo privilegio | Contenedores sin root ni permisos (salvo NET_RAW), sudo con contraseña, SNMP y LDAP de solo lectura | Contenedores, `comprueba` |
+| op.acc.6 Autenticación (usuarios de la organización) | Mecanismos robustos; doble factor según categoría | SSH solo con clave; contraseñas de la aplicación con Argon2. Doble factor: [Pendiente](#pendiente) | SSH |
+| op.exp.1 Inventario de activos | Inventario actualizado | El propio inventario; este documento lista los componentes del servidor | |
+| op.exp.2 Configuración de seguridad | Configuración segura antes de producción | `aplica_bastionado.sh`: cortafuegos, SSH, sudo, núcleo, Docker, contenedores | Las plantillas |
+| op.exp.3 Gestión de la configuración de seguridad | Mantenerla y controlar sus cambios | Configuración en git (genérica) + `bastionado.conf`; `comprueba_bastionado.sh`; AIDE; auditd | `comprueba`, AIDE |
+| op.exp.4 Mantenimiento y actualizaciones de seguridad | Parches a tiempo | `unattended-upgrades` diario desde la réplica; imágenes del pipeline con sus exámenes; `carga_imagenes.sh` | Actualizaciones |
+| op.exp.5 Gestión de cambios | Cambios planificados y reversibles | `aplica` enseña lo que cambia antes; copia de lo anterior; a prueba con vuelta atrás automática; `deshace_bastionado.sh` | `/var/backups/bastionado` |
+| op.exp.6 Protección frente a código dañino | Prevenir, detectar y reaccionar | Sin salida a internet (tampoco por tramas hechas a mano ni por el proxy de paquetes), contenedores de solo lectura y sin privilegios, imágenes examinadas (Trivy) y preparadas por su digest, AIDE | |
+| op.exp.7 Gestión de incidentes | Detectar y responder | Alarmas en el syslog (`bastionado-salida`...), registros fuera del servidor, copias fuera | Registros |
+| op.exp.8 Registro de la actividad | Registrar la actividad de usuarios y del sistema | auditd, sudo, SSH (VERBOSE), cortafuegos, contenedores, la base (conexiones y cambios de estructura y de configuración) y el historial de la aplicación, con la hora de los NTP internos, al syslog interno | Auditoría, registros |
+| op.exp.10 Protección de claves criptográficas | Proteger las claves | `.env` 600 root, clave del certificado 640 (y quién tiene el grupo 101), clave privada de las copias fuera, credenciales SNMP cifradas | `comprueba` (Secretos) |
+| op.mon.1 Detección de intrusión | Herramientas de detección | Lo que tira el cortafuegos (también la guarda de capa 2: `bastionado-l2`), auditd, AIDE y los cambios de estructura de la base, al syslog; el latido cada 15 minutos para ver que el servidor no se ha callado; «bastionado: FALLO» si el cortafuegos no carga | Registros |
+| op.mon.3 Vigilancia | Vigilancia continua del sistema | `comprueba_bastionado.sh` periódico y las alarmas del syslog | `comprueba` |
+| mp.com.1 Perímetro seguro | Cortafuegos que separe y controle | Perimetral + el del servidor (con la guarda de capa 2 en cada tarjeta), con política drop y registro; si no carga, Docker no arranca | Cortafuegos |
+| mp.com.2 Protección de la confidencialidad | Cifrar lo que viaja | HTTPS (TLS 1.2/1.3), SSH, SNMP v3 authPriv, LDAPS | |
+| mp.com.3 Integridad y autenticidad | Que no se altere lo que viaja | TLS, SSH, SNMP v3 con autenticación, paquetes firmados por Debian | |
+| mp.com.4 Separación de flujos | Segmentar | Usuarios / administración / rangos escaneados / servicios internos; redes «frontal» y «datos»; salida por contenedor | Cortafuegos, contenedores |
+| mp.info.1 Datos personales | Cumplir la normativa de protección de datos | Solo los datos necesarios, control de acceso, copias cifradas | Datos que guarda |
+| mp.info.6 Copias de seguridad | Copias que permitan recuperar | Diarias, cifradas, recogidas desde fuera sin sobrescribir las ya recogidas, con procedimiento de restauración | Copias |
+| mp.s.2 Protección de servicios y aplicaciones web | Proteger la aplicación web | Proxy con TLS, límite de intentos al entrar, cabeceras de seguridad, sin modo de depuración; los exámenes del pipeline | |
+| mp.s.4 Protección frente a la denegación de servicio | Que no se caiga por saturación | Límite de intentos, memoria y procesos por contenedor, syncookies | Contenedores, núcleo |
+| mp.sw.2 Aceptación y puesta en servicio | Comprobar antes de poner en servicio | El pipeline (sus exámenes) y `comprueba_bastionado.sh` el día de la puesta en servicio | |
+
+## Cómo se ha probado
+
+**Dónde.** En un Debian 13 (trixie) de prueba: un contenedor con systemd 257 como un servidor, el Docker de Debian
+(26.1.5, con Docker Compose 2.26.1), nftables 1.1.3, OpenSSH 10.0, sudo 1.9.16, rsyslog, chrony y AIDE, con su propia
+red (las reglas se cargan ahí, sin tocar el cortafuegos del equipo en el que corre). Dentro, una red de pruebas con un
+espacio de red (netns) por equipo, todo con direcciones de documentación:
+
+| Equipo | Dirección | Qué tiene |
+|---|---|---|
+| Servidor | 192.0.2.10 y 198.51.100.10, salida por 192.0.2.1 | El inventario |
+| «Internet» | 1.1.1.1, 8.8.8.8, 9.9.9.9 y 203.0.113.50, detrás del router | 80, 443 y 53 abiertos: si se llega, se ve |
+| Servicios internos | 192.0.2.53 DNS, .123 NTP, .60 syslog, .80 réplica, .89 LDAP | Cada uno, el suyo |
+| Administración | 192.0.2.20 (`RED_ADMIN` 192.0.2.16/28) | El PC de administración |
+| Usuario | 198.51.100.200 (`REDES_USUARIOS` 198.51.100.128/25) | Un puesto de usuario |
+| Ajeno | 192.0.2.150 | Ni administración ni usuarios |
+| Equipos escaneados | 198.51.100.20 y .21, en el segmento del servidor (ARP); 203.0.113.130, en otro detrás del router (ping) | TCP 22, 80 y 443 y SNMP (simulado) |
+| Servidor de copias | 192.0.2.40 | Su clave para recogerlas |
+
+El inventario completo: las imágenes construidas de este repositorio (la aplicación y el proxy) y la de postgres:17,
+llevadas al servidor con `carga_imagenes.sh` desde un Docker 29 (con el almacén de imágenes de containerd); los perfiles
+web, proxy y descubrimiento; la base con datos y una cuenta. Primero sin bastionado y después con él, lanzado como en el
+servidor: por SSH desde la administración y con `sudo` (las partes que se pueden probar en un contenedor: abajo).
+
+| Prueba | Sin bastionado | Con bastionado |
+|---|---|---|
+| Servidor (como root y como un usuario sin privilegios) → «internet»: TCP 80 y 443, DNS, ping | Sale | **No sale** |
+| Servidor → DNS, NTP, syslog y réplica internos | Sale | Sale |
+| Servidor → LDAP | Sale | **No** (solo la web) |
+| Servidor y descubrimiento → equipos escaneados (TCP 22, 80 y 443, SNMP, ping), en su segmento y detrás del router | Sale | Sale |
+| Servidor → el PC de administración, un equipo ajeno, el servidor de copias | Sale | **No sale** |
+| Web → «internet» | Sale | **No sale** |
+| Web → DNS interno, LDAP, SNMP de un equipo | Sale | Sale |
+| Web → NTP, syslog, réplica, SSH de un equipo escaneado | Sale | **No sale** |
+| Base y proxy → nada de fuera (tampoco DNS ni SNMP) | Sale | **No sale** |
+| Proxy → base (5432) | Llega | **No llega** |
+| Un contenedor cualquiera en la red por defecto de Docker → fuera | Sale | **No sale** |
+| Administración → SSH, ping | Entra | Entra |
+| Administración → web | Entra | No (en la prueba no está en `REDES_USUARIOS`) |
+| Usuario → web (443; el 80 manda a https) | Entra | Entra, y se entra con la cuenta y se ven las páginas |
+| Usuario → SSH, ping | Entra | **No** |
+| Ajeno, equipo escaneado → SSH, web, base (5433), Docker (2375) | Entra o llega | **No** |
+| Servidor de copias → SSH | Entra | Solo `rrsync` de lectura |
+| El escáner: ARP en su segmento y ping en el de detrás del router | 7 IPs vivas | 7 IPs vivas |
+| Los contenedores | En marcha | «healthy», sin root (salvo el descubrimiento), solo lectura, con límites |
+
+Y además:
+
+- `aplica_bastionado.sh` sin `--aplicar` no cambia nada: la huella de `/etc`, `/srv/inventario`, `/usr/local`, el
+  cortafuegos, las cuentas, los servicios y Docker, antes y después, iguales. Lo mismo `deshace_bastionado.sh` sin
+  `--aplicar`. Y lanzado dos veces, la segunda: «Nada que cambiar».
+- **La vuelta atrás**: sin confirmar, a los `MINUTOS_CONFIRMAR` (2 en la prueba) el temporizador quita el cortafuegos
+  (la primera vez) o vuelve a las reglas confirmadas de antes (al cambiar algo, por ejemplo la IP del servidor de
+  copias), y lo apunta («Sin confirmar en 2 minutos...»). Mientras está a prueba, el SSH ya solo entra desde la
+  administración. `--confirmar` desde la sesión en la que se aplicó (también multiplexada) se rechaza; desde una
+  sesión SSH nueva se queda y se carga al arrancar.
+- **Reinicio** (del «servidor» con systemd): el cortafuegos se carga antes que Docker, los contenedores vuelven solos,
+  la web y el escáner siguen bien.
+- `actualizar.sh` después del bastionado, sin internet: las imágenes salen «Skipped» (`pull_policy: never`), y hace la
+  copia, las migraciones y el arranque.
+- **SSH**: con clave entra; con contraseña y como root, no; el reenvío (`ssh -W`) se rechaza; sale el aviso.
+- **La recogida de copias**: el servidor de copias se lleva solo las cifradas (no un `.dump` en claro que había al
+  lado), no puede lanzar ninguna orden ni subir nada, y con la misma clave desde otra IP no entra.
+- `--ventana`: abre solo esa salida y solo al servidor (los contenedores siguen sin salir), se cierra sola a su hora y
+  `--ventana 0` la cierra antes.
+- `deshace_bastionado.sh --aplicar`: los ficheros y las cuentas como estaban, sin la tabla, y el inventario en marcha.
+- Al syslog interno llegan el sistema, SSH, sudo (con la orden), los contenedores (los accesos al proxy, la web) y la
+  línea de prueba de `comprueba`. La hora: chrony llega al NTP interno («Reach 377»).
+- `comprueba_bastionado.sh`: 88 OK; el único FALLO (auditd) y los avisos del núcleo son de lo que no se puede probar en
+  un contenedor (abajo).
+- Lo generado, también en Debian 12: `nft -c` (nftables 1.0.6), `sshd -t` (OpenSSH 9.2) y `visudo -c`.
+- shellcheck no encuentra nada (tampoco de estilo) en los scripts del bastionado.
+
+**Lo que falló en la prueba y se ha arreglado:**
+
+1. `--aplicar` se paraba a medias, después de auditd: en Debian 12 y 13 `auditd.service` no tiene «reload» y el script
+   se cortaba antes de Docker, los contenedores, el SSH y el cortafuegos. Ahora auditd lee lo nuevo con la señal HUP
+   (o se arranca), y un servicio que no se deja recargar es un AVISO, no un corte.
+2. Al crear otra vez los contenedores, el script se paraba con la web caída: `docker compose config --networks` no
+   existe en el Docker Compose de Debian (2.26). Ahora las redes se leen de `docker compose config`.
+3. La comprobación de que la sesión viene de la administración no funcionaba con `sudo`, que quita `SSH_CONNECTION`: el
+   cortafuegos se aplicaba desde una IP de fuera de `RED_ADMIN` sin avisar (lo salvaba la vuelta atrás). Ahora la
+   dirección se busca en los procesos de la sesión.
+4. `deshace_bastionado.sh --aplicar` dejaba el inventario parado: al volver a un `daemon.json` sin live-restore, el
+   reinicio de Docker para los contenedores y no vuelven solos. Ahora se crean otra vez también si están parados (y
+   lo mismo en `aplica_bastionado.sh`).
+5. `carga_imagenes.sh` rechazaba imágenes buenas si el puesto tiene un Docker con el almacén de containerd (Docker
+   Desktop, Docker 29): el identificador cambia. Ahora compara las capas.
+6. En el syslog interno, los registros de los contenedores llegaban como «docker», sin el nombre del contenedor.
+7. `--ventana`: una salida mal escrita después de una buena dejaba la buena abierta sin temporizador que la cerrara.
+8. shellcheck: `inactividad.sh` sin la shell declarada (un «error» para el examen del pipeline) y avisos de estilo.
+
+**Lo que no se puede probar en un contenedor, y cómo se prueba en el servidor:**
+
+| Qué | Por qué no en la prueba | En el servidor |
+|---|---|---|
+| auditd y sus reglas | La auditoría del núcleo no funciona dentro de un contenedor | `sudo augenrules --load; sudo auditctl -l \| wc -l` (más de 20); `sudo cat /srv/inventario/.env >/dev/null` y `sudo ausearch -k inventario_secretos -i \| tail` lo enseña |
+| Los ajustes del núcleo (`sysctl`) | Los `kernel.*` y `fs.*` son del núcleo, compartido con el equipo de la prueba. Se pusieron solo los `net.ipv4.*` (que son de cada red) y todo siguió funcionando | `comprueba_bastionado.sh`, apartado «Núcleo»: todo OK |
+| El registro de lo que tira el cortafuegos (`bastionado-salida`...) | El núcleo no apunta lo que se tira en un espacio de red que no es el principal | En el servidor, `curl -m 3 https://1.1.1.1` (no sale) y `sudo journalctl -k \| grep bastionado-salida` (sale, con el UID); también en el syslog interno |
+| Que chrony ponga el reloj en hora | La prueba no podía cambiar el reloj del equipo | `chronyc tracking` y `timedatectl` («System clock synchronized: yes») |
+| Actualizaciones desde la réplica de verdad | La réplica de la prueba estaba vacía | `sudo apt-get update` sin errores y `sudo unattended-upgrade --dry-run -d` |
+| Un reinicio de la máquina | Se reinició el contenedor con systemd | Reiniciar en una ventana de mantenimiento y pasar `comprueba_bastionado.sh` |
+| El perimetral, el switch (DAI) y la consola del hipervisor | Están fuera del servidor | Desde un puesto de usuario, uno de administración y uno ajeno, las pruebas de la tabla de arriba (`nc -zv SERVIDOR 22`, `curl -k https://SERVIDOR/`) |
+| SNMP y LDAP de verdad | Simulados: se probó que se llega al puerto | «Probar» un perfil de acceso en la aplicación |
+| La guarda de capa 2 en el núcleo del servidor (6.1 en Debian 12, 6.12 en Debian 13) | Se probó en otro núcleo (6.18) y con el nftables de Debian 12 (1.0.6) solo `nft -c` | [Paso a paso](#paso-a-paso-para-aplicarlo-hoy), pasos 4 y 9: `nft -c`, y una trama con otra MAC no sale |
+| IPv6 apagado | El núcleo de la prueba no tiene IPv6 | `ip -6 addr` sin direcciones globales; `comprueba_bastionado.sh`, «Núcleo» |
+| Docker no arranca sin el cortafuegos (al reiniciar) | Sin systemd en esa prueba: se probó la condición con y sin la tabla | Reiniciar en una ventana de mantenimiento: arranca todo; `systemctl cat docker` enseña `bastionado.conf` |
+| El latido y las alarmas en el SIEM | No hay SIEM en la prueba | En el SIEM: «bastionado: latido» cada 15 minutos y las reglas de [Qué vigilar](#8-registros) |
+| El proxy de paquetes (si `APT_MODO="proxy"`) | No hay apt-cacher-ng en la prueba | `curl -x "$APT_PROXY_URL" http://example.org/x.deb` falla (403); `comprueba_bastionado.sh` lo prueba |
+
+### La auditoría independiente (segunda vuelta)
+
+Un auditor independiente atacó el bastionado como lo haría la web comprometida, el descubrimiento comprometido, un
+usuario sin privilegios y un agente, con y sin root, con el cortafuegos generado desde `bastionado.conf.ejemplo` y
+cargado en espacios de red propios. Lo que encontró y lo que se ha hecho (las pruebas nuevas, también en espacios de
+red, con direcciones de documentación):
+
+| Gravedad | Lo que encontró | Qué se ha hecho | Cómo se ha comprobado |
+|---|---|---|---|
+| Alta | Cualquier proceso del servidor, de cualquier usuario, llegaba a SSH, SMB, RDP, WinRM, SNMP y ping de todos los equipos escaneados: las reglas del escáner no miraban quién conecta | Las reglas del escáner, de los contenedores, del registro y de los paquetes, solo para root (`meta skuid 0`; los paquetes, también `_apt`). `comprueba_bastionado.sh` lo prueba con un usuario sin root (SNMP a un equipo, la réplica, la base) y mira las reglas | nobody y 10001 ya no llegan a 22, 445, 3389, 5985 ni 161 de un equipo escaneado ni a un «contenedor»; root sí; `_apt` llega a la réplica y no a los equipos. La comprobación nueva da FALLO con las reglas de antes y OK con las nuevas |
+| Alta | El descubrimiento (NET_RAW) fabrica tramas que no pasan por el cortafuegos: ida y vuelta con cualquier IP, también suplantando la de origen o por ARP; y escucha el HTTP entre el proxy y la web. Este documento lo rebajaba a «tramas de capa 2 (ARP)» y decía «ningún contenedor sale a internet» | La guarda de capa 2 en cada tarjeta, a prueba y con vuelta atrás como el resto del cortafuegos. Corregido el documento. Lo de escuchar, documentado; TLS entre el proxy y la web, en [Pendiente](#pendiente) | Tramas a 1.1.1.1 (con y sin `PACKET_QDISC_BYPASS`), con la IP de otro equipo y ARP con otra IP: no salen (las tira la guarda: «No buffer space available»); a un equipo escaneado y el ARP propio, salen y vuelven. Con el nftables de Debian 12, `nft -c` acepta las dos tablas. Falta en el núcleo del servidor |
+| Media | La cuenta de la base de la web y del descubrimiento es superusuario de PostgreSQL (`COPY ... FROM PROGRAM`, `ALTER SYSTEM`), sin rastro fuera | La base apunta conexiones y cambios de estructura y de configuración, que van al syslog. Documentado el riesgo. La cuenta sin superusuario no se hace hoy: toca `compose.yaml`, `actualizar.sh`, las copias y la restauración ([Pendiente](#pendiente), lo primero) | postgres:17 endurecido como en el override: en su registro salen «connection authorized» y «statement: ALTER SYSTEM ...» |
+| Media | Con `rsync -a`, un root del servidor sustituye por basura las copias ya recogidas | `--ignore-existing --exclude='.*'` en la orden de recogida; instantáneas o WORM y avisos en el servidor de copias | La auditoría: con `--ignore-existing` se conserva la buena |
+| Media | El proxy de paquetes (o un registro con réplica abierta) es una salida a internet para cualquier usuario | Solo root y `_apt` llegan a él; recomendada la réplica; la configuración segura de apt-cacher-ng y su prueba en `comprueba_bastionado.sh`; el registro, solo con las imágenes del pipeline | La regla: nobody no llega a la réplica, `_apt` sí. Un apt-cacher-ng de verdad, no (no hay en la prueba) |
+| Media | El DNS es la salida de todos y `comprueba` solo avisaba | `comprueba_bastionado.sh` da FALLO si resuelve internet; [El DNS](#el-dns); la lista de comprobación y la regla 7 del perimetral | Es una comprobación del servidor de verdad |
+| Media | Puertos fijos en el código (80 y 443, 161): otros puertos del `.env`, una segunda instalación o un perfil SNMP en otro puerto no funcionaban | Los puertos de la web se leen del `.env`; `PUERTOS_WEB_EXTRA` y `PUERTOS_SNMP`; lo mismo en `comprueba`; [Una segunda instalación](#una-segunda-instalación-en-el-mismo-servidor) | Generado con `PUERTO_HTTPS=9443` en el `.env`: el cortafuegos deja 80 y 9443 |
+| Baja | Un root para rsyslog y auditd y nadie se entera | El latido cada 15 minutos y la regla del SIEM; «el silencio» en Qué vigilar. `-e 2` en auditd sigue en Pendiente (hasta que las reglas no cambien: con él, `aplica` no podría cargarlas sin reiniciar) | `systemd-analyze verify` de las unidades (systemd 252 de Debian 12) |
+| Baja | Si el cortafuegos no carga al arrancar, Docker arranca igual, abierto | Docker no arranca sin la tabla (falla cerrado) y el fallo se apunta como crítico | La condición de Docker, con y sin la tabla; las unidades, con `systemd-analyze verify`. Falta el reinicio del servidor |
+| Baja | IPv6: el servidor acepta anuncios de router de cualquiera; la vecindad sale a cualquier destino | IPv6 apagado en el núcleo; la vecindad, solo del enlace local; la guarda no deja salir IPv6 | `nft -c`. El núcleo de la prueba no tiene IPv6: falta en el servidor |
+| Baja | La «huella comprobada» de las imágenes viaja con el fichero; se bajan por etiqueta; el pipeline no firma | `carga_imagenes.sh` prepara por digest (y avisa si no lo tiene); este documento dice lo que protege cada cosa. Firmar, en Pendiente | Con un registro local: por digest, bien; con un digest que no es, falla; sin digest, avisa; en el servidor, enseña el digest con el que se preparó |
+| Baja | La clave del certificado la lee el gid 101, que en Debian 13 es `_ssh` | `comprueba_bastionado.sh`: FALLO si el gid 101 tiene cuentas, AVISO con su nombre. Un gid propio para el proxy, en Pendiente (toca `actualizar.sh`) | Es una comprobación del servidor de verdad |
+| Baja | No había forma de dejar entrar al agente de monitorización | `ENTRADA_EXTRA` (y sus redes, en la guarda de capa 2) | 192.0.2.70 llega al 10050; un equipo ajeno no; la administración, solo al 22 |
+
+## El día que se aplica
+
+### Antes
+
+1. Rellenar `bastionado.conf` (en un PC, a partir del ejemplo) con las IPs de verdad: red de administración, redes de
+   usuarios, rangos que escanea el inventario (los segmentos con «Escanear»), switches, DNS, NTP, syslog, réplica.
+2. Tener preparadas en el perimetral las reglas de [arriba](#1-cortafuegos-perimetral).
+3. Cada administrador con su cuenta, su contraseña (para sudo) y su clave SSH en `~/.ssh/authorized_keys`, en el grupo
+   de administración.
+4. Acceso a la **consola del hipervisor** del servidor, por si acaso.
+5. La réplica o el proxy de paquetes, accesible desde el servidor.
+6. Una copia de la base reciente y la clave privada de las copias guardada fuera.
+
+### Aplicarlo
+
+Los comandos exactos, por partes y con la vuelta atrás de cada una, en el
+[paso a paso](#paso-a-paso-para-aplicarlo-hoy). De una vez:
+
+```
+# desde el puesto de administración: la carpeta de los scripts al servidor
+scp -r docker/servidor/bastionado admin@SRV-INVENTARIO:
+ssh admin@SRV-INVENTARIO
+sudo install -d -m 700 /etc/bastionado
+sudo install -m 600 bastionado/bastionado.conf.ejemplo /etc/bastionado/bastionado.conf
+sudo nano /etc/bastionado/bastionado.conf        # o copiar el que se preparó en el PC
+
+sudo bash bastionado/aplica_bastionado.sh         # leer lo que cambiaría
+sudo bash bastionado/aplica_bastionado.sh --aplicar
+```
+
+Con `--aplicar`, por este orden: apt (réplica), paquetes que falten (auditd, AIDE, rsyslog, gnupg...), actualizaciones
+desatendidas, hora, registros, núcleo, cuentas, sudo, auditd, recogida de copias, Docker (se reinicia), contenedores (se
+paran y se crean otra vez: **la web no responde un par de minutos**), SSH y cortafuegos (a prueba) y AIDE (en segundo
+plano). Se puede hacer por partes: `--solo docker,compose`.
+
+Después, **sin cerrar esa sesión**:
+
+```
+# desde OTRA ventana del puesto de administración
+ssh admin@SRV-INVENTARIO
+sudo bash bastionado/aplica_bastionado.sh --confirmar
+sudo bash bastionado/comprueba_bastionado.sh | tee comprobacion.txt
+```
+
+### Lista de comprobación
+
+- [ ] `bastionado.conf` relleno y revisado por otra persona (`/etc/bastionado`, 600 de root).
+- [ ] Reglas del perimetral puestas; la 12 (servidor → internet: denegar y registrar) la primera.
+- [ ] Los DNS de `SERVIDORES_DNS` **no resuelven internet** para la IP del servidor (sin recursión o RPZ; el escáner
+      solo necesita las zonas internas y las `in-addr.arpa`): [El DNS](#el-dns).
+- [ ] Si hay agente de monitorización: su puerto en `ENTRADA_EXTRA` y en el perimetral (regla 4), y la monitorización
+      sigue viendo el servidor después de aplicarlo.
+- [ ] Con `APT_MODO="proxy"`: el proxy solo trae de Debian (`curl -x "$APT_PROXY_URL" http://example.org/x.deb`
+      falla).
+- [ ] La guarda de capa 2 la acepta el núcleo del servidor (`nft -c`, paso 4 del paso a paso) y, ya puesta, una trama
+      con otra MAC no sale (paso 9).
+- [ ] Cada administrador entra con su clave y tiene contraseña para sudo; consola del hipervisor a mano.
+- [ ] Copia de la base reciente; clave privada de las copias fuera del servidor.
+- [ ] `aplica_bastionado.sh` sin `--aplicar`: leído lo que cambia, sin avisos que no se entiendan.
+- [ ] `aplica_bastionado.sh --aplicar` termina con «Hecho».
+- [ ] Desde una sesión SSH **nueva**: se entra.
+- [ ] La web responde desde un puesto de usuario (https y el 80 que redirige); se entra con una cuenta.
+- [ ] `--confirmar` desde esa sesión nueva.
+- [ ] `docker compose ps` en `/srv/inventario`: todo «Up» y «healthy».
+- [ ] IPs → Avisos del escáner: «Escáner funcionando» antes de 5 minutos.
+- [ ] `comprueba_bastionado.sh`: ningún FALLO (tampoco «resuelve www.debian.org» ni los de «Sin root no se llega...»);
+      los AVISO, entendidos o apuntados.
+- [ ] Desde el servidor no se sale a internet (lo dice `comprueba`; y el perimetral registra el intento).
+- [ ] En el syslog interno se ve la línea de prueba de `comprueba`, las de SSH y sudo de hoy, el «bastionado: latido»
+      cada 15 minutos y las conexiones de la base («connection authorized»).
+- [ ] En el SIEM, las alarmas: sin latido en 30 minutos, `bastionado-salida`, `bastionado-l2`, «bastionado: FALLO».
+- [ ] `sudo ausearch -k inventario_secretos -i | tail`: se ve quién ha leído el `.env` (al menos `docker compose`).
+- [ ] El servidor de copias recoge con `rsync -a --ignore-existing --exclude='.*'` (capa 12) y, mañana, la copia de
+      esta noche está allí; tiene instantáneas o WORM.
+- [ ] `shred -u /root/.inventario-copias/clave-privada.asc` (si ya está guardada fuera).
+- [ ] La base de AIDE hecha (`systemctl status bastionado-aide`) y una copia fuera.
+- [ ] `systemctl disable nftables` si estaba activo con `flush ruleset`.
+- [ ] Reiniciar el servidor en una ventana de mantenimiento y volver a pasar `comprueba` (que todo arranca solo: el
+      cortafuegos, la guarda de capa 2 y después Docker).
+
+## Paso a paso para aplicarlo hoy
+
+Los comandos exactos, en el orden en que se lanzan, con lo que hay que ver en cada paso y su vuelta atrás. Todo en
+el servidor, por SSH desde el puesto de administración (que tiene que estar en `RED_ADMIN`), con la cuenta personal
+de un administrador (aquí `admin`) y sudo. `SRV-INVENTARIO` es el nombre del servidor. Antes: tener a mano la consola
+del hipervisor, las reglas del perimetral preparadas y `bastionado.conf` relleno y revisado por otra persona.
+
+Cada `--aplicar` guarda lo que había en `/var/backups/bastionado/AAAAMMDD-HHMMSS/` (y, la primera vez, en
+`/var/backups/bastionado/original/`). **Vuelta atrás de un paso** (deja sus ficheros como estaban; después, lo que
+diga el paso):
+
+```
+R=$(sudo ls -1d /var/backups/bastionado/2* | tail -1)        # la carpeta del último --aplicar
+sudo sh -c "[ ! -d $R/ficheros ] || cp -a $R/ficheros/. /; [ ! -f $R/nuevos.txt ] || xargs -r rm -f < $R/nuevos.txt"
+```
+
+**Vuelta atrás de todo**, en cualquier momento: `sudo bash ~/bastionado/deshace_bastionado.sh` (enseña lo que haría) y
+`sudo bash ~/bastionado/deshace_bastionado.sh --aplicar`.
+
+### 1. Llevar los scripts al servidor y entrar
+
+```
+# en el puesto de administración, desde la carpeta del repositorio
+scp -r docker/servidor/bastionado admin@SRV-INVENTARIO:
+ssh admin@SRV-INVENTARIO
+```
+
+Vuelta atrás: `rm -r ~/bastionado`.
+
+### 2. Copia de la base y foto de lo que hay
+
+```
+sudo systemctl start inventario-copia.service
+sudo ls -lt /root/backups/inventario_diarias | head -3     # la de ahora, la primera
+sudo nft list ruleset > ~/cortafuegos-antes.txt
+(cd /srv/inventario && sudo docker compose ps) > ~/contenedores-antes.txt
+```
+
+Vuelta atrás: no hace falta (no cambia nada).
+
+### 3. La configuración
+
+```
+sudo install -d -m 700 /etc/bastionado
+sudo install -m 600 ~/bastionado/bastionado.conf.ejemplo /etc/bastionado/bastionado.conf
+sudoedit /etc/bastionado/bastionado.conf       # o pegar el que se preparó y revisó en el puesto
+```
+
+Vuelta atrás: `sudo rm -r /etc/bastionado`.
+
+### 4. Que este núcleo acepte el cortafuegos y la guarda de capa 2 (sin cargar nada)
+
+```
+uname -r; nft --version        # la guarda: núcleo 5.16 y nftables 1.0.1 o más nuevos (Debian 12 y 13 cumplen)
+sudo bash ~/bastionado/aplica_bastionado.sh --genera /tmp/bastionado-gen
+sudo nft -c -f /tmp/bastionado-gen/etc/bastionado/cortafuegos-a-prueba.nft && echo "cortafuegos: bien"
+sudo nft -c -f /tmp/bastionado-gen/etc/bastionado/guarda-l2-a-prueba.nft && echo "guarda de capa 2: bien"
+sudo grep -E '^\s+# |device' /tmp/bastionado-gen/etc/bastionado/guarda-l2-a-prueba.nft   # tarjetas, MAC e IP
+```
+
+Tienen que salir las dos líneas «bien» y la tarjeta (o tarjetas) del servidor con su MAC y su IP. Si la guarda no se
+acepta: `GUARDA_L2="no"` en `bastionado.conf`, apuntarlo y seguir (la para el perimetral). Si no está `nft`, se
+instala en el paso 6: este paso se repite después de él.
+
+Vuelta atrás: `sudo rm -r /tmp/bastionado-gen`.
+
+### 5. Ver lo que cambiaría
+
+```
+sudo bash ~/bastionado/aplica_bastionado.sh | tee ~/bastionado-ver.txt
+```
+
+Leerlo: ningún AVISO que no se entienda, y en ningún caso «Esta sesión viene de ..., que no está en RED_ADMIN».
+
+Vuelta atrás: no hace falta (no cambia nada).
+
+### 6. Paquetes, actualizaciones, hora, registros y núcleo
+
+```
+sudo bash ~/bastionado/aplica_bastionado.sh --solo apt,paquetes,actualizaciones,tiempo,registros,sysctl --aplicar
+sudo apt-get update                          # sin errores: llega a la réplica (o al proxy)
+chronyc sources                              # los NTP internos (con systemd-timesyncd: timedatectl timesync-status)
+logger -t bastionado "prueba del paso 6"     # tiene que verse en el syslog interno
+systemctl list-timers bastionado-latido.timer
+sysctl net.ipv6.conf.all.disable_ipv6        # = 1
+```
+
+Vuelta atrás: la de un paso y después
+
+```
+sudo systemctl disable --now bastionado-latido.timer
+sudo systemctl daemon-reload
+sudo systemctl restart systemd-journald rsyslog chrony      # o systemd-timesyncd en lugar de chrony
+sudo sysctl --system
+sudo sysctl -w net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.default.disable_ipv6=0   # si se usaba IPv6
+sudo apt-get update
+```
+
+### 7. Cuentas, sudo, auditd y la carpeta de las copias
+
+```
+sudo bash ~/bastionado/aplica_bastionado.sh --solo cuentas,sudo,auditd,recogida --aplicar
+sudo -k; sudo true                           # pide la contraseña
+sudo auditctl -l | wc -l                     # más de 20
+```
+
+Vuelta atrás: la de un paso y después `sudo augenrules --load`; quien salió del grupo docker está en
+`sudo cat /var/backups/bastionado/original/cuentas.txt` (líneas «docker USUARIO»): `sudo gpasswd -a USUARIO docker`; la
+cuenta de la recogida, si se creó: `sudo userdel recogida-copias; sudo rm -rf /var/lib/recogida-copias
+/var/lib/inventario-recogida`.
+
+### 8. Docker y los contenedores (la web no responde un par de minutos)
+
+```
+sudo bash ~/bastionado/aplica_bastionado.sh --solo docker,compose --aplicar
+cd /srv/inventario && sudo docker compose ps && cd ~        # todo «Up» y «healthy»
+(cd /srv/inventario && sudo docker compose logs db | grep -m3 'connection authorized')
+```
+
+Y desde un puesto de usuario, la web: `https://SRV-INVENTARIO/`, entrar con una cuenta.
+
+Vuelta atrás (en este orden: primero se paran con el override puesto, para que se vayan también sus redes):
+
+```
+cd /srv/inventario && sudo docker compose down && cd ~
+# la de un paso (las dos líneas de arriba, R=... y sudo sh -c ...)
+sudo systemctl restart docker
+cd /srv/inventario && sudo docker compose up -d && cd ~
+```
+
+### 9. SSH y cortafuegos, a prueba
+
+En la sesión de siempre:
+
+```
+sudo bash ~/bastionado/aplica_bastionado.sh --solo ssh,cortafuegos --aplicar
+```
+
+Desde ese momento hay `MINUTOS_CONFIRMAR` minutos (5 de serie). **Sin cerrar esa sesión**, en otra ventana del puesto:
+
+```
+ssh admin@SRV-INVENTARIO                                      # tiene que entrar, con la clave
+sudo nft list table netdev bastionado_l2 | grep -E 'device|counter'
+# un usuario sin root no llega a los equipos escaneados (IP_SNMP: un switch de RANGOS_SNMP)
+sudo -u nobody bash -c 'exec 3<>/dev/udp/IP_SNMP/161 && echo prueba >&3' && echo "SALE: MAL" || echo "no sale: bien"
+sudo bash -c 'exec 3<>/dev/udp/IP_SNMP/161 && echo prueba >&3' && echo "root sí: bien"
+# una trama hecha a mano con otra MAC no sale por la tarjeta (TARJETA: la del paso 4, por ejemplo ens18)
+IMAGEN=$(sudo sed -n 's/^INVENTARIO_IMAGEN=//p' /srv/inventario/.env | tail -1)
+sudo docker run --rm --pull never --network host --user 0 --cap-drop ALL --cap-add NET_RAW --entrypoint python "$IMAGEN" \
+  -c 'import socket; s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW); s.bind(("TARJETA", 0)); s.send(b"\xff" * 6 + b"\x02\x00\x00\x00\x00\x01" + b"\x88\xb5" + b"\x00" * 46); print("SALE: MAL")'
+```
+
+La primera prueba da «Operation not permitted» y «no sale: bien»; la segunda, «root sí: bien»; la de la trama termina
+en «OSError: [Errno 105] No buffer space available» (la tira la guarda: bien) y el contador `ether saddr != ...` sube
+a 1. Desde un puesto de usuario, la web sigue funcionando. Si todo está bien, desde esa sesión nueva:
+
+```
+sudo bash ~/bastionado/aplica_bastionado.sh --confirmar
+```
+
+Vuelta atrás: antes de confirmar, no hacer nada (a los `MINUTOS_CONFIRMAR` minutos el cortafuegos, la guarda y el SSH
+vuelven solos) o, para no esperar, `sudo bash "$(sudo ls -1d /var/backups/bastionado/2* | tail -1)/vuelta.sh"`.
+Después de confirmar:
+
+```
+# solo la guarda de capa 2, ya: (y después GUARDA_L2="no" en bastionado.conf y --solo cortafuegos --aplicar)
+sudo nft delete table netdev bastionado_l2; sudo systemctl disable bastionado-guarda-l2.service
+# todo el cortafuegos (primero que Docker no dependa de él):
+sudo rm /etc/systemd/system/docker.service.d/bastionado.conf; sudo systemctl daemon-reload
+sudo systemctl disable bastionado-cortafuegos.service bastionado-guarda-l2.service
+sudo nft delete table netdev bastionado_l2; sudo nft delete table inet bastionado
+# el SSH: la de un paso y después
+sudo sshd -t && sudo systemctl reload ssh
+```
+
+### 10. AIDE
+
+```
+sudo bash ~/bastionado/aplica_bastionado.sh --solo aide --aplicar
+systemctl status bastionado-aide --no-pager      # se hace en segundo plano, unos minutos
+```
+
+Vuelta atrás: la de un paso.
+
+### 11. Comprobarlo todo
+
+```
+sudo bash ~/bastionado/aplica_bastionado.sh                  # «Nada que cambiar»
+sudo bash ~/bastionado/comprueba_bastionado.sh | tee ~/comprobacion-$(date +%F).txt
+```
+
+Ningún FALLO. Los que más pueden salir el primer día: «resuelve www.debian.org» (los DNS internos resuelven internet:
+[El DNS](#el-dns)), el gid 101 con cuentas, y «Sin root ... el paquete sale» (el cortafuegos no es el nuevo). Los AVISO,
+entendidos o apuntados. El informe se guarda para el expediente.
+
+Vuelta atrás: no hace falta (no cambia nada).
+
+### 12. Fuera del servidor, el mismo día
+
+- **Servidor de copias**: la recogida, con `rsync -a --ignore-existing --exclude='.*' -e ssh
+  recogida-copias@SRV-INVENTARIO: /copias/inventario/` (capa 12), en su programador; instantáneas o WORM.
+- **SIEM**: las alarmas «sin latido en 30 minutos», `bastionado-salida`, `bastionado-l2` y «bastionado: FALLO».
+- **Perimetral**: las reglas de la [capa 1](#1-cortafuegos-perimetral), la 12 la primera.
+- **DNS**: sin recursión para la IP del servidor; después, otra vez `comprueba_bastionado.sh`.
+- **Monitorización**: sigue viendo el servidor (si usa agente, su puerto en `ENTRADA_EXTRA`).
+
+### 13. Reinicio, en una ventana de mantenimiento
+
+```
+sudo systemctl reboot
+# al volver a entrar:
+systemctl is-active bastionado-cortafuegos bastionado-guarda-l2 docker bastionado-latido.timer
+sudo bash ~/bastionado/comprueba_bastionado.sh | tail -3
+```
+
+Si Docker no arranca porque no ha cargado el cortafuegos («bastionado: FALLO» en el registro): ver por qué con
+`sudo journalctl -b -u bastionado-cortafuegos -u bastionado-guarda-l2` y arreglarlo. Solo si hace falta la web ya y a
+sabiendas de que queda sin cortafuegos: `sudo rm /etc/systemd/system/docker.service.d/bastionado.conf; sudo systemctl
+daemon-reload; sudo systemctl start docker`.
+
+## Después
+
+- **Actualizar el inventario**: `carga_imagenes.sh` y `actualizar.sh` (ver [Actualizaciones](#9-actualizaciones-sin-internet)).
+  `actualizar.sh` no se cambia; los contenedores siguen con su `compose.override.yaml`.
+- **Cambiar algo** (un rango nuevo que escanear, otro DNS): `bastionado.conf` y `aplica_bastionado.sh --aplicar`; solo
+  cambia lo que cambia, y el cortafuegos vuelve a quedar a prueba.
+- **Cada semana**: `comprueba_bastionado.sh` (o en el sistema de monitorización) y una mirada a `bastionado-salida` en el
+  syslog.
+- **Quitar los puertos de la redirección** cuando ya nadie entre por ellos: `COMPOSE_PROFILES` sin `redireccion` (y
+  `actualizar.sh`), `PUERTOS_REDIRECCION="no"` y `aplica_bastionado.sh --aplicar`.
+- **Deshacerlo todo**: `deshace_bastionado.sh` (enseña) y `deshace_bastionado.sh --aplicar`. Usa lo que se guardó en
+  `/var/backups/bastionado/original` la primera vez.
+
+## Pendiente
+
+Lo que mejoraría más, y por qué no se hace hoy:
+
+- **Una cuenta de la base sin superusuario para la aplicación** (lo primero). Hoy la web y el descubrimiento entran
+  con `POSTGRES_USER`, que en la imagen oficial es superusuario: con ella se pueden ejecutar órdenes dentro del
+  contenedor de la base (`COPY ... FROM PROGRAM`), cambiar su configuración (`ALTER SYSTEM`) o tocar el historial de
+  la aplicación. Lo que hay que hacer: un rol `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE` dueño de la base y de sus
+  tablas (uno a uno: `REASSIGN OWNED` no vale con el superusuario con el que se creó la base), su contraseña en
+  `INVENTARIO_BD_USUARIO` e `INVENTARIO_BD_CLAVE`, y la del superusuario fuera del `.env` que leen la web y el
+  descubrimiento (para administrar, `docker compose exec db psql -U inventario`, por el socket del contenedor). Para el
+  descubrimiento, otro rol con solo lo que necesita. Y quitar a la aplicación `UPDATE` y `DELETE` sobre las tablas del
+  historial. No se hace hoy porque toca `compose.yaml`, `actualizar.sh`, las migraciones, la copia y la restauración
+  (una base restaurada en un volumen nuevo tiene que quedar igual), y hay que probarlo entero antes de llevarlo al
+  servidor. Mientras, cada conexión y cada cambio de estructura o de configuración de la base van al syslog.
+- **TLS entre el proxy y la web**: el descubrimiento (NET_RAW, en la red del servidor) puede escuchar el HTTP de los
+  puentes de Docker, con las contraseñas y las cookies de quien entra. Con TLS entre los dos (o la web en un socket que
+  el descubrimiento no vea) dejaría de verlo. Es un cambio del proxy y de la web.
+- **Un gid propio para el proxy** (`user: "101:10101"` en el override y el mismo `chgrp` en `actualizar.sh`), para que
+  la clave del certificado no dependa de qué grupo es el 101 en el servidor. Toca `actualizar.sh` y hay que comprobar
+  que nginx-unprivileged arranca con ese gid. Mientras, `comprueba_bastionado.sh` mira quién tiene el 101.
+- **Comprobar la firma de las imágenes al prepararlas**: el pipeline ya publica una atestación de procedencia firmada
+  de cada una (Sigstore, con la identidad del propio pipeline); falta comprobarla en `carga_imagenes.sh --prepara`
+  (`gh attestation verify`). Hoy lo que ata la imagen al pipeline es el digest, y el id de `imagenes.sha256`.
+- **Doble factor en SSH**: claves FIDO2 (`ed25519-sk`, una llave física por administrador) o clave + TOTP. Depende de
+  tener las llaves; si la categoría del sistema lo exige (op.acc.6), es lo primero.
+- **Doble factor en la aplicación** o entrar con la cuenta corporativa: un cambio de la aplicación.
+- **Separar los secretos del descubrimiento**: ya no lleva la clave de Django de la web ni la de cifrado de los
+  perfiles (`compose.yaml`: una al azar y ninguna); falta un usuario de la base con solo lo que necesita (hoy usa la
+  cuenta de la web). Un cambio de la aplicación y de `compose.yaml`.
+- **Quitar del todo la clave privada de las copias del servidor** (también del llavero): hace falta que
+  `clave_copias.sh` mire la clave pública y no la privada para saber si ya hay clave.
+- **`userns-remap`** para la web, el proxy y la base (y `userns_mode: host` solo para el descubrimiento), con la base
+  movida a la nueva carpeta de Docker.
+- **Syslog con TLS** (6514) y **auditd inmutable** (`-e 2`, cuando las reglas ya no cambien: con él, `aplica` no las
+  puede volver a cargar sin reiniciar).
+- **Una segunda instalación con su propio `compose.override.yaml`** (otra `RED_CONTENEDORES`), si alguna vez su web
+  tiene que salir a DNS o SNMP.
+- **IDS** en el perimetral o en el segmento del servidor, y que el SIEM avise de `bastionado-salida` y `bastionado-l2`.
+- **Disco cifrado** en el hipervisor.
+
+## Los ficheros
+
+| Fichero | Qué es |
+|---|---|
+| [`bastionado.conf.ejemplo`](../docker/servidor/bastionado/bastionado.conf.ejemplo) | Lo de cada organización (se copia a `/etc/bastionado/bastionado.conf`; no va a git) |
+| [`aplica_bastionado.sh`](../docker/servidor/bastionado/aplica_bastionado.sh) | Lo aplica (por defecto solo enseña); `--confirmar`, `--solo`, `--ventana`, `--genera` |
+| [`comprueba_bastionado.sh`](../docker/servidor/bastionado/comprueba_bastionado.sh) | Lo comprueba desde el servidor y desde dentro de cada contenedor |
+| [`deshace_bastionado.sh`](../docker/servidor/bastionado/deshace_bastionado.sh) | Lo deshace |
+| [`carga_imagenes.sh`](../docker/servidor/bastionado/carga_imagenes.sh) | Las imágenes sin internet (`docker save` en el puesto, `docker load` en el servidor) |
+| [`comun.sh`](../docker/servidor/bastionado/comun.sh) | Lo común de los tres: leer y comprobar `bastionado.conf` |
+| [`plantillas/`](../docker/servidor/bastionado/plantillas) | nftables, daemon.json, compose.override.yaml, sshd, sudoers, auditd, sysctl, apt, chrony, rsyslog, journald, AIDE, servicios (el cortafuegos, la guarda de capa 2, la alarma, el latido y lo que hace que Docker no arranque sin cortafuegos). La guarda de capa 2 (`guarda-l2.nft`) la escribe `aplica_bastionado.sh` con las tarjetas del servidor |

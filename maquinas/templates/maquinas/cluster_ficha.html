@@ -1,0 +1,20 @@
+{% extends 'nucleo/ficha.html' %}
+
+{% block contenido %}
+{% if virtualizacion %}
+<div class="card mb-3" id="diagrama">
+  <div class="card-header">
+    <h3 class="card-title">Hosts y máquinas virtuales</h3>
+    <div class="card-actions text-secondary small">
+      {{ virtualizacion.n_hosts }} host{{ virtualizacion.n_hosts|pluralize }} · {{ virtualizacion.n_vms }} virtual{{ virtualizacion.n_vms|pluralize:"es" }} ·
+      <a href="{% url 'maquinas:virtualizacion' %}">Toda la virtualización</a>
+    </div>
+  </div>
+  <div class="card-body">
+    {% include 'maquinas/inc/virtualizacion.html' with dg=virtualizacion actual=True %}
+    {% include 'maquinas/inc/virtualizacion_leyenda.html' with leyenda=leyenda avisos=hay_avisos %}
+  </div>
+</div>
+{% endif %}
+{{ block.super }}
+{% endblock %}

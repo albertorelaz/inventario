@@ -1,0 +1,197 @@
+#!/bin/bash
+# Pone el inventario en las imágenes del .env: la clave de cifrado del .env (si falta), copia cifrada de la base, lo
+# que necesita la copia que hace la web antes de sobrescribir (clave-copias/ y copias/), descarga (o las que ya
+# están, cargadas con docker load), comprobación de su huella (comprueba_imagen.sh: si no es la del .env, no
+# arranca), migraciones, arranque y copia diaria. La primera vez pide la contraseña de las copias (clave_copias.sh).
+# Trabaja en la carpeta en la que está: en una segunda instalación del mismo servidor, la suya (con su
+# COMPOSE_PROJECT_NAME en el .env: ver env.ejemplo). Va con los demás ficheros de docker/servidor de su misma
+# versión: al actualizar, se copian todos antes (docs/guia/instalar.md, «Actualizar»).
+# Uso, en el servidor: sudo bash /srv/inventario/actualizar.sh
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+# la copia de antes de actualizar va aquí, con el nombre de la carpeta: inventario_antes_actualizar_<fecha>.dump.gpg
+# en /srv/inventario (las diarias, aparte: INVENTARIO_COPIAS_DIR de copia_bd.sh)
+COPIAS=${COPIAS:-/root/backups}
+CARPETA=$(basename "$PWD")
+[ -f .env ] || { echo "Falta $PWD/.env: créalo a partir de env.ejemplo (README, «Instalar en un servidor»)"; exit 1; }
+# lo que usa, de su misma versión: sin comprueba_imagen.sh no se sabría si las imágenes son las de su huella. Antes de
+# tocar nada
+FALTAN=''
+for fichero in compose.yaml comprueba_imagen.sh clave_copias.sh copia_bd.sh; do
+  [ -f "$fichero" ] || FALTAN="$FALTAN $fichero"
+done
+if [ -n "$FALTAN" ]; then
+  echo "Falta en $PWD:$FALTAN. Copia aquí los ficheros de docker/servidor de la versión que instalas (todos menos el"
+  echo ".env y certs/, que no están ahí): docs/guia/instalar.md, «Actualizar». No se ha cambiado nada."
+  exit 1
+fi
+# gpg cifra las copias de la base en el propio servidor, fuera de los contenedores (clave_copias.sh y copia_bd.sh): sin
+# él, la copia de antes de actualizar fallaría a medias. También antes de tocar nada
+for orden in gpg gpg-agent; do
+  if ! command -v "$orden" >/dev/null; then
+    echo "Falta $orden en el servidor: apt-get install gnupg (sin internet, desde la réplica de paquetes interna)."
+    echo "No se ha cambiado nada."
+    exit 1
+  fi
+done
+# esta carpeta (el .env, la clave del certificado, las de las copias): solo root y su grupo, nadie más del servidor
+chmod 750 .
+# la clave del certificado la lee el grupo 101 (el del proxy, abajo): si en este servidor ese grupo tiene personas, la
+# pueden leer ellas también
+if miembros=$(getent group 101 | cut -d: -f4) && [ -n "$miembros" ]; then
+  echo "AVISO: el grupo 101 de este servidor ($(getent group 101 | cut -d: -f1)) tiene miembros ($miembros): pueden leer"
+  echo "       la clave del certificado (certs/). Sácalos de ese grupo."
+fi
+
+echo "== 1. Clave de cifrado de las credenciales SNMP (INVENTARIO_CLAVE_CIFRADO, en el .env)"
+AVISO="Guarda una copia del .env fuera del servidor: la copia de la base no lleva esta clave; si se pierde, hay que \
+volver a escribir las credenciales SNMP de los perfiles (el inventario no se pierde)"
+LINEA='^[[:space:]]*(export[[:space:]]+)?INVENTARIO_CLAVE_CIFRADO[[:space:]]*='
+VACIA="${LINEA}[[:space:]]*(\"\"|'')?[[:space:]]*\$"
+# la que cuenta es la última; su valor, sin espacios ni comillas a los lados (como lo lee docker compose)
+ultima=$(grep -E "$LINEA" .env | tail -1 || true)
+valor=${ultima#*=}
+valor=${valor//$'\r'/}
+valor=${valor#"${valor%%[![:space:]]*}"}
+valor=${valor%"${valor##*[![:space:]]}"}
+if [[ "$valor" =~ ^\"(.*)\"$ || "$valor" =~ ^\'(.*)\'$ ]]; then valor=${BASH_REMATCH[1]}; fi
+CLAVE_NUEVA=
+if [ -z "$valor" ]; then
+  # 64 cifras hexadecimales (32 bytes al azar); sin openssl, que no está en todas partes
+  CLAVE_NUEVA=$(od -An -tx1 -N32 /dev/urandom | tr -d '[:space:]')
+  [[ "$CLAVE_NUEVA" =~ ^[0-9a-f]{64}$ ]] || { echo "No se ha podido generar la clave"; exit 1; }
+  # en un temporal que solo lee root (como el .env: 600) y que lo sustituye de una vez; el resto, igual
+  ( umask 077
+    if [ -n "$ultima" ]; then
+      # la línea vacía (la de env.ejemplo), en su sitio
+      sed -E "s/${VACIA}/INVENTARIO_CLAVE_CIFRADO=${CLAVE_NUEVA}/" .env > .env.nuevo
+    else
+      { cat .env
+        [ -z "$(tail -c1 .env)" ] || echo
+        echo "# cifra las credenciales SNMP de los perfiles de acceso; la puso actualizar.sh el $(date '+%d/%m/%Y')"
+        echo "INVENTARIO_CLAVE_CIFRADO=$CLAVE_NUEVA"; } > .env.nuevo
+    fi
+    if [ "$(grep -E "$LINEA" .env.nuevo | tail -1)" != "INVENTARIO_CLAVE_CIFRADO=$CLAVE_NUEVA" ]; then
+      rm -f .env.nuevo
+      echo "No se ha podido escribir la clave en el .env: no se ha cambiado nada"
+      exit 1
+    fi
+    mv .env.nuevo .env )
+  echo "   Generada y escrita en $PWD/.env."
+  echo "   $AVISO."
+elif [ ${#valor} -lt 32 ]; then
+  # cambiarla dejaría sin leer las credenciales que se guardaron con ella
+  echo "   AVISO: tiene ${#valor} caracteres y hacen falta al menos 32 (mientras, no se pueden guardar perfiles de"
+  echo "   acceso). No se cambia sola: con otra clave no se leerían las credenciales SNMP guardadas con esta. Si no"
+  echo "   hay ninguna, deja vacía la línea en el .env y vuelve a lanzar actualizar.sh, que pondrá una nueva."
+else
+  echo "   ya está en el .env: se deja"
+fi
+
+echo "== 2. Copia cifrada de la base antes de tocar nada"
+bash clave_copias.sh
+if docker compose ps --status running db | grep -q db; then
+  [ -d "$COPIAS" ] || (umask 077 && mkdir -p "$COPIAS")
+  bash copia_bd.sh "$COPIAS/${CARPETA}_antes_actualizar_$(date +%Y%m%d_%H%M%S).dump.gpg"
+else
+  echo "   (la base aún no está en marcha: primera instalación)"
+fi
+
+echo "== 3. Lo que usan los contenedores, que no son root (esta carpeta solo la ven root y docker)"
+# el certificado lo lee el proxy (grupo 101)
+chgrp 101 certs certs/*.key
+chmod 750 certs
+chmod 640 certs/*.key
+# la carpeta de la copia que hace la web antes de sobrescribir el inventario con un Excel: es suya (el usuario 10001 de
+# la imagen) y nadie más la ve. La clave pública con la que la cifra ya la ha dejado clave_copias.sh en clave-copias/
+mkdir -p copias
+chown 10001 copias
+chmod 700 copias
+
+echo "== 4. Imágenes nuevas, comprobadas con su huella (comprueba_imagen.sh)"
+# la de la base, la de la aplicación y la del proxy (las que arranca docker compose): si ya está la de la huella del
+# .env (descargada antes o cargada con docker load), no se descarga; si no, se descarga (por su huella si va con
+# @sha256:…). Se apunta la que tenía su nombre para devolvérselo si no se sigue; si no había ninguna, a la descargada
+# se le quita el nombre. Así docker compose up no arranca una sin comprobar
+declare -A ANTES=()
+devuelve_los_nombres() {
+  local imagen
+  for imagen in "${!ANTES[@]}"; do
+    # con @sha256:… no hace falta: el nombre es siempre el de esa imagen
+    [[ "$imagen" != *@* ]] || continue
+    if [ -n "${ANTES[$imagen]}" ]; then
+      docker tag "${ANTES[$imagen]}" "$imagen"
+    elif docker image inspect "$imagen" >/dev/null 2>&1; then
+      if docker image rm "$imagen" >/dev/null; then
+        echo "   $imagen: no había otra con ese nombre; a la descargada se le quita (docker image rm)"
+      fi
+    fi
+  done
+}
+for servicio in db web proxy; do
+  if bash comprueba_imagen.sh --ya-esta "$servicio"; then
+    echo "   $servicio: ya está la imagen de su huella"
+    continue
+  fi
+  imagen=$(bash comprueba_imagen.sh --imagen "$servicio")
+  [ -z "$imagen" ] || ANTES[$imagen]=$(docker image inspect --format '{{.Id}}' "$imagen" 2>/dev/null || true)
+  docker compose pull "$servicio" && continue
+  if [ "$servicio" = db ] && [ -n "${ANTES[$imagen]:-}" ]; then
+    # sin internet (un servidor sin salida: docs/guia/huella-de-las-imagenes.md), la de la base que ya está: si el
+    # .env trae su id, se compara abajo como las otras
+    echo "   AVISO: no se ha podido descargar la imagen de la base ($imagen): se queda la que ya está"
+    continue
+  fi
+  devuelve_los_nombres
+  echo "No se ha podido descargar $imagen. Sin internet, cárgala con docker load; si ya está cargada, mira su id en"
+  echo "el .env (bash comprueba_imagen.sh). Ver docs/guia/huella-de-las-imagenes.md. Los contenedores siguen como"
+  echo "estaban."
+  exit 1
+done
+# no se arranca nada (ni se pasan las migraciones, que van en la imagen nueva) con una imagen que no es la de su huella
+comprobacion=0
+bash comprueba_imagen.sh --para-arrancar || comprobacion=$?
+if [ "$comprobacion" = 3 ]; then
+  echo "   Sigue sin comprobar las que no tienen huella en el .env (arriba, AVISO). Para que sin huella no arranque:"
+  echo "   INVENTARIO_HUELLA_OBLIGATORIA=si"
+elif [ "$comprobacion" != 0 ]; then
+  devuelve_los_nombres
+  echo "No se arranca: las imágenes no son las de la huella del .env. Los contenedores siguen como estaban, con las de"
+  echo "antes. Mira la huella de la versión (docs/guia/huella-de-las-imagenes.md) y vuelve a lanzar actualizar.sh."
+  exit 1
+fi
+
+echo "== 5. Base de datos al día"
+docker compose up -d --wait db
+docker compose run --rm --no-deps web python manage.py migrate --noinput
+docker compose run --rm --no-deps web python manage.py prepara_grupos
+
+echo "== 6. Arranque"
+docker compose up -d --remove-orphans
+# up no para el contenedor de un perfil que se ha quitado de COMPOSE_PROFILES (y --remove-orphans tampoco: el
+# servicio sigue en compose.yaml); config --services solo lista los activos, y rm -sf lo quita por su nombre
+ACTIVOS=$(docker compose config --services)
+for servicio in descubrimiento redireccion; do      # los servicios con profiles: en compose.yaml
+  if ! grep -qx "$servicio" <<<"$ACTIVOS"; then
+    docker compose rm -sf "$servicio"
+  fi
+done
+docker image prune -f >/dev/null
+docker compose ps
+
+echo "== 7. Copia diaria (inventario-copia.timer)"
+# el servicio lanza el copia_bd.sh de /srv/inventario y deja las copias con el nombre de esa: en otra carpeta no vale
+DIARIA=$(sed -n 's|^ExecStart=/bin/bash \(/.*\)/copia_bd\.sh$|\1|p' inventario-copia.service 2>/dev/null || true)
+DIARIA=${DIARIA:-/srv/inventario}
+if [ "$PWD" != "$(realpath -m "$DIARIA")" ]; then
+  echo "   (solo en $DIARIA: esta carpeta no tiene copia diaria)"
+elif ! systemctl is-active --quiet inventario-copia.timer; then
+  cp inventario-copia.service inventario-copia.timer /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable --now inventario-copia.timer
+fi
+
+if [ -n "$CLAVE_NUEVA" ]; then
+  echo
+  echo "La clave de cifrado de las credenciales SNMP es nueva. $AVISO."
+fi

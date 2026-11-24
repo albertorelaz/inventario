@@ -1,0 +1,106 @@
+import ipaddress
+
+from django import forms, template
+from django.utils.html import format_html
+
+from .. import iconos
+from ..ficha import badge_estado, es_web
+from ..ficha import hace as _hace
+
+register = template.Library()
+
+
+def _activa(opcion, url_activa, clave):
+    return (opcion['url'] == url_activa) if url_activa else bool(opcion['clave'] and opcion['clave'] == clave)
+
+
+@register.simple_tag
+def marca_menu(menu, url_activa, clave):
+    """Marca la opción del menú de la página actual (o el segmento en el que se está) y abre su sección.
+    `dentro` = la página es la de uno de sus hijos: su lista se despliega aunque se plegara."""
+    salida = []
+    for seccion in menu or []:
+        entradas, abierta = [], False
+        for e in seccion['entradas']:
+            hijos = [{**h, 'activo': _activa(h, url_activa, clave)} for h in e.get('hijos', ())]
+            activo, dentro = _activa(e, url_activa, clave), any(h['activo'] for h in hijos)
+            abierta = abierta or activo or dentro
+            entradas.append({**e, 'activo': activo, 'hijos': hijos, 'dentro': dentro})
+        salida.append({**seccion, 'entradas': entradas, 'abierta': abierta})
+    return salida
+
+
+@register.simple_tag
+def icono(nombre, color=None, clase=''):
+    """Un icono por su nombre (ti-... de Tabler, o logo-vmware / logo-proxmox)."""
+    return iconos.html(nombre, color, clase=clase)
+
+
+@register.simple_tag
+def icono_de(obj, clase=''):
+    """El icono propio de una máquina, periférico, clúster o rol ('' si el objeto no tiene)."""
+    return iconos.de(obj, clase)
+
+
+@register.simple_tag
+def estado(obj):
+    """Etiqueta de color con el estado de un objeto."""
+    return badge_estado(obj) if obj is not None and hasattr(obj, 'get_estado_display') else ''
+
+
+@register.simple_tag
+def actividad(ip):
+    """● / ◐ / ○ según cuándo respondió la IP por última vez."""
+    from red.models import actividades
+    simbolo, color, texto = actividades()[ip.actividad]
+    return format_html('<span class="inv-actividad text-{}" title="{}">{}</span>', color, texto, simbolo)
+
+
+@register.filter
+def hace(momento):
+    return _hace(momento)
+
+
+@register.filter
+def solo_ip(valor):
+    """10.20.0.5/23 -> 10.20.0.5"""
+    if isinstance(valor, (ipaddress.IPv4Interface, ipaddress.IPv6Interface)):
+        return str(valor.ip)
+    return valor
+
+
+@register.filter
+def mac(valor):
+    return str(valor).upper() if valor else ''
+
+
+register.filter('es_web', es_web)
+
+
+@register.filter
+def alerta(etiquetas):
+    """Clase de alerta de Tabler para un mensaje de Django."""
+    for clase in ('danger', 'warning', 'success', 'info'):
+        if clase in (etiquetas or ''):
+            return clase
+    return 'info'
+
+
+@register.filter
+def campo(campo_formulario):
+    """Pinta un campo de formulario con las clases de Tabler (y en rojo si tiene errores)."""
+    widget = campo_formulario.field.widget
+    if isinstance(widget, forms.CheckboxInput):
+        clase = 'form-check-input'
+    elif isinstance(widget, (forms.Select, forms.SelectMultiple)) and not isinstance(widget, forms.RadioSelect):
+        clase = 'form-select'
+    else:
+        clase = 'form-control'
+    if campo_formulario.errors:
+        clase += ' is-invalid'
+    return campo_formulario.as_widget(attrs={'class': f'{widget.attrs.get("class", "")} {clase}'.strip()})
+
+
+@register.filter
+def es_casilla(campo_formulario):
+    return isinstance(campo_formulario.field.widget, forms.CheckboxInput)

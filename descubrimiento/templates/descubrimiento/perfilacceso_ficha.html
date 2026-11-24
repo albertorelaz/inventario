@@ -1,0 +1,35 @@
+{% extends 'nucleo/ficha.html' %}
+
+{% block subtitulo %}
+  <div class="text-secondary mt-1">
+    {{ object.get_tipo_display }}{% if object.usuario %} · usuario {{ object.usuario }}{% endif %}
+    · puerto {{ object.puerto }}
+  </div>
+{% endblock %}
+
+{% block acciones %}
+  {% if url_probar %}
+    <a href="{{ url_probar }}" class="btn"><i class="ti ti-plug-connected" aria-hidden="true"></i> Probar</a>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}
+
+{% block izquierda %}
+  {% if sin_clave %}
+    <div class="alert alert-warning" role="alert">{{ sin_clave }}</div>
+  {% elif aviso_claves %}
+    <div class="alert alert-danger" role="alert">{{ aviso_claves }}</div>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}
+
+{% block derecha %}
+  <div class="card mb-3">
+    <div class="card-header"><h3 class="card-title">La comunidad y las claves</h3></div>
+    <div class="card-body">
+      Se guardan cifradas con la clave del servidor y solo se escriben: no se vuelven a enseñar, ni aquí ni en la
+      lista, el historial (que dice cuándo se escribió cada una) o lo exportado. Para cambiarlas, <b>Editar</b> y
+      escribirlas otra vez. La aplicación solo lee los equipos: nunca escribe en ellos.
+    </div>
+  </div>
+{% endblock %}

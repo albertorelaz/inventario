@@ -1,0 +1,205 @@
+# La lista revisada de la prueba de «puertas traseras» (nucleo/puertas_traseras.py): cada sitio del código de la
+# aplicación que puede abrir conexiones de red, lanzar procesos o ejecutar código que no está escrito en el propio
+# fichero, con el motivo por el que está. La prueba saca el inventario del código y lo compara con esta lista: si
+# aparece uno nuevo, falla hasta que alguien lo revise y lo apunte aquí (o lo quite del código); si uno de la lista ya
+# no está, también, para que la lista no mienta.
+#
+# Cada [[punto]]: fichero, donde (la función o clase.método; vacío = el principio del fichero), que (lo que hace,
+# tal como lo escribe la prueba), veces (si está más de una vez en el mismo sitio) y motivo.
+
+# --- el escáner de la red (contenedor descubrimiento): lo que hace por su oficio, solo hacia la red de la organización
+
+[[punto]]
+fichero = "escaner/sondas.py"
+que = "import socket"
+motivo = "El DNS inverso de las IPs que ve el escáner (inverso)."
+
+[[punto]]
+fichero = "escaner/sondas.py"
+donde = "inverso"
+que = "socket.gethostbyaddr()"
+motivo = "El nombre de una IP de la red escaneada por DNS inverso, para enseñarlo junto a la IP. Solo pregunta al DNS del servidor."
+
+[[punto]]
+fichero = "escaner/sondas.py"
+que = "import subprocess"
+motivo = "Lanza ip, arp-scan y fping (abajo, cada uno con su motivo)."
+
+[[punto]]
+fichero = "escaner/sondas.py"
+donde = "interfaz_local"
+que = "subprocess.run()"
+veces = 2
+motivo = "«ip route» e «ip addr» del propio servidor: su tarjeta, su IP y su red. Orden fija, sin shell y sin nada que escriba un usuario."
+
+[[punto]]
+fichero = "escaner/sondas.py"
+donde = "interfaces"
+que = "subprocess.run()"
+motivo = "«ip addr»: las tarjetas de red del servidor. Orden fija, sin shell."
+
+[[punto]]
+fichero = "escaner/sondas.py"
+donde = "arp"
+que = "subprocess.run()"
+motivo = "arp-scan, el barrido ARP de un segmento marcado «Escanear». Lista de argumentos sin shell; la red sale de un campo de red validado (CidrField) y la interfaz y la IP, del propio servidor."
+
+[[punto]]
+fichero = "escaner/sondas.py"
+donde = "ping"
+que = "subprocess.run()"
+motivo = "fping de las IPs de los segmentos que se escanean. Sin shell; las IPs van por la entrada estándar, no como argumentos."
+
+[[punto]]
+fichero = "escaner/sondas.py"
+donde = "puertos.prueba"
+que = ".open_connection()"
+motivo = "Prueba si un puerto TCP de un equipo de la red escaneada está abierto (conecta y cierra, sin mandar nada)."
+
+[[punto]]
+fichero = "escaner/sondas.py"
+donde = "abiertos.prueba"
+que = ".open_connection()"
+motivo = "El escaneo de puertos: conecta y cierra, sin mandar nada, solo a los equipos de los segmentos marcados."
+
+[[punto]]
+fichero = "escaner/escucha.py"
+que = "import socket"
+motivo = "La escucha de ARP (abajo)."
+
+[[punto]]
+fichero = "escaner/escucha.py"
+donde = "Escucha.ejecuta"
+que = "socket.socket()"
+motivo = "Socket de captura de solo ARP (AF_PACKET, ETH_P_ARP) para oír los equipos de la red: solo escucha, no manda nada. Necesita NET_RAW, que solo tiene el contenedor descubrimiento."
+
+[[punto]]
+fichero = "escaner/management/commands/descubrimiento.py"
+que = "import subprocess"
+motivo = "Lanza las tareas del descubrimiento (abajo)."
+
+[[punto]]
+fichero = "escaner/management/commands/descubrimiento.py"
+donde = "Command.handle"
+que = "subprocess.Popen()"
+motivo = "Lanza «python manage.py <tarea>» (la escucha de ARP y las tareas de TAREAS, escritas en el código) con el mismo Python. Sin shell y sin nada que venga de fuera."
+
+# --- el SNMP de solo lectura (pysnmp): «Probar» un perfil y la orden snmp
+
+[[punto]]
+fichero = "escaner/snmp/cliente.py"
+que = "from pysnmp.error import PySnmpError"
+motivo = "Los errores de pysnmp, para decirlos sin las credenciales."
+
+[[punto]]
+fichero = "escaner/snmp/cliente.py"
+donde = "Cliente._autenticacion"
+que = "import pysnmp.hlapi.v3arch.asyncio"
+motivo = "Las credenciales de SNMP v2c o v3 de la consulta."
+
+[[punto]]
+fichero = "escaner/snmp/cliente.py"
+donde = "Cliente._contexto"
+que = "import pysnmp.hlapi.v3arch.asyncio"
+motivo = "El contexto SNMP de la consulta (la VLAN, en los switches que la piden así)."
+
+[[punto]]
+fichero = "escaner/snmp/cliente.py"
+donde = "Cliente._preparado"
+que = "import pysnmp.hlapi.v3arch.asyncio"
+motivo = "El motor de SNMP y el destino UDP de la consulta."
+
+[[punto]]
+fichero = "escaner/snmp/cliente.py"
+donde = "Cliente._preparado"
+que = "pysnmp.hlapi.v3arch.asyncio.SnmpEngine()"
+motivo = "El motor de SNMP de pysnmp (en memoria; no abre nada por sí solo)."
+
+[[punto]]
+fichero = "escaner/snmp/cliente.py"
+donde = "Cliente._preparado"
+que = "pysnmp.hlapi.v3arch.asyncio.UdpTransportTarget.create()"
+motivo = "El destino UDP 161 del equipo que se lee: con «Probar», solo equipos del inventario (descubrimiento/probar.py, ip_del_destino); con la orden snmp, el que escribe el administrador en el servidor."
+
+[[punto]]
+fichero = "escaner/snmp/cliente.py"
+donde = "Cliente.get"
+que = "import pysnmp.hlapi.v3arch.asyncio"
+motivo = "La lectura (GET) de SNMP."
+
+[[punto]]
+fichero = "escaner/snmp/cliente.py"
+donde = "Cliente.get"
+que = "pysnmp.hlapi.v3arch.asyncio.get_cmd()"
+motivo = "SNMP GET: solo lee. No hay ningún SET en el código: uno aparecería en esta prueba como nuevo (y en escaner/tests_seguridad.py, que lo busca en todo el repositorio)."
+
+[[punto]]
+fichero = "escaner/snmp/cliente.py"
+donde = "Cliente.walk"
+que = "import pysnmp.hlapi.v3arch.asyncio"
+motivo = "La lectura de tablas (WALK) de SNMP."
+
+[[punto]]
+fichero = "escaner/snmp/cliente.py"
+donde = "Cliente.walk"
+que = "pysnmp.hlapi.v3arch.asyncio.bulk_walk_cmd()"
+motivo = "SNMP GETBULK/WALK: solo lee tablas (interfaces, MACs, vecinos)."
+
+# --- la web
+
+[[punto]]
+fichero = "descubrimiento/probar.py"
+que = "import socket"
+motivo = "Resolver el nombre del equipo que se prueba (abajo)."
+
+[[punto]]
+fichero = "descubrimiento/probar.py"
+donde = "resuelve"
+que = "socket.getaddrinfo()"
+motivo = "«Probar» un perfil: el nombre del equipo se resuelve una vez, se comprueba que su IP es del inventario y se lee esa IP (no se vuelve a preguntar al DNS)."
+
+[[punto]]
+fichero = "nucleo/proxy.py"
+que = "import socket"
+motivo = "Resolver el nombre del proxy (abajo)."
+
+[[punto]]
+fichero = "nucleo/proxy.py"
+donde = "_resuelve"
+que = "socket.getaddrinfo()"
+motivo = "La IP del contenedor proxy por su nombre de compose («proxy», DNS de Docker), para fiarse solo de sus cabeceras. Como mucho cada 30 segundos."
+
+[[punto]]
+fichero = "importacion/copia.py"
+que = "import subprocess"
+motivo = "La copia cifrada de antes de sobrescribir el inventario con un Excel (abajo)."
+
+[[punto]]
+fichero = "importacion/copia.py"
+donde = "haz"
+que = "subprocess.Popen()"
+veces = 2
+motivo = "pg_dump de la base, cifrado al vuelo con gpg y la clave pública de las copias. Órdenes fijas, sin shell; la contraseña de la base va en el entorno de pg_dump, no en los argumentos."
+
+[[punto]]
+fichero = "importacion/copia.py"
+donde = "haz"
+que = "subprocess.run()"
+motivo = "gpgconf --kill all del llavero temporal de esa copia, para que no quede ningún programa de gpg en marcha."
+
+[[punto]]
+fichero = "nucleo/ajustes.py"
+donde = "cargar_configuracion"
+que = "base64.b64decode()"
+motivo = "El logo que viene dentro del fichero de configuración que se carga (Ajustes → Cargar configuración, solo la administración): se decodifica como imagen y se guarda como fichero; nunca se ejecuta."
+
+[[punto]]
+fichero = "nucleo/registros.py"
+que = "from importlib import import_module"
+motivo = "Encontrar el módulo de registros de cada app (abajo)."
+
+[[punto]]
+fichero = "nucleo/registros.py"
+donde = "_modulo"
+que = "importlib.import_module(texto variable)"
+motivo = "Importa <app>.<nombre> de las apps de INSTALLED_APPS (las del propio código), para descubrir sus registros de comprobación. El nombre no viene de ninguna petición."

@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+{# Asociar e Ignorar un equipo descubierto: un formulario pequeño y lo que va a pasar #}
+
+{% block migas %}
+  <div class="page-pretitle"><a href="{{ url_lista }}" class="text-reset">{{ meta.verbose_name_plural|capfirst }}</a></div>
+{% endblock %}
+
+{% block contenido %}
+<form method="post" novalidate class="inv-formulario">
+  {% csrf_token %}
+  {% if form.non_field_errors %}
+    <div class="alert alert-danger" role="alert">{% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}</div>
+  {% endif %}
+  <div class="card mb-3">
+    <div class="card-body">
+      {% if explica %}<p class="text-secondary">{{ explica }}</p>{% endif %}
+      {% if lo_que_pasa %}
+        <ul>{% for texto in lo_que_pasa %}<li>{{ texto }}</li>{% endfor %}</ul>
+      {% endif %}
+      {% if propuesta.0 %}
+        <p class="text-secondary">Se propone <a href="{{ propuesta.0.get_absolute_url }}">«{{ propuesta.0 }}»</a>
+          (su {{ propuesta.1 }}).</p>
+      {% endif %}
+      <div class="row">
+        {% for c in form %}
+          <div class="col-12 mb-3">{% include 'nucleo/inc/campo.html' with campo=c %}</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  <div class="d-flex gap-2 justify-content-end mb-4">
+    <a href="{{ volver }}" class="btn btn-link">Cancelar</a>
+    <button type="submit" class="btn btn-primary">{{ boton }}</button>
+  </div>
+</form>
+{% endblock %}

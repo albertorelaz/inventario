@@ -1,0 +1,166 @@
+{% extends 'base.html' %}
+
+{% block subtitulo %}<div class="text-secondary mt-1">Para cargar muchas cosas a la vez en el inventario: una plantilla por cada página, en Excel o en CSV.</div>{% endblock %}
+
+{% block acciones %}
+  <a href="{% url 'importacion:lista' %}" class="btn">
+    <i class="ti ti-history" aria-hidden="true"></i> Importaciones
+  </a>
+  <a href="{% url 'importacion:plantillas' %}" class="btn btn-primary" title="Todas las plantillas en un solo Excel, en el orden en que se importan">
+    <i class="ti ti-download" aria-hidden="true"></i> Plantilla global
+  </a>
+{% endblock %}
+
+{% block contenido %}
+<div class="row row-cards mb-3">
+  <div class="col-lg-7">
+    <div class="card h-100">
+      <div class="card-body">
+        <h3 class="card-title">Cómo funciona</h3>
+        <ol class="mb-2">
+          <li>Descarga la plantilla de lo que quieras cargar (también desde cada página, con su botón «Importar»), o la <a href="{% url 'importacion:plantillas' %}">plantilla global</a>: todas en un solo Excel (una hoja por página, {{ n_plantillas }} en total, en el orden en que se importan).</li>
+          <li>Rellena una fila por cada cosa. Las columnas con <strong>*</strong> son obligatorias; las de lista desplegable solo admiten esos valores. En el Excel, al pinchar en una celda sale qué va en ella, el formato y un ejemplo; el CSV solo lleva las cabeceras.</li>
+          <li>Súbela aquí. Antes de guardar nada verás qué filas son nuevas, cuáles ya están en el inventario y cuáles tienen errores, y por qué. Luego decides si importas.</li>
+          <li>Lo que ya está no se toca («Solo altas»), salvo que marques <strong>Altas y cambios</strong>: entonces se cambia con lo que diga cada celda (una celda vacía lo deja como está; <code>(borrar)</code> lo vacía), y la revisión enseña cada cambio antes de importar. Lo que crea una hoja del mismo Excel, una hoja de después lo completa siempre.</li>
+        </ol>
+        <div class="text-secondary small mb-1">Como mucho {{ max_filas }} filas por fichero: si tienes más, divídelas en varios. El fichero subido se borra al importarlo o descartarlo; si no se importa, se descarta solo a los {{ dias_sin_importar }} días.</div>
+        <div class="text-secondary small">Las listas desplegables (ubicaciones, clústeres, fabricantes, departamentos...) salen del inventario: descarga la plantilla de nuevo si has añadido valores.</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="card h-100">
+      <div class="card-body">
+        <h3 class="card-title">Subir un fichero relleno</h3>
+        {% if elegida %}
+          <div class="alert alert-info py-2" role="alert">
+            Plantilla <strong>{{ elegida.hoja }}</strong>:
+            <a href="{% url 'importacion:plantilla' elegida.clave %}">Excel</a> ·
+            <a href="{% url 'importacion:plantilla_csv' elegida.clave %}">CSV</a>
+          </div>
+        {% endif %}
+        {% if fijos %}
+          <div class="alert alert-warning py-2" role="alert">
+            Desde la lista filtrada: en todas las filas de «{{ desde.hoja }}» se pone
+            {% for titulo, texto in fijos %}<strong>{{ titulo }}: {{ texto|default:"(vacío)" }}</strong>{% if not forloop.last %}, {% endif %}{% endfor %}
+            (también en las que ya están, con «Altas y cambios»; una celda que diga otra cosa es un error de su fila).
+            Un CSV tiene que ser de esa plantilla; en un Excel, solo su hoja lleva estos valores.
+            <a href="?plantilla={{ desde.clave }}">Importar sin valores fijos</a>
+          </div>
+        {% endif %}
+        <form method="post" action="{% url 'importacion:subir' %}" enctype="multipart/form-data">
+          {% csrf_token %}
+          {{ formulario.desde }}{{ formulario.filtros }}
+          <label class="form-label" for="{{ formulario.fichero.id_for_label }}">{{ formulario.fichero.label }}</label>
+          {{ formulario.fichero }}
+          {% for e in formulario.fichero.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
+          <label class="form-label mt-3" for="{{ formulario.plantilla.id_for_label }}">{{ formulario.plantilla.label }}</label>
+          {{ formulario.plantilla }}
+          {% for e in formulario.plantilla.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
+          <label class="form-check mt-3 mb-0">
+            {{ formulario.cambios }}
+            <span class="form-check-label">{{ formulario.cambios.label }}</span>
+            <span class="form-check-description">{{ formulario.cambios.help_text }}</span>
+          </label>
+          <button class="btn btn-primary mt-3"><i class="ti ti-upload" aria-hidden="true"></i> Comprobar</button>
+        </form>
+        <div class="text-secondary small mt-2">Comprobar no guarda nada: primero ves qué se importaría.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card mb-3" id="importacion-global">
+  <div class="card-body">
+    <h3 class="card-title">Importación global</h3>
+    <p class="mb-2">Un Excel con más de una hoja de plantilla (por ejemplo, la <a href="{% url 'importacion:plantillas' %}">plantilla global</a>, rellena) se sube aquí, como cualquier otro, y se importa todo de una vez: se revisan todas las hojas juntas, en el orden en que dependen unas de otras, y es <strong>todo o nada</strong>. Si alguna fila tiene errores no se importa nada hasta que lo corrijas (la revisión dice cuántas fallan en cada hoja y te deja descargarlas con el motivo); al importar, si algo falla al guardarse, se deshace todo.</p>
+    <ul class="text-secondary small mb-2">
+      <li>Una fila puede nombrar lo que crea una hoja anterior del mismo fichero (la sede de una ubicación nueva, el departamento de una persona nueva). Lo que crea una hoja de después, no: es un error de su fila.</li>
+      <li>Las categorías de máquina y los campos personalizados que crea el propio fichero valen ya en sus hojas siguientes: la hoja de una categoría nueva y la columna de un campo personalizado nuevo se leen como las demás.</li>
+      <li>Un CSV o un Excel de una sola hoja no es todo o nada: las filas con errores no se importan y las demás sí.</li>
+      <li>Si la instalación ya tiene datos, en la revisión eliges qué hacer con lo que ya está: <strong>Fusionar</strong> (añade lo nuevo y cambia lo que ya está con los valores del Excel, como «Altas y cambios», enseñando antes cada cambio) o <strong>Sobrescribir</strong> (solo un administrador: borra todo el inventario y lo carga del Excel en un solo paso, con una copia cifrada de la base antes; se quedan las cuentas, los Ajustes y el historial).</li>
+      <li>Si el fichero trae VRFs (la hoja «VRF», con filas) y «Usa VRF» está sin marcar en Ajustes, la revisión lo avisa y lee sus columnas como si estuviera marcado; al importar, se marca (lo puede hacer quien puede cambiar los Ajustes o dar de alta VRF).</li>
+    </ul>
+    <details>
+      <summary class="small text-secondary">Orden en que se importan las hojas</summary>
+      <ol class="small mt-2 mb-0">
+        {% for capa, hojas in orden_hojas %}<li>{% if capa %}<strong>{{ capa }}</strong>: {% endif %}{{ hojas|join:", " }}</li>{% endfor %}
+      </ol>
+    </details>
+  </div>
+</div>
+
+{% if recientes %}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Últimas importaciones</h3>
+    <div class="card-actions"><a href="{% url 'importacion:lista' %}">Todas, con filtros y para exportar</a></div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Fichero</th><th>Subido</th><th>Por</th><th>Entidad</th><th>Estado</th><th>Resultado</th></tr></thead>
+      <tbody>
+        {% for i in recientes %}
+        <tr>
+          <td><a href="{{ i.get_absolute_url }}">{{ i.fichero }}</a></td>
+          <td class="text-nowrap">{{ i.subida|date:"d/m/Y H:i" }}</td>
+          <td>{% if i.usuario %}{{ i.usuario.get_full_name|default:i.usuario.username }}{% else %}—{% endif %}</td>
+          <td>{{ i.entidad_texto }}{% if i.es_global %} <span class="badge bg-purple-lt">Global</span>{% endif %}</td>
+          <td><span class="badge bg-{{ i.color }}-lt">{{ i.get_estado_display }}</span></td>
+          <td class="small text-secondary">{{ i.resumen }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<h2 class="h3 mt-4 mb-3">Plantillas</h2>
+
+{% for seccion, plantillas in grupos %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">{{ seccion }}</h3></div>
+  <div class="list-group list-group-flush">
+    {% for p in plantillas %}
+    <div class="list-group-item{% if p == elegida %} bg-azure-lt{% endif %}" id="plantilla-{{ p.clave }}">
+      <div class="row align-items-center">
+        <div class="col">
+          <div class="fw-bold">{{ p.hoja }}</div>
+          <div class="text-secondary small">{{ p.descripcion }}{% if p.pone_sola %} <span class="text-nowrap">Se pone sola: {{ p.pone_sola }}.</span>{% endif %}</div>
+        </div>
+        <div class="col-auto btn-list">
+          <a href="{% url 'importacion:plantilla' p.clave %}" class="btn btn-sm">
+            <i class="ti ti-file-spreadsheet" aria-hidden="true"></i> Excel
+          </a>
+          <a href="{% url 'importacion:plantilla_csv' p.clave %}" class="btn btn-sm">
+            <i class="ti ti-file-text" aria-hidden="true"></i> CSV
+          </a>
+        </div>
+      </div>
+      <details class="mt-2">
+        {% with columnas=p.en_fichero %}
+        <summary class="small text-secondary">Columnas: {{ columnas|length }} ({{ p.obligatorias|length }} obligatoria{{ p.obligatorias|length|pluralize }})</summary>
+        <div class="table-responsive mt-2">
+          <table class="table table-sm table-vcenter mb-0">
+            <thead><tr><th>Columna</th><th>Formato</th><th>Qué es</th><th>Ejemplo</th></tr></thead>
+            <tbody>
+              {% for c in columnas %}
+              <tr>
+                <td class="text-nowrap">{{ c.titulo }}{% if c.obligatoria %} <span class="text-danger" title="Obligatoria">*</span>{% endif %}</td>
+                <td class="text-nowrap small">{{ c.formato }}</td>
+                <td class="small">{{ c.ayuda }}</td>
+                <td class="small font-monospace">{{ c.ejemplo }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endwith %}
+      </details>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endfor %}
+{% endblock %}

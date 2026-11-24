@@ -1,0 +1,48 @@
+{% load inventario %}
+{% for c in conflictos %}
+  <div class="card mb-3{% if c.real %} border-danger{% endif %}">
+    <div class="card-header">
+      <h3 class="card-title d-flex align-items-center gap-2 flex-wrap">
+        {% if c.ip_obj %}<a href="{{ c.ip_obj.get_absolute_url }}">{{ c.ip }}</a>{% else %}{{ c.ip }} <span class="badge bg-secondary-lt">sin registrar</span>{% endif %}
+        {% if c.real %}<span class="inv-etq" style="background:#d63939">Conflicto de IP</span>{% else %}<span class="inv-etq" style="background:#6b7280">Puntual</span>{% endif %}
+        <span class="badge bg-{{ c.color }}-lt">{{ c.tipo_texto }}</span>
+        {% if c.revisado %}<span class="badge bg-green-lt">revisado</span>{% endif %}
+      </h3>
+      <div class="card-actions d-flex align-items-center gap-2">
+        <span class="text-secondary small">última señal {{ c.ultimo|hace }}</span>
+        {% if not c.revisado and perms.escaner.add_conflictorevisado %}
+          <form method="post" action="{% url 'escaner:conflicto_revisar' %}">
+            {% csrf_token %}
+            <input type="hidden" name="ip" value="{{ c.ip }}"><input type="hidden" name="macs" value="{{ c.macs_txt }}">
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button type="submit" class="btn btn-sm"><i class="ti ti-check" aria-hidden="true"></i> Revisado</button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+    <div class="card-body pb-2">
+      {% if c.motivo %}<p class="mb-2"><b>Por qué es real:</b> {{ c.motivo }}.</p>{% endif %}
+      {% if c.equipo %}<p class="mb-2 text-secondary small">Registrada a nombre de <a href="{{ c.equipo.get_absolute_url }}">{{ c.equipo }}</a>.</p>{% endif %}
+      <div class="table-responsive">
+        <table class="table table-sm table-vcenter mb-0">
+          <thead><tr><th>MAC</th><th>De quién es</th><th>Cómo se vio</th><th>Desde</th><th>Hasta</th><th class="text-end">Veces</th></tr></thead>
+          <tbody>
+            {% for m in c.macs %}
+              <tr>
+                <td class="font-monospace">{{ m.mac_bonita }}</td>
+                <td>{% if m.dueno %}<a href="{{ m.dueno.get_absolute_url }}">{{ m.dueno }}</a>{% if m.es_suya %} <span class="badge bg-green-lt">la suya</span>{% endif %}{% else %}<span class="text-secondary">{{ m.fabricante|default:"desconocido" }}</span>{% endif %}
+                  {% if m.solo_sonda %} <span class="badge bg-orange-lt">solo intentó cogerla</span>{% endif %}</td>
+                <td class="small">{{ m.como|join:", " }}</td>
+                <td class="text-nowrap small">{{ m.desde|date:"d/m H:i" }}</td>
+                <td class="text-nowrap small">{{ m.hasta|date:"d/m H:i" }}</td>
+                <td class="text-end">{{ m.veces }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+{% empty %}
+  <div class="card"><div class="card-body text-secondary">{{ vacio|default:"No hay conflictos de IP en los últimos 30 días." }}</div></div>
+{% endfor %}

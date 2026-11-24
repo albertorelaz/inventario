@@ -1,0 +1,16 @@
+{% extends 'nucleo/ficha.html' %}
+
+{% block acciones %}{% include 'escaner/inc/descargas.html' %}{{ block.super }}{% endblock %}
+
+{% block contenido %}
+{% include 'escaner/inc/descargas_aviso.html' %}
+{% include 'escaner/inc/leyenda_conflictos.html' %}
+<div class="d-flex justify-content-end mb-2">
+  {% if revisados %}<a href="?" class="btn btn-sm">Ocultar los revisados</a>{% else %}<a href="?revisados=1" class="btn btn-sm">Ver también los revisados</a>{% endif %}
+</div>
+{% if solo_global %}
+  {% include 'escaner/inc/conflictos_lista.html' with vacio="El escáner solo ve la tabla global: un segmento de un VRF no tiene conflictos de IP." %}
+{% else %}
+  {% include 'escaner/inc/conflictos_lista.html' with vacio="No hay conflictos de IP en este segmento en los últimos 30 días." %}
+{% endif %}
+{% endblock %}

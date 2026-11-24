@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+
+{% block subtitulo %}<div class="text-secondary mt-1">IPs que en los últimos 30 días han respondido con más de una MAC. {{ n_reales }} real{{ n_reales|pluralize:"es" }} (en rojo).</div>{% endblock %}
+
+{% block acciones %}
+  {% include 'escaner/inc/descargas.html' %}
+  {% if revisados %}<a href="?" class="btn">Ocultar los revisados</a>{% else %}<a href="?revisados=1" class="btn">Ver también los revisados</a>{% endif %}
+{% endblock %}
+
+{% block contenido %}
+{% include 'escaner/inc/descargas_aviso.html' %}
+{% include 'escaner/inc/leyenda_conflictos.html' %}
+{% include 'escaner/inc/conflictos_lista.html' %}
+{% endblock %}

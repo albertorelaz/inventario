@@ -1,0 +1,143 @@
+# Inventario de red en Docker. En el servidor va en /srv/inventario, junto a su .env (fuera de git, con las
+# claves) y la carpeta certs/ (certificado HTTPS). Arrancar o actualizar: sudo bash /srv/inventario/actualizar.sh
+#
+#   db              PostgreSQL 17, datos en el volumen "datos". Publicado solo en 127.0.0.1:5433 (PUERTO_BD; para el
+#                   descubrimiento, que usa la red del servidor). Una segunda instalación en el mismo servidor usa
+#                   otro, como los demás puertos y COMPOSE_PROJECT_NAME (env.ejemplo). Su imagen, la de
+#                   INVENTARIO_BD_IMAGEN: la del pipeline (docker/db: la oficial con los parches de Debian, revisada con
+#                   Trivy), con su id (imagenes.sha256); si no se dice, la oficial, postgres:17. Apunta cada conexión y
+#                   desconexión en su registro.
+#   web             la aplicación (gunicorn). Se publica por el proxy; su puerto 8000 no se publica, pero también lo
+#                   alcanzan el propio servidor y los otros contenedores: la aplicación solo se fía de la IP y del
+#                   HTTPS que dice el proxy (nucleo/proxy.py). Antes de sobrescribir el inventario con un Excel, hace
+#                   una copia cifrada de la base con la clave pública de las copias (clave-copias/, solo para leer) y
+#                   la deja en copias/: las dos carpetas, junto a este fichero, las prepara actualizar.sh.
+#   descubrimiento  escucha de ARP + escáner cada 5 min, o los minutos de Ajustes (y lo que se añada): necesita la
+#                   red del servidor y NET_RAW. Solo arranca si COMPOSE_PROFILES incluye "descubrimiento" (en una
+#                   segunda instalación del mismo servidor, no). No lleva la clave secreta de la web ni la de cifrado
+#                   de los perfiles: no las usa.
+#   proxy           HTTPS en 443; 80 → https. En todas las IPs del servidor, o solo en IP_SERVICIO si se dice.
+#   redireccion     dos puertos más del servidor que solo mandan al 443 (la misma imagen que el proxy), para quien
+#                   entra por otro puerto (un marcador, un enlace). Solo arranca si COMPOSE_PROFILES incluye
+#                   "redireccion". Los puertos del servidor, PUERTO_REDIRECCION_1 y PUERTO_REDIRECCION_2 (8443 y 8444
+#                   si no se dicen).
+name: inventario
+
+x-app: &app
+  image: ${INVENTARIO_IMAGEN:?falta INVENTARIO_IMAGEN en .env}
+  restart: unless-stopped
+  env_file: .env
+  read_only: true
+  # /tmp con tope: un Excel subido de más de 2,5 MB se guarda ahí mientras se lee (hasta 20 MB, client_max_body_size)
+  tmpfs: ["/tmp:size=256m"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  # tope de procesos: uno que se descontrole no deja sin procesos al servidor
+  pids_limit: 256
+  depends_on:
+    db:
+      condition: service_healthy
+
+# nginx sin root (usuario 101) y sin ningún permiso especial: los puertos bajos los abre igual (Docker deja a
+# cualquier usuario abrirlos dentro del contenedor) y solo escribe en /tmp
+x-proxy: &proxy
+  image: ${INVENTARIO_PROXY_IMAGEN:?falta INVENTARIO_PROXY_IMAGEN en .env}
+  restart: unless-stopped
+  read_only: true
+  # nginx guarda ahí lo que se sube mientras lo pasa a la web (hasta 20 MB)
+  tmpfs: ["/tmp:size=64m"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  pids_limit: 64
+  environment:
+    # la zona horaria de sus registros, la del .env (la web y el descubrimiento la leen de él: env_file)
+    TZ: ${TZ:-Europe/Madrid}
+  volumes:
+    - ./certs:/etc/nginx/certs:ro
+
+services:
+  db:
+    image: ${INVENTARIO_BD_IMAGEN:-postgres:17}
+    restart: unless-stopped
+    # cada conexión y desconexión, en su registro (docker compose logs db): quién entra en la base y desde dónde
+    command: ["postgres", "-c", "log_connections=on", "-c", "log_disconnections=on"]
+    # como los demás: sin ganar permisos y sin más capacidades que las que necesita su arranque (dejar la carpeta de
+    # los datos a nombre de postgres y pasar a ese usuario con gosu)
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    pids_limit: 512
+    environment:
+      POSTGRES_DB: inventario
+      POSTGRES_USER: inventario
+      POSTGRES_PASSWORD: ${INVENTARIO_BD_CLAVE:?falta INVENTARIO_BD_CLAVE en .env}
+      # orden alfabético C.UTF-8, el mismo en cualquier servidor; solo cuenta al crear el volumen
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+      # la de sus registros (log_connections), la del .env, como en los demás
+      TZ: ${TZ:-Europe/Madrid}
+    volumes:
+      - datos:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${PUERTO_BD:-5433}:5432"
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inventario -d inventario"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  web:
+    <<: *app
+    environment:
+      INVENTARIO_BD_SERVIDOR: db
+      INVENTARIO_BD_PUERTO: "5432"
+      # la copia de antes de sobrescribir (importacion/copia.py), en las carpetas de abajo
+      INVENTARIO_COPIAS_CLAVE_PUBLICA: /clave-copias/clave-publica.asc
+      INVENTARIO_COPIAS_CARPETA: /copias
+    volumes:
+      # la clave pública la deja ahí clave_copias.sh (con ella solo se cifra: la privada no sale de su llavero)
+      - ./clave-copias:/clave-copias:ro
+      # la única carpeta del servidor en la que escribe la web (usuario 10001): las copias diarias y las de antes de
+      # actualizar no están a su alcance
+      - ./copias:/copias
+    healthcheck:
+      test: ["CMD", "python", "-c", "import http.client as h; c = h.HTTPConnection('127.0.0.1', 8000, timeout=5); c.request('GET', '/cuentas/login/'); exit(c.getresponse().status >= 500)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  descubrimiento:
+    <<: *app
+    profiles: [descubrimiento]
+    command: ["python", "manage.py", "descubrimiento"]
+    user: root
+    network_mode: host
+    cap_add: [NET_RAW]
+    init: true
+    environment:
+      INVENTARIO_BD_SERVIDOR: 127.0.0.1
+      INVENTARIO_BD_PUERTO: "${PUERTO_BD:-5433}"
+      # no firma nada que vea un usuario: una clave al azar en cada arranque (config/settings.py) y no la de la web, la
+      # que firma las sesiones. Tampoco lleva la que cifra las credenciales SNMP de los perfiles: no las lee («Probar»
+      # va por la web). Si cae este contenedor (root, red del servidor, NET_RAW), no caen con él
+      INVENTARIO_SECRET_KEY: aleatoria
+      INVENTARIO_CLAVE_CIFRADO: ""
+
+  proxy:
+    <<: *proxy
+    # en IP_SERVICIO (la IP del servidor para los usuarios) si se dice; si no, en todas sus IPs
+    ports:
+      - "${IP_SERVICIO:+${IP_SERVICIO}:}${PUERTO_HTTP:-80}:80"
+      - "${IP_SERVICIO:+${IP_SERVICIO}:}${PUERTO_HTTPS:-443}:443"
+    depends_on: [web]
+
+  # solo redirige (no habla con web): sin depends_on
+  redireccion:
+    <<: *proxy
+    profiles: [redireccion]
+    ports:
+      - "${IP_SERVICIO:+${IP_SERVICIO}:}${PUERTO_REDIRECCION_1:-8443}:8443"
+      - "${IP_SERVICIO:+${IP_SERVICIO}:}${PUERTO_REDIRECCION_2:-8444}:8444"
+
+volumes:
+  datos:

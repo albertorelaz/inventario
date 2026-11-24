@@ -1,0 +1,392 @@
+"""
+Pruebas de seguridad de las páginas, con los grupos que prepara `prepara_grupos`:
+- cada página de cada modelo (lista, exportar, ficha, historial, alta, edición y borrado) pide entrar y el permiso que
+  le toca: «Solo lectura» ve todo el inventario y no cambia nada; «Uso diario» cambia lo suyo; Ajustes y Campos
+  personalizados son solo de administración; una cuenta sin grupo no ve nada, tampoco en Inicio ni en la búsqueda;
+- ninguna dirección de la aplicación se queda sin clasificar aquí: una página nueva tiene que decir quién la ve;
+- los formularios piden el token CSRF y «volver» / «next» no llevan a otra web;
+- las cabeceras de seguridad.
+"""
+import io
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
+from django.core.management import call_command
+from django.test import Client
+from django.urls import URLPattern, URLResolver, get_resolver, reverse
+
+from conexiones.models import Enlace, MacVista
+from licencias.models import AsignacionLicencia
+from descubrimiento.models import EquipoDescubierto
+from maquinas.models import Acceso, Fabricante, Maquina
+from red.models import PuertoAbierto
+
+from .ficha import permiso, url_de
+from .management.commands.prepara_grupos import INVENTARIO
+from .models import Ajustes, CampoPersonalizado
+from .pruebas import PruebaWeb
+from .rutas import PAGINAS
+
+SOLO_ADMINISTRACION = {'nucleo.campopersonalizado'}
+# lo que «Uso diario» hace con lo que no es de INVENTARIO: los equipos descubiertos los revisa, sin añadirlos ni
+# borrarlos
+REVISA = {'descubrimiento.equipodescubierto': {'change'}}
+# lo que se puede abrir sin entrar
+PUBLICAS = {'login', 'primer_acceso', 'logout', 'nucleo:logo'}
+# las demás direcciones que no son de rutas(): quién las ve (todas piden entrar)
+#   'todos': cualquiera que haya entrado (lo que enseñan va filtrado por sus permisos)
+#   'inventario': lo de ver el inventario (las IPs para el escáner, las máquinas para Virtualización, las aplicaciones
+#   para su mapa); aquí solo se comprueba que una cuenta sin grupo no entra y los dos grupos sí (el permiso
+#   concreto de cada una lo prueban sus propios tests)   'importar': quien puede dar de alta alguna tabla que se
+#   importa («Uso diario» sí; «Solo lectura» no)   'post': solo POST, con su permiso
+#   'revisa': «Uso diario» sí, «Solo lectura» no (revisar los equipos descubiertos; lo demás, en sus tests)
+OTRAS = {
+    'inicio': 'todos', 'buscar': 'todos', 'nucleo:registro': 'todos', 'nucleo:registro_exportar': 'todos',
+    'nucleo:registro_notas': 'todos', 'password_change': 'todos',
+    'password_change_done': 'todos',
+    'escaner:escaner': 'inventario', 'escaner:conflictos': 'inventario', 'escaner:segmento_avisos': 'inventario',
+    'escaner:segmento_conflictos': 'inventario', 'escaner:segmento_cambios': 'inventario',
+    'escaner:ip_historico': 'inventario', 'escaner:ip_avisos': 'inventario', 'red:segmento_ocupacion': 'inventario',
+    'escaner:historico_exportar': 'inventario', 'escaner:segmento_historico_exportar': 'inventario',
+    'escaner:ip_historico_exportar': 'inventario', 'escaner:avisos_exportar': 'inventario',
+    'escaner:segmento_avisos_exportar': 'inventario', 'escaner:ip_avisos_exportar': 'inventario',
+    'escaner:conflictos_revisados_exportar': 'inventario', 'escaner:ips_en_conflicto_exportar': 'inventario',
+    'escaner:cobertura_exportar': 'inventario',
+    'maquinas:virtualizacion': 'inventario', 'aplicaciones:mapa': 'inventario',
+    'ubicaciones:ubicacion_dentro_de': 'inventario',
+    'importacion:inicio': 'importar', 'importacion:plantillas': 'importar', 'importacion:plantilla': 'importar',
+    'importacion:plantilla_csv': 'importar', 'importacion:revision': 'importar', 'importacion:errores': 'importar',
+    'importacion:lista': 'importar', 'importacion:exportar': 'importar',
+    'importacion:subir': 'post', 'importacion:importar': 'post', 'importacion:descartar': 'post',
+    'importacion:ignorar': 'post', 'importacion:modo': 'post',
+    'escaner:aviso_revisar': 'post', 'escaner:avisos_revisar': 'post', 'escaner:conflicto_revisar': 'post',
+    'nucleo:nota_nueva': 'post', 'nucleo:ocultar_primeros_pasos': 'post', 'nucleo:ajustes': 'admin',
+    'nucleo:descargar_configuracion': 'admin', 'nucleo:cargar_configuracion': 'post', 'nucleo:comprobacion': 'admin',
+    'licencias:asignacionlicencia_liberar': 'post',
+    'descubrimiento:equipodescubierto_alta': 'revisa', 'descubrimiento:equipodescubierto_asociar': 'revisa',
+    'descubrimiento:equipodescubierto_ignorar': 'revisa', 'descubrimiento:equipodescubierto_pendiente': 'post',
+    'descubrimiento:perfilacceso_probar': 'admin',
+}
+VISTAS = ('lista', 'exportar', None, 'historial', 'historial_exportar', 'notas_exportar', 'nuevo', 'editar', 'borrar')
+ACCION = {'lista': 'view', 'exportar': 'view', None: 'view', 'historial': 'view', 'historial_exportar': 'view',
+          'notas_exportar': 'view', 'nuevo': 'add', 'editar': 'change', 'borrar': 'delete'}
+
+
+def direcciones(patrones=None, ns=None):
+    """(nombre con su espacio de nombres, patrón) de todas las direcciones con nombre, salvo las del admin de Django."""
+    for p in get_resolver().url_patterns if patrones is None else patrones:
+        if isinstance(p, URLResolver):
+            if p.namespace != 'admin':
+                yield from direcciones(p.url_patterns, (f'{ns}:{p.namespace}' if ns else p.namespace) or ns)
+        elif isinstance(p, URLPattern) and p.name:
+            yield (f'{ns}:{p.name}' if ns else p.name), p
+
+
+class ConGrupos(PruebaWeb):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        d = cls.d
+        # un objeto de cada tabla con páginas (los datos de ejemplo no traen de estas)
+        Acceso.objects.create(maquina=d.pc, tipo='web', direccion='https://oficinapc042.example.org')
+        PuertoAbierto.objects.create(ip=d.ip_pc, puerto=22, servicio='ssh')
+        CampoPersonalizado.objects.create(tabla='maquinas.Maquina', nombre='Extensión')
+        MacVista.objects.create(switch=d.esxi, mac=d.mac_vm.direccion, vlan=10)
+        Enlace.objects.create(equipo_a=d.esxi, puerto_a=d.puerto_esxi, equipo_b=d.pc, medio='cobre')
+        cls.descubierto = EquipoDescubierto.objects.create(mac='00:00:5e:00:53:01', ip=d.ip_revisar,
+                                                           fuente='escaner')
+        call_command('prepara_grupos', stdout=io.StringIO())
+        usuarios = get_user_model().objects
+        cls.lectura = usuarios.create_user('lectura', '', None)
+        cls.lectura.groups.add(Group.objects.get(name='Solo lectura'))
+        cls.diario = usuarios.create_user('diario', '', None)
+        cls.diario.groups.add(Group.objects.get(name='Uso diario'))
+        cls.nadie = usuarios.create_user('nadie', '', None)
+
+    def como(self, usuario):
+        self.client.logout()
+        if usuario is not None:
+            self.client.force_login(usuario)
+
+
+class PermisosDeCadaPagina(ConGrupos):
+    def puede(self, usuario, etiqueta, accion):
+        """Lo que dice el reparto de permisos (la cabecera de prepara_grupos), escrito aquí a mano."""
+        if usuario is self.nadie:
+            return False
+        ver = accion == 'view' and etiqueta not in SOLO_ADMINISTRACION
+        return ver or (usuario is self.diario and (etiqueta in INVENTARIO or accion in REVISA.get(etiqueta, ())))
+
+    def test_paginas_de_cada_modelo(self):
+        Ajustes.objects.update_or_create(pk=1, defaults={'usa_vrf': True})   # sin «Usa VRF», las de VRF dan 404
+        get_resolver().url_patterns                     # registra las páginas
+        for modelo in PAGINAS:
+            obj = modelo.objects.order_by('pk').first()
+            self.assertIsNotNone(obj, f'Falta un {modelo.__name__} en los datos de la prueba')
+            etiqueta = modelo._meta.label_lower
+            for vista in VISTAS:
+                url = url_de(modelo, vista, *([] if vista in ('lista', 'exportar', 'nuevo') else [obj.pk]))
+                if url is None:
+                    continue                # sin esa página (puertos abiertos y equipos descubiertos: sin alta a mano)
+                with self.subTest(url=url):
+                    self.como(None)
+                    r = self.client.get(url)
+                    self.assertEqual(r.status_code, 302)
+                    self.assertTrue(r['Location'].startswith(reverse('login')))
+                    for usuario in (self.nadie, self.lectura, self.diario):
+                        self.como(usuario)
+                        puede = self.puede(usuario, etiqueta, ACCION[vista])
+                        if puede and vista == 'exportar':
+                            continue            # que exporte bien lo prueban las de importacion
+                        self.assertEqual(self.client.get(url).status_code, 200 if puede else 403, f'{usuario}: {url}')
+                    if ACCION[vista] != 'view':
+                        # y lo que no puede no lo hace por POST
+                        self.como(self.lectura)
+                        self.assertEqual(self.client.post(url, {}).status_code, 403)
+        self.assertTrue(Fabricante.objects.exists() and Maquina.objects.exists())     # nada se borró
+
+    def test_ninguna_direccion_sin_clasificar(self):
+        de_modelos = {f'{m._meta.app_label}:{m._meta.model_name}' + (f'_{v}' if v else '') for m in PAGINAS
+                      for v in VISTAS}
+        sin_clasificar = [n for n, _ in direcciones() if n not in de_modelos | PUBLICAS | set(OTRAS)]
+        self.assertEqual(sin_clasificar, [], 'Página nueva: di en OTRAS quién la ve (y que lo compruebe)')
+
+    def test_todas_piden_entrar(self):
+        self.como(None)
+        for nombre, patron in direcciones():
+            if nombre in PUBLICAS:
+                continue
+            url = reverse(nombre, kwargs={k: 'vdi' if k == 'clave' else 1 for k in patron.pattern.converters})
+            with self.subTest(url=url):
+                for r in (self.client.get(url), self.client.post(url, {})):
+                    if r.status_code != 405:                    # solo POST, o solo GET
+                        self.assertIn(r.status_code, (302, 403), url)
+                        if r.status_code == 302:
+                            self.assertTrue(r['Location'].startswith(reverse('login')), url)
+
+    def test_las_demas_paginas(self):
+        d = self.d
+        args = {'escaner:segmento_avisos': [d.segmento.pk], 'escaner:segmento_conflictos': [d.segmento.pk],
+                'escaner:segmento_cambios': [d.segmento.pk], 'escaner:ip_historico': [d.ip_pc.pk],
+                'escaner:ip_avisos': [d.ip_pc.pk], 'red:segmento_ocupacion': [d.segmento.pk],
+                'escaner:segmento_historico_exportar': [d.segmento.pk], 'escaner:ip_historico_exportar': [d.ip_pc.pk],
+                'escaner:segmento_avisos_exportar': [d.segmento.pk], 'escaner:ip_avisos_exportar': [d.ip_pc.pk],
+                'importacion:plantilla': ['categoria-vdi'], 'importacion:plantilla_csv': ['categoria-vdi'],
+                'importacion:revision': [1],
+                'importacion:errores': [1], 'descubrimiento:perfilacceso_probar': [d.perfil.pk],
+                **{f'descubrimiento:equipodescubierto_{a}': [self.descubierto.pk]
+                   for a in ('alta', 'asociar', 'ignorar')}}
+        for nombre, quien in OTRAS.items():
+            if quien == 'post':
+                continue
+            url = reverse(nombre, args=args.get(nombre, []))
+            for usuario in (self.nadie, self.lectura, self.diario):
+                with self.subTest(url=url, usuario=usuario.username):
+                    self.como(usuario)
+                    puede = (quien == 'todos' or (quien == 'inventario' and usuario is not self.nadie)
+                             or (quien in ('importar', 'revisa') and usuario is self.diario))
+                    esperado = 200 if puede else 403
+                    if puede and nombre in ('importacion:revision', 'importacion:errores'):
+                        esperado = 404              # entra, pero esa importación no es suya (no hay ninguna)
+                    self.assertEqual(self.client.get(url).status_code, esperado)
+
+    def test_lo_que_va_por_post(self):
+        d = self.d
+        self.como(self.lectura)
+        # (dirección, datos, lo que responde a un GET)
+        for url, datos, get in ((reverse('escaner:aviso_revisar', args=[d.aviso.pk]), {}, 405),
+                                (reverse('escaner:avisos_revisar'), {}, 405),
+                                (reverse('escaner:conflicto_revisar'), {'ip': '10.20.0.200'}, 405),
+                                (reverse('nucleo:nota_nueva'), {'tipo_objeto': 1, 'id_objeto': d.pc.pk, 'texto': 'x'}, 403),
+                                (reverse('nucleo:ocultar_primeros_pasos'), {}, 405),
+                                (reverse('nucleo:cargar_configuracion'), {}, 405),
+                                (reverse('importacion:subir'), {}, 403),
+                                (reverse('importacion:ignorar', args=[1]), {'hoja': 'VDI'}, 403),
+                                (reverse('importacion:modo', args=[1]), {'modo': 'sobrescribir'}, 403),
+                                (reverse('licencias:asignacionlicencia_liberar',
+                                         args=[AsignacionLicencia.objects.order_by('pk').first().pk]), {}, 403),
+                                (reverse('descubrimiento:equipodescubierto_pendiente', args=[self.descubierto.pk]), {},
+                                 403)):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.post(url, datos).status_code, 403)
+                self.assertEqual(self.client.get(url).status_code, get)
+        d.aviso.refresh_from_db()
+        self.assertIsNone(d.aviso.revisado)
+
+    def test_ajustes_y_campos_personalizados_solo_de_administracion(self):
+        campo = CampoPersonalizado.objects.get()
+        urls = [reverse('nucleo:ajustes'), url_de(CampoPersonalizado, 'lista'), url_de(CampoPersonalizado, 'exportar'),
+                campo.get_absolute_url(), url_de(CampoPersonalizado, 'historial', campo.pk)]
+        for usuario in (self.lectura, self.diario):
+            self.como(usuario)
+            for url in urls:
+                with self.subTest(usuario=usuario.username, url=url):
+                    self.assertEqual(self.client.get(url).status_code, 403)
+        # ni en la tarjeta «Relacionado» de su categoría
+        self.como(self.lectura)
+        textos = [r['texto'] for r in self.abre(self.d.categorias['Servidor'].get_absolute_url()).context['relacionados']]
+        self.assertFalse(any('personalizados' in t.lower() for t in textos), textos)
+        self.como(self.admin)
+        for url in urls:
+            self.abre(url)
+
+
+class GruposSinLoQueYaNoExiste(PruebaWeb):
+    def test_los_permisos_de_una_tabla_quitada_no_se_dan(self):
+        """Lo de una tabla que quitó una migración se queda en la base hasta remove_stale_contenttypes: prepara_grupos
+        no lo da, y cuenta lo mismo que en una instalación nueva."""
+        from django.contrib.contenttypes.models import ContentType
+        call_command('prepara_grupos', stdout=io.StringIO())
+        antes = {g.name: set(g.permissions.values_list('pk', flat=True)) for g in Group.objects.all()}
+        vieja = ContentType.objects.create(app_label='maquinas', model='rolquitado')
+        Permission.objects.create(content_type=vieja, codename='view_rolquitado', name='Can view rol quitado')
+        salida = io.StringIO()
+        call_command('prepara_grupos', stdout=salida)
+        self.assertEqual({g.name: set(g.permissions.values_list('pk', flat=True)) for g in Group.objects.all()}, antes)
+        self.assertIn(f'"Solo lectura" ({len(antes["Solo lectura"])} permisos)', salida.getvalue())
+
+
+class SinPermisosNoSeVe(ConGrupos):
+    def test_inicio(self):
+        d = self.d
+        self.como(self.lectura)
+        html = self.abre('/').content.decode()
+        for trozo in (d.segmento.descripcion, 'Direcciones IP por estado', 'Equipos físicos', 'Licencias por renovar'):
+            self.assertIn(trozo, html)
+        self.assertNotIn('empty-title', html)
+        self.como(self.nadie)
+        html = self.abre('/').content.decode()
+        for trozo in (d.segmento.descripcion, '10.20.0.0/23', 'Direcciones IP por estado', 'Equipos físicos',
+                      'Pendientes', 'Licencias por renovar', 'Últimos cambios en IPs'):
+            self.assertNotIn(trozo, html)
+        # pero no le sale la página en blanco: se le dice por qué y qué hacer
+        self.assertIn('Esta cuenta todavía no tiene permisos', html)
+        self.assertIn('«Solo lectura»', html)
+        # con solo las máquinas, solo sus tarjetas
+        solo_maquinas = get_user_model().objects.create_user('maquinas', '', None)
+        solo_maquinas.user_permissions.add(Permission.objects.get(codename='view_maquina'))
+        self.como(solo_maquinas)
+        html = self.abre('/').content.decode()
+        self.assertIn('Equipos físicos', html)
+        self.assertNotIn(d.segmento.descripcion, html)
+        self.assertNotIn('Pendientes', html)
+        self.assertNotIn('empty-title', html)
+        # con permisos, pero de nada que resuma Inicio: lo suyo está en el menú
+        solo_aplicaciones = get_user_model().objects.create_user('aplicaciones', '', None)
+        solo_aplicaciones.user_permissions.add(Permission.objects.get(codename='view_aplicacion'))
+        self.como(solo_aplicaciones)
+        html = self.abre('/').content.decode()
+        self.assertIn('Aquí no hay nada que esta cuenta pueda ver', html)
+        self.assertNotIn('Esta cuenta todavía no tiene permisos', html)
+
+    def test_busqueda(self):
+        solo_maquinas = get_user_model().objects.create_user('maquinas', '', None)
+        solo_maquinas.user_permissions.add(Permission.objects.get(codename='view_maquina'))
+        self.como(solo_maquinas)
+        r = self.abre(reverse('buscar') + '?q=oficinapc042')
+        self.assertEqual([g['titulo'] for g in r.context['grupos']], ['Máquinas'])
+        # una IP exacta va a su ficha solo si se pueden ver las IPs
+        self.assertEqual(self.client.get(reverse('buscar') + '?q=10.20.0.145').status_code, 200)
+        self.como(self.nadie)
+        for q in ('oficinapc042', '10.20.0.145', '02:aa:bb:cc:dd:01', 'web.example.org', 'Pruebas'):
+            with self.subTest(q=q):
+                self.assertEqual(self.abre(reverse('buscar') + f'?q={q}').context['grupos'], [])
+        self.como(self.lectura)
+        self.assertRedirects(self.client.get(reverse('buscar') + '?q=10.20.0.145'), self.d.ip_vm.get_absolute_url())
+
+    def test_registro_de_cambios(self):
+        self.como(self.nadie)
+        r = self.abre(reverse('nucleo:registro') + '?dias=3650')
+        self.assertEqual((r.context['filas'], r.context['tipos']), ([], []))
+
+
+class Formularios(ConGrupos):
+    def test_piden_el_token_csrf(self):
+        d = self.d
+        cliente = Client(enforce_csrf_checks=True)
+        cliente.force_login(self.admin)
+        for url, datos in ((url_de(Fabricante, 'nuevo'), {'nombre': 'Sin token'}),
+                           (url_de(Fabricante, 'borrar', d.dell.pk), {}),
+                           (reverse('nucleo:nota_nueva'), {'tipo_objeto': 1, 'id_objeto': d.pc.pk, 'texto': 'x'}),
+                           (reverse('nucleo:ajustes'), {'nombre': 'Sin token'}),
+                           (reverse('escaner:aviso_revisar', args=[d.aviso.pk]), {}),
+                           (reverse('nucleo:ocultar_primeros_pasos'), {}),
+                           (reverse('importacion:subir'), {}), (reverse('logout'), {})):
+            with self.subTest(url=url):
+                self.assertEqual(cliente.post(url, datos).status_code, 403)
+        self.assertFalse(Fabricante.objects.filter(nombre='Sin token').exists())
+        self.assertTrue(Fabricante.objects.filter(pk=d.dell.pk).exists())
+        # ninguna vista se salta la comprobación
+        for nombre, patron in direcciones():
+            self.assertFalse(getattr(patron.callback, 'csrf_exempt', False), nombre)
+
+    def test_volver_y_next_no_llevan_a_otra_web(self):
+        d = self.d
+        malos = ('https://otra-web.example.com/', '//otra-web.example.com/', '/\\otra-web.example.com/',
+                 'javascript:alert(1)', 'https:otra-web.example.com')
+        for n, destino in enumerate(malos):
+            with self.subTest(destino=destino):
+                # al borrar
+                fabricante = Fabricante.objects.create(nombre=f'Borrable {n}')
+                r = self.client.post(url_de(Fabricante, 'borrar', fabricante.pk), {'volver': destino})
+                self.assertRedirects(r, url_de(Fabricante, 'lista'))
+                # y «Cancelar» tampoco (el campo oculto lo lleva tal cual, pero se vuelve a comprobar al enviarlo)
+                html = self.abre(url_de(Fabricante, 'borrar', d.dell.pk) + '?volver=' + destino).content.decode()
+                self.assertIn(f'<a href="{d.dell.get_absolute_url()}" class="btn">Cancelar</a>', html)
+                # al marcar un aviso como revisado
+                r = self.client.post(reverse('escaner:aviso_revisar', args=[d.aviso.pk]), {'next': destino})
+                self.assertRedirects(r, reverse('escaner:escaner'))
+        # al entrar
+        get_user_model().objects.create_user('pepa', '', 'una-clave-de-prueba-larga')
+        self.client.logout()
+        for destino in malos:
+            with self.subTest(entrar=destino):
+                r = self.client.post(reverse('login') + f'?next={destino}',
+                                     {'username': 'pepa', 'password': 'una-clave-de-prueba-larga', 'next': destino})
+                self.assertRedirects(r, '/', fetch_redirect_response=False)
+                self.client.logout()
+
+
+class Cabeceras(PruebaWeb):
+    def test_cabeceras_de_seguridad(self):
+        r = self.abre('/')
+        self.assertEqual(r['X-Frame-Options'], 'DENY')
+        self.assertEqual(r['X-Content-Type-Options'], 'nosniff')
+        self.assertEqual(r['Referrer-Policy'], 'same-origin')
+        self.assertEqual(r['Cross-Origin-Opener-Policy'], 'same-origin')
+
+    def test_un_caracter_nulo_en_la_direccion(self):
+        """Un %00 en un parámetro: 400, también para «Solo lectura» (PostgreSQL no admite textos con él: los filtros
+        que lo llevaban hasta la base daban un 500). Sin él, la página como siempre."""
+        self.client.force_login(self.usuario_con_grupo('Solo lectura'))
+        for url in (reverse('nucleo:registro_exportar') + '?autor=%00&formato=csv',
+                    reverse('nucleo:registro') + '?autor=a%00b', reverse('escaner:avisos_exportar') + '?tipo=%00',
+                    reverse('maquinas:maquina_lista') + '?categoria_nombre=%00', reverse('buscar') + '?q%00=x'):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 400)
+        self.assertEqual(self.client.get(reverse('nucleo:registro_exportar') + '?autor=&formato=csv').status_code, 200)
+
+    def test_un_caracter_nulo_en_lo_enviado(self):
+        """También en lo que se envía (POST), que una página guarda sin pasar por un formulario: las cabeceras que se
+        marcan «ignorar» en la revisión de una importación y las MACs de un conflicto revisado daban un 500. Sin él,
+        como siempre."""
+        from escaner.models import ConflictoRevisado
+        self.client.force_login(self.usuario_con_grupo('Uso diario'))
+        for url, datos in ((reverse('importacion:ignorar', args=[1]), {'hoja': 'Puertos\x00', 'ignorar': ['x\x00']}),
+                           (reverse('escaner:conflicto_revisar'), {'ip': '192.0.2.5', 'macs': 'a\x00b'}),
+                           (reverse('escaner:conflicto_revisar'), {'ip': '192.0.2.5', 'ma\x00cs': 'ab'})):
+            with self.subTest(url=url, datos=datos):
+                self.assertEqual(self.client.post(url, datos).status_code, 400)
+        self.assertFalse(ConflictoRevisado.objects.exists())
+        r = self.client.post(reverse('escaner:conflicto_revisar'), {'ip': '192.0.2.5', 'macs': '02:00:00:00:00:01'})
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(ConflictoRevisado.objects.filter(ip='192.0.2.5').exists())
+
+    def test_cookie_de_sesion(self):
+        from django.conf import settings
+        self.client.logout()
+        get_user_model().objects.create_user('pepa', '', 'una-clave-de-prueba-larga')
+        r = self.client.post(reverse('login'), {'username': 'pepa', 'password': 'una-clave-de-prueba-larga'})
+        cookie = r.cookies[settings.SESSION_COOKIE_NAME]
+        self.assertTrue(cookie['httponly'])                    # el JavaScript de la página no la lee
+        self.assertEqual(cookie['samesite'], 'Lax')

@@ -1,0 +1,133 @@
+# Bastionado del servidor del inventario: lo propio de cada organización. Se copia a /etc/bastionado/bastionado.conf
+# (root, permisos 600), se rellena allí y NO va a git. Lo leen aplica_bastionado.sh, comprueba_bastionado.sh y
+# deshace_bastionado.sh (docs/bastionado.md).
+#
+# Las direcciones de este ejemplo son de documentación (192.0.2.0/24, 198.51.100.0/24 y 203.0.113.0/24, RFC 5737):
+# no existen. Pon las de tu red. Listas separadas por espacios; una red es una IP o una IP/máscara (192.0.2.0/24).
+# Solo IPv4: el inventario no escanea IPv6 y el cortafuegos no deja pasar IPv6 (salvo lo justo del enlace local).
+
+# ---------------------------------------------------------------------------------------------------- quién entra
+# Red(es) de administración: las únicas desde las que se entra por SSH y se puede hacer ping al servidor.
+RED_ADMIN="192.0.2.16/28"
+# Redes de las personas que usan la web (HTTPS 443 y el 80, que solo redirige a https). Vacío: cualquiera (entonces
+# lo limita solo el cortafuegos perimetral).
+REDES_USUARIOS="192.0.2.0/24 198.51.100.0/24"
+# Los dos puertos más que solo mandan al 443 (perfil redireccion de compose.yaml): si o no. El día que se quite el
+# perfil, se pone «no» y se vuelve a lanzar aplica_bastionado.sh.
+PUERTOS_REDIRECCION="no"
+# Los puertos de la web se leen del .env del inventario (PUERTO_HTTP, PUERTO_HTTPS, PUERTO_REDIRECCION_1 y
+# PUERTO_REDIRECCION_2; 80, 443, 8443 y 8444 si no los dice). Otros puertos de la web, por ejemplo los de una segunda
+# instalación en el mismo servidor («9080 9443»): docs/bastionado.md, «Una segunda instalación».
+PUERTOS_WEB_EXTRA=""
+# Monitorización (puede hacer ping al servidor). Vacío: nadie más que la administración.
+RED_MONITORIZACION=""
+# Puerto de SSH del servidor.
+PUERTO_SSH=22
+# Lo que tiene que entrar además, «protocolo:red:puerto»: por ejemplo el agente de monitorización desde su servidor
+# («tcp:192.0.2.70:10050» para Zabbix, «tcp:192.0.2.70:9100» para node_exporter). Vacío: nada más.
+ENTRADA_EXTRA=""
+
+# ------------------------------------------------------------------------------------- a qué llega el inventario
+# Rangos que escanea el inventario (los segmentos con «Escanear»): ping, puertos TCP y ARP. Es lo único a lo que el
+# escáner puede llegar; un segmento que se marque «Escanear» fuera de estos rangos se verá «sin respuesta».
+RANGOS_ESCANEO="198.51.100.0/24"
+# Puertos TCP que puede probar el escáner en esos rangos. Vacío: todos (el escaneo de puertos de Ajustes elige cuáles,
+# hasta 20.000). Si en Ajustes se fija una lista, puede ponerse aquí la misma: «22 80 135 443 445 3389 9100 1-1024».
+PUERTOS_ESCANEO=""
+# Equipos a los que se pregunta por SNMP (UDP 161, solo lectura): switches, routers... Vacío: los de RANGOS_ESCANEO.
+RANGOS_SNMP="198.51.100.0/26"
+# Puertos UDP del SNMP: el 161, y el de cualquier perfil de acceso que use otro.
+PUERTOS_SNMP="161"
+# El escáner, los paquetes y el registro solo los puede usar root (y _apt, los paquetes): un proceso de otro usuario
+# del servidor no llega a los equipos escaneados.
+
+# ----------------------------------------------------------------------------- servicios internos que se usan
+# Servidores DNS internos (el escáner lee los nombres por DNS inverso; Docker, los nombres de los equipos de «Probar»).
+# Para la IP de este servidor NO tienen que resolver nombres de internet (por DNS se puede sacar información):
+# comprueba_bastionado.sh da FALLO si resuelven www.debian.org. Ver docs/bastionado.md, «El DNS».
+SERVIDORES_DNS="192.0.2.53"
+# Servidores NTP internos (la hora de los registros y de las copias).
+SERVIDORES_NTP="192.0.2.123"
+# Syslog interno al que se manda una copia de todos los registros (los del sistema, auditd, sudo, SSH y los de los
+# contenedores). Vacío: no se manda (no recomendable). Protocolo tcp o udp.
+SERVIDOR_SYSLOG="192.0.2.60"
+SYSLOG_PROTOCOLO="tcp"
+SYSLOG_PUERTO=514
+# LDAP de solo lectura, si la aplicación lo usa algún día (hoy no lo usa): IPs y puertos (636 = LDAPS). Vacío: nada.
+SERVIDORES_LDAP=""
+PUERTOS_LDAP="636"
+# Relé de correo interno, si se quiere que el servidor (y la aplicación, si algún día manda correo) lo use. Vacío: nada.
+SERVIDORES_CORREO=""
+PUERTOS_CORREO="25"
+
+# ------------------------------------------------------------------------------------- actualizaciones sin internet
+# Paquetes de Debian: «replica» (una réplica interna de deb.debian.org y security.debian.org) o «proxy» (un proxy de
+# paquetes como apt-cacher-ng). Con «replica», sources.list.d/debian.sources apunta a las dos URLs de abajo. Mejor
+# «replica»: un proxy mal configurado trae lo que se le pida de cualquier sitio (docs/bastionado.md, capa 9).
+APT_MODO="replica"
+APT_REPLICA_URL="http://192.0.2.80/debian"
+APT_REPLICA_SEGURIDAD_URL="http://192.0.2.80/debian-security"
+# Con «proxy»: la URL del proxy (los orígenes de paquetes no se cambian).
+APT_PROXY_URL="http://192.0.2.80:3142"
+# IP:puerto a los que el cortafuegos deja ir para los paquetes (la réplica o el proxy).
+APT_DESTINOS="192.0.2.80:80"
+# Reinicio automático después de una actualización de seguridad que lo pida (si o no) y a qué hora.
+REINICIO_AUTOMATICO="no"
+HORA_REINICIO="03:30"
+
+# Imágenes de Docker: «carga» (se traen desde el puesto de administración con docker save y se cargan con
+# carga_imagenes.sh: el servidor no las descarga nunca) o «registro» (un registro interno de imágenes, en
+# REGISTRO_DESTINOS; las imágenes del .env apuntan a él).
+IMAGENES="carga"
+REGISTRO_DESTINOS=""
+
+# --------------------------------------------------------------------------------------------- copias de la base
+# El servidor que recoge las copias cifradas (por SSH, solo lectura y solo esa carpeta). El servidor del inventario
+# no tiene credenciales para llevarlas a ningún sitio: las recoge el de copias. Vacío: nadie las recoge (no
+# recomendable: si se pierde el disco, se pierden con él).
+RECOGIDA_IP=""
+# La clave pública SSH del servidor de copias (una línea: «ssh-ed25519 AAAA... comentario»).
+RECOGIDA_CLAVE=""
+# Días de copias que se dejan para recoger.
+RECOGIDA_DIAS=7
+
+# ----------------------------------------------------------------------------------------- cuentas y servidor
+# Grupo de las personas que administran el servidor: las únicas que entran por SSH (con clave, nunca contraseña) y que
+# usan sudo (con su contraseña). «sudo» es el de Debian; si es otro, aplica_bastionado.sh le da sudo con contraseña.
+GRUPO_ADMIN="sudo"
+# Minutos para confirmar el cortafuegos y el SSH nuevos desde una sesión SSH nueva; si no se confirma, vuelven solos
+# a como estaban (para no quedarse fuera).
+MINUTOS_CONFIRMAR=5
+# La carpeta del inventario.
+INVENTARIO_DIR="/srv/inventario"
+# Si el servidor coge su IP por DHCP (si o no). Lo normal en un servidor es que no.
+USA_DHCP="no"
+# Guarda de capa 2 (si o no): lo que sale por cada tarjeta del servidor, también lo que fabrica a mano el contenedor
+# descubrimiento (que puede, con NET_RAW, y no pasa por el resto del cortafuegos), solo con la MAC y la IP de la
+# tarjeta y solo a las redes de este fichero. Necesita núcleo 5.16 y nftables 1.0.1 o más nuevos (Debian 12 y 13).
+GUARDA_L2="si"
+# Las tarjetas que guarda. Vacío: todas las que tienen IPv4, salvo las de Docker.
+TARJETAS=""
+
+# ------------------------------------------------------------------------------------------ Docker y contenedores
+# Las redes internas de Docker (las de docker/servidor/daemon.json).
+DOCKER_BIP="10.254.255.1/24"
+DOCKER_REDES="10.254.0.0/16"
+# Las redes fijas de los contenedores del inventario, en una /24 dentro de DOCKER_REDES: «frontal» (la .0/25: el proxy
+# en la .11 y la redirección en la .12) y «datos» (la .128/25: la base en la .130). Ninguno de los tres sale a ningún
+# sitio; la web, en las dos (.64 a .127 y .192 a .254), es la única con salida.
+RED_CONTENEDORES="10.254.250.0/24"
+# Memoria máxima de cada contenedor.
+MEMORIA_DB="2g"
+MEMORIA_WEB="2g"
+MEMORIA_DESCUBRIMIENTO="1g"
+MEMORIA_PROXY="256m"
+
+# ----------------------------------------------------------------------------------------------- lo que falte
+# Salidas que la organización necesite y no estén arriba, «protocolo:red:puerto» (protocolo tcp o udp; el puerto, uno
+# o un rango 5000-5010). Del propio servidor (y del contenedor descubrimiento):
+SALIDA_EXTRA_SERVIDOR=""
+# De la web (los demás contenedores no salen a ningún sitio):
+SALIDA_EXTRA_WEB=""
+# Para comprueba_bastionado.sh: IPs de internet con las que se prueba que no hay salida (HTTPS y DNS).
+PRUEBAS_INTERNET="1.1.1.1 8.8.8.8 9.9.9.9"

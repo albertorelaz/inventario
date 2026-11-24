@@ -1,0 +1,87 @@
+# Permisos y cuentas
+
+Cada persona entra con su cuenta. Lo que puede hacer lo decide su grupo de permisos o, si es superusuario, puede
+hacerlo todo.
+
+## La primera cuenta
+
+Mientras no existe ninguna cuenta, la página de entrar ofrece **Crear la cuenta de administrador**, solo desde las IPs
+de `INVENTARIO_PRIMER_ACCESO` (el PC del administrador). Esa cuenta es superusuario. En cuanto existe, la opción
+desaparece. También se puede crear por consola, en el servidor:
+
+```
+sudo docker compose exec web python manage.py createsuperuser
+```
+
+Más en [Instalar](instalar.md#1-la-primera-cuenta).
+
+## Los grupos
+
+La instalación crea dos grupos (y los pone al día en cada actualización, con `manage.py prepara_grupos`):
+
+| | Solo lectura | Uso diario | Superusuario |
+|---|---|---|---|
+| Ver todo el inventario, exportar y el registro de cambios | Sí | Sí | Sí |
+| Máquinas, MACs y direcciones IP: añadir, cambiar y borrar | — | Sí | Sí |
+| Personas, departamentos y asignaciones a máquinas | — | Sí | Sí |
+| Aplicaciones y sus despliegues, el software instalado en cada máquina, licencias y sus asignaciones, certificados y periféricos | — | Sí | Sí |
+| Puertos de red de cada equipo (switch, router, firewall...) y los enlaces (cables) entre equipos | — | Sí | Sí |
+| Marcar avisos y conflictos del escáner como revisados | — | Sí | Sí |
+| Equipos descubiertos: revisarlos (darlos de alta, asociarlos o ignorarlos), corregir lo detectado e importar resultados de escaneo (no se añaden a mano; borrarlos, solo la administración) | — | Sí | Sí |
+| Añadir notas en el historial | — | Sí | Sí |
+| Accesos de las máquinas y puertos abiertos | — | — | Sí |
+| MACs vistas en los puertos de los switches (las rellenan el SNMP y las plantillas) | — | — | Sí |
+| Perfiles de acceso (cómo se lee cada equipo por SNMP): añadir, cambiar, borrar y probar | — | — | Sí |
+| Segmentos, rangos y VRF | — | — | Sí |
+| Catálogos: categorías de máquina, fabricantes, proveedores, modelos, clústeres, sedes, ubicaciones, etiquetas y roles | — | — | Sí |
+| Campos personalizados y Ajustes | — | — | Sí |
+| Cuentas de usuario | — | — | Sí |
+
+El aviso del software sin soporte del fabricante en la ficha de una máquina (el que lleva más tiempo sin soporte,
+primero) solo sale a quien puede ver el catálogo del software: los dos grupos y los superusuarios.
+
+Los perfiles de acceso los ven los dos grupos, pero sus comunidades y claves no las enseña ninguna página: solo se
+escriben (ver [SNMP](snmp.md#perfiles-de-acceso)).
+
+**Importar** lo puede hacer quien puede dar de alta algo del inventario (no hace falta la marca «Es staff»), y cada
+fila comprueba los permisos de quien importa: dar de alta lo nuevo y cambiar lo que cambia (en «Altas y cambios»).
+Alguien de «Uso diario» puede importar máquinas, pero no segmentos, y le da error una fila que crearía un fabricante
+o un proveedor nuevos, un acceso (lo que se escribe en «URL de la aplicación» o «URL de gestión») o un software que
+no está en el catálogo (en la plantilla del software de cada máquina). «Solo lectura» no importa nada.
+
+Los grupos se pueden cambiar en Administración → Usuarios y permisos → Grupos, o crear otros, pero cada actualización
+vuelve a dejar «Solo lectura» y «Uso diario» como están aquí. Si quieres otra combinación, crea un grupo con otro
+nombre.
+
+## Crear una cuenta
+
+Administración → Usuarios y permisos → Usuarios → Añadir usuario:
+
+1. El usuario (por ejemplo `nombre.apellido`) y una contraseña provisional. La contraseña tiene que tener al menos 10
+   caracteres, no ser solo números, ni muy común, ni parecida al usuario.
+2. Guarda. En la página siguiente, el nombre y el correo, y en **Grupos**, uno: «Solo lectura» o «Uso diario».
+3. Las marcas:
+   - **Activo**: puede entrar. Para quitar el acceso a alguien que se va, desmárcala en vez de borrar la cuenta: su
+     nombre sigue saliendo en el historial.
+   - **Es staff**: puede entrar en Administración → Usuarios y permisos (donde, sin más permisos, no puede cambiar
+     nada). Para importar no hace falta: basta con poder dar de alta lo que se importa.
+   - **Es superusuario**: puede hacerlo todo, también crear cuentas y cambiar los Ajustes. Dásela a pocas personas.
+
+Cada persona cambia su contraseña en el menú de su nombre, arriba a la derecha: **Cambiar mi contraseña**. La sesión
+dura 12 horas.
+
+### La cuenta de cada persona
+
+En la ficha de una persona, **Cuenta en el inventario** es su cuenta para entrar en la aplicación. Se enlaza sola
+cuando el usuario de la cuenta es el login de la persona (sin mirar mayúsculas): al dar de alta la persona o cambiarle
+el login, y al crear la cuenta o cambiarle el usuario. Si hay dos cuentas cuyo usuario solo cambia en mayúsculas, no se
+enlaza ninguna. Solo la cambia a mano quien puede cambiar cuentas (los superusuarios): a los demás no les sale en el
+formulario, pero la ven en la ficha. Si la quitas a mano, no se vuelve a enlazar sola mientras no cambien el login ni
+el usuario.
+
+## Quién ve qué en el menú
+
+Cada opción del menú sale solo si la cuenta puede ver esa página. Importar CSV o Excel sale a quien puede dar de alta
+algo del inventario; Usuarios y permisos, a quien tiene «Es staff»; Campos personalizados y Ajustes, a quien puede
+cambiarlos. La lista de
+[Primeros pasos](primeros-pasos.md) de Inicio solo la ve quien puede cambiar los Ajustes.

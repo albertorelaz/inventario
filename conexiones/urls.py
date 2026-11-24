@@ -1,0 +1,14 @@
+from nucleo.rutas import rutas
+
+from . import filtros, formularios, tablas, vistas
+from .models import Enlace, MacVista, PuertoRed
+
+app_name = 'conexiones'
+
+urlpatterns = [
+    *rutas(PuertoRed, tablas.PuertoRedTabla, filtros.PuertoRedFiltro, formularios.PuertoRedFormulario,
+           ficha=vistas.PuertoRedFicha, lista=vistas.PuertoRedLista),
+    *rutas(MacVista, tablas.MacVistaTabla, filtros.MacVistaFiltro, formularios.MacVistaFormulario,
+           ficha=vistas.MacVistaFicha, lista=vistas.MacVistaLista),
+    *rutas(Enlace, tablas.EnlaceTabla, filtros.EnlaceFiltro, formularios.EnlaceFormulario, ficha=vistas.EnlaceFicha),
+]

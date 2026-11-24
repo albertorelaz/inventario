@@ -1,0 +1,2 @@
+Sistema de uso restringido al personal autorizado.
+Los accesos y las acciones que se hacen en él quedan registrados.

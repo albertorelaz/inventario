@@ -1,0 +1,26 @@
+{% load inventario %}
+<div class="list-group list-group-flush">
+  {% for a in avisos %}
+    <div class="list-group-item">
+      <div class="d-flex gap-2 align-items-start">
+        <span class="badge bg-{{ a.color }}-lt" title="{{ a.get_tipo_display }}">{{ a.tipo }}</span>
+        <div class="flex-fill">
+          <div>{{ a.texto }}</div>
+          <div class="text-secondary small mt-1">
+            {{ a.creado|date:"d/m/Y H:i" }} · {{ a.creado|hace }}
+            {% if a.ip %} · <a href="{% url 'buscar' %}?q={{ a.ip }}">ir a la IP</a>{% endif %}
+            {% if a.revisado %} · revisado por {{ a.revisado_por|default:"alguien" }} {{ a.revisado|hace }}{% endif %}
+          </div>
+        </div>
+        {% if not a.revisado and perms.escaner.change_aviso %}
+          <form method="post" action="{% url 'escaner:aviso_revisar' a.pk %}">
+            {% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button type="submit" class="btn btn-sm"><i class="ti ti-check" aria-hidden="true"></i> Revisado</button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+  {% empty %}
+    <div class="list-group-item text-secondary">{{ vacio|default:"No hay avisos sin revisar." }}</div>
+  {% endfor %}
+</div>

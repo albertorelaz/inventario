@@ -1,0 +1,64 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# lo que se genera o se descarga al instalar
+estaticos/
+vendor/
+# menos la lista de las librerías web de la imagen (docker/vendor: package.json y su lock, para Dependabot y
+# osv-scanner), que sí va al repositorio
+!docker/vendor/
+
+# secretos y copias: nunca al repositorio (también un .env.local o el .env de una copia de docker/servidor/)
+.env
+.env.*
+*.dump
+*.sql
+*.sql.gz
+# lo de cada organización para el bastionado del servidor (va en /etc/bastionado; la plantilla es
+# docker/servidor/bastionado/bastionado.conf.ejemplo)
+bastionado.conf
+
+# el certificado HTTPS y su clave (van en /srv/inventario/certs, fuera del código)
+certs/
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+# lo que genera la propia aplicación con datos de la organización, por si alguien lo guarda en esta carpeta: las copias
+# cifradas de la base (*.dump.gpg), la clave privada de las copias exportada y su llavero, sus carpetas en el servidor,
+# los Excel y CSV del inventario (exportaciones, inventario_global.xlsx) y otras bases o copias sueltas
+*.gpg
+*.asc
+*.kbx
+copias/
+clave-copias/
+*.xlsx
+*.xls
+*.csv
+*.sqlite3
+*.bak
+*.tar.gz
+*.zip
+# lo de cada servidor y las credenciales de cada uno
+compose.override.yaml
+id_rsa*
+id_ed25519*
+.pgpass
+.netrc
+
+# editores y sistema
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# pruebas y análisis (los genera el pipeline): también los informes de los exámenes de seguridad
+informes/
+.coverage
+coverage.xml
+htmlcov/
+.scannerwork/

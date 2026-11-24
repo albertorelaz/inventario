@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+{% load inventario %}
+
+{% block migas %}
+  {% if url_lista %}
+    <div class="page-pretitle"><a href="{{ url_lista }}" class="text-reset">{{ meta.verbose_name_plural|capfirst }}</a></div>
+  {% endif %}
+{% endblock %}
+
+{% block titulo %}{% icono_de object 'me-2' %}{{ object }} {% estado object %}{% endblock %}
+
+{% block acciones %}
+  {% if puede_editar and url_editar %}
+    <a href="{{ url_editar }}" class="btn"><i class="ti ti-edit" aria-hidden="true"></i> Editar</a>
+  {% endif %}
+  {% if puede_borrar and url_borrar %}
+    <a href="{{ url_borrar }}" class="btn btn-outline-danger"><i class="ti ti-trash" aria-hidden="true"></i> Borrar</a>
+  {% endif %}
+{% endblock %}
+
+{% block pestanas %}{% include 'nucleo/inc/pestanas.html' %}{% endblock %}
+
+{% block contenido %}
+<div class="row row-cards">
+  <div class="col-lg-6">
+    {% block izquierda %}
+      {% include 'nucleo/inc/datos.html' %}
+      {% if object.comentarios %}
+        <div class="card mb-3">
+          <div class="card-header"><h3 class="card-title">Comentarios</h3></div>
+          <div class="card-body inv-comentarios">{{ object.comentarios|linebreaks }}</div>
+        </div>
+      {% endif %}
+    {% endblock %}
+  </div>
+  <div class="col-lg-6">
+    {% block derecha %}{% endblock %}
+    {% include 'nucleo/inc/relacionados.html' %}
+  </div>
+</div>
+{% endblock %}

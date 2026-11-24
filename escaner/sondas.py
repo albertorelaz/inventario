@@ -1,0 +1,226 @@
+"""
+Sondas de red del escáner. No tocan la base de datos: solo preguntan a la red y devuelven quién ha respondido.
+
+- arp(): barrido ARP de un segmento del mismo cable (lo más fiable: no lo bloquea ningún firewall y da la MAC).
+- ping(): ICMP con fping, para redes enrutadas.
+- puertos(): conexión TCP; cuenta como viva si algún puerto acepta la conexión.
+- nombres_dns(): el nombre de cada IP por DNS inverso (lo usa el escaneo de puertos).
+Las MACs van "limpias" (AABBCCDDEEFF) dentro del escáner; en la base se guardan con el tipo macaddr.
+"""
+import asyncio
+import ipaddress
+import re
+import socket
+import subprocess
+import threading
+import time
+
+ARP_SCAN = '/usr/sbin/arp-scan'
+FPING = '/usr/bin/fping'
+PUERTOS_POR_DEFECTO = (22, 80, 135, 443, 445, 3389, 9100)
+
+
+def mac_limpia(texto):
+    """'aa:bb:cc:Dd:ee:FF' -> 'AABBCCDDEEFF' ('' si no parece una MAC)."""
+    m = re.sub(r'[^0-9A-Fa-f]', '', texto or '').upper()
+    return m if len(m) == 12 else ''
+
+
+def bonita(mac):
+    """'AABBCCDDEEFF' -> 'AA:BB:CC:DD:EE:FF'."""
+    m = mac_limpia(mac)
+    return ':'.join(m[i:i + 2] for i in range(0, 12, 2)) if m else '—'
+
+
+def _mac_de(interfaz):
+    with open(f'/sys/class/net/{interfaz}/address') as f:
+        return mac_limpia(f.read())
+
+
+def interfaz_local():
+    """(interfaz, IP, red, MAC) de la ruta por defecto del servidor."""
+    salida = subprocess.run(['ip', '-o', '-4', 'route', 'show', 'default'], capture_output=True, text=True).stdout.split()
+    interfaz = salida[salida.index('dev') + 1]
+    linea = subprocess.run(['ip', '-o', '-4', 'addr', 'show', 'dev', interfaz], capture_output=True, text=True).stdout.split()
+    cidr = linea[linea.index('inet') + 1]
+    red = ipaddress.ip_interface(cidr)
+    return interfaz, str(red.ip), red.network, _mac_de(interfaz)
+
+
+def interfaces():
+    """Las tarjetas de red del servidor con IPv4: [(interfaz, IP, red, MAC)], la principal (la de la ruta por defecto)
+    la primera; sin la de bucle local (lo). Si no hay ruta por defecto, la principal es la primera que tenga IPv4.
+    Lanza RuntimeError si no tiene ninguna."""
+    tarjetas = []
+    salida = subprocess.run(['ip', '-o', '-4', 'addr', 'show'], capture_output=True, text=True).stdout
+    for linea in salida.splitlines():
+        partes = linea.split()
+        if 'inet' not in partes or len(partes) < 4:
+            continue
+        interfaz = partes[1].split('@')[0]
+        cidr = ipaddress.ip_interface(partes[partes.index('inet') + 1])
+        if interfaz == 'lo' or cidr.ip.is_loopback:
+            continue
+        try:
+            mac = _mac_de(interfaz)
+        except OSError:
+            mac = ''
+        tarjetas.append((interfaz, str(cidr.ip), cidr.network, mac))
+    try:
+        principal = interfaz_local()
+    except (ValueError, IndexError, OSError):       # sin ruta por defecto
+        principal = None
+    if principal is not None:
+        tarjetas = [principal, *(t for t in tarjetas if t[:2] != principal[:2])]
+    if not tarjetas:
+        raise RuntimeError('El servidor no tiene ninguna tarjeta de red con IPv4.')
+    return tarjetas
+
+
+def tarjeta_de(red, tarjetas):
+    """Por qué tarjeta va el ARP de un segmento: la que tiene una dirección en él; si ninguna, la que está en una red
+    que lo toca (un /24 de la /23 del servidor); si no, la principal (la primera de interfaces()): si alguien contesta
+    por ella, el segmento está en su mismo cable aunque no sea su red."""
+    for t in tarjetas:
+        if t[2].version == red.version and ipaddress.ip_address(t[1]) in red:
+            return t
+    for t in tarjetas:
+        if t[2].version == red.version and t[2].overlaps(red):
+            return t
+    return tarjetas[0]
+
+
+def arp(cidr, interfaz, ip_origen, reintentos=2, tiempo_max=90):
+    """Barrido ARP de una red. Devuelve [(ip, mac, fabricante), ...]; si dos equipos responden por la misma IP
+    salen las dos filas. Lanza RuntimeError si arp-scan falla."""
+    orden = [ARP_SCAN, '-x', '-r', str(reintentos), '-I', interfaz, f'--arpspa={ip_origen}', cidr]
+    r = subprocess.run(orden, capture_output=True, text=True, timeout=tiempo_max)
+    if r.returncode != 0:
+        raise RuntimeError(f'arp-scan {cidr}: {r.stderr.strip()[:200]}')
+    vistos = []
+    for linea in r.stdout.splitlines():
+        partes = linea.split('\t')
+        if len(partes) < 2:
+            continue
+        fabricante = re.sub(r'\s*\(DUP: \d+\)$', '', partes[2]).strip() if len(partes) > 2 else ''
+        if fabricante.startswith('(Unknown'):
+            fabricante = ''
+        vistos.append((partes[0], mac_limpia(partes[1]), fabricante[:100]))
+    return vistos
+
+
+def ping(ips, tiempo_max=60):
+    """IPs que responden a ping (fping, un reintento)."""
+    if not ips:
+        return set()
+    r = subprocess.run([FPING, '-a', '-q', '-r', '1', '-t', '400'], input='\n'.join(ips),
+                       capture_output=True, text=True, timeout=tiempo_max)
+    return {linea.strip() for linea in r.stdout.splitlines() if linea.strip()}
+
+
+def puertos(objetivos, espera=1.0, simultaneas=200):
+    """objetivos = {ip: [puertos]}. Devuelve {ip: puerto que respondió} (el primero que conteste)."""
+    async def prueba(sem, ip, puerto):
+        async with sem:
+            # Solo cuenta un puerto abierto: un rechazo (RST) puede venir de un firewall intermedio y no del equipo
+            try:
+                _, w = await asyncio.wait_for(asyncio.open_connection(ip, puerto), espera)
+                w.close()
+                return ip, puerto
+            except (OSError, asyncio.TimeoutError):
+                return ip, None
+
+    async def todo():
+        sem = asyncio.Semaphore(simultaneas)
+        tareas = [prueba(sem, ip, p) for ip, lista in objetivos.items() for p in lista]
+        vivos = {}
+        for ip, puerto in await asyncio.gather(*tareas):
+            if puerto and ip not in vivos:
+                vivos[ip] = puerto
+        return vivos
+
+    return asyncio.run(todo()) if objetivos else {}
+
+
+_OUI = None
+
+
+def fabricante(mac):
+    """Fabricante de una MAC según la lista de arp-scan ('' si no se conoce)."""
+    global _OUI
+    if _OUI is None:
+        _OUI = {}
+        try:
+            with open('/usr/share/arp-scan/ieee-oui.txt', encoding='utf-8', errors='replace') as f:
+                for linea in f:
+                    if len(linea) > 7 and linea[6] == '\t':
+                        _OUI[linea[:6].upper()] = linea[7:].strip()[:100]
+        except OSError:
+            pass
+    return _OUI.get(mac_limpia(mac)[:6], '')
+
+
+def abiertos(objetivos, espera=0.8, simultaneas=400):
+    """objetivos = {ip: [puertos]}. Devuelve {ip: {puertos abiertos}} (todos, no solo el primero): el escaneo de
+    puertos. Solo cuenta la conexión aceptada; un rechazo o un silencio es «cerrado»."""
+    async def prueba(sem, ip, puerto):
+        async with sem:
+            try:
+                _, w = await asyncio.wait_for(asyncio.open_connection(ip, puerto), espera)
+                w.close()
+                return ip, puerto
+            except (OSError, asyncio.TimeoutError):
+                return ip, None
+
+    async def todo():
+        sem = asyncio.Semaphore(simultaneas)
+        tareas = [prueba(sem, ip, p) for ip, lista in objetivos.items() for p in lista]
+        salida = {ip: set() for ip in objetivos}
+        for ip, puerto in await asyncio.gather(*tareas):
+            if puerto:
+                salida[ip].add(puerto)
+        return salida
+
+    return asyncio.run(todo()) if objetivos else {}
+
+
+def inverso(ip):
+    """El nombre de una IP por DNS inverso (sin el punto final), o '' si no tiene (o el DNS no contesta)."""
+    try:
+        nombre = socket.gethostbyaddr(ip)[0]
+    except (OSError, UnicodeError):         # socket.herror y socket.gaierror son OSError
+        return ''
+    nombre = (nombre or '').strip().rstrip('.')
+    return '' if nombre == ip else nombre
+
+
+def nombres_dns(ips, espera=2.0, simultaneas=20, tiempo_max=300):
+    """{ip: nombre} por DNS inverso de las IPs que tienen nombre. Como mucho `simultaneas` consultas a la vez; la que
+    tarda más de `espera` segundos cuenta como sin nombre, y las que no han empezado al cabo de `tiempo_max` segundos
+    se quedan sin preguntar (un DNS caído no alarga el escaneo más de eso). Cada consulta va en su hilo (la de la
+    biblioteca del sistema no se puede cortar): si una se queda colgada, no impide que acabe la orden."""
+    salida, cerrojo = {}, threading.Lock()
+    huecos = threading.Semaphore(simultaneas)
+    fin = time.monotonic() + tiempo_max
+    hilos = []
+
+    def consulta(ip, hasta):
+        try:
+            nombre = inverso(ip)
+        finally:
+            huecos.release()
+        if nombre and time.monotonic() <= hasta:
+            with cerrojo:
+                salida[ip] = nombre
+
+    for ip in ips:
+        if not huecos.acquire(timeout=max(0, fin - time.monotonic())):
+            break
+        hasta = time.monotonic() + espera
+        hilo = threading.Thread(target=consulta, args=(ip, hasta), daemon=True)
+        hilo.start()
+        hilos.append((hilo, hasta))
+    for hilo, hasta in hilos:
+        hilo.join(max(0, hasta - time.monotonic()))
+    with cerrojo:
+        return dict(salida)

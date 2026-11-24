@@ -1,0 +1,233 @@
+/* Inventario: pequeños comportamientos de las páginas (sin dependencias). */
+(function () {
+  'use strict';
+
+  // Tema claro / oscuro (se recuerda en este navegador)
+  document.addEventListener('click', function (ev) {
+    var boton = ev.target.closest('[data-inv-tema]');
+    if (!boton) { return; }
+    var oscuro = document.documentElement.getAttribute('data-bs-theme') !== 'dark';
+    document.documentElement.setAttribute('data-bs-theme', oscuro ? 'dark' : 'light');
+    try { localStorage.setItem('inv-tema', oscuro ? 'dark' : 'light'); } catch (e) { /* sin almacenamiento */ }
+  });
+
+  // Fichas: mostrar u ocultar los campos vacíos
+  document.addEventListener('click', function (ev) {
+    var enlace = ev.target.closest('[data-inv-vacios]');
+    if (!enlace) { return; }
+    ev.preventDefault();
+    var caja = document.getElementById(enlace.getAttribute('data-inv-vacios'));
+    if (!caja) { return; }
+    var ver = caja.classList.toggle('inv-ver-vacios');
+    enlace.textContent = ver ? enlace.dataset.ocultar : enlace.dataset.ver;
+  });
+
+  // Formulario de máquina: los bloques "Equipo físico" / "Máquina virtual" según el tipo elegido
+  function bloquesPorTipo() {
+    var bloques = document.querySelectorAll('[data-inv-tipo]');
+    var tipo = document.querySelector('.inv-formulario [name="tipo"]');
+    if (!bloques.length || !tipo) { return; }
+    var aplica = function () {
+      bloques.forEach(function (b) { b.hidden = b.getAttribute('data-inv-tipo') !== tipo.value; });
+    };
+    tipo.addEventListener('change', aplica);
+    aplica();
+  }
+
+  // Desplegables que dependen de otro (los puertos de un enlace, los de su equipo): solo sus opciones (data-de)
+  function opcionesQueDependen() {
+    document.querySelectorAll('.inv-formulario select[data-inv-depende]').forEach(function (hijo) {
+      var padre = hijo.form && hijo.form.elements.namedItem(hijo.getAttribute('data-inv-depende'));
+      if (!padre) { return; }
+      var aplica = function () {
+        hijo.querySelectorAll('option[data-de]').forEach(function (o) {
+          var vale = o.getAttribute('data-de') === padre.value;
+          o.hidden = !vale;
+          o.disabled = !vale;
+          if (!vale && o.selected) { hijo.value = ''; }
+        });
+      };
+      padre.addEventListener('change', aplica);
+      aplica();
+    });
+  }
+
+  // Mapa de ocupación: al pasar por la leyenda se resaltan sus casillas
+  function leyendaDelMapa() {
+    document.querySelectorAll('.inv-mapa').forEach(function (mapa) {
+      mapa.querySelectorAll('.inv-ley[data-e]').forEach(function (ley) {
+        ley.addEventListener('mouseenter', function () {
+          var estado = ley.dataset.e;
+          mapa.querySelectorAll('.inv-c').forEach(function (c) { c.classList.toggle('inv-sel', c.dataset.e === estado); });
+          mapa.classList.add('inv-filtrando');
+        });
+        ley.addEventListener('mouseleave', function () { mapa.classList.remove('inv-filtrando'); });
+      });
+    });
+  }
+
+  // Ir a una tarjeta enlazada con # (p. ej. #libres) y marcarla un momento
+  function resaltaAncla() {
+    if (!location.hash) { return; }
+    var destino = document.getElementById(location.hash.slice(1));
+    if (destino && destino.classList.contains('card')) {
+      destino.style.boxShadow = '0 0 0 2px var(--tblr-primary)';
+      setTimeout(function () { destino.style.boxShadow = ''; }, 2500);
+    }
+  }
+
+  // Leyendas grandes: se recuerda en este navegador si se plegaron
+  function recuerdaLeyendas() {
+    document.querySelectorAll('details.inv-guia[data-guia]').forEach(function (d) {
+      var clave = 'inv-guia-' + d.dataset.guia;
+      try { if (localStorage.getItem(clave) === 'cerrada') { d.removeAttribute('open'); } } catch (e) { /* sin almacenamiento */ }
+      d.addEventListener('toggle', function () {
+        try { localStorage.setItem(clave, d.open ? 'abierta' : 'cerrada'); } catch (e) { /* sin almacenamiento */ }
+      });
+    });
+  }
+
+  // Listas plegables del menú lateral (los segmentos): se recuerda en este navegador si se plegaron, salvo que la
+  // página sea una de las suyas (entonces se ven siempre). Va antes de pintar la página para que no parpadee.
+  function recuerdaMenu() {
+    document.querySelectorAll('.inv-lateral .collapse[data-recordar]').forEach(function (lista) {
+      var clave = 'inv-menu-' + lista.dataset.recordar;
+      var boton = document.querySelector('[data-bs-target="#' + lista.id + '"]');
+      try {
+        if (!lista.dataset.actual && localStorage.getItem(clave) === 'plegada') {
+          lista.classList.remove('show');
+          if (boton) { boton.setAttribute('aria-expanded', 'false'); boton.classList.add('collapsed'); }
+        }
+      } catch (e) { /* sin almacenamiento */ }
+      lista.addEventListener('shown.bs.collapse', function () {
+        try { localStorage.setItem(clave, 'desplegada'); } catch (e) { /* sin almacenamiento */ }
+      });
+      lista.addEventListener('hidden.bs.collapse', function () {
+        try { localStorage.setItem(clave, 'plegada'); } catch (e) { /* sin almacenamiento */ }
+      });
+    });
+  }
+  recuerdaMenu();
+
+  // Diagramas que no caben (en el móvil): se abren desplazados hasta la caja de la ficha en la que se está
+  function centraDiagramas() {
+    document.querySelectorAll('.inv-diagrama').forEach(function (caja) {
+      var actual = caja.querySelector('.inv-actual');
+      if (!actual || caja.scrollWidth <= caja.clientWidth) { return; }
+      var dentro = actual.getBoundingClientRect(), fuera = caja.getBoundingClientRect();
+      caja.scrollLeft += dentro.left + dentro.width / 2 - (fuera.left + fuera.width / 2);
+    });
+  }
+
+  // Confirmar antes de enviar un formulario (data-inv-confirma="¿...?") y enviar el suyo al cambiar un desplegable
+  // (data-inv-envia). En atributos de datos y no en onsubmit/onchange: la Content-Security-Policy no deja ejecutar
+  // código escrito en la página (nucleo/cabeceras.py). El texto sale escapado de la plantilla y se lee como texto.
+  document.addEventListener('submit', function (ev) {
+    var formulario = ev.target.closest('[data-inv-confirma]');
+    if (formulario && !window.confirm(formulario.getAttribute('data-inv-confirma'))) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  }, true);
+  document.addEventListener('change', function (ev) {
+    var campo = ev.target.closest('[data-inv-envia]');
+    if (campo && campo.form) { campo.form.submit(); }
+  });
+
+  // El buscador de iconos (nucleo/selector_icono.py, nucleo/templates/nucleo/inc/selector_icono.html): por
+  // delegación, así vale también para un formulario que llegue después por htmx
+  var ICONOS_MAXIMO = 60, nombresIconos = null;
+
+  // los iconos que carga la página: las reglas .ti-<nombre>::before de la hoja de estilos de Tabler Icons
+  function iconos() {
+    if (nombresIconos) { return nombresIconos; }
+    var vistos = {};
+    nombresIconos = [];
+    Array.prototype.forEach.call(document.styleSheets, function (hoja) {
+      var reglas;
+      try { reglas = hoja.cssRules; } catch (e) { return; }
+      Array.prototype.forEach.call(reglas || [], function (regla) {
+        var m = /^\.ti-([a-z0-9-]+)::?before$/.exec(regla.selectorText || '');
+        if (m && !vistos[m[1]]) { vistos[m[1]] = true; nombresIconos.push(m[1]); }
+      });
+    });
+    return nombresIconos;
+  }
+
+  function limpioIcono(texto) {
+    return (texto || '').trim().toLowerCase().replace(/^ti-/, '');
+  }
+
+  function muestraIcono(caja) {
+    var entrada = caja.querySelector('input'), vista = caja.querySelector('[data-inv-icono-vista]');
+    if (!entrada || !vista) { return; }
+    var nombre = limpioIcono(entrada.value);
+    vista.className = 'ti ' + (nombre && iconos().indexOf(nombre) >= 0 ? 'ti-' + nombre : 'ti-question-mark');
+  }
+
+  function buscaIcono(caja) {
+    var entrada = caja.querySelector('input'), lista = caja.querySelector('[data-inv-icono-resultados]');
+    if (!entrada || !lista) { return; }
+    var buscado = limpioIcono(entrada.value);
+    lista.textContent = '';
+    if (buscado.length < 2) { lista.hidden = true; return; }
+    var empiezan = [], contienen = [];
+    iconos().forEach(function (n) {
+      if (n.indexOf(buscado) === 0) { empiezan.push(n); } else if (n.indexOf(buscado) > 0) { contienen.push(n); }
+    });
+    var encontrados = empiezan.concat(contienen);
+    encontrados.slice(0, ICONOS_MAXIMO).forEach(function (n) {
+      var boton = document.createElement('button');
+      boton.type = 'button';
+      boton.className = 'btn btn-icon btn-ghost-secondary';
+      boton.title = 'ti-' + n;
+      boton.setAttribute('aria-label', 'ti-' + n);
+      boton.dataset.icono = n;
+      var icono = document.createElement('i');
+      icono.className = 'ti ti-' + n;
+      icono.setAttribute('aria-hidden', 'true');
+      boton.appendChild(icono);
+      lista.appendChild(boton);
+    });
+    var nota = document.createElement('span');
+    nota.className = 'small text-secondary align-self-center px-2';
+    nota.textContent = !encontrados.length ? 'Ningún icono se llama así (los nombres van en inglés).'
+      : encontrados.length > ICONOS_MAXIMO ? 'Y ' + (encontrados.length - ICONOS_MAXIMO) + ' más: escribe más para afinar.' : '';
+    if (nota.textContent) { lista.appendChild(nota); }
+    lista.hidden = false;
+  }
+
+  document.addEventListener('input', function (ev) {
+    var caja = ev.target.closest('[data-inv-iconos]');
+    if (caja && ev.target === caja.querySelector('input')) { muestraIcono(caja); buscaIcono(caja); }
+  });
+  document.addEventListener('keydown', function (ev) {
+    var caja = ev.target.closest('[data-inv-iconos]');
+    var lista = caja && caja.querySelector('[data-inv-icono-resultados]');
+    if (lista && ev.key === 'Escape') { lista.hidden = true; }
+  });
+  document.addEventListener('click', function (ev) {
+    var boton = ev.target.closest('[data-inv-iconos] [data-icono]');
+    if (!boton) { return; }
+    var caja = boton.closest('[data-inv-iconos]'), entrada = caja.querySelector('input');
+    entrada.value = 'ti-' + boton.dataset.icono;
+    caja.querySelector('[data-inv-icono-resultados]').hidden = true;
+    muestraIcono(caja);
+    entrada.focus();
+  });
+
+  function preparaIconos(raiz) {
+    (raiz || document).querySelectorAll('[data-inv-iconos]').forEach(muestraIcono);
+  }
+  document.addEventListener('htmx:load', function (ev) { preparaIconos(ev.target); });
+
+  document.addEventListener('DOMContentLoaded', function () {
+    bloquesPorTipo();
+    opcionesQueDependen();
+    leyendaDelMapa();
+    resaltaAncla();
+    recuerdaLeyendas();
+    centraDiagramas();
+    preparaIconos();
+  });
+})();

@@ -1,0 +1,80 @@
+{% extends 'base.html' %}
+{% load inventario %}
+
+{% block subtitulo %}
+  <div class="mt-1">
+    {% if parado %}
+      <span class="badge bg-red-lt">El escáner no ha pasado en los últimos {{ plazos.texto_parado }}</span>
+    {% else %}
+      <span class="badge bg-green-lt">Escáner funcionando</span>
+    {% endif %}
+    {% if ultimo %}<span class="text-secondary small ms-2">última pasada {{ ultimo|hace }} · {{ n_avistamientos }} IPs vistas en los últimos {{ plazos.texto_parado }}</span>{% endif %}
+  </div>
+{% endblock %}
+
+{% block acciones %}{% include 'escaner/inc/descargas.html' %}{% endblock %}
+
+{% block contenido %}
+{% include 'escaner/inc/descargas_aviso.html' %}
+{% include 'escaner/inc/leyenda_avisos.html' %}
+<div class="row row-cards">
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">Avisos sin revisar ({{ n_avisos }})</h3>
+        {% if avisos and perms.escaner.change_aviso %}
+          <div class="card-actions">
+            <form method="post" action="{% url 'escaner:avisos_revisar' %}" data-inv-confirma="¿Marcar todos los avisos como revisados?">
+              {% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+              <button type="submit" class="btn btn-sm">Marcar todos como revisados</button>
+            </form>
+          </div>
+        {% endif %}
+      </div>
+      <div class="card-body py-2 border-bottom">
+        <div class="btn-list">
+          <a href="?" class="btn btn-sm{% if not tipo %} btn-primary{% endif %}">Todos</a>
+          {% for clave, texto, color, n in tipos %}
+            <a href="?tipo={{ clave }}" class="btn btn-sm{% if tipo == clave %} btn-primary{% endif %}" title="{{ texto }}"><span class="badge bg-{{ color }}-lt me-1">{{ clave }}</span>{{ texto }} <b class="ms-1">{{ n }}</b></a>
+          {% endfor %}
+        </div>
+      </div>
+      {% include 'escaner/inc/avisos_lista.html' %}
+    </div>
+    {% if revisados %}
+    <div class="card mt-3">
+      <div class="card-header"><h3 class="card-title">Revisados hace poco</h3></div>
+      {% include 'escaner/inc/avisos_lista.html' with avisos=revisados vacio="" %}
+    </div>
+    {% endif %}
+  </div>
+  <div class="col-lg-5">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Cómo ve el escáner cada segmento</h3></div>
+      <div class="table-responsive">
+        <table class="table table-vcenter card-table">
+          <thead><tr><th>Segmento</th><th>Método</th><th class="text-end">Responden</th><th>Última buena</th></tr></thead>
+          <tbody>
+            {% for s in segmentos %}
+              <tr>
+                <td><a href="{{ s.get_absolute_url }}">{{ s.red }}</a>{% if s.vrf %} <span class="badge bg-secondary-lt">VRF {{ s.vrf }}</span>{% endif %}{% if s.descripcion %}<div class="text-secondary small">{{ s.descripcion|truncatechars:40 }}</div>{% endif %}</td>
+                <td class="small">{{ s.metodo }}</td>
+                <td class="text-end">{% if s.est %}{{ s.est.respuestas }}<div class="text-secondary small">media {{ s.est.media|floatformat:0 }}</div>{% else %}—{% endif %}</td>
+                <td class="small">{% if s.est and s.est.ultimo_ok %}{{ s.est.ultimo_ok|hace }}{% if s.est.nota %}<div class="text-danger">{{ s.est.nota }}</div>{% endif %}{% elif not s.escanear %}<span class="text-secondary">sin escanear</span>{% else %}—{% endif %}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="card-footer text-secondary small">«Cobertura» = el escáner ve ese segmento; los {{ plazos.texto_candidata }} para pasar a Candidata solo cuentan mientras lo ve. Los de un VRF marcados «Escanear» salen al final: el escáner solo ve la tabla global.</div>
+    </div>
+    <div class="card mt-3">
+      <div class="card-body">
+        <a href="{% url 'escaner:conflictos' %}"><i class="ti ti-alert-triangle me-1" aria-hidden="true"></i>Conflictos de IP</a>
+        <span class="text-secondary"> · </span>
+        <a href="{% url 'nucleo:registro' %}?autor=Escáner"><i class="ti ti-history me-1" aria-hidden="true"></i>Todo lo que ha cambiado el escáner</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

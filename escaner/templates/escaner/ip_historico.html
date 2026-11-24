@@ -1,0 +1,41 @@
+{% extends 'nucleo/ficha.html' %}
+{% load inventario plazos %}
+
+{% block acciones %}{% include 'escaner/inc/descargas.html' %}{{ block.super }}{% endblock %}
+
+{% block contenido %}
+{% include 'escaner/inc/descargas_aviso.html' %}
+{% plazos as p %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">Quién ha respondido en {{ object.direccion.ip }}</h3>
+    <div class="card-actions text-secondary small">{{ n_total }} periodo{{ n_total|pluralize }}{% if n_total > 500 %} (se enseñan los 500 últimos: «Exportar» los da todos){% endif %}</div>
+  </div>
+  <div class="card-body py-2 text-secondary small border-bottom">
+    Cada fila es un periodo seguido en que una MAC respondió (o usó / quiso usar) esta IP, según el escáner (cada {{ p.texto_pasada }}) o la escucha pasiva de ARP.
+    En verde, las MACs de su equipo.
+  </div>
+  {% if filas %}
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table">
+        <thead><tr><th>MAC</th><th>Fabricante</th><th>Cómo</th><th>Fuente</th><th>Desde</th><th>Hasta</th><th class="text-end">Veces</th></tr></thead>
+        <tbody>
+          {% for a in filas %}
+            <tr>
+              <td class="font-monospace{% if a.mac in esperadas %} text-success{% endif %}">{{ a.mac|mac|default:"sin MAC" }}</td>
+              <td class="small">{{ a.fabricante }}</td>
+              <td class="small">{% if a.es_sonda %}<span class="badge bg-orange-lt">{{ a.metodo }}</span>{% else %}{{ a.metodo }}{% endif %}</td>
+              <td class="small">{{ a.get_fuente_display }}</td>
+              <td class="text-nowrap small">{{ a.desde|date:"d/m/Y H:i" }}</td>
+              <td class="text-nowrap small">{{ a.hasta|date:"d/m/Y H:i" }}</td>
+              <td class="text-end">{{ a.veces }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="card-body text-secondary">{% if solo_global %}El escáner solo ve la tabla global: esta IP es de un VRF, así que no tiene histórico (lo que el escáner ha visto en {{ object.direccion.ip }} es de la IP sin VRF).{% else %}No ha respondido nunca desde que hay escáner.{% endif %}</div>
+  {% endif %}
+</div>
+{% endblock %}

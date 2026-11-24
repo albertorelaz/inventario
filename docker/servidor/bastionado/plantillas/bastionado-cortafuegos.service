@@ -1,0 +1,21 @@
+# El cortafuegos del servidor del inventario al arrancar, antes que la red y que Docker (lo pone aplica_bastionado.sh
+# al confirmar). Después de nftables.service, por si este hace «flush ruleset». Pararlo NO quita la tabla: un stop
+# por error no deja el servidor abierto (para quitarla: deshace_bastionado.sh). Si no carga, lo apunta como crítico
+# en el registro (bastionado-alarma@) y Docker no arranca (docker.service.d/bastionado.conf): falla cerrado.
+[Unit]
+Description=Cortafuegos del servidor del inventario (tabla inet bastionado)
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target docker.service shutdown.target
+After=nftables.service
+Conflicts=shutdown.target
+OnFailure=bastionado-alarma@%N.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/bastionado/cortafuegos.nft
+ExecReload=/usr/sbin/nft -f /etc/bastionado/cortafuegos.nft
+
+[Install]
+WantedBy=sysinit.target

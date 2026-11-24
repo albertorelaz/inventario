@@ -1,0 +1,21 @@
+# Lo que usa la aplicación, con los rangos de versiones que admite. De aquí sale requirements.txt, el que se instala
+# (en la imagen, con --require-hashes): todas las librerías, también las que traen estas, con su versión exacta y la
+# huella de cada fichero. Al cambiar este fichero, se vuelve a generar (con Python 3.13, el de la imagen):
+#   pip install pip-tools && pip-compile --generate-hashes --allow-unsafe requirements.in && \
+#     pip-compile --generate-hashes --allow-unsafe requirements-dev.in
+# Dependabot (ecosistema pip) sabe ponerlos al día los dos: propone las versiones más recientes en una pull request.
+Django>=5.2.18,<5.3
+psycopg[binary]>=3.3.6,<4
+django-tables2>=3.0.1,<4
+django-filter>=26.2,<27
+django-pghistory>=3.9.2,<4
+gunicorn>=26.2.0,<27
+argon2-cffi>=25.1.0,<26
+whitenoise>=6.12.0,<7
+openpyxl>=3.1.5,<3.2
+# defensa extra contra XML malicioso en los Excel subidos: openpyxl lo usa en parte de la lectura (el resto ya lo
+# protege el expat de Python 3.13)
+defusedxml>=0.7.1,<0.8
+# SNMP (solo lectura) de switches y routers; cryptography, para el cifrado de SNMP v3
+pysnmp>=7.1.30,<8
+cryptography>=46.0.0,<51

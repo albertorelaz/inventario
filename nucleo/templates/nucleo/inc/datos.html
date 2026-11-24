@@ -1,0 +1,21 @@
+<div class="card mb-3" id="datos">
+  <div class="card-header">
+    <h3 class="card-title">Datos</h3>
+    {% if vacios %}
+      <div class="card-actions">
+        <a href="#" class="small" data-inv-vacios="datos" data-ver="Mostrar campos vacíos ({{ vacios }})"
+           data-ocultar="Ocultar campos vacíos">Mostrar campos vacíos ({{ vacios }})</a>
+      </div>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    <div class="datagrid">
+      {% for c in campos %}
+        <div class="datagrid-item{% if c.vacio %} inv-vacio{% endif %}">
+          <div class="datagrid-title">{{ c.etiqueta }}</div>
+          <div class="datagrid-content">{% if c.vacio %}<span class="text-secondary">—</span>{% else %}{{ c.valor }}{% endif %}</div>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>

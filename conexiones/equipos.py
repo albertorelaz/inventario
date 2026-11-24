@@ -1,0 +1,58 @@
+"""
+Qué es un equipo de red: una máquina cuya categoría lleva hoy el icono de un switch, un punto de acceso wifi,
+un router, un firewall, una VPN o un WAF (nucleo/iconos.py), el que le da su nombre (Switch, Router...) o el propio
+que le ponga el administrador. Las categorías iniciales ya traen esos iconos: funciona sin configurar nada.
+
+Decide qué fichas llevan las pestañas de conexiones (también cualquier máquina que ya tenga algo de eso: cualquier
+máquina puede tener puertos, por ejemplo un hipervisor con los suyos escritos a mano) y qué enlaces marcan sus puertos
+como «Es enlace» (los que unen dos equipos de red).
+"""
+from django.db.models import Q
+from django.urls import reverse
+
+from nucleo import iconos
+
+# los de nucleo.iconos.POR_CATEGORIA para esas categorías (si cambia allí el icono de una, cambia aquí)
+ICONOS_DE_RED = frozenset(iconos.POR_CATEGORIA[c] for c in ('switch', 'punto de acceso wifi', 'router', 'firewall',
+                                                             'vpn', 'waf'))
+
+
+def categoria_de_red(categoria):
+    """La categoría es de equipos de red: por el icono que llevan sus máquinas (el mismo en físicas y virtuales: un
+    firewall virtual también lo es)."""
+    return categoria is not None and iconos.de_categoria(categoria, 'fisica') in ICONOS_DE_RED
+
+
+def es_de_red(maquina):
+    """La máquina es un equipo de red (por su categoría; sin categoría, no)."""
+    return categoria_de_red(maquina.categoria if maquina.categoria_id else None)
+
+
+def categorias_de_red():
+    """Los ids de las categorías de red. Las categorías se leen una vez por petición (nucleo.peticion)."""
+    from nucleo.peticion import categorias
+    return [c.pk for c in categorias() if categoria_de_red(c)]
+
+
+def de_red(campo='', categorias=None):
+    """La condición de las listas: las máquinas de red (campo = el camino hasta la máquina: 'maquina__'), sin una
+    consulta por fila."""
+    return Q(**{f'{campo}categoria__in': categorias_de_red() if categorias is None else categorias})
+
+
+def pestanas(maquina):
+    """Las pestañas de conexiones de la ficha de una máquina (Maquina.pestanas_extra): Puertos, MACs vistas (las de
+    su tabla de MACs) y Enlaces, en los equipos de red y, cada una, en las máquinas que ya tienen algo de eso."""
+    from .models import Enlace, MacVista
+    de_red = es_de_red(maquina)
+    salida = []
+    for clave, texto, url, n in (
+            ('puertos_red', 'Puertos', reverse('conexiones:puertored_lista') + f'?maquina={maquina.pk}',
+             maquina.puertos_red.count()),
+            ('macs_vistas', 'MACs vistas', reverse('conexiones:macvista_lista') + f'?switch={maquina.pk}',
+             MacVista.objects.filter(switch=maquina).count()),
+            ('enlaces', 'Enlaces', reverse('conexiones:enlace_lista') + f'?maquina={maquina.pk}',
+             Enlace.objects.de_maquina(maquina).count())):
+        if n or de_red:
+            salida.append((clave, texto, url, n))
+    return salida

@@ -1,0 +1,153 @@
+{% load static inventario %}<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block titulo_pagina %}{{ titulo|default:"Inventario" }}{% endblock %} · {{ ajustes.nombre_visible }}</title>
+  <script src="{% static 'inventario/tema.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'vendor/tabler/tabler.min.css' %}">
+  <link rel="stylesheet" href="{% static 'vendor/tabler-icons/tabler-icons.min.css' %}">
+  <link rel="stylesheet" href="{% static 'inventario/inventario.css' %}">
+</head>
+<body hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+<div class="page">
+  <aside class="navbar navbar-vertical navbar-expand-lg inv-lateral" data-bs-theme="dark">
+    <div class="container-fluid">
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#menu-lateral"
+              aria-controls="menu-lateral" aria-expanded="false" aria-label="Abrir el menú">
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <a href="{% url 'inicio' %}" class="navbar-brand inv-marca">
+        {% include 'nucleo/inc/marca.html' %}
+      </a>
+      <div class="collapse navbar-collapse" id="menu-lateral">
+        {% marca_menu menu menu_url_activa menu_clave as secciones %}
+        <ul class="navbar-nav pt-lg-3">
+          {% for seccion in secciones %}
+            {% if not seccion.titulo %}
+              {% for e in seccion.entradas %}
+                <li class="nav-item{% if e.activo %} active{% endif %}">
+                  <a class="nav-link" href="{{ e.url }}"{% if e.activo %} aria-current="page"{% endif %}>
+                    <span class="nav-link-icon">{% icono e.icono %}</span>
+                    <span class="nav-link-title">{{ e.texto }}</span>
+                  </a>
+                </li>
+              {% endfor %}
+            {% else %}
+              <li class="nav-item dropdown{% if seccion.abierta %} active{% endif %}">
+                <a class="nav-link dropdown-toggle{% if seccion.abierta %} show{% endif %}" href="#" data-bs-toggle="dropdown"
+                   data-bs-auto-close="false" role="button" aria-expanded="{% if seccion.abierta %}true{% else %}false{% endif %}">
+                  <span class="nav-link-icon">{% icono seccion.icono %}</span>
+                  <span class="nav-link-title">{{ seccion.titulo }}</span>
+                </a>
+                <div class="dropdown-menu{% if seccion.abierta %} show{% endif %}">
+                  {% for e in seccion.entradas %}
+                    {% if e.hijos %}
+                      {# opción con una lista debajo (los segmentos): el texto lleva a la lista; la flecha la pliega #}
+                      {% with grupo=e.clave|slugify %}
+                      <div class="d-flex align-items-center">
+                        <a class="dropdown-item flex-fill{% if e.activo %} active{% endif %}" href="{{ e.url }}"{% if e.activo %} aria-current="page"{% endif %}>{% icono e.icono clase='dropdown-item-icon' %}{{ e.texto }}</a>
+                        <button type="button" class="btn btn-sm btn-icon btn-ghost-secondary inv-plegar me-2" data-bs-toggle="collapse"
+                                data-bs-target="#menu-{{ grupo }}" aria-controls="menu-{{ grupo }}" aria-expanded="true"
+                                aria-label="Plegar o desplegar: {{ e.texto }}" title="Plegar o desplegar">
+                          <i class="ti ti-chevron-down" aria-hidden="true"></i>
+                        </button>
+                      </div>
+                      <div class="collapse show" id="menu-{{ grupo }}" data-recordar="{{ grupo }}"{% if e.dentro %} data-actual="1"{% endif %}>
+                        {% for h in e.hijos %}
+                          <a class="dropdown-item inv-hijo{% if h.activo %} active{% endif %}" href="{{ h.url }}"{% if h.detalle %} title="{{ h.detalle }}"{% endif %}{% if h.activo %} aria-current="page"{% endif %}>
+                            <span class="font-monospace">{{ h.texto }}</span>{% if h.detalle %}<span class="inv-detalle">{{ h.detalle }}</span>{% endif %}
+                          </a>
+                        {% endfor %}
+                      </div>
+                      {% endwith %}
+                    {% else %}
+                      <a class="dropdown-item{% if e.activo %} active{% endif %}" href="{{ e.url }}"{% if e.activo %} aria-current="page"{% endif %}>{% icono e.icono clase='dropdown-item-icon' %}{{ e.texto }}</a>
+                    {% endif %}
+                  {% endfor %}
+                </div>
+              </li>
+            {% endif %}
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </aside>
+
+  <div class="page-wrapper">
+    <header class="navbar navbar-expand d-print-none inv-barra">
+      <div class="container-xl gap-3">
+        <form action="{% url 'buscar' %}" method="get" class="inv-buscar" role="search">
+          <div class="input-icon">
+            <span class="input-icon-addon"><i class="ti ti-search" aria-hidden="true"></i></span>
+            <input type="search" name="q" value="{{ busqueda|default:'' }}" class="form-control"
+                   placeholder="Buscar IP, MAC, máquina, segmento…" aria-label="Buscar en todo el inventario">
+          </div>
+        </form>
+        <div class="navbar-nav flex-row ms-auto align-items-center gap-2">
+          <button type="button" class="btn btn-ghost-secondary btn-icon" data-inv-tema title="Cambiar entre claro y oscuro"
+                  aria-label="Cambiar entre tema claro y oscuro"><i class="ti ti-moon" aria-hidden="true"></i><i class="ti ti-sun" aria-hidden="true"></i></button>
+          <div class="nav-item dropdown">
+            <a href="#" class="nav-link d-flex lh-1 text-reset p-0" data-bs-toggle="dropdown" aria-label="Menú de usuario">
+              <span class="avatar avatar-sm">{{ user.username|first|upper }}</span>
+              <div class="d-none d-xl-block ps-2">
+                <div>{{ user.get_full_name|default:user.username }}</div>
+                <div class="mt-1 small text-secondary">{% if user.is_superuser %}Administrador{% else %}{{ user.groups.first|default:"" }}{% endif %}</div>
+              </div>
+            </a>
+            <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
+              {% if user.is_staff %}<a href="{% url 'admin:index' %}" class="dropdown-item"><i class="ti ti-users me-2" aria-hidden="true"></i>Usuarios y permisos</a>{% endif %}
+              <a href="{% url 'password_change' %}" class="dropdown-item"><i class="ti ti-key me-2" aria-hidden="true"></i>Cambiar mi contraseña</a>
+              <div class="dropdown-divider"></div>
+              <form method="post" action="{% url 'logout' %}">{% csrf_token %}
+                <button type="submit" class="dropdown-item"><i class="ti ti-logout me-2" aria-hidden="true"></i>Salir</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="page-header d-print-none">
+      <div class="container-xl">
+        <div class="row g-2 align-items-center">
+          <div class="col">
+            {% block migas %}{% endblock %}
+            <h2 class="page-title">{% block titulo %}{{ titulo }}{% endblock %}</h2>
+            {% block subtitulo %}{% endblock %}
+          </div>
+          <div class="col-auto ms-auto d-print-none">
+            <div class="btn-list">{% block acciones %}{% endblock %}</div>
+          </div>
+        </div>
+        {% block pestanas %}{% endblock %}
+      </div>
+    </div>
+
+    <div class="page-body">
+      <div class="container-xl">
+        {% for m in messages %}
+          <div class="alert alert-{{ m.tags|alerta }} alert-dismissible" role="alert">
+            {{ m }}
+            <a class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></a>
+          </div>
+        {% endfor %}
+        {% block contenido %}{% endblock %}
+      </div>
+    </div>
+
+    <footer class="footer footer-transparent d-print-none">
+      <div class="container-xl d-flex flex-wrap gap-2 justify-content-between text-secondary small">
+        <span>{{ ajustes.nombre_visible }}{% if ajustes.pie %} · {{ ajustes.pie }}{% endif %}</span>
+        {% if ajustes.enlace_codigo and ajustes.url_codigo %}
+          <a href="{{ ajustes.url_codigo }}" class="link-secondary" target="_blank" rel="noopener noreferrer"><i class="ti ti-brand-github" aria-hidden="true"></i> Código fuente</a>
+        {% endif %}
+      </div>
+    </footer>
+  </div>
+</div>
+<script src="{% static 'vendor/tabler/tabler.min.js' %}"></script>
+<script src="{% static 'vendor/htmx/htmx.min.js' %}"></script>
+<script src="{% static 'inventario/inventario.js' %}"></script>
+</body>
+</html>

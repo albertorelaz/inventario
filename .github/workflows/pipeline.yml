@@ -1,0 +1,532 @@
+# Pipeline del inventario (lo que en GitLab sería el .gitlab-ci.yml), con tres trabajos (y la atestación, al publicar):
+#  1. Sonar check: ajustes de seguridad de producción de Django (check --deploy), comprobaciones de Django, que no falte
+#     ninguna migración y todas las pruebas automáticas, con un PostgreSQL de usar y tirar, midiendo qué código
+#     ejecutan (cobertura). En main, además, el análisis de SonarQube Cloud si está el secreto SONAR_TOKEN.
+#  2. Exámenes de seguridad: los del código (docker/seguridad/examenes.sh, un paso por examen: secretos con gitleaks,
+#     bandit, semgrep, pip-audit, osv-scanner, guarddog, la prueba de puertas traseras, Trivy de la configuración,
+#     checkov, hadolint y shellcheck); construye las tres imágenes (aplicación, proxy y base de datos) y las revisa con
+#     Trivy; y arranca la aplicación como en producción y la examina con OWASP ZAP. Ninguno impide que corran los
+#     demás: al final, el paso «Veredicto de seguridad» (docker/seguridad/informe_seguridad.py) lee todos los
+#     informes, deja la tabla de los exámenes en la página de la ejecución (Summary) y el informe completo en el
+#     artefacto «informe-seguridad» (informe.html y los informes crudos, 90 días), y falla si hay algo crítico o alto
+#     sin aceptar (docker/seguridad/aceptados.toml, con su motivo) o un examen que no se ha podido ejecutar.
+#  3. Publicar: solo en main, si la variable del repositorio PUBLICAR_IMAGENES vale "si" (Settings → Secrets and
+#     variables → Actions → Variables) y los dos anteriores han ido bien (las pruebas, Sonar y el veredicto en
+#     verde): sube a ghcr.io las mismas imágenes que se han examinado, con la etiqueta de su versión (el commit, para
+#     volver atrás), y deja la huella de cada una (la del registro y su id, sha256) en el resumen de la ejecución y en
+#     el artefacto imagenes-<versión> (imagenes.sha256, para el .env del servidor, y el SBOM de cada imagen); "latest"
+#     (la que descarga el servidor) pasa a la nueva solo después de comprobarla. Es el único trabajo con permiso para
+#     escribir en ghcr.io. Y un trabajo aparte, el único con permiso para firmar, hace una atestación de procedencia
+#     firmada de cada una (docs/guia/huella-de-las-imagenes.md).
+# Se lanza con cada push a main, con cada pull request, a mano desde la pestaña Actions y cada lunes de madrugada:
+# aunque no haya commits, las imágenes se rehacen con los parches de la semana (su versión lleva la semana detrás, para
+# no pisar la del commit) y los exámenes se repiten con las bases de datos de fallos del día. Los push a las demás
+# ramas no lo lanzan: así se pueden guardar ramas de trabajo en GitHub sin gastar minutos de Actions. Sonar solo
+# analiza main: el plan gratuito de SonarQube Cloud, con repositorios privados, no analiza otras ramas.
+# Las acciones van fijadas por su commit (la versión, en el comentario) y las herramientas de los exámenes por su
+# huella (docker/seguridad/Dockerfile y requirements*.txt); Dependabot (.github/dependabot.yml) propone las nuevas.
+name: Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+
+# Un push nuevo a la misma rama o PR cancela el que aún está en marcha (no se gastan minutos en uno que ya no vale).
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: true
+
+# lo mínimo: leer el código. Solo «publicar» puede escribir (en ghcr.io) y solo «atestacion», firmar
+permissions:
+  contents: read
+
+jobs:
+  sonar-check:
+    name: Sonar check
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17@sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf
+        env:
+          POSTGRES_DB: inventario
+          POSTGRES_USER: inventario
+          POSTGRES_PASSWORD: solo-para-pruebas
+          POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C.UTF-8
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inventario"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # solo para esta base de pruebas, que se borra al acabar
+      INVENTARIO_SECRET_KEY: solo-para-pruebas
+      INVENTARIO_BD_SERVIDOR: localhost
+      INVENTARIO_BD_PUERTO: '5432'
+      INVENTARIO_BD_CLAVE: solo-para-pruebas
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0              # Sonar mira toda la historia
+          persist-credentials: false  # el token de GitHub no se queda en .git/config
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Dependencias
+        # exactamente las de requirements-dev.txt, comprobando la huella de cada fichero
+        run: pip install --require-hashes -r requirements-dev.txt
+      - name: Seguridad de Django en producción (check --deploy)
+        # con una clave como la de verdad (larga y aleatoria): la de las pruebas es corta a propósito
+        run: |
+          mkdir -p ../vendor ../estaticos
+          INVENTARIO_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(64))')" \
+            python manage.py check --deploy --fail-level WARNING
+      - name: Comprobaciones de Django
+        run: |
+          mkdir -p ../vendor ../estaticos
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+      - name: pg_dump de la versión del PostgreSQL de las pruebas
+        # las pruebas de la copia de antes de sobrescribir (importacion/copia.py) hacen un pg_dump de la base de
+        # pruebas, y el de ubuntu-latest (el 16) no copia una de una versión más nueva: el cliente 17, como el
+        # postgres:17 de arriba, de apt.postgresql.org y delante en el PATH (el pg_dump de siempre elegiría el 16)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -q --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Pruebas
+        env:
+          # las pruebas de importación dejan aquí las plantillas de Excel, para revisarlas (paso siguiente)
+          INVENTARIO_GUARDAR_PLANTILLAS: ${{ runner.temp }}/plantillas
+        run: |
+          coverage run manage.py test --noinput -v 2
+          coverage report
+          coverage xml
+      - name: Plantillas de importación (para descargarlas y revisarlas)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: plantillas-importacion
+          path: ${{ runner.temp }}/plantillas
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: ¿Está el secreto de Sonar?
+        id: sonar
+        # el secreto solo lo ven este paso y el de Sonar (no las librerías ni las pruebas de los pasos de arriba)
+        env:
+          TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then echo "hay=si" >> "$GITHUB_OUTPUT"; else echo "hay=no" >> "$GITHUB_OUTPUT"; fi
+      - name: SonarQube Cloud
+        if: github.ref == 'refs/heads/main' && steps.sonar.outputs.hay == 'si'
+        uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      - name: Sin Sonar no hay imágenes
+        if: github.ref == 'refs/heads/main' && steps.sonar.outputs.hay != 'si' && vars.PUBLICAR_IMAGENES == 'si'
+        run: |
+          echo "::error::Falta el secreto SONAR_TOKEN (Settings → Secrets and variables → Actions): sin el análisis de Sonar no se publican las imágenes."
+          exit 1
+
+  seguridad:
+    name: Exámenes de seguridad
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      app: ${{ steps.nombre.outputs.app }}
+      proxy: ${{ steps.nombre.outputs.proxy }}
+      db: ${{ steps.nombre.outputs.db }}
+      version: ${{ steps.nombre.outputs.version }}
+      trivy: ${{ steps.nombre.outputs.trivy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0              # gitleaks mira toda la historia
+          persist-credentials: false
+      - name: Herramientas de Python de los exámenes (caché)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/inventario-seguridad/python-*
+          key: seguridad-${{ hashFiles('docker/seguridad/requirements*.txt', 'docker/seguridad/Dockerfile') }}
+
+      # --- el código: cada examen deja su informe en informes/seguridad y no para a los demás
+      - name: Secretos en el código (gitleaks)
+        run: bash docker/seguridad/examenes.sh secretos
+      - name: Código Python inseguro (bandit)
+        run: bash docker/seguridad/examenes.sh bandit
+      - name: Reglas de seguridad de Python, Django, OWASP Top 10 y secretos (semgrep)
+        run: bash docker/seguridad/examenes.sh semgrep
+      - name: Librerías con fallos conocidos (pip-audit)
+        run: bash docker/seguridad/examenes.sh pip-audit
+      - name: Librerías con fallos conocidos, base OSV (osv-scanner)
+        run: bash docker/seguridad/examenes.sh osv-scanner
+      - name: Librerías maliciosas (guarddog)
+        run: bash docker/seguridad/examenes.sh guarddog
+      - name: Puertas traseras (prueba propia)
+        run: bash docker/seguridad/examenes.sh puertas-traseras
+      - name: Configuración de las imágenes (Trivy)
+        run: bash docker/seguridad/examenes.sh trivy-config
+      - name: Configuración de imágenes y pipeline (checkov)
+        run: bash docker/seguridad/examenes.sh checkov
+      - name: Buenas prácticas de los Dockerfile (hadolint)
+        run: bash docker/seguridad/examenes.sh hadolint
+      - name: Scripts del servidor (shellcheck)
+        run: bash docker/seguridad/examenes.sh shellcheck
+
+      # --- las imágenes: se construyen en el propio runner (load) para examinarlas antes de publicarlas
+      - name: Nombre y versión de las imágenes
+        id: nombre
+        run: |
+          # la capa de los parches de Debian se rehace cada semana aunque esté en la caché (ARG PARCHES)
+          semana=$(date -u +%G-%V)
+          # la versión, el commit; las de cada lunes (el mismo commit con los parches de la semana), con la semana
+          # detrás: así no pisan en ghcr.io la de la versión, que es la de su huella (imagenes.sha256)
+          version=${GITHUB_SHA::7}
+          [ "$GITHUB_EVENT_NAME" != schedule ] || version=$version-$semana
+          {
+            echo "app=ghcr.io/${GITHUB_REPOSITORY,,}"
+            echo "proxy=ghcr.io/${GITHUB_REPOSITORY,,}/proxy"
+            echo "db=ghcr.io/${GITHUB_REPOSITORY,,}/db"
+            echo "version=$version"
+            echo "semana=$semana"
+            # el Trivy de los exámenes (docker/seguridad/Dockerfile), para el SBOM al publicar
+            echo "trivy=$(sed -n 's/^FROM \(\S*\) AS trivy$/\1/p' docker/seguridad/Dockerfile)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      # la versión y el commit, en sus etiquetas (comprueba_imagen.sh las enseña; lo que prueba que es la imagen es su
+      # huella, no esto)
+      - name: Imagen de la aplicación
+        if: always()
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          load: true
+          tags: ${{ steps.nombre.outputs.app }}:${{ steps.nombre.outputs.version }}
+          build-args: PARCHES=${{ steps.nombre.outputs.semana }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.nombre.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,mode=max,scope=app
+      - name: Imagen del proxy
+        if: always()
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: docker/proxy
+          load: true
+          tags: ${{ steps.nombre.outputs.proxy }}:${{ steps.nombre.outputs.version }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.nombre.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+      - name: Imagen de la base de datos
+        if: always()
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: docker/db
+          load: true
+          tags: ${{ steps.nombre.outputs.db }}:${{ steps.nombre.outputs.version }}
+          build-args: PARCHES=${{ steps.nombre.outputs.semana }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.nombre.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=db
+          cache-to: type=gha,mode=max,scope=db
+      # Trivy lee cada imagen como fichero (docker save), sin el socket de Docker
+      - name: Fallos conocidos en la imagen de la aplicación (Trivy)
+        if: always()
+        env:
+          IMAGEN: ${{ steps.nombre.outputs.app }}:${{ steps.nombre.outputs.version }}
+        run: bash docker/seguridad/examenes.sh trivy-imagen app "$IMAGEN"
+      - name: Fallos conocidos en la imagen del proxy (Trivy)
+        if: always()
+        env:
+          IMAGEN: ${{ steps.nombre.outputs.proxy }}:${{ steps.nombre.outputs.version }}
+        run: bash docker/seguridad/examenes.sh trivy-imagen proxy "$IMAGEN"
+      - name: Fallos conocidos en la imagen de la base de datos (Trivy)
+        if: always()
+        env:
+          IMAGEN: ${{ steps.nombre.outputs.db }}:${{ steps.nombre.outputs.version }}
+        run: bash docker/seguridad/examenes.sh trivy-imagen db "$IMAGEN"
+      - name: Examen dinámico de la web (OWASP ZAP baseline)
+        if: always()
+        env:
+          APP: ${{ steps.nombre.outputs.app }}:${{ steps.nombre.outputs.version }}
+          PROXY: ${{ steps.nombre.outputs.proxy }}:${{ steps.nombre.outputs.version }}
+          DB: ${{ steps.nombre.outputs.db }}:${{ steps.nombre.outputs.version }}
+        run: bash docker/seguridad/examenes.sh zap "$APP" "$PROXY" "$DB"
+
+      # --- el informe y el veredicto
+      - name: Informe de seguridad
+        id: informe
+        if: always()
+        run: |
+          set +e
+          python3 docker/seguridad/informe_seguridad.py --carpeta informes/seguridad
+          echo "codigo=$?" >> "$GITHUB_OUTPUT"
+          # la tabla de los exámenes, en la página de esta ejecución (Summary)
+          cat informes/seguridad/resumen.md >> "$GITHUB_STEP_SUMMARY" ||
+            echo "## ❌ No se ha podido hacer el informe de seguridad (ver este paso)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Informe de seguridad (artefacto, 90 días)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: informe-seguridad
+          path: informes/seguridad
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Las imágenes examinadas, para publicarlas
+        if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si' && steps.informe.outputs.codigo == '0'
+        env:
+          APP: ${{ steps.nombre.outputs.app }}:${{ steps.nombre.outputs.version }}
+          PROXY: ${{ steps.nombre.outputs.proxy }}:${{ steps.nombre.outputs.version }}
+          DB: ${{ steps.nombre.outputs.db }}:${{ steps.nombre.outputs.version }}
+        run: docker save "$APP" "$PROXY" "$DB" | gzip -1 > "$RUNNER_TEMP/imagenes.tar.gz"
+      - name: Las imágenes examinadas (artefacto, 1 día)
+        if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si' && steps.informe.outputs.codigo == '0'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: imagenes
+          path: ${{ runner.temp }}/imagenes.tar.gz
+          retention-days: 1
+      - name: Veredicto de seguridad
+        # falla si hay algo crítico o alto sin aceptar o un examen que no se ha ejecutado: entonces no se publica
+        if: always()
+        env:
+          CODIGO: ${{ steps.informe.outputs.codigo }}
+        run: |
+          if [ "${CODIGO:-1}" != 0 ]; then
+            echo "::error::El veredicto de seguridad no deja publicar: ver la tabla del resumen y el artefacto informe-seguridad."
+            exit 1
+          fi
+          echo "Veredicto de seguridad: se puede publicar."
+
+  publicar:
+    name: Publicar imágenes
+    # sin las pruebas y Sonar (sonar-check) y sin el veredicto de seguridad en verde (seguridad), no se publica
+    needs: [sonar-check, seguridad]
+    if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    # para la atestación (el trabajo atestacion): las imágenes y su huella del registro
+    outputs:
+      app: ${{ needs.seguridad.outputs.app }}
+      proxy: ${{ needs.seguridad.outputs.proxy }}
+      db: ${{ needs.seguridad.outputs.db }}
+      huella_app: ${{ steps.huellas.outputs.app }}
+      huella_proxy: ${{ steps.huellas.outputs.proxy }}
+      huella_db: ${{ steps.huellas.outputs.db }}
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: imagenes
+          path: ${{ runner.temp }}
+      - name: Las imágenes examinadas
+        run: gunzip -c "$RUNNER_TEMP/imagenes.tar.gz" | docker load
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Subir a ghcr.io
+        env:
+          APP: ${{ needs.seguridad.outputs.app }}
+          PROXY: ${{ needs.seguridad.outputs.proxy }}
+          DB: ${{ needs.seguridad.outputs.db }}
+          VERSION: ${{ needs.seguridad.outputs.version }}
+        run: |
+          # solo la de la versión: latest pasa a ella al final, cuando ya se ha comprobado (paso «latest»)
+          for imagen in "$APP" "$PROXY" "$DB"; do
+            docker push "$imagen:$VERSION"
+          done
+      - name: Huella de las imágenes (en el resumen y en imagenes.sha256)
+        id: huellas
+        env:
+          APP: ${{ needs.seguridad.outputs.app }}
+          PROXY: ${{ needs.seguridad.outputs.proxy }}
+          DB: ${{ needs.seguridad.outputs.db }}
+          VERSION: ${{ needs.seguridad.outputs.version }}
+          CARPETA: ${{ runner.temp }}/imagenes
+        run: |
+          # leídas de ghcr.io: la huella del registro es el sha256 del manifiesto que se ha subido (con ella se
+          # descarga, …@sha256:…, y se comprueba la atestación) y el id, el de la configuración de la imagen (el mismo
+          # tras docker save/load). La de build-push-action no vale: es la del manifiesto que construye, y docker push
+          # sube otro (con las capas comprimidas)
+          mkdir -p "$CARPETA"
+          fichero=$CARPETA/imagenes.sha256
+          {
+            echo "# Imágenes del inventario publicadas por el pipeline: versión $VERSION (commit $GITHUB_SHA),"
+            echo "# $(date -u '+%Y-%m-%d %H:%M') UTC, $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "# Para el .env del servidor, las líneas INVENTARIO_* (docs/guia/huella-de-las-imagenes.md): cada imagen"
+            echo "# (la aplicación, el proxy y la base) con la etiqueta de su versión y su id, el sha256 de su"
+            echo "# configuración (el mismo tras docker save/load). Con internet, en vez de la etiqueta puede ir su huella"
+            echo "# del registro (el sha256 de su manifiesto): la de la línea «huella del registro»."
+          } > "$fichero"
+          {
+            echo "## Imágenes publicadas: versión \`$VERSION\`"
+            echo
+            echo "| Imagen | Huella del registro (sha256 del manifiesto) | Id de la imagen (sha256 de su configuración) |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # en ID, el id de la configuración de la imagen de una huella del registro (de un índice de varias
+          # plataformas, la de linux/amd64), y en PLATAFORMA, la huella del manifiesto de esa (si era un índice)
+          id_de() {
+            local manifiesto
+            manifiesto=$(docker buildx imagetools inspect --raw "$1")
+            PLATAFORMA=$(jq -r '[.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "amd64")]
+              | .[0].digest // ""' <<<"$manifiesto")
+            [ -z "$PLATAFORMA" ] || manifiesto=$(docker buildx imagetools inspect --raw "${1%@*}@$PLATAFORMA")
+            ID=$(jq -r .config.digest <<<"$manifiesto")
+          }
+          for par in "IMAGEN $APP app" "PROXY_IMAGEN $PROXY proxy" "BD_IMAGEN $DB db"; do
+            read -r variable imagen salida <<<"$par"
+            huella=$(docker buildx imagetools inspect "$imagen:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
+            id_de "$imagen@$huella"
+            id=$ID
+            # y es la que ha examinado el trabajo seguridad (la de su artefacto, cargada aquí): Docker le da de id el
+            # de su configuración o, con el almacén de imágenes de containerd, el de su manifiesto
+            revisada=$(docker image inspect --format '{{.Id}}' "$imagen:$VERSION")
+            if ! [[ "$huella" =~ ^sha256:[0-9a-f]{64}$ && "$id" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+               ! [[ "$revisada" == "$id" || "$revisada" == "$huella" || "$revisada" == "$PLATAFORMA" ]]; then
+              echo "::error::$imagen: la de ghcr.io ($huella, id $id) no es la examinada ($revisada)"
+              exit 1
+            fi
+            {
+              echo "INVENTARIO_$variable=$imagen:$VERSION"
+              echo "INVENTARIO_${variable}_ID=$id"
+              echo "#   huella del registro: $imagen@$huella"
+            } >> "$fichero"
+            echo "| \`$imagen:$VERSION\` | \`$huella\` | \`$id\` |" >> "$GITHUB_STEP_SUMMARY"
+            echo "$salida=$huella" >> "$GITHUB_OUTPUT"
+          done
+          {
+            echo
+            echo "Las líneas del \`.env\` del servidor, en \`imagenes.sha256\` (artefacto \`imagenes-$VERSION\`, con el SBOM"
+            echo "de cada imagen). Comprobarlas: desde un puesto con internet, \`docker buildx imagetools inspect\` (su"
+            echo "Digest es la huella del registro) y \`gh attestation verify oci://<imagen>@<huella> -R $GITHUB_REPOSITORY\`;"
+            echo "en el servidor, \`bash comprueba_imagen.sh imagenes.sha256\` (docs/guia/huella-de-las-imagenes.md)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: SBOM de las imágenes (Trivy, CycloneDX)
+        id: sbom
+        # sin SBOM, imagenes.sha256 se publica igual (lo dice el resumen)
+        continue-on-error: true
+        env:
+          APP: ${{ needs.seguridad.outputs.app }}
+          PROXY: ${{ needs.seguridad.outputs.proxy }}
+          DB: ${{ needs.seguridad.outputs.db }}
+          VERSION: ${{ needs.seguridad.outputs.version }}
+          TRIVY: ${{ needs.seguridad.outputs.trivy }}
+          CARPETA: ${{ runner.temp }}/imagenes
+        run: |
+          # los paquetes del sistema y de Python que lleva cada una, con sus versiones. El Trivy de los exámenes, que
+          # lee cada imagen como fichero (docker save), sin el socket de Docker y sin red (para el SBOM no la necesita)
+          for par in "aplicacion $APP" "proxy $PROXY" "db $DB"; do
+            tar=$RUNNER_TEMP/${par%% *}.tar
+            docker save "${par#* }:$VERSION" -o "$tar"
+            docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$tar:/imagen.tar:ro" \
+              -v "$CARPETA:/salida" "$TRIVY" image --quiet --input /imagen.tar --format cyclonedx \
+              --output "/salida/sbom-${par%% *}.cdx.json"
+            rm -f "$tar"
+          done
+      - name: Huella y SBOM de las imágenes (artefacto)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: imagenes-${{ needs.seguridad.outputs.version }}
+          path: ${{ runner.temp }}/imagenes
+          if-no-files-found: error
+          retention-days: 90
+      # latest, a la imagen de la huella comprobada (en el registro, sin volver a subirla): hasta aquí sigue donde
+      # estaba, y si algo de lo de antes falla, se queda ahí. Un solo manifiesto: --prefer-index=false,
+      # para que no lo meta en un índice (que tendría otra huella)
+      - name: latest, a las imágenes comprobadas
+        env:
+          APP: ${{ needs.seguridad.outputs.app }}
+          PROXY: ${{ needs.seguridad.outputs.proxy }}
+          DB: ${{ needs.seguridad.outputs.db }}
+          HUELLA_APP: ${{ steps.huellas.outputs.app }}
+          HUELLA_PROXY: ${{ steps.huellas.outputs.proxy }}
+          HUELLA_DB: ${{ steps.huellas.outputs.db }}
+          SBOM: ${{ steps.sbom.outcome }}
+        run: |
+          for par in "$APP $HUELLA_APP" "$PROXY $HUELLA_PROXY" "$DB $HUELLA_DB"; do
+            read -r imagen huella <<<"$par"
+            docker buildx imagetools create --prefer-index=false -t "$imagen:latest" "$imagen@$huella"
+            ultima=$(docker buildx imagetools inspect "$imagen:latest" --format '{{json .Manifest}}' | jq -r .digest)
+            if [ "$ultima" != "$huella" ]; then
+              echo "::error::$imagen:latest ($ultima) no es la imagen comprobada ($huella)"
+              exit 1
+            fi
+          done
+          if [ "$SBOM" != success ]; then
+            echo "::warning::Sin el SBOM de las imágenes (el paso ha fallado): imagenes.sha256 sí está en el artefacto."
+            echo "**Sin el SBOM de las imágenes (el paso ha fallado): \`imagenes.sha256\` sí está en el artefacto.**" \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # la atestación de procedencia de cada imagen, firmada con un certificado de Sigstore para esta ejecución (el token
+  # OIDC) y guardada en GitHub: gh attestation verify comprueba que la imagen de esa huella la ha construido este
+  # pipeline, en este repositorio y en este commit. Aparte de publicar, para que solo esto tenga permiso de pedir ese
+  # token y de guardarla (ni la construcción, ni la subida, ni las acciones que la hacen). En un repositorio privado,
+  # GitHub solo las hace con el plan Enterprise Cloud: si no, el paso falla sin parar nada (lo dice el resumen) y la
+  # huella sigue valiendo
+  atestacion:
+    name: Atestación de procedencia
+    needs: publicar
+    if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Atestación de procedencia (aplicación)
+        id: atestacion_app
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-name: ${{ needs.publicar.outputs.app }}
+          subject-digest: ${{ needs.publicar.outputs.huella_app }}
+      - name: Atestación de procedencia (proxy)
+        id: atestacion_proxy
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-name: ${{ needs.publicar.outputs.proxy }}
+          subject-digest: ${{ needs.publicar.outputs.huella_proxy }}
+      - name: Atestación de procedencia (base de datos)
+        id: atestacion_db
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-name: ${{ needs.publicar.outputs.db }}
+          subject-digest: ${{ needs.publicar.outputs.huella_db }}
+      - name: Atestaciones, en el resumen
+        env:
+          APP: ${{ steps.atestacion_app.outcome }}
+          PROXY: ${{ steps.atestacion_proxy.outcome }}
+          DB: ${{ steps.atestacion_db.outcome }}
+        run: |
+          if [ "$APP" = success ] && [ "$PROXY" = success ] && [ "$DB" = success ]; then
+            echo "Con atestación de procedencia firmada, las tres." >> "$GITHUB_STEP_SUMMARY"
+          else
+            aviso="Sin atestación de procedencia (aplicación: $APP, proxy: $PROXY, base de datos: $DB). En un"
+            aviso="$aviso repositorio privado, GitHub solo las hace con el plan Enterprise Cloud. La huella de cada"
+            aviso="$aviso imagen sigue valiendo."
+            echo "::warning::$aviso"
+            echo "**$aviso**" >> "$GITHUB_STEP_SUMMARY"
+          fi

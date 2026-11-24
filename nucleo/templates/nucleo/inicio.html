@@ -1,0 +1,180 @@
+{% extends 'base.html' %}
+{% load inventario %}
+
+{% block titulo %}Inventario de red{% endblock %}
+
+{% block contenido %}
+{% if nada_que_ver %}
+  <div class="empty">
+    {% if sin_permisos %}
+      <p class="empty-title">Esta cuenta todavía no tiene permisos</p>
+      <p class="empty-subtitle text-secondary">Un administrador tiene que meterla en un grupo, en Administración → Usuarios y permisos: «Solo lectura» para ver el inventario o «Uso diario» para trabajar con él.</p>
+    {% else %}
+      <p class="empty-title">Aquí no hay nada que esta cuenta pueda ver</p>
+      <p class="empty-subtitle text-secondary">Inicio resume las IPs, los segmentos, las máquinas, las licencias y los certificados. Lo que sí puede ver está en el menú; si necesita más, un administrador tiene que darle permisos («Solo lectura» o «Uso diario»).</p>
+    {% endif %}
+  </div>
+{% endif %}
+<div class="row row-deck row-cards">
+  {% if primeros_pasos %}
+  <div class="col-12">
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">Primeros pasos</h3>
+        <span class="ms-2 text-secondary">{{ primeros_pasos.hechos }} de {{ primeros_pasos.pasos|length }}</span>
+        <div class="card-actions">
+          <form method="post" action="{% url 'nucleo:ocultar_primeros_pasos' %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-ghost-secondary" title="Se vuelve a sacar en Ajustes">Ocultar</button>
+          </form>
+        </div>
+      </div>
+      <div class="list-group list-group-flush">
+        {% for p in primeros_pasos.pasos %}
+          <div class="list-group-item">
+            <div class="row align-items-center g-3">
+              <div class="col-auto">
+                {% if p.hecho %}<span class="avatar avatar-sm bg-green-lt" title="Hecho"><i class="ti ti-check" aria-hidden="true"></i><span class="visually-hidden">Hecho</span></span>
+                {% else %}<span class="avatar avatar-sm">{{ forloop.counter }}</span>{% endif %}
+              </div>
+              <div class="col">
+                <div class="{% if p.hecho %}text-secondary text-decoration-line-through{% else %}fw-bold{% endif %}">{{ p.titulo }}</div>
+                {% if not p.hecho %}<div class="text-secondary small">{{ p.texto }}</div>{% endif %}
+              </div>
+              {% if not p.hecho %}<div class="col-auto"><a href="{{ p.url }}" class="btn btn-sm">{{ p.boton }}</a></div>{% endif %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if puede.segmentos %}
+  <div class="col-sm-6 col-lg-3">
+    <a class="card card-link card-link-pop" href="{{ url_segmentos }}">
+      <div class="card-body">
+        <div class="subheader">Segmentos</div>
+        <div class="h1 mb-0">{{ n_segmentos }}</div>
+      </div>
+    </a>
+  </div>
+  {% endif %}
+  {% if puede.ips %}
+  <div class="col-sm-6 col-lg-3">
+    <a class="card card-link card-link-pop" href="{{ url_ips }}">
+      <div class="card-body">
+        <div class="subheader">Direcciones IP registradas</div>
+        <div class="h1 mb-0">{{ total_ips }}</div>
+      </div>
+    </a>
+  </div>
+  {% endif %}
+  {% if puede.maquinas %}
+  <div class="col-sm-6 col-lg-3">
+    <a class="card card-link card-link-pop" href="{{ url_fisicas }}">
+      <div class="card-body">
+        <div class="subheader">Equipos físicos</div>
+        <div class="h1 mb-0">{{ n_fisicas }}</div>
+      </div>
+    </a>
+  </div>
+  <div class="col-sm-6 col-lg-3">
+    <a class="card card-link card-link-pop" href="{{ url_virtuales }}">
+      <div class="card-body">
+        <div class="subheader">Máquinas virtuales</div>
+        <div class="h1 mb-0">{{ n_virtuales }}</div>
+      </div>
+    </a>
+  </div>
+  {% endif %}
+
+  {% if puede.ips %}
+  <div class="col-lg-8">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Direcciones IP por estado</h3></div>
+      <div class="card-body">
+        <div class="progress progress-separated mb-3 inv-barra-grande" role="img" aria-label="Reparto de las IPs registradas por estado">
+          {% for b in barra %}<div class="progress-bar" style="width: {{ b.pct_css }}%; background: {{ b.color }}" title="{{ b.texto }}: {{ b.n }}"></div>{% endfor %}
+        </div>
+        <div class="inv-barra-ley">
+          {% for b in barra %}
+            <a href="{{ b.url }}" class="inv-ley"><span class="inv-muestra" style="background: {{ b.color }}"></span>{{ b.texto }} <b>{{ b.n }}</b></a>
+          {% empty %}
+            <span class="text-secondary">Todavía no hay IPs registradas.</span>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if pendientes %}
+  <div class="col-lg-4">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Pendientes</h3></div>
+      <div class="list-group list-group-flush">
+        {% for p in pendientes %}
+          <a href="{{ p.url }}" class="list-group-item list-group-item-action d-flex align-items-center">
+            {{ p.texto }}
+            <span class="badge bg-{% if p.n %}{{ p.color }}{% else %}secondary{% endif %}-lt ms-auto">{{ p.n }}</span>
+          </a>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if puede.segmentos %}
+  <div class="col-12">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Segmentos</h3></div>
+      <div class="table-responsive">
+        <table class="table table-vcenter card-table">
+          <thead>
+            <tr><th>Segmento</th><th>Descripción</th><th>Escáner</th><th class="w-25">Ocupación</th><th class="text-end">Libres</th><th class="text-end">Pendientes</th></tr>
+          </thead>
+          <tbody>
+            {% for fila in segmentos %}
+              <tr>
+                <td class="text-nowrap"><a href="{{ fila.s.get_absolute_url }}">{{ fila.s.red }}</a>{% if fila.s.vrf %} <span class="text-secondary small">{{ fila.s.vrf }}</span>{% endif %}</td>
+                <td>{{ fila.s.descripcion }}</td>
+                <td class="text-nowrap{% if not fila.s.escanear %} text-warning{% endif %}">{{ fila.metodo }}</td>
+                <td>
+                  <div class="progress progress-separated progress-sm" title="{{ fila.r.pct_ocupado }} % ocupado">
+                    {% for b in fila.r.barra %}<div class="progress-bar" style="width: {{ b.pct_css }}%; background: {{ b.color }}" title="{{ b.texto }}: {{ b.n }}"></div>{% endfor %}
+                  </div>
+                </td>
+                <td class="text-end"><a href="{{ fila.s.get_absolute_url }}#libres">{{ fila.r.n_libres }}</a></td>
+                <td class="text-end">{% if fila.r.pendientes %}<span class="badge bg-yellow-lt">{{ fila.r.pendientes }}</span>{% else %}<span class="text-secondary">0</span>{% endif %}</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="6" class="text-secondary">Todavía no hay segmentos.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if ultimos %}
+  <div class="col-lg-6">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Últimos cambios en IPs</h3></div>
+      <div class="list-group list-group-flush">
+        {% for u in ultimos %}
+          <a href="{% url 'red:direccionip' u.id %}" class="list-group-item list-group-item-action">
+            <div class="d-flex justify-content-between gap-2">
+              <span><b>{{ u.ip|solo_ip }}</b> · {% if u.accion == 'insert' %}alta{% elif u.accion == 'delete' %}baja{% else %}cambio{% endif %} · {{ u.estado }}</span>
+              <span class="text-secondary small text-nowrap">{{ u.cuando|hace }}</span>
+            </div>
+            {% if u.motivo %}<div class="text-secondary small">{{ u.motivo }}</div>{% endif %}
+          </a>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

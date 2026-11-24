@@ -1,0 +1,12 @@
+{% load inventario %}
+{% if campo|es_casilla %}
+  <label class="form-check mt-md-4">
+    {{ campo|campo }}
+    <span class="form-check-label">{{ campo.label|capfirst }}</span>
+  </label>
+{% else %}
+  <label class="form-label{% if campo.field.required %} required{% endif %}" for="{{ campo.id_for_label }}">{{ campo.label|capfirst }}</label>
+  {{ campo|campo }}
+{% endif %}
+{% if campo.help_text %}<small class="form-hint">{{ campo.help_text }}</small>{% endif %}
+{% for error in campo.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}

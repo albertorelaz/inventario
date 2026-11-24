@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+
+{% block contenido %}
+<div class="card inv-estrecha">
+  <div class="card-body">
+    <p class="mb-3">Tu contraseña ha cambiado. La próxima vez que entres, usa la nueva.</p>
+    <a href="{% url 'inicio' %}" class="btn btn-primary">Ir a Inicio</a>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,13 @@
+# Paquetes de Debian desde la réplica interna (lo pone aplica_bastionado.sh; docs/bastionado.md): el servidor no sale
+# a internet. Las firmas siguen siendo las de Debian (Signed-By): una réplica no puede colar un paquete cambiado.
+Types: deb
+URIs: @APT_REPLICA_URL@
+Suites: @CODENAME@ @CODENAME@-updates
+Components: @COMPONENTES@
+Signed-By: @LLAVERO@
+
+Types: deb
+URIs: @APT_REPLICA_SEGURIDAD_URL@
+Suites: @CODENAME@-security
+Components: @COMPONENTES@
+Signed-By: @LLAVERO@

@@ -1,0 +1,92 @@
+"""
+Cabeceras y caché del navegador:
+- la Content-Security-Policy no deja ejecutar scripts escritos en la página ('unsafe-inline' fuera de script-src), y
+  ninguna plantilla lleva un <script> sin src ni un atributo onclick/onchange/onsubmit...;
+- lo que ve quien ha entrado no se queda en la caché del navegador (no-store), y los estáticos no se dan a otras webs;
+- HSTS solo si se pide (INVENTARIO_HSTS_SEGUNDOS, con un certificado de confianza), y entonces check --deploy ya no
+  calla su aviso.
+"""
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from django.conf import settings
+from django.test import SimpleTestCase, override_settings
+
+from .cabeceras import POLITICA
+from .pruebas import PruebaWeb
+
+RAIZ = Path(settings.BASE_DIR)
+SCRIPT_EN_LINEA = re.compile(r'<script(?![^>]*\bsrc=)[^>]*>', re.I)
+MANEJADOR = re.compile(r'\son[a-z]+\s*=', re.I)
+
+
+def plantillas():
+    return sorted(p for p in RAIZ.glob('*/templates/**/*.html') if '.git' not in p.parts)
+
+
+class PoliticaDeContenido(SimpleTestCase):
+    def test_sin_scripts_en_linea(self):
+        directivas = dict(d.split(' ', 1) for d in POLITICA.split('; '))
+        self.assertEqual(directivas['script-src'], "'self'")
+        self.assertNotIn('unsafe-eval', POLITICA)
+
+    def test_ninguna_plantilla_lleva_codigo_en_la_pagina(self):
+        """Con script-src 'self' no se ejecutarían: tienen que ir en un .js de static (inventario.js, tema.js)."""
+        self.assertGreater(len(plantillas()), 50)
+        for plantilla in plantillas():
+            texto = plantilla.read_text(encoding='utf-8')
+            with self.subTest(plantilla=str(plantilla.relative_to(RAIZ))):
+                self.assertEqual(SCRIPT_EN_LINEA.findall(texto), [])
+                self.assertEqual(MANEJADOR.findall(texto), [])
+                self.assertNotIn('javascript:', texto.lower())
+                self.assertNotIn('hx-on', texto)
+
+
+@override_settings(SECURE_SSL_REDIRECT=False)
+class Paginas(PruebaWeb):
+    def test_la_politica_en_las_paginas(self):
+        for url in ('/', '/cuentas/login/', '/personas/'):
+            with self.subTest(url=url):
+                politica = self.client.get(url)['Content-Security-Policy']
+                self.assertIn("script-src 'self';", politica)
+
+    def test_el_tema_y_los_confirmar_van_en_static(self):
+        html = self.abre('/').content.decode()
+        self.assertIn('/static/inventario/tema.js', html.split('</head>', 1)[0])
+        self.assertIn('data-inv-confirma', (RAIZ / 'escaner/templates/escaner/escaner.html').read_text(encoding='utf-8'))
+        js = (RAIZ / 'nucleo/static/inventario/inventario.js').read_text(encoding='utf-8')
+        for atributo in ('data-inv-confirma', 'data-inv-envia', 'data-inv-iconos'):
+            self.assertIn(atributo, js)
+
+    def test_sin_cache_para_quien_ha_entrado(self):
+        for url in ('/', '/personas/', '/personas/exportar/', '/personas/exportar/?formato=csv',
+                    self.d.pc.get_absolute_url()):
+            with self.subTest(url=url):
+                r = self.client.get(url)
+                self.assertEqual(r.status_code, 200)
+                self.assertIn('no-store', r['Cache-Control'])
+                self.assertIn('private', r['Cache-Control'])
+
+    def test_los_estaticos_no_se_dan_a_otras_webs(self):
+        self.assertFalse(settings.WHITENOISE_ALLOW_ALL_ORIGINS)
+
+
+class Hsts(SimpleTestCase):
+    def ajustes(self, **entorno):
+        """Los ajustes leídos en otro proceso, con ese entorno (se leen al importar config.settings)."""
+        codigo = ('import config.settings as s; '
+                  'print(s.SECURE_HSTS_SECONDS, s.SILENCED_SYSTEM_CHECKS, s.SESSION_COOKIE_AGE)')
+        env = {**os.environ, 'INVENTARIO_SECRET_KEY': 'solo-para-esta-prueba', **entorno}
+        return subprocess.run([sys.executable, '-c', codigo], cwd=RAIZ, env=env, capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def test_apagado_si_no_se_dice(self):
+        self.assertEqual(self.ajustes(INVENTARIO_HSTS_SEGUNDOS=''), "0 ['security.W004'] 3600")
+
+    def test_con_la_variable(self):
+        """Encendido, check --deploy vuelve a mirar HSTS (no se calla security.W004)."""
+        self.assertEqual(self.ajustes(INVENTARIO_HSTS_SEGUNDOS='3600', INVENTARIO_MINUTOS_SESION='30'),
+                         '3600 [] 1800')

@@ -1,0 +1,201 @@
+# Inventario
+
+Inventario de red y de equipos para cualquier organización: IPs y segmentos, máquinas físicas y virtuales,
+personas, aplicaciones, licencias, certificados y periféricos, con un escáner que mantiene al día el estado de las
+IPs. Cada organización lo instala en su servidor y carga sus datos desde Excel.
+
+**Django 5.2 (plantillas de servidor + htmx + Tabler) · gunicorn detrás de nginx · PostgreSQL 17**, todo en Docker.
+
+**[Guía de uso](docs/guia/README.md)**, para quien lo instala y lo usa: la primera hora, primeros pasos, categorías,
+importar y exportar, el escáner, permisos, copias de seguridad...
+
+## Qué hace
+
+- **Red**: segmentos, rangos (DHCP o reservados), direcciones IP con su estado y su máquina, VRF si se activan en
+  Ajustes, y los **puertos abiertos** de cada IP.
+- **Máquinas**: físicas y virtuales en una sola tabla. Cada organización define sus **categorías** (Portátil,
+  Hipervisor, Switch...), que forman el menú (de usuario, servidores y dispositivos). Con sus MACs, IPs, clúster
+  (por plataforma: VMware, Proxmox, Hyper-V...), ubicación, usuarios y **accesos** (web, SSH, RDP, iDRAC...).
+- **Personas, aplicaciones, licencias, certificados y periféricos**, con lo que caduca a la vista.
+- **Escáner**: ARP y ping cada 5 minutos o los de Ajustes (el método lo averigua solo), escucha pasiva de ARP y **escaneo de puertos**
+  cada 3 horas (configurable). Avisos de IPs nuevas, conflictos de IP y puertos nuevos. Las máquinas no entran solas: lo que el escáner
+  encuentra sin registrar queda como IP «a revisar» hasta que una persona dice qué es.
+- **SNMP** (en construcción): la lectura de switches y routers (puertos, VLANs, tabla de MACs, vecinos LLDP/CDP y
+  tabla ARP) ya funciona; `manage.py snmp <IP>` enseña lo que se lee de un equipo sin guardar nada.
+- **Historial de todo**: cada alta, cambio y baja, venga de la web, del escáner o de un script.
+- **Importar y exportar en cada página**, en CSV o Excel: cada lista tiene su plantilla (las de máquinas, una por
+  categoría; las demás salen solas de su formulario), se revisa cada fila antes de guardar y lo exportado se puede
+  retocar y volver a importar.
+- **Campos personalizados** en cualquier tabla, sin programar: en el formulario, la ficha, la lista, los filtros y
+  las plantillas.
+- **Ajustes** (Administración → Ajustes): nombre de la organización, subtítulo, logo, texto del pie, enlace al código
+  fuente, VRF y escaneo de puertos.
+- **Primeros pasos** en Inicio, al instalar: lo que falta por hacer (sedes, segmentos, personas, máquinas, escáner,
+  cuentas), que se da por hecho solo al mirar los datos.
+
+## Estructura
+
+| Carpeta | Qué hay |
+|---|---|
+| `config/` | Ajustes de Django (leen las variables `INVENTARIO_*`), URLs y `gunicorn.conf.py` |
+| `nucleo/` | Lo común: tipos de red de PostgreSQL (`campos.py`), historial con triggers (`historial.py`), vistas genéricas de lista/ficha/alta/edición/borrado/historial (`vistas.py`, `rutas.py`), registro de cambios, notas, etiquetas, proveedores, búsqueda global, menú, acceso, Ajustes (`ajustes.py`), iconos (`iconos.py`), plantillas base |
+| `ubicaciones/` | Sedes y ubicaciones |
+| `maquinas/` | Máquinas (físicas y virtuales en una tabla), con sus MACs y accesos; categorías, fabricantes, modelos, clústeres |
+| `red/` | VRF, segmentos, rangos, direcciones IP, puertos abiertos, la ocupación (`ocupacion.py`) y la pestaña General (`general.py`) |
+| `personas/` | Personas, grupos, roles y asignaciones a máquinas |
+| `aplicaciones/` | Aplicaciones y dónde está desplegada cada una |
+| `licencias/` | Licencias: a quién o a qué están asignadas, puestos usados y caducidad |
+| `certificados/` | Certificados: en qué máquinas están, qué aplicaciones los usan y cuándo caducan |
+| `perifericos/` | Periféricos (monitores, cámaras, micrófonos…) |
+| `importacion/` | Importar y exportar en CSV o Excel: plantillas (escritas, por categoría y automáticas), revisión de cada fila antes de guardar y el alta en bloque |
+| `escaner/` | Escáner (arp-scan, fping), escaneo de puertos (`puertos.py`), lectura por SNMP de switches y routers (`snmp/`), escucha pasiva de ARP, avisos y conflictos de IP |
+| `docker/` | `servidor/` (lo que va en `/srv/inventario`), `proxy/` (la imagen de nginx) y `local/` (probar en un PC con WSL) |
+
+Cada módulo declara solo su modelo, tabla, filtros y formulario; `nucleo.rutas.rutas()` le da las seis páginas.
+
+## Lo que hace PostgreSQL
+
+- `inet`, `cidr` y `macaddr` con índices GiST: "qué IPs caen en este segmento" lo resuelve la base de datos.
+- Índices únicos por expresión (una IP por VRF sin mirar la máscara) y restricción de exclusión con un tipo rango
+  propio (`inetrange`): dos rangos del mismo VRF no se pueden solapar.
+- Historial con triggers (django-pghistory).
+- Búsqueda sin tildes (`unaccent`) y por parecido (`pg_trgm`).
+
+## Instalar en un servidor (Docker)
+
+En el servidor hacen falta Docker, `gnupg` (las copias cifradas de la base las hace el propio servidor) y `openssl`
+(las claves y el certificado de prueba de abajo): `apt-get install gnupg openssl`, sin internet desde la réplica de
+paquetes interna; `actualizar.sh` no empieza sin gpg. Y la carpeta `/srv/inventario`, con los ficheros de
+`docker/servidor/` de la versión que se instala. Desde una copia del repositorio, en el commit de esa versión:
+
+```
+sudo mkdir -p /srv/inventario
+git archive <commit> docker/servidor | sudo tar -x -C /srv/inventario --strip-components=2 --no-same-owner --no-same-permissions
+```
+
+Sin internet, esos ficheros van en un `.tar.gz` con las imágenes (cómo se hacen y se comprueban, en [La huella de las
+imágenes](docs/guia/huella-de-las-imagenes.md#llevar-las-imágenes-con-docker-save-y-docker-load)); en el servidor:
+
+```
+sudo mkdir -p /srv/inventario
+sudo tar -xzf servidor-<versión>.tar.gz -C /srv/inventario --strip-components=2 --no-same-owner --no-same-permissions
+```
+
+Después, en `/srv/inventario`:
+
+1. `.env` a partir de `env.ejemplo` (permisos 600): las imágenes con su huella (las líneas `INVENTARIO_*` del
+   `imagenes.sha256` de la versión: [La huella de las imágenes](docs/guia/huella-de-las-imagenes.md)), las claves
+   (`openssl rand -hex 32`), los nombres e IPs del servidor (`INVENTARIO_HOSTS`, `INVENTARIO_ORIGENES`) y la IP desde
+   la que se crea la primera cuenta (`INVENTARIO_PRIMER_ACCESO`). La clave de cifrado (`INVENTARIO_CLAVE_CIFRADO`) no
+   hay que generarla a mano: se deja vacía y la pone `actualizar.sh`.
+2. El certificado HTTPS en `certs/inventario.crt` y `certs/inventario.key` (la carpeta `certs/` se crea a mano), el
+   de la CA de la organización ([Instalar](docs/guia/instalar.md#antes-de-instalar)). Solo para probar, uno
+   autofirmado:
+
+   ```
+   sudo openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=<nombre> -addext subjectAltName=DNS:<nombre> \
+     -keyout certs/inventario.key -out certs/inventario.crt
+   ```
+
+3. `sudo bash /srv/inventario/actualizar.sh`: la clave de cifrado del `.env` si falta; la primera vez, la clave de las
+   copias (pide su contraseña); copia cifrada de la base (si ya existe), las carpetas `clave-copias/` y `copias/` de la
+   copia que hace la web antes de sobrescribir el inventario con un Excel, descarga de las imágenes (o las que ya
+   están, cargadas con `docker load` en un servidor sin internet), comprobación de su huella (`comprueba_imagen.sh`:
+   si no es la del `.env`, no arranca), migraciones, grupos de permisos, arranque y copia diaria. Para actualizar,
+   antes se copian a `/srv/inventario` los ficheros de `docker/servidor` de la versión que se instala
+   ([Instalar](docs/guia/instalar.md#actualizar)).
+4. Guarda fuera del servidor la clave privada de las copias y una copia del `.env`
+   ([Copias de seguridad](docs/guia/copias.md)).
+
+El inventario se instala vacío. Los datos se cargan con el Excel de inventario (una hoja por lista, todo o nada), con
+`manage.py importa_global`: primero `--simular` y luego de verdad
+([Cargar los datos](docs/guia/instalar.md#cargar-los-datos)).
+
+| Contenedor | Qué hace |
+|---|---|
+| `db` | PostgreSQL 17 (volumen `datos`); publicado solo en 127.0.0.1:5433 (`PUERTO_BD`) |
+| `web` | La aplicación (gunicorn); solo la ve el proxy. Lleva `pg_dump` y `gpg` para la copia cifrada de antes de sobrescribir con un Excel: lee la clave pública de las copias en `clave-copias/` y solo escribe en `copias/` |
+| `descubrimiento` | Escucha de ARP + escáner cada 5 min (o los de Ajustes) + escaneo de puertos (cuando toca). Red del servidor y solo el permiso NET_RAW. Solo arranca con `COMPOSE_PROFILES=descubrimiento` |
+| `proxy` | nginx: HTTPS en el 443 con el certificado de `certs/`; el 80 manda a https |
+| `redireccion` | Dos puertos más del servidor (`PUERTO_REDIRECCION_1` y `PUERTO_REDIRECCION_2`) que solo mandan al 443, para quien entra por otro puerto. Solo arranca con `redireccion` en `COMPOSE_PROFILES` |
+
+La primera cuenta: con la base sin usuarios, la página de entrada ofrece "Primer acceso" desde las IPs de
+`INVENTARIO_PRIMER_ACCESO`; también por consola con `docker compose exec web python manage.py createsuperuser`.
+
+Si las redes internas de Docker (172.17–172.31) chocan con una red de la organización, `docker/servidor/daemon.json`
+las pasa a 10.254.0.0/16 (va en `/etc/docker/daemon.json`).
+
+El bastionado del servidor (cortafuegos sin salida a internet, SSH, sudo, auditd, registros, actualizaciones sin
+internet, contenedores con límites y la correspondencia con el ENS) está en [Bastionado del servidor](docs/bastionado.md)
+y en `docker/servidor/bastionado/`.
+
+### Variables de entorno
+
+| Variable | Para qué |
+|---|---|
+| `INVENTARIO_SECRET_KEY` | Clave secreta de Django (obligatoria) |
+| `INVENTARIO_CLAVE_CIFRADO` | Cifra las credenciales SNMP de los perfiles de acceso. La pone `actualizar.sh` si falta; la copia de la base no la lleva: guarda una copia del `.env` |
+| `INVENTARIO_COPIAS_CLAVE_PUBLICA`, `INVENTARIO_COPIAS_CARPETA` | La copia cifrada que hace la web antes de sobrescribir el inventario con un Excel: el fichero de la clave pública de las copias y la carpeta donde la deja. En Docker no se ponen en el `.env`: las pone `compose.yaml` (`/clave-copias/clave-publica.asc` y `/copias`, que son `clave-copias/` y `copias/` de la carpeta de la instalación) |
+| `INVENTARIO_BD_CLAVE`, `INVENTARIO_BD_SERVIDOR`, `INVENTARIO_BD_PUERTO`, `INVENTARIO_BD`, `INVENTARIO_BD_USUARIO` | La base de datos |
+| `INVENTARIO_HOSTS`, `INVENTARIO_ORIGENES` | Nombres e IPs con los que se entra |
+| `INVENTARIO_PRIMER_ACCESO` | IPs desde las que se puede crear la primera cuenta por la web |
+| `INVENTARIO_TIME_ZONE`, `TZ` | Zona horaria de la aplicación y de los contenedores (por defecto, Europe/Madrid) |
+| `INVENTARIO_COOKIE_PREFIJO` | Prefijo de las cookies: distinto en cada instalación de un mismo servidor |
+| `INVENTARIO_IMAGEN`, `INVENTARIO_PROXY_IMAGEN`, `INVENTARIO_BD_IMAGEN` | Las imágenes que arranca `compose.yaml`, las tres del pipeline: la aplicación, el proxy y la base (`…/db`, la oficial con los parches de Debian y revisada con Trivy; sin ella, la oficial `postgres:17`). Por la etiqueta de su versión o por su huella del registro (`…@sha256:…`) |
+| `INVENTARIO_IMAGEN_ID`, `INVENTARIO_PROXY_IMAGEN_ID`, `INVENTARIO_BD_IMAGEN_ID` | El id de cada una (`sha256:…`, el de `imagenes.sha256`): `actualizar.sh` no arranca otra ([La huella de las imágenes](docs/guia/huella-de-las-imagenes.md)) |
+| `INVENTARIO_HUELLA_OBLIGATORIA` | `si` (la de `env.ejemplo`; también `sí`, `yes`, `true` o `1`): sin huella ni id, `actualizar.sh` no arranca; `no` (o nada): avisa y sigue; otra cosa es un error |
+| `COMPOSE_PROFILES` | Los contenedores que no arrancan siempre: `descubrimiento` (el escáner) y `redireccion` (los dos puertos que mandan al 443). Si se quita uno, `actualizar.sh` lo para |
+| `COMPOSE_PROJECT_NAME` | Solo en una segunda instalación en el mismo servidor: otro nombre (sin él, comparte los contenedores y el volumen con la de `/srv/inventario`) |
+| `PUERTO_HTTP`, `PUERTO_HTTPS`, `PUERTO_BD`, `PUERTO_REDIRECCION_1`, `PUERTO_REDIRECCION_2` | Los puertos del servidor: 80, 443 y 5433 (la base, solo en 127.0.0.1) si no se dicen, otros en una segunda instalación; los de la redirección (perfil `redireccion`), 8443 y 8444 si no se dicen |
+| `INVENTARIO_DEBUG` | `1` solo para desarrollar |
+| `IP_SERVICIO` | La IP del servidor en la que se publican el 80 y el 443 (y los de la redirección), si tiene varias; sin ella, en todas |
+| `INVENTARIO_HSTS_SEGUNDOS` | HSTS: `0` (apagado) mientras el certificado no sea de la CA de la organización; después `3600` y, comprobado, `31536000` ([Instalar](docs/guia/instalar.md)) |
+| `INVENTARIO_MINUTOS_SESION` | Minutos sin usar la aplicación tras los que hay que volver a entrar (60 si no se dice); aunque se use, a las 12 horas de entrar |
+| `INVENTARIO_PROXIES` | Quién es el proxy, el único del que valen las cabeceras X-Forwarded-For y X-Forwarded-Proto: `proxy` (el de `compose.yaml`) si no se dice |
+
+## Pipeline (GitHub Actions)
+
+Los push a `main`, las pull requests y el botón «Run workflow» lanzan `.github/workflows/pipeline.yml` (en el PC,
+lo mismo sin gastar minutos de Actions: `bash docker/local/pipeline.sh`, ver [Contribuir](docs/contribuir.md)):
+
+1. **Sonar check**: `check --deploy`, `manage.py check`, que no falte ninguna migración y todas las pruebas con
+   cobertura, con un PostgreSQL de usar y tirar. En `main`, el análisis de SonarQube Cloud si está el secreto
+   `SONAR_TOKEN`.
+2. **Exámenes de seguridad**: los del código (gitleaks, bandit, semgrep, pip-audit, osv-scanner, guarddog, la prueba
+   de puertas traseras, Trivy, checkov, hadolint y shellcheck), construye las imágenes de la aplicación, del proxy y de
+   la base de datos y las revisa con Trivy, y examina la aplicación arrancada con OWASP ZAP. El **Veredicto de
+   seguridad** deja la tabla de resultados en la página de la ejecución y el informe completo en el artefacto
+   `informe-seguridad` ([Contribuir](docs/contribuir.md#los-exámenes-de-seguridad)).
+3. **Publicar imágenes**: solo en `main`, si la variable del repositorio `PUBLICAR_IMAGENES` vale `si` y lo anterior
+   ha ido bien; es el único trabajo que puede escribir en ghcr.io. Sube las tres imágenes examinadas y deja la huella
+   de cada una (la del registro y su id) en el resumen de la ejecución y en el artefacto `imagenes-<versión>`
+   (`imagenes.sha256`, con las líneas del `.env` del servidor, y el SBOM de cada imagen en CycloneDX). `latest` pasa
+   a la nueva al final, ya comprobada. Ver [La huella de las imágenes](docs/guia/huella-de-las-imagenes.md).
+4. **Atestación de procedencia**: después de publicar, un trabajo aparte (el único con permiso para firmar) hace una
+   atestación de procedencia firmada de cada imagen (en un repositorio privado, solo con GitHub Enterprise Cloud).
+
+También se lanza cada lunes de madrugada (las imágenes, con los parches de la semana). Dependabot abre cada lunes las
+pull requests de las librerías, las acciones, las imágenes base y las herramientas de los exámenes.
+
+## Desarrollar
+
+Con Python 3.13 y un PostgreSQL local (16 o 17):
+
+```
+python -m venv ../venv && ../venv/bin/pip install -r requirements-dev.txt
+export INVENTARIO_DEBUG=1 INVENTARIO_BD_SERVIDOR=localhost INVENTARIO_BD_CLAVE=<clave>
+../venv/bin/python manage.py migrate
+../venv/bin/python manage.py test
+../venv/bin/python manage.py runserver
+```
+
+Para probarlo con datos, `manage.py datos_de_ejemplo` carga una organización inventada en una base vacía. Sus
+segmentos (10.10.0.0/16 y 10.20.0.0/24) quedan marcados «Escanear»: si se arranca el escáner en esa instalación,
+los recorre.
+
+Tabler, sus iconos y htmx van en `../vendor` (las mismas versiones y huellas que el `Dockerfile`). Los datos de
+ejemplo de las pruebas (`nucleo/pruebas.py`) son inventados; normas en `docs/contribuir.md`.
+
+## Licencia
+
+Por decidir: de momento el repositorio es privado.

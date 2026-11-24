@@ -1,0 +1,37 @@
+{% extends 'nucleo/ficha.html' %}
+{% load inventario %}
+
+{% block contenido %}
+{% include 'escaner/inc/leyenda_cambios.html' %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <span class="text-secondary">Cambios de estado y altas que ha hecho el escáner en este segmento en los últimos {{ dias }} días ({{ cambios|length }}).</span>
+  <span class="btn-list">
+    {% for d in opciones %}<a class="btn btn-sm{% if d == dias %} btn-primary{% endif %}" href="?dias={{ d }}">{% if d == 365 %}1 año{% else %}{{ d }} días{% endif %}</a>{% endfor %}
+  </span>
+</div>
+<div class="card">
+  {% if cambios %}
+    <div class="table-responsive">
+      <table class="table table-hover table-vcenter card-table">
+        <thead><tr><th>Fecha</th><th>IP</th><th>Cambio</th><th>Motivo</th></tr></thead>
+        <tbody>
+          {% for c in cambios %}
+            <tr>
+              <td class="text-nowrap">{{ c.cuando|date:"d/m/Y H:i" }}</td>
+              <td class="font-monospace text-nowrap"><a href="{% url 'red:direccionip' c.id %}">{{ c.ip }}</a></td>
+              <td class="text-nowrap">
+                {% if c.alta %}<span class="text-secondary">Alta</span> → {% elif c.antes %}<span class="text-secondary">{{ c.antes }}</span> → {% endif %}
+                <span class="badge bg-{% if c.estado == 'asignada' %}azure{% elif c.estado == 'conflicto' %}red{% elif c.estado == 'candidata' %}orange{% else %}yellow{% endif %}-lt">{{ c.despues }}</span>
+              </td>
+              <td class="small">{{ c.motivo }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="card-body text-secondary">{% if solo_global %}El escáner solo ve la tabla global: no cambia nada en un segmento de un VRF.{% else %}El escáner no ha cambiado nada en este segmento en los últimos {{ dias }} días.{% endif %}</div>
+  {% endif %}
+</div>
+<p class="text-secondary small mt-2">Todos los cambios del escáner en todas las redes: <a href="{% url 'nucleo:registro' %}?autor=Escáner">registro de cambios filtrado por «Escáner»</a>.</p>
+{% endblock %}

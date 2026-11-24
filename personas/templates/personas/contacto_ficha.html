@@ -1,0 +1,48 @@
+{% extends 'nucleo/ficha.html' %}
+{% load inventario %}
+
+{% block titulo %}<span>{% if object.login %}<span class="font-monospace">{{ object.login }}</span> · {% endif %}{{ object.nombre }}</span>{% if not object.activo %} <span class="badge bg-secondary-lt">Ya no está{% if object.fecha_baja %} desde el {{ object.fecha_baja|date:'d/m/Y' }}{% endif %}</span>{% endif %}{% endblock %}
+{% block subtitulo %}{% if object.cargo or object.correo or object.empresa %}<div class="text-secondary mt-1">{{ object.cargo }}{% if object.cargo and object.empresa %} · {% endif %}{% if object.empresa %}<a href="{{ object.empresa.get_absolute_url }}" class="text-reset">{{ object.empresa }}</a>{% endif %}{% if object.correo %}{% if object.cargo or object.empresa %} · {% endif %}<a href="mailto:{{ object.correo }}">{{ object.correo }}</a>{% endif %}</div>{% endif %}{% endblock %}
+
+{% block derecha %}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Máquinas</h3>
+    {% if perms.personas.add_asignacion %}
+      <div class="card-actions"><a href="{% url 'personas:asignacion_nuevo' %}?contacto={{ object.pk }}&amp;volver={{ object.get_absolute_url|urlencode }}" class="btn btn-sm"><i class="ti ti-plus" aria-hidden="true"></i> Asignar máquina</a></div>
+    {% endif %}
+  </div>
+  <div class="list-group list-group-flush">
+    {% for a in object.asignaciones.all %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        <a href="{{ a.maquina.get_absolute_url }}"><b>{% icono_de a.maquina 'me-1' %}{{ a.maquina }}</b></a>
+        <span class="text-secondary small">{{ a.maquina.get_tipo_display }}{% if a.maquina.categoria %} · {{ a.maquina.categoria }}{% endif %}</span>
+        <span class="badge bg-secondary-lt ms-auto">{{ a.rol }}</span>
+        {% if perms.personas.delete_asignacion %}<a href="{% url 'personas:asignacion_borrar' a.pk %}?volver={{ object.get_absolute_url|urlencode }}" class="btn btn-sm btn-icon btn-ghost-danger" title="Quitar esta máquina" aria-label="Quitar esta máquina"><i class="ti ti-unlink" aria-hidden="true"></i></a>{% endif %}
+      </div>
+    {% empty %}
+      <div class="list-group-item text-secondary">No tiene máquinas asignadas.</div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Periféricos</h3>
+    {% if perms.perifericos.add_periferico %}
+      <div class="card-actions"><a href="{% url 'perifericos:periferico_nuevo' %}?usuario={{ object.pk }}&amp;volver={{ object.get_absolute_url|urlencode }}" class="btn btn-sm"><i class="ti ti-plus" aria-hidden="true"></i> Periférico</a></div>
+    {% endif %}
+  </div>
+  <div class="list-group list-group-flush">
+    {% for p in object.perifericos.all %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        <a href="{{ p.get_absolute_url }}"><b>{% icono_de p 'me-1' %}{{ p }}</b></a>
+        {% if p.caracteristicas %}<span class="text-secondary small">{{ p.caracteristicas }}</span>{% endif %}
+        <span class="ms-auto">{% estado p %}</span>
+      </div>
+    {% empty %}
+      <div class="list-group-item text-secondary">No tiene periféricos.</div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

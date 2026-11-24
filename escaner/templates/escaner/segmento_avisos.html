@@ -1,0 +1,32 @@
+{% extends 'nucleo/ficha.html' %}
+
+{% block acciones %}{% include 'escaner/inc/descargas.html' %}{{ block.super }}{% endblock %}
+
+{% block contenido %}
+{% include 'escaner/inc/descargas_aviso.html' %}
+{% include 'escaner/inc/leyenda_avisos.html' %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">Avisos sin revisar de este segmento ({{ avisos|length }})</h3>
+    {% if avisos and perms.escaner.change_aviso %}
+      <div class="card-actions">
+        <form method="post" action="{% url 'escaner:avisos_revisar' %}">
+          {% csrf_token %}<input type="hidden" name="segmento" value="{{ object.pk }}"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+          <button type="submit" class="btn btn-sm">Marcar todos como revisados</button>
+        </form>
+      </div>
+    {% endif %}
+  </div>
+  {% if solo_global %}
+    {% include 'escaner/inc/avisos_lista.html' with vacio="El escáner solo ve la tabla global: un segmento de un VRF no tiene avisos." %}
+  {% else %}
+    {% include 'escaner/inc/avisos_lista.html' %}
+  {% endif %}
+</div>
+{% if revisados %}
+<div class="card mt-3">
+  <div class="card-header"><h3 class="card-title">Revisados en los últimos 30 días</h3></div>
+  {% include 'escaner/inc/avisos_lista.html' with avisos=revisados %}
+</div>
+{% endif %}
+{% endblock %}

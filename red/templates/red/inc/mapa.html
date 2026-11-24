@@ -1,0 +1,35 @@
+{% load plazos %}{% plazos as p %}
+<div class="card mb-3 inv-mapa" id="mapa">
+  <div class="card-header">
+    <h3 class="card-title">Ocupación · {{ mapa.red }}</h3>
+    <div class="card-actions text-secondary">{{ mapa.libres }} libres de {{ mapa.total }}</div>
+  </div>
+  <div class="card-body">
+    {% if mapa.solo_global %}
+      <div class="alert alert-warning py-2">El escáner solo ve la tabla global: las direcciones de este VRF que salen libres <b>no están comprobadas</b>.</div>
+    {% elif not mapa.cubierto %}
+      <div class="alert alert-warning py-2">El escáner no ve esta red: las direcciones que salen libres <b>no están comprobadas</b>.</div>
+    {% else %}
+      <p class="text-secondary small mb-2">Escáner: {{ mapa.escaneo }}</p>
+    {% endif %}
+    <div class="inv-leyenda">
+      {% for l in mapa.leyenda %}
+        <span class="inv-ley" data-e="{{ l.clave }}"><span class="inv-muestra" style="background: {{ l.color }}"></span><a href="{{ l.url }}">{{ l.texto }}</a> <span class="text-secondary">({{ l.n }})</span></span>
+      {% endfor %}
+      <span class="text-secondary">Actividad: ● menos de {{ p.texto_reciente }} · ◐ {{ p.dias_ip_reciente }}–{{ p.texto_candidata }} · ○ más de {{ p.texto_candidata }} o nunca</span>
+      <span class="text-secondary">Pasa el ratón por la leyenda para resaltar sus casillas, y por una casilla para ver sus datos</span>
+    </div>
+    {% for b in mapa.bloques %}
+      <div class="inv-bloque">{{ b.titulo }}</div>
+      <div class="inv-rejilla">
+        {% for c in b.celdas %}
+          {% if c.url %}
+            <a href="{{ c.url }}" data-e="{{ c.estado }}" class="inv-c" style="background: {{ c.fondo }}" title="{{ c.titulo }}"><span>{{ c.texto }}</span><span class="inv-s">{{ c.simbolo }}</span></a>
+          {% else %}
+            <span class="inv-c inv-red" title="{{ c.titulo }}"><span>{{ c.texto }}</span><span class="inv-s"></span></span>
+          {% endif %}
+        {% endfor %}
+      </div>
+    {% endfor %}
+  </div>
+</div>

@@ -1,0 +1,41 @@
+{% extends 'nucleo/ficha.html' %}
+{% load inventario %}
+
+{% block subtitulo %}
+  <div class="text-secondary mt-1">
+    {% if object.fabricante %}{{ object.fabricante }} · {% endif %}
+    {% if object.fin_soporte %}soporte hasta el {{ object.fin_soporte|date:"d/m/Y" }}{% else %}sin fecha de fin de soporte{% endif %}
+  </div>
+{% endblock %}
+
+{% block derecha %}
+{% with instalaciones=object.instalaciones.all %}
+{% if object.sin_soporte %}
+  <div class="alert alert-danger" role="alert">
+    <i class="ti ti-alert-triangle me-1" aria-hidden="true"></i>
+    Sin soporte del fabricante desde el {{ object.fin_soporte|date:"d/m/Y" }}{% if instalaciones %}: está en {{ instalaciones|length }} máquina{{ instalaciones|length|pluralize }}{% endif %}.
+  </div>
+{% endif %}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Instalado en</h3>
+    <span class="badge bg-secondary-lt ms-2">{{ instalaciones|length }}</span>
+    {% if perms.aplicaciones.add_softwareinstalado %}
+      <div class="card-actions"><a href="{% url 'aplicaciones:softwareinstalado_nuevo' %}?software={{ object.pk }}&amp;volver={{ object.get_absolute_url|urlencode }}" class="btn btn-sm"><i class="ti ti-plus" aria-hidden="true"></i> Máquina</a></div>
+    {% endif %}
+  </div>
+  <div class="list-group list-group-flush">
+    {% for i in instalaciones %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        <a href="{{ i.maquina.get_absolute_url }}" class="text-nowrap"><b>{{ i.maquina }}</b></a>
+        <span class="text-secondary small">desde {{ i.desde|date:"d/m/Y" }} · {{ i.get_origen_display|lower }}</span>
+        <span class="ms-auto">{% estado i.maquina %}</span>
+        {% if perms.aplicaciones.delete_softwareinstalado %}<a href="{% url 'aplicaciones:softwareinstalado_borrar' i.pk %}?volver={{ object.get_absolute_url|urlencode }}" class="btn btn-sm btn-icon btn-ghost-danger" title="Quitarlo de esta máquina" aria-label="Quitarlo de esta máquina"><i class="ti ti-unlink" aria-hidden="true"></i></a>{% endif %}
+      </div>
+    {% empty %}
+      <div class="list-group-item text-secondary">Todavía no está instalado en ninguna máquina.</div>
+    {% endfor %}
+  </div>
+</div>
+{% endwith %}
+{% endblock %}

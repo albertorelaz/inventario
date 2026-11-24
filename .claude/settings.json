@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "ask": [
+      "SendMessage",
+      "mcp__claude-code-remote__send_message",
+      "mcp__claude-code-remote__create_session",
+      "mcp__claude-code-remote__interrupt_session",
+      "mcp__claude-code-remote__archive_session",
+      "mcp__claude-code-remote__create_trigger",
+      "mcp__claude-code-remote__fire_trigger"
+    ]
+  },
+  "isolatePeerMachines": true
+}

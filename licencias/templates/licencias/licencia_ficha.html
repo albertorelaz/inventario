@@ -1,0 +1,72 @@
+{% extends 'nucleo/ficha.html' %}
+{% load inventario %}
+
+{% block subtitulo %}
+  <div class="text-secondary mt-1">
+    {{ object.get_tipo_display }}{% if object.fabricante %} · {{ object.fabricante }}{% endif %}
+    · {% if object.caducidad %}caduca el {{ object.caducidad|date:"d/m/Y" }} ({{ object.falta }}){% else %}no caduca{% endif %}
+    {% if object.se_renueva_sola %}· se renueva sola{% endif %}
+  </div>
+{% endblock %}
+
+{% block derecha %}
+{% with asignadas=object.asignadas usados=object.usados %}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Asignada a</h3>
+    <span class="badge bg-{% if object.pasada %}red{% else %}secondary{% endif %}-lt ms-2">
+      {% if object.puestos is not None %}{{ usados }} de {{ object.puestos }} puestos{% else %}{{ usados }} · sin límite de puestos{% endif %}
+    </span>
+    {% if perms.licencias.add_asignacionlicencia %}
+      <div class="card-actions">
+        <a href="{% url 'licencias:asignacionlicencia_nuevo' %}?licencia={{ object.pk }}&amp;volver={{ object.get_absolute_url|urlencode }}" class="btn btn-sm"><i class="ti ti-plus" aria-hidden="true"></i> Asignar</a>
+      </div>
+    {% endif %}
+  </div>
+  {% if object.pasada %}<div class="card-body py-2 text-danger small">Está asignada a más personas o máquinas de los puestos comprados.</div>{% endif %}
+  <div class="list-group list-group-flush">
+    {% for a in asignadas %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        {% if a.contacto %}
+          <i class="ti ti-user text-secondary" aria-hidden="true"></i>
+          <a href="{{ a.contacto.get_absolute_url }}"><b>{{ a.contacto }}</b></a>
+        {% else %}
+          <i class="ti ti-device-desktop text-secondary" aria-hidden="true"></i>
+          <a href="{{ a.maquina.get_absolute_url }}"><b>{{ a.maquina }}</b></a>
+          <span class="text-secondary small">{{ a.maquina.get_tipo_display }}{% if a.maquina.categoria %} · {{ a.maquina.categoria }}{% endif %}</span>
+        {% endif %}
+        <span class="text-secondary small ms-auto">{{ a.periodo }}{% if a.notas %} · {{ a.notas }}{% endif %}</span>
+        {% include 'licencias/inc/liberar.html' with record=a volver=object.get_absolute_url icono=True %}
+      </div>
+    {% empty %}
+      <div class="list-group-item text-secondary">Ahora no está asignada a ninguna persona ni máquina.</div>
+    {% endfor %}
+  </div>
+</div>
+{% endwith %}
+{% with antes=object.la_tuvieron_antes %}
+{% if antes %}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">La tuvieron antes</h3>
+    <span class="badge bg-secondary-lt ms-2">{{ antes|length }}</span>
+  </div>
+  <div class="list-group list-group-flush">
+    {% for a in antes %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        {% if a.contacto %}
+          <i class="ti ti-user text-secondary" aria-hidden="true"></i>
+          <a href="{{ a.contacto.get_absolute_url }}">{{ a.contacto }}</a>
+        {% else %}
+          <i class="ti ti-device-desktop text-secondary" aria-hidden="true"></i>
+          <a href="{{ a.maquina.get_absolute_url }}">{{ a.maquina }}</a>
+        {% endif %}
+        <span class="text-secondary small ms-auto">{{ a.periodo }}{% if a.notas %} · {{ a.notas }}{% endif %}</span>
+        <a href="{{ a.get_absolute_url }}" class="btn btn-sm btn-icon btn-ghost-secondary" title="Ver la asignación" aria-label="Ver la asignación"><i class="ti ti-eye" aria-hidden="true"></i></a>
+      </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endwith %}
+{% endblock %}

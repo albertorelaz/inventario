@@ -1,0 +1,10 @@
+# osv-scanner (docker/seguridad/examenes.sh osv-scanner): lo que no se mira, con su motivo.
+#
+# @tabler/icons-webfont declara sharp como dependencia, pero solo hace falta para generar las
+# fuentes de los iconos en su proyecto: la imagen lleva únicamente sus ficheros .css y de fuentes (Dockerfile, etapa
+# vendor), nunca sharp. Sus fallos no afectan al inventario.
+[[PackageOverrides]]
+name = "sharp"
+ecosystem = "npm"
+ignore = true
+reason = "Dependencia de construcción de @tabler/icons-webfont: no va en la imagen (solo sus .css y fuentes)."

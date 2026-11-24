@@ -1,0 +1,107 @@
+#!/usr/sbin/nft -f
+# Cortafuegos del servidor del inventario: la tabla inet bastionado. La genera aplica_bastionado.sh con los datos de
+# /etc/bastionado/bastionado.conf: no se edita a mano (se cambia el .conf y se vuelve a lanzar). Solo toca su tabla:
+# las de Docker (ip filter, ip nat...) no se tocan, y por eso aquí no hay «flush ruleset».
+#
+# Tres cadenas con política drop (lo que no está permitido, fuera) y prioridad filter - 10. En un mismo punto de paso
+# se recorren todas las cadenas (la nuestra y las de Docker): un drop en cualquiera es definitivo, y un accept solo
+# deja pasar a la siguiente. Así Docker sigue decidiendo lo suyo y esta tabla quita todo lo que no hace falta.
+#   entrada    lo que llega al propio servidor: SSH desde la administración (y el servidor de copias) y ping.
+#   salida     lo que sale del propio servidor; también lo del contenedor descubrimiento, que usa la red del servidor.
+#   adelante   lo que cruza el servidor: los puertos que publica Docker (el proxy) y lo que sale de los contenedores.
+# Lo que se tira se apunta en el registro del sistema (con límite) con «bastionado-entrada», «bastionado-salida» o
+# «bastionado-adelante»: un proceso que intenta salir a internet deja su rastro (y su usuario, en la salida).
+# En la salida, lo que solo hace root (el escáner, Docker, apt) va con «meta skuid»: un proceso de otro usuario (un
+# agente, una cuenta comprometida) no llega a los equipos escaneados, a los contenedores ni a los paquetes. Lo que
+# fabrica el descubrimiento a mano (AF_PACKET, con NET_RAW) no pasa por aquí: lo para guarda-l2.nft, en las tarjetas.
+
+table inet bastionado
+delete table inet bastionado
+
+table inet bastionado {
+@CONJUNTOS@
+
+	chain entrada {
+		type filter hook input priority filter - 10; policy drop;
+		iif "lo" accept
+		ct state established,related accept
+		ct state invalid counter drop
+		# IPv6 no se usa (sysctl lo apaga): si está, solo la vecindad del enlace local; sin anuncios de router
+		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 ip6 saddr fe80::/10 accept
+		# ping desde la administración y la monitorización
+		ip saddr @admin icmp type echo-request limit rate 10/second accept
+		ip saddr @monitorizacion icmp type echo-request limit rate 10/second accept
+		# SSH: la administración y el servidor que recoge las copias
+		ip saddr @admin tcp dport @PUERTO_SSH@ ct state new accept
+		ip saddr @recogida tcp dport @PUERTO_SSH@ ct state new accept
+		# lo que haya añadido la organización (ENTRADA_EXTRA: el agente de monitorización...)
+		ip saddr . meta l4proto . th dport @extra_entrada ct state new accept
+@DHCP_ENTRADA@
+		# difusiones de la red (NetBIOS, mDNS...): fuera, sin apuntarlas
+		fib daddr type { broadcast, multicast } drop
+		limit rate 10/minute burst 20 packets log prefix "bastionado-entrada: " level info
+		counter drop
+	}
+
+	chain salida {
+		type filter hook output priority filter - 10; policy drop;
+		oif "lo" accept
+		ct state established,related accept
+		ct state invalid counter drop
+		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } ip6 hoplimit 255 ip6 daddr { fe80::/10, ff02::/16 } accept
+		# a los contenedores, solo root (Docker y el descubrimiento, que llega a la base publicada en 127.0.0.1 por aquí,
+		# después del DNAT de Docker): otro usuario del servidor no llega a la base ni a la web sin pasar por el proxy
+		ip daddr @redes_docker meta skuid 0 accept
+		oifname "br-*" meta skuid 0 accept
+		oifname "docker0" meta skuid 0 accept
+		# los servicios internos del propio servidor. DNS y NTP, cualquier usuario (cada proceso resuelve nombres;
+		# chrony no es root); los paquetes, solo root y _apt (apt descarga con ese usuario); el registro, solo Docker
+		ip daddr @dns meta l4proto { tcp, udp } th dport 53 accept
+		ip daddr @ntp udp dport 123 accept
+		ip daddr . meta l4proto . th dport @syslog accept
+		ip daddr . tcp dport @paquetes meta skuid { 0, @UID_APT@ } accept
+		ip daddr . tcp dport @registro meta skuid 0 accept
+		ip daddr @correo tcp dport @puertos_correo accept
+@DHCP_SALIDA@
+		# el escáner (contenedor descubrimiento, root en el servidor): ping, puertos TCP y SNMP, solo a lo que escanea
+		# y solo como root. Otro usuario del servidor no llega a los equipos escaneados (SSH, SMB, RDP...)
+		ip daddr @escaneo icmp type echo-request meta skuid 0 accept
+		ip daddr @escaneo tcp dport @puertos_escaneo meta skuid 0 accept
+		ip daddr @snmp udp dport @puertos_snmp meta skuid 0 accept
+		# lo que haya añadido la organización (SALIDA_EXTRA_SERVIDOR)
+		ip daddr . meta l4proto . th dport @extra_servidor accept
+		# ventanas temporales (aplica_bastionado.sh --ventana): vacía salvo durante una actualización
+		jump ventana
+		# lo demás no sale; se apunta con el usuario que lo intenta
+		limit rate 10/minute burst 20 packets log prefix "bastionado-salida: " level warn flags skuid
+		counter drop
+	}
+
+	chain ventana {
+	}
+
+	chain adelante {
+		type filter hook forward priority filter - 10; policy drop;
+		ct state established,related accept
+		ct state invalid counter drop
+		# entre contenedores (el aislamiento entre redes distintas lo pone Docker después)
+		iifname "br-*" oifname "br-*" accept
+		iifname "docker0" oifname "docker0" accept
+		# los puertos publicados por Docker (el proxy), solo desde las redes de los usuarios
+		ct status dnat meta l4proto tcp ct original proto-dst @puertos_web ip saddr @usuarios accept
+		# lo que sale de los contenedores: solo la web, y solo a lo suyo. La base y el proxy, a ningún sitio
+		ip saddr @contenedores_con_salida jump salida_web
+		limit rate 10/minute burst 20 packets log prefix "bastionado-adelante: " level warn
+		counter drop
+	}
+
+	chain salida_web {
+		ip daddr @dns meta l4proto { tcp, udp } th dport 53 accept
+		# SNMP de «Probar» un perfil de acceso (lo hace la web). Aquí no hay usuario: lo que cruza el servidor no tiene
+		# proceso en él (se reconoce por la IP de la web)
+		ip daddr @snmp udp dport @puertos_snmp accept
+		ip daddr @ldap tcp dport @puertos_ldap accept
+		ip daddr @correo tcp dport @puertos_correo accept
+		ip daddr . meta l4proto . th dport @extra_web accept
+	}
+}

@@ -1,0 +1,21 @@
+# La guarda de capa 2 del servidor del inventario al arrancar (tabla netdev bastionado_l2: lo que sale por cada
+# tarjeta, también las tramas hechas a mano). Necesita las tarjetas, así que espera a que existan; antes que Docker.
+# La pone aplica_bastionado.sh al confirmar. Si no carga, lo apunta como crítico en el registro (bastionado-alarma@).
+[Unit]
+Description=Guarda de capa 2 del servidor del inventario (tabla netdev bastionado_l2)
+DefaultDependencies=no
+@DISPOSITIVOS@
+After=bastionado-cortafuegos.service
+Before=network-pre.target docker.service shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+OnFailure=bastionado-alarma@%N.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/bastionado/guarda-l2.nft
+ExecReload=/usr/sbin/nft -f /etc/bastionado/guarda-l2.nft
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Copia diaria de la base de datos del inventario (02:30)
+
+[Timer]
+OnCalendar=*-*-* 02:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

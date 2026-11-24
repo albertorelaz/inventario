@@ -1,0 +1,6 @@
+{
+  "bip": "10.254.255.1/24",
+  "default-address-pools": [{"base": "10.254.0.0/16", "size": 24}],
+  "log-driver": "local",
+  "log-opts": {"max-size": "20m", "max-file": "5"}
+}

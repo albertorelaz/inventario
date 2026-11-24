@@ -1,0 +1,53 @@
+{% load static %}<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Entrar · {{ ajustes.nombre_visible }}</title>
+  <script src="{% static 'inventario/tema.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'vendor/tabler/tabler.min.css' %}">
+  <link rel="stylesheet" href="{% static 'inventario/inventario.css' %}">
+</head>
+<body class="d-flex flex-column">
+<div class="page page-center">
+  <div class="container container-tight py-4">
+    <div class="text-center mb-4 inv-marca inv-marca-acceso">
+      {% include 'nucleo/inc/marca.html' %}
+    </div>
+    <div class="card card-md">
+      <div class="card-body">
+        <h2 class="h2 text-center mb-4">Entrar</h2>
+        {% if primer_acceso %}
+          <div class="alert alert-info" role="alert">
+            Todavía no hay ninguna cuenta.
+            <a href="{% url 'primer_acceso' %}" class="btn btn-primary w-100 mt-2">Crear la cuenta de administrador</a>
+          </div>
+        {% elif sin_cuentas %}
+          <div class="alert alert-warning" role="alert">Todavía no hay ninguna cuenta: la primera se crea desde el PC del administrador.</div>
+        {% endif %}
+        {% if form.errors %}
+          {# bloqueado por intentos fallidos (accesos/bloqueo.py): lo dice; si no, lo de siempre #}
+          <div class="alert alert-danger" role="alert">{% if form.bloqueado %}{{ form.non_field_errors.0 }}{% else %}Usuario o contraseña incorrectos.{% endif %}</div>
+        {% endif %}
+        <form method="post" action="{% url 'login' %}" novalidate>
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ next }}">
+          <div class="mb-3">
+            <label class="form-label" for="id_username">Usuario</label>
+            <input type="text" name="username" id="id_username" class="form-control" autocomplete="username"
+                   value="{{ form.username.value|default:'' }}" required autofocus>
+          </div>
+          <div class="mb-2">
+            <label class="form-label" for="id_password">Contraseña</label>
+            <input type="password" name="password" id="id_password" class="form-control" autocomplete="current-password" required>
+          </div>
+          <div class="form-footer">
+            <button type="submit" class="btn btn-primary w-100">Entrar</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

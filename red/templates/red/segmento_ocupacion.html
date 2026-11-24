@@ -1,0 +1,10 @@
+{% extends 'nucleo/ficha.html' %}
+
+{% block contenido %}
+  {% if mapa %}
+    {% include 'red/inc/mapa.html' %}
+  {% else %}
+    <div class="alert alert-info">El mapa solo está disponible para segmentos IPv4 de hasta 1024 direcciones (/22).
+      La pestaña General tiene el resumen y la lista de libres.</div>
+  {% endif %}
+{% endblock %}

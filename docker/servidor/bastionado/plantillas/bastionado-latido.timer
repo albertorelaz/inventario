@@ -1,0 +1,11 @@
+# Cada 15 minutos, el latido (bastionado-latido.service). Lo pone aplica_bastionado.sh.
+[Unit]
+Description=Latido del servidor del inventario cada 15 minutos
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

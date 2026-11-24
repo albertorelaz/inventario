@@ -1,0 +1,8 @@
+# AIDE en el servidor del inventario (lo pone aplica_bastionado.sh): lo que cambia solo, fuera; la carpeta del
+# inventario (scripts, compose, .env y certificado), dentro
+!/var/lib/docker
+!/var/lib/containerd
+!/root/backups
+!/var/lib/inventario-recogida
+!/var/log/sudo\.log
+@INVENTARIO_DIR@ p+u+g+s+sha256

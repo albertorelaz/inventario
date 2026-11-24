@@ -1,0 +1,279 @@
+/* Inventario: lo propio sobre Tabler. */
+
+/* marca */
+.inv-marca { display: flex; align-items: center; gap: .6rem; text-decoration: none; color: inherit; }
+.inv-marca:hover { text-decoration: none; }
+.inv-marca-texto { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.1; min-width: 0; }
+.inv-marca-nombre { font-size: 1.6rem; font-weight: 700; letter-spacing: .08em; }
+.inv-marca-largo .inv-marca-nombre { font-size: 1.05rem; letter-spacing: .01em; white-space: normal; }
+.inv-marca-sub { font-size: .72rem; font-weight: 400; opacity: .7; letter-spacing: .02em; }
+.inv-marca-logo { height: 40px; width: auto; max-width: 72px; object-fit: contain; flex: none; }
+.inv-lateral .inv-marca { justify-content: flex-start; padding: .5rem .75rem; margin: 0; }
+.inv-marca-acceso { flex-direction: column; justify-content: center; }
+.inv-marca-acceso .inv-marca-texto { align-items: center; text-align: center; }
+.inv-marca-acceso .inv-marca-nombre { font-size: 2.4rem; }
+.inv-marca-acceso .inv-marca-largo .inv-marca-nombre { font-size: 1.6rem; }
+.inv-marca-acceso .inv-marca-logo { height: 72px; max-width: 200px; }
+
+/* menú lateral: títulos de sección */
+.inv-lateral .inv-menu-titulo { list-style: none; font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; opacity: .5; padding: 1.1rem 1rem .3rem; }
+
+/* menú lateral: listas plegables bajo una opción (los segmentos bajo "Segmentos") */
+.inv-lateral .inv-plegar { color: inherit; opacity: .7; }
+.inv-lateral .inv-plegar .ti { transition: transform .15s ease; }
+.inv-lateral .inv-plegar[aria-expanded="false"] .ti { transform: rotate(-90deg); }
+.inv-lateral .inv-hijo { padding-left: 2.25rem; font-size: .8125rem; gap: .5rem; min-width: 0; }
+.inv-lateral .inv-hijo .inv-detalle { opacity: .8; font-size: .75rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* iconos propios (nucleo/iconos.py): en el color del rol o de la marca, más claro en el tema oscuro (y en el menú) */
+.inv-color { color: var(--c); }
+[data-bs-theme=dark] .inv-color { color: color-mix(in srgb, var(--c) 60%, #fff); }
+.inv-icono { width: 1em; height: 1em; vertical-align: -.125em; flex: none; }
+/* en el menú lateral, las opciones largas con icono pasan a dos líneas en vez de salirse */
+.inv-lateral .dropdown-item:has(> .dropdown-item-icon) { white-space: normal; }
+
+/* barra de arriba */
+.inv-buscar { flex: 1 1 auto; max-width: 560px; }
+/* en el móvil no cabe el texto de ejemplo entero: que acabe en «…» en vez de cortarse a media palabra */
+.inv-buscar .form-control { text-overflow: ellipsis; }
+/* el botón del tema enseña la luna en claro y el sol en oscuro */
+[data-bs-theme=dark] [data-inv-tema] .ti-moon, [data-bs-theme=light] [data-inv-tema] .ti-sun { display: none; }
+
+/* cabecera de la página: en el móvil, los botones bajan a otra línea antes que tapar el título */
+.page-header .row > .col { min-width: min(100%, 14rem); }
+/* el estado junto al título: Tabler hace el título flex y se come el espacio de delante */
+.page-title > .badge { margin-left: .5rem; }
+
+/* botones con icono y texto: .btn es inline-flex y se come el espacio entre los dos (Tabler lo resuelve solo con .icon) */
+.btn:not(.btn-icon) > .ti:first-child { margin: 0 calc(var(--tblr-btn-padding-x) / 2) 0 calc(var(--tblr-btn-padding-x) / -4); }
+
+/* foco del teclado en los botones fantasma (tema, plegar, Ocultar, Descartar...): Tabler no les pone anillo ni fondo */
+.btn[class*="btn-ghost-"]:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: 1px; }
+
+/* avisos con texto seguido (con <b> o enlaces): Tabler los hace flex y pone cada trozo en una columna */
+.alert { display: block; }
+
+/* las etiquetas no se encogen: Tabler les pone overflow: hidden y en las filas flex estrechas se cortaban */
+.badge { flex-shrink: 0; }
+
+/* contraste (WCAG AA: 4,5:1 el texto normal) donde los colores de Tabler se quedan cortos */
+/* enlaces en el tema oscuro: Tabler les pone el azul primario, que sobre las tarjetas oscuras da 2,9:1; vuelven al
+   azul claro que trae Bootstrap para el oscuro (5,8:1) */
+[data-bs-theme=dark] { --tblr-link-color: rgb(106, 169, 227); --tblr-link-color-rgb: 106, 169, 227;
+  --tblr-link-hover-color: rgb(135, 186, 233); --tblr-link-hover-color-rgb: 135, 186, 233; }
+/* botones-enlace (Cancelar, Quitar filtros): Tabler les pone un azul más claro que el de los enlaces (4,1:1) */
+.btn-link { color: var(--tblr-link-color); }
+.btn-link:hover { color: var(--tblr-link-hover-color); }
+/* Borrar, en el tema oscuro: rojo sobre casi negro (3,8:1) */
+[data-bs-theme=dark] .btn-outline-danger { --tblr-btn-color: color-mix(in srgb, var(--tblr-danger) 60%, #fff); }
+/* etiquetas claras (.bg-*-lt) y textos de color: Tabler pone el color tal cual y sobre su fondo se queda entre 2:1
+   (el amarillo) y 4,4:1. Se oscurece un poco en el tema claro y se aclara en el oscuro, con el mismo tono */
+.bg-blue-lt { --inv-tono: var(--tblr-blue); }
+.bg-azure-lt, .text-azure { --inv-tono: var(--tblr-azure); }
+.bg-purple-lt { --inv-tono: var(--tblr-purple); }
+.bg-teal-lt { --inv-tono: var(--tblr-teal); }
+.bg-cyan-lt { --inv-tono: var(--tblr-cyan); }
+.bg-green-lt, .text-green, .text-success { --inv-tono: var(--tblr-green); }
+.bg-yellow-lt, .text-warning { --inv-tono: var(--tblr-yellow); --inv-sombra: 58%; }
+.bg-orange-lt { --inv-tono: var(--tblr-orange); }
+.bg-red-lt, .text-red, .text-danger { --inv-tono: var(--tblr-red); }
+.bg-secondary-lt { --inv-tono: var(--tblr-secondary); }
+:is(.bg-blue-lt, .bg-azure-lt, .bg-purple-lt, .bg-teal-lt, .bg-cyan-lt, .bg-green-lt, .bg-yellow-lt, .bg-orange-lt,
+    .bg-red-lt, .bg-secondary-lt, .text-azure, .text-green, .text-success, .text-warning, .text-red, .text-danger) {
+  color: color-mix(in srgb, var(--inv-tono) var(--inv-sombra, 70%), #000) !important;
+}
+[data-bs-theme=dark] :is(.bg-blue-lt, .bg-azure-lt, .bg-purple-lt, .bg-teal-lt, .bg-cyan-lt, .bg-green-lt, .bg-yellow-lt,
+    .bg-orange-lt, .bg-red-lt, .bg-secondary-lt, .text-azure, .text-green, .text-success, .text-warning, .text-red,
+    .text-danger) {
+  color: color-mix(in srgb, var(--inv-tono) 60%, #fff) !important;
+}
+/* el texto sobre los colores claros de los estados (Asignada, Revisar, Candidata, Libre) va en casi negro: en blanco
+   se queda entre 2,1:1 (el amarillo) y 3:1. Leyendas del escáner, pendientes del segmento y mapa de ocupación; los
+   colores salen de red/ocupacion.py */
+.inv-num[style*="background"] { color: #fff; }
+.inv-etq:is([style*="#4299e1"], [style*="#f59f00"], [style*="#f76707"], [style*="#2fb344"]),
+.inv-num:is([style*="#f59f00"], [style*="#f76707"]),
+.inv-mapa .inv-c:is([data-e=asignada], [data-e=revisar], [data-e=candidata], [data-e=libre]) { color: #111827; }
+
+/* filtros de las listas: arriba, para que las etiquetas queden alineadas aunque haya una lista de varias (Etiquetas,
+   Grupos) más alta que el resto */
+.inv-filtros { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: flex-start; }
+.inv-filtro { min-width: 150px; }
+.inv-filtro-q { flex: 1 1 260px; }
+.inv-filtro > label { display: block; font-size: .75rem; color: var(--tblr-secondary); margin-bottom: .2rem; }
+.inv-filtro-acciones { min-width: 0; align-self: flex-end; }
+/* en el móvil, dos filtros por fila a todo lo ancho en vez de una escalera de anchos distintos */
+@media (max-width: 575.98px) { .inv-filtro { flex: 1 1 140px; min-width: 0; } }
+.inv-chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.inv-chip { text-decoration: none; font-weight: 500; }
+.inv-chip:hover { text-decoration: line-through; }
+
+/* tablas */
+.inv-tabla td { vertical-align: middle; }
+.inv-tabla .orderable a { color: inherit; }
+.inv-actividad { font-size: 1rem; line-height: 1; }
+
+/* fichas */
+/* pestañas de la ficha: Tabler pinta las no activas en gris 500 también en oscuro, donde apenas se leen */
+[data-bs-theme=dark] .inv-pestanas .nav { --tblr-nav-link-color: var(--tblr-secondary); }
+.datagrid-item.inv-vacio { display: none; }
+.inv-ver-vacios .datagrid-item.inv-vacio { display: block; }
+.inv-comentarios p:last-child { margin-bottom: 0; }
+.inv-lista-alta { max-height: 420px; overflow-y: auto; }
+.inv-estrecha { max-width: 680px; }
+.inv-cambio { line-height: 1.5; }
+/* en el móvil, el detalle del historial no se queda en una columna de cuatro letras: la tabla se desplaza */
+.inv-cambios td:last-child { min-width: 15rem; }
+.inv-libres { display: flex; flex-wrap: wrap; gap: .35rem; }
+.inv-libres .badge { font-weight: 500; font-variant-numeric: tabular-nums; text-decoration: none; }
+
+/* barras de ocupación y su leyenda */
+.inv-barra-grande { height: 14px; }
+.inv-mini { min-width: 170px; }
+.inv-mini .progress { margin-bottom: 3px; }
+.inv-barra-ley { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; font-size: .875rem; }
+.inv-ley { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; }
+a.inv-ley:hover { text-decoration: underline; }
+.inv-muestra { width: 12px; height: 12px; border-radius: 3px; display: inline-block; flex: none; }
+
+/* números de las tarjetas (Pendientes) y etiquetas de color */
+.inv-num { min-width: 2.2rem; padding: 0 .55rem; border-radius: 6px; text-align: center; font-weight: 600; line-height: 1.6; }
+.inv-etiqueta { --c: #9e9e9e; background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--tblr-body-color);
+  border: 1px solid var(--c); font-weight: 500; text-decoration: none; }
+.inv-etiqueta:hover { text-decoration: none; background: color-mix(in srgb, var(--c) 30%, transparent); }
+.inv-nota { white-space: normal; }
+details > summary.inv-desplegable { cursor: pointer; list-style: none; }
+details > summary.inv-desplegable::-webkit-details-marker { display: none; }
+
+/* leyendas grandes (avisos, conflictos, cambios del escáner) */
+details.inv-guia > summary { list-style: none; cursor: pointer; }
+details.inv-guia > summary::-webkit-details-marker { display: none; }
+details.inv-guia .inv-flecha { display: inline-block; transition: transform .2s; }
+details.inv-guia:not([open]) .inv-flecha { transform: rotate(-90deg); }
+.inv-fichas { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.inv-ficha { border: 1px solid var(--tblr-border-color); border-left: 5px solid var(--c, #6b7280); border-radius: 0 8px 8px 0; padding: 12px 14px; }
+.inv-ficha h4 { font-size: 1rem; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+.inv-ficha .inv-icono { font-size: 1.5rem; color: var(--c, #6b7280); line-height: 1; }
+.inv-ficha p { margin: 0 0 4px; font-size: .88rem; }
+.inv-ficha .inv-hacer { font-size: .82rem; color: var(--tblr-secondary); }
+.inv-etq { display: inline-block; padding: 2px 9px; border-radius: 6px; color: #fff; font-weight: 600; font-size: .82rem; white-space: nowrap; }
+.inv-flujo { display: grid; gap: 8px; }
+.inv-paso { display: grid; grid-template-columns: minmax(150px, max-content) 1fr minmax(150px, max-content); align-items: center; gap: 10px; }
+.inv-paso .inv-cond { position: relative; text-align: center; font-size: .85rem; padding: 4px 10px; border-bottom: 2px solid var(--tblr-border-color); }
+.inv-paso .inv-cond::after { content: '▶'; position: absolute; right: -6px; bottom: -9px; font-size: .7rem; color: var(--tblr-secondary); }
+.inv-paso .inv-extra { font-size: .78rem; color: var(--tblr-secondary); }
+@media (max-width: 700px) { .inv-paso { grid-template-columns: 1fr; } .inv-paso .inv-cond::after { display: none; } }
+.inv-linea { display: grid; grid-template-columns: 52px 1fr; align-items: center; gap: 6px; font-size: .75rem; margin: 3px 0; }
+.inv-linea .inv-pista { position: relative; height: 12px; background: var(--tblr-bg-surface-secondary, rgba(127, 127, 127, .12)); border-radius: 3px; }
+.inv-linea .inv-tramo { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.inv-linea .inv-sonda { position: absolute; top: -2px; width: 4px; height: 16px; border-radius: 2px; }
+
+/* mapa de ocupación (una casilla por IP) */
+.inv-mapa .inv-leyenda { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 12px; font-size: .85rem; }
+.inv-mapa .inv-ley[data-e] { cursor: default; border-radius: 4px; padding: 1px 4px; margin: -1px -4px; }
+.inv-mapa .inv-ley[data-e]:hover { background: var(--tblr-bg-surface-secondary, rgba(127, 127, 127, .12)); }
+.inv-mapa .inv-bloque { font-size: .8rem; color: var(--tblr-secondary); margin: 10px 0 4px; }
+.inv-mapa .inv-rejilla { display: flex; flex-wrap: wrap; gap: 4px; }
+.inv-mapa .inv-c { width: 34px; height: 30px; border-radius: 4px; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; font-size: 11px; line-height: 1.05; color: #fff; text-decoration: none; transition: opacity .12s; }
+.inv-mapa a.inv-c:hover { outline: 2px solid var(--tblr-body-color); outline-offset: 1px; }
+.inv-mapa .inv-red { border: 1px dashed var(--tblr-border-color); color: var(--tblr-secondary); }
+.inv-mapa .inv-s { font-size: 9px; min-height: 10px; }
+.inv-mapa.inv-filtrando .inv-c:not(.inv-sel) { opacity: .12; }
+@media (prefers-reduced-motion: reduce) { .inv-mapa .inv-c { transition: none; } }
+
+/* diagramas: se dibujan en el servidor; si no caben, la caja se desplaza por dentro (en el móvil, de lado) sin
+   ensanchar la página. De lado, el gesto no sale de la caja (en el móvil sería «atrás»); de arriba abajo, al llegar
+   al final de la caja sigue la página */
+.inv-diagrama { overflow: auto; max-height: 80vh; padding: 4px; margin: -4px; overscroll-behavior-x: contain; }
+.inv-diagrama:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: 0; border-radius: 6px; }
+.inv-leyenda-diagrama { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; font-size: .8125rem; margin-top: .75rem; }
+.inv-leyenda-arriba .inv-leyenda-diagrama { margin: 0 0 1rem; }
+
+/* cajas: el borde de la izquierda, del color del estado */
+.inv-nodo { --c: var(--tblr-secondary); display: flex; align-items: center; gap: .45rem; min-width: 0; padding: .3rem .55rem;
+  border: 1px solid var(--tblr-border-color); border-left: 4px solid var(--c); border-radius: 6px; background: var(--tblr-bg-surface);
+  color: var(--tblr-body-color); font-size: .8125rem; line-height: 1.25; text-decoration: none; }
+a.inv-nodo:hover { text-decoration: none; color: var(--tblr-body-color); background: color-mix(in srgb, var(--c) 12%, var(--tblr-bg-surface)); }
+a.inv-nodo:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: 1px; }
+.inv-nodo > .ti, .inv-nodo > .inv-icono { flex: none; color: var(--tblr-secondary); }
+.inv-nodo-texto { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.inv-nodo-nombre, .inv-nodo-detalle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inv-nodo-nombre { font-weight: 600; }
+.inv-nodo-detalle { font-size: .72rem; color: var(--tblr-secondary); }
+.inv-nodo-estado { font-weight: 600; color: color-mix(in srgb, var(--c) 60%, var(--tblr-body-color)); }
+.inv-nodo-raiz { display: inline-flex; max-width: 24rem; padding: .45rem .8rem; font-size: .9rem; }
+.inv-nodo-host { font-size: .85rem; }
+.inv-nodo-host .inv-nodo-detalle { white-space: normal; }
+.inv-nodo-hueco { border-style: dashed; background: transparent; }
+.inv-nodo-aviso { border-style: dashed; border-left-style: solid; }
+.inv-nodo-icono-aviso { flex: none; color: var(--tblr-warning) !important; }
+/* el aviso de «vacío» no ensancha el árbol (que mide lo que su contenido): pasa a la línea siguiente */
+.inv-vacio-diagrama { color: var(--tblr-secondary); text-align: center; margin: .75rem 0 0; contain: inline-size; }
+.inv-sueltas { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: .4rem; }
+
+/* árbol de un clúster: el clúster arriba, sus hosts en columnas y las virtuales colgando de cada host */
+.inv-diagrama-marco { container: diagrama / inline-size; }
+/* el alto limitado es para tener a mano la barra de desplazamiento de lado; en rejilla (y de arriba abajo, en el
+   móvil) el árbol no se sale de lado, y solo quedaría una caja cortada que se desplaza por dentro de la página */
+.inv-diagrama:has(> .inv-arbol-rejilla) { max-height: none; }
+.inv-arbol { --linea: var(--tblr-border-color); --sep: 1.1rem; width: max-content; min-width: 100%; }
+[data-bs-theme=dark] .inv-arbol { --linea: var(--tblr-gray-600, #4b5563); }
+.inv-raiz { position: relative; display: flex; justify-content: center; padding-bottom: var(--sep); }
+.inv-raiz::after { content: ''; position: absolute; left: 50%; bottom: 0; height: var(--sep); border-left: 2px solid var(--linea); }
+.inv-raiz-sola { padding-bottom: 0; }
+.inv-raiz-sola::after { display: none; }
+.inv-ramas { display: flex; justify-content: center; list-style: none; margin: 0; padding: 0; }
+.inv-rama { position: relative; flex: 0 0 14rem; min-width: 0; padding: var(--sep) .4rem 0; }
+.inv-rama::before { content: ''; position: absolute; top: 0; left: 0; right: 0; border-top: 2px solid var(--linea); }
+.inv-rama:first-child::before { left: 50%; }
+.inv-rama:last-child::before { right: 50%; }
+.inv-rama::after { content: ''; position: absolute; top: 0; left: 50%; height: var(--sep); border-left: 2px solid var(--linea); }
+.inv-hojas { list-style: none; margin: 0 0 0 .9rem; padding: .35rem 0 0; position: relative; }
+.inv-hojas::before { content: ''; position: absolute; left: 0; top: 0; height: .35rem; border-left: 2px solid var(--linea); }
+.inv-hojas > li { position: relative; padding: 2px 0 2px .9rem; }
+.inv-hojas > li::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; border-left: 2px solid var(--linea); }
+.inv-hojas > li:last-child::before { bottom: 50%; }
+.inv-hojas > li::after { content: ''; position: absolute; left: 0; top: 50%; width: .75rem; border-top: 2px solid var(--linea); }
+
+/* dependencias de aplicaciones (SVG): cajas del color de su estado, flechas hacia lo que se necesita */
+.inv-grafo { display: block; flex: none; max-width: none; font-family: var(--tblr-font-sans-serif); }
+.inv-leyenda-diagrama .inv-grafo { display: inline-block; vertical-align: middle; }
+.inv-grafo .inv-fondo { fill: color-mix(in srgb, var(--c) 9%, var(--tblr-bg-surface)); stroke: var(--c); stroke-width: 1.5; }
+.inv-grafo .inv-maquina .inv-fondo { fill: var(--tblr-bg-surface); stroke-width: 1.25; }
+.inv-grafo a.inv-caja { cursor: pointer; }
+.inv-grafo a.inv-caja:hover .inv-fondo { stroke-width: 2.5; fill: color-mix(in srgb, var(--c) 16%, var(--tblr-bg-surface)); }
+.inv-grafo a.inv-caja:focus { outline: none; }
+.inv-grafo a.inv-caja:focus-visible .inv-fondo { stroke: var(--tblr-primary); stroke-width: 3; }
+.inv-grafo .inv-actual .inv-fondo { stroke-width: 3; fill: color-mix(in srgb, var(--tblr-primary) 14%, var(--tblr-bg-surface)); }
+.inv-grafo .inv-nombre { font-size: 13px; font-weight: 600; fill: var(--tblr-body-color); }
+.inv-grafo .inv-maquina .inv-nombre { font-size: 12px; }
+.inv-grafo .inv-detalle { font-size: 11px; fill: var(--tblr-secondary); }
+.inv-grafo .inv-maquina .inv-detalle { font-size: 10.5px; }
+.inv-grafo .inv-arista { fill: none; stroke: var(--tblr-secondary); stroke-width: 1.5; stroke-opacity: .75; }
+.inv-grafo .inv-arista.inv-circular { stroke: var(--tblr-danger); stroke-dasharray: 5 4; stroke-opacity: .9; }
+.inv-grafo .inv-punta { fill: var(--tblr-secondary); }
+.inv-grafo .inv-punta.inv-circular { fill: var(--tblr-danger); }
+.inv-grafo .inv-bus { fill: none; stroke: var(--tblr-secondary); stroke-width: 1.5; stroke-opacity: .5; }
+/* clústeres de muchos hosts: los hosts, en una rejilla bajo una línea que cuelga del clúster */
+.inv-arbol-rejilla { width: auto; }
+.inv-ramas-rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr)); gap: 1rem .8rem;
+  border-top: 2px solid var(--linea); padding-top: var(--sep); }
+.inv-ramas-rejilla > .inv-rama { padding: 0; }
+.inv-ramas-rejilla > .inv-rama::before, .inv-ramas-rejilla > .inv-rama::after { display: none; }
+/* en una caja estrecha (el móvil), el árbol de arriba abajo: cada host debajo del anterior, sin desplazarse de lado */
+@container diagrama (max-width: 36rem) {
+  .inv-diagrama-marco > .inv-diagrama { max-height: none; }
+  .inv-arbol { width: auto; }
+  .inv-raiz { justify-content: flex-start; padding-bottom: .35rem; }
+  .inv-raiz::after { left: .9rem; height: .35rem; }
+  .inv-ramas, .inv-ramas-rejilla { display: flex; flex-direction: column; gap: 0; margin-left: .9rem; padding-top: 0;
+    border-top: 0; }
+  .inv-rama, .inv-ramas-rejilla > .inv-rama { flex: none; padding: .35rem 0 0 .9rem; }
+  .inv-rama::before, .inv-rama:first-child::before, .inv-rama:last-child::before, .inv-ramas-rejilla > .inv-rama::before {
+    display: block; top: 0; bottom: 0; left: 0; right: auto; border-top: 0; border-left: 2px solid var(--linea); }
+  .inv-rama:last-child::before, .inv-ramas-rejilla > .inv-rama:last-child::before { bottom: auto; height: 1.65rem; }
+  .inv-rama::after, .inv-ramas-rejilla > .inv-rama::after {
+    display: block; top: 1.65rem; left: 0; width: .75rem; height: 0; border-left: 0; border-top: 2px solid var(--linea); }
+}
+.inv-diagrama > .inv-grafo { margin: 0 auto; }

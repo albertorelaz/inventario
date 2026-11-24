@@ -1,0 +1,15 @@
+{% extends 'nucleo/formulario.html' %}
+{# el formulario de la máquina nueva, relleno con lo detectado; lo que pasa con su MAC y su IP, antes #}
+
+{% block contenido %}
+  <div class="alert alert-info" role="alert">
+    <div class="fw-bold mb-1">Al guardar se crea la máquina con lo que pongas aquí y además:</div>
+    <ul class="mb-0">
+      {% for texto in lo_que_pasa %}<li>{{ texto }}</li>{% endfor %}
+      <li>Su origen del alta es «Descubrimiento», y el equipo descubierto queda «Dado de alta» con ella.</li>
+      <li>Si el modelo no está en el catálogo, se crean el modelo y, si hace falta, su fabricante.</li>
+    </ul>
+    <div class="text-secondary small mt-1">Todo o nada: si algo no se puede guardar, no se crea nada.</div>
+  </div>
+  {{ block.super }}
+{% endblock %}

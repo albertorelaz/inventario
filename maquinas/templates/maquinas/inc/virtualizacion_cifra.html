@@ -1,0 +1,9 @@
+{# una cifra de arriba de la página Virtualización; las de lo que falta por poner, en naranja si hay alguna #}
+<div class="col-6 col-md">
+  <div class="card card-sm">
+    <div class="card-body">
+      <div class="h2 mb-0{% if aviso and n %} text-warning{% endif %}">{{ n }}</div>
+      <div class="text-secondary">{% if url %}<a href="{{ url }}" class="text-reset">{% endif %}{% if n == 1 %}{{ texto }}{% else %}{{ plural }}{% endif %}{% if url %}</a>{% endif %}</div>
+    </div>
+  </div>
+</div>

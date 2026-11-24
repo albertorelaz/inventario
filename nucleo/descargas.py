@@ -1,0 +1,140 @@
+"""
+Descargar en CSV o Excel una tabla que no es una plantilla de importación (las importaciones, las notas, el
+historial...): descarga(nombre, columnas, filas, formato). Las de las listas del inventario las hace
+importacion.exportar, con las columnas de su plantilla, para poder volver a importarlas.
+
+- Como mucho TOPE_DESCARGAS filas: las filas llegan con lo más reciente primero y, si hay más, el fichero lo dice en
+  su primera fila (AVISO_TOPE); la página que lo ofrece lo dice también (hay_mas()).
+- El CSV, como el de las listas: «;», UTF-8 con BOM, los decimales con el separador de Ajustes y un apóstrofo delante
+  de lo que Excel tomaría por una fórmula. El Excel, con el texto siempre como texto, los números como números y las
+  fechas como fechas.
+- Las fechas con hora, en la hora local.
+- Lo que no cabe en un Excel (los caracteres de control: para_excel), fuera de sus celdas; en el CSV, tal cual.
+"""
+import csv
+import io
+import re
+from datetime import date, datetime
+from decimal import Decimal
+from itertools import islice
+
+from django.http import HttpResponse
+from django.utils import timezone
+from django.utils.http import content_disposition_header
+from django.utils.text import capfirst, slugify
+
+TOPE_DESCARGAS = 100_000
+AVISO_TOPE = 'Solo las 100.000 filas más recientes: filtra para descargar el resto.'
+# lo que Excel tomaría por una fórmula al abrir un CSV (como importacion.exportar.PELIGROSOS)
+PELIGROSOS = ('=', '+', '-', '@', '\t', '\r')
+TIPO_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+# lo que no cabe en un Excel (es XML): los caracteres de control, salvo el tabulador y los saltos de línea (los mismos
+# que openpyxl.cell.cell.ILLEGAL_CHARACTERS_RE, con los que no escribe la celda). Llegan pegados de Word (su salto de
+# línea manual es \x0b) o en un CSV
+NO_CABEN_EN_EXCEL = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f]')
+SALTOS = '\x0b\x0c'              # el salto de línea manual de Word y el de página: un salto de línea
+
+
+def para_excel(texto, salto='\n'):
+    """El texto sin lo que no cabe en un Excel (NO_CABEN_EN_EXCEL): el salto de línea de Word y el de página, como
+    `salto`; los demás caracteres de control, fuera."""
+    return NO_CABEN_EN_EXCEL.sub(lambda m: salto if m.group() in SALTOS else '', texto)
+
+
+def hay_mas(cuantas):
+    """¿Se quedarían filas fuera de la descarga? (para el aviso de la página)."""
+    return cuantas > TOPE_DESCARGAS
+
+
+def _local(valor):
+    """Una fecha con hora, en la hora local, sin zona (Excel no las admite con ella) y al segundo (Excel no guarda
+    bien las fracciones)."""
+    return (timezone.localtime(valor) if timezone.is_aware(valor) else valor).replace(tzinfo=None, microsecond=0)
+
+
+def _texto(valor):
+    """Lo que va en una celda del CSV."""
+    from .formato import numero
+    if valor is None:
+        return ''
+    if isinstance(valor, bool):
+        return 'Sí' if valor else 'No'
+    if isinstance(valor, datetime):
+        return f'{_local(valor):%d/%m/%Y %H:%M}'
+    if isinstance(valor, date):
+        return f'{valor:%d/%m/%Y}'
+    if isinstance(valor, (Decimal, float)):
+        return numero(valor)        # con el separador decimal de Ajustes
+    if isinstance(valor, int):
+        return str(valor)
+    valor = str(valor)
+    return "'" + valor if valor.startswith(PELIGROSOS) else valor
+
+
+def _csv(columnas, filas, aviso):
+    salida = io.StringIO(newline='')
+    escritor = csv.writer(salida, delimiter=';', lineterminator='\r\n')
+    if aviso:
+        escritor.writerow([AVISO_TOPE])
+    escritor.writerow(columnas)
+    for fila in filas:
+        escritor.writerow([_texto(v) for v in fila])
+    return ('﻿' + salida.getvalue()).encode('utf-8')
+
+
+def _xlsx(titulo, columnas, filas, aviso):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    wb = Workbook(write_only=True)
+    hoja = wb.create_sheet(titulo[:31])
+    hoja.freeze_panes = 'A3' if aviso else 'A2'
+    for n, columna in enumerate(columnas, start=1):
+        hoja.column_dimensions[get_column_letter(n)].width = max(12, min(40, len(columna) + 4))
+    if aviso:
+        hoja.append([_celda(hoja, AVISO_TOPE, Font(bold=True, color='D63939'))])
+    hoja.append([_celda(hoja, c, Font(bold=True), PatternFill('solid', fgColor='DCE7F7')) for c in columnas])
+    for fila in filas:
+        hoja.append([_celda(hoja, v) for v in fila])
+    salida = io.BytesIO()
+    wb.save(salida)
+    return salida.getvalue()
+
+
+def _celda(hoja, valor, fuente=None, relleno=None):
+    from openpyxl.cell import WriteOnlyCell
+    celda = WriteOnlyCell(hoja)
+    if isinstance(valor, bool):
+        celda.value = 'Sí' if valor else 'No'
+    elif isinstance(valor, datetime):
+        celda.value, celda.number_format = _local(valor), 'DD/MM/YYYY HH:MM'
+    elif isinstance(valor, date):
+        celda.value, celda.number_format = valor, 'DD/MM/YYYY'
+    elif isinstance(valor, (int, float, Decimal)):
+        celda.value = valor
+    elif valor not in (None, ''):
+        celda.value = para_excel(str(valor))
+        celda.data_type = 's'           # el texto, siempre como texto: lo que empieza por = no es una fórmula
+    if fuente is not None:
+        celda.font = fuente
+    if relleno is not None:
+        celda.fill = relleno
+    return celda
+
+
+def descarga(nombre, columnas, filas, formato='xlsx'):
+    """La descarga (HttpResponse) de una tabla: nombre (el de la hoja y, con la fecha, el del fichero: «importaciones»
+    → importaciones_20261122.xlsx), columnas (sus títulos), filas (listas de valores, lo más reciente primero: se leen
+    como mucho TOPE_DESCARGAS) y formato ('csv' o 'xlsx')."""
+    filas = list(islice(filas, TOPE_DESCARGAS + 1))
+    aviso = len(filas) > TOPE_DESCARGAS
+    filas = filas[:TOPE_DESCARGAS]
+    fichero = f'{slugify(nombre) or "descarga"}_{timezone.localdate():%Y%m%d}'
+    if formato == 'csv':
+        respuesta = HttpResponse(_csv(columnas, filas, aviso), content_type='text/csv; charset=utf-8')
+        fichero += '.csv'
+    else:
+        respuesta = HttpResponse(_xlsx(capfirst(nombre), columnas, filas, aviso), content_type=TIPO_XLSX)
+        fichero += '.xlsx'
+    respuesta['Content-Disposition'] = content_disposition_header(True, fichero)
+    return respuesta

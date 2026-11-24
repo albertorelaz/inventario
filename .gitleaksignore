@@ -1,0 +1,2 @@
+# Falsos positivos de gitleaks ya revisados (docs/contribuir.md): una huella por línea, tal como la da gitleaks,
+# commit:fichero:regla:línea. Hoy no hay ninguno.

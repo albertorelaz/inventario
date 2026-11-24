@@ -1,0 +1,12 @@
+{% if avisos_escaner %}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Avisos del escáner <span class="badge bg-yellow-lt ms-1">{{ avisos_escaner|length }}{% if avisos_escaner_mas %}+{% endif %}</span></h3>
+    <div class="card-actions"><a href="{% url 'escaner:escaner' %}" class="btn btn-sm"><i class="ti ti-radar" aria-hidden="true"></i> Todos los avisos</a></div>
+  </div>
+  {% include 'escaner/inc/avisos_lista.html' with avisos=avisos_escaner %}
+  <div class="card-footer small text-secondary">
+    Los sin revisar de sus IPs y de sus MACs.{% if avisos_escaner_mas %} Solo los más recientes: el resto, en la pestaña Avisos de cada IP.{% endif %}
+  </div>
+</div>
+{% endif %}

@@ -1,0 +1,116 @@
+{% extends 'nucleo/ficha.html' %}
+{% load inventario %}
+
+{% block titulo %}{{ object.direccion }} {% estado object %}{% endblock %}
+{% block subtitulo %}{% if object.maquina or object.nombre_dns or object.descripcion %}<div class="text-secondary mt-1">{{ object.maquina|default:"" }}{% if object.maquina and object.nombre_dns %} · {% endif %}{{ object.nombre_dns }}{% if object.descripcion %}{% if object.maquina or object.nombre_dns %} · {% endif %}{{ object.descripcion }}{% endif %}</div>{% endif %}{% endblock %}
+
+{% block izquierda %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Estado</h3></div>
+  <div class="card-body">
+    <p>{% estado object %} {{ explicacion }}</p>
+    {% if g.en_conflicto %}
+      <div class="alert alert-danger py-2">En conflicto desde {{ g.en_conflicto.desde|date:"d/m/Y H:i" }}: {{ g.en_conflicto.motivo }}.
+        Al resolverse vuelve a <b>{{ g.anterior }}</b>. <a href="{% url 'escaner:conflictos' %}">Ver conflictos</a></div>
+    {% endif %}
+    {% if g.ultimo %}
+      <p class="small mb-3"><span class="text-secondary">Último cambio del escáner ({{ g.ultimo.cuando }}):</span> {{ g.ultimo.texto }}</p>
+    {% endif %}
+    <div class="datagrid">
+      <div class="datagrid-item">
+        <div class="datagrid-title">Actividad</div>
+        <div class="datagrid-content"><span class="inv-actividad text-{{ actividad.1 }}">{{ actividad.0 }}</span> {{ actividad.2 }}</div>
+      </div>
+      <div class="datagrid-item">
+        <div class="datagrid-title">Última respuesta</div>
+        <div class="datagrid-content">
+          {% if object.ultima_respuesta %}{{ object.ultima_respuesta|date:"d/m/Y H:i" }} · {{ object.ultima_respuesta|hace }}{% if object.visto_por %} ({{ object.get_visto_por_display }}){% endif %}
+          {% elif g.solo_global %}<span class="text-secondary">Sin datos: el escáner solo ve la tabla global</span>
+          {% elif not g.escaner.cubierto %}<span class="text-secondary">Sin datos: el escáner no ve esta red</span>
+          {% else %}<span class="text-secondary">Nunca{% if g.escaner.desde %} (escáner desde el {{ g.escaner.desde|date:"d/m/Y" }}){% endif %}</span>{% endif %}
+        </div>
+      </div>
+      <div class="datagrid-item">
+        <div class="datagrid-title">MAC vista</div>
+        <div class="datagrid-content font-monospace">{{ g.mac_vista|default:"—" }}
+          {% if g.coincide is True %}<span class="badge bg-green-lt ms-1">es la de su equipo</span>{% elif g.coincide is False %}<span class="badge bg-red-lt ms-1">no es la de su equipo</span>{% endif %}</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Equipo</h3></div>
+  <div class="card-body">
+    {% if g.equipo.obj %}
+      <div class="mb-2"><a href="{{ g.equipo.obj.get_absolute_url }}" class="fs-3"><b>{{ g.equipo.obj }}</b></a> {% estado g.equipo.obj %}
+        <div class="text-secondary small">{{ g.equipo.obj.get_tipo_display }}{% if g.equipo.obj.categoria %} · {{ g.equipo.obj.categoria }}{% endif %}</div>
+      </div>
+      <div class="datagrid">
+        {% if g.equipo.usuarios %}<div class="datagrid-item"><div class="datagrid-title">Usuario</div><div class="datagrid-content">{% for c in g.equipo.usuarios %}<a href="{{ c.get_absolute_url }}" class="font-monospace">{{ c.login|default:c.nombre }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</div></div>{% endif %}
+        {% if g.equipo.obj.ubicacion %}<div class="datagrid-item"><div class="datagrid-title">Ubicación</div><div class="datagrid-content">{{ g.equipo.obj.ubicacion }}</div></div>{% endif %}
+        {% if g.equipo.obj.host %}<div class="datagrid-item"><div class="datagrid-title">Alojada en</div><div class="datagrid-content"><a href="{{ g.equipo.obj.host.get_absolute_url }}">{{ g.equipo.obj.host }}</a></div></div>{% endif %}
+        <div class="datagrid-item"><div class="datagrid-title">MACs del equipo</div><div class="datagrid-content font-monospace">{% for m in g.equipo.macs %}{{ m }}{% if not forloop.last %}<br>{% endif %}{% empty %}<span class="text-secondary">Ninguna registrada</span>{% endfor %}</div></div>
+        {% if g.equipo.otras_ips %}<div class="datagrid-item"><div class="datagrid-title">Otras IPs del equipo</div><div class="datagrid-content">{% for o in g.equipo.otras_ips %}<a href="{{ o.get_absolute_url }}">{{ o }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</div></div>{% endif %}
+      </div>
+    {% else %}
+      <p class="text-secondary mb-1">No está asignada a ninguna máquina.</p>
+      {% if g.mac_vista %}
+        <p class="small mb-0">Responde la MAC <span class="font-monospace">{{ g.mac_vista }}</span>{% if g.equipo.fabricante_vista %} ({{ g.equipo.fabricante_vista }}){% endif %}{% if g.equipo.dueno_vista %}, que es de <a href="{{ g.equipo.dueno_vista.get_absolute_url }}">{{ g.equipo.dueno_vista }}</a>{% endif %}.</p>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+{{ block.super }}
+{% endblock %}
+
+{% block derecha %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Conflictos y avisos</h3><div class="card-actions"><a href="{% url 'escaner:ip_avisos' object.pk %}">Avisos</a></div></div>
+  <div class="list-group list-group-flush">
+    {% for c in g.conflictos %}
+      <div class="list-group-item">
+        <span class="badge bg-{% if c.real %}red{% else %}secondary{% endif %}-lt">{% if c.real %}Conflicto de IP{% else %}Puntual{% endif %}</span>
+        <b>{{ c.tipo_texto }}</b>{% if c.motivo %} · {{ c.motivo }}{% endif %}
+        <div class="small text-secondary mt-1">{% for m in c.macs %}<span class="font-monospace">{{ m.mac_bonita }}</span> ({{ m.dueno|default:m.fabricante|default:"desconocido" }}){% if not forloop.last %} · {% endif %}{% endfor %}</div>
+      </div>
+    {% endfor %}
+    {% for a in g.avisos %}
+      <div class="list-group-item"><span class="badge bg-{{ a.color }}-lt">{{ a.tipo }}</span> <span class="small">{{ a.texto }}</span> <span class="text-secondary small">· {{ a.creado|hace }}</span></div>
+    {% endfor %}
+    {% if g.solo_global %}<div class="list-group-item text-secondary">El escáner solo ve la tabla global: una IP con VRF no tiene conflictos ni avisos.</div>
+    {% elif not g.conflictos and not g.avisos %}<div class="list-group-item text-secondary">Sin conflictos ni avisos.</div>{% endif %}
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">DHCP</h3></div>
+  <div class="card-body">
+    <p class="mb-1">{% if g.dhcp.estado == 'ok' %}<span class="text-success">✓</span>{% elif g.dhcp.estado == 'mal' %}<span class="text-danger">✗</span>{% endif %} {{ g.dhcp.texto }}</p>
+    {% if g.dhcp.reserva %}<p class="text-secondary small mb-0">Reserva: {{ g.dhcp.reserva }}</p>{% endif %}
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Últimas respuestas</h3><div class="card-actions"><a href="{% url 'escaner:ip_historico' object.pk %}">Histórico completo</a></div></div>
+  <div class="list-group list-group-flush">
+    {% for a in g.ultimas %}
+      <div class="list-group-item small d-flex justify-content-between gap-2">
+        <span><span class="font-monospace">{{ a.mac|mac|default:"sin MAC" }}</span>{% if a.fabricante %} · {{ a.fabricante }}{% endif %} · {{ a.metodo }}</span>
+        <span class="text-secondary text-nowrap">{{ a.desde|date:"d/m H:i" }} – {{ a.hasta|date:"d/m H:i" }}</span>
+      </div>
+    {% empty %}
+      <div class="list-group-item text-secondary">{% if g.solo_global %}El escáner solo ve la tabla global: no hay respuestas de esta IP.{% else %}No hay respuestas registradas.{% endif %}</div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Segmento</h3></div>
+  <div class="card-body">
+    {% if g.segmento %}<a href="{{ g.segmento.get_absolute_url }}"><b>{{ g.segmento }}</b></a> {{ g.segmento.descripcion }}
+      <div class="text-secondary small">Escáner: {{ g.escaner.metodo }}</div>
+    {% else %}<span class="text-secondary">Fuera de los segmentos registrados.</span>{% endif %}
+  </div>
+</div>
+{% endblock %}

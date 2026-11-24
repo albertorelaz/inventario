@@ -1,0 +1,11 @@
+{% load inventario %}{# una máquina del diagrama: borde del color de su estado; debajo del nombre, el estado (si no está activa) y el detalle #}
+<a href="{{ m.get_absolute_url }}" class="inv-nodo {{ clase }}{% if aviso %} inv-nodo-aviso{% endif %}" style="--c: var(--tblr-{{ m.color_estado }})"
+   title="{{ m.nombre }}{% if m.ip_principal %} · {{ m.ip_principal.direccion.ip }}{% endif %}{% if m.sistema_operativo %} · {{ m.sistema_operativo }}{% endif %} · {{ m.get_estado_display }}{% if aviso %} · {{ aviso }}{% endif %}">
+  {% icono_de m %}
+  <span class="inv-nodo-texto">
+    <span class="inv-nodo-nombre">{{ m.nombre }}</span>
+    {% if m.estado == 'activa' %}<span class="visually-hidden">(activa)</span>{% endif %}
+    {% if m.estado != 'activa' or detalle %}<span class="inv-nodo-detalle">{% if m.estado != 'activa' %}<span class="inv-nodo-estado">{{ m.get_estado_display }}</span>{% if detalle %} · {% endif %}{% endif %}{{ detalle }}</span>{% endif %}
+  </span>
+  {% if aviso %}<i class="ti ti-alert-triangle inv-nodo-icono-aviso" aria-hidden="true"></i><span class="visually-hidden">Aviso: {{ aviso }}.</span>{% endif %}
+</a>

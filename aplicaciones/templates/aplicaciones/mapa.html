@@ -1,0 +1,60 @@
+{% extends 'base.html' %}
+{% load inventario %}
+
+{% block subtitulo %}<div class="text-secondary mt-1">Cada flecha va de una aplicación a otra que necesita para funcionar: si falla una, se resienten las que llegan hasta ella siguiendo las flechas.</div>{% endblock %}
+
+{% block contenido %}
+{% if grafo %}
+<section class="card mb-3" aria-labelledby="titulo-mapa">
+  <div class="card-header">
+    <h3 class="card-title" id="titulo-mapa">Dependencias</h3>
+    <div class="card-actions text-secondary small">{{ grafo.texto }}</div>
+  </div>
+  <div class="card-body">{% include 'aplicaciones/inc/grafo.html' with g=grafo %}</div>
+</section>
+
+<section class="card mb-3" aria-labelledby="titulo-lista">
+  <details>
+    <summary class="card-header inv-desplegable">
+      <h3 class="card-title" id="titulo-lista"><i class="ti ti-list me-1" aria-hidden="true"></i>El mismo mapa como lista</h3>
+    </summary>
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table">
+        <thead><tr><th scope="col">Aplicación</th><th scope="col">Necesita</th><th scope="col">La necesitan</th></tr></thead>
+        <tbody>
+          {% for f in filas %}
+            <tr>
+              <th scope="row" class="fw-normal"><a href="{{ f.app.get_absolute_url }}"><b>{{ f.app }}</b></a> {% estado f.app %}</th>
+              <td>{% for a in f.necesita %}<a href="{{ a.get_absolute_url }}">{{ a }}</a>{% if not forloop.last %}, {% endif %}{% empty %}<span class="text-secondary">—</span>{% endfor %}</td>
+              <td>{% for a in f.necesitada %}<a href="{{ a.get_absolute_url }}">{{ a }}</a>{% if not forloop.last %}, {% endif %}{% empty %}<span class="text-secondary">—</span>{% endfor %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+</section>
+{% else %}
+<div class="card mb-3"><div class="card-body text-secondary">
+  Ninguna aplicación depende todavía de otra. Se indica en la ficha de cada aplicación (Editar → «Depende de»).
+</div></div>
+{% endif %}
+
+{% if sueltas %}
+<section class="card mb-3" aria-labelledby="titulo-sueltas">
+  <div class="card-header">
+    <h3 class="card-title" id="titulo-sueltas">Sin dependencias</h3>
+    <div class="card-actions text-secondary small">{{ sueltas|length }} · ni necesitan otra ni las necesita ninguna</div>
+  </div>
+  <div class="card-body">
+    <ul class="inv-sueltas">
+      {% for a in sueltas %}
+        <li><a href="{{ a.get_absolute_url }}" class="inv-nodo" style="--c: var(--tblr-{{ a.color_estado }})">
+          <span class="inv-nodo-texto"><span class="inv-nodo-nombre">{{ a }}</span><span class="inv-nodo-detalle"><span class="inv-nodo-estado">{{ a.get_estado_display }}</span>{% if a.descripcion %} · {{ a.descripcion }}{% endif %}</span></span>
+        </a></li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

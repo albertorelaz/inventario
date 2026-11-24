@@ -1,0 +1,14 @@
+{% load django_tables2 %}
+<div id="tabla">
+  {% with chips=filter.chips %}
+    {% if chips %}
+      <div class="inv-chips px-3 pt-3">
+        {% for c in chips %}
+          <a href="{{ c.url }}" class="badge bg-blue-lt inv-chip" title="Quitar este filtro">{{ c.texto }} <i class="ti ti-x" aria-hidden="true"></i></a>
+        {% endfor %}
+      </div>
+    {% endif %}
+  {% endwith %}
+  <div class="text-secondary small px-3 pt-2">{{ table.paginator.count }} resultado{{ table.paginator.count|pluralize }}</div>
+  {% render_table table %}
+</div>

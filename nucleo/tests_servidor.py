@@ -1,0 +1,1427 @@
+"""
+Lo que va en el servidor (docker/): el proxy, compose.yaml y los scripts, y lo que publica el pipeline para comprobar
+las imágenes (su huella). Se comprueba leyendo los ficheros, sin Docker, o lanzando los scripts con un docker de
+mentira (actualizar.sh, comprueba_imagen.sh y el paso del pipeline que saca las huellas); lo que solo se ve con las
+imágenes construidas (Trivy, nginx -t, las redirecciones) o con Docker de verdad (docker/local/pipeline.sh, un registro
+local, docker save/load) lo comprueba quien cambia esos ficheros, y lo apunta en el commit.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from django.conf import settings
+from django.test import SimpleTestCase
+
+RAIZ = Path(settings.BASE_DIR)
+DOCKER = RAIZ / 'docker'
+PROXY = DOCKER / 'proxy'
+SERVIDOR = DOCKER / 'servidor'
+COMPOSE = SERVIDOR / 'compose.yaml'
+PIPELINE = RAIZ / '.github' / 'workflows' / 'pipeline.yml'
+
+
+def bloques_server(conf):
+    """Los bloques server { ... } de una configuración de nginx (sin comentarios), con sus directivas."""
+    conf = re.sub(r'#[^\n]*', '', conf)
+    bloques = []
+    for inicio in re.finditer(r'\bserver\s*\{', conf):
+        nivel, i = 1, inicio.end()
+        while nivel:
+            nivel += {'{': 1, '}': -1}.get(conf[i], 0)
+            i += 1
+        cuerpo = conf[inicio.end():i - 1]
+        # solo las directivas del propio server, no las de sus location
+        sin_location = re.sub(r'\blocation\b[^{]*\{[^{}]*\}', '', cuerpo)
+        bloques.append([' '.join(d.split()) for d in sin_location.split(';') if d.strip()])
+    return bloques
+
+
+def servicios(compose):
+    """{servicio: sus líneas} de compose.yaml, leído como texto (PyYAML no está en requirements)."""
+    salida, actual, dentro = {}, None, False
+    for linea in compose.splitlines():
+        if not linea.strip() or linea.lstrip().startswith('#'):
+            continue
+        if not linea.startswith(' '):
+            dentro, actual = linea.startswith('services:'), None
+        elif dentro and re.match(r'^  [\w-]+:\s*$', linea):
+            actual = linea.strip()[:-1]
+            salida[actual] = []
+        elif dentro and actual:
+            salida[actual].append(linea.strip())
+    return salida
+
+
+def path_sin(carpeta, *quitar):
+    """Un PATH como el de ahora, pero sin esas órdenes (como un servidor que no las tiene): una carpeta con un enlace
+    a cada una de las demás."""
+    carpeta.mkdir(parents=True, exist_ok=True)
+    for directorio in os.environ['PATH'].split(os.pathsep):
+        if not os.path.isdir(directorio):
+            continue
+        for nombre in os.listdir(directorio):
+            ruta, enlace = Path(directorio) / nombre, carpeta / nombre
+            if nombre not in quitar and not enlace.exists() and os.access(ruta, os.X_OK) and ruta.is_file():
+                enlace.symlink_to(ruta)
+    return str(carpeta)
+
+
+def ancla(compose, nombre):
+    """Las líneas de un bloque x-<nombre>: &<nombre> del principio de compose.yaml."""
+    lineas = compose.split(f'x-{nombre}: &{nombre}\n', 1)[1].split('\n\n', 1)[0].splitlines()
+    return [linea.strip() for linea in lineas if linea.strip() and not linea.lstrip().startswith('#')]
+
+
+class Proxy(SimpleTestCase):
+    def test_los_puertos_de_la_redireccion_mandan_al_443(self):
+        """Un server en 8443 y 8444 que solo redirige, con el mismo certificado que el del 443."""
+        bloques = bloques_server((PROXY / 'nginx.conf').read_text(encoding='utf-8'))
+        principal = [b for b in bloques if 'listen 443 ssl default_server' in b]
+        redirige = [b for b in bloques if 'listen 8443 ssl' in b]
+        self.assertEqual(len(principal), 1)
+        self.assertEqual(len(redirige), 1)
+        principal, redirige = principal[0], redirige[0]
+        self.assertIn('listen 8444 ssl', redirige)
+        self.assertIn('server_name _', redirige)
+        # $host va sin puerto: la redirección acaba en el 443
+        self.assertIn('return 301 https://$host$request_uri', redirige)
+        # server_tokens y los ajustes de TLS van fuera de los server, para todos (tests_seguridad_proxy.py)
+        for directiva in ('ssl_certificate ', 'ssl_certificate_key ', 'ssl_protocols ', 'server_tokens '):
+            with self.subTest(directiva):
+                self.assertEqual([d for d in redirige if d.startswith(directiva)],
+                                 [d for d in principal if d.startswith(directiva)])
+        self.assertFalse([d for d in redirige if d.startswith(('proxy_pass', 'location'))])
+        # nadie más escucha en esos puertos
+        for bloque in bloques:
+            if bloque is not redirige:
+                self.assertFalse([d for d in bloque if re.match(r'listen 844[34]\b', d)])
+
+    def test_nginx_sale_de_nginx_org_y_de_la_rama_de_la_base(self):
+        dockerfile = (PROXY / 'Dockerfile').read_text(encoding='utf-8')
+        self.assertRegex(dockerfile, r'(?m)^FROM nginxinc/nginx-unprivileged:\d+\.\d+-alpine-slim@sha256:[0-9a-f]{64}$')
+        self.assertIn('@nginx https://nginx.org/packages/alpine/v', dockerfile)
+        self.assertIn('apk upgrade --no-cache', dockerfile)
+        self.assertIn('apk add --no-cache --upgrade "nginx@nginx~${NGINX_VERSION%.*}"', dockerfile)
+        self.assertEqual(len(re.findall(r'(?m)^RUN ', dockerfile)), 1)
+        # se construye y corre sin root
+        self.assertEqual(re.findall(r'(?m)^USER .*$', dockerfile), ['USER root', 'USER 101'])
+
+
+class Compose(SimpleTestCase):
+    def setUp(self):
+        self.compose = COMPOSE.read_text(encoding='utf-8')
+        self.servicios = servicios(self.compose)
+
+    def test_los_servicios(self):
+        self.assertEqual(sorted(self.servicios), ['db', 'descubrimiento', 'proxy', 'redireccion', 'web'])
+
+    def test_la_redireccion_solo_con_su_perfil(self):
+        redireccion = self.servicios['redireccion']
+        self.assertIn('<<: *proxy', redireccion)
+        self.assertIn('profiles: [redireccion]', redireccion)
+        self.assertIn('- "${IP_SERVICIO:+${IP_SERVICIO}:}${PUERTO_REDIRECCION_1:-8443}:8443"', redireccion)
+        self.assertIn('- "${IP_SERVICIO:+${IP_SERVICIO}:}${PUERTO_REDIRECCION_2:-8444}:8444"', redireccion)
+        self.assertFalse([linea for linea in redireccion if linea.startswith('depends_on')])
+        self.assertFalse([linea for linea in redireccion if re.search(r':(80|443)"$', linea)])
+
+    def test_el_proxy_sigue_solo_en_80_y_443(self):
+        proxy = self.servicios['proxy']
+        self.assertIn('<<: *proxy', proxy)
+        self.assertEqual([linea for linea in proxy if linea.startswith('- "')],
+                         ['- "${IP_SERVICIO:+${IP_SERVICIO}:}${PUERTO_HTTP:-80}:80"',
+                          '- "${IP_SERVICIO:+${IP_SERVICIO}:}${PUERTO_HTTPS:-443}:443"'])
+        self.assertFalse([linea for linea in proxy if linea.startswith('profiles')])
+
+    def test_lo_comun_del_proxy_va_en_su_ancla(self):
+        comun = ancla(self.compose, 'proxy')
+        for linea in ('image: ${INVENTARIO_PROXY_IMAGEN:?falta INVENTARIO_PROXY_IMAGEN en .env}',
+                      'restart: unless-stopped', 'read_only: true', 'tmpfs: ["/tmp:size=64m"]',
+                      'security_opt: ["no-new-privileges:true"]', 'cap_drop: [ALL]', 'TZ: ${TZ:-Europe/Madrid}',
+                      '- ./certs:/etc/nginx/certs:ro'):
+            with self.subTest(linea):
+                self.assertIn(linea, comun)
+        self.assertFalse([linea for linea in comun if linea.startswith(('ports', 'profiles', 'depends_on'))])
+
+    def test_las_imagenes_son_las_que_compara_comprueba_imagen(self):
+        """comprueba_imagen.sh compara las de INVENTARIO_IMAGEN, INVENTARIO_PROXY_IMAGEN e INVENTARIO_BD_IMAGEN
+        (docs/guia/huella-de-las-imagenes.md): las de x-app (web y descubrimiento), x-proxy (proxy y redireccion) y la
+        de db, cada una en su grupo (las que arrancan las lee de docker compose)."""
+        self.assertIn('image: ${INVENTARIO_IMAGEN:?falta INVENTARIO_IMAGEN en .env}', ancla(self.compose, 'app'))
+        self.assertIn('image: ${INVENTARIO_PROXY_IMAGEN:?falta INVENTARIO_PROXY_IMAGEN en .env}',
+                      ancla(self.compose, 'proxy'))
+        comprueba = (SERVIDOR / 'comprueba_imagen.sh').read_text(encoding='utf-8')
+        grupos = re.findall(r'"([A-Z_]+)\|(\w+)\|[^|"]+\|([\w ]+)\|[^|"]+"', comprueba)
+        self.assertEqual(grupos, [('IMAGEN', 'web', 'web descubrimiento'), ('PROXY_IMAGEN', 'proxy', 'proxy redireccion'),
+                                  ('BD_IMAGEN', 'db', 'db')])
+        self.assertEqual(sorted(' '.join(g[2] for g in grupos).split()), sorted(self.servicios))
+        for variable, ancla_, servicios_ in (('IMAGEN', 'app', 'web descubrimiento'),
+                                             ('PROXY_IMAGEN', 'proxy', 'proxy redireccion')):
+            for servicio in servicios_.split():
+                with self.subTest(servicio):
+                    self.assertIn(f'<<: *{ancla_}', self.servicios[servicio])
+                    self.assertFalse([linea for linea in self.servicios[servicio] if linea.startswith('image:')])
+        # la base: la de INVENTARIO_BD_IMAGEN o, sin ella, la que también da por buena comprueba_imagen.sh
+        self.assertEqual([linea for linea in self.servicios['db'] if linea.startswith('image:')],
+                         ['image: ${INVENTARIO_BD_IMAGEN:-postgres:17}'])
+        self.assertIn('\nBASE_DE_COMPOSE=postgres:17 ', comprueba)
+
+    def test_el_puerto_de_la_base_se_puede_cambiar(self):
+        """Una segunda instalación en el mismo servidor no puede publicar la base en el mismo puerto."""
+        self.assertIn('- "127.0.0.1:${PUERTO_BD:-5433}:5432"', self.servicios['db'])
+        self.assertIn('INVENTARIO_BD_PUERTO: "${PUERTO_BD:-5433}"', self.servicios['descubrimiento'])
+
+    def test_la_web_tiene_lo_de_la_copia_de_antes_de_sobrescribir(self):
+        """importacion/copia.py: la clave pública, solo para leer, y la carpeta de las copias, en las rutas que dicen
+        sus dos variables. Las carpetas del servidor son las que preparan clave_copias.sh y actualizar.sh. El
+        descubrimiento (que no sobrescribe) no las ve."""
+        web = self.servicios['web']
+        variables = dict(linea.split(': ', 1) for linea in web if linea.startswith('INVENTARIO_COPIAS_'))
+        montajes = {destino: (origen, resto) for origen, destino, *resto in
+                    (linea[2:].split(':') for linea in web if linea.startswith('- ./'))}
+        self.assertEqual(variables, {'INVENTARIO_COPIAS_CLAVE_PUBLICA': '/clave-copias/clave-publica.asc',
+                                     'INVENTARIO_COPIAS_CARPETA': '/copias'})
+        self.assertEqual(montajes, {'/clave-copias': ('./clave-copias', ['ro']), '/copias': ('./copias', [])})
+        self.assertIn('PUBLICA=${CLAVE_PUBLICA:-$(dirname "$(realpath "$0")")/clave-copias}',
+                      (SERVIDOR / 'clave_copias.sh').read_text(encoding='utf-8'))
+        self.assertIn('\nmkdir -p copias\n', (SERVIDOR / 'actualizar.sh').read_text(encoding='utf-8'))
+        for otro in ('descubrimiento', 'proxy', 'redireccion', 'db'):
+            self.assertFalse([linea for linea in self.servicios[otro] if 'copias' in linea], otro)
+        self.assertFalse([linea for linea in ancla(self.compose, 'app') if 'copias' in linea])
+
+    def test_las_variables_estan_en_el_readme_y_en_env_ejemplo(self):
+        """Las de compose.yaml y env.ejemplo (también las de sus comentarios), en la tabla de variables del README."""
+        readme = (RAIZ / 'README.md').read_text(encoding='utf-8').split('### Variables de entorno', 1)[1]
+        tabla = set(re.findall(r'`([A-Z][A-Z0-9_]+)`', readme.split('\n## ', 1)[0]))
+        ejemplo = (SERVIDOR / 'env.ejemplo').read_text(encoding='utf-8')
+        en_ejemplo = set(re.findall(r'(?m)^(?:#\s+)?([A-Z][A-Z0-9_]+)=', ejemplo))
+        en_compose = set(re.findall(r'\$\{([A-Z][A-Z0-9_]+)', self.compose))
+        self.assertGreater(len(en_ejemplo), 10)
+        self.assertEqual(sorted((en_ejemplo | en_compose) - tabla), [])
+        # la clave de cifrado va vacía (la pone actualizar.sh); una segunda instalación, con otro proyecto
+        self.assertRegex(ejemplo, r'(?m)^INVENTARIO_CLAVE_CIFRADO=$')
+        self.assertRegex(ejemplo, r'(?m)^#\s+COMPOSE_PROJECT_NAME=\S+$')
+        for texto in ('redireccion', 'PUERTO_REDIRECCION_1', 'PUERTO_REDIRECCION_2', 'sin descubrimiento ni redireccion'):
+            self.assertIn(texto, ejemplo)
+
+    def test_la_zona_horaria_es_la_del_env(self):
+        """Ningún servicio lleva una zona horaria fija: la web y el descubrimiento leen TZ del .env (env_file), y la
+        base y el proxy (también la redirección, por su ancla), la misma TZ del .env, con Europe/Madrid si no la dice.
+        Así los registros de nginx y de PostgreSQL van en la misma hora que la aplicación."""
+        self.assertNotRegex(self.compose, r'(?m)^\s*TZ:\s*[\'"]?[A-Za-z]')
+        self.assertIn('env_file: .env', ancla(self.compose, 'app'))
+        self.assertIn('TZ: ${TZ:-Europe/Madrid}', ancla(self.compose, 'proxy'))
+        self.assertIn('TZ: ${TZ:-Europe/Madrid}', self.servicios['db'])
+        for servicio in ('proxy', 'redireccion'):
+            self.assertIn('<<: *proxy', self.servicios[servicio])
+            self.assertFalse([linea for linea in self.servicios[servicio] if linea.startswith('TZ:')], servicio)
+        self.assertRegex((SERVIDOR / 'env.ejemplo').read_text(encoding='utf-8'), r'(?m)^TZ=\S+$')
+
+    def test_la_cabecera_cuenta_cada_servicio(self):
+        cabecera = self.compose.split('\nname:', 1)[0]
+        for servicio in self.servicios:
+            self.assertRegex(cabecera, rf'(?m)^#   {servicio} ')
+        self.assertIn('"redireccion"', cabecera)
+
+
+class Imagen(SimpleTestCase):
+    def test_la_web_lleva_pg_dump_y_gpg(self):
+        """La copia de antes de sobrescribir (importacion/copia.py) se hace en el contenedor web: pg_dump de la versión
+        del PostgreSQL de compose.yaml (el cliente de trixie es el 17) y gpg, en la imagen final."""
+        dockerfile = (RAIZ / 'Dockerfile').read_text(encoding='utf-8')
+        final = dockerfile.rsplit('\nFROM ', 1)[1]
+        self.assertRegex(final.splitlines()[0], r'^python:[\d.]+-slim-trixie(@sha256:[0-9a-f]{64})?$')
+        paquetes = re.search(r'apt-get install -y --no-install-recommends ([^\\&\n]+)', final).group(1).split()
+        for paquete in ('gnupg', 'postgresql-client'):
+            self.assertIn(paquete, paquetes)
+        self.assertRegex(COMPOSE.read_text(encoding='utf-8'), r'(?m)^    image: \$\{INVENTARIO_BD_IMAGEN:-postgres:17\}$')
+        # la carpeta de las copias es del usuario de la imagen
+        uid = re.search(r'useradd --system --uid (\d+) ', final).group(1)
+        for script in (SERVIDOR / 'actualizar.sh', DOCKER / 'local' / 'arrancar.sh'):
+            with self.subTest(script.name):
+                self.assertIn(f'\nchown {uid} copias\nchmod 700 copias\n', script.read_text(encoding='utf-8'))
+
+
+class Scripts(SimpleTestCase):
+    @unittest.skipUnless(shutil.which('bash'), 'sin bash')
+    def test_los_scripts_se_pueden_leer(self):
+        scripts = sorted(DOCKER.rglob('*.sh'))
+        self.assertTrue(scripts)
+        for script in scripts:
+            with self.subTest(script.relative_to(RAIZ)):
+                resultado = subprocess.run(['bash', '-n', str(script)], capture_output=True, text=True)
+                self.assertEqual(resultado.returncode, 0, resultado.stderr)
+
+    @unittest.skipUnless(PIPELINE.is_file(), 'sin .github/')
+    def test_el_pipeline_del_pc_hace_lo_mismo_que_el_de_github(self):
+        """docker/local/pipeline.sh: las órdenes y las variables de pipeline.yml, los mismos exámenes de seguridad, gpg y
+        las versiones sin copiar (las dos las leen de docker/seguridad/Dockerfile)."""
+        yml = PIPELINE.read_text(encoding='utf-8')
+        sh = (DOCKER / 'local' / 'pipeline.sh').read_text(encoding='utf-8')
+        for orden in ('pip install --require-hashes -r requirements-dev.txt', 'check --deploy --fail-level WARNING',
+                      'python manage.py check\n', 'makemigrations --check --dry-run',
+                      'coverage run manage.py test --noinput -v 2', 'coverage report', 'coverage xml',
+                      'docker/seguridad/informe_seguridad.py --carpeta'):
+            with self.subTest(orden):
+                self.assertIn(orden, yml)
+                self.assertIn(orden, sh)
+        # todos los exámenes de examenes.sh, en los dos (en GitHub, un paso cada uno)
+        examenes = (DOCKER / 'seguridad' / 'examenes.sh').read_text(encoding='utf-8')
+        del_codigo = re.search(r'(?m)^EXAMENES="([^"]+)"$', examenes).group(1).split()
+        self.assertGreater(len(del_codigo), 10)
+        self.assertEqual(re.findall(r'(?m)^        run: bash docker/seguridad/examenes\.sh ([\w-]+)$', yml), del_codigo)
+        self.assertEqual(' '.join(re.search(r'for examen in ([^;]+);', sh).group(1).split()).replace(' \\', ''),
+                         ' '.join(del_codigo))
+        for imagen in ('app', 'proxy', 'db'):
+            self.assertIn(f'examenes.sh trivy-imagen {imagen} ', yml)
+            self.assertIn(f'"$EXAMENES" trivy-imagen {imagen} ', sh)
+        self.assertIn('examenes.sh zap "$APP" "$PROXY" "$DB"', yml)
+        self.assertIn('"$EXAMENES" zap inventario:pipeline inventario-proxy:pipeline inventario-db:pipeline', sh)
+        # ubuntu-latest trae gpg y la imagen de Python no: sin él se saltan las pruebas de las copias cifradas
+        self.assertIn('--no-install-recommends gnupg', sh)
+        # y la copia de antes de sobrescribir (importacion/copia.py) necesita un pg_dump de la versión del PostgreSQL
+        # de las pruebas: en el PC, el de trixie (el 17); en GitHub, el de esa versión, delante en el PATH
+        self.assertIn('gnupg jq \\\n  postgresql-client >/dev/null', sh)
+        # jq, para los pasos de publicar de pipeline.yml que se lanzan en las pruebas (Pipeline): ubuntu-latest lo
+        # trae y la imagen de Python no
+        self.assertIn('jq -r', yml)
+        herramientas = (DOCKER / 'seguridad' / 'Dockerfile').read_text(encoding='utf-8')
+        postgres = re.search(r'(?m)^FROM (postgres:\S+) AS postgres$', herramientas).group(1)
+        self.assertIn(f'        image: {postgres}\n', yml)
+        version = re.match(r'postgres:(\d+)@sha256:', postgres).group(1)
+        self.assertEqual(version, '17', 'el pg_dump de trixie (pipeline.sh) es el 17')
+        self.assertIn(f'--no-install-recommends postgresql-client-{version}\n', yml)
+        self.assertIn(f'echo /usr/lib/postgresql/{version}/bin >> "$GITHUB_PATH"', yml)
+        variables = re.findall(r'(?m)^ +((?:INVENTARIO|POSTGRES)_\w+): (.+)$', yml)
+        self.assertGreater(len(variables), 5)
+        for nombre, valor in variables:
+            # lo que pone GitHub y el puerto, que en el PC es uno libre
+            if '${{' not in valor and nombre != 'INVENTARIO_BD_PUERTO':
+                self.assertIn(f'{nombre}={valor}', sh)
+        # ninguna imagen de herramienta copiada: las dos las leen de docker/seguridad/Dockerfile
+        for imagen in re.findall(r'(?m)^FROM (\S+) AS ', herramientas):
+            self.assertNotIn(imagen.split('@')[1], sh)
+            if not imagen.startswith('postgres:'):
+                self.assertNotIn(imagen.split('@')[1], yml)
+
+    @unittest.skipUnless(PIPELINE.is_file(), 'sin .github/')
+    def test_el_pipeline_de_github(self):
+        """Los resultados se ven en cada ejecución, y solo publica quien puede y cuando todo está en verde. Leído
+        como texto (PyYAML no está en requirements)."""
+        yml = PIPELINE.read_text(encoding='utf-8')
+        trabajos = dict(re.findall(r'(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)', yml.split('\njobs:\n', 1)[1]))
+        self.assertEqual(list(trabajos), ['sonar-check', 'seguridad', 'publicar', 'atestacion'])
+        self.assertIn('\npermissions:\n  contents: read\n\njobs:', yml)
+        # solo «publicar» escribe en ghcr.io, y solo después de las pruebas, Sonar y el veredicto de seguridad
+        self.assertEqual([t for t, texto in trabajos.items() if 'packages: write' in texto], ['publicar'])
+        self.assertIn('    needs: [sonar-check, seguridad]\n', trabajos['publicar'])
+        self.assertNotIn('/var/run/docker.sock', yml)
+        seguridad = trabajos['seguridad']
+        # el resumen, en la página de la ejecución, y el informe, como artefacto, aunque algo falle
+        informe = seguridad.split('      - name: Informe de seguridad\n', 1)[1].split('      - name:', 1)[0]
+        self.assertIn('if: always()', informe)
+        self.assertIn('>> "$GITHUB_STEP_SUMMARY"', informe)
+        artefacto = seguridad.split('      - name: Informe de seguridad (artefacto, 90 días)\n', 1)[1].split('      - name:', 1)[0]
+        for linea in ('if: always()', 'name: informe-seguridad', 'path: informes/seguridad', 'retention-days: 90'):
+            self.assertIn(linea, artefacto)
+        veredicto = seguridad.split('      - name: Veredicto de seguridad\n', 1)[1]
+        self.assertIn('if: always()', veredicto)
+        # todo fijado por su commit, sin el token en .git/config, y el secreto de Sonar solo en sus dos pasos
+        for uso in re.findall(r'uses: (\S+)', yml):
+            self.assertRegex(uso, r'@[0-9a-f]{40}$')
+        self.assertEqual(yml.count('uses: actions/checkout@'), yml.count('persist-credentials: false'))
+        self.assertEqual(yml.count('secrets.SONAR_TOKEN'), 2)
+        # cada lunes, aunque no haya commits (las imágenes con los parches de la semana)
+        self.assertIn("  schedule:\n    - cron: '17 3 * * 1'", yml)
+
+# docker, chgrp y systemctl (en el PATH) y clave_copias.sh, copia_bd.sh y comprueba_imagen.sh (junto a actualizar.sh)
+# de mentira: apuntan desde dónde y con qué se les llama, y hacen lo justo. La llamada que sea FALLA, falla
+FALSO = r"""#!/bin/sh
+printf '%s | %s %s\n' "$(pwd)" "$(basename "$0")" "$*" >> "$REGISTRO"
+[ "$(basename "$0") $*" != "$FALLA" ] || exit 1
+case "$(basename "$0") $*" in
+  "docker compose config --services") printf '%s\n' $ACTIVOS ;;
+  "docker compose ps --status running db") [ -z "$EN_MARCHA" ] || echo "inventario-prueba-db-1  postgres:17  Up  db" ;;
+  "systemctl is-active --quiet inventario-copia.timer") [ -n "$TIMER_ACTIVO" ] ;;
+  "docker image inspect --format {{.Id}} "*) [ -z "$ID_ANTES" ] || echo "$ID_ANTES" ;;
+  "comprueba_imagen.sh --imagen db") echo "$IMAGEN_DB" ;;
+  "comprueba_imagen.sh --imagen web") echo "$IMAGEN_WEB" ;;
+  "comprueba_imagen.sh --imagen proxy") echo "$IMAGEN_PROXY" ;;
+  "comprueba_imagen.sh --ya-esta "*) exit "$YA_ESTA" ;;
+  "comprueba_imagen.sh --para-arrancar") exit "$COMPROBACION" ;;
+esac
+"""
+AVISO = ('Guarda una copia del .env fuera del servidor: la copia de la base no lleva esta clave; si se pierde, hay que '
+         'volver a escribir las credenciales SNMP de los perfiles (el inventario no se pierde).')
+
+
+@unittest.skipUnless(shutil.which('bash'), 'sin bash')
+class Actualizar(SimpleTestCase):
+    """actualizar.sh copiado a una carpeta que no es /srv/inventario, lanzado desde otra."""
+    ENV = ('INVENTARIO_IMAGEN=ghcr.io/ejemplo/inventario:latest\n# las de verdad, en el servidor\n'
+           'INVENTARIO_HOSTS=192.0.2.20,inventario.example.org\nCOMPOSE_PROFILES=\n')
+    BD, APP, PROXY = 'postgres:17', 'ghcr.io/ejemplo/inventario:v1', 'ghcr.io/ejemplo/inventario/proxy:v1'
+    # las imágenes: la de la base, la aplicación y el proxy, descargadas y comprobadas con su huella
+    IMAGENES = [*(llamada for servicio, imagen in (('db', BD), ('web', APP), ('proxy', PROXY)) for llamada in (
+                    f'comprueba_imagen.sh --ya-esta {servicio}', f'comprueba_imagen.sh --imagen {servicio}',
+                    f'docker image inspect --format {{{{.Id}}}} {imagen}', f'docker compose pull {servicio}')),
+                'comprueba_imagen.sh --para-arrancar']
+
+    def setUp(self):
+        self.carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.carpeta, ignore_errors=True)
+        self.aqui = self.carpeta / 'inventario-prueba'
+        (self.aqui / 'certs').mkdir(parents=True)
+        (self.aqui / 'certs' / 'inventario.key').write_text('clave inventada\n')
+        shutil.copy(SERVIDOR / 'actualizar.sh', self.aqui)
+        shutil.copy(COMPOSE, self.aqui)
+        (self.carpeta / 'bin').mkdir()
+        for falso in (self.carpeta / 'bin' / 'docker', self.carpeta / 'bin' / 'chgrp', self.carpeta / 'bin' / 'chown',
+                      self.carpeta / 'bin' / 'systemctl', self.aqui / 'clave_copias.sh', self.aqui / 'copia_bd.sh',
+                      self.aqui / 'comprueba_imagen.sh'):
+            falso.write_text(FALSO)
+            falso.chmod(0o755)
+        self.env, self.copias, self.registro = self.aqui / '.env', self.carpeta / 'copias', self.carpeta / 'registro'
+        # comprueba_imagen.sh de mentira: ninguna está aún (hay que descargarlas) y las descargadas son las de su
+        # huella
+        self.entorno = {**os.environ, 'PATH': f'{self.carpeta / "bin"}:{os.environ["PATH"]}',
+                        'REGISTRO': str(self.registro), 'COPIAS': str(self.copias), 'ACTIVOS': 'db web proxy',
+                        'EN_MARCHA': '', 'TIMER_ACTIVO': '', 'FALLA': '', 'ID_ANTES': '', 'YA_ESTA': '1',
+                        'COMPROBACION': '0', 'IMAGEN_DB': self.BD, 'IMAGEN_WEB': self.APP, 'IMAGEN_PROXY': self.PROXY}
+
+    def escribe_env(self, texto):
+        self.env.write_text(texto)
+        self.env.chmod(0o600)
+
+    def lanza(self, **entorno):
+        self.registro.unlink(missing_ok=True)
+        r = subprocess.run([shutil.which('bash'), str(self.aqui / 'actualizar.sh')], capture_output=True, text=True,
+                           env={**self.entorno, **entorno}, cwd=self.carpeta)
+        self.assertFalse((self.aqui / '.env.nuevo').exists())
+        return r
+
+    def llamadas(self):
+        """Las llamadas a los de mentira, por orden: todas desde la carpeta de la instalación."""
+        lineas = self.registro.read_text().splitlines() if self.registro.exists() else []
+        for linea in lineas:
+            self.assertEqual(linea.split(' | ', 1)[0], str(self.aqui), linea)
+        return [linea.split(' | ', 1)[1].strip() for linea in lineas]
+
+    def claves(self):
+        return re.findall(r'(?m)^INVENTARIO_CLAVE_CIFRADO=(.*)$', self.env.read_text())
+
+    def test_sin_gpg_no_toca_nada(self):
+        """gpg cifra las copias en el propio servidor (clave_copias.sh y copia_bd.sh): sin él, antes de pedir la
+        contraseña o de escribir la clave en el .env, lo dice y para."""
+        self.escribe_env(self.ENV)
+        sin = path_sin(self.carpeta / 'sin-gpg', 'gpg', 'gpg-agent')
+        r = self.lanza(PATH=f'{self.carpeta / "bin"}:{sin}')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('Falta gpg en el servidor: apt-get install gnupg', r.stdout)
+        self.assertIn('No se ha cambiado nada.', r.stdout)
+        self.assertEqual(self.env.read_text(), self.ENV)
+        self.assertEqual(self.llamadas(), [])
+
+    def test_sin_la_linea_genera_la_clave_una_vez(self):
+        for antes in (self.ENV, self.ENV.rstrip('\n'), ''):
+            with self.subTest(antes=antes[-20:]):
+                self.escribe_env(antes)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                [clave] = self.claves()
+                self.assertRegex(clave, r'^[0-9a-f]{64}$')
+                # el resto del .env, igual (con su salto de línea si no lo tenía), y solo lo lee root
+                texto = self.env.read_text()
+                self.assertTrue(texto.startswith(antes + ('\n' if antes and not antes.endswith('\n') else '')))
+                self.assertEqual(texto.splitlines()[-1], f'INVENTARIO_CLAVE_CIFRADO={clave}')
+                self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+                self.assertIn(AVISO, r.stdout)
+                # la segunda vez no cambia nada ni avisa
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.env.read_text(), texto)
+                self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+                self.assertNotIn('Guarda una copia del .env', r.stdout)
+                self.assertIn('ya está en el .env: se deja', r.stdout)
+        # cada vez, otra
+        self.escribe_env('')
+        self.lanza()
+        self.assertNotEqual(self.claves(), [clave])
+
+    def test_la_linea_vacia_se_rellena_en_su_sitio(self):
+        for vacia in ('INVENTARIO_CLAVE_CIFRADO=', 'INVENTARIO_CLAVE_CIFRADO=""', 'INVENTARIO_CLAVE_CIFRADO=  '):
+            with self.subTest(vacia):
+                lineas = self.ENV.splitlines()
+                lineas.insert(2, vacia)
+                self.escribe_env('\n'.join(lineas) + '\n')
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                [clave] = self.claves()
+                self.assertRegex(clave, r'^[0-9a-f]{64}$')
+                lineas[2] = f'INVENTARIO_CLAVE_CIFRADO={clave}'
+                self.assertEqual(self.env.read_text(), '\n'.join(lineas) + '\n')
+                self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+                self.assertIn(AVISO, r.stdout)
+
+    def test_la_que_ya_esta_no_se_cambia(self):
+        corta = 'corta-de-31-caracteres-12345678'
+        self.assertEqual(len(corta), 31)
+        for clave, dice in ((corta, 'AVISO: tiene 31 caracteres y hacen falta al menos 32'),
+                            ('una-clave-larga-que-alguien-puso-a-mano-1', 'ya está en el .env: se deja')):
+            with self.subTest(clave):
+                antes = f'{self.ENV}INVENTARIO_CLAVE_CIFRADO={clave}\n'
+                self.escribe_env(antes)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.env.read_text(), antes)
+                self.assertIn(dice, r.stdout)
+                self.assertNotIn('Guarda una copia del .env', r.stdout)
+
+    def test_los_pasos_en_orden(self):
+        self.escribe_env(f'{self.ENV}INVENTARIO_CLAVE_CIFRADO={"0" * 64}\n')
+        r = self.lanza(EN_MARCHA='1')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        llamadas = self.llamadas()
+        # la copia de antes de actualizar, en COPIAS y con el nombre de la carpeta
+        copia = [c for c in llamadas if c.startswith('copia_bd.sh ')]
+        self.assertEqual(len(copia), 1)
+        self.assertRegex(copia[0], rf'^copia_bd\.sh {re.escape(str(self.copias))}/inventario-prueba_antes_actualizar_'
+                                   r'\d{8}_\d{6}\.dump\.gpg$')
+        self.assertEqual(self.copias.stat().st_mode & 0o777, 0o700)
+        # los servicios con perfil que no están activos se quitan después de arrancar
+        con_perfil = [s for s, lineas in servicios(COMPOSE.read_text(encoding='utf-8')).items()
+                      if any(linea.startswith('profiles:') for linea in lineas)]
+        self.assertEqual(sorted(con_perfil), ['descubrimiento', 'redireccion'])
+        self.assertEqual(llamadas, [
+            'clave_copias.sh', 'docker compose ps --status running db', copia[0], 'chgrp 101 certs certs/inventario.key',
+            'chown 10001 copias', *self.IMAGENES, 'docker compose up -d --wait db',
+            'docker compose run --rm --no-deps web python manage.py migrate --noinput',
+            'docker compose run --rm --no-deps web python manage.py prepara_grupos',
+            'docker compose up -d --remove-orphans', 'docker compose config --services',
+            *(f'docker compose rm -sf {servicio}' for servicio in con_perfil),
+            'docker image prune -f', 'docker compose ps'])
+        self.assertEqual((self.aqui / 'certs').stat().st_mode & 0o777, 0o750)
+        self.assertEqual((self.aqui / 'certs' / 'inventario.key').stat().st_mode & 0o777, 0o640)
+        # la carpeta de la copia que hace la web antes de sobrescribir (compose.yaml), solo para ella
+        self.assertEqual((self.aqui / 'copias').stat().st_mode & 0o777, 0o700)
+        # la copia diaria es la de /srv/inventario: aquí no se instala
+        self.assertIn('(solo en /srv/inventario: esta carpeta no tiene copia diaria)', r.stdout)
+
+    def test_la_copia_diaria_en_la_carpeta_de_su_servicio(self):
+        """En la carpeta cuyo copia_bd.sh lanza inventario-copia.service (/srv/inventario), la instala si no está."""
+        servicio = (SERVIDOR / 'inventario-copia.service').read_text(encoding='utf-8')
+        self.assertIn('\nExecStart=/bin/bash /srv/inventario/copia_bd.sh\n', servicio)
+        (self.aqui / 'inventario-copia.service').write_text(servicio.replace('/srv/inventario/', f'{self.aqui}/'))
+        shutil.copy(SERVIDOR / 'inventario-copia.timer', self.aqui)
+        cp = self.carpeta / 'bin' / 'cp'        # de mentira: nada a /etc/systemd/system
+        cp.write_text(FALSO)
+        cp.chmod(0o755)
+        self.escribe_env(f'{self.ENV}INVENTARIO_CLAVE_CIFRADO={"0" * 64}\n')
+        instala = ['systemctl is-active --quiet inventario-copia.timer',
+                   'cp inventario-copia.service inventario-copia.timer /etc/systemd/system/',
+                   'systemctl daemon-reload', 'systemctl enable --now inventario-copia.timer']
+        # si ya está en marcha, se deja
+        for activo, esperadas in (('', instala), ('1', instala[:1])):
+            with self.subTest(activo=activo):
+                r = self.lanza(TIMER_ACTIVO=activo)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                llamadas = self.llamadas()
+                self.assertEqual(llamadas[llamadas.index('docker compose ps') + 1:], esperadas)
+                self.assertNotIn('no tiene copia diaria', r.stdout)
+
+    def test_un_perfil_activo_se_queda(self):
+        self.escribe_env(f'{self.ENV}INVENTARIO_CLAVE_CIFRADO={"0" * 64}\n')
+        r = self.lanza(ACTIVOS='db web descubrimiento proxy')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        llamadas = self.llamadas()
+        self.assertNotIn('copia_bd.sh', ' '.join(llamadas))      # la base no estaba en marcha
+        self.assertEqual([c for c in llamadas if ' rm ' in c], ['docker compose rm -sf redireccion'])
+
+    def test_sin_env_no_hace_nada(self):
+        r = self.lanza()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f'Falta {self.aqui}/.env', r.stdout)
+        self.assertEqual(self.llamadas(), [])
+        self.assertFalse(self.env.exists())
+
+    def test_sin_los_ficheros_de_su_version_no_hace_nada(self):
+        """Un actualizar.sh nuevo copiado solo (sin el comprueba_imagen.sh de su versión, por ejemplo): para antes de
+        tocar nada y dice qué copiar."""
+        self.escribe_env(self.ENV)
+        for falta in ('comprueba_imagen.sh', 'compose.yaml', 'clave_copias.sh', 'copia_bd.sh'):
+            with self.subTest(falta):
+                guardado = (self.aqui / falta).read_bytes()
+                (self.aqui / falta).unlink()
+                r = self.lanza()
+                (self.aqui / falta).write_bytes(guardado)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(f'Falta en {self.aqui}: {falta}. Copia aquí los ficheros de docker/servidor de la versión',
+                              r.stdout)
+                self.assertEqual(self.llamadas(), [])
+                self.assertEqual(self.env.read_text(), self.ENV)        # ni la clave de cifrado
+
+    def con_clave(self):
+        self.escribe_env(f'{self.ENV}INVENTARIO_CLAVE_CIFRADO={"0" * 64}\n')
+
+    def test_la_que_ya_es_la_de_su_huella_no_se_descarga(self):
+        """Cargada con docker load en un servidor sin internet, o ya descargada: no se vuelve a descargar."""
+        self.con_clave()
+        r = self.lanza(YA_ESTA='0')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        llamadas = self.llamadas()
+        desde = llamadas.index('comprueba_imagen.sh --ya-esta db')
+        hasta = llamadas.index('docker compose up -d --wait db')
+        self.assertEqual(llamadas[desde:hasta], ['comprueba_imagen.sh --ya-esta db', 'comprueba_imagen.sh --ya-esta web',
+                                                 'comprueba_imagen.sh --ya-esta proxy',
+                                                 'comprueba_imagen.sh --para-arrancar'])
+        self.assertEqual(r.stdout.count('ya está la imagen de su huella'), 3)
+
+    def test_no_arranca_una_imagen_que_no_es_la_de_su_huella(self):
+        """Ni migraciones ni arranque, y el nombre vuelve a la imagen que tenía (la de los contenedores en marcha)."""
+        self.con_clave()
+        antes = 'sha256:' + 'a' * 64
+        for comprobacion in ('1', '2'):
+            with self.subTest(comprobacion=comprobacion):
+                r = self.lanza(COMPROBACION=comprobacion, ID_ANTES=antes)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('No se arranca: las imágenes no son las de la huella del .env', r.stdout)
+                llamadas = self.llamadas()
+                fin = llamadas[llamadas.index('comprueba_imagen.sh --para-arrancar') + 1:]
+                self.assertEqual(sorted(fin), sorted(f'docker tag {antes} {i}' for i in (self.BD, self.APP, self.PROXY)))
+                self.assertNotIn('migrate', ' '.join(llamadas))
+        # con @sha256:… el nombre es siempre el de esa imagen: no hay nada que devolver
+        r = self.lanza(COMPROBACION='1', IMAGEN_WEB='ghcr.io/ejemplo/inventario@sha256:' + 'b' * 64, ID_ANTES=antes)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(sorted(c for c in self.llamadas() if c.startswith('docker tag ')),
+                         [f'docker tag {antes} {self.PROXY}', f'docker tag {antes} {self.BD}'])
+        # y si no había ninguna con ese nombre (una instalación nueva), a la descargada se le quita: docker compose up
+        # no la puede arrancar
+        r = self.lanza(COMPROBACION='1', ID_ANTES='')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        llamadas = self.llamadas()
+        fin = llamadas[llamadas.index('comprueba_imagen.sh --para-arrancar') + 1:]
+        self.assertEqual(sorted(fin), sorted(f'docker image {orden} {i}' for i in (self.BD, self.APP, self.PROXY)
+                                             for orden in ('inspect', 'rm')))
+        self.assertIn(f'{self.APP}: no había otra con ese nombre; a la descargada se le quita (docker image rm)',
+                      r.stdout)
+
+    def test_sin_huella_avisa_y_sigue(self):
+        """Un .env sin huella: comprueba_imagen.sh avisa (sale con 3) y se arranca sin comprobarlas."""
+        self.con_clave()
+        r = self.lanza(COMPROBACION='3')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Sigue sin comprobar las que no tienen huella en el .env', r.stdout)
+        self.assertIn('INVENTARIO_HUELLA_OBLIGATORIA=si', r.stdout)
+        self.assertIn('docker compose up -d --remove-orphans', self.llamadas())
+
+    def test_sin_internet(self):
+        """La de la base, si no se puede descargar, la que ya está (y se compara con su id como las otras); la
+        aplicación o el proxy, sin su imagen, no. Ni la base, si no hay ninguna."""
+        self.con_clave()
+        antes = 'sha256:' + 'a' * 64
+        r = self.lanza(FALLA='docker compose pull db', ID_ANTES=antes)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('AVISO: no se ha podido descargar la imagen de la base (postgres:17): se queda la que ya está',
+                      r.stdout)
+        self.assertIn('comprueba_imagen.sh --para-arrancar', self.llamadas())
+        r = self.lanza(FALLA='docker compose pull db', ID_ANTES='')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('No se ha podido descargar postgres:17. Sin internet, cárgala con docker load', r.stdout)
+        for servicio, imagen in (('web', self.APP), ('proxy', self.PROXY)):
+            with self.subTest(servicio):
+                r = self.lanza(FALLA=f'docker compose pull {servicio}', ID_ANTES=antes)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(f'No se ha podido descargar {imagen}. Sin internet, cárgala con docker load', r.stdout)
+                llamadas = self.llamadas()
+                self.assertNotIn('comprueba_imagen.sh --para-arrancar', llamadas)
+                # las que ya se habían descargado (la base, y la de web si falla la del proxy) vuelven a su nombre
+                fin = llamadas[llamadas.index(f'docker compose pull {servicio}') + 1:]
+                devueltas = [self.BD, self.APP, self.PROXY] if servicio == 'proxy' else [self.BD, self.APP]
+                self.assertEqual(sorted(fin), sorted(f'docker tag {antes} {i}' for i in devueltas))
+
+
+@unittest.skipUnless(shutil.which('bash') and shutil.which('openssl'), 'sin bash o sin openssl')
+class Arrancar(SimpleTestCase):
+    """docker/local/arrancar.sh con su carpeta en una temporal (INVENTARIO_LOCAL) y docker y chgrp de mentira."""
+    ANTES = ['INVENTARIO_IMAGEN=inventario:local', 'INVENTARIO_HOSTS=localhost,127.0.0.1', 'COMPOSE_PROFILES=']
+
+    def setUp(self):
+        self.carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.carpeta, ignore_errors=True)
+        self.local = self.carpeta / 'inventario-local'
+        (self.local / 'certs').mkdir(parents=True)
+        for nombre in ('inventario.crt', 'inventario.key'):     # con certificado, para no generar uno
+            (self.local / 'certs' / nombre).write_text('inventado\n')
+        (self.carpeta / 'bin').mkdir()
+        for nombre in ('docker', 'chgrp', 'chown'):
+            (self.carpeta / 'bin' / nombre).write_text(FALSO)
+            (self.carpeta / 'bin' / nombre).chmod(0o755)
+        self.env = self.local / '.env'
+        self.entorno = {**os.environ, 'PATH': f'{self.carpeta / "bin"}:{os.environ["PATH"]}',
+                        'REGISTRO': str(self.carpeta / 'registro'), 'INVENTARIO_LOCAL': str(self.local), 'ACTIVOS': ''}
+
+    def lanza(self):
+        r = subprocess.run(['bash', str(DOCKER / 'local' / 'arrancar.sh')], capture_output=True, text=True,
+                           env=self.entorno, cwd=self.carpeta)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((self.local / '.env.nuevo').exists())
+        self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+        return r
+
+    def claves(self):
+        return re.findall(r'(?m)^INVENTARIO_CLAVE_CIFRADO=(.*)$', self.env.read_text())
+
+    def test_el_env_que_crea_lleva_la_clave(self):
+        self.assertIn('creados en', self.lanza().stdout)
+        # y las carpetas de la copia de antes de sobrescribir (compose.yaml): la de las copias, solo para la web
+        self.assertTrue((self.local / 'clave-copias').is_dir())
+        self.assertEqual((self.local / 'copias').stat().st_mode & 0o777, 0o700)
+        self.assertIn(f'{self.local} | chown 10001 copias', (self.carpeta / 'registro').read_text())
+        [clave] = self.claves()
+        self.assertRegex(clave, r'^[0-9a-f]{64}$')
+        texto = self.env.read_text()
+        r = self.lanza()
+        self.assertEqual(self.env.read_text(), texto)
+        self.assertNotIn('clave de cifrado nueva', r.stdout)
+
+    def test_un_env_sin_la_clave_o_vacia(self):
+        for vacia in (None, 'INVENTARIO_CLAVE_CIFRADO=', 'INVENTARIO_CLAVE_CIFRADO=""', "INVENTARIO_CLAVE_CIFRADO=' '",
+                      'INVENTARIO_CLAVE_CIFRADO=  ', f'INVENTARIO_CLAVE_CIFRADO={"1" * 64}\nINVENTARIO_CLAVE_CIFRADO='):
+            with self.subTest(linea=vacia):
+                lineas = self.ANTES if vacia is None else [*self.ANTES[:1], vacia, *self.ANTES[1:]]
+                self.env.write_text('\n'.join(lineas) + '\n')
+                self.env.chmod(0o600)
+                self.assertIn('con la clave de cifrado nueva', self.lanza().stdout)
+                [clave] = self.claves()
+                self.assertRegex(clave, r'^[0-9a-f]{64}$')
+                self.assertNotEqual(clave, '1' * 64)
+                self.assertEqual(self.env.read_text(),
+                                 '\n'.join([*self.ANTES, f'INVENTARIO_CLAVE_CIFRADO={clave}']) + '\n')
+        # la que ya tiene se queda, con sus comillas
+        con_clave = '\n'.join([*self.ANTES, 'INVENTARIO_CLAVE_CIFRADO="una-clave-que-ya-estaba-antes-12345"']) + '\n'
+        self.env.write_text(con_clave)
+        self.assertNotIn('clave de cifrado nueva', self.lanza().stdout)
+        self.assertEqual(self.env.read_text(), con_clave)
+
+
+# docker de mentira para comprueba_imagen.sh (y para el paso del pipeline que saca las huellas): lo que sabe, en el JSON
+# de $IMAGENES, y apunta cada llamada en $REGISTRO
+DOCKER_DE_IMAGENES = r'''#!{python}
+import io, json, os, sys, tarfile
+args = sys.argv[1:]
+with open(os.environ['REGISTRO'], 'a', encoding='utf-8') as f:
+    f.write(' '.join(args) + '\n')
+datos = json.load(open(os.environ['IMAGENES'], encoding='utf-8'))
+imagenes = datos.get('imagenes', {})
+
+
+def imagen(ref):
+    if ref not in imagenes:
+        print(f'Error: No such image: {ref}', file=sys.stderr)
+        sys.exit(1)
+    return imagenes[ref]
+
+
+def lee_env():
+    """El .env como lo lee docker compose: export, espacios, comillas, comentarios; la del entorno antes."""
+    valores = {}
+    for linea in open('.env', encoding='utf-8'):
+        linea = linea.rstrip('\n').rstrip('\r')
+        if '=' not in linea or linea.lstrip().startswith('#'):
+            continue
+        nombre, valor = (x.strip() for x in linea.split('=', 1))
+        nombre = nombre[7:].strip() if nombre.startswith('export ') else nombre
+        if valor and valor[0] in '"\'':
+            valor = valor[1:valor.index(valor[0], 1)]
+        else:
+            valor = valor.split(' #')[0].strip()
+        valores[nombre] = os.environ.get(nombre, valor)
+    return valores
+
+
+if args[:2] == ['info', '--format']:
+    print(datos.get('almacen', '[[Backing Filesystem extfs] [Supports d_type true]]'))
+elif args[:3] == ['compose', 'config', '--environment']:
+    if datos.get('sin_environment'):
+        sys.exit(1)
+    # como docker compose: las del .env, sin comillas ni comentarios, y antes las del entorno
+    for nombre, valor in lee_env().items():
+        print(f'{nombre}={valor}')
+elif args[:4] == ['compose', 'config', '--format', 'json']:
+    # lo que arranca: lo de compose.yaml con el .env, y lo que cambie (o añada) un compose.override.yaml
+    if datos.get('compose_falla'):
+        print('error while interpolating services.db: falta INVENTARIO_BD_CLAVE en .env', file=sys.stderr)
+        sys.exit(1)
+    env = lee_env()
+    servicios = {'db': env.get('INVENTARIO_BD_IMAGEN') or 'postgres:17', 'web': env.get('INVENTARIO_IMAGEN'),
+                 'proxy': env.get('INVENTARIO_PROXY_IMAGEN'), **datos.get('servicios', {})}
+    print(json.dumps({'name': 'inventario', 'networks': {'default': {'name': 'inventario_default'}},
+                      'services': {nombre: {'command': None, 'depends_on': {'db': {'condition': 'service_healthy'}},
+                                            'environment': {'TZ': 'Europe/Madrid'}, 'image': imagen_,
+                                            'networks': {'default': None}}
+                                   for nombre, imagen_ in sorted(servicios.items()) if imagen_},
+                      'volumes': {'datos': {'name': 'inventario_datos'}},
+                      'x-app': {'image': env.get('INVENTARIO_IMAGEN')}}, indent=2))
+elif args[:3] == ['compose', 'config', '--quiet']:
+    if datos.get('compose_falla'):
+        print('error while interpolating services.db: falta INVENTARIO_BD_CLAVE en .env', file=sys.stderr)
+        sys.exit(1)
+elif args[:3] == ['buildx', 'imagetools', 'create']:
+    # latest, a la huella dada (o a otra, si el registro hiciera otra cosa)
+    etiqueta, origen = args[args.index('-t') + 1], args[-1]
+    datos['etiquetas'][etiqueta] = datos.get('create_da') or origen.split('@')[1]
+    json.dump(datos, open(os.environ['IMAGENES'], 'w', encoding='utf-8'))
+elif args[:4] == ['compose', 'ps', '-q', '--status']:
+    print('\n'.join(c['id'] for c in datos.get('contenedores', [])))
+elif args[:2] == ['inspect', '--format']:
+    for c in datos.get('contenedores', []):
+        if c['id'] in args[3:]:
+            print(f"/{c['nombre']}|{c['servicio']}|{c['imagen']}")
+elif args[:3] == ['image', 'inspect', '--format']:
+    formato, i = args[3], imagen(args[4])
+    if formato == '{{.Id}}':
+        print(i['id'])
+    elif 'RepoDigests' in formato:
+        print(''.join(f'{d}\n' for d in i.get('digests', [])))
+    elif 'image.version' in formato:
+        print(i.get('version', ''))
+    elif 'image.revision' in formato:
+        print(i.get('revision', ''))
+elif args[:1] == ['save']:
+    manifiesto = json.dumps([{'Config': f'blobs/sha256/{c}', 'RepoTags': None, 'Layers': []}
+                             for c in imagen(args[1])['configs']]).encode()
+    salida = io.BytesIO()
+    with tarfile.open(fileobj=salida, mode='w') as tar:
+        for nombre, contenido in (('oci-layout', b'{}'), ('manifest.json', manifiesto)):
+            info = tarfile.TarInfo(nombre)
+            info.size = len(contenido)
+            tar.addfile(info, io.BytesIO(contenido))
+    sys.stdout.buffer.write(salida.getvalue())
+elif args[:3] == ['buildx', 'imagetools', 'inspect']:
+    ref = [a for a in args[3:] if a != '--raw' and not a.startswith('{{') and a != '--format'][0]
+    if '--raw' in args:
+        print(json.dumps(datos['manifiestos'][ref]))
+    else:
+        print(json.dumps({'mediaType': 'application/vnd.oci.image.index.v1+json', 'digest': datos['etiquetas'][ref]}))
+'''
+
+
+def huella(letra):
+    return 'sha256:' + letra * 64
+
+
+@unittest.skipUnless(shutil.which('bash') and shutil.which('tar'), 'sin bash o sin tar')
+class CompruebaImagen(SimpleTestCase):
+    """comprueba_imagen.sh con un docker de mentira: lo que sabe Docker de cada imagen, del almacén clásico (su id es
+    el de su configuración) o del de containerd (el de su manifiesto: el de la configuración sale de docker save)."""
+    APP, PROXY, BD = 'ghcr.io/ejemplo/inventario:v1', 'ghcr.io/ejemplo/inventario/proxy:v1', 'postgres:17'
+    # id (configuración) y huella del registro (manifiesto) de cada una
+    ID_APP, HUELLA_APP, ID_PROXY, HUELLA_PROXY = huella('1'), huella('2'), huella('3'), huella('4')
+    ID_BD, HUELLA_BD = huella('b'), huella('c')
+    CONTAINERD = '[[driver-type io.containerd.snapshotter.v1]]'
+
+    def setUp(self):
+        self.carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.carpeta, ignore_errors=True)
+        self.aqui = self.carpeta / 'inventario-prueba'
+        self.aqui.mkdir()
+        shutil.copy(SERVIDOR / 'comprueba_imagen.sh', self.aqui)
+        (self.carpeta / 'bin').mkdir()
+        docker = self.carpeta / 'bin' / 'docker'
+        docker.write_text(DOCKER_DE_IMAGENES.replace('{python}', sys.executable))
+        docker.chmod(0o755)
+        self.env, self.registro, self.datos = self.aqui / '.env', self.carpeta / 'registro', self.carpeta / 'imagenes'
+        self.entorno = {**{k: v for k, v in os.environ.items() if not k.startswith('INVENTARIO_')},
+                        'PATH': f'{self.carpeta / "bin"}:{os.environ["PATH"]}', 'REGISTRO': str(self.registro),
+                        'IMAGENES': str(self.datos)}
+        self.imagenes()
+        self.escribe_env()
+
+    def imagenes(self, almacen='clasico', app=None, proxy=None, otras=None, **datos):
+        """Las que hay en este Docker: la aplicación y el proxy de la versión (o las que se digan) y otras."""
+        def una(repo, id_, huella_registro, version='v1'):
+            return {'id': id_ if almacen == 'clasico' else huella_registro, 'configs': [id_[7:]],
+                    'digests': [f'{repo}@{huella_registro}'], 'version': version}
+        imagenes = {self.APP: app or una('ghcr.io/ejemplo/inventario', self.ID_APP, self.HUELLA_APP),
+                    self.PROXY: proxy or una('ghcr.io/ejemplo/inventario/proxy', self.ID_PROXY, self.HUELLA_PROXY),
+                    self.BD: una('postgres', self.ID_BD, self.HUELLA_BD, '')}
+        # también por su huella del registro y por el id que les da Docker
+        for i in list(imagenes.values()):
+            imagenes[i['id']] = i
+            for digest in i['digests']:
+                imagenes[digest] = i
+        imagenes.update(otras or {})
+        self.datos.write_text(json.dumps({'almacen': self.CONTAINERD if almacen == 'containerd' else
+                                          '[[Backing Filesystem extfs]]', 'imagenes': imagenes, **datos}))
+
+    def escribe_env(self, *lineas, app=None, id_app=None, proxy=None, id_proxy=None, id_bd=None):
+        self.env.write_text('\n'.join([
+            '# las del pipeline (imagenes.sha256)', f'INVENTARIO_IMAGEN={app or self.APP}',
+            f'INVENTARIO_IMAGEN_ID={self.ID_APP if id_app is None else id_app}',
+            f'INVENTARIO_PROXY_IMAGEN={proxy or self.PROXY}',
+            f'INVENTARIO_PROXY_IMAGEN_ID={self.ID_PROXY if id_proxy is None else id_proxy}',
+            f'INVENTARIO_BD_IMAGEN={self.BD}', f'INVENTARIO_BD_IMAGEN_ID={self.ID_BD if id_bd is None else id_bd}',
+            'INVENTARIO_SECRET_KEY=no-se-lee', *lineas]) + '\n')
+
+    def lanza(self, *argumentos, **entorno):
+        self.registro.unlink(missing_ok=True)
+        return subprocess.run(['bash', str(self.aqui / 'comprueba_imagen.sh'), *argumentos], capture_output=True,
+                              text=True, env={**self.entorno, **entorno}, cwd=self.carpeta)
+
+    def llamadas(self):
+        return self.registro.read_text().splitlines() if self.registro.exists() else []
+
+    def test_las_del_env_con_su_id_en_los_dos_almacenes(self):
+        for almacen in ('clasico', 'containerd'):
+            with self.subTest(almacen):
+                self.imagenes(almacen)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
+                for linea in (f'== La aplicación (web descubrimiento): {self.APP}',
+                              f'id de la imagen:     {self.ID_APP}',
+                              f'huella del registro: {self.HUELLA_APP}', 'versión:             v1',
+                              f'id esperado:         {self.ID_PROXY} (.env)', f'== La base (db): {self.BD}',
+                              f'id esperado:         {self.ID_BD} (.env)', 'Bien: cada imagen es la de su huella.'):
+                    self.assertIn(linea, r.stdout)
+                self.assertNotIn('en el .env:', r.stdout)
+                # con el de containerd, el id de la configuración sale de docker save (con el clásico no hace falta)
+                guardadas = [c for c in self.llamadas() if c.startswith('save ')]
+                self.assertEqual(guardadas, [f'save {self.APP}', f'save {self.PROXY}', f'save {self.BD}']
+                                 if almacen == 'containerd' else [])
+                # las imágenes, las que dice docker compose
+                self.assertIn('compose config --format json', self.llamadas())
+
+    def test_otra_imagen_con_el_mismo_nombre(self):
+        """Otra etiqueta con el mismo nombre (descargada o cargada con docker load): su id es otro."""
+        otra = {'id': huella('9'), 'configs': ['9' * 64], 'digests': [], 'version': 'v1'}
+        for almacen in ('clasico', 'containerd'):
+            with self.subTest(almacen):
+                self.imagenes(almacen, app=otra if almacen == 'clasico' else {**otra, 'id': huella('8')})
+                r = self.lanza()
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn('MAL: su id no es el que se espera: no es la imagen que publicó el pipeline', r.stdout)
+                if almacen == 'clasico':
+                    self.assertIn('huella del registro: ninguna (Docker no la sabe', r.stdout)
+                self.assertIn('ERROR: 1 de las imágenes no es la de su huella', r.stdout)
+                self.assertEqual(self.lanza('--para-arrancar').returncode, 1)
+                self.assertEqual(self.lanza('--ya-esta', 'web').returncode, 1)
+                self.assertEqual(self.lanza('--ya-esta', 'proxy').returncode, 0)
+
+    def test_una_huella_mal_escrita(self):
+        for mal in (self.ID_APP[:20], self.ID_APP[7:], self.ID_APP + '0', 'sha256:' + 'g' * 64, 'md5:' + '1' * 32):
+            with self.subTest(mal):
+                self.escribe_env(id_app=mal)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn(f'MAL: «{mal.lower()}» (.env) no es una huella: tiene que ser sha256: y 64 cifras',
+                              r.stdout)
+                self.assertEqual(self.lanza('--ya-esta', 'web').returncode, 1)
+                self.assertEqual(self.lanza('--para-arrancar').returncode, 1)
+        # en mayúsculas vale: es la misma
+        self.imagenes(app={'id': huella('a'), 'configs': ['a' * 64], 'digests': []})
+        self.escribe_env(id_app='sha256:' + 'A' * 64)
+        self.assertEqual(self.lanza().returncode, 0)
+
+    def test_sin_huella_avisa(self):
+        self.escribe_env(id_app='', id_proxy='')
+        r = self.lanza()
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn('AVISO: no hay con qué compararla (ni INVENTARIO_IMAGEN=…@sha256:… ni INVENTARIO_IMAGEN_ID',
+                      r.stdout)
+        self.assertIn('AVISO: 2 de las imágenes sin huella', r.stdout)
+        self.assertEqual(self.lanza('--para-arrancar').returncode, 3)
+        self.assertEqual(self.lanza('--ya-esta', 'web').returncode, 1)     # sin huella, se descarga como siempre
+
+    def test_huella_obligatoria(self):
+        """INVENTARIO_HUELLA_OBLIGATORIA: con sí (como se escriba), sin huella no se arranca; con no (o nada), avisa y
+        sigue; con otra cosa, no se adivina: falla."""
+        for valor, sale in (('si', 1), ('sí', 1), ('SI', 1), ('Sí', 1), ('SÍ', 1), ('"si"', 1), ('si # obligatoria', 1),
+                            ('s', 1), ('yes', 1), ('true', 1), ('1', 1), ('no', 3), ('NO', 3), ('false', 3), ('0', 3),
+                            ('', 3), ('quizá', 1), ('si,no', 1), ('verdadero', 1)):
+            for idioma in ('C.UTF-8', 'C'):
+                with self.subTest(valor=valor, idioma=idioma):
+                    self.escribe_env(f'INVENTARIO_HUELLA_OBLIGATORIA={valor}', id_app='')
+                    r = self.lanza('--para-arrancar', LC_ALL=idioma)
+                    self.assertEqual(r.returncode, sale, r.stdout)
+                    if sale == 1 and valor in ('quizá', 'si,no', 'verdadero'):
+                        self.assertIn(f'ERROR: INVENTARIO_HUELLA_OBLIGATORIA=«{valor}» en el .env: tiene que ser si o no',
+                                      r.stdout)
+                        self.assertEqual(self.lanza().returncode, 1)
+                    elif sale == 1:
+                        self.assertIn('ERROR: con INVENTARIO_HUELLA_OBLIGATORIA=si, cada imagen tiene que tener su '
+                                      'huella', r.stdout)
+                        self.assertEqual(self.lanza().returncode, 3)      # solo enseñarlas: avisa
+        # con todas sus huellas, da igual
+        self.escribe_env('INVENTARIO_HUELLA_OBLIGATORIA=si')
+        self.assertEqual(self.lanza('--para-arrancar').returncode, 0)
+
+    def test_por_su_huella_del_registro(self):
+        """INVENTARIO_IMAGEN=…@sha256:… (con o sin su id); cargada con docker load, Docker no se la sabe."""
+        por_huella = f'ghcr.io/ejemplo/inventario@{self.HUELLA_APP}'
+        for almacen in ('clasico', 'containerd'):
+            with self.subTest(almacen):
+                self.imagenes(almacen)
+                for id_app in ('', self.ID_APP):
+                    self.escribe_env(app=por_huella, id_app=id_app)
+                    r = self.lanza()
+                    self.assertEqual(r.returncode, 0, r.stdout)
+                    self.assertIn(f'huella esperada:     {self.HUELLA_APP} (.env)', r.stdout)
+                    self.assertEqual(self.lanza('--ya-esta', 'web').returncode, 0)
+                # y su id es otro: la huella y el id no son de la misma imagen
+                self.escribe_env(app=por_huella, id_app=self.ID_PROXY)
+                self.assertEqual(self.lanza().returncode, 1)
+        cargada = {'id': self.ID_APP, 'configs': [self.ID_APP[7:]], 'digests': []}
+        self.imagenes(otras={f'ghcr.io/ejemplo/inventario@{huella("7")}': cargada})
+        self.escribe_env(app=f'ghcr.io/ejemplo/inventario@{huella("7")}', id_app='')
+        r = self.lanza()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn('Docker no se la sabe: si se cargó con docker load, compara su id', r.stdout)
+
+    def test_con_imagenes_sha256(self):
+        """El artefacto del pipeline: las imágenes que dice, con sus huellas, haya .env o no. En el puesto de
+        administración no lo hay; en el servidor, después de docker load, el .env aún dice las imágenes que había
+        (docs/guia/huella-de-las-imagenes.md): lo dice, pero no cuenta."""
+        fichero = self.carpeta / 'imagenes.sha256'
+        lineas = ['# Imágenes del inventario publicadas por el pipeline: versión v1', f'INVENTARIO_IMAGEN={self.APP}',
+                  f'INVENTARIO_IMAGEN_ID={self.ID_APP}',
+                  f'#   huella del registro: ghcr.io/ejemplo/inventario@{self.HUELLA_APP}',
+                  f'INVENTARIO_PROXY_IMAGEN={self.PROXY}', f'INVENTARIO_PROXY_IMAGEN_ID={self.ID_PROXY}',
+                  f'INVENTARIO_BD_IMAGEN={self.BD}', f'INVENTARIO_BD_IMAGEN_ID={self.ID_BD}']
+        fichero.write_text('\n'.join(lineas) + '\n')
+        self.env.unlink()
+        r = self.lanza(str(fichero))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
+        self.assertIn(f'id esperado:         {self.ID_APP} (imagenes.sha256)', r.stdout)
+        self.assertNotIn('compose', ' '.join(self.llamadas()))
+        # en el servidor, con el .env de la v0 (sin id, o con el suyo) y la v1 ya cargada: BIEN
+        antes = {'id': huella('5'), 'configs': ['5' * 64], 'digests': [], 'version': 'v0'}
+        self.imagenes(otras={'ghcr.io/ejemplo/inventario:latest': antes})
+        for id_app in ('', huella('5')):
+            with self.subTest(id_app=id_app):
+                self.escribe_env(app='ghcr.io/ejemplo/inventario:latest', id_app=id_app)
+                r = self.lanza(str(fichero))
+                self.assertEqual(r.returncode, 0, r.stdout)
+                self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
+                self.assertIn(f'== La aplicación (web descubrimiento): {self.APP}\n   en el .env, otra: '
+                              f'ghcr.io/ejemplo/inventario:latest{" con el id " + id_app if id_app else ""} (para '
+                              'arrancar estas, sus líneas INVENTARIO_* en el .env)', r.stdout)
+                self.assertEqual(r.stdout.count('en el .env, otra'), 1)        # las otras dos ya están
+                self.assertNotIn('compose config --format json', self.llamadas())
+                # y, con las del .env, la de antes no es la de su id (o no lo tiene)
+                self.assertEqual(self.lanza().returncode, 0 if id_app else 3)
+        # una de las del fichero no es la suya: MAL, aunque el .env no lo diga
+        self.imagenes(proxy={'id': huella('9'), 'configs': ['9' * 64], 'digests': []})
+        r = self.lanza(str(fichero))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn('MAL: su id no es el que se espera: no es la imagen que publicó el pipeline', r.stdout)
+        # uno al que le falta una (recortado o mal copiado): MAL, aunque las demás estén BIEN
+        self.imagenes()
+        for nombre, sin in (('la base', lineas[:-2]), ('el proxy', lineas[:4] + lineas[6:])):
+            with self.subTest(sin=nombre):
+                fichero.write_text('\n'.join(sin) + '\n')
+                r = self.lanza(str(fichero))
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 2)
+                grupo = 'BD_IMAGEN' if nombre == 'la base' else 'PROXY_IMAGEN'
+                self.assertIn(f'   MAL: imagenes.sha256 no trae INVENTARIO_{grupo}: no es el que escribe el pipeline',
+                              r.stdout)
+                self.assertNotIn('Bien: cada imagen es la de su huella', r.stdout)
+        self.assertEqual(self.lanza(str(self.carpeta / 'no-esta')).returncode, 2)
+
+    def test_imagen_y_huella(self):
+        for huella_dada, sale in ((self.ID_APP, 0), (self.HUELLA_APP, 0), (self.ID_PROXY, 1), ('sha256:1', 1)):
+            with self.subTest(huella_dada):
+                r = self.lanza(self.APP, huella_dada)
+                self.assertEqual(r.returncode, sale, r.stdout)
+        r = self.lanza(self.APP, self.ID_APP, self.PROXY, self.HUELLA_PROXY)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(r.stdout.count('BIEN'), 2)
+        self.assertEqual(self.lanza(self.APP, self.ID_APP, self.PROXY).returncode, 2)
+        self.assertEqual(self.lanza('ghcr.io/ejemplo/no-esta:v1', self.ID_APP).returncode, 1)
+
+    def test_ya_esta_e_imagen_no_dicen_nada(self):
+        for argumentos, sale, dice in ((('--ya-esta', 'web'), 0, ''), (('--ya-esta', 'proxy'), 0, ''),
+                                       (('--ya-esta', 'db'), 0, ''), (('--imagen', 'web'), 0, f'{self.APP}\n'),
+                                       (('--imagen', 'proxy'), 0, f'{self.PROXY}\n'),
+                                       (('--imagen', 'db'), 0, f'{self.BD}\n'),
+                                       (('--ya-esta', 'descubrimiento'), 2, ''), (('--ya-esta',), 2, '')):
+            with self.subTest(argumentos):
+                r = self.lanza(*argumentos)
+                self.assertEqual((r.returncode, r.stdout), (sale, dice), r.stderr)
+        # la que arranca docker compose: la del entorno antes que la del .env
+        r = self.lanza('--imagen', 'web', INVENTARIO_IMAGEN='ghcr.io/ejemplo/inventario:v2')
+        self.assertEqual(r.stdout, 'ghcr.io/ejemplo/inventario:v2\n')
+        # sin la imagen, hay que descargarla; y la base, sin su id, se descarga como siempre
+        self.escribe_env(app='ghcr.io/ejemplo/inventario:v2', id_bd='')
+        self.assertEqual(self.lanza('--ya-esta', 'web').returncode, 1)
+        self.assertEqual(self.lanza('--ya-esta', 'db').returncode, 1)
+
+    def test_los_contenedores_en_marcha(self):
+        """Los de esta instalación: los que usan la imagen del .env y los que usan otra, que también se comparan."""
+        antes = {'id': huella('5'), 'configs': ['5' * 64], 'digests': [], 'version': 'v0'}
+        self.imagenes(otras={huella('5'): antes}, contenedores=[
+            {'id': 'c1', 'nombre': 'inventario-web-1', 'servicio': 'web', 'imagen': self.ID_APP},
+            {'id': 'c2', 'nombre': 'inventario-descubrimiento-1', 'servicio': 'descubrimiento', 'imagen': huella('5')},
+            {'id': 'c3', 'nombre': 'inventario-proxy-1', 'servicio': 'proxy', 'imagen': self.ID_PROXY},
+            {'id': 'c4', 'nombre': 'inventario-db-1', 'servicio': 'db', 'imagen': self.ID_BD}])
+        r = self.lanza()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn('en marcha:           inventario-web-1 (con esta imagen)', r.stdout)
+        self.assertIn('en marcha:           inventario-proxy-1 (con esta imagen)', r.stdout)
+        self.assertIn('en marcha:           inventario-db-1 (con esta imagen)', r.stdout)
+        self.assertIn(f'== En marcha con otra imagen (inventario-descubrimiento-1): {huella("5")}', r.stdout)
+        self.assertEqual(r.stdout.count('MAL: su id no es el que se espera'), 1)
+        # antes de arrancar no cuentan (son los de las imágenes que había)
+        self.assertEqual(self.lanza('--para-arrancar').returncode, 0)
+
+    def test_sin_docker_compose_config_environment(self):
+        """Un docker compose que no lo tiene: el .env, leído aquí como él (comillas, export, comentarios, el
+        entorno)."""
+        self.imagenes(sin_environment=True)
+        self.env.write_text('\n'.join([
+            'INVENTARIO_IMAGEN=otra:v0', f'export INVENTARIO_IMAGEN = "{self.APP}"',
+            f"INVENTARIO_IMAGEN_ID='{self.ID_APP}'", f'INVENTARIO_PROXY_IMAGEN={self.PROXY}  # la de la versión',
+            f'INVENTARIO_PROXY_IMAGEN_ID={huella("0")}\r']) + '\n')
+        r = self.lanza()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(r.stdout.count('BIEN'), 1)     # la aplicación (la base, sin id)
+        self.assertEqual(self.lanza(INVENTARIO_PROXY_IMAGEN_ID=self.ID_PROXY).returncode, 3)    # la base, sin id
+        self.assertEqual(self.lanza(INVENTARIO_PROXY_IMAGEN_ID=self.ID_PROXY, INVENTARIO_BD_IMAGEN_ID=self.ID_BD)
+                         .returncode, 0)
+
+    def test_la_que_arranca_docker_compose(self):
+        """Un compose.override.yaml (o COMPOSE_FILE) que cambia la imagen de un servicio: se comprueba la que arranca de
+        verdad, no la de la variable; y un servicio que no es del inventario no tiene con qué compararse."""
+        otra = {'id': huella('9'), 'configs': ['9' * 64], 'digests': []}
+        for servicio, titulo in (('web', '== La aplicación (web descubrimiento): otra:local'),
+                                 ('descubrimiento', '== Descubrimiento arranca con otra imagen: otra:local'),
+                                 ('redireccion', '== Redireccion arranca con otra imagen: otra:local'),
+                                 ('db', '== La base (db): otra:local')):
+            with self.subTest(servicio):
+                self.imagenes(otras={'otra:local': otra}, servicios={servicio: 'otra:local'})
+                r = self.lanza()
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn(titulo, r.stdout)
+                self.assertIn('MAL: su id no es el que se espera', r.stdout)
+                self.assertIn('compose.override.yaml o COMPOSE_FILE', r.stdout)
+                self.assertEqual(self.lanza('--para-arrancar').returncode, 1)
+                if servicio in ('web', 'db'):
+                    self.assertEqual(self.lanza('--imagen', servicio).stdout, 'otra:local\n')
+                    self.assertEqual(self.lanza('--ya-esta', servicio).returncode, 1)
+                if servicio == 'web':
+                    self.assertIn(f'{titulo}\n   en el .env: {self.APP} (docker compose arranca la de arriba',
+                                  r.stdout)
+        # si la que pone es la misma imagen (su id es el del .env), vale
+        self.imagenes(otras={'otra:local': {**otra, 'id': self.ID_APP}}, servicios={'web': 'otra:local'})
+        self.assertEqual(self.lanza('--para-arrancar').returncode, 0)
+        # otro servicio: avisa (y con la huella obligatoria, no se arranca)
+        self.imagenes(otras={'vigia:1': otra}, servicios={'vigia': 'vigia:1'})
+        r = self.lanza()
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn('== Otro servicio (vigia): vigia:1', r.stdout)
+        self.assertIn('AVISO: no es un servicio del inventario', r.stdout)
+        self.escribe_env('INVENTARIO_HUELLA_OBLIGATORIA=si')
+        self.assertEqual(self.lanza('--para-arrancar').returncode, 1)
+        # y si docker compose no entiende la configuración, no se sabe qué arrancaría
+        self.imagenes(compose_falla=True)
+        r = self.lanza('--para-arrancar')
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn('docker compose no entiende la configuración', r.stderr)
+        self.assertIn('falta INVENTARIO_BD_CLAVE', r.stderr)
+
+    def test_varias_plataformas(self):
+        self.imagenes('containerd', app={'id': self.HUELLA_APP, 'configs': [self.ID_APP[7:], '9' * 64], 'digests': []})
+        r = self.lanza()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn('MAL: trae 2 plataformas: no se sabe cuál comprobar', r.stdout)
+
+    def test_sin_env_ni_fichero(self):
+        self.env.unlink()
+        r = self.lanza()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('Falta', r.stderr)
+        self.assertEqual(self.llamadas(), [])
+
+
+def bloque_run(yml, paso):
+    """El run: | de un paso de pipeline.yml, sin su sangría."""
+    resto = yml.split(f'- name: {paso}\n', 1)[1].split('        run: |\n', 1)[1]
+    lineas = []
+    for linea in resto.splitlines():
+        if linea.strip() and not linea.startswith('          '):
+            break
+        lineas.append(linea[10:])
+    return '\n'.join(lineas) + '\n'
+
+
+@unittest.skipUnless(PIPELINE.is_file(), 'sin .github/')
+class Pipeline(SimpleTestCase):
+    """Lo que publica el pipeline para comprobar las imágenes: su huella, su atestación y su SBOM. Las tres imágenes
+    (aplicación, proxy y base) las construye y examina el trabajo seguridad y las publica el trabajo publicar."""
+    PASO = 'Huella de las imágenes (en el resumen y en imagenes.sha256)'
+
+    def setUp(self):
+        self.yml = PIPELINE.read_text(encoding='utf-8')
+        self.publicar = self.trabajos()['publicar']
+
+    def test_las_acciones_van_fijadas_por_su_commit(self):
+        usos = re.findall(r'(?m)^\s+(?:- )?uses: (\S+)(.*)$', self.yml)
+        self.assertGreater(len(usos), 8)
+        for accion, comentario in usos:
+            with self.subTest(accion):
+                self.assertRegex(accion, r'^[\w-]+/[\w-]+@[0-9a-f]{40}$')
+                self.assertRegex(comentario, r'^ # v\d')
+
+    def trabajos(self):
+        """{trabajo: su texto} de pipeline.yml."""
+        jobs = self.yml.split('\njobs:\n', 1)[1]
+        return dict(re.findall(r'(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)', jobs))
+
+    def pasos(self, trabajo):
+        return trabajo.split('\n      - ')[1:]     # [0], la cabecera
+
+    def test_los_permisos_de_la_atestacion_solo_en_su_trabajo(self):
+        """id-token y attestations write, solo en el trabajo que firma: ni en el que construye (que también corre en las
+        pull requests), ni en el que publica, ni en los demás."""
+        trabajos = self.trabajos()
+        self.assertEqual(sorted(trabajos), ['atestacion', 'publicar', 'seguridad', 'sonar-check'])
+        self.assertIn('\npermissions:\n  contents: read\n\njobs:\n', self.yml)
+        atestacion = trabajos['atestacion']
+        self.assertIn('    needs: publicar\n', atestacion)
+        self.assertIn("    if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si'\n", atestacion)
+        self.assertIn('    permissions:\n      contents: read\n      id-token: write\n      attestations: write\n',
+                      atestacion)
+        self.assertNotIn('actions/checkout', atestacion)
+        for nombre, trabajo in trabajos.items():
+            if nombre != 'atestacion':
+                for permiso in ('id-token', 'attestations', 'attest-build-provenance'):
+                    self.assertNotIn(permiso, trabajo, nombre)
+        self.assertIn('    permissions:\n      contents: read\n      packages: write\n', self.publicar)
+        self.assertIn('    permissions:\n      contents: read\n    outputs:\n', trabajos['seguridad'])
+        # quien publica no lee el código del repositorio: solo las imágenes examinadas (el artefacto)
+        self.assertNotIn('actions/checkout', self.publicar)
+        self.assertNotIn('artifact-metadata', self.yml)      # solo para guardarla en el registro, que no se hace
+
+    def test_cada_imagen_con_su_atestacion_y_su_sbom(self):
+        trabajos = self.trabajos()
+        atestaciones = [p for p in self.pasos(trabajos['atestacion']) if 'attest-build-provenance@' in p]
+        self.assertEqual(len(atestaciones), 3)
+        for paso, nombre in zip(atestaciones, ('app', 'proxy', 'db')):
+            self.assertIn('continue-on-error: true', paso)
+            self.assertIn(f'subject-digest: ${{{{ needs.publicar.outputs.huella_{nombre} }}}}', paso)
+            self.assertIn(f'subject-name: ${{{{ needs.publicar.outputs.{nombre} }}}}', paso)
+            self.assertIn(f'      huella_{nombre}: ${{{{ steps.huellas.outputs.{nombre} }}}}\n', self.publicar)
+            self.assertIn(f'      {nombre}: ${{{{ needs.seguridad.outputs.{nombre} }}}}\n', self.publicar)
+            self.assertIn(f'      {nombre}: ${{{{ steps.nombre.outputs.{nombre} }}}}\n', trabajos['seguridad'])
+        # todo lo que sube, firma o etiqueta, solo en el trabajo que publica: en main, con PUBLICAR_IMAGENES=si
+        publicar = "if: github.ref == 'refs/heads/main' && vars.PUBLICAR_IMAGENES == 'si'"
+        self.assertIn(f'    {publicar}\n', self.publicar)
+        self.assertIn('    needs: [sonar-check, seguridad]\n', self.publicar)
+        for nombre, trabajo in trabajos.items():
+            if nombre != 'publicar':
+                for texto in ('imagetools', 'docker push', 'cyclonedx', 'packages: write'):
+                    self.assertNotIn(texto, trabajo, nombre)
+        [sbom] = [p for p in self.pasos(self.publicar) if '--format cyclonedx' in p]
+        # el Trivy de los exámenes (docker/seguridad/Dockerfile, por su huella), con la imagen como fichero: sin el
+        # socket de Docker y sin red
+        self.assertIn('TRIVY: ${{ needs.seguridad.outputs.trivy }}', sbom)
+        self.assertIn("echo \"trivy=$(sed -n 's/^FROM \\(\\S*\\) AS trivy$/\\1/p' docker/seguridad/Dockerfile)\"",
+                      trabajos['seguridad'])
+        self.assertIn('docker run --rm --network none ', sbom)
+        self.assertIn('"$TRIVY" image --quiet --input /imagen.tar --format cyclonedx', sbom)
+        self.assertIn('--output "/salida/sbom-${par%% *}.cdx.json"', sbom)
+        self.assertIn('for par in "aplicacion $APP" "proxy $PROXY" "db $DB"; do', sbom)
+        self.assertNotIn('docker.sock', self.yml)
+        # sin SBOM, el artefacto con imagenes.sha256 se sube igual
+        self.assertIn('continue-on-error: true', sbom)
+        [artefacto] = [p for p in self.pasos(self.publicar) if 'upload-artifact@' in p]
+        self.assertIn('name: imagenes-${{ needs.seguridad.outputs.version }}', artefacto)
+        self.assertIn('path: ${{ runner.temp }}/imagenes', artefacto)
+        self.assertIn('if-no-files-found: error', artefacto)
+
+    def test_la_version_de_cada_lunes_no_pisa_la_del_commit(self):
+        """Las imágenes de cada lunes (el mismo commit, con los parches de la semana) llevan la semana detrás: la
+        etiqueta de una versión es siempre la imagen de su huella (imagenes.sha256)."""
+        self.assertIn("    - cron: '17 3 * * 1'", self.yml)
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        (carpeta / 'docker' / 'seguridad').mkdir(parents=True)
+        shutil.copy(DOCKER / 'seguridad' / 'Dockerfile', carpeta / 'docker' / 'seguridad' / 'Dockerfile')
+        trivy = re.search(r'(?m)^FROM (\S+) AS trivy$', (DOCKER / 'seguridad' / 'Dockerfile').read_text()).group(1)
+        for evento, version in (('push', r'abcdef1'), ('workflow_dispatch', r'abcdef1'),
+                                ('schedule', r'abcdef1-\d{4}-\d{2}')):
+            with self.subTest(evento):
+                (carpeta / 'salida').write_text('')
+                entorno = {**os.environ, 'GITHUB_SHA': 'abcdef1' + '0' * 33, 'GITHUB_EVENT_NAME': evento,
+                           'GITHUB_REPOSITORY': 'Ejemplo/Inventario', 'GITHUB_OUTPUT': str(carpeta / 'salida')}
+                r = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c',
+                                    bloque_run(self.yml, 'Nombre y versión de las imágenes')],
+                                   capture_output=True, text=True, env=entorno, cwd=carpeta)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                salida = dict(linea.split('=', 1) for linea in (carpeta / 'salida').read_text().splitlines())
+                self.assertRegex(salida['version'], rf'^{version}$')
+                self.assertEqual(salida['db'], 'ghcr.io/ejemplo/inventario/db')
+                self.assertEqual(salida['trivy'], trivy)
+
+    def test_latest_solo_al_final_y_por_la_huella_comprobada(self):
+        """Se sube solo la versión; latest pasa a ella al final, por su huella (sin volver a subirla), después de la
+        huella, el SBOM y el artefacto: si algo falla antes, latest se queda donde estaba."""
+        pasos = [p.split('\n', 1)[0] for p in self.pasos(self.publicar)]
+        orden = ['name: Subir a ghcr.io', f'name: {self.PASO}', 'name: SBOM de las imágenes (Trivy, CycloneDX)',
+                 'name: Huella y SBOM de las imágenes (artefacto)', 'name: latest, a las imágenes comprobadas']
+        self.assertEqual([p for p in pasos if p in orden], orden)
+        self.assertEqual(pasos[-1], orden[-1])
+        subir = bloque_run(self.yml, 'Subir a ghcr.io')
+        self.assertIn('docker push "$imagen:$VERSION"', subir)
+        self.assertIn('for imagen in "$APP" "$PROXY" "$DB"; do', subir)
+        self.assertNotIn('latest"', subir)
+        self.assertNotIn('docker tag', subir)
+        self.assertNotIn(':latest', bloque_run(self.yml, self.PASO))
+        self.assertEqual(self.yml.count(':latest"'), 2)        # el create y el inspect del último paso
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        (carpeta / 'bin').mkdir()
+        docker = carpeta / 'bin' / 'docker'
+        docker.write_text(DOCKER_DE_IMAGENES.replace('{python}', sys.executable))
+        docker.chmod(0o755)
+        script = carpeta / 'latest.sh'
+        script.write_text(bloque_run(self.yml, 'latest, a las imágenes comprobadas'))
+        app, proxy, db = 'ghcr.io/ejemplo/inventario', 'ghcr.io/ejemplo/inventario/proxy', 'ghcr.io/ejemplo/inventario/db'
+        for create_da, sbom, sale in (('', 'success', 0), ('', 'failure', 0), (huella('8'), 'success', 1)):
+            with self.subTest(create_da=create_da, sbom=sbom):
+                (carpeta / 'imagenes.json').write_text(json.dumps({'create_da': create_da, 'etiquetas': {
+                    f'{app}:latest': huella('7'), f'{proxy}:latest': huella('7'), f'{db}:latest': huella('7')}}))
+                for f in ('resumen', 'r'):
+                    (carpeta / f).write_text('')
+                entorno = {**os.environ, 'PATH': f'{carpeta / "bin"}:{os.environ["PATH"]}', 'APP': app, 'PROXY': proxy,
+                           'DB': db, 'HUELLA_APP': huella('2'), 'HUELLA_PROXY': huella('4'), 'HUELLA_DB': huella('6'),
+                           'SBOM': sbom, 'REGISTRO': str(carpeta / 'r'), 'IMAGENES': str(carpeta / 'imagenes.json'),
+                           'GITHUB_STEP_SUMMARY': str(carpeta / 'resumen')}
+                r = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', str(script)],
+                                   capture_output=True, text=True, env=entorno, cwd=carpeta)
+                self.assertEqual(r.returncode, sale, r.stdout + r.stderr)
+                llamadas = (carpeta / 'r').read_text().splitlines()
+                self.assertIn(f'buildx imagetools create --prefer-index=false -t {app}:latest {app}@{huella("2")}',
+                              llamadas)
+                if sale:
+                    self.assertIn(f'::error::{app}:latest ({huella("8")}) no es la imagen comprobada', r.stdout)
+                    continue
+                self.assertIn(f'buildx imagetools create --prefer-index=false -t {proxy}:latest {proxy}@{huella("4")}',
+                              llamadas)
+                self.assertIn(f'buildx imagetools create --prefer-index=false -t {db}:latest {db}@{huella("6")}',
+                              llamadas)
+                etiquetas = json.loads((carpeta / 'imagenes.json').read_text())['etiquetas']
+                self.assertEqual(etiquetas, {f'{app}:latest': huella('2'), f'{proxy}:latest': huella('4'),
+                                             f'{db}:latest': huella('6')})
+                self.assertEqual('Sin el SBOM' in (carpeta / 'resumen').read_text(), sbom != 'success')
+
+    def lanza_paso(self, paso, carpeta, datos, **entorno):
+        """Un paso de pipeline.yml con el docker de mentira (lo que sabe, en datos) y lo que pone GitHub."""
+        (carpeta / 'bin').mkdir(exist_ok=True)
+        docker = carpeta / 'bin' / 'docker'
+        docker.write_text(DOCKER_DE_IMAGENES.replace('{python}', sys.executable))
+        docker.chmod(0o755)
+        script = carpeta / 'paso.sh'
+        script.write_text(bloque_run(self.yml, paso))
+        (carpeta / 'imagenes.json').write_text(json.dumps(datos))
+        for f in ('resumen', 'salida'):
+            (carpeta / f).write_text('')
+        entorno = {**os.environ, 'PATH': f'{carpeta / "bin"}:{os.environ["PATH"]}', 'REGISTRO': str(carpeta / 'r'),
+                   'IMAGENES': str(carpeta / 'imagenes.json'), 'GITHUB_STEP_SUMMARY': str(carpeta / 'resumen'),
+                   'GITHUB_OUTPUT': str(carpeta / 'salida'), 'GITHUB_SHA': '0' * 40, 'GITHUB_RUN_ID': '7',
+                   'GITHUB_SERVER_URL': 'https://github.example', 'GITHUB_REPOSITORY': 'ejemplo/inventario', **entorno}
+        return subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', str(script)], capture_output=True,
+                              text=True, env=entorno, cwd=carpeta), entorno
+
+    def test_la_base_es_la_del_pipeline(self):
+        """La imagen de la base la construye (docker/db), la examina y la publica el pipeline, como las otras dos: va a
+        imagenes.sha256 con su huella del registro y su id. Las pruebas pasan con la postgres:17 de la que parte."""
+        trabajos = self.trabajos()
+        self.assertNotIn('outputs:', trabajos['sonar-check'])
+        self.assertIn('          context: docker/db\n', trabajos['seguridad'])
+        self.assertIn('examenes.sh trivy-imagen db "$IMAGEN"', trabajos['seguridad'])
+        self.assertIn('for par in "IMAGEN $APP app" "PROXY_IMAGEN $PROXY proxy" "BD_IMAGEN $DB db"; do',
+                      bloque_run(self.yml, self.PASO))
+        base = re.search(r'(?m)^FROM (postgres:17@sha256:[0-9a-f]{64})$',
+                         (DOCKER / 'db' / 'Dockerfile').read_text(encoding='utf-8')).group(1)
+        self.assertIn(f'        image: {base}\n', trabajos['sonar-check'])
+        self.assertIn('image: ${INVENTARIO_BD_IMAGEN:-postgres:17}', COMPOSE.read_text(encoding='utf-8'))
+
+    @unittest.skipUnless(shutil.which('bash') and shutil.which('jq'), 'sin bash o sin jq')
+    def test_imagenes_sha256_es_lo_que_lee_comprueba_imagen(self):
+        """El paso que saca las huellas, con un docker de mentira (el registro y la imagen examinada, la del artefacto
+        del trabajo seguridad), y su imagenes.sha256, en comprueba_imagen.sh. Con la imagen subida como índice de
+        plataformas o no, y la examinada con el id de su configuración (almacén clásico) o el de su manifiesto
+        (containerd)."""
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        app, proxy, bd = 'ghcr.io/ejemplo/inventario', 'ghcr.io/ejemplo/inventario/proxy', 'ghcr.io/ejemplo/inventario/db'
+        id_app, h_app, p_app, id_proxy, h_proxy = huella('1'), huella('2'), huella('5'), huella('3'), huella('4')
+        id_bd, h_bd, p_bd = huella('b'), huella('c'), huella('a')
+        manifiesto = {'schemaVersion': 2, 'config': {'digest': id_app}}
+        indice = {'manifests': [{'digest': huella('6'), 'platform': {'os': 'unknown', 'architecture': 'unknown'}},
+                                {'digest': p_app, 'platform': {'os': 'linux', 'architecture': 'amd64'}}]}
+        indice_bd = {'manifests': [{'digest': huella('f'), 'platform': {'os': 'linux', 'architecture': 'arm64'}},
+                                   {'digest': p_bd, 'platform': {'os': 'linux', 'architecture': 'amd64'}}]}
+        for como, revisada, crudo, revisada_bd in (('índice', h_app, indice, id_bd), ('índice', id_app, indice, p_bd),
+                                                   ('índice', p_app, indice, h_bd), ('manifiesto', id_app, None, id_bd),
+                                                   ('otra', huella('9'), None, id_bd),
+                                                   ('otra base', id_app, None, huella('9'))):
+            with self.subTest(como=como, revisada=revisada, revisada_bd=revisada_bd):
+                datos = {
+                    'etiquetas': {f'{app}:abc1234': h_app, f'{proxy}:abc1234': h_proxy, f'{bd}:abc1234': h_bd},
+                    'manifiestos': {f'{app}@{h_app}': crudo or manifiesto, f'{app}@{p_app}': manifiesto,
+                                    f'{proxy}@{h_proxy}': {'config': {'digest': id_proxy}},
+                                    f'{bd}@{h_bd}': indice_bd, f'{bd}@{p_bd}': {'config': {'digest': id_bd}}},
+                    'imagenes': {f'{app}:abc1234': {'id': revisada}, f'{proxy}:abc1234': {'id': id_proxy},
+                                 f'{bd}:abc1234': {'id': revisada_bd}}}
+                r, entorno = self.lanza_paso(self.PASO, carpeta, datos, APP=app, PROXY=proxy, DB=bd,
+                                             VERSION='abc1234', CARPETA=str(carpeta / 'imagenes'))
+                if como.startswith('otra'):
+                    # la de ghcr.io no es la que se ha examinado: no se publica la huella
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn(f'::error::{app if como == "otra" else bd}: la de ghcr.io', r.stdout)
+                    self.assertIn('no es la examinada', r.stdout)
+                    continue
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                fichero = (carpeta / 'imagenes' / 'imagenes.sha256').read_text()
+                self.assertEqual([linea for linea in fichero.splitlines() if not linea.startswith('#')], [
+                    f'INVENTARIO_IMAGEN={app}:abc1234', f'INVENTARIO_IMAGEN_ID={id_app}',
+                    f'INVENTARIO_PROXY_IMAGEN={proxy}:abc1234', f'INVENTARIO_PROXY_IMAGEN_ID={id_proxy}',
+                    f'INVENTARIO_BD_IMAGEN={bd}:abc1234', f'INVENTARIO_BD_IMAGEN_ID={id_bd}'])
+                self.assertIn(f'#   huella del registro: {app}@{h_app}\n', fichero)
+                self.assertIn(f'#   huella del registro: {bd}@{h_bd}\n', fichero)
+                self.assertIn('commit ' + '0' * 40, fichero)
+                self.assertEqual((carpeta / 'salida').read_text(), f'app={h_app}\nproxy={h_proxy}\ndb={h_bd}\n')
+                resumen = (carpeta / 'resumen').read_text()
+                self.assertIn(f'| `{app}:abc1234` | `{h_app}` | `{id_app}` |', resumen)
+                self.assertIn(f'| `{bd}:abc1234` | `{h_bd}` | `{id_bd}` |', resumen)
+                # las variables son las de env.ejemplo, y comprueba_imagen.sh las lee (en el puesto, sin .env)
+                ejemplo = (SERVIDOR / 'env.ejemplo').read_text(encoding='utf-8')
+                for variable in re.findall(r'(?m)^(INVENTARIO_\w+)=', fichero):
+                    self.assertRegex(ejemplo, rf'(?m)^{variable}=')
+                puesto = carpeta / 'puesto'
+                puesto.mkdir(exist_ok=True)
+                shutil.copy(SERVIDOR / 'comprueba_imagen.sh', puesto)
+                (carpeta / 'imagenes.json').write_text(json.dumps({'imagenes': {
+                    f'{app}:abc1234': {'id': id_app, 'digests': [f'{app}@{h_app}']},
+                    f'{proxy}:abc1234': {'id': id_proxy, 'digests': [f'{proxy}@{h_proxy}']},
+                    f'{bd}:abc1234': {'id': id_bd, 'digests': [f'{bd}@{h_bd}']}}}))
+                r = subprocess.run(['bash', str(puesto / 'comprueba_imagen.sh'), str(carpeta / 'imagenes' /
+                                                                                  'imagenes.sha256')],
+                                   capture_output=True, text=True, env=entorno, cwd=carpeta)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
+
+
+# la imagen de Docker no lleva docker/ (.dockerignore): ahí no hay nada que comprobar
+for _nombre, _clase in list(globals().items()):
+    if isinstance(_clase, type) and issubclass(_clase, SimpleTestCase) and _clase.__module__ == __name__:
+        globals()[_nombre] = unittest.skipUnless(DOCKER.is_dir(), 'sin docker/')(_clase)

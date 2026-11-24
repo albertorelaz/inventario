@@ -1,0 +1,83 @@
+{% extends 'nucleo/ficha.html' %}
+{% load inventario %}
+
+{% block contenido %}
+{% if puede_anotar %}
+<details class="card mb-3">
+  <summary class="card-header inv-desplegable"><h3 class="card-title"><i class="ti ti-note me-1" aria-hidden="true"></i>Añadir una nota</h3></summary>
+  <div class="card-body">
+    <form method="post" action="{% url 'nucleo:nota_nueva' %}" class="row g-2 align-items-end">
+      {% csrf_token %}
+      <input type="hidden" name="tipo_objeto" value="{{ tipo_objeto }}">
+      <input type="hidden" name="id_objeto" value="{{ object.pk }}">
+      <div class="col-md-9">
+        <label class="form-label" for="nota-texto">Nota</label>
+        <textarea name="texto" id="nota-texto" rows="2" class="form-control" required placeholder="Por ejemplo: equipo de reserva, lo devuelve Fulano en enero"></textarea>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label" for="nota-tipo">Tipo</label>
+        <select name="tipo" id="nota-tipo" class="form-select">{% for valor, texto in tipos_nota %}<option value="{{ valor }}">{{ texto }}</option>{% endfor %}</select>
+      </div>
+      <div class="col-md-1"><button type="submit" class="btn btn-primary w-100">Guardar</button></div>
+    </form>
+  </div>
+</details>
+{% endif %}
+{% if aviso_tope %}<div class="alert alert-warning">Cambios: {{ aviso_tope }}</div>{% endif %}
+{% if aviso_tope_notas %}<div class="alert alert-warning">Notas: {{ aviso_tope_notas }}</div>{% endif %}
+<div class="card">
+  {# la explicación, debajo del título: a su lado, en el móvil, el título se partía en tres líneas #}
+  <div class="card-header">
+    <div>
+      <h3 class="card-title">Historial de cambios y notas</h3>
+      <div class="text-secondary small mt-1">Los cambios los apunta la propia base de datos: también los del escáner y los scripts.</div>
+    </div>
+    {% if url_exportar %}
+    <div class="card-actions dropdown">
+      <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+        <i class="ti ti-table-export" aria-hidden="true"></i> Exportar
+      </button>
+      <div class="dropdown-menu dropdown-menu-end">
+        <h6 class="dropdown-header">Los cambios (una fila por dato)</h6>
+        <a class="dropdown-item" href="{{ url_exportar }}?formato=xlsx"><i class="ti ti-file-spreadsheet dropdown-item-icon" aria-hidden="true"></i> Excel</a>
+        <a class="dropdown-item" href="{{ url_exportar }}?formato=csv"><i class="ti ti-file-text dropdown-item-icon" aria-hidden="true"></i> CSV</a>
+        <div class="dropdown-divider"></div>
+        <h6 class="dropdown-header">Las notas</h6>
+        <a class="dropdown-item" href="{{ url_exportar_notas }}?formato=xlsx"><i class="ti ti-file-spreadsheet dropdown-item-icon" aria-hidden="true"></i> Excel</a>
+        <a class="dropdown-item" href="{{ url_exportar_notas }}?formato=csv"><i class="ti ti-file-text dropdown-item-icon" aria-hidden="true"></i> CSV</a>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+  {% if eventos %}
+    {% if total_cambios > limite %}<div class="text-secondary small px-3 pt-2">{{ total_cambios }} cambios: se enseñan los {{ limite }} más recientes (la descarga los lleva todos).</div>{% endif %}
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table inv-cambios">
+        <thead><tr><th>Cuándo</th><th>Quién</th><th>Qué</th><th>Detalle</th></tr></thead>
+        <tbody>
+          {% for e in eventos %}
+            <tr>
+              <td class="text-nowrap">{{ e.cuando|date:"d/m/Y H:i" }}<div class="text-secondary small">{{ e.cuando|hace }}</div></td>
+              <td>{{ e.quien }}</td>
+              <td class="text-nowrap"><span class="badge bg-{{ e.color }}-lt">{{ e.accion }}</span></td>
+              <td>
+                {% if e.motivo %}<div class="mb-1{% if e.nota %} inv-nota{% endif %}">{% if e.url_importacion %}<a href="{{ e.url_importacion }}">{{ e.motivo }}</a>{% else %}{{ e.motivo|linebreaksbr }}{% endif %}</div>{% endif %}
+                {% for nombre, antes, despues in e.cambios %}
+                  <div class="inv-cambio">
+                    <span class="text-secondary">{{ nombre }}:</span>
+                    {% if antes is not None %}<del class="text-secondary">{{ antes }}</del> → {% endif %}<b>{{ despues }}</b>
+                  </div>
+                {% empty %}
+                  {% if e.accion == 'Baja' %}<span class="text-secondary">Se borró.</span>{% elif not e.nota and not e.motivo %}<span class="text-secondary">Sin cambios en los datos.</span>{% endif %}
+                {% endfor %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="card-body text-secondary">No hay cambios ni notas.</div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,200 @@
+{% extends 'nucleo/ficha.html' %}
+{% load inventario %}
+
+{% block subtitulo %}{% if object.descripcion %}<div class="text-secondary mt-1">{{ object.descripcion }}</div>{% endif %}{% endblock %}
+
+{% block contenido %}
+<div class="row row-cards">
+  {# ocupación a lo ancho #}
+  <div class="col-12">
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">Ocupación</h3>
+        <div class="card-actions"><a href="{% url 'red:segmento_ocupacion' object.pk %}">Ver el mapa <i class="ti ti-arrow-right" aria-hidden="true"></i></a></div>
+      </div>
+      <div class="card-body">
+        {% if g.escaner.solo_global %}
+          <div class="alert alert-warning py-2">El escáner solo ve la tabla global: en este VRF las direcciones libres <b>no están comprobadas</b> y las registradas no cambian de estado{% if object.escanear %} (aunque esté marcado «Escanear»){% endif %}.</div>
+        {% elif not g.escaner.cubierto %}
+          <div class="alert alert-warning py-2">El escáner no ve esta red: las direcciones libres <b>no están comprobadas</b> y las registradas no cambian de estado.</div>
+        {% endif %}
+        {% include 'red/inc/barra.html' with r=resumen %}
+        <div class="text-secondary small mt-1">
+          {% if g.escaner.cubierto or g.escaner.solo_global %}Escáner: {{ g.escaner.metodo }}{% if g.escaner.ultimo_txt %} · última pasada buena {{ g.escaner.ultimo_txt }}{% endif %}{% if g.escaner.responden is not None %} · {{ g.escaner.responden }} responden{% endif %}{% if g.escaner.retrasado %} · <span class="text-danger">lleva más de {{ g.escaner.retrasado_txt }} sin pasar</span>{% endif %}{% endif %}
+          {% if g.escaner.nota %}<div class="text-danger">{{ g.escaner.nota }}</div>{% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    {# pendientes #}
+    <div class="card mb-3">
+      <div class="card-header"><h3 class="card-title">Pendientes</h3></div>
+      <div class="list-group list-group-flush">
+        {% for p in g.pendientes %}
+          <a href="{{ p.url }}" class="list-group-item list-group-item-action d-flex align-items-center{% if not p.n %} text-secondary{% endif %}">
+            {{ p.texto }}
+            <span class="inv-num ms-auto" style="{% if p.n and p.fondo %}background:{{ p.fondo }}{% elif p.n and p.borde %}border:2px solid {{ p.borde }}{% endif %}">{{ p.n }}</span>
+          </a>
+        {% endfor %}
+      </div>
+    </div>
+
+    {# libres #}
+    <div class="card mb-3" id="libres">
+      <div class="card-header">
+        <h3 class="card-title">Libres</h3>
+        {% if g.libres_calculadas %}<div class="card-actions text-secondary small">{{ g.n_libres }} en {{ g.n_tramos }} tramo{{ g.n_tramos|pluralize }}{% if g.dinamicos %}, fuera del DHCP dinámico{% endif %}</div>{% endif %}
+      </div>
+      <div class="card-body">
+        {% if not g.escaner.cubierto %}<p class="text-warning small">Sin cobertura del escáner: compruébalas antes de usarlas.</p>{% endif %}
+        {% if not g.libres_calculadas %}
+          {% if g.es_contenedor %}
+            <span class="text-secondary">Agrupa otros segmentos: sus libres están en cada uno de ellos (pestaña General de cada subsegmento).</span>
+          {% else %}
+            <span class="text-secondary">Es demasiado grande (o IPv6) para listar sus libres una a una.</span>
+          {% endif %}
+        {% elif g.tramos %}
+          <div class="inv-libres">
+            {% for t in g.tramos %}
+              <a class="badge bg-green-lt" href="{{ t.alta }}" title="Registrar {{ t.desde }}">{{ t.desde }}{% if t.n > 1 %} – {{ t.hasta }} <span class="fw-normal">({{ t.n }})</span>{% endif %}</a>
+            {% endfor %}
+          </div>
+          {% if g.n_tramos > 12 %}<div class="text-secondary small mt-2">Y {{ g.n_tramos|add:"-12" }} tramos más: el <a href="{% url 'red:segmento_ocupacion' object.pk %}">mapa</a> las enseña todas.</div>{% endif %}
+          <div class="text-secondary small mt-2">Clic en un tramo para registrar su primera dirección.</div>
+        {% else %}
+          <span class="text-secondary">No queda ninguna libre.</span>
+        {% endif %}
+      </div>
+    </div>
+
+    {# DHCP #}
+    {% if g.dinamicos or g.n_reservas %}
+    <div class="card mb-3">
+      <div class="card-header"><h3 class="card-title">DHCP</h3><div class="card-actions text-secondary small">{{ g.n_reservas }} reserva{{ g.n_reservas|pluralize }}</div></div>
+      <div class="card-body">
+        {% for d in g.dinamicos %}
+          <p class="mb-2"><b>Rango dinámico</b> <a href="{{ d.url }}">{{ d.rango }}</a>: {{ d.en_uso }} de {{ d.tam }} direcciones en uso ahora mismo.</p>
+        {% endfor %}
+        {% if g.reservas_otra %}
+          <p class="mb-1"><b>Reservas que está usando otro equipo</b> <span class="text-secondary small">(la reserva es para una MAC y responde otra)</span></p>
+          <ul class="mb-2">
+            {% for r in g.reservas_otra %}
+              <li><a href="{{ r.ip.get_absolute_url }}">{{ r.ip }}</a>: reservada para <b>{{ r.para }}</b> ({{ r.mac_para }}), la usa {{ r.quien }} ({{ r.usa }})</li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+        {% if g.escaner.solo_global and g.n_reservas %}
+          <p class="text-secondary small mb-2">El escáner solo ve la tabla global: aquí no se comprueba quién usa cada reserva.</p>
+        {% endif %}
+        {% if g.reservas_nunca %}
+          <p class="mb-1"><b>Reservas de equipos que nunca aparecen</b> <span class="text-secondary small">(su MAC no ha respondido nunca desde que hay escáner)</span></p>
+          <div class="inv-libres">
+            {% for r in g.reservas_nunca %}<a class="badge bg-secondary-lt" href="{{ r.ip.get_absolute_url }}" title="{{ r.para }}">{{ r.ip }} · {{ r.para }}</a>{% endfor %}
+          </div>
+        {% endif %}
+        {% if not g.reservas_otra and not g.reservas_nunca and g.n_reservas and not g.escaner.solo_global %}<p class="text-success mb-0">Todas las reservas las usa su equipo.</p>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    {# qué hay y datos de la red #}
+    <div class="card mb-3">
+      <div class="card-header"><h3 class="card-title">Qué hay en el segmento</h3></div>
+      <div class="card-body">
+        <div class="inv-libres mb-2">
+          {% for rol, n in g.que_hay %}<span class="badge bg-secondary-lt">{{ rol }} <b>{{ n }}</b></span>{% empty %}<span class="text-secondary">Ninguna IP tiene máquina.</span>{% endfor %}
+        </div>
+        {% if g.sin_equipo %}<a href="{% url 'red:direccionip_lista' %}?segmento={{ object.pk }}&amp;sin_maquina=true" class="small">{{ g.sin_equipo }} IP{{ g.sin_equipo|pluralize:"s" }} sin máquina</a>{% endif %}
+        <div class="datagrid mt-3">
+          <div class="datagrid-item"><div class="datagrid-title">Máscara</div><div class="datagrid-content">{{ g.datos.mascara }}</div></div>
+          <div class="datagrid-item"><div class="datagrid-title">Difusión</div><div class="datagrid-content">{{ g.datos.broadcast }}</div></div>
+          <div class="datagrid-item"><div class="datagrid-title">Utilizables</div><div class="datagrid-content">{{ g.datos.utilizables }}</div></div>
+          {% if g.datos.puerta %}<div class="datagrid-item"><div class="datagrid-title">Puerta de enlace</div><div class="datagrid-content">{{ g.datos.puerta }}</div></div>
+            <div class="datagrid-item"><div class="datagrid-title">Router</div><div class="datagrid-content">{% if router %}<a href="{{ router.get_absolute_url }}">{{ router }}</a>{% else %}<span class="text-secondary" title="La IP de la puerta de enlace no está registrada o no tiene máquina">—</span>{% endif %}</div></div>{% endif %}
+          {% if object.vlan %}<div class="datagrid-item"><div class="datagrid-title">VLAN</div><div class="datagrid-content">{{ object.vlan }}</div></div>{% endif %}
+        </div>
+      </div>
+    </div>
+
+    {% include 'nucleo/inc/datos.html' %}
+    {% if object.comentarios %}
+      <div class="card mb-3"><div class="card-header"><h3 class="card-title">Comentarios</h3></div><div class="card-body inv-comentarios">{{ object.comentarios|linebreaks }}</div></div>
+    {% endif %}
+  </div>
+
+  <div class="col-lg-6">
+    {# para liberar primero #}
+    {% if g.n_candidatas %}
+    <div class="card mb-3">
+      <div class="card-header">
+        <h3 class="card-title">Para liberar primero</h3>
+        <div class="card-actions"><a href="{% url 'red:direccionip_lista' %}?segmento={{ object.pk }}&amp;estado=candidata">{% if g.n_candidatas == 1 %}La candidata{% else %}Las {{ g.n_candidatas }} candidatas{% endif %}</a></div>
+      </div>
+      <div class="card-body pb-1">
+        <p class="text-secondary small mb-2">Ordenadas de más a menos días sin responder (primero las que no han respondido nunca). Liberarlas lo decides tú.</p>
+        <div class="inv-libres mb-2">{% for gr in g.grupos %}<span class="badge bg-orange-lt">{{ gr.texto }}: {{ gr.n }}</span>{% endfor %}</div>
+      </div>
+      <div class="list-group list-group-flush">
+        {% for c in g.candidatas %}
+          <a href="{{ c.ip.get_absolute_url }}" class="list-group-item list-group-item-action">
+            <div class="d-flex justify-content-between gap-2"><b>{{ c.ip }}</b><span class="text-secondary small text-end">{{ c.cuando }}</span></div>
+            <div class="small text-secondary">{{ c.motivo }}</div>
+          </a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    {# avisos #}
+    <div class="card mb-3">
+      <div class="card-header">
+        <h3 class="card-title">Avisos</h3>
+        <div class="card-actions"><a href="{% url 'escaner:segmento_avisos' object.pk %}">{% if g.n_avisos == 1 %}El aviso sin revisar{% elif g.n_avisos %}Los {{ g.n_avisos }} sin revisar{% else %}Ver todos{% endif %}</a></div>
+      </div>
+      <div class="list-group list-group-flush">
+        {% for a in g.avisos %}
+          <div class="list-group-item">
+            <div class="d-flex gap-2 align-items-start"><span class="badge bg-{{ a.color }}-lt">{{ a.tipo }}</span><span class="small">{{ a.texto }}</span></div>
+            <div class="text-secondary small mt-1">{{ a.creado|hace }}</div>
+          </div>
+        {% empty %}
+          <div class="list-group-item text-secondary">{% if g.escaner.solo_global %}El escáner solo ve la tabla global: este segmento no tiene avisos.{% else %}No hay avisos sin revisar.{% endif %}</div>
+        {% endfor %}
+      </div>
+    </div>
+
+    {# últimos cambios del escáner #}
+    <div class="card mb-3">
+      <div class="card-header">
+        <h3 class="card-title">Últimos cambios del escáner</h3>
+        <div class="card-actions"><a href="{% url 'escaner:segmento_cambios' object.pk %}">Todos</a></div>
+      </div>
+      <div class="list-group list-group-flush">
+        {% for c in g.cambios %}
+          <a href="{% url 'red:direccionip' c.id %}" class="list-group-item list-group-item-action">
+            <div class="d-flex justify-content-between gap-2"><b>{{ c.ip }}</b><span class="text-secondary small">{{ c.cuando }}</span></div>
+            <div class="small">{{ c.texto }}</div>
+          </a>
+        {% empty %}
+          <div class="list-group-item text-secondary">{% if g.escaner.solo_global %}El escáner solo ve la tabla global: no cambia nada en este segmento.{% else %}El escáner aún no ha cambiado nada en este segmento.{% endif %}</div>
+        {% endfor %}
+      </div>
+    </div>
+
+    {% if padre or subsegmentos or rangos %}
+    <div class="card mb-3">
+      <div class="card-header"><h3 class="card-title">Segmentos y rangos relacionados</h3></div>
+      <div class="list-group list-group-flush">
+        {% if padre %}<a href="{{ padre.get_absolute_url }}" class="list-group-item list-group-item-action"><span class="text-secondary small">Dentro de</span> <b>{{ padre }}</b> {{ padre.descripcion }}</a>{% endif %}
+        {% for s in subsegmentos %}<a href="{{ s.get_absolute_url }}" class="list-group-item list-group-item-action"><span class="text-secondary small">Contiene</span> <b>{{ s }}</b> {{ s.descripcion }} {% estado s %}</a>{% endfor %}
+        {% for r in rangos %}<a href="{{ r.get_absolute_url }}" class="list-group-item list-group-item-action d-flex align-items-center gap-2"><span class="text-secondary small">Rango</span> <b>{{ r }}</b> <span class="text-secondary small">{{ r.tamano }} direcciones{% if r.descripcion %} · {{ r.descripcion }}{% endif %}</span><span class="badge bg-{{ r.color_estado }}-lt ms-auto">{{ r.get_uso_display }}</span></a>{% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% include 'nucleo/inc/relacionados.html' %}
+  </div>
+</div>
+{% endblock %}

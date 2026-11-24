@@ -1,0 +1,6 @@
+{% if record.vigente and perms.licencias.change_asignacionlicencia %}
+  <form method="post" action="{% url 'licencias:asignacionlicencia_liberar' record.pk %}" class="d-inline">
+    {% csrf_token %}<input type="hidden" name="volver" value="{{ volver|default:request.get_full_path }}">
+    <button type="submit" class="btn btn-sm{% if icono %} btn-icon btn-ghost-secondary{% endif %}" title="Liberar: termina hoy (Hasta = hoy) y deja libre el puesto" aria-label="Liberar"><i class="ti ti-unlink" aria-hidden="true"></i>{% if not icono %} Liberar{% endif %}</button>
+  </form>
+{% endif %}

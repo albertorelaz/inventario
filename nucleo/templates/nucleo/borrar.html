@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+
+{% block titulo_pagina %}Borrar {{ meta.verbose_name }} «{{ object }}»{% endblock %}
+{% block titulo %}Borrar {{ meta.verbose_name }} «{{ object }}»{% endblock %}
+
+{% block contenido %}
+<div class="card inv-estrecha">
+  <div class="card-body">
+    <h3 class="card-title">¿Seguro que quieres borrar «{{ object }}»?</h3>
+    <p class="text-secondary">Queda apuntado en el historial con todos sus datos, pero desde aquí no se puede deshacer.
+      Si otros objetos dependen de él, no se borrará y te diré cuáles son.</p>
+    <form method="post" class="d-flex gap-2">
+      {% csrf_token %}
+      {% if request.GET.volver %}<input type="hidden" name="volver" value="{{ request.GET.volver }}">{% endif %}
+      <a href="{{ volver }}" class="btn">Cancelar</a>
+      <button type="submit" class="btn btn-danger"><i class="ti ti-trash" aria-hidden="true"></i> Borrar</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,30 @@
+{% load plazos %}{% plazos as p %}
+<details class="card inv-guia mb-3" data-guia="cambios" open>
+  <summary class="card-header"><h3 class="card-title"><i class="ti ti-chevron-down inv-flecha" aria-hidden="true"></i> Qué significa cada cambio</h3></summary>
+  <div class="card-body">
+    <div class="inv-fichas">
+      <div class="inv-ficha" style="--c:#4299e1">
+        <h4>→ <span class="inv-etq" style="background:#4299e1">Asignada</span></h4>
+        <p><b>Confirmada.</b> Ha respondido con la MAC de su equipo (venía de Candidata a liberar o de Reservada), o estaba en Revisar sin máquina y responde con la MAC de una: se enlaza a ella («Enlazada a … por su MAC …»).</p>
+        <p class="inv-hacer">No hay que hacer nada.</p>
+      </div>
+      <div class="inv-ficha" style="--c:#f59f00">
+        <h4>→ <span class="inv-etq" style="background:#f59f00">Revisar</span></h4>
+        <p><b>Hay algo que comprobar.</b> Responde otro equipo, no se puede confirmar quién es, o es una IP nueva («Alta en Revisar»).</p>
+        <p class="inv-hacer">Mira el motivo y el Histórico de la IP; cuando lo tengas claro, cambia tú el estado.</p>
+      </div>
+      <div class="inv-ficha" style="--c:#f76707">
+        <h4>→ <span class="inv-etq" style="background:#f76707">Candidata a liberar</span></h4>
+        <p><b>Lleva {{ p.texto_candidata }} sin responder</b> estando Asignada (contados con el escáner funcionando).</p>
+        <p class="inv-hacer">No se libera sola: decide tú si se borra o si se marca como Reservada.</p>
+      </div>
+      <div class="inv-ficha" style="--c:#d63939">
+        <h4>→ <span class="inv-etq" style="background:#d63939">Conflicto de IP</span></h4>
+        <p><b>Dos equipos se pelean por la IP</b> y se repite. Detalle en la pestaña Conflictos de IP.</p>
+        <p class="inv-hacer">Cuando se resuelva (24 h sin señales) o lo marques Revisado, vuelve a su estado anterior.</p>
+      </div>
+    </div>
+    <p class="text-secondary small mt-3 mb-0">Cada fila dice el estado de antes → el nuevo y el motivo. Estos cambios también salen en el <b>Historial</b> de cada IP y en el <b>Registro de cambios</b> (firmados «Escáner»).
+      No se apunta la «última respuesta», que se actualiza en cada pasada.</p>
+  </div>
+</details>

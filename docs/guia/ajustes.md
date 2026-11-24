@@ -1,0 +1,98 @@
+# Ajustes
+
+Administración → Ajustes. Lo que cambia el administrador desde la aplicación, sin tocar el servidor. Solo lo ven
+quienes pueden cambiar los Ajustes (los superusuarios). Cada cambio queda en el [registro de cambios](historial.md).
+
+![La página de Ajustes](img/ajustes.png)
+
+Los Ajustes vienen puestos desde la instalación (los crea la propia instalación de la base, con los valores por
+defecto de cada uno): no hace falta guardarlos para que valgan. La moneda, los días y los minutos que se dejan vacíos
+vuelven a su valor por defecto.
+
+## Catálogos
+
+Arriba, los enlaces a los catálogos de los que se eligen valores en el resto del inventario: **Categorías de
+máquina**, **Sistemas operativos**, **Tipos de periférico**, **Ubicaciones** y **Campos personalizados**. Sale cada
+uno si la aplicación ya lo tiene como tabla y tu cuenta puede verlo; los mismos están también en el menú (Catálogos y
+Administración).
+
+## Organización
+
+| Ajuste | Qué hace |
+|---|---|
+| **Nombre de la organización** | Sale arriba a la izquierda, en el título de cada página y en la de entrar. Vacío: «Inventario» |
+| **Subtítulo** | Debajo del nombre. Viene puesto «Red e inventario» |
+| **Texto del pie** | Al pie de cada página, junto al nombre (por ejemplo, el departamento) |
+| **Logo** | PNG, JPEG o WebP, de 256 KB como mucho (SVG no, que puede llevar código). Se ve sobre fondo oscuro, a 40 píxeles de alto, también en la página de entrar. «Quitar el logo» lo borra |
+| **Primeros pasos en Inicio** | La lista de lo que conviene hacer al empezar (ver [Primeros pasos](primeros-pasos.md)). Se quita sola cuando está todo hecho; desmárcala para quitarla antes, o márcala para volver a sacarla |
+
+El logo se guarda en la base de datos: entra en las copias de seguridad sin hacer nada más.
+
+## Formato
+
+Cómo se escriben y se leen los números con decimales y los importes.
+
+| Ajuste | Qué hace |
+|---|---|
+| **Moneda** | El código ISO de tres letras: EUR (por defecto), USD, GBP, CHF... Es la de los importes de licencias, certificados y líneas móviles. EUR, USD, GBP y JPY salen con su símbolo (`1.250,50 €`, `1,250.50 $`); las demás, con su código (`1.250,50 CHF`) |
+| **Separador decimal** | Coma (`1.250,50`, por defecto) o punto (`1,250.50`). Es el de los decimales al importar un CSV o un Excel, el de los CSV que se descargan y el de los importes de las fichas y las listas |
+
+Con la coma, al importar, `1.250` es mil doscientos cincuenta y `1,5` es uno y medio; con el punto, `1.250` es uno con
+veinticinco y `1,250` es mil doscientos cincuenta. Un importe se puede escribir con la moneda delante o detrás
+(`1.250,50 €`, `CHF 1.250,50`): es como lo escriben las fichas y los CSV, y así se vuelve a importar igual. El Excel
+que se descarga lleva números, sin separador: lo pone Excel, según el idioma del ordenador.
+
+## Código fuente
+
+| Ajuste | Qué hace |
+|---|---|
+| **Enlace al código fuente** | Un icono de GitHub y «Código fuente» al pie de cada página |
+| **Dirección del código fuente** | A dónde lleva ese enlace. Viene puesta la del proyecto; si tu organización tiene su propia copia, pon la suya |
+
+## Licencias y certificados
+
+| Ajuste | Qué hace |
+|---|---|
+| **Días de aviso de lo que caduca** | Una licencia o un certificado que caduca en estos días o menos sale «Caduca pronto», en Pendientes de Inicio y en el filtro «Por renovar» de su lista (que dice los días). Por defecto, 90; de 1 a 3650 |
+
+## Red
+
+| Ajuste | Qué hace |
+|---|---|
+| **Usa VRF** | Tablas de enrutamiento virtuales, por si dos segmentos repiten las mismas direcciones. Casi ninguna organización las usa. Sin marcar, no sale nada de VRF: ni su página (tampoco escribiendo su dirección: «no encontrada») ni su columna en segmentos, rangos e IPs. Se marca solo al importar un Excel que trae VRFs ([Importar y exportar](importar-y-exportar.md#la-importación-global-y-el-orden-de-las-hojas)) |
+| **Días de IP reciente** | Una IP que ha respondido en estos días está en uso (●); si respondió antes, es dudosa (◐). Por defecto, 7; de 1 a 365 |
+| **Días sin responder para candidata a liberar** | Una IP asignada que lleva estos días sin responder pasa a «Candidata a liberar» (○). Por defecto, 45; tienen que ser más que los días de IP reciente |
+
+El escáner solo recorre los segmentos sin VRF (la tabla global).
+
+## Escáner
+
+Lo que el escáner y el descubrimiento hacen solos. Vacíos, vuelven a su valor por defecto.
+
+| Ajuste | Qué hace |
+|---|---|
+| **Minutos entre pasadas del escáner** | Cada cuánto hace el escáner su ping y su ARP. Los plazos que cuentan pasadas (un segmento que va con retraso, un corte del histórico) se calculan con este valor. Por defecto, 5; de 1 a 60 |
+| **Horas sin responder para Apagada** | Una máquina que lleva estas horas sin responder pasa a Apagada (y a Activa cuando vuelve). Por defecto, 24: un PC que se apaga por la noche no cambia de estado cada tarde |
+| **MACs por puerto sin avisar** | Un puerto de switch donde se ven más MACs a la vez (un punto de acceso, un hipervisor, un switch sin gestión) no da avisos de equipo desconocido. Por defecto, 5 |
+| **Días que se guardan los avistamientos** | Cuándo respondió cada IP (su histórico): lo más antiguo se borra. Por defecto, 365 |
+| **Minutos entre consultas SNMP** | Cada cuánto se leen por SNMP los switches (sus puertos, las MACs que ven y sus vecinos). Para el aviso de equipo desconocido, «a la vez» es lo visto con un margen de estos minutos, y de una hora como mucho. Por defecto, 60; de 5 a 1440 |
+
+## Escaneo de puertos
+
+| Ajuste | Qué hace |
+|---|---|
+| **Frecuencia del escaneo de puertos** | Cada hora, Cada 3 horas (la de siempre), Cada 6 horas, Diaria o Semanal. El ping y el ARP siguen con sus pasadas (los minutos entre pasadas del escáner) |
+| **Puertos que busca el escáner** | Vacío: los casi 200 más comunes (servicios, gestión, bases de datos, hipervisores...). O una lista con rangos, separados por comas: `1-1024, 3389, 8006`. Como mucho, 20.000 puertos |
+
+Cómo funciona el escaneo de puertos y qué hacer con lo que encuentra: [El escáner](escaner.md#puertos-abiertos).
+
+## Descargar y cargar la configuración
+
+Abajo, **Descargar la configuración** da un fichero `configuracion.json` con todos estos ajustes (también el formato y
+los plazos) y el logo; **Cargar la configuración** los pone desde uno de esos ficheros. Lo que el fichero no trae (uno
+hecho antes de que hubiera la moneda o los plazos) se queda como está. Ver [Copias de seguridad](copias.md).
+
+## Lo que no está en Ajustes
+
+Lo que se configura en el servidor, en el `.env`: los nombres e IPs con los que se entra, la zona horaria, las IPs del
+primer acceso, si arranca el escáner... Ver [Variables de entorno](../../README.md#variables-de-entorno).

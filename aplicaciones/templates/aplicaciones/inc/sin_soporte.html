@@ -1,0 +1,8 @@
+{% comment %}El software instalado en una máquina que ya no tiene soporte del fabricante (instalados: aplicaciones.models.sin_soporte_en), el que lleva más tiempo sin él primero. Solo para quien puede ver el catálogo de software.{% endcomment %}
+{% if instalados and perms.aplicaciones.view_software %}
+  <div class="alert alert-danger" role="alert">
+    <i class="ti ti-alert-triangle me-1" aria-hidden="true"></i>
+    Software sin soporte del fabricante:
+    {% for i in instalados %}<a href="{{ i.software.get_absolute_url }}">{{ i.software }}</a> (desde el {{ i.software.fin_soporte|date:"d/m/Y" }}){% if not forloop.last %}, {% endif %}{% endfor %}.
+  </div>
+{% endif %}

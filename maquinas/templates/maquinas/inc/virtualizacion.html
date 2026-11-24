@@ -1,0 +1,58 @@
+{% load inventario %}
+{# un clúster (dg) con sus hosts y, bajo cada host, sus virtuales: listas anidadas con las líneas del árbol en CSS #}
+{# enlazar: el clúster enlaza a su ficha; actual: es la ficha de este clúster (sin enlace y marcado como la página) #}
+{# el marco mide el ancho (para dibujarlo de arriba abajo en el móvil) y así la caja de dentro puede cambiar de alto #}
+<div class="inv-diagrama-marco"><div class="inv-diagrama" role="region" tabindex="0" aria-label="Diagrama. {{ dg.texto }}">
+  <div class="inv-arbol{% if dg.rejilla %} inv-arbol-rejilla{% endif %}">
+    <div class="inv-raiz{% if not dg.hosts and not dg.sin_host and not dg.fuera %} inv-raiz-sola{% endif %}">
+      {% with c=dg.cluster %}
+      {% if c %}
+        {% if enlazar %}<a href="{{ c.get_absolute_url }}"{% elif actual %}<span aria-current="page"{% else %}<span{% endif %} class="inv-nodo inv-nodo-raiz" style="--c: var(--tblr-{{ c.color_estado }})">
+          {% icono_de c %}
+          <span class="inv-nodo-texto">
+            <span class="inv-nodo-nombre">{{ c }}</span>
+            <span class="inv-nodo-detalle">{{ c.get_plataforma_display }}{% if c.sede %} · {{ c.sede }}{% endif %}{% if c.estado != 'activo' %} · {{ c.get_estado_display }}{% endif %}</span>
+          </span>
+        {% if enlazar %}</a>{% else %}</span>{% endif %}
+      {% else %}
+        <span class="inv-nodo inv-nodo-raiz inv-nodo-hueco">
+          <i class="ti ti-server-off" aria-hidden="true"></i>
+          <span class="inv-nodo-texto"><span class="inv-nodo-nombre">Sin clúster</span><span class="inv-nodo-detalle">Hosts que no son de ningún clúster</span></span>
+        </span>
+      {% endif %}
+      {% endwith %}
+    </div>
+    {% if dg.hosts or dg.sin_host or dg.fuera %}
+    <ul class="inv-ramas{% if dg.rejilla %} inv-ramas-rejilla{% endif %}">
+      {% for h in dg.hosts %}
+        <li class="inv-rama">
+          {% include 'maquinas/inc/virtualizacion_nodo.html' with m=h.m clase='inv-nodo-host' detalle=h.recursos %}
+          {% if h.vms %}
+            <ul class="inv-hojas">
+              {% for v in h.vms %}<li>{% include 'maquinas/inc/virtualizacion_nodo.html' with m=v.m aviso=v.aviso clase='' %}</li>{% endfor %}
+            </ul>
+          {% endif %}
+        </li>
+      {% endfor %}
+      {% if dg.sin_host %}
+        <li class="inv-rama inv-rama-aparte">
+          <span class="inv-nodo inv-nodo-host inv-nodo-hueco"><i class="ti ti-circle-dashed" aria-hidden="true"></i><span class="inv-nodo-texto"><span class="inv-nodo-nombre">Sin host</span><span class="inv-nodo-detalle">Del clúster, sin «alojada en»</span></span></span>
+          <ul class="inv-hojas">
+            {% for v in dg.sin_host %}<li>{% include 'maquinas/inc/virtualizacion_nodo.html' with m=v.m aviso=v.aviso clase='' %}</li>{% endfor %}
+          </ul>
+        </li>
+      {% endif %}
+      {% if dg.fuera %}
+        <li class="inv-rama inv-rama-aparte">
+          <span class="inv-nodo inv-nodo-host inv-nodo-hueco"><i class="ti ti-alert-triangle" aria-hidden="true"></i><span class="inv-nodo-texto"><span class="inv-nodo-nombre">En hosts de fuera</span><span class="inv-nodo-detalle">Su host no es de este clúster</span></span></span>
+          <ul class="inv-hojas">
+            {% for v in dg.fuera %}<li>{% include 'maquinas/inc/virtualizacion_nodo.html' with m=v.m aviso=v.aviso clase='' detalle='en '|add:v.m.host.nombre %}</li>{% endfor %}
+          </ul>
+        </li>
+      {% endif %}
+    </ul>
+    {% else %}
+      <p class="inv-vacio-diagrama">Todavía no tiene hosts ni máquinas virtuales: se ponen en la ficha de cada máquina (clúster y «alojada en»).</p>
+    {% endif %}
+  </div>
+</div></div>

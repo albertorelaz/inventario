@@ -1,0 +1,10 @@
+{
+  "bip": "@DOCKER_BIP@",
+  "default-address-pools": [{"base": "@DOCKER_REDES@", "size": 24}],
+@DNS@  "icc": false,
+  "no-new-privileges": true,
+  "userland-proxy": false,
+  "live-restore": true,
+  "log-driver": "journald",
+  "log-opts": {"tag": "docker-{{.Name}}"}
+}

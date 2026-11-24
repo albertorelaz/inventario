@@ -1,0 +1,49 @@
+from django.urls import path
+
+from nucleo.rutas import rutas
+
+from . import filtros, formularios, tablas, vistas
+from .models import EquipoDescubierto, PerfilAcceso
+
+app_name = 'descubrimiento'
+
+
+def cambia(urls, modelo, formulario, **propias):
+    """Las URLs de rutas() con algunas de sus vistas cambiadas por otras propias ({'nuevo': Vista, 'editar': Vista}),
+    con las mismas direcciones y los mismos nombres."""
+    salida = []
+    for url in urls:
+        accion = url.name.removeprefix(f'{modelo._meta.model_name}_')
+        vista = propias.get(accion)
+        if vista is not None:
+            url = path(str(url.pattern), vista.as_view(model=modelo, form_class=formulario), name=url.name)
+        salida.append(url)
+    return salida
+
+
+def sin(urls, *acciones):
+    """Las URLs de rutas() sin las de esas acciones ('nuevo'...)."""
+    return [u for u in urls if not any(u.name.endswith(f'_{a}') for a in acciones)]
+
+
+urlpatterns = [
+    *cambia(rutas(PerfilAcceso, tablas.PerfilAccesoTabla, filtros.PerfilAccesoFiltro,
+                  formularios.PerfilAccesoFormulario, ficha=vistas.PerfilAccesoFicha, lista=vistas.PerfilAccesoLista),
+            PerfilAcceso, formularios.PerfilAccesoFormulario,
+            nuevo=vistas.PerfilAccesoNuevo, editar=vistas.PerfilAccesoEditar),
+    # leer un equipo con el perfil, sin guardar nada
+    path(f'{PerfilAcceso.URL}/<int:pk>/probar/', vistas.PerfilAccesoProbar.as_view(), name='perfilacceso_probar'),
+    # sin «Añadir»: la cola la llenan el descubrimiento y los resultados de escaneo
+    *sin(rutas(EquipoDescubierto, tablas.EquipoDescubiertoTabla, filtros.EquipoDescubiertoFiltro,
+               formularios.EquipoDescubiertoFormulario, ficha=vistas.EquipoDescubiertoFicha,
+               lista=vistas.EquipoDescubiertoLista), 'nuevo'),
+    # los botones de su ficha
+    path(f'{EquipoDescubierto.URL}/<int:pk>/alta/', vistas.EquipoDescubiertoAlta.as_view(),
+         name='equipodescubierto_alta'),
+    path(f'{EquipoDescubierto.URL}/<int:pk>/asociar/', vistas.EquipoDescubiertoAsociar.as_view(),
+         name='equipodescubierto_asociar'),
+    path(f'{EquipoDescubierto.URL}/<int:pk>/ignorar/', vistas.EquipoDescubiertoIgnorar.as_view(),
+         name='equipodescubierto_ignorar'),
+    path(f'{EquipoDescubierto.URL}/<int:pk>/pendiente/', vistas.EquipoDescubiertoPendiente.as_view(),
+         name='equipodescubierto_pendiente'),
+]

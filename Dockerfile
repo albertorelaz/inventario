@@ -1,0 +1,68 @@
+# Inventario de red: una sola imagen para la web (gunicorn) y para el descubrimiento (escáner + escucha
+# de ARP). La construye GitHub Actions (.github/workflows/pipeline.yml) y se guarda en ghcr.io.
+# La imagen base va fijada por su huella (@sha256): cada construcción parte de la misma, y Dependabot propone la nueva
+# cuando la reconstruyen (con sus parches) en una pull request que pasa el pipeline.
+
+# --- Tabler, sus iconos y htmx: las mismas versiones y huellas que ../vendor para desarrollar fuera de Docker (README)
+FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS vendor
+# con pipefail: si curl o printf fallan, la comprobación de las huellas (sha256sum, al final de una tubería) también
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /vendor
+RUN set -eux; \
+    cdn=https://cdn.jsdelivr.net/npm; \
+    mkdir -p tabler tabler-icons/fonts htmx; \
+    curl -fsSL -o tabler/tabler.min.css "$cdn/@tabler/core@1.4.0/dist/css/tabler.min.css"; \
+    curl -fsSL -o tabler/tabler.min.js "$cdn/@tabler/core@1.4.0/dist/js/tabler.min.js"; \
+    curl -fsSL -o tabler-icons/tabler-icons.min.css "$cdn/@tabler/icons-webfont@3.34.0/dist/tabler-icons.min.css"; \
+    for ext in woff2 woff ttf; do \
+      curl -fsSL -o "tabler-icons/fonts/tabler-icons.$ext" "$cdn/@tabler/icons-webfont@3.34.0/dist/fonts/tabler-icons.$ext"; \
+    done; \
+    curl -fsSL -o htmx/htmx.min.js "$cdn/htmx.org@2.0.4/dist/htmx.min.js"; \
+    printf '%s\n' \
+      '7ef750bd10546a695d0b12767ad8048bd8f3ec5de7daefb1067f9d0daa3d1c9a  tabler/tabler.min.css' \
+      'b60c76160e97624574dbb8cf10abe6aee9a6493b60096fdfc15dd1dd2bd99eb9  tabler/tabler.min.js' \
+      '7933818535697dced6aef2b819192ffe6c0d68adb1999a8c6bb50ce893a98307  tabler-icons/tabler-icons.min.css' \
+      '23ef229d040d5397850cf984c80206b536e343439c9a8405df79a7bdf05c6632  tabler-icons/fonts/tabler-icons.woff2' \
+      '9cf8d3a6a772ded41af78594bddbfa755bee50802d4b184779af964e2085d26a  tabler-icons/fonts/tabler-icons.woff' \
+      '08c31d847ad9d37effe9603f2f5a11edca9ca5314e672ca9d6c6eeb9ffe6f1eb  tabler-icons/fonts/tabler-icons.ttf' \
+      'e209dda5c8235479f3166defc7750e1dbcd5a5c1808b7792fc2e6733768fb447  htmx/htmx.min.js' \
+      | sha256sum -c -
+
+# --- la aplicación
+FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    TZ=Europe/Madrid \
+    INVENTARIO_VENDOR=/opt/vendor \
+    INVENTARIO_ESTATICOS=/app/estaticos
+# herramientas del descubrimiento: arp-scan (barrido ARP), fping (ping) e iproute2 (interfaz y ruta del servidor). El
+# SNMP lo lee pysnmp: sin el paquete snmp de Debian, que traería las herramientas de net-snmp (y Perl y sus fallos),
+# también la que escribe en los equipos (solo lectura hacia los demás equipos, escaner/tests_seguridad.py). gnupg y
+# postgresql-client: la copia cifrada que hace la web antes de sobrescribir el inventario con un Excel
+# (importacion/copia.py, pg_dump | gpg); el pg_dump de trixie es el 17, el mismo PostgreSQL que el de compose.yaml
+# (no copia una base de una versión más nueva que la suya). Antes, las actualizaciones de seguridad de Debian: la
+# imagen de Python tarda unos días en rehacerse cuando sale un arreglo (zlib en noviembre de 2026) y Trivy pararía el
+# pipeline. PARCHES (la semana, la pone el pipeline) hace que esta capa se rehaga cada semana aunque la caché de la
+# construcción la tenga: así entran los arreglos de Debian aunque no cambie nada más
+ARG PARCHES=
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends arp-scan fping gnupg iproute2 postgresql-client tzdata \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin inventario
+WORKDIR /app
+COPY requirements.txt .
+# Las librerías, exactamente las de requirements.txt (versiones fijas, también las que traen las demás) y comprobando
+# la huella de cada fichero que se descarga: lo que no coincida no se instala (requirements.in dice cómo se genera).
+# pip solo hace falta para instalar: se quita (con las copias viejas de urllib3, msgpack y setuptools que lleva
+# dentro, que Trivy marca como fallos) para que la imagen lleve solo lo que usa la aplicación
+RUN pip install --require-hashes --no-deps -r requirements.txt && python -m pip uninstall --yes pip
+COPY --from=vendor /vendor /opt/vendor
+COPY . .
+RUN INVENTARIO_SECRET_KEY=solo-para-construir python manage.py collectstatic --noinput >/dev/null
+USER inventario
+EXPOSE 8000
+CMD ["gunicorn", "--config", "config/gunicorn.conf.py", "config.wsgi"]

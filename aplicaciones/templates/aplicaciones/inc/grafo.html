@@ -1,0 +1,44 @@
+{# un diagrama de dependencias (g, de aplicaciones/grafo.py) en SVG: cada caja enlaza a su ficha; flechas hacia lo que se necesita #}
+<div class="inv-diagrama" role="region" tabindex="0" aria-label="Diagrama. {{ g.texto }}">
+  <svg class="inv-grafo" width="{{ g.ancho }}" height="{{ g.alto }}" viewBox="0 0 {{ g.ancho }} {{ g.alto }}"
+       role="group" aria-labelledby="{{ g.id }}-titulo" aria-describedby="{{ g.id }}-texto">
+    <title id="{{ g.id }}-titulo">{{ g.titulo }}</title>
+    <desc id="{{ g.id }}-texto">{{ g.texto }}</desc>
+    <defs>
+      <marker id="{{ g.id }}-punta" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="9" markerHeight="9"
+              markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="inv-punta"/></marker>
+      <marker id="{{ g.id }}-punta-circular" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="9" markerHeight="9"
+              markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="inv-punta inv-circular"/></marker>
+    </defs>
+    <g aria-hidden="true">
+      {% for a in g.aristas %}{% if a.circular %}<path d="{{ a.d }}" class="inv-arista inv-circular" marker-start="url(#{{ g.id }}-punta-circular)"/>{% else %}<path d="{{ a.d }}" class="inv-arista" marker-end="url(#{{ g.id }}-punta)"/>{% endif %}
+      {% endfor %}
+      {% for c in g.cajas %}{% if c.bus %}<path d="{{ c.bus }}" class="inv-bus"/>{% endif %}{% endfor %}
+    </g>
+    {% for c in g.cajas %}
+      {% if c.actual %}<g class="inv-caja inv-actual" style="--c: var(--tblr-{{ c.color }})" role="img" aria-label="{{ c.etiqueta }} (esta aplicación)">{% else %}<a href="{{ c.url }}" class="inv-caja" style="--c: var(--tblr-{{ c.color }})" aria-label="{{ c.etiqueta }}">{% endif %}
+        <title>{{ c.titulo }}</title>
+        <rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.ancho }}" height="{{ c.alto }}" rx="6" class="inv-fondo"/>
+        <text x="{{ c.tx }}" y="{{ c.ty }}" class="inv-nombre">{{ c.nombre }}</text>
+        <text x="{{ c.tx }}" y="{{ c.ty2 }}" class="inv-detalle">{{ c.detalle }}</text>
+      {% if c.actual %}</g>{% else %}</a>{% endif %}
+      {% for m in c.maquinas %}
+        <a href="{{ m.url }}" class="inv-caja inv-maquina" style="--c: var(--tblr-{{ m.color }})" aria-label="{{ m.etiqueta }}">
+          <title>{{ m.titulo }}</title>
+          <rect x="{{ m.x }}" y="{{ m.y }}" width="{{ m.ancho }}" height="{{ m.alto }}" rx="4" class="inv-fondo"/>
+          <text x="{{ m.tx }}" y="{{ m.ty }}" class="inv-nombre">{{ m.nombre }}</text>
+          <text x="{{ m.tx }}" y="{{ m.ty2 }}" class="inv-detalle">{{ m.detalle }}</text>
+        </a>
+      {% endfor %}
+    {% endfor %}
+  </svg>
+</div>
+<div class="inv-leyenda-diagrama">
+  {% for l in g.leyenda %}
+    <span class="inv-ley"><span class="inv-muestra" style="background: var(--tblr-{{ l.color }})"></span>{{ l.texto }} <span class="text-secondary">({{ l.n }})</span></span>
+  {% endfor %}
+  <span class="inv-ley"><svg class="inv-grafo" width="36" height="10" aria-hidden="true"><path d="M1 5H34" class="inv-arista" marker-end="url(#{{ g.id }}-punta)"/></svg> depende de</span>
+  {% if g.n_circulares %}<span class="inv-ley"><svg class="inv-grafo" width="36" height="10" aria-hidden="true"><path d="M2 5H35" class="inv-arista inv-circular" marker-start="url(#{{ g.id }}-punta-circular)"/></svg> cierra una dependencia circular</span>{% endif %}
+  {% if g.n_despliegues %}<span class="text-secondary">Debajo de la aplicación, las máquinas en las que está desplegada (función y puerto), del color de su estado.</span>{% endif %}
+  {% if g.cortado %}<span class="text-warning">Solo salen las {{ g.n_aplicaciones }} más cercanas: el <a href="{% url 'aplicaciones:mapa' %}">mapa de dependencias</a> las tiene todas.</span>{% endif %}
+</div>

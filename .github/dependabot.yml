@@ -1,0 +1,79 @@
+# Dependabot: cada lunes por la mañana mira si hay versiones más recientes de lo que usa el inventario y abre una pull
+# request por grupo (el pipeline prueba cada una solo; se fusiona a mano). Las alertas de seguridad, con sus pull
+# requests de arreglo, no esperan al lunes: llegan en cuanto se publica el fallo.
+# Cada versión que sale espera una semana antes de proponerse (cooldown): si alguien publica una versión con código
+# malicioso, suele descubrirse en esos días. Las alertas de seguridad no esperan.
+version: 2
+updates:
+  # librerías de Python: las de la aplicación (requirements.in → requirements.txt, y las de las pruebas) y las de los
+  # exámenes de seguridad (docker/seguridad). Son ficheros de pip-compile: Dependabot cambia el .in si hace falta y
+  # vuelve a generar el .txt con sus versiones exactas y sus huellas
+  - package-ecosystem: pip
+    directories: ["/", "/docker/seguridad"]
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Madrid
+    cooldown:
+      default-days: 7
+    groups:
+      librerias-python:
+        patterns: ["*"]
+    ignore:
+      # cambiar de versión de Django (5.2 → 6.x) se decide a mano: solo llegan los parches de la 5.2, que tiene
+      # arreglos de seguridad hasta abril de 2028. Va por número de versión y no con update-types porque
+      # requirements.txt lleva rangos (>=5.2,<5.3), no versiones fijas: con rangos, Dependabot no sabe si un
+      # cambio es mayor o menor y no aplica las reglas de update-types.
+      - dependency-name: django
+        versions: [">=5.3"]
+
+  # acciones del pipeline (checkout, setup-python, Sonar, docker...)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Madrid
+    cooldown:
+      default-days: 7
+    groups:
+      acciones:
+        patterns: ["*"]
+
+  # imágenes: las bases de la aplicación (Python), del proxy (nginx) y de la base de datos (PostgreSQL), y las de las
+  # herramientas de los exámenes de seguridad (docker/seguridad/Dockerfile: gitleaks, Trivy, osv-scanner, hadolint,
+  # ZAP...). Van fijadas por su huella (@sha256): también avisa cuando la misma versión se reconstruye con parches
+  - package-ecosystem: docker
+    directories: ["/", "/docker/proxy", "/docker/db", "/docker/seguridad"]
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Madrid
+    cooldown:
+      default-days: 7
+    ignore:
+      # cambiar de Python (3.13 → 3.14) se decide a mano: puede pedir cambios en el código
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # cambiar de PostgreSQL (17 → 18) pide pasar los datos con pg_upgrade: se decide a mano
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+
+  # las librerías de JavaScript y CSS que lleva la imagen (Tabler, sus iconos y htmx): docker/vendor/package.json, solo
+  # para vigilarlas (avisos de seguridad y versiones más recientes). La pull request de una nueva no basta: hay que cambiar
+  # también la versión y la huella en el Dockerfile (la batería falla mientras no coincidan) y probar la interfaz
+  - package-ecosystem: npm
+    directory: /docker/vendor
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Madrid
+    cooldown:
+      default-days: 7
+    groups:
+      librerias-web:
+        patterns: ["*"]

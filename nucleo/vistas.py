@@ -1,0 +1,474 @@
+"""
+Vistas genéricas que valen para cualquier modelo del inventario (lista con filtros, ficha, alta, edición, borrado
+e historial) y la página de inicio. Cada módulo solo declara su tabla, sus filtros y su formulario (ver rutas.py).
+"""
+from collections import Counter
+from urllib.parse import urlencode
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required, permission_required
+from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
+from django.db.models import ProtectedError
+from django.http import HttpResponse, HttpResponseRedirect
+from django.shortcuts import render
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.text import capfirst
+from django.views import generic
+from django_filters.views import FilterView
+from django_tables2 import SingleTableMixin
+
+from . import descargas
+from .ficha import campos_ficha, pestanas, permiso, relacionados, url_de
+from .historial import eventos, modelo_eventos
+
+
+class Comun(LoginRequiredMixin, PermissionRequiredMixin):
+    accion = 'view'
+
+    def get_permission_required(self):
+        return [permiso(self.model, self.accion)]
+
+    def get_queryset(self):
+        return self.model.objects.select_related(*self.model.RELACIONADOS).prefetch_related(*self.model.PREFETCH)
+
+    def clave_menu(self):
+        """Qué opción del menú se marca: la que diga el objeto (un segmento o una IP marcan su segmento) o la de su
+        tipo. Las máquinas se separan en equipos físicos y virtuales."""
+        obj = getattr(self, 'object', None)
+        propia = obj.clave_menu() if obj is not None and obj.pk else None
+        if propia:
+            return propia
+        clave = f'{self.model._meta.app_label}.{self.model._meta.model_name}'
+        if getattr(self.model, 'MENU_POR_TIPO', False):
+            tipo = self.request.GET.get('tipo') or getattr(getattr(self, 'object', None), 'tipo', None)
+            if tipo:
+                clave += f'.{tipo}'
+        return clave
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        m, u = self.model, self.request.user
+        ctx.update({
+            'meta': m._meta,
+            'url_lista': url_de(m, 'lista'),
+            'url_nuevo': url_de(m, 'nuevo'),
+            'puede_anadir': u.has_perm(permiso(m, 'add')),
+            'puede_editar': u.has_perm(permiso(m, 'change')),
+            'puede_borrar': u.has_perm(permiso(m, 'delete')),
+            'menu_clave': self.clave_menu(),
+        })
+        return ctx
+
+
+class Lista(Comun, SingleTableMixin, FilterView):
+    template_name = 'nucleo/lista.html'
+    # pagina la tabla; la vista de Django no (si no, cuenta las filas dos veces)
+    paginate_by = None
+    table_pagination = {'per_page': 50}
+
+    def get_template_names(self):
+        # al filtrar, htmx pide solo la tabla
+        if self.request.headers.get('HX-Request'):
+            return ['nucleo/inc/tabla.html']
+        return [self.template_name]
+
+    def clave_menu(self):
+        # una lista filtrada por algo que tiene su sitio en el menú (las IPs de un segmento) marca ese sitio
+        for filtro, modelo in getattr(self.filterset_class, 'MENU_DE', {}).items():
+            valor = self.request.GET.get(filtro, '')
+            if valor.isdigit():
+                return modelo(pk=int(valor)).clave_menu()
+        return super().clave_menu()
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['titulo'] = capfirst(self.model._meta.verbose_name_plural)
+        ctx['hay_filtros'] = any(v for k, v in self.request.GET.items() if k not in ('page', 'sort', 'per_page'))
+        if not ctx['hay_filtros']:
+            ctx['table'].empty_text = 'Todavía no hay nada aquí.'      # «con estos filtros» confunde si no hay ninguno
+        # el botón "Añadir" lleva los filtros que sirven de valor inicial (p. ej. la máquina en sus MACs)
+        iniciales = {k: v for k, v in self.request.GET.items() if v and k in getattr(self.filterset_class, 'INICIALES', ())}
+        if ctx['url_nuevo'] and iniciales:
+            ctx['url_nuevo'] += '?' + urlencode(iniciales)
+        # exportar lo que se ve (con los filtros puestos), en CSV o Excel
+        filtros = self.request.GET.copy()
+        filtros.pop('page', None)
+        url = url_de(self.model, 'exportar')
+        ctx['url_exportar'] = url and url + '?' + (filtros.urlencode() + '&' if filtros else '')
+        # importar (quien puede dar de alta esta tabla): la plantilla de esta página, en Excel o CSV, y la subida con
+        # ella elegida y con los filtros de la lista que fijan algo en sus filas (las MACs de una máquina)
+        from importacion.permisos import puede_importar
+        if puede_importar(self.request.user, self.model._meta.label):
+            from importacion.paginas import de_la_pagina, filtros_fijos
+            ctx['puede_importar'], ctx['importar'] = True, de_la_pagina(self.model, self.request)
+            if ctx['importar'] is not None:
+                fijos = filtros_fijos(ctx['importar'], self.request.GET)
+                ctx['importar_fijos'] = bool(fijos)
+                ctx['url_subir'] = reverse('importacion:inicio') + '?' + urlencode(
+                    {'plantilla': ctx['importar'].clave, **fijos})
+        return ctx
+
+
+class Exportar(Comun, generic.View):
+    """La lista (con sus filtros) en CSV o Excel (?formato=csv|xlsx), con las columnas de su plantilla de importación:
+    se puede retocar y volver a importar."""
+    model = None
+    filterset_class = None
+
+    def get(self, request, *args, **kwargs):
+        from django.utils.http import content_disposition_header
+
+        from importacion import exportar
+        filtro = self.filterset_class(request.GET, queryset=self.get_queryset(), request=request)
+        objetos = filtro.qs if filtro.is_valid() else self.get_queryset().none()
+        plantilla = exportar.plantilla_de(self.model, request)
+        if request.GET.get('formato') == 'csv':
+            contenido, tipo, extension = exportar.a_csv(plantilla, objetos), 'text/csv; charset=utf-8', 'csv'
+        else:
+            contenido = exportar.libro([(plantilla, objetos)])
+            tipo, extension = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'
+        respuesta = HttpResponse(contenido, content_type=tipo)
+        respuesta['Content-Disposition'] = content_disposition_header(
+            True, f'{plantilla.clave}_{timezone.localdate():%Y%m%d}.{extension}')
+        return respuesta
+
+
+class Ficha(Comun, generic.DetailView):
+    pestana = 'general'
+    template_name = None
+
+    def precarga(self):
+        """El prefetch_related de la ficha: el de la lista (PREFETCH) o, en la de un modelo, lo que enseñan sus
+        tarjetas con lo que llevan de otras tablas (si no, una consulta por cada cosa de la tarjeta)."""
+        return self.model.PREFETCH
+
+    def get_queryset(self):
+        return self.model.objects.select_related(*self.model.RELACIONADOS).prefetch_related(*self.precarga())
+
+    def get_template_names(self):
+        if self.template_name:
+            return [self.template_name]
+        m = self.model._meta
+        return [f'{m.app_label}/{m.model_name}_ficha.html', 'nucleo/ficha.html']
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        o, m = self.object, self.model
+        ctx.update({
+            'titulo': str(o),
+            'url_editar': url_de(m, 'editar', o.pk),
+            'url_borrar': url_de(m, 'borrar', o.pk),
+            'pestanas': pestanas(o, self.pestana),
+        })
+        if self.pestana == 'general':
+            ctx['campos'] = campos_ficha(o)
+            ctx['vacios'] = sum(1 for c in ctx['campos'] if c['vacio'])
+            ctx['relacionados'] = relacionados(o, self.request.user)
+        return ctx
+
+
+class Historial(Ficha):
+    """Cambios del objeto (los apunta la base de datos) y sus notas, todo junto y del más reciente al más antiguo, y
+    sus descargas."""
+    pestana = 'historial'
+    template_name = 'nucleo/historial.html'
+    LIMITE = 500        # los cambios más recientes que se enseñan (la descarga lleva todos)
+
+    def get_context_data(self, **kwargs):
+        from django.contrib.contenttypes.models import ContentType
+
+        from . import registro as r
+        from .models import Nota
+        ctx = super().get_context_data(**kwargs)
+        tipo = ContentType.objects.get_for_model(self.object)
+        cambios = eventos(self.object, self.LIMITE)
+        visibles = r.importaciones_visibles(self.request.user, {e['importacion'] for e in cambios})
+        for e in cambios:
+            e['url_importacion'] = r.url_importacion(e['importacion']) if e['importacion'] in visibles else None
+        notas = [{'cuando': n.creado, 'quien': n.autor or 'Sistema', 'accion': f'Nota · {n.get_tipo_display()}',
+                  'color': n.color, 'cambios': [], 'motivo': n.texto, 'nota': True}
+                 for n in Nota.objects.filter(tipo_objeto=tipo, id_objeto=self.object.pk)]
+        ctx['eventos'] = sorted(cambios + notas, key=lambda e: e['cuando'], reverse=True)
+        ctx['tipo_objeto'] = tipo.pk
+        ctx['tipos_nota'] = Nota.Tipo.choices
+        ctx['puede_anotar'] = self.request.user.has_perm('nucleo.add_nota')
+        ctx['url_exportar'] = url_de(self.model, 'historial_exportar', self.object.pk)
+        ctx['url_exportar_notas'] = url_de(self.model, 'notas_exportar', self.object.pk)
+        # si las descargas se quedarían cortas. Con todos los cambios leídos, se sabe: una fila por dato cambiado;
+        # si no, se enseñan los LIMITE más recientes y la descarga da por lo menos una fila por cambio
+        if len(cambios) < self.LIMITE:
+            filas = sum(max(1, len(e['cambios'])) for e in cambios)
+            ctx['aviso_tope'] = r.aviso_cambios(filas, filas)
+        else:
+            evento = modelo_eventos(self.model)
+            ctx['total_cambios'] = n = evento.objects.filter(pgh_obj_id=self.object.pk).count()
+            ctx['aviso_tope'] = r.aviso_cambios(n, n * r.datos_por_foto(r.personalizados_por_tabla())(evento))
+        ctx['limite'] = self.LIMITE
+        ctx['aviso_tope_notas'] = descargas.AVISO_TOPE if descargas.hay_mas(len(notas)) else ''
+        return ctx
+
+
+class ExportarHistorial(Comun, generic.DetailView):
+    """El historial de un objeto (una fila por dato cambiado) o sus notas (que='notas'), en CSV o Excel."""
+    que = 'cambios'
+
+    def get(self, request, *args, **kwargs):
+        from django.contrib.contenttypes.models import ContentType
+
+        from . import registro as r
+        from .models import Nota
+        obj = self.get_object()
+        nombre = f'{"notas" if self.que == "notas" else "historial"} {obj._meta.model_name}-{obj.pk}'
+        formato = request.GET.get('formato', 'xlsx')
+        if self.que == 'notas':
+            notas = Nota.objects.filter(tipo_objeto=ContentType.objects.get_for_model(obj), id_objeto=obj.pk)
+            return descargas.descarga(nombre, r.COLUMNAS_NOTAS, r.filas_notas(notas), formato)
+        evento = modelo_eventos(self.model)
+        filas = r.Historial().filas([evento] if evento is not None else [], {'pgh_obj_id': obj.pk})
+        return descargas.descarga(nombre, r.COLUMNAS_HISTORIAL, filas, formato)
+
+
+@login_required
+def nota_nueva(request):
+    """Añade una nota a un objeto desde su pestaña Historial."""
+    from django.contrib.contenttypes.models import ContentType
+    from django.core.exceptions import ObjectDoesNotExist
+    from django.http import HttpResponseBadRequest, HttpResponseForbidden
+
+    from .models import Nota
+    if request.method != 'POST' or not request.user.has_perm('nucleo.add_nota'):
+        return HttpResponseForbidden('No puedes añadir notas.')
+    try:
+        tipo = ContentType.objects.get(pk=request.POST['tipo_objeto'])
+        obj = tipo.get_object_for_this_type(pk=request.POST['id_objeto'])
+    except (KeyError, ValueError, AttributeError, ObjectDoesNotExist):
+        return HttpResponseBadRequest('No existe ese objeto.')
+    # solo en lo que tiene pestaña Historial (el inventario) y el usuario puede ver
+    historial = url_de(type(obj), 'historial', obj.pk)
+    if historial is None or not request.user.has_perm(permiso(type(obj), 'view')):
+        return HttpResponseForbidden('No puedes añadir notas a eso.')
+    texto = request.POST.get('texto', '').strip()
+    if texto:
+        tipo_nota = request.POST.get('tipo')
+        Nota.objects.create(objeto=obj, texto=texto, tipo=tipo_nota if tipo_nota in Nota.Tipo.values else Nota.Tipo.INFO,
+                            autor=request.user.get_full_name() or request.user.username)
+        messages.success(request, 'Nota añadida.')
+    return HttpResponseRedirect(historial)
+
+
+class Formulario(Comun):
+    template_name = 'nucleo/formulario.html'
+
+    def volver(self):
+        destino = self.request.GET.get('volver') or self.request.POST.get('volver')
+        if destino and url_has_allowed_host_and_scheme(destino, allowed_hosts={self.request.get_host()}):
+            return destino
+        return None
+
+    def get_success_url(self):
+        return self.volver() or self.object.get_absolute_url()
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        obj = getattr(self, 'object', None)
+        ctx['volver'] = self.volver() or (obj.get_absolute_url() if obj and obj.pk else ctx['url_lista'])
+        ctx['titulo'] = f'Editar {obj}' if obj and obj.pk else f'Añadir {self.model._meta.verbose_name}'
+        return ctx
+
+    def form_valid(self, form):
+        respuesta = super().form_valid(form)
+        # sin el tipo delante: «Sede «x» guardado» no concuerda con los femeninos (y el tipo ya sale en la página)
+        messages.success(self.request, f'Se ha guardado «{self.object}».')
+        return respuesta
+
+
+class Nuevo(Formulario, generic.CreateView):
+    accion = 'add'
+
+    def get_initial(self):
+        # valores iniciales desde la URL: /red/ips/nuevo/?direccion=10.20.0.77/23&estado=asignada
+        iniciales = super().get_initial()
+        campos = self.get_form_class().base_fields
+        iniciales.update({k: v for k, v in self.request.GET.items() if k in campos})
+        return iniciales
+
+
+class Editar(Formulario, generic.UpdateView):
+    accion = 'change'
+
+
+class Borrar(Comun, generic.DeleteView):
+    accion = 'delete'
+    template_name = 'nucleo/borrar.html'
+
+    def volver(self):
+        destino = self.request.GET.get('volver') or self.request.POST.get('volver')
+        if destino and url_has_allowed_host_and_scheme(destino, allowed_hosts={self.request.get_host()}):
+            return destino
+        return None
+
+    def get_success_url(self):
+        return self.volver() or url_de(self.model, 'lista')
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['volver'] = self.volver() or self.object.get_absolute_url()
+        return ctx
+
+    def form_valid(self, form):
+        nombre = str(self.object)
+        try:
+            self.object.delete()
+        except ProtectedError as e:
+            bloquean = sorted({f'{capfirst(o._meta.verbose_name)} «{o}»' for o in e.protected_objects})
+            messages.error(self.request, 'No se puede borrar: lo usan ' + ', '.join(bloquean[:8])
+                           + (f' y {len(bloquean) - 8} más' if len(bloquean) > 8 else '') + '.')
+            return HttpResponseRedirect(self.object.get_absolute_url())
+        messages.success(self.request, f'Se ha borrado «{nombre}».')
+        return HttpResponseRedirect(self.get_success_url())
+
+
+@login_required
+def registro(request):
+    """Registro de cambios de todo el inventario (lo apunta la base de datos), con filtros por autor, tipo y días, y
+    sus descargas (nucleo/registro.py)."""
+    from . import registro as r
+    filtros = r.Filtros(request)
+    filas, total, aviso = r.filas_de_la_pagina(filtros)
+    consulta = request.GET.copy()
+    consulta.pop('formato', None)
+    sufijo = '?' + (consulta.urlencode() + '&' if consulta else '')
+    return render(request, 'nucleo/registro.html', {
+        'titulo': 'Registro de cambios', 'menu_clave': 'registro', 'filas': filas, 'total': total,
+        'en_pagina': r.EN_PAGINA, **filtros.contexto(),
+        'url_exportar': reverse('nucleo:registro_exportar') + sufijo,
+        'url_notas': reverse('nucleo:registro_notas') + sufijo,
+        'aviso_tope': aviso,
+        'aviso_tope_notas': descargas.AVISO_TOPE if descargas.hay_mas(
+            filtros.notas()[:descargas.TOPE_DESCARGAS + 1].count()) else '',
+    })
+
+
+@login_required
+def registro_exportar(request):
+    """El historial de todo lo que puede ver, con los filtros del Registro, en CSV o Excel: una fila por dato cambiado."""
+    from . import registro as r
+    filtros = r.Filtros(request)
+    filas = r.Historial(filtros.usuarios).filas(filtros.modelos, filtros.de_eventos())
+    return descargas.descarga('historial', r.COLUMNAS_HISTORIAL, filas, request.GET.get('formato', 'xlsx'))
+
+
+@login_required
+def registro_notas(request):
+    """Las notas de todo lo que puede ver, con los filtros del Registro, en CSV o Excel."""
+    from . import registro as r
+    filtros = r.Filtros(request)
+    return descargas.descarga('notas', r.COLUMNAS_NOTAS, r.filas_notas(filtros.notas()),
+                              request.GET.get('formato', 'xlsx'))
+
+
+# en la página, las primeras de cada comprobación (manage.py comprueba_datos las lista todas)
+MAX_COMPROBACION = 200
+
+
+@login_required
+@permission_required('nucleo.change_ajustes', raise_exception=True)
+def comprobacion(request):
+    """Comprobación de datos: lo que listan las comprobaciones de cada app (nucleo/registros.py), cada una con su
+    número y sus filas enlazadas a su ficha. Las de lo que la cuenta no puede ver no salen (solo cuántas)."""
+    from .registros import comprueba
+
+    resultados = []
+    for r in comprueba():
+        visibles = [f for f in r.filas if f.objeto is None or not hasattr(f.objeto, '_meta')
+                    or request.user.has_perm(permiso(type(f.objeto), 'view'))]
+        resultados.append({'r': r, 'filas': visibles[:MAX_COMPROBACION], 'ocultas': r.n - len(visibles),
+                           'mas': max(0, len(visibles) - MAX_COMPROBACION)})
+    return render(request, 'nucleo/comprobacion.html', {
+        'titulo': 'Comprobación de datos', 'menu_clave': 'comprobacion', 'resultados': resultados,
+        'con_algo': sum(1 for x in resultados if x['r'].n or x['r'].error),
+        'fallidas': sum(1 for x in resultados if x['r'].error),
+    })
+
+
+@login_required
+def inicio(request):
+    """Resumen: IPs por estado, ocupación de cada segmento, máquinas, lo que hay que renovar y últimos cambios."""
+    from certificados.models import Certificado
+    from licencias.models import Licencia
+    from maquinas.models import Maquina
+    from red import ocupacion
+    from red.models import DireccionIP, Segmento
+
+    def por_renovar(modelo, texto):
+        # en rojo si alguna ya ha caducado; si no, en naranja
+        return {'texto': texto, 'n': modelo.por_renovar().count(),
+                'color': 'red' if modelo.caducadas().exists() else 'orange',
+                'url': url_de(modelo, 'lista') + '?situacion=renovar'}
+
+    # cada parte solo la ve quien puede ver lo que resume (una cuenta recién creada, sin grupo, no ve nada)
+    puede = {clave: request.user.has_perm(permiso(modelo, 'view')) for clave, modelo in (
+        ('ips', DireccionIP), ('segmentos', Segmento), ('maquinas', Maquina), ('licencias', Licencia),
+        ('certificados', Certificado))}
+    lista_ips = reverse('red:direccionip_lista')
+    estados = Counter(DireccionIP.objects.values_list('estado', flat=True) if puede['ips'] else ())
+    total = sum(estados.values()) or 1
+    barra = [{'clave': e, 'texto': ocupacion.COLORES[e][1], 'color': ocupacion.COLORES[e][0], 'n': estados[e],
+              'pct_css': f'{100 * estados[e] / total:.2f}', 'url': f'{lista_ips}?estado={e}'}
+             for e in ocupacion.ORDEN if estados.get(e)]
+    # la ocupación y el escaneo de todos los segmentos, con unas pocas consultas para todos
+    segmentos = []
+    if puede['segmentos']:
+        todos = ocupacion.marca_contenedores(list(Segmento.objects.select_related('vrf', 'estado_escaner')))
+        todos = [s for s in todos if not s.es_contenedor]
+        resumenes = ocupacion.resumenes(todos)
+        segmentos = [{'s': s, 'r': resumenes[s.pk], 'metodo': ocupacion.metodo_escaneo(s)} for s in todos]
+    maquinas = Counter(Maquina.objects.values_list('tipo', flat=True) if puede['maquinas'] else ())
+    lista_maquinas = reverse('maquinas:maquina_lista')
+
+    ultimos = []
+    evento = modelo_eventos(DireccionIP) if puede['ips'] else None
+    if evento is not None:
+        for e in evento.objects.select_related('pgh_context').order_by('-pgh_created_at')[:8]:
+            contexto = (e.pgh_context.metadata if e.pgh_context else None) or {}
+            ultimos.append({'ip': e.direccion, 'id': e.pgh_obj_id, 'accion': e.pgh_label,
+                            'estado': dict(DireccionIP._meta.get_field('estado').flatchoices).get(e.estado, e.estado),
+                            'cuando': e.pgh_created_at, 'motivo': contexto.get('motivo', '')})
+
+    pendientes = []
+    if puede['ips']:
+        pendientes += [
+            {'texto': 'IPs a revisar', 'n': estados.get('revisar', 0), 'color': 'yellow', 'url': f'{lista_ips}?estado=revisar'},
+            {'texto': 'Candidatas a liberar', 'n': estados.get('candidata', 0), 'color': 'orange', 'url': f'{lista_ips}?estado=candidata'},
+            {'texto': 'Conflictos de IP', 'n': estados.get('conflicto', 0), 'color': 'red', 'url': f'{lista_ips}?estado=conflicto'},
+        ]
+    if puede['licencias']:
+        pendientes.append(por_renovar(Licencia, 'Licencias por renovar'))
+    if puede['certificados']:
+        pendientes.append(por_renovar(Certificado, 'Certificados por renovar'))
+
+    from .primeros_pasos import para
+    primeros = para(request)
+    return render(request, 'nucleo/inicio.html', {
+        'titulo': 'Inicio',
+        'primeros_pasos': primeros,
+        # sin ninguna parte, la página saldría en blanco: es lo primero que ve una cuenta nueva y hay que decirle por qué
+        'nada_que_ver': not (primeros or pendientes or puede['ips'] or puede['segmentos'] or puede['maquinas']),
+        'sin_permisos': not request.user.get_all_permissions(),
+        'menu_clave': 'inicio',
+        'total_ips': sum(estados.values()),
+        'barra': barra,
+        'segmentos': segmentos,
+        'puede': puede,
+        'pendientes': pendientes,
+        'n_segmentos': len(segmentos),
+        'n_fisicas': maquinas.get('fisica', 0),
+        'n_virtuales': maquinas.get('virtual', 0),
+        'url_fisicas': f'{lista_maquinas}?tipo=fisica',
+        'url_virtuales': f'{lista_maquinas}?tipo=virtual',
+        'url_segmentos': reverse('red:segmento_lista'),
+        'url_ips': lista_ips,
+        'ultimos': ultimos,
+    })

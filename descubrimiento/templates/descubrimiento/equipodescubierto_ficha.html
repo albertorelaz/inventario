@@ -1,0 +1,77 @@
+{% extends 'nucleo/ficha.html' %}
+
+{% block subtitulo %}
+  <div class="text-secondary mt-1">
+    {% if object.mac %}{{ object.mac|upper }} · {% endif %}{% if object.ip %}{{ object.ip }} · {% endif %}
+    {{ object.get_fuente_display }}{% if object.visto_por %} de {{ object.visto_por }}{% endif %}
+  </div>
+{% endblock %}
+
+{% block acciones %}
+  {# la revisión: solo estos botones ponen el estado, el motivo, la máquina y quién lo revisó #}
+  {% if se_revisa %}
+    {% if puede_dar_de_alta %}
+      <a href="{{ url_alta }}" class="btn btn-primary"><i class="ti ti-circle-plus" aria-hidden="true"></i> Dar de alta</a>
+    {% endif %}
+    {% if puede_asociar %}
+      <a href="{{ url_asociar }}" class="btn"><i class="ti ti-link" aria-hidden="true"></i> Asociar</a>
+    {% endif %}
+    {% if puede_revisar and object.estado == 'pendiente' %}
+      <a href="{{ url_ignorar }}" class="btn"><i class="ti ti-eye-off" aria-hidden="true"></i> Ignorar</a>
+    {% endif %}
+    {% if puede_revisar and object.estado == 'ignorado' %}
+      <form method="post" action="{{ url_pendiente }}" class="d-inline">
+        {% csrf_token %}
+        <button type="submit" class="btn"><i class="ti ti-arrow-back-up" aria-hidden="true"></i> Volver a pendientes</button>
+      </form>
+    {% endif %}
+  {% endif %}
+  {{ block.super }}
+{% endblock %}
+
+{% block izquierda %}
+  {# se revisó con una máquina que ya no lo tiene #}
+  {% if object.volvio %}
+    <div class="alert alert-warning" role="alert">
+      Se revisó con
+      {% if revisado_con.1 %}<a href="{{ revisado_con.1 }}">«{{ revisado_con.0 }}»</a>
+      {% elif revisado_con %}«{{ revisado_con.0 }}», que ya no existe,
+      {% else %}una máquina{% endif %}
+      el {{ object.revisado|date:'d/m/Y' }}, pero esa máquina ya no lo tiene: ha vuelto a pendiente.
+    </div>
+  {% endif %}
+  {% if object.estado == 'ignorado' and object.motivo %}
+    <div class="alert alert-secondary" role="alert">Ignorado: {{ object.motivo }}</div>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}
+
+{% block derecha %}
+  <div class="card mb-3">
+    <div class="card-header"><h3 class="card-title">Lo que se calcula</h3></div>
+    <div class="card-body">
+      <dl class="row mb-0">
+        <dt class="col-5">Fabricante</dt><dd class="col-7">{{ fabricante_calculado }}</dd>
+        <dt class="col-5">Sistema operativo</dt><dd class="col-7">{{ calculado.sistema|default:'—' }}</dd>
+        <dt class="col-5">Segmento</dt>
+        <dd class="col-7">
+          {% if calculado.segmento %}
+            <a href="{{ calculado.segmento.get_absolute_url }}">{{ calculado.segmento }}</a>
+          {% else %}—{% endif %}
+        </dd>
+        {% if calculado.propuesta %}
+          <dt class="col-5">Se propone asociarlo a</dt>
+          <dd class="col-7">
+            <a href="{{ calculado.propuesta.get_absolute_url }}">{{ calculado.propuesta }}</a>
+            <span class="text-secondary">(su {{ calculado.propuesta_por }})</span>
+          </dd>
+        {% endif %}
+      </dl>
+      <div class="text-secondary small mt-2">
+        El fabricante, por lo detectado o por los primeros dígitos de la MAC; el segmento, el de su IP; la máquina, la
+        que ya tiene su MAC, la de su mismo nº de serie o la que se llama como él. Solo proponen: nada entra solo en el
+        inventario.
+      </div>
+    </div>
+  </div>
+{% endblock %}

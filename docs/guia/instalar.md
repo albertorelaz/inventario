@@ -1,0 +1,180 @@
+# Instalar: la primera hora
+
+Los pasos para instalar están en el README: [Instalar en un servidor (Docker)](../../README.md#instalar-en-un-servidor-docker)
+y [Variables de entorno](../../README.md#variables-de-entorno). Aquí va lo que conviene decidir antes, cómo comprobar
+que arranca con las imágenes de su huella, cómo cargar los datos y lo que hay que hacer en la primera hora. El
+inventario se instala **vacío**: los datos se cargan después, de una vez con el Excel de inventario o poco a poco con
+las plantillas de cada lista.
+
+## Antes de instalar
+
+- **Un servidor Linux con Docker, gnupg y openssl**, en una red desde la que se vean los segmentos que quieres
+  vigilar (ver el escáner, más abajo). `gnupg` cifra las copias de la base en el propio servidor y `actualizar.sh`
+  no empieza sin él; `openssl` hace la clave secreta del `.env` y un certificado de prueba (README). Si no están:
+  `apt-get install gnupg openssl` (sin internet, desde la réplica de paquetes interna).
+- **Las imágenes** de la aplicación, del proxy y de la base (la oficial de PostgreSQL 17 con los parches de
+  Debian). Las tres las construye y las examina el pipeline de GitHub Actions y las sube a ghcr.io (ver
+  [Pipeline](../../README.md#pipeline-github-actions)). Sus nombres, con la versión, y su huella van en el `.env`: las
+  líneas `INVENTARIO_*` del `imagenes.sha256` de esa versión (`INVENTARIO_IMAGEN`, `INVENTARIO_IMAGEN_ID` y las dos
+  del proxy y las dos de la base). Con ellas, `actualizar.sh` no arranca otras. Si el servidor no tiene salida a
+  internet, se llevan desde un puesto que sí la tenga con `docker save` y `docker load`, con los ficheros de
+  `docker/servidor` de esa versión: ver [La huella de las imágenes](huella-de-las-imagenes.md).
+- **La IP y el nombre del servidor**, con los que entrará la gente en el navegador: `INVENTARIO_HOSTS` e
+  `INVENTARIO_ORIGENES`.
+- **La IP de tu PC**: `INVENTARIO_PRIMER_ACCESO`. Solo desde ella se puede crear la primera cuenta por la web.
+- **Un certificado HTTPS** en `certs/inventario.crt` y `certs/inventario.key`, **emitido por la CA interna de la
+  organización** (la que ya reconocen sus PCs, o una cuya raíz se reparte por GPO o MDM) para el nombre DNS del
+  servidor, y entrando por ese nombre y no por la IP. Así el navegador no avisa nunca y un aviso de certificado
+  significa que algo va mal: si la gente se acostumbra a aceptar el aviso de uno autofirmado, aceptará también el de
+  quien se haga pasar por el servidor (ENS mp.com.2 y mp.com.3). Un autofirmado sirve solo para probar. Con el de
+  confianza ya puesto, se activa HSTS (el navegador ya solo vuelve por HTTPS): `INVENTARIO_HSTS_SEGUNDOS=3600` en el
+  `.env` y, comprobado que todo va, `31536000`. Si el servidor tiene varias IPs (por ejemplo una de gestión),
+  `IP_SERVICIO` publica la web solo en la de los usuarios.
+- **El escáner**, si lo quieres: `COMPOSE_PROFILES=descubrimiento` en el `.env`. Su contenedor usa la red del propio
+  servidor. Por ARP ve los segmentos que llegan a alguna de sus tarjetas de red (las usa todas); los demás, por ping
+  y puertos TCP, así que los cortafuegos tienen que dejar pasar el ping y las conexiones que salen del servidor. Más
+  en [El escáner](escaner.md).
+- Si las redes internas de Docker (172.17–172.31) chocan con alguna de tu red, `docker/servidor/daemon.json` las
+  pasa a 10.254.0.0/16 (ver el README).
+
+## Comprobar que arranca
+
+`sudo bash /srv/inventario/actualizar.sh` hace la copia de la base (si ya existe), descarga las imágenes (si no están
+ya: cargadas con `docker load`, por ejemplo), comprueba que son las de su huella (si no, no arranca), pasa las
+migraciones, crea los grupos de permisos y arranca. La primera vez pone además en el `.env` la clave que cifra las
+credenciales SNMP (`INVENTARIO_CLAVE_CIFRADO`) y avisa: guarda una copia del `.env` fuera del servidor, porque la
+copia de la base no la lleva. También deja preparadas, en `/srv/inventario`, `clave-copias/` (la clave pública de las
+copias) y `copias/`: lo que usa la web para la copia cifrada que hace antes de sobrescribir el inventario con un
+Excel ([Copias de seguridad](copias.md)). Después:
+
+```
+cd /srv/inventario
+sudo docker compose ps
+```
+
+Todos los contenedores tienen que salir en marcha («Up»); `db` y `web`, además, «healthy». Si algo falla,
+`sudo docker compose logs web` (o el nombre del contenedor) dice por qué.
+
+**La huella.** `sudo bash /srv/inventario/comprueba_imagen.sh` dice, de cada imagen en marcha, si es la de su huella:
+tiene que decir «BIEN» en todas (la aplicación, el proxy y la base). Si dice otra cosa, para y mira
+[La huella de las imágenes](huella-de-las-imagenes.md) antes de cargar ningún dato.
+
+## Cargar los datos
+
+Si tienes los datos en un **Excel de inventario** (una hoja por lista, con las hojas y las columnas de la plantilla
+global: el que saca `exporta_global` de otra instalación, o la plantilla global rellena), cárgalo ahora, antes de dar
+de alta nada a mano: sin más, `importa_global` solo carga en una instalación sin datos (las categorías de máquina y
+los tipos de ubicación que trae de serie toman lo del Excel). Va por la línea de órdenes porque la página de
+importar admite como mucho 500 filas con datos por fichero.
+
+Copia el Excel al servidor, a tu carpeta y con permisos 600 (lleva datos personales), y pruébalo primero sin guardar
+nada:
+
+```
+cd /srv/inventario
+sudo docker compose exec -T web python manage.py importa_global --simular /dev/stdin < ~/inventario.xlsx
+```
+
+`--simular` lo comprueba y lo carga todo, y lo deshace al acabar. Si una fila no vale, dice la hoja, la fila y el
+motivo, y no guarda nada: corrígela en el Excel y vuelve a probar. Cuando ya no da errores, de verdad:
+
+```
+sudo docker compose exec -T web python manage.py importa_global /dev/stdin < ~/inventario.xlsx
+```
+
+Es **todo o nada**: si algo falla al guardarse, no queda nada. Al acabar dice cuántas filas ha cargado de cada hoja:
+compáralas con las del Excel. Después, bórralo (`shred -u ~/inventario.xlsx`). No van en el Excel el historial, las
+notas, las cuentas de la aplicación ni los perfiles de acceso (sus claves no salen de la instalación de la que sale el
+Excel: se crean a mano, también antes de importar). Lo que trae y la web no deja escribir (un login con espacios,
+una VLAN 0...) entra igual; los logins que la web no admite salen en la
+[Comprobación de datos](comprobacion-de-datos.md). Más en
+[Importar y exportar](importar-y-exportar.md#el-excel-de-inventario-todo-de-una-vez).
+
+Sin Excel de inventario, los datos se dan de alta a mano o con las plantillas de cada lista, a partir de la primera
+hora (abajo).
+
+## La primera hora
+
+### 1. La primera cuenta
+
+Desde tu PC (el de la IP de `INVENTARIO_PRIMER_ACCESO`), abre en el navegador la dirección del servidor: `https://`
+y su nombre o su IP. Mientras no hay ninguna cuenta, la página de entrar ofrece **Crear la cuenta de administrador**. Eliges el usuario y la contraseña
+(al menos 10 caracteres, que no sea solo números, ni muy común, ni parecida al usuario) y entras con ella. Es un
+superusuario: puede hacerlo todo.
+
+En cuanto existe la primera cuenta, esa opción desaparece. Desde otra IP, la página solo avisa de que la primera
+cuenta se crea desde el PC del administrador. También se puede crear por consola:
+
+```
+sudo docker compose exec web python manage.py createsuperuser
+```
+
+### 2. El nombre de tu organización
+
+Administración → Ajustes: el nombre, el subtítulo, el logo y el texto del pie. Ver [Ajustes](ajustes.md).
+
+### 3. La clave de las copias
+
+`actualizar.sh` ha creado la clave de las copias con la contraseña que le diste y ha activado la copia diaria. Guarda
+ya fuera del servidor la clave privada: [Copias de seguridad](copias.md#guarda-la-clave-privada-fuera-del-servidor).
+
+### 4. Las categorías de máquina
+
+Catálogos → Categorías de máquina. La instalación trae unas cuantas (Sobremesa, Portátil, Servidor, Hipervisor,
+Switch, Impresora...), y el Excel de inventario, si lo has cargado, las suyas. Forman el menú y cada una tiene su
+plantilla de Excel: quita las que no uses y añade las tuyas antes de cargar máquinas. Ver
+[Categorías y menú](categorias-y-menu.md).
+
+### 5. Sedes y segmentos
+
+Si no han llegado con el Excel de inventario, da de alta las sedes (Catálogos → Sedes) y los segmentos (IPs →
+Segmentos), a mano o con sus plantillas (ver [Importar y exportar](importar-y-exportar.md)). En cada segmento que
+quieras vigilar, marca **Escanear**: viene sin marcar (el Excel de inventario lo trae como lo tenía).
+
+### 6. Comprueba el escáner
+
+IPs → Avisos del escáner. Antes de 5 minutos tiene que decir «Escáner funcionando», y en «Cómo ve el escáner cada
+segmento», cómo lo ve: «ARP y ping» o «Ping y puertos». Si dice «El escáner no ha pasado en los últimos 15
+minutos», mira `sudo docker compose logs descubrimiento`.
+
+### 7. Las cuentas de tus compañeros
+
+Administración → Usuarios y permisos, cada una con su grupo. Ver [Permisos y cuentas](permisos-y-cuentas.md).
+
+Lo demás (personas, máquinas, aplicaciones...) lo va marcando la lista de [Primeros pasos](primeros-pasos.md), en
+Inicio.
+
+## Probar antes con datos de ejemplo
+
+En una instalación de prueba, `sudo docker compose exec web python manage.py datos_de_ejemplo` carga una organización
+inventada: dos sedes, sus segmentos, un clúster de Proxmox con sus servidores, puestos de trabajo, switches,
+impresoras, personas, aplicaciones, licencias, certificados y periféricos. Solo se carga en una base sin máquinas ni
+segmentos. No lo hagas en la instalación de verdad: luego habría que borrarlo todo a mano.
+
+## Actualizar
+
+```
+sudo bash /srv/inventario/actualizar.sh
+```
+
+Antes, por este orden:
+
+1. **Los ficheros de `docker/servidor` de la versión que instalas**, en `/srv/inventario`: `actualizar.sh`,
+   `comprueba_imagen.sh`, `compose.yaml` y los demás van juntos, de la misma versión. El `.env` y `certs/` no están
+   ahí: se quedan como están. Desde una copia del repositorio, en el commit de la versión:
+
+   ```
+   git archive <commit> docker/servidor | sudo tar -x -C /srv/inventario --strip-components=2 --no-same-owner --no-same-permissions
+   ```
+
+   Sin internet, se llevan con las imágenes (`servidor-<versión>.tar.gz`, en
+   [La huella de las imágenes](huella-de-las-imagenes.md#llevar-las-imágenes-con-docker-save-y-docker-load)). Un
+   `actualizar.sh` sin su `comprueba_imagen.sh` para antes de empezar y dice qué falta.
+2. Sin internet, **sus imágenes**, cargadas con `docker load` (la misma guía).
+3. **Las líneas `INVENTARIO_*` de su `imagenes.sha256`** en `/srv/inventario/.env`, en lugar de las que había.
+   Guarda también el fichero en `/srv/inventario/imagenes.sha256`.
+
+`actualizar.sh` hace una copia de la base antes de tocar nada, descarga las imágenes nuevas (si no están ya),
+comprueba su huella (si no es la del `.env`, para sin arrancar nada y todo sigue como estaba), pasa las migraciones,
+pone al día los grupos de permisos y arranca. Esa copia se queda en `/root/backups` y no se borra sola (ver
+[Copias de seguridad](copias.md)).
