@@ -80,7 +80,7 @@ elif nft list table netdev bastionado_l2 >/dev/null 2>&1; then
 else
   mal "la guarda de capa 2 (tabla netdev bastionado_l2) no está cargada: el descubrimiento puede sacar tramas hechas a mano a cualquier sitio"
 fi
-if [ -f /run/bastionado/a-prueba ]; then
+if [ -f "$PRUEBA" ]; then
   av "hay un bastionado a prueba sin confirmar (vuelve solo si no se confirma: aplica_bastionado.sh --confirmar)"
 else
   for u in bastionado-cortafuegos bastionado-guarda-l2; do
@@ -353,11 +353,21 @@ fi
 
 # ------------------------------------------------------------------------------------------ cuentas y sudo
 titulo "Cuentas y sudo"
-nopasswd=$(grep -rlE '^[^#]*NOPASSWD' /etc/sudoers /etc/sudoers.d 2>/dev/null || true)
-if [ -n "$nopasswd" ]; then
-  mal "sudo sin contraseña (NOPASSWD) en: $(tr '\n' ' ' <<<"$nopasswd")(la de cloud-init la quita, a prueba, aplica_bastionado.sh --solo sudo --aplicar: docs/bastionado.md, paso 7)"
+# lo que dice el propio sudo de cada cuenta («Defaults !authenticate» o un @include de fuera tampoco piden la
+# contraseña), y en qué ficheros está
+nopasswd=$(grep -rlE '^[^#]*(NOPASSWD|!authenticate)' /etc/sudoers /etc/sudoers.d 2>/dev/null || true)
+sin_contrasena=$(sudo_sin_contrasena)
+if [ -n "$sin_contrasena" ]; then
+  while read -r linea; do
+    mal "sudo no le pide la contraseña a ${linea%%:*} (${linea#*: }: sudo -l -U ${linea%%:*})"
+  done <<<"$sin_contrasena"
+  [ -z "$nopasswd" ] || dato "está en: $(paste -sd ' ' - <<<"$nopasswd")"
+  [ -z "$(nopasswd_cloud_init)" ] ||
+    dato "la regla de cloud-init la quita, a prueba, aplica_bastionado.sh --solo sudo --aplicar (docs/bastionado.md, paso 7)"
+elif [ -n "$nopasswd" ]; then
+  mal "sudo sin contraseña (NOPASSWD o !authenticate) en: $(tr '\n' ' ' <<<"$nopasswd")"
 else
-  ok "sudo siempre con contraseña"
+  ok "sudo siempre con contraseña (sudo -l de cada cuenta con shell)"
 fi
 # sin contraseña (o con ella bloqueada, como la deja cloud-init con lock_passwd), un administrador no puede usar sudo
 for u in $(miembros_admin); do
@@ -467,8 +477,9 @@ systemctl is-active --quiet inventario-copia.timer 2>/dev/null && ok "copia diar
 ultima=$(find /root/backups/inventario_diarias -maxdepth 1 -name 'inventario_*.dump.gpg' -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1)
 if [ -n "$ultima" ] && [ "${ultima%%.*}" -gt $(($(date +%s) - 26 * 3600)) ]; then ok "copia de hace menos de 26 horas: ${ultima#* }"
 else av "no hay copia de las últimas 26 horas en /root/backups/inventario_diarias"; fi
-# todo lo que no es .gpg: también un .sql o un .tgz de otra instalación (salvo .bloqueo y la que se está haciendo)
-claras=$(find /root/backups -type f ! -name '*.gpg' ! -name '*.gpg.parcial' ! -name '.*' 2>/dev/null | head -3)
+# todo lo que no es .gpg: también un .sql o un .tgz de otra instalación, y los ocultos (salvo el .bloqueo de copia_bd.sh
+# y la que se está haciendo)
+claras=$(find /root/backups -type f ! -name '*.gpg' ! -name '*.gpg.parcial' ! -name .bloqueo 2>/dev/null | head -3)
 [ -z "$claras" ] && ok "ninguna copia sin cifrar en /root/backups (todo es .gpg)" ||
   mal "ficheros sin cifrar en /root/backups (todo lo que no es .gpg cuenta): $(tr '\n' ' ' <<<"$claras")"
 legibles=$(find /root/backups -type f -perm /077 2>/dev/null | head -3)

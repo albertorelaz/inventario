@@ -242,6 +242,19 @@ class Copias(SimpleTestCase):
                       ['gpg-connect-agent', '--homedir', str(llavero), '--no-autostart', 'getinfo version', '/bye']):
             r = subprocess.run(orden, capture_output=True, text=True)
             lineas.append(f'$ {" ".join(orden[:1] + orden[3:])}\n{r.stdout}{r.stderr}')
+        # con qué contraseña quedó la clave importada (en el runner, «Bad passphrase» con la buena)
+        copia = next(iter(sorted(self.copias.glob('*.gpg'))), None)
+        for prueba in ('', CONTRASENA.strip(), CONTRASENA + '\n', CONTRASENA):
+            if copia:
+                r = subprocess.run(['gpg', '--homedir', str(llavero), '--batch', '--pinentry-mode', 'loopback',
+                                    '--passphrase-fd', '0', '--decrypt', str(copia)], input=prueba.encode(),
+                                   capture_output=True)
+                para_el_agente(llavero)
+                lineas.append(f'con {prueba!r}: salida {r.returncode}, {len(r.stdout)} bytes')
+        for orden in (['gpg', '--list-packets', str(self.llavero / 'clave-privada.asc')], ['gpg', '--version'],
+                      ['gpg-agent', '--version']):
+            r = subprocess.run(orden, capture_output=True, text=True)
+            lineas.append(f'$ {" ".join(orden[:2])}\n' + '\n'.join(r.stdout.splitlines()[:14]))
         lineas.append(f'env: { {k: v for k, v in os.environ.items() if "GPG" in k or "GNUPG" in k or k in ("LANG", "LC_ALL", "XDG_RUNTIME_DIR")} }')
         return '\n'.join(lineas)
 

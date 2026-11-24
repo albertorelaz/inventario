@@ -14,9 +14,10 @@
 #   bash aplica_bastionado.sh --ventana 30 tcp:192.0.2.90:443    abre esa salida 30 minutos (0: la cierra ya)
 #   bash aplica_bastionado.sh --genera CARPETA    solo escribe en CARPETA los ficheros que pondría (sin ser root)
 # El cortafuegos, el SSH y la regla NOPASSWD de cloud-init que se quita quedan a prueba MINUTOS_CONFIRMAR minutos: si
-# nadie confirma desde una sesión nueva, vuelven solos a como estaban (así nadie se queda fuera). Se puede lanzar las
-# veces que haga falta: lo que ya está igual no se toca. Para volver a como estaba todo antes del primer bastionado:
-# deshace_bastionado.sh.
+# nadie confirma desde una sesión nueva, vuelven solos a como estaban (así nadie se queda fuera), también si el servidor
+# se reinicia antes. Se puede lanzar las veces que haga falta: lo que ya está igual no se toca. Para deshacer un
+# --aplicar (o una parte de él): deshace_bastionado.sh --carpeta; para volver a como estaba todo antes del primer
+# bastionado: deshace_bastionado.sh.
 set -euo pipefail
 shopt -u patsub_replacement 2>/dev/null || true      # que un «&» de una URL no cambie nada al sustituir
 shopt -s lastpipe        # «... | pon»: pon apunta en LISTA, en este mismo proceso
@@ -26,7 +27,6 @@ PLANTILLAS=$AQUI/plantillas
 CONF=${BASTIONADO_CONF:-/etc/bastionado/bastionado.conf}
 COPIAS=/var/backups/bastionado
 ORIGINAL=$COPIAS/original
-PRUEBA=/run/bastionado/a-prueba
 # el SSH y el cortafuegos, al final: desde que se ponen corren los minutos para confirmarlos
 PARTES="apt paquetes actualizaciones tiempo registros sysctl cuentas sudo auditd recogida docker compose ssh
 cortafuegos aide"
@@ -112,7 +112,9 @@ genera_cortafuegos() {
       conjunto recogida ipv4_addr si $RECOGIDA_IP
       conjunto usuarios ipv4_addr si "${usuarios[@]}"
       conjunto puertos_web inet_service si "${web[@]}"
-      conjunto redes_docker ipv4_addr si $DOCKER_REDES "${DOCKER_BIP%.*}.0/${DOCKER_BIP#*/}"
+      # con RED_CONTENEDORES aunque esté dentro de DOCKER_REDES (lo pide carga_conf): de ella depende que un usuario sin
+      # root no llegue a la base por 127.0.0.1 (auto-merge las junta)
+      conjunto redes_docker ipv4_addr si $DOCKER_REDES "${DOCKER_BIP%.*}.0/${DOCKER_BIP#*/}" "$RED_CONTENEDORES"
       # el tramo dinámico de las dos redes de compose.override.yaml: solo la web (la base y el proxy tienen IP fija)
       conjunto contenedores_con_salida ipv4_addr si "$BASE_CONTENEDORES.64/26" "$BASE_CONTENEDORES.192/26"
       conjunto dns ipv4_addr si $SERVIDORES_DNS
@@ -399,20 +401,7 @@ comprueba_origen() {
 }
 
 # --------------------------------------------------------------------------------------- poner cada fichero
-guarda() {   # guarda CARPETA FICHERO: lo que había (o que no había nada), una sola vez por carpeta
-  [ ! -e "$1/ficheros$2" ] || return 0
-  ! grep -qxF "$2" "$1/nuevos.txt" 2>/dev/null || return 0
-  if [ -e "$2" ]; then
-    mkdir -p "$1/ficheros$(dirname "$2")"
-    cp -a "$2" "$1/ficheros$2"
-  else
-    echo "$2" >> "$1/nuevos.txt"
-  fi
-}
-devuelve() {   # devuelve CARPETA FICHERO: lo deja como lo guardó guarda
-  if [ -e "$1/ficheros$2" ]; then cp -a "$1/ficheros$2" "$2"
-  elif grep -qxF "$2" "$1/nuevos.txt" 2>/dev/null; then rm -f "$2"; fi
-}
+# guarda y devuelve, en comun.sh (también las usa deshace_bastionado.sh)
 declare -A CAMBIADA=()
 instala() {   # instala PARTE DESTINO PERMISOS
   local parte=$1 destino=$2 permisos=$3 nuevo=$GEN$2
@@ -428,8 +417,8 @@ instala() {   # instala PARTE DESTINO PERMISOS
   fi
   CAMBIADA[$parte]=1
   [ "$MODO" = aplicar ] || return 0
-  guarda "$ORIGINAL" "$destino"
-  guarda "$RUN" "$destino"
+  guarda "$ORIGINAL" "$destino" "$parte"
+  guarda "$RUN" "$destino" "$parte"
   mkdir -p "$(dirname "$destino")"
   install -m "$permisos" -o root -g root "$nuevo" "$destino.bastionado"
   mv "$destino.bastionado" "$destino"
@@ -565,9 +554,19 @@ parte_sudo() {
   fi
   instala_parte sudo
   nopasswd_que_se_quita
-  nopasswd=$(grep -rlE '^[^#]*NOPASSWD' /etc/sudoers /etc/sudoers.d 2>/dev/null || true)
+  nopasswd=$(grep -rlE '^[^#]*(NOPASSWD|!authenticate)' /etc/sudoers /etc/sudoers.d 2>/dev/null || true)
   for f in "${QUITADAS[@]}"; do nopasswd=$(grep -vxF "$f" <<<"$nopasswd" || true); done
-  [ -z "$nopasswd" ] || aviso "sudo sin contraseña (NOPASSWD) en: $(tr '\n' ' ' <<<"$nopasswd"). Quítalo: es un root regalado"
+  # y lo que dice el propio sudo de cada cuenta: «Defaults !authenticate» o una regla de un @include de fuera también
+  # cuentan. Las de la regla de cloud-init que se quita, no (salvo que tengan además !authenticate)
+  local quitadas="" linea u cuentas=""
+  for f in "${QUITADAS[@]}"; do quitadas+=" $(cuentas_nopasswd "$f" | tr '\n' ' ')"; done
+  sudo_sin_contrasena | while read -r linea; do
+    u=${linea%%:*}
+    if [[ $linea == *'!authenticate'* || " $quitadas " != *" $u "* ]]; then cuentas+="${cuentas:+, }$u (${linea#*: })"; fi
+  done
+  if [ -n "$nopasswd" ] || [ -n "$cuentas" ]; then
+    aviso "sudo sin contraseña${cuentas:+ para $cuentas}${nopasswd:+ en $(paste -sd ' ' - <<<"$nopasswd")} (sudo -l -U CUENTA lo dice). Quítalo: es un root regalado"
+  fi
   if cloud_init_activo; then
     hipervisor=$(cloud_init_del_hipervisor)
     [ -z "$hipervisor" ] || aviso "lo que manda el hipervisor a cloud-init (user-data, vendor-data) va por delante de /etc/cloud/cloud.cfg.d y trae $(paste -sd ';' - <<<"$hipervisor"): un reaprovisionamiento puede volver a poner la regla NOPASSWD, bloquear la contraseña o rehacer las claves SSH. Que lo quite el equipo del hipervisor, o desactiva cloud-init si no hace falta (docs/bastionado.md, capa 6)"
@@ -610,8 +609,8 @@ nopasswd_que_se_quita() {
 retira_nopasswd() {
   local f
   for f in "${QUITADAS[@]}"; do
-    guarda "$ORIGINAL" "$f"
-    guarda "$RUN" "$f"
+    guarda "$ORIGINAL" "$f" sudo
+    guarda "$RUN" "$f" sudo
     rm -f "$f"
     if ! visudo -cq; then
       devuelve "$RUN" "$f"
@@ -754,7 +753,7 @@ pon_freno_docker() {
   echo "   + Docker solo arranca con el cortafuegos cargado ($d)"
   CAMBIADA[cortafuegos]=1
   [ "$MODO" = aplicar ] || [ "$MODO" = confirmar ] || return 0
-  guarda "$ORIGINAL" "$d"
+  guarda "$ORIGINAL" "$d" cortafuegos
   mkdir -p "$(dirname "$d")"
   printf '%s\n' "$t" > "$d.bastionado"
   chmod 644 "$d.bastionado"
@@ -843,27 +842,40 @@ rehace_aide() {
 # -------------------------------------------------------------------- a prueba: la vuelta atrás si no se confirma
 A_PRUEBA=()
 # la vuelta atrás de lo que está a prueba, y su temporizador (se rehace si después se pone a prueba otra cosa)
+# shellcheck disable=SC2016  # lo de comillas simples va tal cual a vuelta.sh: su $1 es «arranque» desde
+# bastionado-vuelta-arranque.service
 programa_vuelta() {
-  local vuelta=$RUN/vuelta.sh f
+  local vuelta=$RUN/vuelta.sh f t
   {
     echo '#!/bin/bash'
     echo "# Vuelta atrás del bastionado del $(date '+%d/%m/%Y %H:%M') (aplica_bastionado.sh): si no se confirma en"
-    echo "# $MINUTOS_CONFIRMAR minutos, la lanza el temporizador bastionado-vuelta. A mano: bash $vuelta"
+    echo "# $MINUTOS_CONFIRMAR minutos, la lanza el temporizador bastionado-vuelta; si antes se reinicia el servidor,"
+    echo "# bastionado-vuelta-arranque.service al arrancar. A mano: bash $vuelta"
     echo 'set -u'
-    echo "logger -t bastionado 'Sin confirmar en $MINUTOS_CONFIRMAR minutos: vuelve lo de antes (${A_PRUEBA[*]})'"
+    echo 'systemctl stop bastionado-vuelta.timer >/dev/null 2>&1'
+    echo 'if [ "${1:-}" = arranque ]; then cuando="El servidor se ha reiniciado sin confirmar"'
+    echo "else cuando='Sin confirmar en $MINUTOS_CONFIRMAR minutos'; fi"
+    echo "logger -t bastionado \"\$cuando: vuelve lo de antes (${A_PRUEBA[*]})\""
     if [[ " ${A_PRUEBA[*]} " == *" cortafuegos "* ]]; then
       echo 'if [ -f /etc/bastionado/cortafuegos.nft ]; then nft -f /etc/bastionado/cortafuegos.nft'
       echo 'else nft delete table inet bastionado 2>/dev/null; fi'
       echo 'if [ -f /etc/bastionado/guarda-l2.nft ]; then nft -f /etc/bastionado/guarda-l2.nft'
       echo 'else nft delete table netdev bastionado_l2 2>/dev/null; fi'
       echo 'rm -f /etc/bastionado/cortafuegos-a-prueba.nft /etc/bastionado/guarda-l2-a-prueba.nft'
+      # sus unidades, como estaban (aún no se han activado: eso, al confirmar). Así un --aplicar después las vuelve a
+      # guardar en su carpeta, y deshace_bastionado.sh --carpeta de esa carpeta quita el cortafuegos entero
+      ficheros_de_carpeta "$RUN" cortafuegos | while read -r t f; do
+        if [ "$t" = "~" ]; then echo "cp -a '$RUN/ficheros$f' '$f'"; else echo "rm -f '$f'"; fi
+      done
+      echo '[ "${1:-}" = arranque ] || systemctl daemon-reload'
     fi
     if [[ " ${A_PRUEBA[*]} " == *" ssh "* ]]; then
-      for f in /etc/ssh/sshd_config.d/01-bastionado.conf /etc/ssh/bastionado-aviso.txt; do
-        if [ -e "$RUN/ficheros$f" ]; then echo "cp -a '$RUN/ficheros$f' '$f'"
-        elif grep -qxF "$f" "$RUN/nuevos.txt" 2>/dev/null; then echo "rm -f '$f'"; fi
+      # los ficheros de la parte ssh que ha cambiado este --aplicar (01-bastionado.conf, el aviso, la inactividad)
+      ficheros_de_carpeta "$RUN" ssh | while read -r t f; do
+        if [ "$t" = "~" ]; then echo "cp -a '$RUN/ficheros$f' '$f'"; else echo "rm -f '$f'"; fi
       done
-      echo 'sshd -t && systemctl reload ssh'
+      # al arrancar (bastionado-vuelta-arranque.service), antes que el SSH: no hay nada que recargar
+      echo 'if sshd -t; then systemctl is-active --quiet ssh && systemctl reload ssh; else logger -p auth.crit -t bastionado "FALLO: sshd -t no acepta la configuración tras la vuelta atrás"; fi'
     fi
     if [[ " ${A_PRUEBA[*]} " == *" sudo "* ]]; then
       # la regla NOPASSWD de cloud-init, otra vez en su sitio
@@ -873,9 +885,10 @@ programa_vuelta() {
     echo "rm -f $PRUEBA"
   } > "$vuelta"
   chmod 700 "$vuelta"
-  mkdir -p "$(dirname "$PRUEBA")"
+  install -d -m 700 "$(dirname "$PRUEBA")"
   echo "$RUN $(date +%s)" > "$PRUEBA"
   if con_systemd && hay systemd-run; then
+    instala_vuelta_arranque
     systemctl stop bastionado-vuelta.timer bastionado-vuelta.service >/dev/null 2>&1 || true
     systemctl reset-failed bastionado-vuelta.timer bastionado-vuelta.service >/dev/null 2>&1 || true
     systemd-run --quiet --unit=bastionado-vuelta --on-active="${MINUTOS_CONFIRMAR}m" \
@@ -886,6 +899,22 @@ programa_vuelta() {
     bash "$vuelta"
     falla "sin systemd no hay vuelta atrás automática: no se deja nada a prueba (o --forzar)"
   fi
+}
+# La vuelta atrás al arrancar: el temporizador de systemd-run no sobrevive a un reinicio y la señal está en disco
+# ($PRUEBA). Se queda instalada (sin la señal no hace nada); solo la quita deshace_bastionado.sh
+instala_vuelta_arranque() {
+  local u=/etc/systemd/system/bastionado-vuelta-arranque.service t
+  t=$(plantilla bastionado-vuelta-arranque.service PRUEBA "$PRUEBA" COPIAS "$COPIAS")
+  if [ ! -f "$u" ] || [ "$(cat "$u")" != "$t" ]; then
+    guarda "$ORIGINAL" "$u" prueba
+    printf '%s\n' "$t" > "$u.bastionado"
+    chmod 644 "$u.bastionado"
+    mv "$u.bastionado" "$u"
+    systemctl daemon-reload
+  fi
+  systemctl is-enabled --quiet bastionado-vuelta-arranque.service 2>/dev/null ||
+    systemctl enable --quiet bastionado-vuelta-arranque.service ||
+    aviso "no se ha podido activar bastionado-vuelta-arranque.service: si se reinicia antes de confirmar, no vuelve solo (bash $RUN/vuelta.sh)"
 }
 instrucciones_prueba() {
   cat <<EOF
@@ -901,7 +930,7 @@ EOF
     echo "   sudo te pedirá tu contraseña: ya no está la regla NOPASSWD de cloud-init. Si no la acepta, no confirmes."
   fi
   cat <<EOF
-   Si en $MINUTOS_CONFIRMAR minutos no se confirma, vuelve solo a como estaba (${A_PRUEBA[*]}).
+   Si en $MINUTOS_CONFIRMAR minutos no se confirma (o se reinicia antes), vuelve solo a como estaba (${A_PRUEBA[*]}).
    Antes de confirmar, comprueba también la web: https://<servidor>/ desde un puesto de los usuarios.
 EOF
 }
@@ -927,10 +956,10 @@ confirma() {
   fi
   systemctl stop bastionado-vuelta.timer >/dev/null 2>&1 || true
   if [ -f /etc/bastionado/cortafuegos-a-prueba.nft ]; then
-    guarda "$ORIGINAL" /etc/bastionado/cortafuegos.nft
+    guarda "$ORIGINAL" /etc/bastionado/cortafuegos.nft cortafuegos
     mv /etc/bastionado/cortafuegos-a-prueba.nft /etc/bastionado/cortafuegos.nft
     if [ -f /etc/bastionado/guarda-l2-a-prueba.nft ]; then
-      guarda "$ORIGINAL" /etc/bastionado/guarda-l2.nft
+      guarda "$ORIGINAL" /etc/bastionado/guarda-l2.nft cortafuegos
       mv /etc/bastionado/guarda-l2-a-prueba.nft /etc/bastionado/guarda-l2.nft
     fi
     recarga daemon-reload
@@ -1046,6 +1075,7 @@ if [ ${#CAMBIADA[@]} = 0 ]; then
   echo "Nada que cambiar.${AVISOS:+ Avisos: $AVISOS.}"
 elif [ "$MODO" = aplicar ]; then
   echo "Hecho (avisos: $AVISOS). Lo que había antes: $ORIGINAL. Comprobar: bash $AQUI/comprueba_bastionado.sh"
+  echo "Para deshacer solo este --aplicar (o una parte, con --solo): bash $AQUI/deshace_bastionado.sh --carpeta $RUN"
 else
   echo "Cambiaría: ${!CAMBIADA[*]} (avisos: $AVISOS). Para hacerlo: bash $0 --aplicar"
 fi

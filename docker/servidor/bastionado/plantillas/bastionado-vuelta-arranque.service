@@ -1,0 +1,16 @@
+[Unit]
+Description=Bastionado: al arrancar, vuelve lo que estaba a prueba sin confirmar
+# Lo pone aplica_bastionado.sh al dejar algo a prueba (el SSH, el cortafuegos, la regla NOPASSWD de cloud-init
+# quitada). El temporizador que lo deshace si no se confirma (bastionado-vuelta) no sobrevive a un reinicio; la señal
+# de @PRUEBA@ sí: si el servidor se reinicia antes de confirmar, al arrancar se lanza esa misma vuelta atrás, antes que
+# el SSH. Sin la señal no hace nada.
+ConditionPathExists=@PRUEBA@
+Before=ssh.service ssh.socket
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'read -r run _ < @PRUEBA@ && case "$$run" in @COPIAS@/2*) exec /bin/bash "$$run/vuelta.sh" arranque ;; esac; logger -p auth.crit -t bastionado "FALLO: @PRUEBA@ no apunta a una carpeta de @COPIAS@: no se ha vuelto atrás"; exit 1'
+
+[Install]
+WantedBy=multi-user.target

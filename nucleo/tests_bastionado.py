@@ -238,6 +238,75 @@ class Genera(SimpleTestCase):
                                            'packets log prefix "bastionado-salida: " level warn flags skuid')
         self.assertIn('ip daddr @redes_docker meta skuid 0 accept', salida)
 
+    def test_la_red_de_los_contenedores_es_de_docker_para_el_cortafuegos(self):
+        """Que un usuario sin root no llegue a la base por 127.0.0.1 depende de que su red (RED_CONTENEDORES) esté en
+        @redes_docker: va en el conjunto aunque ya esté dentro de DOCKER_REDES (auto-merge las junta)."""
+        nft = self.lee('/etc/bastionado/cortafuegos-a-prueba.nft')
+        self.assertRegex(nft, r'set redes_docker \{[^}]*auto-merge\n\t\telements = \{ 10\.254\.0\.0/16, '
+                              r'10\.254\.255\.0/24, 10\.254\.250\.0/24 \}')
+
+    def test_red_contenedores_fuera_de_docker_redes_no_vale(self):
+        """Con DOCKER_REDES cambiada (para no chocar con la red de la organización) y RED_CONTENEDORES como venía, la
+        base quedaba fuera de @redes_docker y cualquier usuario del servidor llegaba a ella por 127.0.0.1, sin ningún
+        aviso: ahora para antes de generar nada."""
+        ejemplo = EJEMPLO.read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as d:
+            for redes, bien in (('172.30.0.0/16', False), ('10.254.250.0/25', False), ('10.254.250.0/24', True),
+                                ('172.30.0.0/16 10.254.0.0/16', True)):
+                with self.subTest(redes):
+                    conf = Path(d, 'bastionado.conf')
+                    conf.write_text(re.sub(r'(?m)^DOCKER_REDES=.*$', f'DOCKER_REDES="{redes}"', ejemplo), encoding='utf-8')
+                    r = subprocess.run(['bash', str(BASTIONADO / 'aplica_bastionado.sh'), '--genera', str(Path(d, 'gen'))],
+                                       capture_output=True, text=True, env={**os.environ, 'BASTIONADO_CONF': str(conf)})
+                    if bien:
+                        self.assertEqual(r.returncode, 0, r.stderr)
+                    else:
+                        self.assertNotEqual(r.returncode, 0)
+                        self.assertIn('RED_CONTENEDORES (10.254.250.0/24) tiene que estar dentro de DOCKER_REDES', r.stderr)
+
+    def test_lo_que_esta_a_prueba_vuelve_tambien_si_se_reinicia(self):
+        """La señal de que hay algo a prueba estaba en /run (tmpfs) y el temporizador de la vuelta atrás es de
+        systemd-run (transitorio): un reinicio antes de confirmar dejaba el SSH nuevo y el sudoers sin la regla como si
+        se hubieran confirmado. Ahora la señal está en disco y una unidad fija lanza la misma vuelta atrás al arrancar,
+        antes que el SSH. Aquí se simula el arranque con la señal puesta: su ExecStart, con rutas de prueba."""
+        comun = (BASTIONADO / 'comun.sh').read_text(encoding='utf-8')
+        self.assertIn('\nPRUEBA=/var/lib/bastionado/a-prueba\n', comun)
+        for script in ('aplica_bastionado.sh', 'comprueba_bastionado.sh', 'deshace_bastionado.sh'):
+            self.assertNotIn('/run/bastionado', (BASTIONADO / script).read_text(encoding='utf-8'), script)
+        unidad = (BASTIONADO / 'plantillas' / 'bastionado-vuelta-arranque.service').read_text(encoding='utf-8')
+        for linea in ('ConditionPathExists=@PRUEBA@', 'Before=ssh.service ssh.socket', 'Type=oneshot',
+                      'WantedBy=multi-user.target'):
+            self.assertRegex(unidad, rf'(?m)^{re.escape(linea)}$')
+        aplica = (BASTIONADO / 'aplica_bastionado.sh').read_text(encoding='utf-8')
+        vuelta = aplica.split('programa_vuelta() {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('instala_vuelta_arranque', vuelta)
+        self.assertIn('echo "rm -f $PRUEBA"', vuelta)
+        self.assertIn('systemctl enable --quiet bastionado-vuelta-arranque.service',
+                      aplica.split('instala_vuelta_arranque() {', 1)[1].split('\n}\n', 1)[0])
+        # deshace_bastionado.sh la quita (la guarda «original» como nueva) y la desactiva
+        self.assertIn('recarga disable bastionado-vuelta-arranque.service',
+                      (BASTIONADO / 'deshace_bastionado.sh').read_text(encoding='utf-8'))
+        orden = re.search(r'(?m)^ExecStart=/bin/sh -c (.*)$', unidad)[1]
+        with tempfile.TemporaryDirectory() as d:
+            copias, senal = Path(d, 'copias'), Path(d, 'a-prueba')
+            run = copias / '20261124-101500'
+            run.mkdir(parents=True)
+            hecho = Path(d, 'hecho')
+            (run / 'vuelta.sh').write_text(f'echo "$1" > {hecho}\nrm -f {senal}\n')
+            senal.write_text(f'{run} 1795535210\n')
+            codigo = orden.replace('@PRUEBA@', str(senal)).replace('@COPIAS@', str(copias)).replace('$$', '$')
+            r = subprocess.run(['sh', '-c', f"logger() {{ echo \"logger $*\"; }}; eval {codigo}"], capture_output=True,
+                               text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(hecho.read_text().strip(), 'arranque')
+            self.assertFalse(senal.exists())
+            # una señal que no apunta a una carpeta de las copias: no se lanza nada, y se apunta como FALLO
+            senal.write_text(f'{d} 1795535210\n')
+            r = subprocess.run(['sh', '-c', f"logger() {{ echo \"logger $*\"; }}; eval {codigo}"], capture_output=True,
+                               text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn('FALLO', r.stdout)
+
     def test_cloud_init_no_vuelve_a_poner_la_regla_ni_rehace_las_claves(self):
         """En un servidor de nube, cloud-init vuelve a crear la regla NOPASSWD y borra y rehace las claves SSH del
         servidor si cambia la instancia. Lo que pone la parte sudo en /etc/cloud/cloud.cfg.d (comprobado con
@@ -338,6 +407,108 @@ class Ayudas(SimpleTestCase):
                                f'done; cuentas_nopasswd {d}/90-cloud-init-users')
         self.assertEqual(salida.splitlines(), [f'{d}/90-cloud-init-users', f'{d}/91-cloud-init-mas',
                                                '90-cloud-init-users: solo', '91-cloud-init-mas: más', 'admin1'])
+
+    def test_sudo_sin_contrasena_segun_sudo(self):
+        """Lo que dice «sudo -l -U» de cada administrador y cada cuenta con shell, no solo la palabra NOPASSWD en
+        /etc/sudoers.d: «Defaults:cuenta !authenticate» (o una regla de un @include de fuera) también es sudo sin
+        contraseña, y comprueba_bastionado.sh decía «sudo siempre con contraseña»."""
+        salida = self.bash(r'''
+getent() {
+  case "$1" in
+    group) echo 'sudo:x:27:admin1,admin2' ;;
+    passwd) printf 'root:x:0:0::/root:/bin/bash\nadmin1:x:1000:1000::/home/admin1:/bin/bash\n'
+            printf 'admin2:x:1001:1001::/home/admin2:/bin/bash\nweb:x:1002:1002::/home/web:/bin/sh\n'
+            printf 'copias:x:999:999::/var/lib/copias:/usr/sbin/nologin\n' ;;
+  esac
+}
+sudo() {
+  [ "$1 $2 $3" = "-n -l -U" ] || return 1
+  case "$4" in
+    admin1) printf 'Matching Defaults entries for admin1 on srv:\n    env_reset, use_pty, !authenticate\n\n'
+            printf 'User admin1 may run the following commands on srv:\n    (ALL : ALL) ALL\n' ;;
+    admin2) printf 'Matching Defaults entries for admin2 on srv:\n    env_reset, use_pty\n\n'
+            printf 'User admin2 may run the following commands on srv:\n    (ALL : ALL) ALL\n' ;;
+    web) printf 'User web may run the following commands on srv:\n    (root) NOPASSWD: /usr/local/sbin/x\n' ;;
+    copias) printf 'User copias may run the following commands on srv:\n    (ALL) NOPASSWD: ALL\n' ;;
+    *) printf 'User %s is not allowed to run sudo on srv.\n' "$4" ;;
+  esac
+}
+GRUPO_ADMIN=sudo
+sudo_sin_contrasena''')
+        # copias no tiene shell (no entra nadie con ella) y root no cuenta
+        self.assertEqual(salida.splitlines(), ['admin1: !authenticate', 'web: NOPASSWD'])
+        comprueba = (BASTIONADO / 'comprueba_bastionado.sh').read_text(encoding='utf-8')
+        self.assertIn('sin_contrasena=$(sudo_sin_contrasena)', comprueba)
+        self.assertIn('NOPASSWD|!authenticate', comprueba)
+        self.assertIn('sudo_sin_contrasena |', (BASTIONADO / 'aplica_bastionado.sh').read_text(encoding='utf-8'))
+
+    def test_la_vuelta_atras_de_una_parte_fichero_a_fichero(self):
+        """El paso 9 (--solo ssh,cortafuegos) guarda en la misma carpeta los ficheros del SSH y las unidades del
+        cortafuegos. La vuelta atrás de la guía copiaba la carpeta entera: deshacer «solo el SSH» borraba también las
+        unidades (y al reiniciar, sin cortafuegos, Docker no arrancaba) y dejaba las carpetas de encima con los
+        permisos de las copias (755). Ahora guarda apunta de qué parte es cada fichero y deshace_bastionado.sh
+        --carpeta R --solo ssh devuelve solo esos, uno a uno."""
+        with tempfile.TemporaryDirectory() as d:
+            raiz, r = Path(d, 'raiz'), Path(d, 'copias', '20261124-101500')
+            sshd, aviso = raiz / 'etc/ssh/sshd_config.d/01-bastionado.conf', raiz / 'etc/ssh/bastionado-aviso.txt'
+            unidad = raiz / 'etc/systemd/system/bastionado-cortafuegos.service'
+            auditd = raiz / 'etc/audit/plugins.d/syslog.conf'
+            for f in (sshd.parent, unidad.parent, auditd.parent):
+                f.mkdir(parents=True)
+            (raiz / 'etc/audit').chmod(0o750)
+            auditd.parent.chmod(0o750)
+            aviso.write_text('aviso de antes\n')
+            auditd.write_text('active = no\n')
+            r.mkdir(parents=True)
+            # lo que hace instala: guarda (lo de antes, con su parte) y pone lo nuevo
+            salida = self.bash(f'''
+for e in "ssh {sshd}" "ssh {aviso}" "cortafuegos {unidad}" "auditd {auditd}"; do
+  read -r p f <<<"$e"
+  guarda {r} "$f" "$p"
+  echo nuevo > "$f"
+done
+guarda {r} {sshd} ssh                      # una segunda vez no cambia nada
+echo "== ssh"; ficheros_de_carpeta {r} ssh
+echo "== todo"; ficheros_de_carpeta {r}
+echo "== ninguna"; ficheros_de_carpeta {r} aide
+ficheros_de_carpeta {r} ssh | while read -r t f; do devuelve {r} "$f"; done
+ficheros_de_carpeta {r} auditd | while read -r t f; do devuelve {r} "$f"; done
+''')
+            self.assertEqual(salida.split('== ninguna')[0].splitlines(), [
+                '== ssh', f'~ {aviso}', f'- {sshd}',
+                '== todo', f'~ {auditd}', f'~ {aviso}', f'- {sshd}', f'- {unidad}'])
+            self.assertEqual(salida.split('== ninguna')[1].strip(), '')
+            self.assertFalse(sshd.exists())
+            self.assertEqual(aviso.read_text(), 'aviso de antes\n')
+            self.assertEqual(unidad.read_text(), 'nuevo\n')           # el cortafuegos sigue
+            self.assertEqual(auditd.read_text(), 'active = no\n')
+            self.assertEqual(oct((raiz / 'etc/audit').stat().st_mode & 0o777), '0o750')
+            self.assertEqual(oct(auditd.parent.stat().st_mode & 0o777), '0o750')
+            self.assertEqual(Path(r, 'partes.txt').read_text().splitlines(),
+                             [f'ssh {sshd}', f'ssh {aviso}', f'cortafuegos {unidad}', f'auditd {auditd}'])
+        deshace = (BASTIONADO / 'deshace_bastionado.sh').read_text(encoding='utf-8')
+        # si la carpeta trajo el cortafuegos, se quita entero (y antes, que Docker no dependa de él)
+        self.assertIn("- /etc/systemd/system/bastionado-cortafuegos.service", deshace)
+        self.assertIn('quita_cortafuegos', deshace.split('if [ -n "$CARPETA" ]; then\n  # el cortafuegos', 1)[1])
+        guia = GUIA.read_text(encoding='utf-8')
+        self.assertNotIn('cp -a $R/ficheros/. /', guia)
+        self.assertNotIn('tail -1\')', guia)
+        self.assertIn('deshace_bastionado.sh --carpeta $R --solo ssh --aplicar', guia)
+
+    def test_las_copias_sin_cifrar_tambien_las_ocultas(self):
+        """comprueba_bastionado.sh da FALLO por todo lo que no es .gpg en /root/backups: dejaba fuera cualquier nombre
+        con punto delante (para no contar el .bloqueo de copia_bd.sh), y una copia en claro oculta no salía."""
+        comprueba = (BASTIONADO / 'comprueba_bastionado.sh').read_text(encoding='utf-8')
+        orden = re.search(r'(?m)^claras=\$\((find /root/backups .*)\)$', comprueba)[1]
+        self.assertIn('"$DIR/.bloqueo"', (RAIZ / 'docker' / 'servidor' / 'copia_bd.sh').read_text(encoding='utf-8'))
+        with tempfile.TemporaryDirectory() as d:
+            diarias = Path(d, 'inventario_diarias')
+            diarias.mkdir()
+            for nombre in ('.bloqueo', 'inventario_20261124_0300.dump.gpg', 'inventario_20261124_0400.dump.gpg.parcial',
+                           '.inventario.sql', 'otra.tgz'):
+                (diarias / nombre).write_text('x')
+            salida = self.bash(orden.replace('/root/backups', d))
+        self.assertEqual(sorted(Path(f).name for f in salida.split()), ['.inventario.sql', 'otra.tgz'])
 
     def test_lo_que_manda_el_hipervisor_a_cloud_init(self):
         """Los nombres de las claves que pueden deshacer lo de /etc/cloud/cloud.cfg.d (van por delante), sin sus

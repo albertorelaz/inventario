@@ -6,6 +6,9 @@ AVISOS=0
 aviso() { echo "   AVISO: $*"; AVISOS=$((AVISOS + 1)); }
 titulo() { echo; echo "== $*"; }
 hay() { command -v "$1" >/dev/null 2>&1; }
+# La señal de que hay algo a prueba sin confirmar («CARPETA_DEL_APLICAR SEGUNDOS»), en disco: si el servidor se reinicia
+# antes de confirmar, bastionado-vuelta-arranque.service la ve y lanza la vuelta atrás (el temporizador no sobrevive)
+PRUEBA=/var/lib/bastionado/a-prueba
 con_systemd() { [ -d /run/systemd/system ]; }
 instalado() { [ "$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null)" = "install ok installed" ]; }
 # La IP desde la que se ha entrado por SSH. sudo no pasa SSH_CONNECTION (env_reset): se busca en el entorno con el que
@@ -115,6 +118,12 @@ carga_conf() {
   es_red "$RED_CONTENEDORES" && [[ $RED_CONTENEDORES =~ ^([0-9]+\.[0-9]+\.[0-9]+)\.0/24$ ]] ||
     falla "RED_CONTENEDORES: una red /24 (10.254.250.0/24)"
   BASE_CONTENEDORES=${BASH_REMATCH[1]}
+  # dentro de una de DOCKER_REDES, como dice el ejemplo: la base (en esa red) es de Docker para todo el bastionado
+  local dentro=no
+  for v in $DOCKER_REDES; do
+    if en_red "$BASE_CONTENEDORES.0" "$v" && en_red "$BASE_CONTENEDORES.255" "$v"; then dentro=si; fi
+  done
+  [ "$dentro" = si ] || falla "RED_CONTENEDORES ($RED_CONTENEDORES) tiene que estar dentro de DOCKER_REDES ($DOCKER_REDES): si se cambia una, la otra también"
   for v in MEMORIA_DB MEMORIA_WEB MEMORIA_DESCUBRIMIENTO MEMORIA_PROXY; do
     [[ ${!v} =~ ^[0-9]+[mg]$ ]] || falla "$v: un número con m o g (512m, 2g)"
   done
@@ -222,6 +231,58 @@ cloud_init_del_hipervisor() {   # cloud_init_del_hipervisor [CARPETA de la insta
     claves=$(grep -oE '^(user|users|password|chpasswd|ssh_deletekeys):' "$f" | tr -d : | sort -u | paste -sd ' ' -) ||
       true
     [ -z "$claves" ] || echo "${f##*/}: $claves"
+  done
+}
+
+# Las cuentas a las que sudo no les pide la contraseña, según el propio sudo («sudo -l -U»), no según los ficheros: así
+# también «Defaults !authenticate», «Defaults:cuenta !authenticate» y lo que viene de un @include de fuera de
+# /etc/sudoers.d. Las de GRUPO_ADMIN y las que tienen shell de entrada, sin root: «cuenta: NOPASSWD !authenticate» (lo
+# que sale), una por línea. Como root
+sudo_sin_contrasena() {
+  local u l
+  { miembros_admin; getent passwd | awk -F: '$1 != "root" && $7 !~ /(nologin|false|sync|shutdown|halt)$/ {print $1}'; } |
+    sort -u | while read -r u; do
+      [ -n "$u" ] || continue
+      l=$(sudo -n -l -U "$u" 2>/dev/null | grep -oE 'NOPASSWD|!authenticate' | sort -u | paste -sd ' ' -) || l=""
+      [ -z "$l" ] || echo "$u: $l"
+    done
+}
+
+# ------------------------------------------------------------------- lo que guarda cada --aplicar y su vuelta atrás
+# Cada --aplicar guarda en su carpeta (/var/backups/bastionado/AAAAMMDD-HHMMSS, y la primera vez en .../original) lo
+# que había: los ficheros en CARPETA/ficheros/RUTA, los que no había en CARPETA/nuevos.txt y de qué parte es cada uno
+# en CARPETA/partes.txt («parte RUTA»). Con eso deshace_bastionado.sh --carpeta deshace solo una parte (--solo ssh) y
+# fichero a fichero (sin tocar los permisos de las carpetas de encima)
+guarda() {   # guarda CARPETA FICHERO [PARTE]: lo que había (o que no había nada), una sola vez por carpeta
+  [ ! -e "$1/ficheros$2" ] || return 0
+  ! grep -qxF "$2" "$1/nuevos.txt" 2>/dev/null || return 0
+  if [ -e "$2" ]; then
+    mkdir -p "$1/ficheros$(dirname "$2")"
+    cp -a "$2" "$1/ficheros$2"
+  else
+    echo "$2" >> "$1/nuevos.txt"
+  fi
+  [ -z "${3:-}" ] || echo "$3 $2" >> "$1/partes.txt"
+}
+devuelve() {   # devuelve CARPETA FICHERO: lo deja como lo guardó guarda
+  if [ -e "$1/ficheros$2" ] || [ -L "$1/ficheros$2" ]; then cp -a "$1/ficheros$2" "$2"
+  elif grep -qxF "$2" "$1/nuevos.txt" 2>/dev/null; then rm -f "$2"; fi
+}
+# Lo que guardó un --aplicar, de las partes que se piden (todas si no se dice ninguna): «~ RUTA» si había un fichero
+# (vuelve ese) y «- RUTA» si no había (se quita), uno por línea. Con partes y sin partes.txt (una carpeta de antes de
+# apuntarlas), nada
+ficheros_de_carpeta() {   # ficheros_de_carpeta CARPETA [PARTE,PARTE...]
+  local r=$1 solo=${2:-} t f p
+  [ -z "$solo" ] || [ -f "$r/partes.txt" ] || return 0
+  {
+    if [ -d "$r/ficheros" ]; then find "$r/ficheros" \( -type f -o -type l \) -printf '~ /%P\n'; fi
+    if [ -f "$r/nuevos.txt" ]; then sed 's/^/- /' "$r/nuevos.txt"; fi
+  } | sort -k2 -u | while read -r t f; do
+    if [ -n "$solo" ]; then
+      p=$(awk -v f="$f" '$2 == f {print $1; exit}' "$r/partes.txt")
+      [[ -n $p && ",$solo," == *",$p,"* ]] || continue
+    fi
+    echo "$t $f"
   done
 }
 
