@@ -17,6 +17,8 @@ from pathlib import Path
 from django.conf import settings
 from django.test import SimpleTestCase
 
+from .tests_servidor import ancla, servicios
+
 RAIZ = Path(settings.BASE_DIR)
 BASTIONADO = RAIZ / 'docker' / 'servidor' / 'bastionado'
 EJEMPLO = BASTIONADO / 'bastionado.conf.ejemplo'
@@ -28,6 +30,18 @@ PERMITIDAS = [ipaddress.ip_network(r) for r in ('192.0.2.0/24', '198.51.100.0/24
                                                 '127.0.0.0/8', '0.0.0.0/32')]
 PRUEBAS_INTERNET = {'1.1.1.1', '8.8.8.8', '9.9.9.9'}
 IPV4 = re.compile(r'(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,2})?(?![\d.])')
+# una lista en una línea de un servicio de compose: «clave: [a, b]» o «clave: !reset []»
+LISTA = re.compile(r'^([a-z_]+): (?:(![a-z]+) )?\[(.*)\]$')
+
+
+def listas(lineas):
+    """{clave: (etiqueta, [elementos])} de las listas de una línea entre las líneas de un servicio."""
+    salida = {}
+    for linea in lineas:
+        if m := LISTA.match(linea):
+            elementos = [e.strip().strip('"\'') for e in m[3].split(',') if e.strip()]
+            salida[m[1]] = (m[2], elementos)
+    return salida
 
 
 def direcciones(texto):
@@ -151,13 +165,101 @@ class Genera(SimpleTestCase):
 
     def test_la_base_sin_ningun_permiso(self):
         """compose.yaml le da a la base los permisos de su arranque como root (cap_add); docker compose suma los del
-        override, así que con el usuario 999 los quita con !reset: CapBnd 0."""
+        override, así que con el usuario 999 los quita con !reset: CapBnd 0. cap_drop: [ALL] y no-new-privileges ya
+        los pone compose.yaml: el override no los repite (abajo)."""
         override = self.lee('/srv/inventario/compose.override.yaml')
         db = override.split('\n  db:\n', 1)[1].split('\n  web:\n', 1)[0]
-        self.assertIn('    cap_drop: [ALL]\n', db)
         self.assertIn('    cap_add: !reset []\n', db)
-        self.assertIn('cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]',
-                      (RAIZ / 'docker' / 'servidor' / 'compose.yaml').read_text(encoding='utf-8'))
+        self.assertNotIn('cap_drop', db)
+        self.assertNotIn('security_opt', db)
+        base = servicios((RAIZ / 'docker' / 'servidor' / 'compose.yaml').read_text(encoding='utf-8'))['db']
+        for linea in ('cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]', 'cap_drop: [ALL]',
+                      'security_opt: ["no-new-privileges:true"]'):
+            self.assertIn(linea, base)
+
+    def test_el_override_no_repite_nada_de_compose_yaml(self):
+        """Docker Compose suma las listas de compose.yaml y del override (security_opt, cap_drop, tmpfs...) y el de
+        Debian 13 (2.26, el del servidor) no deja que se repita nada en ellas: «services.db.security_opt array
+        items[0,1] must be unique» y aplica_bastionado.sh se paraba en la parte compose, con Docker ya reiniciado. Las
+        más nuevas no lo ven (quitan las repetidas), así que se mira aquí: las listas de una línea de cada servicio,
+        con las de su ancla (x-app, x-proxy). Las que llevan !reset u !override sustituyen a las de compose.yaml, y
+        command y test (el del healthcheck) se sustituyen siempre."""
+        compose = (RAIZ / 'docker' / 'servidor' / 'compose.yaml').read_text(encoding='utf-8')
+        base = servicios(compose)
+        for nombre, lineas in servicios(self.lee('/srv/inventario/compose.override.yaml')).items():
+            de_compose = list(base[nombre])
+            for nombre_ancla in ('app', 'proxy'):
+                if f'<<: *{nombre_ancla}' in de_compose:
+                    de_compose += ancla(compose, nombre_ancla)
+            antes = listas(de_compose)
+            for clave, (etiqueta, elementos) in listas(lineas).items():
+                if clave in ('command', 'entrypoint', 'test'):
+                    continue
+                with self.subTest(servicio=nombre, clave=clave):
+                    self.assertEqual(len(elementos), len(set(elementos)))
+                    if etiqueta in ('!reset', '!override'):
+                        continue
+                    self.assertEqual(sorted(set(elementos) & set(antes.get(clave, (None, []))[1])), [])
+
+    def test_el_override_se_comprueba_antes_de_cambiar_nada(self):
+        """aplica_bastionado.sh pasa el override nuevo por docker compose config (con el compose.yaml y el .env de la
+        instalación) antes de la primera parte: si no lo acepta, para sin haber reiniciado Docker (antes se veía
+        después, con los contenedores ya creados otra vez sin el override)."""
+        aplica = (BASTIONADO / 'aplica_bastionado.sh').read_text(encoding='utf-8')
+        principal = aplica.split('\nif [ "$MODO" = genera ]; then\n', 1)[1]
+        self.assertLess(principal.index('comprueba_override'), principal.index('for parte in $PARTES'))
+        funcion = aplica.split('comprueba_override() {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('docker compose -f compose.yaml -f "$GEN$INVENTARIO_DIR/compose.override.yaml"', funcion)
+        self.assertIn('config -q', funcion)
+        self.assertIn('falla "docker compose no acepta el compose.override.yaml nuevo (no se ha cambiado nada)', funcion)
+
+    def test_sin_root_no_se_llega_a_los_contenedores_tampoco_por_127(self):
+        """Con «userland-proxy: false», lo que va a la base en 127.0.0.1:PUERTO_BD lo lleva Docker al contenedor con un
+        DNAT en la salida, y el paquete sigue con «oif lo»: la regla que tira lo que va a las redes de Docker de otro
+        usuario que root tiene que ir antes de «oif "lo" accept» (si no, cualquier cuenta del servidor llegaba a
+        PostgreSQL). Probado en un Debian 13 con su Docker: docs/bastionado.md, «Cómo se ha probado»."""
+        nft = self.lee('/etc/bastionado/cortafuegos-a-prueba.nft')
+        salida = [linea.strip() for linea in nft.split('chain salida {', 1)[1].split('\n\t}', 1)[0].splitlines()
+                  if linea.strip() and not linea.strip().startswith('#')]
+        tira = salida.index('ip daddr @redes_docker meta skuid != 0 drop')
+        self.assertLess(tira, salida.index('oif "lo" accept'))
+        self.assertLess(tira, salida.index('ct state established,related accept'))
+        # antes, se apunta (con el usuario)
+        self.assertEqual(salida[tira - 1], 'ip daddr @redes_docker meta skuid != 0 limit rate 10/minute burst 20 '
+                                           'packets log prefix "bastionado-salida: " level warn flags skuid')
+        self.assertIn('ip daddr @redes_docker meta skuid 0 accept', salida)
+
+    def test_cloud_init_no_vuelve_a_poner_la_regla_ni_rehace_las_claves(self):
+        """En un servidor de nube, cloud-init vuelve a crear la regla NOPASSWD y borra y rehace las claves SSH del
+        servidor si cambia la instancia. Lo que pone la parte sudo en /etc/cloud/cloud.cfg.d (comprobado con
+        cloud-init 25.1.4, el de Debian 13: con él, «cloud-init single» de users_groups y ssh no cambia nada)."""
+        cfg = self.lee('/etc/cloud/cloud.cfg.d/99-bastionado.cfg')
+        self.assertRegex(cfg, r'(?m)^users: \[\]$')
+        self.assertRegex(cfg, r'(?m)^ssh_deletekeys: false$')
+        # «ssh_genkeytypes: []» no lo acepta el esquema de cloud-init («[] is too short»)
+        self.assertNotIn('ssh_genkeytypes', cfg)
+        self.assertRegex(self.resultado.stdout, r'(?m)^   sudo +/etc/cloud/cloud.cfg.d/99-bastionado.cfg \(644\)$')
+
+    def test_la_regla_nopasswd_se_quita_a_prueba(self):
+        """La regla de cloud-init se quita al final del --aplicar (después del SSH y el cortafuegos, que pueden tardar)
+        y queda a prueba: si no se confirma (con sudo, que ya pide la contraseña) desde una sesión nueva, la vuelta
+        atrás la pone otra vez. Solo si cada cuenta suya está en GRUPO_ADMIN y tiene contraseña."""
+        aplica = (BASTIONADO / 'aplica_bastionado.sh').read_text(encoding='utf-8')
+        principal = aplica.split('\nif [ "$MODO" = genera ]; then\n', 1)[1]
+        self.assertLess(principal.index('for parte in $PARTES'), principal.index('retira_nopasswd'))
+        self.assertLess(principal.index('retira_nopasswd'), principal.index('instrucciones_prueba'))
+        retira = aplica.split('retira_nopasswd() {', 1)[1].split('\n}\n', 1)[0]
+        for orden in ('guarda "$ORIGINAL" "$f"', 'guarda "$RUN" "$f"', 'visudo -cq', 'A_PRUEBA+=(sudo)',
+                      'programa_vuelta'):
+            self.assertIn(orden, retira)
+        quita = aplica.split('nopasswd_que_se_quita() {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('miembros_admin | grep -x "$u" >/dev/null', quita)
+        self.assertIn('"$(estado_contrasena "$u")" != P', quita)
+        self.assertIn('sudo passwd $u', quita)
+        vuelta = aplica.split('programa_vuelta() {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('echo "cp -a \'$RUN/ficheros$f\' \'$f\'"', vuelta)
+        instrucciones = aplica.split('instrucciones_prueba() {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('ssh -o ControlMaster=no -o ControlPath=none', instrucciones)
 
     @unittest.skipUnless(shutil.which('docker') and subprocess.run(['docker', 'compose', 'version'],
                                                                     capture_output=True, check=False).returncode == 0,
@@ -200,6 +302,43 @@ class Ayudas(SimpleTestCase):
         self.assertEqual(r.stdout.strip(), '192.0.2.20', r.stderr)
         sin_sesion = {k: v for k, v in os.environ.items() if k != 'SSH_CONNECTION'}
         self.assertEqual(self.bash('cliente_ssh', sin_sesion).strip(), '')
+
+    def test_los_rangos_de_puertos_que_junta_docker(self):
+        """docker ps enseña «0.0.0.0:8443-8444->8443-8444/tcp» si un contenedor publica dos puertos seguidos (la
+        redirección): comprueba_bastionado.sh tomaba «8443-8444» por un puerto y daba un FALLO que no era."""
+        salida = self.bash('for p in 8443-8444 443 8443-8445 80-80 x 9-8 99999; do '
+                           'if todos_en_puertos "$p" "80 443 8443 8444"; then echo "$p si"; else echo "$p no"; fi; done')
+        self.assertEqual(salida.splitlines(),
+                         ['8443-8444 si', '443 si', '8443-8445 no', '80-80 si', 'x no', '9-8 no', '99999 no'])
+        self.assertIn('elif todos_en_puertos "$puerto" "$esperados"; then',
+                      (BASTIONADO / 'comprueba_bastionado.sh').read_text(encoding='utf-8'))
+
+    def test_la_regla_nopasswd_de_cloud_init(self):
+        """Solo los ficheros de cloud-init con nada más que sus reglas «cuenta ALL=(ALL) NOPASSWD:ALL»: otro NOPASSWD
+        lo ha puesto alguien a propósito (se avisa, no se quita), y un #include no es un comentario."""
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, '90-cloud-init-users').write_text(
+                '# Created by cloud-init v. 25.1.4 on Thu, 12 Nov 2026 09:14:02 +0000\n\n# User rules for admin1\n'
+                'admin1 ALL=(ALL) NOPASSWD:ALL\n')
+            Path(d, '50-copias').write_text('copias ALL=(root) NOPASSWD: /usr/local/sbin/copia\n')
+            Path(d, '91-cloud-init-mas').write_text('# Created by cloud-init\nadmin2 ALL=(ALL) NOPASSWD:ALL\n'
+                                                    '#includedir /etc/otro\n')
+            Path(d, 'README').write_text('# sin reglas\n')
+            salida = self.bash(f'nopasswd_cloud_init {d}; for f in 90-cloud-init-users 91-cloud-init-mas; do '
+                               f'if solo_reglas_cloud_init "{d}/$f"; then echo "$f: solo"; else echo "$f: más"; fi; '
+                               f'done; cuentas_nopasswd {d}/90-cloud-init-users')
+        self.assertEqual(salida.splitlines(), [f'{d}/90-cloud-init-users', f'{d}/91-cloud-init-mas',
+                                               '90-cloud-init-users: solo', '91-cloud-init-mas: más', 'admin1'])
+
+    def test_lo_que_manda_el_hipervisor_a_cloud_init(self):
+        """Los nombres de las claves que pueden deshacer lo de /etc/cloud/cloud.cfg.d (van por delante), sin sus
+        valores: se puede enseñar."""
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, 'cloud-config.txt').write_text('#cloud-config\nusers:\n  - default\nchpasswd:\n  list: |\n'
+                                                   '    admin1:valor-que-no-sale\nruncmd: []\n')
+            Path(d, 'vendor-cloud-config.txt').write_text('#cloud-config\npackage_update: true\n')
+            salida = self.bash(f'cloud_init_del_hipervisor {d}')
+        self.assertEqual(salida.splitlines(), ['cloud-config.txt: chpasswd users'])
 
     def test_limpia_redes_viejas_sin_config_networks(self):
         """Las redes declaradas salen de «docker compose config» (el Compose de Debian no tiene --networks): se quita

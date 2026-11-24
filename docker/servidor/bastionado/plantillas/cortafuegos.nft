@@ -45,12 +45,17 @@ table inet bastionado {
 
 	chain salida {
 		type filter hook output priority filter - 10; policy drop;
+		# a los contenedores, solo root (Docker y el descubrimiento, que llega a la base publicada en 127.0.0.1 por aquí,
+		# después del DNAT de Docker): otro usuario del servidor no llega a la base ni a la web sin pasar por el proxy.
+		# Antes que «oif "lo" accept»: con «userland-proxy: false», lo que va a 127.0.0.1:PUERTO_BD lo lleva Docker al
+		# contenedor con un DNAT en la salida y el paquete sigue con «oif lo» (el núcleo fija la salida antes del DNAT).
+		# Lo que no tiene proceso (lo que contesta el núcleo) no tiene usuario y no lo para
+		ip daddr @redes_docker meta skuid != 0 limit rate 10/minute burst 20 packets log prefix "bastionado-salida: " level warn flags skuid
+		ip daddr @redes_docker meta skuid != 0 drop
 		oif "lo" accept
 		ct state established,related accept
 		ct state invalid counter drop
 		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } ip6 hoplimit 255 ip6 daddr { fe80::/10, ff02::/16 } accept
-		# a los contenedores, solo root (Docker y el descubrimiento, que llega a la base publicada en 127.0.0.1 por aquí,
-		# después del DNAT de Docker): otro usuario del servidor no llega a la base ni a la web sin pasar por el proxy
 		ip daddr @redes_docker meta skuid 0 accept
 		oifname "br-*" meta skuid 0 accept
 		oifname "docker0" meta skuid 0 accept

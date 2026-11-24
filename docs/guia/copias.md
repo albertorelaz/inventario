@@ -11,7 +11,7 @@ con copiarla. Las copias van cifradas: solo se abren con la clave privada de las
 - La cifra según sale: en el disco no queda nada sin cifrar, ni a medias. Si la copia falla o sale vacía, termina con
   error y no deja nada. Si no hay clave, no copia y dice qué hacer.
 - Las deja en `/root/backups/inventario_diarias`, una carpeta que solo ve root, con el nombre
-  `inventario_<fecha>_<hora>.dump.gpg`. Guarda 30 días: borra las de más de 30 días.
+  `inventario_<fecha>_<hora>.dump.gpg` y solo para root (600). Guarda 30 días: borra las de más de 30 días.
 - `actualizar.sh` hace otra antes de cada actualización, en `/root/backups`
   (`inventario_antes_actualizar_<fecha>.dump.gpg`). Esas no se borran solas: bórralas tú cuando ya no hagan falta.
 - La web hace otra antes de **sobrescribir** el inventario con un Excel (Importar → Sobrescribir, o
@@ -145,6 +145,10 @@ mv /root/.inventario-copias /root/.inventario-copias-perdida
 bash /srv/inventario/clave_copias.sh
 systemctl start inventario-copia.service
 ```
+
+(Si queda en marcha un agente de gpg del llavero de antes, `clave_copias.sh` lo para antes de crear la clave: si no,
+la clave nueva iría a ese agente, que no tiene dónde guardarla, y fallaría con «agent_genkey failed: No such file or
+directory». Al acabar, tampoco deja ninguno en marcha.)
 
 `clave_copias.sh` deja también la pública nueva en `/srv/inventario/clave-copias`, así que la web cifra ya con ella
 (si hay otra instalación en el servidor, lanza también el `clave_copias.sh` de su carpeta). Guarda fuera la clave

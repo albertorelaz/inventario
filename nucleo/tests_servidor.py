@@ -205,9 +205,22 @@ class Compose(SimpleTestCase):
         self.assertEqual(sorted((en_ejemplo | en_compose) - tabla), [])
         # la clave de cifrado va vacía (la pone actualizar.sh); una segunda instalación, con otro proyecto
         self.assertRegex(ejemplo, r'(?m)^INVENTARIO_CLAVE_CIFRADO=$')
+        # IP_SERVICIO, vacía pero puesta (abajo)
+        self.assertRegex(ejemplo, r'(?m)^IP_SERVICIO=$')
         self.assertRegex(ejemplo, r'(?m)^#\s+COMPOSE_PROJECT_NAME=\S+$')
         for texto in ('redireccion', 'PUERTO_REDIRECCION_1', 'PUERTO_REDIRECCION_2', 'sin descubrimiento ni redireccion'):
             self.assertIn(texto, ejemplo)
+
+    def test_compose_no_avisa_de_variables_sin_poner(self):
+        """Las variables que compose.yaml usa sin valor de serie (${X} o ${X:+...}) van en env.ejemplo sin comentar,
+        aunque sea vacías: si no están en el .env, Docker Compose avisa en cada orden («The "IP_SERVICIO" variable is
+        not set. Defaulting to a blank string.», cuatro veces con el 2.26 de Debian), también en actualizar.sh."""
+        ejemplo = (SERVIDOR / 'env.ejemplo').read_text(encoding='utf-8')
+        sin_valor = set(re.findall(r'\$\{([A-Z][A-Z0-9_]*)(?:\}|:\+)', self.compose))
+        self.assertIn('IP_SERVICIO', sin_valor)
+        for variable in sorted(sin_valor):
+            with self.subTest(variable):
+                self.assertRegex(ejemplo, rf'(?m)^{variable}=')
 
     def test_la_zona_horaria_es_la_del_env(self):
         """Ningún servicio lleva una zona horaria fija: la web y el descubrimiento leen TZ del .env (env_file), y la
@@ -248,6 +261,14 @@ class Imagen(SimpleTestCase):
 
 
 class Scripts(SimpleTestCase):
+    def test_las_copias_solo_para_root(self):
+        """Las .dump.gpg diarias salían con 644 (dentro de una carpeta 700): el servicio, con UMask=0077, y copia_bd.sh,
+        con umask 077 antes de escribir nada (también si se lanza a mano o desde actualizar.sh). Que salen 600: en
+        tests_copias.py."""
+        self.assertRegex((SERVIDOR / 'inventario-copia.service').read_text(encoding='utf-8'), r'(?m)^UMask=0077$')
+        copia = (SERVIDOR / 'copia_bd.sh').read_text(encoding='utf-8')
+        self.assertLess(copia.index('\numask 077\n'), copia.index('mkdir -p "$DIR"'))
+
     @unittest.skipUnless(shutil.which('bash'), 'sin bash')
     def test_los_scripts_se_pueden_leer(self):
         scripts = sorted(DOCKER.rglob('*.sh'))

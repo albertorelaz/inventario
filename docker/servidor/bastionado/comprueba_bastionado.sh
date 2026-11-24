@@ -131,7 +131,7 @@ if hay docker && docker info >/dev/null 2>&1; then
       ip=${ip_puerto%:*}
       if [[ $ip == 127.0.0.1 || $ip == '[::1]' ]]; then
         ok "$nombre publica $ip_puerto: solo para el propio servidor"
-      elif en_puertos "$puerto" "$esperados"; then
+      elif todos_en_puertos "$puerto" "$esperados"; then
         ok "$nombre publica $ip_puerto (para los usuarios: el cortafuegos lo limita a REDES_USUARIOS)"
       else
         mal "$nombre publica $ip_puerto, que no es de los previstos (${esperados% }; PUERTOS_WEB_EXTRA si es otra instalación)"
@@ -323,6 +323,11 @@ if [ -f /etc/docker/daemon.json ]; then
 else
   mal "no hay /etc/docker/daemon.json"
 fi
+if grep -qE '"(auth|identitytoken|credsStore|credHelpers)"' /root/.docker/config.json 2>/dev/null; then
+  av "hay un docker login guardado en /root/.docker/config.json (una credencial del registro en el servidor): docker logout <registro>"
+else
+  ok "ninguna credencial de registros de imágenes guardada (/root/.docker/config.json)"
+fi
 docker_grupo=$(getent group docker | cut -d: -f4)
 if [ -n "$docker_grupo" ]; then mal "en el grupo docker (root sin contraseña): $docker_grupo"; else ok "nadie en el grupo docker"; fi
 if [ -f "$INVENTARIO_DIR/compose.override.yaml" ]; then ok "$INVENTARIO_DIR/compose.override.yaml (límites, red fija, base sin root)"
@@ -349,7 +354,34 @@ fi
 # ------------------------------------------------------------------------------------------ cuentas y sudo
 titulo "Cuentas y sudo"
 nopasswd=$(grep -rlE '^[^#]*NOPASSWD' /etc/sudoers /etc/sudoers.d 2>/dev/null || true)
-if [ -n "$nopasswd" ]; then mal "sudo sin contraseña (NOPASSWD) en: $(tr '\n' ' ' <<<"$nopasswd")"; else ok "sudo siempre con contraseña"; fi
+if [ -n "$nopasswd" ]; then
+  mal "sudo sin contraseña (NOPASSWD) en: $(tr '\n' ' ' <<<"$nopasswd")(la de cloud-init la quita, a prueba, aplica_bastionado.sh --solo sudo --aplicar: docs/bastionado.md, paso 7)"
+else
+  ok "sudo siempre con contraseña"
+fi
+# sin contraseña (o con ella bloqueada, como la deja cloud-init con lock_passwd), un administrador no puede usar sudo
+for u in $(miembros_admin); do
+  case "$(estado_contrasena "$u")" in
+    P) ok "$u (de $GRUPO_ADMIN) tiene contraseña para sudo" ;;
+    L) mal "$u (de $GRUPO_ADMIN) tiene la contraseña bloqueada: no puede usar sudo (¿cloud-init, lock_passwd? docs/bastionado.md, capa 6)" ;;
+    *) mal "$u (de $GRUPO_ADMIN) no tiene contraseña: no puede usar sudo (sudo passwd $u)" ;;
+  esac
+done
+if [ -f /etc/cloud/cloud.cfg ]; then
+  if ! cloud_init_activo; then
+    ok "cloud-init desactivado: no vuelve a crear cuentas ni la regla NOPASSWD, ni rehace las claves SSH"
+  else
+    ci=$(python3 -I -c 'from cloudinit import util; c = util.read_conf_with_confd("/etc/cloud/cloud.cfg"); print(c.get("users"), c.get("ssh_deletekeys"))' 2>/dev/null)
+    case "$ci" in
+      "[] False") ok "cloud-init no crea cuentas ni borra las claves SSH del servidor si cambia la instancia (/etc/cloud/cloud.cfg.d/99-bastionado.cfg)" ;;
+      "") av "no se puede leer la configuración de cloud-init (python3 -c 'from cloudinit import util')" ;;
+      *) mal "cloud-init, si cambia la instancia, puede volver a poner la regla NOPASSWD y borrar y rehacer las claves SSH del servidor (users y ssh_deletekeys: $ci): aplica_bastionado.sh --solo sudo --aplicar" ;;
+    esac
+    hipervisor=$(cloud_init_del_hipervisor)
+    [ -z "$hipervisor" ] ||
+      av "lo que manda el hipervisor a cloud-init va por delante de /etc/cloud/cloud.cfg.d y trae $(paste -sd ';' - <<<"$hipervisor"): un reaprovisionamiento puede volver a poner la regla NOPASSWD o bloquear la contraseña (docs/bastionado.md, capa 6)"
+  fi
+fi
 [ -f /etc/sudoers.d/90-bastionado ] && ok "sudo apunta cada orden (/var/log/sudo.log, use_pty)" || av "falta /etc/sudoers.d/90-bastionado"
 vacias=$(awk -F: '$2 == "" {print $1}' /etc/shadow)
 [ -z "$vacias" ] && ok "ninguna cuenta sin contraseña" || mal "cuentas con la contraseña vacía: $vacias"
@@ -435,8 +467,12 @@ systemctl is-active --quiet inventario-copia.timer 2>/dev/null && ok "copia diar
 ultima=$(find /root/backups/inventario_diarias -maxdepth 1 -name 'inventario_*.dump.gpg' -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1)
 if [ -n "$ultima" ] && [ "${ultima%%.*}" -gt $(($(date +%s) - 26 * 3600)) ]; then ok "copia de hace menos de 26 horas: ${ultima#* }"
 else av "no hay copia de las últimas 26 horas en /root/backups/inventario_diarias"; fi
-claras=$(find /root/backups -name '*.dump' 2>/dev/null | head -3)
-[ -z "$claras" ] && ok "ninguna copia sin cifrar" || mal "copias sin cifrar en /root/backups: $claras"
+# todo lo que no es .gpg: también un .sql o un .tgz de otra instalación (salvo .bloqueo y la que se está haciendo)
+claras=$(find /root/backups -type f ! -name '*.gpg' ! -name '*.gpg.parcial' ! -name '.*' 2>/dev/null | head -3)
+[ -z "$claras" ] && ok "ninguna copia sin cifrar en /root/backups (todo es .gpg)" ||
+  mal "ficheros sin cifrar en /root/backups (todo lo que no es .gpg cuenta): $(tr '\n' ' ' <<<"$claras")"
+legibles=$(find /root/backups -type f -perm /077 2>/dev/null | head -3)
+[ -z "$legibles" ] || av "copias que pueden leer otros además de root: $(tr '\n' ' ' <<<"$legibles")(chmod -R go-rwx /root/backups)"
 [ -f /root/.inventario-copias/clave-privada.asc ] &&
   av "la clave privada de las copias sigue en /root/.inventario-copias/clave-privada.asc: guárdala fuera y bórrala (shred -u)"
 if [ -n "$RECOGIDA_IP" ]; then

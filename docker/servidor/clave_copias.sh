@@ -12,6 +12,25 @@ for orden in gpg gpg-agent; do
 réplica de paquetes interna). No se ha creado la clave."; exit 1; }
 done
 export GNUPGHOME=${LLAVERO:-/root/.inventario-copias}
+# Que no quede ningún agente de gpg con este llavero, y esperar a que se vaya (su socket desaparece al acabar). Al
+# acabar este script, para no dejarlo en marcha (gpg lo arranca solo, también para mirar si ya hay clave). Y antes de
+# crear una clave: si quedara uno de un llavero que se ha movido o borrado («Si se pierde la clave»), la clave nueva iría
+# a él, que la escribiría en la carpeta de antes y fallaría con «agent_genkey failed: No such file or directory». Pasa
+# cuando gpg pone los sockets en /run/user/<uid>/gnupg (si existe esa carpeta: una sesión de root, el usuario del
+# pipeline), porque el socket no se va con el llavero
+para_el_agente() {
+  local socket
+  socket=$(gpgconf --list-dirs agent-socket 2>/dev/null) || return 0
+  socket=$(printf '%b' "${socket//%/\\x}")       # gpgconf escribe los caracteres raros como %XX
+  [ -S "$socket" ] || return 0
+  gpgconf --kill gpg-agent 2>/dev/null || true
+  for _ in $(seq 1 50); do
+    [ -S "$socket" ] || return 0
+    sleep 0.1
+  done
+  echo "AVISO: el agente de gpg de $GNUPGHOME no se para (gpgconf --kill gpg-agent)" >&2
+}
+trap para_el_agente EXIT
 # otra carpeta, solo en las pruebas (nucleo/tests_copias.py)
 PUBLICA=${CLAVE_PUBLICA:-$(dirname "$(realpath "$0")")/clave-copias}
 NOMBRE='Copias del inventario'
@@ -36,6 +55,7 @@ if gpg --batch --list-secret-keys "$NOMBRE" >/dev/null 2>&1; then
 fi
 mkdir -p "$GNUPGHOME"
 chmod 700 "$GNUPGHOME"
+para_el_agente
 echo "== La clave de las copias: van cifradas y solo se abren con la contraseña que elijas ahora (puede ser la"
 echo "   misma que tu contraseña de administrador de la aplicación). Al menos 10 caracteres; no sale en pantalla."
 # tal cual, con los espacios (IFS=); sin nada que leer (sin terminal), lo dice
@@ -47,7 +67,7 @@ echo "   misma que tu contraseña de administrador de la aplicación). Al menos 
 con_contrasena() { printf '%s' "$CONTRASENA" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 "$@"; }
 con_contrasena --quick-gen-key "$NOMBRE" default default never
 con_contrasena --armor --export-secret-keys "$NOMBRE" > "$GNUPGHOME/clave-privada.asc"
-gpgconf --kill gpg-agent      # que no se quede con la contraseña
+para_el_agente      # que no se quede con la contraseña
 publica
 echo
 echo "Clave creada. GUARDA FUERA DEL SERVIDOR (en tu PC, en un USB, en el gestor de contraseñas) este fichero:"

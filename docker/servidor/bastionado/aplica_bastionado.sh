@@ -13,9 +13,10 @@
 #   bash aplica_bastionado.sh --solo ssh,sudo     solo esas partes (con o sin --aplicar)
 #   bash aplica_bastionado.sh --ventana 30 tcp:192.0.2.90:443    abre esa salida 30 minutos (0: la cierra ya)
 #   bash aplica_bastionado.sh --genera CARPETA    solo escribe en CARPETA los ficheros que pondría (sin ser root)
-# El cortafuegos y el SSH quedan a prueba MINUTOS_CONFIRMAR minutos: si nadie confirma desde una sesión nueva, vuelven
-# solos a como estaban (así nadie se queda fuera). Se puede lanzar las veces que haga falta: lo que ya está igual no
-# se toca. Para volver a como estaba todo antes del primer bastionado: deshace_bastionado.sh.
+# El cortafuegos, el SSH y la regla NOPASSWD de cloud-init que se quita quedan a prueba MINUTOS_CONFIRMAR minutos: si
+# nadie confirma desde una sesión nueva, vuelven solos a como estaban (así nadie se queda fuera). Se puede lanzar las
+# veces que haga falta: lo que ya está igual no se toca. Para volver a como estaba todo antes del primer bastionado:
+# deshace_bastionado.sh.
 set -euo pipefail
 shopt -u patsub_replacement 2>/dev/null || true      # que un «&» de una URL no cambie nada al sustituir
 shopt -s lastpipe        # «... | pon»: pon apunta en LISTA, en este mismo proceso
@@ -290,6 +291,11 @@ genera() {
   local regla="# (el grupo sudo ya tiene sudo, con contraseña, en /etc/sudoers)"
   [ "$GRUPO_ADMIN" = sudo ] || regla="%$GRUPO_ADMIN ALL=(ALL:ALL) ALL"
   plantilla sudoers-bastionado REGLA "$regla" | pon sudo /etc/sudoers.d/90-bastionado 440
+  # cloud-init (los servidores de nube): que no vuelva a poner la regla NOPASSWD ni a borrar y rehacer las claves SSH
+  # del servidor si cambia la instancia. Solo si está (con --genera, siempre: para verlo)
+  if [ -f /etc/cloud/cloud.cfg ] || [ "$MODO" = genera ]; then
+    plantilla cloud-init-bastionado.cfg | pon sudo /etc/cloud/cloud.cfg.d/99-bastionado.cfg 644
+  fi
 
   # SSH
   local grupos=$GRUPO_ADMIN puerto=""
@@ -330,10 +336,12 @@ genera() {
   local dns=""
   [ -z "$SERVIDORES_DNS" ] || dns="  \"dns\": [$(printf '"%s", ' $SERVIDORES_DNS | sed 's/, $//')],"$'\n'
   plantilla daemon.json DOCKER_BIP "$DOCKER_BIP" DOCKER_REDES "${DOCKER_REDES%% *}" DNS "$dns" > "$GEN/.daemon.json"
-  if [ -s /etc/docker/daemon.json ] && hay python3; then
+  # también sin daemon.json de antes (con {}): así sale igual la primera vez y las siguientes, y lanzarlo otra vez no
+  # cambia el fichero ni reinicia Docker
+  if hay python3; then
     python3 -I - /etc/docker/daemon.json "$GEN/.daemon.json" <<'EOF' | pon docker /etc/docker/daemon.json 644
-import json, sys
-antes = json.load(open(sys.argv[1]))
+import json, os, sys
+antes = json.load(open(sys.argv[1])) if os.path.isfile(sys.argv[1]) and os.path.getsize(sys.argv[1]) else {}
 antes.update(json.load(open(sys.argv[2])))
 print(json.dumps(antes, indent=2, ensure_ascii=False))
 EOF
@@ -362,13 +370,6 @@ EOF
 }
 
 # ------------------------------------------------------------------------------------------------ las cuentas
-miembros_admin() {
-  local g gid
-  g=$(getent group "$GRUPO_ADMIN") || return 0
-  gid=$(cut -d: -f3 <<<"$g")
-  { tr ',' '\n' <<<"$(cut -d: -f4 <<<"$g")"; getent passwd | awk -F: -v g="$gid" '$4 == g {print $1}'; } |
-    grep -v '^$' | grep -vx root | sort -u
-}
 con_clave() {
   local casa
   casa=$(getent passwd "$1" | cut -d: -f6)
@@ -380,8 +381,8 @@ comprueba_ssh() {
   local u con=0 quien=${SUDO_USER:-}
   for u in $(miembros_admin); do
     if con_clave "$u"; then con=$((con + 1)); else aviso "$u (de $GRUPO_ADMIN) no tiene ~/.ssh/authorized_keys: no podrá entrar"; fi
-    [ "$(passwd -S "$u" 2>/dev/null | awk '{print $2}')" = P ] ||
-      aviso "$u no tiene contraseña: podrá entrar, pero no usar sudo (que la pide siempre)"
+    [ "$(estado_contrasena "$u")" = P ] ||
+      aviso "$u no tiene contraseña: podrá entrar, pero sin una regla NOPASSWD no podrá usar sudo (sudo passwd $u)"
   done
   ((con > 0)) || { echo "   Nadie de $GRUPO_ADMIN tiene clave SSH: el SSH nuevo dejaría a todos fuera"; return 1; }
   if [ -n "$quien" ] && [ "$quien" != root ]; then
@@ -556,10 +557,70 @@ parte_cuentas() {
 parte_sudo() {
   hay visudo || { aviso "falta sudo"; return 0; }
   visudo -cqf "$GEN/etc/sudoers.d/90-bastionado" || falla "visudo no acepta el sudoers generado"
+  local cfg=$GEN/etc/cloud/cloud.cfg.d/99-bastionado.cfg f nopasswd hipervisor
+  if [ -f "$cfg" ] && hay cloud-init; then
+    { echo '#cloud-config'; cat "$cfg"; } > "$GEN/.cloud-config.yaml"
+    cloud-init schema -c "$GEN/.cloud-config.yaml" >/dev/null 2>&1 ||
+      aviso "cloud-init schema no acepta $(basename "$cfg"): $(cloud-init schema -c "$GEN/.cloud-config.yaml" 2>&1 | tail -1)"
+  fi
   instala_parte sudo
-  local nopasswd
+  nopasswd_que_se_quita
   nopasswd=$(grep -rlE '^[^#]*NOPASSWD' /etc/sudoers /etc/sudoers.d 2>/dev/null || true)
+  for f in "${QUITADAS[@]}"; do nopasswd=$(grep -vxF "$f" <<<"$nopasswd" || true); done
   [ -z "$nopasswd" ] || aviso "sudo sin contraseña (NOPASSWD) en: $(tr '\n' ' ' <<<"$nopasswd"). Quítalo: es un root regalado"
+  if cloud_init_activo; then
+    hipervisor=$(cloud_init_del_hipervisor)
+    [ -z "$hipervisor" ] || aviso "lo que manda el hipervisor a cloud-init (user-data, vendor-data) va por delante de /etc/cloud/cloud.cfg.d y trae $(paste -sd ';' - <<<"$hipervisor"): un reaprovisionamiento puede volver a poner la regla NOPASSWD, bloquear la contraseña o rehacer las claves SSH. Que lo quite el equipo del hipervisor, o desactiva cloud-init si no hace falta (docs/bastionado.md, capa 6)"
+  fi
+}
+
+# La regla NOPASSWD que deja cloud-init (/etc/sudoers.d/90-cloud-init-users), fuera sin dejar a nadie sin sudo: solo si
+# cada cuenta que nombra está en GRUPO_ADMIN (sudo con contraseña) y tiene contraseña; si no, se dice cómo y no se
+# toca. Se quita al final del --aplicar (retira_nopasswd) y queda a prueba, como el SSH y el cortafuegos: se confirma
+# con «sudo ... --confirmar» desde una sesión nueva, en la que sudo ya pide la contraseña (así se ve que funciona); si
+# no se confirma, vuelve sola. En QUITADAS, los ficheros que se quitan (o se quitarían, sin --aplicar).
+QUITADAS=()
+nopasswd_que_se_quita() {
+  local f u bien
+  while read -r f; do
+    [ -n "$f" ] || continue
+    if ! solo_reglas_cloud_init "$f"; then
+      aviso "$f es de cloud-init, pero tiene más que sus reglas NOPASSWD: no se toca (quítalas a mano y visudo -c)"
+      continue
+    fi
+    bien=1
+    for u in $(cuentas_nopasswd "$f"); do
+      if ! miembros_admin | grep -x "$u" >/dev/null; then
+        aviso "$u (de la regla NOPASSWD de $f) no está en $GRUPO_ADMIN: sin la regla se quedaría sin sudo (usermod -aG $GRUPO_ADMIN $u)"
+        bien=0
+      elif [ "$(estado_contrasena "$u")" != P ]; then
+        aviso "$u (de la regla NOPASSWD de $f) no tiene contraseña: sin la regla no podría usar sudo. Pónsela con el SSH sin contraseñas («sshd -T | grep -E '^(passwordauthentication|kbdinteractiveauthentication) '»: las dos «no»): sudo passwd $u. Y vuelve a lanzar esto"
+        bien=0
+      fi
+    done
+    if [ "$bien" = 0 ]; then
+      echo "   La regla NOPASSWD de cloud-init ($f) se queda hasta que esté lo de arriba"
+      continue
+    fi
+    echo "   - $f (la regla NOPASSWD de cloud-init: sudo pedirá la contraseña; se quita al final, a prueba)"
+    CAMBIADA[sudo]=1
+    QUITADAS+=("$f")
+  done < <(nopasswd_cloud_init)
+}
+retira_nopasswd() {
+  local f
+  for f in "${QUITADAS[@]}"; do
+    guarda "$ORIGINAL" "$f"
+    guarda "$RUN" "$f"
+    rm -f "$f"
+    if ! visudo -cq; then
+      devuelve "$RUN" "$f"
+      falla "visudo -c no acepta sudoers sin $f: se ha dejado como estaba"
+    fi
+    echo "   - $f (guardada en $RUN/ficheros$f)"
+  done
+  A_PRUEBA+=(sudo)
+  programa_vuelta
 }
 
 parte_ssh() {
@@ -626,6 +687,22 @@ parte_docker() {
   echo "   Docker se reinicia y después los contenedores se vuelven a crear"
   recarga restart docker
   RECREAR=1
+}
+
+# Que docker compose acepte el compose.override.yaml generado con el compose.yaml y el .env de la instalación, ANTES de
+# cambiar nada: si no, la parte docker reiniciaría Docker con el daemon.json nuevo y los contenedores volverían sin el
+# override (sin topes, con la base como root), y no se vería en «docker compose ps». El Docker Compose de Debian (2.26),
+# por ejemplo, no deja repetir nada en las listas que suma de los dos ficheros («security_opt array items must be
+# unique»). Sin --aplicar, se avisa
+comprueba_override() {
+  [ -f "$INVENTARIO_DIR/compose.yaml" ] && [ -f "$INVENTARIO_DIR/.env" ] && hay docker || return 0
+  local error
+  if ! error=$(cd "$INVENTARIO_DIR" && docker compose -f compose.yaml -f "$GEN$INVENTARIO_DIR/compose.override.yaml" \
+      config -q 2>&1); then
+    error=$(grep -v 'variable is not set' <<<"$error" | tail -2 | tr '\n' ' ')
+    [ "$MODO" = aplicar ] || { aviso "docker compose no aceptaría el compose.override.yaml nuevo: $error"; return 0; }
+    falla "docker compose no acepta el compose.override.yaml nuevo (no se ha cambiado nada): $error"
+  fi
 }
 
 parte_compose() {
@@ -773,7 +850,7 @@ programa_vuelta() {
     echo "# Vuelta atrás del bastionado del $(date '+%d/%m/%Y %H:%M') (aplica_bastionado.sh): si no se confirma en"
     echo "# $MINUTOS_CONFIRMAR minutos, la lanza el temporizador bastionado-vuelta. A mano: bash $vuelta"
     echo 'set -u'
-    echo "logger -t bastionado 'Sin confirmar en $MINUTOS_CONFIRMAR minutos: vuelven el cortafuegos y el SSH de antes'"
+    echo "logger -t bastionado 'Sin confirmar en $MINUTOS_CONFIRMAR minutos: vuelve lo de antes (${A_PRUEBA[*]})'"
     if [[ " ${A_PRUEBA[*]} " == *" cortafuegos "* ]]; then
       echo 'if [ -f /etc/bastionado/cortafuegos.nft ]; then nft -f /etc/bastionado/cortafuegos.nft'
       echo 'else nft delete table inet bastionado 2>/dev/null; fi'
@@ -787,6 +864,11 @@ programa_vuelta() {
         elif grep -qxF "$f" "$RUN/nuevos.txt" 2>/dev/null; then echo "rm -f '$f'"; fi
       done
       echo 'sshd -t && systemctl reload ssh'
+    fi
+    if [[ " ${A_PRUEBA[*]} " == *" sudo "* ]]; then
+      # la regla NOPASSWD de cloud-init, otra vez en su sitio
+      for f in "${QUITADAS[@]}"; do echo "cp -a '$RUN/ficheros$f' '$f'"; done
+      echo "visudo -cq || logger -p auth.crit -t bastionado 'FALLO: visudo -c no acepta sudoers tras la vuelta atrás'"
     fi
     echo "rm -f $PRUEBA"
   } > "$vuelta"
@@ -809,9 +891,17 @@ instrucciones_prueba() {
   cat <<EOF
 
    *** A PRUEBA: ${A_PRUEBA[*]} ***
-   Sin cerrar esta sesión, abre OTRA por SSH (ssh ${SUDO_USER:-tu_usuario}@este_servidor) y, desde ella:
+   Sin cerrar esta sesión, abre OTRA por SSH desde el puesto, sin reutilizar esta (con ControlMaster o ControlPersist
+   en el ~/.ssh/config del puesto, un ssh normal va por la conexión que ya está abierta y no prueba nada):
+       ssh -o ControlMaster=no -o ControlPath=none ${SUDO_USER:-tu_usuario}@este_servidor
+   y, desde ella:
        sudo bash $AQUI/aplica_bastionado.sh --confirmar
-   Si en $MINUTOS_CONFIRMAR minutos no se confirma, el cortafuegos y el SSH vuelven solos a como estaban.
+EOF
+  if [[ " ${A_PRUEBA[*]} " == *" sudo "* ]]; then
+    echo "   sudo te pedirá tu contraseña: ya no está la regla NOPASSWD de cloud-init. Si no la acepta, no confirmes."
+  fi
+  cat <<EOF
+   Si en $MINUTOS_CONFIRMAR minutos no se confirma, vuelve solo a como estaba (${A_PRUEBA[*]}).
    Antes de confirmar, comprueba también la web: https://<servidor>/ desde un puesto de los usuarios.
 EOF
 }
@@ -849,6 +939,9 @@ confirma() {
     echo "   El cortafuegos y la guarda de capa 2 se quedan (y se cargan al arrancar: bastionado-cortafuegos.service y"
     echo "   bastionado-guarda-l2.service)."
     pon_freno_docker
+  fi
+  if [ -d "$run/ficheros/etc/sudoers.d" ]; then
+    echo "   sudo pide la contraseña: la regla NOPASSWD de cloud-init se queda fuera (guardada en $run/ficheros/etc/sudoers.d)."
   fi
   rm -f "$PRUEBA"
   logger -t bastionado "Confirmado el bastionado de $run por ${SUDO_USER:-root} desde $(cliente_ssh)"
@@ -912,6 +1005,7 @@ fi
 GEN=$(mktemp -d /tmp/bastionado.XXXXXX)
 trap 'rm -rf "$GEN"' EXIT
 genera
+if [ -z "$SOLO" ] || [[ ",$SOLO," == *",compose,"* ]]; then comprueba_override; fi
 RUN=$COPIAS/$(date +%Y%m%d-%H%M%S)
 if [ "$MODO" = aplicar ]; then
   mkdir -p "$ORIGINAL" "$RUN"
@@ -938,6 +1032,12 @@ for parte in $PARTES; do
   fi
 done
 
+# la regla NOPASSWD de cloud-init, lo último: desde aquí corren los minutos para confirmarla (con el SSH y el
+# cortafuegos, si están a prueba)
+if [ "$MODO" = aplicar ] && [ ${#QUITADAS[@]} -gt 0 ]; then
+  titulo "sudo: fuera la regla NOPASSWD de cloud-init (a prueba)"
+  retira_nopasswd
+fi
 if [ "$MODO" = aplicar ] && [ ${#A_PRUEBA[@]} -gt 0 ]; then
   instrucciones_prueba
 fi

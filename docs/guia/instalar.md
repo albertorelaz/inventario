@@ -48,12 +48,13 @@ copias) y `copias/`: lo que usa la web para la copia cifrada que hace antes de s
 Excel ([Copias de seguridad](copias.md)). Después:
 
 ```
-cd /srv/inventario
-sudo docker compose ps
+sudo bash -c 'cd /srv/inventario && docker compose ps'
 ```
 
 Todos los contenedores tienen que salir en marcha («Up»); `db` y `web`, además, «healthy». Si algo falla,
-`sudo docker compose logs web` (o el nombre del contenedor) dice por qué.
+`sudo bash -c 'cd /srv/inventario && docker compose logs web'` (o el nombre del contenedor) dice por qué. (Con
+`sudo bash -c`: `actualizar.sh` deja `/srv/inventario` solo para root, y sin root no se puede entrar en ella. Con
+`-f /srv/inventario/compose.yaml` no vale: así Docker Compose no lee el `compose.override.yaml` del bastionado.)
 
 **La huella.** `sudo bash /srv/inventario/comprueba_imagen.sh` dice, de cada imagen en marcha, si es la de su huella:
 tiene que decir «BIEN» en todas (la aplicación, el proxy y la base). Si dice otra cosa, para y mira
@@ -71,15 +72,16 @@ Copia el Excel al servidor, a tu carpeta y con permisos 600 (lleva datos persona
 nada:
 
 ```
-cd /srv/inventario
-sudo docker compose exec -T web python manage.py importa_global --simular /dev/stdin < ~/inventario.xlsx
+sudo bash -c 'cd /srv/inventario && docker compose exec -T web python manage.py importa_global --simular /dev/stdin' < ~/inventario.xlsx
 ```
+
+(El `<` lo hace tu sesión: el Excel tiene que estar en tu carpeta, no en la de root.)
 
 `--simular` lo comprueba y lo carga todo, y lo deshace al acabar. Si una fila no vale, dice la hoja, la fila y el
 motivo, y no guarda nada: corrígela en el Excel y vuelve a probar. Cuando ya no da errores, de verdad:
 
 ```
-sudo docker compose exec -T web python manage.py importa_global /dev/stdin < ~/inventario.xlsx
+sudo bash -c 'cd /srv/inventario && docker compose exec -T web python manage.py importa_global /dev/stdin' < ~/inventario.xlsx
 ```
 
 Es **todo o nada**: si algo falla al guardarse, no queda nada. Al acabar dice cuántas filas ha cargado de cada hoja:

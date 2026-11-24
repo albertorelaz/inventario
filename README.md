@@ -148,7 +148,7 @@ y en `docker/servidor/bastionado/`.
 | `COMPOSE_PROJECT_NAME` | Solo en una segunda instalación en el mismo servidor: otro nombre (sin él, comparte los contenedores y el volumen con la de `/srv/inventario`) |
 | `PUERTO_HTTP`, `PUERTO_HTTPS`, `PUERTO_BD`, `PUERTO_REDIRECCION_1`, `PUERTO_REDIRECCION_2` | Los puertos del servidor: 80, 443 y 5433 (la base, solo en 127.0.0.1) si no se dicen, otros en una segunda instalación; los de la redirección (perfil `redireccion`), 8443 y 8444 si no se dicen |
 | `INVENTARIO_DEBUG` | `1` solo para desarrollar |
-| `IP_SERVICIO` | La IP del servidor en la que se publican el 80 y el 443 (y los de la redirección), si tiene varias; sin ella, en todas |
+| `IP_SERVICIO` | La IP del servidor en la que se publican el 80 y el 443 (y los de la redirección), si tiene varias; vacía, en todas. La línea va aunque esté vacía (`IP_SERVICIO=`, como en `env.ejemplo`): sin ella, Docker Compose avisa en cada orden de que no está puesta |
 | `INVENTARIO_HSTS_SEGUNDOS` | HSTS: `0` (apagado) mientras el certificado no sea de la CA de la organización; después `3600` y, comprobado, `31536000` ([Instalar](docs/guia/instalar.md)) |
 | `INVENTARIO_MINUTOS_SESION` | Minutos sin usar la aplicación tras los que hay que volver a entrar (60 si no se dice); aunque se use, a las 12 horas de entrar |
 | `INVENTARIO_PROXIES` | Quién es el proxy, el único del que valen las cabeceras X-Forwarded-For y X-Forwarded-Proto: `proxy` (el de `compose.yaml`) si no se dice |

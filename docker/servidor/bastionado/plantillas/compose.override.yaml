@@ -10,6 +10,9 @@
 #     usuarios, no llega a la base. Con IP fija para la base, el proxy y la redirección: así el cortafuegos sabe quién
 #     es quién y solo deja salir a la web (DNS, el SNMP de «Probar»...); la base y el proxy no salen a nada. La web (y
 #     los «docker compose run» de actualizar.sh) cogen IP en el tramo de arriba de cada red.
+# Solo lo que compose.yaml no pone: docker compose suma las listas de los dos ficheros (security_opt, cap_drop...) y el
+# de Debian (2.26) no deja que se repita nada en ellas («security_opt array items must be unique»). Así, cap_drop: [ALL]
+# y no-new-privileges, que ya están en compose.yaml para todos, no se repiten aquí.
 @PULL_COMENTARIO@
 services:
   db:
@@ -18,12 +21,10 @@ services:
     user: "999:999"
     read_only: true
     tmpfs: [/tmp, /var/run/postgresql]
-    cap_drop: [ALL]
     # sin las capacidades que le da compose.yaml para su arranque como root (con el usuario 999 no hacen falta): docker
-    # compose suma los cap_add de los dos ficheros y !reset quita los de compose.yaml (Docker Compose 2.24.4 o
-    # posterior)
+    # compose suma los cap_add de los dos ficheros y !reset quita los de compose.yaml (Docker Compose 2.24.4 o posterior;
+    # probado con el 2.26.1 de Debian 13)
     cap_add: !reset []
-    security_opt: ["no-new-privileges:true"]
     mem_limit: @MEMORIA_DB@
     pids_limit: 512
     networks:

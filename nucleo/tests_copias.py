@@ -10,8 +10,10 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from urllib.parse import unquote
 
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -25,6 +27,26 @@ from .pruebas import PruebaWeb
 SERVIDOR = Path(settings.BASE_DIR) / 'docker' / 'servidor'
 CONTRASENA = ' Prueba de copias 58 '         # los espacios de los lados también cuentan
 VOLCADO = b'PGDMP\x01\x0f\x00volcado de prueba\x00\xff'
+
+
+def socket_del_agente(llavero):
+    """Dónde escucha el agente de gpg de ese llavero: dentro de él o, si existe /run/user/<uid> (el runner del
+    pipeline), en /run/user/<uid>/gnupg/d.<huella de la ruta>, que no se va con el llavero si se mueve."""
+    r = subprocess.run(['gpgconf', '--homedir', str(llavero), '--list-dirs', 'agent-socket'], capture_output=True,
+                       text=True, check=True)
+    return Path(unquote(r.stdout.strip()))
+
+
+def para_el_agente(llavero, que='gpg-agent'):
+    """gpgconf --kill y esperar a que se vaya: el agente que se está parando aún tiene su socket, y un gpg que llega en
+    ese momento se queda sin él (a veces, según la máquina)."""
+    socket = socket_del_agente(llavero)
+    subprocess.run(['gpgconf', '--homedir', str(llavero), '--kill', que], check=True)
+    for _ in range(100):
+        if not socket.exists():
+            return
+        time.sleep(0.05)
+    raise AssertionError(f'el agente de gpg de {llavero} no se para')
 
 
 @unittest.skipUnless(SERVIDOR.is_dir() and shutil.which('bash') and shutil.which('gpg'), 'sin docker/ o sin gpg')
@@ -47,8 +69,13 @@ class Copias(SimpleTestCase):
                         'CLAVE_PUBLICA': str(self.publica)}
 
     def lanza(self, script, entrada='', *argumentos):
-        return subprocess.run(['bash', str(SERVIDOR / script), *argumentos], input=entrada, capture_output=True,
-                              text=True, env=self.entorno)
+        # con la umask de una sesión normal (022): lo que tiene que quedar solo para root lo dice el script
+        anterior = os.umask(0o022)
+        try:
+            return subprocess.run(['bash', str(SERVIDOR / script), *argumentos], input=entrada, capture_output=True,
+                                  text=True, env=self.entorno)
+        finally:
+            os.umask(anterior)
 
     def crea_la_clave(self):
         r = self.lanza('clave_copias.sh', f'{CONTRASENA}\n{CONTRASENA}\n')
@@ -60,7 +87,7 @@ class Copias(SimpleTestCase):
         r = subprocess.run(['gpg', '--homedir', str(llavero), '--batch', '--pinentry-mode', 'loopback',
                             '--passphrase-fd', '0', '--decrypt', str(copia)], input=contrasena.encode(),
                            capture_output=True)
-        subprocess.run(['gpgconf', '--homedir', str(llavero), '--kill', 'gpg-agent'], check=True)
+        para_el_agente(llavero)
         return r
 
     def test_sin_clave_falla_sin_escribir_nada(self):
@@ -82,6 +109,32 @@ class Copias(SimpleTestCase):
         self.assertEqual((r.returncode, r.stdout), (0, ''))
         self.assertEqual((self.llavero / 'clave-privada.asc').read_text(), privada)
 
+    def test_no_deja_ningun_agente_de_gpg(self):
+        """Ni al crear la clave ni al mirar si ya está (gpg arranca su agente solo): en el servidor no se queda en
+        marcha, y en las pruebas no queda uno para la siguiente."""
+        self.crea_la_clave()
+        self.assertFalse(socket_del_agente(self.llavero).exists())
+        self.assertEqual(self.lanza('clave_copias.sh').returncode, 0)
+        self.assertFalse(socket_del_agente(self.llavero).exists())
+
+    def test_un_agente_sin_su_carpeta_no_estorba(self):
+        """Un agente de gpg que ya estaba con la ruta del llavero, pero no con su carpeta de claves privadas: el de un
+        llavero que se ha movido (se perdió la clave, docs/guia/copias.md) cuando gpg pone los sockets en
+        /run/user/<uid>/gnupg, donde no se van con el llavero (lo que pasaba en el runner de GitHub). La clave nueva iba
+        a ese agente, que no tenía dónde escribirla: «agent_genkey failed: No such file or directory». clave_copias.sh
+        lo para antes de crearla."""
+        self.llavero.mkdir(mode=0o700)
+        entorno = {**os.environ, 'GNUPGHOME': str(self.llavero)}
+        subprocess.run(['gpg-connect-agent', '/bye'], env=entorno, check=True, capture_output=True)
+        self.addCleanup(subprocess.run, ['gpgconf', '--homedir', str(self.llavero), '--kill', 'all'],
+                        capture_output=True)
+        self.assertTrue(socket_del_agente(self.llavero).exists())
+        (self.llavero / 'private-keys-v1.d').rmdir()
+        r = self.crea_la_clave()
+        self.assertNotIn('agent_genkey failed', r.stderr)
+        self.assertTrue((self.publica / 'clave-publica.asc').is_file())
+        self.assertFalse(socket_del_agente(self.llavero).exists())
+
     def test_deja_la_publica_para_la_web(self):
         """La pública de ahora, en la carpeta que compose.yaml monta en la web (solo para leer): con ella cifra
         importacion/copia.py, y lo cifrado se abre con la contraseña. Cada vez, la de ahora (también si se pierde la
@@ -100,7 +153,7 @@ class Copias(SimpleTestCase):
         subprocess.run(['gpg', '--homedir', str(vacio), '--batch', '--yes', '--no-tty', '--quiet', '--trust-model',
                         'always', '--recipient-file', str(fichero), '--output', str(cifrada), '--encrypt'],
                        input=VOLCADO, check=True, capture_output=True)
-        subprocess.run(['gpgconf', '--homedir', str(vacio), '--kill', 'all'], check=True)
+        para_el_agente(vacio, 'all')
         self.assertNotIn(b'volcado de prueba', cifrada.read_bytes())
         self.assertEqual(self.abre(cifrada, CONTRASENA, self.llavero).stdout, VOLCADO)
         # otra vez: la misma, sin tocarla; si falta, la vuelve a dejar
@@ -139,6 +192,14 @@ class Copias(SimpleTestCase):
         [copia] = self.copias.glob('inventario_*')
         self.assertRegex(copia.name, r'^inventario_\d{8}_\d{4}\.dump\.gpg$')
         self.assertFalse(self.otra.exists())
+        # cuenta las de la carpeta en la que la deja (antes, con FICHERO, contaba las diarias)
+        self.assertIn(f'copias guardadas en {self.copias}: 1', r.stdout)
+        r = self.lanza('copia_bd.sh', '', str(aparte.with_name('otra_antes_actualizar.dump.gpg')))
+        self.assertIn(f'copias guardadas en {aparte.parent}: 2', r.stdout)
+        # solo para root (600), aunque se lance con otra umask (a mano, desde actualizar.sh)
+        for fichero in (copia, aparte, self.copias / '.bloqueo'):
+            self.assertEqual(fichero.stat().st_mode & 0o777, 0o600, fichero.name)
+        self.assertEqual(self.copias.stat().st_mode & 0o777, 0o700)
         for fichero in (copia, aparte):
             with self.subTest(fichero.name):
                 self.assertNotIn(b'volcado de prueba', fichero.read_bytes())

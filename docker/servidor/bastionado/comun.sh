@@ -164,6 +164,66 @@ en_puertos() {   # en_puertos PUERTO "22 80 1000-2000": si está en la lista
   done
   return 1
 }
+# Un puerto que publica Docker, o un rango: «docker ps» junta los seguidos de un mismo contenedor (8443-8444)
+todos_en_puertos() {   # todos_en_puertos "8443-8444" "80 443 8443 8444": si están todos en la lista
+  local desde=${1%-*} hasta=${1#*-} p
+  es_puerto "$desde" && es_puerto "$hasta" && ((10#$desde <= 10#$hasta)) || return 1
+  for ((p = 10#$desde; p <= 10#$hasta; p++)); do en_puertos "$p" "$2" || return 1; done
+}
+
+# La regla de sudo sin contraseña que deja cloud-init (/etc/sudoers.d/90-cloud-init-users: «cuenta ALL=(ALL)
+# NOPASSWD:ALL», una por cuenta). Solo los ficheros de cloud-init que no tienen nada más que eso: otro NOPASSWD lo ha
+# puesto alguien a propósito y no se toca (se avisa)
+REGLA_CLOUD_INIT='^[a-z_][a-z0-9_.-]*[[:space:]]+ALL=\(ALL(:ALL)?\)[[:space:]]+NOPASSWD:[[:space:]]*ALL[[:space:]]*$'
+nopasswd_cloud_init() {   # nopasswd_cloud_init [CARPETA]: los ficheros, uno por línea
+  local f
+  for f in "${1:-/etc/sudoers.d}"/*; do
+    if [ ! -f "$f" ] || ! grep -qE '^[^#]*NOPASSWD' "$f"; then continue; fi
+    [[ ${f##*/} == *cloud-init* ]] || grep -q '^# Created by cloud-init' "$f" || continue
+    echo "$f"
+  done
+}
+solo_reglas_cloud_init() {   # solo_reglas_cloud_init FICHERO: si no tiene más que reglas como las de cloud-init
+  local linea
+  while IFS= read -r linea || [ -n "$linea" ]; do
+    [[ $linea =~ ^[[:space:]]*$ ]] && continue
+    # «#include» y «#includedir» no son comentarios, y «#1000» es una cuenta por su uid
+    [[ $linea =~ ^[[:space:]]*#(include|[0-9]) ]] && return 1
+    [[ $linea =~ ^[[:space:]]*# ]] && continue
+    [[ $linea =~ $REGLA_CLOUD_INIT ]] || return 1
+  done < "$1"
+}
+cuentas_nopasswd() {   # cuentas_nopasswd FICHERO: las cuentas de sus reglas, una por línea
+  grep -E "$REGLA_CLOUD_INIT" "$1" | awk '{print $1}' | sort -u
+}
+# La contraseña de una cuenta según passwd -S: P (tiene), L (bloqueada), NP (sin contraseña)
+estado_contrasena() { passwd -S "$1" 2>/dev/null | awk '{print $2}'; }
+# Las cuentas del grupo de administración (también las que lo tienen como grupo principal), sin root
+miembros_admin() {
+  local g gid
+  g=$(getent group "$GRUPO_ADMIN") || return 0
+  gid=$(cut -d: -f3 <<<"$g")
+  { tr ',' '\n' <<<"$(cut -d: -f4 <<<"$g")"; getent passwd | awk -F: -v g="$gid" '$4 == g {print $1}'; } |
+    grep -v '^$' | grep -vx root | sort -u
+}
+
+# cloud-init: si está y no se ha desactivado (/etc/cloud/cloud-init.disabled o cloud-init=disabled al arrancar)
+cloud_init_activo() {
+  [ -f /etc/cloud/cloud.cfg ] && [ ! -e /etc/cloud/cloud-init.disabled ] &&
+    ! grep -qw 'cloud-init=disabled' /proc/cmdline 2>/dev/null
+}
+# Lo que manda el hipervisor a cloud-init (user-data y vendor-data) va por delante de /etc/cloud/cloud.cfg.d: si trae
+# cuentas, contraseñas o ssh_deletekeys, el 99-bastionado.cfg no basta. Solo los nombres de las claves, sin sus valores:
+# «fichero: clave clave», uno por línea
+cloud_init_del_hipervisor() {   # cloud_init_del_hipervisor [CARPETA de la instancia]
+  local f claves
+  for f in "${1:-/var/lib/cloud/instance}"/{cloud-config,vendor-cloud-config,vendor2-cloud-config}.txt; do
+    [ -f "$f" ] || continue
+    claves=$(grep -oE '^(user|users|password|chpasswd|ssh_deletekeys):' "$f" | tr -d : | sort -u | paste -sd ' ' -) ||
+      true
+    [ -z "$claves" ] || echo "${f##*/}: $claves"
+  done
+}
 
 # Las redes de Docker del proyecto que ya no están en su compose (la «default» de antes del bastionado, o «frontal» y
 # «datos» al deshacerlo): fuera, para que la nueva no choque con ellas. Con los contenedores parados (docker compose down).

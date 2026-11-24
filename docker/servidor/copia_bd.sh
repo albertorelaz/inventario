@@ -10,6 +10,8 @@
 #   gpg --homedir /root/.inventario-copias -d FICHERO | docker compose exec -T db pg_restore -U inventario -d inventario
 #   docker compose run --rm --no-deps web python manage.py migrate --noinput
 set -euo pipefail
+# lo que escribe (la copia, la carpeta), solo para root: 600 y 700, también si se lanza a mano o desde actualizar.sh
+umask 077
 command -v gpg >/dev/null || { echo "Falta gpg en el servidor: apt-get install gnupg (sin internet, desde la réplica \
 de paquetes interna). No se ha hecho la copia."; exit 1; }
 cd "$(dirname "$0")"
@@ -37,4 +39,7 @@ fi
 mv "$FICHERO.parcial" "$FICHERO"
 # las de más de 30 días
 find "$DIR" -name 'inventario_*.dump*' -mtime +30 -delete
-echo "Copia hecha: $FICHERO ($(du -h "$FICHERO" | cut -f1)); copias guardadas: $(ls "$DIR" | wc -l)"
+# las copias cifradas que hay donde se ha dejado esta (con FICHERO, su carpeta; si no, la de las diarias)
+CARPETA=$(dirname "$FICHERO")
+echo "Copia hecha: $FICHERO ($(du -h "$FICHERO" | cut -f1)); copias guardadas en $CARPETA:" \
+  "$(find "$CARPETA" -maxdepth 1 -type f -name '*.dump.gpg' | wc -l)"

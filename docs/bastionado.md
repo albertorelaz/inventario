@@ -25,7 +25,7 @@ Se aplica con tres órdenes y se puede deshacer:
 
 ```
 sudo bash aplica_bastionado.sh              # enseña lo que cambiaría, sin cambiar nada
-sudo bash aplica_bastionado.sh --aplicar    # lo hace; el cortafuegos y el SSH quedan «a prueba» unos minutos
+sudo bash aplica_bastionado.sh --aplicar    # lo hace; el cortafuegos, el SSH y quitar la regla NOPASSWD de cloud-init quedan «a prueba» unos minutos
 sudo bash aplica_bastionado.sh --confirmar  # desde una sesión SSH NUEVA: se quedan (si no, vuelven solos)
 sudo bash comprueba_bastionado.sh           # lo comprueba todo: OK, AVISO o FALLO
 sudo bash deshace_bastionado.sh --aplicar   # todo como estaba antes del primer --aplicar
@@ -205,6 +205,14 @@ Por qué así:
   WinRM de todos los equipos escaneados, aunque no haya credenciales en el servidor (la auditoría lo probó). DNS y NTP
   no se pueden limitar así (cada proceso resuelve nombres; chrony no es root), y el syslog no gana nada (cualquiera
   escribe en él con `logger`). Lo que sale de la web cruza el servidor y no tiene usuario en él: se reconoce por su IP.
+- **Ni por 127.0.0.1**: con `"userland-proxy": false`, lo que va a la base publicada en `127.0.0.1:PUERTO_BD` lo lleva
+  Docker al contenedor con un DNAT en la salida, y el paquete sigue saliendo «por `lo`». Por eso la regla que tira lo que
+  va a las redes de Docker de un usuario que no es root va **antes** de la que deja pasar todo lo de `lo`: sin ella, una
+  cuenta sin root del servidor llegaba a PostgreSQL (lo encontró el ensayo general del cambio; le faltaba la contraseña,
+  que está en el `.env`, solo de root). Siguen llegando root (`psql -h 127.0.0.1`, `docker compose`) y el
+  descubrimiento (root, con la red del servidor). Lo mismo con la web: una cuenta sin root tampoco llega a
+  `https://127.0.0.1/`; un agente de monitorización que mire la web desde el propio servidor deja de llegar (que la mire
+  desde fuera, o como root). Lo que se tira se apunta como `bastionado-salida`, con el usuario.
 - **La guarda de capa 2** (`/etc/bastionado/guarda-l2.nft`, tabla `netdev bastionado_l2`): una cadena `egress` en cada
   tarjeta del servidor (las que tienen IPv4, salvo las de Docker; o las de `TARJETAS`), generada con su MAC y su IP. Es
   lo único que para las tramas que fabrica a mano el descubrimiento (NET_RAW), que no pasan por las cadenas de IP; a las
@@ -288,7 +296,14 @@ junto a `compose.yaml` (no se toca `compose.yaml`):
   nombre de postgres y pasar a ese usuario); con el usuario 999 no hacen falta, y el override los quita con
   `cap_add: !reset []` (Docker Compose suma los `cap_add` de los dos ficheros: sin `!reset`, se quedarían). Hace falta
   **Docker Compose 2.24.4 o posterior** (el de Debian 13 es el 2.26); con uno más antiguo, `aplica_bastionado.sh` no
-  deja el override («docker compose no acepta compose.override.yaml»).
+  deja el override («docker compose no acepta el compose.override.yaml nuevo»).
+- **Solo lo que no está en `compose.yaml`**: Docker Compose suma las listas de los dos ficheros (`security_opt`,
+  `cap_drop`, `tmpfs`...) y el de Debian 13 (2.26.1) rechaza la que repite algo («services.db.security_opt array
+  items[0,1] must be unique»; los más nuevos quitan las repetidas y no lo ven). Por eso `cap_drop: [ALL]` y
+  `no-new-privileges`, que `compose.yaml` ya pone a todos, no se repiten en el override (lo mira una prueba,
+  `nucleo/tests_bastionado.py`). Y `aplica_bastionado.sh` pasa el override nuevo por `docker compose config` con el
+  `compose.yaml` y el `.env` de la instalación **antes de cambiar nada**: si no lo acepta, para sin haber reiniciado
+  Docker (antes se veía después, con Docker ya reiniciado y los contenedores «healthy» pero sin el override).
 - **Dos redes**: el proxy, que es lo que ven los usuarios, no llega a la base.
 - **La base apunta** cada conexión y desconexión (`log_connections` y `log_disconnections`, como en `compose.yaml`) y
   cada cambio de estructura o de configuración (`log_statement=ddl`: CREATE, ALTER, DROP, `ALTER SYSTEM`): va al diario
@@ -326,7 +341,35 @@ antes. Y queda a prueba como el cortafuegos.
   dice otro). Nada de cuentas compartidas.
 - **sudo siempre con contraseña** ([`sudoers.d/90-bastionado`](../docker/servidor/bastionado/plantillas/sudoers-bastionado)):
   en un terminal propio (`use_pty`), con cada orden en `/var/log/sudo.log` (y en auditd y el syslog), 5 minutos de
-  validez. `comprueba_bastionado.sh` da FALLO si hay algún `NOPASSWD`.
+  validez. `comprueba_bastionado.sh` da FALLO si hay algún `NOPASSWD`, si un administrador no tiene contraseña o la
+  tiene bloqueada (`passwd -S`: `L`) y si cloud-init puede volver a poner la regla (abajo).
+- **La regla NOPASSWD de cloud-init**: en un servidor de nube, `/etc/sudoers.d/90-cloud-init-users` da
+  `NOPASSWD:ALL` a la cuenta que crea cloud-init, y la cuenta no tiene contraseña. La parte `sudo` la quita **sin dejar
+  a nadie fuera**: solo si cada cuenta que nombra está en `GRUPO_ADMIN` y tiene contraseña. Si no, no la toca y dice
+  cómo ponerla (`sudo passwd <cuenta>`, con el SSH que ya no acepte contraseñas: `sshd -T | grep -E
+  '^(passwordauthentication|kbdinteractiveauthentication) '`, las dos `no`). La quita al final del `--aplicar` (la
+  guarda en su carpeta de `/var/backups/bastionado`), comprueba `visudo -c` y la deja **a prueba**, como el SSH y el
+  cortafuegos: se confirma con `sudo bash .../aplica_bastionado.sh --confirmar` desde una sesión SSH nueva, en la que
+  sudo ya pide la contraseña (así se ve que funciona); si no se confirma en `MINUTOS_CONFIRMAR` minutos, la vuelta
+  atrás la vuelve a poner. Un `NOPASSWD` que no es de cloud-init (o un fichero de cloud-init con más cosas) no se toca:
+  se avisa.
+- **Que cloud-init no la vuelva a poner ni rehaga las claves SSH**: si cambia el identificador de la instancia (un
+  reaprovisionamiento desde el hipervisor), cloud-init vuelve a crear su cuenta con la regla NOPASSWD y borra y rehace
+  las claves SSH del servidor (el puesto de administración dejaría de reconocerlo). La parte `sudo` deja
+  [`/etc/cloud/cloud.cfg.d/99-bastionado.cfg`](../docker/servidor/bastionado/plantillas/cloud-init-bastionado.cfg)
+  (`users: []` y `ssh_deletekeys: false`). Se elige esto, y no desactivar cloud-init, porque es lo más conservador:
+  cloud-init sigue con lo demás (la red, los discos, el nombre) y no se rompe nada que el hipervisor necesite. Pero lo
+  que manda el hipervisor (user-data y vendor-data) va por delante de `/etc/cloud/cloud.cfg.d`: si trae `user:`,
+  `users:`, `password:`, `chpasswd:` o `ssh_deletekeys:`, ese fichero no basta (con `user:` vuelve la cuenta por defecto,
+  que en Debian lleva `NOPASSWD:ALL` y la contraseña bloqueada, también si la cuenta ya existe). Los dos scripts lo
+  miran (solo los nombres de las claves, sin sus valores, en `/var/lib/cloud/instance/*cloud-config.txt`) y avisan.
+  Entonces hay dos salidas: que el equipo del hipervisor lo quite de la configuración de esta máquina o, si confirma que
+  cloud-init ya no hace falta para la red ni para los discos, desactivarlo (`sudo touch /etc/cloud/cloud-init.disabled`:
+  la red que dejó configurada se queda como está). No probarlo en el servidor con `cloud-init single --name
+  users_groups`: bloquea la contraseña.
+- **El AVISO «root tiene claves SSH»** en un servidor de nube: cloud-init deja en `/root/.ssh/authorized_keys` una
+  línea que no deja entrar como root (`disable_root`). Con `PermitRootLogin no` no sirve de nada: `sudo truncate -s 0
+  /root/.ssh/authorized_keys`.
 - **root**: no entra por SSH; su contraseña, solo para la consola del hipervisor, en el gestor de contraseñas o en sobre
   cerrado.
 - **La aplicación no tiene cuenta en el servidor**: corre dentro de los contenedores con su usuario (10001, sin shell).
@@ -460,6 +503,9 @@ Ya eran cifradas (ver [Copias de seguridad](guia/copias.md)). El bastionado aña
   copia del llavero sigue protegida por su contraseña (quitarla del todo, en [Pendiente](#pendiente)).
 - Una vez al trimestre, **restaurar una copia** en un PC (`docker/local/cargar_copia.sh`): una copia que no se ha
   probado no es una copia.
+- `comprueba_bastionado.sh` da FALLO por **cualquier fichero de `/root/backups` que no sea `.gpg`** (no solo los
+  `.dump`: también un `.sql` o un `.tgz` de otra instalación) y avisa si otros que no son root pueden leer alguna copia.
+  Las copias salen 600 (`UMask=0077` en `inventario-copia.service` y `umask 077` en `copia_bd.sh`).
 
 ### 13. El núcleo
 
@@ -653,6 +699,36 @@ Y además:
 7. `--ventana`: una salida mal escrita después de una buena dejaba la buena abierta sin temporizador que la cerrara.
 8. shellcheck: `inactividad.sh` sin la shell declarada (un «error» para el examen del pipeline) y avisos de estilo.
 
+**Lo que encontró el ensayo general del cambio** (en un Debian 13.8 de prueba como el servidor de verdad: Docker
+26.1.5, Docker Compose 2.26.1, 2 CPU y 7,5 GB sin swap, con cloud-init y su regla NOPASSWD) **y se ha arreglado**,
+probado otra vez en un contenedor igual, con el inventario en marcha (los cinco contenedores) y el bastionado de las
+partes cuentas, sudo, docker, compose, ssh y cortafuegos:
+
+9. El paso 8 se paraba con el Docker Compose de Debian: la plantilla del override repetía en la base el `security_opt`
+   de `compose.yaml` («services.db.security_opt array items[0,1] must be unique»), y se veía después de reiniciar
+   Docker, con los contenedores «healthy» pero sin el override. Ahora el override no repite nada de `compose.yaml` (lo
+   mira una prueba) y se comprueba antes de cambiar nada: con la plantilla de antes, para sin tocar `daemon.json`; con
+   la de ahora, «Hecho (avisos: 0)», los cinco «healthy» y la base como 999, sin ningún permiso (`CapAdd` vacío,
+   `CapEff` 0), de solo lectura y con no-new-privileges.
+10. Una cuenta sin root llegaba a la base en `127.0.0.1:PUERTO_BD` (con `"userland-proxy": false`, el DNAT de Docker
+    deja el paquete con `oif lo`, y `oif "lo" accept` iba antes que la regla de root). Ahora la que lo tira va antes:
+    `nobody` y el 10001 no llegan («timed out»); root (también `psql`) y el descubrimiento, sí. Con el cortafuegos de
+    antes, `nobody` llegaba (la base contestaba).
+11. `comprueba_bastionado.sh` daba un FALLO falso con la redirección: `docker ps` junta 8443 y 8444 en un rango
+    (`0.0.0.0:8443-8444`). Ahora mira cada puerto del rango.
+12. La regla NOPASSWD de cloud-init: se avisaba, pero no había cómo quitarla sin riesgo, y el paso 7 decía que
+    `sudo -k; sudo true` pedía la contraseña (con la regla, no la pide). Ahora la quita la parte `sudo`, a prueba
+    ([capa 6](#6-cuentas-y-sudo)). Probado: con la cuenta sin contraseña no la quita y dice cómo ponerla; sin confirmar,
+    vuelve sola a los 2 minutos (con el SSH y el cortafuegos); desde una sesión SSH nueva, sin contraseña sudo no deja,
+    con otra tampoco, y con la suya se confirma. Con `99-bastionado.cfg`, `cloud-init single` de `users_groups` y `ssh`
+    (como en una instancia nueva) no crea ninguna cuenta ni cambia las claves SSH; sin él, vuelve la regla para la
+    cuenta por defecto (con la contraseña bloqueada) y las claves cambian, y `comprueba_bastionado.sh` lo da por FALLO.
+13. Las copias diarias salían con 644 (`UMask=0077` y `umask 077`), y `copia_bd.sh FICHERO` contaba las de otra
+    carpeta.
+14. Los pasos 4 y 6 usaban `nft` y `sysctl` sin `sudo` (no están en el `PATH` de una cuenta normal), y la vuelta atrás
+    de un paso, `sudo ls .../2*`, que con la cuenta del administrador no expande el patrón: `R` salía vacía y no hacía
+    nada.
+
 **Lo que no se puede probar en un contenedor, y cómo se prueba en el servidor:**
 
 | Qué | Por qué no en la prueba | En el servidor |
@@ -702,7 +778,8 @@ red, con direcciones de documentación):
    usuarios, rangos que escanea el inventario (los segmentos con «Escanear»), switches, DNS, NTP, syslog, réplica.
 2. Tener preparadas en el perimetral las reglas de [arriba](#1-cortafuegos-perimetral).
 3. Cada administrador con su cuenta, su contraseña (para sudo) y su clave SSH en `~/.ssh/authorized_keys`, en el grupo
-   de administración.
+   de administración. En un servidor de nube, la cuenta que crea cloud-init no tiene contraseña: ponérsela antes del
+   paso 7 (allí se quita su regla NOPASSWD).
 4. Acceso a la **consola del hipervisor** del servidor, por si acaso.
 5. La réplica o el proxy de paquetes, accesible desde el servidor.
 6. Una copia de la base reciente y la clave privada de las copias guardada fuera.
@@ -713,29 +790,29 @@ Los comandos exactos, por partes y con la vuelta atrás de cada una, en el
 [paso a paso](#paso-a-paso-para-aplicarlo-hoy). De una vez:
 
 ```
-# desde el puesto de administración: la carpeta de los scripts al servidor
-scp -r docker/servidor/bastionado admin@SRV-INVENTARIO:
+# desde el puesto de administración: solo la configuración (los scripts ya están, de root, en /srv/inventario/bastionado)
+scp bastionado.conf admin@SRV-INVENTARIO:
 ssh admin@SRV-INVENTARIO
 sudo install -d -m 700 /etc/bastionado
-sudo install -m 600 bastionado/bastionado.conf.ejemplo /etc/bastionado/bastionado.conf
-sudo nano /etc/bastionado/bastionado.conf        # o copiar el que se preparó en el PC
+sudo install -m 600 -o root -g root ~/bastionado.conf /etc/bastionado/bastionado.conf && rm ~/bastionado.conf
 
-sudo bash bastionado/aplica_bastionado.sh         # leer lo que cambiaría
-sudo bash bastionado/aplica_bastionado.sh --aplicar
+sudo bash /srv/inventario/bastionado/aplica_bastionado.sh         # leer lo que cambiaría
+sudo bash /srv/inventario/bastionado/aplica_bastionado.sh --aplicar
 ```
 
 Con `--aplicar`, por este orden: apt (réplica), paquetes que falten (auditd, AIDE, rsyslog, gnupg...), actualizaciones
 desatendidas, hora, registros, núcleo, cuentas, sudo, auditd, recogida de copias, Docker (se reinicia), contenedores (se
 paran y se crean otra vez: **la web no responde un par de minutos**), SSH y cortafuegos (a prueba) y AIDE (en segundo
-plano). Se puede hacer por partes: `--solo docker,compose`.
+plano); al final, la regla NOPASSWD de cloud-init, si la hay (a prueba). Se puede hacer por partes: `--solo
+docker,compose`.
 
 Después, **sin cerrar esa sesión**:
 
 ```
-# desde OTRA ventana del puesto de administración
-ssh admin@SRV-INVENTARIO
-sudo bash bastionado/aplica_bastionado.sh --confirmar
-sudo bash bastionado/comprueba_bastionado.sh | tee comprobacion.txt
+# desde OTRA ventana del puesto de administración, sin multiplexar
+ssh -o ControlMaster=no -o ControlPath=none admin@SRV-INVENTARIO
+sudo bash /srv/inventario/bastionado/aplica_bastionado.sh --confirmar
+sudo bash /srv/inventario/bastionado/comprueba_bastionado.sh | tee comprobacion.txt
 ```
 
 ### Lista de comprobación
@@ -751,13 +828,15 @@ sudo bash bastionado/comprueba_bastionado.sh | tee comprobacion.txt
 - [ ] La guarda de capa 2 la acepta el núcleo del servidor (`nft -c`, paso 4 del paso a paso) y, ya puesta, una trama
       con otra MAC no sale (paso 9).
 - [ ] Cada administrador entra con su clave y tiene contraseña para sudo; consola del hipervisor a mano.
+- [ ] Sin regla NOPASSWD (la de cloud-init, quitada y confirmada en el paso 7) y `/etc/cloud/cloud.cfg.d/99-bastionado.cfg`
+      puesto; si avisa de lo que manda el hipervisor a cloud-init, hablado con su equipo o cloud-init desactivado.
 - [ ] Copia de la base reciente; clave privada de las copias fuera del servidor.
 - [ ] `aplica_bastionado.sh` sin `--aplicar`: leído lo que cambia, sin avisos que no se entiendan.
 - [ ] `aplica_bastionado.sh --aplicar` termina con «Hecho».
 - [ ] Desde una sesión SSH **nueva**: se entra.
 - [ ] La web responde desde un puesto de usuario (https y el 80 que redirige); se entra con una cuenta.
 - [ ] `--confirmar` desde esa sesión nueva.
-- [ ] `docker compose ps` en `/srv/inventario`: todo «Up» y «healthy».
+- [ ] `sudo bash -c 'cd /srv/inventario && docker compose ps'`: todo «Up» y «healthy».
 - [ ] IPs → Avisos del escáner: «Escáner funcionando» antes de 5 minutos.
 - [ ] `comprueba_bastionado.sh`: ningún FALLO (tampoco «resuelve www.debian.org» ni los de «Sin root no se llega...»);
       los AVISO, entendidos o apuntados.
@@ -781,27 +860,45 @@ el servidor, por SSH desde el puesto de administración (que tiene que estar en 
 de un administrador (aquí `admin`) y sudo. `SRV-INVENTARIO` es el nombre del servidor. Antes: tener a mano la consola
 del hipervisor, las reglas del perimetral preparadas y `bastionado.conf` relleno y revisado por otra persona.
 
+Los scripts se lanzan **desde `/srv/inventario/bastionado`**, la copia de root que llega con los ficheros de la versión
+(`docker/servidor`), y no desde una carpeta de la cuenta del administrador: cualquier proceso que corra con esa cuenta
+sin root (un agente, una sesión robada) podría cambiarlos y ser root la próxima vez que se lanzan con `sudo`, sin
+pasar por la contraseña; y AIDE vigila `/srv/inventario`, no `~`. Al servidor solo va `bastionado.conf`. Las órdenes de
+`docker compose` van con `sudo bash -c 'cd /srv/inventario && ...'`: `actualizar.sh` deja `/srv/inventario` solo para
+root (750), así que `cd /srv/inventario` sin root no entra. (`sudo docker compose -f /srv/inventario/compose.yaml` no
+vale de atajo: con `-f`, Docker Compose no lee el `compose.override.yaml` del bastionado.)
+
 Cada `--aplicar` guarda lo que había en `/var/backups/bastionado/AAAAMMDD-HHMMSS/` (y, la primera vez, en
 `/var/backups/bastionado/original/`). **Vuelta atrás de un paso** (deja sus ficheros como estaban; después, lo que
 diga el paso):
 
 ```
-R=$(sudo ls -1d /var/backups/bastionado/2* | tail -1)        # la carpeta del último --aplicar
+R=$(sudo sh -c 'ls -1d /var/backups/bastionado/2* | tail -1')      # la carpeta del último --aplicar
 sudo sh -c "[ ! -d $R/ficheros ] || cp -a $R/ficheros/. /; [ ! -f $R/nuevos.txt ] || xargs -r rm -f < $R/nuevos.txt"
 ```
 
-**Vuelta atrás de todo**, en cualquier momento: `sudo bash ~/bastionado/deshace_bastionado.sh` (enseña lo que haría) y
-`sudo bash ~/bastionado/deshace_bastionado.sh --aplicar`.
+(El `2*` lo tiene que expandir root, dentro del `sh -c`: `/var/backups/bastionado` es solo de root, y con `sudo ls
+/var/backups/bastionado/2*` la shell de la cuenta deja el patrón sin expandir, `ls` falla y `R` sale vacía sin avisar.)
+Cada `--aplicar` guarda solo lo que cambia esa vez: si un paso se ha lanzado **más de una vez** (otra vez después de
+un ERROR, por ejemplo), hay que deshacer cada una de sus carpetas, de la más nueva a la más vieja (`sudo sh -c 'ls -1dt
+/var/backups/bastionado/2*'`); la última sola deja lo de las anteriores (el `daemon.json` del bastionado, por ejemplo).
 
-### 1. Llevar los scripts al servidor y entrar
+**Vuelta atrás de todo**, en cualquier momento: `sudo bash /srv/inventario/bastionado/deshace_bastionado.sh` (enseña lo
+que haría) y `sudo bash /srv/inventario/bastionado/deshace_bastionado.sh --aplicar`.
+
+### 1. La configuración al servidor y entrar (los scripts ya están)
 
 ```
-# en el puesto de administración, desde la carpeta del repositorio
-scp -r docker/servidor/bastionado admin@SRV-INVENTARIO:
+# en el puesto de administración: solo el bastionado.conf que se preparó y revisó
+scp bastionado.conf admin@SRV-INVENTARIO:
 ssh admin@SRV-INVENTARIO
+sudo ls /srv/inventario/bastionado/                # aplica_bastionado.sh, comprueba..., plantillas/: los de la versión
 ```
 
-Vuelta atrás: `rm -r ~/bastionado`.
+Si no están (una instalación de antes de que el bastionado viajara con `docker/servidor`), se ponen como los demás
+ficheros de la versión ([Actualizar](guia/instalar.md#actualizar)), no en `~`.
+
+Vuelta atrás: `rm ~/bastionado.conf`.
 
 ### 2. Copia de la base y foto de lo que hay
 
@@ -809,7 +906,7 @@ Vuelta atrás: `rm -r ~/bastionado`.
 sudo systemctl start inventario-copia.service
 sudo ls -lt /root/backups/inventario_diarias | head -3     # la de ahora, la primera
 sudo nft list ruleset > ~/cortafuegos-antes.txt
-(cd /srv/inventario && sudo docker compose ps) > ~/contenedores-antes.txt
+sudo bash -c 'cd /srv/inventario && docker compose ps' > ~/contenedores-antes.txt
 ```
 
 Vuelta atrás: no hace falta (no cambia nada).
@@ -818,8 +915,8 @@ Vuelta atrás: no hace falta (no cambia nada).
 
 ```
 sudo install -d -m 700 /etc/bastionado
-sudo install -m 600 ~/bastionado/bastionado.conf.ejemplo /etc/bastionado/bastionado.conf
-sudoedit /etc/bastionado/bastionado.conf       # o pegar el que se preparó y revisó en el puesto
+sudo install -m 600 -o root -g root ~/bastionado.conf /etc/bastionado/bastionado.conf && rm ~/bastionado.conf
+sudoedit /etc/bastionado/bastionado.conf       # para mirarlo (el ejemplo: /srv/inventario/bastionado/bastionado.conf.ejemplo)
 ```
 
 Vuelta atrás: `sudo rm -r /etc/bastionado`.
@@ -827,12 +924,15 @@ Vuelta atrás: `sudo rm -r /etc/bastionado`.
 ### 4. Que este núcleo acepte el cortafuegos y la guarda de capa 2 (sin cargar nada)
 
 ```
-uname -r; nft --version        # la guarda: núcleo 5.16 y nftables 1.0.1 o más nuevos (Debian 12 y 13 cumplen)
-sudo bash ~/bastionado/aplica_bastionado.sh --genera /tmp/bastionado-gen
+uname -r; sudo nft --version   # la guarda: núcleo 5.16 y nftables 1.0.1 o más nuevos (Debian 12 y 13 cumplen)
+sudo bash /srv/inventario/bastionado/aplica_bastionado.sh --genera /tmp/bastionado-gen
 sudo nft -c -f /tmp/bastionado-gen/etc/bastionado/cortafuegos-a-prueba.nft && echo "cortafuegos: bien"
 sudo nft -c -f /tmp/bastionado-gen/etc/bastionado/guarda-l2-a-prueba.nft && echo "guarda de capa 2: bien"
 sudo grep -E '^\s+# |device' /tmp/bastionado-gen/etc/bastionado/guarda-l2-a-prueba.nft   # tarjetas, MAC e IP
 ```
+
+(`nft` y `sysctl` están en `/usr/sbin`, que no está en el `PATH` de una cuenta normal de Debian: sin `sudo`, «command
+not found».)
 
 Tienen que salir las dos líneas «bien» y la tarjeta (o tarjetas) del servidor con su MAC y su IP. Si la guarda no se
 acepta: `GUARDA_L2="no"` en `bastionado.conf`, apuntarlo y seguir (la para el perimetral). Si no está `nft`, se
@@ -843,22 +943,25 @@ Vuelta atrás: `sudo rm -r /tmp/bastionado-gen`.
 ### 5. Ver lo que cambiaría
 
 ```
-sudo bash ~/bastionado/aplica_bastionado.sh | tee ~/bastionado-ver.txt
+sudo bash /srv/inventario/bastionado/aplica_bastionado.sh | tee ~/bastionado-ver.txt
 ```
 
-Leerlo: ningún AVISO que no se entienda, y en ningún caso «Esta sesión viene de ..., que no está en RED_ADMIN».
+Leerlo: ningún AVISO que no se entienda, y en ningún caso «Esta sesión viene de ..., que no está en RED_ADMIN» ni
+«docker compose no aceptaría el compose.override.yaml nuevo». En un servidor de nube saldrá en la parte `sudo` lo de la
+regla NOPASSWD de cloud-init (se quita en el paso 7) y, si sale, lo que manda el hipervisor a cloud-init
+([capa 6](#6-cuentas-y-sudo)).
 
 Vuelta atrás: no hace falta (no cambia nada).
 
 ### 6. Paquetes, actualizaciones, hora, registros y núcleo
 
 ```
-sudo bash ~/bastionado/aplica_bastionado.sh --solo apt,paquetes,actualizaciones,tiempo,registros,sysctl --aplicar
+sudo bash /srv/inventario/bastionado/aplica_bastionado.sh --solo apt,paquetes,actualizaciones,tiempo,registros,sysctl --aplicar
 sudo apt-get update                          # sin errores: llega a la réplica (o al proxy)
 chronyc sources                              # los NTP internos (con systemd-timesyncd: timedatectl timesync-status)
 logger -t bastionado "prueba del paso 6"     # tiene que verse en el syslog interno
 systemctl list-timers bastionado-latido.timer
-sysctl net.ipv6.conf.all.disable_ipv6        # = 1
+cat /proc/sys/net/ipv6/conf/all/disable_ipv6 # 1 (sysctl, sin sudo, no está en el PATH)
 ```
 
 Vuelta atrás: la de un paso y después
@@ -874,13 +977,43 @@ sudo apt-get update
 
 ### 7. Cuentas, sudo, auditd y la carpeta de las copias
 
+En un servidor de nube, sudo no pide hoy la contraseña: la regla NOPASSWD de cloud-init
+(`/etc/sudoers.d/90-cloud-init-users`). Este paso la quita, sin dejar a nadie fuera ([capa 6](#6-cuentas-y-sudo)).
+Antes, con la consola del hipervisor a mano:
+
 ```
-sudo bash ~/bastionado/aplica_bastionado.sh --solo cuentas,sudo,auditd,recogida --aplicar
-sudo -k; sudo true                           # pide la contraseña
+sudo sshd -T | grep -E '^(passwordauthentication|kbdinteractiveauthentication) '   # las dos: no
+sudo passwd -S admin                         # 2.º campo: P (tiene contraseña). Si sale L o NP: sudo passwd admin
+```
+
+(Si `sshd -T` dice `yes` en alguna de las dos, primero el SSH sin contraseñas: con la contraseña puesta, desde la red se
+podrían probar contraseñas contra una cuenta con sudo. `printf 'PasswordAuthentication no\nKbdInteractiveAuthentication
+no\n' | sudo tee /etc/ssh/sshd_config.d/00-sin-contrasena.conf; sudo sshd -t && sudo systemctl reload ssh`; el paso 9
+lo deja así para siempre.) Después:
+
+```
+sudo bash /srv/inventario/bastionado/aplica_bastionado.sh --solo cuentas,sudo,auditd,recogida --aplicar
 sudo auditctl -l | wc -l                     # más de 20
 ```
 
-Vuelta atrás: la de un paso y después `sudo augenrules --load`; quien salió del grupo docker está en
+Si había regla NOPASSWD de cloud-init, al final sale «sudo: fuera la regla NOPASSWD de cloud-init (a prueba)» y las
+instrucciones: hay `MINUTOS_CONFIRMAR` minutos. **Sin cerrar esa sesión**, otra desde el puesto, sin multiplexar:
+
+```
+ssh -o ControlMaster=no -o ControlPath=none admin@SRV-INVENTARIO
+sudo -k; sudo -n true 2>/dev/null && echo "MAL: sigue sin pedirla" || echo "bien: sin contraseña no deja"
+sudo bash /srv/inventario/bastionado/aplica_bastionado.sh --confirmar     # pide la contraseña de admin
+```
+
+(`sudo -k; sudo true` solo pide la contraseña cuando ya no está la regla: con ella, sudo nunca la pide.) Si no la
+acepta, no confirmar: a los `MINUTOS_CONFIRMAR` minutos la regla vuelve sola. También queda
+`/etc/cloud/cloud.cfg.d/99-bastionado.cfg`, para que cloud-init no la vuelva a poner ni rehaga las claves SSH: si el
+paso avisa de lo que manda el hipervisor, ver [capa 6](#6-cuentas-y-sudo). Apuntar la huella de la clave SSH del
+servidor (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`): tiene que ser la misma tras cada reinicio.
+
+Vuelta atrás: antes de confirmar, no hacer nada (vuelve la regla) o `sudo bash "$(sudo sh -c 'ls -1d
+/var/backups/bastionado/2* | tail -1')/vuelta.sh"`. Después, la de un paso (vuelve la regla NOPASSWD y se va
+`99-bastionado.cfg`) y `sudo augenrules --load`; quien salió del grupo docker está en
 `sudo cat /var/backups/bastionado/original/cuentas.txt` (líneas «docker USUARIO»): `sudo gpasswd -a USUARIO docker`; la
 cuenta de la recogida, si se creó: `sudo userdel recogida-copias; sudo rm -rf /var/lib/recogida-copias
 /var/lib/inventario-recogida`.
@@ -888,20 +1021,25 @@ cuenta de la recogida, si se creó: `sudo userdel recogida-copias; sudo rm -rf /
 ### 8. Docker y los contenedores (la web no responde un par de minutos)
 
 ```
-sudo bash ~/bastionado/aplica_bastionado.sh --solo docker,compose --aplicar
-cd /srv/inventario && sudo docker compose ps && cd ~        # todo «Up» y «healthy»
-(cd /srv/inventario && sudo docker compose logs db | grep -m3 'connection authorized')
+sudo bash /srv/inventario/bastionado/aplica_bastionado.sh --solo docker,compose --aplicar   # «Hecho (avisos: 0)»
+sudo bash -c 'cd /srv/inventario && docker compose ps'            # todo «Up» y «healthy»
+sudo bash -c 'cd /srv/inventario && docker compose logs db' | grep -m3 'connection authorized'
+sudo docker inspect -f '{{.Config.User}} {{.HostConfig.CapAdd}}' inventario-db-1    # 999:999 []
 ```
+
+Lo que dice que está bien es «Hecho (avisos: 0)», no solo «healthy»: si `docker compose` no acepta el override, el
+script para antes de reiniciar Docker con «docker compose no acepta el compose.override.yaml nuevo (no se ha cambiado
+nada)», y todo sigue como estaba.
 
 Y desde un puesto de usuario, la web: `https://SRV-INVENTARIO/`, entrar con una cuenta.
 
 Vuelta atrás (en este orden: primero se paran con el override puesto, para que se vayan también sus redes):
 
 ```
-cd /srv/inventario && sudo docker compose down && cd ~
-# la de un paso (las dos líneas de arriba, R=... y sudo sh -c ...)
+sudo bash -c 'cd /srv/inventario && docker compose down'
+# la de un paso (las dos líneas de arriba, R=... y sudo sh -c ...), de cada vez que se lanzó este paso
 sudo systemctl restart docker
-cd /srv/inventario && sudo docker compose up -d && cd ~
+sudo bash -c 'cd /srv/inventario && docker compose up -d'
 ```
 
 ### 9. SSH y cortafuegos, a prueba
@@ -909,33 +1047,40 @@ cd /srv/inventario && sudo docker compose up -d && cd ~
 En la sesión de siempre:
 
 ```
-sudo bash ~/bastionado/aplica_bastionado.sh --solo ssh,cortafuegos --aplicar
+sudo bash /srv/inventario/bastionado/aplica_bastionado.sh --solo ssh,cortafuegos --aplicar
 ```
 
-Desde ese momento hay `MINUTOS_CONFIRMAR` minutos (5 de serie). **Sin cerrar esa sesión**, en otra ventana del puesto:
+Desde ese momento hay `MINUTOS_CONFIRMAR` minutos (5 de serie). **Sin cerrar esa sesión**, en otra ventana del puesto,
+sin multiplexar (con `ControlMaster` o `ControlPersist` en el `~/.ssh/config` del puesto, un `ssh` normal va por la
+conexión que ya está abierta: entra aunque el SSH o el cortafuegos nuevos no dejen, y `--confirmar` dice «esta sesión
+ya estaba abierta antes de aplicar»):
 
 ```
-ssh admin@SRV-INVENTARIO                                      # tiene que entrar, con la clave
+ssh -o ControlMaster=no -o ControlPath=none admin@SRV-INVENTARIO    # tiene que entrar, con la clave
 sudo nft list table netdev bastionado_l2 | grep -E 'device|counter'
 # un usuario sin root no llega a los equipos escaneados (IP_SNMP: un switch de RANGOS_SNMP)
 sudo -u nobody bash -c 'exec 3<>/dev/udp/IP_SNMP/161 && echo prueba >&3' && echo "SALE: MAL" || echo "no sale: bien"
 sudo bash -c 'exec 3<>/dev/udp/IP_SNMP/161 && echo prueba >&3' && echo "root sí: bien"
+# ni a la base en 127.0.0.1 (5433: el PUERTO_BD del .env)
+sudo -u nobody timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/5433' && echo "LLEGA: MAL" || echo "no llega: bien"
+sudo timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/5433' && echo "root sí: bien"
 # una trama hecha a mano con otra MAC no sale por la tarjeta (TARJETA: la del paso 4, por ejemplo ens18)
 IMAGEN=$(sudo sed -n 's/^INVENTARIO_IMAGEN=//p' /srv/inventario/.env | tail -1)
 sudo docker run --rm --pull never --network host --user 0 --cap-drop ALL --cap-add NET_RAW --entrypoint python "$IMAGEN" \
   -c 'import socket; s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW); s.bind(("TARJETA", 0)); s.send(b"\xff" * 6 + b"\x02\x00\x00\x00\x00\x01" + b"\x88\xb5" + b"\x00" * 46); print("SALE: MAL")'
 ```
 
-La primera prueba da «Operation not permitted» y «no sale: bien»; la segunda, «root sí: bien»; la de la trama termina
-en «OSError: [Errno 105] No buffer space available» (la tira la guarda: bien) y el contador `ether saddr != ...` sube
-a 1. Desde un puesto de usuario, la web sigue funcionando. Si todo está bien, desde esa sesión nueva:
+La primera prueba da «Operation not permitted» y «no sale: bien»; la segunda, «root sí: bien»; las de la base, «no
+llega: bien» (a los 5 segundos) y «root sí: bien»; la de la trama termina en «OSError: [Errno 105] No buffer space
+available» (la tira la guarda: bien) y el contador `ether saddr != ...` sube a 1. Desde un puesto de usuario, la web
+sigue funcionando. Si todo está bien, desde esa sesión nueva:
 
 ```
-sudo bash ~/bastionado/aplica_bastionado.sh --confirmar
+sudo bash /srv/inventario/bastionado/aplica_bastionado.sh --confirmar
 ```
 
 Vuelta atrás: antes de confirmar, no hacer nada (a los `MINUTOS_CONFIRMAR` minutos el cortafuegos, la guarda y el SSH
-vuelven solos) o, para no esperar, `sudo bash "$(sudo ls -1d /var/backups/bastionado/2* | tail -1)/vuelta.sh"`.
+vuelven solos) o, para no esperar, `sudo bash "$(sudo sh -c 'ls -1d /var/backups/bastionado/2* | tail -1')/vuelta.sh"`.
 Después de confirmar:
 
 ```
@@ -952,7 +1097,7 @@ sudo sshd -t && sudo systemctl reload ssh
 ### 10. AIDE
 
 ```
-sudo bash ~/bastionado/aplica_bastionado.sh --solo aide --aplicar
+sudo bash /srv/inventario/bastionado/aplica_bastionado.sh --solo aide --aplicar
 systemctl status bastionado-aide --no-pager      # se hace en segundo plano, unos minutos
 ```
 
@@ -961,13 +1106,15 @@ Vuelta atrás: la de un paso.
 ### 11. Comprobarlo todo
 
 ```
-sudo bash ~/bastionado/aplica_bastionado.sh                  # «Nada que cambiar»
-sudo bash ~/bastionado/comprueba_bastionado.sh | tee ~/comprobacion-$(date +%F).txt
+sudo bash /srv/inventario/bastionado/aplica_bastionado.sh                  # «Nada que cambiar»
+sudo bash /srv/inventario/bastionado/comprueba_bastionado.sh | tee ~/comprobacion-$(date +%F).txt
 ```
 
 Ningún FALLO. Los que más pueden salir el primer día: «resuelve www.debian.org» (los DNS internos resuelven internet:
-[El DNS](#el-dns)), el gid 101 con cuentas, y «Sin root ... el paquete sale» (el cortafuegos no es el nuevo). Los AVISO,
-entendidos o apuntados. El informe se guarda para el expediente.
+[El DNS](#el-dns)), el gid 101 con cuentas, «Sin root ... el paquete sale» (el cortafuegos no es el nuevo), «ficheros sin
+cifrar en /root/backups» (copias de otra instalación: cifrarlas con la clave de las copias o borrarlas) y, en un
+servidor de nube, la regla NOPASSWD o la contraseña bloqueada (paso 7). Los AVISO, entendidos o apuntados («root tiene
+claves SSH» y lo del hipervisor: [capa 6](#6-cuentas-y-sudo)). El informe se guarda para el expediente.
 
 Vuelta atrás: no hace falta (no cambia nada).
 
@@ -986,7 +1133,9 @@ Vuelta atrás: no hace falta (no cambia nada).
 sudo systemctl reboot
 # al volver a entrar:
 systemctl is-active bastionado-cortafuegos bastionado-guarda-l2 docker bastionado-latido.timer
-sudo bash ~/bastionado/comprueba_bastionado.sh | tail -3
+sudo grep -rlE '^[^#]*NOPASSWD' /etc/sudoers /etc/sudoers.d || echo "ningún NOPASSWD: bien"
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub     # la misma que se apuntó en el paso 7
+sudo bash /srv/inventario/bastionado/comprueba_bastionado.sh | tail -3
 ```
 
 Si Docker no arranca porque no ha cargado el cortafuegos («bastionado: FALLO» en el registro): ver por qué con
@@ -1058,4 +1207,4 @@ Lo que mejoraría más, y por qué no se hace hoy:
 | [`deshace_bastionado.sh`](../docker/servidor/bastionado/deshace_bastionado.sh) | Lo deshace |
 | [`carga_imagenes.sh`](../docker/servidor/bastionado/carga_imagenes.sh) | Las imágenes sin internet (`docker save` en el puesto, `docker load` en el servidor) |
 | [`comun.sh`](../docker/servidor/bastionado/comun.sh) | Lo común de los tres: leer y comprobar `bastionado.conf` |
-| [`plantillas/`](../docker/servidor/bastionado/plantillas) | nftables, daemon.json, compose.override.yaml, sshd, sudoers, auditd, sysctl, apt, chrony, rsyslog, journald, AIDE, servicios (el cortafuegos, la guarda de capa 2, la alarma, el latido y lo que hace que Docker no arranque sin cortafuegos). La guarda de capa 2 (`guarda-l2.nft`) la escribe `aplica_bastionado.sh` con las tarjetas del servidor |
+| [`plantillas/`](../docker/servidor/bastionado/plantillas) | nftables, daemon.json, compose.override.yaml, sshd, sudoers, cloud-init, auditd, sysctl, apt, chrony, rsyslog, journald, AIDE, servicios (el cortafuegos, la guarda de capa 2, la alarma, el latido y lo que hace que Docker no arranque sin cortafuegos). La guarda de capa 2 (`guarda-l2.nft`) la escribe `aplica_bastionado.sh` con las tarjetas del servidor |
