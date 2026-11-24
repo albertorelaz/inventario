@@ -65,7 +65,11 @@ echo "   misma que tu contraseña de administrador de la aplicación). Al menos 
 [ ${#CONTRASENA} -ge 10 ] || { echo "Tiene menos de 10 caracteres: no se ha creado la clave"; exit 1; }
 # la contraseña va a gpg por una tubería (printf es de bash: no sale en la lista de procesos)
 con_contrasena() { printf '%s' "$CONTRASENA" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 "$@"; }
-con_contrasena --quick-gen-key "$NOMBRE" default default never
+# RSA de 4096 bits y no la de curva elíptica que gpg pone por defecto: con gpg 2.4.8 (la de Ubuntu 26.04 y del runner
+# de GitHub), esa clave exportada e importada en otro llavero ya no se abre con su contraseña («Bad passphrase»), y la
+# copia guardada fuera tiene que servir en un servidor nuevo, sea cual sea su versión de gpg. Una sola clave, que
+# cifra (y certifica)
+con_contrasena --quick-gen-key "$NOMBRE" rsa4096 encr never
 con_contrasena --armor --export-secret-keys "$NOMBRE" > "$GNUPGHOME/clave-privada.asc"
 para_el_agente      # que no se quede con la contraseña
 publica

@@ -84,7 +84,7 @@ gpg --decrypt FICHERO | docker compose exec -T db pg_restore -U inventario -d in
 ```
 
 `FICHERO` es la copia, por ejemplo `/root/backups/inventario_diarias/inventario_20261115_0230.dump.gpg`. La línea
-en la que `gpg` dice con qué clave está cifrada (`gpg: encrypted with cv25519 key, ID …` y el nombre de la clave) es
+en la que `gpg` dice con qué clave está cifrada (`gpg: encrypted with rsa4096 key, ID …` y el nombre de la clave) es
 normal: no es un error. Si `gpg` o `pg_restore` escriben algún error, la copia no se ha cargado entera: no arranques
 la web y repite las tres órdenes de la base, con esa copia o con la que acabas de hacer.
 
