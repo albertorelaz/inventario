@@ -1712,6 +1712,19 @@ class Disparadores(SimpleTestCase):
             f'docker pull --quiet {base}/db:latest', f'examenes.sh trivy-imagen db {base}/db:latest'])
         self.assertIn(f'::error::No se ha podido descargar {base}/proxy:latest', r.stdout)
 
+    def test_sonar_avisa_pero_no_frena(self):
+        """El «quality gate» de Sonar (Sonar way, que en el plan gratuito no se ajusta) avisa en el resumen, pero no
+        para la publicación: la paran las pruebas y los exámenes de seguridad. Sin el secreto, sí se para."""
+        sonar = self.trabajos['sonar-check']
+        paso = sonar.split('- name: SonarQube Cloud\n', 1)[1].split('\n      - name:', 1)[0]
+        self.assertIn('continue-on-error: true', paso)
+        self.assertIn('id: analisis', paso)
+        aviso = sonar.split('- name: Aviso de Sonar (no frena)\n', 1)[1].split('\n      - name:', 1)[0]
+        self.assertIn("steps.analisis.outcome == 'failure'", aviso)
+        self.assertIn('::warning::', aviso)
+        self.assertIn('GITHUB_STEP_SUMMARY', aviso)
+        self.assertIn('exit 1', sonar.split('- name: Sin Sonar no hay imágenes\n', 1)[1])
+
     def test_publicar_exige_main_y_publicar_imagenes(self):
         """Publica (y firma) solo un push a main o «Run workflow» en main, con PUBLICAR_IMAGENES=si y después de las
         pruebas y los exámenes. «Run workflow» en otra rama no lanza nada: no gasta minutos (se prueba en el PC)."""

@@ -158,10 +158,25 @@ jobs:
         run: |
           if [ -n "$TOKEN" ]; then echo "hay=si" >> "$GITHUB_OUTPUT"; else echo "hay=no" >> "$GITHUB_OUTPUT"; fi
       - name: SonarQube Cloud
+        id: analisis
         if: github.ref == 'refs/heads/main' && steps.sonar.outputs.hay == 'si'
+        # Sonar informa, no frena: su «quality gate» (Sonar way; en el plan gratuito no se puede ajustar) avisa en el
+        # resumen de la ejecución, pero no para la publicación. Lo que para son las pruebas (arriba) y el veredicto de
+        # los 14 exámenes de seguridad (trabajo «seguridad»)
+        continue-on-error: true
         uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      - name: Aviso de Sonar (no frena)
+        if: steps.analisis.outcome == 'failure'
+        run: |
+          echo "::warning::Sonar no da el visto bueno (quality gate) o no ha podido acabar: revisa https://sonarcloud.io/dashboard?id=albertorelaz_inventario&branch=main. No para la publicación: la paran las pruebas y los exámenes de seguridad."
+          {
+            echo '### Sonar: sin visto bueno (avisa, no frena)'
+            echo
+            echo 'La puerta de calidad de SonarQube Cloud no ha pasado o el análisis no ha podido acabar. Revisa los avisos en'
+            echo '[SonarQube Cloud](https://sonarcloud.io/dashboard?id=albertorelaz_inventario&branch=main).'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Sin Sonar no hay imágenes
         if: github.ref == 'refs/heads/main' && steps.sonar.outputs.hay != 'si' && vars.PUBLICAR_IMAGENES == 'si'
         run: |

@@ -62,7 +62,24 @@ COPY requirements.txt .
 # dentro, que Trivy marca como fallos) para que la imagen lleve solo lo que usa la aplicación
 RUN pip install --require-hashes --no-deps -r requirements.txt && python -m pip uninstall --yes pip
 COPY --from=vendor /vendor /opt/vendor
-COPY . .
+# el código, carpeta a carpeta (no «COPY . .»: así no entra nada que no se haya nombrado aquí, aunque .dockerignore
+# se quede corto); una carpeta nueva de la aplicación se añade aquí
+COPY manage.py ./
+COPY accesos/ accesos/
+COPY aplicaciones/ aplicaciones/
+COPY certificados/ certificados/
+COPY conexiones/ conexiones/
+COPY config/ config/
+COPY descubrimiento/ descubrimiento/
+COPY escaner/ escaner/
+COPY importacion/ importacion/
+COPY licencias/ licencias/
+COPY maquinas/ maquinas/
+COPY nucleo/ nucleo/
+COPY perifericos/ perifericos/
+COPY personas/ personas/
+COPY red/ red/
+COPY ubicaciones/ ubicaciones/
 RUN INVENTARIO_SECRET_KEY=solo-para-construir python manage.py collectstatic --noinput >/dev/null
 USER inventario
 EXPOSE 8000

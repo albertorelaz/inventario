@@ -122,7 +122,8 @@ crudo en `informes/seguridad/`. Ninguno impide que corran los demás.
 El paso **«Veredicto de seguridad»** (`docker/seguridad/informe_seguridad.py`, solo con la biblioteca estándar de
 Python) lee todos los informes y para el pipeline si hay algo crítico o alto que no esté aceptado, o si un examen no se
 ha podido ejecutar (sale «no se ejecutó», en rojo: nunca un verde falso). Lo medio y lo bajo sale en el informe, pero
-no para. Sin las pruebas, Sonar y el veredicto en verde no se publica ninguna imagen.
+no para. Sin las pruebas y el veredicto en verde no se publica ninguna imagen. Sonar tiene que haberse ejecutado (sin el
+secreto `SONAR_TOKEN` no se publica), pero su «quality gate» solo avisa en el resumen: no frena.
 
 **Dónde se ven los resultados**:
 

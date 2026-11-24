@@ -163,7 +163,8 @@ Sonar y sin ejecutar los cambios del propio pipeline: [Contribuir](docs/contribu
 
 1. **Sonar check**: `check --deploy`, `manage.py check`, que no falte ninguna migración y todas las pruebas con
    cobertura (en dos procesos), con un PostgreSQL de usar y tirar. En `main`, el análisis de SonarQube Cloud si está el
-   secreto `SONAR_TOKEN`.
+   secreto `SONAR_TOKEN`: si su «quality gate» no pasa, avisa en el resumen de la ejecución, pero no frena (lo que
+   frena son las pruebas y los exámenes de seguridad).
 2. **Exámenes de seguridad**, después de Sonar check y solo si ha ido bien (con las pruebas en rojo no se publica, y
    así no gastan minutos): los del código (gitleaks, bandit, semgrep, pip-audit, osv-scanner, guarddog, la prueba
    de puertas traseras, Trivy, checkov, hadolint y shellcheck), construye las imágenes de la aplicación, del proxy y de

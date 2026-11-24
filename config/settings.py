@@ -27,7 +27,9 @@ if SECRET_KEY == 'aleatoria':
 if not SECRET_KEY:
     if not DEBUG:
         raise RuntimeError('Falta INVENTARIO_SECRET_KEY (va en el .env de /srv/inventario)')
-    SECRET_KEY = 'solo-para-desarrollo'
+    # en desarrollo, sin .env: una al azar en cada arranque (ninguna clave escrita en el código; solo se pierden las
+    # sesiones al reiniciar)
+    SECRET_KEY = secrets.token_urlsafe(50)
 
 # la IP y el nombre del servidor van en el .env del servidor, no en el repositorio
 ALLOWED_HOSTS = _lista('INVENTARIO_HOSTS', 'localhost,127.0.0.1')
