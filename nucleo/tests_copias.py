@@ -37,13 +37,26 @@ def socket_del_agente(llavero):
     return Path(unquote(r.stdout.strip()))
 
 
+def vivo(pid):
+    """El proceso sigue (un zombi ya no cuenta: solo espera a que lo recojan)."""
+    try:
+        return Path(f'/proc/{pid}/status').read_text().split('State:')[1].split()[0] != 'Z'
+    except (OSError, IndexError):
+        return False
+
+
 def para_el_agente(llavero, que='gpg-agent'):
     """gpgconf --kill y esperar a que se vaya: el agente que se está parando aún tiene su socket, y un gpg que llega en
     ese momento se queda sin él (a veces, según la máquina)."""
     socket = socket_del_agente(llavero)
+    # su pid, para esperar también a que acabe el proceso (no solo a que quite su socket)
+    r = subprocess.run(['gpg-connect-agent', '--homedir', str(llavero), '--no-autostart', 'getinfo pid', '/bye'],
+                       capture_output=True, text=True)
+    pid = next((int(linea[2:]) for linea in r.stdout.splitlines() if linea[:2] == 'D ' and linea[2:].strip().isdigit()),
+               None)
     subprocess.run(['gpgconf', '--homedir', str(llavero), '--kill', que], check=True)
     for _ in range(100):
-        if not socket.exists():
+        if not socket.exists() and (pid is None or not vivo(pid)):
             return
         time.sleep(0.05)
     raise AssertionError(f'el agente de gpg de {llavero} no se para')
@@ -211,8 +224,11 @@ class Copias(SimpleTestCase):
         nuevo.mkdir(mode=0o700)
         subprocess.run(['gpg', '--homedir', str(nuevo), '--batch', '--import', str(self.llavero / 'clave-privada.asc')],
                        check=True, capture_output=True)
-        self.assertEqual(self.abre(copia, 'Prueba-de-otra-61', nuevo).returncode, 2)
-        self.assertEqual(self.abre(copia, CONTRASENA, nuevo).stdout, VOLCADO)
+        para_el_agente(nuevo)      # el que arrancó la importación
+        mala = self.abre(copia, 'Prueba-de-otra-61', nuevo)
+        self.assertEqual(mala.returncode, 2, mala.stderr.decode(errors='replace'))
+        buena = self.abre(copia, CONTRASENA, nuevo)
+        self.assertEqual(buena.stdout, VOLCADO, buena.stderr.decode(errors='replace'))
 
     def test_vacia_o_fallida_no_deja_nada(self):
         self.crea_la_clave()
