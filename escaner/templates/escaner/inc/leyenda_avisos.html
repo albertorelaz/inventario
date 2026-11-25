@@ -1,68 +1,64 @@
 {% load plazos %}{% plazos as p %}
-<details class="card inv-guia mb-3" data-guia="avisos" open>
-  <summary class="card-header"><h3 class="card-title"><i class="ti ti-chevron-down inv-flecha" aria-hidden="true"></i> Qué significa cada aviso y cómo cambia el estado de una IP</h3></summary>
-  <div class="card-body">
-    <div class="inv-fichas">
-      <div class="inv-ficha" style="--c:#f59f00">
-        <h4><i class="ti ti-arrows-exchange inv-icono" aria-hidden="true"></i> A · MAC conocida en otra IP</h4>
-        <p>Un equipo que ya está en el inventario responde en una IP que no estaba registrada: el escáner la da de alta en <span class="inv-etq" style="background:#4299e1">Asignada</span>, ya enlazada a él. O responde en una IP asignada a otra máquina: entonces no cambia nada y el aviso sale en las fichas de las dos.</p>
-        <p class="inv-hacer">Qué hacer: si es una IP secundaria del mismo equipo, nada. Si es de otra máquina, mira cuál de las dos tiene la IP mal puesta. Con MACs de varias máquinas, o si la máquina está excluida del descubrimiento, la IP nueva entra en <span class="inv-etq" style="background:#f59f00">Revisar</span>.</p>
-      </div>
-      <div class="inv-ficha" style="--c:#f59f00">
-        <h4><i class="ti ti-help-hexagon inv-icono" aria-hidden="true"></i> B · IP sin registrar que responde</h4>
-        <p>Contesta una IP que no estaba registrada (fuera del rango DHCP). Se da de alta en <span class="inv-etq" style="background:#f59f00">Revisar</span>.</p>
-        <p class="inv-hacer">Qué hacer: averigua de quién es (fabricante de la MAC, pestaña Histórico) y regístrala, o desconecta el equipo.</p>
-      </div>
-      <div class="inv-ficha" style="--c:#d63939">
-        <h4><i class="ti ti-alert-octagon inv-icono" aria-hidden="true"></i> D · Otra MAC o conflicto de IP</h4>
-        <p>Una IP Asignada responde con una MAC que no es la de su equipo, o hay un conflicto de IP que se repite.</p>
-        <p class="inv-hacer">Qué hacer: mira la pestaña Conflictos de IP o el Histórico de la IP (equipo cambiado, IP puesta a mano en dos sitios…).</p>
-      </div>
-      <div class="inv-ficha" style="--c:#d63939">
-        <h4><i class="ti ti-plug-connected-x inv-icono" aria-hidden="true"></i> E · El escáner no ve bien la red</h4>
-        <p>En una pasada no contestaron ni la mitad de los equipos que siempre están encendidos: se descarta para no dar IPs por apagadas.</p>
-        <p class="inv-hacer">Qué hacer: si se repite, revisa la conexión del servidor del inventario o del segmento. Se cierra solo cuando vuelve a verla.</p>
-      </div>
-      <div class="inv-ficha" style="--c:#f76707">
-        <h4><i class="ti ti-plug inv-icono" aria-hidden="true"></i> P · Puerto nuevo abierto</h4>
-        <p>El escaneo de puertos ve abierto en una IP un puerto que no estaba apuntado, o que se había cerrado.</p>
-        <p class="inv-hacer">Qué hacer: mira qué hay en él (pestaña Puertos abiertos de la IP) y confírmalo; al confirmarlo, el aviso queda revisado solo.</p>
-      </div>
-      <div class="inv-ficha" style="--c:#f59f00">
-        <h4><i class="ti ti-device-desktop-question inv-icono" aria-hidden="true"></i> U · Equipo desconocido en un puerto</h4>
-        <p>La tabla de MACs de un switch (leída por SNMP) tiene en un puerto que no es un enlace la MAC de un equipo que no es de ninguna máquina del inventario. Solo en los puertos con pocas MACs a la vez (las de «MACs por puerto sin avisar» de Ajustes, o menos): en uno con más, un punto de acceso o un hipervisor, no se avisa.</p>
-        <p class="inv-hacer">Qué hacer: averigua qué es (el fabricante de la MAC, el switch y el puerto del aviso) y apúntalo en el inventario con su MAC, o desconéctalo.</p>
-      </div>
-      <div class="inv-ficha" style="--c:#17a2b8">
-        <h4><i class="ti ti-link inv-icono" aria-hidden="true"></i> L · Enlace distinto del apuntado (LLDP/CDP)</h4>
-        <p>Un switch anuncia por LLDP/CDP un vecino distinto del que estaba apuntado a mano o por plantilla en ese enlace. Gana lo que anuncia el equipo: el enlace se cambia (pasa a ser de LLDP/CDP) y el cambio queda en su historial.</p>
-        <p class="inv-hacer">Qué hacer: mira el historial del enlace. Si lo apuntado era lo bueno, revisa el cableado; si no, nada.</p>
-      </div>
-    </div>
-    <p class="text-secondary small mt-2 mb-4">Un mismo aviso no se repite en 7 días. Pulsar <b>Revisado</b> solo lo quita de pendientes: no cambia nada en la IP.</p>
-
-    <h4 class="mb-1">Cómo cambia el estado de una IP</h4>
-    <p class="text-secondary small">Lo hace el escáner solo, cada {{ p.texto_pasada }}. Cada cambio queda en la pestaña <b>Cambios del escáner</b> del segmento, en el <b>Historial</b> de la IP y en el <b>Registro de cambios</b>, firmado «Escáner» y con su motivo.</p>
-    <div class="inv-flujo">
-      <div class="inv-paso"><span class="inv-etq" style="background:#f76707">Candidata a liberar</span><span class="inv-cond">responde con la MAC de su equipo</span><span class="inv-etq" style="background:#4299e1">Asignada</span></div>
-      <div class="inv-paso"><span class="inv-etq" style="background:#ae3ec9">Reservada</span><span class="inv-cond">responde con la MAC prevista</span><span class="inv-etq" style="background:#4299e1">Asignada</span></div>
-      <div class="inv-paso"><span><span class="inv-etq" style="background:#f76707">Candidata</span> <span class="inv-etq" style="background:#ae3ec9">Reservada</span></span><span class="inv-cond">responde otra MAC, o no se puede comprobar quién es</span><span class="inv-etq" style="background:#f59f00">Revisar</span></div>
-      <div class="inv-paso"><span class="inv-etq" style="background:#4299e1">Asignada</span><span class="inv-cond">responde una MAC que no es la de su equipo ni de ninguna otra máquina</span><span><span class="inv-etq" style="background:#f59f00">Revisar</span> <span class="inv-extra">+ aviso D</span></span></div>
-      <div class="inv-paso"><span class="inv-etq" style="background:#4299e1">Asignada</span><span class="inv-cond">responde solo la MAC de otra máquina</span><span><span class="inv-etq" style="background:#4299e1">Asignada</span> <span class="inv-extra">sin cambios + aviso A</span></span></div>
-      <div class="inv-paso"><span class="inv-etq" style="background:#4299e1">Asignada</span><span class="inv-cond">{{ p.texto_candidata }} sin responder (contados con el escáner funcionando)</span><span class="inv-etq" style="background:#f76707">Candidata a liberar</span></div>
-      <div class="inv-paso"><span class="inv-etq" style="background:#2fb344">Libre (sin registrar)</span><span class="inv-cond">responde con la MAC de una máquina, fuera del rango DHCP</span><span><span class="inv-etq" style="background:#4299e1">Asignada</span> <span class="inv-extra">en esa máquina + aviso A</span></span></div>
-      <div class="inv-paso"><span class="inv-etq" style="background:#2fb344">Libre (sin registrar)</span><span class="inv-cond">responde con otra MAC (o sin MAC), fuera del rango DHCP</span><span><span class="inv-etq" style="background:#f59f00">Revisar</span> <span class="inv-extra">+ aviso B (o A)</span></span></div>
-      <div class="inv-paso"><span class="inv-etq" style="background:#f59f00">Revisar</span> <span class="inv-extra">sin máquina</span><span class="inv-cond">responde con la MAC de una máquina</span><span><span class="inv-etq" style="background:#4299e1">Asignada</span> <span class="inv-extra">en esa máquina</span></span></div>
-      <div class="inv-paso"><span class="inv-etq" style="background:#6b7280">Cualquier estado</span><span class="inv-cond">conflicto de IP que se repite</span><span><span class="inv-etq" style="background:#d63939">Conflicto de IP</span> <span class="inv-extra">+ aviso D</span></span></div>
-      <div class="inv-paso"><span class="inv-etq" style="background:#d63939">Conflicto de IP</span><span class="inv-cond">24 h sin señales, o lo marcas «Revisado»</span><span><span class="inv-etq" style="background:#6b7280">Su estado anterior</span> <span class="inv-extra">(o Revisar si responde otra MAC)</span></span></div>
-    </div>
-
-    <h4 class="mt-4 mb-2">Lo que el escáner no hace nunca: lo decides tú</h4>
-    <div class="inv-fichas">
-      <div class="inv-ficha" style="--c:#ae3ec9"><p><span class="inv-etq" style="background:#ae3ec9">Reservada</span> que no responde se queda Reservada: significa «ocupada aunque no conteste» (alguien de baja, un equipo de reserva…).</p></div>
-      <div class="inv-ficha" style="--c:#f59f00"><p><span class="inv-etq" style="background:#f59f00">Revisar</span> solo lo quitas tú, cuando hayas comprobado a quién pertenece la IP (salvo en una IP sin máquina que responde con la MAC de una sola: el escáner la enlaza a esa máquina).</p></div>
-      <div class="inv-ficha" style="--c:#2fb344"><p><b>Liberar</b> una IP (borrarla) o tocar el DHCP: siempre a mano. Las candidatas solo te dicen cuáles mirar.</p></div>
-      <div class="inv-ficha" style="--c:#6b7280"><p>En las redes <b>sin cobertura</b> (las que el escáner no alcanza, por ejemplo detrás de un cortafuegos) y en las de un VRF (el escáner solo ve la tabla global) el escáner no cambia nada.</p></div>
-    </div>
+<h3 class="inv-ayuda-titulo">Qué significa cada aviso</h3>
+<div class="inv-fichas">
+  <div class="inv-ficha" style="--c:#f59f00">
+    <h4><i class="ti ti-arrows-exchange inv-icono" aria-hidden="true"></i> A · MAC conocida en otra IP</h4>
+    <p>Un equipo que ya está en el inventario responde en una IP que no estaba registrada: el escáner la da de alta en <span class="inv-etq" style="background:#4299e1">Asignada</span>, ya enlazada a él. O responde en una IP asignada a otra máquina: entonces no cambia nada y el aviso sale en las fichas de las dos.</p>
+    <p class="inv-hacer">Qué hacer: si es una IP secundaria del mismo equipo, nada. Si es de otra máquina, mira cuál de las dos tiene la IP mal puesta. Con MACs de varias máquinas, o si la máquina está excluida del descubrimiento, la IP nueva entra en <span class="inv-etq" style="background:#f59f00">Revisar</span>.</p>
   </div>
-</details>
+  <div class="inv-ficha" style="--c:#f59f00">
+    <h4><i class="ti ti-help-hexagon inv-icono" aria-hidden="true"></i> B · IP sin registrar que responde</h4>
+    <p>Contesta una IP que no estaba registrada (fuera del rango DHCP). Se da de alta en <span class="inv-etq" style="background:#f59f00">Revisar</span>.</p>
+    <p class="inv-hacer">Qué hacer: averigua de quién es (fabricante de la MAC, pestaña Histórico) y regístrala, o desconecta el equipo.</p>
+  </div>
+  <div class="inv-ficha" style="--c:#d63939">
+    <h4><i class="ti ti-alert-octagon inv-icono" aria-hidden="true"></i> D · Otra MAC o conflicto de IP</h4>
+    <p>Una IP Asignada responde con una MAC que no es la de su equipo, o hay un conflicto de IP que se repite.</p>
+    <p class="inv-hacer">Qué hacer: mira la pestaña Conflictos de IP o el Histórico de la IP (equipo cambiado, IP puesta a mano en dos sitios…).</p>
+  </div>
+  <div class="inv-ficha" style="--c:#d63939">
+    <h4><i class="ti ti-plug-connected-x inv-icono" aria-hidden="true"></i> E · El escáner no ve bien la red</h4>
+    <p>En una pasada no contestaron ni la mitad de los equipos que siempre están encendidos: se descarta para no dar IPs por apagadas.</p>
+    <p class="inv-hacer">Qué hacer: si se repite, revisa la conexión del servidor del inventario o del segmento. Se cierra solo cuando vuelve a verla.</p>
+  </div>
+  <div class="inv-ficha" style="--c:#f76707">
+    <h4><i class="ti ti-plug inv-icono" aria-hidden="true"></i> P · Puerto nuevo abierto</h4>
+    <p>El escaneo de puertos ve abierto en una IP un puerto que no estaba apuntado, o que se había cerrado.</p>
+    <p class="inv-hacer">Qué hacer: mira qué hay en él (pestaña Puertos abiertos de la IP) y confírmalo; al confirmarlo, el aviso queda revisado solo.</p>
+  </div>
+  <div class="inv-ficha" style="--c:#f59f00">
+    <h4><i class="ti ti-device-desktop-question inv-icono" aria-hidden="true"></i> U · Equipo desconocido en un puerto</h4>
+    <p>La tabla de MACs de un switch (leída por SNMP) tiene en un puerto que no es un enlace la MAC de un equipo que no es de ninguna máquina del inventario. Solo en los puertos con pocas MACs a la vez (las de «MACs por puerto sin avisar» de Ajustes, o menos): en uno con más, un punto de acceso o un hipervisor, no se avisa.</p>
+    <p class="inv-hacer">Qué hacer: averigua qué es (el fabricante de la MAC, el switch y el puerto del aviso) y apúntalo en el inventario con su MAC, o desconéctalo.</p>
+  </div>
+  <div class="inv-ficha" style="--c:#17a2b8">
+    <h4><i class="ti ti-link inv-icono" aria-hidden="true"></i> L · Enlace distinto del apuntado (LLDP/CDP)</h4>
+    <p>Un switch anuncia por LLDP/CDP un vecino distinto del que estaba apuntado a mano o por plantilla en ese enlace. Gana lo que anuncia el equipo: el enlace se cambia (pasa a ser de LLDP/CDP) y el cambio queda en su historial.</p>
+    <p class="inv-hacer">Qué hacer: mira el historial del enlace. Si lo apuntado era lo bueno, revisa el cableado; si no, nada.</p>
+  </div>
+</div>
+<p class="text-secondary small mt-2 mb-4">Un mismo aviso no se repite en 7 días. Pulsar <b>Revisado</b> solo lo quita de pendientes: no cambia nada en la IP.</p>
+
+<h3 class="inv-ayuda-titulo">Cómo cambia el estado de una IP</h3>
+<p class="text-secondary small">Lo hace el escáner solo, cada {{ p.texto_pasada }}. Cada cambio queda en la pestaña <b>Cambios del escáner</b> del segmento, en el <b>Historial</b> de la IP y en el <b>Registro de cambios</b>, firmado «Escáner» y con su motivo.</p>
+<div class="inv-flujo">
+  <div class="inv-paso"><span class="inv-etq" style="background:#f76707">Candidata a liberar</span><span class="inv-cond">responde con la MAC de su equipo</span><span class="inv-etq" style="background:#4299e1">Asignada</span></div>
+  <div class="inv-paso"><span class="inv-etq" style="background:#ae3ec9">Reservada</span><span class="inv-cond">responde con la MAC prevista</span><span class="inv-etq" style="background:#4299e1">Asignada</span></div>
+  <div class="inv-paso"><span><span class="inv-etq" style="background:#f76707">Candidata</span> <span class="inv-etq" style="background:#ae3ec9">Reservada</span></span><span class="inv-cond">responde otra MAC, o no se puede comprobar quién es</span><span class="inv-etq" style="background:#f59f00">Revisar</span></div>
+  <div class="inv-paso"><span class="inv-etq" style="background:#4299e1">Asignada</span><span class="inv-cond">responde una MAC que no es la de su equipo ni de ninguna otra máquina</span><span><span class="inv-etq" style="background:#f59f00">Revisar</span> <span class="inv-extra">+ aviso D</span></span></div>
+  <div class="inv-paso"><span class="inv-etq" style="background:#4299e1">Asignada</span><span class="inv-cond">responde solo la MAC de otra máquina</span><span><span class="inv-etq" style="background:#4299e1">Asignada</span> <span class="inv-extra">sin cambios + aviso A</span></span></div>
+  <div class="inv-paso"><span class="inv-etq" style="background:#4299e1">Asignada</span><span class="inv-cond">{{ p.texto_candidata }} sin responder (contados con el escáner funcionando)</span><span class="inv-etq" style="background:#f76707">Candidata a liberar</span></div>
+  <div class="inv-paso"><span class="inv-etq" style="background:#2fb344">Libre (sin registrar)</span><span class="inv-cond">responde con la MAC de una máquina, fuera del rango DHCP</span><span><span class="inv-etq" style="background:#4299e1">Asignada</span> <span class="inv-extra">en esa máquina + aviso A</span></span></div>
+  <div class="inv-paso"><span class="inv-etq" style="background:#2fb344">Libre (sin registrar)</span><span class="inv-cond">responde con otra MAC (o sin MAC), fuera del rango DHCP</span><span><span class="inv-etq" style="background:#f59f00">Revisar</span> <span class="inv-extra">+ aviso B (o A)</span></span></div>
+  <div class="inv-paso"><span class="inv-etq" style="background:#f59f00">Revisar</span> <span class="inv-extra">sin máquina</span><span class="inv-cond">responde con la MAC de una máquina</span><span><span class="inv-etq" style="background:#4299e1">Asignada</span> <span class="inv-extra">en esa máquina</span></span></div>
+  <div class="inv-paso"><span class="inv-etq" style="background:#6b7280">Cualquier estado</span><span class="inv-cond">conflicto de IP que se repite</span><span><span class="inv-etq" style="background:#d63939">Conflicto de IP</span> <span class="inv-extra">+ aviso D</span></span></div>
+  <div class="inv-paso"><span class="inv-etq" style="background:#d63939">Conflicto de IP</span><span class="inv-cond">24 h sin señales, o lo marcas «Revisado»</span><span><span class="inv-etq" style="background:#6b7280">Su estado anterior</span> <span class="inv-extra">(o Revisar si responde otra MAC)</span></span></div>
+</div>
+
+<h3 class="inv-ayuda-titulo">Lo que el escáner no hace nunca: lo decides tú</h3>
+<div class="inv-fichas">
+  <div class="inv-ficha" style="--c:#ae3ec9"><p><span class="inv-etq" style="background:#ae3ec9">Reservada</span> que no responde se queda Reservada: significa «ocupada aunque no conteste» (alguien de baja, un equipo de reserva…).</p></div>
+  <div class="inv-ficha" style="--c:#f59f00"><p><span class="inv-etq" style="background:#f59f00">Revisar</span> solo lo quitas tú, cuando hayas comprobado a quién pertenece la IP (salvo en una IP sin máquina que responde con la MAC de una sola: el escáner la enlaza a esa máquina).</p></div>
+  <div class="inv-ficha" style="--c:#2fb344"><p><b>Liberar</b> una IP (borrarla) o tocar el DHCP: siempre a mano. Las candidatas solo te dicen cuáles mirar.</p></div>
+  <div class="inv-ficha" style="--c:#6b7280"><p>En las redes <b>sin cobertura</b> (las que el escáner no alcanza, por ejemplo detrás de un cortafuegos) y en las de un VRF (el escáner solo ve la tabla global) el escáner no cambia nada.</p></div>
+</div>

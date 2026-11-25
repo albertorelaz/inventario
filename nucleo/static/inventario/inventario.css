@@ -192,11 +192,30 @@ a.inv-ley:hover { text-decoration: underline; }
 details > summary.inv-desplegable { cursor: pointer; list-style: none; }
 details > summary.inv-desplegable::-webkit-details-marker { display: none; }
 
-/* leyendas grandes (avisos, conflictos, cambios del escáner) */
-details.inv-guia > summary { list-style: none; cursor: pointer; }
-details.inv-guia > summary::-webkit-details-marker { display: none; }
-details.inv-guia .inv-flecha { display: inline-block; transition: transform .2s; }
-details.inv-guia:not([open]) .inv-flecha { transform: rotate(-90deg); }
+/* la ayuda de cada página (nucleo/inc/ayuda.html): un panel a la derecha, cerrado al entrar. No oscurece ni bloquea
+   la página; en una pantalla ancha (desde 1400 px) la página se estrecha para dejarle sitio, como una columna más, y
+   en el móvil ocupa todo el ancho */
+.inv-ayuda { --inv-ancho-ayuda: 30rem; --tblr-offcanvas-width: var(--inv-ancho-ayuda); }
+.inv-ayuda .offcanvas-header { border-bottom: 1px solid var(--tblr-border-color); padding-top: .85rem; padding-bottom: .85rem; }
+.inv-ayuda .offcanvas-title { font-size: 1.05rem; font-weight: 600; margin: 0; }
+.inv-ayuda .offcanvas-body { font-size: .875rem; }
+.inv-ayuda:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: -2px; }
+.inv-ayuda-titulo { font-size: .95rem; font-weight: 600; margin: 1.25rem 0 .6rem; }
+.inv-ayuda-titulo:first-child { margin-top: 0; }
+.inv-ayuda-lista { display: grid; grid-template-columns: max-content 1fr; gap: .45rem .75rem; align-items: baseline; }
+.inv-ayuda-lista dd { margin: 0; }
+/* en el panel, las fichas y los pasos de la leyenda, de uno en uno (es estrecho) */
+.inv-ayuda .inv-fichas { grid-template-columns: 1fr; gap: 8px; }
+.inv-ayuda .inv-paso { grid-template-columns: 1fr; gap: 2px; padding-bottom: 6px; border-bottom: 1px dashed var(--tblr-border-color); }
+.inv-ayuda .inv-paso .inv-cond { text-align: left; border-bottom: 0; padding: 0 0 0 .75rem; color: var(--tblr-secondary); }
+.inv-ayuda .inv-paso .inv-cond::before { content: '↓ '; }
+.inv-ayuda .inv-paso .inv-cond::after { display: none; }
+.inv-ayuda .inv-linea { grid-template-columns: 52px 1fr; }
+@media (max-width: 575.98px) { .inv-ayuda { --inv-ancho-ayuda: 100vw; } }
+@media (min-width: 1400px) {
+  body.inv-con-ayuda .page-wrapper { margin-right: var(--inv-ancho-ayuda, 30rem); transition: margin-right .3s ease-in-out; }
+}
+@media (prefers-reduced-motion: reduce) { body.inv-con-ayuda .page-wrapper { transition: none; } }
 .inv-fichas { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .inv-ficha { border: 1px solid var(--tblr-border-color); border-left: 5px solid var(--c, #6b7280); border-radius: 0 8px 8px 0; padding: 12px 14px; }
 .inv-ficha h4 { font-size: 1rem; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }

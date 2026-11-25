@@ -50,6 +50,9 @@ class Base(models.Model):
     # su texto se copia a menudo (el nombre de una máquina, una IP, una MAC...): el título de su ficha y los datos que la
     # enlazan desde otra llevan el botón de copiar
     COPIABLE = False
+    # la ayuda de su lista y su ficha, en el panel de la derecha (nucleo/inc/ayuda.html):
+    # {'clave': tipo de página, 'titulo': ..., 'plantilla': ...}
+    AYUDA = None
     RELACIONADO_COMO = {}      # en la tarjeta "Relacionado" del otro objeto: {'responsable': 'a su cargo'}
 
     class Meta:

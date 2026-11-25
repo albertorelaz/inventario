@@ -13,22 +13,7 @@
 
 {% block contenido %}
 <div class="row row-cards mb-3">
-  <div class="col-lg-7">
-    <div class="card h-100">
-      <div class="card-body">
-        <h3 class="card-title">Cómo funciona</h3>
-        <ol class="mb-2">
-          <li>Descarga la plantilla de lo que quieras cargar (también desde cada página, con su botón «Importar»), o la <a href="{% url 'importacion:plantillas' %}">plantilla global</a>: todas en un solo Excel (una hoja por página, {{ n_plantillas }} en total, en el orden en que se importan).</li>
-          <li>Rellena una fila por cada cosa. Las columnas con <strong>*</strong> son obligatorias; las de lista desplegable solo admiten esos valores. En el Excel, al pinchar en una celda sale qué va en ella, el formato y un ejemplo; el CSV solo lleva las cabeceras.</li>
-          <li>Súbela aquí. Antes de guardar nada verás qué filas son nuevas, cuáles ya están en el inventario y cuáles tienen errores, y por qué. Luego decides si importas.</li>
-          <li>Lo que ya está no se toca («Solo altas»), salvo que marques <strong>Altas y cambios</strong>: entonces se cambia con lo que diga cada celda (una celda vacía lo deja como está; <code>(borrar)</code> lo vacía), y la revisión enseña cada cambio antes de importar. Lo que crea una hoja del mismo Excel, una hoja de después lo completa siempre.</li>
-        </ol>
-        <div class="text-secondary small mb-1">Como mucho {{ max_filas }} filas por fichero: si tienes más, divídelas en varios. El fichero subido se borra al importarlo o descartarlo; si no se importa, se descarta solo a los {{ dias_sin_importar }} días.</div>
-        <div class="text-secondary small">Las listas desplegables (ubicaciones, clústeres, fabricantes, departamentos...) salen del inventario: descarga la plantilla de nuevo si has añadido valores.</div>
-      </div>
-    </div>
-  </div>
-  <div class="col-lg-5">
+  <div class="col-12">
     <div class="card h-100">
       <div class="card-body">
         <h3 class="card-title">Subir un fichero relleno</h3>

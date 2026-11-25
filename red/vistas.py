@@ -1,8 +1,7 @@
-from django.contrib import messages
 from django.utils.html import format_html
 
 from escaner.parametros import Plazos
-from nucleo.vistas import Editar, Ficha, Nuevo, PestanaLista
+from nucleo.vistas import ConAvisos, Editar, Ficha, Nuevo, PestanaLista
 
 from . import filtros, general, ocupacion, tablas
 from .models import DireccionIP, PuertoAbierto, actividades
@@ -49,17 +48,6 @@ class SegmentoFicha(Ficha):
             ctx['campos'].insert(sitio, fila)
             ctx['vacios'] = sum(1 for c in ctx['campos'] if c['vacio'])
         return ctx
-
-
-class ConAvisos:
-    """Alta y edición que, al guardar, enseñan los avisos del formulario (form.avisos(): lo que se guarda pero
-    conviene saber)."""
-
-    def form_valid(self, form):
-        respuesta = super().form_valid(form)
-        for texto in form.avisos():
-            messages.warning(self.request, texto)
-        return respuesta
 
 
 class SegmentoNuevo(ConAvisos, Nuevo):

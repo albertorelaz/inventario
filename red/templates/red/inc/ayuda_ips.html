@@ -1,0 +1,21 @@
+{% load inventario %}{% ayuda_ips as a %}
+<h3 class="inv-ayuda-titulo">Estado de cada IP</h3>
+<p class="text-secondary small">Los colores de la barra de ocupación, del mapa y de las etiquetas.</p>
+<dl class="inv-ayuda-lista">
+  {% for e in a.estados %}
+    <dt><span class="inv-etq" style="background:{{ e.color }}">{{ e.texto }}</span></dt>
+    <dd>{{ e.explicacion }}</dd>
+  {% endfor %}
+</dl>
+
+<h3 class="inv-ayuda-titulo">Actividad (columna «Act.»)</h3>
+<p class="text-secondary small">Cuándo respondió la IP por última vez al escáner.</p>
+<dl class="inv-ayuda-lista">
+  {% for x in a.actividades %}
+    <dt><span class="inv-actividad text-{{ x.color }}">{{ x.simbolo }}</span></dt>
+    <dd>{{ x.texto }}</dd>
+  {% endfor %}
+</dl>
+
+<p class="text-secondary small mb-0">Qué cambia el escáner solo, cada aviso y lo que decides tú: la ayuda de
+  <a href="{% url 'escaner:escaner' %}">Escáner y avisos</a>.</p>

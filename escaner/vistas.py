@@ -34,6 +34,11 @@ from .models import Aviso, Avistamiento, ConflictoRevisado, EstadoSegmento
 from .parametros import Plazos
 
 DIAS_CAMBIOS = (7, 30, 90, 365)
+# lo que explica cada página, en el panel de ayuda de la derecha (nucleo/inc/ayuda.html)
+AYUDA_AVISOS = {'clave': 'avisos', 'titulo': 'Avisos del escáner y estados de las IPs',
+                'plantilla': 'escaner/inc/leyenda_avisos.html'}
+AYUDA_CONFLICTOS = {'clave': 'conflictos', 'titulo': 'Conflictos de IP', 'plantilla': 'escaner/inc/leyenda_conflictos.html'}
+AYUDA_CAMBIOS = {'clave': 'cambios', 'titulo': 'Cambios del escáner', 'plantilla': 'escaner/inc/leyenda_cambios.html'}
 
 
 def _volver(request, defecto):
@@ -111,7 +116,7 @@ def escaner(request):
         'segmentos': segmentos, 'ultimo': ultimo.ultimo_intento if ultimo else None,
         'parado': not ultimo or ahora - ultimo.ultimo_intento > plazos.parado,
         'n_avistamientos': Avistamiento.objects.filter(hasta__gte=ahora - plazos.vivas).values('ip').distinct().count(),
-        'plazos': plazos, 'exportaciones': exportaciones,
+        'plazos': plazos, 'exportaciones': exportaciones, 'ayuda': AYUDA_AVISOS,
     })
 
 
@@ -122,7 +127,7 @@ def conflictos(request):
     lista = calcula(dias=30, revisados=revisados)
     return render(request, 'escaner/conflictos.html', {
         'titulo': 'Conflictos de IP', 'menu_clave': 'escaner.conflictos', 'conflictos': lista, 'revisados': revisados,
-        'n_reales': sum(1 for c in lista if c['real']),
+        'n_reales': sum(1 for c in lista if c['real']), 'ayuda': AYUDA_CONFLICTOS,
         'exportaciones': [
             exportar.ofrece('Conflictos revisados', reverse('escaner:conflictos_revisados_exportar'),
                             exportar.se_corta(exportar.conflictos_revisados())),
@@ -196,6 +201,7 @@ class SegmentoAvisos(Ficha):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        ctx['ayuda'] = AYUDA_AVISOS
         red = self.object.red
         if self.object.vrf_id is not None:
             ctx.update({'avisos': [], 'revisados': [], 'solo_global': True})
@@ -213,6 +219,7 @@ class SegmentoConflictos(Ficha):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        ctx['ayuda'] = AYUDA_CONFLICTOS
         # todas las IPs del segmento, registradas o no (las que no tienen histórico no tienen conflictos); con VRF,
         # ninguna
         revisados = self.request.GET.get('revisados') == '1'
@@ -229,6 +236,7 @@ class SegmentoCambios(Ficha):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        ctx['ayuda'] = AYUDA_CAMBIOS
         try:
             # entre 1 día y el más largo de la lista: con ?dias=99999999999 la fecha de inicio no existe (error 500)
             dias = max(1, min(DIAS_CAMBIOS[-1], int(self.request.GET.get('dias') or 30)))

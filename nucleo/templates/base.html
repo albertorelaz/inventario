@@ -117,7 +117,7 @@
             {% block subtitulo %}{% endblock %}
           </div>
           <div class="col-auto ms-auto d-print-none">
-            <div class="btn-list">{% block acciones %}{% endblock %}</div>
+            <div class="btn-list">{% block acciones %}{% endblock %}{% block ayuda %}{% if ayuda %}{% include 'nucleo/inc/ayuda.html' with clave=ayuda.clave titulo=ayuda.titulo plantilla=ayuda.plantilla %}{% endif %}{% endblock %}</div>
           </div>
         </div>
         {% block pestanas %}{% endblock %}

@@ -25,6 +25,9 @@ from nucleo.campos import CidrField, InetField, MacField
 from nucleo.historial import seguir
 from nucleo.models import Base
 
+# la ayuda de las páginas de IPs y segmentos (panel de la derecha): qué es cada estado y cada actividad
+AYUDA_IPS = {'clave': 'ips', 'titulo': 'Estados y actividad de las IPs', 'plantilla': 'red/inc/ayuda_ips.html'}
+
 # El escáner, la escucha de ARP y el escaneo de puertos solo recorren la tabla global (sin VRF), y lo que guardan
 # (histórico, avisos, conflictos) lleva la dirección sin su VRF: lo de 10.0.0.5 es de la 10.0.0.5 global. Lo que tiene
 # VRF no lo lee: sus pestañas del escáner van a 0 y dicen esto.
@@ -141,6 +144,7 @@ class Segmento(Base):
     objects = ConCalculados.as_manager()
 
     URL = 'segmentos'
+    AYUDA = AYUDA_IPS
     COPIABLE = True
     CLAVE_NATURAL = ('red', 'vrf')     # importar: la restricción única es por expresión (VRF vacía = global)
     ICONO = 'ti-sitemap'
@@ -433,6 +437,7 @@ class DireccionIP(Base):
     etiquetas = models.ManyToManyField('nucleo.Etiqueta', blank=True, related_name='ips', verbose_name='etiquetas')
 
     URL = 'ips'
+    AYUDA = AYUDA_IPS
     ICONO = 'ti-point'
     COPIABLE = True
     COLORES_ESTADO = {'asignada': 'azure', 'revisar': 'yellow', 'candidata': 'orange', 'reservada': 'purple',

@@ -152,6 +152,8 @@ def _inicio(request, formulario, estado=200):
         'desde': desde, 'fijos': [(columnas[campo], texto) for campo, texto in fijos.items()],
         'dias_sin_importar': Importacion.DIAS_SIN_IMPORTAR, 'orden_hojas': orden_de_las_hojas(),
         'recientes': visibles(request.user).select_related('usuario').defer('contenido')[:10],
+        # cómo funciona, en el panel de ayuda de la derecha (nucleo/inc/ayuda.html)
+        'ayuda': {'clave': 'importar', 'titulo': 'Cómo se importa', 'plantilla': 'importacion/inc/ayuda.html'},
     }, status=estado)
 
 

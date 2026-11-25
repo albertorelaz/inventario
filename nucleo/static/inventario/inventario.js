@@ -76,16 +76,61 @@
     }
   }
 
-  // Leyendas grandes: se recuerda en este navegador si se plegaron
-  function recuerdaLeyendas() {
-    document.querySelectorAll('details.inv-guia[data-guia]').forEach(function (d) {
-      var clave = 'inv-guia-' + d.dataset.guia;
-      try { if (localStorage.getItem(clave) === 'cerrada') { d.removeAttribute('open'); } } catch (e) { /* sin almacenamiento */ }
-      d.addEventListener('toggle', function () {
-        try { localStorage.setItem(clave, d.open ? 'abierta' : 'cerrada'); } catch (e) { /* sin almacenamiento */ }
+  // Ayuda de la página (nucleo/inc/ayuda.html): el panel de la derecha que explica la página (qué es cada color,
+  // cada aviso...). Se recuerda en este navegador si se dejó abierto, por tipo de página (data-inv-ayuda); cerrado
+  // si no se sabe. Al abrirlo con el botón, el foco pasa al panel; al cerrarlo, vuelve al botón. Esc lo cierra
+  // aunque el foco esté en la página (el panel no la bloquea). En una pantalla ancha, la página le deja sitio.
+  // el Offcanvas de Bootstrap: el JS de Tabler lo deja en window.tabler (no en window.bootstrap)
+  function panelDeBootstrap(panel) {
+    var Panel = (window.tabler && window.tabler.Offcanvas) || (window.bootstrap && window.bootstrap.Offcanvas);
+    return Panel ? Panel.getOrCreateInstance(panel) : null;
+  }
+
+  function ayuda() {
+    document.querySelectorAll('.offcanvas[data-inv-ayuda]').forEach(function (panel) {
+      var clave = 'inv-ayuda-' + panel.dataset.invAyuda;
+      var boton = document.querySelector('[aria-controls="' + panel.id + '"]');
+      var recordado = false;
+      var guarda = function (valor) {
+        try { localStorage.setItem(clave, valor); } catch (e) { /* sin almacenamiento */ }
+      };
+      panel.addEventListener('show.bs.offcanvas', function () {
+        document.body.classList.add('inv-con-ayuda');
+        if (boton) { boton.setAttribute('aria-expanded', 'true'); }
       });
+      panel.addEventListener('shown.bs.offcanvas', function () {
+        if (!recordado) { panel.focus(); }
+        recordado = false;
+        guarda('abierta');
+      });
+      panel.addEventListener('hide.bs.offcanvas', function () {
+        document.body.classList.remove('inv-con-ayuda');
+        if (boton) { boton.setAttribute('aria-expanded', 'false'); }
+      });
+      panel.addEventListener('hidden.bs.offcanvas', function () {
+        guarda('cerrada');
+        if (boton && (panel.contains(document.activeElement) || document.activeElement === document.body)) { boton.focus(); }
+      });
+      var abierta = false;
+      try { abierta = localStorage.getItem(clave) === 'abierta'; } catch (e) { /* sin almacenamiento */ }
+      var instancia = abierta && panelDeBootstrap(panel);
+      if (instancia) {
+        recordado = true;           // se abre solo: el foco se queda donde está
+        instancia.show();
+      }
     });
   }
+
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape') { return; }
+    var abierta = document.querySelector('.offcanvas.show[data-inv-ayuda]');
+    // dentro del panel ya lo cierra Bootstrap; un desplegable abierto de la página (los del menú lateral están siempre
+    // «abiertos») se cierra antes que el panel
+    if (abierta && !abierta.contains(ev.target) && !document.querySelector('.page-wrapper .dropdown-menu.show')) {
+      var instancia = panelDeBootstrap(abierta);
+      if (instancia) { instancia.hide(); }
+    }
+  });
 
   // Listas plegables del menú lateral (los segmentos): se recuerda en este navegador si se plegaron, salvo que la
   // página sea una de las suyas (entonces se ven siempre). Va antes de pintar la página para que no parpadee.
@@ -284,7 +329,7 @@
     opcionesQueDependen();
     leyendaDelMapa();
     resaltaAncla();
-    recuerdaLeyendas();
+    ayuda();
     centraDiagramas();
     preparaIconos();
     enlacesSeleccionables();

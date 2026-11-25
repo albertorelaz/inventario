@@ -2,7 +2,6 @@
 {% load inventario %}
 
 {% block contenido %}
-{% include 'escaner/inc/leyenda_cambios.html' %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <span class="text-secondary">Cambios de estado y altas que ha hecho el escáner en este segmento en los últimos {{ dias }} días ({{ cambios|length }}).</span>
   <span class="btn-list">

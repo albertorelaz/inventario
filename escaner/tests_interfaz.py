@@ -13,7 +13,10 @@ class Leyendas(PruebaWeb):
             with self.subTest(url=url):
                 r = self.abre(url)
                 self.assertNotContains(r, 'detrás del')       # ninguna red de una instalación concreta
-        self.assertContains(self.abre(reverse('escaner:escaner')), 'P · Puerto nuevo abierto')
+        html = self.abre(reverse('escaner:escaner')).content.decode()
+        # en el panel de ayuda de la derecha (nucleo/inc/ayuda.html), no arriba de la página (nucleo/tests_ayuda.py)
+        panel = html[html.index('id="ayuda-avisos"'):html.index('class="page-body"')]
+        self.assertIn('P · Puerto nuevo abierto', panel)
 
 
 class SinLasDeDocker(SimpleTestCase):

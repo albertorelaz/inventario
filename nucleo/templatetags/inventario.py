@@ -57,6 +57,23 @@ def actividad(ip):
     return format_html('<span class="inv-actividad text-{}" title="{}">{}</span>', color, texto, simbolo)
 
 
+@register.simple_tag
+def ayuda_ips():
+    """Lo que explica la ayuda de las IPs (red/inc/ayuda_ips.html): cada estado con su color y su explicación (los de
+    la barra de ocupación, en su orden) y cada actividad con su símbolo, con los días de Ajustes."""
+    from escaner.parametros import Plazos
+    from red import ocupacion
+    from red.models import actividades
+    from red.vistas import explicacion
+    plazos = Plazos()
+    otros = {'libre': 'Sin registrar en el inventario. Las de un rango DHCP dinámico o reservado no se proponen como '
+                      'libres.'}
+    estados = [{'clave': e, 'color': ocupacion.COLORES[e][0], 'texto': ocupacion.COLORES[e][1],
+                'explicacion': explicacion(e, plazos) or otros.get(e, '')} for e in ocupacion.ORDEN]
+    return {'estados': estados, 'actividades': [{'simbolo': s, 'color': c, 'texto': t}
+                                                for s, c, t in actividades(plazos).values()]}
+
+
 @register.filter
 def hace(momento):
     return _hace(momento)

@@ -1,0 +1,19 @@
+{% comment %}
+La ayuda de una página (qué significa cada color, cada aviso, cómo funciona): un botón discreto a la derecha de la
+cabecera que abre un panel a la derecha con `plantilla` dentro. Va en {% block ayuda %} de base.html. clave = el
+tipo de página (inventario.js recuerda en este navegador si se dejó abierto); titulo = el del panel.
+El panel no tapa la página con un fondo oscuro ni la bloquea: se puede seguir leyendo y usando lo de al lado (en una
+pantalla ancha, la página se estrecha para dejarle sitio). Esc lo cierra.
+{% endcomment %}
+<button type="button" class="btn inv-boton-ayuda" data-bs-toggle="offcanvas" data-bs-target="#ayuda-{{ clave }}"
+        aria-controls="ayuda-{{ clave }}" aria-expanded="false" title="{{ titulo }}">
+  <i class="ti ti-info-circle" aria-hidden="true"></i> Ayuda
+</button>
+<div class="offcanvas offcanvas-end inv-ayuda" tabindex="-1" id="ayuda-{{ clave }}" aria-labelledby="ayuda-{{ clave }}-titulo"
+     data-bs-backdrop="false" data-bs-scroll="true" data-inv-ayuda="{{ clave }}">
+  <div class="offcanvas-header">
+    <h2 class="offcanvas-title" id="ayuda-{{ clave }}-titulo"><i class="ti ti-info-circle me-1" aria-hidden="true"></i>{{ titulo }}</h2>
+    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Cerrar la ayuda"></button>
+  </div>
+  <div class="offcanvas-body">{% include plantilla %}</div>
+</div>

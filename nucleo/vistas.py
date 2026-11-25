@@ -58,6 +58,8 @@ class Comun(LoginRequiredMixin, PermissionRequiredMixin):
             'puede_editar': u.has_perm(permiso(m, 'change')),
             'puede_borrar': u.has_perm(permiso(m, 'delete')),
             'menu_clave': self.clave_menu(),
+            # la ayuda de sus páginas (qué significa cada estado...), en el panel de la derecha (nucleo/inc/ayuda.html)
+            'ayuda': getattr(m, 'AYUDA', None),
         })
         return ctx
 
@@ -335,6 +337,17 @@ class Formulario(Comun):
         respuesta = super().form_valid(form)
         # sin el tipo delante: «Sede «x» guardado» no concuerda con los femeninos (y el tipo ya sale en la página)
         messages.success(self.request, f'Se ha guardado «{self.object}».')
+        return respuesta
+
+
+class ConAvisos:
+    """Alta y edición que, al guardar, enseñan los avisos del formulario (form.avisos(): lo que se guarda pero
+    conviene saber)."""
+
+    def form_valid(self, form):
+        respuesta = super().form_valid(form)
+        for texto in form.avisos():
+            messages.warning(self.request, texto)
         return respuesta
 
 

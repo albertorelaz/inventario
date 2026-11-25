@@ -5,11 +5,11 @@ from django.shortcuts import render
 from django.urls import reverse
 
 from escaner.fichas import avisos_de_maquina
-from nucleo.vistas import Ficha, Lista, PestanaLista
+from nucleo.vistas import ConAvisos, Editar, Ficha, Lista, Nuevo, PestanaLista
 
 from . import virtualizacion as virt
 from . import filtros, tablas
-from .models import MAC, CategoriaMaquina
+from .models import MAC, SECCIONES, CategoriaMaquina
 
 TITULOS = {'fisica': 'Equipos físicos', 'virtual': 'Máquinas virtuales'}
 
@@ -36,6 +36,41 @@ class MaquinaLista(Lista):
                 ctx['url_nuevo'] += ('&' if '?' in ctx['url_nuevo'] else '?') + urlencode({'categoria': categoria.pk})
         ctx['titulo'] = titulo
         return ctx
+
+
+class ConSeccion(ConAvisos):
+    """El alta y la edición de una máquina: la sección de las categorías que se ofrecen (MaquinaFormulario) sale de
+    ?seccion=usuario|servidor|dispositivo o, en el alta, de la categoría con la que se abre (el «Añadir» de la lista de
+    una categoría lleva ?categoria=<id>); ?todas=1, todas. Y al guardar, el aviso si el tipo no casa con la categoría."""
+
+    def seccion(self):
+        g = self.request.GET
+        if g.get('todas'):
+            return None
+        if g.get('seccion') in SECCIONES:
+            return g['seccion']
+        if self.accion == 'add' and str(g.get('categoria', '')).isdigit():
+            categoria = CategoriaMaquina.objects.filter(pk=g['categoria']).first()
+            return categoria.tipo if categoria else None
+        return None
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['seccion'] = self.seccion()
+        if kwargs['seccion']:
+            todas = self.request.GET.copy()
+            todas.pop('seccion', None)
+            todas['todas'] = '1'
+            kwargs['url_todas'] = f'{self.request.path}?{todas.urlencode()}'
+        return kwargs
+
+
+class MaquinaNuevo(ConSeccion, Nuevo):
+    pass
+
+
+class MaquinaEditar(ConSeccion, Editar):
+    pass
 
 
 class ClusterFicha(Ficha):
