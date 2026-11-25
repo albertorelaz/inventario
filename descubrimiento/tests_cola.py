@@ -314,7 +314,7 @@ class Calcula(PruebaWeb):
         c = self.fabricante('', MAC_1, {'00005E': 'Fabricante Desconocido Ltd'})
         self.assertEqual((c.fabricante, c.de_la_mac), (None, 'Fabricante Desconocido Ltd'))
         # sin tabla inyectada, la del escáner (escaner/sondas.fabricante)
-        with mock.patch('escaner.sondas._OUI', {'00005E': 'Nimbo Redes S.L.'}):
+        with mock.patch('nucleo.fabricantes.tabla', return_value=({'00005E': 'Nimbo Redes S.L.'}, [6])):
             self.assertEqual(catalogo.de_la_mac(MAC_1), 'Nimbo Redes S.L.')
 
     def test_d42_los_textos_que_lo_identifican(self):

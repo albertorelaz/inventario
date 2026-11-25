@@ -141,6 +141,7 @@ class Segmento(Base):
     objects = ConCalculados.as_manager()
 
     URL = 'segmentos'
+    COPIABLE = True
     CLAVE_NATURAL = ('red', 'vrf')     # importar: la restricción única es por expresión (VRF vacía = global)
     ICONO = 'ti-sitemap'
     COLORES_ESTADO = {'activo': 'green', 'reservado': 'purple', 'obsoleto': 'red'}
@@ -261,7 +262,7 @@ class Segmento(Base):
         avisos = de_la_red(Aviso.objects.filter(revisado__isnull=True), self.red).count() if self.vrf_id is None else 0
         return [
             ('ocupacion', 'Ocupación', reverse('red:segmento_ocupacion', args=[self.pk]), None),
-            ('ips', 'Direcciones IP', reverse('red:direccionip_lista') + f'?segmento={self.pk}', self.ips().count()),
+            ('ips', 'Direcciones IP', reverse('red:segmento_ips', args=[self.pk]), self.ips().count()),
             ('avisos', 'Avisos', reverse('escaner:segmento_avisos', args=[self.pk]), avisos),
             ('conflictos', 'Conflictos de IP', reverse('escaner:segmento_conflictos', args=[self.pk]),
              self.ips().filter(estado='conflicto').count()),
@@ -433,9 +434,14 @@ class DireccionIP(Base):
 
     URL = 'ips'
     ICONO = 'ti-point'
+    COPIABLE = True
     COLORES_ESTADO = {'asignada': 'azure', 'revisar': 'yellow', 'candidata': 'orange', 'reservada': 'purple',
                       'dhcp': 'blue', 'conflicto': 'red'}
     RELACIONADOS = ('vrf', 'maquina')
+    # al exportar, además de las columnas de su plantilla (la importación no las lee): la MAC que respondió la última
+    # vez (la pone el escáner) y los fabricantes de las MACs, por sus primeros dígitos (nucleo/fabricantes.py)
+    SOLO_EXPORTACION = [('MAC vista', 'mac_vista_texto'), ('Fabricante de la MAC vista', 'fabricante_vista'),
+                        ('Fabricante de la MAC de la reserva', 'fabricante_reserva')]
 
     class Meta:
         ordering = ['direccion']
@@ -483,13 +489,27 @@ class DireccionIP(Base):
              Avistamiento.objects.filter(ip=ip).count() if global_ else 0),
             ('avisos', 'Avisos', reverse('escaner:ip_avisos', args=[self.pk]),
              Aviso.objects.filter(ip=ip, revisado__isnull=True).count() if global_ else 0),
-            ('puertos', 'Puertos abiertos', reverse('red:puertoabierto_lista') + f'?ip={self.pk}',
+            ('puertos', 'Puertos abiertos', reverse('red:direccionip_puertos', args=[self.pk]),
              self.puertos_abiertos.exclude(estado='cerrado').count()),
         ]
 
     def macs_esperadas(self):
         """MACs con las que debería responder: las de su máquina."""
         return self.maquina.direcciones_mac() if self.maquina_id else set()
+
+    @property
+    def mac_vista_texto(self):
+        return str(self.mac_vista).upper() if self.mac_vista else ''
+
+    @property
+    def fabricante_vista(self):
+        from nucleo.fabricantes import fabricante
+        return fabricante(self.mac_vista)
+
+    @property
+    def fabricante_reserva(self):
+        from nucleo.fabricantes import fabricante
+        return fabricante(self.reserva_mac)
 
     @property
     def reserva_dhcp(self):

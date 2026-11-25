@@ -27,7 +27,22 @@ class FormularioBase(forms.ModelForm):
             if isinstance(campo, forms.DateField):
                 campo.widget = forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d')
         self._solo_sus_etiquetas()
+        self._fabricantes()
         self.extras = self._campos_personalizados()
+
+    def _fabricantes(self):
+        """Bajo una MAC ya puesta, su fabricante (por sus primeros dígitos, nucleo/fabricantes.py)."""
+        from django.core.exceptions import FieldDoesNotExist
+
+        from .fabricantes import fabricante
+        for nombre, campo in self.fields.items():
+            try:
+                tipo = self._meta.model._meta.get_field(nombre).get_internal_type()
+            except FieldDoesNotExist:       # un campo solo del formulario
+                continue
+            nombre_fabricante = fabricante(self.initial.get(nombre)) if tipo == 'MacField' else ''
+            if nombre_fabricante:
+                campo.help_text = f'{campo.help_text} Fabricante: {nombre_fabricante}.'.strip()
 
     def _textos_completos(self):
         """Los desplegables de una tabla cuyo nombre no basta sin lo que lo rodea (una ubicación sin su sede: dos

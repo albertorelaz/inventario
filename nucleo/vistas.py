@@ -85,30 +85,42 @@ class Lista(Comun, SingleTableMixin, FilterView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['titulo'] = capfirst(self.model._meta.verbose_name_plural)
-        ctx['hay_filtros'] = any(v for k, v in self.request.GET.items() if k not in ('page', 'sort', 'per_page'))
-        if not ctx['hay_filtros']:
-            ctx['table'].empty_text = 'Todavía no hay nada aquí.'      # «con estos filtros» confunde si no hay ninguno
-        # el botón "Añadir" lleva los filtros que sirven de valor inicial (p. ej. la máquina en sus MACs)
-        iniciales = {k: v for k, v in self.request.GET.items() if v and k in getattr(self.filterset_class, 'INICIALES', ())}
-        if ctx['url_nuevo'] and iniciales:
-            ctx['url_nuevo'] += '?' + urlencode(iniciales)
-        # exportar lo que se ve (con los filtros puestos), en CSV o Excel
-        filtros = self.request.GET.copy()
-        filtros.pop('page', None)
-        url = url_de(self.model, 'exportar')
-        ctx['url_exportar'] = url and url + '?' + (filtros.urlencode() + '&' if filtros else '')
-        # importar (quien puede dar de alta esta tabla): la plantilla de esta página, en Excel o CSV, y la subida con
-        # ella elegida y con los filtros de la lista que fijan algo en sus filas (las MACs de una máquina)
-        from importacion.permisos import puede_importar
-        if puede_importar(self.request.user, self.model._meta.label):
-            from importacion.paginas import de_la_pagina, filtros_fijos
-            ctx['puede_importar'], ctx['importar'] = True, de_la_pagina(self.model, self.request)
-            if ctx['importar'] is not None:
-                fijos = filtros_fijos(ctx['importar'], self.request.GET)
-                ctx['importar_fijos'] = bool(fijos)
-                ctx['url_subir'] = reverse('importacion:inicio') + '?' + urlencode(
-                    {'plantilla': ctx['importar'].clave, **fijos})
+        ctx.update(contexto_de_lista(self.request, self.model, self.filterset_class, self.request.GET, ctx['table']))
         return ctx
+
+
+def contexto_de_lista(request, modelo, filterset_class, filtros, tabla, ocultos=(), ruta=None):
+    """Lo que enseña una lista además de su tabla: si hay filtros puestos, el botón «Añadir» (con los filtros que sirven
+    de valor inicial), «Exportar» lo que se ve y «Importar». Vale para la página de la lista y para una pestaña de una
+    ficha con la lista de otra tabla (PestanaLista); `filtros` = los de la petición, con los que fija la pestaña;
+    `ocultos` = esos que fija, que no cuentan como filtros puestos; `ruta` = la dirección de la lista, si no es la de
+    la petición (la plantilla de importación de la página es la de esa lista)."""
+    from importacion.permisos import puede_importar
+    u = request.user
+    ctx = {'url_nuevo': url_de(modelo, 'nuevo') if u.has_perm(permiso(modelo, 'add')) else None}
+    ctx['hay_filtros'] = any(v for k, v in filtros.items() if k not in ('page', 'sort', 'per_page', *ocultos))
+    if not ctx['hay_filtros']:
+        tabla.empty_text = 'Todavía no hay nada aquí.'      # «con estos filtros» confunde si no hay ninguno
+    # el botón "Añadir" lleva los filtros que sirven de valor inicial (p. ej. la máquina en sus MACs)
+    iniciales = {k: v for k, v in filtros.items() if v and k in getattr(filterset_class, 'INICIALES', ())}
+    if ctx['url_nuevo'] and iniciales:
+        ctx['url_nuevo'] += '?' + urlencode(iniciales)
+    # exportar lo que se ve (con los filtros puestos), en CSV o Excel
+    copia = filtros.copy()
+    copia.pop('page', None)
+    url = url_de(modelo, 'exportar')
+    ctx['url_exportar'] = url and url + '?' + (copia.urlencode() + '&' if copia else '')
+    # importar (quien puede dar de alta esta tabla): la plantilla de esta página, en Excel o CSV, y la subida con
+    # ella elegida y con los filtros de la lista que fijan algo en sus filas (las MACs de una máquina)
+    if puede_importar(u, modelo._meta.label):
+        from importacion.paginas import de_la_pagina, filtros_fijos
+        ctx['puede_importar'], ctx['importar'] = True, de_la_pagina(modelo, request, ruta)
+        if ctx['importar'] is not None:
+            fijos = filtros_fijos(ctx['importar'], filtros)
+            ctx['importar_fijos'] = bool(fijos)
+            ctx['url_subir'] = reverse('importacion:inicio') + '?' + urlencode(
+                {'plantilla': ctx['importar'].clave, **fijos})
+    return ctx
 
 
 class Exportar(Comun, generic.View):
@@ -166,6 +178,48 @@ class Ficha(Comun, generic.DetailView):
             ctx['campos'] = campos_ficha(o)
             ctx['vacios'] = sum(1 for c in ctx['campos'] if c['vacio'])
             ctx['relacionados'] = relacionados(o, self.request.user)
+        return ctx
+
+
+class PestanaLista(Ficha):
+    """
+    Una pestaña de la ficha con la lista de otra tabla atada a este objeto (las IPs de un segmento): la misma tabla, con
+    sus filtros, su orden, sus páginas, «Exportar», «Importar» y «Añadir» que la página de esa lista, pero sin salir de
+    la ficha (su cabecera y sus pestañas se quedan). La dirección de la lista con el filtro (/red/ips/?segmento=5)
+    sigue valiendo.
+    `lista` = (modelo, tabla, filtros) de la otra tabla; `filtro` = el filtro que la ata a este objeto (?segmento=<id>):
+    lo pone la pestaña y no se pinta ni se puede quitar.
+    """
+    template_name = 'nucleo/pestana_lista.html'
+    lista = None
+    filtro = None
+    por_pagina = 50
+
+    def get_permission_required(self):
+        # ver la ficha y ver la otra tabla (como su lista): sin permiso para ver las IPs, 403 aunque se vea el segmento
+        return [*super().get_permission_required(), permiso(self.lista[0], 'view')]
+
+    def get_template_names(self):
+        # al filtrar, ordenar o pasar de página, htmx pide solo la tabla (como en la lista)
+        if self.request.headers.get('HX-Request'):
+            return ['nucleo/inc/tabla.html']
+        return super().get_template_names()
+
+    def get_context_data(self, **kwargs):
+        from django_tables2 import RequestConfig
+        ctx = super().get_context_data(**kwargs)
+        modelo, tabla_class, filtros_class = self.lista
+        filtros = self.request.GET.copy()
+        filtros[self.filtro] = str(self.object.pk)
+        consulta = modelo.objects.select_related(*modelo.RELACIONADOS).prefetch_related(*modelo.PREFETCH)
+        filtro = filtros_class(filtros, queryset=consulta, request=self.request)
+        filtro.fijos = {self.filtro}
+        tabla = tabla_class(filtro.qs if filtro.is_valid() else consulta.none(), request=self.request)
+        RequestConfig(self.request, paginate={'per_page': self.por_pagina}).configure(tabla)
+        ctx.update(contexto_de_lista(self.request, modelo, filtros_class, filtros, tabla, ocultos=(self.filtro,),
+                                     ruta=url_de(modelo, 'lista')))
+        ctx.update({'filter': filtro, 'table': tabla, 'filtro_fijo': self.filtro, 'meta_lista': modelo._meta,
+                    'puede_anadir': self.request.user.has_perm(permiso(modelo, 'add'))})
         return ctx
 
 

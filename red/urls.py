@@ -29,14 +29,17 @@ def _con(urls, **vistas_propias):
 
 
 urlpatterns = [
+    # las pestañas «Direcciones IP» del segmento y «Puertos abiertos» de la IP: su lista dentro de la ficha
+    # (nucleo.vistas.PestanaLista)
     # al guardar un segmento de un VRF marcado «Escanear», el aviso de que no se escanea; el alta, con «En el menú»
     # Automático / Sí / No (la importación sigue con el formulario de rutas(), con su casilla)
     *_con(rutas(Segmento, tablas.SegmentoTabla, filtros.SegmentoFiltro, formularios.SegmentoFormulario,
-                ficha=vistas.SegmentoFicha, extra=[('ocupacion/', vistas.SegmentoOcupacion, 'ocupacion')]),
+                ficha=vistas.SegmentoFicha,
+                extra=[('ocupacion/', vistas.SegmentoOcupacion, 'ocupacion'), ('ips/', vistas.SegmentoIPs, 'ips')]),
           segmento_nuevo=vistas.SegmentoNuevo.as_view(model=Segmento, form_class=formularios.SegmentoNuevoFormulario),
           segmento_editar=vistas.SegmentoEditar.as_view(model=Segmento, form_class=formularios.SegmentoFormulario)),
     *rutas(DireccionIP, tablas.DireccionIPTabla, filtros.DireccionIPFiltro, formularios.DireccionIPFormulario,
-           ficha=vistas.DireccionIPFicha),
+           ficha=vistas.DireccionIPFicha, extra=[('puertos/', vistas.DireccionIPPuertos, 'puertos')]),
     *rutas(Rango, tablas.RangoTabla, filtros.RangoFiltro, formularios.RangoFormulario),
     *[path(str(u.pattern), _solo_con_vrf(u.callback), name=u.name)
       for u in rutas(VRF, tablas.VRFTabla, filtros.VRFFiltro, formularios.VRFFormulario)],

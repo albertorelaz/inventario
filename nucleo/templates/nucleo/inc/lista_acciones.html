@@ -1,0 +1,42 @@
+{% comment %}Los botones de una lista: «Exportar» lo que se ve, «Importar» y «Añadir» (nucleo.vistas.contexto_de_lista).{% endcomment %}
+  {% if url_exportar %}
+  <div class="dropdown">
+    <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+      <i class="ti ti-table-export" aria-hidden="true"></i> Exportar
+    </button>
+    <div class="dropdown-menu dropdown-menu-end">
+      <h6 class="dropdown-header">Lo que se ve, con sus filtros</h6>
+      <a class="dropdown-item" href="{{ url_exportar }}formato=xlsx">
+        <i class="ti ti-file-spreadsheet dropdown-item-icon" aria-hidden="true"></i> Excel
+      </a>
+      <a class="dropdown-item" href="{{ url_exportar }}formato=csv">
+        <i class="ti ti-file-text dropdown-item-icon" aria-hidden="true"></i> CSV
+      </a>
+    </div>
+  </div>
+  {% endif %}
+  {% if importar %}
+    <div class="dropdown">
+      <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+        <i class="ti ti-table-import" aria-hidden="true"></i> Importar
+      </button>
+      <div class="dropdown-menu dropdown-menu-end">
+        <a class="dropdown-item" href="{{ url_subir }}">
+          <i class="ti ti-upload dropdown-item-icon" aria-hidden="true"></i> Subir CSV o Excel{% if importar_fijos %} (con los filtros de la lista){% endif %}
+        </a>
+        <div class="dropdown-divider"></div>
+        <h6 class="dropdown-header">Plantilla «{{ importar.hoja }}»</h6>
+        <a class="dropdown-item" href="{% url 'importacion:plantilla' importar.clave %}">
+          <i class="ti ti-file-spreadsheet dropdown-item-icon" aria-hidden="true"></i> Excel
+        </a>
+        <a class="dropdown-item" href="{% url 'importacion:plantilla_csv' importar.clave %}">
+          <i class="ti ti-file-text dropdown-item-icon" aria-hidden="true"></i> CSV
+        </a>
+      </div>
+    </div>
+  {% elif puede_importar %}
+    <a href="{% url 'importacion:inicio' %}" class="btn"><i class="ti ti-table-import" aria-hidden="true"></i> Importar</a>
+  {% endif %}
+  {% if puede_anadir and url_nuevo %}
+    <a href="{{ url_nuevo }}" class="btn btn-primary"><i class="ti ti-plus" aria-hidden="true"></i> Añadir</a>
+  {% endif %}

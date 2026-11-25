@@ -152,6 +152,8 @@ INVENTARIO_COPIAS_CARPETA = os.environ.get('INVENTARIO_COPIAS_CARPETA', '')
 # guardar perfiles, y la aplicación lo dice; la pone actualizar.sh si falta. La copia de la base no la lleva: si se
 # pierde, hay que volver a escribir esas credenciales (el resto del inventario no se pierde)
 INVENTARIO_CLAVE_CIFRADO = os.environ.get('INVENTARIO_CLAVE_CIFRADO', '')
+# la lista de fabricantes de las MACs (nucleo/fabricantes.py): la que trae arp-scan, en la imagen (sin internet)
+INVENTARIO_OUI = os.environ.get('INVENTARIO_OUI', '/usr/share/arp-scan/ieee-oui.txt')
 
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'inicio'

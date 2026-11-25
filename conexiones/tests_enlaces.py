@@ -398,7 +398,9 @@ class Paginas(ConRed):
     def test_fichas(self):
         datos = {c['etiqueta']: c['valor'] for c in self.abre(self.del_pc.get_absolute_url()).context['campos']}
         self.assertIn('OFICINAPC042', datos['Máquina (la que tiene esa MAC)'])
-        self.assertEqual((datos['MAC'], datos['Origen']), ('02:AA:BB:CC:DD:01', 'SNMP'))
+        # la MAC, con su botón de copiar y su fabricante (nucleo/fabricantes.py)
+        self.assertIn('<span class="font-monospace">02:AA:BB:CC:DD:01</span>', datos['MAC'])
+        self.assertEqual(datos['Origen'], 'SNMP')
         datos = {c['etiqueta']: c['valor'] for c in self.abre(self.al_telefono.get_absolute_url()).context['campos']}
         self.assertTrue(datos['Marca sus puertos como enlace'].startswith('No: uno de sus extremos no es un equipo'))
         self.assertIsNone(datos['Última vez visto'])

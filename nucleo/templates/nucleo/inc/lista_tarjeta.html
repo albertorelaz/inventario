@@ -1,0 +1,34 @@
+{% comment %}Los filtros y la tabla de una lista, en su tarjeta (la página de la lista y la pestaña de una ficha con la lista de otra tabla).{% endcomment %}
+{% load inventario %}
+<div class="card">
+  {% if meta_lista %}
+    {# en la pestaña de una ficha, sus botones van en la tarjeta: los de arriba son los del objeto de la ficha #}
+    <div class="card-header">
+      <h3 class="card-title">{{ meta_lista.verbose_name_plural|capfirst }}</h3>
+      <div class="card-actions btn-list">{% include 'nucleo/inc/lista_acciones.html' %}</div>
+    </div>
+  {% endif %}
+  <div class="card-body border-bottom py-3">
+    {# al cambiar un filtro, htmx pide solo la tabla y actualiza la dirección de la página #}
+    <form method="get" action="{{ request.path }}" class="inv-filtros"
+          hx-get="{{ request.path }}" hx-target="#tabla" hx-swap="outerHTML" hx-push-url="true"
+          hx-trigger="input delay:400ms, change">
+      {% for campo in filter.form %}
+        {% if campo.name == filtro_fijo %}{# lo fija la pestaña (nucleo.vistas.PestanaLista) #}
+        {% elif campo.is_hidden %}
+          {{ campo }}
+        {% else %}
+          <div class="inv-filtro{% if campo.name == 'q' %} inv-filtro-q{% endif %}">
+            <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
+            {{ campo|campo }}
+          </div>
+        {% endif %}
+      {% endfor %}
+      <div class="inv-filtro inv-filtro-acciones">
+        <noscript><button type="submit" class="btn">Filtrar</button></noscript>
+        {% if hay_filtros %}<a href="{{ request.path }}" class="btn btn-link px-0">Quitar filtros</a>{% endif %}
+      </div>
+    </form>
+  </div>
+  {% include 'nucleo/inc/tabla.html' %}
+</div>

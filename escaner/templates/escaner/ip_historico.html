@@ -23,7 +23,7 @@
           {% for a in filas %}
             <tr>
               <td class="font-monospace{% if a.mac in esperadas %} text-success{% endif %}">{{ a.mac|mac|default:"sin MAC" }}</td>
-              <td class="small">{{ a.fabricante }}</td>
+              <td class="small">{% if a.fabricante %}{{ a.fabricante }}{% else %}{{ a.mac|fabricante }}{% endif %}</td>
               <td class="small">{% if a.es_sonda %}<span class="badge bg-orange-lt">{{ a.metodo }}</span>{% else %}{{ a.metodo }}{% endif %}</td>
               <td class="small">{{ a.get_fuente_display }}</td>
               <td class="text-nowrap small">{{ a.desde|date:"d/m/Y H:i" }}</td>

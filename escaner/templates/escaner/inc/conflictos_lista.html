@@ -30,7 +30,7 @@
             {% for m in c.macs %}
               <tr>
                 <td class="font-monospace">{{ m.mac_bonita }}</td>
-                <td>{% if m.dueno %}<a href="{{ m.dueno.get_absolute_url }}">{{ m.dueno }}</a>{% if m.es_suya %} <span class="badge bg-green-lt">la suya</span>{% endif %}{% else %}<span class="text-secondary">{{ m.fabricante|default:"desconocido" }}</span>{% endif %}
+                <td>{% if m.dueno %}<a href="{{ m.dueno.get_absolute_url }}">{{ m.dueno }}</a>{% if m.es_suya %} <span class="badge bg-green-lt">la suya</span>{% endif %}{% else %}<span class="text-secondary">{{ m.fabricante|default:m.fabricante_mac|default:"desconocido" }}</span>{% endif %}
                   {% if m.solo_sonda %} <span class="badge bg-orange-lt">solo intentó cogerla</span>{% endif %}</td>
                 <td class="small">{{ m.como|join:", " }}</td>
                 <td class="text-nowrap small">{{ m.desde|date:"d/m H:i" }}</td>

@@ -15,6 +15,8 @@ import subprocess
 import threading
 import time
 
+from nucleo import fabricantes
+
 ARP_SCAN = '/usr/sbin/arp-scan'
 FPING = '/usr/bin/fping'
 PUERTOS_POR_DEFECTO = (22, 80, 135, 443, 445, 3389, 9100)
@@ -47,6 +49,13 @@ def interfaz_local():
     return interfaz, str(red.ip), red.network, _mac_de(interfaz)
 
 
+def interfaz_de_docker(nombre):
+    """Los puentes y pares virtuales que crea Docker (docker0, br-<id>, veth…): sus redes son las de los contenedores
+    del propio servidor, no la red que hay que vigilar; escuchar ARP o barrer por ellas solo da avisos de los
+    contenedores (también de los de otra aplicación del mismo servidor)."""
+    return bool(re.fullmatch(r'docker\d*|br-[0-9a-f]{6,}|veth\w*', nombre))
+
+
 def interfaces():
     """Las tarjetas de red del servidor con IPv4: [(interfaz, IP, red, MAC)], la principal (la de la ruta por defecto)
     la primera; sin la de bucle local (lo). Si no hay ruta por defecto, la principal es la primera que tenga IPv4.
@@ -59,7 +68,7 @@ def interfaces():
             continue
         interfaz = partes[1].split('@')[0]
         cidr = ipaddress.ip_interface(partes[partes.index('inet') + 1])
-        if interfaz == 'lo' or cidr.ip.is_loopback:
+        if interfaz == 'lo' or cidr.ip.is_loopback or interfaz_de_docker(interfaz):
             continue
         try:
             mac = _mac_de(interfaz)
@@ -142,22 +151,9 @@ def puertos(objetivos, espera=1.0, simultaneas=200):
     return asyncio.run(todo()) if objetivos else {}
 
 
-_OUI = None
-
-
 def fabricante(mac):
-    """Fabricante de una MAC según la lista de arp-scan ('' si no se conoce)."""
-    global _OUI
-    if _OUI is None:
-        _OUI = {}
-        try:
-            with open('/usr/share/arp-scan/ieee-oui.txt', encoding='utf-8', errors='replace') as f:
-                for linea in f:
-                    if len(linea) > 7 and linea[6] == '\t':
-                        _OUI[linea[:6].upper()] = linea[7:].strip()[:100]
-        except OSError:
-            pass
-    return _OUI.get(mac_limpia(mac)[:6], '')
+    """Fabricante de una MAC según la lista del IEEE que trae arp-scan ('' si no se conoce): nucleo/fabricantes.py."""
+    return fabricantes.registrado(mac)
 
 
 def abiertos(objetivos, espera=0.8, simultaneas=400):

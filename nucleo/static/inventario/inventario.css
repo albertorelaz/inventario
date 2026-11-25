@@ -108,6 +108,32 @@
 .inv-chip { text-decoration: none; font-weight: 500; }
 .inv-chip:hover { text-decoration: line-through; }
 
+/* formularios de alta y edición (nucleo/templates/nucleo/formulario.html): compactos, para ver el formulario entero
+   sin desplazarse en una pantalla normal. Los bloques en dos columnas en una pantalla ancha (de arriba abajo, en el
+   orden del formulario, como se recorren con el tabulador) y uno debajo de otro en el móvil */
+.inv-formulario .inv-bloque { margin-bottom: .75rem; }
+.inv-formulario .inv-bloque > .card-header { padding-top: .55rem; padding-bottom: .55rem; min-height: 0; }
+.inv-formulario .inv-bloque > .card-body { padding: .7rem 1rem .1rem; }
+.inv-formulario .inv-campo { margin-bottom: .6rem; }
+.inv-formulario .form-label { margin-bottom: .2rem; }
+.inv-formulario .form-hint { margin-top: .15rem; font-size: .75rem; line-height: 1.3; }
+.inv-formulario textarea.form-control { min-height: 0; }
+.inv-formulario select[multiple].form-select { min-height: 0; max-height: 7rem; }
+/* una casilla, a la altura del campo de al lado (que tiene su título encima) */
+.inv-formulario .inv-casilla { margin: 0; }
+@media (min-width: 576px) { .inv-formulario .inv-casilla { padding-top: 1.55rem; } }
+@media (min-width: 1200px) {
+  .inv-bloques-varios { column-count: 2; column-gap: .75rem; }
+  .inv-bloques-varios > .inv-bloque { break-inside: avoid; }
+}
+/* los campos se ven como campos: un borde que se distingue del fondo (el de Tabler apenas se ve, sobre todo en el
+   tema oscuro), y los desplegables con su flecha (form-select, nucleo/templatetags/inventario.py campo) */
+.form-control, .form-select { border-color: color-mix(in srgb, var(--tblr-secondary) 45%, var(--tblr-bg-surface)); }
+[data-bs-theme=dark] .form-control, [data-bs-theme=dark] .form-select {
+  border-color: color-mix(in srgb, var(--tblr-secondary) 55%, var(--tblr-bg-surface)); }
+.form-control:focus, .form-select:focus { border-color: var(--tblr-primary); }
+.form-control.is-invalid, .form-select.is-invalid { border-color: var(--tblr-danger); }
+
 /* tablas */
 .inv-tabla td { vertical-align: middle; }
 .inv-tabla .orderable a { color: inherit; }
@@ -126,6 +152,27 @@
 .inv-cambios td:last-child { min-width: 15rem; }
 .inv-libres { display: flex; flex-wrap: wrap; gap: .35rem; }
 .inv-libres .badge { font-weight: 500; font-variant-numeric: tabular-nums; text-decoration: none; }
+
+/* copiar un dato (nucleo/ficha.py boton_copiar, inventario.js): un botón discreto junto al valor, que sale al pasar el
+   ratón por su fila o con el teclado; en las pantallas táctiles (sin ratón) se ve siempre, más suave */
+.inv-copiable { overflow-wrap: anywhere; }
+/* en las tablas (que se desplazan de lado en el móvil), la MAC o la IP no se parten */
+td .inv-copiable { white-space: nowrap; overflow-wrap: normal; }
+.inv-copiar { display: inline-flex; align-items: center; border: 0; background: none; padding: 0 .2rem; margin-left: .15rem;
+  color: var(--tblr-secondary); font-size: .875em; line-height: 1; vertical-align: baseline; cursor: pointer;
+  border-radius: 4px; opacity: 0; transition: opacity .12s; }
+:is(.inv-copiable, .datagrid-item, .list-group-item, td, .page-header):hover .inv-copiar, .inv-copiar:focus-visible,
+.inv-copiar.inv-copiado { opacity: 1; }
+.inv-copiar:hover { color: var(--tblr-primary); }
+.inv-copiar:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: 1px; }
+.inv-copiar.inv-copiado { color: var(--tblr-success); }
+.inv-copiar .inv-aviso-copiado { margin-left: .2rem; font-size: .75rem; font-family: var(--tblr-font-sans-serif); }
+@media (hover: none) { .inv-copiar { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .inv-copiar { transition: none; } }
+/* los datos que son un enlace se pueden seleccionar arrastrando (inventario.js, enlacesSeleccionables) */
+:is(.datagrid-content, .inv-copiable, .inv-seleccionable) a { -webkit-user-drag: none; user-select: text; }
+/* el fabricante de una MAC (nucleo/fabricantes.py), debajo, pequeño y en gris */
+.inv-fabricante { display: block; font-size: .75rem; line-height: 1.2; color: var(--tblr-secondary); white-space: normal; }
 
 /* barras de ocupación y su leyenda */
 .inv-barra-grande { height: 14px; }

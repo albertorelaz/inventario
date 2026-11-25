@@ -2,10 +2,10 @@ from django.contrib import messages
 from django.utils.html import format_html
 
 from escaner.parametros import Plazos
-from nucleo.vistas import Editar, Ficha, Nuevo
+from nucleo.vistas import Editar, Ficha, Nuevo, PestanaLista
 
-from . import general, ocupacion
-from .models import actividades
+from . import filtros, general, ocupacion, tablas
+from .models import DireccionIP, PuertoAbierto, actividades
 
 
 def explicacion(estado, plazos=None):
@@ -78,6 +78,20 @@ class SegmentoOcupacion(Ficha):
         ctx = super().get_context_data(**kwargs)
         ctx['mapa'] = ocupacion.construye(self.object)
         return ctx
+
+
+class SegmentoIPs(PestanaLista):
+    """La pestaña «Direcciones IP» del segmento: la lista de IPs (la de /red/ips/?segmento=<id>) dentro de su ficha."""
+    pestana = 'ips'
+    lista = (DireccionIP, tablas.DireccionIPTabla, filtros.DireccionIPFiltro)
+    filtro = 'segmento'
+
+
+class DireccionIPPuertos(PestanaLista):
+    """La pestaña «Puertos abiertos» de la IP: la lista de puertos (la de /red/puertos/?ip=<id>) dentro de su ficha."""
+    pestana = 'puertos'
+    lista = (PuertoAbierto, tablas.PuertoAbiertoTabla, filtros.PuertoAbiertoFiltro)
+    filtro = 'ip'
 
 
 class DireccionIPFicha(Ficha):

@@ -12,6 +12,10 @@ from .campos import VariasOpcionesField
 from .formato import importe, importes
 
 NO_MOSTRAR = {'id', 'creado', 'modificado', 'comentarios', 'campos_extra'}
+# los datos que se copian a menudo para pegarlos en otro sitio (una consola, un ticket, el DHCP): en la ficha llevan
+# el botón de copiar (además de las IPs, las redes y las MACs, por su tipo de campo)
+COPIABLES = {'nombre_dns', 'num_serie', 'num_inventario', 'huella', 'login', 'usuario_admin', 'hostname', 'fqdn',
+             'nombre_host'}
 
 
 def permiso(modelo, accion):
@@ -52,6 +56,41 @@ def hace(momento, ahora=None):
     return f'{local:%d/%m/%Y} (hace {dias} días)'
 
 
+def boton_copiar(valor):
+    """El botón discreto que copia `valor` al portapapeles (inventario.js, data-inv-copiar): sale al pasar el ratón o
+    con el teclado, junto a lo que se copia. Sin código en la página (la Content-Security-Policy no lo deja): el valor
+    va escapado en el atributo. '' si no hay nada que copiar."""
+    if valor is None or str(valor).strip() == '':
+        return ''
+    return format_html('<button type="button" class="inv-copiar" data-inv-copiar="{}" title="Copiar" '
+                       'aria-label="Copiar"><i class="ti ti-copy" aria-hidden="true"></i></button>', str(valor).strip())
+
+
+def con_copiar(valor):
+    """El valor como texto (se puede seleccionar) con su botón de copiar."""
+    return format_html('<span class="inv-copiable">{}{}</span>', valor, boton_copiar(valor))
+
+
+def mac_bonita(valor):
+    """'aabb.ccdd.eeff', 'aa-bb-...' -> 'AA:BB:CC:DD:EE:FF' (lo que no parece una MAC, tal cual en mayúsculas)."""
+    from .fabricantes import limpia
+    m = limpia(valor)
+    return ':'.join(m[i:i + 2] for i in range(0, 12, 2)) if m else str(valor or '').upper()
+
+
+def html_mac(valor, copiar=True, fabricante=True):
+    """Una MAC en mayúsculas, con su botón de copiar y, debajo y en gris, su fabricante (nucleo/fabricantes.py) o
+    «MAC aleatoria o local». '' si no hay MAC."""
+    if not valor:
+        return ''
+    from .fabricantes import fabricante as de_la_mac
+    texto = mac_bonita(valor)
+    nombre = de_la_mac(valor) if fabricante else ''
+    return format_html('<span class="inv-copiable"><span class="font-monospace">{}</span>{}</span>{}', texto,
+                       boton_copiar(texto) if copiar else '',
+                       format_html('<span class="inv-fabricante">{}</span>', nombre) if nombre else '')
+
+
 def badge_estado(obj):
     return format_html('<span class="badge bg-{}-lt">{}</span>', obj.color_estado(), obj.get_estado_display())
 
@@ -76,20 +115,27 @@ def valor_html(obj, campo):
         return getattr(obj, f'get_{campo.name}_display')()
     if isinstance(campo, (models.ForeignKey, models.OneToOneField)):
         url = valor.get_absolute_url() if hasattr(valor, 'get_absolute_url') else None
-        return format_html('<a href="{}">{}</a>', url, valor) if url else str(valor)
+        enlace = format_html('<a href="{}">{}</a>', url, valor) if url else str(valor)
+        if getattr(valor, 'COPIABLE', False):      # la IP principal de una máquina, la máquina de una IP...
+            return format_html('<span class="inv-copiable">{}{}</span>', enlace, boton_copiar(valor))
+        return enlace
     if isinstance(campo, models.DateTimeField):
         return format_html('{} <span class="text-secondary">· {}</span>',
                            f'{timezone.localtime(valor):%d/%m/%Y %H:%M}', hace(valor))
     if isinstance(campo, models.DateField):
         return f'{valor:%d/%m/%Y}'
     if campo.get_internal_type() == 'MacField':
-        return str(valor).upper()
+        return html_mac(valor)
     if isinstance(valor, list):
         return ', '.join(str(v) for v in valor)
     if isinstance(valor, (ipaddress.IPv4Interface, ipaddress.IPv6Interface, ipaddress.IPv4Network, ipaddress.IPv6Network)):
-        return str(valor)
+        # se copia sin la máscara si es una dirección (10.20.0.5/23 -> 10.20.0.5): es lo que se pega en otro sitio
+        copia = valor.ip if isinstance(valor, (ipaddress.IPv4Interface, ipaddress.IPv6Interface)) else valor
+        return format_html('<span class="inv-copiable">{}{}</span>', valor, boton_copiar(copia))
     if es_web(valor):
         return format_html('<a href="{}" target="_blank" rel="noopener">{}</a>', valor, valor)
+    if campo.name in COPIABLES:
+        return con_copiar(valor)
     return str(valor)
 
 

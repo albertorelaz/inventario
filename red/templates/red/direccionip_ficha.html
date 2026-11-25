@@ -1,7 +1,7 @@
 {% extends 'nucleo/ficha.html' %}
 {% load inventario %}
 
-{% block titulo %}{{ object.direccion }} {% estado object %}{% endblock %}
+{% block titulo %}{{ object.direccion }}{% copiar object.direccion.ip %} {% estado object %}{% endblock %}
 {% block subtitulo %}{% if object.maquina or object.nombre_dns or object.descripcion %}<div class="text-secondary mt-1">{{ object.maquina|default:"" }}{% if object.maquina and object.nombre_dns %} · {% endif %}{{ object.nombre_dns }}{% if object.descripcion %}{% if object.maquina or object.nombre_dns %} · {% endif %}{{ object.descripcion }}{% endif %}</div>{% endif %}{% endblock %}
 
 {% block izquierda %}
@@ -32,7 +32,7 @@
       </div>
       <div class="datagrid-item">
         <div class="datagrid-title">MAC vista</div>
-        <div class="datagrid-content font-monospace">{{ g.mac_vista|default:"—" }}
+        <div class="datagrid-content">{% if g.mac_vista %}{% mac_fabricante g.mac_vista %}{% else %}—{% endif %}
           {% if g.coincide is True %}<span class="badge bg-green-lt ms-1">es la de su equipo</span>{% elif g.coincide is False %}<span class="badge bg-red-lt ms-1">no es la de su equipo</span>{% endif %}</div>
       </div>
     </div>
@@ -50,7 +50,7 @@
         {% if g.equipo.usuarios %}<div class="datagrid-item"><div class="datagrid-title">Usuario</div><div class="datagrid-content">{% for c in g.equipo.usuarios %}<a href="{{ c.get_absolute_url }}" class="font-monospace">{{ c.login|default:c.nombre }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</div></div>{% endif %}
         {% if g.equipo.obj.ubicacion %}<div class="datagrid-item"><div class="datagrid-title">Ubicación</div><div class="datagrid-content">{{ g.equipo.obj.ubicacion }}</div></div>{% endif %}
         {% if g.equipo.obj.host %}<div class="datagrid-item"><div class="datagrid-title">Alojada en</div><div class="datagrid-content"><a href="{{ g.equipo.obj.host.get_absolute_url }}">{{ g.equipo.obj.host }}</a></div></div>{% endif %}
-        <div class="datagrid-item"><div class="datagrid-title">MACs del equipo</div><div class="datagrid-content font-monospace">{% for m in g.equipo.macs %}{{ m }}{% if not forloop.last %}<br>{% endif %}{% empty %}<span class="text-secondary">Ninguna registrada</span>{% endfor %}</div></div>
+        <div class="datagrid-item"><div class="datagrid-title">MACs del equipo</div><div class="datagrid-content">{% for m in g.equipo.macs %}<div>{% mac_fabricante m %}</div>{% empty %}<span class="text-secondary">Ninguna registrada</span>{% endfor %}</div></div>
         {% if g.equipo.otras_ips %}<div class="datagrid-item"><div class="datagrid-title">Otras IPs del equipo</div><div class="datagrid-content">{% for o in g.equipo.otras_ips %}<a href="{{ o.get_absolute_url }}">{{ o }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</div></div>{% endif %}
       </div>
     {% else %}
@@ -72,7 +72,7 @@
       <div class="list-group-item">
         <span class="badge bg-{% if c.real %}red{% else %}secondary{% endif %}-lt">{% if c.real %}Conflicto de IP{% else %}Puntual{% endif %}</span>
         <b>{{ c.tipo_texto }}</b>{% if c.motivo %} · {{ c.motivo }}{% endif %}
-        <div class="small text-secondary mt-1">{% for m in c.macs %}<span class="font-monospace">{{ m.mac_bonita }}</span> ({{ m.dueno|default:m.fabricante|default:"desconocido" }}){% if not forloop.last %} · {% endif %}{% endfor %}</div>
+        <div class="small text-secondary mt-1">{% for m in c.macs %}<span class="font-monospace">{{ m.mac_bonita }}</span> ({{ m.dueno|default:m.fabricante|default:m.fabricante_mac|default:"desconocido" }}){% if not forloop.last %} · {% endif %}{% endfor %}</div>
       </div>
     {% endfor %}
     {% for a in g.avisos %}
@@ -96,7 +96,7 @@
   <div class="list-group list-group-flush">
     {% for a in g.ultimas %}
       <div class="list-group-item small d-flex justify-content-between gap-2">
-        <span><span class="font-monospace">{{ a.mac|mac|default:"sin MAC" }}</span>{% if a.fabricante %} · {{ a.fabricante }}{% endif %} · {{ a.metodo }}</span>
+        <span><span class="font-monospace">{{ a.mac|mac|default:"sin MAC" }}</span>{% if a.fabricante %} · {{ a.fabricante }}{% elif a.mac|fabricante %} · {{ a.mac|fabricante }}{% endif %} · {{ a.metodo }}</span>
         <span class="text-secondary text-nowrap">{{ a.desde|date:"d/m H:i" }} – {{ a.hasta|date:"d/m H:i" }}</span>
       </div>
     {% empty %}

@@ -70,7 +70,9 @@ con_contrasena() { printf '%s' "$CONTRASENA" | gpg --batch --pinentry-mode loopb
 # copia guardada fuera tiene que servir en un servidor nuevo, sea cual sea su versión de gpg. Una sola clave, que
 # cifra (y certifica)
 con_contrasena --quick-gen-key "$NOMBRE" rsa4096 encr never
-con_contrasena --armor --export-secret-keys "$NOMBRE" > "$GNUPGHOME/clave-privada.asc"
+# solo root: va protegida con la contraseña, pero no tiene por qué leerla nadie más (y la carpeta ya es 700)
+( umask 077; con_contrasena --armor --export-secret-keys "$NOMBRE" > "$GNUPGHOME/clave-privada.asc" )
+chmod 600 "$GNUPGHOME/clave-privada.asc"
 para_el_agente      # que no se quede con la contraseña
 publica
 echo

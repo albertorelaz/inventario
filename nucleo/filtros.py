@@ -86,17 +86,20 @@ class FiltroBase(df.FilterSet):
         # buscar en tablas relacionadas puede repetir filas
         return queryset.filter(condicion).distinct() if any('__' in c for c in self.BUSCAR_EN) else queryset.filter(condicion)
 
+    # los que fija la página y no se pueden quitar (el segmento en su pestaña de IPs, nucleo.vistas.PestanaLista)
+    fijos = frozenset()
+
     def chips(self):
         salida = []
         for nombre in (*self.OCULTOS, *self.OCULTOS_TEXTO):
             valor = self.data.get(nombre)
-            if not valor:
+            if not valor or nombre in self.fijos:
                 continue
             modelo = self.OCULTOS.get(nombre)
             obj = (modelo.objects.select_related(*getattr(modelo, 'LEE_TEXTO_COMPLETO', ())).filter(pk=valor).first()
                    if modelo and str(valor).isdigit() else None)
             resto = self.data.copy()
-            for quitar in (nombre, 'page'):
+            for quitar in (nombre, 'page', *self.fijos):
                 resto.pop(quitar, None)
             # lo que no se entiende sin lo que lo rodea (una ubicación, con su sede), con su texto completo
             texto = valor if obj is None else obj.texto_completo() if hasattr(obj, 'texto_completo') else obj

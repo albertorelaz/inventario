@@ -30,7 +30,8 @@ GRUPOS_CANDIDATAS = {
 
 
 def _lista_ips(segmento, **filtros):
-    return reverse('red:direccionip_lista') + '?' + urlencode({'segmento': segmento.pk, **filtros})
+    """Las IPs del segmento, con unos filtros, en su pestaña «Direcciones IP» (sin salir de su ficha)."""
+    return reverse('red:segmento_ips', args=[segmento.pk]) + ('?' + urlencode(filtros) if filtros else '')
 
 
 def de_la_red(avisos, red):

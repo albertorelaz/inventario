@@ -644,7 +644,7 @@ class Exportar(ConPlantilla):
                 salida[o.mac] = dict(zip(titulos, [v() if callable(v) else v for v in valores]))
             return salida
 
-        with mock.patch('escaner.sondas._OUI', {'00005E': 'Acmenet Systems, Inc.'}):
+        with mock.patch('nucleo.fabricantes.tabla', return_value=({'00005E': 'Acmenet Systems, Inc.'}, [6])):
             filas = lee(EquipoDescubierto.objects.all())
         impresora, asociado = filas[MAC_1], filas[MAC_2]
         self.assertEqual((impresora['Fabricante (calculado)'], impresora['Sistema operativo (calculado)'],
@@ -660,7 +660,7 @@ class Exportar(ConPlantilla):
                           'Revisado por': 'admin'})
         self.assertRegex(por_mac[MAC_2]['Revisado el'], r'^\d\d/\d\d/\d{4} \d\d:\d\d$')
         # sin el catálogo, lo que dice la lista de la MAC
-        with mock.patch('escaner.sondas._OUI', {'00005E': 'Fabricante Desconocido Ltd'}):
+        with mock.patch('nucleo.fabricantes.tabla', return_value=({'00005E': 'Fabricante Desconocido Ltd'}, [6])):
             self.assertEqual(lee(EquipoDescubierto.objects.filter(pk=e.pk))[MAC_2]['Fabricante (calculado)'],
                              'Fabricante Desconocido Ltd (por la MAC)')
 

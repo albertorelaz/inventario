@@ -1,7 +1,7 @@
 import django_tables2 as tables
 from django.utils.html import format_html, format_html_join
 
-from nucleo.tablas import ColumnaEstado, ColumnaHace, ColumnaSiNo, TablaBase
+from nucleo.tablas import ColumnaEstado, ColumnaHace, ColumnaMAC, ColumnaSiNo, TablaBase
 
 from . import ocupacion
 from .models import VRF, DireccionIP, PuertoAbierto, Rango, Segmento, actividades
@@ -41,12 +41,14 @@ class DireccionIPTabla(TablaBase):
     estado = ColumnaEstado()
     actividad = tables.Column(empty_values=(), orderable=False, verbose_name='Act.')
     maquina = tables.Column(linkify=True)
+    # la que respondió la última vez, con su fabricante debajo
+    mac_vista = ColumnaMAC(verbose_name='MAC vista')
     ultima_respuesta = ColumnaHace(verbose_name='Última respuesta')
     vrf = tables.Column(linkify=True)
 
     class Meta(TablaBase.Meta):
         model = DireccionIP
-        fields = ('direccion', 'estado', 'actividad', 'maquina', 'nombre_dns', 'descripcion',
+        fields = ('direccion', 'estado', 'actividad', 'maquina', 'nombre_dns', 'mac_vista', 'descripcion',
                   'ultima_respuesta', 'vrf')
 
     def render_direccion(self, value):

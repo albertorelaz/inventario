@@ -60,6 +60,39 @@ class Formularios(PruebaWeb):
                 for campo in r.context['form'].visible_fields():
                     self.assertIn(f'name="{campo.html_name}"', html)
 
+    def test_cada_desplegable_se_ve_como_desplegable(self):
+        # todos los <select> de los formularios de alta llevan form-select (Tabler: su caja y su flecha) y los campos
+        # de texto, form-control (su caja)
+        Ajustes.objects.update_or_create(pk=1, defaults={'usa_vrf': True})
+        get_resolver().url_patterns
+        for modelo in PAGINAS:
+            if not url_de(modelo, 'nuevo'):
+                continue
+            with self.subTest(modelo=modelo.__name__):
+                formulario = self.abre(url_de(modelo, 'nuevo')).content.decode().split('class="inv-formulario"')[1]
+                for etiqueta in re.findall(r'<select\b[^>]*>', formulario):
+                    self.assertIn('form-select', etiqueta)
+                for etiqueta in re.findall(r'<(?:input|textarea)\b[^>]*>', formulario):
+                    if not re.search(r'type="(hidden|checkbox|radio)"', etiqueta):
+                        self.assertIn('form-control', etiqueta)
+
+    def test_compacto(self):
+        # varios bloques: en dos columnas en una pantalla ancha (inv-bloques-varios); los campos, de dos en dos
+        html = self.abre(reverse('red:direccionip_editar', args=[self.d.ip_pc.pk])).content.decode()
+        self.assertIn('class="inv-bloques inv-bloques-varios"', html)
+        self.assertIn('<small class="form-hint">', html)
+        self.assertNotIn('col-xl-4', html)
+        # un solo bloque: los campos, de tres en tres
+        Ajustes.objects.update_or_create(pk=1, defaults={'usa_vrf': True})
+        html = self.abre(reverse('red:vrf_nuevo')).content.decode()
+        self.assertIn('class="inv-bloques"', html)
+        self.assertIn('col-sm-6 col-xl-4 inv-campo', html)
+        css = (Path(settings.BASE_DIR) / 'nucleo/static/inventario/inventario.css').read_text(encoding='utf-8')
+        self.assertIn('.inv-bloques-varios { column-count: 2;', css)
+        # y el borde de los campos también en el tema oscuro
+        self.assertIn('[data-bs-theme=dark] .form-control, [data-bs-theme=dark] .form-select', css)
+
+
 class Plantillas(PruebaWeb):
     def test_cambiar_la_contrasena_con_el_aspecto_del_inventario(self):
         # la de Django salía con la cabecera «Administración de Django» y sin el menú

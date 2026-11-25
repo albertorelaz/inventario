@@ -134,6 +134,64 @@
     if (campo && campo.form) { campo.form.submit(); }
   });
 
+  // Copiar un dato (data-inv-copiar="<valor>", nucleo/ficha.py boton_copiar): al portapapeles, y «Copiado» un momento
+  // en el propio botón (lo leen también los lectores de pantalla). La aplicación va por HTTPS, donde el navegador deja
+  // usar navigator.clipboard; si no lo deja, se copia como siempre (un texto seleccionado y «copiar»).
+  function copiaComoAntes(texto) {
+    var caja = document.createElement('textarea');
+    caja.value = texto;
+    caja.setAttribute('readonly', '');
+    caja.style.position = 'fixed';
+    caja.style.opacity = '0';
+    document.body.appendChild(caja);
+    caja.select();
+    var hecho = false;
+    try { hecho = document.execCommand('copy'); } catch (e) { hecho = false; }
+    document.body.removeChild(caja);
+    return hecho ? Promise.resolve() : Promise.reject(new Error('sin portapapeles'));
+  }
+
+  document.addEventListener('click', function (ev) {
+    var boton = ev.target.closest('[data-inv-copiar]');
+    if (!boton) { return; }
+    ev.preventDefault();
+    ev.stopPropagation();
+    var texto = boton.getAttribute('data-inv-copiar');
+    var copia = navigator.clipboard && window.isSecureContext ? navigator.clipboard.writeText(texto) : copiaComoAntes(texto);
+    copia.catch(function () { return copiaComoAntes(texto); }).then(function () {
+      var aviso = boton.querySelector('.inv-aviso-copiado');
+      if (!aviso) {
+        aviso = document.createElement('span');
+        aviso.className = 'inv-aviso-copiado';
+        aviso.setAttribute('role', 'status');
+        boton.appendChild(aviso);
+      }
+      aviso.textContent = 'Copiado';
+      boton.classList.add('inv-copiado');
+      clearTimeout(boton.invEspera);
+      boton.invEspera = setTimeout(function () {
+        boton.classList.remove('inv-copiado');
+        aviso.textContent = '';
+      }, 1500);
+    }, function () { /* sin portapapeles: el texto se sigue pudiendo seleccionar */ });
+  });
+
+  // Los datos que son un enlace (la sede, la IP principal, un acceso web...) se pueden seleccionar arrastrando el
+  // ratón, como el resto del texto: sin esto, arrastrar sobre un enlace lo arrastra a él y no selecciona nada. Al
+  // soltar el ratón tras seleccionar, el enlace no se abre (un clic sin arrastrar, sí)
+  var ENLACES_SELECCIONABLES = '.datagrid-content a, .inv-copiable a, .inv-seleccionable a';
+
+  function enlacesSeleccionables(raiz) {
+    (raiz || document).querySelectorAll(ENLACES_SELECCIONABLES).forEach(function (a) { a.setAttribute('draggable', 'false'); });
+  }
+  document.addEventListener('htmx:load', function (ev) { enlacesSeleccionables(ev.target); });
+
+  document.addEventListener('click', function (ev) {
+    var enlace = ev.target.closest(ENLACES_SELECCIONABLES);
+    var seleccion = window.getSelection();
+    if (enlace && seleccion && !seleccion.isCollapsed && enlace.contains(seleccion.anchorNode)) { ev.preventDefault(); }
+  });
+
   // El buscador de iconos (nucleo/selector_icono.py, nucleo/templates/nucleo/inc/selector_icono.html): por
   // delegación, así vale también para un formulario que llegue después por htmx
   var ICONOS_MAXIMO = 60, nombresIconos = null;
@@ -229,5 +287,6 @@
     recuerdaLeyendas();
     centraDiagramas();
     preparaIconos();
+    enlacesSeleccionables();
   });
 })();

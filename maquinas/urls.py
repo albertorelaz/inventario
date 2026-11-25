@@ -19,5 +19,7 @@ urlpatterns = [
     *rutas(Modelo, tablas.ModeloTabla, filtros.ModeloFiltro, formularios.ModeloFormulario),
     # las máquinas van en la raíz (/maquinas/, /maquinas/12/)
     *rutas(Maquina, tablas.MaquinaTabla, filtros.MaquinaFiltro, formularios.MaquinaFormulario,
-           ficha=vistas.MaquinaFicha, lista=vistas.MaquinaLista),
+           ficha=vistas.MaquinaFicha, lista=vistas.MaquinaLista,
+           extra=[('ips/', vistas.MaquinaIPs, 'ips'), ('macs/', vistas.MaquinaMACs, 'macs'),
+                  ('puertos/', vistas.MaquinaPuertos, 'puertos')]),
 ]

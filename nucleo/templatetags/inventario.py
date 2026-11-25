@@ -4,7 +4,8 @@ from django import forms, template
 from django.utils.html import format_html
 
 from .. import iconos
-from ..ficha import badge_estado, es_web
+from ..fabricantes import fabricante as _fabricante
+from ..ficha import badge_estado, boton_copiar, es_web, html_mac
 from ..ficha import hace as _hace
 
 register = template.Library()
@@ -72,6 +73,24 @@ def solo_ip(valor):
 @register.filter
 def mac(valor):
     return str(valor).upper() if valor else ''
+
+
+@register.filter
+def fabricante(valor):
+    """El fabricante de una MAC (nucleo/fabricantes.py): «Cisco Systems, Inc», «MAC aleatoria o local» o ''."""
+    return _fabricante(valor)
+
+
+@register.simple_tag
+def mac_fabricante(valor, copiar=True):
+    """Una MAC en mayúsculas, con su botón de copiar y su fabricante debajo, en gris."""
+    return html_mac(valor, copiar=copiar)
+
+
+@register.simple_tag
+def copiar(valor):
+    """El botón de copiar `valor` (sale al pasar el ratón o con el teclado; inventario.js)."""
+    return boton_copiar(valor)
 
 
 register.filter('es_web', es_web)

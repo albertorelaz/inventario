@@ -659,12 +659,15 @@ class Sondas(SimpleTestCase):
         abre.assert_called_once_with('/sys/class/net/ens18/address')
 
     def test_fabricante(self):
+        # la lista del IEEE que trae arp-scan (nucleo/fabricantes.py), sin «MAC aleatoria o local»: lo que se guarda
+        # es lo que dice la lista
         lista = '020000\tFabricante Uno S.A.\n0A0000\tFabricante Dos\nlinea rara\n'
-        with mock.patch.object(sondas, '_OUI', None), mock.patch('builtins.open', mock.mock_open(read_data=lista)):
+        with mock.patch('nucleo.fabricantes.open', mock.mock_open(read_data=lista), create=True), \
+                self.settings(INVENTARIO_OUI='/no/existe/uno.txt'):
             self.assertEqual(sondas.fabricante('02:00:00:12:34:56'), 'Fabricante Uno S.A.')
             self.assertEqual(sondas.fabricante('0a-00-00-00-00-01'), 'Fabricante Dos')
             self.assertEqual(sondas.fabricante('06:00:00:00:00:01'), '')
-        with mock.patch.object(sondas, '_OUI', None), mock.patch('builtins.open', side_effect=OSError):
+        with self.settings(INVENTARIO_OUI='/no/existe/dos.txt'):
             self.assertEqual(sondas.fabricante('02:00:00:12:34:56'), '')
 
 

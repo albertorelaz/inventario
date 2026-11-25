@@ -228,6 +228,7 @@ class Maquina(Base):
 
     URL = ''
     ICONO = 'ti-device-desktop'
+    COPIABLE = True     # su nombre es el del equipo en la red: se copia a menudo
     MENU_POR_TIPO = True
     PREFETCH = ('asignaciones__contacto', 'asignaciones__rol')
     COLORES_ESTADO = {'activa': 'green', 'apagada': 'secondary', 'planificada': 'cyan', 'preparacion': 'blue',
@@ -284,8 +285,8 @@ class Maquina(Base):
 
     def pestanas_extra(self):
         from red.fichas import pestana_puertos
-        pestanas = [('ips', 'IPs', reverse('red:direccionip_lista') + f'?maquina={self.pk}', self.ips.count()),
-                    ('macs', 'MACs', reverse('maquinas:mac_lista') + f'?maquina={self.pk}', self.macs.count()),
+        pestanas = [('ips', 'IPs', reverse('maquinas:maquina_ips', args=[self.pk]), self.ips.count()),
+                    ('macs', 'MACs', reverse('maquinas:maquina_macs', args=[self.pk]), self.macs.count()),
                     pestana_puertos(self),
                     ('licencias', 'Licencias', reverse('licencias:asignacionlicencia_lista')
                       + f'?maquina={self.pk}&vigencia=vigentes',
@@ -364,8 +365,11 @@ class MAC(Base):
     descripcion = models.CharField('descripción', max_length=200, blank=True)
 
     URL = 'macs'
+    COPIABLE = True
     ICONO = 'ti-fingerprint'
     RELACIONADOS = ('maquina',)
+    # al exportar (la importación no la lee): el fabricante, por los primeros dígitos de la MAC (nucleo/fabricantes.py)
+    SOLO_EXPORTACION = [('Fabricante', 'fabricante')]
 
     class Meta:
         ordering = ['direccion']
@@ -374,3 +378,9 @@ class MAC(Base):
 
     def __str__(self):
         return self.direccion.upper() if self.direccion else ''
+
+    @property
+    def fabricante(self):
+        """Por los primeros dígitos de la MAC: «Cisco Systems, Inc», «MAC aleatoria o local» o ''."""
+        from nucleo.fabricantes import fabricante
+        return fabricante(self.direccion)

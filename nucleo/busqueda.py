@@ -1,15 +1,17 @@
 """
 Búsqueda global (la caja de arriba). Busca sin tildes ni mayúsculas, por parecido en los nombres de máquina
-("pc042" encuentra OFICINAPC042), IPs por su principio, la red que contiene una IP y MACs escritas de
-cualquier forma. Si la búsqueda es una IP registrada, va directa a su ficha.
+("pc042" encuentra OFICINAPC042) y de persona ("garcia lopez" encuentra a «Ana García López»), IPs por su principio,
+la red que contiene una IP y MACs escritas de cualquier forma. Si la búsqueda es una IP registrada, va directa a su
+ficha. Cada grupo solo sale a quien puede ver su tabla.
 """
 import ipaddress
 import re
+import unicodedata
 
 from django.contrib.auth.decorators import login_required
 from django.contrib.postgres.search import TrigramSimilarity
 from django.db.models import CharField, F, Func, Q, Value
-from django.db.models.functions import Cast, Replace
+from django.db.models.functions import Cast, Lower, Replace
 from django.shortcuts import redirect, render
 from django.utils.text import capfirst
 
@@ -22,6 +24,16 @@ LIMITE = 25
 RE_TROZO_IP = re.compile(r'[0-9a-fA-F.:/]+')
 
 
+def sin_tildes(texto):
+    """'García' -> 'garcia' (como unaccent y lower de PostgreSQL, para comparar por parecido)."""
+    return ''.join(c for c in unicodedata.normalize('NFKD', texto) if not unicodedata.combining(c)).lower()
+
+
+def parecido(campo, q):
+    """Lo que se parece el campo a la búsqueda (pg_trgm, de 0 a 1), sin mirar tildes ni mayúsculas."""
+    return TrigramSimilarity(Func(Lower(campo), function='unaccent', output_field=CharField()), sin_tildes(q))
+
+
 def _ip(texto):
     try:
         return ipaddress.ip_address(texto)
@@ -31,10 +43,12 @@ def _ip(texto):
 
 @login_required
 def buscar(request):
+    from aplicaciones.models import Aplicacion, Software
     from certificados.models import Certificado
     from licencias.models import Licencia
-    from maquinas.models import MAC, CategoriaMaquina, Cluster, Maquina
+    from maquinas.models import MAC, Acceso, CategoriaMaquina, Cluster, Maquina
     from perifericos.models import Periferico
+    from personas.models import Contacto, GrupoContactos
     from red.models import VRF, DireccionIP, Rango, Segmento
     from ubicaciones.models import Sede, Ubicacion
 
@@ -94,6 +108,19 @@ def buscar(request):
         anade(Maquina, maquinas, lambda o: ' · '.join(
             x for x in (o.get_tipo_display(), str(o.categoria or ''), str(o.ip_principal.direccion.ip) if o.ip_principal else '') if x))
 
+        # personas: por nombre (también parecido, sin tildes: «garcia» encuentra a «García»), login, código, correo,
+        # teléfono, cargo o empresa; las que ya no están también (lo dice su detalle)
+        personas = (Contacto.objects.annotate(parecido=parecido('nombre', q))
+                    .filter(Q(nombre__unaccent__icontains=q) | Q(parecido__gt=0.3) | Q(login__unaccent__icontains=q)
+                            | Q(codigo__icontains=q) | Q(correo__icontains=q) | Q(telefono__icontains=q)
+                            | Q(cargo__unaccent__icontains=q) | Q(empresa__nombre__unaccent__icontains=q))
+                    .select_related('empresa').order_by('-parecido', 'nombre'))
+        anade(Contacto, personas, lambda o: ' · '.join(
+            x for x in (o.correo, o.cargo, str(o.empresa or ''), '' if o.activo else 'ya no está') if x))
+        anade(GrupoContactos, GrupoContactos.objects.filter(Q(nombre__unaccent__icontains=q)
+                                                            | Q(descripcion__unaccent__icontains=q)),
+              lambda o: o.descripcion)
+
         # MACs escritas de cualquier forma (con o sin separadores, por un trozo)
         if parece_mac:
             sin_puntos = Replace(Cast('direccion', CharField()), Value(':'), Value(''))
@@ -113,6 +140,18 @@ def buscar(request):
                         .filter(Q(nombre_comun__icontains=q) | Q(sans__icontains=q) | Q(emisor__unaccent__icontains=q)
                                 | Q(proveedor__nombre__unaccent__icontains=q) | Certificado.por_serie_o_huella(q)))
         anade(Certificado, certificados, lambda o: ' · '.join(x for x in (o.emisor, o.falta()) if x))
+
+        # aplicaciones (nombre, descripción, URL), el software del catálogo y los accesos a las máquinas (su URL o
+        # dirección: «idrac-pve01» encuentra el acceso a la iDRAC)
+        aplicaciones = Aplicacion.objects.filter(Q(nombre__unaccent__icontains=q) | Q(descripcion__unaccent__icontains=q)
+                                                 | Q(url__icontains=q))
+        anade(Aplicacion, aplicaciones, lambda o: o.descripcion)
+        software = (Software.objects.filter(Q(nombre__unaccent__icontains=q) | Q(fabricante__nombre__unaccent__icontains=q))
+                    .select_related('fabricante'))
+        anade(Software, software, lambda o: str(o.fabricante or ''))
+        accesos = (Acceso.objects.filter(Q(direccion__icontains=q) | Q(descripcion__unaccent__icontains=q))
+                   .select_related('maquina'))
+        anade(Acceso, accesos, lambda o: ' · '.join(x for x in (str(o.maquina), o.descripcion) if x))
 
         # periféricos: por nº de serie, de inventario o modelo
         perifericos = (Periferico.objects.filter(Q(num_serie__icontains=q) | Q(num_inventario__icontains=q)

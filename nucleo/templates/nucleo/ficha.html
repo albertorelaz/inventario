@@ -7,7 +7,7 @@
   {% endif %}
 {% endblock %}
 
-{% block titulo %}{% icono_de object 'me-2' %}{{ object }} {% estado object %}{% endblock %}
+{% block titulo %}{% icono_de object 'me-2' %}{{ object }}{% if object.COPIABLE %}{% copiar object %}{% endif %} {% estado object %}{% endblock %}
 
 {% block acciones %}
   {% if puede_editar and url_editar %}

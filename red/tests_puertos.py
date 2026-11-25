@@ -19,6 +19,7 @@ from unittest import mock
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
 
@@ -137,7 +138,8 @@ class LaMaquina(ConPuertos):
         pestana, = [p for p in self.abre(self.d.vm.get_absolute_url()).context['pestanas'] if p['clave'] == 'puertos']
         self.assertEqual(pestana['texto'], 'Puertos abiertos')
         self.assertEqual(pestana['n'], 2)                       # los no cerrados de todas sus IPs
-        self.assertTrue(pestana['url'].endswith(f'?maquina={self.d.vm.pk}'))
+        # la lista de sus puertos dentro de su ficha (maquinas.vistas.MaquinaPuertos)
+        self.assertEqual(pestana['url'], reverse('maquinas:maquina_puertos', args=[self.d.vm.pk]))
         with self.assertNumQueries(1):                          # una sola consulta, tenga las IPs que tenga
             pestana_puertos(self.d.vm)
         self.assertEqual(pestana_puertos(self.d.esxi)[3], 0)

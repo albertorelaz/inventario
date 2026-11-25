@@ -3,7 +3,7 @@
 
 {% block subtitulo %}
   <div class="text-secondary mt-1">
-    {{ object.get_tipo_display }}{% if object.categoria %} · {{ object.categoria }}{% endif %}{% if object.ip_principal %} · {{ object.ip_principal.direccion.ip }}{% endif %}{% if object.host %} · alojada en <a href="{{ object.host.get_absolute_url }}">{{ object.host }}</a>{% endif %}{% include 'conexiones/inc/conectada_a.html' %}
+    {{ object.get_tipo_display }}{% if object.categoria %} · {{ object.categoria }}{% endif %}{% if object.ip_principal %} · <span class="inv-copiable">{{ object.ip_principal.direccion.ip }}{% copiar object.ip_principal.direccion.ip %}</span>{% endif %}{% if object.host %} · alojada en <a href="{{ object.host.get_absolute_url }}">{{ object.host }}</a>{% endif %}{% include 'conexiones/inc/conectada_a.html' %}
   </div>
 {% endblock %}
 
@@ -23,7 +23,7 @@
         {% for a in asignaciones %}
           <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
             <span>
-              <a href="{{ a.contacto.get_absolute_url }}" class="font-monospace fs-3">{{ a.contacto.login|default:a.contacto.nombre }}</a>
+              <span class="inv-copiable"><a href="{{ a.contacto.get_absolute_url }}" class="font-monospace fs-3">{{ a.contacto.login|default:a.contacto.nombre }}</a>{% if a.contacto.login %}{% copiar a.contacto.login %}{% endif %}</span>
               {% if a.rol.nombre != 'Usuario' %}<span class="badge bg-secondary-lt ms-1">{{ a.rol }}</span>{% endif %}
               <div class="small text-secondary">{{ a.contacto.nombre }}{% if a.contacto.correo %} · <a href="mailto:{{ a.contacto.correo }}">{{ a.contacto.correo }}</a>{% endif %}</div>
             </span>
@@ -38,7 +38,7 @@
       </div>
       <div class="col-sm-5">
         <div class="text-secondary small mb-1">Usuario admin</div>
-        {% if object.usuario_admin %}<span class="font-monospace fs-3">{{ object.usuario_admin }}</span>{% else %}<span class="text-secondary">—</span>{% endif %}
+        {% if object.usuario_admin %}<span class="inv-copiable"><span class="font-monospace fs-3">{{ object.usuario_admin }}</span>{% copiar object.usuario_admin %}</span>{% else %}<span class="text-secondary">—</span>{% endif %}
       </div>
     </div>
   </div>
@@ -66,7 +66,7 @@
     {% for a in accesos %}
       <div class="list-group-item d-flex align-items-center gap-2">
         <span class="badge bg-azure-lt">{{ a.get_tipo_display }}</span>
-        {% if a.es_enlace %}<a href="{{ a.direccion }}" target="_blank" rel="noopener noreferrer" class="font-monospace">{{ a.direccion }}</a>{% else %}<span class="font-monospace">{{ a.direccion }}</span>{% endif %}
+        <span class="inv-copiable">{% if a.es_enlace %}<a href="{{ a.direccion }}" target="_blank" rel="noopener noreferrer" class="font-monospace">{{ a.direccion }}</a>{% else %}<span class="font-monospace">{{ a.direccion }}</span>{% endif %}{% copiar a.direccion %}</span>
         {% if a.descripcion %}<span class="text-secondary small">{{ a.descripcion }}</span>{% endif %}
         <a href="{{ a.get_absolute_url }}" class="ms-auto text-secondary" title="Ficha del acceso"><i class="ti ti-chevron-right" aria-hidden="true"></i></a>
       </div>
@@ -107,11 +107,13 @@
     {% endif %}
   </div>
   <div class="list-group list-group-flush">
+    {# la IP y su nombre como texto (se pueden seleccionar y copiar); la ficha, en la flecha #}
     {% for ip in ips %}
-      <a href="{{ ip.get_absolute_url }}" class="list-group-item list-group-item-action d-flex align-items-center gap-2">
-        <b>{{ ip.direccion.ip }}</b>{% if ip.pk == object.ip_principal_id %} <span class="badge bg-blue-lt">principal</span>{% endif %} {% estado ip %} {% actividad ip %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        <span class="inv-copiable"><b>{{ ip.direccion.ip }}</b>{% copiar ip.direccion.ip %}</span>{% if ip.pk == object.ip_principal_id %} <span class="badge bg-blue-lt">principal</span>{% endif %} {% estado ip %} {% actividad ip %}
         <span class="text-secondary small ms-auto">{{ ip.descripcion|default:ip.nombre_dns }}</span>
-      </a>
+        <a href="{{ ip.get_absolute_url }}" class="text-secondary" title="Ficha de la IP" aria-label="Ficha de la IP {{ ip.direccion.ip }}"><i class="ti ti-chevron-right" aria-hidden="true"></i></a>
+      </div>
     {% empty %}
       <div class="list-group-item text-secondary">Sin IPs.</div>
     {% endfor %}
@@ -127,10 +129,11 @@
   </div>
   <div class="list-group list-group-flush">
     {% for m in macs %}
-      <a href="{{ m.get_absolute_url }}" class="list-group-item list-group-item-action d-flex align-items-center gap-2">
-        <span class="font-monospace">{{ m }}</span>
+      <div class="list-group-item d-flex align-items-center gap-2">
+        <span>{% mac_fabricante m.direccion %}</span>
         <span class="text-secondary small ms-auto">{{ m.descripcion }}</span>
-      </a>
+        <a href="{{ m.get_absolute_url }}" class="text-secondary" title="Ficha de la MAC" aria-label="Ficha de la MAC {{ m }}"><i class="ti ti-chevron-right" aria-hidden="true"></i></a>
+      </div>
     {% empty %}
       <div class="list-group-item text-secondary">Sin MACs.</div>
     {% endfor %}

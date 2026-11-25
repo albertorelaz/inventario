@@ -106,7 +106,7 @@
         <div class="inv-libres mb-2">
           {% for rol, n in g.que_hay %}<span class="badge bg-secondary-lt">{{ rol }} <b>{{ n }}</b></span>{% empty %}<span class="text-secondary">Ninguna IP tiene máquina.</span>{% endfor %}
         </div>
-        {% if g.sin_equipo %}<a href="{% url 'red:direccionip_lista' %}?segmento={{ object.pk }}&amp;sin_maquina=true" class="small">{{ g.sin_equipo }} IP{{ g.sin_equipo|pluralize:"s" }} sin máquina</a>{% endif %}
+        {% if g.sin_equipo %}<a href="{% url 'red:segmento_ips' object.pk %}?sin_maquina=true" class="small">{{ g.sin_equipo }} IP{{ g.sin_equipo|pluralize:"s" }} sin máquina</a>{% endif %}
         <div class="datagrid mt-3">
           <div class="datagrid-item"><div class="datagrid-title">Máscara</div><div class="datagrid-content">{{ g.datos.mascara }}</div></div>
           <div class="datagrid-item"><div class="datagrid-title">Difusión</div><div class="datagrid-content">{{ g.datos.broadcast }}</div></div>
@@ -130,7 +130,7 @@
     <div class="card mb-3">
       <div class="card-header">
         <h3 class="card-title">Para liberar primero</h3>
-        <div class="card-actions"><a href="{% url 'red:direccionip_lista' %}?segmento={{ object.pk }}&amp;estado=candidata">{% if g.n_candidatas == 1 %}La candidata{% else %}Las {{ g.n_candidatas }} candidatas{% endif %}</a></div>
+        <div class="card-actions"><a href="{% url 'red:segmento_ips' object.pk %}?estado=candidata">{% if g.n_candidatas == 1 %}La candidata{% else %}Las {{ g.n_candidatas }} candidatas{% endif %}</a></div>
       </div>
       <div class="card-body pb-1">
         <p class="text-secondary small mb-2">Ordenadas de más a menos días sin responder (primero las que no han respondido nunca). Liberarlas lo decides tú.</p>

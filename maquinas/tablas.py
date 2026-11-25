@@ -1,6 +1,8 @@
 import django_tables2 as tables
-from django.utils.html import format_html_join
+from django.utils.html import format_html, format_html_join
 
+from nucleo.fabricantes import fabricante
+from nucleo.ficha import mac_bonita
 from nucleo.tablas import ColumnaConIcono, ColumnaEstado, ColumnaSiNo, TablaBase
 
 from .models import MAC, Acceso, CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo
@@ -49,14 +51,19 @@ class MaquinaTabla(TablaBase):
 
 class MACTabla(TablaBase):
     direccion = tables.Column(linkify=True)
+    # por los primeros dígitos de la MAC (nucleo/fabricantes.py): se calcula, no se ordena
+    fabricante = tables.Column(accessor='direccion', empty_values=(), orderable=False, verbose_name='Fabricante')
     maquina = tables.Column(linkify=True)
 
     class Meta(TablaBase.Meta):
         model = MAC
-        fields = ('direccion', 'maquina', 'descripcion')
+        fields = ('direccion', 'fabricante', 'maquina', 'descripcion')
 
     def render_direccion(self, value):
-        return value.upper()
+        return format_html('<span class="font-monospace">{}</span>', mac_bonita(value))
+
+    def render_fabricante(self, value):
+        return fabricante(value) or '—'
 
 
 class ClusterTabla(TablaBase):

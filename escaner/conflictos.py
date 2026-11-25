@@ -19,6 +19,7 @@ from django.db.models import CharField, F, Func
 from django.utils import timezone
 
 from nucleo.campos import normaliza_mac
+from nucleo.fabricantes import fabricante
 
 from . import parametros
 from .sondas import bonita, mac_limpia
@@ -110,6 +111,8 @@ def calcula(dias=30, ips=None, revisados=False, red=None, plazos=None):
             detalle.append({
                 'mac': m, 'mac_bonita': bonita(m),
                 'fabricante': next((a.fabricante for a in lista if a.fabricante), ''),
+                # el de sus primeros dígitos, para enseñarlo si el escáner no lo apuntó (o «MAC aleatoria o local»)
+                'fabricante_mac': fabricante(m),
                 'dueno': dueno, 'es_suya': bool(equipo is not None and dueno is not None and dueno.pk == equipo.pk),
                 'desde': min(a.desde for a in lista), 'hasta': max(a.hasta for a in lista),
                 'veces': sum(a.veces for a in lista), 'solo_sonda': m in sondas,

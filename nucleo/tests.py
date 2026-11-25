@@ -282,6 +282,60 @@ class Busqueda(PruebaWeb):
         self.assertEqual(self.busca('').context['total'], 0)
         self.assertEqual(self.busca('zzzz-no-existe').context['grupos'], [])
 
+    def test_personas_por_nombre_con_o_sin_tildes(self):
+        for texto in ('Lucía', 'lucia', 'LUCIA PRUEBAS', 'Íñigo', 'inigo'):
+            with self.subTest(texto):
+                personas = self.titulos(self.busca(texto))['Personas']
+                self.assertTrue(any('Lucía Pruebas' in p or 'Íñigo Ejemplo' in p for p in personas), personas)
+        self.assertIn('inigo.ejemplo · Íñigo Ejemplo', self.titulos(self.busca('inigo'))['Personas'])
+
+    def test_personas_por_un_trozo_y_por_parecido(self):
+        self.assertIn('lucia.pruebas · Lucía Pruebas', self.titulos(self.busca('prueb'))['Personas'])
+        # con una letra cambiada, por parecido (pg_trgm), sin tildes
+        self.assertIn('lucia.pruebas · Lucía Pruebas', self.titulos(self.busca('lucia prvebas'))['Personas'])
+
+    def test_personas_por_login_correo_y_mas(self):
+        Contacto.objects.filter(pk=self.d.inigo.pk).update(codigo='EMP-0099', telefono='600000099',
+                                                           cargo='Técnico de sistemas', empresa=self.d.proveedor)
+        for texto in ('lucia.pruebas', 'lucia.pruebas@example', 'EMP-0099', '600000099', 'tecnico de sistemas',
+                      'Soporte Ejemplo'):
+            with self.subTest(texto):
+                personas = self.titulos(self.busca(texto)).get('Personas', [])
+                self.assertTrue(personas, texto)
+        # su detalle: correo · cargo · empresa
+        grupo = next(g for g in self.busca('EMP-0099').context['grupos'] if g['titulo'] == 'Personas')
+        self.assertEqual(grupo['filas'][0]['detalle'], 'Técnico de sistemas · Soporte Ejemplo S.L.')
+        grupo = next(g for g in self.busca('lucia.pruebas').context['grupos'] if g['titulo'] == 'Personas')
+        self.assertEqual(grupo['filas'][0]['detalle'], 'lucia.pruebas@example.org')
+
+    def test_la_que_ya_no_esta_lo_dice(self):
+        Contacto.objects.filter(pk=self.d.inigo.pk).update(activo=False)
+        grupo = next(g for g in self.busca('inigo').context['grupos'] if g['titulo'] == 'Personas')
+        self.assertIn('ya no está', grupo['filas'][0]['detalle'])
+
+    def test_personas_solo_para_quien_puede_verlas(self):
+        from django.contrib.auth.models import Permission
+        u = get_user_model().objects.create_user('sin.personas', '', None)
+        u.user_permissions.add(Permission.objects.get(codename='view_maquina'))
+        self.client.force_login(u)
+        titulos = self.titulos(self.busca('lucia'))
+        self.assertNotIn('Personas', titulos)
+        self.assertNotIn('Grupos de personas', self.titulos(self.busca('Unidad de Pruebas')))
+        u.user_permissions.add(Permission.objects.get(codename='view_contacto'))
+        u = get_user_model().objects.get(pk=u.pk)
+        self.client.force_login(u)
+        self.assertIn('Personas', self.titulos(self.busca('lucia')))
+
+    def test_grupos_aplicaciones_software_y_accesos(self):
+        from maquinas.models import Acceso
+        Acceso.objects.create(maquina=self.d.esxi, tipo='web', direccion='https://bmc-esxi01.example.org')
+        self.assertIn('Unidad de Pruebas', self.titulos(self.busca('unidad de prueb'))['Grupos de personas'])
+        self.assertIn('WIKI', self.titulos(self.busca('wiki'))['Aplicaciones'])
+        self.assertIn('WIKI', self.titulos(self.busca('wiki.example.org'))['Aplicaciones'])       # por su URL
+        self.assertTrue(self.titulos(self.busca('tomcat'))['Software'])
+        accesos = self.titulos(self.busca('bmc-esxi01'))['Accesos']
+        self.assertEqual(len(accesos), 1)
+
 
 class Registro(PruebaWeb):
     def test_cambios_y_filtros(self):

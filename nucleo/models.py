@@ -47,6 +47,9 @@ class Base(models.Model):
     RELACIONADOS = ()          # select_related de la lista y de la ficha
     PREFETCH = ()              # prefetch_related de la lista (lo que enseña cada fila de otras tablas)
     NO_FICHA = ()              # campos que la ficha no enseña en "Datos"
+    # su texto se copia a menudo (el nombre de una máquina, una IP, una MAC...): el título de su ficha y los datos que la
+    # enlazan desde otra llevan el botón de copiar
+    COPIABLE = False
     RELACIONADO_COMO = {}      # en la tarjeta "Relacionado" del otro objeto: {'responsable': 'a su cargo'}
 
     class Meta:

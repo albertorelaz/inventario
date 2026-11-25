@@ -3,7 +3,7 @@ from django.utils import timezone
 from django.utils.html import format_html
 
 from . import iconos
-from .ficha import hace
+from .ficha import hace, html_mac
 from .formato import importe, importes
 
 
@@ -71,6 +71,13 @@ class ColumnaHace(tables.Column):
     """Fecha como 'hace 3 min' / 'hoy 10:36', con la fecha completa al pasar el ratón."""
     def render(self, value):
         return format_html('<span title="{}">{}</span>', f'{timezone.localtime(value):%d/%m/%Y %H:%M}', hace(value))
+
+
+class ColumnaMAC(tables.Column):
+    """Una MAC en mayúsculas con su fabricante debajo, en gris (nucleo/fabricantes.py). Con el botón de copiar si la
+    columna no es un enlace (un botón no puede ir dentro de un enlace)."""
+    def render(self, value):
+        return html_mac(value, copiar=self.link is None)
 
 
 class ColumnaSiNo(tables.BooleanColumn):

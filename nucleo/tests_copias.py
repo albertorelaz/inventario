@@ -115,6 +115,7 @@ class Copias(SimpleTestCase):
         self.assertIn('Sin la contraseña y sin esa clave no se puede abrir ninguna copia', r.stdout)
         self.assertEqual(self.llavero.stat().st_mode & 0o777, 0o700)
         privada = (self.llavero / 'clave-privada.asc').read_text()
+        self.assertEqual((self.llavero / 'clave-privada.asc').stat().st_mode & 0o777, 0o600)
         # a trozos: entero, con la pública de más abajo, gitleaks lo toma por una clave privada en el código
         self.assertIn('-----BEGIN PGP PRIVATE' + ' KEY BLOCK-----', privada)
         # otra vez: ya hay clave, no pide nada ni la cambia

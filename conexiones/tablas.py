@@ -2,6 +2,7 @@ import django_tables2 as tables
 from django.utils.html import format_html
 
 from nucleo import iconos
+from nucleo.ficha import html_mac
 from nucleo.tablas import ColumnaHace, ColumnaSiNo, TablaBase
 
 from .campos import rangos
@@ -80,7 +81,7 @@ class MacVistaTabla(TablaBase):
         return de_puerto(value)
 
     def render_mac(self, value):
-        return format_html('<span class="font-monospace">{}</span>', value.upper())
+        return html_mac(value, copiar=False)
 
     def render_maquina(self, record):
         return con_icono(getattr(self, 'maquinas', {}).get(record.mac))

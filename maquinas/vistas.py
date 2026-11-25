@@ -5,10 +5,11 @@ from django.shortcuts import render
 from django.urls import reverse
 
 from escaner.fichas import avisos_de_maquina
-from nucleo.vistas import Ficha, Lista
+from nucleo.vistas import Ficha, Lista, PestanaLista
 
 from . import virtualizacion as virt
-from .models import CategoriaMaquina
+from . import filtros, tablas
+from .models import MAC, CategoriaMaquina
 
 TITULOS = {'fisica': 'Equipos físicos', 'virtual': 'Máquinas virtuales'}
 
@@ -103,3 +104,35 @@ class MaquinaFicha(Ficha):
             from conexiones.conectada import conectada_a
             ctx['conectada'] = conectada_a(m)
         return ctx
+
+
+# las pestañas «IPs», «MACs» y «Puertos abiertos» de la máquina: su lista dentro de la ficha (nucleo.vistas.PestanaLista);
+# /red/ips/?maquina=<id> y las demás siguen valiendo
+class MaquinaIPs(PestanaLista):
+    pestana = 'ips'
+    filtro = 'maquina'
+
+    @property
+    def lista(self):
+        from red.filtros import DireccionIPFiltro
+        from red.models import DireccionIP
+        from red.tablas import DireccionIPTabla
+        return DireccionIP, DireccionIPTabla, DireccionIPFiltro
+
+
+class MaquinaMACs(PestanaLista):
+    pestana = 'macs'
+    filtro = 'maquina'
+    lista = (MAC, tablas.MACTabla, filtros.MACFiltro)
+
+
+class MaquinaPuertos(PestanaLista):
+    pestana = 'puertos'
+    filtro = 'maquina'
+
+    @property
+    def lista(self):
+        from red.filtros import PuertoAbiertoFiltro
+        from red.models import PuertoAbierto
+        from red.tablas import PuertoAbiertoTabla
+        return PuertoAbierto, PuertoAbiertoTabla, PuertoAbiertoFiltro

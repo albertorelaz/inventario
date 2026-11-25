@@ -14,13 +14,17 @@
   {% if form.non_field_errors %}
     <div class="alert alert-danger" role="alert">{% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}</div>
   {% endif %}
-  {% for grupo in form.bloques %}
-    <div class="card mb-3"{% if grupo.tipo %} data-inv-tipo="{{ grupo.tipo }}"{% endif %}>
+  {% comment %}Compacto: en una pantalla ancha, los bloques en dos columnas y los campos de un bloque solo en tres; en el
+  móvil, uno debajo de otro (inventario.css, «formularios»).{% endcomment %}
+  {% with bloques=form.bloques %}
+  <div class="inv-bloques{% if bloques|length > 1 %} inv-bloques-varios{% endif %}">
+  {% for grupo in bloques %}
+    <div class="card inv-bloque"{% if grupo.tipo %} data-inv-tipo="{{ grupo.tipo }}"{% endif %}>
       {% if grupo.titulo %}<div class="card-header"><h3 class="card-title">{{ grupo.titulo }}</h3></div>{% endif %}
       <div class="card-body">
-        <div class="row">
+        <div class="row gx-3">
           {% for c in grupo.campos %}
-            <div class="{% if c.name == 'comentarios' or c.name == 'software' %}col-12{% else %}col-md-6{% endif %} mb-3">
+            <div class="{% if c.name == 'comentarios' or c.name == 'software' %}col-12{% elif bloques|length > 1 %}col-sm-6{% else %}col-sm-6 col-xl-4{% endif %} inv-campo">
               {% include 'nucleo/inc/campo.html' with campo=c %}
             </div>
           {% endfor %}
@@ -28,7 +32,9 @@
       </div>
     </div>
   {% endfor %}
-  <div class="d-flex gap-2 justify-content-end mb-4">
+  </div>
+  {% endwith %}
+  <div class="d-flex gap-2 justify-content-end mb-3 inv-formulario-botones">
     <a href="{{ volver }}" class="btn btn-link">Cancelar</a>
     <button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy" aria-hidden="true"></i> Guardar</button>
   </div>

@@ -6,8 +6,8 @@ from django.urls import reverse
 
 
 def pestana_puertos(maquina):
-    """La pestaña de Maquina.pestanas_extra(): enlaza a la lista filtrada por la máquina (?maquina=<id>) y cuenta, con
-    una sola consulta para todas sus IPs, los puertos que no están cerrados."""
+    """La pestaña de Maquina.pestanas_extra(): la lista de puertos de la máquina dentro de su ficha
+    (maquinas.vistas.MaquinaPuertos) y cuántos no están cerrados, con una sola consulta para todas sus IPs."""
     from .models import EstadoPuerto, PuertoAbierto
     abiertos = PuertoAbierto.objects.filter(ip__maquina=maquina).exclude(estado=EstadoPuerto.CERRADO).count()
-    return ('puertos', 'Puertos abiertos', reverse('red:puertoabierto_lista') + f'?maquina={maquina.pk}', abiertos)
+    return ('puertos', 'Puertos abiertos', reverse('maquinas:maquina_puertos', args=[maquina.pk]), abiertos)
