@@ -1,0 +1,24 @@
+<div class="card mb-3" id="progreso" hx-get="{% url 'importacion:progreso' importacion.pk %}" hx-trigger="every 2s" hx-swap="outerHTML">
+  <div class="card-body">
+    <h3 class="card-title mb-1">{% if tarea.estado == 'en_cola' %}En cola{% if tarea.tipo == 'importar' %} para importar{% endif %}{% elif tarea.tipo == 'importar' %}Importando{% else %}Revisando{% endif %}</h3>
+    <div class="text-secondary small mb-2">{{ porque }} Se puede salir de esta página: sigue en segundo plano.</div>
+    {% if importacion.modo == 'sobrescribir' and tarea.estado == 'en_marcha' %}<div class="text-warning mb-2">Mientras se {% if tarea.tipo == 'importar' %}importa{% else %}revisa{% endif %} un «Sobrescribir» no se puede guardar casi nada en el inventario, ni desde la web ni desde el escáner: lo que se guarde espera a que acabe.</div>{% endif %}
+    {% if tarea.estado == 'en_cola' %}
+      <div>Puesto {{ puesto }} en la cola, desde el {{ tarea.pedida|date:"d/m/Y H:i" }}.</div>
+      {% if sin_trabajador %}<div class="text-warning mt-1">No hay ningún proceso de tareas en marcha: espera en la cola (en el servidor, el contenedor tareas; en un PC, manage.py atiende_tareas).</div>{% endif %}
+    {% else %}
+      <div>{{ tarea.fase|default:"Empezando" }}{% if tarea.hoja %} · hoja «{{ tarea.hoja }}»{% endif %}{% if tarea.total %}: {{ tarea.hechas }} de {{ tarea.total }} filas{% endif %}</div>
+      {% if tarea.total %}
+        <div class="progress mt-2"><div class="progress-bar" style="width: {{ tarea.porcentaje }}%" role="progressbar" aria-valuenow="{{ tarea.porcentaje }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ tarea.porcentaje }} %"></div></div>
+      {% endif %}
+      {% if sin_latido %}<div class="text-warning mt-1">El proceso de tareas no responde desde hace {{ sin_latido }} min.</div>{% endif %}
+      {% if tarea.parar %}<div class="text-secondary mt-1">Parándose: no se guardará nada de lo que llevaba.</div>{% endif %}
+    {% endif %}
+    {% if not tarea.parar %}
+      <form method="post" action="{% url 'importacion:parar' importacion.pk %}" class="mt-2">
+        {% csrf_token %}
+        <button class="btn btn-sm btn-outline-danger"><i class="ti ti-player-stop" aria-hidden="true"></i> Parar</button>
+      </form>
+    {% endif %}
+  </div>
+</div>

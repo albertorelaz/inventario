@@ -8,33 +8,31 @@
 {% endblock %}
 
 {% block izquierda %}
-{% if tarjeta_usuario %}
 <div class="card mb-3">
   <div class="card-header">
-    <h3 class="card-title">Usuario</h3>
-    {% if perms.personas.add_asignacion %}
-      <div class="card-actions"><a href="{{ url_asignar }}" class="btn btn-sm btn-primary"><i class="ti ti-user-plus" aria-hidden="true"></i> {% if asignaciones %}Añadir{% else %}Asignar usuario{% endif %}</a></div>
+    <h3 class="card-title">Responsable</h3>
+    {% if perms.maquinas.change_maquina %}
+      <div class="card-actions"><a href="{% url 'maquinas:maquina_editar' object.pk %}" class="btn btn-sm"><i class="ti ti-edit" aria-hidden="true"></i> {% if object.responsable or object.departamento %}Cambiar{% else %}Poner responsable{% endif %}</a></div>
     {% endif %}
   </div>
   <div class="card-body pb-2">
     <div class="row g-3">
       <div class="col-sm-7">
-        <div class="text-secondary small mb-1">Usuario</div>
-        {% for a in asignaciones %}
-          <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
-            <span>
-              <span class="inv-copiable"><a href="{{ a.contacto.get_absolute_url }}" class="font-monospace fs-3">{{ a.contacto.login|default:a.contacto.nombre }}</a>{% if a.contacto.login %}{% copiar a.contacto.login %}{% endif %}</span>
-              {% if a.rol.nombre != 'Usuario' %}<span class="badge bg-secondary-lt ms-1">{{ a.rol }}</span>{% endif %}
-              <div class="small text-secondary">{{ a.contacto.nombre }}{% if a.contacto.correo %} · <a href="mailto:{{ a.contacto.correo }}">{{ a.contacto.correo }}</a>{% endif %}</div>
-            </span>
-            <span class="text-nowrap">
-              {% if perms.personas.change_asignacion %}<a href="{% url 'personas:asignacion_editar' a.pk %}?volver={{ volver }}" class="btn btn-sm btn-icon btn-ghost-secondary" title="Cambiar" aria-label="Cambiar la asignación"><i class="ti ti-edit" aria-hidden="true"></i></a>{% endif %}
-              {% if perms.personas.delete_asignacion %}<a href="{% url 'personas:asignacion_borrar' a.pk %}?volver={{ volver }}" class="btn btn-sm btn-icon btn-ghost-danger" title="Quitar de esta máquina" aria-label="Quitar de esta máquina"><i class="ti ti-user-minus" aria-hidden="true"></i></a>{% endif %}
-            </span>
-          </div>
-        {% empty %}
-          <span class="text-secondary">sin usuario asignado</span>
-        {% endfor %}
+        <div class="text-secondary small mb-1">Responsable</div>
+        {% with p=object.responsable %}
+          {% if p %}
+            <span class="inv-copiable"><a href="{{ p.get_absolute_url }}" class="font-monospace fs-3">{{ p.login|default:p.nombre }}</a>{% if p.login %}{% copiar p.login %}{% endif %}</span>
+            <div class="small text-secondary">{{ p.nombre }}{% if p.correo %} · <a href="mailto:{{ p.correo }}">{{ p.correo }}</a>{% endif %}</div>
+            {% if grupos_del_responsable or p.sede %}
+              <div class="small text-secondary">{% for g in grupos_del_responsable %}{{ g }}{% if not forloop.last %}, {% endif %}{% endfor %}{% if grupos_del_responsable and p.sede %} · {% endif %}{% if p.sede %}trabaja en {{ p.sede }}{% endif %}</div>
+            {% endif %}
+            {% if not p.activo %}<span class="badge bg-secondary-lt">ya no está</span>{% endif %}
+          {% else %}
+            <span class="text-secondary">sin responsable</span>
+          {% endif %}
+        {% endwith %}
+        <div class="text-secondary small mt-2 mb-1">Departamento</div>
+        {% if object.departamento %}<a href="{{ object.departamento.get_absolute_url }}">{{ object.departamento }}</a>{% else %}<span class="text-secondary">—</span>{% endif %}
       </div>
       <div class="col-sm-5">
         <div class="text-secondary small mb-1">Usuario admin</div>
@@ -42,18 +40,38 @@
       </div>
     </div>
   </div>
-  {% if object.tipo == 'virtual' or object.usuario_admin %}
+  {% if object.entrada_gestor %}
     <div class="card-footer small text-secondary">
-      Credenciales admin: {% if object.credenciales_ok %}<span class="text-success">✓ conocidas</span>{% else %}<span class="text-danger">✗ no conocidas</span>{% endif %}
+      <i class="ti ti-key" aria-hidden="true"></i> En el gestor de contraseñas: <span class="inv-copiable"><span class="font-monospace">{{ object.entrada_gestor }}</span>{% copiar object.entrada_gestor %}</span>
     </div>
   {% endif %}
 </div>
-{% endif %}
 {{ block.super }}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Software</h3>
+    <span class="badge bg-secondary-lt ms-2">{{ software_instalado|length }}</span>
+    {% if perms.aplicaciones.add_softwareinstalado %}
+      <div class="card-actions"><a href="{{ url_nuevo_software }}" class="btn btn-sm"><i class="ti ti-plus" aria-hidden="true"></i> Software</a></div>
+    {% endif %}
+  </div>
+  {% if sin_soporte %}<div class="card-body pb-0">{% include 'aplicaciones/inc/sin_soporte.html' with instalados=sin_soporte %}</div>{% endif %}
+  <div class="list-group list-group-flush">
+    {% for i in software_instalado %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        {% if perms.aplicaciones.view_software %}<a href="{{ i.software.get_absolute_url }}"><b>{{ i.software }}</b></a>{% else %}<b>{{ i.software }}</b>{% endif %}
+        {% if perms.aplicaciones.view_software and i.software.sin_soporte %}<span class="badge bg-red-lt">sin soporte</span>{% endif %}
+        <span class="text-secondary small ms-auto text-nowrap">{{ i.get_origen_display|lower }} · desde {{ i.desde|date:"d/m/Y" }}</span>
+        {% if perms.aplicaciones.delete_softwareinstalado %}<a href="{% url 'aplicaciones:softwareinstalado_borrar' i.pk %}?volver={{ volver }}" class="btn btn-sm btn-icon btn-ghost-danger" title="Quitarlo de esta máquina" aria-label="Quitarlo de esta máquina"><i class="ti ti-unlink" aria-hidden="true"></i></a>{% endif %}
+      </div>
+    {% empty %}
+      <div class="list-group-item text-secondary small">Sin software del catálogo (Aplicaciones → Software).</div>
+    {% endfor %}
+  </div>
+</div>
 {% endblock %}
 
 {% block derecha %}
-{% include 'aplicaciones/inc/sin_soporte.html' with instalados=sin_soporte %}
 {% include 'escaner/inc/avisos_maquina.html' %}
 <div class="card mb-3">
   <div class="card-header">
@@ -131,6 +149,7 @@
     {% for m in macs %}
       <div class="list-group-item d-flex align-items-center gap-2">
         <span>{% mac_fabricante m.direccion %}</span>
+        {% with fabricante=m.fabricante_de_la_tarjeta %}{% if fabricante %}<span class="text-secondary small" title="Fabricante de la tarjeta">{{ fabricante }}</span>{% endif %}{% endwith %}
         <span class="text-secondary small ms-auto">{{ m.descripcion }}</span>
         <a href="{{ m.get_absolute_url }}" class="text-secondary" title="Ficha de la MAC" aria-label="Ficha de la MAC {{ m }}"><i class="ti ti-chevron-right" aria-hidden="true"></i></a>
       </div>

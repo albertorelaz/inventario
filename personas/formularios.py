@@ -1,8 +1,7 @@
-from maquinas.models import Maquina
 from nucleo.formularios import FormularioBase
 
 from . import cuentas
-from .models import ROL_USUARIO, SEPARA_NIVELES, Asignacion, Contacto, GrupoContactos, RolContacto
+from .models import SEPARA_NIVELES, Contacto, GrupoContactos
 
 
 class ContactoFormulario(FormularioBase):
@@ -58,25 +57,3 @@ class GrupoContactosFormulario(FormularioBase):
         opciones = campo.iterator(campo)
         opciones.queryset = consulta
         campo.widget.choices = opciones
-
-
-class RolContactoFormulario(FormularioBase):
-    class Meta:
-        model = RolContacto
-        fields = ['nombre', 'descripcion', 'comentarios']
-
-
-class AsignacionFormulario(FormularioBase):
-    class Meta:
-        model = Asignacion
-        fields = ['maquina', 'contacto', 'rol', 'prioridad', 'comentarios']
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields['maquina'].queryset = Maquina.objects.order_by('nombre')
-        # del que ya tiene: sin las personas que ya no están (FormularioBase._sin_retirados)
-        self.fields['contacto'].queryset = self.fields['contacto'].queryset.order_by('login', 'nombre')
-        if not self.instance.pk and not self.initial.get('rol'):
-            usuario = RolContacto.objects.filter(nombre=ROL_USUARIO).first()
-            if usuario:
-                self.initial['rol'] = usuario.pk

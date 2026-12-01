@@ -39,10 +39,14 @@ PROHIBIDO = [
     # documentos de trabajo que no están en el repositorio
     ('una decisión numerada', re.compile(r"(?<![\w'\-])D[0-9]{1,2}\b")),
     ('un documento de trabajo',
-     re.compile(r'\b(decisiones(-oleada-[a-z])?|software|red|equipos|revision-global)\.md\b')),
+     re.compile(r'(?<![\w-])(decisiones(-oleada-[a-z])?|software|red|equipos|revision-global)\.md\b')),
     ('un documento de trabajo', re.compile(r'\bDetalle [0-9]+|de la especificaci[oó]n|\bIdeas [0-9]+|\bBR[0-9]+\b')),
     ('un grupo de trabajo', re.compile(r'\boleadas?\b|\btanda [0-9]+|\b[ac]-(imp|red|per|sw|con|des)\b', re.I)),
     ('un hallazgo numerado', re.compile(r'\b(sast|dinamico|dependencias|malicioso|secretos)-[0-9]{1,2}\b')),
+    # «(40.7)», «espec. 34»: un apartado de un documento de trabajo. No una versión («Debian (2.26)»), un OID que
+    # acaba en «(0.0)» ni un número en una llamada («sleep(0.02)»: sin espacio delante)
+    ('un apartado numerado',
+     re.compile(r'\bespec\.\s*[0-9]+|(?<=\s)(?<!Debian\s)(?<!núcleo\s)\((?!0\.0\))[0-9]{1,2}\.[0-9]{1,2}\)')),
 ]
 
 
@@ -109,6 +113,8 @@ class Generico(SimpleTestCase):
             'un documento de trabajo': ['decisiones.md', 'software.md 25.1', 'Detalle 5', 'BR15'],
             'un grupo de trabajo': ['la oleada B', 'tanda 5', 'el motor de a-imp'],
             'un hallazgo numerado': ['(sast-1, dinamico-2)'],
+            'un apartado numerado': ['en segundo plano (40.7): lo', 'la ubicación (31.11)', 'espec. 34 y 35',
+                                     '(espec.35)'],
         }
         for que, textos in casos.items():
             for texto in textos:
@@ -116,7 +122,9 @@ class Generico(SimpleTestCase):
                     self.assertTrue(any(q == que and e.search(texto) for q, e in PROHIBIDO), texto)
         # lo que se parece y vale: una celda de Excel, un nº de serie, una versión de una librería, la red, un /24
         for texto in ("ws['D2']", "'SERIE-D1'", 'Django 5.2', 'la red del servidor', 'versión 17 de PostgreSQL',
-                      'la versión 1.4.0 de Tabler', 'bg-red', 'la aplicación', 'la base de datos', 'imagen-1'):
+                      'la versión 1.4.0 de Tabler', 'bg-red', 'la aplicación', 'la base de datos', 'imagen-1',
+                      'docs/guia/diagrama-de-red.md', 'el Docker Compose de Debian (2.26)', 'otro núcleo (6.18)',
+                      'sin prefijo conocido (0.0)', 'time.sleep(0.02)', 'Decimal(1.5)', 'nftables (1.0.6)'):
             with self.subTest(texto):
                 self.assertFalse([q for q, e in PROHIBIDO if e.search(texto)], texto)
 

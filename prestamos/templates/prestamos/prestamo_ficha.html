@@ -1,0 +1,14 @@
+{% extends 'nucleo/ficha.html' %}
+{% load inventario %}
+
+{# el estado se calcula (no es un campo que pinten los Datos): con su color, debajo del título, con su periodo #}
+{% block titulo %}{% icono_de object.lo_prestado 'me-2' %}{{ object }}{% endblock %}
+
+{% block subtitulo %}
+  <div class="text-secondary mt-1">{% estado object %} {{ object.periodo|capfirst }}{% if object.estado == 'vencido' %} · la devolución estaba prevista el {{ object.devolucion_prevista|date:'d/m/Y' }}{% elif object.devolucion_prevista and not object.devuelto_el %} · devolución prevista el {{ object.devolucion_prevista|date:'d/m/Y' }}{% endif %}</div>
+{% endblock %}
+
+{% block acciones %}
+  {% include 'prestamos/inc/devolver.html' with record=object volver=object.get_absolute_url en_ficha=True %}
+  {{ block.super }}
+{% endblock %}

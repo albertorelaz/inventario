@@ -11,7 +11,7 @@
       <p class="empty-subtitle text-secondary">Un administrador tiene que meterla en un grupo, en Administración → Usuarios y permisos: «Solo lectura» para ver el inventario o «Uso diario» para trabajar con él.</p>
     {% else %}
       <p class="empty-title">Aquí no hay nada que esta cuenta pueda ver</p>
-      <p class="empty-subtitle text-secondary">Inicio resume las IPs, los segmentos, las máquinas, las licencias y los certificados. Lo que sí puede ver está en el menú; si necesita más, un administrador tiene que darle permisos («Solo lectura» o «Uso diario»).</p>
+      <p class="empty-subtitle text-secondary">Inicio resume lo que esta cuenta puede ver del inventario, y no tiene permiso para nada de lo que resume. Lo que sí puede ver está en el menú; si necesita más, un administrador tiene que darle permisos («Solo lectura» o «Uso diario»).</p>
     {% endif %}
   </div>
 {% endif %}
@@ -124,6 +124,9 @@
     </div>
   </div>
   {% endif %}
+
+  {# las tarjetas de cada app (<app>/inicio.py, nucleo/pendientes.py): cada plantilla trae su columna #}
+  {% for t in tarjetas_inicio %}{% include t.plantilla %}{% endfor %}
 
   {% if puede.segmentos %}
   <div class="col-12">

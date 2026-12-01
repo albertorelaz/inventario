@@ -309,7 +309,7 @@ class Importar(ConPuertos, ips.ConImportar):
         portatil = ips.MaquinaDelMismoExcel.PORTATIL
         importacion, analisis = self.comprueba({
             'Puertos abiertos': [['Dirección IP', 'Puerto'], ['10.20.0.160', 22]],
-            'Portátil': [portatil, ['PORT-REV-01', '', '10.20.0.160']]})
+            'Portátil': [portatil, ['PORT-REV-01', '', '', '10.20.0.160']]})
         fila, = self.filas(analisis)
         self.assertEqual((fila.estado, fila.errores), ('nueva', []))
         self.assertEqual(self.importa(importacion)['creadas'], 2)
@@ -318,7 +318,7 @@ class Importar(ConPuertos, ips.ConImportar):
         # la de una fila de máquina con errores no se crea: su puerto, tampoco
         _, analisis = self.comprueba({
             'Puertos abiertos': [['Dirección IP', 'Puerto'], ['10.20.0.162', 22]],
-            'Portátil': [portatil, ['PORT-REV-02', '', ''], ['port-rev-02', '', '10.20.0.162']]})
+            'Portátil': [portatil, ['PORT-REV-02', '', '', ''], ['port-rev-02', '', '', '10.20.0.162']]})
         self.assertEqual(self.filas(analisis, 'Portátil')[1].estado, 'error')
         self.assertEqual(self.filas(analisis)[0].errores,
                          ['Dirección IP: la IP 10.20.0.162 no está registrada (Direcciones IP)'])
@@ -380,7 +380,8 @@ class EscaneoPropio(ConPuertos):
         PuertoAbierto.objects.filter(pk=self.confirmado.pk).update(servicio='ssh-corregido')     # a mano
         abiertos = {'10.20.0.145': {443}, '10.20.0.171': {22}}
         with mock.patch.object(sondas, 'abiertos', side_effect=lambda o: {ip: abiertos.get(ip, set()) for ip in o}), \
-                mock.patch.object(sondas, 'nombres_dns', return_value={}):
+                mock.patch.object(sondas, 'nombres_dns', return_value={}), \
+                mock.patch.object(sondas, 'certificado', return_value=None):
             EscaneoPuertos(salida=lambda *_: None).ejecuta(Ajustes.actuales())
         self.assertEqual(self.puerto(self.nuevo).servicio, 'https')
         self.assertEqual(self.puerto(self.confirmado).servicio, 'ssh-corregido')

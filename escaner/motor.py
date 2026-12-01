@@ -1,5 +1,6 @@
 """
-Una pasada del escáner de IPs (se lanza cada 5 minutos, o los que digan los Ajustes, con `manage.py escaner`).
+Una pasada del escáner de IPs (`manage.py escaner`; el descubrimiento la lanza cada «Minutos entre pasadas del
+escáner» de Ajustes, 5 si no se cambian).
 
 1. Lee los segmentos que se escanean (Escanear = Sí; los contenedores no, que ya se escanean sus subsegmentos), las
    IPs registradas y la MAC que se espera en cada una (las de su máquina o, si no tiene, la última vista).
@@ -14,7 +15,12 @@ Una pasada del escáner de IPs (se lanza cada 5 minutos, o los que digan los Aju
    aplica los cambios de estado acordados: cada uno queda en el historial firmado "Escáner" y con su motivo.
    Da de alta las IPs que responden sin estar registradas y enlaza a su máquina las que responden con la MAC de una
    sola (la decisión está en altas.py). Nunca borra ni libera una IP.
-5. Guarda el histórico de respuestas (Avistamiento) y los avisos (Aviso).
+5. Manda a la cola de equipos descubiertos (descubrimiento/apuntar.apunta) lo que da de alta en Revisar, las
+   IPs que ya estaban en Revisar sin máquina y responden, y las de un rango DHCP (o la de red o la de difusión) que
+   responden con una MAC que cuenta y no es de ninguna máquina (solo por su MAC: su IP no se da de alta). Lo que ya
+   tiene su fila se pone al día en bloque; el aviso de cada alta apunta a su fila.
+6. Guarda el histórico de respuestas (Avistamiento) y los avisos (Aviso).
+7. Pone al día el Visto por última vez de las máquinas y pasa entre Activa y Apagada las que toca (vivas.al_dia).
 """
 import ipaddress
 import time
@@ -42,6 +48,7 @@ FIJOS_MINIMOS = 3               # con menos equipos fijos no se aplica el contro
 REPETIR_AVISO = timedelta(days=7)
 
 AUTOR = 'Escáner'               # así firma en el historial
+FUENTE_COLA = 'escaner'         # la fuente en la cola de equipos descubiertos (descubrimiento.models.FuenteDescubierto)
 NOMBRES = {'asignada': 'Asignada', 'revisar': 'Revisar', 'candidata': 'Candidata a liberar', 'reservada': 'Reservada',
            'dhcp': 'Rango DHCP', 'conflicto': 'Conflicto de IP'}
 
@@ -49,6 +56,14 @@ NOMBRES = {'asignada': 'Asignada', 'revisar': 'Revisar', 'candidata': 'Candidata
 def _mac(limpia):
     """De la MAC limpia del escáner a lo que se guarda en la base (None si no hay)."""
     return normaliza_mac(limpia) if limpia else None
+
+
+def _cuenta(limpia):
+    """La MAC (como se guarda en la base) si identifica al equipo en la cola de equipos descubiertos (no las
+    aleatorias), o None."""
+    from descubrimiento.apuntar import cuenta
+    mac = _mac(limpia)
+    return mac if mac and cuenta(mac) else None
 
 
 class Pasada:
@@ -70,7 +85,14 @@ class Pasada:
         self.historico = {}      # (ip, mac) -> (fabricante, método)
         self.entran_conflicto = []   # IPEnConflicto sin guardar
         self.salen_conflicto = []    # IPEnConflicto a borrar
+        # a la cola de equipos descubiertos: las altas en Revisar (IP nueva, fabricante, su aviso), las de Revisar sin
+        # máquina que responden (IP, MAC que cuenta o None, fabricante) y las de DHCP (IP en texto, MAC, fabricante)
+        self.altas_a_la_cola = []
+        self.revisar_vivas = []
+        self.dhcp_vivas = []
+        self.cola = Counter()        # 'nuevos', 'al_dia'
         self.cuenta = Counter()
+        self.vivas = None            # vivas.Resultado: las máquinas que han pasado entre Activa y Apagada
 
     # ------------------------------------------------------------------ carga
     def _carga(self):
@@ -195,12 +217,15 @@ class Pasada:
         o.estado = estado
 
     def _aviso(self, tipo, texto, ip=None, mac='', red=None):
+        """El aviso nuevo (sin guardar), o None si ya hay uno igual sin revisar o de los últimos 7 días."""
         from .models import Aviso
         clave = (tipo, ip, mac_limpia(mac), str(red) if red else '')
         if clave in self.avisos_previos:
-            return
+            return None
         self.avisos_previos.add(clave)
-        self.avisos.append(Aviso(tipo=tipo, ip=ip, mac=_mac(mac_limpia(mac)), red=red, texto=texto, creado=self.ahora))
+        aviso = Aviso(tipo=tipo, ip=ip, mac=_mac(mac_limpia(mac)), red=red, texto=texto, creado=self.ahora)
+        self.avisos.append(aviso)
+        return aviso
 
     def _aviso_e(self, segmento, bueno, nota):
         from .models import Aviso
@@ -327,6 +352,10 @@ class Pasada:
                 self.enlazadas.add(o.pk)
                 self.cuenta['IPs enlazadas a su máquina por la MAC'] += 1
                 self._cambia(o, 'asignada', enlace.texto)
+            else:
+                # sigue sin máquina: a la cola (si no, las registradas a mano o con una importación, y las que el
+                # escáner dio de alta antes de mandar sus altas a la cola, no llegarían nunca)
+                self.revisar_vivas.append((o, _cuenta(mac_vista), v['macs'].get(mac_vista, '') if mac_vista else ''))
         elif o.estado in ('candidata', 'reservada'):
             if coinciden and not ajenas:
                 self._cambia(o, 'asignada', f'Responde ({v["metodo"]}) con la MAC prevista {bonita(mac_vista)}.')
@@ -350,6 +379,11 @@ class Pasada:
         if not altas.se_registra(ip, segmento, self.dhcp):
             if altas.en_dhcp(ip, self.dhcp):
                 self.cuenta['IPs vivas en el rango DHCP (solo histórico)'] += 1
+            # No se da de alta, pero el equipo va a la cola por su MAC (si cuenta y no es de ninguna máquina)
+            for limpia in sorted(v['macs']):
+                mac = _cuenta(limpia)
+                if mac and limpia not in self.duenos:
+                    self.dhcp_vivas.append((ip, mac, v['macs'][limpia]))
             return
         o, texto = altas.alta_de_ip(ip, segmento, v['macs'], self.ahora, v['metodo'], self.duenos)
         self.altas.append((o, texto))
@@ -364,11 +398,12 @@ class Pasada:
             return
         self.cuenta['Altas en Revisar'] += 1
         if dueno:
-            self._aviso('A', f'La MAC {bonita(mac)} de {dueno} aparece en {ip}, que no estaba registrada. '
-                             f'Dada de alta en Revisar.', ip=ip, mac=mac)
+            aviso = self._aviso('A', f'La MAC {bonita(mac)} de {dueno} aparece en {ip}, que no estaba registrada. '
+                                     f'Dada de alta en Revisar.', ip=ip, mac=mac)
         else:
-            self._aviso('B', f'Responde {ip} ({bonita(mac)}{", " + fab if fab else ""}) y no estaba registrada. '
-                             f'Dada de alta en Revisar.', ip=ip, mac=mac)
+            aviso = self._aviso('B', f'Responde {ip} ({bonita(mac)}{", " + fab if fab else ""}) y no estaba '
+                                     f'registrada. Dada de alta en Revisar.', ip=ip, mac=mac)
+        self.altas_a_la_cola.append((o, fab, aviso))
 
     # ------------------------------------------------------------------ escritura
     def _guarda(self):
@@ -381,13 +416,16 @@ class Pasada:
                 if seg is not None:
                     seg.save()
             # Cada alta y cada cambio va en su propio punto de guardado y con su motivo en el historial
+            guardadas = set()
             for o, texto in self.altas:
                 try:
                     with transaction.atomic(), pghistory.context(usuario=AUTOR, motivo=texto[:500], pasada=self.id_pasada):
                         o.full_clean()
                         o.save()
+                    guardadas.add(o.pk)
                 except Exception as e:  # noqa: BLE001
                     self.out(f'  !! No se pudo dar de alta {o.direccion}: {e}')
+            self._a_la_cola(guardadas)
             for o, antes, despues, texto in self.cambios:
                 self.actualizar.pop(o.pk, None)
                 resumen = f'{NOMBRES.get(antes, antes)} → {NOMBRES.get(despues, despues)}. {texto}'
@@ -423,12 +461,119 @@ class Pasada:
                 a.revisado, a.revisado_por = self.ahora, 'Escáner (vuelve a ver la red)'
                 a.save()
 
+    # ------------------------------------------------------------------ la cola de equipos descubiertos
+    def _apunta(self, que, **datos):
+        """Una llamada a descubrimiento.apuntar.apunta, en su punto de guardado y firmada «Escáner» (el motivo lo pone
+        apunta donde hace falta). El Apunte, o None si ha fallado: lo dice el informe y la pasada sigue."""
+        from descubrimiento.apuntar import apunta
+        try:
+            with transaction.atomic(), pghistory.context(usuario=AUTOR, pasada=self.id_pasada):
+                apunte = apunta(fuente=FUENTE_COLA, ahora=self.ahora, **datos)
+        except Exception as e:  # noqa: BLE001
+            self.out(f'  !! No se pudo apuntar {que} en la cola de equipos descubiertos: {e}')
+            return None
+        if apunte.equipo is not None:
+            self.cola['nuevos' if apunte.nuevo else 'al_dia'] += 1
+        return apunte
+
+    def _a_la_cola(self, guardadas):
+        """
+        a la cola de equipos descubiertos, con las altas ya guardadas (guardadas = sus pk).
+        a) Cada IP dada de alta en Revisar sin máquina, con su MAC; su aviso (B, o A) apunta a la fila. Las que se dan
+           de alta en Asignada no van: su MAC ya es de una máquina.
+        b) Las que ya estaban en Revisar sin máquina y responden, con la MAC con que responden (si cuenta) o por su IP.
+        c) Las de un rango DHCP (o la de red o la de difusión) que responden con una MAC que cuenta y no es de ninguna
+           máquina: solo por su MAC (su IP no se da de alta).
+        Las de b) y c) que ya tienen su fila pendiente o ignorada, tal cual (la misma MAC y la misma IP; las de DHCP,
+        sin IP), se ponen al día en bloque, leídas en una consulta: la última vez visto, la fuente y quién lo vio. Las
+        demás pasan por apunta(), que crea la fila, le cambia la IP o la MAC o la devuelve a pendiente. Cada MAC,
+        una vez por pasada: si responde en varias IPs, se queda con la que ya tenía (o con la primera).
+        """
+        from descubrimiento.models import EquipoDescubierto, EstadoDescubierto
+        hechas_mac, hechas_ip = set(), set()
+
+        def hecho(apunte):
+            if apunte is not None and apunte.equipo is not None:
+                if apunte.equipo.mac:
+                    hechas_mac.add(str(apunte.equipo.mac))
+                if apunte.equipo.ip_id:
+                    hechas_ip.add(apunte.equipo.ip_id)
+            return apunte
+
+        for o, fab, aviso in self.altas_a_la_cola:
+            if o.pk not in guardadas:
+                continue
+            apunte = hecho(self._apunta(o.direccion.ip, ip=o, mac=o.mac_vista, fabricante_detectado=fab))
+            if aviso is not None and apunte is not None and apunte.equipo is not None:
+                aviso.equipo_descubierto = apunte.equipo
+
+        revisar = [x for x in self.revisar_vivas if x[0].pk not in hechas_ip and x[1] not in hechas_mac]
+        dhcp = [x for x in self.dhcp_vivas if x[1] not in hechas_mac]
+        macs = {mac for _, mac, _ in revisar + dhcp if mac}
+        pks = {o.pk for o, _, _ in revisar}
+        if not macs and not pks:
+            return
+        filas = list(EquipoDescubierto.objects.filter(Q(mac__in=macs) | Q(ip__in=pks))
+                     .values('pk', 'mac', 'ip_id', 'estado', 'ultima_vez'))
+        por_mac = {str(f['mac']): f for f in filas if f['mac']}
+        por_ip = defaultdict(list)
+        # como la busca apunta() sin MAC: primero la que no tiene MAC; luego, la que se vio por última vez
+        for f in sorted(sorted(filas, key=lambda f: f['ultima_vez'], reverse=True),
+                        key=lambda f: (f['mac'] is not None, str(f['mac'] or ''))):
+            if f['ip_id'] is not None:
+                por_ip[f['ip_id']].append(f)
+        se_ponen = (EstadoDescubierto.PENDIENTE, EstadoDescubierto.IGNORADO)
+        al_dia = set()
+
+        con_mac, sin_mac = defaultdict(list), []
+        for o, mac, fab in revisar:
+            if mac:
+                con_mac[mac].append((o, fab))
+            else:
+                sin_mac.append((o, fab))
+        for mac, ips in con_mac.items():
+            fila = por_mac.get(mac)
+            if fila is not None and fila['estado'] in se_ponen and any(o.pk == fila['ip_id'] for o, _ in ips):
+                al_dia.add(fila['pk'])
+                continue
+            o, fab = min(ips, key=lambda x: x[0].direccion)
+            if (fila is None and mac_limpia(mac) in self.duenos
+                    and not any(f['mac'] is None for f in por_ip.get(o.pk, ()))):
+                continue        # su MAC es de una máquina (excluida del descubrimiento): ya está en el inventario
+            self._apunta(o.direccion.ip, ip=o, mac=mac, fabricante_detectado=fab)
+        for o, fab in sin_mac:
+            fila = next(iter(por_ip.get(o.pk, ())), None)
+            if fila is not None and fila['estado'] in se_ponen:
+                al_dia.add(fila['pk'])
+            else:
+                self._apunta(o.direccion.ip, ip=o, fabricante_detectado=fab)
+
+        por_dhcp = defaultdict(list)
+        for ip, mac, fab in dhcp:
+            if mac not in con_mac:              # la misma MAC en una IP de Revisar: va con esa
+                por_dhcp[mac].append((ip, fab))
+        for mac, ips in por_dhcp.items():
+            fila = por_mac.get(mac)
+            if fila is not None and fila['estado'] in se_ponen and fila['ip_id'] is None:
+                al_dia.add(fila['pk'])
+                continue
+            ip, fab = min(ips, key=lambda x: ipaddress.ip_address(x[0]))
+            self._apunta(ip, ip=ip, mac=mac, fabricante_detectado=fab)
+
+        if al_dia:
+            # lo que no cuenta como cambio en el historial (descubrimiento/models.py, @seguir): sin save() fila a fila
+            self.cola['al_dia'] += EquipoDescubierto.objects.filter(pk__in=al_dia, ultima_vez__lte=self.ahora).update(
+                ultima_vez=self.ahora, fuente=FUENTE_COLA, visto_por=None)
+
     # ------------------------------------------------------------------ informe
     def _informe(self, segundos):
         modo = 'SIMULACIÓN (no se ha guardado nada)' if self.simular else 'aplicada'
+        # al simular no se apunta nada en la cola de equipos descubiertos
+        cola = '' if self.simular else (f'; {self.cola["nuevos"]} equipos nuevos en la cola de equipos descubiertos '
+                                        f'y {self.cola["al_dia"]} puestos al día')
         self.out(f'Pasada {timezone.localtime(self.ahora):%d/%m/%Y %H:%M} {modo}: {len(self.vistos)} IPs vivas, '
                  f'{len(self.cambios)} cambios de estado, {len(self.altas)} altas, {len(self.avisos)} avisos, '
-                 f'{len(self.actualizar)} IPs con la última respuesta actualizada ({segundos:.1f} s)')
+                 f'{len(self.actualizar)} IPs con la última respuesta actualizada{cola} ({segundos:.1f} s)')
         if self.detalle:
             for s, metodo, seg, bueno, n, nota in self.segmentos:
                 marca = '—' if bueno is None else ('OK' if bueno else 'DESCARTADA')
@@ -441,6 +586,10 @@ class Pasada:
             self.out(f'  + {str(o.direccion.ip):16} {texto}')
         for a in self.avisos:
             self.out(f'  ! Aviso {a.tipo}: {a.texto}')
+        if self.vivas is not None and self.vivas.texto():
+            self.out(self.vivas.texto())
+            for linea in self.vivas.lineas():
+                self.out(linea)
 
     def ejecuta(self):
         inicio = time.monotonic()
@@ -449,5 +598,14 @@ class Pasada:
         self._analiza()
         if not self.simular:
             self._guarda()
+            self._vivas()
         self._informe(time.monotonic() - inicio)
         return self
+
+    def _vivas(self):
+        """Visto por última vez de las máquinas y Apagada automática (vivas.al_dia), con lo que acaba de guardar."""
+        from .vivas import al_dia
+        try:
+            self.vivas = al_dia(self.ahora, self.plazos)
+        except Exception as e:  # noqa: BLE001  la pasada ya está guardada
+            self.out(f'  !! No se pudo poner al día el estado de las máquinas: {e}')

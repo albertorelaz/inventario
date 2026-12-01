@@ -34,8 +34,8 @@ cuentas.
    Un rango tiene que caer dentro de un segmento ya dado de alta, sin cruzar a otro ni pisar uno de los que tiene
    dentro (en un /16 con sus /24, el rango va dentro de un /24 o fuera de todos). Marca **Escanear** en los que
    quieras vigilar.
-3. **Las personas, antes que las máquinas**: así la columna «Usuario» de la plantilla de cada máquina se la asigna
-   al importarla. Los departamentos (Personas → Grupos de personas) tienen que existir antes que las personas: uno
+3. **Las personas, antes que las máquinas**: así la columna «Responsable» de la hoja «Máquinas» la encuentra al
+   importarla. Los departamentos (Personas → Grupos de personas) tienen que existir antes que las personas: uno
    puede estar dentro de otro («Informática / Sistemas»), pero su nombre no se repite en toda la base (para una
    segunda «Secretaría», uno compuesto: «Informática - Secretaría»).
 4. **Las máquinas**. Cada categoría tiene su plantilla. Revisa antes las categorías: son las del menú (ver
@@ -44,7 +44,9 @@ cuentas.
    [Ajustes](ajustes.md#escáner)) los segmentos marcados «Escanear». Con las máquinas ya cargadas, sabe qué MAC espera
    en cada IP.
 6. **Las cuentas** de tus compañeros, cada una con su grupo de permisos (ver
-   [Permisos y cuentas](permisos-y-cuentas.md)).
+   [Permisos y cuentas](permisos-y-cuentas.md)). Con LDAP, cada uno entra con su usuario de la red y su cuenta se
+   crea sola, con los grupos de `INVENTARIO_LDAP_GRUPOS`: el paso se da por hecho cuando entra el primero
+   ([Entrar con LDAP](ldap.md)).
 
 Después vienen las aplicaciones, las licencias, los certificados y los periféricos, cada uno con su plantilla. Todo
 lo que se carga de una vez está en [Importar y exportar](importar-y-exportar.md).
@@ -60,7 +62,31 @@ dice).
   cada uno, en [El escáner](escaner.md#los-estados-de-una-ip)).
 - **Pendientes**: IPs a revisar, candidatas a liberar, conflictos de IP y licencias y certificados por renovar (los
   que no están retirados y ya han caducado o caducan en los días de aviso de [Ajustes](ajustes.md), 90 por defecto,
-  o menos). Los de renovar salen en rojo si alguno ya ha caducado y en naranja si no.
+  o menos). Los de renovar salen en rojo si alguno ya ha caducado y en naranja si no. Detrás, lo de cada parte del
+  inventario, cada línea solo a quien puede ver su lista:
+  - **Equipos descubiertos pendientes**: los que el descubrimiento ha visto y nadie ha revisado todavía. Lleva a la
+    cola, que sin filtros enseña los pendientes (ver [Equipos descubiertos](equipos-descubiertos.md)).
+  - **Software sin soporte instalado**: los programas del catálogo cuyo fin de soporte ya pasó y que siguen
+    instalados en alguna máquina sin retirar. Solo la ve quien puede ver el catálogo de software. Lleva a la lista de
+    Software con los filtros «Sin soporte: Sí» e «Instalado: Sí».
+  - **Garantías de máquinas que caducan pronto** y **Garantías de periféricos que caducan pronto**: las de lo que no
+    está retirado y acaba entre hoy y los días de aviso de Ajustes. Las ya vencidas no salen: un equipo viejo fuera
+    de garantía es lo normal. Cada una lleva a su lista, filtrada por las garantías que caducan pronto. La lista de
+    periféricos enseña también los retirados, así que puede tener alguna fila más que el número de Inicio.
+  - **Préstamos vencidos**, en rojo: los que no se han devuelto y tenían la devolución prevista antes de hoy. Uno sin
+    devolución prevista no vence nunca. Solo la ve quien puede ver los préstamos, y lleva a su lista con el estado
+    «Vencido».
+  - **Líneas por renovar**, en naranja: las líneas móviles que no están de baja y cuyo fin de permanencia llega entre
+    hoy y los días de aviso de Ajustes. Las que ya lo pasaron no cuentan, porque ya no tienen permanencia. Solo la ve
+    quien puede ver las líneas móviles, y lleva a su lista con la permanencia «Por renovar».
+
+  Todas salen aunque sean 0 (en gris): así se ve que no queda nada.
+- **Personas que se van con cosas**: las que ya no están o tienen una fecha de baja ya pasada o dentro de los días de
+  aviso de Ajustes, y todavía tienen periféricos, préstamos sin devolver, líneas móviles que no están de baja,
+  licencias o máquinas de las que son responsables (sin lo retirado), por su fecha de baja. Cada una con lo que
+  tiene en números, enlazados a su lista, y su nombre lleva a su ficha, con la tarjeta «Se va» y el botón «Liberar
+  sus licencias» ([Las fichas](fichas.md#cuando-alguien-se-va)). Solo la ve quien puede ver personas, y solo
+  cuenta lo que esa cuenta puede ver. No sale si no hay ninguna.
 - **Segmentos**: cómo los ve el escáner, su ocupación, cuántas IPs libres quedan y cuántas tienen algo pendiente
   (a revisar, candidatas o en conflicto). Los segmentos que agrupan otros (un /16 con sus /24) no salen: cuentan sus
   subsegmentos.

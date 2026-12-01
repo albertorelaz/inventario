@@ -1,0 +1,310 @@
+"""
+Pruebas de los certificados leídos en los puertos TLS (escaner/certificados.py), después del escaneo de puertos:
+- uno nuevo sale con Origen Escáner y sus datos (CN, otros nombres, emisor, fechas, nº de serie, huella), instalado en
+  la máquina de la IP y con su apunte en el historial firmado «Escáner»;
+- el mismo en dos IPs es uno solo, con las dos máquinas;
+- uno escrito a mano sin huella, con el mismo CN, caducidad y nº de serie, recibe la huella y la máquina y sigue A mano;
+- la renovación retira el anterior de origen Escáner de esa máquina, y nunca uno escrito a mano;
+- un autofirmado no se apunta, solo se cuenta; un puerto sin TLS no da nada;
+- se lee el puerto de un despliegue que responde (8080), y no se lee nada de una máquina excluida del descubrimiento;
+- sondas.certificado, una vez de verdad, contra un servidor TLS en 127.0.0.1 (y contra uno sin TLS).
+La CA, sus certificados y el autofirmado se generan aquí con cryptography; la sonda va simulada salvo en la última.
+"""
+import datetime
+import hashlib
+import ipaddress
+import socket
+import ssl
+import tempfile
+import threading
+from pathlib import Path
+from unittest import mock
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
+
+from aplicaciones.models import Aplicacion, Despliegue
+from certificados.models import Certificado, OrigenCertificado
+from maquinas.models import Maquina
+from nucleo.historial import modelo_eventos
+from nucleo.models import Ajustes
+from nucleo.pruebas import red
+from red.models import Segmento
+
+from . import certificados, sondas
+from .puertos import EscaneoPuertos
+from .tests import equipo
+
+AHORA = timezone.now()
+
+
+def clave():
+    return ec.generate_private_key(ec.SECP256R1())
+
+
+def nombre(cn=None, o=None):
+    partes = []
+    if cn:
+        partes.append(x509.NameAttribute(NameOID.COMMON_NAME, cn))
+    if o:
+        partes.append(x509.NameAttribute(NameOID.ORGANIZATION_NAME, o))
+    return x509.Name(partes)
+
+
+def firma(sujeto, clave_sujeto, emisor, clave_emisor, dias=365, desde=-10, serie=None, dns=(), ips=(), ca=False):
+    """Un certificado en DER (y el objeto), firmado por `clave_emisor`."""
+    b = (x509.CertificateBuilder().subject_name(sujeto).issuer_name(emisor).public_key(clave_sujeto.public_key())
+         .serial_number(serie or x509.random_serial_number())
+         .not_valid_before(AHORA + datetime.timedelta(days=desde))
+         .not_valid_after(AHORA + datetime.timedelta(days=dias)))
+    if dns or ips:
+        b = b.add_extension(x509.SubjectAlternativeName(
+            [*(x509.DNSName(n) for n in dns), *(x509.IPAddress(ipaddress.ip_address(i)) for i in ips)]), critical=False)
+    if ca:
+        b = b.add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+    cert = b.sign(clave_emisor, hashes.SHA256())
+    return cert.public_bytes(serialization.Encoding.DER), cert
+
+
+class Pki:
+    """Una CA de pruebas y lo que firma."""
+    def __init__(self):
+        self.clave_ca = clave()
+        self.sujeto_ca = nombre('CA de pruebas', 'Ejemplo')
+        self.ca, _ = firma(self.sujeto_ca, self.clave_ca, self.sujeto_ca, self.clave_ca, dias=3650, ca=True)
+
+    def servidor(self, cn, dias=365, serie=None, dns=(), ips=()):
+        k = clave()
+        der, cert = firma(nombre(cn), k, self.sujeto_ca, self.clave_ca, dias=dias, serie=serie, dns=dns, ips=ips)
+        return der, cert, k
+
+
+def autofirmado(cn='switch.example.org'):
+    k = clave()
+    return firma(nombre(cn), k, nombre(cn), k)[0]
+
+
+def local(momento):
+    return timezone.localtime(momento).date()
+
+
+class ConEscaneo(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.pki = Pki()
+        Segmento.objects.create(red=red('10.20.0.0/23'), escanear=True)
+        cls.web1 = equipo('web1', '02:00:00:00:01:01', '10.20.0.11/23', nombre_dns='web1.example.org')
+        cls.web2 = equipo('web2', '02:00:00:00:01:02', '10.20.0.12/23')
+        cls.excluida = equipo('rayos-x', '02:00:00:00:01:03', '10.20.0.13/23')
+        Maquina.objects.filter(nombre='rayos-x').update(excluir_descubrimiento=True)
+        cls.m1, cls.m2 = cls.web1.maquina, cls.web2.maquina
+
+    def escanea(self, abiertos, certs):
+        """abiertos = {ip: {puertos}}; certs = {(ip, puerto): DER}. Devuelve (escaneo, llamadas a la sonda, salida)."""
+        llamadas, salida = [], []
+
+        def sonda(ip, puerto, nombre=None, espera=5):
+            llamadas.append((ip, puerto, nombre))
+            return certs.get((ip, puerto))
+        with mock.patch.object(sondas, 'abiertos', side_effect=lambda o: {ip: set(abiertos.get(ip, ())) for ip in o}), \
+                mock.patch.object(sondas, 'nombres_dns', return_value={}), \
+                mock.patch.object(sondas, 'certificado', side_effect=sonda):
+            e = EscaneoPuertos(salida=salida.append).ejecuta(Ajustes.actuales())
+        return e, sorted(llamadas), salida
+
+
+class Lectura(ConEscaneo):
+    def test_uno_nuevo_sale_con_origen_escaner_y_sus_datos(self):
+        der, cert, _ = self.pki.servidor('Intranet.example.org', serie=0x0A1B2C3D,
+                                          dns=('intranet.example.org', 'www.example.org'), ips=('10.20.0.11',))
+        e, llamadas, salida = self.escanea({'10.20.0.11': {22, 443}}, {('10.20.0.11', 443): der})
+        self.assertEqual(llamadas, [('10.20.0.11', 443, 'web1.example.org')])     # SNI = su nombre DNS; el 22 no
+        c = Certificado.objects.get()
+        self.assertEqual((c.nombre_comun, c.otros_nombres, c.emisor), (
+            'intranet.example.org', ['www.example.org', '10.20.0.11'], 'CA de pruebas'))
+        self.assertEqual((c.inicio, c.caducidad), (local(cert.not_valid_before_utc), local(cert.not_valid_after_utc)))
+        self.assertEqual((c.num_serie, c.huella), ('A1B2C3D', hashlib.sha256(der).hexdigest().upper()))
+        self.assertEqual((c.origen, c.tipo, c.retirado, c.sustituye_a), (OrigenCertificado.ESCANER, 'servidor',
+                                                                         False, None))
+        self.assertEqual(list(c.maquinas.all()), [self.m1])
+        eventos = modelo_eventos(Certificado).objects.filter(pgh_obj_id=c.pk).select_related('pgh_context')
+        self.assertEqual({(ev.pgh_context.metadata['usuario'], ev.pgh_context.metadata['motivo']) for ev in eventos},
+                         {('Escáner', 'Leído en https://10.20.0.11:443')})
+        self.assertIn('Certificados: 1 puertos TLS, 1 leídos, 1 nuevos, 0 renovados, 0 autofirmados (no se apuntan)',
+                      salida)
+        self.assertEqual(len(e.certificados.nuevos), 1)
+        # la segunda vez, nada cambia
+        e, _, _ = self.escanea({'10.20.0.11': {443}}, {('10.20.0.11', 443): der})
+        self.assertEqual((Certificado.objects.count(), e.certificados.nuevos, e.certificados.al_dia), (1, [], []))
+
+    def test_el_mismo_en_dos_ips_es_uno_con_las_dos_maquinas(self):
+        der, _, _ = self.pki.servidor('*.example.org')
+        e, _, _ = self.escanea({'10.20.0.11': {443}, '10.20.0.12': {8443}},
+                               {('10.20.0.11', 443): der, ('10.20.0.12', 8443): der})
+        c = Certificado.objects.get()
+        self.assertEqual(set(c.maquinas.all()), {self.m1, self.m2})
+        self.assertEqual((e.certificados.leidos, len(e.certificados.nuevos)), (1, 1))
+
+    def test_el_escrito_a_mano_recibe_la_huella_y_la_maquina(self):
+        der, cert, _ = self.pki.servidor('intranet.example.org', serie=0xBEEF)
+        a_mano = Certificado.objects.create(nombre_comun='Intranet.example.org', num_serie='be:ef',
+                                            caducidad=local(cert.not_valid_after_utc), emisor='Escrito a mano')
+        e, _, _ = self.escanea({'10.20.0.11': {443}}, {('10.20.0.11', 443): der})
+        a_mano.refresh_from_db()
+        self.assertEqual(Certificado.objects.count(), 1)
+        self.assertEqual((a_mano.huella, a_mano.origen, a_mano.emisor, a_mano.inicio), (
+            hashlib.sha256(der).hexdigest().upper(), OrigenCertificado.A_MANO, 'Escrito a mano', None))
+        self.assertEqual(list(a_mano.maquinas.all()), [self.m1])
+        self.assertEqual((e.certificados.nuevos, e.certificados.al_dia), ([], [a_mano]))
+
+    def test_la_renovacion_retira_el_del_escaner_y_no_el_escrito_a_mano(self):
+        viejo, _, _ = self.pki.servidor('intranet.example.org', dias=20)
+        self.escanea({'10.20.0.11': {443}}, {('10.20.0.11', 443): viejo})
+        anterior = Certificado.objects.get()
+        a_mano = Certificado.objects.create(nombre_comun='intranet.example.org', caducidad=timezone.localdate()
+                                            + datetime.timedelta(days=30))
+        a_mano.maquinas.add(self.m1)
+        nuevo, _, _ = self.pki.servidor('intranet.example.org', dias=400)
+        e, _, _ = self.escanea({'10.20.0.11': {443}}, {('10.20.0.11', 443): nuevo})
+        renovado = Certificado.objects.get(huella=hashlib.sha256(nuevo).hexdigest().upper())
+        self.assertEqual((renovado.sustituye_a, renovado.origen), (anterior, OrigenCertificado.ESCANER))
+        anterior.refresh_from_db()
+        a_mano.refresh_from_db()
+        self.assertEqual((anterior.retirado, a_mano.retirado), (True, False))
+        self.assertEqual(e.certificados.renovados, [renovado])
+
+    def test_la_renovacion_en_otra_maquina_no_retira(self):
+        viejo, _, _ = self.pki.servidor('intranet.example.org', dias=20)
+        self.escanea({'10.20.0.11': {443}}, {('10.20.0.11', 443): viejo})
+        nuevo, _, _ = self.pki.servidor('intranet.example.org', dias=400)
+        self.escanea({'10.20.0.12': {443}}, {('10.20.0.12', 443): nuevo})
+        self.assertFalse(Certificado.objects.filter(retirado=True).exists())
+        self.assertIsNone(Certificado.objects.get(huella=hashlib.sha256(nuevo).hexdigest().upper()).sustituye_a)
+
+    def test_el_autofirmado_no_se_apunta(self):
+        e, _, salida = self.escanea({'10.20.0.11': {443}, '10.20.0.12': {443}},
+                                    {('10.20.0.11', 443): autofirmado(), ('10.20.0.12', 443): autofirmado('otro')})
+        self.assertFalse(Certificado.objects.exists())
+        self.assertEqual((e.certificados.leidos, e.certificados.autofirmados), (2, 2))
+        self.assertIn('2 autofirmados (no se apuntan)', salida[-1])
+
+    def test_un_puerto_sin_tls_no_da_nada(self):
+        e, llamadas, _ = self.escanea({'10.20.0.11': {443}}, {})
+        self.assertEqual(llamadas, [('10.20.0.11', 443, 'web1.example.org')])
+        self.assertFalse(Certificado.objects.exists())
+        self.assertEqual((e.certificados.puertos, e.certificados.leidos), (1, 0))
+
+    def test_el_puerto_de_un_despliegue_que_responde_se_lee(self):
+        der, _, _ = self.pki.servidor('tomcat.example.org')
+        Despliegue.objects.create(aplicacion=Aplicacion.objects.create(nombre='GESTION'), maquina=self.m1, puerto=8080)
+        _, llamadas, _ = self.escanea({'10.20.0.11': {8080}, '10.20.0.12': {8080}},
+                                      {('10.20.0.11', 8080): der, ('10.20.0.12', 8080): der})
+        self.assertEqual(llamadas, [('10.20.0.11', 8080, 'web1.example.org')])     # el 8080 de web2, no
+        self.assertEqual(list(Certificado.objects.get().maquinas.all()), [self.m1])
+
+    def test_un_cerrado_o_que_no_se_ve_ahora_no_se_lee(self):
+        self.escanea({'10.20.0.11': {443}}, {})
+        _, llamadas, _ = self.escanea({'10.20.0.11': {22}}, {})
+        self.assertEqual(llamadas, [])
+
+    def test_la_maquina_excluida_no_se_lee(self):
+        der, _, _ = self.pki.servidor('rayos-x.example.org')
+        _, llamadas, _ = self.escanea({'10.20.0.13': {443}}, {('10.20.0.13', 443): der})
+        self.assertEqual(llamadas, [])
+        self.assertFalse(Certificado.objects.exists())
+
+    def test_una_ip_sin_maquina_no_da_de_alta(self):
+        from red.models import DireccionIP
+        from nucleo.pruebas import inet
+        DireccionIP.objects.create(direccion=inet('10.20.0.40/23'), estado='revisar')
+        der, _, _ = self.pki.servidor('desconocido.example.org')
+        e, llamadas, _ = self.escanea({'10.20.0.40': {443}}, {('10.20.0.40', 443): der})
+        self.assertEqual(len(llamadas), 1)
+        self.assertFalse(Certificado.objects.exists())
+        self.assertEqual(e.certificados.sin_maquina, 1)
+
+    def test_uno_que_no_se_puede_apuntar_no_para_el_escaneo(self):
+        der, cert, _ = self.pki.servidor('intranet.example.org', serie=0xABC)
+        # ya hay otro con el mismo CN, caducidad y nº de serie, pero con otra huella: no se puede dar de alta
+        Certificado.objects.create(nombre_comun='intranet.example.org', num_serie='ABC', huella='F' * 64,
+                                   caducidad=local(cert.not_valid_after_utc))
+        e, _, salida = self.escanea({'10.20.0.11': {443}}, {('10.20.0.11', 443): der})
+        self.assertEqual(Certificado.objects.count(), 1)
+        self.assertEqual([d for d, _ in e.certificados.errores], ['https://10.20.0.11:443'])
+        self.assertTrue(any(s.startswith('  !! https://10.20.0.11:443: ') for s in salida), salida)
+
+    def test_sin_puertos_tls_no_dice_nada(self):
+        e, llamadas, salida = self.escanea({'10.20.0.11': {22}}, {})
+        self.assertEqual(llamadas, [])
+        self.assertFalse(any(s.startswith('Certificados') for s in salida))
+
+
+class Analiza(SimpleTestCase):
+    def test_sin_cn_el_primer_nombre_dns_y_el_emisor_por_su_organizacion(self):
+        k, kca = clave(), clave()
+        der, _ = firma(x509.Name([]), k, nombre(o='CA Sin Nombre'), kca, dns=('Portal.example.org', 'otro.example.org'))
+        datos = certificados.analiza(der)
+        self.assertEqual((datos.nombre_comun, datos.otros_nombres, datos.emisor, datos.autofirmado),
+                         ('portal.example.org', ['otro.example.org'], 'CA Sin Nombre', False))
+
+    def test_sin_ningun_nombre_o_que_no_es_un_certificado(self):
+        k = clave()
+        der, _ = firma(x509.Name([]), k, nombre(o='X'), k)
+        self.assertIsNone(certificados.analiza(der))
+        self.assertIsNone(certificados.analiza(b'no es un certificado'))
+
+
+class SondaDeVerdad(SimpleTestCase):
+    """sondas.certificado contra un servidor TLS en 127.0.0.1 (sin red de fuera)."""
+    def servidor(self, contexto=None):
+        escucha = socket.create_server(('127.0.0.1', 0))
+        self.addCleanup(escucha.close)
+        sni = []
+
+        def atiende():
+            try:
+                conexion, _ = escucha.accept()
+            except OSError:
+                return
+            with conexion:
+                if contexto is None:
+                    conexion.sendall(b'SSH-2.0-pruebas\r\n')
+                    return
+                try:
+                    with contexto.wrap_socket(conexion, server_side=True) as tls:
+                        tls.recv(1)
+                except (OSError, ssl.SSLError):
+                    pass
+        if contexto is not None:
+            contexto.sni_callback = lambda s, nombre, c: sni.append(nombre)
+        hilo = threading.Thread(target=atiende, daemon=True)
+        hilo.start()
+        self.addCleanup(hilo.join, 5)
+        return escucha.getsockname()[1], sni
+
+    def test_lee_el_certificado_y_manda_el_sni(self):
+        pki = Pki()
+        der, cert, k = pki.servidor('localhost.example.org', ips=('127.0.0.1',))
+        with tempfile.TemporaryDirectory() as carpeta:
+            pem, key = Path(carpeta, 'c.pem'), Path(carpeta, 'k.pem')
+            pem.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+            key.write_bytes(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                            serialization.NoEncryption()))
+            contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            contexto.load_cert_chain(pem, key)
+        puerto, sni = self.servidor(contexto)
+        self.assertEqual(sondas.certificado('127.0.0.1', puerto, nombre='web1.example.org', espera=5), der)
+        self.assertEqual(sni, ['web1.example.org'])
+
+    def test_sin_tls_o_cerrado_da_none(self):
+        puerto, _ = self.servidor()
+        self.assertIsNone(sondas.certificado('127.0.0.1', puerto, espera=2))
+        libre = socket.create_server(('127.0.0.1', 0))
+        cerrado = libre.getsockname()[1]
+        libre.close()
+        self.assertIsNone(sondas.certificado('127.0.0.1', cerrado, espera=2))
+        self.assertIsNone(sondas.certificado('127.0.0.1', 'no es un puerto', espera=1))

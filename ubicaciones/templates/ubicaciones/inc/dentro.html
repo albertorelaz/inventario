@@ -1,0 +1,18 @@
+{# «Dentro» de la ficha de una ubicación: sus hijas (ubicaciones/fichas.py, dentro) #}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Dentro <span class="badge bg-blue-lt ms-1">{{ t.n }}</span></h3>
+    {% if perms.ubicaciones.add_ubicacion %}
+      <div class="card-actions"><a href="{% url 'ubicaciones:ubicacion_nuevo' %}?sede={{ object.sede_id }}&amp;padre={{ object.pk }}&amp;volver={{ object.get_absolute_url|urlencode }}" class="btn btn-sm"><i class="ti ti-plus" aria-hidden="true"></i> Ubicación</a></div>
+    {% endif %}
+  </div>
+  <div class="list-group list-group-flush">
+    {% for f in t.filas %}
+      {% include 'ubicaciones/inc/fila_ubicacion.html' %}
+    {% endfor %}
+  </div>
+  <div class="card-footer small text-secondary">
+    Cada una con lo que tiene, también en las de dentro de ella.
+    {% if t.mas %}<a href="{{ t.url_lista }}">Ver las {{ t.n }}</a> (aquí salen las {{ t.filas|length }} primeras).{% endif %}
+  </div>
+</div>

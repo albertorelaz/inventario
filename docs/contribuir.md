@@ -27,6 +27,18 @@
   `git log -1 --format=%B | grep -ciE 'skip ci|ci skip|no ci|skip actions|actions skip|skip-checks: ?true'`.
 - Una función nueva lleva sus pruebas.
 
+## Lo que necesita el PC
+
+Python 3.13 y un PostgreSQL local (los pasos, en «Desarrollar» del README). python-ldap (llega con django-auth-ldap,
+para entrar con las cuentas de la red) no publica ruedas para Linux y se compila al instalarla: en Debian o Ubuntu,
+`sudo apt-get install libldap-dev libsasl2-dev` antes del `pip install`. Las pruebas de LDAP arrancan su propio slapd
+en 127.0.0.1 con datos inventados: necesitan `sudo apt-get install slapd ldap-utils`, y sin ellos se saltan.
+
+Una prueba que necesite un directorio usa el de `nucleo/pruebas_ldap.py` (`Directorio`, `hay_slapd()`, `entorno()` y
+`con_ldap()`), nunca uno de verdad. El inventario solo lee el directorio: `nucleo/tests_ldap.SoloLectura` falla si
+algún código (fuera de las pruebas con ese slapd) escribe en un directorio LDAP. Cómo se configura en una instalación,
+en [Entrar con LDAP](guia/ldap.md).
+
 ## El pipeline en el PC
 
 Las mismas pruebas y los mismos exámenes que el pipeline de GitHub, sin gastar minutos de Actions (lo que no hace, en

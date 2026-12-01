@@ -46,8 +46,8 @@ def buscar(request):
     from aplicaciones.models import Aplicacion, Software
     from certificados.models import Certificado
     from licencias.models import Licencia
-    from maquinas.models import MAC, Acceso, CategoriaMaquina, Cluster, Maquina
-    from perifericos.models import Periferico
+    from maquinas.models import MAC, Acceso, CategoriaMaquina, Cluster, Maquina, SistemaOperativo
+    from perifericos.models import Periferico, TipoPeriferico
     from personas.models import Contacto, GrupoContactos
     from red.models import VRF, DireccionIP, Rango, Segmento
     from ubicaciones.models import Sede, Ubicacion
@@ -99,10 +99,12 @@ def buscar(request):
         segmentos = Segmento.objects.annotate(texto=Cast('red', CharField())).filter(condicion).select_related('vrf')
         anade(Segmento, segmentos, lambda o: o.descripcion)
 
-        # máquinas: por nombre (también parecido), número de serie, inventario, cuentas
+        # máquinas: por nombre (también parecido), número de serie, inventario, IMEI (sin espacios ni guiones), cuentas
+        imei = re.sub(r'[\s.\-]', '', q)
         maquinas = (Maquina.objects.annotate(parecido=TrigramSimilarity('nombre', q))
                     .filter(Q(nombre__unaccent__icontains=q) | Q(parecido__gt=0.3) | Q(num_serie__icontains=q)
                             | Q(num_inventario__icontains=q) | Q(usuario_admin__icontains=q)
+                            | (Q(imei__contains=imei) | Q(imei_2__contains=imei) if len(imei) >= 4 else Q(pk__in=[]))
                             | Q(descripcion__unaccent__icontains=q))
                     .select_related('categoria', 'cluster', 'ip_principal').order_by('-parecido', 'nombre'))
         anade(Maquina, maquinas, lambda o: ' · '.join(
@@ -156,8 +158,17 @@ def buscar(request):
         # periféricos: por nº de serie, de inventario o modelo
         perifericos = (Periferico.objects.filter(Q(num_serie__icontains=q) | Q(num_inventario__icontains=q)
                                                  | Q(modelo__nombre__unaccent__icontains=q))
-                       .select_related('modelo__fabricante', 'usuario'))
-        anade(Periferico, perifericos, lambda o: str(o.usuario or 'Sin usuario'))
+                       .select_related('tipo', 'modelo__fabricante', 'responsable'))
+        anade(Periferico, perifericos, lambda o: str(o.responsable or 'Sin responsable'))
+
+        # líneas móviles: por su número (también por sus cifras: con espacios, guiones, sin el «+» o con «00»), su
+        # ICCID y su extensión corta; de detalle, quién la usa y en qué equipo está
+        from prestamos.lineas import condicion_cifras
+        from prestamos.models import LineaMovil
+        lineas = (LineaMovil.objects.filter(Q(numero__icontains=q) | Q(iccid__icontains=q) | Q(extension__icontains=q)
+                                            | condicion_cifras(q))
+                  .select_related('persona', 'dispositivo'))
+        anade(LineaMovil, lineas, lambda o: ' · '.join(str(x) for x in (o.persona, o.dispositivo) if x))
 
         # proveedores: por nombre, nº de cliente o su teléfono o correo de soporte
         proveedores = Proveedor.objects.filter(Q(nombre__unaccent__icontains=q) | Q(num_cliente__icontains=q)
@@ -167,7 +178,8 @@ def buscar(request):
         anade(Rango, Rango.objects.filter(descripcion__unaccent__icontains=q), lambda o: o.descripcion)
         from .ajustes import usa_vrf
         # sin «Usa VRF» no hay VRF (sus páginas dan 404)
-        for modelo in ((VRF,) if usa_vrf() else ()) + (Cluster, CategoriaMaquina, Sede, Ubicacion):
+        for modelo in ((VRF,) if usa_vrf() else ()) + (Cluster, CategoriaMaquina, SistemaOperativo, TipoPeriferico, Sede,
+                                                         Ubicacion):
             # una ubicación sale con su ruta («Edificio B / Planta 1») y, al lado, su sede
             anade(modelo, modelo.objects.filter(nombre__unaccent__icontains=q).select_related(*modelo.RELACIONADOS),
                   (lambda o: o.sede.nombre) if modelo is Ubicacion else (lambda o: ''))

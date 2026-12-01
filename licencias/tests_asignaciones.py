@@ -208,7 +208,7 @@ class Vigentes(ConSuite):
         self.asigna(desde=dias(-400), hasta=dias(-300))
         self.asigna(desde=dias(-400), hasta=dias(-300), maquina=d.pc)
         pestanas = {p[0]: p for p in d.lucia.pestanas_extra()}
-        # Lucía: la Microsoft 365 E3 de nucleo.pruebas (vigente) y la terminada de la suite, que no cuenta
+        # Lucía: la licencia_pronto de nucleo.pruebas (vigente) y la terminada de la suite, que no cuenta
         self.assertEqual(pestanas['licencias'][2:], (f'{LISTA}?contacto={d.lucia.pk}&vigencia=vigentes', 1))
         pestanas = {p[0]: p for p in d.pc.pestanas_extra()}
         self.assertEqual(pestanas['licencias'][2:], (f'{LISTA}?maquina={d.pc.pk}&vigencia=vigentes', 1))
@@ -382,8 +382,7 @@ class Plantilla(ConImportar):
         # después de las licencias, de las personas y de todas las máquinas
         claves = orden()
         posicion = claves.index('asignaciones-de-licencias')
-        maquinas = [x.clave for x in POR_CLAVE.values() if x.modelo == 'maquinas.Maquina'] + [
-            c for c in claves if c.startswith('categoria-') or c == 'sin-categoria']
+        maquinas = [x.clave for x in POR_CLAVE.values() if x.modelo == 'maquinas.Maquina']
         self.assertTrue(all(claves.index(c) < posicion for c in ('licencias', 'personas', *maquinas)))
         # la lista desplegable de productos, cada uno una vez
         self.assertEqual(excel.listas()['producto_licencia'].count('Suite ofimática E3'), 1)
@@ -420,7 +419,8 @@ class Plantilla(ConImportar):
         self.assertEqual([f.estado for f in filas], ['error', 'error', 'nueva', 'error'])
         self.assertEqual(filas[0].errores, ['Máquina: una persona o una máquina, no las dos'])
         self.assertEqual(filas[1].errores, ['Persona: falta (una persona o una máquina)'])
-        self.assertEqual(filas[3].errores, ['Persona: no hay ningún usuario con el login «quien.no.esta»'])
+        self.assertEqual(filas[3].errores, ['Persona: no hay ninguna persona con el login, el código o el correo '
+                                            '«quien.no.esta» (Personas)'])
 
     def test_cuando_ya_esta(self):
         """Una vigente, si esa persona o máquina la tiene ahora (aunque empezara otro día); una terminada, si hay

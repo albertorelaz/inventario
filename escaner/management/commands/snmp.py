@@ -1,6 +1,7 @@
 """
 Prueba la lectura por SNMP de un equipo y enseña lo que se ha leído, sin guardar nada: sistema, puertos con sus
-VLANs y MACs, vecinos (LLDP/CDP) y tabla ARP. Sirve para comprobar un switch antes de dar de alta su perfil.
+VLANs y MACs, vecinos (LLDP/CDP), tabla ARP, las direcciones del propio equipo y, con --software, su software
+instalado. Sirve para comprobar un switch antes de dar de alta su perfil.
 
     docker compose exec descubrimiento python manage.py snmp 192.0.2.1
     docker compose exec descubrimiento python manage.py snmp 192.0.2.1 --v3 --usuario lector --auth SHA --priv AES
@@ -28,9 +29,11 @@ class Command(BaseCommand):
         parser.add_argument('--auth', choices=AUTH, help='SNMP v3: protocolo de autenticación.')
         parser.add_argument('--priv', choices=PRIV, help='SNMP v3: protocolo de cifrado.')
         parser.add_argument('--sin-macs', action='store_true', help='Sin la tabla de MACs (en equipos grandes tarda).')
+        parser.add_argument('--software', action='store_true',
+                            help='También el software instalado (HOST-RESOURCES-MIB, en servidores).')
         parser.add_argument('--json', action='store_true', help='Todo lo leído en JSON.')
 
-    def handle(self, host, v3, puerto, usuario, auth, priv, sin_macs, json, **opciones):
+    def handle(self, host, v3, puerto, usuario, auth, priv, sin_macs, software, json, **opciones):
         # lo que se puede comprobar antes de preguntar las claves
         if not v3:
             if usuario or auth or priv:     # si no, la clave que se iba a escribir saldría en claro como comunidad
@@ -51,21 +54,22 @@ class Command(BaseCommand):
             texto = str(e)
             raise CommandError(f'{texto[:1].upper()}{texto[1:]}.') from None
         try:
-            r = lee_ya(host, credenciales, macs=not sin_macs)
+            r = lee_ya(host, credenciales, macs=not sin_macs, software=software)
         except ErrorSNMP as e:
             raise CommandError(f'{host}: {e}') from e
         if json:
             self.stdout.write(_json(r))
             return
-        self.resumen(r)
+        self.resumen(r, software)
 
-    def resumen(self, r):
+    def resumen(self, r, software=False):
         s = r.sistema
         escribe = self.stdout.write
         escribe(self.style.MIGRATE_HEADING(s.nombre or '(sin nombre)'))
         for etiqueta, valor in (('Descripción', s.descripcion), ('Fabricante', s.fabricante), ('Modelo', s.modelo),
                                 ('Nº de serie', s.num_serie), ('Versión', s.version), ('Ubicación', s.ubicacion),
-                                ('Encendido hace', _dias(s.activo_desde))):
+                                ('Encendido hace', _dias(s.activo_desde)),
+                                ('Memoria', f'{s.memoria_kb // 1024} MB' if s.memoria_kb else '')):
             if valor:
                 escribe(f'  {etiqueta}: {valor}')
         puertos = r.puertos()
@@ -86,6 +90,15 @@ class Command(BaseCommand):
                 escribe(f'  {nombres.get(v.interfaz, "?"):<14} → {v.nombre or v.chasis} {v.puerto}'
                         f'{f" ({v.ip})" if v.ip else ""} [{v.protocolo}]')
         escribe(f'\nTabla ARP: {len(r.arp)} entradas')
+        if r.direcciones:
+            nombres = {i.indice: i.nombre for i in r.interfaces.values()}
+            escribe(self.style.MIGRATE_HEADING(f'\nDirecciones del equipo ({len(r.direcciones)})'))
+            for d in r.direcciones:
+                ip = f'{d.ip}/{d.prefijo}' if d.prefijo is not None else d.ip
+                interfaz = nombres.get(d.interfaz) or (f'interfaz {d.interfaz}' if d.interfaz else '')
+                escribe(f'  {ip:<19} {interfaz}'.rstrip())
+        if software:
+            escribe(f'\nSoftware instalado: {len(r.software)}')
         for aviso in r.avisos:
             escribe(self.style.WARNING(aviso))
 

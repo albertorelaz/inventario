@@ -106,13 +106,19 @@ def enlace_por_su_mac(mac):
     return enlace_por_mac([mac]) if mac else None
 
 
-def da_de_alta_la_ip(direccion, segmento, vrf, mac, fuente, ahora):
+def da_de_alta_la_ip(direccion, segmento, vrf, mac, fuente, ahora, visto_por=None):
     """La IP que no estaba registrada, como la da de alta el escáner (escaner/altas.alta_de_ip): Asignada y enlazada a
-    su máquina si su MAC es de una sola que no está excluida del descubrimiento; si no, en «Revisar»."""
+    su máquina si su MAC es de una sola que no está excluida del descubrimiento; si no, en «Revisar».
+    Una de la tabla ARP de un router no cuenta como respuesta: el router guarda la entrada horas después de que el
+    equipo se apague, así que la IP se queda sin «Última respuesta» (y el motivo nombra al router)."""
     from escaner.altas import alta_de_ip
     from red.models import DireccionIP
     quien = FuenteDescubierto(fuente).label
     o, _ = alta_de_ip(direccion, segmento, [mac] if mac else [], ahora)
+    if fuente == FuenteDescubierto.SNMP_ARP:
+        o.ultima_respuesta, o.visto_por = None, ''
+        if visto_por is not None:
+            quien = f'{quien} de «{visto_por}»'
     o.descripcion = f'Detectada por el descubrimiento · {quien}'[:200]
     if o.maquina_id:
         motivo = (f'Alta automática en Asignada: la ha visto el descubrimiento ({quien}) con la MAC {mac.upper()} y no '
@@ -275,7 +281,8 @@ def apunta(*, fuente, ip=None, mac=None, visto_por=None, ahora=None, vrf=None, *
     plan = mira(ip=ip, mac=mac, vrf=vrf)
     apunte = Apunte(avisos=plan.avisos)
     if plan.segmento is not None:
-        apunte.ip = registrada = da_de_alta_la_ip(plan.direccion, plan.segmento, vrf, plan.mac_vista, fuente, ahora)
+        apunte.ip = registrada = da_de_alta_la_ip(plan.direccion, plan.segmento, vrf, plan.mac_vista, fuente, ahora,
+                                                    visto_por)
         apunte.avisos.append(f'La IP {plan.direccion} no estaba registrada: se ha dado de alta {plan.alta_de_la_ip}'
                              + (f' (puede ser otra IP de «{plan.dueno}»).' if plan.dueno is not None
                                 and plan.enlace is None else '.'))

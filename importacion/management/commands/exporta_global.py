@@ -11,11 +11,12 @@ caduca el mismo día que el que renueva otro), y lo que lleva comas donde las pl
 ubicación o un grupo de personas, la « / » de los niveles de su ruta; en una sede, el « · » que la separa de la ruta),
 « - » en vez del separador; un login o un nº de serie o de inventario repetidos se quedan en la fila más antigua (un
 correo repetido, no: cada persona se reconoce por lo primero que tenga de login, código y correo, y dos pueden
-compartir el correo); una IP principal que no es de su máquina no va. Lo de antes queda en sus comentarios, con una
-nota que acaba en «(migración)». Lo primero, los caracteres de control que no caben en un Excel (el salto
-de línea manual de Word, pegado en unos comentarios) se quitan: ese salto, como uno de verdad. Y lo que está dentro de
-otra fila de su tabla (una ubicación, un departamento, una máquina virtual, la renovación de un certificado) va
-después de ella.
+compartir el correo; el nº de serie de una máquina, tampoco: no dice cuál es; el nº de inventario, también entre una
+máquina y un periférico); una IP principal que no es de su máquina no va. El nombre de una máquina retirada puede ser
+el de otra si el Excel las distingue (_grupos). Lo de antes queda en sus comentarios, con una nota que acaba en
+«(migración)». Lo primero, los caracteres de control que no caben en un Excel (el salto de línea manual de Word, pegado
+en unos comentarios) se quitan: ese salto, como uno de verdad. Y lo que está dentro de otra fila de su tabla (una
+ubicación, un departamento, una máquina virtual, la renovación de un certificado) va después de ella.
 
 Cada hoja lleva delante la columna ID (importa_global no la mira: es para una instalación vacía) y, si hay VRFs, su
 hoja y sus columnas aunque «Usa VRF» esté sin marcar: si no, se perderían.
@@ -43,30 +44,47 @@ from personas.models import GrupoContactos
 from red.models import VRF
 from ubicaciones.models import Ubicacion
 
-# columnas que resumen lo que tiene su propia hoja (MACs, Direcciones IP, Asignaciones, Accesos, Despliegues,
+# columnas que resumen lo que tiene su propia hoja (MACs, Direcciones IP, Accesos, Software instalado, Despliegues,
 # Asignaciones de licencias): van vacías, porque al importar crearían antes lo suyo con menos datos (la IP sin su
-# nombre DNS, el despliegue sin su función...) y su fila de la otra hoja saldría «Ya está» o repetida
-EN_SU_HOJA = {'maquinas.Maquina': {'mac', 'ip', 'usuario', 'acceso'}, 'aplicaciones.Aplicacion': {'despliegues'},
-              'licencias.Licencia': {'asignada_a_personas', 'asignada_a_maquinas'}}
+# nombre DNS, el software sin su origen ni desde cuándo, el despliegue sin su función...) y su fila de la otra hoja
+# saldría «Ya está» o repetida
+EN_SU_HOJA = {'maquinas.Maquina': {'macs', 'ip', 'vrf_ip', 'acceso', 'software'},
+              'aplicaciones.Aplicacion': {'despliegues'}, 'licencias.Licencia': {'asignada_a_personas', 'asignada_a_maquinas'}}
+
+
+def _de_las_ubicaciones():
+    """Dentro de qué no se puede repetir el nombre de una ubicación: entre hermanas (su sede y su «Dentro de») en cuanto
+    la Ubicación de las máquinas también va por su ruta (Maquina.POR_SU_RUTA, como la de los periféricos y las
+    personas: «Planta 1 / Rack 1» no es «CPD / Rack 1»); hasta entonces, en toda su sede, porque la de las máquinas
+    aún se busca por el nombre."""
+    return ('sede', 'padre') if getattr(Maquina, 'POR_SU_RUTA', ()) else ('sede',)
+
+
 # lo que la importación compara sin mayúsculas, tildes ni espacios de más (valores.clave) para saber qué fila es y a
-# qué apunta otra: (app.Modelo, campo, los campos dentro de los que no se puede repetir)
+# qué apunta otra: (app.Modelo, campo, los campos dentro de los que no se puede repetir, o la función que los da). El
+# nº de serie de un periférico solo dice cuál es en los que no tienen nº de inventario: solo se quita entre ellos, y
+# después de quitar los nº de inventario repetidos
 REPETIDOS = [('maquinas.Fabricante', 'nombre', ()), ('maquinas.Modelo', 'nombre', ('fabricante',)),
+             ('maquinas.SistemaOperativo', 'nombre', ()),
              ('maquinas.CategoriaMaquina', 'nombre', ()), ('maquinas.Cluster', 'nombre', ()),
              ('ubicaciones.TipoUbicacion', 'nombre', ()), ('nucleo.Etiqueta', 'nombre', ()),
+             ('perifericos.TipoPeriferico', 'nombre', ()),
              ('nucleo.Proveedor', 'nombre', ()), ('ubicaciones.Sede', 'nombre', ()),
-             ('ubicaciones.Ubicacion', 'nombre', ('sede',)), ('personas.GrupoContactos', 'nombre', ()),
-             ('personas.RolContacto', 'nombre', ()), ('red.VRF', 'nombre', ()),
+             ('ubicaciones.Ubicacion', 'nombre', _de_las_ubicaciones), ('personas.GrupoContactos', 'nombre', ()),
+             ('red.VRF', 'nombre', ()),
              ('aplicaciones.Aplicacion', 'nombre', ()), ('aplicaciones.Software', 'nombre', ('version',)),
              ('aplicaciones.Despliegue', 'funcion', ('aplicacion', 'maquina', 'entorno')),
              ('licencias.Licencia', 'producto', ('contrato',)),
              ('certificados.Certificado', 'nombre_comun', ('caducidad', 'num_serie')),
-             ('nucleo.CampoPersonalizado', 'nombre', ('tabla', 'categoria', 'tipo_periferico')),
-             ('maquinas.Maquina', 'nombre', ()), ('maquinas.Maquina', 'num_serie', ()),
-             ('maquinas.Maquina', 'num_inventario', ()), ('perifericos.Periferico', 'num_serie', ()),
-             ('perifericos.Periferico', 'num_inventario', ()), ('personas.Contacto', 'login', ()),
+             ('nucleo.CampoPersonalizado', 'nombre', ('tabla',)),
+             ('maquinas.Maquina', 'nombre', ()),
+             ('maquinas.Maquina', 'num_inventario', ()),
+             ('perifericos.Periferico', 'num_inventario', ()),
+             ('perifericos.Periferico', 'num_serie', ('num_inventario',)), ('personas.Contacto', 'login', ()),
              ('personas.Contacto', 'nombre', ('login',))]   # sin login, por él
 # lo que no se renombra (un login no admite espacios): se lo queda la fila más antigua y a las demás se les quita
-QUITA = {('maquinas.Maquina', 'num_serie'), ('maquinas.Maquina', 'num_inventario'),
+# (el nº de serie de una máquina no dice cuál es: se puede repetir)
+QUITA = {('maquinas.Maquina', 'num_inventario'),
          ('perifericos.Periferico', 'num_serie'), ('perifericos.Periferico', 'num_inventario'),
          ('personas.Contacto', 'login')}
 # los que se escriben en listas separadas por comas (Departamento, Depende de, Instalado en): sin separadores; los
@@ -130,18 +148,21 @@ def _apana(escribe):
     _sin_caracteres_de_control(escribe)
     for etiqueta, campo, ambito in REPETIDOS:
         modelo, quita = apps.get_model(etiqueta), (etiqueta, campo) in QUITA
+        ambito = ambito() if callable(ambito) else ambito
         f = modelo._meta.get_field(campo)
-        usados, cambian = {}, []
-        for o in modelo._default_manager.order_by('pk'):
-            valor = getattr(o, campo) or ''
-            de = tuple(clave(x) if isinstance(x, str) else x
-                       for x in (getattr(o, modelo._meta.get_field(a).attname) for a in ambito))
-            separa = not quita and etiqueta in EN_LISTAS and EN_LISTAS[etiqueta].search(valor)
-            if valor.strip() and ((de, clave(valor)) in usados or separa):
-                cambian.append((o, de, separa))
-            elif valor.strip():
-                usados[de, clave(valor)] = o
-        for o, de, separa in cambian:
+        cambian = []
+        for filas in _grupos(modelo, etiqueta, campo):
+            usados = {}                 # lo de cada grupo: (ámbito, clave) -> la fila que se lo queda
+            for o in filas:
+                valor = getattr(o, campo) or ''
+                de = tuple(clave(x) if isinstance(x, str) else x
+                           for x in (getattr(o, modelo._meta.get_field(a).attname) for a in ambito))
+                separa = not quita and etiqueta in EN_LISTAS and EN_LISTAS[etiqueta].search(valor)
+                if valor.strip() and ((de, clave(valor)) in usados or separa):
+                    cambian.append((o, de, separa, usados))
+                elif valor.strip():
+                    usados[de, clave(valor)] = o
+        for o, de, separa, usados in cambian:
             antes = getattr(o, campo)
             if quita:
                 otro = usados[de, clave(antes)]
@@ -157,6 +178,7 @@ def _apana(escribe):
                 nota = f'Se llamaba «{antes}» (migración).'
                 escribe(f'{modelo._meta.verbose_name.capitalize()} «{antes}» → «{nuevo}»')
             modelo._default_manager.filter(pk=o.pk).update(**{campo: nuevo, 'comentarios': _nota(o, nota)})
+    _inventario_de_un_periferico(escribe)
     # las ubicaciones y los grupos de personas renombrados, y lo que tienen dentro, con su ruta al día (como al
     # guardarlos)
     Ubicacion.rehace_rutas()
@@ -169,6 +191,39 @@ def _apana(escribe):
         escribe(f'Máquina «{m}»: sin IP principal ({m.ip_principal.direccion.ip} no es suya)')
     # un despliegue repetido ya no puede estar: la base no deja repetir su aplicación, máquina, entorno y función (sin
     # mayúsculas) y lo que solo cambia en tildes o espacios lleva « (2)» arriba (REPETIDOS)
+
+
+def _grupos(modelo, etiqueta, campo):
+    """Los grupos de filas de su tabla entre los que no se puede repetir (REPETIDOS), cada uno en el orden en que se
+    quedan lo suyo (por cuándo se dieron de alta): uno, con todas. El nombre de una máquina no se repite entre las que
+    no están retiradas; el de una retirada puede ser el de otra, pero lo que la nombra en otras hojas (sus
+    MACs, sus IPs, sus licencias...) la escribe por su nombre: va tal cual si la exportación la distingue de las que no
+    lo están («Nombre (retirada)», exportar.Valores.maquina) y entonces solo se compara con las retiradas (dos
+    retiradas que se llaman igual no se distinguirían); si no, con todas, y la que no está retirada se queda el suyo."""
+    filas = modelo._default_manager.order_by('pk')
+    if (etiqueta, campo) != ('maquinas.Maquina', 'nombre'):
+        return [filas]
+    if hasattr(exportar.Valores, 'maquina'):
+        return [filas.exclude(Maquina.RETIRADOS), filas.filter(Maquina.RETIRADOS)]
+    return [filas.order_by(Case(When(Maquina.RETIRADOS, then=1), default=0), 'pk')]
+
+
+def _inventario_de_un_periferico(escribe):
+    """Un nº de inventario que tienen a la vez una máquina y un periférico (en cada tabla ya no se repite: REPETIDOS):
+    se lo queda el más antiguo de los dos (por cuándo se dio de alta; si empatan, la máquina), como en las migraciones
+    de las máquinas y de los periféricos, y al otro se le quita, como lo repetido."""
+    from perifericos.models import Periferico
+    maquinas = {clave(m.num_inventario): m for m in Maquina.objects.exclude(num_inventario='').order_by('pk')}
+    for p in Periferico.objects.exclude(num_inventario='').order_by('pk'):
+        m = maquinas.get(clave(p.num_inventario))
+        if m is None or not clave(p.num_inventario):
+            continue
+        pierde, gana = (m, p) if p.creado < m.creado else (p, m)
+        antes = pierde.num_inventario
+        type(pierde)._default_manager.filter(pk=pierde.pk).update(num_inventario='', comentarios=_nota(
+            pierde, f'Tenía nº de inventario «{antes}», el de «{gana}» (migración).'))
+        escribe(f'{pierde._meta.verbose_name.capitalize()} «{pierde}»: sin nº de inventario «{antes}» (es el de '
+                f'«{gana}»)')
 
 
 def _anteriores(escribe):
@@ -230,11 +285,10 @@ class Command(BaseCommand):
                 con_vrf = True
             hojas = []
             for p in ordena(todas()):
-                # lo que pone sola la plantilla (la categoría de las máquinas, el tipo de los periféricos) es su filtro
+                # lo que pone sola la plantilla es su filtro (las máquinas y los periféricos ya van cada uno en una sola
+                # hoja: sus hojas de antes, una por categoría o por tipo, no se exportan)
                 filtro = {'categoria__nombre' if campo == 'categoria' else campo: valor
                           for campo, valor in p.fijos.items()}
-                if p.modelo == 'maquinas.Maquina' and not p.fijos:             # la hoja de las que no tienen
-                    filtro = {'categoria': None}
                 vacias = EN_SU_HOJA.get(p.modelo, ())
                 p = replace(p, columnas=tuple(replace(c, campo='') if c.campo in vacias else c for c in p.columnas))
                 hojas.append((p, _padres_primero(apps.get_model(p.modelo)._default_manager.filter(**filtro))))

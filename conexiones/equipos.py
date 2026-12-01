@@ -42,17 +42,20 @@ def de_red(campo='', categorias=None):
 
 def pestanas(maquina):
     """Las pestañas de conexiones de la ficha de una máquina (Maquina.pestanas_extra): Puertos, MACs vistas (las de
-    su tabla de MACs) y Enlaces, en los equipos de red y, cada una, en las máquinas que ya tienen algo de eso."""
+    su tabla de MACs) y Enlaces, en los equipos de red y, cada una, en las máquinas que ya tienen algo de eso. Y, en
+    las que tienen algún enlace, Diagrama: la red alrededor de ella (sin número, como General)."""
     from .models import Enlace, MacVista
     de_red = es_de_red(maquina)
+    enlaces = Enlace.objects.de_maquina(maquina).count()
     salida = []
     for clave, texto, url, n in (
             ('puertos_red', 'Puertos', reverse('conexiones:puertored_lista') + f'?maquina={maquina.pk}',
              maquina.puertos_red.count()),
             ('macs_vistas', 'MACs vistas', reverse('conexiones:macvista_lista') + f'?switch={maquina.pk}',
              MacVista.objects.filter(switch=maquina).count()),
-            ('enlaces', 'Enlaces', reverse('conexiones:enlace_lista') + f'?maquina={maquina.pk}',
-             Enlace.objects.de_maquina(maquina).count())):
+            ('enlaces', 'Enlaces', reverse('conexiones:enlace_lista') + f'?maquina={maquina.pk}', enlaces)):
         if n or de_red:
             salida.append((clave, texto, url, n))
+    if enlaces:
+        salida.append(('diagrama', 'Diagrama', reverse('conexiones:diagrama') + f'?maquina={maquina.pk}', None))
     return salida

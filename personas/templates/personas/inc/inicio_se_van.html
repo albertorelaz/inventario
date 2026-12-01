@@ -1,0 +1,26 @@
+{# «Personas que se van con cosas» de Inicio (personas/inicio.py, se_van_con_cosas) #}
+<div class="col-lg-6">
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">Personas que se van con cosas <span class="badge bg-orange-lt ms-1">{{ t.n }}</span></h3>
+    </div>
+    <div class="list-group list-group-flush">
+      {% for f in t.filas %}
+        <div class="list-group-item d-flex align-items-center gap-2 py-2 flex-wrap">
+          <a href="{{ f.c.get_absolute_url }}" class="text-truncate"><i class="ti ti-user me-1 text-secondary" aria-hidden="true"></i>{{ f.c }}</a>
+          <span class="small text-secondary">{% if not f.c.activo %}ya no está{% if f.c.fecha_baja %} desde el {{ f.c.fecha_baja|date:'d/m/Y' }}{% endif %}{% else %}baja el {{ f.c.fecha_baja|date:'d/m/Y' }}{% endif %}</span>
+          <span class="ms-auto d-flex gap-1 text-nowrap">
+            {% for x in f.cosas %}{% if x.url %}<a href="{{ x.url }}" class="badge bg-orange-lt">{{ x.texto }} {{ x.n }}</a>{% else %}<span class="badge bg-orange-lt">{{ x.texto }} {{ x.n }}</span>{% endif %}{% endfor %}
+          </span>
+        </div>
+      {% endfor %}
+      {% if t.mas %}
+        <a href="{{ t.url }}" class="list-group-item list-group-item-action py-2 small">{{ t.ver }}</a>
+      {% endif %}
+    </div>
+    <div class="card-footer small text-secondary">
+      Ya no están o su fecha de baja llega dentro de los días de aviso, y todavía tienen máquinas, periféricos,
+      préstamos, líneas móviles o licencias que recoger, devolver o liberar.
+    </div>
+  </div>
+</div>

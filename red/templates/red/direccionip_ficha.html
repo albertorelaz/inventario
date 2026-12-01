@@ -47,7 +47,7 @@
         <div class="text-secondary small">{{ g.equipo.obj.get_tipo_display }}{% if g.equipo.obj.categoria %} · {{ g.equipo.obj.categoria }}{% endif %}</div>
       </div>
       <div class="datagrid">
-        {% if g.equipo.usuarios %}<div class="datagrid-item"><div class="datagrid-title">Usuario</div><div class="datagrid-content">{% for c in g.equipo.usuarios %}<a href="{{ c.get_absolute_url }}" class="font-monospace">{{ c.login|default:c.nombre }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</div></div>{% endif %}
+        {% with c=g.equipo.responsable %}{% if c %}<div class="datagrid-item"><div class="datagrid-title">Responsable</div><div class="datagrid-content"><a href="{{ c.get_absolute_url }}" class="font-monospace" title="{{ c.nombre }}">{{ c.login|default:c.nombre }}</a></div></div>{% endif %}{% endwith %}
         {% if g.equipo.obj.ubicacion %}<div class="datagrid-item"><div class="datagrid-title">Ubicación</div><div class="datagrid-content">{{ g.equipo.obj.ubicacion }}</div></div>{% endif %}
         {% if g.equipo.obj.host %}<div class="datagrid-item"><div class="datagrid-title">Alojada en</div><div class="datagrid-content"><a href="{{ g.equipo.obj.host.get_absolute_url }}">{{ g.equipo.obj.host }}</a></div></div>{% endif %}
         <div class="datagrid-item"><div class="datagrid-title">MACs del equipo</div><div class="datagrid-content">{% for m in g.equipo.macs %}<div>{% mac_fabricante m %}</div>{% empty %}<span class="text-secondary">Ninguna registrada</span>{% endfor %}</div></div>

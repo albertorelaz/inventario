@@ -22,6 +22,14 @@
     enlace.textContent = ver ? enlace.dataset.ocultar : enlace.dataset.ver;
   });
 
+  // Un botón de una lista que actúa sobre lo que se ve («Marcar verificados»): al filtrar, htmx cambia la dirección
+  // sin repintarlo; al enviarlo, lleva los filtros de ahora
+  document.addEventListener('submit', function (ev) {
+    var formulario = ev.target.closest('form[data-inv-filtros-actuales]');
+    if (!formulario || !formulario.elements.namedItem('filtros')) { return; }
+    formulario.elements.namedItem('filtros').value = window.location.search.replace(/^\?/, '');
+  });
+
   // Formulario de máquina: los bloques "Equipo físico" / "Máquina virtual" según el tipo elegido
   function bloquesPorTipo() {
     var bloques = document.querySelectorAll('[data-inv-tipo]');

@@ -1,0 +1,2 @@
+{# un extremo de un enlace en la lista del diagrama (m, de diagrama._Pagina.maquina); fuera: por qué va atenuado («otra sede: Sede norte», «fuera del segmento»...) #}
+<td>{% if m.url %}<a href="{{ m.url }}">{{ m.nombre }}</a>{% else %}{{ m.nombre }}{% endif %}{% if fuera %} <span class="text-secondary small">({{ fuera }})</span>{% endif %}</td>

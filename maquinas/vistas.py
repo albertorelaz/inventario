@@ -1,28 +1,60 @@
 from urllib.parse import urlencode
 
 from django.contrib.auth.decorators import login_required, permission_required
+from django.http import HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
+from django.utils import timezone
+from django.utils.html import format_html
 
 from escaner.fichas import avisos_de_maquina
+from nucleo.ficha import hace
+from nucleo.templatetags.inventario import campo
 from nucleo.vistas import ConAvisos, Editar, Ficha, Lista, Nuevo, PestanaLista
 
 from . import virtualizacion as virt
 from . import filtros, tablas
-from .models import MAC, SECCIONES, CategoriaMaquina
+from .models import MAC, SECCIONES, CategoriaMaquina, EstadoMaquina
 
 TITULOS = {'fisica': 'Equipos físicos', 'virtual': 'Máquinas virtuales'}
+# en la ficha, en GB (el campo dice su unidad en la base, MB)
+EN_GB = {'memoria_mb': 'Memoria', 'disco_mb': 'Disco'}
+
+
+def cuando(momento):
+    """Una fecha con hora en la ficha, como las demás: «24/11/2026 10:30 · hace 3 min»."""
+    return format_html('{} <span class="text-secondary">· {}</span>', f'{timezone.localtime(momento):%d/%m/%Y %H:%M}',
+                       hace(momento))
+
+
+def boton_garantia(url, junto=None):
+    """«Comprobar garantía»: la página de la garantía en la web del fabricante, con su nº de serie, en otra pestaña.
+    Solo una dirección http o https (Fabricante.url_de_garantia ya lo exige)."""
+    if not url.lower().startswith(('http://', 'https://')):
+        return ''
+    return format_html('<a href="{}" target="_blank" rel="noopener noreferrer" class="btn btn-sm{}">'
+                       '<i class="ti ti-external-link" aria-hidden="true"></i> Comprobar garantía</a>',
+                       url, ' ms-2' if junto else '')
 
 
 class MaquinaLista(Lista):
-    """Una sola tabla de máquinas, con las columnas que tienen sentido para físicas o virtuales."""
+    """Una sola tabla de máquinas, con las columnas que tienen sentido para físicas o virtuales. La fecha de baja, solo
+    cuando salen las retiradas (el filtro Estado en Retirada o en Todas)."""
+    def get_queryset(self):
+        return super().get_queryset().con_visto()
+
     def get_table_kwargs(self):
         tipo = self.request.GET.get('tipo')
+        # la CPU y la memoria, para todas (las mismas en físicas y virtuales)
         if tipo == 'fisica':
-            return {'exclude': ('tipo', 'host', 'vcpus', 'memoria_mb', 'usuario_admin')}
-        if tipo == 'virtual':
-            return {'exclude': ('tipo', 'ubicacion', 'modelo')}
-        return {'exclude': ('vcpus', 'memoria_mb', 'usuario_admin', 'modelo', 'sistema_operativo')}
+            fuera = ('tipo', 'host', 'usuario_admin')
+        elif tipo == 'virtual':
+            fuera = ('tipo', 'ubicacion', 'modelo', 'fin_garantia')
+        else:
+            fuera = ('usuario_admin', 'modelo', 'sistema_operativo')
+        if self.request.GET.get('estado') not in (EstadoMaquina.RETIRADA, 'todas'):
+            fuera += ('fecha_baja',)
+        return {'exclude': fuera}
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -39,16 +71,20 @@ class MaquinaLista(Lista):
 
 
 class ConSeccion(ConAvisos):
-    """El alta y la edición de una máquina: la sección de las categorías que se ofrecen (MaquinaFormulario) sale de
-    ?seccion=usuario|servidor|dispositivo o, en el alta, de la categoría con la que se abre (el «Añadir» de la lista de
-    una categoría lleva ?categoria=<id>); ?todas=1, todas. Y al guardar, el aviso si el tipo no casa con la categoría."""
+    """El alta y la edición de una máquina: el tipo de las categorías que se ofrecen (la sección del menú:
+    MaquinaFormulario) sale de ?seccion= o ?tipo_categoria= (usuario, servidor o dispositivo) o, en el alta, de la
+    categoría con la que se abre (el «Añadir» de la lista de una categoría lleva ?categoria=<id>); ?todas=1, ninguno
+    (todas, agrupadas). Sin nada de eso, el formulario lo saca de su categoría. Y al guardar, el aviso si el tipo no
+    casa con la categoría."""
 
     def seccion(self):
+        """El tipo, '' para ninguno (?todas=1) o None si la dirección no dice nada."""
         g = self.request.GET
         if g.get('todas'):
-            return None
-        if g.get('seccion') in SECCIONES:
-            return g['seccion']
+            return ''
+        for clave in ('seccion', 'tipo_categoria'):
+            if g.get(clave) in SECCIONES:
+                return g[clave]
         if self.accion == 'add' and str(g.get('categoria', '')).isdigit():
             categoria = CategoriaMaquina.objects.filter(pk=g['categoria']).first()
             return categoria.tipo if categoria else None
@@ -57,9 +93,11 @@ class ConSeccion(ConAvisos):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs['seccion'] = self.seccion()
-        if kwargs['seccion']:
+        if kwargs['seccion'] != '':
+            # el enlace «Ver todas las categorías», que sale si hay un tipo elegido
             todas = self.request.GET.copy()
             todas.pop('seccion', None)
+            todas.pop('tipo_categoria', None)
             todas['todas'] = '1'
             kwargs['url_todas'] = f'{self.request.path}?{todas.urlencode()}'
         return kwargs
@@ -95,19 +133,89 @@ def virtualizacion(request):
     })
 
 
+@login_required
+@permission_required('maquinas.view_categoriamaquina', raise_exception=True)
+def se_presta(request):
+    """La casilla «Se presta» del formulario de una categoría, con la de su tipo (?tipo=): la pide htmx al cambiar el
+    tipo (formularios.CategoriaMaquinaFormulario)."""
+    from .formularios import CategoriaMaquinaFormulario
+    formulario = CategoriaMaquinaFormulario(initial={'tipo': request.GET.get('tipo', ''), 'se_presta': None})
+    return HttpResponse(campo(formulario['se_presta']))
+
+
+@login_required
+@permission_required('maquinas.view_maquina', raise_exception=True)
+def categorias_del_tipo(request):
+    """El desplegable Categoría del formulario de una máquina, con las del tipo elegido (?tipo_categoria=; vacío,
+    todas) y lo que estaba elegido (?categoria=), si es de ese tipo: lo pide htmx al cambiar el tipo
+    (formularios.MaquinaFormulario)."""
+    from .formularios import MaquinaFormulario
+    categoria = request.GET.get('categoria') or ''
+    formulario = MaquinaFormulario(initial={'categoria': int(categoria) if categoria.isdigit() else None},
+                                   seccion=request.GET.get('tipo_categoria', ''))
+    return HttpResponse(campo(formulario['categoria']))
+
+
+@login_required
+@permission_required('maquinas.view_acceso', raise_exception=True)
+def ips_del_acceso(request):
+    """El desplegable IP del formulario de un acceso, con las IPs de la máquina elegida (?maquina=) y lo que estaba
+    elegido (?ip=): lo pide htmx al cambiar la máquina (formularios.AccesoFormulario)."""
+    from .formularios import AccesoFormulario
+    formulario = AccesoFormulario(initial={'maquina': request.GET.get('maquina') or None,
+                                           'ip': request.GET.get('ip') or None})
+    return HttpResponse(campo(formulario['ip']))
+
+
+def software_de(maquina):
+    """El software instalado en la máquina para su tarjeta «Software»: primero el que ya no tiene soporte (el que lleva
+    más tiempo sin él), después el resto por su nombre y versión."""
+    from datetime import date
+    instalados = list(maquina.software_instalado.select_related('software'))
+    return sorted(instalados, key=lambda i: (not i.software.sin_soporte,
+                                             i.software.fin_soporte if i.software.sin_soporte else date.min,
+                                             i.software.nombre.lower(), i.software.version.lower()))
+
+
+def sede_html(maquina):
+    """La sede de la ficha: la suya o, si está vacía, la calculada con de dónde sale («Sede central (la de su
+    anfitrión)»); None si no hay ninguna."""
+    sede, origen = maquina.sede_y_origen()
+    if sede is None:
+        return None
+    enlace = format_html('<a href="{}">{}</a>', sede.get_absolute_url(), sede)
+    return format_html('{} <span class="text-secondary">({})</span>', enlace, origen) if origen else enlace
+
+
 class MaquinaFicha(Ficha):
+    def get_queryset(self):
+        return super().get_queryset().con_visto()
+
+    @staticmethod
+    def _sede_y_tipo(m, ctx):
+        """En «Datos»: la sede calculada, si no tiene una propia, y el tipo de su categoría (se calcula) detrás de la
+        categoría."""
+        campos = ctx.get('campos')
+        if not campos:
+            return
+        for fila in campos:
+            if fila.get('campo') == 'sede':
+                fila['valor'] = sede_html(m)
+                fila['vacio'] = fila['valor'] is None
+        donde = next((i for i, fila in enumerate(campos) if fila.get('campo') == 'categoria'), None)
+        if donde is not None:
+            tipo = m.texto_tipo_categoria()
+            campos.insert(donde + 1, {'campo': 'tipo_categoria', 'etiqueta': 'Tipo', 'valor': tipo or None,
+                                      'vacio': not tipo})
+
     def get_context_data(self, **kwargs):
         from urllib.parse import quote
 
         from aplicaciones.models import sin_soporte_en
-        from personas.models import ROL_USUARIO, RolContacto
         ctx = super().get_context_data(**kwargs)
         m = self.object
         volver = quote(m.get_absolute_url())
-        asignaciones = list(m.asignaciones.select_related('contacto', 'rol').order_by('rol__nombre', 'contacto__nombre'))
-        logins = {a.contacto.login for a in asignaciones}
         tipo = m.tipo_categoria
-        rol_usuario = RolContacto.objects.filter(nombre=ROL_USUARIO).first()
         despliegues = list(m.despliegues.con_responde().select_related('aplicacion'))     # ¿Responde?
         ctx.update({
             # tarjetas "IPs" y "MACs"
@@ -117,23 +225,41 @@ class MaquinaFicha(Ficha):
             'url_nueva_mac': reverse('maquinas:mac_nuevo') + f'?maquina={m.pk}&volver={volver}',
             'alojadas': list(m.alojadas.select_related('ip_principal', 'categoria')[:200]),
             'n_alojadas': m.alojadas.count(),
-            # tarjeta "Usuario": la persona asignada y las cuentas de la máquina
-            'tarjeta_usuario': bool(asignaciones or m.usuario_admin or tipo == 'usuario'),
-            'asignaciones': asignaciones,
-            'url_asignar': reverse('personas:asignacion_nuevo') + f'?maquina={m.pk}&volver={volver}'
-                           + (f'&rol={rol_usuario.pk}' if rol_usuario else ''),
+            # tarjeta "Responsable": la persona (con su departamento y su sede), el departamento de la máquina y su
+            # usuario admin
+            'grupos_del_responsable': list(m.responsable.grupos.all()) if m.responsable_id else [],
             'volver': volver,
             # tarjeta "Aplicaciones desplegadas aquí"
             'tarjeta_aplicaciones': bool(despliegues or tipo == 'servidor'),
             'despliegues': despliegues,
             'url_desplegar': reverse('aplicaciones:despliegue_nuevo') + f'?maquina={m.pk}&volver={volver}',
-            # aviso del software instalado sin soporte, para quien ve el catálogo de software
+            # tarjeta «Software»: su software instalado, con su origen y desde cuándo, primero el que ya no tiene
+            # soporte (el que lleva más tiempo sin él); dentro, el aviso de lo que está sin soporte, solo para quien ve
+            # el catálogo de software
+            'software_instalado': software_de(m),
             'sin_soporte': sin_soporte_en(m) if self.request.user.has_perm('aplicaciones.view_software') else [],
+            'url_nuevo_software': reverse('aplicaciones:softwareinstalado_nuevo') + f'?maquina={m.pk}&volver={volver}',
             # tarjeta "Accesos": cómo se entra a gestionarla (web, SSH, iDRAC...)
             'accesos': list(m.accesos.select_related('ip')),
             'url_nuevo_acceso': reverse('maquinas:acceso_nuevo') + f'?maquina={m.pk}&volver={volver}',
         })
         ctx.update(avisos_de_maquina(m, self.request.user))     # tarjeta "Avisos del escáner"
+        # «Visto por última vez», el de la lista: el campo o la última respuesta de sus IPs (models.visto); el fin de
+        # garantía, con su aviso (Maquina.html_fin_garantia) y el botón «Comprobar garantía»
+        garantia = m.url_de_garantia()
+        self._sede_y_tipo(m, ctx)
+        for fila in ctx.get('campos', ()):
+            if fila.get('campo') == 'fin_garantia' and garantia:
+                fila['valor'] = format_html('{}{}', fila['valor'] or '', boton_garantia(garantia, fila['valor']))
+                fila['vacio'] = False
+                ctx['vacios'] = sum(1 for c in ctx['campos'] if c['vacio'])
+            if fila.get('campo') in EN_GB:          # se guardan en MB y se enseñan en GB (Maquina.html_memoria_mb)
+                fila['etiqueta'] = EN_GB[fila['campo']]
+            if fila.get('campo') == 'visto_por_ultima_vez':
+                fila['valor'] = cuando(m.visto) if m.visto else None
+                fila['vacio'] = fila['valor'] is None
+                ctx['vacios'] = sum(1 for c in ctx['campos'] if c['vacio'])
+        ctx['vacios'] = sum(1 for c in ctx.get('campos', ()) if c['vacio'])
         # «Conectada a: switch, puerto», por dónde se ven sus MACs (conexiones/conectada.py)
         if self.request.user.has_perm('conexiones.view_macvista'):
             from conexiones.conectada import conectada_a

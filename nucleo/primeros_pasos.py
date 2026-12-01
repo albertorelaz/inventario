@@ -3,6 +3,7 @@ Primeros pasos: lo que conviene hacer al instalar el inventario, en Inicio. Lo v
 hasta que está todo hecho o lo oculta (se vuelve a sacar en Ajustes). Cada paso se da por hecho mirando los datos:
 no hay que marcar nada.
 """
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import permission_required
 from django.shortcuts import redirect
@@ -45,7 +46,9 @@ def pasos():
          'hecho': EstadoSegmento.objects.filter(ultimo_ok__isnull=False).exists(),
          'url': url_de(Segmento, 'lista'), 'boton': 'Segmentos'},
         {'titulo': 'Las cuentas de tus compañeros',
-         'texto': 'En Administración → Usuarios, cada una con su grupo de permisos: «Solo lectura» o «Uso diario».',
+         'texto': ('Con LDAP, cada compañero entra con su usuario de la red y su cuenta se crea sola, con los '
+                   'grupos de INVENTARIO_LDAP_GRUPOS.' if getattr(settings, 'INVENTARIO_LDAP', False) else
+                   'En Administración → Usuarios, cada una con su grupo de permisos: «Solo lectura» o «Uso diario».'),
          'hecho': get_user_model().objects.count() > 1, 'url': reverse('admin:auth_user_changelist'),
          'boton': 'Usuarios'},
     ]

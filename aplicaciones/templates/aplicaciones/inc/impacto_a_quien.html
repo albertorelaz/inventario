@@ -1,0 +1,26 @@
+{# los grupos y las personas a los que afecta, de «Si falla» y «Si se para» (aplicaciones/fichas.py, _a_quien). Los grupos, por su ruta; «N personas» abre su lista cuando es un único grupo #}
+{% if t.grupos is not None %}
+  <div class="list-group list-group-flush">
+    <div class="list-group-item d-flex align-items-center gap-2 py-2">
+      <i class="ti ti-users-group" aria-hidden="true"></i>
+      <b{% if not t.grupos %} class="text-secondary"{% endif %}>Afecta a</b>
+      <span class="badge bg-{% if t.grupos %}blue{% else %}secondary{% endif %}-lt ms-auto">{{ t.grupos|length }} grupo{{ t.grupos|length|pluralize }}</span>
+    </div>
+  </div>
+  {% if t.grupos %}
+    <div class="list-group list-group-flush inv-lista-alta">
+      {% for g in t.grupos %}
+        <a href="{{ g.get_absolute_url }}" class="list-group-item list-group-item-action ps-5 py-2">{{ g }}</a>
+      {% endfor %}
+    </div>
+    {% if t.personas is not None %}
+      <div class="list-group list-group-flush">
+        <div class="list-group-item d-flex align-items-center gap-2 ps-5 py-2">
+          <i class="ti ti-user text-secondary" aria-hidden="true"></i>
+          {% if t.url_personas %}<a href="{{ t.url_personas }}">{{ t.personas }} persona{{ t.personas|pluralize }}</a>{% else %}<span>{{ t.personas }} persona{{ t.personas|pluralize }}</span>{% endif %}
+          <span class="small text-secondary">que siguen en esos grupos o en los de dentro</span>
+        </div>
+      </div>
+    {% endif %}
+  {% endif %}
+{% endif %}

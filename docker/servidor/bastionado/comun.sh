@@ -82,7 +82,7 @@ carga_conf() {
   RECOGIDA_IP="" RECOGIDA_CLAVE="" RECOGIDA_DIAS=7
   GRUPO_ADMIN=sudo MINUTOS_CONFIRMAR=5 INVENTARIO_DIR=/srv/inventario USA_DHCP=no GUARDA_L2=si TARJETAS=""
   DOCKER_BIP=10.254.255.1/24 DOCKER_REDES=10.254.0.0/16 RED_CONTENEDORES=10.254.250.0/24
-  MEMORIA_DB=2g MEMORIA_WEB=2g MEMORIA_DESCUBRIMIENTO=1g MEMORIA_PROXY=256m
+  MEMORIA_DB=2g MEMORIA_WEB=2g MEMORIA_DESCUBRIMIENTO=1g MEMORIA_PROXY=256m MEMORIA_TAREAS=2g
   SALIDA_EXTRA_SERVIDOR="" SALIDA_EXTRA_WEB="" PRUEBAS_INTERNET="1.1.1.1 8.8.8.8 9.9.9.9"
   # shellcheck source-path=SCRIPTDIR source=bastionado.conf.ejemplo
   . "$CONF"
@@ -124,7 +124,7 @@ carga_conf() {
     if en_red "$BASE_CONTENEDORES.0" "$v" && en_red "$BASE_CONTENEDORES.255" "$v"; then dentro=si; fi
   done
   [ "$dentro" = si ] || falla "RED_CONTENEDORES ($RED_CONTENEDORES) tiene que estar dentro de DOCKER_REDES ($DOCKER_REDES): si se cambia una, la otra también"
-  for v in MEMORIA_DB MEMORIA_WEB MEMORIA_DESCUBRIMIENTO MEMORIA_PROXY; do
+  for v in MEMORIA_DB MEMORIA_WEB MEMORIA_DESCUBRIMIENTO MEMORIA_PROXY MEMORIA_TAREAS; do
     [[ ${!v} =~ ^[0-9]+[mg]$ ]] || falla "$v: un número con m o g (512m, 2g)"
   done
   if [ -n "$RECOGIDA_IP" ]; then

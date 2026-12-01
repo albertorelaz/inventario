@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     'licencias',
     'certificados',
     'perifericos',
+    'prestamos',
     'escaner',
     'conexiones',
     'descubrimiento',
@@ -144,10 +145,28 @@ PASSWORD_HASHERS = [
 ]
 # IPs desde las que se puede crear la primera cuenta por la web (solo mientras no exista ninguna); sin ellas, nadie
 INVENTARIO_PRIMER_ACCESO = _lista('INVENTARIO_PRIMER_ACCESO', '')
+# La entrada con las cuentas de la red (LDAP o Directorio Activo), solo con INVENTARIO_LDAP=1 y configurada con las
+# INVENTARIO_LDAP_* del .env (config/ajustes_ldap.py, docs/guia/ldap.md). Primero las cuentas locales, para que entren
+# aunque el servidor LDAP no responda; los permisos salen siempre de ConBloqueo (el ModelBackend de Django), sin hablar
+# con el directorio, y quien está bloqueado (accesos/bloqueo.py) no llega a probar con el directorio. Los tres
+# contenedores que cargan estos ajustes (web, descubrimiento y tareas) pasan por aquí y lee() comprueba la CA: por eso
+# la carpeta ldap/ va montada en los tres. Sin LDAP no se importa python-ldap
+INVENTARIO_LDAP = os.environ.get('INVENTARIO_LDAP', '0').strip() == '1'
+if INVENTARIO_LDAP:
+    from config.ajustes_ldap import lee as _lee_ldap
+    globals().update(_lee_ldap(os.environ))
+    AUTHENTICATION_BACKENDS.append('nucleo.entrada_ldap.EntradaLDAP')
 # la copia cifrada que hace la aplicación antes de sobrescribir el inventario con un Excel (importacion/copia.py): el
 # fichero de la clave pública de las copias y la carpeta donde la deja. Sin ellos no se puede sobrescribir
 INVENTARIO_COPIAS_CLAVE_PUBLICA = os.environ.get('INVENTARIO_COPIAS_CLAVE_PUBLICA', '')
 INVENTARIO_COPIAS_CARPETA = os.environ.get('INVENTARIO_COPIAS_CARPETA', '')
+# el máximo de filas con datos de una importación desde la página (también la del Excel entero, que se revisa e
+# importa en segundo plano: importacion/lectura.py); importa_global (manage.py) no tiene máximo
+_maximo = os.environ.get('INVENTARIO_MAX_FILAS_IMPORTACION', '').strip() or '50000'
+if not (_maximo.isascii() and _maximo.isdigit()) or int(_maximo) < 1:
+    raise RuntimeError('INVENTARIO_MAX_FILAS_IMPORTACION tiene que ser un número entero de filas, 1 o más y sin '
+                       f'puntos: «{_maximo}» no vale (va en el .env de /srv/inventario)')
+INVENTARIO_MAX_FILAS_IMPORTACION = int(_maximo)
 # Cifra las comunidades y claves SNMP de los perfiles de acceso (descubrimiento/cifrado.py). Sin ella no se pueden
 # guardar perfiles, y la aplicación lo dice; la pone actualizar.sh si falta. La copia de la base no la lleva: si se
 # pierde, hay que volver a escribir esas credenciales (el resto del inventario no se pierde)

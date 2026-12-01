@@ -1,0 +1,26 @@
+{% load inventario %}{# «Por renovar con este proveedor» (nucleo/fichas.py, por_renovar) #}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Por renovar con este proveedor <span class="badge bg-orange-lt ms-1">{{ t.n }}</span></h3>
+  </div>
+  <div class="list-group list-group-flush">
+    {% for f in t.filas %}
+      <div class="list-group-item d-flex align-items-center gap-2 py-2">
+        <a href="{{ f.o.get_absolute_url }}" class="text-truncate"><i class="ti {{ f.o.ICONO }} me-1 text-secondary" aria-hidden="true"></i>{{ f.o }}</a>
+        <span class="text-secondary small">{{ f.tipo }}</span>
+        <span class="small text-nowrap {% if f.rojo %}text-danger{% else %}text-secondary{% endif %}">{{ f.detalle }}</span>
+        <span class="ms-auto text-nowrap">{% estado f.o %}</span>
+      </div>
+    {% endfor %}
+    {% if t.mas %}
+      <div class="list-group-item py-2 small text-secondary">y {{ t.mas }} más</div>
+    {% endif %}
+    {% for e in t.enlaces %}
+      <a href="{{ e.url }}" class="list-group-item list-group-item-action py-2 small">{{ e.texto }}</a>
+    {% endfor %}
+  </div>
+  <div class="card-footer small text-secondary">
+    Las caducadas y las que caducan en los días de aviso de Ajustes, sin las que se renuevan solas mientras no
+    caducan (en la lista salen con su marca).
+  </div>
+</div>

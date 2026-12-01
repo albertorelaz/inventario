@@ -4,6 +4,7 @@ from django import forms, template
 from django.utils.html import format_html
 
 from .. import iconos
+from ..acceso import entra_con_ldap as _entra_con_ldap
 from ..fabricantes import fabricante as _fabricante
 from ..ficha import badge_estado, boton_copiar, es_web, html_mac
 from ..ficha import hace as _hace
@@ -72,6 +73,13 @@ def ayuda_ips():
                 'explicacion': explicacion(e, plazos) or otros.get(e, '')} for e in ocupacion.ORDEN]
     return {'estados': estados, 'actividades': [{'simbolo': s, 'color': c, 'texto': t}
                                                 for s, c, t in actividades(plazos).values()]}
+
+
+@register.filter
+def entra_con_ldap(cuenta):
+    """{{ user|entra_con_ldap }}: si la cuenta entra con la contraseña de la red (LDAP), que no se cambia aquí
+    (nucleo.acceso.entra_con_ldap)."""
+    return _entra_con_ldap(cuenta)
 
 
 @register.filter

@@ -34,9 +34,10 @@ from personas.models import Contacto
 from red.models import VRF
 from ubicaciones.models import Sede, TipoUbicacion
 
-from . import copia, sobrescribir
+from . import copia, segundo_plano, sobrescribir
 from . import tests as pruebas
 from .models import Importacion
+from .pruebas import PorLaCola
 from .reglas import ReglaLicencia, ReglaMaquina
 from .sobrescribir import CONFIRMACION
 from .tests_global import IdaYVuelta, columna, cuenta, diferencias, volcado
@@ -160,12 +161,17 @@ class LoQueSeBorra(TestCase):
         self.assertTrue({'maquinas.Maquina', 'ubicaciones.Sede', 'personas.Contacto', 'licencias.Licencia', 'red.VRF',
                          'nucleo.CampoPersonalizado', 'maquinas.Maquina_etiquetas', 'escaner.EstadoSegmento'}
                         <= etiquetas)
+        self.assertTrue({'prestamos.Prestamo', 'prestamos.LineaMovil', 'prestamos.LineaMovil_etiquetas'} <= etiquetas)
         # lo que se queda: las cuentas, los Ajustes, las notas, las importaciones, el historial, lo de serie y lo del
         # escáner que no apunta al inventario
         self.assertFalse(etiquetas & {'auth.User', 'auth.Group', 'nucleo.Ajustes', 'nucleo.Nota',
                                       'importacion.Importacion', 'pghistory.Context', 'nucleo.MaquinaEvent',
-                                      'maquinas.CategoriaMaquina', 'ubicaciones.TipoUbicacion', 'escaner.Aviso'})
-        self.assertEqual((donde, anular), ({}, {}))
+                                      'maquinas.CategoriaMaquina', 'ubicaciones.TipoUbicacion', 'escaner.Aviso',
+                                      'perifericos.TipoPeriferico'})
+        self.assertEqual(donde, {})
+        # los avisos del escáner se quedan, sin su fila de la cola de equipos descubiertos (red-auto)
+        self.assertEqual({m._meta.label: [f.name for f in c] for m, c in anular.items()},
+                         {'escaner.Aviso': ['equipo_descubierto']})
 
     @isolate_apps('importacion')
     def test_lo_que_apunta_al_inventario(self):
@@ -265,6 +271,8 @@ class ConImportaGlobal(ConCopias, TestCase):
         antes = set(eventos.values_list('pk', flat=True))
         salida = self.importa(sobrescribir=True, confirmacion='sobrescribir ')
         self.assertEqual(diferencias(self.esperado, volcado()), [])           # como el Excel, campo a campo
+        from prestamos.models import Prestamo       # c-pre: el mismo Entregado por (la cuenta se queda)
+        self.assertEqual(Prestamo.objects.filter(entregado_por__username='entrega.ejemplo').count(), 1)
         self.assertFalse(Maquina.objects.filter(nombre='SOBRA-01').exists())
         self.assertFalse(Sede.objects.filter(nombre='Sede renombrada aquí').exists())
         # se quedan las cuentas, los Ajustes, el historial y las notas (sin su objeto)
@@ -285,8 +293,13 @@ class ConImportaGlobal(ConCopias, TestCase):
     def test_un_error_no_borra_nada(self):
         self.deriva()
         hay = cuenta()
-        malo = self.cambia(lambda libro: libro['Sobremesa'].cell(2, columna(libro['Sobremesa'], 'Nombre'), ''))
-        with self.assertRaisesMessage(CommandError, 'Todo o nada: 5 filas con errores; la 2 de la hoja «Sobremesa»'):
+        def sin_nombre(libro):
+            hoja = libro['Máquinas']
+            categorias = next(hoja.iter_cols(min_col=columna(hoja, 'Categoría'), max_col=columna(hoja, 'Categoría')))
+            fila = next(c.row for c in categorias if c.value == 'Sobremesa')        # un PC, con su IP y su licencia
+            hoja.cell(fila, columna(hoja, 'Nombre'), '')
+        malo = self.cambia(sin_nombre)
+        with self.assertRaisesRegex(CommandError, r'Todo o nada: 6 filas con errores; la \d+ de la hoja «Máquinas»'):
             self.importa(malo, sobrescribir=True, confirmacion=CONFIRMACION)
         with (mock.patch.object(ReglaLicencia, 'crea', side_effect=ValidationError('No se puede.')),
               self.assertRaisesMessage(CommandError, 'No se ha guardado nada.')):
@@ -398,8 +411,9 @@ class ConImportaGlobal(ConCopias, TestCase):
 
 
 # ------------------------------------------------------------------ en la página de importar
-class EnLaWeb(ConCopias, PruebaWeb):
-    """Un Excel de varias hojas en una instalación con datos (los de nucleo.pruebas.Datos)."""
+class EnLaWeb(ConCopias, PorLaCola, PruebaWeb):
+    """Un Excel de varias hojas en una instalación con datos (los de nucleo.pruebas.Datos). Fusionar y Sobrescribir se
+    revisan y se importan en la cola (PorLaCola e importar())."""
     sube, huella = pruebas.Importar.sube, pruebas.Importar.huella
     LIBRO = {'Sedes': [['Nombre *', 'Dirección postal'], ['Sede central', 'Calle Nueva 1'], ['Sede web', '']],
              'Ubicaciones': [['Sede *', 'Nombre *'], ['Sede web', 'Sala web']],
@@ -420,8 +434,11 @@ class EnLaWeb(ConCopias, PruebaWeb):
         return importacion
 
     def importar(self, importacion, **datos):
-        r = self.client.post(reverse('importacion:importar', args=[importacion.pk]),
-                             {'huella': self.huella(importacion), **datos}, follow=True)
+        """Pulsa Importar y, como se importa en la cola, la atiende y vuelve a la página."""
+        self.client.post(reverse('importacion:importar', args=[importacion.pk]),
+                         {'huella': self.huella(importacion), **datos})
+        segundo_plano.atiende_pendientes()
+        r = self.client.get(importacion.get_absolute_url())
         importacion.refresh_from_db()
         return r
 
@@ -455,6 +472,7 @@ class EnLaWeb(ConCopias, PruebaWeb):
         self.client.force_login(self.admin)
         self.elige(suya, 'sobrescribir')
         self.client.force_login(diario)
+        segundo_plano.atiende_pendientes()      # la revisión que ha pedido el administrador
         with mock.patch.object(sobrescribir, 'Sobrescritura') as simulada:
             pagina = self.abre(suya.get_absolute_url())
             self.assertContains(pagina, 'Este Excel está en «Sobrescribir», y eso solo lo puede revisar e importar un '
@@ -623,7 +641,7 @@ class EnLaWeb(ConCopias, PruebaWeb):
         self.assertTrue(importacion.resultado['usa_vrf'])
 
 
-class FusionarLoQueEntroTalCual(PruebaWeb):
+class FusionarLoQueEntroTalCual(PorLaCola, PruebaWeb):
     """«Altas y cambios» sobre lo exportado de aquí con lo que entró tal cual (importa_global) aunque hoy la web no lo
     dejaría escribir: si la fila no cambia nada, «Ya está» (ni error ni cambio); lo que la web solo corrige al validar
     (un color en mayúsculas, el gris de uno vacío) no es un cambio; si la fila cambia otra cosa, lo que no vale es un
@@ -648,7 +666,7 @@ class FusionarLoQueEntroTalCual(PruebaWeb):
         from . import exportar
         from .plantillas import por_clave
         hojas = [(por_clave('etiquetas'), Etiqueta.objects.all()), (por_clave('segmentos'), Segmento.objects.all()),
-                 (por_clave('categoria-sobremesa'), Maquina.objects.filter(categoria__nombre='Sobremesa'))]
+                 (por_clave('maquinas'), Maquina.objects.filter(categoria__nombre='Sobremesa'))]
         libro = load_workbook(io.BytesIO(exportar.libro(hojas)))
         if cambio:
             cambio(libro)
@@ -675,7 +693,7 @@ class FusionarLoQueEntroTalCual(PruebaWeb):
 
     def test_si_cambia_otra_cosa_lo_que_no_vale_es_un_error(self):
         def cambio(libro):
-            etiquetas, sobremesa = libro['Etiquetas'], libro['Sobremesa']
+            etiquetas, sobremesa = libro['Etiquetas'], libro['Máquinas']
             etiquetas.cell(2, columna(etiquetas, 'Nombre'), 'Informática y sistemas')       # renombrada por su ID
             sobremesa.cell(2, columna(sobremesa, 'Nº de serie'), 'SERIE-NUEVA')
         filas = self.filas(self.revisa(self.libro(cambio)))

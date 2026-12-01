@@ -4,24 +4,25 @@ depende de nada a lo que nombra todo lo demás, para que cada fila encuentre en 
 que nombra:
 
   categorías de máquina y tipos de periférico → campos personalizados (nombran categorías y tipos) → los demás
-  catálogos (fabricantes, modelos, sistemas operativos, etiquetas, proveedores, tipos de ubicación, roles, VRF: sus
+  catálogos (fabricantes, modelos, sistemas operativos, etiquetas, proveedores, tipos de ubicación, VRF: sus
   columnas de campos personalizados ya se conocen) → sedes → ubicaciones → grupos de personas → personas →
-  clústeres → segmentos → máquinas (las de la sección de servidores, con los hipervisores, delante) → periféricos →
-  rangos de IPs → direcciones IP → aplicaciones → licencias → certificados → software → despliegues → asignaciones
-  de licencias → software instalado → puertos abiertos (nombran IPs y aplicaciones) → MACs → accesos → puertos →
-  tabla de MACs de switch → enlaces → resultado de escaneo.
+  clústeres → segmentos → máquinas (una sola hoja: el host va antes que sus virtuales porque así las escribe
+  exporta_global, y el de una fila de más abajo se pone al acabar la hoja) → periféricos → líneas móviles →
+  préstamos → rangos de IPs → direcciones IP → aplicaciones → licencias → certificados → software → despliegues →
+  asignaciones de licencias → software instalado → puertos abiertos (nombran IPs y aplicaciones) → MACs → accesos →
+  puertos → tabla de MACs de switch → enlaces → resultado de escaneo.
 
 Los segmentos van delante de las máquinas: una IP sin máscara de la hoja de una máquina toma la de su segmento al
 crearse (red.DireccionIP.clean), y el segmento puede venir en el mismo fichero; un segmento no nombra ninguna máquina.
 
 Cada capa lleva las claves de sus plantillas (también las de tablas que aún no tienen plantilla,
 DE_MAS_ADELANTE: una clave que no existe no cuenta) o un app.Modelo (todas las plantillas de esa tabla, en el orden
-del menú: las de máquinas, una por categoría, con las de la sección de servidores delante). Una plantilla que no está
+del menú). Una plantilla que no está
 en ninguna capa (una tabla nueva) va al principio si su tabla no apunta a la de ninguna otra plantilla y, si apunta,
-al final. Un enlace opcional a una persona o a un grupo (un responsable) no mueve ninguna hoja: lo que nombra algo
-que crea una hoja de después (el responsable de una sede que es una persona de la hoja de personas) es, en la página
-de importar, un error de su fila; importa_global (y sobrescribir) lo pone al acabar todas las hojas
-(automaticas.ReglaFormulario.al_acabar), así que lo exportado vuelve entero.
+al final. Un enlace opcional a una persona o a un grupo (un responsable) no mueve ninguna hoja: el responsable de una
+sede, una ubicación o un grupo que es una persona de la hoja de personas del mismo fichero (que va detrás) se pone al
+acabar, en la página de importar, en importa_global y al sobrescribir (proceso.Analisis._segundas_pasadas), así que lo
+exportado vuelve entero.
 
 En la importación global en la web, lo de antes de las máquinas (la primera parte, partes()) se guarda hoja a hoja
 al revisarla, y desde las máquinas se revisa todo antes de guardar (proceso.Analisis._revisa_global).
@@ -29,14 +30,14 @@ al revisarla, y desde las máquinas se revisa todo antes de guardar (proceso.Ana
 from django.apps import apps
 
 CAPAS = (
-    # lo que nombran los campos personalizados (uno solo para una categoría de máquina o, cuando tenga plantilla,
-    # para un tipo de periférico), delante de ellos
+    # lo que nombran los campos personalizados (uno solo para una categoría de máquina o para un tipo de
+    # periférico), delante de ellos
     ('Categorías y tipos', ('categorias-de-maquina', 'tipos-de-periferico')),
     ('Campos personalizados', ('campos-personalizados',)),
     # los demás catálogos, detrás de los campos personalizados (así sus columnas ya se conocen al leerlos); las
     # etiquetas, delante de lo que las lleva (los proveedores)
     ('Catálogos', ('fabricantes', 'modelos-de-equipo', 'modelos', 'sistemas-operativos', 'etiquetas', 'proveedores',
-                   'tipos-de-ubicacion', 'roles', 'roles-de-contacto', 'vrf')),
+                   'tipos-de-ubicacion', 'vrf')),
     ('Sedes', ('sedes',)),
     ('Ubicaciones', ('ubicaciones',)),
     ('Grupos de personas', ('grupos-de-personas',)),
@@ -45,6 +46,8 @@ CAPAS = (
     ('Segmentos', ('segmentos',)),
     ('Máquinas', ('maquinas.Maquina',)),
     ('Periféricos', ('perifericos.Periferico',)),
+    ('Líneas móviles', ('lineas-moviles',)),        # nombran su móvil (y su operador, que se crea si falta)
+    ('Préstamos', ('prestamos',)),                  # nombran máquinas, periféricos y personas
     ('Rangos de IPs', ('rangos-de-ips',)),
     ('Direcciones IP', ('direcciones-ip',)),
     ('Aplicaciones', ('aplicaciones',)),
@@ -63,19 +66,20 @@ CAPAS = (
     ('Resultado de escaneo', ('resultado-de-escaneo',)),
 )
 
-# las claves de CAPAS de las plantillas que aún no existen: las de tablas sin plantilla todavía (los tipos de
-# periférico, los modelos, los sistemas operativos y los roles del catálogo). Las demás tienen que ser de una
-# plantilla (lo mira tests_global.OrdenDeLasHojas): una que se renombra se cambia aquí
-DE_MAS_ADELANTE = {'tipos-de-periferico', 'modelos', 'sistemas-operativos', 'roles'}
+# las claves de CAPAS de las plantillas que aún no existen: las de tablas sin plantilla todavía (los modelos del
+# catálogo). Las demás tienen que ser de una plantilla (lo mira tests_global.OrdenDeLasHojas): una que se renombra se
+# cambia aquí
+DE_MAS_ADELANTE = {'modelos'}
 
 # en la importación global en la web (proceso.Analisis._revisa_global), las hojas de las capas de antes de esta (y
 # las de fuera de las capas que van delante) se guardan una a una nada más revisarlas: son lo que nombran las demás,
 # y así cada una encuentra en el inventario lo que crean las anteriores. Desde esta, se revisan todas antes de guardar
-# nada: una tabla con varias hojas (las máquinas, una por categoría; los periféricos) va entera aquí, para que lo que
+# nada: una tabla con varias hojas (las de antes de las máquinas, una por categoría) va entera aquí, para que lo que
 # crea una hoja lo complete otra
 SEGUNDA_PARTE = 'Máquinas'
 # hasta esta hoja, lo que dice qué hojas y qué columnas tiene el fichero (las categorías de máquina, cada una con su
-# hoja, y los campos personalizados, cada uno con su columna): después de guardarla, el fichero se vuelve a leer
+# hoja de antes, y los campos personalizados, cada uno con su columna): después de guardarla, el fichero se vuelve a
+# leer
 DEFINE_LAS_HOJAS = 'campos-personalizados'
 
 
@@ -91,19 +95,13 @@ def definen_las_hojas():
 
 
 def antes_de_los_campos():
-    """Las de definen_las_hojas() de delante de los campos personalizados (las categorías de máquina): sus columnas
+    """Las de definen_las_hojas() de delante de los campos personalizados (las categorías de máquina y los tipos de periférico): sus columnas
     de un campo personalizado que crea el mismo fichero aún no se conocen al leerlas la primera vez. Se apartan (no
     bloquean la hoja) y la hoja se vuelve a leer después de los campos personalizados (proceso.junta)."""
     return [c for c in definen_las_hojas() if c != DEFINE_LAS_HOJAS]
 
 # un enlace opcional a ellas (el responsable de una sede, de una aplicación...) no mueve ninguna hoja
 PERSONAS_Y_GRUPOS = {'personas.Contacto', 'personas.Persona', 'personas.GrupoContactos', 'personas.Grupo'}
-
-
-def _servidores_delante(plantillas):
-    """Las de máquinas: las de la sección de servidores (con los hipervisores) delante, como en el menú las demás."""
-    from maquinas.models import SECCIONES
-    return sorted(plantillas, key=lambda p: p.modelo == 'maquinas.Maquina' and p.seccion != SECCIONES['servidor'])
 
 
 def _apunta(modelo, destinos):
@@ -148,7 +146,7 @@ def partes(lista):
             en = segunda
         for entrada in entradas:
             if '.' in entrada:          # app.Modelo: todas las de esa tabla
-                de_aqui = _servidores_delante([p for p in lista if p.modelo == entrada])
+                de_aqui = [p for p in lista if p.modelo == entrada]
             else:
                 de_aqui = [por_clave[entrada]] if entrada in por_clave else []
             for p in de_aqui:

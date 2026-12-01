@@ -1,0 +1,26 @@
+{# «Si falla» de la ficha de la aplicación (aplicaciones/fichas.py, si_falla): las que dejan de funcionar con ella y a quién afecta #}
+<div class="card mb-3" id="si-falla">
+  <div class="card-header"><h3 class="card-title">Si falla</h3></div>
+  <div class="list-group list-group-flush">
+    <div class="list-group-item d-flex align-items-center gap-2 py-2">
+      <i class="ti ti-apps" aria-hidden="true"></i>
+      <b{% if not t.n %} class="text-secondary"{% endif %}>Dejan de funcionar</b>
+      <span class="badge bg-{% if t.n %}blue{% else %}secondary{% endif %}-lt ms-auto">{{ t.n }}</span>
+    </div>
+    {% if not t.n %}<div class="list-group-item ps-5 py-2 text-secondary">No consta que nada dependa de ella.</div>{% endif %}
+  </div>
+  {% if t.n %}
+    <div class="list-group list-group-flush inv-lista-alta">{% include 'aplicaciones/inc/impacto_filas.html' %}</div>
+  {% endif %}
+  {% include 'aplicaciones/inc/impacto_a_quien.html' %}
+  {% if t.ella_sin_usada_por or t.otras_sin_usada_por or t.cortado %}
+    <div class="list-group list-group-flush">
+      {% if t.ella_sin_usada_por %}<div class="list-group-item py-2 text-secondary"><i class="ti ti-alert-circle me-1" aria-hidden="true"></i>Nadie ha apuntado quién la usa (Usada por).</div>{% endif %}
+      {% if t.otras_sin_usada_por %}<div class="list-group-item py-2 small text-secondary">{{ t.otras_sin_usada_por }} de las que dejan de funcionar no dice{{ t.otras_sin_usada_por|pluralize:"n" }} quién las usa.</div>{% endif %}
+      {% if t.cortado %}<div class="list-group-item py-2 small text-warning">Hay más: se cuentan las {{ t.limite }} más cercanas.</div>{% endif %}
+    </div>
+  {% endif %}
+  <div class="card-footer small text-secondary">
+    Las que la necesitan, directa o indirectamente, sin las retiradas. Afecta a los grupos de su «Usada por» y del de todas ellas; cada persona cuenta una vez, también las de los grupos de dentro.
+  </div>
+</div>

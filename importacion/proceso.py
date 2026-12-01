@@ -11,7 +11,9 @@ Comprobación e importación de un Excel.
 - Desde una lista filtrada (Importacion.fijos), lo que fija la lista va en todas las filas de la hoja de su
   plantilla (reglas.Regla.pon_fijos); en las demás hojas de un Excel, nada.
 - Lo creado en el mismo libro se completa siempre: la fila de una hoja posterior que es lo mismo que una
-  fila nueva de una anterior sale «Completa» y, al importar, se pone en lo que crea aquella (después de crearlo).
+  fila nueva de una anterior sale «Completa» y, al importar, se pone en lo que crea aquella (después de crearlo). En
+  una importación global, el responsable de una sede, una ubicación o un grupo que da de alta la hoja Personas, que va
+  detrás, se pone al acabar (Analisis._segundas_pasadas).
 - importa(): vuelve a comprobar y, si sale lo mismo que se revisó (la «huella» de la revisión: el modo, las cabeceras
   ignoradas, el resultado de cada fila y lo que cambia), crea las filas nuevas y guarda las que cambian, cada una en
   su propio punto de guardado (si una falla, las demás siguen). Si el inventario ha cambiado y ya no sale lo mismo,
@@ -38,6 +40,13 @@ Comprobación e importación de un Excel.
   «Fusionar» es «Altas y cambios» (en importa_global --fusionar, sin_topes); «Sobrescribir» vacía el inventario e
   importa como importa_global en la misma transacción, con la copia cifrada antes de guardar (sobrescribir.py,
   copia.py).
+- En segundo plano (40.7; la cola de tareas): Analisis con segundo_plano lee sin los topes de la petición (de lo que
+  ocupa el fichero, de filas leídas por hoja y de objetos que se miran para encontrar uno por su nombre), pero con el
+  máximo de filas (lectura.comprueba_maximo); importa() lo hace así con las importaciones que están en la cola. Sin
+  espera, si otra importación tiene BLOQUEO, Ocupada en vez de esperar a que acabe. Por dónde va, en avance.py (las
+  fases «Leyendo el fichero», «Revisando», «Guardando»...: cada una con sus filas hechas de total); si lo paran,
+  Parada, y la transacción lo deshace todo. La página y la cola (segundo_plano.py) dicen lo mismo: por qué no se ha
+  importado (por_que_no) y qué hace el botón Importar (que_se_importa).
 """
 import hashlib
 import json
@@ -50,7 +59,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.utils import timezone
 
-from . import lectura
+from . import avance, lectura, referencias
 from .models import Importacion
 from .automaticas import PROPIAS, ReglaFormulario
 from .orden import antes_de_los_campos, definen_las_hojas
@@ -62,6 +71,22 @@ BLOQUEO = 7203101       # pg_advisory_xact_lock: una importación cada vez (dos 
 
 class Cambiada(Exception):
     """Lo que se importaría ya no es lo que se revisó: el inventario ha cambiado entretanto."""
+
+
+class Ocupada(Exception):
+    """Sin espera: otra importación tiene BLOQUEO (importa_global, o una de la página), y no se espera a que acabe."""
+
+
+def bloquea(espera=True):
+    """Toma BLOQUEO hasta el final de la transacción en curso: una importación cada vez. Con espera (lo de siempre),
+    espera a que acabe la que lo tenga; sin ella, si lo tiene otra, Ocupada (quien la llama lo vuelve a intentar)."""
+    with connection.cursor() as cursor:
+        if espera:
+            cursor.execute('SELECT pg_advisory_xact_lock(%s)', [BLOQUEO])
+            return
+        cursor.execute('SELECT pg_try_advisory_xact_lock(%s)', [BLOQUEO])
+        if not cursor.fetchone()[0]:
+            raise Ocupada('Hay otra importación en marcha.')
 
 
 class NoImportada(Exception):
@@ -198,7 +223,8 @@ def lee_al_subir(contenido, plantilla='', usuario=None):
 
 class Analisis:
     def __init__(self, contenido, usuario=None, plantilla='', modo=Importacion.Modo.ALTAS, ignoradas=None,
-                 grande=False, solo=(), fijos=None, guarda=False, sin_topes=False, aparta=False):
+                 grande=False, solo=(), fijos=None, guarda=False, sin_topes=False, aparta=False, segundo_plano=False,
+                 espera=True):
         """solo: las claves de las plantillas cuyas hojas se leen (si no se dice, todas). aparta: las columnas que no
         son de la plantilla de la hoja de las categorías no la bloquean, se apartan (primera_pasada). fijos: lo que
         fija la lista filtrada desde la que se importa, {clave de su plantilla: {campo: texto}} (Importacion.fijos).
@@ -206,16 +232,24 @@ class Analisis:
         guardado (_revisa_global); si no, se deshace al acabar de revisar. Si el Excel trae VRFs y «Usa VRF» está sin
         marcar (marca_vrf), se revisa como si estuviera marcado y, al importar, se marca (importa_global lo hace por su
         cuenta). sin_topes: importa_global --fusionar, como la web pero sin sus topes (de filas, de lo que ocupa el
-        fichero y de objetos que se miran para encontrar uno por su nombre) y todo o nada aunque sea una sola hoja."""
-        self.sin_topes, self.aparta = sin_topes, aparta
+        fichero y de objetos que se miran para encontrar uno por su nombre) y todo o nada aunque sea una sola hoja.
+        segundo_plano: en la cola de tareas, como la web pero sin los topes de la petición (de lo que ocupa el fichero,
+        de filas leídas por hoja y de objetos que se miran) y con el máximo de filas (lectura.comprueba_maximo); todo o
+        nada solo con varias hojas, como en la web. Sin espera, Ocupada si otra importación tiene BLOQUEO."""
+        self.sin_topes, self.aparta, self.segundo_plano, self.espera = sin_topes, aparta, segundo_plano, espera
+        sin_tope = sin_topes or segundo_plano           # de lo que ocupa el fichero
+        self.segundas = []          # lo que se pone al acabar (automaticas.Segunda): el responsable de la hoja Personas
         self.marca_vrf, self.vrf_sin_permiso = ((False, False) if grande
-                                                else marca_vrf(contenido, plantilla, usuario, sin_topes))
+                                                else marca_vrf(contenido, plantilla, usuario, sin_tope))
         with con_vrf(self.marca_vrf, guarda):
             self._analiza(contenido, usuario, plantilla, modo, ignoradas, grande, solo, fijos, guarda)
 
     def _analiza(self, contenido, usuario, plantilla, modo, ignoradas, grande, solo, fijos, guarda):
         from nucleo.ajustes import leidos
-        hojas, self.otras = lectura.lee(contenido, plantilla, grande or self.sin_topes, solo)
+        avance.fase('Leyendo el fichero')
+        hojas, self.otras = lectura.lee(contenido, plantilla, grande or self.sin_topes or self.segundo_plano, solo)
+        if self.segundo_plano:      # sin los topes de la petición, pero con el máximo de filas
+            lectura.comprueba_maximo(hojas)
         if grande and not solo:
             # lo que no se lee se perdería (la hoja de una categoría que aquí no hay, la columna de un campo
             # personalizado que aquí no hay): se dice antes de crear nada
@@ -237,6 +271,7 @@ class Analisis:
         # importación global: un Excel con más de una hoja de plantilla, o importa_global. Todo o nada: con
         # alguna fila con errores no se importa nada y, si algo falla al guardarse, se deshace todo
         self.todo_o_nada = grande or self.sin_topes or (not plantilla and len(hojas) > 1)
+        self.personas_del_libro = referencias.personas_del_libro(hojas) if self.todo_o_nada else {}
         self.hojas = []
         if self.todo_o_nada and not grande:
             self._revisa_global(contenido, _en_orden(hojas), guarda)
@@ -244,11 +279,15 @@ class Analisis:
             self._revisa(_en_orden(hojas))
         if grande:      # lo que se hace al acabar cada hoja, al acabar todas (el host de otra hoja de después)
             _crea(self.hojas, self.resultado)
+        if grande:      # el responsable que da de alta la hoja Personas, que va detrás
+            self._segundas_pasadas(self.resultado)
         self.resultado['existentes'] = self.existentes
 
     def _revisa(self, hojas):
         """Revisa esas hojas (ya en el orden de orden()), una detrás de otra, y las añade a self.hojas."""
         from .valores import clave
+        if hojas:
+            avance.fase('Revisando', sum(len(h.filas) for h in hojas))
         for hoja in hojas:
             modelo = hoja.plantilla.modelo
             # las escritas a mano (reglas.REGLAS), las automáticas con regla propia (automaticas.PROPIAS) y las demás
@@ -269,6 +308,7 @@ class Analisis:
             # si a la hoja le falta una columna obligatoria (hoja.faltan), solo dan error sus filas nuevas
             filas = []
             for f in hoja.filas:
+                avance.fila(hoja.titulo)
                 filas.append(regla.revisa(hoja, f))
                 if self.grande:
                     self._guarda(regla, filas[-1])
@@ -298,8 +338,7 @@ class Analisis:
         try:
             with transaction.atomic():
                 if not guarda:      # lo que se guarda y se deshace no choca con una importación a la vez
-                    with connection.cursor() as cursor:
-                        cursor.execute('SELECT pg_advisory_xact_lock(%s)', [BLOQUEO])
+                    bloquea(self.espera)
                 definen = definen_las_hojas()
                 antes = [h for h in hojas if h.plantilla.clave in definen]
                 # las de las categorías con columnas apartadas: clave -> (revisada, su resumen, lo que vio de lo
@@ -319,9 +358,13 @@ class Analisis:
                 if antes:
                     # las demás (y las de las categorías con columnas apartadas), otra vez leídas: con las plantillas
                     # de lo que se acaba de guardar
-                    hojas, self.otras = lectura.lee(contenido, '', self.sin_topes,
+                    avance.fase('Leyendo el resto del fichero')
+                    hojas, self.otras = lectura.lee(contenido, '', self.sin_topes or self.segundo_plano,
                                                     [c for c in orden() if c not in definen or c in primeras])
+                    if self.segundo_plano:      # con las hojas de las categorías nuevas
+                        lectura.comprueba_maximo([*antes, *hojas])
                     hojas = _en_orden(hojas)
+                    self.personas_del_libro = referencias.personas_del_libro(hojas)
                 primera = {p.clave for p in partes(todas())[0]}
                 while hojas and hojas[0].plantilla.clave in primera:
                     otra_vez = primeras.get(hojas[0].plantilla.clave)
@@ -336,6 +379,8 @@ class Analisis:
                         junta(*otra_vez[:2], self.hojas.pop(), resultado['hojas'].pop())
                         _suma(resultado)
                     hojas = hojas[1:]
+                # las personas ya están guardadas: el responsable que da de alta la hoja Personas, en lo de antes
+                self._segundas_pasadas(resultado)
                 self._revisa(hojas)
                 if not guarda:
                     transaction.set_rollback(True)
@@ -409,18 +454,105 @@ class Analisis:
     @property
     def que_se_importa(self):
         """Lo que hace el botón Importar: «3 filas nuevas, 2 cambios y 1 que completa lo nuevo»."""
-        partes = []
-        if self.nuevas:
-            partes.append(f'{self.nuevas} fila{"s" if self.nuevas != 1 else ""} nueva{"s" if self.nuevas != 1 else ""}')
-        if self.cambian:
-            partes.append(f'{self.cambian} cambio{"s" if self.cambian != 1 else ""}')
-        if self.completan:
-            partes.append(f'{self.completan} que completa{"n" if self.completan != 1 else ""} lo nuevo')
-        return ', '.join(partes[:-1]) + (' y ' if len(partes) > 1 else '') + partes[-1] if partes else ''
+        return que_se_importa(self.nuevas, self.cambian, self.completan)
 
     @property
     def errores(self):
         return self.total('error')
+
+    def _segundas_pasadas(self, resultado):
+        """Lo creado en el mismo libro se completa siempre: el responsable de una sede, de
+        una ubicación o de un grupo (de las hojas que van antes que Personas) que da de alta la hoja Personas de este
+        mismo fichero se pone al acabar, cuando ya está guardada (automaticas.Segunda): en la importación global en la
+        web (y Fusionar), al acabar la primera parte (_revisa_global; en la revisión, dentro de lo que se deshace), y
+        en importa_global y Sobrescribir, al acabar todas las hojas. Se busca como al revisar (referencias.persona) y
+        se pone en lo que creó su fila o en lo que cambia, con save(): en el historial, un cambio de la misma
+        importación. Si no está (su fila tiene errores o no la crea), es un error de la fila que la nombra, en ella y
+        en el resultado de su hoja: así, todo o nada, no se importa nada."""
+        from personas import busqueda
+        segundas, self.segundas = self.segundas, []
+        for s in segundas:
+            r = s.fila
+            objeto = r.creada if r.estado == 'nueva' else r.existente if r.estado == 'cambia' else None
+            if objeto is None or isinstance(objeto, Exception):
+                continue        # no se ha creado ni cambiado (su error ya lo dice)
+            titulo = s.regla.columnas[s.campo].titulo if s.campo in s.regla.columnas else s.campo
+            try:
+                persona = referencias.persona(s.texto)
+                retirados = getattr(type(persona), 'RETIRADOS', None)
+                if (not self.grande and retirados is not None
+                        and type(persona)._default_manager.filter(retirados, pk=persona.pk).exists()):
+                    # como su formulario (FormularioBase._sin_retirados): quien ya no está no se ofrece para lo nuevo
+                    # (la persona es nueva en este fichero: no es la que ya tenía), en la web y al fusionar.
+                    # importa_global y Sobrescribir (grande) lo cargan tal cual
+                    como = getattr(type(persona), 'RETIRADO_COMO', 'está retirada')
+                    raise ValueError(f'Esa opción no se puede elegir: {como} o no existe.')
+                with transaction.atomic():
+                    objeto = type(objeto)._default_manager.get(pk=objeto.pk)
+                    setattr(objeto, s.campo, persona)
+                    objeto.save(update_fields=[s.campo])
+                continue
+            except busqueda.NoEncontrada:
+                motivo = (f'{titulo}: no se ha creado «{s.texto}» (la fila {s.donde.fila} de la hoja '
+                          f'«{s.donde.hoja}»: mira su fila).')
+            except busqueda.Ambigua as e:
+                motivo = f'{titulo}: {e}.'
+            except Exception as e:      # noqa: BLE001
+                motivo = f'{titulo}: {mensaje(e)}'
+            r.errores.append(motivo)
+            r.estado, r.cambios = 'error', []
+            resumen = next((h for h in reversed(resultado['hojas']) if h['hoja'] == r.hoja), None)
+            if resumen is not None:
+                for que in ('creadas', 'cambiadas'):
+                    quedan = [x for x in resumen[que] if x['fila'] != r.numero]
+                    resultado[que] -= len(resumen[que]) - len(quedan)
+                    resumen[que] = quedan
+                resumen['errores'].append({'fila': r.numero, 'texto': r.texto, 'motivo': motivo})
+            resultado['errores'] += 1
+
+
+def que_se_importa(nuevas, cambian, completan):
+    """El texto del botón Importar: «3 filas nuevas, 2 cambios y 1 que completa lo nuevo» ('' si no hay nada). Lo usan
+    la revisión al momento (Analisis.que_se_importa) y la guardada (guardada.py)."""
+    partes = []
+    if nuevas:
+        partes.append(f'{nuevas} fila{"s" if nuevas != 1 else ""} nueva{"s" if nuevas != 1 else ""}')
+    if cambian:
+        partes.append(f'{cambian} cambio{"s" if cambian != 1 else ""}')
+    if completan:
+        partes.append(f'{completan} que completa{"n" if completan != 1 else ""} lo nuevo')
+    return ', '.join(partes[:-1]) + (' y ' if len(partes) > 1 else '') + partes[-1] if partes else ''
+
+
+def por_que_no(error):
+    """Por qué no se ha importado, para quien importa (el mismo texto en la página y en la tarea de la cola): error es
+    lo que ha lanzado importa() (SinCopia, Cambiada, FicheroInvalido, NoImportada o PermissionDenied) o None, lo que
+    devuelve si ya estaba importada o descartada."""
+    from .copia import SinCopia
+    if error is None:
+        return 'Este fichero ya se importó o se descartó.'
+    if isinstance(error, SinCopia):
+        return (f'No se ha podido hacer la copia cifrada de antes de sobrescribir ({error}): no se ha borrado ni '
+                'importado nada.')
+    if isinstance(error, Cambiada):
+        return ('El inventario ha cambiado desde que revisaste este fichero y ya no sale lo mismo: revísalo otra vez '
+                'antes de importar. No se ha importado nada.')
+    if isinstance(error, PermissionDenied):
+        return f'{str(error) or "No tienes permiso para importarlo."} No se ha importado nada.'
+    return f'{error} No se ha importado nada.'
+
+
+def choca(error):
+    """¿Es un choque con otro proceso que cambia las mismas filas a la vez (el escáner, por ejemplo): un interbloqueo
+    o un candado que no llega (DeadlockDetected, LockNotAvailable)? PostgreSQL deshace la transacción, y se puede
+    volver a intentar. Mira también lo que lo causó (Django envuelve el error de psycopg)."""
+    vistos = set()
+    while error is not None and id(error) not in vistos:
+        vistos.add(id(error))
+        if getattr(error, 'sqlstate', None) in ('40P01', '55P03'):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
 
 
 def primera_pasada(contenido, usuario=None):
@@ -478,22 +610,27 @@ def _en_orden(hojas):
 
 
 def analiza(contenido, usuario=None, plantilla='', modo=Importacion.Modo.ALTAS, ignoradas=None, fijos=None,
-            guarda=False):
+            guarda=False, segundo_plano=False, espera=True):
     """Analisis, pero un fallo inesperado (un Excel raro que openpyxl o una conversión no esperaban) sale como
     FicheroInvalido: la página lo explica y deja descartar el fichero, en vez de dar un error 500. Con plantilla, el
     fichero es un CSV de esa plantilla. En «Sobrescribir», la de sobrescribir.py (vacía el inventario e importa como en
-    una instalación nueva; en la revisión, lo deshace)."""
+    una instalación nueva; en la revisión, lo deshace). segundo_plano y espera, los de Analisis: Ocupada (y Parada, si
+    lo paran: avance.py) no son un fallo del fichero, y salen tal cual; en segundo plano, un choque con otro proceso
+    (choca()), tampoco."""
     try:
         if modo == Importacion.Modo.SOBRESCRIBIR:
             from .sobrescribir import Sobrescritura
-            return Sobrescritura(contenido, usuario, guarda)
-        return Analisis(contenido, usuario, plantilla, modo, ignoradas, fijos=fijos, guarda=guarda)
-    except lectura.FicheroInvalido:
+            return Sobrescritura(contenido, usuario, guarda, segundo_plano=segundo_plano, espera=espera)
+        return Analisis(contenido, usuario, plantilla, modo, ignoradas, fijos=fijos, guarda=guarda,
+                        segundo_plano=segundo_plano, espera=espera)
+    except (lectura.FicheroInvalido, Ocupada):
         raise
     except NoImportada as e:        # al sobrescribir: lo que no se leería (se perdería)
         raise lectura.FicheroInvalido(f'{e} Para sobrescribir no puede quedar nada sin leer: corrige el fichero (o '
                                       'elige «Fusionar»).') from None
     except Exception as e:      # noqa: BLE001
+        if segundo_plano and choca(e):      # no es del fichero: la cola lo vuelve a intentar (segundo_plano.py)
+            raise
         log.exception('No se puede comprobar un Excel subido')
         raise lectura.FicheroInvalido(f'No se puede comprobar el Excel: {mensaje(e)}') from None
 
@@ -505,20 +642,21 @@ def guarda(analisis):
     analisis.sin_errores()
 
 
-def importa(importacion, usuario=None, huella=None):
+def importa(importacion, usuario=None, huella=None, espera=True):
     """Crea las filas nuevas del Excel de una importación (y guarda las que cambian, en «Altas y cambios») y la marca
     como hecha. Devuelve el resultado, o None si ya estaba importada o descartada (la fila queda bloqueada mientras
     tanto: dos clics seguidos no importan dos veces). Con huella (la de la revisión que vio el usuario), lanza
     Cambiada si ahora no sale lo mismo; si es todo o nada y no se puede, NoImportada (y no queda nada).
     «Sobrescribir» (sobrescribir.py): solo un superusuario (si no, PermissionDenied); el inventario se vacía y se
     importa el Excel en esta misma transacción y, antes de guardar, se hace la copia cifrada de la base (copia.py: si
-    no se puede, SinCopia y no se guarda nada); el resultado lleva lo borrado y la copia."""
+    no se puede, SinCopia y no se guarda nada); el resultado lleva lo borrado y la copia. Una importación en la cola de
+    tareas (en_segundo_plano) se lee como en ella (Analisis con segundo_plano). Sin espera, si otra importación tiene
+    BLOQUEO, Ocupada (y no se hace nada)."""
     sobrescribe = importacion.modo == Importacion.Modo.SOBRESCRIBIR
     if sobrescribe and usuario is not None and not usuario.is_superuser:
         raise PermissionDenied('Sobrescribir el inventario solo lo puede hacer un administrador.')
     with transaction.atomic():
-        with connection.cursor() as cursor:
-            cursor.execute('SELECT pg_advisory_xact_lock(%s)', [BLOQUEO])
+        bloquea(espera)
         importacion = Importacion.objects.select_for_update().get(pk=importacion.pk)
         if importacion.estado != Importacion.Estado.COMPROBADA:
             return None
@@ -527,7 +665,8 @@ def importa(importacion, usuario=None, huella=None):
         motivo = f'{"Sobrescribir" if sobrescribe else "Importación"} ({importacion.fichero})'
         with pghistory.context(motivo=motivo, importacion=importacion.pk):
             analisis = analiza(bytes(importacion.contenido), usuario, importacion.plantilla, importacion.modo,
-                               importacion.ignoradas, importacion.fijos, guarda=True)
+                               importacion.ignoradas, importacion.fijos, guarda=True,
+                               segundo_plano=importacion.en_segundo_plano, espera=espera)
             if huella is not None and analisis.huella() != huella:
                 raise Cambiada
             _crea(analisis.hojas, analisis.resultado)
@@ -535,8 +674,10 @@ def importa(importacion, usuario=None, huella=None):
         resultado = analisis.resultado
         if sobrescribe:
             # la copia de lo que se sobrescribe, ya sabiendo que el Excel se puede importar: pg_dump copia lo que está
-            # guardado (lo de esta transacción aún no lo está). Si no se puede, no se guarda nada
+            # guardado (lo de esta transacción aún no lo está). Si no se puede, no se guarda nada. Mientras se hace no
+            # se para: si acaba, la importación sigue hasta el final
             from .copia import haz
+            avance.fase('Haciendo la copia cifrada')
             resultado['copia'] = str(haz())
         if analisis.marca_vrf:
             resultado['usa_vrf'] = True         # se ha marcado «Usa VRF» en Ajustes: el fichero traía VRFs
@@ -547,6 +688,7 @@ def importa(importacion, usuario=None, huella=None):
         importacion.entidad = Importacion.entidad_de(h.plantilla.clave for h in analisis.hojas)
         importacion.es_global = analisis.todo_o_nada
         importacion.contenido = b''         # el fichero lleva datos personales: no se guarda más de lo necesario
+        importacion.revision, importacion.errores_excel = {}, b''      # lo que salió de revisarlo, también
         importacion.save()
     return resultado
 
@@ -563,10 +705,16 @@ def _crea_fila(regla, f):
     f.tareas = regla.al_final[antes:]
 
 
+# las filas que _crea() guarda (las de las fases «Guardando» del avance)
+SE_GUARDAN = ('nueva', 'cambia', 'completa')
+
+
 def _crea(hojas, resultado):
     """Crea las filas nuevas de esas hojas que no se han creado ya (importa_global las crea al revisarlas) y guarda
     las que cambian, cada una en su propio punto de guardado, y apunta en el resultado qué se creó, qué cambió (con
     lo que cambió) y qué no. Las ya guardadas (HojaRevisada.hecha) no se vuelven a guardar."""
+    if por_guardar := sum(f.estado in SE_GUARDAN for h in hojas if not h.hecha for f in h.filas):
+        avance.fase('Guardando', por_guardar)
     for h in hojas:
         if h.hecha:
             continue
@@ -576,6 +724,8 @@ def _crea(hojas, resultado):
         # lo que la fila solo añade a lo que ya está (Columna.solo_anade), si la regla lo tiene
         completa = getattr(h.regla, 'completa', None)
         for f in h.filas:
+            if f.estado in SE_GUARDAN:
+                avance.fila(h.titulo)
             if f.estado == 'error':
                 resumen['errores'].append({'fila': f.numero, 'texto': f.texto, 'motivo': ' '.join(f.errores)})
             if f.estado in ('cambia', 'completa'):

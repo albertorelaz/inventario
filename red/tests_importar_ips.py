@@ -139,7 +139,8 @@ class ConflictoSeIgnora(ConImportar):
 
 
 class MaquinaDelMismoExcel(ConImportar):
-    PORTATIL = ['Nombre *', 'MAC', 'IP']
+    # la hoja única de máquinas, con la categoría en su columna
+    PORTATIL = ['Nombre *', 'Categoría', 'MACs', 'IP principal']
 
     def test_la_hoja_va_despues_de_todas_las_de_maquinas(self):
         claves = orden()
@@ -151,9 +152,9 @@ class MaquinaDelMismoExcel(ConImportar):
         # la hoja de IPs va primero en el fichero: se lee después de todas formas
         importacion, analisis = self.comprueba({
             'Direcciones IP': [['Dirección *', 'Máquina'], ['10.20.0.152', 'portatil-nuevo-01']],
-            'Portátil': [self.PORTATIL, ['PORTATIL-NUEVO-01', '', '']],
+            'Máquinas': [self.PORTATIL, ['PORTATIL-NUEVO-01', 'Portátil', '', '']],
         })
-        self.assertEqual([h.titulo for h in analisis.hojas], ['Portátil', 'Direcciones IP'])
+        self.assertEqual([h.titulo for h in analisis.hojas], ['Máquinas', 'Direcciones IP'])
         fila, = self.filas(analisis)
         self.assertEqual((fila.estado, fila.errores), ('nueva', []))
         self.assertEqual(self.importa(importacion)['creadas'], 2)
@@ -162,8 +163,8 @@ class MaquinaDelMismoExcel(ConImportar):
 
     def test_principal_gana_la_hoja_de_ips(self):
         importacion, analisis = self.comprueba({
-            'Portátil': [self.PORTATIL, ['PORTATIL-NUEVO-01', '02:00:00:00:a1:01', '10.20.0.150'],
-                         ['PORTATIL-NUEVO-02', '', '']],
+            'Máquinas': [self.PORTATIL, ['PORTATIL-NUEVO-01', 'Portátil', '02:00:00:00:a1:01', '10.20.0.150'],
+                         ['PORTATIL-NUEVO-02', 'Portátil', '', '']],
             'Direcciones IP': [['Dirección *', 'Máquina', 'Principal'],
                                ['10.20.0.151', 'PORTATIL-NUEVO-01', 'Sí'],
                                ['10.20.0.153', 'PORTATIL-NUEVO-02', 'Sí'],      # su hoja no le pone IP: sin aviso
@@ -187,7 +188,7 @@ class MaquinaDelMismoExcel(ConImportar):
     def test_la_misma_ip_principal_no_avisa(self):
         # la IP que pone la hoja de la máquina, repetida en la de IPs: es la misma fila dos veces (error, como hoy)
         _, analisis = self.comprueba({
-            'Portátil': [self.PORTATIL, ['PORTATIL-NUEVO-01', '', '10.20.0.150']],
+            'Máquinas': [self.PORTATIL, ['PORTATIL-NUEVO-01', 'Portátil', '', '10.20.0.150']],
             'Direcciones IP': [['Dirección *', 'Máquina', 'Principal'], ['10.20.0.150', 'PORTATIL-NUEVO-01', 'Sí']],
         })
         fila, = self.filas(analisis)

@@ -1,0 +1,15 @@
+{% load inventario %}{# «Dónde está» de la ficha de una ubicación (ubicaciones/fichas.py, donde_esta) #}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Dónde está</h3></div>
+  <div class="list-group list-group-flush">
+    {% if t.ver_sede %}
+      <a href="{{ t.sede.get_absolute_url }}" class="list-group-item list-group-item-action d-flex align-items-center gap-2 py-2"><i class="ti ti-building" aria-hidden="true"></i>{{ t.sede }} {% if t.sede.estado != 'activa' %}{% estado t.sede %}{% endif %}</a>
+    {% else %}
+      <div class="list-group-item d-flex align-items-center gap-2 py-2"><i class="ti ti-building" aria-hidden="true"></i>{{ t.sede }}</div>
+    {% endif %}
+    {% for a in t.arriba %}
+      <a href="{{ a.u.get_absolute_url }}" class="list-group-item list-group-item-action d-flex align-items-center gap-2 py-2" style="padding-left: calc(1rem + {{ a.nivel }} * 1.25rem)">{% icono_de a.u %}{{ a.u.nombre }} {% if a.u.estado != 'activa' %}{% estado a.u %}{% endif %}</a>
+    {% endfor %}
+    <div class="list-group-item d-flex align-items-center gap-2 py-2 active" style="padding-left: calc(1rem + {{ t.nivel }} * 1.25rem)" aria-current="true">{% icono_de object %}<b>{{ object.nombre }}</b></div>
+  </div>
+</div>

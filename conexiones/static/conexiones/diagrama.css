@@ -1,0 +1,101 @@
+/* Diagrama de la red (conexiones/diagrama.py): lo que no traen los diagramas de inventario.css (.inv-diagrama,
+   .inv-grafo, .inv-caja, .inv-fondo, .inv-nombre, .inv-detalle, .inv-leyenda-diagrama, .inv-ley, .inv-muestra), con
+   las variables de Tabler para que valga en el tema oscuro */
+
+/* los recuadros de las ubicaciones: uno dentro de otro, cada nivel un poco más marcado; su nombre y su ruta, con un
+   halo del fondo, encima de los cables que entran */
+.inv-red-svg .inv-recuadro { fill: color-mix(in srgb, var(--tblr-primary) 3%, transparent);
+  stroke: var(--tblr-border-color); stroke-width: 1.25; }
+.inv-red-svg .inv-recuadro.inv-nivel-1 { fill: color-mix(in srgb, var(--tblr-primary) 5%, transparent); }
+.inv-red-svg .inv-recuadro.inv-nivel-2,
+.inv-red-svg .inv-recuadro.inv-nivel-3 { fill: color-mix(in srgb, var(--tblr-primary) 7%, transparent); }
+.inv-red-svg .inv-recuadro.inv-sin-ubicacion { fill: transparent; stroke-dasharray: 6 4; }
+.inv-red-svg .inv-recuadro-texto text { paint-order: stroke; stroke: var(--tblr-bg-surface); stroke-width: 3px;
+  stroke-linejoin: round; }
+.inv-red-svg .inv-recuadro-nombre { font-size: 13px; font-weight: 600; fill: var(--tblr-body-color); }
+.inv-red-svg .inv-recuadro-ruta { font-size: 11px; fill: var(--tblr-secondary); }
+.inv-red-svg .inv-recuadro-enlace:hover .inv-recuadro-nombre { text-decoration: underline; }
+.inv-red-svg .inv-racimo { fill: none; stroke: var(--tblr-border-color); stroke-dasharray: 2 3; }
+
+/* los cables: el grosor, por su velocidad; el color y el trazo, por su medio */
+.inv-red-svg .inv-cable { fill: none; stroke: var(--tblr-secondary); stroke-opacity: .8; stroke-width: 2; }
+.inv-red-svg .inv-v-nd { stroke-width: 1.25; stroke-opacity: .55; }
+.inv-red-svg .inv-v-lenta { stroke-width: 1.25; }
+.inv-red-svg .inv-v-1g { stroke-width: 2; }
+.inv-red-svg .inv-v-10g { stroke-width: 3.5; }
+.inv-red-svg .inv-v-40g { stroke-width: 5.5; }
+.inv-red-svg .inv-m-fibra .inv-cable, .inv-red-svg .inv-cable.inv-m-fibra { stroke: var(--tblr-blue); }
+.inv-red-svg .inv-m-inalambrica .inv-cable, .inv-red-svg .inv-cable.inv-m-inalambrica { stroke-dasharray: 7 5; }
+.inv-red-svg .inv-m-virtual .inv-cable, .inv-red-svg .inv-cable.inv-m-virtual { stroke-dasharray: 1 4; stroke-linecap: round; }
+.inv-red-svg .inv-v-nd .inv-cable { stroke-width: 1.25; stroke-opacity: .55; }
+.inv-red-svg .inv-v-lenta .inv-cable { stroke-width: 1.25; }
+.inv-red-svg .inv-v-1g .inv-cable { stroke-width: 2; }
+.inv-red-svg .inv-v-10g .inv-cable { stroke-width: 3.5; }
+.inv-red-svg .inv-v-40g .inv-cable { stroke-width: 5.5; }
+/* un uplink a 100 Mb/s o menos, en rojo y más grueso; con un puerto caído, tenue */
+.inv-red-svg .inv-lento .inv-cable { stroke: var(--tblr-danger); stroke-width: 4; stroke-opacity: 1; }
+.inv-red-svg .inv-caido .inv-cable { stroke-opacity: .3; }
+/* por donde se pincha un cable: un trazo ancho y transparente encima */
+.inv-red-svg .inv-toque { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; }
+.inv-red-svg a.inv-red-enlace:hover .inv-cable, .inv-red-svg a.inv-red-enlace:focus-visible .inv-cable {
+  stroke: var(--tblr-primary); stroke-opacity: 1; }
+.inv-red-svg a.inv-red-enlace:focus { outline: none; }
+
+/* las etiquetas: los puertos junto a cada punta y la velocidad en la mitad, con un halo del fondo para leerlas
+   encima de los cables */
+.inv-red-svg .inv-red-p > text, .inv-red-svg .inv-red-vel { paint-order: stroke; stroke: var(--tblr-bg-surface);
+  stroke-width: 3px; stroke-linejoin: round; text-anchor: middle; }
+.inv-red-svg .inv-red-p > text { font-size: 10px; fill: var(--tblr-secondary); }
+.inv-red-svg .inv-red-vel { font-size: 10.5px; font-weight: 600; fill: var(--tblr-body-color); }
+.inv-red-svg .inv-lento .inv-red-vel { fill: var(--tblr-danger); }
+.inv-red-svg text.inv-inicio { text-anchor: start; }
+.inv-red-svg text.inv-fin { text-anchor: end; }
+.inv-red-svg a.inv-red-p:hover > text { fill: var(--tblr-primary); text-decoration: underline; }
+
+/* los de otra sede (el otro extremo de un enlace entre sedes), atenuados */
+.inv-red-svg .inv-fuera { opacity: .5; }
+.inv-red-svg .inv-fuera .inv-fondo { stroke-dasharray: 4 3; }
+.inv-muestra-fuera { background: var(--tblr-secondary); opacity: .45; }
+
+.inv-red-lista > summary { border-top: 1px solid var(--tblr-border-color); }
+/* en la lista, la fila de un uplink lento, teñida de rojo (también en el tema oscuro) */
+.inv-fila-lenta { --tblr-table-bg-type: color-mix(in srgb, var(--tblr-danger) 12%, transparent); }
+
+/* los botones de acercar y alejar y el buscador, encima del dibujo (los enseña diagrama.js) */
+.inv-red-herramientas { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: .75rem; }
+.inv-red-herramientas[hidden] { display: none; }
+.inv-red-escala { min-width: 3.5em; font-variant-numeric: tabular-nums; }
+.inv-red-buscar { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; margin-left: auto;
+  min-width: min(100%, 16rem); }
+.inv-red-buscar .input-icon { flex: 1 1 14rem; }
+
+/* arrastrar el fondo desplaza el dibujo; desde un enlace, no */
+.inv-diagrama.inv-arrastrable { cursor: grab; }
+.inv-diagrama.inv-arrastrando { cursor: grabbing; user-select: none; }
+.inv-diagrama.inv-arrastrable a { cursor: pointer; }
+
+/* al pasar por una caja: lo que no está unido a ella, atenuado */
+.inv-red-svg.inv-resaltando .inv-red-nodo:not(.inv-vecino),
+.inv-red-svg.inv-resaltando .inv-red-enlace:not(.inv-vecino),
+.inv-red-svg.inv-resaltando .inv-red-p:not(.inv-vecino) { opacity: .15; }
+.inv-red-svg .inv-red-nodo, .inv-red-svg .inv-red-enlace, .inv-red-svg .inv-red-p { transition: opacity .15s; }
+.inv-red-svg.inv-resaltando .inv-red-enlace.inv-vecino .inv-cable { stroke-opacity: 1; }
+
+/* la caja que se ha buscado, marcada un momento */
+@keyframes inv-encontrada { 0%, 60% { stroke: var(--tblr-warning); stroke-width: 6; } 100% { stroke-width: 1.5; } }
+.inv-red-svg .inv-encontrada .inv-fondo { animation: inv-encontrada 2.4s ease-out; }
+.inv-red-svg g.inv-red-nodo:focus { outline: none; }
+.inv-red-svg g.inv-red-nodo:focus-visible .inv-fondo { stroke: var(--tblr-primary); stroke-width: 3; }
+@media (prefers-reduced-motion: reduce) {
+  .inv-red-svg .inv-red-nodo, .inv-red-svg .inv-red-enlace, .inv-red-svg .inv-red-p { transition: none; }
+  .inv-red-svg .inv-encontrada .inv-fondo { animation: none; stroke: var(--tblr-warning); stroke-width: 4; }
+}
+
+/* al imprimir: el dibujo entero, al ancho de la página (el viewBox no cambia), sin los botones ni el buscador */
+@media print {
+  .inv-red-herramientas, #diagrama-vivo > .text-secondary.small { display: none !important; }
+  .inv-diagrama.inv-red { overflow: visible; max-height: none; margin: 0; padding: 0; }
+  .inv-diagrama.inv-red > .inv-red-svg { width: 100% !important; height: auto !important; }
+  .inv-red-svg .inv-red-nodo, .inv-red-svg .inv-red-enlace, .inv-red-svg .inv-red-p { opacity: 1 !important; }
+  .inv-red-svg .inv-fuera { opacity: .5 !important; }
+}

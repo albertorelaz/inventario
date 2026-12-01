@@ -13,8 +13,9 @@ Encontrar a una persona, como en las plantillas.
   externas del mismo proveedor) o el correo, y una fila con su propio login es otra persona aunque comparta los demás.
   En importa_global, solo por su clave: cada fila vuelve a entrar como la que es.
 
-La plantilla Personas usa identifica(); las columnas de las demás plantillas que nombran a una persona, más adelante,
-busca().
+La plantilla Personas usa identifica(); las columnas de las demás plantillas que nombran a una persona, busca() a
+través de importacion.referencias.persona (que antes mira su clave y después, «clave · nombre» y, sin login, su
+nombre).
 """
 from django.db.models import Value
 from django.db.models.functions import Lower

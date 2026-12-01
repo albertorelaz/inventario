@@ -58,8 +58,8 @@ class ColumnaID(tests_cambios.Cambios):
     def test_en_las_exportaciones_y_las_plantillas(self):
         cabecera, fila = self.exporta_sedes()
         self.assertEqual((cabecera[:2], fila[0]), (['ID', 'Nombre *'], texto_id(self.d.sede, instalacion())))
-        r = self.abre(reverse('perifericos:periferico_exportar') + '?tipo=monitor&formato=xlsx')
-        hoja = load_workbook(io.BytesIO(r.content))['Monitores']
+        r = self.abre(reverse('perifericos:periferico_exportar') + f'?tipo={self.d.tipo_monitor.pk}&formato=xlsx')
+        hoja = load_workbook(io.BytesIO(r.content))['Periféricos']
         self.assertEqual((hoja['A1'].value, hoja['A2'].value), ('ID', texto_id(self.d.monitor, instalacion())))
         # la plantilla la lleva vacía, también la de todas las plantillas y su Léeme
         hoja = load_workbook(io.BytesIO(self.abre(reverse('importacion:plantilla', args=['sedes'])).content))['Sedes']
@@ -172,15 +172,15 @@ class EnLasReglasEscritas(tests_cambios.Cambios):
     por su clave; las que no (aplicaciones), el motor la da igual por la del ID."""
 
     def test_un_periferico_con_otro_numero_de_inventario(self):
-        r = self.abre(reverse('perifericos:periferico_exportar') + '?tipo=monitor&formato=xlsx')
+        r = self.abre(reverse('perifericos:periferico_exportar') + f'?tipo={self.d.tipo_monitor.pk}&formato=xlsx')
         libro = load_workbook(io.BytesIO(r.content))
-        hoja = libro['Monitores']
+        hoja = libro['Periféricos']
         columna = next(c.column for c in hoja[1] if c.value == 'Nº de inventario')
         hoja.cell(2, columna, 'MON-0002')
         salida = io.BytesIO()
         libro.save(salida)
         importacion, analisis = self.sube_libro(salida.getvalue())
-        fila, = self.filas(analisis, 'Monitores')
+        fila, = self.filas(analisis, 'Periféricos')
         self.assertEqual((fila.estado, fila.existente, fila.por), ('cambia', self.d.monitor, 'el mismo ID'))
         self.assertEqual(self.cambios(fila), ['Nº de inventario: MON-0001 → MON-0002'])
         self.importa(importacion)

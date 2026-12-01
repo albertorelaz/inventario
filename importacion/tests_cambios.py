@@ -22,14 +22,16 @@ from nucleo.pruebas import PruebaWeb
 from perifericos.models import Periferico
 from ubicaciones.models import Sede, TipoUbicacion
 
-from . import proceso
+from . import proceso, segundo_plano
 from .models import Importacion
+from .pruebas import PorLaCola
 from .tests import excel_con
 from .vistas import TIPO_XLSX
 
 
-class Cambios(PruebaWeb):
-    """Ayudas: subir un Excel o un CSV en un modo, revisarlo e importarlo."""
+class Cambios(PorLaCola, PruebaWeb):
+    """Ayudas: subir un Excel o un CSV en un modo, revisarlo e importarlo (lo que va a la cola, por ella: un Excel de
+    varias hojas en «Altas y cambios»)."""
 
     def sube(self, hojas=None, csv_=None, plantilla='', cambios=True, nombre=None):
         if hojas is not None:
@@ -57,6 +59,7 @@ class Cambios(PruebaWeb):
         huella = self.abre(importacion.get_absolute_url()).context['huella']
         r = self.client.post(reverse('importacion:importar', args=[importacion.pk]), {'huella': huella})
         self.assertRedirects(r, importacion.get_absolute_url())
+        segundo_plano.atiende_pendientes()      # lo que se importa en la cola
         importacion.refresh_from_db()
         return importacion.resultado
 
@@ -299,17 +302,34 @@ class Perifericos(Cambios):
         fila, = self.filas(analisis)
         self.assertEqual((fila.estado, fila.existente, fila.por), ('cambia', self.d.monitor, 'el mismo nº de inventario'))
         self.assertEqual(self.cambios(fila), [
-            'Estado: En uso → En almacén', 'Usuario: lucia.pruebas · Lucía Pruebas → inigo.ejemplo · Íñigo Ejemplo',
-            'Pulgadas: 24 → 27', 'Conexiones: HDMI, DisplayPort → HDMI', 'Ubicación: (vacío) → CPD',
-            'Comentarios: (vacío) → Cambiado de puesto', 'Etiquetas: (vacío) → Informática'])
+            'Estado: En uso → En almacén', 'Responsable: lucia.pruebas · Lucía Pruebas → inigo.ejemplo · Íñigo Ejemplo',
+            'Ubicación: (vacío) → CPD', 'Comentarios: (vacío) → Cambiado de puesto', 'Etiquetas: (vacío) → Informática',
+            'Pulgadas: 24 → 27', 'Conexiones: HDMI, DisplayPort → HDMI'])
         resultado = self.importa(importacion)
         self.assertEqual((resultado['creadas'], resultado['cambiadas'], resultado['errores']), (0, 1, 0))
         m = Periferico.objects.get(pk=self.d.monitor.pk)
-        self.assertEqual((m.estado, m.usuario, m.pulgadas, m.conexiones, m.ubicacion, m.comentarios),
-                         ('almacen', self.d.inigo, 27, ['HDMI'], self.d.cpd, 'Cambiado de puesto'))
-        self.assertEqual((m.tipo, m.modelo, m.resolucion), ('monitor', self.d.modelo_monitor, '1920×1080'))
+        self.assertEqual((m.estado, m.responsable, m.ubicacion, m.comentarios),
+                         ('almacen', self.d.inigo, self.d.cpd, 'Cambiado de puesto'))
+        # la pantalla y las conexiones son campos personalizados (la resolución no viene: no cambia)
+        self.assertEqual(m.campos_extra, {'pulgadas': '27', 'resolucion': '1920×1080', 'conexiones': 'HDMI'})
+        self.assertEqual((m.tipo, m.modelo), (self.d.tipo_monitor, self.d.modelo_monitor))
         self.assertEqual(list(m.etiquetas.all()), [self.d.etiqueta])
         self.assertEqual(eventos(m)[0]['motivo'], 'Importación (cambios.xlsx)')
+
+    def test_en_la_hoja_de_todos_con_su_tipo(self):
+        # la hoja de hoy lleva el tipo en su columna: cambiarlo lo cambia; vacía, no cambia
+        importacion, analisis = self.sube({'Periféricos': [
+            ['Tipo *', 'Nº de inventario', 'Nº de serie', 'Estado', 'Conexiones'],
+            ['Cámara', 'MON-0001', '', 'Averiado', '(borrar)'],
+            ['', '', self.d.camara.num_serie, '', ''],
+        ]})
+        cambia, ya = self.filas(analisis)
+        self.assertEqual(self.cambios(cambia), ['Tipo: Monitor → Cámara', 'Estado: En uso → Averiado',
+                                                'Conexiones: HDMI, DisplayPort → (vacío)'])
+        self.assertEqual((ya.estado, ya.existente), ('existe', self.d.camara))
+        self.importa(importacion)
+        m = Periferico.objects.get(pk=self.d.monitor.pk)
+        self.assertEqual((m.tipo, m.estado, m.campos_extra.get('conexiones')), (self.d.tipo_camara, 'averiado', None))
 
     def test_un_modelo_nuevo_se_crea_al_importar(self):
         importacion, analisis = self.sube({'Monitores': [['Fabricante *', 'Modelo *', 'Nº de inventario'],
@@ -337,7 +357,8 @@ class Perifericos(Cambios):
         self.assertEqual(nueva.estado, 'nueva')
         self.importa(importacion)
         m = Periferico.objects.get(pk=self.d.monitor.pk)
-        self.assertEqual((m.num_inventario, m.resolucion, m.comentarios), ('mon-0001', '', 'En la sala de reuniones'))
+        self.assertEqual((m.num_inventario, m.campos_extra.get('resolucion'), m.comentarios),
+                         ('mon-0001', None, 'En la sala de reuniones'))
         self.assertTrue(Periferico.objects.filter(num_inventario='MON-0099', modelo=None).exists())
 
     def test_d2_borrar_en_una_obligatoria_es_error(self):
@@ -357,10 +378,11 @@ class Perifericos(Cambios):
         CampoPersonalizado.objects.create(tabla='perifericos.Periferico', nombre='Puesto')
         Periferico.objects.filter(pk=self.d.monitor.pk).update(campos_extra={'puesto': 'P-12'}, fecha_compra='2026-01-15')
         self.d.monitor.etiquetas.add(self.d.etiqueta)
-        for tipo, hoja in (('monitor', 'Monitores'), ('camara', 'Cámaras')):
-            r = self.abre(reverse('perifericos:periferico_exportar') + f'?tipo={tipo}&formato=xlsx')
+        # desde la lista de cada tipo, la hoja de todos los periféricos (con su tipo en una columna)
+        for tipo, hoja in ((self.d.tipo_monitor, 'Periféricos'), (self.d.tipo_camara, 'Periféricos')):
+            r = self.abre(reverse('perifericos:periferico_exportar') + f'?tipo={tipo.pk}&formato=xlsx')
             for cambios in (False, True):
-                with self.subTest(hoja=hoja, cambios=cambios):
+                with self.subTest(tipo=str(tipo), cambios=cambios):
                     fichero = SimpleUploadedFile(f'{hoja}.xlsx', r.content, content_type=TIPO_XLSX)
                     datos = {'fichero': fichero, 'plantilla': ''}
                     if cambios:
@@ -372,14 +394,15 @@ class Perifericos(Cambios):
                     self.assertEqual({f.estado for f in filas}, {'existe'}, [(f.errores, self.cambios(f)) for f in filas])
 
     def test_el_mismo_por_dos_claves(self):
-        # una fila lo reconoce por el nº de serie y otra por el de inventario: el mismo periférico, dos veces
-        Periferico.objects.filter(pk=self.d.monitor.pk).update(num_serie='SN-MON-1')
+        # una fila lo reconoce por el nº de serie (no tiene nº de inventario) y otra, con un nº de inventario que no
+        # está, también: el mismo periférico, dos veces
+        sin_inventario = Periferico.objects.create(tipo=self.d.tipo_monitor, num_serie='SN-MON-1')
         _, analisis = self.sube({'Monitores': [['Nº de serie', 'Nº de inventario', 'Estado'],
-                                               ['SN-MON-1', '', 'Averiado'], ['', 'MON-0001', 'En almacén']]})
+                                               ['SN-MON-1', '', 'Averiado'], ['SN-MON-1', 'MON-0777', 'En almacén']]})
         primera, segunda = self.filas(analisis)
         self.assertEqual((primera.estado, primera.por), ('cambia', 'el mismo nº de serie'))
-        self.assertEqual((segunda.estado, segunda.por), ('error', 'el mismo nº de inventario'))
-        self.assertEqual(segunda.errores, [f'Repetida en el fichero: «{self.d.monitor}» ya está en la hoja «Monitores», '
+        self.assertEqual((segunda.estado, segunda.por), ('error', 'el mismo nº de serie'))
+        self.assertEqual(segunda.errores, [f'Repetida en el fichero: «{sin_inventario}» ya está en la hoja «Monitores», '
                                            'fila 2.'])
 
     def test_solo_altas_no_toca_lo_que_ya_esta(self):
@@ -454,7 +477,7 @@ class QuienCambia(Cambios):
 
 class Maquinas(Cambios):
     """La regla de las máquinas, al contrato: sus campos se cambian como en las demás; lo que va a otras tablas (la
-    MAC, la IP, el usuario, el acceso) no, y se avisa si dice otra cosa."""
+    IP, el usuario) no, y se avisa si dice otra cosa; la MAC y el acceso solo añaden."""
 
     def test_lo_exportado_y_vuelto_a_importar_ya_esta(self):
         r = self.abre(reverse('maquinas:maquina_exportar') + '?categoria_nombre=Sobremesa&formato=xlsx')
@@ -464,7 +487,7 @@ class Maquinas(Cambios):
                 if cambios:
                     datos['cambios'] = 'on'
                 analisis = self.abre(self.client.post(reverse('importacion:subir'), datos)['Location']).context['analisis']
-                fila, = self.filas(analisis, 'Sobremesa')
+                fila, = self.filas(analisis, 'Máquinas')
                 self.assertEqual((fila.estado, fila.errores, fila.avisos), ('existe', [], []))
 
     def test_cambia_sus_campos_y_avisa_de_lo_demas(self):
@@ -473,11 +496,13 @@ class Maquinas(Cambios):
             ['OFICINAPC042', 'Puesto de recepción', '32', '02:aa:bb:cc:dd:01', '10.20.0.171', 'inigo.ejemplo'],
         ]})
         fila, = self.filas(analisis)
-        self.assertEqual(self.cambios(fila), ['Descripción: (vacío) → Puesto de recepción', 'RAM (GB): (vacío) → 32'])
-        # la MAC es la suya; la IP es suya, pero no su principal (la que sale al exportarla); el usuario es otro
-        self.assertEqual(fila.avisos, ['IP, Usuario: lo que ya está no se cambia con esta columna (cámbialo en su '
-                                       'ficha).'])
+        self.assertEqual(self.cambios(fila)[:2], ['Descripción: (vacío) → Puesto de recepción',
+                                                  'Memoria (GB): (vacío) → 32'])
+        # «Usuario» es el título de antes de Responsable, un campo de la máquina: cambia como los demás
+        # la MAC es la suya; la IP es suya, pero no su principal: pasa a serlo
+        self.assertEqual([c.campo for c in fila.cambios], ['descripcion', 'memoria_mb', 'responsable', 'ip'])
+        self.assertEqual(fila.avisos, [])
         self.importa(importacion)
         self.d.pc.refresh_from_db()
-        self.assertEqual((self.d.pc.descripcion, self.d.pc.ram_gb), ('Puesto de recepción', 32))
-        self.assertEqual([a.contacto for a in self.d.pc.asignaciones.all()], [self.d.lucia])
+        self.assertEqual((self.d.pc.descripcion, self.d.pc.memoria_mb, self.d.pc.responsable, self.d.pc.ip_principal),
+                         ('Puesto de recepción', 32 * 1024, self.d.inigo, self.d.ip_pc))

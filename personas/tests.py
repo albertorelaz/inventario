@@ -1,17 +1,18 @@
 """
-Pruebas de las personas: el login (único, en minúsculas y sin espacios), las asignaciones a máquinas, la ficha con
-sus tarjetas y pestañas, y qué pasa con lo suyo cuando se borra a alguien.
+Pruebas de las personas: el login (único, en minúsculas y sin espacios), la ficha con sus tarjetas y pestañas, y qué
+pasa con lo suyo cuando se borra a alguien.
 """
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 
 from aplicaciones.models import Aplicacion
 from licencias.models import AsignacionLicencia, Licencia
+from maquinas.models import Maquina
 from nucleo.ficha import url_de
 from nucleo.pruebas import PruebaWeb
 from perifericos.models import Periferico
 
-from .models import Asignacion, Contacto
+from .models import Contacto
 
 
 class Contactos(PruebaWeb):
@@ -29,15 +30,9 @@ class Contactos(PruebaWeb):
         Contacto.objects.create(nombre='Cuenta compartida 1')
         Contacto.objects.create(nombre='Cuenta compartida 2')
 
-    def test_asignacion_unica(self):
-        d = self.d
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            Asignacion.objects.create(contacto=d.lucia, maquina=d.pc, rol=d.rol_usuario)
-
     def test_textos_y_pestanas(self):
         self.assertEqual(str(self.d.lucia), 'lucia.pruebas · Lucía Pruebas')
         self.assertEqual(str(Contacto(nombre='Sin login')), 'Sin login')
-        self.assertEqual(str(self.d.asignacion), 'lucia.pruebas → OFICINAPC042 (Usuario)')
         self.assertEqual({c: n for c, _, _, n in self.d.lucia.pestanas_extra()},
                          {'maquinas': 1, 'licencias': 1, 'perifericos': 1})
 
@@ -62,8 +57,8 @@ class Contactos(PruebaWeb):
         d = self.d
         pk = d.lucia.pk
         d.lucia.delete()
-        self.assertIsNone(Periferico.objects.get(pk=d.monitor.pk).usuario)            # el monitor se queda sin usuario
+        self.assertIsNone(Periferico.objects.get(pk=d.monitor.pk).responsable)        # el monitor, sin responsable
         self.assertFalse(AsignacionLicencia.objects.filter(contacto_id=pk).exists())   # su licencia queda libre
-        self.assertFalse(Asignacion.objects.filter(contacto_id=pk).exists())
+        self.assertIsNone(Maquina.objects.get(pk=d.pc.pk).responsable)              # su PC se queda sin responsable
         self.assertIsNone(Licencia.objects.get(pk=d.licencia_pronto.pk).responsable)  # y lo que tenía a su cargo, sin
         self.assertIsNone(Aplicacion.objects.get(pk=d.wiki.pk).responsable)           # responsable

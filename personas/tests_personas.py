@@ -13,6 +13,7 @@ from django.db.models import ProtectedError
 from django.urls import reverse
 from django.utils import timezone
 
+from maquinas.formularios import MaquinaFormulario
 from nucleo.ficha import url_de
 from nucleo.menu import MENU
 from nucleo.models import Proveedor
@@ -23,7 +24,6 @@ from ubicaciones.models import Sede, Ubicacion
 from ubicaciones.tests_catalogo import ConCSV
 from ubicaciones.tests_sedes import columnas, sin_ids
 
-from .formularios import AsignacionFormulario
 from .models import Contacto, ContactoEvent
 
 HOY = datetime.date(2026, 3, 10)
@@ -155,9 +155,9 @@ class DesplegablesSinLasQueYaNoEstan(ConCSV):
         super().setUpTestData()
         Contacto.objects.filter(pk=cls.d.inigo.pk).update(activo=False)
 
-    def test_periferico_asignacion_y_sede(self):
+    def test_periferico_maquina_y_sede(self):
         from ubicaciones.formularios import SedeFormulario
-        for formulario, campo in ((PerifericoFormulario(), 'usuario'), (AsignacionFormulario(), 'contacto'),
+        for formulario, campo in ((PerifericoFormulario(), 'responsable'), (MaquinaFormulario(), 'responsable'),
                                   (SedeFormulario(), 'responsable')):
             with self.subTest(formulario=type(formulario).__name__):
                 opciones = list(formulario.fields[campo].queryset)
@@ -165,12 +165,12 @@ class DesplegablesSinLasQueYaNoEstan(ConCSV):
                 self.assertNotIn(self.d.inigo, opciones)
 
     def test_lo_que_ya_la_tiene_la_sigue_ofreciendo_con_un_aviso(self):
-        monitor = Periferico.objects.create(tipo='monitor', num_inventario='MON-0099', usuario=self.d.inigo)
+        monitor = Periferico.objects.create(tipo=self.d.tipo_monitor, num_inventario='MON-0099', responsable=self.d.inigo)
         formulario = PerifericoFormulario(instance=monitor)
-        self.assertIn(self.d.inigo, formulario.fields['usuario'].queryset)
-        self.assertIn('ya no está; para lo nuevo ya no se ofrece', formulario.fields['usuario'].help_text)
-        r = self.client.post(url_de(Periferico, 'nuevo'), {'tipo': 'monitor', 'estado': 'en_uso',
-                                                           'num_inventario': 'MON-0100', 'usuario': self.d.inigo.pk})
+        self.assertIn(self.d.inigo, formulario.fields['responsable'].queryset)
+        self.assertIn('ya no está; para lo nuevo ya no se ofrece', formulario.fields['responsable'].help_text)
+        r = self.client.post(url_de(Periferico, 'nuevo'), {'tipo': self.d.tipo_monitor.pk, 'estado': 'en_uso',
+                                                           'num_inventario': 'MON-0100', 'responsable': self.d.inigo.pk})
         self.assertContains(r, 'Esa opción no se puede elegir: ya no está o no existe.')
 
 

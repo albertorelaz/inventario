@@ -1,5 +1,6 @@
 """
-Páginas del escáner: "Escáner y avisos" (estado por segmento y avisos), "Conflictos de IP", y las pestañas que el
+Páginas del escáner: "Escáner y avisos" (estado por segmento y avisos), "Conflictos de IP", "Lecturas SNMP" (cómo va
+la lectura SNMP periódica de cada equipo; con el permiso de ver los perfiles de acceso), y las pestañas que el
 escáner añade a las fichas: Avisos, Conflictos de IP y Cambios del escáner en los segmentos; Histórico y Avisos
 en las IPs. Marcar algo como revisado solo lo quita de pendientes: nunca cambia la IP. Cada una ofrece en «Exportar»
 las descargas de lo suyo (exportar.py), con el aviso si se van a quedar cortas.
@@ -30,7 +31,7 @@ from red.models import DireccionIP, Segmento
 
 from . import exportar
 from .conflictos import calcula
-from .models import Aviso, Avistamiento, ConflictoRevisado, EstadoSegmento
+from .models import Aviso, Avistamiento, ConflictoRevisado, EstadoSegmento, LecturaSNMP
 from .parametros import Plazos
 
 DIAS_CAMBIOS = (7, 30, 90, 365)
@@ -39,6 +40,9 @@ AYUDA_AVISOS = {'clave': 'avisos', 'titulo': 'Avisos del escáner y estados de l
                 'plantilla': 'escaner/inc/leyenda_avisos.html'}
 AYUDA_CONFLICTOS = {'clave': 'conflictos', 'titulo': 'Conflictos de IP', 'plantilla': 'escaner/inc/leyenda_conflictos.html'}
 AYUDA_CAMBIOS = {'clave': 'cambios', 'titulo': 'Cambios del escáner', 'plantilla': 'escaner/inc/leyenda_cambios.html'}
+LECTURAS_EN_LA_PAGINA = 1000
+LECTURAS = ['Equipo', 'Perfil de acceso', 'Última lectura', 'Última buena', 'Error', 'Segundos', 'Puertos', 'MACs',
+            'Vecinos', 'ARP', 'Software']
 
 
 def _volver(request, defecto):
@@ -135,6 +139,46 @@ def conflictos(request):
                             exportar.se_corta(exportar.ips_en_conflicto())),
         ],
     })
+
+
+def _lecturas(request):
+    """Las LecturaSNMP del filtro de la página: ?error=1 (solo las que dan error) y ?perfil=<pk>."""
+    qs = LecturaSNMP.objects.select_related('maquina', 'perfil').order_by('maquina__nombre', 'pk')
+    if request.GET.get('error') == '1':
+        qs = qs.exclude(error='')
+    perfil = request.GET.get('perfil', '')
+    if perfil.isdigit():
+        qs = qs.filter(perfil_id=perfil)
+    return qs
+
+
+@login_required
+@permission_required('descubrimiento.view_perfilacceso', raise_exception=True)
+def lecturas_snmp(request):
+    from descubrimiento.models import PerfilAcceso
+    qs = _lecturas(request)
+    n = qs.count()
+    perfil = request.GET.get('perfil', '')
+    parametros = {'error': request.GET.get('error') == '1' and '1', 'perfil': perfil.isdigit() and perfil}
+    return render(request, 'escaner/lecturas_snmp.html', {
+        'titulo': 'Lecturas SNMP', 'menu_clave': 'escaner.escaner', 'lecturas': list(qs[:LECTURAS_EN_LA_PAGINA]),
+        'n': n, 'cortada': n > LECTURAS_EN_LA_PAGINA, 'tope': LECTURAS_EN_LA_PAGINA,
+        'con_error': parametros['error'],
+        # las que dan error, con el perfil elegido (sin mirar ?error)
+        'n_con_error': LecturaSNMP.objects.filter(**({'perfil_id': perfil} if perfil.isdigit() else {}))
+                                          .exclude(error='').count(),
+        'perfil': PerfilAcceso.objects.filter(pk=perfil).first() if perfil.isdigit() else None,
+        'exportaciones': [exportar.ofrece('Lecturas SNMP', reverse('escaner:lecturas_snmp_exportar'),
+                                          descargas.hay_mas(n), **parametros)],
+    })
+
+
+@login_required
+@permission_required('descubrimiento.view_perfilacceso', raise_exception=True)
+def lecturas_snmp_exportar(request):
+    filas = ([str(lec.maquina), str(lec.perfil or ''), lec.ultima, lec.ultima_buena, lec.error, lec.segundos,
+              lec.puertos, lec.macs, lec.vecinos, lec.arp, lec.software] for lec in _lecturas(request).iterator())
+    return descargas.descarga('lecturas SNMP', LECTURAS, filas, request.GET.get('formato', 'xlsx'))
 
 
 @login_required

@@ -1,0 +1,27 @@
+{% load inventario %}{# «Se va», arriba en la ficha de una persona que ya no está o tiene fecha de baja (personas/fichas.py, se_va): cuándo, cuánto le queda de cada cosa y de lo que sigue siendo responsable, cada número enlazado a su lista. Lo de cada cosa, fila a fila, sale debajo, en «Lo que tiene» y «De lo que es responsable» #}
+<div class="card mb-3 border-warning">
+  <div class="card-header">
+    <h3 class="card-title"><i class="ti ti-door-exit me-1 text-warning" aria-hidden="true"></i>{{ t.cuando }}</h3>
+    {% if t.liberar %}
+      <div class="card-actions"><a href="{{ t.liberar.url }}" class="btn btn-sm"><i class="ti ti-unlink" aria-hidden="true"></i> Liberar sus licencias ({{ t.liberar.n }})</a></div>
+    {% endif %}
+  </div>
+  <div class="card-body py-2">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <span class="small text-secondary">Lo que todavía tiene y hay que recoger:</span>
+      {% for c in t.cosas %}
+        <a href="{{ c.url }}" class="badge bg-orange-lt text-reset">{{ c.texto }} {{ c.n }}</a>
+      {% empty %}
+        <span class="small text-secondary">nada (de lo que puedes ver).</span>
+      {% endfor %}
+    </div>
+    {% if t.a_cargo %}
+      <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+        <span class="small text-secondary">Sigue siendo responsable de esto (cambia el responsable):</span>
+        {% for c in t.a_cargo %}
+          <a href="{{ c.url }}" class="badge bg-yellow-lt text-reset">{{ c.texto }} {{ c.n }}</a>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+</div>

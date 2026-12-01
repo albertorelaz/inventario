@@ -1,0 +1,219 @@
+"""
+La lectura SNMP periódica (manage.py lee_snmp, que el descubrimiento lanza cada «Minutos entre consultas SNMP» de
+Ajustes): una ronda lee todos los equipos que se leen por SNMP y guarda lo leído.
+
+- Qué se lee (que_leer()): las máquinas con un perfil de acceso de SNMP, sin «Excluir del descubrimiento» y no
+  retiradas (Maquina.perfil_de_acceso y Maquina.RETIRADOS).
+- Dónde: en su IP principal o, si no tiene, por su nombre (descubrimiento/probar.donde). Con las credenciales del
+  perfil: si no se pueden leer (falta la clave de cifrado del servidor, o se guardaron con otra), el equipo se queda
+  con ese error y no se le manda nada.
+- Cómo: los equipos se leen a la vez (CONCURRENTES como mucho), y cada uno tiene LIMITE segundos para acabar. A los
+  equipos de red (los que snmp.aplica.es_para_apuntar da por buenos) se les leen la tabla de MACs, los vecinos, la
+  tabla ARP y sus direcciones; a los demás, solo el sistema y el software instalado.
+- Después, lo leído de cada equipo se guarda de uno en uno (snmp.aplica.aplica_lectura, fuera de cualquier
+  pghistory.context: cada paso firma lo suyo): si uno falla, se queda con su error y los demás siguen. También los
+  datos [auto] de la propia máquina (sistema operativo, modelo, nº de serie y memoria), con los catálogos leídos una
+  vez por ronda.
+- Cada equipo deja su LecturaSNMP: la última lectura, el error o, si fue bien, la última buena y cuánto se leyó (del
+  software, cuántos programas casan con el catálogo: snmp/software.py).
+- Al acabar una ronda entera (sin un equipo suelto ni --simular), se ponen la puerta de enlace y la VLAN de los
+  segmentos con las direcciones de todos los equipos leídos (red/snmp.puertas_de_enlace: con un equipo suelto no se
+  sabría si hay otro router en el mismo segmento; por lo mismo, si un equipo de red no se ha podido leer, esa ronda
+  no se ponen), y se borran las LecturaSNMP de las máquinas que ya no se leen: la
+  página «Lecturas SNMP» no enseña estados viejos.
+- Al final de cada ronda (también la de un equipo suelto), el Visto por última vez de las máquinas y su paso entre
+  Activa y Apagada (escaner/vivas.al_dia).
+- simular: lee y no guarda nada.
+
+La aplicación solo lee los equipos (cliente.py: GET, GETNEXT y GETBULK).
+"""
+import asyncio
+import time
+from dataclasses import dataclass
+
+from django.utils import timezone
+
+from . import cliente
+from .aplica import Catalogos, aplica_lectura, es_para_apuntar
+
+CONCURRENTES = 8            # equipos que se leen a la vez
+LIMITE = 300                # segundos que tiene cada equipo para acabar de leerse
+
+
+def leibles(maquinas):
+    """De esas máquinas, las que el descubrimiento puede leer: sin «Excluir del descubrimiento» y no retiradas."""
+    from maquinas.models import Maquina
+    return maquinas.filter(excluir_descubrimiento=False).exclude(Maquina.RETIRADOS)
+
+
+def que_leer():
+    """Las máquinas que se leen por SNMP: con un perfil de acceso de SNMP, sin «Excluir del descubrimiento» y no
+    retiradas."""
+    from descubrimiento.models import VERSION_SNMP
+    from maquinas.models import Maquina
+    return (leibles(Maquina.objects.filter(perfil_de_acceso__tipo__in=list(VERSION_SNMP)))
+            .select_related('perfil_de_acceso', 'ip_principal', 'categoria').order_by('nombre'))
+
+
+def perfil_de(maquina):
+    """El perfil de acceso de la máquina."""
+    return maquina.perfil_de_acceso
+
+
+@dataclass
+class Equipo:
+    """Un equipo de la ronda: lo que se lee, cómo fue y lo que se guardó."""
+    maquina: object
+    perfil: object
+    donde: str = ''
+    de_red: bool = False
+    credenciales: object = None
+    lectura: object = None          # lectura.Lectura, si se ha leído
+    error: str = ''
+    segundos: float = 0
+    resumen: object = None          # aplica.Resumen, si se ha guardado
+
+    @property
+    def partes(self):
+        """Lo que se le lee: a uno de red, sus tablas; a los demás, el sistema y el software."""
+        if self.de_red:
+            return {'macs': True, 'vecinos': True, 'arp': True, 'direcciones': True, 'software': False}
+        return {'macs': False, 'vecinos': False, 'arp': False, 'direcciones': False, 'software': True}
+
+    def numeros(self):
+        """Cuánto se ha leído: {campo de LecturaSNMP: n}. Del software, los programas que casan con el catálogo."""
+        lec = self.lectura
+        return {'puertos': len(lec.puertos()), 'macs': len(lec.macs), 'vecinos': len(lec.vecinos),
+                'arp': len(lec.arp), 'software': self.resumen.casan if self.resumen is not None else 0}
+
+    def texto(self):
+        """La línea de la orden."""
+        if self.error:
+            return f'{self.maquina.nombre} ({self.donde}): {self.error}'
+        n, lec = self.numeros(), self.lectura
+        linea = (f'{self.maquina.nombre} ({self.donde}), {self.segundos:.1f} s: {n["puertos"]} puertos, {n["macs"]} '
+                 f'MACs, {n["vecinos"]} vecinos, {n["arp"]} entradas ARP y {len(lec.software)} programas leídos.')
+        if self.resumen is not None and self.resumen.de_red:
+            linea += f' {self.resumen.texto()}'
+        elif self.resumen is not None and self.resumen.software is not None and self.resumen.software.texto():
+            linea += f' {self.resumen.software.texto()}'
+        if self.resumen is not None and not self.resumen.de_red and self.resumen.datos:
+            linea += f' {self.resumen.texto_datos()}'
+        return linea
+
+
+def _frase(texto):
+    texto = str(texto).strip()
+    texto = f'{texto[:1].upper()}{texto[1:]}'
+    return texto if texto.endswith(('.', '?', '!')) else f'{texto}.'
+
+
+def prepara(maquina):
+    """El Equipo de una máquina, con sus credenciales o con el error que impide leerla."""
+    from descubrimiento import cifrado
+    from descubrimiento.probar import donde
+
+    perfil = perfil_de(maquina)
+    equipo = Equipo(maquina, perfil, donde=donde(maquina), de_red=es_para_apuntar(maquina))
+    if perfil is None:
+        equipo.error = 'No tiene perfil de acceso.'
+        return equipo
+    try:
+        credenciales = perfil.credenciales()
+    except (cifrado.SinClave, cifrado.NoSeDescifra):
+        equipo.error = (cifrado.problema() or perfil.aviso_claves()
+                        or 'No se pueden leer las claves del perfil: hay que volver a escribirlas.')
+        return equipo
+    except cliente.ErrorSNMP as e:
+        equipo.error = _frase(e)
+        return equipo
+    try:
+        credenciales.comprueba()
+    except cliente.ErrorSNMP as e:
+        equipo.error = f'El perfil «{perfil}» no vale para leer: {_frase(e)}'
+        return equipo
+    equipo.credenciales = credenciales
+    return equipo
+
+
+class Ronda:
+    """Una ronda de lectura. lector(host, credenciales, **partes) es una corrutina que devuelve una lectura.Lectura
+    (la de verdad, cliente.lee_equipo; en las pruebas, una que devuelve lo que se quiera)."""
+
+    def __init__(self, lector=None, simular=False):
+        self.lector = lector or cliente.lee_equipo
+        self.simular = simular
+        self.puertas = None         # red.snmp.Resultado, tras una ronda entera
+        self.vivas = None           # escaner.vivas.Resultado, tras guardar
+        self._catalogo = None       # el del software (software.preparado), leído una vez por ronda si hace falta
+        self._catalogos = None      # los de fabricantes, modelos y sistemas operativos (aplica.Catalogos), por ronda
+
+    # ------------------------------------------------------------------ leer
+    async def _lee(self, equipo, semaforo):
+        async with semaforo:
+            empieza = time.monotonic()
+            try:
+                equipo.lectura = await asyncio.wait_for(
+                    self.lector(equipo.donde, equipo.credenciales, **equipo.partes), LIMITE)
+            except cliente.ErrorSNMP as e:
+                equipo.error = _frase(e)
+            except (asyncio.TimeoutError, TimeoutError):
+                equipo.error = f'No ha acabado de leerse en {LIMITE} s: se deja para la ronda siguiente.'
+            except OSError as e:            # la red del servidor no llega (sin ruta, sin red...)
+                equipo.error = f'No se llega desde el servidor ({e.strerror or e.__class__.__name__}).'
+            except Exception as e:  # noqa: BLE001  uno que falla no para los demás (sin el detalle: puede llevar claves)
+                equipo.error = f'Ha fallado la lectura ({e.__class__.__name__}).'
+            equipo.segundos = round(time.monotonic() - empieza, 1)
+
+    async def _lee_todos(self, equipos):
+        semaforo = asyncio.Semaphore(CONCURRENTES)
+        await asyncio.gather(*(self._lee(e, semaforo) for e in equipos))
+
+    # ------------------------------------------------------------------ guardar
+    def _guarda(self, equipo, ahora):
+        from ..models import LecturaSNMP
+        if not equipo.error:
+            try:
+                if equipo.lectura.software and not equipo.de_red and self._catalogo is None:
+                    from .software import preparado
+                    self._catalogo = preparado()
+                equipo.resumen = aplica_lectura(equipo.maquina, equipo.lectura, ahora, catalogo=self._catalogo,
+                                                catalogos=self._catalogos)
+            except Exception as e:  # noqa: BLE001  uno que falla no para los demás
+                equipo.error = f'Se ha leído, pero no se ha podido guardar lo leído ({e.__class__.__name__}: {e}).'
+        datos = {'perfil': equipo.perfil, 'ultima': ahora, 'error': equipo.error, 'segundos': equipo.segundos}
+        if not equipo.error:
+            datos.update(ultima_buena=ahora, **equipo.numeros())
+        LecturaSNMP.objects.update_or_create(maquina=equipo.maquina, defaults=datos)
+
+    # ------------------------------------------------------------------ la ronda
+    def ejecuta(self, ahora=None, maquinas=None):
+        """Lee y guarda las máquinas (las de que_leer(), si no se dicen). Devuelve [Equipo], por nombre. Con las de
+        que_leer() enteras, al acabar pone las puertas de enlace (self.puertas) y borra las LecturaSNMP de las que ya
+        no se leen."""
+        from ..models import LecturaSNMP
+        ahora = ahora or timezone.now()
+        entera = maquinas is None
+        maquinas = list(que_leer() if entera else maquinas)
+        equipos = [prepara(m) for m in maquinas]
+        por_leer = [e for e in equipos if not e.error]
+        if por_leer:
+            asyncio.run(self._lee_todos(por_leer))
+        if self.simular:
+            return equipos
+        self._catalogos = Catalogos()
+        for equipo in equipos:
+            self._guarda(equipo, ahora)
+        if entera:
+            from red.snmp import puertas_de_enlace
+            # con un equipo de red sin leer no se sabe si es el otro router del segmento (HSRP o VRRP): esta ronda no
+            # se ponen las puertas de enlace
+            self.puertas = puertas_de_enlace(
+                [(e.maquina, e.lectura) for e in equipos if not e.error and e.lectura is not None], ahora,
+                sin_leer=[e.maquina for e in equipos if e.de_red and e.error])
+            LecturaSNMP.objects.exclude(maquina__in=[m.pk for m in maquinas]).delete()
+        # con las lecturas buenas ya guardadas: Visto por última vez y Apagada automática de las máquinas
+        from ..vivas import al_dia
+        self.vivas = al_dia(ahora)
+        return equipos
+

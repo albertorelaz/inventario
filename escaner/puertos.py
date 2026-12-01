@@ -13,6 +13,8 @@ frecuencia de Ajustes: cada 3 horas por defecto).
 - Un puerto de gestión (SSH, RDP, web...) crea el acceso que le corresponde en la máquina de la IP, si no lo tenía.
 - El nombre DNS de cada IP, por DNS inverso: si da otro, sustituye al que había (también al que escribió una
   persona: es un dato del descubrimiento); si no da ninguno, se deja el que hubiera (el DNS puede fallar un momento).
+- Después, los certificados de sus puertos TLS (escaner/certificados.py): los que no son autofirmados se apuntan en
+  Certificados, con Origen Escáner, instalados en la máquina de la IP.
 Todo queda en el historial firmado «Escáner».
 """
 from datetime import timedelta
@@ -117,6 +119,7 @@ class EscaneoPuertos:
         self.ahora = timezone.now()
         self.nuevos, self.cerrados, self.reabiertos, self.accesos = [], [], [], []
         self.dns = []           # (IP, nombre de antes, nombre nuevo)
+        self.certificados = None    # el Resultado de certificados.lee
 
     def objetivos(self):
         """{ip (texto): DireccionIP} de lo que se escanea."""
@@ -144,7 +147,22 @@ class EscaneoPuertos:
         self.out(f'Escaneo de puertos: {len(ips)} IPs, {len(puertos)} puertos; {len(self.nuevos)} nuevos, '
                  f'{len(self.reabiertos)} reabiertos, {len(self.cerrados)} cerrados, {len(self.accesos)} accesos creados, '
                  f'{len(self.dns)} nombres DNS cambiados')
+        self._certificados(ips, abiertos)
         return self
+
+    def _certificados(self, ips, abiertos):
+        """Los certificados de los puertos TLS que acaba de ver abiertos, fuera de su transacción: si falla, el
+        escaneo de puertos ya está guardado y se dice en el resultado."""
+        from . import certificados
+        try:
+            self.certificados = certificados.lee(ips, self.ahora, abiertos=abiertos)
+        except Exception as e:      # noqa: BLE001 — los puertos ya están guardados: se cuenta y se sigue
+            self.out(f'  !! No se pudieron leer los certificados: {type(e).__name__}: {e}')
+            return
+        if self.certificados.puertos:
+            self.out(self.certificados.texto())
+        for donde, por_que in self.certificados.errores:
+            self.out(f'  !! {donde}: {por_que}')
 
     def _nombres_dns(self, ips, nombres):
         """El nombre DNS de cada IP que da otro por DNS inverso, cada uno con su motivo en el historial (sin nombre,

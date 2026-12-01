@@ -139,6 +139,7 @@ class Ocupacion(PruebaWeb):
         g = general.ip(self.d.ip_pc)
         self.assertEqual((g['segmento'], g['coincide'], g['mac_vista']), (self.d.segmento, True, '02:AA:BB:CC:DD:01'))
         self.assertEqual(g['dhcp']['estado'], 'sin')
+        self.assertEqual(g['equipo']['responsable'], self.d.lucia)          # el responsable de su máquina
         g = general.ip(self.d.ip_candidata)
         self.assertEqual(g['dhcp']['estado'], 'mal')                         # reservada para otro equipo
         self.assertIn('IMPRESORA-01', g['dhcp']['texto'])

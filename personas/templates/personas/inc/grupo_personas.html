@@ -1,0 +1,25 @@
+{# «Personas» de la ficha de un grupo de personas (personas/fichas.py, personas) #}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Personas{% if t.n %} <span class="badge bg-blue-lt ms-1">{{ t.n }}</span>{% endif %}</h3>
+  </div>
+  <div class="list-group list-group-flush">
+    {% for c in t.primeras %}
+      <div class="list-group-item d-flex align-items-center gap-2 py-2">
+        <a href="{{ c.get_absolute_url }}" class="text-truncate"><i class="ti ti-user me-1 text-secondary" aria-hidden="true"></i>{{ c }}</a>
+        {% if c.cargo %}<span class="text-secondary small">{{ c.cargo }}</span>{% endif %}
+      </div>
+    {% empty %}
+      <div class="list-group-item text-secondary">Ninguna que siga directamente en el grupo.</div>
+    {% endfor %}
+    {% if t.mas %}
+      <a href="{{ t.url }}" class="list-group-item list-group-item-action py-2 small">{{ t.ver }}</a>
+    {% endif %}
+  </div>
+  {% if t.no_estan or t.de_dentro %}
+    <div class="card-footer small text-secondary">
+      {% if t.no_estan %}<a href="{{ t.url_no_estan }}">{{ t.no_estan }} ya no está{{ t.no_estan|pluralize:"n" }}</a>{% endif %}{% if t.no_estan and t.de_dentro %} · {% endif %}
+      {% if t.de_dentro %}y {{ t.de_dentro }} más en los grupos de dentro{% endif %}
+    </div>
+  {% endif %}
+</div>

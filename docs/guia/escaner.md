@@ -1,10 +1,12 @@
 # El escáner
 
-El escáner mantiene al día el estado de las IPs: mira cada 5 minutos quién responde en cada segmento y con qué MAC,
-compara con lo que dice el inventario y avisa de lo que no cuadra. Da de alta las IPs que responden sin estar
-registradas (en «Asignada» y en su máquina si responden con la MAC de una del inventario; si no, en «Revisar»), pero
-nunca borra ni libera una IP: eso lo decide siempre una persona. Cada cambio que hace queda en el
-[historial](historial.md), firmado «Escáner» y con su motivo.
+El escáner mantiene al día el estado de las IPs: mira cada 5 minutos, o los de «Minutos entre pasadas del escáner»
+de [Ajustes](ajustes.md#escáner), quién responde en cada segmento y con qué MAC, compara con lo que dice el
+inventario y avisa de lo que no cuadra. Da de alta las IPs que responden sin estar registradas (en «Asignada» y en su
+máquina si responden con la MAC de una del inventario; si no, en «Revisar»), pero nunca borra ni libera una IP: eso
+lo decide siempre una persona. Lo que no está en el inventario lo manda además a la
+[cola de equipos descubiertos](equipos-descubiertos.md#de-dónde-llega), donde se revisa. Cada cambio que hace queda en
+el [historial](historial.md), firmado «Escáner» y con su motivo.
 
 ![IPs → Avisos del escáner: el estado del escáner, los avisos sin revisar y cómo ve cada segmento](img/escaner.png)
 
@@ -13,19 +15,24 @@ nunca borra ni libera una IP: eso lo decide siempre una persona. Cada cambio que
 Va en el contenedor `descubrimiento`, que solo arranca con `COMPOSE_PROFILES=descubrimiento` en el `.env` (ver
 [Instalar](instalar.md)). Usa la red del propio servidor, con todas sus tarjetas de red con IPv4, y hace tres cosas:
 
-- **Una pasada cada 5 minutos**, en punto (:00, :05, :10...). Si una no ha acabado, la siguiente espera.
+- **Una pasada cada 5 minutos, o los de «Minutos entre pasadas del escáner» de Ajustes**, en punto (con 5: :00, :05,
+  :10...). Si una no ha acabado, la siguiente espera. Un cambio en Ajustes vale desde la pasada siguiente.
 - **La escucha de ARP**, siempre en marcha. Oye lo que los equipos del mismo cable anuncian por ARP, también las
   «sondas» de un equipo que intenta coger una IP ocupada (es cuando Windows enseña el aviso de conflicto de IP). Un
   barrido no las ve nunca. Oye todas las tarjetas del servidor y solo apunta las IPs de los segmentos que el escáner
   ve por ARP.
-- **El escaneo de puertos**, cada 3 horas si no se cambia en Ajustes (ver [Puertos abiertos](#puertos-abiertos)).
+- **El escaneo de puertos**, cada 3 horas si no se cambia en Ajustes (ver [Puertos abiertos](#puertos-abiertos)), con
+  el nombre DNS de cada IP y los certificados de sus puertos HTTPS.
 
-Los plazos de esta página (los 5 minutos entre pasadas, los 7 días de una IP que ha respondido hace poco y los 45
-días sin responder para pasar a Candidata a liberar) son los de siempre y salen de [Ajustes](ajustes.md). Lo que
-depende de cada cuánto pasa se cuenta en pasadas, así que cambia con ellos: el escáner «no ha pasado» a las 3 pasadas
-(15 minutos), la General de un segmento lo da por retrasado a las 4 (20 minutos), más de 4 pasadas sin verse abre otro
-rato en el histórico, y dos equipos a la vez durante 2 pasadas (10 minutos) son un conflicto de IP. Las páginas
-enseñan siempre los de Ajustes.
+Además lanza la [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria) cada día a las 00:00 UTC, como el
+contenedor `tareas`: nunca corren dos a la vez.
+
+Los plazos de esta página (cada 5 minutos, o los de «Minutos entre pasadas del escáner» de Ajustes; los 7 días de
+una IP que ha respondido hace poco y los 45 días sin responder para pasar a Candidata a liberar) son los de siempre y
+salen de [Ajustes](ajustes.md). Lo que depende de cada cuánto pasa se cuenta en pasadas, así que cambia con ellos: el
+escáner «no ha pasado» a las 3 pasadas (15 minutos), la General de un segmento lo da por retrasado a las 4 (20
+minutos), más de 4 pasadas sin verse abre otro rato en el histórico, y dos equipos a la vez durante 2 pasadas (10
+minutos) son un conflicto de IP. Las páginas enseñan siempre los de Ajustes.
 
 ### Qué segmentos recorre
 
@@ -97,6 +104,27 @@ Algunos detalles:
   por su MAC Y». Si era la IP principal de otra máquina, esa la pierde.
 - **Sin Escanear, las libres no están comprobadas**: puede haber un equipo usándolas sin que nadie lo sepa.
 
+## Activa y Apagada, solas
+
+Al final de cada pasada del escáner y de cada lectura SNMP, cada máquina queda con su **Visto por última vez**: lo
+último que se sabe de ella encendida. Es lo más reciente de tres cosas: la última respuesta de sus IPs, la última vez
+que un switch ha visto una de sus MACs en su tabla de MACs y su última lectura SNMP buena. Una entrada en la tabla ARP
+de un router no cuenta: el router la guarda horas y daría por encendida una máquina apagada.
+
+- **Pasa sola a Apagada** la máquina Activa que lleva las **Horas sin responder para Apagada** de
+  [Ajustes](ajustes.md#escáner) (24 por defecto) o más sin verse, pero solo si el descubrimiento sigue mirando donde
+  se la veía: una IP suya está en un segmento que el escáner ha recorrido bien en sus últimas pasadas y que ve sin
+  cortes desde antes de esas horas, o el switch donde se vio su MAC por última vez se ha leído bien por SNMP después.
+  Así, con el escáner parado, un segmento sin escanear o un switch que no se lee, no se apaga nada.
+- **Vuelve sola a Activa** la máquina Apagada que se ha visto en esas horas y después de pasar a Apagada. También la
+  que se apagó a mano y vuelve a responder: si responde, está encendida. Lo que respondió antes de apagarla no cuenta.
+- **No se tocan nunca** las que no se han visto nunca, las Averiadas, las Retiradas y las marcadas «Excluir del
+  descubrimiento» (ver abajo). Solo pasan entre Activa y Apagada.
+
+Cada cambio queda en el historial de la máquina, firmado «Escáner», con su motivo: «Activa → Apagada: lleva 30 horas
+sin responder (visto por última vez: 12/03/2026 18:40)» o «Apagada → Activa: vuelve a responder». El Visto por última
+vez cambia en cada pasada y no va al historial.
+
 ## Dónde se ve
 
 ### En cada segmento
@@ -108,7 +136,9 @@ IPs → Segmentos, y el segmento. Sus pestañas:
   reservas de equipos que nunca aparecen y reservas que usa otra MAC), las candidatas «para liberar primero» (de más a
   menos días sin responder, con el motivo de cada una), los avisos, los últimos cambios del escáner y los datos de la
   red: la máscara, la puerta de enlace y, junto a ella, el **Router** (la máquina de la IP registrada con esa
-  dirección en su VRF, con su enlace; «—» si esa IP no está registrada o no tiene máquina).
+  dirección en su VRF, con su enlace; «—» si esa IP no está registrada o no tiene máquina). La puerta de enlace y la
+  VLAN se escriben a mano o las lee el SNMP de los routers, si solo uno tiene una dirección en el segmento (ver
+  [Puerta de enlace y VLAN de los segmentos](snmp.md#puerta-de-enlace-y-vlan-de-los-segmentos)).
 - **Ocupación**: el mapa de casillas, de segmentos de hasta /22 (1024 direcciones) en IPv4. Al pasar el ratón por una
   casilla salen sus datos; un clic en una libre la registra.
 - **Direcciones IP**, **Avisos** y **Conflictos de IP** de ese segmento. Las dos últimas tienen **Exportar**: sus
@@ -145,13 +175,17 @@ baja los avisos (con el tipo elegido), el histórico de respuestas de todas las 
 | Aviso | Cuándo sale | Qué hacer |
 |---|---|---|
 | **A · MAC conocida en otra IP** | Una máquina del inventario responde en una IP que no estaba registrada: la IP se da de alta en Asignada, ya en esa máquina (en Revisar si son MACs de varias máquinas o la máquina está excluida del descubrimiento). O responde solo la MAC de otra máquina en una IP asignada: no se cambia nada | Si es otra IP del mismo equipo, nada. Si la IP es de otra máquina, mira cuál de las dos la tiene mal puesta. El aviso sale en las fichas de las dos máquinas |
-| **B · IP sin registrar que responde** | Contesta una IP sin registrar, fuera del rango DHCP. Se da de alta en Revisar | Averigua de quién es (el fabricante de la MAC, la pestaña Histórico) y regístrala, o desconecta el equipo |
+| **B · IP sin registrar que responde** | Contesta una IP sin registrar, fuera del rango DHCP. Se da de alta en Revisar y el equipo entra en la [cola de equipos descubiertos](equipos-descubiertos.md) | Averigua de quién es (el fabricante de la MAC, la pestaña Histórico) y revisa su fila de la cola («En la cola»): darlo de alta, asociarlo a su máquina o ignorarlo revisa también el aviso. O desconecta el equipo |
 | **D · Otra MAC o conflicto de IP** | Una IP Asignada responde con una MAC que no es la de su equipo, o hay un conflicto de IP que se repite | Mira la pestaña Conflictos de IP o el Histórico de la IP: un equipo cambiado, una IP puesta a mano en dos sitios... |
 | **E · Escáner sin visibilidad** | Se ha descartado una pasada de un segmento (ver arriba) | Si se repite, revisa la conexión del servidor o del segmento. Se cierra solo cuando el escáner vuelve a verlo |
 | **P · Puerto nuevo abierto** | El escaneo de puertos (o un resultado de escaneo que se importa) ve un puerto que no estaba, o uno cerrado que se abre otra vez | Mira qué es y confírmalo (ver [Puertos abiertos](#puertos-abiertos)). Se cierra solo al confirmarlo o al cerrarse el puerto |
 | **U · Equipo desconocido en un puerto** | La tabla de MACs de un switch (por SNMP) tiene, en un puerto que no es un enlace, la MAC de un equipo que no es de ninguna máquina. Solo en los puertos con pocas MACs a la vez (las de «MACs por puerto sin avisar» de [Ajustes](ajustes.md), o menos): en uno con más, un punto de acceso o un hipervisor, no se avisa | Averigua qué es (el fabricante de la MAC, el switch y el puerto del aviso) y apúntalo en el inventario con su MAC, o desconéctalo |
 | **L · Enlace distinto del apuntado (LLDP/CDP)** | Un switch anuncia por LLDP/CDP un vecino distinto del apuntado a mano o por plantilla en ese enlace. Gana lo que anuncia el equipo: el enlace se cambia (pasa a ser de LLDP/CDP) y el cambio queda en su historial | Mira el historial del enlace: si lo apuntado era lo bueno, revisa el cableado; si no, nada |
 
+- **En la cola** lleva a la fila del equipo en la [cola de equipos descubiertos](equipos-descubiertos.md): la tienen
+  el B de una IP que el escáner da de alta en Revisar y el U de la tabla de MACs de un switch. Revisar esa
+  fila (darla de alta, asociarla o ignorarla) revisa también sus avisos, con «(al revisar el equipo descubierto)»
+  detrás de quién lo hizo; «Volver a pendientes» no los reabre. Lo ve quien puede ver los equipos descubiertos.
 - **Revisado** solo quita el aviso de pendientes: no cambia nada en la IP. «Marcar todos como revisados» lo hace con
   todos (o con los del segmento, desde su pestaña Avisos: exactamente los que enseña, así que desde un segmento que
   agrupa otros, también los de sus subsegmentos).
@@ -193,7 +227,7 @@ sus páginas:
 | Qué | Desde dónde | Columnas |
 |---|---|---|
 | **Histórico de respuestas** | La pestaña Histórico de una IP, las pestañas Avisos y Conflictos de IP de un segmento (lo de sus direcciones, registradas o no) e IPs → Avisos del escáner (el de todas las IPs) | IP, MAC, Fabricante, Fuente, Cómo, Desde, Hasta, Veces |
-| **Avisos** | IPs → Avisos del escáner (con el tipo elegido), la pestaña Avisos de un segmento (con los de sus subsegmentos) y la de una IP. Los sin revisar o, en «también los revisados», todos | Tipo, IP, MAC, Red, Texto, Creado, Revisado, Revisado por |
+| **Avisos** | IPs → Avisos del escáner (con el tipo elegido), la pestaña Avisos de un segmento (con los de sus subsegmentos) y la de una IP. Los sin revisar o, en «también los revisados», todos | Tipo, IP, MAC, Red, Texto, Creado, Revisado, Revisado por, Equipo descubierto (su fila de la cola: su MAC o, sin ella, su IP) |
 | **Conflictos revisados** | IPs → Conflictos de IP | IP, MACs, Revisado, Revisado por |
 | **IPs en conflicto** | IPs → Conflictos de IP | IP, Estado anterior, Motivo, Desde |
 | **Cómo ve el escáner cada segmento** | IPs → Avisos del escáner | Segmento, Método, Cobertura desde, Última pasada buena, Última pasada, Respuestas, Media, Nota, Estado |
@@ -218,13 +252,14 @@ borran por antigüedad.
 
 ## Excluir del descubrimiento
 
-Es una casilla de cada máquina, en el bloque «Software y administración» de su formulario. Sirve para equipos
+Es una casilla de cada máquina, en el bloque «Administración» de su formulario. Sirve para equipos
 delicados (electromedicina, industriales) o que no se pueden leer. Con ella marcada:
 
 - el escáner no hace ping a sus IPs ni prueba sus puertos, y el escaneo de puertos se las salta;
 - si su segmento se ve por ARP, el barrido ARP les pregunta como a cualquier otra IP (es lo que hace cualquier equipo
   de la red) y la escucha oye lo que anuncian: se apunta que han respondido;
-- su estado no cambia nunca por el escáner: ni pasan a Candidata, ni a Revisar, ni a Conflicto de IP.
+- su estado no cambia nunca por el escáner: ni pasan a Candidata, ni a Revisar, ni a Conflicto de IP;
+- la máquina tampoco pasa sola entre Activa y Apagada.
 
 ## Puertos abiertos
 
@@ -305,6 +340,35 @@ en las IPs de su máquina:
 Sale en la lista de despliegues (con su filtro), en la tarjeta «Dónde está desplegada» de la aplicación y en la de
 aplicaciones de la máquina. Solo con «No» la ficha de la aplicación avisa: «srv-web01:443 no responde». Un puerto que
 el escáner no busca nunca da «No»: así no salen falsas alarmas.
+
+### Los certificados de los puertos HTTPS
+
+Al acabar, el escaneo de puertos lee el **certificado** de los puertos TLS que acaba de ver abiertos en esas mismas
+IPs (las registradas de los segmentos con «Escanear», nunca las de máquinas excluidas del descubrimiento):
+
+- los de un servicio TLS (https, https-alt, proxmox, winrm-https) o con uno de estos números: 443, 4443, 7443, 8006,
+  8443, 9443 y 10443;
+- además, el puerto de los despliegues de la máquina que responden «Sí» (ver arriba): un 8080 con TLS también se lee.
+
+Solo se lee el certificado del saludo TLS, sin comprobar su cadena, y no se envía nada más. Se usan los mismos puertos
+TCP que ya abren el escaneo de puertos y ¿Responde?, así que no hace falta otra regla en el cortafuegos. Si la IP
+tiene nombre DNS, se pide el certificado de ese nombre (un servidor con varios sitios enseña el suyo).
+
+Qué hace con cada uno, en Certificados:
+
+| Lo que lee | Qué hace |
+|---|---|
+| **Uno nuevo** | Lo da de alta con Origen **Escáner**, de tipo Servidor, instalado en la máquina de la IP: el nombre (CN, o el primero de sus otros nombres), los otros nombres (SAN), el emisor, las fechas, el nº de serie y la huella SHA-256 |
+| **Uno que ya está** (por su huella) | Solo añade la máquina a «Instalado en». El mismo certificado en dos máquinas es uno solo, con las dos |
+| **Uno escrito a mano sin huella**, con el mismo CN, caducidad y nº de serie | Le pone la huella y la máquina, y nada más: sigue A mano |
+| **Una renovación** | Si esa máquina tiene uno de origen Escáner, no retirado, con el mismo CN y que caduca antes, el nuevo lo sustituye (Sustituye a) y el anterior pasa a Retirado. Uno escrito a mano no se retira nunca solo: hazlo tú al ver el nuevo |
+| **Uno autofirmado** (el de muchos switches, iDRAC o impresoras) | No se apunta, solo se cuenta: llenaría la lista y las pendientes de Inicio de avisos de caducidad de equipos |
+| **Uno en una IP sin máquina** (en Revisar) | No se apunta: primero hay que saber qué equipo es |
+
+Lo que da de alta o cambia queda en su historial firmado «Escáner», con «Leído en https://IP:puerto». La línea
+«Certificados: …» del resultado de `manage.py puertos` dice cuántos puertos TLS ha mirado, cuántos certificados ha
+leído y cuántos son nuevos, renovados o autofirmados; uno que no se puede apuntar (por ejemplo, porque ya hay otro con
+el mismo CN, caducidad y nº de serie pero con otra huella) sale debajo con «!!» y el escaneo sigue.
 
 ## Probarlo a mano
 

@@ -2,10 +2,12 @@
 Exportar una lista (con sus filtros) a CSV o Excel, con las mismas columnas y la misma hoja que su plantilla de
 importación: lo exportado se puede retocar y volver a importar (lo que ya está no se toca; lo nuevo se crea).
 
-Cada columna se escribe como la lee la importación: lo que apunta a otra tabla, por su nombre; las opciones, por
-su texto; Sí / No; las fechas, dd/mm/aaaa; los campos personalizados, de campos_extra. Delante va el ID de cada fila
-(«<tabla>-<número>@<instalación>»: al volver a importarla se reconoce aunque cambie lo demás) y detrás, las columnas
-que solo salen al exportar (SOLO_EXPORTACION del modelo: [('Título', 'atributo')], con su classmethod opcional
+Cada columna se escribe como la lee la importación: lo que apunta a otra tabla, por su nombre (una persona, por su
+clave: importacion.referencias; un grupo de personas, por su ruta; una máquina retirada que se llama como otra en uso,
+«Nombre (retirada)»; lo que tiene en_celda(), con él); las opciones,
+por su texto; Sí / No; las fechas, dd/mm/aaaa; los campos personalizados, de campos_extra. Delante va el ID de cada
+fila («<tabla>-<número>@<instalación>»: al volver a importarla se reconoce aunque cambie lo demás) y detrás, las
+columnas que solo salen al exportar (SOLO_EXPORTACION del modelo: [('Título', 'atributo')], con su classmethod opcional
 para_exportar(qs) para leerlas sin una consulta por fila), que la importación reconoce y no lee.
 """
 import csv
@@ -13,6 +15,7 @@ import io
 from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal
+from functools import cached_property
 
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
@@ -22,9 +25,12 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Font, PatternFill
 
 from nucleo.campos import VariasOpcionesField
+from personas import grupos
 
+from . import referencias
 from .excel import OBLIGATORIA, OPCIONAL, TEXTO_OSCURO, _texto
 from .plantillas import todas
+from .referencias import texto_persona
 from .reglas import texto_id
 from .valores import clave
 
@@ -35,10 +41,14 @@ MAX_CELDA = 32767               # lo que cabe en una celda de Excel: openpyxl co
 # delante del =, como avisa OWASP)
 PELIGROSOS = ('=', '+', '-', '@', '\t', '\r')
 # columnas que, aunque el modelo tenga un campo con ese nombre, se escriben como las lee su plantilla (el modelo sin
-# su fabricante, el login de la persona, el software sin su versión, la licencia de una asignación sin su contrato, el
+# su fabricante, la persona por su clave, el software sin su versión, la licencia de una asignación sin su contrato, el
 # certificado que renueva con su caducidad)
-SIEMPRE_ESPECIALES = {'modelo', 'usuario', 'responsable', 'responsable_funcional', 'usada_por', 'software', 'licencia',
-                      'contacto', 'sustituye_a'}
+SIEMPRE_ESPECIALES = {'modelo', 'responsable', 'responsable_funcional', 'usada_por', 'software', 'licencia',
+                      'contacto', 'sustituye_a',
+                      'memoria_mb', 'disco_mb',
+                      'macs',
+                      'tabla',      # la de un campo personalizado, por su nombre («Máquinas»), no por su clave
+                      }
 
 
 def con_hora(valor):
@@ -60,9 +70,8 @@ def con_hora(valor):
 LEEN = {
     'fabricante': (('modelo__fabricante',), ()),
     'ip': (('ip_principal',), ()),
-    'mac': ((), ('macs',)),
+    'macs': ((), ('macs',)),
     'acceso': ((), ('accesos',)),
-    'usuario': ((), ('asignaciones__contacto', 'asignaciones__rol')),
     'principal': (('maquina',), ()),
     'asignada_a_personas': ((), ('asignaciones__contacto',)),
     'asignada_a_maquinas': ((), ('asignaciones__maquina',)),
@@ -70,6 +79,8 @@ LEEN = {
     'version': (('software',), ()),
     'licencia_contrato': (('licencia',), ()),
     'vrf': (('ip__vrf',), ()),
+    'vrf_ip': (('ip_principal__vrf',), ()),
+    'sede': (('ubicacion__sede',), ()),         # en lo que no tiene sede, la de su ubicación (Valores._sede)
 }
 # lo que se escribe de un objeto relacionado lee a su vez otra tabla (el modelo lleva su fabricante; la ubicación,
 # su sede si hay dos con el mismo nombre)
@@ -86,8 +97,8 @@ def como_se_escribe_licencia():
 
 
 def plantilla_de(modelo, request):
-    """La plantilla de la página que se exporta: la de su opción del menú o, si no hay una sola (todas las
-    máquinas), la que sale de su formulario."""
+    """La plantilla de la página que se exporta: la de su opción del menú, la única de su tabla (la hoja «Máquinas»,
+    desde cualquier lista de máquinas) o, si no hay una sola, la que sale de su formulario."""
     from nucleo.ficha import url_de
 
     from .automaticas import paginas, plantilla_de as automatica
@@ -169,7 +180,7 @@ class Valores:
         if f is None:
             return ''
         if f.many_to_many:
-            return ', '.join(str(x) for x in getattr(obj, campo).all())
+            return ', '.join(str(self.texto(x)) for x in getattr(obj, campo).all())
         valor = getattr(obj, campo, None)
         if isinstance(f, VariasOpcionesField):      # sus opciones son las de su campo base: f.choices no las tiene
             return f.texto(valor)
@@ -179,11 +190,12 @@ class Valores:
             return str(self._opciones[f].get(valor, valor))
         if f.is_relation and valor is not None and (f.related_model is type(obj)
                                                     or campo in getattr(obj, 'POR_SU_RUTA', ())):
-            # «Dentro de» (una de su misma tabla) y lo que su plantilla lee por su ruta (la ubicación de una persona),
-            # como lo lee su plantilla: una ubicación, con su ruta en la sede de la fila («Edificio B / Planta 1») o, si
-            # es de otra (lo que entró así con un Excel de inventario, que importa_global carga tal cual, o una persona
-            # que se sienta en otra sede), con la suya delante
-            if hasattr(valor, 'texto_completo') and valor.sede_id != obj.sede_id:
+            # «Dentro de» (una de su misma tabla) y lo que su plantilla lee por su ruta (la ubicación de una persona, de
+            # un periférico), como lo lee su plantilla: una ubicación, con su ruta en la sede de la fila («Edificio B /
+            # Planta 1») o, si es de otra (lo que entró así con un Excel de inventario, que importa_global carga tal
+            # cual, o una persona que se sienta en otra sede), con la suya delante. La sede de la fila es la suya o, en
+            # lo que no tiene sede (un periférico), la de la propia ubicación, que va en su columna Sede (_sede)
+            if hasattr(valor, 'texto_completo') and valor.sede_id != getattr(obj, 'sede_id', valor.sede_id):
                 return valor.texto_completo()
             return str(valor)
         return self.texto(valor)
@@ -203,13 +215,44 @@ class Valores:
         if isinstance(valor, (int, float)):
             return valor
         if isinstance(valor, models.Model):
-            # un puerto de red, por su nombre: su equipo va en su propia columna
+            if hasattr(valor, 'en_celda'):
+                # lo que dice él mismo cómo se escribe en una celda (un periférico, por su nº de inventario o de serie:
+                # como lo busca su gancho de_celda
+                return valor.en_celda()
+            # un puerto de red, por su nombre: su equipo va en su propia columna; una persona, por su clave; un grupo
+            # de personas, por su ruta
             especial = {'ubicaciones.Ubicacion': self.ubicacion, 'licencias.Licencia': self.licencia,
-                        'conexiones.PuertoRed': lambda p: p.puerto}
+                        'conexiones.PuertoRed': lambda p: p.puerto, 'personas.Contacto': self.persona,
+                        'personas.GrupoContactos': grupos.texto, 'maquinas.Maquina': self.maquina}
             return especial.get(valor._meta.label, str)(valor)
         if isinstance(valor, (list, tuple)):
             return ', '.join(str(x) for x in valor)
         return str(valor)
+
+    def persona(self, p):
+        """Una persona, como la busca la importación (importacion.referencias): su clave (lo primero que tenga de
+        login, código y correo, que no se repite) o, si no tiene, su nombre. Toda columna que nombra a una persona."""
+        return texto_persona(p)
+
+    def maquina(self, m):
+        """Una máquina, como la busca la importación (Regla.busca_maquina): su nombre o, si está retirada y otra que no
+        lo está se llama igual (sin mirar mayúsculas, tildes ni espacios), «Nombre (retirada)». Toda columna que nombra
+        una máquina (salvo «Alojada en», que es de su hoja)."""
+        if m is None:
+            return ''
+        return referencias.con_retirada(m.nombre) if m.pk in self._retiradas_con_otra_en_uso else m.nombre
+
+    @cached_property
+    def _retiradas_con_otra_en_uso(self):
+        """Los ids de las máquinas retiradas que se llaman como otra que no lo está: dos consultas por exportación, y
+        ninguna sin el estado Retirada (referencias.retiradas())."""
+        from maquinas.models import Maquina
+        retiradas = referencias.retiradas()
+        if retiradas is None:
+            return frozenset()
+        en_uso = {clave(n) for n in Maquina.objects.filter(~retiradas).values_list('nombre', flat=True)}
+        return frozenset(pk for pk, nombre in Maquina.objects.filter(retiradas).values_list('pk', 'nombre')
+                         if clave(nombre) in en_uso)
 
     def extra(self, obj, clave):
         from nucleo.peticion import campos_personalizados
@@ -230,20 +273,46 @@ class Valores:
     def _host(self, obj):
         return obj.host.nombre if getattr(obj, 'host_id', None) else ''
 
-    def _mac(self, obj):
-        # la primera que se dio de alta (de las ya leídas: order_by() haría una consulta por fila)
-        mac = min(obj.macs.all(), key=lambda m: m.pk, default=None) if hasattr(obj, 'macs') else None
-        return str(mac.direccion) if mac else ''
+    def _memoria_mb(self, obj):
+        """La memoria de una máquina en GB, como la lee su columna (se guarda en MB): exacta y sin ceros de sobra (12,5),
+        para que vuelva igual; el separador decimal lo pone Excel (en un CSV, el de Ajustes)."""
+        from maquinas.recursos import en_gb
+        gb = en_gb(getattr(obj, 'memoria_mb', None))
+        return '' if gb is None else gb
+
+    def _disco_mb(self, obj):
+        from maquinas.recursos import en_gb
+        gb = en_gb(getattr(obj, 'disco_mb', None))
+        return '' if gb is None else gb
+
+    def _macs(self, obj):
+        """Todas las MACs de una máquina, separadas por comas, en el orden en que se dieron de alta (de las ya leídas:
+        order_by() haría una consulta por fila), como las lee su columna."""
+        if not hasattr(obj, 'macs'):
+            return ''
+        return ', '.join(str(m.direccion) for m in sorted(obj.macs.all(), key=lambda m: m.pk))
 
     def _ip(self, obj):
         return str(obj.ip_principal.direccion) if getattr(obj, 'ip_principal_id', None) else ''
 
-    def _usuario(self, obj):
-        """Su login o, si no tiene, su nombre (como lo busca la importación)."""
-        if hasattr(obj, 'usuarios'):
-            usuarios = obj.usuarios()
-            return usuarios[0].login or usuarios[0].nombre if usuarios else ''
-        return obj.usuario.login or obj.usuario.nombre if getattr(obj, 'usuario_id', None) else ''
+    def _vrf_ip(self, obj):
+        """El VRF de la IP principal de una máquina (vacío: la tabla global)."""
+        ip = obj.ip_principal if getattr(obj, 'ip_principal_id', None) else None
+        return str(ip.vrf) if ip is not None and ip.vrf_id else ''
+
+    def _sede(self, obj):
+        """En lo que no guarda su sede (un periférico), la de su ubicación: con ella, su plantilla busca la ubicación
+        por su ruta (POR_SU_RUTA)."""
+        return str(obj.ubicacion.sede) if getattr(obj, 'ubicacion_id', None) else ''
+
+    def _tabla(self, obj):
+        """La tabla de un campo personalizado, por su nombre («Máquinas»), como la ofrece la lista de su plantilla (al
+        importar vale también la clave, maquinas.Maquina); la de una tabla que ya no tiene páginas, por su clave."""
+        if not hasattr(self, '_nombres_tablas'):
+            from nucleo.models import CampoPersonalizado
+            self._nombres_tablas = dict(CampoPersonalizado.tablas())
+        valor = getattr(obj, 'tabla', '') or ''
+        return self._nombres_tablas.get(valor, valor) if obj._meta.label == 'nucleo.CampoPersonalizado' else valor
 
     def _acceso(self, obj):
         acceso = min(obj.accesos.all(), key=lambda a: a.pk, default=None) if hasattr(obj, 'accesos') else None
@@ -253,24 +322,23 @@ class Valores:
         return 'Sí' if obj.maquina_id and obj.maquina.ip_principal_id == obj.pk else ''
 
     def _responsable(self, obj):
-        return obj.responsable.login or obj.responsable.nombre if getattr(obj, 'responsable_id', None) else ''
+        return self.persona(obj.responsable) if getattr(obj, 'responsable_id', None) else ''
 
     def _responsable_funcional(self, obj):
-        return (obj.responsable_funcional.login or obj.responsable_funcional.nombre
-                if getattr(obj, 'responsable_funcional_id', None) else '')
+        return self.persona(obj.responsable_funcional) if getattr(obj, 'responsable_funcional_id', None) else ''
 
     def _usada_por(self, obj):
         """Los grupos de personas que usan una aplicación, por su ruta («Informática / Sistemas»), como los escriben las
         demás columnas que nombran un grupo (personas.grupos.texto) y como los lee su plantilla."""
-        return ', '.join(str(g) for g in obj.usada_por.all()) if hasattr(obj, 'usada_por') else ''
+        return ', '.join(grupos.texto(g) for g in obj.usada_por.all()) if hasattr(obj, 'usada_por') else ''
 
     def _asignadas(self, obj, campo):
         """A quién o a qué tiene asignada ahora una licencia, como lo lee su plantilla: solo las vigentes (las
-        terminadas van en la hoja de asignaciones), el login de cada persona (sin login, su nombre) o el nombre de cada
-        máquina, una vez cada una (de las ya leídas: filtrar en la base haría una consulta por fila)."""
+        terminadas van en la hoja de asignaciones), cada persona por su clave (persona()) o cada máquina por su nombre
+        (maquina()), una vez cada una (de las ya leídas: filtrar en la base haría una consulta por fila)."""
         if not hasattr(obj, 'asignaciones'):
             return ''
-        nombres = ((a.contacto.login or a.contacto.nombre) if campo == 'contacto' else a.maquina.nombre
+        nombres = (self.persona(a.contacto) if campo == 'contacto' else self.maquina(a.maquina)
                    for a in obj.asignaciones.all() if getattr(a, f'{campo}_id') and a.vigente)
         return ', '.join(dict.fromkeys(nombres))
 
@@ -281,10 +349,13 @@ class Valores:
         return self._asignadas(obj, 'maquina')
 
     def _software(self, obj):
-        """En el software instalado, el nombre del software (su versión va en su columna); en una máquina, su texto."""
+        """En el software instalado, el nombre del software (su versión va en su columna); en una máquina, el suyo del
+        catálogo como se ve en la web («Tomcat 9.0.85»), separado por comas (ya leído: con_lo_que_leen)."""
         valor = getattr(obj, 'software', None)
         if isinstance(valor, models.Model):
             return valor.nombre
+        if hasattr(valor, 'all'):
+            return ', '.join(str(s) for s in valor.all())
         return valor if isinstance(valor, str) else ''
 
     def _version(self, obj):
@@ -302,11 +373,8 @@ class Valores:
         return obj.licencia.contrato if getattr(obj, 'licencia_id', None) else ''
 
     def _contacto(self, obj):
-        """La persona de una asignación de licencia: su login o, si no tiene, su nombre (como la busca su plantilla);
-        en las demás tablas, como se ve en la web."""
-        if not getattr(obj, 'contacto_id', None):
-            return ''
-        return obj.contacto.login or obj.contacto.nombre if _es_asignacion(obj) else self.texto(obj.contacto)
+        """La persona de una asignación (de una licencia o de una máquina), como la busca su plantilla: persona()."""
+        return self.persona(obj.contacto) if getattr(obj, 'contacto_id', None) else ''
 
     def _sustituye_a(self, obj):
         """El certificado que renueva, con su caducidad: las renovaciones de un certificado se llaman igual."""
@@ -319,10 +387,10 @@ class Valores:
         return str(ip.vrf) if ip is not None and ip.vrf_id else ''
 
     def _despliegues(self, obj):
-        """Dónde está desplegada una aplicación: los nombres de sus máquinas, sin repetir."""
+        """Dónde está desplegada una aplicación: sus máquinas (maquina()), sin repetir."""
         if not hasattr(obj, 'despliegues'):
             return ''
-        return ', '.join(sorted({d.maquina.nombre for d in obj.despliegues.all()}))
+        return ', '.join(sorted({self.maquina(d.maquina) for d in obj.despliegues.all()}))
 
 
 def _es_asignacion(obj):

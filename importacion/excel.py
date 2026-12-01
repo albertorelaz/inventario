@@ -32,12 +32,17 @@ COLORES = {'Máquinas usuarios': '206BC4', 'Servidores': 'AE3EC9', 'Almacenamien
 
 
 def ubicaciones():
-    """Nombres de las ubicaciones para la lista. Si un nombre se repite en dos sedes, se pone «Sede · Ubicación».
-    Sin las retiradas ni las de una sede retirada: la plantilla es para lo nuevo (como el formulario)."""
+    """Las ubicaciones para la lista de la columna Ubicación (máquinas y periféricos), por su ruta («Edificio B /
+    Planta 1»); si la misma ruta está en otra sede (sin mirar mayúsculas ni tildes), con la suya delante («Sede central
+    · Edificio B / Planta 1»): como las busca ubicaciones.rutas. Sin las retiradas ni las de una sede retirada: la
+    plantilla es para lo nuevo (como el formulario)."""
     from ubicaciones.models import Ubicacion
-    todas = list(Ubicacion.objects.filter(~Ubicacion.RETIRADOS).select_related('sede').order_by('sede__nombre', 'nombre'))
-    repetidos = {n for n, veces in Counter(u.nombre for u in todas).items() if veces > 1}
-    return [f'{u.sede} · {u.nombre}' if u.nombre in repetidos else u.nombre for u in todas]
+
+    from .valores import clave
+    todas = list(Ubicacion.objects.filter(~Ubicacion.RETIRADOS).select_related('sede').order_by('sede__nombre', 'ruta',
+                                                                                                'nombre'))
+    repetidas = {r for r, veces in Counter(clave(str(u)) for u in todas).items() if veces > 1}
+    return [u.texto_completo() if clave(str(u)) in repetidas else str(u) for u in todas]
 
 
 def listas(plantillas=()):
@@ -83,7 +88,9 @@ def listas(plantillas=()):
         'estado_ip': [e.label for e in EstadoIP if e != EstadoIP.CONFLICTO],
         'ubicacion': ubicaciones(),
         'cluster': list(Cluster.objects.values_list('nombre', flat=True)),
-        'host': list(Maquina.objects.filter(tipo='fisica', categoria__nombre='Hipervisor').values_list('nombre', flat=True)),
+        # donde se puede alojar una virtual: las físicas sin retirar de una categoría de tipo Servidor
+        'host': list(Maquina.objects.filter(tipo='fisica', categoria__tipo='servidor').exclude(Maquina.RETIRADOS)
+                     .values_list('nombre', flat=True)),
         'fabricante': list(Fabricante.objects.values_list('nombre', flat=True)),
         # los grupos de personas, por su ruta («Informática / Sistemas»)
         'departamento': [str(g) for g in GrupoContactos.objects.only('nombre', 'ruta')],
@@ -170,7 +177,8 @@ def _hoja(hoja, p, rangos):
 
 
 INSTRUCCIONES = (
-    'Rellena una fila por cada cosa (una máquina, un monitor, una licencia...) en la hoja de su categoría. '
+    'Rellena una fila por cada cosa (una máquina, un monitor, una licencia...) en su hoja (las máquinas, todas en la '
+    'hoja «Máquinas», con su categoría en una columna). '
     'Las hojas que no uses se pueden dejar vacías o borrar.',
     'Las columnas con * (cabecera azul oscuro) son obligatorias; las demás se pueden dejar vacías.',
     'Las columnas con lista desplegable solo admiten esos valores, salvo Fabricante (y Proveedor): si escribes otro, '
@@ -193,6 +201,13 @@ REGLAS = (
     'Fechas: dd/mm/aaaa. Sí / No: vacía es No. Listas de nombres o de logins: separados por comas. Números con '
     'decimales: en una celda de número, como los escriba Excel; en texto, con el separador decimal de Ajustes (la '
     'coma, si no se ha cambiado: 1.250,50).',
+    'Las personas, por su login, su nº de empleado o código o su correo; las que no tienen login, también por su '
+    'nombre.',
+    'Los grupos de personas (departamentos), por su ruta («Informática / Sistemas») o solo por su nombre, que no se '
+    'repite. Para cambiar uno de sitio, cambia su «Dentro de» en lo exportado (con su ID) e impórtalo en «Altas y '
+    'cambios».',
+    'Las máquinas, por su nombre, entre las que no están retiradas; una retirada que se llama como otra en uso, '
+    '«Nombre (retirada)», que es como sale al exportar.',
     'Importar no borra filas del inventario, salvo «Sobrescribir» (solo un administrador, con el Excel entero, una '
     'copia cifrada de antes y una confirmación escrita). En «Solo altas», lo que ya existe no se cambia: solo se añade '
     'lo nuevo. Cada alta y cada cambio quedan en el registro de cambios con tu usuario y el nombre del fichero.',
@@ -221,6 +236,9 @@ GLOBAL = (
     'Una fila puede nombrar lo que crea una hoja anterior del mismo fichero (la sede de una ubicación nueva, el '
     'departamento de una persona nueva, el hipervisor de una máquina virtual). Lo que crea una hoja de después no se '
     'encuentra: es un error de su fila.',
+    'Salvo el responsable de una sede, de una ubicación o de un grupo de personas: puede ser una persona de la hoja '
+    '«Personas» del mismo fichero, que va detrás. Se pone al acabar de importar (también con importa_global). En un '
+    'CSV o en un Excel de una sola hoja, la persona tiene que estar ya en el inventario.',
     'Las categorías de máquina y los campos personalizados que crea el propio fichero valen en las hojas de después: '
     'para una categoría nueva, añade una hoja con su nombre y las columnas de las de su tipo; para un campo '
     'personalizado nuevo, una columna con su nombre en la hoja de su tabla.',

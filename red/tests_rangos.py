@@ -10,12 +10,10 @@ Pruebas de los rangos:
 Las columnas se buscan por su título y solo se suben las que hacen falta.
 """
 import io
-from unittest import mock
 
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import connection
-from django.db.models import Q
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from openpyxl import load_workbook
@@ -112,17 +110,16 @@ class ServidorDHCP(ips.ConImportar):
         self.assertEqual(evento.servidor_dhcp_id, self.d.esxi.pk)
 
     def test_sin_las_maquinas_retiradas(self):
-        # Maquina aún no dice cuáles están retiradas (b-maq): con su RETIRADOS, el desplegable no las ofrece
-        self.fw.estado = 'retirandose'
+        # una máquina retirada (Maquina.RETIRADOS): el desplegable no la ofrece
+        self.fw.estado = 'retirada'
         self.fw.save()
-        with mock.patch.object(Maquina, 'RETIRADOS', Q(estado='retirandose'), create=True):
-            r = self.abre(url_de(Rango, 'nuevo'))
-            self.assertNotIn(self.fw, r.context['form'].fields['servidor_dhcp'].queryset)
-            self.assertIn(self.d.esxi, r.context['form'].fields['servidor_dhcp'].queryset)
-            # la que ya tiene un rango se le sigue ofreciendo, con el aviso
-            campo = self.abre(url_de(Rango, 'editar', self.rango.pk)).context['form'].fields['servidor_dhcp']
-            self.assertIn(self.fw, campo.queryset)
-            self.assertIn('«fw-dhcp» está retirada', campo.help_text)
+        r = self.abre(url_de(Rango, 'nuevo'))
+        self.assertNotIn(self.fw, r.context['form'].fields['servidor_dhcp'].queryset)
+        self.assertIn(self.d.esxi, r.context['form'].fields['servidor_dhcp'].queryset)
+        # la que ya tiene un rango se le sigue ofreciendo, con el aviso
+        campo = self.abre(url_de(Rango, 'editar', self.rango.pk)).context['form'].fields['servidor_dhcp']
+        self.assertIn(self.fw, campo.queryset)
+        self.assertIn(f'«fw-dhcp» {Maquina.RETIRADO_COMO}', campo.help_text)
 
     def test_lista_columna_y_filtro(self):
         otro = Rango.objects.create(inicio=inet('10.20.1.200/23'), fin=inet('10.20.1.220/23'), uso='reservado')

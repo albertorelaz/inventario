@@ -30,16 +30,16 @@ from pghistory.models import Event
 
 from nucleo.models import tal_cual
 
-from . import lectura, proceso
+from . import avance, lectura, proceso
 from .management.commands.importa_global import DE_SERIE
 from .models import Importacion
 from .plantillas import todas
 
 CONFIRMACION = 'SOBRESCRIBIR'
 # lo que se queda siempre (si apunta al inventario, se pone a vacío): las cuentas y lo de Django, el historial, los
-# Ajustes, las notas y las importaciones
+# Ajustes, las notas y las importaciones (con sus tareas de la cola)
 QUEDAN_APPS = {'auth', 'contenttypes', 'sessions', 'admin', 'pghistory'}
-QUEDAN = {'nucleo.Ajustes', 'nucleo.Nota', 'importacion.Importacion'}
+QUEDAN = {'nucleo.Ajustes', 'nucleo.Nota', 'importacion.Importacion', 'importacion.Tarea'}
 
 
 def confirmado(texto):
@@ -153,18 +153,20 @@ class Sobrescritura(proceso.Analisis):
     borra) y sin_hoja (lo que se queda vacío porque el Excel no trae su hoja). Lo que no se leería (una hoja que no es
     de ninguna plantilla, una columna que no es de la suya) se perdería: NoImportada, antes de guardar nada."""
 
-    def __init__(self, contenido, usuario=None, guarda=False):
+    def __init__(self, contenido, usuario=None, guarda=False, segundo_plano=False, espera=True):
+        """segundo_plano: en la cola de tareas, con el máximo de filas (lectura.comprueba_maximo). Sin espera, si otra
+        importación tiene BLOQUEO, proceso.Ocupada (en la revisión: al importar ya lo tiene proceso.importa())."""
         from nucleo.ajustes import usa_vrf
         from nucleo.models import Ajustes
         from nucleo.peticion import olvida
         self.usuario, self.modo, self.grande = usuario, Importacion.Modo.SOBRESCRIBIR, True
         self.cambia, self.todo_o_nada, self.vrf_sin_permiso, self.marca_vrf = False, True, False, False
         self.ignoradas, self.fijos, self.otras = {}, {}, []
+        self.sin_topes, self.segundo_plano, self.espera = False, segundo_plano, espera
         try:
             with transaction.atomic():
                 if not guarda:      # lo que se borra y se deshace no choca con una importación a la vez
-                    with connection.cursor() as cursor:
-                        cursor.execute('SELECT pg_advisory_xact_lock(%s)', [proceso.BLOQUEO])
+                    proceso.bloquea(espera)
                 if not usa_vrf() and proceso.trae_vrf(contenido, grande=True):
                     # como importa_global: sin «Usa VRF», las plantillas no llevan VRF
                     ajustes = Ajustes.actuales()
@@ -172,8 +174,12 @@ class Sobrescritura(proceso.Analisis):
                     ajustes.save(update_fields=['usa_vrf', 'modificado'])
                     self.marca_vrf = True
                     olvida()
+                avance.fase('Leyendo el fichero')
                 hojas, _ = lectura.lee(contenido, '', True)
+                if segundo_plano:
+                    lectura.comprueba_maximo(hojas)
                 self.sin_hoja = _sin_hoja(hojas)
+                avance.fase('Vaciando el inventario')
                 self.borradas = vacia()
                 olvida()            # lo leído en la petición (los campos personalizados) ya no está
                 with tal_cual():

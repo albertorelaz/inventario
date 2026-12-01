@@ -15,9 +15,10 @@ siguen valiendo si las pasadas se espacian:
 Lo que no depende de cada cuánto pasa (un corte de más de un día, «equipo fijo» tras 24 horas, no repetir un aviso en
 7 días...) se queda donde está.
 
-Todo se lee desde aquí, con getattr(Ajustes, campo, el valor de siempre): sin el campo en Ajustes, o con un valor que no
-vale, el de siempre. Se lee una vez por petición (nucleo.ajustes.leidos) y una vez por pasada (la pasada guarda sus
-Plazos al empezar); fuera de una petición, cada llamada suelta los vuelve a leer.
+Todo se lee desde aquí: el campo de Ajustes o, si su valor no vale (vacío, cero o negativo), el de siempre. _lee usa
+getattr porque también recibe objetos con solo algunos plazos (los de las pruebas, que se los pasan a las funciones).
+Se lee una vez por petición (nucleo.ajustes.leidos) y una vez por pasada (la pasada guarda sus Plazos al empezar);
+fuera de una petición, cada llamada suelta los vuelve a leer.
 """
 from datetime import timedelta
 
@@ -25,6 +26,8 @@ from datetime import timedelta
 DIAS_IP_RECIENTE = 7
 DIAS_CANDIDATA = 45
 MINUTOS_ESCANER = 5
+MINUTOS_SNMP = 60
+HORAS_APAGADA = 24
 
 
 def _ajustes():
@@ -55,6 +58,16 @@ def minutos_escaner(ajustes=None):
     return _lee('minutos_escaner', MINUTOS_ESCANER, ajustes)
 
 
+def minutos_snmp(ajustes=None):
+    """Cada cuántos minutos se leen por SNMP los equipos con perfil de acceso (escaner/snmp/ronda.py)."""
+    return _lee('minutos_snmp', MINUTOS_SNMP, ajustes)
+
+
+def horas_apagada(ajustes=None):
+    """Una máquina que lleva estas horas sin verse pasa a Apagada, y vuelve a Activa cuando se la ve (escaner/vivas.py)."""
+    return _lee('horas_apagada', HORAS_APAGADA, ajustes)
+
+
 def dias(n):
     """«1 día», «7 días»."""
     return f'{n} día{"" if n == 1 else "s"}'
@@ -66,7 +79,7 @@ def minutos(n):
 
 
 class Plazos:
-    """Los tres valores de Ajustes y los umbrales que salen de ellos, leídos de una vez (en una pasada del escáner o
+    """Los valores de Ajustes y los umbrales que salen de ellos, leídos de una vez (en una pasada del escáner o
     en una página)."""
 
     def __init__(self, ajustes=None):
@@ -74,6 +87,8 @@ class Plazos:
         self.dias_ip_reciente = dias_ip_reciente(ajustes)
         self.dias_candidata = dias_candidata(ajustes)
         self.minutos_escaner = minutos_escaner(ajustes)
+        self.horas_apagada = horas_apagada(ajustes)
+        self.apagada = timedelta(hours=self.horas_apagada)    # sin verse tanto, una máquina pasa a Apagada
         self.reciente = timedelta(days=self.dias_ip_reciente)
         self.candidata = timedelta(days=self.dias_candidata)
         self.pasada = timedelta(minutes=self.minutos_escaner)

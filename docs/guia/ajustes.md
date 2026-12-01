@@ -53,7 +53,7 @@ que se descarga lleva números, sin separador: lo pone Excel, según el idioma d
 
 | Ajuste | Qué hace |
 |---|---|
-| **Días de aviso de lo que caduca** | Una licencia o un certificado que caduca en estos días o menos sale «Caduca pronto», en Pendientes de Inicio y en el filtro «Por renovar» de su lista (que dice los días). Por defecto, 90; de 1 a 3650 |
+| **Días de aviso de lo que caduca** | Una licencia o un certificado que caduca en estos días o menos sale «Caduca pronto», en Pendientes de Inicio y en el filtro «Por renovar» de su lista (que dice los días); una [línea móvil](lineas-moviles.md#por-renovar) cuya permanencia acaba en estos días o menos, en el «Por renovar» de las líneas. Por defecto, 90; de 1 a 3650 |
 
 ## Red
 
@@ -71,11 +71,14 @@ Lo que el escáner y el descubrimiento hacen solos. Vacíos, vuelven a su valor 
 
 | Ajuste | Qué hace |
 |---|---|
-| **Minutos entre pasadas del escáner** | Cada cuánto hace el escáner su ping y su ARP. Los plazos que cuentan pasadas (un segmento que va con retraso, un corte del histórico) se calculan con este valor. Por defecto, 5; de 1 a 60 |
-| **Horas sin responder para Apagada** | Una máquina que lleva estas horas sin responder pasa a Apagada (y a Activa cuando vuelve). Por defecto, 24: un PC que se apaga por la noche no cambia de estado cada tarde |
-| **MACs por puerto sin avisar** | Un puerto de switch donde se ven más MACs a la vez (un punto de acceso, un hipervisor, un switch sin gestión) no da avisos de equipo desconocido. Por defecto, 5 |
-| **Días que se guardan los avistamientos** | Cuándo respondió cada IP (su histórico): lo más antiguo se borra. Por defecto, 365 |
-| **Minutos entre consultas SNMP** | Cada cuánto se leen por SNMP los switches (sus puertos, las MACs que ven y sus vecinos). Para el aviso de equipo desconocido, «a la vez» es lo visto con un margen de estos minutos, y de una hora como mucho. Por defecto, 60; de 5 a 1440 |
+| **Minutos entre pasadas del escáner** | Cada cuánto hace el escáner su ping y su ARP (lo lee el contenedor del descubrimiento al programar cada pasada). Los plazos que cuentan pasadas (un segmento que va con retraso, un corte del histórico) se calculan con este valor. Por defecto, 5; de 1 a 60 |
+| **Horas sin responder para Apagada** | Una máquina Activa que lleva estas horas sin verse pasa sola a Apagada, y vuelve a Activa cuando se la ve otra vez. Se mira al final de cada pasada del escáner y de cada lectura SNMP, y solo donde el descubrimiento sigue mirando (ver [Activa y Apagada, solas](escaner.md#activa-y-apagada-solas)). Por defecto, 24: un PC que se apaga por la noche no cambia de estado cada tarde |
+| **MACs por puerto sin avisar** | Un puerto de switch donde se ven más MACs a la vez (un punto de acceso, un hipervisor, un switch sin gestión) no da avisos de equipo desconocido. Se mira cada vez que se aplica la tabla de MACs leída de un switch. Por defecto, 5 |
+| **Días que se guardan los avistamientos** | Cuándo respondió cada IP (su histórico): lo más antiguo se borra. Lo usa la [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria), cada día a las 00:00 UTC. Por defecto, 365 |
+| **Minutos entre consultas SNMP** | Cada cuánto se leen por SNMP los equipos con perfil de acceso (en los switches y routers, sus puertos, las MACs que ven y sus vecinos): el contenedor del descubrimiento lanza la [lectura periódica](snmp.md#la-lectura-periódica) cada estos minutos, en punto, y los vuelve a leer cada vez. Para el aviso de equipo desconocido, «a la vez» es lo visto con un margen de estos minutos, y de una hora como mucho. Por defecto, 60; de 5 a 1440 |
+
+Cada uno lo lee lo que lo usa cada vez que se lanza: un cambio vale desde la siguiente pasada, lectura o limpieza, sin
+reiniciar nada.
 
 ## Escaneo de puertos
 

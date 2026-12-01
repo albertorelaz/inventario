@@ -262,7 +262,7 @@ class Ajustes(models.Model):
     frecuencia_puertos = models.PositiveIntegerField(
         'frecuencia del escaneo de puertos', default=3,
         choices=[(1, 'Cada hora'), (3, 'Cada 3 horas'), (6, 'Cada 6 horas'), (24, 'Diaria'), (168, 'Semanal')],
-        help_text='El ping y el ARP siguen con sus pasadas (los minutos entre pasadas del escáner).')
+        help_text='El ping y el ARP van en cada pasada del escáner (Minutos entre pasadas del escáner).')
     ultimo_escaneo_puertos = models.DateTimeField('último escaneo de puertos', null=True, blank=True, editable=False)
     usa_vrf = models.BooleanField('usa VRF', default=False,
                                   help_text='Tablas de enrutamiento virtuales (casi ninguna organización las usa). Sin '
@@ -380,8 +380,10 @@ class CampoPersonalizado(Base):
     categoria = models.ForeignKey('maquinas.CategoriaMaquina', models.CASCADE, null=True, blank=True,
                                   related_name='campos_personalizados', verbose_name='solo para la categoría',
                                   help_text='Opcional, en Máquinas: solo las de esa categoría lo llevan.')
-    tipo_periferico = models.CharField('solo para el tipo de periférico', max_length=20, blank=True,
-                                       help_text='Opcional, en Periféricos.')
+    tipo_periferico = models.ForeignKey('perifericos.TipoPeriferico', models.CASCADE, null=True, blank=True,
+                                        related_name='campos_personalizados',
+                                        verbose_name='solo para el tipo de periférico',
+                                        help_text='Opcional, en Periféricos: solo los de ese tipo lo llevan.')
     nombre = models.CharField('nombre', max_length=60, help_text='Lo que sale como columna y en el formulario.')
     clave = models.SlugField('clave', max_length=60, editable=False)
     tipo = models.CharField('tipo de dato', max_length=12, choices=TipoDato.choices, default=TipoDato.TEXTO)
@@ -393,8 +395,10 @@ class CampoPersonalizado(Base):
 
     URL = 'campos-personalizados'
     ICONO = 'ti-forms'
-    CLAVE_NATURAL = ('tabla', 'categoria', 'tipo_periferico', 'nombre')    # importar: la clave no va en la plantilla
-    RELACIONADOS = ('categoria',)
+    # importar: la tabla y el nombre sin mayúsculas, lo que no se puede repetir (la clave no va en la plantilla): en
+    # «Altas y cambios», la misma fila con otra categoría o tipo de periférico es ese campo, que cambia
+    CLAVE_NATURAL = ('tabla', 'nombre')
+    RELACIONADOS = ('categoria', 'tipo_periferico')
 
     class Meta:
         ordering = ['pk']           # en el orden en que se crearon
@@ -446,7 +450,7 @@ class CampoPersonalizado(Base):
         errores = {}
         if self.categoria_id and self.tabla != 'maquinas.Maquina':
             errores['categoria'] = 'La categoría solo vale para campos de Máquinas.'
-        if self.tipo_periferico and self.tabla != 'perifericos.Periferico':
+        if self.tipo_periferico_id and self.tabla != 'perifericos.Periferico':
             errores['tipo_periferico'] = 'El tipo de periférico solo vale para campos de Periféricos.'
         if self.tipo == TipoDato.LISTA and not self.lista_valores:
             errores['valores'] = 'Pon los valores de la lista, uno por línea.'

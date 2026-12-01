@@ -32,7 +32,7 @@ class Paginas(ConsultasFijas):
         Ajustes.objects.update_or_create(pk=1, defaults={'usa_vrf': True})   # sin «Usa VRF», las de VRF dan 404
         self.no_crecen([reverse('red:vrf_lista'), reverse('buscar') + '?q=buscad', reverse('buscar') + '?q=10.50',
                         reverse('nucleo:registro'), reverse('nucleo:registro') + '?tipo=maquinas.maquina',
-                        reverse('importacion:inicio'), reverse('importacion:plantilla', args=['categoria-sobremesa'])],
+                        reverse('importacion:inicio'), reverse('importacion:plantilla', args=['maquinas'])],
                        self.crea)
 
     def test_campos_personalizados_en_la_lista(self):

@@ -19,7 +19,7 @@ from django.views import generic
 from django_filters.views import FilterView
 from django_tables2 import SingleTableMixin
 
-from . import descargas
+from . import descargas, tarjetas
 from .ficha import campos_ficha, pestanas, permiso, relacionados, url_de
 from .historial import eventos, modelo_eventos
 
@@ -35,14 +35,15 @@ class Comun(LoginRequiredMixin, PermissionRequiredMixin):
 
     def clave_menu(self):
         """Qué opción del menú se marca: la que diga el objeto (un segmento o una IP marcan su segmento) o la de su
-        tipo. Las máquinas se separan en equipos físicos y virtuales."""
+        tipo: el del catálogo, por su id, si el modelo lo tiene (los periféricos); si no, el de hoy (las máquinas se
+        separan en equipos físicos y virtuales)."""
         obj = getattr(self, 'object', None)
         propia = obj.clave_menu() if obj is not None and obj.pk else None
         if propia:
             return propia
         clave = f'{self.model._meta.app_label}.{self.model._meta.model_name}'
         if getattr(self.model, 'MENU_POR_TIPO', False):
-            tipo = self.request.GET.get('tipo') or getattr(getattr(self, 'object', None), 'tipo', None)
+            tipo = self.request.GET.get('tipo') or getattr(obj, 'tipo_id', None) or getattr(obj, 'tipo', None)
             if tipo:
                 clave += f'.{tipo}'
         return clave
@@ -180,6 +181,8 @@ class Ficha(Comun, generic.DetailView):
             ctx['campos'] = campos_ficha(o)
             ctx['vacios'] = sum(1 for c in ctx['campos'] if c['vacio'])
             ctx['relacionados'] = relacionados(o, self.request.user)
+            # las que ponen las apps en esta ficha (nucleo/tarjetas.py), solo en la pestaña General
+            ctx['tarjetas'] = tarjetas.de(o, self.request)
         return ctx
 
 
@@ -462,7 +465,8 @@ def comprobacion(request):
 
 @login_required
 def inicio(request):
-    """Resumen: IPs por estado, ocupación de cada segmento, máquinas, lo que hay que renovar y últimos cambios."""
+    """Resumen: IPs por estado, ocupación de cada segmento, máquinas, lo pendiente (también lo de cada app) y
+    últimos cambios."""
     from certificados.models import Certificado
     from licencias.models import Licencia
     from maquinas.models import Maquina
@@ -515,6 +519,10 @@ def inicio(request):
         pendientes.append(por_renovar(Licencia, 'Licencias por renovar'))
     if puede['certificados']:
         pendientes.append(por_renovar(Certificado, 'Certificados por renovar'))
+    # y lo que pone cada app en su <app>/inicio.py (nucleo/pendientes.py)
+    from . import pendientes as de_las_apps
+    pendientes += de_las_apps.pendientes(request)
+    tarjetas_inicio = de_las_apps.tarjetas(request)
 
     from .primeros_pasos import para
     primeros = para(request)
@@ -522,7 +530,8 @@ def inicio(request):
         'titulo': 'Inicio',
         'primeros_pasos': primeros,
         # sin ninguna parte, la página saldría en blanco: es lo primero que ve una cuenta nueva y hay que decirle por qué
-        'nada_que_ver': not (primeros or pendientes or puede['ips'] or puede['segmentos'] or puede['maquinas']),
+        'nada_que_ver': not (primeros or pendientes or tarjetas_inicio or puede['ips'] or puede['segmentos']
+                             or puede['maquinas']),
         'sin_permisos': not request.user.get_all_permissions(),
         'menu_clave': 'inicio',
         'total_ips': sum(estados.values()),
@@ -530,6 +539,7 @@ def inicio(request):
         'segmentos': segmentos,
         'puede': puede,
         'pendientes': pendientes,
+        'tarjetas_inicio': tarjetas_inicio,
         'n_segmentos': len(segmentos),
         'n_fisicas': maquinas.get('fisica', 0),
         'n_virtuales': maquinas.get('virtual', 0),

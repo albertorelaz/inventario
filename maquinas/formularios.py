@@ -2,12 +2,17 @@ from collections import Counter
 
 from django import forms
 from django.db.models import Q
+from django.urls import reverse
 from django.utils.html import format_html
 
+from aplicaciones.models import Software
 from nucleo.formularios import FormularioBase
+from nucleo.selector_icono import SelectorIcono
 from red.models import DireccionIP
 
-from .models import MAC, SECCIONES, Acceso, CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo, TipoMaquina
+from . import recursos
+from .models import (MAC, SECCIONES, Acceso, CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo, SistemaOperativo,
+                     TipoCategoria, TipoMaquina)
 
 
 # los avisos de un tipo que no casa con la categoría (MaquinaFormulario.avisos): solo si la categoría tiene al menos
@@ -18,64 +23,124 @@ EN_PLURAL = {'fisica': 'equipos físicos', 'virtual': 'máquinas virtuales'}
 
 class MaquinaFormulario(FormularioBase):
     """
-    La categoría, según desde dónde se abre (seccion: la de las categorías de máquinas de usuario, servidores o
-    dispositivos del menú; la vista la saca de la categoría de la lista desde la que se pulsó «Añadir»): solo las de
-    esa sección, con un enlace a todas. Sin sección (desde «Todo el inventario», al editar), todas, agrupadas por
-    sección. La sección viaja en un campo oculto y se comprueba al guardar: una categoría de otra sección no vale,
-    salvo la que la máquina ya tenía.
+    La categoría, según su tipo (De usuario, Servidor o Dispositivo: la sección del menú en la que salen sus
+    máquinas). El tipo va primero y el desplegable Categoría enseña solo las de ese tipo (htmx lo vuelve a llenar al
+    cambiarlo); sin tipo, todas, agrupadas por sección. Al abrirlo, el tipo sale de desde dónde se abre (seccion: la
+    vista la saca de ?seccion=, ?tipo_categoria= o de la categoría de la lista desde la que se pulsó «Añadir»; ?todas=1,
+    ninguno) o, al editar, de su categoría, con un enlace a todas. Al guardar se comprueba: una categoría de otro tipo
+    no vale, salvo la que la máquina ya tenía.
     """
-    # texto y no lista de opciones: una sección que no existe es como ninguna (no un error que no se ve, en un oculto)
-    seccion = forms.CharField(required=False, max_length=20, widget=forms.HiddenInput)
+    # la memoria y el disco, en GB con decimales (se guardan en MB: recursos.a_mb, × 1024 y redondeo al MB), los mismos
+    # en físicas y virtuales
+    memoria_gb = forms.DecimalField(label='Memoria (GB)', required=False, min_value=0, max_digits=25,
+                                    decimal_places=10, widget=forms.NumberInput(attrs={'step': 'any'}))
+    disco_gb = forms.DecimalField(label='Disco (GB)', required=False, min_value=0, max_digits=25, decimal_places=10,
+                                  widget=forms.NumberInput(attrs={'step': 'any'}))
+    # campo del formulario -> campo del modelo (en MB)
+    EN_MB = {'memoria_gb': 'memoria_mb', 'disco_gb': 'disco_mb'}
+
+    # primero el tipo de su categoría (De usuario, Servidor o Dispositivo): no es un campo de la máquina, sirve para que
+    # el desplegable Categoría enseñe solo las de ese tipo; htmx lo vuelve a llenar al cambiarlo (vistas.py)
+    tipo_categoria = forms.ChoiceField(label='Tipo', required=False, choices=[('', 'Todos'), *TipoCategoria.choices],
+                                       help_text='El de su categoría: el desplegable Categoría enseña solo las de este '
+                                                 'tipo.')
 
     GRUPOS = [
-        ('Datos generales', ['tipo', 'nombre', 'estado', 'categoria', 'descripcion', 'criticidad', 'sistema_operativo',
-                             'cluster', 'ip_principal', 'etiquetas']),
-        ('Equipo físico', ['sede', 'ubicacion', 'modelo', 'num_serie', 'num_inventario', 'fecha_compra', 'fin_garantia',
-                           'ram_gb', 'disco_gb'], 'fisica'),
-        ('Máquina virtual', ['host', 'vcpus', 'memoria_mb', 'disco_mb'], 'virtual'),
-        ('Software y administración', ['software', 'almacenamiento', 'usuario_admin', 'credenciales_ok',
-                                       'excluir_descubrimiento']),
+        ('Datos generales', ['tipo_categoria', 'categoria', 'nombre', 'tipo', 'estado', 'fecha_baja', 'descripcion',
+                             'criticidad', 'ip_principal', 'etiquetas']),
+        ('Quién', ['responsable', 'departamento']),
+        # también las virtuales (la sede vacía: la de su ubicación o la de su anfitrión, Maquina.sede_y_origen)
+        ('Dónde', ['sede', 'ubicacion']),
+        ('Equipo', ['modelo', 'num_serie', 'num_inventario', 'imei', 'imei_2', 'proveedor', 'fecha_compra',
+                    'fin_garantia'], 'fisica'),
+        ('Recursos', ['cpu', 'memoria_gb', 'disco_gb', 'almacenamiento', 'sistema_operativo']),
+        # el clúster, en los hipervisores físicos y en las virtuales sin anfitrión; «Alojada en», solo en las virtuales
+        # (lo comprueba Maquina.clean)
+        ('Virtualización', ['cluster', 'host']),
+        ('Software', ['software']),
+        ('Administración', ['usuario_admin', 'entrada_gestor', 'perfil_de_acceso', 'excluir_descubrimiento']),
         ('Comentarios', ['comentarios']),
     ]
 
     class Meta:
         model = Maquina
-        fields = ['tipo', 'nombre', 'estado', 'categoria', 'descripcion', 'criticidad', 'sistema_operativo', 'cluster',
-                  'ip_principal', 'sede', 'ubicacion', 'modelo', 'num_serie', 'num_inventario', 'fecha_compra',
-                  'fin_garantia', 'ram_gb', 'disco_gb', 'host', 'vcpus', 'memoria_mb', 'disco_mb', 'usuario_admin',
-                  'software', 'almacenamiento', 'credenciales_ok', 'excluir_descubrimiento', 'etiquetas', 'comentarios']
+        fields = ['tipo', 'nombre', 'estado', 'fecha_baja', 'categoria', 'descripcion', 'responsable', 'departamento',
+                  'criticidad', 'sistema_operativo',
+                  'cluster', 'ip_principal', 'sede', 'ubicacion', 'modelo', 'num_serie', 'num_inventario', 'imei',
+                  'imei_2', 'proveedor', 'fecha_compra', 'fin_garantia', 'host', 'cpu', 'usuario_admin', 'entrada_gestor',
+                  'software', 'almacenamiento', 'perfil_de_acceso', 'excluir_descubrimiento', 'etiquetas',
+                  'comentarios']
 
     def __init__(self, *args, seccion=None, url_todas=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self._categorias(seccion, url_todas)
-        self.fields['host'].queryset = Maquina.objects.filter(tipo='fisica').order_by('nombre')
+        # partiendo del que ya tiene: sin las retiradas (FormularioBase._sin_retirados), salvo la suya. Solo los equipos
+        # físicos de una categoría de tipo Servidor (y el que ya tiene, aunque no lo sea: se puede seguir editando)
+        self.fields['host'].queryset = (self.fields['host'].queryset
+                                        .filter(Q(tipo='fisica', categoria__tipo='servidor')
+                                                | Q(pk=self.instance.host_id or 0))
+                                        .order_by('nombre'))
+        self.fields['host'].help_text = ('Un equipo físico de una categoría de tipo Servidor (normalmente un '
+                                         f'hipervisor). {self.fields["host"].help_text}').strip()
+        self._cluster_del_anfitrion()
+        self._categorias_de_su_tipo(seccion, url_todas)
         self.fields['modelo'].queryset = Modelo.objects.select_related('fabricante')
-        self.fields['software'].widget.attrs['rows'] = 3
+        # el software, del catálogo («Nombre versión»): lo que se marca se añade a su software instalado (A mano, desde
+        # hoy: lo que pone SoftwareInstalado por defecto) y lo que se desmarca se quita, cada uno con su historial
+        self.fields['software'].queryset = Software.objects.order_by('nombre', 'version')
+        for gb, mb in self.EN_MB.items():
+            if gb not in self.initial:
+                self.initial[gb] = recursos.en_gb(getattr(self.instance, mb))
+            self.fields[gb].help_text = 'Se guarda en MB (× 1024, redondeando al MB).'
         if self.instance.pk:
             self.fields['ip_principal'].queryset = DireccionIP.objects.filter(maquina=self.instance)
         else:
             self.fields['ip_principal'].queryset = DireccionIP.objects.none()
             self.fields['ip_principal'].help_text = 'Se elige después de añadirle IPs.'
 
-    def _categorias(self, seccion, url_todas):
+    def tipo_elegido(self, seccion=None):
+        """El tipo de categoría del formulario: el enviado; si no, el de desde dónde se abre (seccion, de la vista: ''
+        es ninguno, con ?todas=1), el de ?tipo_categoria= o el de su categoría (la que ya tiene al editar o la que trae
+        «Añadir» desde la lista de una categoría)."""
+        validos = set(TipoCategoria.values)
+        if self.is_bound:
+            tipo = self.data.get(self.add_prefix('tipo_categoria'))
+            return tipo if tipo in validos else ''
+        if seccion is not None:
+            return seccion if seccion in validos else ''
+        tipo = self.initial.get('tipo_categoria')
+        if tipo in validos:
+            return tipo
+        categoria = self._valor_inicial('categoria')
+        categoria = getattr(categoria, 'pk', categoria)
+        if str(categoria or '').isdigit():
+            return CategoriaMaquina.objects.filter(pk=categoria).values_list('tipo', flat=True).first() or ''
+        return ''
+
+    def _categorias_de_su_tipo(self, seccion=None, url_todas=None):
+        """El desplegable Categoría, solo con las del tipo elegido (la que ya tiene sigue), con lo que dice de qué tipo
+        son y el enlace a todas (url_todas, de la vista); sin tipo, todas, agrupadas por sección. Al cambiar el tipo,
+        htmx pide el desplegable a la vista categorias_del_tipo (vistas.py), como el «Dentro de» de una ubicación."""
+        tipo = self.tipo_elegido(seccion)
+        self.seccion = tipo or None
+        if not self.is_bound:
+            self.initial['tipo_categoria'] = tipo
         campo = self.fields['categoria']
-        if self.is_bound:          # al guardar, la que viene en el formulario (la comprueba la base: no se fía)
-            seccion = self.data.get(self.add_prefix('seccion')) or None
-        self.seccion = seccion if seccion in SECCIONES else None
-        self.initial['seccion'] = self.seccion or ''
-        todas = CategoriaMaquina.objects.order_by('nombre')
-        if self.seccion:
-            # las de la sección y la que ya tenía (al editar, aunque sea de otra)
-            actual = self.instance.categoria_id if self.instance.pk else None
-            campo.queryset = todas.filter(Q(tipo=self.seccion) | Q(pk=actual))
-            nombre = SECCIONES[self.seccion]
+        todas = campo.queryset.order_by('nombre')
+        if tipo:
+            campo.queryset = todas.filter(Q(tipo=tipo) | Q(pk=self.instance.categoria_id or 0))
+            nombre = SECCIONES[tipo]
             campo.error_messages['invalid_choice'] = f'Esa categoría no es de «{nombre}».'
             campo.help_text = (format_html('Las de «{}». <a href="{}">Ver todas las categorías</a>', nombre, url_todas)
                                if url_todas else f'Las de «{nombre}».')
-            return
-        campo.queryset = todas
-        grupos = [(SECCIONES[tipo], [(c.pk, c.nombre) for c in todas if c.tipo == tipo]) for tipo in SECCIONES]
-        campo.widget.choices = [('', campo.empty_label), *(g for g in grupos if g[1])]
+        else:
+            campo.queryset = todas
+            grupos = [(SECCIONES[t], [(c.pk, c.nombre) for c in todas if c.tipo == t]) for t in SECCIONES]
+            campo.widget.choices = [('', campo.empty_label), *(g for g in grupos if g[1])]
+        self.fields['tipo_categoria'].widget.attrs.update({
+            'hx-get': reverse('maquinas:maquina_categorias'), 'hx-trigger': 'change',
+            'hx-target': f'#{self["categoria"].auto_id}', 'hx-swap': 'outerHTML',
+            'hx-include': f'[name="{self.add_prefix("categoria")}"]',
+        })
 
     def avisos(self):
         """Lo que se guarda pero conviene mirar: el tipo (física o virtual) que no es el de todas las demás máquinas de
@@ -94,6 +159,25 @@ class MaquinaFormulario(FormularioBase):
         return [f'Las otras {n} máquinas de la categoría «{m.categoria}» son {EN_PLURAL[otro]} y esta es '
                 f'{TipoMaquina(m.tipo).label.lower()}: comprueba el tipo o la categoría.']
 
+    def _cluster_del_anfitrion(self):
+        """El clúster de una virtual alojada es el de su anfitrión: no se ofrece, lo pone Maquina.save(). Una virtual
+        sin anfitrión (en la nube) lo elige."""
+        campo = self.fields['cluster']
+        if self.instance.pk and self.instance.tipo == 'virtual' and self.instance.host_id:
+            host = self.instance.host
+            campo.disabled = True
+            campo.help_text = (f'El de su anfitrión, «{host}»: cambia con él.' if host.cluster_id
+                               else f'Su anfitrión, «{host}», no es de ningún clúster.')
+        else:
+            campo.help_text = 'En una máquina virtual alojada, el de su anfitrión (se pone solo).'
+
+    def _post_clean(self):
+        # los GB del formulario, en MB, antes de que el modelo se valide
+        for gb, mb in self.EN_MB.items():
+            if gb in self.cleaned_data:
+                setattr(self.instance, mb, recursos.a_mb(self.cleaned_data[gb]))
+        super()._post_clean()
+
 
 class MACFormulario(FormularioBase):
     class Meta:
@@ -106,19 +190,45 @@ class MACFormulario(FormularioBase):
 class ClusterFormulario(FormularioBase):
     class Meta:
         model = Cluster
-        fields = ['nombre', 'plataforma', 'estado', 'sede', 'comentarios']
+        fields = ['nombre', 'plataforma', 'estado', 'sede', 'perfil_de_acceso', 'etiquetas', 'comentarios']
 
 
 class CategoriaMaquinaFormulario(FormularioBase):
+    # una casilla (en la base puede llegar vacía al crearla desde fuera del formulario: save() pone la de su tipo)
+    se_presta = forms.BooleanField(label='Se presta', required=False,
+                                   help_text=CategoriaMaquina._meta.get_field('se_presta').help_text)
+
     class Meta:
         model = CategoriaMaquina
-        fields = ['nombre', 'tipo', 'icono_propio', 'descripcion', 'comentarios']
+        fields = ['nombre', 'tipo', 'se_presta', 'icono_propio', 'descripcion', 'comentarios']
+        widgets = {'icono_propio': SelectorIcono()}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._se_presta_segun_el_tipo()
+
+    def _se_presta_segun_el_tipo(self):
+        """«Se presta» empieza con la de su tipo (Sí en las de usuario) y cambia con él sin recargar la página: htmx pide
+        la casilla a la vista se_presta (vistas.py) al cambiar el tipo, como el «Dentro de» de una ubicación. Al
+        editar, la que tiene."""
+        if not self.is_bound and self.initial.get('se_presta') is None:
+            self.initial['se_presta'] = CategoriaMaquina.se_presta_de(self.initial.get('tipo') or self.instance.tipo)
+        self.fields['tipo'].widget.attrs.update({
+            'hx-get': reverse('maquinas:categoriamaquina_se_presta'), 'hx-trigger': 'change',
+            'hx-target': f'#{self["se_presta"].auto_id}', 'hx-swap': 'outerHTML',
+        })
 
 
 class FabricanteFormulario(FormularioBase):
     class Meta:
         model = Fabricante
-        fields = ['nombre', 'comentarios']
+        fields = ['nombre', 'textos', 'web_soporte', 'url_garantia', 'comentarios']
+
+
+class SistemaOperativoFormulario(FormularioBase):
+    class Meta:
+        model = SistemaOperativo
+        fields = ['nombre', 'familia', 'fabricante', 'version', 'fin_soporte', 'textos', 'comentarios']
 
 
 class ModeloFormulario(FormularioBase):
@@ -136,5 +246,23 @@ class AccesoFormulario(FormularioBase):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['maquina'].queryset = Maquina.objects.order_by('nombre')
-        self.fields['ip'].queryset = DireccionIP.objects.filter(maquina__isnull=False).select_related('maquina')
+        self.fields['maquina'].queryset = self.fields['maquina'].queryset.order_by('nombre')     # sin las retiradas
+        self._solo_las_ips_de_su_maquina()
+
+    def _solo_las_ips_de_su_maquina(self):
+        """El desplegable IP enseña solo las IPs de la máquina elegida (sin máquina, ninguna), y se vuelve a llenar al
+        cambiarla sin recargar la página: htmx lo pide a la vista ips_del_acceso (vistas.py), como el «Dentro de» de
+        una ubicación. Es solo lo que se enseña: lo que llega lo comprueba el modelo (una IP de su máquina)."""
+        campo = self.fields['ip']
+        campo.queryset = DireccionIP.objects.filter(maquina__isnull=False).select_related('maquina')
+        maquina = self._valor_inicial('maquina')
+        maquina = int(maquina) if str(maquina or '').isdigit() else None
+        opciones = campo.iterator(campo)
+        opciones.queryset = campo.queryset.filter(maquina_id=maquina) if maquina else campo.queryset.none()
+        campo.label_from_instance = lambda ip: str(ip.direccion.ip)
+        campo.widget.choices = opciones
+        self.fields['maquina'].widget.attrs.update({
+            'hx-get': reverse('maquinas:acceso_ips'), 'hx-trigger': 'change',
+            'hx-target': f'#{self["ip"].auto_id}', 'hx-swap': 'outerHTML',
+            'hx-include': f'[name="{self.add_prefix("ip")}"]',
+        })

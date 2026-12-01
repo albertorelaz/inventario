@@ -184,7 +184,7 @@ class VariosValores(Cambios):
 
 
 class LaMACSoloAnade(Cambios):
-    """La columna MAC de las máquinas es «solo añade» (espec.: «Comodidad: solo añade»): nunca quita ninguna."""
+    """La columna MAC de las máquinas es «solo añade»: nunca quita ninguna."""
 
     HOJA = ['Nombre *', 'MAC']
 
@@ -192,7 +192,7 @@ class LaMACSoloAnade(Cambios):
         importacion, analisis = self.sube({'Sobremesa': [self.HOJA, ['OFICINAPC042', '02-aa-bb-cc-dd-46']]})
         fila, = self.filas(analisis)
         self.assertEqual((fila.estado, self.cambios(fila)),
-                         ('cambia', ['MAC: 02:AA:BB:CC:DD:01 → 02:AA:BB:CC:DD:01, 02:AA:BB:CC:DD:46']))
+                         ('cambia', ['MACs: 02:AA:BB:CC:DD:01 → 02:AA:BB:CC:DD:01, 02:AA:BB:CC:DD:46']))
         self.assertEqual(fila.avisos, [])
         antes = type(self.d.pc).objects.get(pk=self.d.pc.pk).modificado
         resultado = self.importa(importacion)
@@ -209,7 +209,7 @@ class LaMACSoloAnade(Cambios):
         _, analisis = self.sube({'Sobremesa': [self.HOJA, ['OFICINAPC042', '(borrar)']]})
         fila, = self.filas(analisis)
         self.assertEqual(fila.estado, 'error')
-        self.assertIn('MAC: «(borrar)» no vale: esta columna solo añade', fila.errores[0])
+        self.assertIn('MACs: «(borrar)» no vale: esta columna solo añade', fila.errores[0])
 
     def test_la_de_otra_maquina_no_se_mueve(self):
         # por su ID es el PC; la MAC es de srv-web
@@ -218,7 +218,7 @@ class LaMACSoloAnade(Cambios):
         _, analisis = self.sube({'Sobremesa': [['ID', *self.HOJA], [id_pc, 'OFICINAPC042', '02:aa:bb:cc:dd:02']]})
         fila, = self.filas(analisis)
         self.assertEqual(fila.estado, 'error')
-        self.assertIn('MAC: la MAC 02:AA:BB:CC:DD:02 ya es de srv-web', ' '.join(fila.errores))
+        self.assertIn('MACs: la MAC 02:AA:BB:CC:DD:02 ya es de srv-web', ' '.join(fila.errores))
 
     def test_sin_permiso_de_anadir_macs(self):
         usuario = get_user_model().objects.create_user('sin.macs', '', None)
@@ -317,7 +317,8 @@ class FabricanteQueFalta(Cambios):
 
     def test_se_crea_con_aviso(self):
         importacion, analisis = self.sube({'Modelos de equipo': [self.HOJA, ['Acme', 'X100'], ['ACME', 'X200'],
-                                                                  ['dell', 'Latitude 5450']]}, cambios=False)
+                                                                  [self.d.dell.nombre.lower(), 'Portátil 5450']]},
+                                           cambios=False)
         x100, x200, latitude = self.filas(analisis)
         self.assertEqual((x100.estado, x100.avisos), ('nueva', ['Se creará el fabricante «Acme».']))
         self.assertEqual((x200.estado, latitude.estado, latitude.avisos), ('nueva', 'nueva', []))

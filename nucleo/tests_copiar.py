@@ -57,6 +57,18 @@ class BotonesDeCopiar(PruebaWeb):
                         <= self.copiables(self.d.ip_pc.get_absolute_url()))
         self.assertIn('10.20.0.0/23', self.copiables(self.d.segmento.get_absolute_url()))
 
+    def test_lo_nuevo_de_la_maquina_y_la_linea_movil(self):
+        # el responsable (su login), los IMEI y la entrada en el gestor de contraseñas; el número y el ICCID de una línea
+        from maquinas.models import Maquina
+        from prestamos.lineas import con_digito_de_control
+        from prestamos.models import LineaMovil
+        movil = Maquina.objects.create(nombre='MOVIL-COPIAR', imei='350000000000014', imei_2='350000000000022',
+                                       entrada_gestor='Móviles / MOVIL-COPIAR', responsable=self.d.lucia)
+        self.assertTrue({'MOVIL-COPIAR', '350000000000014', '350000000000022', 'Móviles / MOVIL-COPIAR',
+                         self.d.lucia.login} <= self.copiables(movil.get_absolute_url()))
+        linea = LineaMovil.objects.create(numero='+447700900301', iccid=con_digito_de_control('894477000000030100'))
+        self.assertTrue({'+447700900301', linea.iccid} <= self.copiables(linea.get_absolute_url()))
+
     def test_las_ips_y_macs_de_la_maquina_se_pueden_seleccionar(self):
         # antes, cada fila era un enlace entero (y arrastrar sobre un enlace no selecciona): ahora el valor es texto y
         # la ficha va en la flecha de la derecha

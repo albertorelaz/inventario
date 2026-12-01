@@ -6,10 +6,12 @@
 #   - La base sin root, sin ningún permiso especial y de solo lectura salvo sus datos (como la web y el proxy). Y que
 #     apunte quién se conecta y cada cambio de estructura o de configuración (CREATE, ALTER, DROP, ALTER SYSTEM...): va
 #     al diario por Docker y de ahí al syslog interno, fuera del alcance de quien entre en la base.
-#   - Dos redes en lugar de una: «frontal» (proxy y web) y «datos» (web y base). El proxy, que es lo que ven los
-#     usuarios, no llega a la base. Con IP fija para la base, el proxy y la redirección: así el cortafuegos sabe quién
-#     es quién y solo deja salir a la web (DNS, el SNMP de «Probar»...); la base y el proxy no salen a nada. La web (y
-#     los «docker compose run» de actualizar.sh) cogen IP en el tramo de arriba de cada red.
+#   - Dos redes en lugar de una: «frontal» (proxy y web) y «datos» (web, tareas y base). El proxy, que es lo que ven los
+#     usuarios, no llega a la base. Con IP fija para la base, tareas, el proxy y la redirección: así el cortafuegos sabe
+#     quién es quién y solo deja salir a la web (DNS, el SNMP de «Probar»...); la base, tareas y el proxy no salen a
+#     nada. La web (y los «docker compose run» de actualizar.sh) cogen IP en el tramo de arriba de cada red.
+#   - Todos los servicios de compose.yaml están aquí (lo mira nucleo/tests_bastionado.py): uno que faltara se quedaría
+#     sin topes y en la red «default», donde no llega a la base.
 # Solo lo que compose.yaml no pone: docker compose suma las listas de los dos ficheros (security_opt, cap_drop...) y el
 # de Debian (2.26) no deja que se repita nada en ellas («security_opt array items must be unique»). Así, cap_drop: [ALL]
 # y no-new-privileges, que ya están en compose.yaml para todos, no se repiten aquí.
@@ -35,6 +37,15 @@ services:
     mem_limit: @MEMORIA_WEB@
     pids_limit: 256
     networks: [frontal, datos]
+@PULL@
+  # la cola de las importaciones y la limpieza diaria: solo habla con la base. Con IP fija en «datos», fuera del tramo
+  # de la web, así que el cortafuegos no la deja salir a ningún sitio
+  tareas:
+    mem_limit: @MEMORIA_TAREAS@
+    pids_limit: 256
+    networks:
+      datos:
+        ipv4_address: @IP_TAREAS@
 @PULL@
   descubrimiento:
     mem_limit: @MEMORIA_DESCUBRIMIENTO@

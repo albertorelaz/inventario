@@ -13,6 +13,7 @@ from django.urls import get_resolver, reverse
 from conexiones.models import Enlace, MacVista
 from descubrimiento.models import EquipoDescubierto
 from maquinas.models import Acceso, Maquina
+from prestamos.models import LineaMovil, Prestamo
 from red.models import PuertoAbierto
 
 from .ficha import url_de
@@ -32,6 +33,8 @@ class CadaPagina(PruebaWeb):
         MacVista.objects.create(switch=self.d.esxi, mac=self.d.mac_vm.direccion, vlan=10)
         Enlace.objects.create(equipo_a=self.d.esxi, puerto_a=self.d.puerto_esxi, equipo_b=self.d.pc, medio='cobre')
         EquipoDescubierto.objects.create(mac='00:00:5e:00:53:01', ip=self.d.ip_revisar, fuente='escaner')
+        Prestamo.objects.create(maquina=self.d.pc, persona=self.d.lucia)
+        LineaMovil.objects.create(numero='+447700900123', persona=self.d.lucia, dispositivo=self.d.pc)
         get_resolver().url_patterns         # PAGINAS se rellena al cargar las URLs
         self.assertGreater(len(PAGINAS), 20)
         for modelo in PAGINAS:
@@ -156,19 +159,21 @@ class Plantillas(PruebaWeb):
 
 class CamposPersonalizados(PruebaWeb):
     def test_la_tabla_y_el_tipo_de_periferico_con_su_nombre(self):
-        # se guardan por su clave: la ficha enseñaba «maquinas.Acceso» y la lista, el tipo en minúsculas («monitor»)
+        # la tabla se guarda por su clave: la ficha enseñaba «maquinas.Acceso». El tipo de periférico es uno del
+        # catálogo: con su nombre y su enlace (antes, en minúsculas: «monitor»)
         acceso = CampoPersonalizado.objects.create(tabla='maquinas.Acceso', nombre='Puerto de gestión')
-        pulgadas = CampoPersonalizado.objects.create(tabla='perifericos.Periferico', tipo_periferico='monitor',
-                                                     nombre='Pulgadas medidas')
+        pulgadas = CampoPersonalizado.objects.create(tabla='perifericos.Periferico', nombre='Pulgadas medidas',
+                                                     tipo_periferico=self.d.tipo_monitor)
         r = self.abre(url_de(CampoPersonalizado, '', acceso.pk))
         self.assertContains(r, '<div class="datagrid-content">Accesos</div>', html=True)
         self.assertNotContains(r, 'maquinas.Acceso')
         r = self.abre(url_de(CampoPersonalizado, '', pulgadas.pk))
         self.assertContains(r, '<div class="datagrid-content">Periféricos</div>', html=True)
-        self.assertContains(r, '<div class="datagrid-content">Monitor</div>', html=True)
+        self.assertContains(r, f'<div class="datagrid-content"><a href="{self.d.tipo_monitor.get_absolute_url()}">'
+                               'Monitor</a></div>', html=True)
         lista = self.abre(url_de(CampoPersonalizado, 'lista')).content.decode()
-        self.assertIn('>Monitor</td>', lista)
-        self.assertNotIn('>monitor</td>', lista)
+        self.assertIn('>Monitor<', lista)
+        self.assertNotIn('>monitor<', lista)
 
 
 class FichaDeEtiqueta(PruebaWeb):

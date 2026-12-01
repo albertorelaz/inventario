@@ -20,8 +20,7 @@ class MismoFichero(ConImportar):
         self.assertLess(claves.index('licencias'), claves.index('software'))
         self.assertLess(claves.index('software'), claves.index('software-instalado'))
         # el software de cada máquina, después de todas las máquinas
-        self.assertTrue(all(claves.index(c) < claves.index('software-instalado') for c in claves
-                            if c.startswith('categoria-')))
+        self.assertLess(claves.index('maquinas'), claves.index('software-instalado'))
 
     def test_la_licencia_que_lo_cubre_viene_en_el_mismo_excel(self):
         importacion, filas, r = self.excel({

@@ -1,0 +1,27 @@
+{# «Grupos de dentro» de la ficha de un grupo de personas (personas/fichas.py, grupos_de_dentro) #}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Grupos de dentro <span class="badge bg-blue-lt ms-1">{{ t.n }}</span></h3>
+    {% if perms.personas.add_grupocontactos %}
+      <div class="card-actions"><a href="{% url 'personas:grupocontactos_nuevo' %}?padre={{ object.pk }}&amp;volver={{ object.get_absolute_url|urlencode }}" class="btn btn-sm"><i class="ti ti-plus" aria-hidden="true"></i> Grupo</a></div>
+    {% endif %}
+  </div>
+  <div class="list-group list-group-flush">
+    {% for f in t.filas %}
+      <div class="list-group-item d-flex align-items-center gap-2 py-2">
+        <a href="{{ f.g.get_absolute_url }}" class="text-truncate"><i class="ti ti-users-group me-1 text-secondary" aria-hidden="true"></i>{{ f.g.nombre }}</a>
+        {% if f.responsable %}<span class="text-secondary small text-truncate">Responsable: {{ f.responsable.nombre }}</span>{% endif %}
+        <span class="ms-auto d-flex gap-2 text-nowrap small">
+          {% if f.n_grupos %}<span class="text-secondary" title="{{ f.n_grupos }} grupo{{ f.n_grupos|pluralize }} dentro"><i class="ti ti-users-group" aria-hidden="true"></i> {{ f.n_grupos }}</span>{% endif %}
+          {% if f.url_personas %}<a href="{{ f.url_personas }}" class="text-secondary" title="{{ f.n_personas }} persona{{ f.n_personas|pluralize }}" aria-label="{{ f.n_personas }} persona{{ f.n_personas|pluralize }}"><i class="ti ti-user" aria-hidden="true"></i> {{ f.n_personas }}</a>{% endif %}
+        </span>
+      </div>
+    {% endfor %}
+    {% if t.mas %}
+      <a href="{{ t.url }}" class="list-group-item list-group-item-action py-2 small">{{ t.ver }}</a>
+    {% endif %}
+  </div>
+  <div class="card-footer small text-secondary">
+    Cada uno con las personas que siguen en él (las de sus grupos de dentro, en su ficha).
+  </div>
+</div>

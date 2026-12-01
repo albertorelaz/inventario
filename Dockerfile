@@ -1,5 +1,7 @@
 # Inventario de red: una sola imagen para la web (gunicorn) y para el descubrimiento (escáner + escucha
-# de ARP). La construye GitHub Actions (.github/workflows/pipeline.yml) y se guarda en ghcr.io.
+# de ARP). La construye GitHub Actions (.github/workflows/pipeline.yml) y se guarda en ghcr.io. Tres etapas: vendor
+# (Tabler, sus iconos y htmx), ldap (compila python-ldap, con su compilador y sus -dev, que no pasan a la imagen) y la
+# aplicación, la final.
 # La imagen base va fijada por su huella (@sha256): cada construcción parte de la misma, y Dependabot propone la nueva
 # cuando la reconstruyen (con sus parches) en una pull request, que se prueba en el PC (docker/local/pipeline.sh) antes
 # de fusionarla.
@@ -31,6 +33,20 @@ RUN set -eux; \
       'e209dda5c8235479f3166defc7750e1dbcd5a5c1808b7792fc2e6733768fb447  htmx/htmx.min.js' \
       | sha256sum -c -
 
+# --- python-ldap (llega con django-auth-ldap, para entrar con las cuentas de la red): no publica ruedas para Linux y
+# se compila aquí. Su código fuente se descarga comprobando la huella de requirements.txt (su entrada, la única que se
+# copia a ldap.txt) y la rueda se hace con él; resto.txt es requirements.txt sin esa entrada, lo que la imagen final
+# instala comprobando las huellas. La imagen final solo lleva la rueda y las librerías de LDAP
+FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS ldap
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libldap-dev libsasl2-dev \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /ldap
+COPY requirements.txt .
+RUN python -c "import re; t = open('requirements.txt').read(); e = re.search(r'(?ms)^python-ldap==.*?(?=^\S|\Z)', t).group(0); open('ldap.txt', 'w').write(e); open('resto.txt', 'w').write(t.replace(e, ''))" \
+    && pip download --require-hashes --no-deps --no-binary python-ldap --dest /fuente -r ldap.txt \
+    && pip wheel --no-deps --wheel-dir /ruedas /fuente/*.tar.gz \
+    && cp resto.txt /ruedas/
+
 # --- la aplicación
 FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -45,22 +61,27 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # también la que escribe en los equipos (solo lectura hacia los demás equipos, escaner/tests_seguridad.py). gnupg y
 # postgresql-client: la copia cifrada que hace la web antes de sobrescribir el inventario con un Excel
 # (importacion/copia.py, pg_dump | gpg); el pg_dump de trixie es el 17, el mismo PostgreSQL que el de compose.yaml
-# (no copia una base de una versión más nueva que la suya). Antes, las actualizaciones de seguridad de Debian: la
-# imagen de Python tarda unos días en rehacerse cuando sale un arreglo (zlib en noviembre de 2026) y Trivy pararía el
-# pipeline. PARCHES (el día, lo pone el pipeline) hace que esta capa se rehaga cada día aunque la caché de la
+# (no copia una base de una versión más nueva que la suya). libldap2 y libsasl2-2: lo que python-ldap necesita al
+# funcionar (sin compilador ni -dev: la rueda viene de la etapa ldap). Antes, las actualizaciones de seguridad de
+# Debian: la imagen de Python tarda unos días en rehacerse cuando sale un arreglo (zlib en noviembre de 2026) y Trivy
+# pararía el pipeline. PARCHES (el día, lo pone el pipeline) hace que esta capa se rehaga cada día aunque la caché de la
 # construcción la tenga: así entran los arreglos de Debian aunque no cambie nada más
 ARG PARCHES=
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends arp-scan fping gnupg iproute2 postgresql-client tzdata \
+    && apt-get install -y --no-install-recommends arp-scan fping gnupg iproute2 libldap2 libsasl2-2 postgresql-client tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin inventario
 WORKDIR /app
-COPY requirements.txt .
+COPY --from=ldap /ruedas /tmp/ruedas
 # Las librerías, exactamente las de requirements.txt (versiones fijas, también las que traen las demás) y comprobando
 # la huella de cada fichero que se descarga: lo que no coincida no se instala (requirements.in dice cómo se genera).
-# pip solo hace falta para instalar: se quita (con las copias viejas de urllib3, msgpack y setuptools que lleva
-# dentro, que Trivy marca como fallos) para que la imagen lleve solo lo que usa la aplicación
-RUN pip install --require-hashes --no-deps -r requirements.txt && python -m pip uninstall --yes pip
+# python-ldap, de la rueda de la etapa ldap (aquí no hay compilador), hecha con el código fuente de su huella; las
+# demás, de resto.txt (requirements.txt sin python-ldap). pip solo hace falta para instalar: se quita (con las copias
+# viejas de urllib3, msgpack y setuptools que lleva dentro, que Trivy marca como fallos) para que la imagen lleve solo
+# lo que usa la aplicación
+RUN pip install --require-hashes --no-deps -r /tmp/ruedas/resto.txt \
+    && pip install --no-deps --no-index /tmp/ruedas/python_ldap-*.whl && rm -rf /tmp/ruedas \
+    && python -m pip uninstall --yes pip
 COPY --from=vendor /vendor /opt/vendor
 # el código, carpeta a carpeta (no «COPY . .»: así no entra nada que no se haya nombrado aquí, aunque .dockerignore
 # se quede corto); una carpeta nueva de la aplicación se añade aquí
@@ -78,6 +99,7 @@ COPY maquinas/ maquinas/
 COPY nucleo/ nucleo/
 COPY perifericos/ perifericos/
 COPY personas/ personas/
+COPY prestamos/ prestamos/
 COPY red/ red/
 COPY ubicaciones/ ubicaciones/
 RUN INVENTARIO_SECRET_KEY=solo-para-construir python manage.py collectstatic --noinput >/dev/null

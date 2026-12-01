@@ -43,7 +43,7 @@ class ProveedorDelCatalogo(PruebaWeb):
         d.licencia_pronto.proveedor = d.proveedor
         d.licencia_pronto.save()
         r = self.client.post(url_de(Proveedor, 'borrar', d.proveedor.pk), follow=True)
-        self.assertContains(r, 'No se puede borrar: lo usan Licencia «Microsoft 365 E3»')
+        self.assertContains(r, f'No se puede borrar: lo usan Licencia «{self.d.licencia_pronto.producto}»')
         self.assertTrue(Proveedor.objects.filter(pk=d.proveedor.pk).exists())
         r = self.abre(d.proveedor.get_absolute_url())
         self.assertContains(r, f'{LISTA}?proveedor={d.proveedor.pk}')
@@ -53,7 +53,7 @@ class ProveedorDelCatalogo(PruebaWeb):
         self.assertContains(r, f'{url_de(Licencia, "nuevo")}?proveedor={d.proveedor.pk}')   # «Añadir» lo trae puesto
         # el buscador de la lista y el de arriba lo encuentran por el nombre del proveedor (sin tildes ni mayúsculas)
         self.assertEqual(list(self.abre(f'{LISTA}?q=soporte ejemplo').context['table'].data), [d.licencia_pronto])
-        self.assertContains(self.abre(reverse('buscar') + '?q=soporte ejemplo'), 'Microsoft 365 E3')
+        self.assertContains(self.abre(reverse('buscar') + '?q=soporte ejemplo'), self.d.licencia_pronto.producto)
 
     def test_formulario_y_ficha(self):
         d = self.d

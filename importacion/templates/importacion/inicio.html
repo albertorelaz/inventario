@@ -91,7 +91,7 @@
           <td class="text-nowrap">{{ i.subida|date:"d/m/Y H:i" }}</td>
           <td>{% if i.usuario %}{{ i.usuario.get_full_name|default:i.usuario.username }}{% else %}—{% endif %}</td>
           <td>{{ i.entidad_texto }}{% if i.es_global %} <span class="badge bg-purple-lt">Global</span>{% endif %}</td>
-          <td><span class="badge bg-{{ i.color }}-lt">{{ i.get_estado_display }}</span></td>
+          <td><span class="badge bg-{{ i.color }}-lt">{{ i.get_estado_display }}</span>{% if i.en_la_cola %} <span class="badge bg-azure-lt">{{ i.en_la_cola }}</span>{% endif %}</td>
           <td class="small text-secondary">{{ i.resumen }}</td>
         </tr>
         {% endfor %}

@@ -2,11 +2,13 @@
 El icono propio de cada máquina, periférico y clúster: el que sale en las listas, en las fichas, en la búsqueda y en
 el menú.
 
-- Máquinas: por su categoría: el icono que le ponga el administrador o, si no, el que se conoce aquí por su nombre
-  o, si tampoco, el de su tipo (de usuario, servidor o dispositivo). Las virtuales, una caja. Los hipervisores, con
-  el logo de la plataforma de su clúster.
+- Máquinas: por su categoría: las físicas, el icono de su categoría o, si no tiene, el de su tipo (de usuario,
+  servidor o dispositivo); las virtuales, siempre el de máquina virtual (una caja). Las físicas con clúster (los
+  hipervisores), el logo de la plataforma de su clúster, si tiene logo. Las categorías que trae la instalación llevan
+  su icono puesto (los de POR_CATEGORIA, maquinas 0007).
 - Periféricos: por su tipo.
-- Sistema operativo: el logo de su marca, si se reconoce en el texto.
+- Sistema operativo: el logo de su marca, si se reconoce en el texto; los del catálogo que no son de una marca
+  conocida, el de su familia.
 
 Son de Tabler Icons (los que ya carga la aplicación), salvo los logos de VMware y Proxmox, que Tabler no tiene: van
 aquí como SVG. El de VMware, imitado («vm», con el trazo de Tabler); el de Proxmox, con la forma de Simple Icons
@@ -17,12 +19,16 @@ import re
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 
-SERVIDOR = {'virtual': 'ti-box', 'fisica': 'ti-server'}
-SIN_CATEGORIA = {'virtual': 'ti-box', 'fisica': 'ti-device-unknown'}     # se ve que falta clasificarla
-# una categoría que no está en POR_CATEGORIA ni tiene icono propio: el de su tipo
+VIRTUAL = 'ti-box'          # el de máquina virtual: todas las virtuales, sea cual sea su categoría
+SERVIDOR = {'virtual': VIRTUAL, 'fisica': 'ti-server'}
+SIN_CATEGORIA = {'virtual': VIRTUAL, 'fisica': 'ti-device-unknown'}     # se ve que falta clasificarla
+# una categoría sin icono propio: el de su tipo
 POR_TIPO = {'usuario': 'ti-device-desktop', 'servidor': SERVIDOR, 'dispositivo': 'ti-cpu'}
 
-# categoría (en minúsculas) -> icono, o {física o virtual: icono} si depende de eso
+# los iconos iniciales: los de las categorías que trae la instalación (y los de la VPN, el WAF y el móvil), por su
+# nombre en minúsculas -> icono, o {física o virtual: icono}. Ya no se buscan por el nombre: la migración maquinas
+# 0007 los puso como icono propio de cada categoría que se llamaba así, y conexiones/equipos.py saca de aquí los de
+# los equipos de red
 POR_CATEGORIA = {
     'vdi': 'ti-box',
     'sobremesa': 'ti-devices-pc',
@@ -43,10 +49,8 @@ POR_CATEGORIA = {
     'sai': 'ti-battery-charging',
     'cámara ip': 'ti-device-cctv',
     'teléfono ip': 'ti-phone',
+    'móvil': 'ti-device-mobile',
 }
-
-PERIFERICOS = {'monitor': 'ti-device-desktop', 'camara': 'ti-device-computer-camera', 'microfono': 'ti-microphone',
-               'otro': 'ti-device-usb'}
 
 CLUSTER = 'ti-server-2'
 
@@ -67,6 +71,11 @@ SISTEMAS = (
     ('vmware', 'logo-vmware', None),
     ('proxmox', 'logo-proxmox', None),
 )
+# un sistema operativo del catálogo cuyo nombre no es de una marca conocida: el de su familia (o, si no, SISTEMA)
+SISTEMA = 'ti-device-desktop-cog'
+POR_FAMILIA = {'windows': 'ti-brand-windows', 'linux': 'ti-terminal-2', 'macos': 'ti-brand-apple',
+               'unix': 'ti-terminal-2', 'android': 'ti-brand-android', 'ios': 'ti-brand-apple',
+               'hipervisor': 'ti-box-multiple', 'firmware': 'ti-cpu-2', 'otro': SISTEMA}
 
 # logos que no están en Tabler: (nombre, color de la marca, viewBox, dibujo). El de Proxmox llena todo su cuadro: con
 # un margen, para que se vea del tamaño de los iconos de Tabler (que dejan 2 de margen en 24)
@@ -117,18 +126,16 @@ def html(icono, color=None, titulo='', clase=''):
 
 
 def de_categoria(categoria, tipo):
-    """Icono de una categoría (o None) para una máquina física o virtual (tipo)."""
-    tipo = tipo if tipo in ('fisica', 'virtual') else 'fisica'
+    """Icono de una categoría (o None) para una máquina física o virtual (tipo): una virtual, siempre el de máquina
+    virtual; una física, el icono propio de su categoría o, si no tiene, el de su tipo (sin mirar el nombre)."""
+    if tipo == 'virtual':
+        return VIRTUAL
     if categoria is None:
-        return SIN_CATEGORIA[tipo]
+        return SIN_CATEGORIA['fisica']
     if categoria.icono_propio:
         return categoria.icono_propio
-    icono = POR_CATEGORIA.get(categoria.nombre.strip().lower())
-    if icono is None:
-        icono = POR_TIPO.get(categoria.tipo, POR_TIPO['usuario'])
-        if tipo == 'virtual' and not isinstance(icono, dict):
-            return 'ti-box'
-    return icono.get(tipo, icono['fisica']) if isinstance(icono, dict) else icono
+    icono = POR_TIPO.get(categoria.tipo, POR_TIPO['usuario'])
+    return icono['fisica'] if isinstance(icono, dict) else icono
 
 
 def plataforma(*textos):
@@ -142,13 +149,13 @@ def de_cluster(cluster):
 
 
 def de_maquina(m):
-    """(icono, color) de una máquina."""
-    categoria = m.categoria if m.categoria_id else None
-    if categoria and categoria.nombre.strip().lower() == 'hipervisor' and m.cluster_id:
+    """(icono, color) de una máquina: el de su categoría; una física con clúster (un hipervisor, sea cual sea el nombre
+    de su categoría), el logo de la plataforma de su clúster, si tiene logo."""
+    if m.tipo != 'virtual' and m.cluster_id:
         logo = plataforma(m.cluster.plataforma)
         if logo:
             return logo, None
-    return de_categoria(categoria, m.tipo), None
+    return de_categoria(m.categoria if m.categoria_id else None, m.tipo), None
 
 
 def de_sistema(texto):

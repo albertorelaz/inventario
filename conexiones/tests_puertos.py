@@ -11,6 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from maquinas.models import CategoriaMaquina, Maquina
+from nucleo import iconos
 from nucleo.historial import eventos
 from nucleo.menu import MENU
 from nucleo.pruebas import ConsultasFijas, PruebaWeb
@@ -114,9 +115,10 @@ class EquipoDeRed(PruebaWeb):
             with self.subTest(nombre):
                 maquina = Maquina(nombre='x', categoria=CategoriaMaquina.objects.get(nombre=nombre))
                 self.assertTrue(es_de_red(maquina))
-        for nombre in ('VPN', 'WAF'):
+        for nombre in ('VPN', 'WAF'):           # no las trae la instalación: con el icono que se les elige
             with self.subTest(nombre):
-                self.assertTrue(es_de_red(Maquina(nombre='x', categoria=self.categoria(nombre))))
+                categoria = self.categoria(nombre, icono_propio=iconos.POR_CATEGORIA[nombre.lower()])
+                self.assertTrue(es_de_red(Maquina(nombre='x', categoria=categoria)))
         for maquina in (self.d.pc, self.d.esxi, self.d.vm, Maquina(nombre='sin categoría')):
             with self.subTest(maquina.nombre):
                 self.assertFalse(es_de_red(maquina))

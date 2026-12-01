@@ -23,7 +23,8 @@ class Limpieza(tests_enlaces.ConRed):
         self.hace = lambda dias: self.ahora - timedelta(days=dias)
 
     def test_las_de_la_limpieza_diaria(self):
-        self.assertEqual(limpiezas.LIMPIEZAS, [limpiezas.enlaces_que_ya_no_se_ven, limpiezas.puertos_que_ya_no_se_ven])
+        self.assertEqual(limpiezas.LIMPIEZAS, [limpiezas.enlaces_que_ya_no_se_ven, limpiezas.puertos_que_ya_no_se_ven,
+                                               limpiezas.macs_vistas_que_ya_no_se_ven])
         for f in limpiezas.LIMPIEZAS:
             self.assertTrue(f.__doc__.strip().splitlines()[0])
         # nucleo las encuentra solas (nucleo/registros.py) y limpieza_diaria las hace, con las demás
@@ -88,7 +89,7 @@ class Limpieza(tests_enlaces.ConRed):
         a_mano = Enlace.objects.create(equipo_a=self.core, equipo_b=self.planta, comentarios='Apuntado a mano')
         PuertoRed.objects.filter(pk__in=[self.core_48.pk, self.planta_48.pk]).update(visto_por_ultima_vez=self.hace(31))
         borrados = [f(self.ahora) for f in limpiezas.LIMPIEZAS]
-        self.assertEqual(borrados, [1, 2])
+        self.assertEqual(borrados, [1, 2, 0])
         self.assertFalse(Enlace.objects.filter(pk=lldp.pk).exists())
         a_mano.refresh_from_db()
         self.assertEqual(a_mano.comentarios, 'Apuntado a mano')

@@ -3,10 +3,14 @@ Tablas del escáner de IPs:
 - Avistamiento: histórico. Una fila por cada periodo seguido en que una IP respondió con una MAC, según el
   escáner (en cada pasada) o la escucha pasiva de ARP (continua; también las sondas de quien intenta coger una IP).
 - Aviso: cosas que el escáner quiere que alguien mire (se marcan como revisadas a mano). Los de un puerto de switch
-  (U, equipo desconocido) y de un enlace (L, LLDP/CDP cambia uno apuntado a mano) los da el SNMP de conexiones.
+  (U, equipo desconocido) y de un enlace (L, LLDP/CDP cambia uno apuntado a mano) los da el SNMP de conexiones. El de
+  un equipo que va a la cola de equipos descubiertos apunta a su fila, y se revisa al revisarla.
 - ConflictoRevisado: conflictos de IP ya mirados (no vuelven a salir salvo que aparezca otra MAC).
 - IPEnConflicto: IPs que el escáner ha puesto en "Conflicto de IP" y el estado al que deben volver.
 - EstadoSegmento: cómo le va al escáner en cada segmento (control de calidad y desde cuándo hay cobertura).
+- LecturaSNMP: cómo le va a la lectura SNMP periódica con cada equipo (escaner/snmp/ronda.py): su última lectura, la
+  última buena, su error y cuánto se leyó. Es interna: no se importa ni va en el Excel de todo el inventario, y la de
+  una máquina que deja de leerse se borra al acabar la ronda siguiente.
 Las IPs van como texto (inet) y no como referencia: el histórico se conserva aunque se borre la IP.
 """
 from django.db import models
@@ -63,6 +67,10 @@ class Aviso(models.Model):
     creado = models.DateTimeField('creado', default=timezone.now, db_index=True)
     revisado = models.DateTimeField('revisado', null=True, blank=True)
     revisado_por = models.CharField('revisado por', max_length=150, blank=True)
+    # la fila de la cola de equipos descubiertos del equipo del aviso (los B y A de lo que el escáner da de alta en
+    # Revisar, los U de la tabla de MACs): revisar la fila revisa el aviso (descubrimiento/revision.py)
+    equipo_descubierto = models.ForeignKey('descubrimiento.EquipoDescubierto', models.SET_NULL, null=True, blank=True,
+                                           related_name='avisos', verbose_name='equipo descubierto')
 
     class Meta:
         ordering = ('-creado',)
@@ -127,3 +135,31 @@ class EstadoSegmento(models.Model):
 
     def __str__(self):
         return str(self.segmento)
+
+
+class LecturaSNMP(models.Model):
+    """El estado de la lectura SNMP periódica de un equipo (escaner/snmp/ronda.py). Sin historial: cambia en cada
+    ronda. Los números son lo leído en la última lectura buena."""
+    maquina = models.OneToOneField('maquinas.Maquina', models.CASCADE, related_name='lectura_snmp',
+                                   verbose_name='equipo')
+    perfil = models.ForeignKey('descubrimiento.PerfilAcceso', models.SET_NULL, null=True, blank=True,
+                               related_name='lecturas_snmp', verbose_name='perfil de acceso')
+    ultima = models.DateTimeField('última lectura', help_text='El último intento, haya ido bien o no.')
+    ultima_buena = models.DateTimeField('última buena', null=True, blank=True)
+    error = models.TextField('error', blank=True, help_text='Vacío si la última lectura fue bien.')
+    segundos = models.FloatField('segundos', default=0, help_text='Lo que tardó la última lectura.')
+    puertos = models.PositiveIntegerField('puertos', default=0)
+    macs = models.PositiveIntegerField('MACs', default=0)
+    vecinos = models.PositiveIntegerField('vecinos', default=0)
+    arp = models.PositiveIntegerField('ARP', default=0)
+    software = models.PositiveIntegerField('software', default=0)
+
+    NO_SE_IMPORTA = True        # la rellena la lectura SNMP: no va en el Excel de todo el inventario
+
+    class Meta:
+        ordering = ('maquina__nombre',)
+        verbose_name = 'lectura SNMP'
+        verbose_name_plural = 'lecturas SNMP'
+
+    def __str__(self):
+        return f'{self.maquina}: {"error" if self.error else "bien"} {self.ultima:%d/%m/%Y %H:%M}'

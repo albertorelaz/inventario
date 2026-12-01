@@ -31,7 +31,7 @@ from .models import Aviso, Avistamiento, ConflictoRevisado, EstadoSegmento, IPEn
 
 # las columnas de cada descarga
 HISTORICO = ['IP', 'MAC', 'Fabricante', 'Fuente', 'Cómo', 'Desde', 'Hasta', 'Veces']
-AVISOS = ['Tipo', 'IP', 'MAC', 'Red', 'Texto', 'Creado', 'Revisado', 'Revisado por']
+AVISOS = ['Tipo', 'IP', 'MAC', 'Red', 'Texto', 'Creado', 'Revisado', 'Revisado por', 'Equipo descubierto']
 CONFLICTOS_REVISADOS = ['IP', 'MACs', 'Revisado', 'Revisado por']
 IPS_EN_CONFLICTO = ['IP', 'Estado anterior', 'Motivo', 'Desde']
 COBERTURA = ['Segmento', 'Método', 'Cobertura desde', 'Última pasada buena', 'Última pasada', 'Respuestas', 'Media',
@@ -181,7 +181,7 @@ class Avisos(Descargas):
                                                        'De otro segmento.', 'Otra MAC en el PC.'])
         self.assertEqual(filas[0], {'Tipo': 'E · Escáner sin visibilidad', 'IP': '', 'MAC': '', 'Red': '10.20.0.0/23',
                                     'Texto': 'Pasada descartada.', 'Creado': '01/07/2026 10:30', 'Revisado': '',
-                                    'Revisado por': ''})
+                                    'Revisado por': '', 'Equipo descubierto': ''})
         self.assertEqual((filas[1]['Tipo'], filas[1]['IP'], filas[1]['MAC']),
                          ('B · IP sin registrar que responde', '10.20.0.200', '02:AA:BB:CC:DD:50'))
         self.assertEqual(como_dict(en_xlsx)[0]['Creado'], datetime(2026, 7, 1, 10, 30))

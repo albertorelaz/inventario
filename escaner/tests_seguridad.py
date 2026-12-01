@@ -77,9 +77,9 @@ class ComandoSNMP(SimpleTestCase):
 class SoloLectura(SimpleTestCase):
     """Ni la aplicación ni su servidor cambian nada en los demás equipos: en SNMP, solo GET, GETNEXT y GETBULK.
     Ningún fichero de código del repositorio (Python, scripts, plantillas, la configuración del servidor y del
-    pipeline) escribe un SET: ni el de pysnmp (set_cmd, setCmd,
-    SetCommandGenerator, SetRequestPDU) ni la herramienta snmpset de net-snmp. Esta prueba no cuenta (los nombra)."""
-    ESCRIBEN = re.compile(r'\b(?:set_?cmd|set_?command\w*|snmp_?set|set_?request\w*)\b', re.IGNORECASE)
+    pipeline) escribe un SET: ni el de pysnmp (set_cmd, setCmd, SetCommandGenerator, SetRequestPDU) ni las
+    herramientas snmpset y snmpbulkset de net-snmp. Esta prueba no cuenta (los nombra)."""
+    ESCRIBEN = re.compile(r'\b(?:set_?cmd|set_?command\w*|snmp_?(?:bulk_?)?set|set_?request\w*)\b', re.IGNORECASE)
     # lo que lee el cliente: los comandos de lectura de pysnmp
     LEEN = {'get_cmd', 'next_cmd', 'bulk_cmd', 'walk_cmd', 'bulk_walk_cmd'}
     CODIGO = {'.py', '.sh', '.html', '.js', '.yml', '.yaml', '.toml', '.cfg', '.ini', '.conf', '.service', '.timer',
@@ -106,7 +106,8 @@ class SoloLectura(SimpleTestCase):
                     if self.ESCRIBEN.search(linea)]
         self.assertEqual(escriben, [])
         # y la expresión encuentra lo que tiene que encontrar
-        for escribe in ('h.set_cmd(motor', 'setCmd(', 'SetCommandGenerator()', 'snmpset -v2c', 'v2c.SetRequestPDU()'):
+        for escribe in ('h.set_cmd(motor', 'setCmd(', 'SetCommandGenerator()', 'snmpset -v2c', 'snmpbulkset -v2c',
+                        'v2c.SetRequestPDU()'):
             self.assertRegex(escribe, self.ESCRIBEN)
         for lee in ('h.get_cmd(', 'bulk_walk_cmd', 'reset_cmd', 'offset_command'):
             self.assertNotRegex(lee, self.ESCRIBEN)

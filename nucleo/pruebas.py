@@ -60,21 +60,25 @@ class Datos:
                                                   num_cliente='CLI-004512')
 
     def _maquinas(self):
-        from maquinas.models import CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo
-        self.dell = Fabricante.objects.create(nombre='Dell')
-        self.lenovo = Fabricante.objects.create(nombre='Lenovo')
-        self.modelo_pc = Modelo.objects.create(fabricante=self.dell, nombre='OptiPlex 7010')
-        self.modelo_monitor = Modelo.objects.create(fabricante=self.lenovo, nombre='ThinkVision T24')
+        from maquinas.models import CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo, SistemaOperativo
+        # fabricantes y modelos inventados; los atributos conservan su nombre (d.dell, d.lenovo...)
+        self.dell = Fabricante.objects.create(nombre='Globex')
+        self.lenovo = Fabricante.objects.create(nombre='Initech')
+        self.modelo_pc = Modelo.objects.create(fabricante=self.dell, nombre='Sobremesa GX-7010')
+        self.modelo_monitor = Modelo.objects.create(fabricante=self.lenovo, nombre='Monitor IN-24')
+        # el catálogo de sistemas operativos (con su nombre real)
+        self.debian = SistemaOperativo.objects.create(nombre='Debian 13', familia='linux', version='13',
+                                                      textos='Debian GNU/Linux 13')
         # las categorías por defecto las crea una migración
         self.categorias = {c.nombre: c for c in CategoriaMaquina.objects.filter(
             nombre__in=('Servidor', 'Hipervisor', 'Sobremesa', 'VDI', 'Surface', 'Firewall', 'Portátil'))}
         self.cluster = Cluster.objects.create(nombre='VMware Pruebas', plataforma='vmware', sede=self.sede)
         self.esxi = Maquina.objects.create(nombre='esxi01', tipo='fisica', categoria=self.categorias['Hipervisor'],
                                            cluster=self.cluster, sede=self.sede, ubicacion=self.cpd,
-                                           modelo=self.modelo_pc, ram_gb=256, num_serie='SERIE-0001')
+                                           modelo=self.modelo_pc, memoria_mb=256 * 1024, num_serie='SERIE-0001')
         self.vm = Maquina.objects.create(nombre='srv-web', tipo='virtual', categoria=self.categorias['Servidor'],
-                                         cluster=self.cluster, host=self.esxi, vcpus=4, memoria_mb=8192,
-                                         usuario_admin='administrador', sistema_operativo='Debian 13')
+                                         cluster=self.cluster, host=self.esxi, cpu=4, memoria_mb=8192,
+                                         usuario_admin='administrador', sistema_operativo=self.debian)
         self.pc = Maquina.objects.create(nombre='OFICINAPC042', tipo='fisica', categoria=self.categorias['Sobremesa'],
                                          sede=self.sede, modelo=self.modelo_pc, num_inventario='INV-0042')
         self.pc.etiquetas.add(self.etiqueta)
@@ -112,15 +116,15 @@ class Datos:
         self.ip_vrf = DireccionIP.objects.create(direccion=inet('10.20.0.171/23'), vrf=self.vrf, estado='reservada')
 
     def _personas(self):
-        from personas.models import Asignacion, Contacto, GrupoContactos, RolContacto
+        from personas.models import Contacto, GrupoContactos
         self.grupo = GrupoContactos.objects.create(nombre='Unidad de Pruebas')
-        self.rol_usuario = RolContacto.objects.get_or_create(nombre='Usuario')[0]
         self.lucia = Contacto.objects.create(nombre='Lucía Pruebas', login='lucia.pruebas',
                                              correo='lucia.pruebas@example.org')
         self.lucia.grupos.add(self.grupo)
         self.inigo = Contacto.objects.create(nombre='Íñigo Ejemplo', login='inigo.ejemplo')
-        self.asignacion = Asignacion.objects.create(contacto=self.lucia, maquina=self.pc, rol=self.rol_usuario,
-                                                    prioridad='principal')
+        # la responsable de su PC (la que era su usuaria)
+        self.pc.responsable = self.lucia
+        self.pc.save(update_fields=['responsable'])
 
     def _aplicaciones(self):
         from aplicaciones.models import Aplicacion, Despliegue
@@ -140,7 +144,7 @@ class Datos:
         hoy = timezone.localdate()
         self.licencia_caducada = Licencia.objects.create(producto='FortiGuard UTP', puestos=1,
                                                          caducidad=hoy - timedelta(days=55), contrato='EXP-0001')
-        self.licencia_pronto = Licencia.objects.create(producto='Microsoft 365 E3', puestos=1, fabricante=self.dell,
+        self.licencia_pronto = Licencia.objects.create(producto='Ofimática Pruebas E3', puestos=1, fabricante=self.dell,
                                                        inicio=hoy - timedelta(days=300), caducidad=hoy + timedelta(days=30),
                                                        responsable=self.lucia)
         self.licencia_perpetua = Licencia.objects.create(producto='Visio 2021', tipo='perpetua')
@@ -161,11 +165,19 @@ class Datos:
                                                              caducidad=hoy + timedelta(days=10))
 
     def _perifericos(self):
-        from perifericos.models import Periferico
-        self.monitor = Periferico.objects.create(tipo='monitor', modelo=self.modelo_monitor, num_inventario='MON-0001',
-                                                 pulgadas=24, resolucion='1920×1080', usuario=self.lucia,
-                                                 conexiones=['HDMI', 'DisplayPort'])
-        self.camara = Periferico.objects.create(tipo='camara', estado='almacen', num_serie='CAM-0077', ubicacion=self.cpd)
+        from perifericos import pantalla
+        from perifericos.models import Periferico, TipoPeriferico
+        # los tipos con los que empieza toda instalación (perifericos 0004)
+        self.tipo_monitor = TipoPeriferico.objects.get(nombre='Monitor')
+        self.tipo_camara = TipoPeriferico.objects.get(nombre='Cámara')
+        # la pantalla y las conexiones, campos personalizados como los crea la migración (perifericos.pantalla)
+        self.campos_pantalla = pantalla.campos(self.tipo_monitor)
+        self.monitor = Periferico.objects.create(
+            tipo=self.tipo_monitor, modelo=self.modelo_monitor, num_inventario='MON-0001', responsable=self.lucia,
+            campos_extra=pantalla.valores(self.campos_pantalla, pulgadas='24', resolucion='1920×1080',
+                                          conexiones='HDMI, DisplayPort'))
+        self.camara = Periferico.objects.create(tipo=self.tipo_camara, estado='almacen', num_serie='CAM-0077',
+                                                ubicacion=self.cpd)
 
     def _conexiones(self):
         from conexiones.models import PuertoRed

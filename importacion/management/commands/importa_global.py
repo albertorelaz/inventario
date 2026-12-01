@@ -37,7 +37,8 @@ from nucleo.ajustes import usa_vrf
 from nucleo.models import Ajustes, tal_cual
 
 # lo que trae de serie una instalación nueva (lo pone al día lo del fichero: ReglaFormulario)
-DE_SERIE = {'maquinas.CategoriaMaquina', 'ubicaciones.TipoUbicacion'}
+DE_SERIE = {'maquinas.CategoriaMaquina', 'ubicaciones.TipoUbicacion',
+            'perifericos.TipoPeriferico'}
 
 
 def trae_vrf(contenido):

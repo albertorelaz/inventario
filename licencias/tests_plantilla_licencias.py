@@ -103,8 +103,7 @@ class Plantilla(ConImportar):
         # antes que las asignaciones y el catálogo del software
         claves = orden()
         sitio = claves.index('licencias')
-        antes = ['grupos-de-personas', 'proveedores', 'personas', 'aplicaciones',
-                 *(c for c in claves if c.startswith('categoria-') or c == 'sin-categoria')]
+        antes = ['grupos-de-personas', 'proveedores', 'personas', 'aplicaciones', 'maquinas']
         self.assertTrue(all(claves.index(c) < sitio for c in antes))
         self.assertTrue(all(sitio < claves.index(c) for c in ('software', 'asignaciones-de-licencias')))
 
@@ -152,7 +151,7 @@ class Plantilla(ConImportar):
         que es el de una máquina es un error que dice en qué columna va."""
         d = self.d
         for _ in range(2):
-            Maquina.objects.create(nombre='PC-DOBLE')
+            Maquina.objects.create(nombre='PC-DOBLE', estado='retirada')     # solo las retiradas se llaman igual
         importacion, filas, r = self.licencias(
             ('producto', 'puestos', 'asignada_a_personas', 'asignada_a_maquinas'),
             ['Antivirus Acme', 2, 'lucia.pruebas, inigo.ejemplo, LUCIA.PRUEBAS', 'srv-web, OFICINAPC042, oficinapc042'],
@@ -163,11 +162,12 @@ class Plantilla(ConImportar):
         self.assertEqual((nueva.datos['asignada_a_personas'], nueva.datos['asignada_a_maquinas']),
                          ([d.lucia, d.inigo], [d.vm, d.pc]))
         self.assertEqual(mala.errores, [
-            'Asignada a personas: no hay ninguna persona con el login «nadie.nunca»',
-            'Asignada a personas: no hay ninguna persona con el login «OFICINAPC042» (es el nombre de una '
-            'máquina: va en «Asignada a máquinas»)',
-            'Asignada a personas: no hay ninguna persona con el login «PC-DOBLE» (es el nombre de una '
-            'máquina: va en «Asignada a máquinas»)',
+            'Asignada a personas: no hay ninguna persona con el login, el código o el correo «nadie.nunca» '
+            '(Personas)',
+            'Asignada a personas: no hay ninguna persona con el login, el código o el correo «OFICINAPC042» '
+            '(Personas) (es el nombre de una máquina: va en «Asignada a máquinas»)',
+            'Asignada a personas: no hay ninguna persona con el login, el código o el correo «PC-DOBLE» (Personas) '
+            '(es el nombre de una máquina: va en «Asignada a máquinas»)',
             'Asignada a máquinas: no hay ninguna máquina que se llame «servidor-que-no-esta»'])
         self.assertEqual(self.importa(importacion, r)['creadas'], 1)
         self.assertEqual(periodos(Licencia.objects.get(producto='Antivirus Acme')),
@@ -203,7 +203,7 @@ class Plantilla(ConImportar):
         AsignacionLicencia.objects.create(licencia=m365, contacto=d.inigo, desde=dias(-400), hasta=dias(-300))
         analisis = Analisis(excel_con({PLANTILLA.hoja: [
             titulos(PLANTILLA, 'producto', 'asignada_a_personas', 'asignada_a_maquinas'),
-            ['microsoft 365 e3', 'inigo.ejemplo, lucia.pruebas', 'srv-web']]}), self.admin)
+            [d.licencia_pronto.producto.lower(), 'inigo.ejemplo, lucia.pruebas', 'srv-web']]}), self.admin)
         hoja, = analisis.hojas
         fila, = hoja.filas
         self.assertEqual((fila.estado, fila.existente, fila.por), ('existe', m365, 'el mismo producto y contrato'))
@@ -331,7 +331,7 @@ class LosDeEjemploExportadosYReimportados(TestCase):
     def setUpTestData(cls):
         call_command('datos_de_ejemplo', stdout=io.StringIO())
         cls.admin = get_user_model().objects.create_superuser('admin', '', None)
-        m365 = Licencia.objects.get(producto='Microsoft 365 Empresa')
+        m365 = Licencia.objects.get(producto='Suite ofimática Empresa')
         persona = m365.asignaciones.filter(contacto__isnull=False).first()
         persona.libera()                        # la tuvo hasta hoy: ya no sale en «Asignada a personas»
         Licencia.objects.create(producto='Suite ofimática E3', contrato='EJ-2026-090', periodicidad='mensual',
@@ -361,7 +361,7 @@ class LosDeEjemploExportadosYReimportados(TestCase):
                     self.assertEqual({c: getattr(objeto, c) for c in campos}, {c: getattr(licencia, c) for c in campos})
                     self.assertEqual(set(f.datos['asignada_a_personas']), {a.contacto for a in vigentes if a.contacto_id})
                     self.assertEqual(set(f.datos['asignada_a_maquinas']), {a.maquina for a in vigentes if a.maquina_id})
-                m365 = next(f for f in filas if f.existente.producto == 'Microsoft 365 Empresa')
+                m365 = next(f for f in filas if f.existente.producto == 'Suite ofimática Empresa')
                 self.assertNotIn(self.liberada, m365.datos['asignada_a_personas'])
         # sin la columna ID, por su producto y su contrato
         r = self.client.get(reverse('licencias:licencia_exportar') + '?formato=csv')

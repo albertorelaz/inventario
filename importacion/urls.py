@@ -18,4 +18,9 @@ urlpatterns = [
     path('<int:pk>/ignorar/', vistas.ignorar, name='ignorar'),
     path('<int:pk>/descartar/', vistas.descartar, name='descartar'),
     path('<int:pk>/errores/', vistas.errores, name='errores'),
+    path('<int:pk>/progreso/', vistas.progreso, name='progreso'),
+    path('<int:pk>/revisar/', vistas.revisar, name='revisar'),
+    path('<int:pk>/parar/', vistas.parar, name='parar'),
+    path('<int:pk>/revision/descargar/', vistas.revision_descargar, name='revision_descargar'),
+    path('<int:pk>/resultado/descargar/', vistas.resultado_descargar, name='resultado_descargar'),
 ]

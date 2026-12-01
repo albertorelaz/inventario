@@ -13,6 +13,7 @@ import io
 import struct
 import time
 import zipfile
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
@@ -80,7 +81,7 @@ class LoQueSeCreaAparte(Subidas):
                                               ['srv-con-acceso', 'https://nuevo.example.org'], ['srv-sin-acceso', '']]})
         analisis = self.abre(importacion.get_absolute_url()).context['analisis']
         con, sin = next(h for h in analisis.hojas if h.titulo == 'Servidor').filas
-        self.assertIn('No tienes permiso para añadir accesos («URL de la aplicación»).', con.errores)
+        self.assertIn('No tienes permiso para añadir accesos («Acceso»).', con.errores)
         self.assertEqual(sin.estado, 'nueva')
         r = self.client.post(reverse('importacion:importar', args=[importacion.pk]), {'huella': analisis.huella()})
         self.assertRedirects(r, importacion.get_absolute_url())
@@ -167,14 +168,72 @@ class FicherosMaliciosos(Subidas):
         r = self.sube_bytes(miente_su_tamano(grande, 'xl/worksheets/sheet1.xml', 2048))
         self.assertContains(r, 'No se puede leer el Excel', status_code=400)
         self.assertLess(time.monotonic() - inicio, 10)
-        # y si dice la verdad, no pasa del límite
-        self.assertContains(self.sube_bytes(grande), 'demasiado grande por dentro', status_code=400)
+        # y si dice la verdad, no se cuenta al subirlo (va a la cola) y no pasa de los límites de la cola
+        self.assertFalse(lectura.al_momento(grande)[0])
+        with mock.patch.object(lectura, 'MAX_DESCOMPRIMIDO_GRANDE', 30 * 1024 * 1024):
+            self.assertContains(self.sube_bytes(grande), 'demasiado grande por dentro', status_code=400)
+        self.assertFalse(Importacion.objects.exists())
 
     def test_tamano_maximo(self):
         r = self.sube_bytes(b'x' * (lectura.MAX_BYTES + 1), 'enorme.csv')
-        self.assertContains(r, 'Ocupa más de 5 MB', status_code=400)
-        with self.assertRaisesMessage(lectura.FicheroInvalido, 'más de 5 MB'):
+        self.assertContains(r, 'Ocupa más de 20 MB', status_code=400)
+        with self.assertRaisesMessage(lectura.FicheroInvalido, 'más de 20 MB'):
             lectura.lee(b'PK' + b'x' * lectura.MAX_BYTES)
+
+
+class EnSegundoPlano(Subidas):
+    """Lo de la cola (segundo_plano.py) solo lo ven quien lo subió y un superusuario, y la revisión guardada de un
+    «Sobrescribir», solo un administrador."""
+
+    def test_otra_cuenta_no_ve_ni_para_lo_ajeno(self):
+        from . import segundo_plano
+        self.client.force_login(self.administrador('ana', 'Uso diario'))
+        with mock.patch.object(lectura, 'FILAS_AL_MOMENTO', 1):
+            suya = self.sube({'VDI': [['Nombre *'], ['VDI-ANA'], ['VDI-ANA-2']]})
+        self.assertTrue(suya.en_segundo_plano)
+        self.abre(reverse('importacion:progreso', args=[suya.pk]))
+        otro = self.administrador('otro')
+        otro.user_permissions.add(Permission.objects.get(codename='add_fabricante'))
+        self.client.force_login(otro)
+        for nombre in ('progreso', 'revision_descargar'):
+            self.abre(reverse(f'importacion:{nombre}', args=[suya.pk]), 404)
+        for nombre in ('parar', 'revisar'):
+            self.assertEqual(self.client.post(reverse(f'importacion:{nombre}', args=[suya.pk])).status_code, 404)
+        tarea = suya.tareas.get()
+        self.assertEqual((tarea.estado, tarea.parar), ('en_cola', False))
+        segundo_plano.atiende_pendientes()
+        self.abre(reverse('importacion:revision_descargar', args=[suya.pk]), 404)
+        self.abre(reverse('importacion:errores', args=[suya.pk]), 404)
+
+    def test_la_revision_guardada_de_sobrescribir_solo_la_ve_un_administrador(self):
+        from . import segundo_plano
+        diario = self.administrador('diario', 'Uso diario')
+        self.client.force_login(diario)
+        suya = self.sube({'Sedes': [['Nombre *'], ['Sede web']], 'Etiquetas': [['Nombre *'], ['Web']]})
+        self.client.force_login(self.admin)
+        self.client.post(reverse('importacion:modo', args=[suya.pk]), {'modo': 'sobrescribir'})
+        segundo_plano.atiende_pendientes()
+        suya.refresh_from_db()
+        self.assertTrue(suya.revision)
+        self.assertIn('analisis', self.abre(suya.get_absolute_url()).context)
+        self.client.force_login(diario)
+        pagina = self.abre(suya.get_absolute_url())
+        self.assertNotIn('analisis', pagina.context)
+        self.assertContains(pagina, 'solo lo puede revisar e importar un administrador')
+        with self.assertLogs('django.request', 'WARNING'):
+            for nombre in ('revision_descargar', 'errores', 'progreso'):
+                self.abre(reverse(f'importacion:{nombre}', args=[suya.pk]), 403)
+            self.assertEqual(self.client.post(reverse('importacion:revisar', args=[suya.pk])).status_code, 403)
+
+    def test_un_zip_que_miente_no_llega_a_contarse(self):
+        base = excel_con({'VDI': [['Nombre *'], ['VDI-X']]})
+        grande = con_parte(base, 'xl/worksheets/sheet1.xml', HOJA.format(' ' * (40 * 1024 * 1024)))
+        inicio = time.monotonic()
+        with mock.patch.object(lectura, 'cuenta', wraps=lectura.cuenta) as cuenta, \
+                self.assertRaisesMessage(lectura.FicheroInvalido, 'No se puede leer el Excel'):
+            lectura.al_momento(miente_su_tamano(grande, 'xl/worksheets/sheet1.xml', 2048))
+        self.assertLess(time.monotonic() - inicio, 10)
+        self.assertEqual(cuenta.call_count, 1)          # empieza a contar y se corta en cuanto lo ve
 
 
 class ExportarSinFormulas(PruebaWeb):

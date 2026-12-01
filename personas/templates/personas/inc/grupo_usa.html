@@ -1,0 +1,10 @@
+{# «Lo que usa» de la ficha de un grupo de personas (personas/fichas.py, lo_que_usa) #}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Lo que usa</h3></div>
+  <div class="list-group list-group-flush">
+    {% include 'nucleo/inc/partes.html' with partes=t.partes %}
+  </div>
+  <div class="card-footer small text-secondary">
+    Las aplicaciones en cuyo «Usada por» está, sin las retiradas: si fallan, le afectan.
+  </div>
+</div>

@@ -6,9 +6,10 @@ escrito así y texto() lo escribe (su ruta); las dos dicen lo mismo, así que lo
 Se compara sin mayúsculas, sin tildes y sin mirar los espacios de más; la «/» que separa los niveles lleva al menos un
 espacio a un lado, como en las ubicaciones (ubicaciones.rutas.limpia): pegada a las dos palabras es parte del nombre.
 
-Hoy la usan la plantilla «Grupos de personas» para su «Dentro de» (importar.py) y la columna Grupos de la plantilla
-Personas (importacion.reglas.ReglaContacto); las columnas de las demás plantillas que nombran un grupo (el
-departamento de una máquina, de un periférico, de una licencia...), más adelante.
+La usan la plantilla «Grupos de personas» para su «Dentro de» (importar.py), la columna Grupos de la plantilla
+Personas (importacion.reglas.ReglaContacto) y las demás columnas que nombran un grupo (importacion.reglas.Regla.grupo:
+el departamento de una licencia, «Usada por» de una aplicación...; las de las plantillas automáticas, con
+importacion.automaticas.ReglaFormulario.busca).
 """
 import re
 

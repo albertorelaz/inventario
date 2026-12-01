@@ -14,15 +14,18 @@ con copiarla. Las copias van cifradas: solo se abren con la clave privada de las
   `inventario_<fecha>_<hora>.dump.gpg` y solo para root (600). Guarda 30 días: borra las de más de 30 días.
 - `actualizar.sh` hace otra antes de cada actualización, en `/root/backups`
   (`inventario_antes_actualizar_<fecha>.dump.gpg`). Esas no se borran solas: bórralas tú cuando ya no hagan falta.
-- La web hace otra antes de **sobrescribir** el inventario con un Excel (Importar → Sobrescribir, o
-  `importa_global --sobrescribir`), en `/srv/inventario/copias`
-  (`inventario_antes_de_sobrescribir_<fecha>_<hora>.dump.gpg`). Tampoco se borran solas. Es la única carpeta del
-  servidor en la que escribe la web: las diarias y las de antes de actualizar no están a su alcance. La cifra igual,
-  con la clave pública de las copias, que `clave_copias.sh` deja en `/srv/inventario/clave-copias/clave-publica.asc`
-  y la web solo puede leer (con ella no se abre ninguna copia). `actualizar.sh` prepara las dos carpetas y
-  `compose.yaml` se las da al contenedor web, con las dos variables que dicen dónde están
-  (`INVENTARIO_COPIAS_CLAVE_PUBLICA` e `INVENTARIO_COPIAS_CARPETA`: no van en el `.env`). Si falta algo, la web no
-  deja sobrescribir y dice qué falta.
+- La aplicación hace otra antes de **sobrescribir** el inventario con un Excel, en `/srv/inventario/copias`
+  (`inventario_antes_de_sobrescribir_<fecha>_<hora>.dump.gpg`): desde la página (Importar → Sobrescribir) la hace el
+  contenedor `tareas`, que es el que importa en segundo plano; con `importa_global --sobrescribir`, el contenedor
+  web. Tampoco se borran solas. Es la única carpeta del servidor en la que escriben los dos: las diarias y las de
+  antes de actualizar no están a su alcance. La cifran igual, con la clave pública de las copias, que
+  `clave_copias.sh` deja en `/srv/inventario/clave-copias/clave-publica.asc` y que solo pueden leer (con ella no se
+  abre ninguna copia). `actualizar.sh` prepara las dos carpetas y `compose.yaml` se las da a los contenedores web y
+  tareas, con las dos variables que dicen dónde están (`INVENTARIO_COPIAS_CLAVE_PUBLICA` e
+  `INVENTARIO_COPIAS_CARPETA`: no van en el `.env`). Si falta algo, la página no deja sobrescribir y dice qué falta.
+  Mientras se escribe, la copia se llama `….dump.gpg.parcial`, y solo pierde el `.parcial` cuando está entera. Si
+  el proceso se cae a media copia (un corte, un `docker compose stop` que no espera), el `.parcial` se queda: no
+  sirve para restaurar, y `tareas` borra al arrancar los que tienen más de un día.
 
 Para ver que funciona, y para hacer una copia ahora mismo:
 
@@ -65,12 +68,12 @@ copias no sirven de nada.
 Como root (por ejemplo, después de `sudo -i`). La copia se carga en una base vacía: se borra la base que hay y se crea
 otra. Todo lo que se hizo después de esa copia se pierde.
 
-Primero se paran la web y el descubrimiento, y se hace una copia de cómo está ahora, por si la que vas a cargar
+Primero se paran la web, el descubrimiento y la cola de las importaciones, y se hace una copia de cómo está ahora, por si la que vas a cargar
 resulta no ser la buena:
 
 ```
 cd /srv/inventario
-docker compose stop web descubrimiento
+docker compose stop web descubrimiento tareas
 bash copia_bd.sh
 ```
 

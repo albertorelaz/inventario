@@ -7,7 +7,9 @@ en una caché de cada proceso: los tres procesos de gunicorn ven los mismos inte
 - Por usuario, desde cualquier IP: INTENTOS_USUARIO fallidos (un tope más alto) lo bloquean también. Para un ataque
   repartido entre muchos equipos de la red, contra una sola cuenta.
 Mientras dura, ni la contraseña buena entra (y cada intento cuenta: quien insiste, sigue bloqueado). Se bloquea igual
-exista o no la cuenta: el bloqueo no dice qué usuarios existen. El limit_req de nginx (10 por minuto y por IP) sigue
+exista o no la cuenta: el bloqueo no dice qué usuarios existen. Se cuenta sin mirar mayúsculas, como el directorio
+(LDAP encuentra la misma cuenta con «ana.gil» y con «Ana.Gil»): cambiarlas no da más intentos contra una cuenta. Se
+guarda el usuario tal como se escribió. El limit_req de nginx (10 por minuto y por IP) sigue
 delante.
 """
 from datetime import timedelta
@@ -37,22 +39,23 @@ def limpio(usuario):
 
 
 def _fallidos(filtro):
-    """Los intentos fallidos de las filas de `filtro` en la ventana, después de su última entrada buena."""
+    """Los intentos fallidos de las filas de `filtro` en la ventana, después de su última entrada buena. Las dos
+    consultas, solo en la ventana (por la fecha, con su índice)."""
     desde = timezone.now() - timedelta(minutes=minutos())
-    ultima_buena = Acceso.objects.filter(correcto=True, **filtro).aggregate(m=Max('fecha'))['m']
-    if ultima_buena and ultima_buena > desde:
+    ultima_buena = Acceso.objects.filter(correcto=True, fecha__gt=desde, **filtro).aggregate(m=Max('fecha'))['m']
+    if ultima_buena:
         desde = ultima_buena
     return Acceso.objects.filter(correcto=False, fecha__gt=desde, **filtro).count()
 
 
 def bloqueado(usuario, ip):
-    """¿Están bloqueados ese usuario desde esa IP (o ese usuario desde cualquiera)?"""
+    """¿Están bloqueados ese usuario desde esa IP (o ese usuario desde cualquiera)? Sin mirar mayúsculas."""
     usuario = limpio(usuario)
     if not usuario:
         return False
-    if ip and _fallidos({'usuario': usuario, 'ip': ip}) >= intentos():
+    if ip and _fallidos({'usuario__iexact': usuario, 'ip': ip}) >= intentos():
         return True
-    return _fallidos({'usuario': usuario}) >= intentos_usuario()
+    return _fallidos({'usuario__iexact': usuario}) >= intentos_usuario()
 
 
 def apunta(usuario, ip, correcto, navegador=''):
@@ -63,11 +66,12 @@ def apunta(usuario, ip, correcto, navegador=''):
 
 
 def desde_la_ultima(usuario, antes_de):
-    """(fecha de la entrada buena anterior a `antes_de` o None, intentos fallidos con ese usuario desde ella)."""
+    """(fecha de la entrada buena anterior a `antes_de` o None, intentos fallidos con ese usuario desde ella). Sin
+    mirar mayúsculas, como el bloqueo."""
     usuario = limpio(usuario)
-    anterior = (Acceso.objects.filter(usuario=usuario, correcto=True, fecha__lt=antes_de)
+    anterior = (Acceso.objects.filter(usuario__iexact=usuario, correcto=True, fecha__lt=antes_de)
                 .aggregate(m=Max('fecha'))['m'])
-    fallidos = Acceso.objects.filter(usuario=usuario, correcto=False, fecha__lt=antes_de)
+    fallidos = Acceso.objects.filter(usuario__iexact=usuario, correcto=False, fecha__lt=antes_de)
     if anterior:
         fallidos = fallidos.filter(fecha__gt=anterior)
     return anterior, fallidos.count()

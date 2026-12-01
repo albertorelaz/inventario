@@ -4,8 +4,8 @@ from escaner.motor import Pasada
 
 
 class Command(BaseCommand):
-    help = ('Una pasada del escáner de IPs (la lanza manage.py descubrimiento, en el contenedor descubrimiento, cada 5 '
-            'minutos o los de Ajustes).')
+    help = ('Una pasada del escáner de IPs (la lanza manage.py descubrimiento, en el contenedor descubrimiento, cada '
+            '«Minutos entre pasadas del escáner» de Ajustes: 5 si no se cambian).')
 
     def add_arguments(self, parser):
         parser.add_argument('--simular', action='store_true', help='Barre y calcula, pero no guarda nada.')

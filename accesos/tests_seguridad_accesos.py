@@ -66,6 +66,24 @@ class Bloqueo(TestCase):
         r = self.entra(CLAVE, REMOTE_ADDR='192.0.2.200')
         self.assertContains(r, 'Demasiados intentos fallidos')
 
+    def test_cambiar_las_mayusculas_no_da_mas_intentos(self):
+        """El directorio (LDAP) encuentra la misma cuenta con «pepa» y con «PePa»: el bloqueo cuenta igual, desde una
+        IP y desde muchas. En el registro queda lo que se escribió."""
+        variantes = ['pepa', 'Pepa', 'PEPA', 'pePa', 'PEpa']
+        for usuario in variantes:
+            self.entra('mala', usuario=usuario, REMOTE_ADDR='192.0.2.1')
+        for usuario in ('pepa', 'Pepa', 'pEPA'):
+            with self.subTest(usuario):
+                self.assertTrue(bloqueo.bloqueado(usuario, '192.0.2.1'))
+        self.assertContains(self.entra(CLAVE, REMOTE_ADDR='192.0.2.1'), 'Demasiados intentos fallidos')
+        self.assertEqual(sorted(set(Acceso.objects.values_list('usuario', flat=True))), sorted(variantes))
+        # desde otra IP, aún entra; con los 20 de cualquier IP (cada uno con otras mayúsculas), ya no
+        self.assertFalse(bloqueo.bloqueado('PEPA', '192.0.2.2'))
+        for i in range(bloqueo.intentos_usuario()):
+            bloqueo.apunta(variantes[i % len(variantes)], f'198.51.100.{i + 1}', False)
+        self.assertTrue(bloqueo.bloqueado('pEpA', '192.0.2.2'))
+        self.assertContains(self.entra(CLAVE, REMOTE_ADDR='192.0.2.2'), 'Demasiados intentos fallidos')
+
     def test_exista_o_no_la_cuenta(self):
         """El bloqueo no dice qué cuentas existen: se bloquea igual una que no existe."""
         for _ in range(5):
@@ -135,6 +153,15 @@ class Registro(TestCase):
         [mensaje] = list(get_messages(r.wsgi_request))
         self.assertEqual(mensaje.level_tag, 'info')
         self.assertNotIn('intento', mensaje.message)
+
+    def test_los_fallos_con_otras_mayusculas_tambien_se_cuentan(self):
+        antes = timezone.now() - timedelta(days=2)
+        Acceso.objects.create(usuario='Pepa', ip='192.0.2.1', correcto=True, fecha=antes)
+        Acceso.objects.create(usuario='PEPA', ip='198.51.100.9', correcto=False, fecha=antes + timedelta(hours=1))
+        r = self.client.post(reverse('login'), {'username': 'pepa', 'password': CLAVE})
+        [mensaje] = list(get_messages(r.wsgi_request))
+        self.assertIn(f'Tu último acceso fue el {timezone.localtime(antes):%d/%m/%Y a las %H:%M}.', mensaje.message)
+        self.assertIn('Desde entonces ha habido 1 intento fallido', mensaje.message)
 
     def test_el_registro_se_ve_en_el_admin_sin_cambiarlo(self):
         admin = get_user_model().objects.create_superuser('admin', '', CLAVE)

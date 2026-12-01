@@ -94,12 +94,16 @@ class FormularioBase(forms.ModelForm):
         if not issubclass(modelo, Base) or modelo is CampoPersonalizado:
             return []
         categoria = self._valor_inicial('categoria') if modelo._meta.label == 'maquinas.Maquina' else None
-        tipo_periferico = self._valor_inicial('tipo') if modelo._meta.label == 'perifericos.Periferico' else ''
+        tipo_periferico = self._valor_inicial('tipo') if modelo._meta.label == 'perifericos.Periferico' else None
         try:
             categoria = int(categoria) if categoria else None
         except (TypeError, ValueError):
             categoria = None
-        extras = campos_de(modelo, categoria, tipo_periferico or '')
+        try:
+            tipo_periferico = int(tipo_periferico) if tipo_periferico else None
+        except (TypeError, ValueError):
+            tipo_periferico = None
+        extras = campos_de(modelo, categoria, tipo_periferico)
         guardados = self.instance.campos_extra or {}
         for c in extras:
             campo = c.campo_formulario()

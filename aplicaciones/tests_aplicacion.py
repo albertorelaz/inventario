@@ -261,7 +261,8 @@ class Plantilla(PruebaWeb):
         self.assertEqual(mala.estado, 'error')
         mensajes = ' | '.join(self.mensajes(mala))
         self.assertIn('Alojamiento: «Alquilada» no es ninguno de estos: Propia, En la nube (SaaS)', mensajes)
-        self.assertIn('Responsable funcional: no hay ningún usuario con el login «nadie.nunca»', mensajes)
+        self.assertIn('Responsable funcional: no hay ninguna persona con el login, el código o el correo «nadie.nunca» '
+                      '(Personas)', mensajes)
         self.assertIn('Usada por: no hay ningún grupo de personas «No Existe» (Personas → Grupos de personas)', mensajes)
         importacion, analisis = self.comprueba({
             'Grupos de personas': [['Nombre *'], ['Contabilidad']],

@@ -5,7 +5,8 @@ con nucleo/descargas.py:
 - Histórico de respuestas (los avistamientos): el de todas las IPs (desde «Avisos del escáner»), el de un segmento
   (sus pestañas Avisos y Conflictos de IP) o el de una IP (su pestaña Histórico).
 - Avisos: los de «Avisos del escáner», con su filtro de tipo; los de un segmento, con los de sus subsegmentos (como
-  su pestaña); o los de una IP. Los sin revisar, o con ?revisados=1 también los revisados.
+  su pestaña); o los de una IP. Los sin revisar, o con ?revisados=1 también los revisados. Con su fila de la cola
+  de equipos descubiertos, si la tiene (su MAC o, sin ella, su IP).
 - Conflictos revisados e IPs en conflicto (desde «Conflictos de IP»).
 - Cobertura: cómo ve el escáner cada segmento, con su estado calculado (desde «Avisos del escáner»).
 
@@ -35,7 +36,7 @@ from .parametros import Plazos
 from .sondas import bonita, mac_limpia
 
 HISTORICO = ['IP', 'MAC', 'Fabricante', 'Fuente', 'Cómo', 'Desde', 'Hasta', 'Veces']
-AVISOS = ['Tipo', 'IP', 'MAC', 'Red', 'Texto', 'Creado', 'Revisado', 'Revisado por']
+AVISOS = ['Tipo', 'IP', 'MAC', 'Red', 'Texto', 'Creado', 'Revisado', 'Revisado por', 'Equipo descubierto']
 CONFLICTOS_REVISADOS = ['IP', 'MACs', 'Revisado', 'Revisado por']
 IPS_EN_CONFLICTO = ['IP', 'Estado anterior', 'Motivo', 'Desde']
 COBERTURA = ['Segmento', 'Método', 'Cobertura desde', 'Última pasada buena', 'Última pasada', 'Respuestas', 'Media',
@@ -97,12 +98,20 @@ def avisos(revisados=False, tipo='', ip=None, red=None):
     return qs.order_by('-creado', '-pk')
 
 
+def _equipo_descubierto(mac, ip):
+    """Su fila de la cola de equipos descubiertos: su MAC o, sin ella, su IP ('' si no tiene)."""
+    if mac:
+        return _mac(mac)
+    return str(ip.ip) if ip is not None else ''
+
+
 def filas_avisos(qs):
     tipos = dict(Aviso.Tipo.choices)
-    for tipo, ip, mac, red, texto, creado, revisado, revisado_por in _recortadas(qs).values_list(
-            'tipo', 'ip', 'mac', 'red', 'texto', 'creado', 'revisado', 'revisado_por').iterator(chunk_size=2000):
+    for tipo, ip, mac, red, texto, creado, revisado, revisado_por, mac_cola, ip_cola in _recortadas(qs).values_list(
+            'tipo', 'ip', 'mac', 'red', 'texto', 'creado', 'revisado', 'revisado_por', 'equipo_descubierto__mac',
+            'equipo_descubierto__ip__direccion').iterator(chunk_size=2000):
         yield [f'{tipo} · {tipos[tipo]}' if tipo in tipos else tipo, ip, _mac(mac), str(red) if red else '', texto,
-               creado, revisado, revisado_por]
+               creado, revisado, revisado_por, _equipo_descubierto(mac_cola, ip_cola)]
 
 
 def conflictos_revisados():

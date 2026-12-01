@@ -1,11 +1,13 @@
 """
-Plantillas para cargar datos en el inventario: una por cada página (Portátil, Monitores, Licencias...). Cada
+Plantillas para cargar datos en el inventario: una por cada página (Portátil, Periféricos, Licencias...). Cada
 plantilla dice qué columnas lleva, cuáles son obligatorias, en qué formato van y qué lista desplegable tienen. Con
 esto se genera el Excel (o el CSV) que se descarga (excel.py) y se lee el que se sube.
 
-- Las de máquinas salen del catálogo de categorías de cada organización (de_categorias()): una por categoría, con las
-  columnas de su tipo (de usuario, servidor o dispositivo). Ponen solas la categoría, igual que filtra su opción del
-  menú: quien rellena «Portátil» no tiene que escribir que es un portátil.
+- Las máquinas, en una sola hoja («Máquinas») con su categoría en una columna. Las hojas de antes, una por categoría
+  («Portátil», «Servidor (máquinas)»...), se siguen leyendo con su categoría puesta (Plantilla.antiguas, HojaAntigua;
+  lectura.por_hoja): salen del catálogo de cada organización en cada petición (_todas).
+- Los periféricos, en una sola hoja con su tipo en una columna. Las hojas de antes, una por tipo (Monitores,
+  Cámaras...), se siguen leyendo con su tipo puesto (Plantilla.antiguas, HojaAntigua; lectura.por_hoja).
 - Las de las páginas sin plantilla escrita aquí salen solas de su formulario (automaticas.py).
 - Todas llevan delante la columna «ID» (Plantilla.en_fichero): la pone la exportación y dice qué fila es, aunque
   cambie lo demás. Sin «Usa VRF» en Ajustes, ninguna lleva columna VRF ni sale la plantilla VRF.
@@ -15,8 +17,6 @@ esto se genera el Excel (o el CSV) que se descarga (excel.py) y se lee el que se
 Los ejemplos son inventados.
 """
 from dataclasses import dataclass, field, replace
-
-from django.utils.text import slugify
 
 
 @dataclass(frozen=True)
@@ -58,6 +58,15 @@ ID = Columna('ID', 'id', 'Lo pone la exportación (tabla-número@instalación): 
              'fila ni a otra hoja.', 'Texto (lo pone la exportación)', 'sede-3@…', ancho=20)
 
 
+@dataclass(frozen=True)
+class HojaAntigua:
+    """Una hoja que tuvo la plantilla y que, además de otro nombre, ponía algo en todas sus filas: la de antes
+    «Monitores» es la de los periféricos con Tipo «Monitor». Se sigue leyendo (lectura.por_hoja), como la plantilla de
+    hoy con eso fijo. Vale también para las que salen de un catálogo (una por categoría de máquina)."""
+    nombre: str                 # el nombre que tuvo la hoja
+    fijos: dict                 # lo que pone en todas sus filas: {'tipo': 'Monitor'}
+
+
 def es_de_vrf(plantilla, columna):
     """¿La columna apunta a una VRF (su lista, o un campo del modelo que es un enlace a red.VRF)?"""
     from django.apps import apps
@@ -82,6 +91,8 @@ class Plantilla:
     columnas: tuple
     fijos: dict = field(default_factory=dict)   # lo que pone la plantilla sin preguntar: tipo, rol, clúster
     antes: tuple = ()           # nombres que tuvo la hoja: los Excel ya descargados se siguen pudiendo importar
+    # hojas que tuvo y ponían algo en todas sus filas (HojaAntigua): «Monitores», con el tipo Monitor
+    antiguas: tuple = ()
     formulario: object = None   # las automáticas (automaticas.py): el formulario de alta de su página
 
     @property
@@ -101,11 +112,11 @@ class Plantilla:
     def pone_sola(self):
         """Lo que la plantilla pone sin preguntar, para explicarlo: «categoría Portátil», «Monitor»."""
         from maquinas.models import TipoMaquina
-        from perifericos.models import TipoPeriferico
         partes = []
-        if 'tipo' in self.fijos:
-            tipos = TipoMaquina if self.modelo == 'maquinas.Maquina' else TipoPeriferico
-            partes.append(str(tipos(self.fijos['tipo']).label))
+        if 'tipo' in self.fijos and self.modelo == 'maquinas.Maquina':
+            partes.append(str(TipoMaquina(self.fijos['tipo']).label))
+        elif 'tipo' in self.fijos:
+            partes.append(self.fijos['tipo'])           # el tipo de periférico, por su nombre en el catálogo
         if 'categoria' in self.fijos:
             partes.append(f'categoría {self.fijos["categoria"]}')
         return ' · '.join(partes)
@@ -116,17 +127,19 @@ COMENTARIOS = Columna('Comentarios', 'comentarios', 'Cualquier otra cosa que con
 ETIQUETAS = Columna('Etiquetas', 'etiquetas', 'Separadas por comas. Tienen que existir (Catálogos → Etiquetas).',
                     'Nombres separados por comas', 'Informática', ancho=18)
 FABRICANTE = Columna('Fabricante', 'fabricante', 'Si no existe en el inventario, se crea.', 'Lista (se puede escribir otro)',
-                     'Dell', lista='fabricante', abierta=True)
-MODELO = Columna('Modelo', 'modelo', 'Modelo del fabricante. Si no existe, se crea.', ejemplo='OptiPlex 7010', ancho=20)
+                     'Acme', lista='fabricante', abierta=True)
+MODELO = Columna('Modelo', 'modelo', 'Modelo del fabricante. Si no existe, se crea.', ejemplo='Serie 7000', ancho=20)
 NUM_SERIE = Columna('Nº de serie', 'num_serie', 'Número de serie del fabricante. Sirve para saber si ya está en el inventario.',
                     ejemplo='SERIE-0001')
 NUM_INVENTARIO = Columna('Nº de inventario', 'num_inventario', 'Número de la etiqueta de inventario. También sirve para saber '
                          'si ya está en el inventario.', ejemplo='INV-0042')
 UBICACION = Columna('Ubicación', 'ubicacion', 'Tiene que existir (Catálogos → Ubicaciones).', 'Lista', 'CPD', lista='ubicacion')
-RESPONSABLE = Columna('Responsable', 'responsable', 'Login de la persona responsable; tiene que existir en Personas.', 'Login',
+# las columnas que nombran a una persona: como la busca la importación (importacion.referencias) y la escribe la
+# exportación (su clave)
+DE_UNA_PERSONA = 'Su login, su nº de empleado o código o su correo (Personas); sin login, también su nombre.'
+LOGIN_CODIGO_O_CORREO = 'Login, código o correo'
+RESPONSABLE = Columna('Responsable', 'responsable', f'La persona responsable. {DE_UNA_PERSONA}', LOGIN_CODIGO_O_CORREO,
                       'lucia.pruebas', ancho=18)
-USUARIO = Columna('Usuario', 'usuario', 'Login de la persona que lo usa (sin login, su nombre); tiene que existir en '
-                  'Personas.', 'Login', 'lucia.pruebas', ancho=18)
 DOCUMENTACION = Columna('Documentación', 'documentacion', 'Enlace al contrato, la wiki u otra documentación.', 'URL',
                         'https://wiki.example.org/contrato', ancho=28)
 PROVEEDOR = Columna('Proveedor', 'proveedor', 'Quién lo vendió o da el soporte.', ejemplo='Distribuidora Ejemplo S.L.', ancho=22)
@@ -146,73 +159,177 @@ CON_HORA = 'Fecha y hora (dd/mm/aaaa hh:mm)'
 
 
 # ------------------------------------------------------------------------------------------------ máquinas
-NOMBRE = Columna('Nombre', 'nombre', 'Nombre del equipo, como se ve en la red. Sirve para saber si ya está en el inventario.',
+NOMBRE = Columna('Nombre', 'nombre', 'Nombre del equipo, como se ve en la red. No se repite entre las que no están '
+                 'retiradas (las mayúsculas no cuentan): sirve para saber si ya está en el inventario.',
                  ejemplo='OFICINAPC042', obligatoria=True, ancho=22)
 TIPO = Columna('Física o virtual', 'tipo', 'Equipo físico o máquina virtual. Vacía: física, o virtual si lleva «Alojada en».',
                'Lista', 'Física', lista='tipo_maquina', ancho=12)
 ESTADO = Columna('Estado', 'estado', 'Vacía = Activa.', 'Lista', 'Activa', lista='estado_maquina', ancho=14)
+FECHA_BAJA = fecha('Fecha de baja', 'fecha_baja', 'Vacía: se pone sola (hoy) al pasar a Retirada una máquina que ya '
+                   'está; al salir de Retirada, se vacía.', ejemplo='15/01/2026')
 DESCRIPCION = Columna('Descripción', 'descripcion', 'Para qué sirve.', ejemplo='Servidor web de la intranet', ancho=30)
-SO = Columna('Sistema operativo', 'sistema_operativo', '', ejemplo='Windows 11 Pro', ancho=20)
-FIRMWARE = Columna('Versión (firmware)', 'sistema_operativo', 'Sistema o firmware del equipo.', ejemplo='FortiOS 7.4', ancho=18)
-RAM = Columna('RAM (GB)', 'ram_gb', '', 'Número entero', '16', ancho=10)
-DISCO = Columna('Disco (GB)', 'disco_gb', '', 'Número entero', '512', ancho=11)
-ALOJADA_SI_VIRTUAL = Columna('Alojada en', 'host', 'Solo si es virtual: el hipervisor donde está (su nombre).',
-                             'Lista (se puede escribir otro)', 'esxi01', lista='host', abierta=True, ancho=16)
-CLUSTER = Columna('Clúster', 'cluster', 'Tiene que existir (Todo el inventario → Clústeres).', 'Lista', 'VMware',
-                  lista='cluster', ancho=16)
-VCPU = Columna('vCPU', 'vcpus', '', 'Número', '4', ancho=8)
-MEMORIA = Columna('Memoria (MB)', 'memoria_mb', '', 'Número entero', '8192', ancho=13)
-DISCO_MB = Columna('Disco (MB)', 'disco_mb', '', 'Número entero', '102400', ancho=12)
-MAC = Columna('MAC', 'mac', 'MAC de su tarjeta de red, escrita de cualquier forma. Sirve para saber si ya está en el '
-              'inventario. En una máquina que ya está, se añade a las suyas (nunca quita ninguna).', 'MAC',
-              '02-AA-BB-CC-DD-01', ancho=19, solo_anade=True)
-IP = Columna('IP', 'ip', 'Su dirección IP, con o sin máscara (sin máscara, se toma la de su segmento).', 'IP', '10.20.0.171', ancho=15)
+CATEGORIA = Columna('Categoría', 'categoria', 'La de su página en el menú (Portátil, Servidor, Switch...). Tiene que '
+                    'existir (Catálogos → Categorías de máquina). Vacía: sin categoría.', 'Lista', 'Sobremesa',
+                    lista='objetos:maquinas.CategoriaMaquina', ancho=18)
+SO = Columna('Sistema operativo', 'sistema_operativo', 'El sistema operativo, o el firmware de un equipo de red, del '
+             'catálogo (Catálogos → Sistemas operativos): por su nombre o por uno de sus «Textos que lo identifican» '
+             '(las mayúsculas no cuentan). Tiene que existir: va en la hoja «Sistemas operativos», que va antes.',
+             'Lista (se puede escribir otro)', 'Windows 11 Pro', lista='objetos:maquinas.SistemaOperativo',
+             abierta=True, ancho=20, alias=('Versión (firmware)',))
+ALOJADA_EN = Columna('Alojada en', 'host', 'Solo si es virtual: el equipo físico (un servidor) donde está, por su nombre. '
+                     'Puede venir en otra fila de esta misma hoja.', 'Lista (se puede escribir otro)', 'esxi01',
+                     lista='host', abierta=True, ancho=16)
+CLUSTER = Columna('Clúster', 'cluster', 'Tiene que existir (Todo el inventario → Clústeres). En una virtual alojada, '
+                  'el de su anfitrión: se pone solo.', 'Lista', 'VMware', lista='cluster', ancho=16)
+CPU = Columna('CPU', 'cpu', 'Núcleos o vCPU.', 'Número', '4', ancho=8, alias=('vCPU', 'vcpus'))
+
+
+def _de_mb(valor):
+    """Una celda de «Memoria (MB)» o «Disco (MB)» (las hojas de antes), en GB, la unidad de la columna de ahora: como
+    texto con el separador decimal de Ajustes (la división entre 1024 es exacta). Lo que no es un número, tal cual (lo
+    rechaza la columna)."""
+    from nucleo.formato import numero
+
+    from maquinas.recursos import en_gb
+
+    from .valores import Invalido, decimal
+    try:
+        mb = decimal(valor)
+    except Invalido:
+        return valor
+    gb = en_gb(mb) if mb == mb.to_integral_value() else (mb / 1024).normalize()
+    return numero(gb)
+
+
+# en GB con decimales; se guardan en MB (× 1024, redondeando al MB). Las hojas de antes traían la RAM y el
+# disco de las físicas en GB y la memoria y el disco de las virtuales en MB: se leen las dos, cada una en su unidad
+MEMORIA_GB = Columna('Memoria (GB)', 'memoria_mb', 'En GB, con decimales si hace falta (se guarda en MB: × 1024, '
+                     'redondeando al MB).', 'Número', '16', ancho=13,
+                     alias=('memoria_gb', 'RAM (GB)', 'ram_gb', Alias('Memoria (MB)', _de_mb), Alias('memoria_mb', _de_mb)))
+DISCO_GB = Columna('Disco (GB)', 'disco_mb', 'En GB, con decimales si hace falta (se guarda en MB).', 'Número', '512',
+                   ancho=11, alias=('disco_gb', Alias('Disco (MB)', _de_mb), Alias('disco_mb', _de_mb)))
+MACS = Columna('MACs', 'macs', 'Las MACs de sus tarjetas de red, separadas por comas y escritas de cualquier forma. Una '
+               'que ya estaba registrada sin máquina se le asigna; la de otra máquina es un error (se mueve desde su '
+               'ficha o la lista de MACs). Solo añade: en una que ya está, se le añaden las que no tiene (nunca quita '
+               'ninguna).', 'MACs separadas por comas', '02-AA-BB-CC-DD-01, 02-AA-BB-CC-DD-02', ancho=24,
+               solo_anade=True, alias=('MAC',))
+IP = Columna('IP principal', 'ip', 'Su dirección IP principal, con o sin máscara (sin máscara, se toma la de su segmento). '
+             'Si ya estaba registrada sin máquina, se le asigna; si es suya, pasa a ser la principal; la de otra máquina '
+             'es un error. «(borrar)»: se queda sin IP principal (la IP sigue siendo suya).', 'IP', '10.20.0.171',
+             ancho=15, alias=('IP',))
+# solo con «Usa VRF» (Ajustes): sale y se lee solo entonces (plantillas.es_de_vrf)
+VRF_IP = Columna('VRF de la IP principal', 'vrf_ip', 'El VRF de su IP principal. Vacía: la tabla global.', 'Lista',
+                 'Gestión', lista='vrf', ancho=16)
 USUARIO_ADMIN = Columna('Usuario admin', 'usuario_admin', 'Cuenta de administrador local. Nunca la contraseña.', ejemplo='administrador')
-CREDENCIALES = si_no('Credenciales admin OK', 'credenciales_ok',
-                     'Las credenciales de administrador están en el gestor de contraseñas y funcionan.')
-SOFTWARE = Columna('Software', 'software', 'Lo que tiene instalado que importa (Tomcat, SQL Server...).',
-                   ejemplo='Apache, PostgreSQL 17', ancho=26)
-URL = Columna('URL de la aplicación', 'acceso', 'Se guarda como un acceso web de la máquina.', 'URL',
-              'https://intranet.example.org', ancho=28)
-URL_GESTION = Columna('URL de gestión', 'acceso', 'Página de administración del equipo: se guarda como un acceso de la '
-                      'máquina.', 'URL', 'https://10.20.0.5', ancho=24)
+# dónde están sus credenciales (la ruta o el título de la entrada), nunca la contraseña. «Credenciales admin OK» ya no
+# es una columna: un fichero que la trae se bloquea hasta marcarla «Ignorar»
+ENTRADA_GESTOR = Columna('Entrada en el gestor de contraseñas', 'entrada_gestor', 'Dónde están sus credenciales: la ruta '
+                         'o el título de la entrada en el gestor de contraseñas. Nunca la contraseña.',
+                         ejemplo='Servidores / srv-web01', ancho=26)
+SOFTWARE_DE_MAQUINA = Columna('Software', 'software', 'El software del catálogo que tiene instalado, como se ve en '
+                              'la web (nombre y versión), separados por comas. Tiene que estar en el catálogo '
+                              '(Aplicaciones → Software). Solo añade: en una que ya está, se le añade el que no tiene '
+                              '(nunca quita ninguno; se quita en su ficha).', 'Nombres separados por comas',
+                              'Tomcat 9.0.85, PostgreSQL 17', ancho=28, solo_anade=True)
+ACCESO = Columna('Acceso', 'acceso', 'Una dirección para entrar en ella (su página de gestión, la de la aplicación): se '
+                 'guarda como un acceso de la máquina, web si empieza por http:// o https://. Solo añade: en una que ya '
+                 'está, si no lo tiene, se le añade (sus accesos se cambian en su ficha o en la lista de accesos).',
+                 'URL o dirección', 'https://intranet.example.org', ancho=28, solo_anade=True,
+                 alias=('URL de la aplicación', 'URL de gestión'))
 ALMACENAMIENTO = Columna('Almacenamiento', 'almacenamiento', 'Capacidad o volúmenes.', ejemplo='4 × 8 TB en RAID 5', ancho=20)
-SEDE = Columna('Sede', 'sede', 'Solo si no tiene ubicación (con ubicación, es la de su ubicación).', 'Lista',
-               'Sede central', lista='objetos:ubicaciones.Sede', ancho=18)
+SEDE = Columna('Sede', 'sede', 'Solo si no tiene ubicación (con ubicación, es la de su ubicación). Vacía: la de su '
+               'ubicación o la de su anfitrión.', 'Lista', 'Sede central', lista='objetos:ubicaciones.Sede', ancho=18)
 CRITICIDAD = Columna('Criticidad', 'criticidad', 'Lo importante que es para la organización.', 'Lista', 'Media',
                      lista='criticidad', ancho=11)
 COMPRA = fecha('Fecha de compra', 'fecha_compra', ejemplo='15/01/2026')
 GARANTIA = fecha('Fin de garantía', 'fin_garantia', ejemplo='15/01/2029')
+# los de un móvil o una tablet: 15 cifras con su dígito de control (se pueden escribir con espacios, guiones o puntos)
+IMEI = Columna('IMEI', 'imei', 'Móviles y tablets: sus 15 cifras (con espacios, guiones o puntos, o sin ellos). No se '
+               'repite, tampoco en el IMEI 2 de otra.', 'Texto (15 cifras)', '350000000000014', ancho=17)
+IMEI_2 = Columna('IMEI 2', 'imei_2', 'El segundo IMEI, en los móviles con dos SIM.', 'Texto (15 cifras)',
+                 '350000000000022', ancho=17)
+PROVEEDOR_DE_MAQUINA = replace(PROVEEDOR, ayuda='Quién la vendió o la mantiene (para la garantía). Si no está en el '
+                               'catálogo (Catálogos → Proveedores), se crea.')
+# con qué se lee por SNMP, por su nombre: los perfiles no van en el Excel (sus claves no salen de la instalación)
+PERFIL_DE_ACCESO = Columna('Perfil de acceso', 'perfil_de_acceso', 'Con qué se lee por SNMP (o por API), por su '
+                           'nombre. Tiene que existir (Descubrimiento → Perfiles de acceso): sus claves no van en el '
+                           'Excel, así que se crea antes en la web.', 'Lista', 'Switches de planta',
+                           lista='objetos:descubrimiento.PerfilAcceso', ancho=20)
 EXCLUIR = si_no('Excluir del descubrimiento', 'excluir_descubrimiento',
                 'Sí = el escáner solo escucha ARP en sus IPs y el descubrimiento no la lee ni la cambia.')
+# la persona y el departamento responsables: la persona, como en todas las columnas que nombran a una (su login o,
+# sin login, su nombre: Regla.contacto); «Usuario» es el título de antes. El RESPONSABLE de arriba es de otras tablas
+RESPONSABLE_DE_MAQUINA = Columna('Responsable', 'responsable', 'La persona responsable, normalmente quien la usa: su '
+                                 'login (sin login, su nombre). Tiene que existir en Personas (o venir en la hoja '
+                                 '«Personas», que va antes).', 'Login', 'lucia.pruebas', ancho=18, alias=('Usuario',))
+DEPARTAMENTO_DE_MAQUINA = Columna('Departamento', 'departamento', 'El grupo de personas responsable, si es de uso '
+                                  'compartido (los PCs de un aula, una impresora de planta), por su ruta («Informática / '
+                                  'Sistemas») o solo por su nombre, que no se repite. Tiene que existir (Personas → '
+                                  'Grupos de personas).', 'Lista', 'Informática', lista='departamento', ancho=24)
+UBICACION_DE_MAQUINA = replace(UBICACION, ayuda='Su ruta en su sede («Edificio B / Planta 1»); si la sede no va en su '
+                               'columna y la ruta se repite en otra sede, «Sede · ruta». Tiene que existir (Catálogos → '
+                               'Ubicaciones).')
+NUM_SERIE_MAQUINA = replace(NUM_SERIE, ayuda='Número de serie del fabricante (no dice qué máquina es: lo dicen el ID y '
+                            'el nombre).')
+NUM_INVENTARIO_MAQUINA = replace(NUM_INVENTARIO, ayuda='Número de la etiqueta de inventario. No se repite, aunque cambien '
+                                 'las mayúsculas: ni en otra máquina ni en un periférico.')
 
-# las columnas de las plantillas de máquinas, según el tipo de su categoría
-# todas llevan todos los datos de una máquina (la web los deja poner en cualquiera: un NAS virtual tiene vCPU)
-DE_USUARIO = (NOMBRE, TIPO, ESTADO, USUARIO, DESCRIPCION, CRITICIDAD, FABRICANTE, MODELO, NUM_SERIE, NUM_INVENTARIO,
-              SEDE, UBICACION, COMPRA, GARANTIA, SO, RAM, DISCO, ALOJADA_SI_VIRTUAL, CLUSTER, VCPU, MEMORIA, DISCO_MB,
-              MAC, IP, USUARIO_ADMIN, CREDENCIALES, EXCLUIR, SOFTWARE, ALMACENAMIENTO, ETIQUETAS, COMENTARIOS)
-SERVIDOR = (NOMBRE, TIPO, ESTADO, DESCRIPCION, CRITICIDAD, FABRICANTE, MODELO, NUM_SERIE, NUM_INVENTARIO, SEDE,
-            UBICACION, COMPRA, GARANTIA, ALOJADA_SI_VIRTUAL, CLUSTER, SO, RAM, DISCO, VCPU, MEMORIA, DISCO_MB, MAC, IP,
-            USUARIO_ADMIN, CREDENCIALES, EXCLUIR, SOFTWARE, URL, ALMACENAMIENTO, ETIQUETAS, COMENTARIOS)
-DISPOSITIVO = (NOMBRE, TIPO, ESTADO, DESCRIPCION, CRITICIDAD, FABRICANTE, MODELO, NUM_SERIE, NUM_INVENTARIO, SEDE,
-               UBICACION, COMPRA, GARANTIA, ALOJADA_SI_VIRTUAL, CLUSTER, FIRMWARE, RAM, DISCO, VCPU, MEMORIA, DISCO_MB,
-               ALMACENAMIENTO, MAC, IP, USUARIO_ADMIN, CREDENCIALES, EXCLUIR, SOFTWARE, URL_GESTION, ETIQUETAS,
-               COMENTARIOS)
-COLUMNAS_POR_TIPO = {'usuario': DE_USUARIO, 'servidor': SERVIDOR, 'dispositivo': DISPOSITIVO}
+# una sola hoja para todas las máquinas, en su orden (todas las columnas valen para todas: la web
+# las deja poner en cualquiera, y un NAS virtual tiene vCPU); las de antes, una por categoría, se siguen leyendo
+# (antiguas: _de_las_categorias)
+MAQUINAS = (NOMBRE, TIPO, CATEGORIA, ESTADO, FECHA_BAJA, DESCRIPCION, RESPONSABLE_DE_MAQUINA, DEPARTAMENTO_DE_MAQUINA,
+            CRITICIDAD, SO, CLUSTER, ALOJADA_EN, SEDE, UBICACION_DE_MAQUINA, FABRICANTE, MODELO, NUM_SERIE_MAQUINA,
+            NUM_INVENTARIO_MAQUINA, IMEI, IMEI_2, PROVEEDOR_DE_MAQUINA, COMPRA, GARANTIA, CPU, MEMORIA_GB, DISCO_GB,
+            ALMACENAMIENTO, USUARIO_ADMIN, ENTRADA_GESTOR, IP, VRF_IP, MACS, SOFTWARE_DE_MAQUINA, ACCESO, PERFIL_DE_ACCESO,
+            EXCLUIR, ETIQUETAS, COMENTARIOS)
 
 
 # ------------------------------------------------------------------------------------------------ periféricos
+# una sola hoja para todos, con su tipo en una columna; las de antes, una por tipo, se siguen leyendo (antiguas)
+TIPO_PERIFERICO = Columna('Tipo', 'tipo', 'El tipo de periférico (Catálogos → Tipos de periférico).', 'Lista', 'Monitor',
+                          obligatoria=True, lista='objetos:perifericos.TipoPeriferico', ancho=14)
 ESTADO_PERIFERICO = Columna('Estado', 'estado', 'Vacía = En uso.', 'Lista', 'En uso', lista='estado_periferico', ancho=13)
-CONEXIONES = Columna('Conexiones', 'conexiones', 'Separadas por comas.', 'Lista separada por comas', 'HDMI, DisplayPort', ancho=20)
-PULGADAS = Columna('Pulgadas', 'pulgadas', '', 'Número con un decimal', '24', ancho=10)
-RESOLUCION = Columna('Resolución', 'resolucion', '', ejemplo='1920×1080', ancho=12)
-PERIFERICO_ID = (FABRICANTE, MODELO, NUM_INVENTARIO, NUM_SERIE, ESTADO_PERIFERICO, USUARIO, UBICACION, CONEXIONES,
-                 PULGADAS, RESOLUCION)
-PERIFERICO_FIN = (COMPRA, GARANTIA, ETIQUETAS, COMENTARIOS)
-
-
-def perifericos(clave, hoja, menu, tipo, columnas, descripcion):
-    return Plantilla(clave, hoja, 'Periféricos', menu, 'perifericos.Periferico', descripcion, columnas, {'tipo': tipo})
+NUM_INVENTARIO_PERIFERICO = replace(NUM_INVENTARIO, ayuda='Número de la etiqueta de inventario. Es lo que dice si ya está '
+                                    'en el inventario. No se puede repetir, tampoco con el de una máquina.')
+NUM_SERIE_PERIFERICO = replace(NUM_SERIE, ayuda='Número de serie del fabricante. Sin nº de inventario (o con uno que '
+                               'no está), dice si ya está en el inventario: el que tiene ese nº de serie y no tiene nº '
+                               'de inventario.')
+# la sede no se guarda (la de un periférico es la de su ubicación): dice dónde buscar la ubicación por su ruta
+SEDE_DE_LA_UBICACION = Columna('Sede', 'sede', 'No se guarda: la sede en la que se busca su ubicación (la de un '
+                               'periférico es la de su ubicación).', 'Lista', 'Sede central',
+                               lista='objetos:ubicaciones.Sede', ancho=18)
+UBICACION_POR_RUTA = Columna('Ubicación', 'ubicacion', 'Su ruta dentro de la sede de la columna Sede («Edificio B / '
+                             'Planta 1») o, sin ella, con su sede delante («Sede central · Edificio B / Planta 1»). '
+                             'Tiene que existir (Catálogos → Ubicaciones).', 'Lista', 'Edificio B / Planta 1',
+                             lista='ubicacion', ancho=24)
+FECHA_DE_BAJA_PERIFERICO = fecha('Fecha de baja', 'fecha_baja', 'Si la fila pasa a Retirado uno que ya está y va vacía, '
+                                 'la del día en que se importa; si lo saca de Retirado, se vacía.', ejemplo='30/06/2026')
+# quién lo tiene: la persona responsable (la columna «Usuario» de antes), el departamento y la máquina
+RESPONSABLE_PERIFERICO = replace(RESPONSABLE, ayuda='La persona responsable, normalmente quien lo usa: su login (sin '
+                                 'login, su nombre). Tiene que existir en Personas o venir en este mismo fichero.',
+                                 alias=('Usuario',))
+DEPARTAMENTO_PERIFERICO = Columna('Departamento', 'departamento', 'El grupo de personas (departamento) responsable, si es '
+                                  'de uso compartido (además de la persona o en vez de ella), por su ruta («Informática '
+                                  '/ Sistemas») o su nombre. Tiene que existir (Personas → Grupos de personas) o venir '
+                                  'en este mismo fichero.', 'Lista (se puede escribir otro)', 'Informática',
+                                  lista='departamento', abierta=True, ancho=22)
+CONECTADO_A = Columna('Conectado a', 'conectado_a', 'La máquina a la que está conectado (el puesto, el carro o la sala), '
+                      'por su nombre. Tiene que existir (o venir en este mismo fichero).', ejemplo='OFICINAPC042',
+                      ancho=18)
+PROVEEDOR_PERIFERICO = replace(PROVEEDOR, ayuda='Quién lo vendió o lo mantiene (para la garantía). Si no está en el '
+                               'catálogo (Catálogos → Proveedores), se crea.', formato='Lista (se puede escribir otro)',
+                               lista='objetos:nucleo.Proveedor', abierta=True)
+VERIFICACION = fecha('Última verificación', 'ultima_verificacion', 'El último recuento físico.', ejemplo='15/06/2026')
+PERIFERICOS = (TIPO_PERIFERICO, FABRICANTE, MODELO, NUM_INVENTARIO_PERIFERICO, NUM_SERIE_PERIFERICO, ESTADO_PERIFERICO,
+               FECHA_DE_BAJA_PERIFERICO, RESPONSABLE_PERIFERICO, DEPARTAMENTO_PERIFERICO, CONECTADO_A,
+               SEDE_DE_LA_UBICACION, UBICACION_POR_RUTA, PROVEEDOR_PERIFERICO, COMPRA, GARANTIA, VERIFICACION,
+               ETIQUETAS, COMENTARIOS)
+# las pulgadas, la resolución y las conexiones son campos personalizados (perifericos.pantalla): salen detrás, con los
+# demás (automaticas.columnas_extra), y un fichero de antes con esas columnas las lee como ellos
+# las hojas de antes, una por cada uno de los cuatro tipos con los que empieza toda instalación: ponen su tipo
+HOJAS_DE_PERIFERICOS_DE_ANTES = (HojaAntigua('Monitores', {'tipo': 'Monitor'}), HojaAntigua('Cámaras', {'tipo': 'Cámara'}),
+                                 HojaAntigua('Micrófonos', {'tipo': 'Micrófono'}),
+                                 HojaAntigua('Otros periféricos', {'tipo': 'Otro'}))
 
 
 # ------------------------------------------------------------------------------------------------ el resto
@@ -256,10 +373,10 @@ APLICACIONES = (
             'Propia', lista='opciones:aplicaciones.Aplicacion.alojamiento', ancho=16),
     Columna('Descripción', 'descripcion', '', ejemplo='Documentación interna', ancho=26),
     Columna('URL de acceso', 'url', '', 'URL', 'https://wiki.example.org', ancho=26),
-    replace(RESPONSABLE, titulo='Responsable técnico', ayuda='Login de quien la lleva técnicamente (normalmente, de '
-            'Informática); tiene que existir en Personas.', ancho=20),
-    Columna('Responsable funcional', 'responsable_funcional', 'Login de la persona del departamento que es dueña de la '
-            'aplicación y decide sobre ella; tiene que existir en Personas.', 'Login', 'inigo.ejemplo', ancho=20),
+    replace(RESPONSABLE, titulo='Responsable técnico', ayuda='Quien la lleva técnicamente (normalmente, de '
+            f'Informática). {DE_UNA_PERSONA}', ancho=20),
+    Columna('Responsable funcional', 'responsable_funcional', 'La persona del departamento que es dueña de la '
+            f'aplicación y decide sobre ella. {DE_UNA_PERSONA}', LOGIN_CODIGO_O_CORREO, 'inigo.ejemplo', ancho=20),
     DOCUMENTACION,
     Columna('Depende de', 'depende_de', 'Otras aplicaciones que necesita para funcionar, separadas por comas.',
             'Nombres separados por comas', 'PORTAL', ancho=18),
@@ -267,9 +384,9 @@ APLICACIONES = (
             'añade: en las que aún no está, un despliegue en Producción; nunca quita ninguno.',
             'Nombres separados por comas', 'srv-web, srv-bd', ancho=22, solo_anade=True),
     Columna('Usada por', 'usada_por', 'Los grupos de personas (departamentos) que la usan (si falla, a quién afecta), '
-            'por su ruta («Informática / Sistemas») o su nombre, separados por comas. Tienen que existir (Personas → '
-            'Grupos de personas) o venir en este mismo fichero.', 'Nombres separados por comas', 'Informática',
-            ancho=22),
+            'separados por comas: cada uno por su ruta («Informática / Sistemas») o solo por su nombre; tienen que '
+            'existir (Personas → Grupos de personas) o venir en este mismo fichero.', 'Nombres separados por comas',
+            'Informática', ancho=22),
     ETIQUETAS,
     Columna('Proveedor o soporte', 'proveedor', 'Quién la mantiene o le da soporte. Si no está en el catálogo (Catálogos → '
             'Proveedores), se crea.', 'Lista (se puede escribir otro)', 'Soporte Ejemplo S.L.',
@@ -296,18 +413,19 @@ LICENCIAS = (
             ejemplo='Gestor de contraseñas, carpeta Licencias', ancho=26),
     RESPONSABLE,
     Columna('Departamento', 'departamento', 'El grupo de personas (departamento) responsable, si es de uso compartido '
-            '(además de la persona o en vez de ella), por su ruta («Informática / Sistemas») o su nombre. Tiene que '
-            'existir (Personas → Grupos de personas) o venir en este mismo fichero.', 'Lista (se puede escribir otro)',
-            'Informática', lista='departamento', abierta=True, ancho=22),
+            '(además de la persona o en vez de ella), por su ruta («Informática / Sistemas») o solo por su nombre; '
+            'tiene que existir (Personas → Grupos de personas) o venir en este mismo fichero.',
+            'Lista (se puede escribir otro)', 'Informática', lista='departamento', abierta=True, ancho=22),
     replace(IMPORTE, titulo='Importe', ayuda='Lo de cada pago según la periodicidad; en las perpetuas, el pago único.'),
     Columna('Periodicidad del pago', 'periodicidad', 'Vacía = Anual (Único si es perpetua).', 'Lista', 'Anual',
             lista='opciones:licencias.Licencia.periodicidad', ancho=14),
     DOCUMENTACION,
     si_no('Retirada', 'retirada', 'Ya no se usa ni se renueva.'),
-    Columna('Asignada a personas', 'asignada_a_personas', 'Logins de las personas que la tienen (sin login, su '
-            'nombre), separados por comas; tienen que existir en Personas. Solo añade: a quien no la tiene se le asigna '
-            'desde hoy, y nunca quita ninguna. Las máquinas van en «Asignada a máquinas».',
-            'Logins separados por comas', 'lucia.pruebas, inigo.ejemplo', ancho=26, solo_anade=True),
+    Columna('Asignada a personas', 'asignada_a_personas', 'Las personas que la tienen, separadas por comas: de cada '
+            'una, su login, su nº de empleado o código o su correo (Personas); sin login, también su nombre. Solo '
+            'añade: a quien no la tiene se le asigna desde hoy, y nunca quita ninguna. Las máquinas van en «Asignada a '
+            'máquinas».', f'{LOGIN_CODIGO_O_CORREO}, separados por comas', 'lucia.pruebas, inigo.ejemplo', ancho=26,
+            solo_anade=True),
     Columna('Asignada a máquinas', 'asignada_a_maquinas', 'Nombres de las máquinas que la tienen, separados por comas; '
             'tienen que existir (o venir en este mismo fichero). Solo añade, como «Asignada a personas».',
             'Nombres separados por comas', 'OFICINAPC042, srv-web', ancho=26, solo_anade=True),
@@ -523,8 +641,8 @@ ASIGNACIONES_LICENCIAS = (
             obligatoria=True, lista='producto_licencia', abierta=True, ancho=24),
     Columna('Licencia (nº de contrato o referencia)', 'licencia_contrato', 'Solo si hay varias licencias de ese '
             'producto: el nº de contrato o la referencia de la que es.', ejemplo='EXP-2026-0001', ancho=20),
-    Columna('Persona', 'contacto', 'Login de la persona que la tiene (sin login, su nombre); tiene que existir en '
-            'Personas. Una persona o una máquina, no las dos.', 'Login', 'lucia.pruebas', ancho=18),
+    Columna('Persona', 'contacto', f'La persona que la tiene. {DE_UNA_PERSONA} Una persona o una máquina, no las '
+            'dos.', LOGIN_CODIGO_O_CORREO, 'lucia.pruebas', ancho=18),
     Columna('Máquina', 'maquina', 'Nombre de la máquina que la tiene; tiene que existir (o venir en este mismo '
             'fichero). Una persona o una máquina, no las dos.', ejemplo='OFICINAPC042', ancho=20),
     fecha('Desde', 'desde', 'Vacía: hoy.', ejemplo='15/01/2026'),
@@ -569,12 +687,15 @@ SOFTWARE_INSTALADO = (
 
 # ------------------------------------------------------------------------------------------------ todas (primero las máquinas)
 PLANTILLAS = (
-    perifericos('monitores', 'Monitores', 'Monitores', 'monitor', PERIFERICO_ID + PERIFERICO_FIN,
-                'Monitores, con la persona que los usa.'),
-    perifericos('camaras', 'Cámaras', 'Cámaras', 'camara', PERIFERICO_ID + PERIFERICO_FIN, 'Cámaras web y de sala.'),
-    perifericos('microfonos', 'Micrófonos', 'Micrófonos', 'microfono', PERIFERICO_ID + PERIFERICO_FIN, 'Micrófonos.'),
-    perifericos('otros-perifericos', 'Otros periféricos', 'Otros', 'otro', PERIFERICO_ID + PERIFERICO_FIN,
-                'Cualquier otro periférico (auriculares, bases de conexión...): di qué es en Modelo o Comentarios.'),
+    # sus hojas de antes, una por categoría, salen del catálogo en cada petición (_de_las_categorias)
+    Plantilla('maquinas', 'Máquinas', 'Todo el inventario', '', 'maquinas.Maquina',
+              'Todas las máquinas (de usuario, servidores y dispositivos), con su categoría en una columna. Cada fila '
+              'se reconoce por su ID y, si no lo lleva, por su nombre entre las que no están retiradas.', MAQUINAS,
+              antes=('Máquinas sin categoría',)),
+    Plantilla('perifericos', 'Periféricos', 'Periféricos', 'Todos los periféricos', 'perifericos.Periferico',
+              'Todos los periféricos (monitores, cámaras, micrófonos...), con su tipo, quién los tiene (la persona '
+              'responsable, el departamento, la máquina a la que están conectados) y dónde están.', PERIFERICOS,
+              antiguas=HOJAS_DE_PERIFERICOS_DE_ANTES),
     Plantilla('personas', 'Personas', 'Personas', 'Personas', 'personas.Contacto',
               'Las personas de la organización o de fuera, con su login, su código o su correo y sus grupos.',
               PERSONAS),
@@ -631,61 +752,49 @@ PLANTILLAS = (
 
 POR_CLAVE = {p.clave: p for p in PLANTILLAS}
 
-# las máquinas que no tienen categoría (la web lo permite), con todas las columnas
-SIN_CATEGORIA = Plantilla('sin-categoria', 'Máquinas sin categoría', 'Todo el inventario', '', 'maquinas.Maquina',
-                          'Las máquinas que no tienen categoría.', SERVIDOR)
-
 _FIJAS = []
 
 
 def _hojas_de_categorias(nombres, ocupadas):
-    """{nombre de la categoría: nombre de su hoja}. El de la categoría (hasta 31 caracteres, lo que admite Excel), si no
-    es el de otra hoja (ocupadas, como las compara la lectura: valores.clave) ni el de otra categoría (que solo cambia
-    en mayúsculas o tildes, o en lo que pasa de 31 caracteres: la primera por nombre se lo queda); si no, «Nombre
-    (máquinas)» y, si también está, con un número. Dos hojas que se llaman igual no caben en un Excel: openpyxl cambia
-    el nombre de la segunda («Accesos1») y el fichero ya no se puede importar."""
+    """Los nombres de las hojas de las categorías, en el orden de nombres. El de la categoría (hasta 31 caracteres, lo
+    que admite Excel), si no es el de otra hoja (ocupadas, como las compara la lectura: valores.clave) ni el de otra
+    categoría (que solo cambia en mayúsculas o tildes, o en lo que pasa de 31 caracteres: la primera por nombre se lo
+    queda); si no, «Nombre (máquinas)» y, si también está, con un número. Dos hojas que se llaman igual no caben en un
+    Excel: openpyxl cambia el nombre de la segunda («Accesos1») y el fichero ya no se puede importar."""
     from .valores import clave
-    ocupadas, salida, despues = set(ocupadas), {}, []
-    for nombre in nombres:
+    ocupadas, salida, despues = set(ocupadas), [None] * len(nombres), []
+    for i, nombre in enumerate(nombres):
         if clave(nombre[:31]) in ocupadas:
-            despues.append(nombre)
+            despues.append(i)
         else:
-            salida[nombre] = nombre[:31]
+            salida[i] = nombre[:31]
             ocupadas.add(clave(nombre[:31]))
-    for nombre in despues:
+    for i in despues:
+        nombre = nombres[i]
         hoja, n = f'{nombre[:19]} (máquinas)', 2
         while clave(hoja) in ocupadas:
             hoja, n = f'{nombre[:16]} (máquinas {n})', n + 1
-        salida[nombre] = hoja
+        salida[i] = hoja
         ocupadas.add(clave(hoja))
     return salida
 
 
-def de_categorias(fijas=()):
-    """Una plantilla por categoría de máquina, con las columnas de su tipo; salen del catálogo de cada organización.
-    Su hoja, la de _hojas_de_categorias(), sin el nombre de ninguna otra plantilla (fijas: las automáticas)."""
-    from maquinas.models import SECCIONES
+def _de_las_categorias(ocupadas):
+    """Las hojas de antes de las máquinas (HojaAntigua), una por categoría, con el nombre que les daba la plantilla de
+    cada categoría (_hojas_de_categorias, con ocupadas: las claves de las otras hojas), sin lo que no cabe en el de una
+    hoja de Excel ([ ] : * ? / \\: un nombre de hasta 100 caracteres puede llevarlo). Ponen su categoría en todas sus
+    filas. Salen del catálogo de cada organización, una vez por petición."""
+    from maquinas.models import NO_VALE_EN_EXCEL
     from nucleo.peticion import categorias
-
-    from .valores import clave
     lista = categorias()
-    hojas = _hojas_de_categorias([c.nombre for c in lista],
-                                 {clave(p.hoja) for p in (*PLANTILLAS, *fijas, SIN_CATEGORIA)})
-    claves, salida = set(), []
-    for c in lista:
-        hoja = hojas[c.nombre]
-        codigo = f'categoria-{slugify(c.nombre) or c.pk}'
-        codigo = codigo if codigo not in claves else f'{codigo}-{c.pk}'
-        claves.add(codigo)
-        salida.append(Plantilla(codigo, hoja, SECCIONES[c.tipo], c.nombre, 'maquinas.Maquina',
-                                c.descripcion or f'Una fila por cada máquina de la categoría {c.nombre}.',
-                                COLUMNAS_POR_TIPO[c.tipo], {'categoria': c.nombre}))
-    return [*salida, SIN_CATEGORIA]
+    limpios = [' '.join(NO_VALE_EN_EXCEL.sub(' ', c.nombre).split()) or f'Categoría {c.pk}' for c in lista]
+    hojas = _hojas_de_categorias(limpios, ocupadas)
+    return tuple(HojaAntigua(hoja, {'categoria': c.nombre}) for c, hoja in zip(lista, hojas))
 
 
 def todas():
-    """Las escritas a mano, las de las categorías de máquina y las automáticas (una por cada página que no tiene la
-    suya), en el orden del menú. Se calculan una vez por petición (las piden el botón Importar, Exportar...)."""
+    """Las escritas a mano y las automáticas (una por cada página que no tiene la suya), en el orden del menú, con las
+    hojas de antes de las máquinas (una por categoría) al día. Se calculan una vez por petición (las piden el botón Importar, Exportar...)."""
     from nucleo.peticion import una_vez
     return list(una_vez('plantillas', _todas))
 
@@ -712,6 +821,8 @@ def _de_su_modelo(p):
 def _todas():
     from nucleo.menu import secciones
 
+    from .valores import clave
+
     if not _FIJAS:
         from .automaticas import automaticas
         # de una vez y no con extend: dos peticiones a la vez (el servidor con hilos) la llenaban dos veces y cada
@@ -720,17 +831,49 @@ def _todas():
     menu = secciones()
     orden = {(s, texto): (i, j) for i, (s, _, entradas) in enumerate(menu) for j, (texto, *_) in enumerate(entradas)}
     secciones_menu = {s: i for i, (s, _, _) in enumerate(menu)}
-    from .automaticas import campos_por_tabla, columnas_extra
+    from .automaticas import campos_por_tabla
     # lo del modelo se mira en cada petición (no se guarda en _FIJAS): «Usa VRF» cambia desde Ajustes
-    lista = [_de_su_modelo(p) for p in [*_FIJAS, *de_categorias(_FIJAS)] if se_importa(p.modelo)]
+    lista = [_de_su_modelo(p) for p in _FIJAS if se_importa(p.modelo)]
+    # las hojas de antes de las máquinas, con el nombre que tenían: sin el de las otras hojas, escritas a mano o
+    # automáticas (ni el de una de sus hojas de antes, «Monitores») ni el de la de las máquinas sin categoría. El de hoy
+    # de otra hoja les gana (lectura.por_hoja)
+    ocupadas = {clave(n) for p in lista for n in ((p.hoja, *(h.nombre for h in p.antiguas)) if p.clave != 'maquinas'
+                                                  else p.antes)}
+    lista = [replace(p, antiguas=_de_las_categorias(ocupadas)) if p.clave == 'maquinas' else p for p in lista]
     # los campos personalizados de cada una (se definen desde la aplicación: no se guardan en _FIJAS)
     campos = campos_por_tabla()
     if campos:
-        lista = [replace(p, columnas=(*p.columnas, *extra)) if (extra := columnas_extra(p, campos)) else p for p in lista]
+        lista = [replace(p, columnas=(*p.columnas, *extra)) if (extra := _extras(p, campos)) else p for p in lista]
     posicion = {id(p): n for n, p in enumerate(lista)}
     lista.sort(key=lambda p: (*orden.get((p.seccion, p.menu), (secciones_menu.get(p.seccion, len(menu)), 999)),
                               posicion[id(p)]))
     return lista
+
+
+def _extras(p, campos):
+    """Las columnas de los campos personalizados de una plantilla (automaticas.columnas_extra). En la de las máquinas,
+    también los de cada categoría, mientras columnas_extra no los ponga sola en la hoja que lleva la columna Categoría
+    (Maquina.CAMPOS_DE_TIPO): con el nombre de su categoría detrás si otro se llama igual, y sin marcarlos nunca como
+    obligatorios (lo son en las filas de su categoría)."""
+    from . import automaticas
+    extra = automaticas.columnas_extra(p, campos)
+    if p.clave != 'maquinas' or hasattr(automaticas, 'campos_de_tipo'):
+        return extra
+    from collections import Counter
+
+    from .valores import clave
+    de_categoria = [c for c in campos.get(p.modelo, ()) if c.categoria_id]
+    repetidos = Counter(clave(c.nombre) for c in de_categoria)
+    titulos = {clave(c.titulo) for c in (*p.columnas, *extra)}
+    for c in de_categoria:
+        columna, = automaticas.columnas_extra(replace(p, fijos={'categoria': c.categoria.nombre}), {p.modelo: [c]})
+        titulo = f'{c.nombre} ({c.categoria.nombre})' if repetidos[clave(c.nombre)] > 1 else c.nombre
+        titulo = titulo if clave(titulo) not in titulos else f'{titulo} (personalizado)'
+        titulos.add(clave(titulo))
+        extra.append(replace(columna, titulo=titulo, obligatoria=False,
+                             ayuda=columna.ayuda.replace('Campo personalizado', 'Campo personalizado de las máquinas de '
+                                                         f'la categoría «{c.categoria.nombre}»', 1)))
+    return extra
 
 
 def por_clave(clave):

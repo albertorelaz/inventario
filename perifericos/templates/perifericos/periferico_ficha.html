@@ -1,0 +1,14 @@
+{% extends 'nucleo/ficha.html' %}
+
+{% block acciones %}
+  {% if puede_verificar %}
+    <form method="post" action="{% url 'perifericos:marcar_verificados' %}">
+      {% csrf_token %}
+      <input type="hidden" name="periferico" value="{{ object.pk }}">
+      <button type="submit" class="btn" title="La fecha de hoy en su última verificación">
+        <i class="ti ti-checklist" aria-hidden="true"></i> Verificado hoy
+      </button>
+    </form>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}

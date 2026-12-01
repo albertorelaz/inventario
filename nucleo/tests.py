@@ -21,8 +21,8 @@ from aplicaciones.models import Aplicacion, Despliegue
 from certificados.models import Certificado
 from licencias.models import AsignacionLicencia, Licencia
 from maquinas.models import MAC, CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo
-from perifericos.models import Periferico
-from personas.models import Asignacion, Contacto, GrupoContactos, RolContacto
+from perifericos.models import Periferico, TipoPeriferico
+from personas.models import Contacto, GrupoContactos
 from red.models import VRF, DireccionIP, Rango, Segmento
 from ubicaciones.models import Sede, Ubicacion
 
@@ -45,8 +45,8 @@ def objetos(d):
         (Maquina, d.esxi), (Maquina, d.vm), (Maquina, d.pc), (MAC, d.mac_pc),
         (VRF, d.vrf), (Segmento, d.segmento), (Segmento, d.contenedor), (Segmento, d.segmento_sin), (Rango, d.dhcp),
         (DireccionIP, d.ip_pc), (DireccionIP, d.ip_revisar), (DireccionIP, d.ip_candidata), (DireccionIP, d.ip_vrf),
-        (GrupoContactos, d.grupo), (RolContacto, d.rol_usuario), (Contacto, d.lucia), (Contacto, d.inigo),
-        (Asignacion, d.asignacion), (Aplicacion, d.wiki), (Despliegue, d.despliegue),
+        (GrupoContactos, d.grupo), (Contacto, d.lucia), (Contacto, d.inigo),
+        (Aplicacion, d.wiki), (Despliegue, d.despliegue),
         (Licencia, d.licencia_caducada), (Licencia, d.licencia_pronto), (AsignacionLicencia, d.asig_licencia),
         (Certificado, d.certificado), (Periferico, d.monitor), (Periferico, d.camara),
     ]
@@ -95,7 +95,7 @@ class Paginas(PruebaWeb):
         d = self.d
         urls = [
             reverse('maquinas:maquina_lista') + '?tipo=fisica', reverse('maquinas:maquina_lista') + '?tipo=virtual',
-            reverse('maquinas:maquina_lista') + '?sin_usuario=true&sin_ip=true',
+            reverse('maquinas:maquina_lista') + '?sin_responsable=true&sin_ip=true',
             reverse('maquinas:maquina_lista') + f'?host={d.esxi.pk}',
             reverse('maquinas:mac_lista') + f'?maquina={d.pc.pk}', reverse('maquinas:mac_lista') + '?sin_maquina=true',
             reverse('red:direccionip_lista') + f'?maquina={d.pc.pk}',
@@ -107,9 +107,9 @@ class Paginas(PruebaWeb):
             reverse('licencias:asignacionlicencia_lista') + '?destino=usuario',
             reverse('licencias:asignacionlicencia_lista') + f'?destino=maquina&maquina={d.vm.pk}',
             reverse('certificados:certificado_lista') + f'?situacion=pronto&maquinas={d.vm.pk}',
-            reverse('perifericos:periferico_lista') + f'?tipo=monitor&usuario={d.lucia.pk}',
-            reverse('perifericos:periferico_lista') + '?sin_usuario=true',
-            reverse('personas:asignacion_lista') + f'?contacto={d.lucia.pk}',
+            reverse('perifericos:periferico_lista') + f'?tipo={d.tipo_monitor.pk}&responsable={d.lucia.pk}',
+            reverse('perifericos:periferico_lista') + '?sin_responsable=true',
+            reverse('maquinas:maquina_lista') + f'?responsable={d.lucia.pk}&estado=todas',
             reverse('aplicaciones:despliegue_lista') + f'?aplicacion={d.wiki.pk}',
         ]
         for url in urls:
@@ -276,7 +276,7 @@ class Busqueda(PruebaWeb):
     def test_licencias_certificados_y_perifericos(self):
         self.assertIn('FortiGuard UTP', self.titulos(self.busca('fortiguard'))['Licencias'])
         self.assertIn('web.example.org', self.titulos(self.busca('antigua'))['Certificados'])    # por otro nombre (SAN)
-        self.assertIn('Monitor Lenovo ThinkVision T24 · MON-0001', self.titulos(self.busca('MON-0001'))['Periféricos'])
+        self.assertIn(str(self.d.monitor), self.titulos(self.busca('MON-0001'))['Periféricos'])
 
     def test_vacia_y_sin_resultados(self):
         self.assertEqual(self.busca('').context['total'], 0)
@@ -336,6 +336,20 @@ class Busqueda(PruebaWeb):
         accesos = self.titulos(self.busca('bmc-esxi01'))['Accesos']
         self.assertEqual(len(accesos), 1)
 
+    def test_sistemas_operativos_tipos_de_periferico_lineas_e_imei(self):
+        from maquinas.models import Maquina, SistemaOperativo
+        from prestamos.models import LineaMovil
+        SistemaOperativo.objects.create(nombre='Sistema de la búsqueda 11', familia='linux')
+        Maquina.objects.create(nombre='MOVIL-BUSQUEDA', imei='350000000000014')
+        LineaMovil.objects.create(numero='+447700900401', extension='7401')
+        self.assertIn('Sistema de la búsqueda 11', self.titulos(self.busca('sistema de la busqueda'))[
+            'Sistemas operativos'])
+        self.assertIn('Monitor', self.titulos(self.busca('monitor'))['Tipos de periférico'])
+        self.assertIn('MOVIL-BUSQUEDA', self.titulos(self.busca('35 0000 0000 0001 4'))['Máquinas'])     # el IMEI
+        for texto in ('+447700900401', '447700900401', '7401'):
+            with self.subTest(texto):
+                self.assertIn('+447700900401', self.titulos(self.busca(texto))['Líneas móviles'])
+
 
 class Registro(PruebaWeb):
     def test_cambios_y_filtros(self):
@@ -352,11 +366,12 @@ class Registro(PruebaWeb):
         self.assertEqual(r.context['dias'], 7)
 
     def test_cambio_desde_la_web_lleva_el_usuario(self):
-        r = self.client.post(url_de(Fabricante, 'editar', self.d.dell.pk), {'nombre': 'Dell Technologies'})
+        antes = self.d.dell.nombre
+        r = self.client.post(url_de(Fabricante, 'editar', self.d.dell.pk), {'nombre': f'{antes} Technologies'})
         self.assertEqual(r.status_code, 302)
         cambio = eventos(Fabricante.objects.get(pk=self.d.dell.pk))[0]
         self.assertEqual((cambio['accion'], cambio['quien']), ('Cambio', 'Admin'))
-        self.assertIn(('Nombre', 'Dell', 'Dell Technologies'), cambio['cambios'])
+        self.assertIn(('Nombre', antes, f'{antes} Technologies'), cambio['cambios'])
 
     def test_borrado_sale_en_el_registro(self):
         with pghistory.context(usuario='Pruebas', motivo='Ya no existe'):
@@ -649,7 +664,8 @@ class DatosDeEjemplo(TestCase):
         call_command('datos_de_ejemplo', stdout=io.StringIO())
         self.assertEqual((Maquina.objects.count(), Contacto.objects.count(), Aplicacion.objects.count()), (44, 22, 6))
         self.assertEqual(Ajustes.actuales().nombre, 'Organización de Ejemplo')
-        self.assertFalse(DireccionIP.objects.exclude(mac_vista__isnull=True).exclude(mac_vista__startswith='02:').exists())
+        self.assertFalse(DireccionIP.objects.exclude(mac_vista__isnull=True).exclude(mac_vista__startswith='02:')
+                         .exclude(mac_vista__startswith='00:00:5e:00:53:').exists())    # las de la cola: documentación
         r = self.client
         r.force_login(get_user_model().objects.create_superuser('admin', '', None))
         for url in ('/', reverse('red:segmento_lista'), reverse('maquinas:maquina_lista'), reverse('licencias:licencia_lista')):
@@ -698,7 +714,10 @@ class Iconos(PruebaWeb):
         otro = Cluster.objects.create(nombre='Otro', plataforma='hyperv')
         self.assertEqual(Maquina(tipo='fisica', categoria=d.categorias['Hipervisor'], cluster=otro).icono()[0], 'ti-server-2')
         self.assertEqual((d.monitor.icono()[0], d.camara.icono()[0]), ('ti-device-desktop', 'ti-device-computer-camera'))
-        self.assertEqual(Periferico(tipo='microfono').icono()[0], 'ti-microphone')
+        microfono = Periferico(tipo=TipoPeriferico.objects.get(nombre='Micrófono'))
+        self.assertEqual(microfono.icono()[0], 'ti-microphone')
+        docking = TipoPeriferico.objects.create(nombre='Docking')                    # sin icono propio
+        self.assertEqual(Periferico(tipo=docking).icono()[0], 'ti-device-usb')
 
     def test_html(self):
         self.assertEqual(iconos.html('ti-box'), '<i class="ti ti-box" aria-hidden="true"></i>')
@@ -734,7 +753,8 @@ class Iconos(PruebaWeb):
         r = self.abre('/')
         secciones = {s['titulo']: [e['texto'] for e in s['entradas']] for s in r.context['menu']}
         # una opción por categoría, por nombre, bajo la sección de su tipo
-        self.assertEqual(secciones['Máquinas de usuario'], ['Portátil', 'SharedPC', 'Sobremesa', 'Surface', 'Tablet', 'VDI'])
+        self.assertEqual(secciones['Máquinas de usuario'],
+                         ['Móvil', 'Portátil', 'SharedPC', 'Sobremesa', 'Surface', 'Tablet', 'VDI'])
         self.assertEqual(secciones['Servidores'], ['Hipervisor', 'Servidor'])
         self.assertIn('Teléfono IP', secciones['Dispositivos'])
         html = r.content.decode()
@@ -885,13 +905,15 @@ class CamposPersonalizados(PruebaWeb):
     def test_en_las_plantillas_y_al_importar(self):
         from importacion.models import Importacion
         from importacion.plantillas import por_clave
-        self.assertIn('extra_nucleos', [c.campo for c in por_clave('categoria-hipervisor').columnas])
-        self.assertNotIn('extra_nucleos', [c.campo for c in por_clave('categoria-sobremesa').columnas])
+        # los de una categoría van en la hoja «Máquinas» (de todas), y no son obligatorios en su cabecera
+        nucleos = next(c for c in por_clave('maquinas').columnas if c.campo == 'extra_nucleos')
+        self.assertFalse(nucleos.obligatoria)
         sedes = {c.campo: c for c in por_clave('sedes').columnas}
         self.assertTrue(sedes['extra_turno'].obligatoria)
-        texto = 'Nombre *;Clúster;Núcleos;Activo contable\r\nhv-2;VMware Pruebas;treinta;\r\nhv-3;VMware Pruebas;32;AC-3\r\n'
+        texto = ('Nombre *;Categoría;Clúster;Núcleos;Activo contable\r\nhv-2;Hipervisor;VMware Pruebas;treinta;\r\n'
+                 'hv-3;Hipervisor;VMware Pruebas;32;AC-3\r\n')
         r = self.client.post(reverse('importacion:subir'), {'fichero': SimpleUploadedFile('h.csv', texto.encode()),
-                                                            'plantilla': 'categoria-hipervisor'})
+                                                            'plantilla': 'maquinas'})
         importacion = Importacion.objects.order_by('-pk').first()
         analisis = self.abre(r['Location']).context['analisis']
         mala, buena = analisis.hojas[0].filas

@@ -12,6 +12,8 @@ from datetime import timedelta
 import pghistory
 from django.utils import timezone
 
+import perifericos.ejemplo
+
 NOMBRES = ['Lucía', 'Hugo', 'Martina', 'Mateo', 'Sofía', 'Leo', 'Julia', 'Daniel', 'Paula', 'Álvaro', 'Valeria',
            'Pablo', 'Emma', 'Manuel', 'Carla', 'Adrián', 'Noa', 'Íñigo', 'Alba', 'Mario', 'Irene', 'Jorge']
 APELLIDOS = ['Ejemplo', 'Prueba', 'Demo', 'Muestra', 'Modelo', 'Ensayo', 'Patrón', 'Maqueta', 'Boceto', 'Borrador']
@@ -70,9 +72,16 @@ class Ejemplo:
             self.red()
             self.personas()
             self.maquinas()
+            perifericos.ejemplo.crea(self)
+            from conexiones import ejemplo as conexiones    # e-diag: los puertos y enlaces (el diagrama)
+            conexiones.crea(self)
             self.aplicaciones()
             self.licencias_y_certificados()
             self.escaner()
+            from prestamos import ejemplo as prestamos      # c-pre: préstamos y líneas móviles
+            prestamos.crea(self)
+            from descubrimiento import ejemplo as descubrimiento     # red-auto: la cola de equipos descubiertos
+            descubrimiento.crea(self)
 
     # ------------------------------------------------------------------ sedes
     def ubicaciones(self):
@@ -150,29 +159,38 @@ class Ejemplo:
 
     # ------------------------------------------------------------------ máquinas
     def maquinas(self):
-        from maquinas.models import Acceso, CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo
-        from perifericos.models import Periferico
-        from personas.models import Asignacion, RolContacto
+        from maquinas.models import Acceso, CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo, SistemaOperativo
+        from personas.models import GrupoContactos
         from red.models import Rango
         cat = {c.nombre: c for c in CategoriaMaquina.objects.all()}
-        fab = {n: Fabricante.objects.get_or_create(nombre=n)[0] for n in ('Dell', 'HP', 'Lenovo', 'Ubiquiti', 'Brother')}
+        # fabricantes y modelos inventados: ninguna marca de verdad en los datos de ejemplo
+        fab = {n: Fabricante.objects.get_or_create(nombre=n)[0]
+               for n in ('Globex', 'Initech', 'Soylent', 'Umbrella Redes', 'Hooli Print')}
         mod = {
-            'servidor': Modelo.objects.create(fabricante=fab['Dell'], nombre='PowerEdge R650'),
-            'pc': Modelo.objects.create(fabricante=fab['HP'], nombre='EliteDesk 800 G9'),
-            'portatil': Modelo.objects.create(fabricante=fab['Lenovo'], nombre='ThinkPad T14'),
-            'switch': Modelo.objects.create(fabricante=fab['HP'], nombre='Aruba 2930F 48G'),
-            'ap': Modelo.objects.create(fabricante=fab['Ubiquiti'], nombre='U6 Pro'),
-            'impresora': Modelo.objects.create(fabricante=fab['Brother'], nombre='MFC-L8900'),
-            'monitor': Modelo.objects.create(fabricante=fab['Lenovo'], nombre='ThinkVision T24'),
+            'servidor': Modelo.objects.create(fabricante=fab['Globex'], nombre='Servidor GX-650'),
+            'pc': Modelo.objects.create(fabricante=fab['Initech'], nombre='Sobremesa IN-800'),
+            'portatil': Modelo.objects.create(fabricante=fab['Soylent'], nombre='Portátil SL-14'),
+            'switch': Modelo.objects.create(fabricante=fab['Umbrella Redes'], nombre='Switch UR-48G'),
+            'ap': Modelo.objects.create(fabricante=fab['Umbrella Redes'], nombre='Punto de acceso UR-W6'),
+            'impresora': Modelo.objects.create(fabricante=fab['Hooli Print'], nombre='Multifunción MF-890'),
         }
+        # el catálogo de sistemas operativos, con su nombre real, y lo que detecta de cada uno el descubrimiento
+        so = {nombre: SistemaOperativo.objects.create(nombre=nombre, familia=familia, version=version, textos=textos)
+              for nombre, familia, version, textos in (
+                  ('Proxmox VE 9', 'hipervisor', '9', 'Proxmox Virtual Environment 9'),
+                  ('Windows Server 2025', 'windows', '2025', 'Microsoft Windows Server 2025'),
+                  ('Windows Server 2022', 'windows', '2022', 'Microsoft Windows Server 2022'),
+                  ('Windows 11 Pro', 'windows', '11', 'Microsoft Windows 11 Pro'),
+                  ('Debian 13', 'linux', '13', 'Debian GNU/Linux 13'),
+                  ('Ubuntu 24.04', 'linux', '24.04', 'Ubuntu 24.04 LTS'))}
         compra = self.hoy - timedelta(days=900)
         cluster = Cluster.objects.create(nombre='Proxmox CPD', plataforma='proxmox', sede=self.central)
         hosts = []
         for n in (1, 2, 3):
             h = Maquina.objects.create(nombre=f'pve0{n}', categoria=cat['Hipervisor'], cluster=cluster,
                                        sede=self.central, ubicacion=self.rack, modelo=mod['servidor'],
-                                       num_serie=f'EJ-SRV-000{n}', ram_gb=512, disco_gb=7680, criticidad='critica',
-                                       sistema_operativo='Proxmox VE 9', fecha_compra=compra,
+                                       num_serie=f'EJ-SRV-000{n}', memoria_mb=512 * 1024, disco_mb=7680 * 1024, criticidad='critica',
+                                       sistema_operativo=so['Proxmox VE 9'], fecha_compra=compra,
                                        fin_garantia=compra + timedelta(days=5 * 365))
             self.ip(h, self.servidores)
             Acceso.objects.create(maquina=h, tipo='web', direccion=f'https://pve0{n}.example.org:8006')
@@ -185,9 +203,10 @@ class Ejemplo:
                      ('srv-correo', 'Debian 13', 'alta'), ('srv-monitor', 'Ubuntu 24.04', 'media'),
                      ('srv-impresion', 'Windows Server 2022', 'baja'), ('srv-pruebas', 'Debian 13', 'baja')]
         self.vms = {}
-        for n, (nombre, so, criticidad) in enumerate(virtuales):
+        for n, (nombre, sistema, criticidad) in enumerate(virtuales):
             vm = Maquina.objects.create(nombre=nombre, tipo='virtual', categoria=cat['Servidor'], cluster=cluster,
-                                        host=hosts[n % 3], sistema_operativo=so, vcpus=self.azar.choice((2, 4, 8)),
+                                        host=hosts[n % 3], sistema_operativo=so[sistema],
+                                        cpu=self.azar.choice((2, 4, 8)),
                                         memoria_mb=self.azar.choice((4096, 8192, 16384)), disco_mb=102400,
                                         criticidad=criticidad, usuario_admin='administrador',
                                         estado='apagada' if nombre == 'srv-pruebas' else 'activa')
@@ -212,12 +231,13 @@ class Ejemplo:
                                           ubicacion=self.oficina_norte, modelo=mod['switch'])
         self.ip(sw_norte, self.red_norte)
         for n, planta in enumerate(self.plantas, start=1):
+            # de uso compartido: su responsable es un departamento
             imp = Maquina.objects.create(nombre=f'IMP-PLANTA{n}', categoria=cat['Impresora'], sede=self.central,
-                                         ubicacion=planta, modelo=mod['impresora'])
+                                         ubicacion=planta, modelo=mod['impresora'],
+                                         departamento=GrupoContactos.objects.filter(nombre='Atención al público').first())
             self.ip(imp, self.dispositivos)
             Acceso.objects.create(maquina=imp, tipo='web', direccion=f'http://imp-planta{n}.example.org')
         # puestos: sobremesas en la sede central, portátiles para quien sale, unos pocos en la oficina norte
-        rol = RolContacto.objects.get_or_create(nombre='Usuario')[0]
         for n, persona in enumerate(self.gente, start=1):
             portatil = n % 4 == 0
             norte = n > len(self.gente) - 4
@@ -225,18 +245,14 @@ class Ejemplo:
                 nombre=f'{"PORT" if portatil else "PC"}-{n:04d}', categoria=cat['Portátil' if portatil else 'Sobremesa'],
                 sede=self.norte if norte else self.central,
                 ubicacion=self.oficina_norte if norte else self.plantas[n % 2], modelo=mod['portatil' if portatil else 'pc'],
-                num_serie=f'EJ-PC-{n:05d}', num_inventario=f'INV-{n:04d}', sistema_operativo='Windows 11 Pro',
+                num_serie=f'EJ-PC-{n:05d}', num_inventario=f'INV-{n:04d}',
+                sistema_operativo=so['Windows 11 Pro'],
                 fecha_compra=compra + timedelta(days=30 * (n % 12)),
-                fin_garantia=compra + timedelta(days=30 * (n % 12) + 3 * 365), ram_gb=16, disco_gb=512)
-            Asignacion.objects.create(contacto=persona, maquina=pc, rol=rol, prioridad='principal')
+                fin_garantia=compra + timedelta(days=30 * (n % 12) + 3 * 365), memoria_mb=16 * 1024, disco_mb=512 * 1024,
+                responsable=persona)
             if n % 5 != 0:      # algunos, apagados: sin IP vista ahora
                 self.ip(pc, self.red_norte if norte else self.puestos, principal=True)
-            if not portatil:
-                Periferico.objects.create(tipo='monitor', modelo=mod['monitor'], num_inventario=f'MON-{n:04d}',
-                                          pulgadas=24, resolucion='1920×1080', usuario=persona,
-                                          conexiones=['HDMI', 'DisplayPort'])
-        Periferico.objects.create(tipo='camara', estado='almacen', num_serie='EJ-CAM-0001', ubicacion=self.almacen)
-        self.salida(f'{Maquina.objects.count()} máquinas y {Periferico.objects.count()} periféricos')
+        self.salida(f'{Maquina.objects.count()} máquinas')
 
     # ------------------------------------------------------------------ aplicaciones
     def aplicaciones(self):
@@ -273,11 +289,11 @@ class Ejemplo:
             'soporte': 'soporte@proveedor.example.org', 'num_cliente': 'CLI-0001'})
         Proveedor.objects.get_or_create(nombre='Telefonía de Ejemplo', defaults={
             'tipo': ['operador'], 'soporte': 'empresas@telefonia.example.org'})
-        m365 = Licencia.objects.create(producto='Microsoft 365 Empresa', puestos=25, proveedor=proveedor,
+        ofimatica = Licencia.objects.create(producto='Suite ofimática Empresa', puestos=25, proveedor=proveedor,
                                        inicio=self.hoy - timedelta(days=325), caducidad=self.hoy + timedelta(days=40),
                                        responsable=self.gente[0], contrato='EJ-2026-001')
         for persona in self.gente:
-            AsignacionLicencia.objects.create(licencia=m365, contacto=persona)
+            AsignacionLicencia.objects.create(licencia=ofimatica, contacto=persona)
         antivirus = Licencia.objects.create(producto='Antivirus corporativo', puestos=40,
                                             caducidad=self.hoy - timedelta(days=5), contrato='EJ-2025-014')
         for pc in Maquina.objects.filter(categoria__tipo='usuario'):
@@ -286,7 +302,7 @@ class Ejemplo:
                                          caducidad=self.hoy + timedelta(days=200))
         for vm in self.vms.values():
             AsignacionLicencia.objects.create(licencia=copias, maquina=vm)
-        Licencia.objects.create(producto='Windows Server 2025 Datacenter', tipo='perpetua', puestos=3)
+        Licencia.objects.create(producto='Sistema de servidor (3 hosts)', tipo='perpetua', puestos=3)
         intranet = Certificado.objects.create(nombre_comun='intranet.example.org', emisor='CA de ejemplo',
                                               caducidad=self.hoy + timedelta(days=20))
         intranet.maquinas.add(self.vms['srv-web01'])

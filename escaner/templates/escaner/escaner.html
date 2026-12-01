@@ -72,6 +72,10 @@
         <a href="{% url 'escaner:conflictos' %}"><i class="ti ti-alert-triangle me-1" aria-hidden="true"></i>Conflictos de IP</a>
         <span class="text-secondary"> · </span>
         <a href="{% url 'nucleo:registro' %}?autor=Escáner"><i class="ti ti-history me-1" aria-hidden="true"></i>Todo lo que ha cambiado el escáner</a>
+        {% if perms.descubrimiento.view_perfilacceso %}
+          <span class="text-secondary"> · </span>
+          <a href="{% url 'escaner:lecturas_snmp' %}"><i class="ti ti-plug-connected me-1" aria-hidden="true"></i>Lecturas SNMP</a>
+        {% endif %}
       </div>
     </div>
   </div>

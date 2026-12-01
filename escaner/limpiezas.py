@@ -12,13 +12,13 @@ from datetime import timedelta
 
 from .models import Avistamiento
 
-DIAS_AVISTAMIENTOS = 365        # el de siempre (el de Ajustes, si no lo tiene o no vale)
+DIAS_AVISTAMIENTOS = 365        # el de siempre (si el de Ajustes no vale)
 
 
 def dias_avistamientos(ajustes=None):
     """Los días que se guardan los avistamientos, de Ajustes (de 1 en adelante; si no, el de siempre)."""
     from nucleo.models import Ajustes
-    valor = getattr(Ajustes.actuales() if ajustes is None else ajustes, 'dias_avistamientos', DIAS_AVISTAMIENTOS)
+    valor = (Ajustes.actuales() if ajustes is None else ajustes).dias_avistamientos
     return valor if isinstance(valor, int) and not isinstance(valor, bool) and valor >= 1 else DIAS_AVISTAMIENTOS
 
 

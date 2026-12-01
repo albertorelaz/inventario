@@ -53,7 +53,10 @@ class Dependencias(SimpleTestCase):
 
     def test_la_imagen_las_instala_comprobando_la_huella(self):
         dockerfile = (RAIZ / 'Dockerfile').read_text(encoding='utf-8')
-        self.assertIn('pip install --require-hashes --no-deps -r requirements.txt', dockerfile)
+        # todas menos python-ldap (resto.txt: requirements.txt sin ella), comprobando su huella; python-ldap, de la
+        # rueda que la etapa ldap hace con el código fuente que descarga comprobando la suya (nucleo.tests_servidor)
+        self.assertIn('pip install --require-hashes --no-deps -r /tmp/ruedas/resto.txt', dockerfile)
+        self.assertIn('pip download --require-hashes --no-deps --no-binary python-ldap', dockerfile)
         entrada = (RAIZ / 'requirements.in').read_text(encoding='utf-8')
         # sin techo, cualquier versión futura cabría
         self.assertIn('argon2-cffi>=25.1.0,<26', entrada)

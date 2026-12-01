@@ -318,11 +318,30 @@ class Calcula(PruebaWeb):
             self.assertEqual(catalogo.de_la_mac(MAC_1), 'Nimbo Redes S.L.')
 
     def test_d42_los_textos_que_lo_identifican(self):
-        """Los textos del fabricante (los añade b-maq) cuentan como su nombre, si el campo existe."""
-        textos = property(lambda f: 'Nimbus Networks, NMB' if f.nombre == 'Nimbo' else '')
-        with mock.patch.object(Fabricante, catalogo.CAMPO_TEXTOS, textos, create=True):
-            self.assertEqual(self.fabricante('NMB Ltd').fabricante, self.nimbo)
-            self.assertEqual(self.fabricante('Nimbus Networks Europe').fabricante, self.nimbo)
+        """Los «Textos que lo identifican» del fabricante cuentan como su nombre."""
+        Fabricante.objects.filter(pk=self.nimbo.pk).update(textos='Nimbus Networks, NMB')
+        self.assertEqual(self.fabricante('NMB Ltd').fabricante, self.nimbo)
+        self.assertEqual(self.fabricante('Nimbus Networks Europe').fabricante, self.nimbo)
+
+    def test_d42_el_sistema_del_catalogo(self):
+        """El sistema operativo: el nombre del del catálogo que casa con lo detectado (por su nombre o sus textos, o
+        el más largo por el que empieza), con una consulta para todos los equipos; si no casa, «Sin clasificar»."""
+        from maquinas.models import SistemaOperativo
+        SistemaOperativo.objects.create(nombre='Debian 12', familia='linux', textos='Debian GNU/Linux 12')
+        SistemaOperativo.objects.create(nombre='Windows 11 Pro', familia='windows',
+                                        textos='Microsoft Windows 11 Pro')
+        equipos = [EquipoDescubierto.objects.create(mac=f'00:00:5e:00:53:{i:02x}', sistema_detectado=texto,
+                                                    fuente='escaner')
+                   for i, texto in enumerate(('Debian GNU/Linux 12 (bookworm)', 'microsoft windows 11 pro',
+                                              'Linux 6.1', ''), start=0x10)]
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as consultas:
+            calculados = catalogo.calcula(equipos, prefijos={})
+        self.assertEqual(sum('"maquinas_sistemaoperativo"' in c['sql'] for c in consultas.captured_queries), 1)
+        self.assertEqual([calculados[e.pk].sistema for e in equipos],
+                         ['Debian 12', 'Windows 11 Pro', 'Sin clasificar', ''])
+        self.assertEqual(catalogo.sistema_operativo('Debian GNU/Linux 12'), 'Debian 12')
 
     def test_d42_sistema_segmento_y_nº_de_serie(self):
         e = apunta(fuente='escaner', mac=MAC_1, ip='10.20.0.200', sistema_detectado='Linux 6.1', num_serie='SERIE-0001')

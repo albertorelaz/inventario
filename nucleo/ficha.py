@@ -1,5 +1,6 @@
 """Piezas comunes de las fichas: los datos del objeto, sus pestañas y lo que tiene relacionado."""
 import ipaddress
+from collections import defaultdict
 
 import pghistory.models
 from django.db import models
@@ -15,7 +16,26 @@ NO_MOSTRAR = {'id', 'creado', 'modificado', 'comentarios', 'campos_extra'}
 # los datos que se copian a menudo para pegarlos en otro sitio (una consola, un ticket, el DHCP): en la ficha llevan
 # el botón de copiar (además de las IPs, las redes y las MACs, por su tipo de campo)
 COPIABLES = {'nombre_dns', 'num_serie', 'num_inventario', 'huella', 'login', 'usuario_admin', 'hostname', 'fqdn',
-             'nombre_host'}
+             'nombre_host', 'imei', 'imei_2', 'iccid', 'entrada_gestor'}
+
+# Lo que otras apps ponen en la ficha de una tabla que no es suya, sin tocar su modelo ni su plantilla:
+# 'app.Modelo' -> [función(obj)]. Las registra cada app en su ready() (los préstamos, en la máquina, el periférico y
+# la persona). Cada función devuelve None si en esa ficha no pone nada.
+# - PESTANAS_DE_FUERA: (clave, texto, url, n), detrás de las de pestanas_extra() y delante de Historial.
+# - CAMPOS_DE_FUERA: (detrás de qué campo, {'campo', 'etiqueta', 'valor', 'vacio'}); si la ficha no tiene ese campo,
+#   al final de los datos, delante de los campos personalizados.
+PESTANAS_DE_FUERA = defaultdict(list)
+CAMPOS_DE_FUERA = defaultdict(list)
+
+
+def _de_fuera(registro, obj):
+    """Lo que ponen las funciones de otras apps registradas para la tabla del objeto, sin las que no ponen nada."""
+    salida = []
+    for funcion in registro.get(obj._meta.concrete_model._meta.label, ()):
+        puesto = funcion(obj)
+        if puesto is not None:
+            salida.append(puesto)
+    return salida
 
 
 def permiso(modelo, accion):
@@ -166,6 +186,13 @@ def campos_ficha(obj):
         valor = varios_html(obj, campo)
         filas.append({'campo': campo.name, 'etiqueta': capfirst(campo.verbose_name), 'valor': valor,
                       'vacio': valor is None})
+    # las de otras apps, cada una detrás de su campo (y de las que ya se pusieron detrás de él) o, si no, al final
+    detras = {}
+    for campo, fila in _de_fuera(CAMPOS_DE_FUERA, obj):
+        sitio = next((i + 1 for i, f in enumerate(filas) if f.get('campo') == campo), None)
+        sitio = len(filas) if sitio is None else sitio + detras.get(campo, 0)
+        detras[campo] = detras.get(campo, 0) + 1
+        filas.insert(sitio, fila)
     filas.extend(campos_personalizados(obj))
     return filas
 
@@ -177,7 +204,7 @@ def campos_personalizados(obj):
     if not hasattr(obj, 'campos_extra') or isinstance(obj, CampoPersonalizado):
         return []
     categoria = getattr(obj, 'categoria_id', None) if obj._meta.label == 'maquinas.Maquina' else None
-    tipo = getattr(obj, 'tipo', '') if obj._meta.label == 'perifericos.Periferico' else ''
+    tipo = getattr(obj, 'tipo_id', None) if obj._meta.label == 'perifericos.Periferico' else None
     valores = obj.campos_extra or {}
     filas = []
     for c in campos_de(obj.__class__, categoria, tipo):
@@ -213,7 +240,7 @@ def relacionados(obj, usuario):
 
 def pestanas(obj, activa):
     lista = [{'clave': 'general', 'texto': 'General', 'url': obj.get_absolute_url(), 'n': None}]
-    for clave, texto, url, n in obj.pestanas_extra():
+    for clave, texto, url, n in [*obj.pestanas_extra(), *_de_fuera(PESTANAS_DE_FUERA, obj)]:
         lista.append({'clave': clave, 'texto': texto, 'url': url, 'n': n})
     lista.append({'clave': 'historial', 'texto': 'Historial', 'url': url_de(type(obj), 'historial', obj.pk), 'n': None})
     for p in lista:

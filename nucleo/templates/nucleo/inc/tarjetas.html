@@ -1,0 +1,2 @@
+{# las tarjetas que ponen las apps en esta ficha (nucleo/tarjetas.py): cada una con su plantilla y sus datos en t #}
+{% for t in tarjetas %}{% include t.plantilla with t=t %}{% endfor %}

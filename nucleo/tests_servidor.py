@@ -119,7 +119,7 @@ class Compose(SimpleTestCase):
         self.servicios = servicios(self.compose)
 
     def test_los_servicios(self):
-        self.assertEqual(sorted(self.servicios), ['db', 'descubrimiento', 'proxy', 'redireccion', 'web'])
+        self.assertEqual(sorted(self.servicios), ['db', 'descubrimiento', 'proxy', 'redireccion', 'tareas', 'web'])
 
     def test_la_redireccion_solo_con_su_perfil(self):
         redireccion = self.servicios['redireccion']
@@ -150,17 +150,17 @@ class Compose(SimpleTestCase):
 
     def test_las_imagenes_son_las_que_compara_comprueba_imagen(self):
         """comprueba_imagen.sh compara las de INVENTARIO_IMAGEN, INVENTARIO_PROXY_IMAGEN e INVENTARIO_BD_IMAGEN
-        (docs/guia/huella-de-las-imagenes.md): las de x-app (web y descubrimiento), x-proxy (proxy y redireccion) y la
-        de db, cada una en su grupo (las que arrancan las lee de docker compose)."""
+        (docs/guia/huella-de-las-imagenes.md): las de x-app (web, descubrimiento y tareas), x-proxy (proxy y
+        redireccion) y la de db, cada una en su grupo (las que arrancan las lee de docker compose)."""
         self.assertIn('image: ${INVENTARIO_IMAGEN:?falta INVENTARIO_IMAGEN en .env}', ancla(self.compose, 'app'))
         self.assertIn('image: ${INVENTARIO_PROXY_IMAGEN:?falta INVENTARIO_PROXY_IMAGEN en .env}',
                       ancla(self.compose, 'proxy'))
         comprueba = (SERVIDOR / 'comprueba_imagen.sh').read_text(encoding='utf-8')
         grupos = re.findall(r'"([A-Z_]+)\|(\w+)\|[^|"]+\|([\w ]+)\|[^|"]+"', comprueba)
-        self.assertEqual(grupos, [('IMAGEN', 'web', 'web descubrimiento'), ('PROXY_IMAGEN', 'proxy', 'proxy redireccion'),
-                                  ('BD_IMAGEN', 'db', 'db')])
+        self.assertEqual(grupos, [('IMAGEN', 'web', 'web descubrimiento tareas'),
+                                  ('PROXY_IMAGEN', 'proxy', 'proxy redireccion'), ('BD_IMAGEN', 'db', 'db')])
         self.assertEqual(sorted(' '.join(g[2] for g in grupos).split()), sorted(self.servicios))
-        for variable, ancla_, servicios_ in (('IMAGEN', 'app', 'web descubrimiento'),
+        for variable, ancla_, servicios_ in (('IMAGEN', 'app', 'web descubrimiento tareas'),
                                              ('PROXY_IMAGEN', 'proxy', 'proxy redireccion')):
             for servicio in servicios_.split():
                 with self.subTest(servicio):
@@ -178,15 +178,19 @@ class Compose(SimpleTestCase):
 
     def test_la_web_tiene_lo_de_la_copia_de_antes_de_sobrescribir(self):
         """importacion/copia.py: la clave pública, solo para leer, y la carpeta de las copias, en las rutas que dicen
-        sus dos variables. Las carpetas del servidor son las que preparan clave_copias.sh y actualizar.sh. El
-        descubrimiento (que no sobrescribe) no las ve."""
-        web = self.servicios['web']
-        variables = dict(linea.split(': ', 1) for linea in web if linea.startswith('INVENTARIO_COPIAS_'))
-        montajes = {destino: (origen, resto) for origen, destino, *resto in
-                    (linea[2:].split(':') for linea in web if linea.startswith('- ./'))}
-        self.assertEqual(variables, {'INVENTARIO_COPIAS_CLAVE_PUBLICA': '/clave-copias/clave-publica.asc',
-                                     'INVENTARIO_COPIAS_CARPETA': '/copias'})
-        self.assertEqual(montajes, {'/clave-copias': ('./clave-copias', ['ro']), '/copias': ('./copias', [])})
+        sus dos variables, en web (importa_global --sobrescribir y lo que falta, en la página) y en tareas (la copia de
+        antes de sobrescribir desde la página). Las carpetas del servidor son las que preparan clave_copias.sh y
+        actualizar.sh. El descubrimiento (que no sobrescribe) no las ve."""
+        for servicio in ('web', 'tareas'):
+            with self.subTest(servicio):
+                lineas = self.servicios[servicio]
+                variables = dict(linea.split(': ', 1) for linea in lineas if linea.startswith('INVENTARIO_COPIAS_'))
+                montajes = {destino: (origen, resto) for origen, destino, *resto in
+                            (linea[2:].split(':') for linea in lineas if linea.startswith('- ./'))
+                            if 'copias' in origen}
+                self.assertEqual(variables, {'INVENTARIO_COPIAS_CLAVE_PUBLICA': '/clave-copias/clave-publica.asc',
+                                             'INVENTARIO_COPIAS_CARPETA': '/copias'})
+                self.assertEqual(montajes, {'/clave-copias': ('./clave-copias', ['ro']), '/copias': ('./copias', [])})
         self.assertIn('PUBLICA=${CLAVE_PUBLICA:-$(dirname "$(realpath "$0")")/clave-copias}',
                       (SERVIDOR / 'clave_copias.sh').read_text(encoding='utf-8'))
         self.assertIn('\nmkdir -p copias\n', (SERVIDOR / 'actualizar.sh').read_text(encoding='utf-8'))
@@ -242,6 +246,112 @@ class Compose(SimpleTestCase):
         self.assertIn('"redireccion"', cabecera)
 
 
+class Tareas(SimpleTestCase):
+    """El contenedor de la cola de las importaciones (importacion/segundo_plano.py, manage.py atiende_tareas): la imagen
+    de la web, siempre en marcha y sin nada que no necesite."""
+
+    def setUp(self):
+        self.compose = COMPOSE.read_text(encoding='utf-8')
+        self.tareas = servicios(self.compose)['tareas']
+
+    def test_la_misma_imagen_que_la_web_y_sin_permisos(self):
+        self.assertIn('<<: *app', self.tareas)
+        self.assertIn('command: ["python", "manage.py", "atiende_tareas"]', self.tareas)
+        # sin puertos, sin la red del servidor, sin root ni capacidades, y sin perfil: siempre en marcha
+        for clave in ('ports', 'network_mode', 'user', 'cap_add', 'profiles', 'healthcheck', 'expose'):
+            with self.subTest(clave):
+                self.assertFalse([linea for linea in self.tareas if linea.startswith(f'{clave}:')])
+        comun = ancla(self.compose, 'app')
+        for linea in ('read_only: true', 'cap_drop: [ALL]', 'security_opt: ["no-new-privileges:true"]',
+                      'restart: unless-stopped'):
+            with self.subTest(linea):
+                self.assertIn(linea, comun)
+
+    def test_se_para_bien(self):
+        """init (las señales y los pg_dump y gpg de la copia) y el tiempo para acabar: atiende_tareas espera a la tarea
+        en marcha ESPERA_AL_PARAR segundos, y Docker la mata a los stop_grace_period."""
+        from importacion.management.commands.atiende_tareas import ESPERA_AL_PARAR
+        self.assertIn('init: true', self.tareas)
+        [gracia] = [linea for linea in self.tareas if linea.startswith('stop_grace_period:')]
+        self.assertEqual(gracia, 'stop_grace_period: 30s')
+        self.assertLess(ESPERA_AL_PARAR, 30)
+
+    def test_la_base_y_ldap_como_en_la_web(self):
+        self.assertIn('INVENTARIO_BD_SERVIDOR: db', self.tareas)
+        self.assertIn('INVENTARIO_BD_PUERTO: "5432"', self.tareas)
+        # con LDAP activo, settings comprueba su CA al arrancar
+        self.assertIn('- ./ldap:/etc/inventario/ldap:ro', self.tareas)
+
+    def test_la_cabecera_lo_cuenta(self):
+        cabecera = self.compose.split('\nname:', 1)[0]
+        self.assertRegex(cabecera, r'(?m)^#   tareas +la cola de las importaciones \(manage\.py atiende_tareas\)')
+        self.assertIn('limpieza diaria a las 00:00 UTC', ' '.join(cabecera.replace('#', ' ').split()))
+
+    def test_se_para_antes_de_migrar(self):
+        """Con el código de antes y la base de después no atiende nada: actualizar.sh y arrancar.sh lo paran antes del
+        migrate (y su up lo vuelve a arrancar)."""
+        for script in (SERVIDOR / 'actualizar.sh', DOCKER / 'local' / 'arrancar.sh'):
+            with self.subTest(script.name):
+                texto = script.read_text(encoding='utf-8')
+                parar = texto.index('\ndocker compose stop tareas\n')
+                self.assertLess(parar, texto.index('python manage.py migrate --noinput'))
+                self.assertGreater(texto.index('\ndocker compose up -d --remove-orphans'), parar)
+
+    def test_en_el_readme_y_en_env_ejemplo(self):
+        readme = (RAIZ / 'README.md').read_text(encoding='utf-8')
+        self.assertRegex(readme, r'(?m)^\| `tareas` \| ')
+        self.assertRegex(readme, r'(?m)^\| `INVENTARIO_MAX_FILAS_IMPORTACION` \| ')
+        self.assertIn('manage.py atiende_tareas', readme.split('## Desarrollar', 1)[1])
+        ejemplo = (SERVIDOR / 'env.ejemplo').read_text(encoding='utf-8')
+        # el mismo valor que settings pone si no se dice
+        defecto = re.search(r"'INVENTARIO_MAX_FILAS_IMPORTACION', ''\)\.strip\(\) or '(\d+)'",
+                            (RAIZ / 'config' / 'settings.py').read_text(encoding='utf-8')).group(1)
+        self.assertRegex(ejemplo, rf'(?m)^INVENTARIO_MAX_FILAS_IMPORTACION={defecto}$')
+
+
+class ComposeLdap(SimpleTestCase):
+    """La CA del servidor LDAP (INVENTARIO_LDAP_CA): con LDAP activo, config/ajustes_ldap.lee() la comprueba al cargar
+    settings, así que la carpeta ldap/ va en todo contenedor de la aplicación (web, descubrimiento y tareas), solo para
+    leer. En cada servicio y no en el ancla x-app: web y tareas tienen su propia lista de volúmenes, y YAML no junta
+    listas. Sin LDAP por defecto: en env.ejemplo, todas comentadas."""
+    MONTAJE = '- ./ldap:/etc/inventario/ldap:ro'
+
+    def setUp(self):
+        self.compose = COMPOSE.read_text(encoding='utf-8')
+        self.servicios = servicios(self.compose)
+        self.ejemplo = (SERVIDOR / 'env.ejemplo').read_text(encoding='utf-8')
+
+    def test_todo_servicio_de_la_aplicacion_monta_la_ca(self):
+        de_la_aplicacion = [nombre for nombre, lineas in self.servicios.items() if '<<: *app' in lineas]
+        for nombre in ('web', 'descubrimiento'):
+            self.assertIn(nombre, de_la_aplicacion)
+        for nombre in de_la_aplicacion:
+            with self.subTest(nombre):
+                self.assertEqual([linea for linea in self.servicios[nombre] if 'ldap' in linea], [self.MONTAJE])
+
+    def test_ni_el_ancla_ni_los_demas_la_montan(self):
+        self.assertFalse([linea for linea in ancla(self.compose, 'app') if 'ldap' in linea])
+        for nombre in ('proxy', 'redireccion', 'db'):
+            with self.subTest(nombre):
+                self.assertFalse([linea for linea in self.servicios[nombre] if 'ldap' in linea])
+
+    def test_env_ejemplo_las_trae_comentadas_y_son_las_que_se_leen(self):
+        def variables(texto):
+            return {v for v in re.findall(r'INVENTARIO_LDAP[A-Z_]*', texto) if not v.endswith('_')}
+
+        leidas = variables((RAIZ / 'config' / 'ajustes_ldap.py').read_text(encoding='utf-8'))
+        leidas |= variables((RAIZ / 'config' / 'settings.py').read_text(encoding='utf-8'))
+        self.assertIn('INVENTARIO_LDAP', leidas)
+        self.assertGreater(len(leidas), 10)
+        self.assertEqual(variables(self.ejemplo), leidas)
+        self.assertEqual(set(re.findall(r'(?m)^# (INVENTARIO_LDAP[A-Z_]*)=', self.ejemplo)), leidas)
+        self.assertFalse(re.findall(r'(?m)^\s*INVENTARIO_LDAP', self.ejemplo))
+
+    def test_env_ejemplo_pide_la_cuenta_de_solo_lectura(self):
+        self.assertIn('sin permisos de escritura en el directorio', ' '.join(
+            linea.lstrip('# ').strip() for linea in self.ejemplo.splitlines()))
+
+
 class Imagen(SimpleTestCase):
     def test_la_web_lleva_pg_dump_y_gpg(self):
         """La copia de antes de sobrescribir (importacion/copia.py) se hace en el contenedor web: pg_dump de la versión
@@ -259,6 +369,89 @@ class Imagen(SimpleTestCase):
             with self.subTest(script.name):
                 self.assertIn(f'\nchown {uid} copias\nchmod 700 copias\n', script.read_text(encoding='utf-8'))
 
+
+def apt_get_install(texto):
+    """Los paquetes de cada apt-get install de un script, un pipeline o una etapa del Dockerfile: las palabras que le
+    siguen (también tras un «\\» de fin de línea), sin las opciones y hasta el &&, el ||, el ; o la redirección."""
+    ordenes = []
+    for orden in texto.replace('\\\n', ' ').split('apt-get install')[1:]:
+        paquetes = []
+        for palabra in orden.split('\n', 1)[0].split():
+            if palabra[0] in '&|;>':
+                break
+            if not palabra.startswith('-'):
+                paquetes.append(palabra)
+        ordenes.append(paquetes)
+    return ordenes
+
+
+class ImagenLdap(SimpleTestCase):
+    """python-ldap (llega con django-auth-ldap, para entrar con las cuentas de la red) no publica ruedas para Linux: se
+    compila en la etapa ldap del Dockerfile, con el código fuente de la versión de requirements.txt, descargado
+    comprobando su huella, y la imagen final solo lleva la rueda y las librerías con que funciona, sin compilador ni
+    -dev. Lo demás se instala como siempre, comprobando la huella de cada fichero."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # {nombre de la etapa: su texto sin comentarios}, partido por sus FROM; la final, sin «AS», con la clave ''
+        dockerfile = re.sub(r'(?m)^#.*\n', '', (RAIZ / 'Dockerfile').read_text(encoding='utf-8'))
+        cls.etapas = {}
+        for etapa in re.split(r'(?m)^FROM ', dockerfile)[1:]:
+            cabecera = etapa.split('\n', 1)[0].split()
+            cls.etapas[cabecera[2] if len(cabecera) == 3 and cabecera[1].upper() == 'AS' else ''] = etapa
+        cls.requisitos = (RAIZ / 'requirements.txt').read_text(encoding='utf-8')
+
+    def test_requirements_lleva_django_auth_ldap_y_python_ldap(self):
+        """En requirements.in, con el mismo formato que las demás (desde una versión y hasta la siguiente mayor); en
+        requirements.txt, con su versión exacta y su huella."""
+        entrada = (RAIZ / 'requirements.in').read_text(encoding='utf-8')
+        for paquete in ('django-auth-ldap', 'python-ldap'):
+            with self.subTest(paquete):
+                self.assertRegex(entrada, rf'(?m)^{paquete}>=[\d.]+,<\d+$')
+                self.assertRegex(self.requisitos, rf'(?m)^{paquete}==[\d.]+ \\\n    --hash=sha256:[0-9a-f]{{64}}')
+
+    def test_la_etapa_ldap_compila_la_rueda_de_la_version_de_requirements(self):
+        # la final, la última; la de ldap, con la misma base: la rueda es para su Python y su libc
+        self.assertEqual(list(self.etapas), ['vendor', 'ldap', ''])
+        ldap = self.etapas['ldap']
+        self.assertEqual(ldap.split()[0], self.etapas[''].split()[0])
+        self.assertEqual(apt_get_install(ldap), [['gcc', 'libc6-dev', 'libldap-dev', 'libsasl2-dev']])
+        self.assertIn('\nCOPY requirements.txt .\n', ldap)
+        self.assertIn('pip download --require-hashes --no-deps --no-binary python-ldap --dest /fuente -r ldap.txt',
+                      ldap)
+        self.assertIn('pip wheel --no-deps --wheel-dir /ruedas /fuente/*.tar.gz', ldap)
+        # ldap.txt es la entrada de python-ldap de requirements.txt (con su huella) y resto.txt, todo lo demás: lo
+        # mismo que hace la orden de la etapa, aquí con el requirements.txt de hoy
+        orden = re.search(r'python -c "([^"]+)"', ldap).group(1)
+        entrada = re.search(r"\(\?ms\)\^python-ldap==\.\*\?\(\?=\^\\S\|\\Z\)", orden)
+        self.assertTrue(entrada, orden)
+        trozo = re.search(r'(?ms)^python-ldap==.*?(?=^\S|\Z)', self.requisitos).group(0)
+        self.assertIn('--hash=sha256:', trozo)
+        self.assertEqual(trozo.count('python-ldap=='), 1)
+        resto = self.requisitos.replace(trozo, '')
+        self.assertNotIn('python-ldap==', resto)
+        self.assertIn('django-auth-ldap==', resto)
+
+    def test_la_final_lleva_la_rueda_y_las_librerias_sin_compilador(self):
+        final = self.etapas['']
+        ordenes = apt_get_install(final)
+        for paquete in sum(ordenes, []):
+            with self.subTest(paquete):
+                self.assertNotRegex(paquete, r'^(gcc|g\+\+|cpp|make|build-essential)$|-dev$')
+        # libldap2 y libsasl2-2, en el apt-get de gnupg y postgresql-client (el que lee Imagen), en orden alfabético
+        for paquete in ('gnupg', 'libldap2', 'libsasl2-2', 'postgresql-client'):
+            self.assertIn(paquete, ordenes[0])
+        self.assertEqual(ordenes[0], sorted(ordenes[0]))
+        # python-ldap, solo de la rueda de la etapa ldap, que no se queda en la imagen; lo demás, con su huella
+        copia = final.index('\nCOPY --from=ldap /ruedas /tmp/ruedas\n')
+        instala = final.index('RUN pip install --require-hashes --no-deps -r /tmp/ruedas/resto.txt')
+        self.assertLess(copia, instala)
+        orden = final[instala:].split('\n\n', 1)[0]
+        self.assertIn('pip install --no-deps --no-index /tmp/ruedas/python_ldap-*.whl', orden)
+        self.assertIn('rm -rf /tmp/ruedas', orden)
+        # requirements.txt no entra en la imagen: lo que se instala es resto.txt y la rueda
+        self.assertNotIn('COPY requirements.txt', final)
 
 class Scripts(SimpleTestCase):
     def test_las_copias_solo_para_root(self):
@@ -338,6 +531,11 @@ class Scripts(SimpleTestCase):
             self.assertNotIn(imagen.split('@')[1], sh)
             if not imagen.startswith('postgres:'):
                 self.assertNotIn(imagen.split('@')[1], yml)
+        # python-ldap se compila (sus -dev) y las pruebas de LDAP arrancan su propio slapd: en los dos
+        for paquete in ('libldap-dev', 'libsasl2-dev', 'slapd', 'ldap-utils'):
+            with self.subTest(paquete):
+                self.assertIn(paquete, sum(apt_get_install(yml), []))
+                self.assertIn(paquete, sum(apt_get_install(sh), []))
 
     @unittest.skipUnless(PIPELINE.is_file(), 'sin .github/')
     def test_el_pipeline_de_github(self):
@@ -531,7 +729,7 @@ class Actualizar(SimpleTestCase):
         self.assertEqual(sorted(con_perfil), ['descubrimiento', 'redireccion'])
         self.assertEqual(llamadas, [
             'clave_copias.sh', 'docker compose ps --status running db', copia[0], 'chgrp 101 certs certs/inventario.key',
-            'chown 10001 copias', *self.IMAGENES, 'docker compose up -d --wait db',
+            'chown 10001 copias', *self.IMAGENES, 'docker compose stop tareas', 'docker compose up -d --wait db',
             'docker compose run --rm --no-deps web python manage.py migrate --noinput',
             'docker compose run --rm --no-deps web python manage.py prepara_grupos',
             'docker compose up -d --remove-orphans', 'docker compose config --services',
@@ -610,7 +808,7 @@ class Actualizar(SimpleTestCase):
         hasta = llamadas.index('docker compose up -d --wait db')
         self.assertEqual(llamadas[desde:hasta], ['comprueba_imagen.sh --ya-esta db', 'comprueba_imagen.sh --ya-esta web',
                                                  'comprueba_imagen.sh --ya-esta proxy',
-                                                 'comprueba_imagen.sh --para-arrancar'])
+                                                 'comprueba_imagen.sh --para-arrancar', 'docker compose stop tareas'])
         self.assertEqual(r.stdout.count('ya está la imagen de su huella'), 3)
 
     def test_no_arranca_una_imagen_que_no_es_la_de_su_huella(self):
@@ -915,7 +1113,7 @@ class CompruebaImagen(SimpleTestCase):
                 r = self.lanza()
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
-                for linea in (f'== La aplicación (web descubrimiento): {self.APP}',
+                for linea in (f'== La aplicación (web descubrimiento tareas): {self.APP}',
                               f'id de la imagen:     {self.ID_APP}',
                               f'huella del registro: {self.HUELLA_APP}', 'versión:             v1',
                               f'id esperado:         {self.ID_PROXY} (.env)', f'== La base (db): {self.BD}',
@@ -1041,7 +1239,7 @@ class CompruebaImagen(SimpleTestCase):
                 r = self.lanza(str(fichero))
                 self.assertEqual(r.returncode, 0, r.stdout)
                 self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
-                self.assertIn(f'== La aplicación (web descubrimiento): {self.APP}\n   en el .env, otra: '
+                self.assertIn(f'== La aplicación (web descubrimiento tareas): {self.APP}\n   en el .env, otra: '
                               f'ghcr.io/ejemplo/inventario:latest{" con el id " + id_app if id_app else ""} (para '
                               'arrancar estas, sus líneas INVENTARIO_* en el .env)', r.stdout)
                 self.assertEqual(r.stdout.count('en el .env, otra'), 1)        # las otras dos ya están
@@ -1132,7 +1330,7 @@ class CompruebaImagen(SimpleTestCase):
         """Un compose.override.yaml (o COMPOSE_FILE) que cambia la imagen de un servicio: se comprueba la que arranca de
         verdad, no la de la variable; y un servicio que no es del inventario no tiene con qué compararse."""
         otra = {'id': huella('9'), 'configs': ['9' * 64], 'digests': []}
-        for servicio, titulo in (('web', '== La aplicación (web descubrimiento): otra:local'),
+        for servicio, titulo in (('web', '== La aplicación (web descubrimiento tareas): otra:local'),
                                  ('descubrimiento', '== Descubrimiento arranca con otra imagen: otra:local'),
                                  ('redireccion', '== Redireccion arranca con otra imagen: otra:local'),
                                  ('db', '== La base (db): otra:local')):

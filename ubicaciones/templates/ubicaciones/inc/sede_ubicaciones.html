@@ -1,0 +1,22 @@
+{# «Ubicaciones» de la ficha de la sede: su árbol (ubicaciones/fichas.py, ubicaciones_de_la_sede) #}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Ubicaciones{% if t.n %} <span class="badge bg-blue-lt ms-1">{{ t.n }}</span>{% endif %}</h3>
+    {% if perms.ubicaciones.add_ubicacion %}
+      <div class="card-actions"><a href="{% url 'ubicaciones:ubicacion_nuevo' %}?sede={{ object.pk }}&amp;volver={{ object.get_absolute_url|urlencode }}" class="btn btn-sm"><i class="ti ti-plus" aria-hidden="true"></i> Ubicación</a></div>
+    {% endif %}
+  </div>
+  <div class="list-group list-group-flush">
+    {% for f in t.filas %}
+      {% include 'ubicaciones/inc/fila_ubicacion.html' %}
+    {% empty %}
+      <div class="list-group-item text-secondary">Todavía no tiene ubicaciones.</div>
+    {% endfor %}
+  </div>
+  {% if t.filas %}
+    <div class="card-footer small text-secondary">
+      Cada una con lo que está directamente en ella: máquinas y periféricos sin retirar y personas que siguen.
+      {% if t.mas %}<a href="{{ t.url_lista }}">Ver las {{ t.n }}</a> (aquí salen las {{ t.filas|length }} primeras).{% endif %}
+    </div>
+  {% endif %}
+</div>

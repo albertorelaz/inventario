@@ -114,14 +114,17 @@ TARJETAS=""
 DOCKER_BIP="10.254.255.1/24"
 DOCKER_REDES="10.254.0.0/16"
 # Las redes fijas de los contenedores del inventario, en una /24 dentro de DOCKER_REDES: «frontal» (la .0/25: el proxy
-# en la .11 y la redirección en la .12) y «datos» (la .128/25: la base en la .130). Ninguno de los tres sale a ningún
-# sitio; la web, en las dos (.64 a .127 y .192 a .254), es la única con salida.
+# en la .11 y la redirección en la .12) y «datos» (la .128/25: la base en la .130 y tareas en la .131). Ninguno de los
+# cuatro sale a ningún sitio; la web, en las dos (.64 a .127 y .192 a .254), es la única con salida.
 RED_CONTENEDORES="10.254.250.0/24"
 # Memoria máxima de cada contenedor.
 MEMORIA_DB="2g"
 MEMORIA_WEB="2g"
 MEMORIA_DESCUBRIMIENTO="1g"
 MEMORIA_PROXY="256m"
+# tareas: lo grande del Excel se importa ahí (hasta unos 900 MB con 50.000 filas, INVENTARIO_MAX_FILAS_IMPORTACION en
+# docker/servidor/env.ejemplo), con la limpieza diaria y la copia de antes de sobrescribir en sus propios procesos
+MEMORIA_TAREAS="2g"
 
 # ----------------------------------------------------------------------------------------------- lo que falte
 # Salidas que la organización necesite y no estén arriba, «protocolo:red:puerto» (protocolo tcp o udp; el puerto, uno

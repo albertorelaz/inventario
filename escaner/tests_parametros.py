@@ -7,12 +7,13 @@ Pruebas de los plazos del escáner de Ajustes (escaner/parametros.py):
   retrasada, el hueco del histórico, lo que es «a la vez» en un conflicto, el margen del escaneo de puertos), la
   pasada del proceso de descubrimiento y los textos de las páginas;
 - una pasada los lee una vez;
-- guardados de verdad en Ajustes (sin simularlos), llegan igual a los plazos, a las páginas y a una pasada.
+- guardados de verdad en Ajustes (sin simularlos), llegan igual a los plazos, a las páginas y a una pasada;
+- el proceso de descubrimiento lanza la limpieza diaria a las 00:00 UTC, una sola vez al día y sin solaparse.
 """
 import io
 import signal
 import subprocess
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -311,6 +312,80 @@ class ElDescubrimiento(SimpleTestCase):
         # la primera a los 10 minutos en punto (1200 s), la segunda 10 minutos después y luego cada 15
         cuando = [t for t, p in lanzados if p.orden[-1] == 'escaner']
         self.assertEqual(cuando[:3], [1200.0, 1800.0, 2700.0])
+
+
+MEDIANOCHE = datetime(2026, 11, 23, tzinfo=UTC).timestamp()
+
+
+def utc(t):
+    return datetime.fromtimestamp(t, UTC)
+
+
+class LaLimpiezaDiaria(SimpleTestCase):
+    """La limpieza diaria desde el descubrimiento: cada día a las 00:00 UTC, una sola vez y sin
+    solaparse. El contenedor tareas también la lanza; que no corran dos a la vez lo hace su candado
+    (nucleo/tests_limpieza_candado.py)."""
+
+    def bucle(self, horas, limpiezas, desde=MEDIANOCHE - 3 * 3600 + 17, paso=60):
+        """El bucle del descubrimiento con el reloj de mentira (empieza a las 21:00:17 UTC, `paso` segundos por vuelta)
+        y Popen simulado, durante esas horas. Cada limpieza dura las vueltas que dice `limpiezas` y acaba con su
+        código. Devuelve (la salida, [(cuándo, proceso)] de las limpiezas)."""
+        limpiezas = list(limpiezas)
+        lanzados, manejadores, reloj = [], {}, {'t': desde, 'vueltas': 0}
+
+        def lanza(orden):
+            if orden[-1] == 'limpieza_diaria':
+                vivas = [p for _, p in lanzados if p.orden[-1] == 'limpieza_diaria' and p.returncode is None]
+                self.assertEqual(vivas, [], f'Dos limpiezas a la vez, a las {utc(reloj["t"])}')
+                vivo, codigo = limpiezas.pop(0)
+                proceso = Proceso(orden, vivo=vivo, codigo=codigo)
+            else:
+                proceso = Proceso(orden, vivo=None if orden[-1] == 'escucha' else 0)
+            lanzados.append((reloj['t'], proceso))
+            return proceso
+
+        def duerme(segundos):
+            reloj['t'] += paso
+            reloj['vueltas'] += 1
+            if reloj['vueltas'] == horas * 3600 // paso:
+                manejadores[signal.SIGTERM]()
+
+        salida = io.StringIO()
+        with mock.patch.object(signal, 'signal', side_effect=lambda s, h: manejadores.__setitem__(s, h)), \
+                mock.patch.object(subprocess, 'Popen', side_effect=lanza), \
+                mock.patch.object(descubrimiento.time, 'time', side_effect=lambda: reloj['t']), \
+                mock.patch.object(descubrimiento.time, 'sleep', side_effect=duerme), \
+                mock.patch.object(parametros, 'minutos_escaner', return_value=5):
+            call_command('descubrimiento', stdout=salida)
+        return salida.getvalue(), [(t, p) for t, p in lanzados if p.orden[-1] == 'limpieza_diaria']
+
+    def test_esta_en_las_tareas(self):
+        self.assertIn(('limpieza', ['limpieza_diaria'], 86400), descubrimiento.TAREAS)
+        self.assertEqual(utc(descubrimiento.siguiente(86400, MEDIANOCHE - 1)), utc(MEDIANOCHE))
+        self.assertEqual(utc(descubrimiento.siguiente(86400, MEDIANOCHE)), utc(MEDIANOCHE + 86400))
+        self.assertEqual((descubrimiento.texto_cada(86400), descubrimiento.texto_cada(300)), ('cada día', 'cada 5 min'))
+
+    def test_a_las_00_utc_una_vez_al_dia(self):
+        """Arranca a las 21:00 UTC: no la lanza al arrancar, sino a las 00:00 UTC de cada uno de los tres días."""
+        texto, lanzadas = self.bucle(3 * 24 + 2, [(2, 0)] * 3)
+        self.assertIn('Descubrimiento en marcha: escucha de ARP y escáner cada 5 min, puertos cada 60 min, '
+                      'limpieza cada día', texto)
+        self.assertEqual([utc(t) for t, _ in lanzadas],
+                         [utc(MEDIANOCHE + dia * 86400 + 17) for dia in range(3)])     # en la primera vuelta del día
+        self.assertTrue(all(p.orden[-1] == 'limpieza_diaria' and p.orden[1].endswith('manage.py') for _, p in lanzadas))
+        self.assertNotIn('ha fallado', texto)
+
+    def test_sin_solaparse(self):
+        """La del primer día falla a las 2 horas; la del segundo dura 25 horas: la del tercero espera a que acabe y
+        va justo después (nunca dos a la vez: lo comprueba bucle()); la del cuarto, otra vez a las 00:00 UTC."""
+        texto, lanzadas = self.bucle(4 * 24 + 2, [(120, 1), (1500, 0), (2, 0), (2, 0)])
+        self.assertIn('La pasada de limpieza ha fallado (código 1)', texto)
+        cuando = [t for t, _ in lanzadas]
+        self.assertEqual(cuando[:2], [MEDIANOCHE + 17, MEDIANOCHE + 86400 + 17])
+        self.assertEqual(cuando[2], cuando[1] + 1501 * 60)     # en la vuelta en que acaba la segunda
+        self.assertEqual(utc(cuando[2]).strftime('%d %H:%M'), '25 01:01')
+        self.assertEqual(cuando[3], MEDIANOCHE + 3 * 86400 + 17)
+        self.assertEqual(len(cuando), 4)
 
 
 class LaEscucha(TestCase):

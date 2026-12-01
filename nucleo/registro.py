@@ -7,7 +7,8 @@ de todo, desde el Registro y con sus filtros, y las de un objeto, desde su pesta
   puede verla y, junto a la Baja de un objeto, las notas que se quedaron sin él (un
   borrado que no pasó por Base.notas_objeto).
 - El historial en CSV o Excel (nucleo.descargas): una fila por dato cambiado, con lo más reciente primero.
-- Las notas en CSV o Excel.
+- Las notas en CSV o Excel. Para la administración, también las de una tabla que ya no existe (las de los roles de
+  contacto, que quitó personas 0003): sin su nombre, con la tabla y el ID que tenían.
 
 Lo que viene de otras tablas (los nombres, si sigue existiendo, la foto anterior con la que se compara) se busca de
 una vez por tabla, no por fila; las descargas leen cada tabla de eventos en trozos.
@@ -40,6 +41,7 @@ COLUMNAS_HISTORIAL = ['Cuándo', 'Acción', 'Tabla', 'ID', 'Nombre', 'Campo', 'A
                       'Página', 'Importación']
 COLUMNAS_NOTAS = ['Cuándo', 'Quién', 'Tipo', 'Texto', 'Tabla', 'ID', 'Nombre']
 YA_NO_EXISTE = ' (ya no existe)'
+SIN_TABLA = '(ya no existe esa tabla)'
 # en la página, cuando no se sabe sin leerlo todo si la descarga de los cambios se cortará (cada cambio da una fila por
 # dato cambiado; contarlas es casi hacer la descarga): el fichero, si se corta, lo dice en su primera fila
 AVISO_PUEDE = ('Puede que la descarga de los cambios pase de 100.000 filas (lleva una por cada dato cambiado): si '
@@ -72,6 +74,13 @@ def personalizados_por_tabla():
 
     from .models import CampoPersonalizado
     return dict(CampoPersonalizado.objects.values_list('tabla').annotate(n=Count('pk')).order_by())
+
+
+def tipos_sin_tabla():
+    """Los tipos de objeto (ContentType) de las tablas que ya no existen (los deja una migración que borra una tabla,
+    porque las notas apuntan a ellos): model_class() da None."""
+    from django.contrib.contenttypes.models import ContentType
+    return [t for t in ContentType.objects.all() if t.model_class() is None]
 
 
 def _contexto(e):
@@ -117,12 +126,16 @@ class Filtros:
         return filtro
 
     def notas(self):
-        """Las notas de lo que puede ver, con los mismos filtros: «Quién» es su autor (una cuenta, por su nombre)."""
+        """Las notas de lo que puede ver, con los mismos filtros: «Quién» es su autor (una cuenta, por su nombre). Sin
+        filtro de tabla, la administración ve también las de las tablas que ya no existen."""
         from django.contrib.contenttypes.models import ContentType
 
         from .models import Nota
         tipos = ContentType.objects.get_for_models(*(seguido(m) for m in self.modelos)) if self.modelos else {}
-        notas = Nota.objects.filter(tipo_objeto__in=list(tipos.values()), creado__gte=self.desde)
+        tipos = list(tipos.values())
+        if not self.tipo and self.usuario.has_perm('nucleo.change_ajustes'):
+            tipos += tipos_sin_tabla()
+        notas = Nota.objects.filter(tipo_objeto__in=tipos, creado__gte=self.desde)
         if self.autor.startswith('u'):
             cuenta = self.usuarios.get(int(self.autor[1:]) if self.autor[1:].isdigit() else 0)
             notas = notas.filter(autor=cuenta.get_full_name() or cuenta.username) if cuenta else notas.none()
@@ -309,8 +322,11 @@ def filas_notas(notas):
         for modelo, ids in por_tabla.items():
             nombres.carga(modelo, ids)
         for n, modelo in trozo:
-            if modelo is None:
-                continue        # de una tabla que ya no existe en la aplicación
+            if modelo is None:      # de una tabla que ya no existe en la aplicación: la tabla y el ID que tenía
+                t = n.tipo_objeto
+                yield [n.creado, n.autor or 'Sistema', n.get_tipo_display(), n.texto, f'{t.app_label}.{t.model}',
+                       n.id_objeto, SIN_TABLA]
+                continue
             nombre = nombres.texto(modelo, n.id_objeto) + ('' if nombres.existe(modelo, n.id_objeto) else YA_NO_EXISTE)
             yield [n.creado, n.autor or 'Sistema', n.get_tipo_display(), n.texto, capfirst(modelo._meta.verbose_name),
                    _texto_id(modelo, n.id_objeto, instalacion), nombre]

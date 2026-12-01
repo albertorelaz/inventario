@@ -1,4 +1,5 @@
 {% extends 'nucleo/ficha.html' %}
+{% load inventario %}
 
 {% block subtitulo %}
   <div class="text-secondary mt-1">
@@ -32,4 +33,33 @@
       escribirlas otra vez. La aplicación solo lee los equipos: nunca escribe en ellos.
     </div>
   </div>
+  {% if es_snmp %}
+  <div class="card mb-3">
+    <div class="card-header">
+      <h3 class="card-title">Equipos que se leen con este perfil{% if n_equipos_del_perfil is not None %} ({{ n_equipos_del_perfil }}){% endif %}</h3>
+      <div class="card-actions"><a href="{% url 'escaner:lecturas_snmp' %}?perfil={{ object.pk }}">Lecturas SNMP</a></div>
+    </div>
+    {% if equipos_del_perfil is None %}
+      <div class="card-body text-secondary">Las máquinas todavía no tienen su perfil de acceso: cuando lo tengan, aquí saldrán las que se leen con este.</div>
+    {% else %}
+      <div class="list-group list-group-flush">
+        {% for m in equipos_del_perfil %}
+          <a href="{{ m.get_absolute_url }}" class="list-group-item list-group-item-action">
+            {{ m }}
+            {% with l=m.lectura_snmp %}
+              {% if l %}
+                <div class="small {% if l.error %}text-danger{% else %}text-secondary{% endif %}">{% if l.error %}{{ l.error }}{% else %}leído {{ l.ultima_buena|hace }}{% endif %}</div>
+              {% else %}
+                <div class="small text-secondary">todavía sin leer</div>
+              {% endif %}
+            {% endwith %}
+          </a>
+        {% empty %}
+          <div class="list-group-item text-secondary">Ninguna máquina tiene este perfil de acceso.</div>
+        {% endfor %}
+      </div>
+      {% if n_equipos_del_perfil > equipos_en_la_ficha %}<div class="card-footer text-secondary small">Solo los {{ equipos_en_la_ficha }} primeros: todos, en Lecturas SNMP.</div>{% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
 {% endblock %}

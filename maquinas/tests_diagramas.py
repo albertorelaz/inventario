@@ -25,18 +25,19 @@ class Virtualizacion(PruebaWeb):
         servidor, hipervisor = d.categorias['Servidor'], d.categorias['Hipervisor']
         cls.proxmox = Cluster.objects.create(nombre='Proxmox Pruebas', plataforma='proxmox')
         cls.esxi2 = Maquina.objects.create(nombre='esxi02', tipo='fisica', categoria=hipervisor, cluster=d.cluster,
-                                           ram_gb=128)
+                                           memoria_mb=128 * 1024)
         cls.apagada = Maquina.objects.create(nombre='srv-apagada', tipo='virtual', categoria=servidor,
-                                             cluster=d.cluster, host=cls.esxi2, estado='apagada', vcpus=Decimal('2.5'),
+                                             cluster=d.cluster, host=cls.esxi2, estado='apagada', cpu=Decimal('2.5'),
                                              memoria_mb=2048)
-        # su ficha dice otro clúster, o ninguno, pero está alojada en un host de este: sale bajo su host, con aviso
+        # dice otro clúster, o ninguno, pero está alojada en un host de este: sale bajo su host, con el clúster de su
+        # host (Maquina.save() lo copia), sin aviso
         cls.despistada = Maquina.objects.create(nombre='srv-despistada', tipo='virtual', cluster=cls.proxmox,
                                                 host=cls.esxi2)
         cls.sin_cluster = Maquina.objects.create(nombre='srv-sin-cluster', tipo='virtual', host=cls.esxi2)
         cls.sin_host = Maquina.objects.create(nombre='srv-sin-host', tipo='virtual', cluster=d.cluster)
         cls.suelto = Maquina.objects.create(nombre='hv-suelto', tipo='fisica', categoria=hipervisor)
         cls.del_suelto = Maquina.objects.create(nombre='vm-del-suelto', tipo='virtual', host=cls.suelto)
-        cls.perdida = Maquina.objects.create(nombre='vm-perdida', tipo='virtual', estado='planificada')
+        cls.perdida = Maquina.objects.create(nombre='vm-perdida', tipo='virtual', estado='averiada')
 
     def url_ficha(self, cluster):
         return cluster.get_absolute_url()
@@ -48,18 +49,18 @@ class Virtualizacion(PruebaWeb):
         hosts = {h['m'].nombre: [(v['m'].nombre, bool(v['aviso'])) for v in h['vms']] for h in dg['hosts']}
         self.assertEqual(hosts, {
             'esxi01': [('srv-web', False)],
-            'esxi02': [('srv-apagada', False), ('srv-despistada', True), ('srv-sin-cluster', True)],
+            'esxi02': [('srv-apagada', False), ('srv-despistada', False), ('srv-sin-cluster', False)],
         })
+        self.assertEqual({self.despistada.cluster, self.sin_cluster.cluster}, {d.cluster})
         self.assertEqual([v['m'] for v in dg['sin_host']], [self.sin_host])
-        self.assertEqual((dg['n_hosts'], dg['n_vms'], dg['n_avisos'], dg['fuera']), (2, 5, 2, []))
+        self.assertEqual((dg['n_hosts'], dg['n_vms'], dg['n_avisos'], dg['fuera']), (2, 5, 0, []))
         html = r.content.decode()
         # cada máquina enlaza a su ficha, con el color de su estado y el estado escrito si no está activa
         for m in (d.esxi, self.esxi2, d.vm, self.apagada, self.despistada, self.sin_cluster, self.sin_host):
             self.assertIn(f'href="{m.get_absolute_url()}"', html)
         self.assertInHTML('<span class="inv-nodo-estado">Apagada</span>', html)
         self.assertIn('style="--c: var(--tblr-secondary)"', html)
-        self.assertIn('Su ficha dice clúster «Proxmox Pruebas»', html)
-        self.assertIn('Su ficha no tiene clúster', html)
+        self.assertNotIn('Su ficha', html)
         # accesible: la caja se puede recorrer con el teclado y dice qué es
         self.assertIn('role="region" tabindex="0" aria-label="Diagrama. Clúster VMware Pruebas: 2 hosts y 5 máquinas '
                       'virtuales"', html)
@@ -77,7 +78,8 @@ class Virtualizacion(PruebaWeb):
         self.assertEqual((virtualizacion._numero(Decimal('4.00')), virtualizacion._numero(1.5)), ('4', '1,5'))
 
     def test_virtual_del_cluster_en_un_host_de_fuera(self):
-        Maquina.objects.filter(pk=self.despistada.pk).update(host=self.d.esxi)
+        """Lo que hubiera de antes (Maquina.save() ya no lo deja): una virtual de este clúster en un host de otro."""
+        Maquina.objects.filter(pk=self.despistada.pk).update(host=self.d.esxi, cluster=self.proxmox)
         r = self.abre(self.url_ficha(self.proxmox))
         dg = r.context['virtualizacion']
         self.assertEqual((dg['hosts'], [v['m'] for v in dg['fuera']], dg['sin_host']), ([], [self.despistada], []))
@@ -100,6 +102,8 @@ class Virtualizacion(PruebaWeb):
         self.assertContains(self.abre(self.url_ficha(self.d.cluster)), 'inv-ramas inv-ramas-rejilla')
 
     def test_pagina_virtualizacion(self):
+        # lo que hubiera de antes (Maquina.save() ya no lo deja): una virtual con otro clúster que su host
+        Maquina.objects.filter(pk=self.despistada.pk).update(cluster=self.proxmox)
         url = reverse('maquinas:virtualizacion')
         r = self.abre(url)
         c = r.context
@@ -108,13 +112,13 @@ class Virtualizacion(PruebaWeb):
         self.assertEqual([v['m'] for v in c['sin_cluster']['hosts'][0]['vms']], [self.del_suelto])
         self.assertEqual(c['perdidas'], [self.perdida])
         self.assertEqual((c['n_clusteres'], c['n_hosts'], c['n_virtuales'], c['n_sin_host'], c['n_sin_cluster']),
-                         (2, 2, 7, 2, 3))
-        self.assertTrue(c['hay_avisos'])
+                         (2, 2, 7, 2, 2))
+        self.assertFalse(c['hay_avisos'])
         # la leyenda cuenta cada máquina una vez: srv-despistada sale bajo esxi02 y en «En hosts de fuera» de Proxmox
         self.assertEqual([v['m'] for v in c['diagramas'][0]['fuera']], [self.despistada])
         dibujadas = {m.pk for dg in [*c['diagramas'], c['sin_cluster']] for m in dg['maquinas']} | {self.perdida.pk}
         self.assertEqual(len(dibujadas), 10)        # 3 hosts y las 7 virtuales
-        self.assertEqual({l['clave']: l['n'] for l in c['leyenda']}, {'activa': 8, 'apagada': 1, 'planificada': 1})
+        self.assertEqual({l['clave']: l['n'] for l in c['leyenda']}, {'activa': 8, 'apagada': 1, 'averiada': 1})
         for m in (self.del_suelto, self.perdida, self.suelto, self.d.vm):
             self.assertContains(r, f'href="{m.get_absolute_url()}"')
         self.assertContains(r, 'Virtuales sin host ni clúster')

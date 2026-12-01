@@ -1,6 +1,6 @@
 """
-Personas: las de la organización o de fuera (con su login nombre.apellido), los departamentos (grupos de personas,
-uno dentro de otro) y la asignación persona–máquina–rol (la relación ternaria "está asignado a" del diagrama ER).
+Personas: las de la organización o de fuera (con su login nombre.apellido) y los departamentos (grupos de personas,
+uno dentro de otro). Las máquinas de una persona son las que tiene a su cargo (Maquina.responsable).
 No hay Directorio Activo: el login se escribe a mano y es único (sin distinguir mayúsculas). Cada persona se reconoce
 por el primero que tenga de login, código y correo, que tampoco se repite. Su cuenta en el inventario (la de la
 aplicación) se enlaza sola por el login (cuentas.py).
@@ -19,8 +19,6 @@ from django.utils.html import format_html
 from nucleo.historial import seguir
 from nucleo.models import Base
 
-ROL_USUARIO = 'Usuario'   # rol de asignación de la persona que usa la máquina
-
 # separa cada nivel de la ruta de un grupo («Informática / Sistemas»), como en las ubicaciones; las comas y los puntos
 # y comas separan los grupos de una persona en las plantillas: nada de eso va en el nombre de un grupo
 SEPARA_NIVELES = ' / '
@@ -32,7 +30,7 @@ BARRA_DE_NIVEL = re.compile(r'\s/|/\s')
 
 def nombre_compuesto(de_arriba, nombre):
     """«Informática - Secretaría»: el nombre que se propone a un grupo que se llamaría como otro de otro sitio (el
-    nombre no se repite en toda la base: la revisión propone uno compuesto, espec. «Detalles»), con el del grupo que lo
+    nombre no se repite en toda la base: la revisión propone uno compuesto), con el del grupo que lo
     contiene delante, unidos como lo hace exporta_global con la « / » de un nombre."""
     largo = GrupoContactos._meta.get_field('nombre').max_length
     return f'{" ".join(de_arriba.split())} - {" ".join(nombre.split())}'[:largo]
@@ -165,23 +163,6 @@ class GrupoContactos(Base):
         super().validate_constraints(exclude=exclude)
 
 
-@seguir()
-class RolContacto(Base):
-    nombre = models.CharField('nombre', max_length=100, unique=True)
-    descripcion = models.CharField('descripción', max_length=200, blank=True)
-
-    URL = 'roles'
-    ICONO = 'ti-id-badge-2'
-
-    class Meta:
-        ordering = ['nombre']
-        verbose_name = 'rol de contacto'
-        verbose_name_plural = 'roles de contacto'
-
-    def __str__(self):
-        return self.nombre
-
-
 class TipoPersona(models.TextChoices):
     PLANTILLA = 'plantilla', 'Plantilla'
     EXTERNA = 'externa', 'Externa'
@@ -247,7 +228,7 @@ class Contacto(Base):
     URL = ''
     ICONO = 'ti-user'
     RELACIONADOS = ('sede', 'empresa', 'ubicacion__sede', 'cuenta')
-    PREFETCH = ('grupos', 'asignaciones__maquina')
+    PREFETCH = ('grupos', 'maquinas')     # la columna Máquinas de la lista (las suyas, sin las retiradas)
     # las que ya no están no salen en los desplegables de lo nuevo (FormularioBase._sin_retirados) ni, por defecto,
     # en la lista de personas
     RETIRADOS = Q(activo=False)
@@ -345,39 +326,11 @@ class Contacto(Base):
                            str(u) if u.sede_id == self.sede_id else u.texto_completo())
 
     def pestanas_extra(self):
-        return [('maquinas', 'Máquinas', reverse('personas:asignacion_lista') + f'?contacto={self.pk}',
-                 self.asignaciones.count()),
+        # las que tiene a su cargo, también las retiradas (la lista, con todas)
+        return [('maquinas', 'Máquinas', reverse('maquinas:maquina_lista') + f'?responsable={self.pk}&estado=todas',
+                 self.maquinas.count()),
                 ('licencias', 'Licencias', reverse('licencias:asignacionlicencia_lista')
                   + f'?contacto={self.pk}&vigencia=vigentes',
                  self.asignaciones_licencia.vigentes().count()),
-                ('perifericos', 'Periféricos', reverse('perifericos:periferico_lista') + f'?usuario={self.pk}',
+                ('perifericos', 'Periféricos', reverse('perifericos:periferico_lista') + f'?responsable={self.pk}',
                  self.perifericos.count())]
-
-
-class Prioridad(models.TextChoices):
-    PRINCIPAL = 'principal', 'Principal'
-    SECUNDARIA = 'secundaria', 'Secundaria'
-    TERCIARIA = 'terciaria', 'Terciaria'
-    INACTIVA = 'inactiva', 'Inactiva'
-
-
-@seguir()
-class Asignacion(Base):
-    contacto = models.ForeignKey(Contacto, models.CASCADE, related_name='asignaciones', verbose_name='contacto')
-    maquina = models.ForeignKey('maquinas.Maquina', models.CASCADE, related_name='asignaciones', verbose_name='máquina')
-    rol = models.ForeignKey(RolContacto, models.PROTECT, related_name='asignaciones', verbose_name='rol')
-    prioridad = models.CharField('prioridad', max_length=10, choices=Prioridad.choices, blank=True)
-
-    URL = 'asignaciones'
-    ICONO = 'ti-link'
-    RELACIONADOS = ('contacto', 'maquina', 'rol')
-
-    class Meta:
-        ordering = ['maquina__nombre', 'rol__nombre', 'contacto__nombre']
-        verbose_name = 'asignación'
-        verbose_name_plural = 'asignaciones'
-        constraints = [models.UniqueConstraint(fields=['contacto', 'maquina', 'rol'], name='asignacion_unica',
-                                               violation_error_message='Ese contacto ya tiene ese rol en esa máquina.')]
-
-    def __str__(self):
-        return f'{self.contacto.login or self.contacto.nombre} → {self.maquina} ({self.rol})'

@@ -1,26 +1,28 @@
-from django.db.models import Prefetch
-
 from nucleo.vistas import Editar, Ficha, Nuevo
 
 from . import cuentas
 
 
 class ContactoFicha(Ficha):
-    def precarga(self):
-        from perifericos.models import Periferico
+    """La ficha de la persona, que es su página de usuario: lo que tiene, de lo que es responsable y lo que tuvo
+    (personas.fichas.pagina_de_usuario), cada tarjeta con una consulta de sus primeras filas (y su número solo si hay
+    más), sin consultas por fila."""
 
-        from .models import Asignacion
-        # tarjetas "Máquinas" (con su icono, su categoría y el rol) y "Periféricos" (con su modelo)
-        return ('grupos',
-                Prefetch('asignaciones', Asignacion.objects.select_related('maquina__categoria', 'maquina__cluster', 'rol')),
-                Prefetch('perifericos', Periferico.objects.select_related('modelo__fabricante')))
+    def precarga(self):
+        # los grupos de Datos (por su ruta); las tarjetas traen lo suyo
+        return ('grupos',)
 
     def get_context_data(self, **kwargs):
+        from .fichas import pagina_de_usuario
         ctx = super().get_context_data(**kwargs)
         # su cuenta en el inventario, enlazada a Administración para quien puede verla allí
         for campo in ctx.get('campos', ()):
             if campo.get('campo') == 'cuenta' and self.object.cuenta_id:
                 campo['valor'] = cuentas.html(self.object.cuenta, self.request.user)
+        if self.pestana == 'general':
+            ctx.update(pagina_de_usuario(self.object, self.request))
+            # en la cabecera, el móvil de la fila «Móvil» de Datos (la pone prestamos: CAMPOS_DE_FUERA), tal cual
+            ctx['movil'] = next((c['valor'] for c in ctx['campos'] if c.get('campo') == 'movil'), None)
         return ctx
 
 

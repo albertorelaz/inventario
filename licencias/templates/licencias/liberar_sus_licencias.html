@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{# «Liberar sus licencias» de una persona que se va (licencias/vistas.py, LiberarSusLicencias): lo que va a pasar, para confirmarlo #}
+
+{% block titulo_pagina %}Liberar las licencias de «{{ object }}»{% endblock %}
+{% block titulo %}Liberar las licencias de «{{ object }}»{% endblock %}
+
+{% block contenido %}
+<div class="card inv-estrecha">
+  <div class="card-body">
+    {% if filas %}
+      <h3 class="card-title">¿Liberar {{ filas|length }} licencia{{ filas|length|pluralize }}?</h3>
+      <p class="text-secondary">
+        {% if object.fecha_baja %}Terminan en su fecha de baja, el {{ dia|date:'d/m/Y' }}{% else %}No tiene fecha de baja: terminan hoy, {{ dia|date:'d/m/Y' }}{% endif %},
+        o en su Desde si empiezan más tarde. Quedan en el historial («La tuvieron antes») y dejan libre su puesto
+        desde ese día. Si alguna necesita otra fecha, edítala después.
+      </p>
+    {% else %}
+      <h3 class="card-title">No tiene licencias que liberar</h3>
+      <p class="text-secondary">Las que tenía ya terminan en su fecha de baja o antes.</p>
+    {% endif %}
+  </div>
+  {% if filas %}
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table">
+        <thead><tr><th>Licencia</th><th>Desde</th><th>Hasta ahora</th><th>Hasta</th></tr></thead>
+        <tbody>
+          {% for f in filas %}
+            <tr>
+              <td><a href="{{ f.a.licencia.get_absolute_url }}">{{ f.a.licencia }}</a></td>
+              <td>{{ f.a.desde|date:'d/m/Y' }}</td>
+              <td class="text-secondary">{{ f.a.hasta|date:'d/m/Y'|default:'—' }}</td>
+              <td><b>{{ f.hasta|date:'d/m/Y' }}</b></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+  <div class="card-footer">
+    <form method="post" class="d-flex gap-2">
+      {% csrf_token %}
+      <a href="{{ object.get_absolute_url }}" class="btn">{% if filas %}Cancelar{% else %}Volver a su ficha{% endif %}</a>
+      {% if filas %}<button type="submit" class="btn btn-primary"><i class="ti ti-unlink" aria-hidden="true"></i> Liberar sus licencias</button>{% endif %}
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -7,11 +7,16 @@ Lo que se lee de un equipo de red por SNMP, en datos de Python (sin tocar la bas
 - macs: la tabla de MACs (qué MAC se ve en qué puerto y VLAN): Q-BRIDGE-MIB, BRIDGE-MIB o, en los Cisco (que la
   separan por VLAN), una lectura por cada VLAN de VTP;
 - vecinos: lo que anuncian por LLDP y CDP los equipos de al lado (de dónde sale el cable);
-- arp: la tabla ARP de un router o switch de capa 3 (qué IP tiene cada MAC en redes que el escáner no ve por ARP).
+- arp: la tabla ARP de un router o switch de capa 3 (qué IP tiene cada MAC en redes que el escáner no ve por ARP);
+- direcciones: las IPs del propio equipo con su prefijo y su interfaz (IP-MIB), solo IPv4;
+- software: lo instalado según HOST-RESOURCES-MIB (servidores y algunos equipos), sin el sistema operativo ni los
+  controladores; y en el sistema, la memoria (hrMemorySize).
 
-Todo con OIDs numéricos (sin cargar MIBs). Si un equipo no tiene una tabla, esa parte sale vacía.
+Todo con OIDs numéricos (sin cargar MIBs). Si un equipo no tiene una tabla, esa parte sale vacía. Solo se lee: GET y
+GETBULK (cliente.py), nunca se escribe nada en el equipo.
 """
 import ipaddress
+import re
 from dataclasses import dataclass, field
 
 # ---------------------------------------------------------------------------------------------------- OIDs
@@ -49,6 +54,14 @@ CDP = '1.3.6.1.4.1.9.9.23.1.2.1.1'                        # cdpCacheTable
 ARP_NUEVA = '1.3.6.1.2.1.4.35.1'                          # ipNetToPhysicalTable
 ARP_VIEJA = '1.3.6.1.2.1.4.22.1'                          # ipNetToMediaTable
 
+IP_ADDR = '1.3.6.1.2.1.4.20.1'                            # ipAddrTable: .1 dirección, .2 ifIndex, .3 máscara
+IP_ADDRESS = '1.3.6.1.2.1.4.34.1'                         # ipAddressTable: .3 ifIndex, .4 tipo, .5 prefijo
+IP_ADDRESS_PREFIJO = '1.3.6.1.2.1.4.32.1.'                # ipAddressPrefixTable (la longitud va al final del OID)
+
+HR_MEMORIA = '1.3.6.1.2.1.25.2.2.0'                       # hrMemorySize, en KB
+HR_SOFTWARE = '1.3.6.1.2.1.25.6.3.1'                      # hrSWInstalledTable: .2 nombre, .4 tipo
+SOFTWARE_QUE_NO = {2, 3}                                  # hrSWInstalledType: sistema operativo y controlador
+
 # tipos de interfaz que son puertos de verdad (Ethernet, wifi y agregados), no VLANs, loopbacks ni túneles
 TIPOS_PUERTO = {6, 62, 69, 71, 117, 161}
 
@@ -75,6 +88,7 @@ class Sistema:
     modelo: str = ''
     num_serie: str = ''
     version: str = ''
+    memoria_kb: int = 0                # hrMemorySize (0 si no lo da)
 
 
 @dataclass
@@ -122,12 +136,27 @@ class EntradaArp:
 
 
 @dataclass
+class DireccionPropia:
+    ip: str
+    prefijo: int | None = None         # None si el equipo no lo dice
+    interfaz: int | None = None        # ifIndex
+
+
+@dataclass
+class SoftwareLeido:
+    nombre: str
+    tipo: int = 1                      # hrSWInstalledType: 1 desconocido, 4 aplicación
+
+
+@dataclass
 class Lectura:
     sistema: Sistema
     interfaces: dict = field(default_factory=dict)        # ifIndex -> Interfaz
     macs: list = field(default_factory=list)
     vecinos: list = field(default_factory=list)
     arp: list = field(default_factory=list)
+    direcciones: list = field(default_factory=list)
+    software: list = field(default_factory=list)
     avisos: list = field(default_factory=list)
 
     def puertos(self):
@@ -182,6 +211,47 @@ def _ip_del_indice(partes):
         return ''
 
 
+def _prefijo_de_la_mascara(mascara):
+    """24 de '255.255.255.0' (o de sus 4 bytes); None si no es una máscara."""
+    if isinstance(mascara, bytes) and len(mascara) == 4:
+        mascara = '.'.join(str(b) for b in mascara)
+    try:
+        return ipaddress.IPv4Network(f'0.0.0.0/{texto(mascara)}').prefixlen
+    except ValueError:
+        return None
+
+
+def _prefijo_del_oid(valor):
+    """La longitud que va al final del OID de ipAddressPrefix; None si no apunta a ipAddressPrefixTable (0.0)."""
+    valor = texto(valor)
+    if not valor.startswith(IP_ADDRESS_PREFIJO):
+        return None
+    ultimo = valor.rsplit('.', 1)[-1]
+    return int(ultimo) if ultimo.isdigit() and int(ultimo) <= 32 else None
+
+
+def _ipv4_propia(ip):
+    """La IP en texto si es una IPv4 del equipo que cuenta (no la de loopback ni 0.0.0.0); '' si no."""
+    try:
+        ip = ipaddress.IPv4Address(ip)
+    except ValueError:
+        return ''
+    return '' if ip.is_loopback or ip.is_unspecified else str(ip)
+
+
+SVI = re.compile(r'^(?:vlan(?:if)?|vl|irb)[ .]?(\d{1,4})$', re.IGNORECASE)
+
+
+def vlan_de_la_interfaz(nombre):
+    """El número de VLAN de una interfaz de VLAN (SVI): «Vlan20», «Vl20», «Vlanif20», «vlan.20», «irb.20» o
+    «VLAN 20» dan 20. None si el nombre no es el de una SVI."""
+    encaja = SVI.match(texto(nombre))
+    if not encaja:
+        return None
+    vlan = int(encaja.group(1))
+    return vlan if 1 <= vlan <= 4094 else None
+
+
 # ---------------------------------------------------------------------------------------------------- lectura
 class Lector:
     """Lee un equipo desde una Fuente (cliente.Cliente o cliente.FuenteFija)."""
@@ -191,7 +261,7 @@ class Lector:
         self.avisos = []
         self._puerto_a_if = None
 
-    async def lee(self, macs=True, vecinos=True, arp=True):
+    async def lee(self, macs=True, vecinos=True, arp=True, direcciones=True, software=False):
         sistema = await self.sistema()
         interfaces = await self.interfaces()
         lectura = Lectura(sistema, interfaces)
@@ -203,15 +273,21 @@ class Lector:
             lectura.vecinos = await self.vecinos(interfaces)
         if arp:
             lectura.arp = await self.arp()
+        if direcciones:
+            lectura.direcciones = await self.direcciones()
+        if software:
+            lectura.software = await self.software()
         lectura.avisos = self.avisos
         return lectura
 
     # ------------------------------------------------------------------ sistema
     async def sistema(self):
-        v = await self.f.get(SYS_DESCR, SYS_OBJECT, SYS_UPTIME, SYS_CONTACT, SYS_NAME, SYS_LOCATION)
+        v = await self.f.get(SYS_DESCR, SYS_OBJECT, SYS_UPTIME, SYS_CONTACT, SYS_NAME, SYS_LOCATION, HR_MEMORIA)
+        memoria = v.get(HR_MEMORIA)
         s = Sistema(nombre=texto(v.get(SYS_NAME)), descripcion=texto(v.get(SYS_DESCR)), objeto=texto(v.get(SYS_OBJECT)),
                     ubicacion=texto(v.get(SYS_LOCATION)), contacto=texto(v.get(SYS_CONTACT)),
-                    activo_desde=v.get(SYS_UPTIME) or 0)
+                    activo_desde=v.get(SYS_UPTIME) or 0,
+                    memoria_kb=memoria if isinstance(memoria, int) and memoria > 0 else 0)
         partes = s.objeto.split('.')
         if s.objeto.startswith('1.3.6.1.4.1.') and len(partes) > 6 and partes[6].isdigit():
             s.fabricante = FABRICANTES.get(int(partes[6]), '')
@@ -465,6 +541,49 @@ class Lector:
                 if ip and m and ip not in vistas:
                     vistas.add(ip)
                     salida.append(EntradaArp(ip, m, k[0]))
+        return salida
+
+    # ------------------------------------------------------------------ direcciones del equipo
+    async def direcciones(self):
+        """Las IPv4 del propio equipo: de ipAddrTable (la de siempre) o, si no la tiene, de ipAddressTable."""
+        salida, vistas = [], set()
+        tabla = await self.f.walk(IP_ADDR)
+        indices, mascaras = _por_columna(tabla, 2), _por_columna(tabla, 3)
+        for k in sorted(set(_por_columna(tabla, 1)) | set(indices)):
+            ip = _ipv4_propia('.'.join(str(n) for n in k)) if len(k) == 4 else ''
+            if ip and ip not in vistas:
+                vistas.add(ip)
+                interfaz = indices.get(k)
+                salida.append(DireccionPropia(ip, _prefijo_de_la_mascara(mascaras.get(k)),
+                                              interfaz if isinstance(interfaz, int) and interfaz else None))
+        if salida:
+            return salida
+        tabla = await self.f.walk(IP_ADDRESS)
+        indices, tipos, prefijos = _por_columna(tabla, 3), _por_columna(tabla, 4), _por_columna(tabla, 5)
+        for k in sorted(set(indices) | set(tipos) | set(prefijos)):
+            # índice: tipo de dirección (1 = IPv4), longitud (4) y la dirección; tipo 1 = unicast
+            if len(k) != 6 or k[:2] != (1, 4) or tipos.get(k, 1) != 1:
+                continue
+            ip = _ipv4_propia('.'.join(str(n) for n in k[2:]))
+            if ip and ip not in vistas:
+                vistas.add(ip)
+                interfaz = indices.get(k)
+                salida.append(DireccionPropia(ip, _prefijo_del_oid(prefijos.get(k)),
+                                              interfaz if isinstance(interfaz, int) and interfaz else None))
+        return salida
+
+    # ------------------------------------------------------------------ software instalado
+    async def software(self):
+        """hrSWInstalledTable sin el sistema operativo ni los controladores; cada nombre, una vez."""
+        tabla = await self.f.walk(HR_SOFTWARE)
+        nombres, tipos = _por_columna(tabla, 2), _por_columna(tabla, 4)
+        salida, vistos = [], set()
+        for k in sorted(nombres):
+            nombre, tipo = texto(nombres[k]), tipos.get(k, 1)
+            tipo = tipo if isinstance(tipo, int) else 1
+            if nombre and tipo not in SOFTWARE_QUE_NO and nombre not in vistos:
+                vistos.add(nombre)
+                salida.append(SoftwareLeido(nombre, tipo))
         return salida
 
 

@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+
+{% block migas %}
+  <div class="page-pretitle"><a href="{{ volver }}" class="text-reset">Periféricos</a></div>
+{% endblock %}
+
+{% block contenido %}
+<div class="card inv-estrecha">
+  <div class="card-body">
+    {% if n %}
+      <h3 class="card-title">¿Marcar como verificado{{ n|pluralize }} hoy {{ n }} periférico{{ n|pluralize }}?</h3>
+      <p class="text-secondary">Son todos los que se ven en la lista con sus filtros, en todas sus páginas. Su última
+        verificación pasa a ser hoy y queda en el historial de cada uno con el motivo «Marcar verificados».</p>
+      <form method="post" class="d-flex gap-2">
+        {% csrf_token %}
+        <input type="hidden" name="filtros" value="{{ filtros }}">
+        <input type="hidden" name="confirmado" value="si">
+        <a href="{{ volver }}" class="btn">Cancelar</a>
+        <button type="submit" class="btn btn-primary"><i class="ti ti-checklist" aria-hidden="true"></i> Marcar {{ n }} verificado{{ n|pluralize }}</button>
+      </form>
+    {% else %}
+      <h3 class="card-title">No hay ningún periférico con esos filtros.</h3>
+      <a href="{{ volver }}" class="btn">Volver a la lista</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

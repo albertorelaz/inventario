@@ -70,7 +70,10 @@ cambios de lo que puede ver.
 
 **Exportar** descarga con los filtros de la página (quién, qué y cuándo) los cambios o las notas de todo lo que
 puedes ver, en Excel o en CSV, con las mismas columnas y el mismo tope que la descarga de una ficha (ver
-[Descargarlo](#descargarlo)). Las notas de lo que ya no existe llevan el nombre que tenía y «(ya no existe)».
+[Descargarlo](#descargarlo)). Las notas de lo que ya no existe llevan el nombre que tenía y «(ya no existe)». Las de
+una tabla que ya no existe en el inventario (las de los roles de contacto, que se quitaron) solo las descarga la
+administración, sin elegir tabla en «Qué»: llevan la tabla («personas.rolcontacto») y el ID que tenían, y «(ya no
+existe esa tabla)».
 
 ## Lo que ha hecho el escáner
 

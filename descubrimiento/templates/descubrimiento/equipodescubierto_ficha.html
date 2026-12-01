@@ -74,4 +74,11 @@
       </div>
     </div>
   </div>
+  {# los avisos del escáner que lo trajeron a la cola: se revisan al revisarlo #}
+  {% if avisos %}
+    <div class="card mb-3">
+      <div class="card-header"><h3 class="card-title">Avisos del escáner</h3></div>
+      {% include 'escaner/inc/avisos_lista.html' with sin_cola=True %}
+    </div>
+  {% endif %}
 {% endblock %}

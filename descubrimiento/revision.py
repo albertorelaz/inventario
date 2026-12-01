@@ -10,6 +10,7 @@ y quién lo revisó y cuándo.
   apuntando que al acabar el conflicto vuelva a «Asignada». Si la MAC o la IP ya son de otra máquina, no se cambia nada
   y se dice por qué.
 - «Ignorar» pide el motivo; los ignorados tienen «Volver a pendientes» y también se pueden dar de alta o asociar.
+- Dar de alta, asociar o ignorar revisa también sus avisos del escáner sin revisar (Aviso.equipo_descubierto).
 - Permisos: todo pide cambiar equipos descubiertos; dar de alta, además, crear máquinas, y asociar, cambiarlas; y
   lo que se hace con la MAC y la IP pide sus permisos (crear o cambiar MACs, cambiar IPs).
 """
@@ -164,9 +165,16 @@ def _lleva(equipo, maquina, mac):
 
 
 def _marca(equipo, estado, usuario, maquina=None, motivo=''):
+    """Lo revisado (dado de alta, asociado o ignorado), con sus avisos del escáner sin revisar (el B o el A de su alta
+    en Revisar, el U de la tabla de MACs): quedan revisados con él, «<quien> (al revisar el equipo descubierto)».
+    Volver a pendientes no los reabre."""
+    ahora = timezone.now()
     equipo.estado, equipo.maquina, equipo.motivo = estado, maquina, motivo
-    equipo.revisado_por, equipo.revisado = usuario, timezone.now()
+    equipo.revisado_por, equipo.revisado = usuario, ahora
     equipo.save()
+    quien = (usuario.get_full_name() or usuario.username) if usuario is not None else 'Alguien'
+    equipo.avisos.filter(revisado__isnull=True).update(
+        revisado=ahora, revisado_por=f'{quien} (al revisar el equipo descubierto)'[:150])
 
 
 def _bloquea(equipo):
@@ -249,15 +257,18 @@ def vuelve_a_pendientes(equipo, usuario):
 
 def iniciales_del_alta(equipo):
     """Con qué sale relleno el formulario de la máquina nueva: el nombre, el nº de serie (sin los de relleno), el
-    sistema operativo detectado (mientras la máquina lo guarde como texto) y el modelo (el del catálogo o, si no está,
-    el fabricante y el modelo para crearlos al guardar); si lo vio un hipervisor, virtual y alojada en él."""
-    from maquinas.models import Maquina, Modelo
+    sistema operativo del catálogo que casa con lo detectado (si no casa con ninguno, vacío; se elige a mano) y
+    el modelo (el del catálogo o, si no está, el fabricante y el modelo para crearlos al guardar); si lo vio un
+    hipervisor, virtual y alojada en él."""
+    from maquinas.catalogo import sistema_operativo
+    from maquinas.models import Modelo
 
     from .catalogo import calcula, serie_util
     c = calcula([equipo])[equipo.pk]
     datos = {'tipo': 'fisica', 'nombre': equipo.nombre, 'num_serie': serie_util(equipo.num_serie)}
-    if not Maquina._meta.get_field('sistema_operativo').is_relation:
-        datos['sistema_operativo'] = equipo.sistema_detectado
+    so = sistema_operativo(equipo.sistema_detectado) if (equipo.sistema_detectado or '').strip() else None
+    if so is not None:
+        datos['sistema_operativo'] = so.pk
     if es_hipervisor(equipo.visto_por):
         datos.update(tipo='virtual', host=equipo.visto_por.pk, cluster=equipo.visto_por.cluster_id)
     elif equipo.modelo_detectado:

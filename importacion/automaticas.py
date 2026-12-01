@@ -1,25 +1,35 @@
 """
 Plantillas automáticas: cada página de lista que no tiene una plantilla escrita a mano (segmentos, rangos, sedes,
-fabricantes, MACs, asignaciones...) tiene la suya, sacada de su formulario de alta. Así toda página se puede cargar
+fabricantes, MACs, accesos...) tiene la suya, sacada de su formulario de alta. Así toda página se puede cargar
 desde CSV o Excel, y una tabla o un campo nuevos tienen plantilla sin escribir nada más.
 
 - Columnas: una por campo del formulario, con el nombre que se ve en la web, si es obligatoria y su formato. Las
   listas desplegables salen de las opciones del campo o de lo que ya hay en el inventario.
 - Cada fila se comprueba con el propio formulario (las mismas reglas que al dar de alta en la web). Lo que apunta a
-  otra tabla se escribe como se ve en la web («Sede central», «Dell OptiPlex 7010») o por su nombre.
+  otra tabla se escribe como se ve en la web («Sede central», «Dell OptiPlex 7010») o por su nombre; una persona (el
+  responsable de una sede, de una ubicación o de un grupo), como en las plantillas escritas (importacion.referencias:
+  su login, su código o su correo); un grupo de personas, por su ruta o su nombre (personas.grupos); lo que tiene
+  RETIRADOS (una máquina), primero entre lo que no está retirado, y una máquina retirada que se llama como otra en uso,
+  también como «Nombre (retirada)». Los modelos
+  pueden decir cómo se escriben y se buscan en una celda (los ganchos de_celda y en_celda, y BUSCA_DENTRO: busca()).
 - Ya está en el inventario si coincide su clave natural (un campo único, una restricción única de varios campos o
   CLAVE_NATURAL del modelo): en «Solo altas» esas filas no se tocan; en «Altas y cambios», el formulario de su página
   se pasa sobre la fila que ya está, con lo que tiene y, encima, solo las columnas que trae la hoja (como editarla en
   la web): lo que cambia sale «Cambia».
 - Una fila puede apuntar a algo que se crea en una hoja anterior del mismo fichero (la ubicación de una sede nueva):
   se busca al crearla.
-- Un fabricante o un proveedor que no existe se crea al importar, con aviso y su permiso (CREA_SI_FALTA; espec. 34 y
-  35, «Ya resueltas»), en vez de ser un error: el modelo de equipo de un fabricante nuevo.
+- Lo creado en el mismo libro se completa siempre: en una importación global, el
+  responsable (un enlace opcional a una persona) que da de alta la hoja Personas del mismo fichero, que va detrás
+  (importacion.referencias.personas_del_libro), se pone al acabar (Segunda; proceso.Analisis._segundas_pasadas): la
+  fila se crea sin él, con aviso.
+- Un fabricante o un proveedor que no existe se crea al importar, con aviso y su permiso (CREA_SI_FALTA), en vez
+  de ser un error: el modelo de equipo de un fabricante nuevo.
 - En importa_global, cada fila pasa por el formulario tal_cual(): lo que trae el Excel de inventario entra igual,
   aunque el formulario de hoy no lo dejaría escribir.
 """
 import copy
 import re
+from dataclasses import dataclass
 
 from django import forms
 from django.contrib.postgres.forms import SimpleArrayField
@@ -29,10 +39,14 @@ from django.utils.datastructures import MultiValueDict
 from django.utils.html import strip_tags
 from django.utils.text import capfirst, slugify
 
+from personas import busqueda, grupos
+
+from . import referencias
 from . import valores as v
-from .plantillas import Columna, Plantilla
-from .reglas import (Cambio, Nuevo, ProveedorNuevo, Regla, campo_del_modelo, crea_nuevo, crea_proveedor, iguales,
-                     largo, texto_de, texto_del_campo)
+from .plantillas import DE_UNA_PERSONA, Columna, Plantilla
+from .reglas import (Cambio, Nuevo, Pendiente, ProveedorNuevo, Regla, campo_del_modelo, crea_nuevo, crea_proveedor,
+                     iguales, largo, texto_de)
+from .reglas import orden
 
 MAX_INDICE = 5000           # objetos de una tabla que se miran para encontrar uno por cómo se ve en la web (en
                             # importa_global, todos)
@@ -79,6 +93,45 @@ def de_una_sede(modelo):
 
 # lo que crean las hojas escritas a mano se apunta como pendiente con un tipo corto (reglas.PENDIENTES)
 TIPOS_PENDIENTE = {'maquinas.Maquina': 'maquina', 'personas.Contacto': 'contacto', 'aplicaciones.Aplicacion': 'aplicacion'}
+# lo que se busca como en las plantillas escritas, con su propia búsqueda (también lo que crea una hoja anterior del
+# mismo libro): una persona (importacion.referencias.persona) y un grupo de personas, por su ruta o su nombre
+# (personas.grupos.busca)
+DE_PERSONAS = ('personas.Contacto', grupos.TIPO)
+
+
+class SePoneAlAcabar(v.Invalido):
+    """La persona que nombra la celda no está aún, pero la da de alta la hoja Personas de este mismo fichero, que va
+    detrás (donde: referencias.EnElLibro): se pone al acabar de importar (ReglaFormulario.datos)."""
+
+    def __init__(self, texto, donde):
+        super().__init__(f'«{texto}» lo crea la {donde}')
+        self.texto, self.donde = texto, donde
+
+
+@dataclass
+class Segunda:
+    """Lo que se pone al acabar de importar (proceso.Analisis._segundas_pasadas): en lo que crea o cambia la fila
+    revisada `fila` de la hoja de `regla`, su campo `campo`, la persona que nombra `texto`, que da de alta la fila
+    `donde` (referencias.EnElLibro) de la hoja Personas del mismo fichero."""
+    regla: object
+    fila: object
+    campo: str
+    texto: str
+    donde: str
+NO_HAY = (busqueda.NoEncontrada, grupos.NoEncontrado)
+VARIOS = (busqueda.Ambigua, grupos.Ambiguo)
+# y así lo dice la ayuda de su columna
+COMO_SE_ESCRIBE = {
+    'personas.Contacto': DE_UNA_PERSONA,
+    grupos.TIPO: 'Por su ruta («Informática / Sistemas») o solo por su nombre; tiene que existir (Personas → Grupos de '
+                 'personas).',
+}
+
+
+def retirado(modelo, objeto):
+    """¿Está retirado (RETIRADOS del modelo: una máquina retirada, una sede retirada...)?"""
+    retirados = getattr(modelo, 'RETIRADOS', None)
+    return retirados is not None and modelo._default_manager.filter(retirados, pk=objeto.pk).exists()
 
 
 def tipo_pendiente(modelo):
@@ -113,10 +166,10 @@ def _tipo(campo):
         return 'opcion'
     if isinstance(campo, forms.DateField):
         return 'fecha'
+    if isinstance(campo, (forms.DecimalField, forms.FloatField)):       # antes que el entero: en Django son uno
+        return 'decimal'
     if isinstance(campo, forms.IntegerField):
         return 'entero'
-    if isinstance(campo, (forms.DecimalField, forms.FloatField)):
-        return 'decimal'
     if isinstance(campo, SimpleArrayField):
         return 'lista'
     return 'texto'
@@ -150,7 +203,8 @@ def _columna(modelo, nombre, campo):
     if tipo == 'objeto':
         destino = campo.queryset.model
         lista = f'objetos:{etiqueta(destino)}'
-        ayuda = (ayuda + ' ' if ayuda else '') + f'Tiene que existir ({destino._meta.verbose_name_plural}).'
+        ayuda = (ayuda + ' ' if ayuda else '') + COMO_SE_ESCRIBE.get(
+            etiqueta(destino), f'Tiene que existir ({destino._meta.verbose_name_plural}).')
     elif tipo == 'varios':
         destino = campo.queryset.model
         ayuda = (ayuda + ' ' if ayuda else '') + f'Tienen que existir ({destino._meta.verbose_name_plural}).'
@@ -223,7 +277,10 @@ def automaticas(escritas, otras=()):
 
 def valores_de_lista(clave):
     """Los valores de una lista desplegable automática ('objetos:app.Modelo' u 'opciones:app.Modelo.campo'). Los de
-    una tabla, sin lo retirado (su RETIRADOS, como en el formulario: la plantilla es para lo nuevo)."""
+    una tabla, sin lo retirado (su RETIRADOS, como en el formulario: la plantilla es para lo nuevo; las personas que
+    ya no están), escritos como los busca la importación y como los escribe la exportación: lo que tiene en_celda(),
+    con él; las personas, por su clave (importacion.referencias.texto_persona); los grupos de
+    personas, por su ruta (personas.grupos.texto)."""
     from django.apps import apps
     tipo, _, resto = clave.partition(':')
     if tipo == 'extra':
@@ -235,6 +292,12 @@ def valores_de_lista(clave):
         objetos = modelo._default_manager.all()
         if getattr(modelo, 'RETIRADOS', None) is not None:
             objetos = objetos.filter(~modelo.RETIRADOS)
+        if hasattr(modelo, 'en_celda'):
+            return [o.en_celda() for o in objetos[:MAX_LISTA]]
+        if resto == 'personas.Contacto':
+            return [referencias.texto_persona(o) for o in objetos[:MAX_LISTA]]
+        if resto == grupos.TIPO:
+            return [grupos.texto(o) for o in objetos[:MAX_LISTA]]
         if hasattr(modelo, 'texto_completo'):
             # lo que no se entiende sin lo que lo rodea (una ubicación, con su sede), como en los desplegables de la web
             objetos = objetos.select_related(*modelo.LEE_TEXTO_COMPLETO)
@@ -285,7 +348,9 @@ class ReglaFormulario(Regla):
         if modelo not in self.indices:
             indice = {}
             objetos = modelo._default_manager.all()
-            for o in objetos if self.a.grande or getattr(self.a, 'sin_topes', False) else objetos[:MAX_INDICE]:
+            sin_tope = (self.a.grande or getattr(self.a, 'sin_topes', False)
+                        or getattr(self.a, 'segundo_plano', False))
+            for o in objetos if sin_tope else objetos[:MAX_INDICE]:
                 indice.setdefault(v.clave(str(o)), []).append(o)
                 if etiqueta(modelo) == 'licencias.Licencia' and o.contrato:
                     # dos con el mismo producto se exportan como «producto · contrato» (exportar.Valores)
@@ -294,9 +359,39 @@ class ReglaFormulario(Regla):
         return self.indices[modelo]
 
     def busca(self, modelo, texto, queryset=None):
-        """El objeto escrito así (por su nombre, su login o como se ve en la web; lo que tiene sede, también como
-        «Sede · nombre»); None si no hay. Invalido si hay varios."""
+        """El objeto escrito así, entre los de queryset (todos, si no se dice); None si no hay. Invalido si hay varios.
+        - Lo que tiene el gancho de_celda(texto, consulta) (un periférico, por su nº de inventario o de
+          serie): lo que diga él, y nada más (su Invalido sale tal cual).
+        - Una persona, como en las plantillas escritas (importacion.referencias.persona: su clave, su login, su código
+          o su correo, «clave · nombre» o, sin login, su nombre), y un grupo de personas, por su ruta o su nombre
+          (personas.grupos.busca): también lo que crea una hoja anterior del mismo libro (un Pendiente: de_personas).
+        - Lo demás, por su nombre, su login o como se ve en la web; lo que tiene sede, también como «Sede · nombre».
+          Lo que tiene RETIRADOS (una máquina, una sede, una ubicación), primero entre lo que no está retirado y, si no
+          hay, entre lo retirado (en lo nuevo lo rechaza el formulario, que no lo ofrece; lo que ya está en ello sigue
+          siendo «Ya está»); una máquina, también como «Nombre (retirada)» (importacion.referencias), como la escribe
+          la exportación cuando otra en uso se llama igual."""
         queryset = modelo._default_manager.all() if queryset is None else queryset
+        if hasattr(modelo, 'de_celda'):
+            return modelo.de_celda(texto, queryset)
+        if etiqueta(modelo) in DE_PERSONAS:
+            try:
+                return self.de_personas(modelo, texto, queryset)
+            except NO_HAY:
+                return None
+            except VARIOS as e:
+                raise v.Invalido(str(e)) from None
+        retirados = getattr(modelo, 'RETIRADOS', None)
+        if retirados is None:
+            return self._por_su_texto(modelo, texto, queryset)
+        for donde in (~retirados, retirados):
+            encontrado = self._por_su_texto(modelo, texto, queryset.filter(donde))
+            if encontrado is not None:
+                return encontrado
+        delante = referencias.sin_retirada(texto) if etiqueta(modelo) == 'maquinas.Maquina' else None
+        return self._por_su_texto(modelo, delante, queryset.filter(retirados)) if delante else None
+
+    def _por_su_texto(self, modelo, texto, queryset):
+        """busca(), entre los de queryset: por su nombre, su login o como se ve en la web."""
         con_sede = de_una_sede(modelo)
         if con_sede and ' · ' in texto:
             sede, _, nombre = texto.partition(' · ')
@@ -315,9 +410,66 @@ class ReglaFormulario(Regla):
             raise v.Invalido(f'hay varios «{texto}»{consejo}')
         return candidatos[0] if candidatos else None
 
+    def de_personas(self, modelo, texto, queryset=None, del_libro=True):
+        """Una persona o un grupo de personas (DE_PERSONAS) escritos en una celda, como en las plantillas escritas: el
+        que es, un Pendiente si lo crea una hoja anterior de este mismo libro (con del_libro; en importa_global, que
+        guarda cada fila al revisarla, ya está en la base) o None si no se escribió nada. Lanza las de personas.busqueda
+        y personas.grupos (NoEncontrada / NoEncontrado, Ambigua / Ambiguo), con su mensaje."""
+        if etiqueta(modelo) == 'personas.Contacto':
+            return self._busca_la_persona(texto, queryset, del_libro)
+        return grupos.busca(texto, self.a.pendientes if del_libro and not self.a.grande else None, queryset)
+
+    def de_personas_o_error(self, modelo, texto, queryset=None, del_libro=True):
+        """de_personas(), con lo que no está o es ambiguo como el error de la celda (Invalido), con el mensaje de las
+        plantillas escritas (qué se busca y dónde están)."""
+        try:
+            return self.de_personas(modelo, texto, queryset, del_libro)
+        except busqueda.NoEncontrada as e:
+            raise v.Invalido(str(e)) from None
+        except grupos.NoEncontrado as e:
+            raise v.Invalido(f'{e}{referencias.DONDE_ESTAN_LOS_GRUPOS}') from None
+        except VARIOS as e:
+            raise v.Invalido(str(e)) from None
+
+    def dentro(self, nombre, queryset, datos):
+        """Entre qué se busca lo que escribe la columna `nombre`. Con Modelo.BUSCA_DENTRO = {campo: campo de la fila}
+        (la IP de un acceso, {'ip': 'maquina'}), entre lo de lo que ya dice la fila en ese otro campo
+        (las IPs de su máquina), si va antes en el formulario y es algo que ya está (datos lo trae con su id): así dos
+        10.0.0.5 de dos VRF, una de cada máquina, no son ambiguas. Si no (la fila no lo dice o lo crea una hoja
+        anterior), entre todos, y lo comprueba el formulario."""
+        de_la_fila = (getattr(self.modelo, 'BUSCA_DENTRO', None) or {}).get(nombre)
+        pk = str((datos or {}).get(de_la_fila) or '') if de_la_fila else ''
+        return queryset.filter(**{f'{de_la_fila}_id': int(pk)}) if pk.isdigit() else queryset
+
     def pendiente(self, modelo, texto):
         """Lo crea una hoja anterior de este mismo fichero: {'nombre': como lo escribe la fila que lo crea}."""
         return self.a.pendientes[tipo_pendiente(modelo)].get(v.clave(texto))
+
+    def lo_crea_despues(self, nombre, destino, texto):
+        """Dónde da de alta la persona que nombra el texto la hoja Personas de este mismo fichero, si va detrás de esta
+        (referencias.EnElLibro), o None. Solo en una importación global (Analisis.personas_del_libro) y en un enlace
+        opcional a una persona (el responsable de una sede, de una ubicación o de un grupo), si no la encuentra
+        (referencias.persona: ni está ni la crea una hoja anterior) o lo que encuentra es ambiguo por otra cosa."""
+        if etiqueta(destino) != 'personas.Contacto':
+            return None
+        f = campo_del_modelo(self.modelo, nombre)
+        donde = (getattr(self.a, 'personas_del_libro', None) or {}).get(v.clave(texto))
+        if donde is None or f is None or not f.null or f.related_model is self.modelo:
+            return None
+        try:
+            self.de_personas(destino, texto)
+        except busqueda.NoEncontrada:
+            pass
+        except (*NO_HAY, *VARIOS):
+            return None             # varias que ya están (o que crea una hoja anterior): el error lo dice
+        else:
+            return None
+        if not hasattr(self, '_orden'):
+            self._orden = orden()
+        try:
+            return donde if self._orden.index(self.p.clave) < self._orden.index(donde.plantilla) else None
+        except ValueError:
+            return None
 
     # ------------------------------------------------------------------ de la celda al formulario
     def convierte(self, nombre, campo, bruto, pendientes, datos=None, crear=None):
@@ -327,10 +479,30 @@ class ReglaFormulario(Regla):
         tipo = _tipo(campo)
         if tipo == 'objeto':
             texto = v.texto(bruto)
-            destino, queryset = campo.queryset.model, campo.queryset
+            destino, queryset = campo.queryset.model, self.dentro(nombre, campo.queryset, datos)
             if datos and datos.get('sede') and de_una_sede(destino) and ' · ' not in texto:
                 queryset = queryset.filter(sede_id=datos.get('sede'))
+            if etiqueta(destino) in DE_PERSONAS:
+                # una persona o un grupo de personas, como en las plantillas escritas; lo que crea una hoja anterior
+                # del mismo libro (una persona por su código o su correo, un grupo por su ruta) se busca igual al
+                # crear, por como lo escribe la fila que lo crea. La persona que da de alta la hoja Personas del
+                # mismo fichero, que va detrás, se pone al acabar (SePoneAlAcabar)
+                try:
+                    objeto = self.de_personas_o_error(destino, texto, queryset)
+                except v.Invalido:
+                    if (donde := self.lo_crea_despues(nombre, destino, texto)) is not None:
+                        raise SePoneAlAcabar(texto, donde) from None
+                    raise
+                if isinstance(objeto, Pendiente):
+                    pendientes[nombre] = (etiqueta(destino), objeto.nombre)
+                    return ''
+                if objeto is None:
+                    raise v.Invalido(f'no existe «{texto}» ({destino._meta.verbose_name_plural})')
+                return str(objeto.pk)
             objeto = self.busca(destino, texto, queryset)
+            if (objeto is not None and getattr(destino, 'RETIRADOS', None) is not None
+                    and self.pendiente(destino, texto) and retirado(destino, objeto)):
+                objeto = None       # lo que crea una hoja anterior del libro gana a lo retirado que se llama igual
             if objeto is not None:
                 return str(objeto.pk)
             creado = self.pendiente(destino, texto)
@@ -345,11 +517,16 @@ class ReglaFormulario(Regla):
                 return ''
             raise v.Invalido(f'no existe «{texto}» ({destino._meta.verbose_name_plural})')
         if tipo == 'varios':
-            pks = []
+            pks, destino = [], campo.queryset.model
             for texto in v.nombres(bruto):
-                objeto = self.busca(campo.queryset.model, texto, campo.queryset)
+                if etiqueta(destino) in DE_PERSONAS:
+                    # como en las plantillas escritas, entre los que ya están (sin Pendiente: lo de varios no espera a
+                    # lo que crea el libro)
+                    objeto = self.de_personas_o_error(destino, texto, campo.queryset, del_libro=False)
+                else:
+                    objeto = self.busca(destino, texto, campo.queryset)
                 if objeto is None:
-                    raise v.Invalido(f'no existe «{texto}» ({campo.queryset.model._meta.verbose_name_plural})')
+                    raise v.Invalido(f'no existe «{texto}» ({destino._meta.verbose_name_plural})')
                 pks.append(str(objeto.pk))
             return pks
         if tipo == 'si_no':
@@ -372,6 +549,7 @@ class ReglaFormulario(Regla):
         permiso, y en l.r.datos['crear'] ({campo: nombre})."""
         datos, pendientes, crear = MultiValueDict(), {}, {}
         l.despues = {}          # importa_global: lo que nombra una hoja de después, para ponerlo al acabar
+        l.segundas = {}         # la persona que da de alta la hoja Personas del fichero, al acabar: {campo: texto}
         for nombre, campo in self.formulario.base_fields.items():
             if nombre not in self.columnas:
                 continue
@@ -392,6 +570,11 @@ class ReglaFormulario(Regla):
                 continue
             try:
                 valor = self.convierte(nombre, campo, bruto, pendientes, datos, crear)
+            except SePoneAlAcabar as e:
+                # la fila se crea (o se cambia) sin ella, y se pone al acabar (proceso.Analisis._segundas_pasadas)
+                self.se_pone_al_acabar(l, nombre, e)
+                datos[nombre] = ''
+                continue
             except v.Invalido as e:
                 if self.al_acabar(nombre, campo, bruto):
                     l.despues[nombre] = v.texto(bruto)
@@ -423,14 +606,24 @@ class ReglaFormulario(Regla):
                 l.error(c.nombre_campo, str(e))
         return datos, pendientes, crear
 
+    def se_pone_al_acabar(self, l, nombre, e):
+        """La persona de la columna `nombre` la da de alta la hoja Personas de este fichero, que va detrás
+        (SePoneAlAcabar): se apunta en la fila (l.segundas, que va a l.r.datos['segundas']) y en la importación
+        (Analisis.segundas), con su aviso."""
+        l.segundas[nombre] = e.texto
+        l.aviso(f'{l.titulo(nombre)}: «{e.texto}» lo crea la hoja «{e.donde.hoja}» de este fichero (fila '
+                f'{e.donde.fila}): se pone al acabar de importar.')
+        self.a.segundas.append(Segunda(self, l.r, nombre, e.texto, e.donde))
+
     def al_acabar(self, nombre, campo, bruto):
         """importa_global (y sobrescribir): ¿se pone al acabar todas las hojas lo que nombra la celda? Un enlace
         opcional a una persona o a un grupo (el responsable de una sede, de una ubicación o de un grupo) no mueve
         ninguna hoja (orden.PERSONAS_Y_GRUPOS), así que puede nombrar a quien crea una hoja de después (la de las
         personas). Solo si no está (lo que es de varios sigue siendo un error), el campo admite vacío y no es de su
         misma tabla (el «Dentro de» de un grupo va antes en su hoja); si al acabar tampoco está, es un error de la
-        fila (_pon_lo_de_despues). En la página de importar, no: es un error de su fila, y la persona se importa
-        antes."""
+        fila (_pon_lo_de_despues). En la página de importar, no: es un error de su fila. La persona que da de alta la
+        hoja Personas del mismo fichero no llega aquí: se pone al acabar en todos los casos (se_pone_al_acabar); esto
+        queda para lo demás que nombre una hoja de después."""
         from .orden import PERSONAS_Y_GRUPOS
         if not self.a.grande or _tipo(campo) != 'objeto':
             return False
@@ -451,7 +644,9 @@ class ReglaFormulario(Regla):
             destino = self.modelo._meta.get_field(nombre).related_model
             self.indices.pop(destino, None)         # el índice es de antes de crearlo
             try:
-                encontrado = self.busca(destino, texto)
+                # una persona o un grupo, con el mensaje de las plantillas escritas si no está
+                encontrado = (self.de_personas_o_error(destino, texto, del_libro=False)
+                              if etiqueta(destino) in DE_PERSONAS else self.busca(destino, texto))
             except v.Invalido as e:
                 raise ValidationError(f'{self.columnas[nombre].titulo}: {e}.') from None
             if encontrado is None:
@@ -504,7 +699,7 @@ class ReglaFormulario(Regla):
         l.r.texto = str(texto)
         # el objeto, como lo escribe la fila (Regla.nuevas: lo que crea esta hoja, para las de después)
         l.r.datos = {'datos': datos, 'pendientes': pendientes, 'crear': crear, 'objeto': formulario.instance,
-                     'despues': getattr(l, 'despues', {})}
+                     'despues': getattr(l, 'despues', {}), 'segundas': getattr(l, 'segundas', {})}
         existente = self.ya_esta(formulario, pendientes)
         if self.existe(l, existente, 'la misma ' + ' y '.join(
                 str(self.modelo._meta.get_field(n).verbose_name) for n in self.natural)):
@@ -534,13 +729,20 @@ class ReglaFormulario(Regla):
 
     def _con_lo_creado(self, datos, pendientes, crear=()):
         """Los datos del formulario con lo que crearon las hojas anteriores de este fichero, ya creado, y lo que se
-        crea si falta (crear: un fabricante o un proveedor nuevos; si ya lo creó otra fila, ese)."""
+        crea si falta (crear: un fabricante o un proveedor nuevos; si ya lo creó otra fila, ese). Una persona o un
+        grupo de personas, con la misma búsqueda que al revisar, ya en la base (de_personas)."""
         from django.apps import apps
         datos = datos.copy()
         for nombre, (destino, texto) in pendientes.items():
             modelo = apps.get_model(destino)
             self.indices.pop(modelo, None)          # el índice es de antes de crearlo
-            objeto = self.busca(modelo, texto)
+            if destino in DE_PERSONAS:
+                try:
+                    objeto = self.de_personas(modelo, texto, del_libro=False)
+                except (*NO_HAY, *VARIOS):
+                    objeto = None
+            else:
+                objeto = self.busca(modelo, texto)
             if objeto is None and nombre in crear:
                 objeto = CREA_SI_FALTA[destino][1](texto)
             if objeto is None:
@@ -585,6 +787,8 @@ class ReglaFormulario(Regla):
                 continue
             if nombre in d['pendientes']:
                 luego[nombre] = d['pendientes'][nombre]
+            elif nombre in d.get('segundas', ()):
+                continue        # lo que se pone al acabar de importar (se_pone_al_acabar): hasta entonces, como está
             elif nombre in l.borrar:
                 if isinstance(inicial.fields[nombre], (forms.MultipleChoiceField, forms.ModelMultipleChoiceField)):
                     datos.setlist(nombre, [])
@@ -621,7 +825,7 @@ class ReglaFormulario(Regla):
         salida = []
         for nombre in formulario.fields:
             f = campo_del_modelo(self.modelo, nombre)
-            if f is None or nombre in luego:
+            if f is None or nombre in luego or nombre in d.get('segundas', ()):
                 continue
             # lo que queda distinto sin que la celda lo pida (dice_lo_mismo) es lo que la web corrige al validar
             if f.many_to_many:
@@ -631,7 +835,8 @@ class ReglaFormulario(Regla):
                     salida.append(Cambio(nombre, l.titulo(nombre), texto_de(antes), texto_de(despues)))
             elif (f.concrete and not iguales(getattr(existente, f.attname), getattr(copia, f.attname))
                   and not self.dice_lo_mismo(l, nombre, existente)):
-                salida.append(Cambio(nombre, l.titulo(nombre), texto_del_campo(existente, f), texto_del_campo(copia, f)))
+                salida.append(Cambio(nombre, l.titulo(nombre), self.texto_del_campo(existente, f),
+                                     self.texto_del_campo(copia, f)))
         for c in getattr(formulario, 'extras', ()):         # los campos personalizados (FormularioBase)
             antes, despues = (existente.campos_extra or {}).get(c.clave), (copia.campos_extra or {}).get(c.clave)
             if not iguales(antes, despues) and not self.dice_lo_mismo(l, c.nombre_campo, existente):
@@ -639,7 +844,14 @@ class ReglaFormulario(Regla):
                                      texto_de(c.visible(despues))))
         for nombre, (_, texto) in luego.items():
             f = self.modelo._meta.get_field(nombre)
-            salida.append(Cambio(nombre, l.titulo(nombre), texto_del_campo(existente, f), f'{texto} (se crea al importar)'))
+            salida.append(Cambio(nombre, l.titulo(nombre), self.texto_del_campo(existente, f),
+                                 f'{texto} (se crea al importar)'))
+        for nombre, texto in d.get('segundas', {}).items():
+            # la persona que da de alta la hoja Personas de este fichero, que va detrás: se pone al acabar
+            donde = self.a.personas_del_libro[v.clave(texto)]
+            salida.append(Cambio(nombre, l.titulo(nombre),
+                                 self.texto_del_campo(existente, self.modelo._meta.get_field(nombre)),
+                                 f'{texto} (lo crea la hoja «{donde.hoja}»: se pone al acabar)'))
         if salida:
             # lo que el formulario guarda pero avisa, como en lo nuevo (un segmento de un VRF marcado «Escanear»)
             for aviso in getattr(formulario, 'avisos', list)():
@@ -717,23 +929,57 @@ def campos_por_tabla():
     return salida
 
 
+def campos_de_tipo(modelo):
+    """(campo del modelo, campo de CampoPersonalizado) de lo que limita un campo personalizado a una parte de su tabla
+    (Modelo.CAMPOS_DE_TIPO): el tipo de los periféricos, la categoría de las máquinas. (None, None) si no hay."""
+    from django.apps import apps
+    clase = apps.get_model(modelo) if isinstance(modelo, str) else modelo
+    # las máquinas, con su categoría, aunque su modelo aún no lo diga
+    defecto = ('categoria', 'categoria') if clase._meta.label == 'maquinas.Maquina' else (None, None)
+    return getattr(clase, 'CAMPOS_DE_TIPO', defecto)
+
+
 def columnas_extra(plantilla, campos=None):
-    """Las columnas de los campos personalizados que lleva una plantilla (los de su tabla y, en las de una categoría
-    de máquina o un tipo de periférico, los suyos). campos = campos_por_tabla(), si ya se tiene."""
+    """Las columnas de los campos personalizados que lleva una plantilla: los generales de su tabla y los de un tipo
+    (CAMPOS_DE_TIPO: un tipo de periférico, una categoría de máquina). Con el tipo fijo en la plantilla (la hoja de una
+    categoría), los de ese tipo; sin él, la hoja que lleva la columna del tipo (la de todos los periféricos) lleva los
+    de todos, y uno que se llama como el de otro tipo (lo que llega tal cual de una base de antes: hoy no se puede
+    repetir el nombre en una tabla) lleva el tipo detrás: «Marco (Monitor)». La cabecera de uno de un tipo nunca es
+    obligatoria (no se exige a toda la hoja): lo es en las filas nuevas de su tipo (la regla, fila a fila). Uno que
+    se llama como otra columna lleva « (personalizado)». campos = campos_por_tabla(), si ya se tiene."""
+    from collections import Counter
     campos = campos_por_tabla() if campos is None else campos
-    categoria = v.clave(plantilla.fijos.get('categoria', '')) if plantilla.modelo == 'maquinas.Maquina' else ''
-    tipo = plantilla.fijos.get('tipo', '') if plantilla.modelo == 'perifericos.Periferico' else ''
+    suyos = campos.get(plantilla.modelo, ())
+    if not suyos:
+        return []
+    del_modelo, del_campo = campos_de_tipo(plantilla.modelo)
+    fijo = v.clave(plantilla.fijos.get(del_modelo, '')) if del_modelo else ''
+    todos_los_tipos = not fijo and del_modelo in {c.campo for c in plantilla.columnas}
+
+    def tipo_de(c):
+        return getattr(c, del_campo) if del_campo and getattr(c, f'{del_campo}_id', None) else None
+    van = [c for c in suyos if tipo_de(c) is None or todos_los_tipos or v.clave(tipo_de(c).nombre) == fijo]
+    repetidos = Counter(v.clave(c.nombre) for c in van)
     titulos = {v.clave(c.titulo) for c in plantilla.columnas}
     salida = []
-    for c in campos.get(plantilla.modelo, ()):
-        if (c.categoria_id and v.clave(c.categoria.nombre) != categoria) or (c.tipo_periferico and c.tipo_periferico != tipo):
-            continue
-        titulo = c.nombre if v.clave(c.nombre) not in titulos else f'{c.nombre} (personalizado)'
+    for c in van:
+        tipo = tipo_de(c)
+        titulo = f'{c.nombre} ({tipo.nombre})' if tipo is not None and repetidos[v.clave(c.nombre)] > 1 else c.nombre
+        titulo = titulo if v.clave(titulo) not in titulos else f'{titulo} (personalizado)'
         lista = 'si_no' if c.tipo == 'si_no' else f'extra:{c.pk}' if c.tipo == 'lista' else ''
-        salida.append(Columna(titulo, c.nombre_campo, 'Campo personalizado.' + (
+        salida.append(Columna(titulo, c.nombre_campo, 'Campo personalizado' + (
+            f' de los de {campo_de_tipo_texto(plantilla.modelo)} «{tipo.nombre}»' if tipo is not None else '') + '.' + (
             f' Uno de estos: {", ".join(c.lista_valores)}.' if c.tipo == 'lista' else ''),
-            FORMATOS_EXTRA.get(c.tipo, 'Texto'), obligatoria=c.obligatorio and c.tipo != 'si_no', lista=lista, ancho=18))
+            FORMATOS_EXTRA.get(c.tipo, 'Texto'), obligatoria=c.obligatorio and c.tipo != 'si_no' and tipo is None,
+            lista=lista, ancho=18))
     return salida
+
+
+def campo_de_tipo_texto(modelo):
+    """Cómo se llama lo que limita un campo personalizado a una parte de su tabla: «tipo», «categoría»."""
+    from django.apps import apps
+    del_modelo, _ = campos_de_tipo(modelo)
+    return str(apps.get_model(modelo)._meta.get_field(del_modelo).verbose_name) if del_modelo else ''
 
 
 def valor_extra(campo, bruto):

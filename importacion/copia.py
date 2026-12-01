@@ -4,18 +4,20 @@ en la página de importar y en importa_global --sobrescribir). Es como las de do
 -Fc de toda la base (con las cuentas, los Ajustes y el historial) cifrado con gpg para la clave de las copias
 (clave_copias.sh), así que solo se abre con su clave privada y su contraseña, y se restaura igual (docs/guia/copias.md).
 
-La aplicación necesita, en su servidor (en Docker, en el contenedor web):
+La aplicación necesita, en su servidor (en Docker, en el contenedor tareas, que es el que sobrescribe desde la página,
+y en el web, donde se lanza importa_global --sobrescribir y la página avisa de lo que falta):
 - pg_dump (de la misma versión que PostgreSQL, o más nueva) y gpg;
 - INVENTARIO_COPIAS_CLAVE_PUBLICA: el fichero con la clave pública de las copias (`gpg --armor --export 'Copias del
   inventario'`), que pueda leer. Con la pública solo se cifra: la privada no hace falta (ni debe estar) ahí;
 - INVENTARIO_COPIAS_CARPETA: la carpeta donde deja la copia, en la que pueda escribir.
 En Docker ya está todo: la imagen lleva pg_dump (el 17, como la base) y gpg, y docker/servidor/compose.yaml pone las
-dos variables y monta sus carpetas, clave-copias/ (solo para leer: la pública la deja ahí clave_copias.sh) y copias/
-(la única en la que escribe la web), que prepara actualizar.sh.
+dos variables y monta sus carpetas en los dos, clave-copias/ (solo para leer: la pública la deja ahí clave_copias.sh)
+y copias/ (la única en la que escriben), que prepara actualizar.sh.
 
 Si falta algo, o la copia falla o sale vacía, lanza SinCopia con el porqué: quien sobrescribe no sigue (y no se borra
 nada). Como en copia_bd.sh, se cifra según sale de pg_dump (en el disco no queda nada en claro), tiene que empezar por
-PGDMP y, hasta que está entera, se llama .parcial.
+PGDMP y, hasta que está entera, se llama .parcial. Si el proceso muere a media copia, el .parcial se queda: lo borra el
+proceso de tareas (manage.py atiende_tareas) al arrancar, cuando ya tiene más de un día.
 """
 import os
 import shutil

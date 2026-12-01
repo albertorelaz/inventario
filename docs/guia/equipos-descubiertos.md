@@ -5,6 +5,29 @@ responden sin estar registradas, MACs que nadie conoce en los puertos de los swi
 los routers y vecinos LLDP/CDP que no son ninguna máquina. Nada entra solo en el inventario: una persona revisa cada
 uno. La página se abre con los pendientes; con **Estado: Todos** salen también los revisados y los ignorados.
 
+## De dónde llega
+
+- **El escáner, en cada pasada** (ver [El escáner](escaner.md)):
+  - las IPs que da de alta en «Revisar», con su MAC (o, sin una que cuente, por su IP). Su aviso B lleva a su fila
+    con **En la cola**, y revisar la fila revisa el aviso. Las que da de alta en Asignada, enlazadas a su máquina por
+    la MAC, no entran: ya están en el inventario;
+  - las IPs que ya estaban en «Revisar» sin máquina y responden (las que se registraron así a mano, las de una
+    importación, o las que dio de alta el escáner antes de mandarlas a la cola);
+  - las de un rango DHCP (y la de red o la de difusión de su segmento) que responden con una MAC que cuenta y no es de
+    ninguna máquina: solo por su MAC, porque su IP no se da de alta.
+
+  Lo que ya tiene su fila (pendiente o ignorada) se pone al día en cada pasada: la última vez visto y de dónde.
+  **Simular** una pasada no apunta nada.
+- **La tabla de MACs de los switches** (SNMP): las MACs que no son de ninguna máquina en un puerto que no es un
+  enlace, con su aviso U, que también lleva a su fila.
+- **Los vecinos LLDP/CDP** de un switch que no son ninguna máquina.
+- **La tabla ARP de los routers** (SNMP, fuente «SNMP: tabla ARP», «Visto por» el router): lo que no está en el
+  inventario. Una IP que no estaba registrada se da de alta como lo hace el escáner, con su aviso B (que lleva a su
+  fila) o, si la MAC es de una máquina, Asignada con un aviso A y sin fila; las de un rango DHCP, solo por su MAC. Las
+  MACs aleatorias no entran, y una MAC con varias IPs (un proxy ARP) cuenta una vez. Ver
+  [SNMP](snmp.md#lo-que-guarda-de-cada-equipo-de-red).
+- **Un resultado de escaneo** que se importa (abajo).
+
 ## Cómo se apunta cada equipo
 
 - **Una fila por equipo**: por su MAC o, si no se le ve ninguna (un equipo detrás de un router, que solo contesta al
@@ -70,7 +93,8 @@ y cuándo; **Editar** solo corrige lo detectado (con la ayuda «Lo rellena el de
 una que no es de ninguna máquina.
 
 - **Dar de alta**: abre el formulario de máquina nueva relleno con lo detectado: el nombre, el nº de serie (no los de
-  relleno), el sistema operativo y el modelo. Si el modelo no está en el catálogo, salen su fabricante y su modelo
+  relleno), el sistema operativo del catálogo que casa con lo detectado (si no casa con ninguno, vacío: se elige a
+  mano) y el modelo. Si el modelo no está en el catálogo, salen su fabricante y su modelo
   escritos y se crean al guardar (lo dice; hace falta poder crear modelos y, si el fabricante tampoco está,
   fabricantes). Si lo vio un hipervisor, sale como máquina virtual alojada en él. Al guardar, su MAC y su IP pasan a la
   máquina (la IP, en Asignada y como su IP principal) y la máquina queda con «Origen del alta: Descubrimiento». Es todo
@@ -83,6 +107,11 @@ una que no es de ninguna máquina.
 - **Ignorar**: pide el motivo (lo verá quien lo revise después). Los ignorados tienen **Volver a pendientes**, y
   también se pueden dar de alta o asociar directamente.
 
+Sus avisos del escáner (el B de su IP, el U de un puerto de switch) salen en la tarjeta **Avisos del escáner**
+de su ficha, para quien ve las páginas del escáner. Darlo de alta, asociarlo o ignorarlo revisa también los que
+estaban sin revisar, con «(al revisar el equipo descubierto)» detrás de quién lo hizo; volver a pendientes no los
+reabre.
+
 Si su MAC o su IP ya son de otra máquina, ni se da de alta ni se asocia: no se cambia nada y se dice de cuál es (si es
 la suya, asócialo a ella). Uno dado de alta o asociado no se vuelve a revisar: si su máquina deja de tenerlo, vuelve
 solo a pendiente la próxima vez que se ve.
@@ -93,8 +122,12 @@ Solo propone: se ve en la lista y en la ficha, y se puede corregir lo detectado 
 
 - **Fabricante**: el del catálogo que se llama como lo detectado, sin mirar mayúsculas, tildes, signos ni la forma
   jurídica («Inc.», «S.L.»); si no hay ninguno igual, el nombre más largo del catálogo con el que empieza («Acme» para
-  «Acme Labs», pero no para «Acmenet», que es otra empresa); si tampoco, el de los primeros dígitos de su MAC.
-- **Sistema operativo**: «Sin clasificar» mientras no haya catálogo de sistemas operativos.
+  «Acme Labs», pero no para «Acmenet», que es otra empresa); si tampoco, el de los primeros dígitos de su MAC. Cuenta
+  también lo que diga en sus «Textos que lo identifican» (Catálogos → Fabricantes).
+- **Sistema operativo**: el del catálogo (Catálogos → Sistemas operativos) que se llama como lo detectado o tiene ese
+  texto en sus «Textos que lo identifican», sin mirar mayúsculas, tildes ni signos; si no, el nombre o el texto más
+  largo con el que empieza («Windows 11 Pro» para «Microsoft Windows 11 Pro 23H2», si tiene el texto «Microsoft Windows
+  11 Pro»). Si no casa con ninguno, «Sin clasificar»: añade ese texto al que corresponda.
 - **Segmento**: el de su IP.
 - **Se propone asociarlo a**: la máquina que ya tiene su MAC; si no, la que tiene su mismo nº de serie, si solo hay
   una (los de relleno, «To be filled by O.E.M.», «Default string», «0», los de menos de 4 caracteres..., no cuentan);
@@ -103,7 +136,8 @@ Solo propone: se ve en la lista y en la ficha, y se puede corregir lo detectado 
 ## Cuándo desaparece
 
 La limpieza diaria borra los pendientes que no se ven desde hace 30 días y los ignorados que no se ven desde hace 180.
-Los dados de alta y los asociados no se borran nunca: dicen de dónde salió cada máquina. Al borrar una dirección IP,
+Los dados de alta y los asociados no se borran nunca: dicen de dónde salió cada máquina. Los avisos del escáner de
+uno que se borra se quedan, sin el enlace a su fila. Al borrar una dirección IP,
 los que se apuntaron solo por ella (sin MAC) se borran con ella; los que tienen MAC se quedan sin IP.
 
 La comprobación de datos lista los pendientes cuya MAC ya es de una máquina (se la pusieron después): hay que
@@ -116,7 +150,7 @@ Los ven los dos grupos. «Uso diario» los revisa, corrige lo detectado e import
 también.
 Dar de alta pide además poder crear máquinas, y asociar, cambiarlas; y lo que se hace con su MAC y su IP, poder
 añadir o cambiar MACs y cambiar direcciones IP (los dos, en «Uso diario»). Crear de pasada un fabricante o un modelo
-que no están en el catálogo es de la administración.
+que no están en el catálogo pide poder añadirlos (también en «Uso diario», que no los cambia ni los borra).
 No hay «Añadir»: la cola la llenan el descubrimiento y los resultados de escaneo, y un equipo que ya conoces se da de
 alta directamente como máquina.
 

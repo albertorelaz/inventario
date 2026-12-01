@@ -34,7 +34,7 @@ sudo bash deshace_bastionado.sh --carpeta /var/backups/bastionado/AAAAMMDD-HHMMS
 
 ## Qué hay en el servidor y qué necesita
 
-El inventario son cinco contenedores ([`compose.yaml`](../docker/servidor/compose.yaml)) y unos pocos ficheros en
+El inventario son seis contenedores ([`compose.yaml`](../docker/servidor/compose.yaml)) y unos pocos ficheros en
 `/srv/inventario`:
 
 | Contenedor | Qué es | Red | Usuario y permisos |
@@ -42,6 +42,7 @@ El inventario son cinco contenedores ([`compose.yaml`](../docker/servidor/compos
 | `proxy` | nginx: HTTPS en el 443, el 80 manda a https | «frontal» | 101 (sin root), sin ningún permiso, sistema de ficheros de solo lectura. **No tiene los secretos del `.env`**: solo el certificado |
 | `redireccion` | Dos puertos más (8443 y 8444 si no se dicen otros) que solo mandan al 443; solo con el perfil `redireccion` | «frontal» | Como el proxy |
 | `web` | La aplicación (Django con gunicorn) | «frontal» y «datos» | 10001 (sin root), sin ningún permiso, solo lectura |
+| `tareas` | La cola de las importaciones (lo grande, «Sobrescribir» y «Fusionar» el Excel entero) y la limpieza diaria; la misma imagen que la web | «datos» | Como la web |
 | `db` | PostgreSQL 17; sus datos en el volumen `datos` | «datos»; publicada solo en 127.0.0.1:5433 | Con el bastionado: 999 (sin root), sin ningún permiso, solo lectura salvo sus datos |
 | `descubrimiento` | El escáner y la escucha de ARP | **La del servidor** (`network_mode: host`) | root con un solo permiso, NET_RAW (para ARP y ping); solo lectura |
 
@@ -285,16 +286,16 @@ no-new-privileges, la base solo en 127.0.0.1). El bastionado añade
 [`compose.override.yaml`](../docker/servidor/bastionado/plantillas/compose.override.yaml), que Docker Compose lee solo
 junto a `compose.yaml` (no se toca `compose.yaml`):
 
-| | db | web | proxy | redireccion | descubrimiento |
-|---|---|---|---|---|---|
-| Usuario | 999 (antes root al arrancar) | 10001 | 101 | 101 | root |
-| Permisos añadidos | ninguno (sin el bastionado, los de su arranque como root: CHOWN, DAC_OVERRIDE, FOWNER, SETGID y SETUID) | ninguno | ninguno | ninguno | NET_RAW |
-| Solo lectura | sí (antes no) | sí | sí | sí | sí |
-| Memoria máxima | 2 GB | 2 GB | 256 MB | 128 MB | 1 GB |
-| Procesos máximos | 512 | 256 | 128 | 64 | 256 |
-| Healthcheck | sí | sí | nuevo | nuevo | nuevo |
-| Red | «datos» (IP fija) | «frontal» y «datos» | «frontal» (IP fija) | «frontal» (IP fija) | la del servidor |
-| Sale a | nada | DNS, SNMP (LDAP, correo) | nada | nada | lo del servidor |
+| | db | web | tareas | proxy | redireccion | descubrimiento |
+|---|---|---|---|---|---|---|
+| Usuario | 999 (antes root al arrancar) | 10001 | 10001 | 101 | 101 | root |
+| Permisos añadidos | ninguno (sin el bastionado, los de su arranque como root: CHOWN, DAC_OVERRIDE, FOWNER, SETGID y SETUID) | ninguno | ninguno | ninguno | ninguno | NET_RAW |
+| Solo lectura | sí (antes no) | sí | sí | sí | sí | sí |
+| Memoria máxima | 2 GB | 2 GB | 2 GB | 256 MB | 128 MB | 1 GB |
+| Procesos máximos | 512 | 256 | 256 | 128 | 64 | 256 |
+| Healthcheck | sí | sí | no | nuevo | nuevo | nuevo |
+| Red | «datos» (IP fija) | «frontal» y «datos» | «datos» (IP fija) | «frontal» (IP fija) | «frontal» (IP fija) | la del servidor |
+| Sale a | nada | DNS, SNMP (LDAP, correo) | nada | nada | nada | lo del servidor |
 
 - **La base sin ningún permiso**: `compose.yaml` le da los que necesita para arrancar como root (dejar sus datos a
   nombre de postgres y pasar a ese usuario); con el usuario 999 no hacen falta, y el override los quita con
@@ -541,7 +542,7 @@ por ejemplo 9080 y 9443). El bastionado se pensó para una: el cortafuegos lee l
 
 | Datos | Dónde | Cómo se protegen |
 |---|---|---|
-| Inventario de red (segmentos, IPs, MACs, puertos, enlaces, puertos abiertos), máquinas, aplicaciones, licencias, certificados (sin sus claves privadas) | PostgreSQL, en el volumen `datos` | La base solo escucha en la red «datos» y en 127.0.0.1; solo la ven la web y el descubrimiento. Control de acceso por grupos en la aplicación; historial de cada cambio con quién lo hizo |
+| Inventario de red (segmentos, IPs, MACs, puertos, enlaces, puertos abiertos), máquinas, aplicaciones, licencias, certificados (sin sus claves privadas) | PostgreSQL, en el volumen `datos` | La base solo escucha en la red «datos» y en 127.0.0.1; solo la ven la web, tareas y el descubrimiento. Control de acceso por grupos en la aplicación; historial de cada cambio con quién lo hizo |
 | Personas: nombre, login, correo, teléfono, cargo, departamento, qué tienen asignado (datos personales) | PostgreSQL | Lo mismo; solo lo que hace falta para el inventario (minimización). Entran en el registro de actividades de tratamiento de la organización |
 | Cuentas de la aplicación | PostgreSQL | Contraseñas con Argon2, 10 caracteres o más; sesiones de 12 horas, cookies solo por HTTPS; 10 intentos por minuto |
 | Credenciales SNMP de los perfiles de acceso | PostgreSQL, cifradas | Cifradas con `INVENTARIO_CLAVE_CIFRADO` (que no va en las copias); solo se escriben, no se enseñan nunca; de solo lectura en los equipos |

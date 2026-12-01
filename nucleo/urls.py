@@ -6,6 +6,9 @@ from django import forms
 from django.urls import path
 from django.utils.html import format_html
 
+from maquinas.models import CategoriaMaquina
+from perifericos.models import TipoPeriferico
+
 from . import ajustes, primeros_pasos, vistas
 from .ficha import es_web, permiso
 from .filtros import FiltroBase
@@ -122,14 +125,9 @@ class ProveedorFicha(vistas.Ficha):
         return ctx
 
 
-# la tabla y el tipo de periférico se guardan por su clave (maquinas.Acceso, monitor): en las páginas, con su nombre
+# la tabla se guarda por su clave (maquinas.Acceso): en las páginas, con su nombre
 def nombre_tabla(clave):
     return dict(CampoPersonalizado.tablas()).get(clave, clave)
-
-
-def nombre_tipo_periferico(clave):
-    from perifericos.models import TipoPeriferico
-    return dict(TipoPeriferico.choices).get(clave, clave)
 
 
 class CampoPersonalizadoTabla(TablaBase):
@@ -143,42 +141,45 @@ class CampoPersonalizadoTabla(TablaBase):
     def render_tabla(self, record):
         return nombre_tabla(record.tabla)
 
-    def render_tipo_periferico(self, value):
-        return nombre_tipo_periferico(value)
-
 
 class CampoPersonalizadoFicha(vistas.Ficha):
     def get_object(self, queryset=None):
         obj = super().get_object(queryset)
         # la ficha pinta con html_<campo> lo que el modelo sabe enseñar mejor (nucleo/ficha.py)
         obj.html_tabla = lambda: nombre_tabla(obj.tabla)
-        obj.html_tipo_periferico = lambda: nombre_tipo_periferico(obj.tipo_periferico)
         return obj
+
+
+def _tablas():
+    """Las tablas que pueden llevar campos personalizados, con su nombre («Máquinas»): en el desplegable del formulario
+    y del filtro, y en la lista de la plantilla, que la lee de base_fields (Django lo pide al usarlo, cuando ya están
+    todas las páginas)."""
+    return [('', '---------'), *CampoPersonalizado.tablas()]
 
 
 class CampoPersonalizadoFiltro(FiltroBase):
     BUSCAR_EN = ('nombre',)
 
+    tabla = df.ChoiceFilter(choices=CampoPersonalizado.tablas, label='Tabla')
+    categoria = df.ModelChoiceFilter(queryset=CategoriaMaquina.objects.all(), label='Solo para la categoría')
+    tipo_periferico = df.ModelChoiceFilter(queryset=TipoPeriferico.objects.all(),
+                                           label='Solo para el tipo de periférico')
+
     class Meta:
         model = CampoPersonalizado
-        fields = ['q', 'tipo']
+        fields = ['q', 'tabla', 'categoria', 'tipo_periferico', 'tipo']
 
 
 class CampoPersonalizadoFormulario(FormularioBase):
+    # la tabla se guarda por su clave (maquinas.Maquina) y se elige, se importa y se exporta por su nombre: declarada
+    # aquí, la plantilla la saca como lista con los nombres y al importar vale el nombre o la clave (valores.opcion)
+    tabla = forms.ChoiceField(label='tabla', choices=_tablas, help_text='En qué tabla va.')
+
     class Meta:
         model = CampoPersonalizado
         fields = ['tabla', 'categoria', 'tipo_periferico', 'nombre', 'tipo', 'valores', 'obligatorio', 'en_lista',
                   'filtrable', 'comentarios']
         widgets = {'valores': forms.Textarea(attrs={'rows': 4})}
-
-    def __init__(self, *args, **kwargs):
-        from perifericos.models import TipoPeriferico
-        super().__init__(*args, **kwargs)
-        self.fields['tabla'] = forms.ChoiceField(label='tabla', choices=[('', '---------'), *CampoPersonalizado.tablas()],
-                                                 help_text='En qué tabla va.')
-        self.fields['tipo_periferico'] = forms.ChoiceField(
-            label='solo para el tipo de periférico', required=False, choices=[('', '---------'), *TipoPeriferico.choices],
-            help_text='Opcional, en Periféricos.')
 
 
 app_name = 'nucleo'

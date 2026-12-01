@@ -203,3 +203,90 @@ fichero = "nucleo/registros.py"
 donde = "_modulo"
 que = "importlib.import_module(texto variable)"
 motivo = "Importa <app>.<nombre> de las apps de INSTALLED_APPS (las del propio código), para descubrir sus registros de comprobación. El nombre no viene de ninguna petición."
+
+# --- los certificados de los puertos HTTPS que lee el escáner (contenedor descubrimiento)
+
+[[punto]]
+fichero = "escaner/sondas.py"
+que = "import ssl"
+motivo = "Lee el certificado que enseña un puerto TLS de la red escaneada (certificado)."
+
+[[punto]]
+fichero = "escaner/sondas.py"
+donde = "certificado"
+que = "ssl.SSLContext()"
+motivo = "El saludo TLS con un puerto abierto de la red escaneada, para leer su certificado y su caducidad. No comprueba la cadena (se lee también el de una CA interna) y no envía nada después del saludo."
+
+[[punto]]
+fichero = "escaner/sondas.py"
+donde = "certificado"
+que = "socket.create_connection()"
+motivo = "La conexión TCP a ese puerto (una IP del inventario y un puerto que el escaneo de puertos ya vio abierto), con su espera."
+
+# --- la cola de las importaciones (contenedor tareas)
+
+[[punto]]
+fichero = "importacion/management/commands/atiende_tareas.py"
+que = "import subprocess"
+motivo = "Lanza la limpieza diaria en su propio proceso (Trabajador.lanza)."
+
+[[punto]]
+fichero = "importacion/management/commands/atiende_tareas.py"
+donde = "Trabajador.lanza"
+que = "subprocess.Popen()"
+motivo = "«manage.py limpieza_diaria» de la propia aplicación (el Python que corre y el manage.py de BASE_DIR), sin shell y sin nada que escriba un usuario: a las 00:00 UTC, como el contenedor descubrimiento."
+
+# --- la entrada con las cuentas de la red (LDAP), solo con INVENTARIO_LDAP=1
+
+[[punto]]
+fichero = "config/ajustes_ldap.py"
+donde = "_dn"
+que = "ldap.dn.dn2str()"
+motivo = "Pasa a texto un DN del .env (sin conectar con nada) para compararlo con los que devuelve el servidor."
+
+[[punto]]
+fichero = "config/ajustes_ldap.py"
+donde = "_dn"
+que = "ldap.dn.str2dn()"
+motivo = "Lee un DN del .env (sin conectar con nada): si no es un DN, la aplicación no arranca y lo dice."
+
+[[punto]]
+fichero = "config/ajustes_ldap.py"
+donde = "lee"
+que = "import ldap"
+motivo = "python-ldap, solo con INVENTARIO_LDAP=1: los ajustes de django-auth-ldap (servidor, CA, cuenta de búsqueda de solo lectura) desde el .env."
+
+[[punto]]
+fichero = "nucleo/entrada_ldap.py"
+que = "import ldap"
+motivo = "La entrada con LDAP (EntradaLDAP, detrás de las cuentas locales): solo se carga con INVENTARIO_LDAP=1. Solo lee del directorio (busca la cuenta y sus grupos); nunca escribe."
+
+[[punto]]
+fichero = "nucleo/management/commands/prueba_ldap.py"
+donde = "_partes"
+que = "import ldap"
+motivo = "manage.py prueba_ldap (la administración, desde el servidor): compara DNs sin conectar con nada."
+
+[[punto]]
+fichero = "nucleo/management/commands/prueba_ldap.py"
+donde = "_partes"
+que = "ldap.dn.str2dn()"
+motivo = "Parte un DN para compararlo sin mayúsculas; no conecta con nada."
+
+[[punto]]
+fichero = "nucleo/management/commands/prueba_ldap.py"
+donde = "Command.handle"
+que = "import ldap"
+motivo = "manage.py prueba_ldap: comprueba la configuración de LDAP del .env contra el servidor que dice, con la cuenta de búsqueda de solo lectura."
+
+[[punto]]
+fichero = "nucleo/management/commands/prueba_ldap.py"
+donde = "Command.servidor"
+que = "import ldap"
+motivo = "La conexión de prueba con el servidor LDAP del .env (y su certificado), para decir si responde."
+
+[[punto]]
+fichero = "nucleo/management/commands/prueba_ldap.py"
+donde = "Command.grupos"
+que = "import ldap"
+motivo = "Busca los grupos de INVENTARIO_LDAP_GRUPOS en el directorio (solo lectura) para decir si existen."

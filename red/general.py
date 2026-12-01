@@ -275,7 +275,7 @@ def ip(o):
     if maquina is not None:
         from .models import DireccionIP
         equipo = {
-            'obj': maquina, 'usuarios': maquina.usuarios(),
+            'obj': maquina, 'responsable': maquina.responsable,
             'macs': [bonita(m) for m in sorted(macs_equipo)],
             'otras_ips': list(DireccionIP.objects.filter(maquina=maquina).exclude(pk=o.pk).order_by('direccion')[:12]),
         }

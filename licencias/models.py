@@ -317,12 +317,16 @@ class AsignacionLicencia(Base):
             raise ValidationError(f'{quien} ya tiene esta licencia {otra.periodo()}: dos periodos no pueden empezar el '
                                   'mismo día (si ese fue un error, cámbialo o bórralo).')
 
-    def libera(self):
-        """Liberar: Hasta = hoy, o su Desde si empieza más tarde; sin preguntar fecha. Devuelve False si ya
-        estaba terminada (no la cambia)."""
+    def libera(self, el_dia=None):
+        """Liberar: Hasta = hoy (o el_dia: «Liberar sus licencias» de una persona que se va pone su fecha de baja),
+        o su Desde si empieza más tarde; sin preguntar fecha. Devuelve False si ya estaba terminada o ya terminaba ese
+        día o antes (no la cambia: nunca se alarga un Hasta)."""
         if not self.vigente:
             return False
-        self.hasta = max(timezone.localdate(), self.desde)
+        hasta = max(el_dia or timezone.localdate(), self.desde)
+        if self.hasta is not None and self.hasta <= hasta:
+            return False
+        self.hasta = hasta
         self.save(update_fields=['hasta', 'modificado'])
         return True
 

@@ -138,7 +138,7 @@ class AjustesFormulario(FormularioBase):
         return ajustes
 
 
-# los catálogos que se gestionan desde Ajustes (espec. «Ajustes»): (nombre, tabla, icono). Sale cada uno si su tabla
+# los catálogos que se gestionan desde Ajustes: (nombre, tabla, icono). Sale cada uno si su tabla
 # tiene página (los que aún no existen salen solos cuando la tengan) y quien mira puede verla
 CATALOGOS = [
     ('Categorías de máquina', 'maquinas.CategoriaMaquina', 'ti-category'),

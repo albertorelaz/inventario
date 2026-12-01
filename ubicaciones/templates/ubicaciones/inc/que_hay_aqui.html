@@ -1,0 +1,27 @@
+{% load inventario %}{# «Qué hay aquí» de la ficha de una ubicación (ubicaciones/fichas.py, que_hay_aqui) #}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Qué hay aquí</h3></div>
+  <div class="list-group list-group-flush">
+    {% for p in t.partes %}
+      <div class="list-group-item d-flex align-items-center gap-2 py-2">
+        <i class="ti {{ p.icono }}" aria-hidden="true"></i>
+        {% if p.n and p.url %}<a href="{{ p.url }}"><b>{{ p.titulo }}</b></a>{% else %}<b{% if not p.n %} class="text-secondary"{% endif %}>{{ p.titulo }}</b>{% endif %}
+        {% if p.con_dentro != p.n %}<span class="text-secondary small">{{ p.con_dentro }} contando lo de dentro</span>{% endif %}
+        <span class="badge bg-{% if p.n %}blue{% else %}secondary{% endif %}-lt ms-auto">{{ p.n }}</span>
+      </div>
+      {% for o in p.primeras %}
+        <div class="list-group-item d-flex align-items-center gap-2 ps-5 py-2">
+          <a href="{{ o.get_absolute_url }}" class="text-truncate">{% icono_de o 'me-1' %}{{ o }}</a>
+          {% if p.clave == 'maquinas' and o.categoria %}<span class="text-secondary small">{{ o.categoria }}</span>{% endif %}
+          {% if p.clave == 'personas' %}{% if o.cargo %}<span class="text-secondary small">{{ o.cargo }}</span>{% endif %}{% else %}<span class="ms-auto">{% estado o %}</span>{% endif %}
+        </div>
+      {% endfor %}
+      {% if p.mas %}
+        <a href="{{ p.url }}" class="list-group-item list-group-item-action ps-5 py-2 small">{{ p.ver }}</a>
+      {% endif %}
+    {% endfor %}
+  </div>
+  <div class="card-footer small text-secondary">
+    Lo que está directamente en ella: máquinas y periféricos sin retirar y personas que siguen.
+  </div>
+</div>

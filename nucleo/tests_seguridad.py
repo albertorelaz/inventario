@@ -19,6 +19,7 @@ from conexiones.models import Enlace, MacVista
 from licencias.models import AsignacionLicencia
 from descubrimiento.models import EquipoDescubierto
 from maquinas.models import Acceso, Fabricante, Maquina
+from prestamos.models import LineaMovil, Prestamo
 from red.models import PuertoAbierto
 
 from .ficha import permiso, url_de
@@ -30,7 +31,9 @@ from .rutas import PAGINAS
 SOLO_ADMINISTRACION = {'nucleo.campopersonalizado'}
 # lo que «Uso diario» hace con lo que no es de INVENTARIO: los equipos descubiertos los revisa, sin añadirlos ni
 # borrarlos
-REVISA = {'descubrimiento.equipodescubierto': {'change'}}
+REVISA = {'descubrimiento.equipodescubierto': {'change'},
+          # y añade fabricantes y modelos (los que crean de pasada la hoja de máquinas y «Dar de alta»)
+          'maquinas.fabricante': {'add'}, 'maquinas.modelo': {'add'}}
 # lo que se puede abrir sin entrar
 PUBLICAS = {'login', 'primer_acceso', 'logout', 'nucleo:logo'}
 # las demás direcciones que no son de rutas(): quién las ve (todas piden entrar)
@@ -55,20 +58,32 @@ OTRAS = {
     # las pestañas con la lista de otra tabla (nucleo.vistas.PestanaLista): ver la ficha y ver esa tabla
     'red:segmento_ips': 'inventario', 'red:direccionip_puertos': 'inventario', 'maquinas:maquina_ips': 'inventario',
     'maquinas:maquina_macs': 'inventario', 'maquinas:maquina_puertos': 'inventario',
+    'escaner:lecturas_snmp': 'inventario', 'escaner:lecturas_snmp_exportar': 'inventario',
     'maquinas:virtualizacion': 'inventario', 'aplicaciones:mapa': 'inventario',
+    'conexiones:diagrama': 'inventario',
     'ubicaciones:ubicacion_dentro_de': 'inventario',
+    'maquinas:categoriamaquina_se_presta': 'inventario',
+    'maquinas:acceso_ips': 'inventario',
+    'maquinas:maquina_categorias': 'inventario',
     'importacion:inicio': 'importar', 'importacion:plantillas': 'importar', 'importacion:plantilla': 'importar',
     'importacion:plantilla_csv': 'importar', 'importacion:revision': 'importar', 'importacion:errores': 'importar',
     'importacion:lista': 'importar', 'importacion:exportar': 'importar',
     'importacion:subir': 'post', 'importacion:importar': 'post', 'importacion:descartar': 'post',
     'importacion:ignorar': 'post', 'importacion:modo': 'post',
+    'importacion:progreso': 'importar', 'importacion:revision_descargar': 'importar',
+    'importacion:revisar': 'post', 'importacion:parar': 'post',
+    'importacion:resultado_descargar': 'importar',
     'escaner:aviso_revisar': 'post', 'escaner:avisos_revisar': 'post', 'escaner:conflicto_revisar': 'post',
     'nucleo:nota_nueva': 'post', 'nucleo:ocultar_primeros_pasos': 'post', 'nucleo:ajustes': 'admin',
     'nucleo:descargar_configuracion': 'admin', 'nucleo:cargar_configuracion': 'post', 'nucleo:comprobacion': 'admin',
     'licencias:asignacionlicencia_liberar': 'post',
+    'licencias:liberar_sus_licencias': 'post',
+    'prestamos:prestamo_devolver': 'post',
     'descubrimiento:equipodescubierto_alta': 'revisa', 'descubrimiento:equipodescubierto_asociar': 'revisa',
     'descubrimiento:equipodescubierto_ignorar': 'revisa', 'descubrimiento:equipodescubierto_pendiente': 'post',
     'descubrimiento:perfilacceso_probar': 'admin',
+    'perifericos:ubicaciones_de_la_sede': 'inventario',
+    'perifericos:marcar_verificados': 'post',
 }
 VISTAS = ('lista', 'exportar', None, 'historial', 'historial_exportar', 'notas_exportar', 'nuevo', 'editar', 'borrar')
 ACCION = {'lista': 'view', 'exportar': 'view', None: 'view', 'historial': 'view', 'historial_exportar': 'view',
@@ -98,6 +113,8 @@ class ConGrupos(PruebaWeb):
         Enlace.objects.create(equipo_a=d.esxi, puerto_a=d.puerto_esxi, equipo_b=d.pc, medio='cobre')
         cls.descubierto = EquipoDescubierto.objects.create(mac='00:00:5e:00:53:01', ip=d.ip_revisar,
                                                            fuente='escaner')
+        Prestamo.objects.create(maquina=d.pc, persona=d.lucia)
+        LineaMovil.objects.create(numero='+447700900123', persona=d.lucia, dispositivo=d.pc)
         call_command('prepara_grupos', stdout=io.StringIO())
         usuarios = get_user_model().objects
         cls.lectura = usuarios.create_user('lectura', '', None)
@@ -177,9 +194,12 @@ class PermisosDeCadaPagina(ConGrupos):
                 'maquinas:maquina_puertos': [d.pc.pk],
                 'escaner:segmento_historico_exportar': [d.segmento.pk], 'escaner:ip_historico_exportar': [d.ip_pc.pk],
                 'escaner:segmento_avisos_exportar': [d.segmento.pk], 'escaner:ip_avisos_exportar': [d.ip_pc.pk],
-                'importacion:plantilla': ['categoria-vdi'], 'importacion:plantilla_csv': ['categoria-vdi'],
+                'importacion:plantilla': ['maquinas'], 'importacion:plantilla_csv': ['maquinas'],
                 'importacion:revision': [1],
-                'importacion:errores': [1], 'descubrimiento:perfilacceso_probar': [d.perfil.pk],
+                'importacion:errores': [1],
+                'importacion:progreso': [1], 'importacion:revision_descargar': [1],
+                'importacion:resultado_descargar': [1],
+                'descubrimiento:perfilacceso_probar': [d.perfil.pk],
                 **{f'descubrimiento:equipodescubierto_{a}': [self.descubierto.pk]
                    for a in ('alta', 'asociar', 'ignorar')}}
         for nombre, quien in OTRAS.items():
@@ -192,7 +212,9 @@ class PermisosDeCadaPagina(ConGrupos):
                     puede = (quien == 'todos' or (quien == 'inventario' and usuario is not self.nadie)
                              or (quien in ('importar', 'revisa') and usuario is self.diario))
                     esperado = 200 if puede else 403
-                    if puede and nombre in ('importacion:revision', 'importacion:errores'):
+                    if puede and nombre in ('importacion:revision', 'importacion:errores',
+                                            'importacion:progreso', 'importacion:revision_descargar',
+                                            'importacion:resultado_descargar'):
                         esperado = 404              # entra, pero esa importación no es suya (no hay ninguna)
                     self.assertEqual(self.client.get(url).status_code, esperado)
 
@@ -209,10 +231,14 @@ class PermisosDeCadaPagina(ConGrupos):
                                 (reverse('importacion:subir'), {}, 403),
                                 (reverse('importacion:ignorar', args=[1]), {'hoja': 'VDI'}, 403),
                                 (reverse('importacion:modo', args=[1]), {'modo': 'sobrescribir'}, 403),
+                                (reverse('importacion:revisar', args=[1]), {}, 403),
+                                (reverse('importacion:parar', args=[1]), {}, 403),
                                 (reverse('licencias:asignacionlicencia_liberar',
                                          args=[AsignacionLicencia.objects.order_by('pk').first().pk]), {}, 403),
+                                (reverse('licencias:liberar_sus_licencias', args=[d.lucia.pk]), {}, 403),
                                 (reverse('descubrimiento:equipodescubierto_pendiente', args=[self.descubierto.pk]), {},
-                                 403)):
+                                 403),
+                                (reverse('perifericos:marcar_verificados'), {'filtros': '', 'confirmado': 'si'}, 405)):
             with self.subTest(url=url):
                 self.assertEqual(self.client.post(url, datos).status_code, 403)
                 self.assertEqual(self.client.get(url).status_code, get)
@@ -220,7 +246,7 @@ class PermisosDeCadaPagina(ConGrupos):
         self.assertIsNone(d.aviso.revisado)
 
     def test_ajustes_y_campos_personalizados_solo_de_administracion(self):
-        campo = CampoPersonalizado.objects.get()
+        campo = CampoPersonalizado.objects.get(tabla='maquinas.Maquina')     # (los de Periféricos: perifericos.pantalla)
         urls = [reverse('nucleo:ajustes'), url_de(CampoPersonalizado, 'lista'), url_de(CampoPersonalizado, 'exportar'),
                 campo.get_absolute_url(), url_de(CampoPersonalizado, 'historial', campo.pk)]
         for usuario in (self.lectura, self.diario):
@@ -268,14 +294,16 @@ class SinPermisosNoSeVe(ConGrupos):
         # pero no le sale la página en blanco: se le dice por qué y qué hacer
         self.assertIn('Esta cuenta todavía no tiene permisos', html)
         self.assertIn('«Solo lectura»', html)
-        # con solo las máquinas, solo sus tarjetas
+        # con solo las máquinas, solo sus tarjetas y su línea de Pendientes (sale aunque sea 0)
         solo_maquinas = get_user_model().objects.create_user('maquinas', '', None)
         solo_maquinas.user_permissions.add(Permission.objects.get(codename='view_maquina'))
         self.como(solo_maquinas)
         html = self.abre('/').content.decode()
         self.assertIn('Equipos físicos', html)
         self.assertNotIn(d.segmento.descripcion, html)
-        self.assertNotIn('Pendientes', html)
+        self.assertIn('Pendientes', html)
+        self.assertIn('Garantías de máquinas que caducan pronto', html)
+        self.assertNotIn('Licencias por renovar', html)
         self.assertNotIn('empty-title', html)
         # con permisos, pero de nada que resuma Inicio: lo suyo está en el menú
         solo_aplicaciones = get_user_model().objects.create_user('aplicaciones', '', None)

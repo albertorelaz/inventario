@@ -11,7 +11,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from unittest import mock
+from unittest import mock, skipUnless
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
@@ -31,10 +31,10 @@ from conexiones.models import Enlace, MacVista, PuertoRed
 from descubrimiento.apuntar import apunta
 from descubrimiento.models import EquipoDescubierto, PerfilAcceso
 from licencias.models import AsignacionLicencia, Licencia
-from maquinas.models import MAC, CategoriaMaquina, Cluster, Fabricante, Maquina
+from maquinas.models import MAC, CategoriaMaquina, Cluster, Fabricante, Maquina, SistemaOperativo
 from nucleo.models import Ajustes, CampoPersonalizado, Etiqueta, Proveedor
 from nucleo.pruebas import ConsultasFijas, PruebaWeb, red
-from perifericos.models import Periferico
+from perifericos.models import Periferico, TipoPeriferico
 from personas.models import Contacto, GrupoContactos
 from red.models import VRF, DireccionIP, PuertoAbierto, Rango, Segmento
 from ubicaciones.models import Sede, Ubicacion
@@ -46,9 +46,12 @@ from .models import Importacion
 from .plantillas import todas
 from .automaticas import ReglaFormulario
 from .reglas import ReglaLicencia, ReglaMaquina, fecha_y_hora
+from .tests_no_retiradas import RETIRADA, REUSADAS, REUSADO, en_su_maquina
 
 APPS = ('nucleo', 'ubicaciones', 'maquinas', 'red', 'personas', 'aplicaciones', 'licencias', 'certificados',
-        'perifericos', 'escaner', 'conexiones', 'descubrimiento')
+        'perifericos', 'escaner', 'conexiones', 'descubrimiento',
+        'prestamos',
+        )
 # ni el historial; los perfiles de acceso no se importan (sus claves no salen de la instalación)
 NO_VAN = {'escaner', 'nucleo.Ajustes', 'nucleo.Nota', 'descubrimiento.PerfilAcceso'}
 
@@ -69,18 +72,19 @@ def cuenta():
 
 
 # lo que a propósito no vuelve igual (la guía, «Lo que no vuelve igual»): cuándo se creó y cambió cada fila, cómo se
-# dio de alta una máquina o un certificado y lo que ven el escáner y el SNMP (también de dónde llegó cada MAC vista y
+# dio de alta un certificado y lo que ven el escáner y el SNMP (también de dónde llegó cada MAC vista y
 # cada enlace). La última vez que se vio una MAC va en su Fecha, y la última respuesta de una IP en su columna, en la
 # hora de aquí y sin los segundos: se comparan al minuto (AL_MINUTO; conexiones/tests_plantillas.py,
 # test_ida_y_vuelta_la_fecha_al_minuto, y red/tests_importar_ips.py, UltimaRespuesta). Tampoco los espacios a
 # los lados de un texto (se quitan al leer la celda, como en la web) ni lo vacío o repetido en una lista (conexiones,
 # otros nombres): se comparan sin ellos (_valor)
-NO_SE_COMPARA = {'creado', 'modificado', 'maquinas.Maquina.origen_alta', 'red.DireccionIP.visto_por',
-                 'red.DireccionIP.mac_vista', 'red.PuertoAbierto.primera', 'red.PuertoAbierto.ultima',
-                 'aplicaciones.SoftwareInstalado.origen',
+NO_SE_COMPARA = {'creado', 'modificado', 'red.DireccionIP.visto_por', 'red.DireccionIP.mac_vista',
+                 'red.PuertoAbierto.primera', 'red.PuertoAbierto.ultima', 'aplicaciones.SoftwareInstalado.origen',
                  'aplicaciones.SoftwareInstalado.ultima_vez', 'certificados.Certificado.origen',
                  'conexiones.PuertoRed.visto_por_ultima_vez', 'conexiones.MacVista.primera_vez',
-                 'conexiones.MacVista.origen', 'conexiones.Enlace.origen', 'conexiones.Enlace.ultima_vez'}
+                 'conexiones.MacVista.origen', 'conexiones.Enlace.origen', 'conexiones.Enlace.ultima_vez',
+                 'maquinas.Maquina.visto_por_ultima_vez',
+                 }
 # cuándo se vio y se revisó un equipo descubierto también va en la hora de aquí y sin los segundos (lo mira, además,
 # test_los_equipos_descubiertos_vuelven)
 AL_MINUTO = {'conexiones.MacVista.ultima_vez', 'red.DireccionIP.ultima_respuesta',
@@ -196,11 +200,12 @@ class IdaYVuelta(TestCase):
             campos_extra={'cuenta_de_cliente': 'CL-0042'})
         CampoPersonalizado.objects.create(tabla='maquinas.Maquina', nombre='Extensión', obligatorio=True)
         CampoPersonalizado.objects.create(tabla='ubicaciones.Sede', nombre='Código postal', obligatorio=True)
-        # lo que la importación no distinguiría (lo apaña exporta_global): dos máquinas que se llaman igual, con el
-        # mismo nº de serie, en dos hojas, y un fabricante que solo cambia en mayúsculas
+        # lo que la importación no distinguiría (lo apaña exporta_global): dos máquinas que solo cambian en tildes, con
+        # el mismo nº de serie, en dos hojas, y un fabricante que solo cambia en tildes (en mayúsculas, la base ya no
+        # lo deja: maquinas 0005, 0006, 0009 y 0010)
         Maquina.objects.create(nombre='PC-REPE', categoria=categoria['Sobremesa'], num_serie='S-REPE')
-        Maquina.objects.create(nombre='pc-repe', categoria=categoria['Portátil'], num_serie='S-REPE')
-        Fabricante.objects.create(nombre=Fabricante.objects.first().nombre.upper())
+        Maquina.objects.create(nombre='pc-repé', categoria=categoria['Portátil'], num_serie='S-REPE')
+        Fabricante.objects.create(nombre=Fabricante.objects.first().nombre.translate(str.maketrans('aeiou', 'áéíóú')))
         # una máquina sin categoría, con sede y sin ubicación, y lo que no tenía columna
         Maquina.objects.create(nombre='SIN-CATEGORIA-01', sede=Sede.objects.first(), criticidad='alta',
                                fecha_compra=date(2025, 1, 15), fin_garantia=date(2028, 1, 15),
@@ -253,8 +258,9 @@ class IdaYVuelta(TestCase):
         almacen = Ubicacion.objects.create(sede=retirada, nombre='almacén ')
         Maquina.objects.create(nombre='EN-ALMACEN-RETIRADO', categoria=categoria['Sobremesa'], sede=retirada,
                                ubicacion=almacen)
-        Periferico.objects.create(tipo='monitor', num_serie='MON-ALMACEN', ubicacion=almacen)
-        Periferico.objects.filter(modelo=None).update(usuario=Contacto.objects.create(nombre='Persona sin login'))
+        Periferico.objects.create(tipo=TipoPeriferico.objects.get(nombre='Monitor'), num_serie='MON-ALMACEN',
+                                  ubicacion=almacen)
+        Periferico.objects.filter(modelo=None).update(responsable=Contacto.objects.create(nombre='Persona sin login'))
         Contacto.objects.create(nombre='Persona sin login', correo='otra@example.org')     # otra (la apaña)
         licencia = Licencia.objects.exclude(contrato='').first()
         otra = Licencia.objects.create(producto=licencia.producto, contrato='OTRO-2026')
@@ -414,7 +420,7 @@ class IdaYVuelta(TestCase):
                               origen='lldp', ultima_vez=timezone.now())
         Enlace.objects.create(equipo_a=Maquina.objects.get(nombre='fw01'), equipo_b=sw, medio='cobre',
                               comentarios='El cortafuegos no anuncia LLDP')
-        Enlace.objects.create(equipo_a=sw, puerto_a=acceso, equipo_b=Maquina.objects.get(nombre='pc-repe'))
+        Enlace.objects.create(equipo_a=sw, puerto_a=acceso, equipo_b=Maquina.objects.get(nombre='pc-repé'))
         Enlace.objects.create(equipo_a=eth0.maquina, puerto_a=eth0, equipo_b=planta, medio='cobre')
         # perfiles de acceso con su comunidad y sus claves: no van (con ellos, importa_global fallaba entero)
         with override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE_CIFRADO):
@@ -456,6 +462,204 @@ class IdaYVuelta(TestCase):
                                    ultima_respuesta=cls.callada, descripcion='Sin responder desde agosto')
         DireccionIP.objects.create(direccion=ip_interface('10.10.30.97/24'), estado='candidata',
                                    descripcion='Nunca ha respondido')
+        # c-pre: préstamos (de una máquina de usuario y de un periférico por su nº de inventario; en curso, vencido y
+        # devuelto; a una persona sin login y con correo; de un periférico sin nº de inventario, por su serie; uno
+        # entregado por una cuenta de aquí, que se queda al vaciar) y líneas móviles (una viva con dispositivo, persona,
+        # un operador nuevo, su coste y una etiqueta; una de baja con el mismo número; una eSIM sin ICCID; una con un
+        # campo personalizado). Con cosas que no tienen ya un préstamo sin devolver de los datos de ejemplo
+        from prestamos.lineas import con_digito_de_control
+        from prestamos.models import LineaMovil, Prestamo
+        hoy = timezone.localdate()
+        entrega = get_user_model().objects.create_user('entrega.ejemplo', '', None)
+        sobremesa = Maquina.objects.filter(categoria=categoria['Sobremesa'], nombre__startswith='PC-0',
+                                           prestamos=None).order_by('-nombre').first()
+        monitor = Periferico.objects.filter(num_inventario__startswith='MON-', prestamos=None).order_by('pk').first()
+        Prestamo.objects.create(maquina=sobremesa, persona=Contacto.objects.exclude(login=None).order_by('pk').last(),
+                                desde=hoy - timedelta(days=90), devolucion_prevista=hoy - timedelta(days=80),
+                                devuelto_el=hoy - timedelta(days=75), notas='El primer préstamo')
+        Prestamo.objects.create(maquina=sobremesa, persona=Contacto.objects.exclude(login=None).order_by('pk').last(),
+                                desde=hoy - timedelta(days=20), devolucion_prevista=hoy - timedelta(days=2),
+                                entregado_por=entrega, comentarios='Vencido')
+        Prestamo.objects.create(periferico=monitor, persona=Contacto.objects.get(correo='otra@example.org'),
+                                desde=hoy - timedelta(days=1), devolucion_prevista=hoy + timedelta(days=10))
+        Prestamo.objects.create(periferico=Periferico.objects.get(num_serie='MON-ALMACEN'), persona=responsable,
+                                desde=date(2026, 1, 10), devuelto_el=date(2026, 2, 1))
+        operador = Proveedor.objects.create(nombre='Móviles Nuevos S.L.', tipo=['operador'])
+        viva = LineaMovil.objects.create(numero='+447700900201', iccid=con_digito_de_control('894477000000020100'),
+                                         operador=operador, dispositivo=Maquina.objects.get(nombre='sw-planta1'),
+                                         persona=responsable, coste_mensual=Decimal('12.50'), tarifa='Voz y datos',
+                                         fin_permanencia=hoy + timedelta(days=200), extension='7201')
+        viva.etiquetas.set([Etiqueta.objects.order_by('pk').first()])
+        LineaMovil.objects.create(numero='+447700900201', estado='baja', fecha_baja=date(2025, 12, 31),
+                                  iccid=con_digito_de_control('894477000000020000'), operador=operador)
+        LineaMovil.objects.create(numero='+447700900202', tipo_sim='esim', estado='suspendida')
+        CampoPersonalizado.objects.create(tabla='prestamos.LineaMovil', nombre='Centro de coste')
+        LineaMovil.objects.create(numero='+447700900203', campos_extra={'centro_de_coste': 'CC-12'})
+        # dos de baja con el mismo número y sin fecha de baja (dadas de alta ya de baja) y dos dadas de baja el mismo día
+        for tarifa, baja in (('Primera', None), ('Segunda', None), ('Tercera', date(2025, 6, 30)),
+                             ('Cuarta', date(2025, 6, 30))):
+            LineaMovil.objects.create(numero='+447700900204', estado='baja', fecha_baja=baja, tarifa=tarifa)
+        # b-maq: el catálogo de fabricantes con sus textos, su web de soporte y su URL de garantía (inventado), y
+        # el de sistemas operativos (con su nombre real, y un firmware del fabricante inventado)
+        acme = Fabricante.objects.create(nombre='Acme', textos='Acme Corp, ACME Networks',
+                                         web_soporte='https://soporte.example.org',
+                                         url_garantia='https://garantia.example.org/consulta?serie={serie}')
+        SistemaOperativo.objects.create(nombre='Debian 12', familia='linux', version='12', fin_soporte=date(2028, 6, 30),
+                                        textos='Debian GNU/Linux 12, debian12', comentarios='El de los servidores web')
+        SistemaOperativo.objects.create(nombre='Firmware Acme 4.2', familia='firmware', fabricante=acme, version='4.2')
+        # b-maq: una categoría de nombre largo, con lo que no cabe en el de una hoja de Excel, que no se presta aunque
+        # sea de usuario (con una máquina en su hoja), y la de los servidores, que sí se presta
+        ventanilla = CategoriaMaquina.objects.create(
+            nombre='Puestos de atención al público / ventanilla [planta baja, edificio principal]', tipo='usuario',
+            se_presta=False, icono_propio='ti-building-store')
+        Maquina.objects.create(nombre='VENTANILLA-01', categoria=ventanilla)
+        CategoriaMaquina.objects.filter(nombre='Servidor').update(se_presta=True)
+        # b-maq: una retirada con su fecha de baja y otra sin ella, una averiada, y una que el escáner vio (lo que vio
+        # solo se exporta: no vuelve)
+        Maquina.objects.create(nombre='PC-RETIRADO-01', categoria=CategoriaMaquina.objects.get(nombre='Portátil'),
+                               estado='retirada', fecha_baja=date(2026, 3, 31), comentarios='Se rompió la pantalla')
+        Maquina.objects.create(nombre='PC-RETIRADO-02', estado='retirada')
+        Maquina.objects.create(nombre='SW-AVERIADO', categoria=CategoriaMaquina.objects.get(nombre='Switch'),
+                               estado='averiada', visto_por_ultima_vez=timezone.now())
+        # b-maq: el nombre de una retirada se puede volver a usar: dos retiradas y una que no, que se
+        # llaman igual (las retiradas llevan « (2)» mientras lo que nombra una máquina en otras hojas no las distinga:
+        # exporta_global), y un nº de inventario de una máquina que tiene también un periférico más antiguo (se lo
+        # queda el periférico)
+        for estado, comentarios in (('retirada', 'El primero'), ('retirada', 'El segundo'), ('activa', 'El de ahora')):
+            Maquina.objects.create(nombre='PC-REUSADO' if estado == 'activa' else 'pc-reusado',
+                                   categoria=CategoriaMaquina.objects.get(nombre='Sobremesa'), estado=estado,
+                                   comentarios=comentarios)
+        Periferico.objects.filter(num_serie='MON-ALMACEN').update(num_inventario='INV-COMPARTIDO')
+        Maquina.objects.create(nombre='PC-INVENTARIO-COMPARTIDO', num_inventario='inv-compartido')
+        # b-maq: la CPU, la memoria y el disco en una sola forma (en MB; en el Excel, en GB con decimales), también en
+        # una física y con un valor que no es un número redondo de GB (vuelve exacto)
+        Maquina.objects.create(nombre='VM-RECURSOS', tipo='virtual', cpu=Decimal('2.5'), memoria_mb=12800,
+                               disco_mb=1000)
+        Maquina.objects.create(nombre='NAS-RECURSOS', cpu=Decimal('16'), memoria_mb=64 * 1024,
+                               disco_mb=2_048_000_000)
+        # b-maq: el sistema operativo de la máquina, del catálogo (la hoja «Sistemas operativos» va antes), y uno con
+        # una coma en su nombre que ya no tiene ninguna (su máquina lo cambió): sigue en el catálogo
+        firmware = SistemaOperativo.objects.get(nombre='Firmware Acme 4.2')
+        Maquina.objects.create(nombre='SW-FIRMWARE', categoria=CategoriaMaquina.objects.get(nombre='Switch'),
+                               sistema_operativo=firmware)
+        con_coma = SistemaOperativo.objects.create(nombre='Windows 10 Pro, 64 bits', familia='windows')
+        cambia = Maquina.objects.create(nombre='PC-CAMBIA-DE-SISTEMA', sistema_operativo=con_coma)
+        cambia.sistema_operativo = SistemaOperativo.objects.get(nombre='Debian 12')
+        cambia.save()
+        # b-maq: el responsable (una persona, por su login) y el departamento (un grupo de dentro de otros, por su ruta)
+        Maquina.objects.create(nombre='PC-CON-RESPONSABLE', categoria=CategoriaMaquina.objects.get(nombre='Sobremesa'),
+                               responsable=Contacto.objects.get(login='persona.micro'),
+                               departamento=GrupoContactos.objects.get(nombre='Microinformática'))
+        Maquina.objects.create(nombre='IMP-DEL-DEPARTAMENTO', departamento=GrupoContactos.objects.get(nombre='Sistemas'))
+        # b-maq: un móvil con su proveedor, sus dos IMEI (inventados, con su dígito de control) y su entrada en el
+        # gestor de contraseñas, que llegó del descubrimiento (el Origen del alta vuelve con importa_global)
+        Maquina.objects.create(nombre='MOVIL-01', categoria=CategoriaMaquina.objects.get(nombre='Móvil'),
+                               proveedor=Proveedor.objects.get(nombre='Proveedor de ejemplo'),
+                               imei='350000000000014', imei_2='350000000000022',
+                               entrada_gestor='Móviles / MOVIL-01', fecha_compra=date(2026, 1, 15),
+                               fin_garantia=date(2028, 1, 15), origen_alta='descubrimiento')
+        # b-maq: el software de la máquina es el del catálogo (Maquina.software, a través de su software instalado):
+        # viaja en la hoja «Software instalado», con su origen y desde cuándo (en la hoja «Máquinas», vacío)
+        movil = Maquina.objects.get(nombre='MOVIL-01')
+        SoftwareInstalado.objects.create(maquina=movil, software=base_17, origen='automatico', desde=date(2026, 2, 1))
+        movil.software.add(Software.objects.create(nombre='Lector de PDF', version='24.1'))
+        # b-maq: el perfil de acceso de una máquina y el de un clúster, y las etiquetas de un clúster. Los perfiles
+        # no van en el Excel: este se queda en la base vaciada, como el que se crea a mano en la nueva antes de importar
+        # (se vuelven a enlazar por su nombre). Y una virtual alojada, en el clúster de su anfitrión
+        instalacion[PerfilAcceso].append(v2c.pk)
+        con_perfil = Cluster.objects.create(nombre='Clúster con perfil', plataforma='proxmox', perfil_de_acceso=v2c)
+        con_perfil.etiquetas.set([Etiqueta.objects.create(nombre='Renovar en 2027', color='d63939')])
+        hipervisor = Maquina.objects.create(nombre='PVE-CON-PERFIL', categoria=CategoriaMaquina.objects.get(
+            nombre='Hipervisor'), cluster=con_perfil, perfil_de_acceso=v2c)
+        Maquina.objects.create(nombre='VM-DEL-PVE', tipo='virtual', host=hipervisor)
+        # b-maq: una máquina con dos MACs (viajan en la hoja MACs; en la de máquinas, vacía), su IP principal en un
+        # VRF (en la hoja Direcciones IP, con Principal) y un campo personalizado de su categoría
+        funda = CampoPersonalizado.objects.create(tabla='maquinas.Maquina', nombre='Nº de la funda',
+                                                  categoria=CategoriaMaquina.objects.get(nombre='Portátil'))
+        dos_macs = Maquina.objects.create(nombre='PORTATIL-DOS-MACS', categoria=funda.categoria,
+                                          campos_extra={funda.clave: 'F-0042'})
+        for direccion, descripcion in (('02:00:00:13:00:01', 'Cable'), ('02:00:00:13:00:02', 'Wifi')):
+            MAC.objects.create(direccion=direccion, maquina=dos_macs, descripcion=descripcion)
+        dos_macs.ip_principal = DireccionIP.objects.create(direccion=ip_interface('10.10.0.40/24'), vrf=gestion,
+                                                           maquina=dos_macs)
+        dos_macs.save()
+        # b-per
+        # un tipo de periférico que la instalación nueva no trae (los cuatro suyos se quedan), con su plural, su
+        # icono y su orden, fuera del menú y que no se presta; aún sin periféricos
+        docking = TipoPeriferico.objects.create(nombre='Docking', nombre_plural='Dockings',
+                                                icono_propio='ti-plug-connected', orden=9, en_menu=False,
+                                                se_presta=False)
+        # «Solo para el tipo de periférico», uno del catálogo (por su nombre en la hoja de los campos): uno de los
+        # monitores, con su valor en uno, y otro de ese tipo nuevo
+        marco = CampoPersonalizado.objects.create(tabla='perifericos.Periferico', nombre='Marco',
+                                                  tipo_periferico=TipoPeriferico.objects.get(nombre='Monitor'))
+        Periferico.objects.filter(num_inventario='MON-0001').update(campos_extra={marco.clave: 'Negro'})
+        puertos = CampoPersonalizado.objects.create(tabla='perifericos.Periferico', nombre='Puertos USB-C',
+                                                    tipo='numero', tipo_periferico=docking)
+        # la hoja de todos los periféricos (una sola): uno de ese tipo nuevo, con su campo, en una ubicación por su
+        # ruta; un monitor con el valor de un campo de otro tipo (entra tal cual); el nº de serie de uno sin nº de
+        # inventario, también en otro que lo tiene (dado de alta después: cada uno vuelve con lo suyo), y dos sin nº de
+        # inventario con el mismo nº de serie (se lo queda el más antiguo, exporta_global)
+        Periferico.objects.create(tipo=docking, num_inventario='DOC-0001', campos_extra={puertos.clave: '3'},
+                                  ubicacion=rack, comentarios='En el rack de la planta 1')
+        Periferico.objects.create(tipo=TipoPeriferico.objects.get(nombre='Monitor'), num_serie='MON-AJENO',
+                                  campos_extra={puertos.clave: '2'})
+        for inventario in ('', 'INV-COMPARTIDA'):
+            Periferico.objects.create(tipo=docking, num_inventario=inventario, num_serie='SER-COMPARTIDA')
+        for _ in range(2):
+            Periferico.objects.create(tipo=TipoPeriferico.objects.get(nombre='Otro'), num_serie='SER-DOBLE')
+        # quién lo tiene: uno retirado con su fecha de baja y otro con su departamento (un grupo de dentro de otro),
+        # conectado a una máquina creada aquí (no a una de los datos de ejemplo, que pueden cambiar de nombre), con un
+        # proveedor que solo usa él y su última verificación
+        # (la «Persona sin login» sigue de responsable del que no tiene modelo)
+        Periferico.objects.create(tipo=TipoPeriferico.objects.get(nombre='Otro'), num_inventario='RET-0001',
+                                  estado='retirado', fecha_baja=date(2026, 3, 2), comentarios='Se rompió el soporte')
+        aula = Maquina.objects.create(nombre='PC-AULA-01', categoria=categoria['Sobremesa'])
+        Periferico.objects.create(tipo=TipoPeriferico.objects.get(nombre='Monitor'), num_inventario='MON-AULA-01',
+                                  departamento=sistemas, ultima_verificacion=date(2026, 6, 15),
+                                  conectado_a=aula,
+                                  proveedor=Proveedor.objects.create(nombre='Pantallas Ejemplo S.L.'),
+                                  fecha_compra=date(2026, 1, 20), fin_garantia=date(2029, 1, 20))
+        # b-ref: las personas, por su clave (lo primero que tengan de login, código y correo): una sin login cuyo correo
+        # tiene también otra con login y otra con solo un código que tiene también otra con login, en una licencia, sus
+        # asignaciones (una terminada), una aplicación y un certificado. Vuelven las mismas, no las que tienen login
+        por_correo = Contacto.objects.create(nombre='Sin login, por su correo', correo='compartido@example.org')
+        Contacto.objects.create(nombre='Con login y el mismo correo', login='con.correo',
+                                correo='compartido@example.org')
+        por_codigo = Contacto.objects.create(nombre='Sin login, por su código', codigo='COD-77')
+        Contacto.objects.create(nombre='Con login y el mismo código', login='con.codigo', codigo='COD-77')
+        de_las_claves = Licencia.objects.create(producto='Licencia de las claves', responsable=por_correo)
+        AsignacionLicencia.objects.create(licencia=de_las_claves, contacto=por_codigo)
+        AsignacionLicencia.objects.create(licencia=de_las_claves, contacto=por_correo, desde=date(2025, 1, 1),
+                                          hasta=date(2025, 6, 30))
+        Aplicacion.objects.create(nombre='Aplicación de las claves', responsable=por_codigo,
+                                  responsable_funcional=por_correo)
+        Certificado.objects.create(nombre_comun='claves.example.org', caducidad=date(2027, 1, 1),
+                                   responsable=por_codigo)
+        # b-ref: el responsable de una sede, de una ubicación y de un grupo (plantillas automáticas), por su
+        # clave, y ese grupo, dentro de otro, en «Usada por» y en el Departamento de una licencia (por su ruta)
+        Sede.objects.create(nombre='Sede de las claves', responsable=por_correo)
+        Ubicacion.objects.create(sede=Sede.objects.order_by('pk').first(), nombre='Sala de las claves',
+                                 responsable=por_codigo)
+        de_las_claves.departamento = GrupoContactos.objects.create(
+            nombre='Grupo de las claves', padre=GrupoContactos.objects.order_by('pk').first(), responsable=por_codigo)
+        de_las_claves.save()
+        Aplicacion.objects.get(nombre='Aplicación de las claves').usada_por.set([de_las_claves.departamento])
+        # b-ref: una máquina retirada y otra en uso que se llaman igual (se reutiliza el hostname), cada una
+        # con su software instalado; solo con el estado Retirada (con el parche de las pruebas, las averiadas de los
+        # datos de ejemplo contarían como retiradas)
+        if hasattr(Maquina, 'RETIRADOS'):
+            for num_serie, (nombre, retirada, software) in REUSADAS.items():
+                reusada = Maquina.objects.create(nombre=nombre, categoria=categoria['Sobremesa'], num_serie=num_serie,
+                                                 **({'estado': RETIRADA} if retirada else {}))
+                for nombre_software, version in software:
+                    SoftwareInstalado.objects.create(maquina=reusada, software=Software.objects.create(
+                        nombre=nombre_software, version=version))
+        # b-ref: otra sede, otra ubicación (en ella) y otro grupo cuyo responsable es la persona con solo un
+        # correo que tiene también otra con login: la hoja Personas va detrás, y se pone al acabar (segunda pasada)
+        de_la_segunda = Sede.objects.create(nombre='Sede de la segunda pasada', responsable=por_correo)
+        Ubicacion.objects.create(sede=de_la_segunda, nombre='Sala de la segunda pasada', responsable=por_correo)
+        GrupoContactos.objects.create(nombre='Grupo de la segunda pasada', responsable=por_correo)
         cls.esperado = esperado()
         carpeta = tempfile.TemporaryDirectory()
         cls.addClassCleanup(carpeta.cleanup)
@@ -476,7 +680,7 @@ class IdaYVuelta(TestCase):
 
     def test_vuelve_todo(self):
         self.assertEqual(self.vacia['maquinas.Maquina'], 0)
-        self.assertIn('Máquina «pc-repe» → «pc-repe (2)»', self.exportado.getvalue())
+        self.assertIn('Máquina «pc-repé» → «pc-repé (2)»', self.exportado.getvalue())
         # cada hoja con su columna ID delante (importa_global no la mira: aquí sus filas ya no están) y, con VRFs,
         # su hoja y sus columnas aunque «Usa VRF» esté sin marcar
         libro = load_workbook(self.fichero, read_only=True)
@@ -488,7 +692,7 @@ class IdaYVuelta(TestCase):
         self.assertFalse(Ajustes.actuales().usa_vrf)
         # sin los topes de la web: de filas por hoja ni de objetos que se miran para encontrar uno por su nombre
         with mock.patch('importacion.automaticas.MAX_INDICE', 1), mock.patch('importacion.lectura.MAX_FILAS_LEIDAS', 3):
-            self.assertIn('Sobremesa: ', self.importa())
+            self.assertIn('Máquinas: ', self.importa())
         self.assertEqual(diferencias(self.esperado, volcado()), [])
         self.assertEqual(Maquina.objects.get(nombre='KIOSCO-01').campos_extra, {'pantalla_tactil': True, 'contrato': 'C-1'})
         # lo pegado de Word: el salto, como un salto de línea (en el nombre, un espacio), y lo demás, fuera, con su nota
@@ -501,13 +705,21 @@ class IdaYVuelta(TestCase):
                                              'los saltos de línea de Word, como saltos de línea; los demás, quitados '
                                              '(migración).')
         # el software instalado, con sus dos versiones del mismo software (desde se compara en el volcado)
-        self.assertEqual(sorted(SoftwareInstalado.objects.values_list('software__version', 'maquina__nombre')),
-                         [('16', 'host-despues'), ('16', 'vm-antes'), ('17', 'host-despues')])
+        self.assertEqual(sorted(SoftwareInstalado.objects.exclude(software__nombre=REUSADO)
+                                .values_list('software__version', 'maquina__nombre')),
+                         [('16', 'host-despues'), ('16', 'vm-antes'), ('17', 'MOVIL-01'), ('17', 'host-despues'),
+                          ('24.1', 'MOVIL-01')])
         self.assertEqual(Maquina.objects.get(nombre='vm-antes').host.nombre, 'host-despues')
         self.assertTrue(Ajustes.actuales().usa_vrf)                 # trae VRFs: la nueva los usa
-        # las ubicaciones, con su ruta y su responsable (el «Rack 1» de otro sitio, apañado al exportar)
-        self.assertIn('Ubicación «Rack 1» → «Rack 1 (2)»', self.exportado.getvalue())
-        self.assertEqual(Maquina.objects.get(nombre='EN-OTRO-RACK-1').ubicacion.ruta, 'Planta 1 / Rack 1 (2)')
+        # las ubicaciones, con su ruta y su responsable; el «Rack 1» de otro sitio de su sede, apañado al exportar
+        # mientras la Ubicación de las máquinas aún va por su nombre (exporta_global._de_las_ubicaciones)
+        if getattr(Maquina, 'POR_SU_RUTA', ()):
+            rack = 'Rack 1'
+            self.assertNotIn('Ubicación «Rack 1» →', self.exportado.getvalue())
+        else:
+            rack = 'Rack 1 (2)'
+            self.assertIn('Ubicación «Rack 1» → «Rack 1 (2)»', self.exportado.getvalue())
+        self.assertEqual(Maquina.objects.get(nombre='EN-OTRO-RACK-1').ubicacion.ruta, f'Planta 1 / {rack}')
         # las que llevan los separadores de las rutas en su nombre, con « - » (y lo de dentro, con su ruta)
         for antes, despues in (('Sede «Almacén · Polígono»', '«Almacén - Polígono»'),
                                ('Ubicación «Nave 2 / Ala B»', '«Nave 2 - Ala B»'),
@@ -517,14 +729,14 @@ class IdaYVuelta(TestCase):
         self.assertEqual(Contacto.objects.get(nombre='Persona en el almacén').ubicacion.texto_completo(),
                          'Almacén - Polígono · Nave 3 - Ala C / Puesto 1')
         self.assertEqual(Ubicacion.objects.get(nombre='Hueco').padre.texto_completo(),
-                         'Sede central · Planta 1 / Rack 1 (2)')
+                         f'Sede central · Planta 1 / {rack}')
         self.assertIsNotNone(Ubicacion.objects.get(ruta='Sala nueva / CPD').responsable)
         # las personas, con lo suyo
         externa = Contacto.objects.get(codigo='PRV-12', login=None)
         self.assertEqual((externa.tipo, externa.empresa.nombre, externa.sede.nombre, externa.ubicacion.texto_completo(),
                           externa.fecha_alta), ('externa', 'Externa Ejemplo S.L.', 'Almacén - Polígono',
-                                                'Sede central · Planta 1 / Rack 1 (2)', date(2025, 3, 1)))
-        self.assertEqual(Contacto.objects.get(nombre='Persona en su sede').ubicacion.ruta, 'Planta 1 / Rack 1 (2) / Hueco')
+                                                f'Sede central · Planta 1 / {rack}', date(2025, 3, 1)))
+        self.assertEqual(Contacto.objects.get(nombre='Persona en su sede').ubicacion.ruta, f'Planta 1 / {rack} / Hueco')
         self.assertEqual(Contacto.objects.filter(codigo='PRV-12', correo='tecnica@example.net').count(), 2)
         self.assertEqual(Contacto.objects.get(login='cuenta.ejemplo').cuenta.username, 'cuenta.ejemplo')
         self.assertEqual(sorted(Contacto.objects.filter(activo=False).values_list('fecha_baja', flat=True),
@@ -565,7 +777,7 @@ class IdaYVuelta(TestCase):
         troncal = PuertoRed.objects.get(maquina__nombre='sw-core', puerto='Gi1/0/48')
         self.assertEqual((troncal.vlans_permitidas, troncal.es_enlace_manual), ([1, 2, 3, 10, 4094], True))
         self.assertEqual(Enlace.objects.get(puerto_a=troncal).puerto_b.maquina.nombre, 'sw-planta1')
-        self.assertEqual(Enlace.objects.get(puerto_a__puerto='Gi1/0/2').equipo_b.nombre, 'pc-repe (2)')
+        self.assertEqual(Enlace.objects.get(puerto_a__puerto='Gi1/0/2').equipo_b.nombre, 'pc-repé (2)')
         self.assertEqual(sorted(MacVista.objects.values_list('vlan', flat=True), key=str), [10, 4094, None])
         self.assertEqual(PuertoRed.objects.get(puerto='eth0').campos_extra, {'roseta': 'R-07'})
         # lo de conexiones llega por sus plantillas: de dónde llegó, «Plantilla»
@@ -604,18 +816,23 @@ class IdaYVuelta(TestCase):
         # los que se crean a mano en la nueva antes de importar (lo dice la guía) no la dan por «con datos»
         PerfilAcceso.objects.create(nombre='Creado en la nueva', tipo='snmp_v3', usuario='lector')
         self.importa()
-        self.assertEqual(list(PerfilAcceso.objects.values_list('nombre', flat=True)), ['Creado en la nueva'])
+        # (y el de b-maq, que se queda en la base vaciada: IdaYVuelta.setUpTestData)
+        self.assertEqual(sorted(PerfilAcceso.objects.values_list('nombre', flat=True)), ['Creado en la nueva',
+                                                                                        'Planta v2c'])
 
     def test_los_equipos_descubiertos_vuelven(self):
         """La cola va en la hoja de su plantilla (Resultado de escaneo), con lo que pusieron el descubrimiento y la
         revisión, y vuelve tal cual (test_vuelve_todo lo compara campo a campo). Cuándo se vio y se revisó vuelve
         como lo escribe la exportación (al minuto; la hora de aquí, la pone exportar.py)."""
-        self.assertIn('\nResultado de escaneo: 3\n', self.exportado.getvalue())
+        self.assertIn('\nResultado de escaneo: 7\n', self.exportado.getvalue())     # y los 4 de los datos de ejemplo
         libro = load_workbook(self.fichero, read_only=True)
         filas = list(libro['Resultado de escaneo'].iter_rows(values_only=True))
         libro.close()
         titulos = [str(c).removesuffix(' *') for c in filas[0]]
-        exportado = {fila[titulos.index('IP')]: dict(zip(titulos, fila)) for fila in filas[1:]}
+        def clave(mac, ip):         # su MAC o, sin ella, su IP (los de los datos de ejemplo no tienen todos IP)
+            return str(mac or '').lower() or ip
+        exportado = {clave(fila[titulos.index('MAC')], fila[titulos.index('IP')]): dict(zip(titulos, fila))
+                     for fila in filas[1:]}
         self.importa()
         asociado = EquipoDescubierto.objects.get(mac='00:00:5e:00:53:01')
         self.assertEqual((asociado.estado, asociado.maquina.nombre, asociado.revisado_por.username,
@@ -627,7 +844,7 @@ class IdaYVuelta(TestCase):
         solo_ip = EquipoDescubierto.objects.get(mac=None)
         self.assertEqual((solo_ip.estado, solo_ip.maquina, str(solo_ip.ip)), ('pendiente', None, '10.10.30.151'))
         for e in (asociado, ignorado, solo_ip):
-            de_la_hoja = exportado[str(e.ip) if e.ip else None]
+            de_la_hoja = exportado[clave(e.mac, str(e.ip) if e.ip else None)]
             with self.subTest(str(e)):
                 self.assertEqual((e.primera_vez, e.ultima_vez, e.revisado),
                                  tuple(fecha_y_hora(de_la_hoja[t]) for t in ('Primera vez visto', 'Última vez visto',
@@ -652,25 +869,34 @@ class IdaYVuelta(TestCase):
 
     def test_una_fila_mala_y_no_se_guarda_nada(self):
         # el nombre, que es obligatorio
-        malo = self.cambia(lambda libro: libro['Sobremesa'].cell(2, columna(libro['Sobremesa'], 'Nombre'), ''))
+        def sin_nombre(libro):
+            hoja = libro['Máquinas']
+            nombres = next(hoja.iter_cols(min_col=columna(hoja, 'Nombre'), max_col=columna(hoja, 'Nombre')))
+            categorias = next(hoja.iter_cols(min_col=columna(hoja, 'Categoría'), max_col=columna(hoja, 'Categoría')))
+            fila = next(c.row for c in categorias if c.value == 'Sobremesa')        # un PC, con su IP y su licencia
+            hoja.cell(fila, columna(hoja, 'Nombre'), '')
+        malo = self.cambia(sin_nombre)
         errores = io.StringIO()
-        # y las que van con ella: su IP, su MAC, su usuario y su licencia
-        with self.assertRaisesMessage(CommandError, 'Todo o nada: 5 filas con errores; la 2 de la hoja «Sobremesa»: '
-                                                    'Nombre: falta (es obligatoria). No se ha guardado nada.'):
+        # y las que van con ella: su IP, su MAC, su licencia, el monitor de los datos de ejemplo conectado a ella
+        # (perifericos/ejemplo.py: el MON-0001, en el PC-0001) y el préstamo de ese monitor (el de c-pre de aquí arriba)
+        with self.assertRaisesRegex(CommandError, r'Todo o nada: 6 filas con errores; la \d+ de la hoja «Máquinas»: '
+                                                  r'Nombre: falta \(es obligatoria\)\. No se ha guardado nada\.'):
             call_command('importa_global', malo, stdout=io.StringIO(), stderr=errores)
-        self.assertIn('Hoja «Sobremesa», fila 2: Nombre: falta (es obligatoria)', errores.getvalue())
+        self.assertRegex(errores.getvalue(), r'Hoja «Máquinas», fila \d+: Nombre: falta \(es obligatoria\)')
         self.assertEqual(cuenta(), self.vacia)
 
     def test_la_misma_en_dos_hojas_es_un_error(self):
         """Lo que ya ha creado otra fila no «está ya»: serían dos filas en una."""
         def cambio(libro):
-            portatil, sobremesa = libro['Portátil'], libro['Sobremesa']
-            portatil.append({columna(portatil, 'Nombre'): sobremesa.cell(2, columna(sobremesa, 'Nombre')).value})
+            # en una hoja de antes (la de los portátiles), una que ya está en la de hoy
+            maquinas, portatil = libro['Máquinas'], libro.create_sheet('Portátil')
+            portatil.append(['Nombre *'])
+            portatil.append([maquinas.cell(2, columna(maquinas, 'Nombre')).value])
         malo = self.cambia(cambio)
         errores = io.StringIO()
         with self.assertRaisesMessage(CommandError, 'No se ha guardado nada.'):
             call_command('importa_global', malo, stdout=io.StringIO(), stderr=errores)
-        self.assertRegex(errores.getvalue(), r'Repetida en el fichero: es la misma que la hoja «(Sobremesa|Portátil)», '
+        self.assertRegex(errores.getvalue(), r'Repetida en el fichero: es la misma que la hoja «(Máquinas|Portátil)», '
                                              r'fila \d+ \(el mismo nombre\)\.')
         self.assertEqual(cuenta(), self.vacia)
 
@@ -678,15 +904,15 @@ class IdaYVuelta(TestCase):
         """El host que no se encuentra al revisar la virtual se busca al acabar todas las hojas: si no está, es un
         error de su fila."""
         def cambio(libro):
-            hoja = libro['Servidor']
+            hoja = libro['Máquinas']
             alojada = next(c.column for c in hoja[1] if c.value.startswith('Alojada en'))
             nombres = next(hoja.iter_cols(min_col=columna(hoja, 'Nombre'), max_col=columna(hoja, 'Nombre')))
             hoja.cell(next(c.row for c in nombres if c.value == 'VM-EN-NODO-01'), alojada, 'NODO-QUE-NO-ESTA')
         errores = io.StringIO()
         with self.assertRaisesMessage(CommandError, 'No se ha guardado nada.'):
             call_command('importa_global', self.cambia(cambio), stdout=io.StringIO(), stderr=errores)
-        self.assertRegex(errores.getvalue(), r'Hoja «Servidor», fila \d+: Alojada en: no hay ninguna máquina que se '
-                                             r'llame «NODO-QUE-NO-ESTA»\.')
+        self.assertRegex(errores.getvalue(), r'Hoja «Máquinas», fila \d+: Alojada en: no hay ninguna máquina que se '
+                                             r'llame «NODO-QUE-NO-ESTA»')
         self.assertEqual(cuenta(), self.vacia)
 
     def test_lo_que_no_se_lee_se_dice_antes(self):
@@ -707,12 +933,109 @@ class IdaYVuelta(TestCase):
         self.assertIn('Hoja «Licencias», fila 2: No se puede.', errores.getvalue())
         self.assertEqual(cuenta(), self.vacia)
 
+    def test_una_sola_hoja_de_perifericos(self):
+        # b-per: todos los periféricos en la hoja de su plantilla, con su tipo en una columna (no una hoja por tipo)
+        libro = load_workbook(self.fichero, read_only=True)
+        self.assertIn('Periféricos', libro.sheetnames)
+        self.assertFalse({'Monitores', 'Cámaras', 'Micrófonos', 'Otros periféricos'} & set(libro.sheetnames))
+        cabecera = next(libro['Periféricos'].iter_rows(max_row=1, values_only=True))
+        libro.close()
+        self.assertEqual(cabecera[:2], ('ID', 'Tipo *'))
+        self.assertIn('Puertos USB-C', cabecera)
+        # quién lo tiene, su proveedor y sus fechas (test_vuelve_todo los compara campo a campo)
+        for titulo in ('Fecha de baja', 'Responsable', 'Departamento', 'Conectado a', 'Proveedor',
+                       'Última verificación'):
+            self.assertIn(titulo, cabecera)
+        self.assertNotIn('Usuario', cabecera)
+        self.assertIn('Periférico «Otro · SER-DOBLE»: sin nº de serie «SER-DOBLE» (es el de «Otro · SER-DOBLE»)',
+                      self.exportado.getvalue())
+
+    def test_los_campos_personalizados_por_su_nombre(self):
+        # b-per: en su hoja, la Tabla y el tipo de periférico por su nombre (el campo de un tipo, el de la hoja única)
+        libro = load_workbook(self.fichero, read_only=True)
+        filas = list(libro['Campos personalizados'].iter_rows(values_only=True))
+        libro.close()
+        cabecera = filas[0]
+        por_nombre = {f[cabecera.index('Nombre *')]: f for f in filas[1:]}
+        for nombre, tabla, tipo in (('Puertos USB-C', 'Periféricos', 'Docking'), ('Marco', 'Periféricos', 'Monitor'),
+                                    ('Contrato', 'Máquinas', None)):
+            with self.subTest(nombre):
+                self.assertEqual(por_nombre[nombre][cabecera.index('Tabla *')], tabla)
+                self.assertEqual(por_nombre[nombre][cabecera.index('Solo para el tipo de periférico')], tipo)
+
     def test_no_exporta_si_se_quedaria_algo_fuera(self):
-        Maquina.objects.create(nombre='SIN-CATEGORIA')
-        sin = [p for p in todas() if p.clave != 'sin-categoria']
+        # una hoja que solo lleva parte de su tabla (lo que pone sola la plantilla es su filtro)
+        Maquina.objects.create(nombre='FUERA-01')
+        sin = [replace(p, fijos={'categoria': 'Sobremesa'}) if p.clave == 'maquinas' else p for p in todas()]
+        fuera = Maquina.objects.exclude(categoria__nombre='Sobremesa').count()
         with (mock.patch('importacion.management.commands.exporta_global.todas', return_value=sin),
-              self.assertRaisesMessage(CommandError, 'No se exportaría todo: 1 de máquinas')):
+              self.assertRaisesMessage(CommandError, f'No se exportaría todo: {fuera} de máquinas')):
             call_command('exporta_global', self.fichero.replace('todo', 'otro'), stdout=io.StringIO())
+
+    @skipUnless(hasattr(Maquina, 'RETIRADOS'), 'sin el estado Retirada (lo prueba con el parche tests_no_retiradas)')
+    def test_la_retirada_y_la_que_se_llama_igual(self):
+        """b-ref: cada una con su software instalado (el volcado de test_vuelve_todo compara por el nombre y
+        no las distingue)."""
+        self.importa()
+        en_su_maquina(self, REUSADAS)
+
+    def test_las_personas_por_su_clave(self):
+        """b-ref: cada persona sale por su clave, también la que comparte su correo o su código con otra que tiene
+        login (test_vuelve_todo comprueba que vuelven las mismas)."""
+        libro = load_workbook(self.fichero, read_only=True)
+
+        def fila(hoja, titulo, valor):
+            filas = list(libro[hoja].iter_rows(values_only=True))
+            titulos = [str(c).removesuffix(' *') for c in filas[0]]
+            return next(dict(zip(titulos, f)) for f in filas[1:] if f[titulos.index(titulo)] == valor)
+        licencia = fila('Licencias', 'Producto', 'Licencia de las claves')
+        aplicacion = fila('Aplicaciones', 'Nombre', 'Aplicación de las claves')
+        certificado = fila('Certificados', 'Nombre (CN)', 'claves.example.org')
+        asignaciones = [f for f in libro['Asignaciones de licencias'].iter_rows(values_only=True)
+                        if 'Licencia de las claves' in f]
+        libro.close()
+        self.assertEqual((licencia['Responsable'], aplicacion['Responsable técnico'],
+                          aplicacion['Responsable funcional'], certificado['Responsable']),
+                         ('compartido@example.org', 'COD-77', 'compartido@example.org', 'COD-77'))
+        self.assertEqual(sorted(c for f in asignaciones for c in f if c in ('COD-77', 'compartido@example.org')),
+                         ['COD-77', 'compartido@example.org'])
+
+    def test_las_personas_y_los_grupos_de_las_automaticas(self):
+        """b-ref: el responsable de una sede, una ubicación y un grupo sale por su clave, y el grupo (uno
+        dentro de otro), por su ruta en «Usada por» y en el Departamento (test_vuelve_todo comprueba que vuelven los
+        mismos)."""
+        libro = load_workbook(self.fichero, read_only=True)
+
+        def fila(hoja, titulo, valor):
+            filas = list(libro[hoja].iter_rows(values_only=True))
+            titulos = [str(c).removesuffix(' *') for c in filas[0]]
+            return next(dict(zip(titulos, f)) for f in filas[1:] if f[titulos.index(titulo)] == valor)
+        sede, sala = fila('Sedes', 'Nombre', 'Sede de las claves'), fila('Ubicaciones', 'Nombre', 'Sala de las claves')
+        grupo = fila('Grupos de personas', 'Nombre', 'Grupo de las claves')
+        licencia = fila('Licencias', 'Producto', 'Licencia de las claves')
+        aplicacion = fila('Aplicaciones', 'Nombre', 'Aplicación de las claves')
+        libro.close()
+        ruta = f'{grupo["Dentro de"]} / Grupo de las claves'       # el de arriba, con la suya
+        self.assertEqual((sede['Responsable'], sala['Responsable'], grupo['Responsable']),
+                         ('compartido@example.org', 'COD-77', 'COD-77'))
+        self.assertEqual((licencia['Departamento'], aplicacion['Usada por']), (ruta, ruta))
+
+    def test_los_responsables_de_la_hoja_personas(self):
+        """b-ref: el responsable de una sede, una ubicación y un grupo que es una persona de la hoja Personas
+        (que va detrás) sale por su clave, aunque otra con login tenga su mismo correo; test_vuelve_todo comprueba que
+        vuelven los mismos, campo a campo (se ponen al acabar: proceso.Analisis._segundas_pasadas)."""
+        libro = load_workbook(self.fichero, read_only=True)
+        orden = libro.sheetnames
+        salida = []
+        for hoja in ('Sedes', 'Ubicaciones', 'Grupos de personas'):
+            filas = list(libro[hoja].iter_rows(values_only=True))
+            titulos = [str(c).removesuffix(' *') for c in filas[0]]
+            salida += [f[titulos.index('Responsable')] for f in filas[1:]
+                       if f[titulos.index('Nombre')] in ('Sede de la segunda pasada', 'Sala de la segunda pasada',
+                                                         'Grupo de la segunda pasada')]
+        libro.close()
+        self.assertEqual(salida, ['compartido@example.org'] * 3)
+        self.assertLess(orden.index('Grupos de personas'), orden.index('Personas'))
 
 
 class LoQueNoCabeEnUnExcel(TestCase):
@@ -725,23 +1048,25 @@ class LoQueNoCabeEnUnExcel(TestCase):
         self.addCleanup(carpeta.cleanup)
         self.fichero = Path(carpeta.name) / 'todo.xlsx'
 
-    def test_la_hoja_de_una_categoria_no_se_llama_como_otra(self):
-        """La de una categoría que se llama como la hoja de otra plantilla (también una automática: «Accesos») o de
-        otra categoría lleva « (máquinas)» detrás y, si también está, un número; la que se llama así de verdad se
-        queda la suya."""
+    def test_una_categoria_que_se_llama_como_otra_hoja(self):
+        """Las máquinas van en una sola hoja, con su categoría en una columna: una categoría que se llama como la hoja de
+        otra plantilla (también una automática: «Accesos») no se lleva ninguna. Su hoja de una por categoría (la que se
+        sigue leyendo) lleva « (máquinas)» detrás y, si también está, un número; la que se llama así de verdad se queda
+        la suya."""
         for nombre in ('Accesos', 'Monitores', 'Monitores (máquinas)', 'fabricantes'):
             Maquina.objects.create(nombre=f'EN-{nombre}', categoria=CategoriaMaquina.objects.create(
                 nombre=nombre, tipo='dispositivo'))
         hojas = [valores.clave(p.hoja) for p in todas()]
         self.assertEqual([h for h, n in Counter(hojas).items() if n > 1], [])
-        de = {p.fijos['categoria']: p.hoja for p in todas() if 'categoria' in p.fijos}
+        maquinas = next(p for p in todas() if p.clave == 'maquinas')
+        de = {h.fijos['categoria']: h.nombre for h in maquinas.antiguas}
         self.assertEqual([de[n] for n in ('Accesos', 'Monitores', 'Monitores (máquinas)', 'fabricantes')],
                          ['Accesos (máquinas)', 'Monitores (máquinas 2)', 'Monitores (máquinas)',
                           'fabricantes (máquinas)'])
         self.assertEqual(de['Sobremesa'], 'Sobremesa')                    # las demás, como siempre
         salida = io.StringIO()
         call_command('exporta_global', str(self.fichero), stdout=salida)
-        self.assertIn('\nAccesos (máquinas): 1\n', salida.getvalue())
+        self.assertIn('\nAccesos: ', salida.getvalue())
         libro = load_workbook(self.fichero, read_only=True)
         self.assertEqual(sorted(h for h in libro.sheetnames if h.endswith('1')), [])
         libro.close()
@@ -909,14 +1234,14 @@ class OrdenDeLasHojas(TestCase):
         from .plantillas import por_clave
         from .reglas import orden
         claves = orden()
-        self.assertEqual(claves[:2], ['categorias-de-maquina', 'campos-personalizados'])
+        self.assertEqual(claves[:3], ['categorias-de-maquina', 'tipos-de-periferico', 'campos-personalizados'])
         self.assertEqual(definen_las_hojas(), ['categorias-de-maquina', 'tipos-de-periferico', 'campos-personalizados'])
         self.assertEqual(antes_de_los_campos(), ['categorias-de-maquina', 'tipos-de-periferico'])
         catalogos = [c for c in CAPAS[2][1] if c in claves]
-        self.assertEqual(claves[:len(catalogos) + 2], ['categorias-de-maquina', 'campos-personalizados', *catalogos])
-        maquinas = [c for c in claves if por_clave(c).modelo == 'maquinas.Maquina']
-        self.assertEqual(maquinas[:2], ['categoria-hipervisor', 'categoria-servidor'])
-        self.assertEqual(maquinas, claves[claves.index(maquinas[0]):claves.index(maquinas[-1]) + 1])    # juntas
+        self.assertEqual(claves[:len(catalogos) + 3],
+                         ['categorias-de-maquina', 'tipos-de-periferico', 'campos-personalizados', *catalogos])
+        # las máquinas, en una sola hoja (el host va antes que sus virtuales porque así lo escribe exporta_global)
+        self.assertEqual([c for c in claves if por_clave(c).modelo == 'maquinas.Maquina'], ['maquinas'])
         # lo que importa es que vayan delante de sus rangos y sus IPs
         self.comprueba(('clusteres', 'maquinas.Maquina'), ('segmentos', 'maquinas.Maquina'),
                        ('segmentos', 'rangos-de-ips'), ('segmentos', 'direcciones-ip'),
@@ -925,10 +1250,12 @@ class OrdenDeLasHojas(TestCase):
                        ('asignaciones-de-licencias', 'software-instalado'), ('puertos-abiertos', 'macs'),
                        ('macs', 'accesos'), ('accesos', 'puertos'), ('puertos', 'tabla-de-macs'),
                        ('tabla-de-macs', 'enlaces'), ('enlaces', 'resultado-de-escaneo'))
+        self.comprueba(('maquinas.Maquina', 'lineas-moviles'), ('perifericos.Periferico', 'prestamos'),     # c-pre
+                       ('personas', 'prestamos'), ('proveedores', 'lineas-moviles'))
         # las de conexiones existen (una clave que no existe no cuenta en comprueba()), detrás de todas las máquinas
         self.assertEqual([c for c in claves if c in ('puertos', 'tabla-de-macs', 'enlaces')],
                          ['puertos', 'tabla-de-macs', 'enlaces'])
-        self.assertLess(claves.index(maquinas[-1]), claves.index('puertos'))
+        self.assertLess(claves.index('maquinas'), claves.index('puertos'))
 
     def test_lo_que_nombra_cada_columna_va_antes(self):
         """Cada columna que nombra otra tabla con plantilla (un enlace o un varios a varios del modelo) la encuentra en
@@ -953,6 +1280,8 @@ class OrdenDeLasHojas(TestCase):
                 if (destino == p.modelo or destino not in primera
                         or destino in PERSONAS_Y_GRUPOS and (f.many_to_many or f.null)):
                     continue
+                if (p.modelo, c.campo) == ('maquinas.Maquina', 'software'):
+                    continue        # se exporta vacía: el software de cada máquina va en la hoja «Software instalado»
                 if primera[destino] > n:
                     detras.append(f'{p.hoja} · {c.titulo} → {destino}')
         self.assertEqual(detras, [])
@@ -968,9 +1297,10 @@ class OrdenDeLasHojas(TestCase):
         with mock.patch.object(modulo, 'CAPAS', sin):
             claves = orden()
         self.assertEqual(claves[0], 'etiquetas')
-        self.assertEqual(claves[-2:], ['asignaciones', 'macs'])
+        self.assertEqual(claves[-1], 'macs')
         self.assertEqual(modulo._apunta('aplicaciones.Aplicacion', {'personas.Contacto'}), set())     # el responsable
-        self.assertEqual(modulo._apunta('personas.Asignacion', {'personas.Contacto'}), {'personas.Contacto'})
+        self.assertEqual(modulo._apunta('maquinas.Maquina', {'personas.Contacto', 'personas.GrupoContactos'}), set())
+        self.assertEqual(modulo._apunta('maquinas.Acceso', {'maquinas.Maquina'}), {'maquinas.Maquina'})
 
 
 class ImportacionGlobalEnLaWeb(PruebaWeb):
@@ -985,11 +1315,13 @@ class ImportacionGlobalEnLaWeb(PruebaWeb):
         hojas = {
             'Accesos': [['Máquina *', 'Tipo de acceso *', 'URL o dirección *'],
                         ['PC-GLOBAL-01', 'Web', 'https://pc-global.example.org']],
-            'Kiosco': [['Nombre *', 'Pantalla táctil'], ['KIOSCO-GLOBAL', 'Sí']],
-            'Sobremesa': [['Nombre *', 'Usuario', 'Ubicación', 'IP', 'Etiquetas', 'Contrato global'],
-                          ['PC-GLOBAL-01', 'persona.global', 'Sede global · Sala global', '10.77.0.10', 'Etiqueta global',
-                           'C-77']],
-            'Hipervisor': [['Nombre *', 'Clúster'], ['ESXI-GLOBAL', 'Clúster global']],
+            # la categoría nueva y su campo vienen en el mismo libro
+            'Máquinas': [['Nombre *', 'Categoría', 'Usuario', 'Ubicación', 'IP', 'Etiquetas', 'Contrato global',
+                          'Pantalla táctil', 'Clúster'],
+                         ['KIOSCO-GLOBAL', 'Kiosco', '', '', '', '', '', 'Sí', ''],
+                         ['PC-GLOBAL-01', 'Sobremesa', 'persona.global', 'Sede global · Sala global', '10.77.0.10',
+                          'Etiqueta global', 'C-77', '', ''],
+                         ['ESXI-GLOBAL', 'Hipervisor', '', '', '', '', '', '', 'Clúster global']],
             'Personas': [['Nombre *', 'Login', 'Grupos', 'Etiquetas'],
                          ['Persona Global', 'persona.global', 'Departamento global', 'Etiqueta global']],
             'Segmentos': [['Red *', 'Sede'], ['10.77.0.0/24', 'Sede global']],
@@ -1025,8 +1357,7 @@ class ImportacionGlobalEnLaWeb(PruebaWeb):
         # en el orden de las capas; la hoja de la categoría nueva y la columna del campo nuevo, reconocidas
         self.assertEqual([h.titulo for h in analisis.hojas],
                          ['Categorías de máquina', 'Campos personalizados', 'Etiquetas', 'Sedes', 'Ubicaciones',
-                          'Grupos de personas', 'Personas', 'Clústeres', 'Segmentos', 'Hipervisor', 'Sobremesa',
-                          'Kiosco', 'Accesos'])
+                          'Grupos de personas', 'Personas', 'Clústeres', 'Segmentos', 'Máquinas', 'Accesos'])
         self.assertEqual(analisis.otras, [])
         self.assertEqual([(h.titulo, h.hoja.sobran) for h in analisis.hojas if h.hoja.sobran], [])
         self.assertEqual([(h.titulo, f.numero, f.errores) for h in analisis.hojas for f in h.filas if f.errores], [])
@@ -1044,7 +1375,7 @@ class ImportacionGlobalEnLaWeb(PruebaWeb):
         self.assertEqual([e.nombre for e in pc.etiquetas.all()], ['Etiqueta global'])
         self.assertEqual(str(pc.ip_principal.direccion), '10.77.0.10/24')     # la máscara de su segmento
         self.assertEqual(pc.accesos.get().direccion, 'https://pc-global.example.org')
-        self.assertEqual(pc.asignaciones.get().contacto.login, 'persona.global')
+        self.assertEqual(pc.responsable.login, 'persona.global')
         self.assertEqual(Maquina.objects.get(nombre='ESXI-GLOBAL').cluster.nombre, 'Clúster global')
         kiosco = Maquina.objects.get(nombre='KIOSCO-GLOBAL')
         self.assertEqual((kiosco.categoria.nombre, kiosco.campos_extra), ('Kiosco', {'pantalla_tactil': True}))
@@ -1072,7 +1403,7 @@ class ImportacionGlobalEnLaWeb(PruebaWeb):
         self.assertContains(pagina, 'No se puede importar: con varias hojas es todo o nada y hay 2 filas con errores')
         # el resumen de las filas con errores, por hoja, con su enlace
         self.assertContains(pagina, 'Filas con errores, por hoja:')
-        self.assertContains(pagina, '<li><a href="#hoja-13">«Accesos»</a>: 2 filas (filas 3, 4)</li>', html=True)
+        self.assertContains(pagina, '<li><a href="#hoja-11">«Accesos»</a>: 2 filas (filas 3, 4)</li>', html=True)
         r = self.importar(importacion)              # aunque se mande (una página antigua)
         self.assertContains(r, 'Todo o nada: 2 filas con errores; la 3 de la hoja «Accesos»')
         self.assertEqual(importacion.estado, Importacion.Estado.COMPROBADA)
@@ -1096,10 +1427,11 @@ class ImportacionGlobalEnLaWeb(PruebaWeb):
         self.nada_guardado()
 
     def test_lo_que_crea_una_hoja_de_despues_es_un_error(self):
-        """La máquina virtual de una hoja de servidores alojada en un equipo nuevo de una hoja que va detrás (Switch):
-        no se encuentra al revisarla, es un error de su fila (con la hoja del equipo delante, no)."""
+        """La máquina virtual de una hoja de antes (la de los servidores) alojada en un equipo nuevo de una hoja que va
+        detrás (dos hojas de antes de la misma plantilla van en el orden del fichero): no se encuentra al revisarla, es
+        un error de su fila (con la hoja del equipo delante, no; en la misma hoja, tampoco: maquinas/tests_hoja.py)."""
         virtual = [['Nombre *', 'Física o virtual', 'Alojada en'], ['VM-GLOBAL', 'Virtual', 'NODO-GLOBAL']]
-        _, analisis = self.comprueba({'Switch': [['Nombre *'], ['NODO-GLOBAL']], 'Servidor': virtual})
+        _, analisis = self.comprueba({'Servidor': virtual, 'Switch': [['Nombre *'], ['NODO-GLOBAL']]})
         self.assertEqual([h.titulo for h in analisis.hojas], ['Servidor', 'Switch'])
         fila = self.filas(analisis, 'Servidor')[0]
         self.assertEqual(fila.estado, 'error')
@@ -1189,11 +1521,11 @@ class ImportacionGlobalEnLaWeb(PruebaWeb):
         self.assertContains(pagina, '<h3 class="card-title">Importación global</h3>', html=True)
         self.assertContains(pagina, 'Orden en que se importan las hojas')
         orden_hojas = pagina.context['orden_hojas']
-        self.assertEqual(orden_hojas[:2], [('Categorías y tipos', ['Categorías de máquina']),
+        self.assertEqual(orden_hojas[:2], [('Categorías y tipos', ['Categorías de máquina', 'Tipos de periférico']),
                                            ('Campos personalizados', ['Campos personalizados'])])
         self.assertEqual(orden_hojas[2][0], 'Catálogos')
         self.assertEqual([c for c, _ in orden_hojas].index('Máquinas'), [c for c, _ in orden_hojas].index('Segmentos') + 1)
-        self.assertEqual(next(h for c, h in orden_hojas if c == 'Máquinas')[:2], ['Hipervisor', 'Servidor'])
+        self.assertEqual(next(h for c, h in orden_hojas if c == 'Máquinas'), ['Máquinas'])
 
 
 # ------------------------------------------------------------------ la plantilla global, «Usa VRF» y la lista
@@ -1216,9 +1548,10 @@ class PlantillaGlobal(PruebaWeb):
         self.assertEqual(r['Content-Disposition'], 'attachment; filename="plantillas_inventario.xlsx"')
         hojas = [por_clave(c).hoja for c in orden()]
         self.assertEqual(wb.sheetnames, ['Léeme', *hojas, 'Listas'])
-        self.assertEqual(hojas[:3], ['Categorías de máquina', 'Campos personalizados', 'Fabricantes'])
-        self.assertLess(hojas.index('Segmentos'), hojas.index('Hipervisor'))
-        self.assertLess(hojas.index('Hipervisor'), hojas.index('Sobremesa'))
+        self.assertEqual(hojas[:4], ['Categorías de máquina', 'Tipos de periférico', 'Campos personalizados',
+                                     'Fabricantes'])
+        self.assertLess(hojas.index('Segmentos'), hojas.index('Máquinas'))
+        self.assertLess(hojas.index('Máquinas'), hojas.index('Periféricos'))
         self.assertLess(hojas.index('Direcciones IP'), hojas.index('Puertos abiertos'))
         self.assertNotIn('VRF', hojas)                         # sin «Usa VRF», no
         for nombre in hojas:
@@ -1241,9 +1574,9 @@ class PlantillaGlobal(PruebaWeb):
                       'marques «Ignorar»', 'Importación global: todo o nada', 'es una importación global y es todo o '
                       'nada', 'Lo que crea una hoja de después no se encuentra', 'Las categorías de máquina y los '
                       'campos personalizados que crea el propio fichero', 'Orden de las hojas',
-                      'Categorías y tipos: Categorías de máquina', 'Campos personalizados: Campos personalizados',
-                      'Catálogos: Fabricantes',
-                      'Máquinas: Hipervisor, Servidor', '«Usa VRF»', 'Importar no borra filas del inventario, '
+                      'Categorías y tipos: Categorías de máquina, Tipos de periférico',
+                      'Campos personalizados: Campos personalizados', 'Catálogos: Fabricantes',
+                      'Máquinas: Máquinas', '«Usa VRF»', 'Importar no borra filas del inventario, '
                       'salvo «Sobrescribir»', '«Fusionar» (añade lo nuevo y cambia lo que ya está'):
             with self.subTest(frase=frase):
                 self.assertIn(frase, texto)
@@ -1343,7 +1676,7 @@ class ListaDeImportaciones(PruebaWeb):
         from django.contrib.auth import get_user_model
         cls.diario = get_user_model().objects.create_user('diario', '', None, first_name='Persona de diario')
         cls.diario.groups.add(Group.objects.get(name='Uso diario'))
-        cls.suya = Importacion.objects.create(fichero='suya.xlsx', usuario=cls.diario, entidad='categoria-sobremesa',
+        cls.suya = Importacion.objects.create(fichero='suya.xlsx', usuario=cls.diario, entidad='maquinas',
                                               modo=Importacion.Modo.CAMBIOS, estado=Importacion.Estado.HECHA,
                                               resultado={'creadas': 3, 'cambiadas': 1, 'errores': 0, 'hojas': [
                                                   {'hoja': 'Sobremesa', 'creadas': [], 'cambiadas': []}]})
@@ -1381,7 +1714,7 @@ class ListaDeImportaciones(PruebaWeb):
         self.assertNotIn('usuario', r.context['filter'].filters)        # solo ve las suyas: sin «Subida por»
         self.assertContains(r, 'Los ficheros que has subido para importar')
         self.assertContains(r, '3 altas · 1 cambio')
-        self.assertContains(r, 'Sobremesa')                               # la entidad, por el nombre de su hoja
+        self.assertContains(r, 'Máquinas')                                # la entidad, por el nombre de su hoja
         # un superusuario, todas, y puede filtrar por quién
         self.client.force_login(self.admin)
         r, filas = self.lista()
@@ -1399,13 +1732,13 @@ class ListaDeImportaciones(PruebaWeb):
         self.assertEqual(self.lista(modo='cambios')[1], [self.suya])
         self.assertEqual(self.lista(modo='altas')[1], [self.otra])
         self.assertEqual(self.lista(entidad='varias')[1], [self.otra])
-        self.assertEqual(self.lista(entidad='categoria-sobremesa')[1], [self.suya])
+        self.assertEqual(self.lista(entidad='maquinas')[1], [self.suya])
         self.assertEqual(self.lista(es_global='true')[1], [self.otra])
         self.assertEqual(self.lista(q='suya')[1], [self.suya])
         # las entidades del desplegable, las que hay (varias, al final)
         r, _ = self.lista()
         self.assertEqual(list(r.context['filter'].form.fields['entidad'].choices)[1:],
-                         [('categoria-sobremesa', 'Sobremesa'), ('varias', 'Varias')])
+                         [('maquinas', 'Máquinas'), ('varias', 'Varias')])
 
     def test_exportar(self):
         from .lista import COLUMNAS
@@ -1419,7 +1752,7 @@ class ListaDeImportaciones(PruebaWeb):
         suya = por_fichero['suya.xlsx']
         self.assertEqual((suya['Nº'], suya['Subida por'], suya['Entidad'], suya['Hojas'], suya['Modo'], suya['Estado'],
                           suya['Altas'], suya['Cambios'], suya['Global']),
-                         (self.suya.pk, 'Persona de diario', 'Sobremesa', 'Sobremesa', 'Altas y cambios', 'Importada',
+                         (self.suya.pk, 'Persona de diario', 'Máquinas', 'Sobremesa', 'Altas y cambios', 'Importada',
                           3, 1, 'No'))
         from django.utils import timezone
         self.assertEqual(suya['Subida'], timezone.localtime(self.suya.subida).replace(tzinfo=None, microsecond=0))

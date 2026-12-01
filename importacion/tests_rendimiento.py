@@ -31,7 +31,7 @@ class Exportar(PruebaWeb):
         filas, _ = self.exporta('licencias:licencia')
         por_producto = {f['Producto *']: f for f in filas}
         asignadas = {p: (f['Asignada a personas'], f['Asignada a máquinas']) for p, f in por_producto.items()}
-        self.assertEqual(asignadas['Microsoft 365 E3'], ('lucia.pruebas', 'OFICINAPC042'))
+        self.assertEqual(asignadas[self.d.licencia_pronto.producto], ('lucia.pruebas', 'OFICINAPC042'))
         self.assertEqual(asignadas['FortiGuard UTP'], ('', 'srv-web'))
         self.assertEqual(asignadas['Visio 2021'], ('', ''))
 
@@ -77,15 +77,15 @@ class Revisar(PruebaWeb):
                    if any(f'"{t}"' in q['sql'] for t in UNA_VEZ) and ' AS "a" FROM ' not in q['sql'])
 
     def test_catalogos_y_campos_personalizados_una_vez(self):
-        casos = (('categoria-sobremesa', 'Nombre *;Fabricante;Modelo;Ubicación;Etiquetas;Extensión',
-                  'PC-NUEVO-{i};Dell;OptiPlex 7010;CPD;Informática;{i}'),
+        casos = (('maquinas', 'Nombre *;Categoría;Fabricante;Modelo;Ubicación;Etiquetas;Extensión',
+                  f'PC-NUEVO-{{i}};Sobremesa;{self.d.dell};{self.d.modelo_pc.nombre};CPD;Informática;{{i}}'),
                  ('sedes', 'Nombre *;Centro de coste', 'Sede nueva {i};CC-{i}'))      # una plantilla automática
         for plantilla, cabecera, fila in casos:
             with self.subTest(plantilla=plantilla):
                 self.assertEqual(self.revisa(plantilla, cabecera, fila, 4), self.revisa(plantilla, cabecera, fila, 12))
 
     def test_el_campo_personalizado_se_lee_de_cada_fila(self):
-        self.revisa('categoria-sobremesa', 'Nombre *;Extensión', 'PC-NUEVO-{i};{i}', 3)
+        self.revisa('maquinas', 'Nombre *;Extensión', 'PC-NUEVO-{i};{i}', 3)
         self.assertEqual([f.datos['objeto'].campos_extra for f in self.revisadas],
                          [{'extension': '0'}, {'extension': '1'}, {'extension': '2'}])
 

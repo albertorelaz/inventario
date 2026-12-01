@@ -2,42 +2,109 @@ import re
 
 import django_filters as df
 from django import forms
+from django.http import QueryDict
 from django.db.models import CharField, Q, Value
 from django.db.models.functions import Cast, Replace
 
+from aplicaciones.models import Software
+from descubrimiento.models import PerfilAcceso
 from nucleo.campos import RE_NO_HEX
 from nucleo.filtros import FiltroBase, oculto, si_no
+from nucleo.models import Proveedor
+from personas.models import Contacto, GrupoContactos
 from red.models import DireccionIP
+from ubicaciones.models import Sede
 
-from .models import MAC, Acceso, CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo
+from .models import (MAC, Acceso, CategoriaMaquina, Cluster, EstadoMaquina, Fabricante, Garantia, Maquina, Modelo,
+                     SistemaOperativo, TipoCategoria, TipoMaquina, filtra_garantia)
+
+# el filtro Estado de la lista de máquinas: vacío, sin las retiradas; «Todas», también ellas
+ESTADOS = (*EstadoMaquina.choices, ('todas', 'Todas'))
 
 
 class MaquinaFiltro(FiltroBase):
-    BUSCAR_EN = ('nombre', 'descripcion', 'num_serie', 'num_inventario', 'usuario_admin', 'sistema_operativo',
-                 'asignaciones__contacto__login', 'asignaciones__contacto__nombre')
-    OCULTOS = {'host': Maquina, 'modelo': Modelo}
-    INICIALES = ('tipo', 'categoria', 'cluster', 'host', 'sede', 'ubicacion', 'modelo')
+    BUSCAR_EN = ('nombre', 'descripcion', 'num_serie', 'num_inventario', 'imei', 'imei_2', 'usuario_admin',
+                 'sistema_operativo__nombre', 'responsable__login', 'responsable__codigo', 'responsable__correo',
+                 'responsable__nombre')
+    # por un objeto concreto, sin desplegable (los enlaces de otras fichas: «Relacionado», la pestaña de la persona)
+    OCULTOS = {'host': Maquina, 'modelo': Modelo, 'responsable': Contacto, 'software': Software,
+               'perfil_de_acceso': PerfilAcceso}
+    # los que pasan al botón «Añadir» como valor inicial
+    INICIALES = ('tipo', 'tipo_categoria', 'categoria', 'cluster', 'host', 'sede', 'ubicacion', 'modelo',
+                 'sistema_operativo', 'responsable', 'departamento', 'sede_responsable', 'proveedor', 'garantia',
+                 'perfil_de_acceso')
+
+    # la Sede filtra por la calculada (la de su anfitrión o su ubicación si no tiene): da el valor inicial de «Añadir»,
+    # pero al importar desde la lista filtrada no fija la columna Sede (copiaría la calculada en la suya)
+    NO_FIJAN = ('sede',)
 
     OCULTOS_TEXTO = ('categoria_nombre',)
+    # desde la lista de una categoría (el menú: ?categoria_nombre=Portátil), al importar, la Categoría va fija
+    FIJOS_DE_TEXTO = {'categoria_nombre': 'categoria'}
 
+    # por defecto, sin las retiradas: con los años llenarían la lista; el enlace de la tarjeta «Relacionado» de otra
+    # ficha las cuenta todas y abre la lista con «Todas» (Maquina.LISTA_COMPLETA)
+    estado = df.ChoiceFilter(label='Estado', choices=ESTADOS, empty_label='Sin las retiradas', method='filtra_estado')
+    # el de su categoría: de usuario, servidor o dispositivo (se calcula)
+    tipo_categoria = df.ChoiceFilter(field_name='categoria__tipo', label='Tipo', choices=TipoCategoria.choices,
+                                     empty_label='Todos')
+    # la sede calculada (Maquina.objects.con_sede()): la suya o, si está vacía, la de su ubicación, la de su anfitrión
+    # o la de la ubicación de su anfitrión (las virtuales salen en la sede de su anfitrión)
+    sede = df.ModelChoiceFilter(label='Sede', queryset=Sede.objects.all(), method='filtra_sede')
+    tipo = df.ChoiceFilter(label='Física o virtual', choices=TipoMaquina.choices, empty_label='Todas')
     sin_ip = si_no('Sin IP principal', field_name='ip_principal', lookup_expr='isnull')
-    sin_usuario = si_no('Sin usuario', method='filtra_sin_usuario')
+    sin_responsable = si_no('Sin responsable', field_name='responsable', lookup_expr='isnull')
+    # dónde trabaja su responsable (la sede de la persona), aunque la máquina esté en otra
+    sede_responsable = df.ModelChoiceFilter(field_name='responsable__sede', label='Sede del usuario',
+                                            queryset=Sede.objects.all())
+    # quién la vendió o la mantiene (también el «Relacionado» de la ficha de un proveedor: ?proveedor=<pk>)
+    proveedor = df.ModelChoiceFilter(label='Proveedor', queryset=Proveedor.objects.all(), empty_label='Todos')
+    # pronto: un fin de garantía entre hoy y hoy + los días de aviso de Ajustes (lo enlaza el Inicio)
+    garantia = df.ChoiceFilter(label='Garantía', choices=Garantia.choices, empty_label='Todas',
+                               method='filtra_garantia')
+    # de uso compartido: el grupo de personas (con su ruta; también el «Relacionado» de la ficha de un grupo)
+    departamento = df.ModelChoiceFilter(label='Departamento', queryset=GrupoContactos.objects.all(),
+                                        empty_label='Todos')
+    # del catálogo (también el «Relacionado» de la ficha de un sistema operativo)
+    sistema_operativo = df.ModelChoiceFilter(label='Sistema operativo', empty_label='Todos',
+                                             queryset=SistemaOperativo.objects.order_by('nombre'))
     host = oculto('host', 'Alojada en')
     modelo = oculto('modelo', 'Modelo')
+    # la pestaña Máquinas y el «Relacionado» de la ficha de una persona y de un grupo de personas
+    responsable = oculto('responsable', 'Responsable')
+    # el «Relacionado» de la ficha de un software (las máquinas que lo tienen instalado)
+    software = oculto('software', 'Software')
+    # el «Relacionado» de la ficha de un perfil de acceso
+    perfil_de_acceso = oculto('perfil_de_acceso', 'Perfil de acceso')
     # lo usa el menú (una opción por categoría): por nombre, para no depender de identificadores
     categoria_nombre = df.CharFilter(field_name='categoria__nombre', lookup_expr='iexact', label='Categoría',
                                      widget=forms.HiddenInput)
 
     class Meta:
         model = Maquina
-        fields = ['q', 'tipo', 'estado', 'categoria', 'cluster', 'sede', 'ubicacion', 'etiquetas', 'sin_ip', 'sin_usuario',
-                  'host', 'modelo', 'categoria_nombre']
+        # los visibles en su orden; detrás, los ocultos
+        fields = ['q', 'tipo_categoria', 'tipo', 'estado', 'categoria', 'sede', 'sede_responsable', 'sin_responsable',
+                  'departamento', 'sistema_operativo', 'proveedor', 'criticidad', 'garantia', 'cluster', 'etiquetas',
+                  'sin_ip', 'ubicacion', 'host', 'modelo', 'responsable', 'software', 'perfil_de_acceso',
+                  'categoria_nombre']
 
-    def filtra_sin_usuario(self, queryset, nombre, valor):
-        if valor is None:
-            return queryset
-        con_usuario = queryset.filter(asignaciones__rol__nombre='Usuario').values('pk')
-        return queryset.exclude(pk__in=con_usuario) if valor else queryset.filter(pk__in=con_usuario)
+    def __init__(self, data=None, *args, **kwargs):
+        # sin nada en la dirección también filtra (sin datos, django-filter no llama a filter_queryset)
+        super().__init__(QueryDict() if data is None else data, *args, **kwargs)
+
+    def filter_queryset(self, queryset):
+        if not self.form.cleaned_data.get('estado'):
+            queryset = queryset.exclude(Maquina.RETIRADOS)
+        return super().filter_queryset(queryset)
+
+    def filtra_estado(self, queryset, nombre, valor):
+        return queryset if valor == 'todas' else queryset.filter(estado=valor)
+
+    def filtra_garantia(self, queryset, nombre, valor):
+        return filtra_garantia(queryset, valor)
+
+    def filtra_sede(self, queryset, nombre, valor):
+        return queryset.con_sede().filter(sede_calculada=valor.pk)
 
 
 class MACFiltro(FiltroBase):
@@ -63,23 +130,42 @@ class MACFiltro(FiltroBase):
 
 
 class ClusterFiltro(FiltroBase):
+    OCULTOS = {'perfil_de_acceso': PerfilAcceso}
+    INICIALES = ('perfil_de_acceso',)
+
+    # el «Relacionado» de la ficha de un perfil de acceso
+    perfil_de_acceso = oculto('perfil_de_acceso', 'Perfil de acceso')
+
     class Meta:
         model = Cluster
-        fields = ['q', 'plataforma', 'estado', 'sede']
+        fields = ['q', 'plataforma', 'estado', 'sede', 'etiquetas', 'perfil_de_acceso']
 
 
 class CategoriaMaquinaFiltro(FiltroBase):
     BUSCAR_EN = ('nombre', 'descripcion')
 
+    se_presta = si_no('Se presta')
+
     class Meta:
         model = CategoriaMaquina
-        fields = ['q', 'tipo']
+        fields = ['q', 'tipo', 'se_presta']
 
 
 class FabricanteFiltro(FiltroBase):
+    BUSCAR_EN = ('nombre', 'textos')
+
     class Meta:
         model = Fabricante
         fields = ['q']
+
+
+class SistemaOperativoFiltro(FiltroBase):
+    BUSCAR_EN = ('nombre', 'textos', 'version')
+    INICIALES = ('familia', 'fabricante')
+
+    class Meta:
+        model = SistemaOperativo
+        fields = ['q', 'familia', 'fabricante']
 
 
 class ModeloFiltro(FiltroBase):

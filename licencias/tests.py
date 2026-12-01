@@ -48,8 +48,8 @@ class Asignaciones(PruebaWeb):
         self.assertTrue(AsignacionLicencia.objects.filter(licencia=d.licencia_perpetua, maquina=d.esxi).exists())
 
     def test_textos(self):
-        self.assertEqual(str(self.d.asig_licencia), 'Microsoft 365 E3 → lucia.pruebas · Lucía Pruebas')
-        self.assertEqual(str(AsignacionLicencia(licencia=self.d.licencia_pronto)), 'Microsoft 365 E3 → ?')
+        self.assertEqual(str(self.d.asig_licencia), f'{self.d.licencia_pronto.producto} → lucia.pruebas · Lucía Pruebas')
+        self.assertEqual(str(AsignacionLicencia(licencia=self.d.licencia_pronto)), f'{self.d.licencia_pronto.producto} → ?')
 
 
 class Licencias(PruebaWeb):

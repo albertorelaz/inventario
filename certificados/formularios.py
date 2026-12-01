@@ -1,7 +1,6 @@
 from django import forms
 from django.core.validators import MaxLengthValidator
 
-from maquinas.models import Maquina
 from nucleo.formularios import FormularioBase
 
 from .models import Certificado
@@ -32,7 +31,7 @@ class CertificadoFormulario(FormularioBase):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['maquinas'].queryset = Maquina.objects.order_by('nombre')
+        self.fields['maquinas'].queryset = self.fields['maquinas'].queryset.order_by('nombre')
         self.fields['maquinas'].widget.attrs['size'] = 12
         self.fields['maquinas'].help_text = 'Ctrl + clic para marcar varias.'
         # partiendo del que ya tiene: sin las personas que ya no están (FormularioBase._sin_retirados), salvo la suya

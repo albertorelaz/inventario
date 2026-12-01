@@ -1,0 +1,8 @@
+{% load inventario %}{# las aplicaciones que dejan de funcionar, de «Si falla» y «Si se para» (aplicaciones/fichas.py, _filas): cada una con cómo le llega el fallo, su criticidad y su estado #}
+{% for f in t.filas %}
+  <div class="list-group-item d-flex align-items-center gap-2 ps-5 py-2">
+    <a href="{{ f.o.get_absolute_url }}" class="text-truncate"><b>{{ f.o }}</b></a>
+    <span class="small text-secondary text-nowrap">{{ f.detalle }}{% if f.sin_usada_por %} · sin «Usada por»{% endif %}</span>
+    <span class="ms-auto d-flex gap-1 text-nowrap">{% for i in f.insignias %}<span class="badge bg-{{ i.color }}-lt">{{ i.texto }}</span>{% endfor %}{% estado f.o %}</span>
+  </div>
+{% endfor %}

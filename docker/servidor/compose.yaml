@@ -1,5 +1,7 @@
 # Inventario de red en Docker. En el servidor va en /srv/inventario, junto a su .env (fuera de git, con las
-# claves) y la carpeta certs/ (certificado HTTPS). Arrancar o actualizar: sudo bash /srv/inventario/actualizar.sh
+# claves), la carpeta certs/ (certificado HTTPS) y, con LDAP, la carpeta ldap/ (ca.pem, solo si la CA del servidor
+# LDAP es de la organización; si no existe, Docker la crea vacía). Arrancar o actualizar:
+# sudo bash /srv/inventario/actualizar.sh
 #
 #   db              PostgreSQL 17, datos en el volumen "datos". Publicado solo en 127.0.0.1:5433 (PUERTO_BD; para el
 #                   descubrimiento, que usa la red del servidor). Una segunda instalación en el mismo servidor usa
@@ -12,6 +14,10 @@
 #                   HTTPS que dice el proxy (nucleo/proxy.py). Antes de sobrescribir el inventario con un Excel, hace
 #                   una copia cifrada de la base con la clave pública de las copias (clave-copias/, solo para leer) y
 #                   la deja en copias/: las dos carpetas, junto a este fichero, las prepara actualizar.sh.
+#   tareas          la cola de las importaciones (manage.py atiende_tareas): revisa e importa en segundo plano lo
+#                   grande, «Sobrescribir» (con la copia cifrada, en las mismas carpetas que web) y «Fusionar» el Excel
+#                   entero, una cada vez; y lanza la limpieza diaria a las 00:00 UTC. La misma imagen que web, sin
+#                   puertos ni permisos especiales; siempre en marcha (no depende del descubrimiento).
 #   descubrimiento  escucha de ARP + escáner cada 5 min, o los minutos de Ajustes (y lo que se añada): necesita la
 #                   red del servidor y NET_RAW. Solo arranca si COMPOSE_PROFILES incluye "descubrimiento" (en una
 #                   segunda instalación del mismo servidor, no). No lleva la clave secreta de la web ni la de cifrado
@@ -100,11 +106,33 @@ services:
       # la única carpeta del servidor en la que escribe la web (usuario 10001): las copias diarias y las de antes de
       # actualizar no están a su alcance
       - ./copias:/copias
+      # la CA del servidor LDAP, si es de la organización (INVENTARIO_LDAP_CA; docs/guia/ldap.md)
+      - ./ldap:/etc/inventario/ldap:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import http.client as h; c = h.HTTPConnection('127.0.0.1', 8000, timeout=5); c.request('GET', '/cuentas/login/'); exit(c.getresponse().status >= 500)"]
       interval: 30s
       timeout: 10s
       retries: 3
+
+  # la cola de las importaciones (importacion/segundo_plano.py). Las mismas variables y carpetas de la copia que web:
+  # la copia de antes de sobrescribir desde la página la hace este contenedor
+  tareas:
+    <<: *app
+    command: ["python", "manage.py", "atiende_tareas"]
+    # init: las señales llegan al proceso y recoge los pg_dump y gpg de la copia
+    init: true
+    # al pararlo, atiende_tareas espera hasta 25 s a la tarea en marcha (Docker, sin esto, mata a los 10)
+    stop_grace_period: 30s
+    environment:
+      INVENTARIO_BD_SERVIDOR: db
+      INVENTARIO_BD_PUERTO: "5432"
+      INVENTARIO_COPIAS_CLAVE_PUBLICA: /clave-copias/clave-publica.asc
+      INVENTARIO_COPIAS_CARPETA: /copias
+    volumes:
+      - ./clave-copias:/clave-copias:ro
+      - ./copias:/copias
+      # con LDAP activo, settings comprueba la CA al arrancar (como en web y descubrimiento)
+      - ./ldap:/etc/inventario/ldap:ro
 
   descubrimiento:
     <<: *app
@@ -122,6 +150,9 @@ services:
       # va por la web). Si cae este contenedor (root, red del servidor, NET_RAW), no caen con él
       INVENTARIO_SECRET_KEY: aleatoria
       INVENTARIO_CLAVE_CIFRADO: ""
+    volumes:
+      # la CA del servidor LDAP, si es de la organización (INVENTARIO_LDAP_CA; docs/guia/ldap.md)
+      - ./ldap:/etc/inventario/ldap:ro
 
   proxy:
     <<: *proxy

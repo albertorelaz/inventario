@@ -42,7 +42,7 @@ Varios valores: en «Altas y cambios», la celda de un varios a varios es la lis
 quita todos; las columnas con Columna.solo_anade («Comodidad: solo añade», las MACs de una máquina) nunca quitan: lo
 que la fila añade a lo que ya está lo guarda completa(existente, datos), si la regla lo tiene.
 
-Se crea si falta (Ya resueltas, espec. 34 y 35): el fabricante (Regla.fabricante) y el proveedor (Regla.proveedor)
+Se crea si falta (Ya resueltas): el fabricante (Regla.fabricante) y el proveedor (Regla.proveedor)
 que no existen se crean al importar, con aviso y su permiso; el que crea una hoja anterior del mismo fichero se usa
 sin aviso. En las plantillas automáticas, igual (automaticas.CREA_SI_FALTA).
 
@@ -84,7 +84,7 @@ from functools import cached_property
 from django.contrib.auth import get_user_model
 from django.core.exceptions import NON_FIELD_ERRORS, FieldDoesNotExist, ValidationError
 from django.db import models
-from django.db.models import Count
+from django.db.models import Case, Count, When
 from django.utils import timezone
 from django.utils.text import capfirst
 from openpyxl.utils.datetime import from_excel
@@ -99,17 +99,19 @@ from descubrimiento.apuntar import apunta, mira
 from descubrimiento.models import CON_MAQUINA, DETECTADOS, EquipoDescubierto, EstadoDescubierto, FuenteDescubierto
 from licencias.models import (AsignacionLicencia, Licencia, Periodicidad, TipoLicencia, es_vigente,
                               periodicidad_por_defecto)
+from maquinas import catalogo as catalogo_maquinas
+from maquinas import recursos
 from maquinas.models import (MAC, Acceso, CategoriaMaquina, Cluster, EstadoMaquina, Fabricante, Maquina, Modelo,
-                             TipoAcceso, TipoMaquina)
+                             OrigenAlta, SistemaOperativo, TipoAcceso, TipoMaquina)
 from nucleo.models import Etiqueta, Proveedor
-from perifericos.models import EstadoPeriferico, Periferico
+from perifericos.models import EstadoPeriferico, Periferico, TipoPeriferico
 from personas import busqueda, grupos
-from personas.models import (RECONOCE, ROL_USUARIO, Asignacion, Contacto, GrupoContactos, RolContacto, TipoPersona,
-                             clave_de_la_persona)
+from personas.models import RECONOCE, Contacto, GrupoContactos, TipoPersona, clave_de_la_persona
 from red.models import VRF, DireccionIP, EstadoIP, EstadoPuerto, Protocolo, PuertoAbierto
 from ubicaciones import rutas
 from ubicaciones.models import Sede, Ubicacion
 
+from . import referencias
 from . import valores as v
 def orden():
     """Claves de las plantillas en el orden en que se importan sus hojas: el de importacion/orden.py, por capas
@@ -146,11 +148,17 @@ PENDIENTES[grupos.TIPO] = (GrupoContactos, 'nombre', 'el grupo de personas')
 
 
 def real(valor):
-    """El objeto de verdad: los Pendiente se buscan ahora (ya están creados, salvo que su fila haya fallado)."""
+    """El objeto de verdad: los Pendiente se buscan ahora (ya están creados, salvo que su fila haya fallado). Si el modelo
+    tiene RETIRADOS, primero el que no está retirado: la máquina nueva del libro que se llama como una retirada que ya
+    estaba (el nombre de una máquina solo es único entre las no retiradas)."""
     if not isinstance(valor, Pendiente):
         return valor
     modelo, campo, que = PENDIENTES[valor.tipo]
-    objeto = modelo.objects.filter(**{f'{campo}__iexact': valor.nombre}).first()
+    consulta = modelo.objects.filter(**{f'{campo}__iexact': valor.nombre})
+    retirados = getattr(modelo, 'RETIRADOS', None)
+    if retirados is not None:
+        consulta = consulta.alias(retirado=Case(When(retirados, then=1), default=0)).order_by('retirado', 'pk')
+    objeto = consulta.first()
     if objeto is None:
         raise ValidationError(f'No se ha creado {que} «{valor.nombre}», que venía en este mismo Excel: mira su fila.')
     return objeto
@@ -361,6 +369,7 @@ class Lector:
         self.borrar = set(getattr(fila, 'borrar', ()))     # las celdas que dicen «(borrar)» (llegan vacías)
         self.ignoradas = set()      # las celdas que la regla no tiene en cuenta (ignora()): como si estuvieran vacías
         self.por_id = None          # lo que es la fila por su columna ID (de esta instalación y tabla), si la trae
+        self.avisos_de = {}         # aviso -> su columna: en lo que ya está, solo si cambia (Regla.ya_no_esta)
 
     def __call__(self, campo, conversor=v.texto, *args):
         c = self.regla.columnas.get(campo)
@@ -465,6 +474,9 @@ class Regla:
         self._por_id = {}           # número de la fila -> (objeto de su ID, error del ID, aviso del ID)
         self.fijos = {}             # lo que fija la lista filtrada desde la que se importa: {campo: texto}
         self._fijos_mal = {}        # número de la fila -> [errores: la celda dice otra cosa que lo fijo]
+        self._personas = {}         # lo encontrado de las personas en esta hoja: texto sin mayúsculas -> persona
+        self._retiradas = set()     # las máquinas que busca_maquina encontró entre las retiradas (sus ids)
+        self._varias_retiradas = set()      # y los nombres que eran de varias retiradas: (clave, física)
 
     def del_catalogo(self, modelo, cuantos=1, *condiciones, **filtro):
         """Lo que se busca en un catálogo (categorías, clústeres, fabricantes, modelos, ubicaciones, etiquetas), una
@@ -624,6 +636,9 @@ class Regla:
             r.cambios = self.cambios(l, r.existente, r.datos)
         if quitados and r.cambios:
             r.errores = [*quitados, *r.errores]
+        # el aviso de una persona que ya no está (ya_no_esta), solo si su columna cambia
+        cambian = {c.campo for c in r.cambios}
+        r.avisos = [a for a in r.avisos if a not in l.avisos_de or l.avisos_de[a] in cambian]
         if r.errores:
             r.estado, r.cambios = 'error', []
         elif not r.cambios:
@@ -730,8 +745,8 @@ class Regla:
                                      f'{texto_de(luego[f.name])} (se crea al importar)'))
             elif (not iguales(getattr(existente, f.attname), getattr(cambiado, f.attname))
                   and not self.dice_lo_mismo(l, f.name, existente)):
-                salida.append(Cambio(f.name, l.titulo(f.name), texto_del_campo(existente, f),
-                                     texto_del_campo(cambiado, f)))
+                salida.append(Cambio(f.name, l.titulo(f.name), self.texto_del_campo(existente, f),
+                                     self.texto_del_campo(cambiado, f)))
                 if f.name == 'ubicacion':
                     self.no_retirada(l, cambiado.ubicacion)     # como en lo nuevo: lo retirado ya no se ofrece
         for campo, nuevos in list(varios.items()):
@@ -760,6 +775,11 @@ class Regla:
         # lo que añaden las reglas después (completa(): la MAC de una máquina) no hace guardar la fila otra vez
         datos.update(cambiado=cambiado, varios=varios, anade=anade, luego=luego, guardar=bool(salida))
         return salida
+
+    def texto_del_campo(self, objeto, f):
+        """texto_del_campo(); una máquina, como la escribe la exportación (nombre_maquina): «PC-01 (retirada) → PC-01»."""
+        valor = getattr(objeto, f.name) if f.is_relation else None
+        return self.nombre_maquina(valor) if isinstance(valor, Maquina) else texto_del_campo(objeto, f)
 
     def guarda_cambios(self, existente, datos):
         """Guarda una fila que cambia (la copia de cambios()): crea lo que aún no existe, la valida otra vez y pone
@@ -943,49 +963,150 @@ class Regla:
         l.r.existente, l.r.por = objeto, por
         return True
 
-    def busca_contacto(self, login):
-        """Por su login o, si no tiene, por su nombre (si no hay otro sin login que se llame igual)."""
-        if not login:
-            return None
-        c = Contacto.objects.filter(login__iexact=login.strip()).first()
-        sin_login = Contacto.objects.filter(login=None, nombre__iexact=login.strip())
-        if c is None and len(sin_login[:2]) == 1:
-            c = sin_login[0]
-        if c is not None:
-            return c
-        p = self.a.pendientes['contacto'].get(v.clave(login))
-        return Pendiente('contacto', p['nombre']) if p else None
+    # ------------------------------------------------------------------ personas (importacion.referencias)
+    def busca_persona(self, texto):
+        """(la persona, None) que nombra el texto de una celda: el Contacto o, si es una de las que crea la hoja
+        Personas de este mismo fichero, un Pendiente (referencias.persona: su clave, su login, su código o su correo,
+        «clave · nombre» o, sin login, su nombre). (None, None) si la celda está vacía; (None, por qué) si no hay
+        ninguna o hay varias."""
+        persona, error = self._persona(texto)
+        return persona, (str(error) if error is not None else None)
+
+    def busca_contacto(self, texto):
+        """La persona que nombra el texto (busca_persona); None si la celda está vacía, si no hay ninguna o si hay
+        varias (contacto() apunta en la fila por qué)."""
+        return self._persona(texto)[0]
 
     def contacto(self, l, campo):
-        login = l(campo)
-        c = self.busca_contacto(login)
-        if login and c is None:
-            l.error(campo, f'no hay ningún usuario con el login «{login}»')
-        return c
+        """La persona de esa columna de la fila (busca_persona): el Contacto, un Pendiente o None. Si no hay ninguna o
+        hay varias, None con el error de la fila; si ya no está, con su aviso (ya_no_esta)."""
+        texto = l(campo)
+        persona, error = self._persona(texto)
+        if error is not None:
+            l.error(campo, str(error))
+        self.ya_no_esta(l, campo, texto, persona)
+        return persona
 
+    def _persona(self, texto):
+        """(persona o None, None) o (None, el NoEncontrada o el Ambigua de referencias.persona). Lo encontrado se guarda
+        para toda la hoja (sus filas repiten las mismas personas); lo que no, se vuelve a buscar."""
+        k = str(texto or '').strip().lower()
+        if not k:
+            return None, None
+        if k not in self._personas:
+            try:
+                self._personas[k] = self._busca_la_persona(texto)
+            except (busqueda.NoEncontrada, busqueda.Ambigua) as e:
+                return None, e
+        return self._personas[k], None
+
+    def _busca_la_persona(self, texto, consulta=None, del_libro=True):
+        """referencias.persona, también entre las que crea la hoja Personas de este mismo fichero (Analisis.pendientes,
+        que las reconoce aunque cambien las tildes). En importa_global, sin ellas: cada fila ya está guardada. Si ya
+        están guardadas (la primera parte de una importación global en la web: Analisis._revisa_global), primero en la
+        base, donde ya están (con los pendientes contarían dos veces), y solo si no, entre las del libro. consulta:
+        entre qué personas (las que ofrece el formulario de una plantilla automática); del_libro=False: solo en la
+        base (al crear, lo del libro ya está en ella)."""
+        if self.a.grande or not del_libro:
+            return referencias.persona(texto, consulta=consulta)
+        guardadas = any(getattr(h, 'hecha', False) for h in getattr(self.a, 'hojas', ())
+                        if h.plantilla.modelo == Contacto._meta.label)
+        if not guardadas:
+            return referencias.persona(texto, self.a.pendientes, consulta)
+        try:
+            return referencias.persona(texto, consulta=consulta)
+        except busqueda.NoEncontrada:
+            return referencias.persona(texto, self.a.pendientes, consulta)
+
+    def ya_no_esta(self, l, campo, texto, persona):
+        """Una persona que ya no está (Activo = No: Contacto.RETIRADOS) se acepta, con el aviso «Columna: «x» ya no
+        está.»: se ve antes de dar algo a quien se fue, y lo que ya terminó (una asignación de antes) se vuelve a
+        importar. No se avisa en importa_global (lo de antes entra igual) ni en lo que ya está: en «Solo altas» no
+        se toca (revisa_existente) y en «Altas y cambios», solo si esa columna cambia."""
+        if not isinstance(persona, Contacto) or persona.activo or self.a.grande:
+            return
+        aviso = f'{l.titulo(campo)}: «{texto}» {Contacto.RETIRADO_COMO}.'
+        if aviso not in l.r.avisos:
+            l.aviso(aviso)
+            l.avisos_de[aviso] = campo
+
+    # ------------------------------------------------------------------ máquinas (importacion.referencias)
     def busca_maquina(self, nombre, fisica=False):
-        """La máquina (o Pendiente); 'varias' si hay más de una con ese nombre; None si no hay."""
+        """La máquina que nombra el texto de una celda, por su nombre (sin mirar mayúsculas; con fisica, solo las
+        físicas), que solo es único entre las no retiradas («¿Cuál es la clave de una máquina?»). Por este
+        orden: entre las que no están retiradas; si no hay ninguna, la que crea una hoja de máquinas de este mismo
+        fichero (Pendiente: en la revisión de la web aún no está guardada, y gana a una retirada que se llame igual);
+        si tampoco, entre las retiradas (busca_maquina apunta cuáles: maquina() lo avisa) y, por último, «Nombre
+        (retirada)», como escribe la exportación la retirada que se llama como otra en uso. 'varias' si en el paso que
+        la encuentra hay más de una; None si la celda está vacía o no hay ninguna. Sin el estado Retirada
+        (referencias.retiradas()), entre todas, como si ninguna lo estuviera."""
         if not nombre:
             return None
-        qs = Maquina.objects.filter(nombre__iexact=nombre)
+        consulta = Maquina.objects.filter(nombre__iexact=nombre)
         if fisica:
-            qs = qs.filter(tipo='fisica')
-        encontradas = list(qs[:2])
+            consulta = consulta.filter(tipo='fisica')
+        retiradas = referencias.retiradas()
+        encontradas = list((consulta if retiradas is None else consulta.filter(~retiradas))[:2])
         if len(encontradas) > 1:
             return 'varias'
         if encontradas:
             return encontradas[0]
         p = self.a.pendientes['maquina'].get(v.clave(nombre))
-        return Pendiente('maquina', p['nombre']) if p and (not fisica or p['tipo'] == 'fisica') else None
+        if p and (not fisica or p['tipo'] == 'fisica'):
+            return Pendiente('maquina', p['nombre'])
+        if retiradas is None:
+            return None
+        encontradas = list(consulta.filter(retiradas)[:2])
+        delante = referencias.sin_retirada(nombre) if not encontradas else None
+        if delante:
+            encontradas = list(Maquina.objects.filter(retiradas, nombre__iexact=delante,
+                                                      **({'tipo': 'fisica'} if fisica else {}))[:2])
+        if len(encontradas) > 1:
+            self._varias_retiradas.add((v.clave(nombre), fisica))
+            return 'varias'
+        if encontradas:
+            self._retiradas.add(encontradas[0].pk)
+            return encontradas[0]
+        return None
 
     def maquina(self, l, campo, nombre, fisica=False):
+        """La máquina de esa columna de la fila (busca_maquina): la máquina, un Pendiente o None. Si no hay ninguna o hay
+        varias, None con el error de la fila; si está retirada, con su aviso (retirada())."""
         m = self.busca_maquina(nombre, fisica)
         if m == 'varias':
-            l.error(campo, f'hay varias máquinas que se llaman «{nombre}»')
+            if (v.clave(nombre), fisica) in self._varias_retiradas:
+                delante = referencias.sin_retirada(nombre) or nombre
+                l.error(campo, f'hay varias máquinas retiradas que se llaman «{delante}»: cámbiale el nombre a una en su '
+                               'ficha')
+            else:
+                l.error(campo, f'hay varias máquinas que se llaman «{nombre}»')
             return None
         if nombre and m is None:
             l.error(campo, f'no hay ninguna máquina{" física" if fisica else ""} que se llame «{nombre}»')
+        self.retirada(l, campo, nombre, m)
         return m
+
+    def retirada(self, l, campo, texto, maquina):
+        """Una máquina retirada se acepta, con el aviso «Columna: «x» está retirada.»: su software, sus IPs y sus
+        asignaciones son lo que tuvo, y lo exportado se vuelve a importar. No se avisa en importa_global (lo de antes
+        entra igual) ni en lo que ya está: en «Solo altas» no se toca y en «Altas y cambios», solo si esa columna cambia
+        (como ya_no_esta)."""
+        if not isinstance(maquina, Maquina) or maquina.pk not in self._retiradas or self.a.grande:
+            return
+        aviso = f'{l.titulo(campo)}: «{texto}» está retirada.'
+        if aviso not in l.r.avisos:
+            l.aviso(aviso)
+            l.avisos_de[aviso] = campo
+
+    def nombre_maquina(self, maquina):
+        """Cómo se escribe la máquina en una celda, como la exporta exportar.Valores.maquina (su nombre o, si está
+        retirada y otra en uso se llama igual, «Nombre (retirada)»); la que crea otra hoja, como la escribe esa."""
+        if isinstance(maquina, Pendiente):
+            return maquina.nombre
+        if not hasattr(self, '_valores'):
+            from .exportar import Valores
+            self._valores = Valores(None)
+        return self._valores.maquina(maquina)
 
     def aplicacion(self, nombre):
         a = Aplicacion.objects.filter(nombre__iexact=nombre).first()
@@ -994,17 +1115,23 @@ class Regla:
         p = self.a.pendientes['aplicacion'].get(v.clave(nombre))
         return Pendiente('aplicacion', p['nombre']) if p else None
 
-    def grupo(self, l, campo, escrito):
+    def grupo(self, nombre, l=None, campo=None):
         """El grupo de personas (un departamento) escrito en una celda, por su ruta («Informática / Sistemas», como lo
-        exporta) o por su nombre, que no se repite (personas.grupos.busca): el que hay o el que crea una hoja anterior
-        de este mismo fichero (Pendiente). None si la celda está vacía; si no hay ninguno o hay varios, None con el
-        error de la fila."""
+        exporta) o solo por su nombre, que no se repite en toda la base (personas.grupos.busca, la misma búsqueda que
+        la columna Grupos de Personas y que las plantillas automáticas): el que hay o el que crea una hoja anterior de
+        este mismo fichero (Pendiente; en importa_global ya está guardado). None si la celda está vacía, o si no hay
+        ninguno o hay varios: entonces, con l, con el error de la fila en su columna (campo), que dice por qué (la
+        «/» pegada, en qué ruta está ese nombre, las rutas de los que son)."""
+        if isinstance(nombre, Lector):          # como se llamaba antes: grupo(l, campo, escrito)
+            nombre, l, campo = campo, nombre, l
         try:
-            return grupos.busca(escrito, self.a.pendientes)
+            return grupos.busca(nombre, None if self.a.grande else self.a.pendientes)
         except grupos.NoEncontrado as e:
-            l.error(campo, f'{e} (Personas → Grupos de personas)')
+            if l is not None:
+                l.error(campo, f'{e}{referencias.DONDE_ESTAN_LOS_GRUPOS}')
         except grupos.Ambiguo as e:
-            l.error(campo, str(e))
+            if l is not None:
+                l.error(campo, str(e))
         return None
 
     def etiquetas(self, l):
@@ -1057,7 +1184,7 @@ class Regla:
         return f
 
     def proveedor(self, l, campo='proveedor'):
-        """El proveedor de la fila (espec. 35, «Ya resueltas»): el del inventario (sin mirar mayúsculas); si lo crea
+        """El proveedor de la fila («Ya resueltas»): el del inventario (sin mirar mayúsculas); si lo crea
         la hoja «Proveedores» de este mismo fichero (va antes), ProveedorNuevo sin aviso; si no existe, ProveedorNuevo
         con el aviso «Se creará el proveedor «X».» y el permiso de crear proveedores. None si la celda está vacía (o
         no cabe). Al guardar, crea_proveedor() da el de verdad."""
@@ -1139,20 +1266,119 @@ class Regla:
         raise NotImplementedError
 
 
+def _en_gb(texto):
+    """Lo que dice un Cambio de la memoria o el disco (en MB), en GB: «16384» -> «16»."""
+    return texto if texto == VACIO else texto_de(recursos.en_gb(int(texto)))
+
+
+# el sistema operativo de una máquina que crea la hoja «Sistemas operativos» del mismo fichero (ReglaMaquina)
+PENDIENTES['sistema_operativo'] = (SistemaOperativo, 'nombre', 'el sistema operativo')
+
+
+def perfil_de_acceso(regla, l, campo='perfil_de_acceso'):
+    """El perfil de acceso que nombra la celda, por su nombre (sin mayúsculas), o None. Los perfiles no van en
+    el Excel (sus claves no salen de la instalación: NO_SE_IMPORTA): uno que no existe es un error de la celda en una
+    hoja suelta; en una importación todo o nada (importa_global, sobrescribir, fusionar, el Excel entero de la web), un
+    aviso y la celda no cuenta (vacía en lo nuevo; en lo que ya está, no cambia), para que el libro de una instalación
+    se pueda cargar en otra con los perfiles aún sin crear. Lo usan la hoja «Máquinas» y la de los clústeres."""
+    from descubrimiento.models import PerfilAcceso
+    if l.vacia(campo) or campo in l.borrar:
+        return None
+    nombre = v.texto(l.fila.datos.get(campo))
+    if getattr(regla, '_perfiles', None) is None:
+        # leídos una vez por hoja, por su nombre sin mayúsculas (el más antiguo, si se repite)
+        regla._perfiles = {}
+        for p in PerfilAcceso.objects.order_by('pk'):
+            regla._perfiles.setdefault(p.nombre.lower(), p)
+    perfil = regla._perfiles.get(nombre.lower())
+    if perfil is not None:
+        return perfil
+    if getattr(regla.a, 'todo_o_nada', regla.a.grande):
+        l.aviso(f'{l.titulo(campo)}: no existe el perfil de acceso «{nombre}» (los perfiles no van en el Excel): se '
+                'deja vacío. Créalo en la web (Descubrimiento → Perfiles de acceso) y ponlo después.')
+    else:
+        l.error(campo, f'no existe el perfil de acceso «{nombre}»: créalo antes (Descubrimiento → Perfiles de '
+                       'acceso): sus claves no van en el Excel')
+    l.fila.datos[campo] = None
+    l.ignora(campo)
+    return None
+
+
+def macs_de(valor):
+    """Las MACs de una celda, separadas por comas (o punto y coma, o una por línea), normalizadas y sin repetir:
+    «02-AA-BB-CC-DD-01, 02:aa:bb:cc:dd:02» -> ['02:aa:bb:cc:dd:01', '02:aa:bb:cc:dd:02']."""
+    salida = []
+    for trozo in v.nombres(valor):
+        mac = v.mac(trozo)
+        if mac not in salida:
+            salida.append(mac)
+    return salida
+
+
+# lo que pone completa() en la IP principal de una máquina que ya está: ninguna («(borrar)»)
+SIN_PRINCIPAL = object()
+
+
 class ReglaMaquina(Regla):
+    """La hoja «Máquinas»: todas, con su categoría en una columna. Las hojas de antes, una por categoría («Portátil»,
+    plantillas.HojaAntigua), ponen la suya en todas sus filas, como lo fijo desde la lista de una categoría. Cada
+    fila se reconoce por su ID y, si no lo lleva, por su nombre (sin mayúsculas) entre las que no están retiradas: ni
+    la MAC, ni el nº de serie ni el de inventario dicen qué máquina es. «Alojada en» se busca aquí: en la
+    web, entre las físicas sin retirar de una categoría de tipo Servidor y las físicas de la misma hoja (se pone al
+    acabarla); en importa_global, también lo que ya estaba (una retirada, una virtual)."""
     modelo = Maquina
+    # la columna que solo se exporta (Maquina.SOLO_EXPORTACION) y que importa_global sí lee (_origen)
+    ORIGEN = 'Origen del alta'
+
+    def prepara(self, hoja):
+        """Los nombres de las físicas sin retirar de la hoja de una categoría de tipo Servidor (sin mayúsculas ni
+        tildes), que pueden alojar las virtuales de otras filas de la misma hoja, también de las de antes."""
+        self.fisicas_de_la_hoja = {}
+        # el tipo de cada categoría, por su nombre sin mayúsculas ni tildes (una consulta por hoja)
+        servidores = {v.clave(n) for n in CategoriaMaquina.objects.filter(tipo='servidor').values_list('nombre', flat=True)}
+        # el Origen del alta, que solo se exporta: importa_global lo lee de su columna y lo guarda tal cual
+        origen = v.clave(self.ORIGEN)
+        self.columna_origen = next((i for i, c in enumerate(hoja.cabeceras) if v.clave(c.replace('*', '')) == origen),
+                                   None)
+        for fila in hoja.filas:
+            d = fila.datos
+            nombre, tipo, estado = v.texto(d.get('nombre')), v.clave(v.texto(d.get('tipo'))), v.clave(v.texto(d.get('estado')))
+            fisica = tipo in (v.clave(TipoMaquina.FISICA), v.clave(TipoMaquina.FISICA.label)) or (
+                not tipo and v.vacio(d.get('host')))
+            servidor = v.clave(v.texto(d.get('categoria'))) in servidores
+            if nombre and fisica and servidor and estado not in (v.clave(EstadoMaquina.RETIRADA),
+                                                                 v.clave(EstadoMaquina.RETIRADA.label)):
+                self.fisicas_de_la_hoja.setdefault(v.clave(nombre), nombre)
+
+    def pon_fijos(self, hoja):
+        """Lo fijo de la lista filtrada desde la que se importa (Regla.pon_fijos) y, en una hoja de antes de una
+        categoría («Portátil»), su categoría en todas sus filas: en la celda vacía se pone (así también cambia la de
+        las que ya están, en «Altas y cambios»), y la que dice otra es un error de su fila."""
+        super().pon_fijos(hoja)
+        categoria = self.p.fijos.get('categoria')
+        if not categoria:
+            return
+        for fila in hoja.filas:
+            dice = '(borrar)' if 'categoria' in fila.borrar else v.texto(fila.datos.get('categoria'))
+            if dice and v.clave(dice) != v.clave(categoria):
+                self._fijos_mal.setdefault(fila.numero, []).append(
+                    f'{self.columnas["categoria"].titulo}: dice «{dice}», y la hoja «{hoja.titulo}» es de las máquinas '
+                    f'de la categoría «{categoria}»: déjala vacía o pon «{categoria}».')
+            else:
+                fila.datos['categoria'] = categoria
 
     def comprueba(self, l):
         p = self.p
         nombre = l('nombre')
         l.r.texto = nombre
         nombre_host = l('host')
-        tipo = p.fijos.get('tipo') or l('tipo', v.opcion, TipoMaquina.choices, 'virtual' if nombre_host else 'fisica')
-        # la plantilla de las máquinas sin categoría no la pone
-        categoria = self.del_catalogo(CategoriaMaquina, nombre__iexact=p.fijos['categoria']) if p.fijos else None
-        if p.fijos and categoria is None:
-            l.error(None, f'No existe la categoría «{p.fijos["categoria"]}» en el inventario '
-                          '(Catálogos → Categorías de máquina).')
+        tipo = l('tipo', v.opcion, TipoMaquina.choices, 'virtual' if nombre_host else 'fisica')
+        categoria, nombre_categoria = None, l('categoria')
+        if nombre_categoria:
+            # sin mayúsculas ni tildes, como no se repiten
+            categoria = self.del_catalogo(CategoriaMaquina, nombre__unaccent__iexact=nombre_categoria)
+            if categoria is None:
+                l.error('categoria', f'no existe la categoría «{nombre_categoria}» (Catálogos → Categorías de máquina)')
         cluster = None
         nombre_cluster = p.fijos.get('cluster') or l('cluster')
         if nombre_cluster:
@@ -1166,116 +1392,486 @@ class ReglaMaquina(Regla):
             if sede is None:
                 l.error('sede', f'no existe la sede «{nombre_sede}» (o está retirada)')
         modelo, _ = self.modelo_de_equipo(l)
-        # en la web solo se elige una física; lo que ya está alojado en una virtual, entra igual en importa_global, y su
-        # host puede ir en una hoja de después (sin categoría o de una que no es de servidores): se pone al acabar
-        if self.a.grande and nombre_host and self.busca_maquina(nombre_host) is None:
-            host = Pendiente('maquina', nombre_host)
-        else:
-            host = self.maquina(l, 'host', nombre_host, fisica=not self.a.grande)
-        if isinstance(host, Pendiente) and tipo != 'virtual':
+        so = self._sistema_operativo(l)
+        host = self._host(l, nombre_host, nombre)
+        if host is not None and tipo != 'virtual':
             l.error('host', 'solo una máquina virtual puede estar alojada en otra')
-        usuario = self.contacto(l, 'usuario')
-        mac, num_serie, num_inventario = l('mac', v.mac), l('num_serie'), l('num_inventario')
+        elif isinstance(host, Maquina):
+            # su clúster es el de su anfitrión (Maquina.save() lo copia)
+            if cluster is not None and cluster.pk != host.cluster_id and not self.a.grande:
+                l.aviso(f'{l.titulo("cluster")}: el de una virtual alojada es el de su anfitrión «{host}» ('
+                        + (f'«{host.cluster}»' if host.cluster_id else 'ninguno') + '): no se pone «'
+                        f'{cluster}».')
+            cluster = host.cluster
+        perfil = perfil_de_acceso(self, l)
+        # quién responde de ella: la persona (Regla.contacto, como en todas las columnas que nombran a una) y el
+        # departamento (personas.grupos.busca); lo que crea una hoja anterior del mismo libro, Pendiente
+        responsable = self.contacto(l, 'responsable')
+        departamento = self._departamento(l)
+        proveedor = self.proveedor(l)
+        macs, num_serie, num_inventario = l('macs', macs_de) or [], l('num_serie'), l('num_inventario')
+        vrf_ip = self._vrf_ip(l)
+        estado = l('estado', v.opcion, EstadoMaquina.choices, 'activa')
+        recursos_ = {campo: self._en_mb(l, campo, tipo) for campo in ('memoria_mb', 'disco_mb')}
         objeto = Maquina(
-            tipo=tipo, nombre=nombre, estado=l('estado', v.opcion, EstadoMaquina.choices, 'activa'), categoria=categoria,
-            descripcion=l('descripcion'), sistema_operativo=l('sistema_operativo'), cluster=cluster,
+            tipo=tipo, nombre=nombre, estado=estado, categoria=categoria,
+            fecha_baja=l('fecha_baja', v.fecha),
+            descripcion=l('descripcion'), sistema_operativo=so if isinstance(so, SistemaOperativo) else None,
+            responsable=responsable if isinstance(responsable, Contacto) else None,
+            departamento=departamento if isinstance(departamento, GrupoContactos) else None,
+            cluster=cluster,
             criticidad=l('criticidad', v.opcion, Maquina._meta.get_field('criticidad').choices, ''), sede=sede,
-            ubicacion=self.ubicacion(l), modelo=modelo if isinstance(modelo, Modelo) else None,
+            ubicacion=self._ubicacion(l, sede), modelo=modelo if isinstance(modelo, Modelo) else None,
             fecha_compra=l('fecha_compra', v.fecha), fin_garantia=l('fin_garantia', v.fecha),
             excluir_descubrimiento=bool(l('excluir_descubrimiento', v.si_no)),
-            num_serie=num_serie, num_inventario=num_inventario, ram_gb=l('ram_gb', v.entero), disco_gb=l('disco_gb', v.entero),
-            host=host if isinstance(host, Maquina) else None, vcpus=l('vcpus', v.decimal),
-            memoria_mb=l('memoria_mb', v.entero), disco_mb=l('disco_mb', v.entero), usuario_admin=l('usuario_admin'),
-            software=l('software'), almacenamiento=l('almacenamiento'),
-            credenciales_ok=bool(l('credenciales_ok', v.si_no)), origen_alta='importacion', comentarios=l('comentarios'))
+            num_serie=num_serie, num_inventario=num_inventario, imei=l('imei'), imei_2=l('imei_2'),
+            proveedor=proveedor if isinstance(proveedor, Proveedor) else None,
+            host=host if isinstance(host, Maquina) else None, cpu=l('cpu', v.decimal),
+            memoria_mb=recursos_['memoria_mb'][0], disco_mb=recursos_['disco_mb'][0],
+            usuario_admin=l('usuario_admin'), entrada_gestor=l('entrada_gestor'), almacenamiento=l('almacenamiento'),
+            perfil_de_acceso=perfil, origen_alta=self._origen(l), comentarios=l('comentarios'))
         acceso = l('acceso')
         etiquetas = self.etiquetas(l)
-        self.extras(l, objeto)
-        l.r.datos = {'objeto': objeto, 'modelo': modelo, 'host': host, 'usuario': usuario, 'mac': mac, 'ip': None,
-                     'etiquetas': etiquetas, 'acceso': acceso}
+        software = self._software(l)
+        # los campos personalizados: los generales y los de su categoría (si la que dice no existe, ya es un error)
+        self.extras(l, objeto, categoria, sin_categoria=bool(nombre_categoria) and categoria is None)
+        l.r.datos = {'objeto': objeto, 'modelo': modelo, 'host': host, 'responsable': responsable,
+                     'departamento': departamento, 'proveedor': proveedor, 'macs': macs, 'ip': None, 'vrf_ip': vrf_ip,
+                     'etiquetas': etiquetas, 'acceso': acceso, 'software': software,
+                     'avisos_mb': {campo: avisos for campo, (_, avisos) in recursos_.items()}}
+        if isinstance(so, Pendiente):
+            l.r.datos['sistema_operativo'] = so     # lo crea la hoja «Sistemas operativos» (cambios() y crea())
 
-        self.unico(l, 'maquina', nombre, 'la máquina')
-        self.unico(l, 'mac', mac, 'la MAC')
-        self.unico(l, 'serie-maquina', num_serie, 'el nº de serie')
+        retirada = estado == EstadoMaquina.RETIRADA
+        if not retirada:                # el nombre de una retirada se puede volver a usar
+            self.unico(l, 'maquina', nombre, 'la máquina')
+        for mac in macs:
+            self.unico(l, 'mac', mac, 'la MAC')
         self.unico(l, 'inventario-maquina', num_inventario, 'el nº de inventario')
-        if self.existe(l, *(self._ya_esta(nombre, mac, num_serie, num_inventario) or (None, ''))):
+        if self.existe(l, *(self._por_el_nombre(l, nombre, retirada) or (None, ''))):
             return None
+        for avisos in l.r.datos['avisos_mb'].values():     # en una que ya está, solo si cambia (cambios())
+            for aviso in avisos:
+                l.aviso(aviso)
         if acceso and not acceso.lower().startswith(('http://', 'https://')):
             l.aviso(f'«{acceso}» no empieza por http:// ni https://: se guarda como un acceso «Otro».')
         self.no_retirada(l, objeto.ubicacion)
-        mac_suelta = MAC.objects.filter(direccion=mac).first() if mac else None
-        if mac_suelta is not None:
-            l.aviso(f'La MAC {mac_suelta} ya estaba registrada sin equipo: se le asigna.')
-        ip = self.ip_de_equipo(l, l('ip', v.ip))
-        if mac:
-            self.permiso(l, 'maquinas.change_mac' if mac_suelta else 'maquinas.add_mac', 'añadir MACs')
+        sueltas = self._macs_que_no_son_de_otra(l, macs)
+        ip = None if 'vrf_ip' in l.con_error else self.ip_de_equipo(l, l('ip', v.ip), vrf=vrf_ip)
+        if len(sueltas) < len(macs):
+            self.permiso(l, 'maquinas.add_mac', 'añadir MACs')
+        if sueltas:
+            self.permiso(l, 'maquinas.change_mac', 'añadir MACs')
         if ip is not None:
             self.permiso(l, 'red.change_direccionip' if isinstance(ip, DireccionIP) else 'red.add_direccionip',
                          'añadir IPs')
-        if usuario:
-            self.permiso(l, 'personas.add_asignacion', 'asignar usuarios a las máquinas')
         if acceso:
             # la URL se guarda como un acceso: pide su propio permiso, como en la web («Uso diario» no lo tiene)
             self.permiso(l, 'maquinas.add_acceso', f'añadir accesos («{l.titulo("acceso")}»)')
-        l.valida(objeto, excluir=['host'] if isinstance(host, Pendiente) else [])
+        if software:
+            self.permiso(l, 'aplicaciones.add_softwareinstalado', 'añadir software a las máquinas')
+        l.valida(objeto, excluir=[campo for campo, valor in (('host', host), ('sistema_operativo', so),
+                                                             ('responsable', responsable), ('departamento', departamento))
+                                  if isinstance(valor, Pendiente)])
         l.r.datos['ip'] = ip
+        if tipo == TipoMaquina.FISICA and categoria is not None and categoria.tipo == 'servidor' and not retirada:
+            # puede alojar las virtuales de las hojas de después de este libro (_host)
+            self._servidores_del_libro().add(v.clave(nombre))
         return 'maquina', nombre, tipo
 
+    def _servidores_del_libro(self):
+        """Los nombres (v.clave) de las físicas sin retirar de una categoría de tipo Servidor que dan de alta las hojas
+        de máquinas de este libro ya revisadas (también las de antes, una por categoría)."""
+        if not hasattr(self.a, 'servidores_del_libro'):
+            self.a.servidores_del_libro = set()
+        return self.a.servidores_del_libro
+
+    def extras(self, l, objeto, categoria=None, sin_categoria=False):
+        """Los campos personalizados de la fila (Regla.extras): los generales y los de su categoría
+        (Maquina.CAMPOS_DE_TIPO). Uno de su categoría que es obligatorio, si falta, solo en las filas nuevas (en una que
+        ya está, vacía es «no cambia»); un valor en uno de otra categoría es un error de su celda, salvo en
+        importa_global, donde todo entra tal cual (es lo que la base ya tenía). Si la categoría que dice la fila no
+        existe (ya es un error), no se sabe cuáles son: se leen todos."""
+        todos = self.personalizados
+        if self.a.grande or sin_categoria:
+            return super().extras(l, objeto)
+        categoria_id = getattr(categoria, 'pk', None)
+        suyos = [c for c in todos if not c.categoria_id or c.categoria_id == categoria_id]
+        que = Maquina._meta.get_field('categoria').verbose_name
+        for c in todos:
+            if c not in suyos and not v.vacio(l.fila.datos.get(c.nombre_campo)):
+                l.error(c.nombre_campo, f'solo es de los de {que} «{c.categoria.nombre}»')
+            elif (c in suyos and c.categoria_id and c.obligatorio and c.tipo != 'si_no'
+                  and v.vacio(l.fila.datos.get(c.nombre_campo))):
+                l.falta(c.nombre_campo)
+        self.__dict__['personalizados'] = suyos
+        try:
+            super().extras(l, objeto)
+        finally:
+            self.__dict__['personalizados'] = todos
+
+    def _macs_que_no_son_de_otra(self, l, macs, maquina=None):
+        """Las MACs de la fila que ya estaban registradas sin máquina (se le asignan, con aviso). La de otra máquina
+        es un error de la fila: la MAC no dice qué máquina es, y se mueve desde su ficha o desde la lista de MACs."""
+        sueltas = []
+        for registrada in MAC.objects.filter(direccion__in=macs).select_related('maquina').order_by('direccion'):
+            if registrada.maquina_id and registrada.maquina_id != getattr(maquina, 'pk', None):
+                l.error('macs', f'la MAC {registrada} ya es de {registrada.maquina}: muévela desde su ficha o desde la '
+                                'lista de MACs')
+            elif not registrada.maquina_id:
+                sueltas.append(registrada)
+                l.aviso(f'La MAC {registrada} ya estaba registrada sin equipo: se le asigna.')
+        return sueltas
+
+    def _vrf_ip(self, l):
+        """El VRF de la IP principal de la fila (la columna solo sale con «Usa VRF»; vacía, la tabla global)."""
+        nombre = l('vrf_ip')
+        if not nombre:
+            return None
+        vrf = self.del_catalogo(VRF, nombre__iexact=nombre)
+        if vrf is None:
+            l.error('vrf_ip', f'no existe el VRF «{nombre}» (Red → VRF)')
+        elif l.vacia('ip'):
+            l.aviso(f'{l.titulo("vrf_ip")}: va con la IP principal, y la fila no la trae: no cambia nada.')
+        return vrf
+
+    def _origen(self, l):
+        """Cómo entró en el inventario: en la web, Importación (la columna «Origen del alta» solo se exporta); en
+        importa_global (y al sobrescribir), lo que dice esa columna, tal cual, para que no se pierda de dónde salió
+        cada máquina (vacía, Importación; lo que no es ninguno, Importación con aviso)."""
+        i = getattr(self, 'columna_origen', None)
+        if not self.a.grande or i is None:
+            return OrigenAlta.IMPORTACION
+        valores = l.fila.valores
+        escrito = valores[i] if i < len(valores) else None
+        try:
+            return v.opcion(escrito, OrigenAlta.choices, OrigenAlta.IMPORTACION)
+        except v.Invalido as e:
+            l.aviso(f'{self.ORIGEN}: {e}; se guarda Importación.')
+            return OrigenAlta.IMPORTACION
+
+    def _departamento(self, l):
+        """El departamento de la fila, un grupo de personas por su ruta («Informática / Sistemas», como se exporta) o
+        por su nombre, que no se repite (personas.grupos.busca, la misma búsqueda que Regla.grupo): el que hay o, en la
+        web, el que crea la hoja de los grupos de este mismo fichero (Pendiente; importa_global guarda cada hoja antes de
+        la siguiente). Si no hay ninguno o hay varios, None con el error de la celda."""
+        try:
+            return grupos.busca(l('departamento'), None if self.a.grande else self.a.pendientes)
+        except grupos.NoEncontrado as e:
+            l.error('departamento', f'{e} (Personas → Grupos de personas)')
+        except grupos.Ambiguo as e:
+            l.error('departamento', str(e))
+        return None
+
+    def _ubicacion(self, l, sede):
+        """La ubicación de la fila por su ruta: dentro de la sede de la fila o, si es de otra o la fila no la dice,
+        «Sede · ruta» (ubicaciones.rutas, como la de una persona: ubicacion_de_la_persona). Se busca primero entre las
+        que se ofrecen para lo nuevo (un «CPD» repetido en una sede retirada no es «varias») y, si no está, también
+        entre las retiradas: la fila de una que ya está sigue siendo «ya está»; en una fila nueva, la regla la rechaza
+        después (no_retirada). Si no hay una, None con el error de la celda. Cada texto se busca una vez por hoja."""
+        escrita = l('ubicacion')
+        if not escrita:
+            return None
+        if not hasattr(self, '_ubicaciones'):
+            self._ubicaciones = {}
+        k = (v.clave(escrita), getattr(sede, 'pk', None))
+        if k not in self._ubicaciones:
+            try:
+                try:
+                    self._ubicaciones[k] = (ubicacion_de_la_persona(escrita, sede), None)
+                except rutas.NoEncontrada:
+                    self._ubicaciones[k] = (ubicacion_de_la_persona(escrita, sede, todas=True), None)
+            except (rutas.NoEncontrada, rutas.Ambigua) as e:
+                self._ubicaciones[k] = (None, str(e))
+        ubicacion, error = self._ubicaciones[k]
+        if error:
+            l.error('ubicacion', error)
+        return ubicacion
+
+    def _sistema_operativo(self, l):
+        """El sistema operativo de la fila, del catálogo: el que se llama así o tiene ese texto entre sus «Textos que lo
+        identifican», sin mayúsculas, tildes ni signos (maquinas.catalogo.sistema_operativo con exacto); Pendiente si lo
+        crea la hoja «Sistemas operativos» de este fichero (va antes). Si no está, es un error: no se crea de pasada,
+        porque su familia es obligatoria. El catálogo se lee una vez por hoja."""
+        texto = l('sistema_operativo')
+        if not texto:
+            return None
+        if not hasattr(self, '_sistemas'):
+            self._sistemas = catalogo_maquinas.Sistemas()
+            self._sistemas_del_libro = catalogo_maquinas.Sistemas(self.nuevas('maquinas.SistemaOperativo'))
+        so = catalogo_maquinas.sistema_operativo(texto, exacto=True, catalogo=self._sistemas)
+        if so is not None:
+            return so
+        del_libro = self._sistemas_del_libro.busca(texto, exacto=True)
+        if del_libro is not None:
+            return Pendiente('sistema_operativo', del_libro.nombre)
+        l.error('sistema_operativo', f'no existe el sistema operativo «{texto}»: créalo en Catálogos → Sistemas '
+                                     'operativos o añade ese texto a uno')
+        return None
+
+    def _software(self, l):
+        """El software de la fila, del catálogo: los que dice la celda, separados por comas y escritos como se ven en
+        la web («Tomcat 9.0.85»: su nombre y su versión) o solo por su nombre si no hay otro que se llame igual (un
+        nombre con comas también vale: se prueba primero lo más largo). Tienen que estar en el catálogo: el que no
+        está, o el que puede ser varios (dos versiones del mismo nombre), es un error de la celda, con las opciones. No
+        se crea de pasada (con el nombre y la versión juntos no se sabe dónde acaba uno): lo crea la hoja «Software
+        instalado» o el catálogo, que van después de las máquinas. El catálogo se lee una vez por hoja."""
+        texto = l('software')
+        if not texto:
+            return []
+        if not hasattr(self, '_catalogo_software'):
+            self._catalogo_software, self._software_por_nombre = {}, {}
+            for s in Software.objects.order_by('nombre', 'version'):
+                self._catalogo_software.setdefault(v.clave(str(s)), []).append(s)
+                self._software_por_nombre.setdefault(v.clave(s.nombre), []).append(s)
+
+        def busca(escrito):
+            return self._catalogo_software.get(v.clave(escrito)) or self._software_por_nombre.get(v.clave(escrito))
+
+        def opcion(s):
+            return f'«{s.nombre}» versión «{s.version}»' if s.version else f'«{s.nombre}» sin versión'
+
+        trozos = [t.strip() for t in texto.split(',')]
+        salida, i = {}, 0
+        while i < len(trozos):
+            if not trozos[i]:
+                i += 1
+                continue
+            j = next((j for j in range(len(trozos), i, -1) if busca(', '.join(trozos[i:j]))), None)
+            if j is None:
+                l.error('software', f'no está en el catálogo el software «{trozos[i]}» (créalo en Aplicaciones → '
+                                    'Software, o ponlo en la hoja «Software instalado», que lo crea)')
+                i += 1
+                continue
+            escrito, encontrados = ', '.join(trozos[i:j]), busca(', '.join(trozos[i:j]))
+            if len(encontrados) > 1:
+                l.error('software', f'«{escrito}» es más de un software del catálogo: '
+                                    f'{", ".join(opcion(s) for s in encontrados)}; escribe el que es, con su versión')
+            else:
+                salida.setdefault(encontrados[0].pk, encontrados[0])
+            i = j
+        return list(salida.values())
+
+    def _en_mb(self, l, campo, tipo):
+        """La memoria o el disco de la fila: la celda en GB (con decimales), en MB (× 1024, redondeando al MB), con
+        los avisos si no da un número exacto o es improbable, que comprueba() da en una nueva y cambios() en
+        una que ya está si cambia: (MB, [avisos]). Si la hoja trae la columna en dos unidades (las
+        de antes: «RAM (GB)» y «Memoria (MB)») y dicen cosas distintas, vale la del campo de su tipo, como al pasar a
+        una sola forma: en GB en las físicas y en MB en las virtuales, con aviso."""
+        distintas = l.fila.distintas.get(campo) if campo not in l.con_error else None
+        if distintas:
+            leidas = []             # (cabecera, lo que dice, en GB, si estaba en MB)
+            for cabecera, valor, en_mb in distintas:
+                try:
+                    leidas.append((cabecera, valor, v.decimal(valor), en_mb))
+                except v.Invalido:
+                    leidas.append((cabecera, valor, None, en_mb))
+            if all(x[2] is not None for x in leidas) and leidas[0][2] != leidas[1][2]:
+                virtual = tipo == TipoMaquina.VIRTUAL
+                elegida = next((x for x in leidas if x[3] == virtual), leidas[0])
+                otra = next(x for x in leidas if x is not elegida)
+                l.fila.datos[campo] = elegida[1]
+                l.aviso(f'{l.titulo(campo)}: «{elegida[0]}» y «{otra[0]}» dicen cosas distintas; se queda «{elegida[0]}», '
+                        f'la de una máquina {"virtual" if virtual else "física"}.')
+        gb = l(campo, v.decimal)
+        if gb is None:
+            return None, []
+        if gb * recursos.MB_POR_GB > recursos.MAX_MB:
+            l.error(campo, 'es un número demasiado grande')
+            return None, []
+        mb = recursos.a_mb(gb)
+        return mb, [f'{l.titulo(campo)}: {aviso}' for aviso in recursos.avisos(campo, gb, mb)]
+
+    def _host(self, l, nombre, suyo):
+        """La máquina en la que está alojada la de la fila («Alojada en»), por su nombre (sin mayúsculas), o Pendiente
+        si la crea otra fila de este fichero (se pone al acabar la hoja: crea()). En la web, solo una física sin
+        retirar de una categoría de tipo Servidor, o una física de esta hoja o de una anterior; en importa_global
+        (grande), también lo que ya estaba alojado en una retirada o en una virtual (primero, la que no está retirada;
+        «Nombre (retirada)», como la escribe la exportación cuando hace falta)."""
+        if not nombre:
+            return None
+        k = v.clave(nombre)
+        if self.a.grande:
+            escrito = re.sub(r'\s*\(retirada\)\s*$', '', nombre, flags=re.IGNORECASE).strip()
+            retirada = escrito != nombre.strip()
+            # primero, la que no está retirada (con «(retirada)», la retirada)
+            orden = models.Case(models.When(Maquina.RETIRADOS, then=0 if retirada else 1), default=1 if retirada else 0)
+            hay = Maquina.objects.filter(nombre__iexact=escrito).order_by(orden, 'pk').first()
+            if hay is not None:
+                return hay
+            if v.clave(escrito) == v.clave(suyo or ''):
+                l.error('host', 'una máquina no puede estar alojada en sí misma')
+                return None
+            # el host puede ir más abajo en la hoja: se pone al acabarla (crea())
+            return Pendiente('maquina', escrito)
+        servidor = self.del_catalogo(Maquina, 1, ~Maquina.RETIRADOS, tipo=TipoMaquina.FISICA,
+                                     categoria__tipo='servidor', nombre__iexact=nombre)
+        if servidor is not None:
+            return servidor
+        otra = self.del_catalogo(Maquina, 1, ~Maquina.RETIRADOS, nombre__iexact=nombre)
+        if otra is not None:
+            # la que ya está (su fila de esta hoja la cambia, no la crea): no es donde se puede alojar una virtual
+            l.error('host', f'«{otra}» no es un equipo físico de una categoría de tipo Servidor: solo en uno de esos se '
+                            'puede alojar una máquina virtual')
+            return None
+        de_la_hoja = getattr(self, 'fisicas_de_la_hoja', {}).get(k)
+        if de_la_hoja and k != v.clave(suyo or ''):
+            return Pendiente('maquina', de_la_hoja)
+        apuntada = self.a.pendientes['maquina'].get(k)
+        if apuntada and apuntada['tipo'] == TipoMaquina.FISICA and k in self._servidores_del_libro():
+            return Pendiente('maquina', apuntada['nombre'])
+        l.error('host', f'no hay ningún equipo físico (sin retirar, de una categoría de tipo Servidor) que se llame '
+                        f'«{nombre}», ni en esta hoja')
+        return None
+
     def cambios(self, l, existente, datos):
-        """Los campos de la máquina, como en todas. La MAC solo añade (Columna.solo_anade): una que no tiene se le
-        añade (completa()) y nunca se le quita ninguna; si es de otra máquina, es un error (se mueve desde su ficha o
-        la lista de MACs). Lo demás que va a otras tablas (su IP, su usuario, su acceso) no se cambia al importar: si
-        dice otra cosa que lo que tiene, se avisa."""
+        """Los campos de la máquina, como en todas (también el responsable y el departamento). Las MACs, el acceso y el
+        software solo añaden (Columna.solo_anade): lo que no tiene se le añade (completa()) y nunca se le quita nada;
+        una MAC de otra máquina es un error (se mueve desde su ficha o la lista de MACs). La IP principal:
+        la de la columna pasa a ser la principal (registrada sin máquina, se le asigna; suya, se marca; nueva, se crea;
+        de otra máquina, error); «(borrar)» la deja sin principal, y la IP sigue siendo suya."""
+        from dataclasses import replace
         salida = super().cambios(l, existente, datos)
+        # la memoria y el disco se guardan en MB y se leen en GB, como la columna
+        salida = [replace(c, antes=_en_gb(c.antes), despues=_en_gb(c.despues)) if c.campo in ('memoria_mb', 'disco_mb')
+                  else c for c in salida]
+        for c in salida:            # lo que avisa de su valor (no es exacto, es improbable), solo si cambia
+            for aviso in datos.get('avisos_mb', {}).get(c.campo, ()):
+                l.aviso(aviso)
+        self._anade_software(l, datos, salida)
         con_valor = [campo for campo in l.con_valor() if campo not in l.con_error]
-        if 'mac' in con_valor and 'mac' not in l.borrar and not self._ya_lo_tiene(l, existente, 'mac'):
-            salida += self._anade_mac(l, existente, datos, list(existente.macs.all()))
-        otras = [l.titulo(campo) for campo in ('ip', 'usuario', 'acceso')
-                 if campo in con_valor and not self._ya_lo_tiene(l, existente, campo)]
-        if otras:
-            l.aviso(f'{", ".join(otras)}: lo que ya está no se cambia con esta columna (cámbialo en su ficha).')
+        if 'macs' in con_valor and 'macs' not in l.borrar:
+            suyas = list(existente.macs.all())
+            ya = {m.direccion for m in suyas}
+            nuevas = [m for m in datos['macs'] if m not in ya]
+            if nuevas:
+                salida += self._anade_macs(l, existente, datos, [m.direccion for m in suyas], nuevas)
+        if 'acceso' in con_valor and 'acceso' not in l.borrar and not self._ya_lo_tiene(l, existente, 'acceso'):
+            salida += self._anade_acceso(l, datos, [a.direccion for a in existente.accesos.all()])
+        if 'ip' in con_valor and 'vrf_ip' not in l.con_error:
+            salida += self._ip_principal(l, existente, datos)
         return [] if l.r.errores else salida
 
-    def _anade_mac(self, l, maquina, datos, suyas):
-        """La MAC de la fila, para añadirla a la máquina (que ya tiene `suyas`): [Cambio] y datos['anade_mac']."""
-        mac = datos['mac']
-        registrada = MAC.objects.filter(direccion=mac).select_related('maquina').first()
-        if registrada is not None and registrada.maquina_id and registrada.maquina_id != maquina.pk:
-            l.error('mac', f'la MAC {registrada} ya es de {registrada.maquina}: muévela desde su ficha o desde la lista '
-                           'de MACs')
+    def _ip_principal(self, l, maquina, datos):
+        """La IP principal que pone la fila en una máquina que ya está: [Cambio] y datos['principal'] (lo pone
+        completa(): la IP, la dirección de una nueva o SIN_PRINCIPAL), o [] si ya es esa."""
+        antes = str(maquina.ip_principal.direccion.ip) if maquina.ip_principal_id else VACIO
+        titulo = l.titulo('ip')
+        if 'ip' in l.borrar:
+            if not maquina.ip_principal_id:
+                return []
+            datos['principal'] = SIN_PRINCIPAL
+            return [Cambio('ip', titulo, antes, VACIO)]
+        ip, vrf = v.ip(l.fila.datos.get('ip')), datos.get('vrf_ip')
+        registrada = (DireccionIP.objects.filter(direccion__host_es=str(ip.ip), vrf=vrf)
+                      .select_related('maquina').first())
+        if registrada is not None and registrada.pk == maquina.ip_principal_id:
             return []
-        if maquina.pk:
-            self.permiso(l, 'maquinas.change_mac' if registrada else 'maquinas.add_mac', 'añadir MACs')
-        datos['anade_mac'] = mac
+        if registrada is not None and registrada.maquina_id and registrada.maquina_id != maquina.pk:
+            l.error('ip', f'la IP {ip.ip} ya es de {registrada.maquina}')
+            return []
+        self.unico(l, f'ip-{vrf.pk if vrf else 0}', str(ip.ip), 'la IP')
+        if registrada is None:
+            self.permiso(l, 'red.add_direccionip', 'añadir IPs')
+        else:
+            self.permiso(l, 'red.change_direccionip', 'cambiar IPs')
+            if not registrada.maquina_id:
+                l.aviso(f'La IP {ip.ip} ya estaba registrada sin equipo (estado {registrada.get_estado_display()}): se '
+                        'le asigna.')
+        datos['principal'] = registrada if registrada is not None else ip
+        return [Cambio('ip', titulo, antes, str(ip.ip))]
+
+    def _anade_macs(self, l, maquina, datos, suyas, nuevas):
+        """Las MACs de la fila que la máquina (que ya tiene `suyas`) no tiene, para añadírselas: [Cambio] y
+        datos['anade_macs']. La de otra máquina es un error."""
+        sueltas = self._macs_que_no_son_de_otra(l, nuevas, maquina if maquina.pk else None)
+        if 'macs' in l.con_error:
+            return []
+        if maquina.pk or sueltas:
+            if len(sueltas) < len(nuevas):
+                self.permiso(l, 'maquinas.add_mac', 'añadir MACs')
+            if sueltas:
+                self.permiso(l, 'maquinas.change_mac', 'añadir MACs')
+        datos['anade_macs'] = nuevas
         antes = [str(m).upper() for m in suyas]
-        return [Cambio('mac', l.titulo('mac'), texto_de(antes), texto_de([*antes, str(mac).upper()]))]
+        return [Cambio('macs', l.titulo('macs'), texto_de(antes), texto_de([*antes, *(str(m).upper() for m in nuevas)]))]
+
+    def _anade_acceso(self, l, datos, suyos):
+        """El acceso de la fila, para añadirlo a la máquina (que ya tiene `suyos`): [Cambio] y datos['anade_acceso']."""
+        self.permiso(l, 'maquinas.add_acceso', f'añadir accesos («{l.titulo("acceso")}»)')
+        datos['anade_acceso'] = datos['acceso']
+        return [Cambio('acceso', l.titulo('acceso'), texto_de(suyos), texto_de([*suyos, datos['acceso']]))]
+
+    def _anade_software(self, l, datos, salida):
+        """El software que la fila añade a la máquina (el motor lo deja en datos['anade'], como lo que añade un varios
+        a varios «solo añade»): lo pone completa(), con origen Importación, y no hace guardar la fila otra vez si es lo
+        único que cambia. Pide su permiso."""
+        nuevos = datos.get('anade', {}).pop('software', None)
+        if not nuevos:
+            return
+        datos['anade_software'] = nuevos
+        if 'guardar' in datos:
+            datos['guardar'] = any(c.campo != 'software' for c in salida)
+        self.permiso(l, 'aplicaciones.add_softwareinstalado', 'añadir software a las máquinas')
 
     def rellena(self, l, antes):
-        """Como en todas, y la MAC (solo añade): la de esta fila, si no es la que pone la de la hoja anterior, se le
-        añade. Lo demás que va a otras tablas (la IP, el usuario, el acceso) no se completa desde otra hoja: se avisa."""
+        """Como en todas, y lo que solo añade (las MACs, el acceso y el software): lo de esta fila que no pone la de la
+        hoja anterior se le añade. La IP principal, si aquella no la pone (completa() la pone si la máquina aún no
+        tiene ninguna); si pone otra, se avisa: no se cambia."""
         salida = super().rellena(l, antes)
         if l.r.errores:
             return []
         d, suyos = l.r.datos, antes.datos
-        if d.get('mac') and d['mac'] != suyos.get('mac') and 'mac' not in l.con_error:
-            salida += self._anade_mac(l, Maquina(), d, [suyos['mac']] if suyos.get('mac') else [])
+        if 'macs' not in l.con_error:
+            nuevas = [m for m in d.get('macs') or () if m not in (suyos.get('macs') or ())]
+            if nuevas:
+                salida += self._anade_macs(l, Maquina(), d, list(suyos.get('macs') or ()), nuevas)
+        if d.get('acceso') and 'acceso' not in l.con_error and not lo_mismo(d['acceso'], suyos.get('acceso')):
+            salida += self._anade_acceso(l, d, [suyos['acceso']] if suyos.get('acceso') else [])
+        self._anade_software(l, d, salida)
 
         def escrito(valor):         # la IP, como se escribe (una registrada sin equipo o una nueva)
             if isinstance(valor, DireccionIP):
                 return str(valor.direccion.ip)
             return str(valor.ip) if hasattr(valor, 'ip') else valor
-        otras = [l.titulo(campo) for campo in ('ip', 'usuario', 'acceso')
-                 if campo in l.r.dice and campo not in l.con_error
-                 and not lo_mismo(escrito(d.get(campo)), escrito(suyos.get(campo)))]
-        if otras:
-            l.aviso(f'{", ".join(otras)}: no se completa desde otra hoja (ponlo en la fila que la crea, la de la hoja '
-                    f'«{antes.hoja}»).')
+        if 'ip' in l.r.dice and 'ip' not in l.con_error and d.get('ip') is not None:
+            if suyos.get('ip') is None:
+                d['principal_si_no_tiene'] = d['ip']
+                salida.append(Cambio('ip', l.titulo('ip'), VACIO, escrito(d['ip'])))
+            elif not lo_mismo(escrito(d['ip']), escrito(suyos['ip'])):
+                l.aviso(f'{l.titulo("ip")}: no se cambia desde otra hoja (la pone la fila que la crea, la de la hoja '
+                        f'«{antes.hoja}»).')
         return [] if l.r.errores else salida
 
     def completa(self, maquina, datos):
-        """Lo que la fila solo añade a la máquina (el motor la llama al guardarla): su MAC, si no la tiene."""
-        mac = datos.get('anade_mac')
-        if not mac or maquina.macs.filter(direccion=mac).exists():
+        """Lo que la fila solo añade a la máquina (el motor la llama al guardarla): sus MACs, su acceso y su software,
+        si no los tiene (el software, con origen Importación, desde hoy), y su IP principal: la que pone una fila que ya
+        está (o ninguna, con «(borrar)») y la de una fila «Completa», si la máquina aún no tiene ninguna."""
+        for s in datos.get('anade_software') or ():
+            SoftwareInstalado.objects.get_or_create(maquina=maquina, software=s,
+                                                    defaults={'origen': OrigenSoftware.IMPORTACION})
+        for mac in datos.get('anade_macs') or ():
+            self._asigna_mac(maquina, mac)
+        acceso = datos.get('anade_acceso')
+        if acceso and not maquina.accesos.filter(direccion=acceso).exists():
+            web = acceso.lower().startswith(('http://', 'https://'))
+            nuevo = Acceso(maquina=maquina, tipo=TipoAcceso.WEB if web else TipoAcceso.OTRO, direccion=acceso)
+            nuevo.full_clean()
+            nuevo.save()
+        principal = datos.get('principal')
+        if principal is None and datos.get('principal_si_no_tiene') is not None:
+            if not Maquina.objects.filter(pk=maquina.pk, ip_principal__isnull=False).exists():
+                principal = datos['principal_si_no_tiene']
+        if principal is SIN_PRINCIPAL:
+            maquina.ip_principal = None
+            maquina.save(update_fields=['ip_principal', 'modificado'])
+        elif principal is not None:
+            self._pon_principal(maquina, principal, datos.get('vrf_ip'))
+
+    @staticmethod
+    def _asigna_mac(maquina, mac):
+        """La MAC, de la máquina: la que ya estaba registrada sin equipo se le asigna; si no estaba, se crea."""
+        if maquina.macs.filter(direccion=mac).exists():
             return
         registrada = MAC.objects.filter(direccion=mac).first() or MAC(direccion=mac)
         if registrada.maquina_id and registrada.maquina_id != maquina.pk:
@@ -1284,60 +1880,104 @@ class ReglaMaquina(Regla):
         registrada.full_clean()
         registrada.save()
 
+    @staticmethod
+    def _pon_principal(maquina, ip, vrf=None):
+        """La IP principal de la máquina: la registrada (vuelta a leer: puede haber cambiado al importar) o una nueva
+        (la dirección, en ese VRF). La que es de otra máquina no se le quita."""
+        if isinstance(ip, DireccionIP):
+            ip = DireccionIP.objects.filter(pk=ip.pk).first() or ip
+        else:
+            ip = (DireccionIP.objects.filter(direccion__host_es=str(ip.ip), vrf=vrf).first()
+                  or DireccionIP(direccion=ip, vrf=vrf))
+        if ip.maquina_id and ip.maquina_id != maquina.pk:
+            raise ValidationError(f'La IP {ip.direccion.ip} ya es de {ip.maquina}.')
+        if ip.maquina_id != maquina.pk:
+            ip.maquina = maquina
+            ip.full_clean()
+            ip.save()
+        maquina.ip_principal = ip
+        maquina.save(update_fields=['ip_principal', 'modificado'])
+
     def _ya_lo_tiene(self, l, maquina, campo):
         """¿La máquina ya tiene lo que dice esa columna (lo que sale al exportarla)?"""
         if campo in l.borrar:
             return False
         d = l.r.datos
-        if campo == 'mac':
-            return maquina.macs.filter(direccion=d['mac']).exists()
+        if campo == 'macs':
+            return not set(d['macs']) - {m.direccion for m in maquina.macs.all()}
         if campo == 'ip':
             try:
                 ip = v.ip(l.fila.datos.get('ip'))
             except v.Invalido:
                 return False
-            return bool(maquina.ip_principal_id) and maquina.ip_principal.direccion.ip == ip.ip
-        if campo == 'usuario':
-            return isinstance(d['usuario'], Contacto) and maquina.asignaciones.filter(contacto=d['usuario']).exists()
+            return (bool(maquina.ip_principal_id) and maquina.ip_principal.direccion.ip == ip.ip
+                    and maquina.ip_principal.vrf_id == getattr(d.get('vrf_ip'), 'pk', None))
         return maquina.accesos.filter(direccion=d['acceso']).exists()
 
-    def _ya_esta(self, nombre, mac, num_serie, num_inventario):
-        if mac:
-            m = MAC.objects.filter(direccion=mac, maquina__isnull=False).select_related('maquina').first()
-            if m is not None:
-                return m.maquina, 'la misma MAC'
-        for campo, valor, por in (('num_serie', num_serie, 'el mismo nº de serie'),
-                                  ('num_inventario', num_inventario, 'el mismo nº de inventario'),
-                                  ('nombre', nombre, 'el mismo nombre')):
-            if valor:
-                m = Maquina.objects.filter(**{f'{campo}__iexact': valor}).first()
-                if m is not None:
-                    return m, por
-        return None
+    def _por_el_nombre(self, l, nombre, retirada):
+        """(máquina, por) de la que ya se llama como la fila (sin mayúsculas), o None. El nombre no se repite entre
+        las que no están retiradas: es esa. Si solo se llaman así retiradas, la fila que dice Retirada es
+        la retirada (si son varias, no se sabe cuál: hace falta su ID); la que no, una nueva (el nombre de una retirada
+        se puede volver a usar), con aviso. En importa_global, lo que ha creado él mismo solo cuenta entre las que no
+        están retiradas: dos retiradas, o una retirada y otra que no, pueden llamarse igual."""
+        if not nombre:
+            return None
+        creadas = self.a.creados if self.a.grande else {}
+        mismas = [m for m in Maquina.objects.filter(nombre__iexact=nombre).order_by('pk')
+                  if not ((m._meta.label, m.pk) in creadas and (retirada or m.estado == EstadoMaquina.RETIRADA))]
+        sin_retirar = [m for m in mismas if m.estado != EstadoMaquina.RETIRADA]
+        if sin_retirar:
+            return sin_retirar[0], 'el mismo nombre'
+        if not mismas or l.por_id is not None:      # con su ID, es la del ID (existe())
+            return None
+        if not retirada:
+            l.aviso(f'Ya hay una máquina retirada que se llama «{mismas[0]}»: se da de alta otra (el nombre de una '
+                    'retirada se puede volver a usar).')
+            return None
+        if len(mismas) > 1:
+            l.error('nombre', f'hay {len(mismas)} máquinas retiradas que se llaman así: para saber cuál es, la fila '
+                              'tiene que llevar su ID (el de una exportación)')
+            return None
+        return mismas[0], 'el mismo nombre (retirada)'
 
     def crea(self, d):
         objeto = d['objeto']
         objeto.modelo = crea_nuevo(d['modelo']) if d['modelo'] else None
-        nombre_host = d['host'].nombre if self.a.grande and isinstance(d['host'], Pendiente) else None
+        if d.get('sistema_operativo') is not None:
+            objeto.sistema_operativo = real(d['sistema_operativo'])
+        objeto.responsable, objeto.departamento = real(d['responsable']), real(d['departamento'])
+        objeto.proveedor = crea_proveedor(d['proveedor'])
+        nombre_host = d['host'].nombre if isinstance(d['host'], Pendiente) else None
         if nombre_host:
+            grande = self.a.grande
+
             def alojada():
-                # importa_global: el host que va en una hoja de después, al acabar todas (proceso.Analisis)
-                host = Maquina.objects.filter(nombre__iexact=nombre_host).first()
+                # el host que va más abajo en la hoja (o en una de después, en importa_global), al acabarla
+                # (proceso._crea): primero, la que no está retirada
+                host = (Maquina.objects.filter(nombre__iexact=nombre_host)
+                        .order_by(models.Case(models.When(Maquina.RETIRADOS, then=1), default=0), 'pk').first())
                 if host is None:
                     raise ValidationError(f'{self.columnas["host"].titulo}: no hay ninguna máquina que se llame '
-                                          f'«{nombre_host}».')
-                Maquina.objects.filter(pk=objeto.pk).update(host=host)
+                                          f'«{nombre_host}» (si venía en este mismo fichero, mira su fila).')
+                if host.pk == objeto.pk:
+                    raise ValidationError(f'{self.columnas["host"].titulo}: una máquina no puede estar alojada en sí '
+                                          'misma.')
+                if not grande and (host.tipo != TipoMaquina.FISICA or host.estado == EstadoMaquina.RETIRADA
+                                   or host.categoria is None or host.categoria.tipo != 'servidor'):
+                    raise ValidationError(f'{self.columnas["host"].titulo}: «{host}» no es un equipo físico sin retirar '
+                                          'de una categoría de tipo Servidor: solo en uno de esos se puede alojar una '
+                                          'máquina virtual.')
+                # con el clúster de su anfitrión, como al guardarla (Maquina.save)
+                Maquina.objects.filter(pk=objeto.pk).update(host=host, cluster=host.cluster_id)
             self.al_final.append(alojada)
         objeto.host = None if nombre_host else real(d['host'])
         objeto.full_clean()
         objeto.save()
         objeto.etiquetas.set(d['etiquetas'])
-        if d['mac']:
-            mac = MAC.objects.filter(direccion=d['mac']).first() or MAC(direccion=d['mac'])
-            mac.maquina = objeto
-            mac.save()
+        for mac in d['macs']:
+            self._asigna_mac(objeto, mac)
         if d['ip'] is not None:
-            ip = d['ip'] if isinstance(d['ip'], DireccionIP) else DireccionIP(direccion=d['ip'])
+            ip = d['ip'] if isinstance(d['ip'], DireccionIP) else DireccionIP(direccion=d['ip'], vrf=d.get('vrf_ip'))
             ip.maquina = objeto
             ip.full_clean()
             ip.save()
@@ -1346,51 +1986,186 @@ class ReglaMaquina(Regla):
         if d.get('acceso'):
             web = d['acceso'].lower().startswith(('http://', 'https://'))
             Acceso.objects.create(maquina=objeto, tipo=TipoAcceso.WEB if web else TipoAcceso.OTRO, direccion=d['acceso'])
-        if d['usuario']:
-            rol = RolContacto.objects.get_or_create(nombre=ROL_USUARIO)[0]
-            Asignacion.objects.create(contacto=real(d['usuario']), maquina=objeto, rol=rol, prioridad='principal')
+        for s in d.get('software') or ():
+            SoftwareInstalado.objects.get_or_create(maquina=objeto, software=s,
+                                                    defaults={'origen': OrigenSoftware.IMPORTACION})
         return objeto
 
 
 class ReglaPeriferico(Regla):
+    """La hoja «Periféricos» (una para todos, con su tipo en la columna Tipo) y las de antes, una por tipo
+    («Monitores»: plantillas.HojaAntigua), que ponen su tipo en todas sus filas. Cada fila se reconoce por su ID, por
+    su nº de inventario o, si no lo trae (o no está), por su nº de serie entre los que no tienen nº de inventario
+    (como perifericos.busqueda). La ubicación va por su ruta dentro de la sede de la columna Sede, que no se guarda.
+    Los campos personalizados de un tipo, solo en los de ese tipo (extras). El responsable (la columna
+    «Usuario» de antes) se busca como toda persona de una plantilla (Regla.contacto), el departamento por su ruta o su
+    nombre, la máquina a la que está conectado por su nombre (Regla.maquina) y el proveedor se crea si falta
+    (Regla.proveedor). El nº de inventario no puede ser el de una máquina (Periferico.clean) ni el de una fila de una
+    hoja de máquinas del mismo fichero (no_es_de_una_maquina). Las pulgadas, la resolución y las conexiones son campos
+    personalizados (perifericos.pantalla)."""
     modelo = Periferico
 
     def comprueba(self, l):
         modelo, texto = self.modelo_de_equipo(l)
         num_inventario, num_serie = l('num_inventario'), l('num_serie')
         l.r.texto = ' · '.join(x for x in (texto, num_inventario or num_serie) if x)
-        usuario = self.contacto(l, 'usuario')
+        tipo = self.tipo(l)
+        # quién lo tiene: las personas, los grupos y las máquinas que crea una hoja anterior de este mismo fichero
+        # llegan como Pendiente (se buscan al crear, con real()); el proveedor que no existe, como ProveedorNuevo
+        responsable = self.contacto(l, 'responsable')
+        departamento = self.departamento(l)
+        conectado_a = self.maquina(l, 'conectado_a', l('conectado_a'))
+        proveedor = self.proveedor(l)
         objeto = Periferico(
-            tipo=self.p.fijos['tipo'], modelo=modelo if isinstance(modelo, Modelo) else None,
+            tipo=tipo, modelo=modelo if isinstance(modelo, Modelo) else None,
             num_inventario=num_inventario, num_serie=num_serie,
-            estado=l('estado', v.opcion, EstadoPeriferico.choices, 'en_uso'), conexiones=l('conexiones', v.nombres) or [],
-            pulgadas=l('pulgadas', v.decimal), resolucion=l('resolucion'),
-            usuario=usuario if isinstance(usuario, Contacto) else None, ubicacion=self.ubicacion(l),
-            fecha_compra=l('fecha_compra', v.fecha), fin_garantia=l('fin_garantia', v.fecha), comentarios=l('comentarios'))
+            estado=l('estado', v.opcion, EstadoPeriferico.choices, 'en_uso'), fecha_baja=l('fecha_baja', v.fecha),
+            responsable=responsable if isinstance(responsable, Contacto) else None,
+            departamento=departamento if isinstance(departamento, GrupoContactos) else None,
+            conectado_a=conectado_a if isinstance(conectado_a, Maquina) else None, ubicacion=self.donde(l),
+            proveedor=proveedor if isinstance(proveedor, Proveedor) else None,
+            fecha_compra=l('fecha_compra', v.fecha), fin_garantia=l('fin_garantia', v.fecha),
+            ultima_verificacion=l('ultima_verificacion', v.fecha), comentarios=l('comentarios'))
         etiquetas = self.etiquetas(l)
-        self.extras(l, objeto)
-        l.r.datos = {'objeto': objeto, 'modelo': modelo, 'usuario': usuario, 'etiquetas': etiquetas}
-        self.unico(l, 'serie-periferico', num_serie, 'el nº de serie')
+        existente, por, otro = self._ya_esta(num_inventario, num_serie)
+        # los campos de su tipo: el de la fila o, si no lo dice (la hoja no lo trae o la celda va vacía), el que ya tiene
+        ya = l.por_id or existente
+        self.extras(l, objeto, tipo.pk if tipo is not None and (ya is None or not l.vacia('tipo'))
+                    else getattr(ya, 'tipo_id', None))
+        l.r.datos = {'objeto': objeto, 'modelo': modelo, 'responsable': responsable, 'departamento': departamento,
+                     'conectado_a': conectado_a, 'proveedor': proveedor, 'etiquetas': etiquetas}
         self.unico(l, 'inventario-periferico', num_inventario, 'el nº de inventario')
-        existente, por = None, ''
-        for campo, valor, como in (('num_serie', num_serie, 'el mismo nº de serie'),
-                                   ('num_inventario', num_inventario, 'el mismo nº de inventario')):
-            existente = Periferico.objects.filter(**{f'{campo}__iexact': valor}).first() if valor else None
-            if existente is not None:
-                por = como
-                break
+        self.no_es_de_una_maquina(l, num_inventario)
+        # el nº de serie solo dice cuál es en los que no tienen nº de inventario: solo se repite entre ellos
+        self.unico(l, 'serie-periferico', '' if num_inventario else num_serie, 'el nº de serie')
         if self.existe(l, existente, por):
             return None
+        if otro is not None:
+            l.aviso(f'El nº de serie «{num_serie}» es también el de «{otro}» (nº de inventario {otro.num_inventario}): '
+                    'se da de alta como otro periférico.')
         self.no_retirada(l, objeto.ubicacion)
         if not num_serie and not num_inventario:
             l.aviso('Sin nº de serie ni de inventario (ni ID): no se puede saber si ya está en el inventario.')
-        l.valida(objeto, excluir=['usuario'] if isinstance(usuario, Pendiente) else [])
+        l.valida(objeto, excluir=[campo for campo, valor in (('responsable', responsable), ('departamento', departamento),
+                                                             ('conectado_a', conectado_a))
+                                  if isinstance(valor, Pendiente)] + ([] if tipo else ['tipo']))
         return None
+
+    def _ya_esta(self, num_inventario, num_serie):
+        """(periférico, por qué, otro): el que tiene el nº de inventario de la fila o, si no lo trae o no está, el que
+        tiene su nº de serie y no tiene nº de inventario (otro: el que tiene ese nº de serie con un nº de inventario,
+        que no es este). En importa_global, con nº de inventario solo por él: cada fila es la que es en la base de la
+        que viene, y el nº de serie se repite en los que tienen nº de inventario."""
+        if num_inventario:
+            p = Periferico.objects.filter(num_inventario__iexact=num_inventario).first()
+            if p is not None:
+                return p, 'el mismo nº de inventario', None
+            if self.a.grande:
+                return None, '', None
+        if not num_serie:
+            return None, '', None
+        p = Periferico.objects.filter(num_serie__iexact=num_serie, num_inventario='').first()
+        if p is not None:
+            return p, 'el mismo nº de serie', None
+        return None, '', Periferico.objects.filter(num_serie__iexact=num_serie).exclude(num_inventario='').first()
+
+    def no_es_de_una_maquina(self, l, num_inventario):
+        """El nº de inventario es único también frente a las máquinas: el de una del inventario lo
+        dice Periferico.clean (l.valida); aquí, el de una fila de una hoja de máquinas de este mismo fichero (la clave
+        que deja ReglaMaquina en vistos)."""
+        donde = self.a.vistos.get(('inventario-maquina', v.clave(num_inventario))) if num_inventario else None
+        if donde:
+            l.error('num_inventario', f'es el de la máquina de la {donde}')
+
+    def departamento(self, l):
+        """El grupo de personas (departamento) de la fila, por su ruta o por su nombre (personas.grupos.busca, la misma
+        búsqueda que Regla.grupo); el que crea la hoja «Grupos de personas» de este mismo fichero, como Pendiente
+        (importa_global ya lo ha creado). Si no hay ninguno o hay varios, None con el error de la celda."""
+        try:
+            return grupos.busca(l('departamento'), None if self.a.grande else self.a.pendientes)
+        except grupos.NoEncontrado as e:
+            l.error('departamento', f'{e} (Personas → Grupos de personas)')
+        except grupos.Ambiguo as e:
+            l.error('departamento', str(e))
+        return None
+
+    def tipo(self, l):
+        """El tipo de la fila, del catálogo por su nombre, sin tildes ni mayúsculas (también la clave de antes,
+        «camara»): el que pone la hoja (la de antes «Monitores», HojaAntigua) o, si no pone ninguno, el de su celda Tipo.
+        Si la celda dice otro que la hoja, o no existe, es un error de la celda."""
+        fijo = self.p.fijos.get('tipo')
+        escrito = v.texto(l.fila.datos.get('tipo')) if fijo else l('tipo')
+        if fijo and escrito and v.clave(escrito) != v.clave(fijo):
+            l.error('tipo', f'dice «{escrito}» y la hoja «{l.r.hoja}» es la de los de tipo «{fijo}»: déjala vacía o pon '
+                            f'«{fijo}»')
+            return None
+        nombre = fijo or escrito
+        if not nombre:
+            return None
+        tipo = self.del_catalogo(TipoPeriferico, nombre__unaccent__iexact=nombre)
+        if tipo is None:
+            l.error('tipo', f'no existe el tipo de periférico «{nombre}» (Catálogos → Tipos de periférico)')
+        return tipo
+
+    def donde(self, l):
+        """La ubicación de la fila, por su ruta dentro de la sede de la columna Sede, que no se guarda (la de un
+        periférico es la de su ubicación) o, sin ella, «Sede · ruta» (ubicaciones.rutas). La sede, sin las retiradas
+        (en importa_global, todas); la ubicación, primero entre las que no están retiradas y, si no está, entre todas:
+        lo que ya está en una retirada sigue siendo «ya está», y en una fila nueva es un error (no_retirada)."""
+        nombre_sede, escrita = l('sede'), l('ubicacion')
+        sede = None
+        if nombre_sede:
+            sede = self.del_catalogo(Sede, 1, *([] if self.a.grande else [~Sede.RETIRADOS]), nombre__iexact=nombre_sede)
+            if sede is None:
+                l.error('sede', f'no existe la sede «{nombre_sede}» (o está retirada)')
+        if not escrita:
+            if nombre_sede:
+                l.aviso('La sede sola no se guarda: es auxiliar de la ubicación.')
+            return None
+        consultas = [Ubicacion.objects.all()] if self.a.grande else [Ubicacion.objects.filter(~Ubicacion.RETIRADOS),
+                                                                      Ubicacion.objects.all()]
+        primero = None
+        for consulta in consultas:
+            try:
+                return rutas.busca(escrita, sede, consulta)
+            except rutas.Ambigua as e:
+                l.error('ubicacion', str(e))
+                return None
+            except rutas.NoEncontrada as e:
+                primero = primero or e
+        l.error('ubicacion', str(primero))
+        return None
+
+    def extras(self, l, objeto, tipo_id=None):
+        """Los campos personalizados de la fila (Regla.extras) con los de su tipo (Periferico.CAMPOS_DE_TIPO;
+        tipo_id: el de la fila). Se guardan los generales y los de su tipo; uno de su tipo que es obligatorio, si
+        falta, solo en las filas nuevas (en una que ya está, vacía es «no cambia»). Un valor en uno de otro
+        tipo es un error de su celda, salvo en importa_global: allí todo entra tal cual (es lo que la base ya
+        tenía)."""
+        todos = self.personalizados
+        if self.a.grande or tipo_id is None:      # sin tipo (la fila ya da error por él), no se sabe cuáles son
+            return super().extras(l, objeto)
+        suyos = [c for c in todos if not c.tipo_periferico_id or c.tipo_periferico_id == tipo_id]
+        que = Periferico._meta.get_field('tipo').verbose_name
+        for c in todos:
+            if c not in suyos and not v.vacio(l.fila.datos.get(c.nombre_campo)):
+                l.error(c.nombre_campo, f'solo es de los de {que} «{c.tipo_periferico.nombre}»')
+            elif (c in suyos and c.tipo_periferico_id and c.obligatorio and c.tipo != 'si_no'
+                  and v.vacio(l.fila.datos.get(c.nombre_campo))):
+                l.falta(c.nombre_campo)
+        self.__dict__['personalizados'] = suyos
+        try:
+            super().extras(l, objeto)
+        finally:
+            self.__dict__['personalizados'] = todos
 
     def crea(self, d):
         objeto = d['objeto']
         objeto.modelo = crea_nuevo(d['modelo']) if d['modelo'] else None
-        objeto.usuario = real(d['usuario'])
+        objeto.responsable = real(d['responsable'])
+        objeto.departamento = real(d['departamento'])
+        objeto.conectado_a = real(d['conectado_a'])
+        objeto.proveedor = crea_proveedor(d['proveedor'])
         objeto.full_clean()
         objeto.save()
         objeto.etiquetas.set(d['etiquetas'])
@@ -1540,7 +2315,7 @@ class ReglaAplicacion(Regla):
     def usada_por(self, l):
         """Los grupos de personas de «Usada por», por su ruta o por su nombre (Regla.grupo): los que ya hay o los que
         crea una hoja anterior de este mismo fichero (Pendiente)."""
-        return [g for g in (self.grupo(l, 'usada_por', escrito) for escrito in l('usada_por', v.nombres) or [])
+        return [g for g in (self.grupo(escrito, l, 'usada_por') for escrito in l('usada_por', v.nombres) or [])
                 if g is not None]
 
     def comprueba(self, l):
@@ -1595,9 +2370,11 @@ class ReglaAplicacion(Regla):
         salida = super().cambios(l, existente, datos)
         if l.r.errores or 'cambiado' not in datos or 'despliegues' not in l.con_valor() or 'despliegues' in l.con_error:
             return salida
-        antes = sorted({d.maquina.nombre for d in existente.despliegues.select_related('maquina')}, key=v.clave)
-        ya = {v.clave(n) for n in antes}
-        nuevas = [m.nombre for m in datos.get('despliegues', ()) if v.clave(m.nombre) not in ya]
+        suyas = [d.maquina for d in existente.despliegues.select_related('maquina')]
+        antes = sorted({self.nombre_maquina(m) for m in suyas}, key=v.clave)
+        # por cuál es (una retirada y otra en uso se llaman igual), no por su nombre
+        ya = {_cual(m) for m in suyas}
+        nuevas = list(dict.fromkeys(self.nombre_maquina(m) for m in datos.get('despliegues', ()) if _cual(m) not in ya))
         if nuevas:
             salida.append(Cambio('despliegues', l.titulo('despliegues'), texto_de(antes), texto_de([*antes, *nuevas])))
         return salida
@@ -1659,13 +2436,13 @@ class ReglaAplicacion(Regla):
         que la aplicación aún no está, ni la pone una fila de la hoja «Despliegues» de este mismo fichero (esa lo crea
         con su entorno y su función). Nunca quita ninguno. Devuelve los que crea."""
         ya = set(existente.despliegues.values_list('maquina_id', flat=True))
-        de_la_hoja = {v.clave(f.datos['maquina'].nombre) for h in self.a.hojas
+        de_la_hoja = {_cual(f.datos['maquina']) for h in self.a.hojas
                       if h.plantilla.modelo == 'aplicaciones.Despliegue' for f in h.filas
                       if f.estado == 'nueva' and v.clave(f.datos['aplicacion'].nombre) == v.clave(existente.nombre)}
         creados = []
         for servidor in datos.get('despliegues', ()):
             maquina = real(servidor)
-            if maquina.pk in ya or v.clave(maquina.nombre) in de_la_hoja:
+            if maquina.pk in ya or _cual(servidor) in de_la_hoja:
                 continue
             despliegue = Despliegue(aplicacion=existente, maquina=maquina, entorno=Entorno.PRODUCCION)
             despliegue.full_clean()
@@ -1675,11 +2452,18 @@ class ReglaAplicacion(Regla):
         return creados
 
 
+def _cual(maquina):
+    """Cómo se compara una máquina de una fila con otra: la del inventario, por cuál es (una retirada y otra en uso
+    pueden llamarse igual); la que crea otra hoja de este mismo fichero (Pendiente), por su nombre."""
+    return ('nombre', v.clave(maquina.nombre)) if isinstance(maquina, Pendiente) else ('id', maquina.pk)
+
+
 def _destino(x):
     """('contacto' o 'maquina', la persona o máquina) de algo a lo que se asigna una licencia: la de verdad o la que
-    crea otra hoja de este mismo fichero (Pendiente)."""
-    tipo = x.tipo if isinstance(x, Pendiente) else 'contacto' if isinstance(x, Contacto) else 'maquina'
-    return tipo, x
+    crea otra hoja de este mismo fichero (Pendiente; una persona, por su login, su código o su correo)."""
+    if isinstance(x, Pendiente):
+        return ('contacto' if PENDIENTES[x.tipo][0] is Contacto else 'maquina'), x
+    return ('contacto' if isinstance(x, Contacto) else 'maquina'), x
 
 
 class ReglaLicencia(Regla):
@@ -1691,7 +2475,7 @@ class ReglaLicencia(Regla):
 
     def departamento(self, l):
         """El grupo de personas responsable, por su ruta o por su nombre (Regla.grupo)."""
-        return self.grupo(l, 'departamento', l('departamento'))
+        return self.grupo(l('departamento'), l, 'departamento')
 
     def para_la_aplicacion(self, l):
         nombre = l('para_la_aplicacion')
@@ -1702,17 +2486,22 @@ class ReglaLicencia(Regla):
 
     def asignadas(self, l):
         """(personas, máquinas) de «Asignada a personas» y «Asignada a máquinas»: las que hay o las que crean otras hojas
-        de este mismo fichero (Pendiente), cada una una vez."""
+        de este mismo fichero (Pendiente), cada una una vez. Cada persona, como en todas las columnas que nombran a una
+        (Regla.busca_persona); uno que es de varias personas es un error que las nombra, y uno que no es de ninguna
+        persona, pero sí el nombre de una máquina, un error que dice que va en «Asignada a máquinas»."""
         personas, maquinas = [], []
         for nombre in l('asignada_a_personas', v.nombres) or []:
-            persona = self.busca_contacto(nombre)
-            if persona is None:
+            persona, error = self._persona(nombre)
+            if persona is not None:
+                self.ya_no_esta(l, 'asignada_a_personas', nombre, persona)
+                personas += [] if persona in personas else [persona]
+            elif isinstance(error, busqueda.Ambigua):
+                l.error('asignada_a_personas', str(error))
+            else:
                 # el nombre de una máquina: su columna es la de al lado
                 es_maquina = self.busca_maquina(nombre) is not None
-                l.error('asignada_a_personas', f'no hay ninguna persona con el login «{nombre}»' + (
+                l.error('asignada_a_personas', str(error) + (
                     ' (es el nombre de una máquina: va en «Asignada a máquinas»)' if es_maquina else ''))
-            elif persona not in personas:
-                personas.append(persona)
         for nombre in l('asignada_a_maquinas', v.nombres) or []:
             maquina = self.maquina(l, 'asignada_a_maquinas', nombre)
             if maquina is not None and maquina not in maquinas:
@@ -1771,7 +2560,7 @@ class ReglaLicencia(Regla):
             return salida
         vigentes = list(existente.asignaciones.vigentes().select_related('contacto', 'maquina'))
         nombre = lambda x: texto_de(x) if isinstance(x, Pendiente) else (     # noqa: E731
-            x.login or x.nombre if isinstance(x, Contacto) else x.nombre)
+            referencias.texto_persona(x) if isinstance(x, Contacto) else self.nombre_maquina(x))
         anadidas = 0
         for campo, tipo in (('asignada_a_personas', 'contacto'), ('asignada_a_maquinas', 'maquina')):
             suyas = [getattr(a, tipo) for a in vigentes if getattr(a, f'{tipo}_id')]
@@ -1808,8 +2597,9 @@ class ReglaLicencia(Regla):
 
     def de_la_hoja_de_asignaciones(self, licencia):
         """Las personas y máquinas a las que una fila nueva y vigente de la hoja «Asignaciones de licencias» de este
-        mismo fichero da esa licencia: {(tipo, pk)} de las que ya hay y {(tipo, nombre sin mayúsculas)} de las que crean
-        otras hojas (Pendiente)."""
+        mismo fichero da esa licencia: {(tipo, pk)}. Se mira al crear (completa()), cuando ya está creado lo que crean
+        las hojas de antes: lo de otras hojas (Pendiente) es lo que han creado, aunque cada hoja nombre a la persona de
+        otra forma (por su login o por su código); lo que no se ha creado (su fila falló) no cuenta."""
         salida = set()
         for h in self.a.hojas:
             if h.plantilla.modelo != 'licencias.AsignacionLicencia':
@@ -1826,7 +2616,10 @@ class ReglaLicencia(Regla):
                 destino = f.datos.get('contacto') or f.datos.get('maquina')
                 if suya and destino is not None:
                     tipo, x = _destino(destino)
-                    salida.add((tipo, v.clave(x.nombre)) if isinstance(x, Pendiente) else (tipo, x.pk))
+                    try:
+                        salida.add((tipo, real(x).pk))
+                    except ValidationError:
+                        pass
         return salida
 
     def completa(self, existente, datos):
@@ -1839,8 +2632,7 @@ class ReglaLicencia(Regla):
         creadas, destinos = [], [*datos.get('asignada_a_personas', ()), *datos.get('asignada_a_maquinas', ())]
         for tipo, destino in map(_destino, destinos):
             destino = real(destino)
-            nombre = destino.login or destino.nombre if tipo == 'contacto' else destino.nombre
-            if (tipo, destino.pk) in ya or {(tipo, destino.pk), (tipo, v.clave(nombre))} & de_la_hoja:
+            if (tipo, destino.pk) in ya or (tipo, destino.pk) in de_la_hoja:
                 continue
             asignacion = AsignacionLicencia(licencia=existente, **{tipo: destino})
             asignacion.full_clean()
@@ -2149,8 +2941,7 @@ class ReglaIP(Regla):
 
     def gana_a_su_hoja(self, l, ip, maquina):
         """Principal = Sí en una fila nueva. Si otra fila de esta hoja ya la marca para la misma máquina, gana la
-        primera (aviso). Si la máquina se crea en este fichero y su fila le pone otra IP, gana esta hoja (aviso,
-        espec. 1). Devuelve si hay que quitarle a la máquina la principal que le ponga su hoja."""
+        primera (aviso). Si la máquina se crea en este fichero y su fila le pone otra IP, gana esta hoja (aviso). Devuelve si hay que quitarle a la máquina la principal que le ponga su hoja."""
         nombre = maquina.nombre
         k = ('principal', v.clave(nombre))
         if k in self.a.vistos:
@@ -2530,11 +3321,11 @@ class ReglaResultadoEscaneo(Regla):
                 if f.estado != 'nueva' or d.get('objeto') is None:
                     continue
                 if h.plantilla.modelo == 'maquinas.Maquina':
-                    if d.get('mac'):
-                        self.macs_del_libro[d['mac']] = d['objeto'].nombre
+                    for mac in d.get('macs') or ():         # la hoja «Máquinas» trae varias
+                        self.macs_del_libro[mac] = d['objeto'].nombre
                     if d.get('ip') is not None:
                         ip = d['ip'].direccion if isinstance(d['ip'], DireccionIP) else d['ip']
-                        self.ips_del_libro[None, str(ip.ip)] = d['objeto'].nombre
+                        self.ips_del_libro[getattr(d.get('vrf_ip'), 'pk', None), str(ip.ip)] = d['objeto'].nombre
                 elif h.plantilla.modelo == 'red.DireccionIP' and d['objeto'].direccion is not None:
                     o, maquina = d['objeto'], d.get('maquina')
                     self.ips_del_libro[o.vrf_id, str(o.direccion.ip)] = (
@@ -3058,7 +3849,10 @@ class ReglaAsignacionLicencia(ConLicencias, Regla):
         # lo que se busca al crear (LicenciaNueva, Pendiente), también si la fila ya está
         l.r.datos = {'objeto': objeto, 'licencia': licencia, 'contacto': contacto, 'maquina': maquina}
         campo, destino = ('contacto', contacto) if persona else ('maquina', maquina)
-        self.unico(l, 'asignacion-licencia', ' | '.join((texto, campo, persona or nombre_maquina, str(desde))),
+        # la persona, como la escribe la exportación: la misma en dos filas aunque una la nombre por su login y otra
+        # por su código
+        quien = referencias.texto_persona(contacto) if isinstance(contacto, Contacto) else persona or nombre_maquina
+        self.unico(l, 'asignacion-licencia', ' | '.join((texto, campo, quien, str(desde))),
                    'la asignación (licencia, persona o máquina y Desde)')
         existente = None
         if isinstance(licencia, Licencia) and isinstance(destino, (Contacto, Maquina)) and not (persona and nombre_maquina):

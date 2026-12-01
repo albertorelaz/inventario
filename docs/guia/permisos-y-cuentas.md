@@ -23,7 +23,9 @@ La instalación crea dos grupos (y los pone al día en cada actualización, con 
 |---|---|---|---|
 | Ver todo el inventario, exportar y el registro de cambios | Sí | Sí | Sí |
 | Máquinas, MACs y direcciones IP: añadir, cambiar y borrar | — | Sí | Sí |
-| Personas, departamentos y asignaciones a máquinas | — | Sí | Sí |
+| Personas y departamentos (grupos de personas) | — | Sí | Sí |
+| [Préstamos](prestamos.md) de máquinas y periféricos a las personas: prestar, cambiar, devolver y borrar | — | Sí | Sí |
+| [Líneas móviles](lineas-moviles.md): añadir, cambiar y borrar (un operador nuevo es un proveedor: lo da de alta la administración) | — | Sí | Sí |
 | Aplicaciones y sus despliegues, el software instalado en cada máquina, licencias y sus asignaciones, certificados y periféricos | — | Sí | Sí |
 | Puertos de red de cada equipo (switch, router, firewall...) y los enlaces (cables) entre equipos | — | Sí | Sí |
 | Marcar avisos y conflictos del escáner como revisados | — | Sí | Sí |
@@ -33,9 +35,13 @@ La instalación crea dos grupos (y los pone al día en cada actualización, con 
 | MACs vistas en los puertos de los switches (las rellenan el SNMP y las plantillas) | — | — | Sí |
 | Perfiles de acceso (cómo se lee cada equipo por SNMP): añadir, cambiar, borrar y probar | — | — | Sí |
 | Segmentos, rangos y VRF | — | — | Sí |
-| Catálogos: categorías de máquina, fabricantes, proveedores, modelos, clústeres, sedes, ubicaciones, etiquetas y roles | — | — | Sí |
+| Fabricantes y modelos de equipo: añadirlos (los que crean de pasada la hoja de máquinas y «Dar de alta» un equipo descubierto) | — | Sí | Sí |
+| Catálogos: categorías de máquina, fabricantes y modelos (cambiarlos y borrarlos), sistemas operativos, proveedores, clústeres, sedes, ubicaciones, etiquetas y roles | — | — | Sí |
 | Campos personalizados y Ajustes | — | — | Sí |
 | Cuentas de usuario | — | — | Sí |
+
+«Liberar sus licencias» de una persona que se va (en su ficha) lo puede quien puede cambiar las asignaciones de
+licencias y ver personas: «Uso diario» y los superusuarios.
 
 El aviso del software sin soporte del fabricante en la ficha de una máquina (el que lleva más tiempo sin soporte,
 primero) solo sale a quien puede ver el catálogo del software: los dos grupos y los superusuarios.
@@ -45,15 +51,19 @@ escriben (ver [SNMP](snmp.md#perfiles-de-acceso)).
 
 **Importar** lo puede hacer quien puede dar de alta algo del inventario (no hace falta la marca «Es staff»), y cada
 fila comprueba los permisos de quien importa: dar de alta lo nuevo y cambiar lo que cambia (en «Altas y cambios»).
-Alguien de «Uso diario» puede importar máquinas, pero no segmentos, y le da error una fila que crearía un fabricante
-o un proveedor nuevos, un acceso (lo que se escribe en «URL de la aplicación» o «URL de gestión») o un software que
-no está en el catálogo (en la plantilla del software de cada máquina). «Solo lectura» no importa nada.
+Alguien de «Uso diario» puede importar máquinas, pero no segmentos, y le da error una fila que crearía un proveedor
+nuevo, un acceso (lo que se escribe en «URL de la aplicación» o «URL de gestión») o un software que no está en el
+catálogo (en la plantilla del software de cada máquina); un fabricante o un modelo nuevos sí los crea. «Solo lectura»
+no importa nada.
 
 Los grupos se pueden cambiar en Administración → Usuarios y permisos → Grupos, o crear otros, pero cada actualización
 vuelve a dejar «Solo lectura» y «Uso diario» como están aquí. Si quieres otra combinación, crea un grupo con otro
 nombre.
 
 ## Crear una cuenta
+
+Con LDAP, las cuentas de la red no se crean a mano: se crean solas la primera vez que la persona entra, con los grupos
+que da la red (ver [Entrar con LDAP](#entrar-con-ldap)). Lo de abajo es para las cuentas locales.
 
 Administración → Usuarios y permisos → Usuarios → Añadir usuario:
 
@@ -67,8 +77,8 @@ Administración → Usuarios y permisos → Usuarios → Añadir usuario:
      nada). Para importar no hace falta: basta con poder dar de alta lo que se importa.
    - **Es superusuario**: puede hacerlo todo, también crear cuentas y cambiar los Ajustes. Dásela a pocas personas.
 
-Cada persona cambia su contraseña en el menú de su nombre, arriba a la derecha: **Cambiar mi contraseña**. La sesión
-dura 12 horas.
+Cada persona cambia su contraseña en el menú de su nombre, arriba a la derecha: **Cambiar mi contraseña**. Las cuentas
+de la red la cambian en la red. La sesión dura 12 horas.
 
 ### La cuenta de cada persona
 
@@ -78,6 +88,15 @@ el login, y al crear la cuenta o cambiarle el usuario. Si hay dos cuentas cuyo u
 enlaza ninguna. Solo la cambia a mano quien puede cambiar cuentas (los superusuarios): a los demás no les sale en el
 formulario, pero la ven en la ficha. Si la quitas a mano, no se vuelve a enlazar sola mientras no cambien el login ni
 el usuario.
+
+Con LDAP es igual: la cuenta que se crea en la primera entrada lleva como usuario el de la red, y se enlaza con la
+persona que tiene ese login. En cada entrada, LDAP pone al día el nombre y el correo de la cuenta, no los de la persona.
+
+## Entrar con LDAP
+
+Si la organización tiene un Directorio Activo o un OpenLDAP, cada persona puede entrar con su usuario y su contraseña
+de la red, y sus grupos de permisos salen de los grupos de la red. Las cuentas locales siguen entrando, y los
+superusuarios son siempre locales. Cómo se activa y cómo conviven las dos: [Entrar con LDAP](ldap.md).
 
 ## Quién ve qué en el menú
 

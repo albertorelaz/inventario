@@ -837,7 +837,8 @@ class EscaneoDePuertos(TestCase):
             return {ip: set(abiertos.get(ip, ())) for ip in objetivos}
         # sin DNS inverso (sus pruebas, en tests_dns.py)
         with mock.patch.object(sondas, 'abiertos', side_effect=simula), \
-                mock.patch.object(sondas, 'nombres_dns', return_value={}):
+                mock.patch.object(sondas, 'nombres_dns', return_value={}), \
+                mock.patch.object(sondas, 'certificado', return_value=None):
             e = EscaneoPuertos(salida=lambda *_: None).ejecuta(self.ajustes)
         e.llamadas = llamadas
         return e

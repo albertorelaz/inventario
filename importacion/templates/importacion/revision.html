@@ -28,7 +28,7 @@
         <div class="col-md-6">
           <div class="card card-sm h-100{% if m == 'sobrescribir' %} bg-red-lt{% endif %}"><div class="card-body">
             <div class="fw-bold">Sobrescribir</div>
-            <div class="small text-secondary mb-2">Borra todo el inventario y lo carga del Excel, como en una instalación nueva, en un solo paso: si el Excel tiene un error, no se borra nada. Antes de guardar se hace una copia cifrada de la base. Se quedan las cuentas, los Ajustes y el historial. Solo un administrador, con una confirmación escrita.</div>
+            <div class="small text-secondary mb-2">Borra todo el inventario y lo carga del Excel, como en una instalación nueva, en un solo paso: si el Excel tiene un error, no se borra nada. Antes de guardar se hace una copia cifrada de la base. Se quedan las cuentas, los Ajustes y el historial. Solo un administrador, con una confirmación escrita. Mientras se revisa y se importa no se puede guardar casi nada en el inventario: hazlo cuando nadie lo esté usando.</div>
             {% if m == 'sobrescribir' %}<span class="badge bg-red">Elegido</span>
             {% elif eleccion.puede_sobrescribir %}
             <form method="post" action="{% url 'importacion:modo' importacion.pk %}">
@@ -55,7 +55,34 @@
   {% endwith %}
 {% endif %}
 
-{% if error %}
+{% if tarea_acabada %}
+  <div class="alert alert-warning d-flex flex-wrap gap-2 align-items-center" id="tarea-acabada">
+    <span>{% if tarea_acabada.tipo == 'importar' %}La importación en segundo plano{% else %}La revisión en segundo plano{% endif %} {% if tarea_acabada.estado == 'parada' %}se ha parado{% elif tarea_acabada.estado == 'interrumpida' %}se ha interrumpido{% else %}ha fallado{% endif %} el {{ tarea_acabada.terminada|date:"d/m/Y H:i" }}: {{ tarea_acabada.error|default:"no se ha guardado nada." }}</span>
+    {% if volver_a_importar %}
+      <form method="post" action="{% url 'importacion:importar' importacion.pk %}" class="d-flex flex-wrap gap-2 align-items-center" id="volver-a-importar">
+        {% csrf_token %}
+        <input type="hidden" name="huella" value="{{ volver_a_importar.huella }}">
+        {% if volver_a_importar.sobrescribe %}
+          <label class="form-label mb-0 small" for="confirmacion-otra-vez">Escribe <strong>{{ volver_a_importar.confirmacion }}</strong>:</label>
+          <input type="text" name="confirmacion" id="confirmacion-otra-vez" class="form-control form-control-sm w-auto" autocomplete="off" required>
+        {% endif %}
+        <button class="btn btn-sm"><i class="ti ti-database-import" aria-hidden="true"></i> Volver a importar</button>
+      </form>
+    {% endif %}
+    {% include 'importacion/inc/volver_a_revisar.html' %}
+  </div>
+{% endif %}
+
+{% if tarea %}
+  {% include 'importacion/inc/progreso.html' %}
+
+{% elif sin_revisar %}
+  <div class="alert alert-secondary d-flex flex-wrap gap-2 align-items-center">
+    <span>Se revisa en segundo plano y aún no tiene una revisión guardada.</span>
+    {% include 'importacion/inc/volver_a_revisar.html' %}
+  </div>
+
+{% elif error %}
   <div class="alert alert-danger d-flex flex-wrap gap-2 align-items-center">
     <span>{{ error }}</span>
     <form method="post" action="{% url 'importacion:descartar' importacion.pk %}" class="ms-auto">
@@ -65,6 +92,14 @@
   </div>
 
 {% elif analisis %}
+  {% if revisada %}
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-3 small" id="revisada">
+      <span class="text-secondary">Revisada en segundo plano el {{ revisada|date:"d/m/Y H:i" }}.</span>
+      <a href="{% url 'importacion:revision_descargar' importacion.pk %}?formato=xlsx" class="btn btn-sm"><i class="ti ti-download" aria-hidden="true"></i> Descargar la revisión (Excel)</a>
+      <a href="{% url 'importacion:revision_descargar' importacion.pk %}?formato=csv" class="btn btn-sm">CSV</a>
+      {% include 'importacion/inc/volver_a_revisar.html' %}
+    </div>
+  {% endif %}
   {% with ancho=analisis.cambia|yesno:"3,4" %}
   <div class="row row-cards mb-3">
     <div class="col-sm-{{ ancho }}"><div class="card card-sm"><div class="card-body">
@@ -182,10 +217,11 @@
         <span class="badge bg-red-lt">{{ h.errores }} con error{{ h.errores|pluralize:"es" }}</span>
       </div>
     </div>
-    {% if h.hoja.faltan or h.hoja.sobran or h.hoja.alias or h.hoja.no_se_leen or h.fijos %}
+    {% if h.hoja.faltan or h.hoja.sobran or h.hoja.alias or h.hoja.no_se_leen or h.fijos or h.hoja.antigua %}
       <div class="card-body py-2 small">
         {% if h.fijos %}<div class="text-warning">Desde la lista filtrada, en todas sus filas: {% for titulo, texto in h.fijos %}{{ titulo }}: <strong>{{ texto|default:"(vacío)" }}</strong>{% if not forloop.last %}, {% endif %}{% endfor %} (una celda que dice otra cosa es un error).</div>{% endif %}
         {% if h.hoja.faltan %}<div class="text-warning">Le faltan columnas obligatorias: {{ h.hoja.faltan|join:", " }}. Sus filas nuevas dan error{% if analisis.cambia %}; las que ya están se pueden cambiar sin ellas{% endif %}.</div>{% endif %}
+        {% if h.hoja.antigua %}<div class="text-secondary">Hoja con el nombre de antes: se lee como «{{ h.plantilla.hoja }}»{% for titulo, valor in h.hoja.lo_que_pone %}{% if forloop.first %}, con {% else %} y {% endif %}{{ titulo }} «{{ valor }}»{% endfor %}.</div>{% endif %}
         {% if h.hoja.alias %}<div class="text-secondary">Leídas por otro nombre: {% for cabecera, titulo in h.hoja.alias %}«{{ cabecera }}» como «{{ titulo }}»{% if not forloop.last %}, {% endif %}{% endfor %}.</div>{% endif %}
         {% if h.hoja.no_se_leen %}<div class="text-secondary">Se reconocen y no se leen (solo salen al exportar): {{ h.hoja.no_se_leen|join:", " }}.</div>{% endif %}
         {% if h.hoja.sobran %}
@@ -231,7 +267,10 @@
           </tbody>
         </table>
       </div>
-    {% else %}
+    {% endif %}
+    {% if h.no_se_ensenan or h.sin_nada_que_decir %}
+      <div class="card-body py-2 small text-secondary">{% if h.no_se_ensenan %}Y {{ h.no_se_ensenan }} fila{{ h.no_se_ensenan|pluralize }} más que dice{{ h.no_se_ensenan|pluralize:"n" }} algo: están en la descarga de la revisión.{% endif %}{% if h.sin_nada_que_decir %} {% if h.filas %}Y {% endif %}{{ h.sin_nada_que_decir }} fila{{ h.sin_nada_que_decir|pluralize }} {% if h.filas or h.no_se_ensenan %}más {% endif %}sin nada que decir (nueva{{ h.sin_nada_que_decir|pluralize }} o que ya está{{ h.sin_nada_que_decir|pluralize:"n" }}: se cuentan arriba).{% endif %}</div>
+    {% elif not h.filas %}
       <div class="card-body text-secondary">La hoja no tiene filas.</div>
     {% endif %}
   </div>
@@ -240,36 +279,46 @@
 {% elif importacion.estado == 'hecha' %}
   {% with r=importacion.resultado %}
   <div class="alert alert-success">
+    {% if hecho %}<div class="mb-1 fw-bold" id="hecho">{{ hecho }}</div>{% endif %}
     {% if r.borradas %}<div class="mb-1">Sobrescrito: antes se borró el inventario ({% for nombre, n in r.borradas %}{{ n }} {{ nombre }}{% if not forloop.last %}, {% endif %}{% endfor %}). La copia cifrada de antes: <code>{{ r.copia }}</code>.</div>{% endif %}
-    Importado el {{ importacion.importada|date:"d/m/Y H:i" }} ({{ importacion.get_modo_display }}): {{ r.creadas }} alta{{ r.creadas|pluralize }}{% if r.cambiadas %}, {{ r.cambiadas }} cambio{{ r.cambiadas|pluralize }}{% endif %}{% if r.completadas %}, {{ r.completadas }} que completa{{ r.completadas|pluralize:"n" }} lo nuevo{% endif %}{% if r.existentes %}, {{ r.existentes }} ya estaban{% endif %}{% if r.errores %}, {{ r.errores }} con errores (no se importaron){% endif %}.
+    Importado el {{ importacion.importada|date:"d/m/Y H:i" }} ({{ importacion.get_modo_display }}{% if importacion.en_segundo_plano %}, en segundo plano{% endif %}): {{ r.creadas }} alta{{ r.creadas|pluralize }}{% if r.cambiadas %}, {{ r.cambiadas }} cambio{{ r.cambiadas|pluralize }}{% endif %}{% if r.completadas %}, {{ r.completadas }} que completa{{ r.completadas|pluralize:"n" }} lo nuevo{% endif %}{% if r.existentes %}, {{ r.existentes }} ya estaban{% endif %}{% if r.errores %}, {{ r.errores }} con errores (no se importaron){% endif %}.
     Cada alta y cada cambio están en el <a href="{% url 'nucleo:registro' %}">registro de cambios</a> con el motivo «{% if importacion.modo == 'sobrescribir' %}Sobrescribir{% else %}Importación{% endif %} ({{ importacion.fichero }})».
     {% if r.usa_vrf %}<div class="mt-1">Se ha marcado «Usa VRF» en Ajustes: el fichero traía VRFs.</div>{% endif %}
+    <div class="d-flex flex-wrap gap-2 mt-2" id="descargar-resultado">
+      <a href="{% url 'importacion:resultado_descargar' importacion.pk %}?formato=xlsx" class="btn btn-sm"><i class="ti ti-download" aria-hidden="true"></i> Descargar el resultado (Excel)</a>
+      <a href="{% url 'importacion:resultado_descargar' importacion.pk %}?formato=csv" class="btn btn-sm">CSV</a>
+    </div>
   </div>
-  {% for h in r.hojas %}
+  {% endwith %}
+  {% for h in hojas_resultado %}
   <div class="card mb-3">
     <div class="card-header"><h3 class="card-title">Hoja «{{ h.hoja }}»</h3></div>
     <div class="list-group list-group-flush">
       {% for c in h.creadas %}
         <a href="{{ c.url }}" class="list-group-item list-group-item-action"><span class="badge bg-green-lt me-2">Alta</span>{{ c.texto }} <span class="text-secondary small">(fila {{ c.fila }})</span></a>
       {% endfor %}
+      {% if h.mas_creadas %}<div class="list-group-item small text-secondary">Y {{ h.mas_creadas }} alta{{ h.mas_creadas|pluralize }} más.</div>{% endif %}
       {% for c in h.cambiadas %}
         <a href="{{ c.url }}" class="list-group-item list-group-item-action"><span class="badge bg-orange-lt me-2">Cambio</span>{{ c.texto }} <span class="text-secondary small">(fila {{ c.fila }})</span>
           {% for cambio in c.cambios %}<div class="small text-secondary">{{ cambio }}</div>{% endfor %}</a>
       {% endfor %}
+      {% if h.mas_cambiadas %}<div class="list-group-item small text-secondary">Y {{ h.mas_cambiadas }} cambio{{ h.mas_cambiadas|pluralize }} más.</div>{% endif %}
       {% for c in h.completadas %}
         <a href="{{ c.url }}" class="list-group-item list-group-item-action"><span class="badge bg-teal-lt me-2">Completa</span>{{ c.texto }} <span class="text-secondary small">(fila {{ c.fila }})</span>
           {% for cambio in c.cambios %}<div class="small text-secondary">{{ cambio }}</div>{% endfor %}</a>
       {% endfor %}
+      {% if h.mas_completadas %}<div class="list-group-item small text-secondary">Y {{ h.mas_completadas }} fila{{ h.mas_completadas|pluralize }} más que completa{{ h.mas_completadas|pluralize:"n" }} lo nuevo.</div>{% endif %}
       {% for e in h.errores %}
         <div class="list-group-item"><span class="badge bg-red-lt me-2">Error</span>{% if e.fila %}Fila {{ e.fila }}{% endif %} {{ e.texto }}<div class="small text-danger">{{ e.motivo }}</div></div>
       {% endfor %}
-      {% if not h.creadas and not h.cambiadas and not h.completadas and not h.errores %}
+      {% if h.mas_errores %}<div class="list-group-item small text-secondary">Y {{ h.mas_errores }} error{{ h.mas_errores|pluralize:"es" }} más.</div>{% endif %}
+      {% if h.mas %}<div class="list-group-item small text-secondary">Lo que no sale aquí está en la descarga del resultado.</div>{% endif %}
+      {% if h.nada %}
         <div class="list-group-item text-secondary">Nada nuevo ({{ h.existentes }} ya estaba{{ h.existentes|pluralize:"n" }}).</div>
       {% endif %}
     </div>
   </div>
   {% endfor %}
-  {% endwith %}
 
 {% else %}
   <div class="alert alert-secondary">Descartado: no se importó nada.</div>

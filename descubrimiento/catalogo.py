@@ -1,37 +1,35 @@
 """
 Cómo se casa lo que detecta el descubrimiento con el inventario. Solo propone: se ve en la cola y rellenará el
-alta; un fallo se corrige con los «Textos que lo identifican» del fabricante.
+alta; un fallo se corrige con los «Textos que lo identifican» del fabricante o del sistema operativo.
 
-- Fabricante: el del catálogo cuyo nombre (o uno de sus textos) es lo detectado, comparando sin mayúsculas, tildes,
-  signos ni la forma jurídica («Inc.», «S.L.»...); si no hay ninguno igual, el nombre más largo del catálogo por el que
-  empieza lo detectado, palabra a palabra («Dell» para «Dell EMC», pero no «HP» para «HPE», que es otra empresa); si
-  tampoco, el de los primeros dígitos de su MAC (la lista de arp-scan de escaner/sondas.fabricante), casado igual.
-- Sistema operativo: «Sin clasificar» mientras no haya catálogo de sistemas operativos (lo añade b-maq).
+- Fabricante: el del catálogo que casa con lo detectado (maquinas/catalogo.py: su nombre o uno de sus textos, sin
+  mayúsculas, tildes, signos ni la forma jurídica; si no, el más largo por el que empieza, palabra a palabra: «Dell»
+  para «Dell EMC», pero no «HP» para «HPE», que es otra empresa); si no casa, el de los primeros dígitos de su MAC
+  (la lista de arp-scan de escaner/sondas.fabricante), casado igual.
+- Sistema operativo: el nombre del del catálogo que casa con lo detectado (igual, sin quitar la forma jurídica); si
+  no casa con ninguno, «Sin clasificar».
 - Segmento: el de su IP.
 - La máquina a la que se propone asociarlo: la que ya tiene su MAC (solo se puede asociar a ella); si no,
   la de su mismo nº de serie, sin los de relleno («To be filled by O.E.M.», «Default string», «0», los de menos de 4
   caracteres...); y si no, la que se llama como él.
 calcula() lo hace para muchas filas con unas pocas consultas para todas (la lista no hace una por fila).
+
+Lo de casar con los catálogos está en maquinas/catalogo.py; aquí siguen sus nombres de antes (normaliza, Catalogo,
+textos_de, de_la_mac, CAMPO_TEXTOS...), que usan otras partes del descubrimiento.
 """
 import ipaddress
 import re
-import unicodedata
 from dataclasses import dataclass
 
 from django.db.models import Q
 from django.db.models.functions import Trim, Upper
 
-from escaner import sondas
+from maquinas.catalogo import (CAMPO_TEXTOS, FORMAS_JURIDICAS, SIN_CLASIFICAR, Fabricantes, Sistemas,  # noqa: F401
+                               de_la_mac, normaliza, textos_de)
+from maquinas.catalogo import sistema_operativo as del_catalogo
 
-# los «Textos que lo identifican» del fabricante (los añade b-maq: mientras el campo no exista, solo cuenta el nombre)
-CAMPO_TEXTOS = 'textos'
-# lo que se quita del final de un nombre al compararlo (ya sin puntos: «S.L.» es «sl»)
-FORMAS_JURIDICAS = {
-    'inc', 'incorporated', 'corp', 'corporation', 'co', 'company', 'ltd', 'limited', 'llc', 'llp', 'plc', 'gmbh', 'ag',
-    'kg', 'sa', 'sau', 'sl', 'slu', 'sll', 'sc', 'scp', 'cb', 'srl', 'spa', 'sas', 'sarl', 'bv', 'nv', 'oy', 'oyj',
-    'ab', 'as', 'asa', 'aps', 'kk', 'pty', 'pte', 'lda', 'sro', 'zoo', 'bhd', 'sdn',
-}
-SIN_CLASIFICAR = 'Sin clasificar'
+# el catálogo de fabricantes (leído una vez): Catalogo().busca(texto)
+Catalogo = Fabricantes
 # números de serie que ponen los fabricantes cuando no ponen ninguno (sin mayúsculas, espacios ni signos)
 RELLENO = {
     'tobefilledbyoem', 'defaultstring', 'systemserialnumber', 'chassisserialnumber', 'baseboardserialnumber',
@@ -41,63 +39,13 @@ RELLENO = {
 MINIMO_SERIE = 4
 
 
-def normaliza(texto):
-    """'Nimbo Redes, S.L.' -> 'nimbo redes': sin mayúsculas, tildes ni signos, y sin la forma jurídica del final."""
-    texto = unicodedata.normalize('NFKD', str(texto or '')).encode('ascii', 'ignore').decode().lower()
-    palabras = re.sub(r'[^a-z0-9]+', ' ', texto.replace('.', '')).split()
-    while palabras and palabras[-1] in FORMAS_JURIDICAS:
-        palabras.pop()
-    return ' '.join(palabras)
-
-
-def textos_de(fabricante):
-    """Sus «Textos que lo identifican» (una lista, o un texto separado por comas), si el campo existe."""
-    valor = getattr(fabricante, CAMPO_TEXTOS, None)
-    if not valor:
-        return []
-    return [t for t in (valor if isinstance(valor, (list, tuple)) else str(valor).split(',')) if str(t).strip()]
-
-
-class Catalogo:
-    """Los fabricantes del catálogo, por su nombre y sus textos ya normalizados (una consulta para todos)."""
-
-    def __init__(self, fabricantes=None):
-        from maquinas.models import Fabricante
-        if fabricantes is None:
-            fabricantes = Fabricante.objects.order_by('pk')
-        self.exactos = {}
-        for f in fabricantes:
-            for texto in (f.nombre, *textos_de(f)):
-                clave = normaliza(texto)
-                if clave:
-                    self.exactos.setdefault(clave, f)       # si dos se escriben igual, el más antiguo
-        self.por_largo = sorted(self.exactos.items(), key=lambda par: -len(par[0]))
-
-    def busca(self, texto):
-        """El fabricante de un texto: el que se escribe igual o, si no, el más largo por el que empieza (palabra a
-        palabra: «hp» no vale para «hpe»). None si no hay ninguno."""
-        clave = normaliza(texto)
-        if not clave:
-            return None
-        if clave in self.exactos:
-            return self.exactos[clave]
-        return next((f for nombre, f in self.por_largo if clave.startswith(nombre + ' ')), None)
-
-
-def de_la_mac(mac, prefijos=None):
-    """El fabricante de la tarjeta según los primeros dígitos de la MAC: {prefijo de 6 cifras: texto} si se da (las
-    pruebas) o la lista de arp-scan del escáner. '' si no se sabe."""
-    if not mac:
+def sistema_operativo(detectado, sistemas=None):
+    """El nombre del sistema operativo del catálogo que casa con lo detectado, o «Sin clasificar» si se detectó algo
+    que no casa con ninguno; '' si no se detectó nada. sistemas: el catálogo ya leído (Sistemas())."""
+    if not (detectado or '').strip():
         return ''
-    if prefijos is None:
-        return sondas.fabricante(mac)
-    return prefijos.get(sondas.mac_limpia(mac)[:6], '')
-
-
-def sistema_operativo(detectado):
-    """El del catálogo que casa con lo detectado. Sin catálogo de sistemas operativos (b-maq), «Sin clasificar» si se
-    detectó algo; '' si no."""
-    return SIN_CLASIFICAR if (detectado or '').strip() else ''
+    sistema = del_catalogo(detectado, catalogo=sistemas)
+    return sistema.nombre if sistema is not None else SIN_CLASIFICAR
 
 
 def serie_util(texto):
@@ -185,7 +133,8 @@ def corto(nombre):
 def por_nombre(equipos):
     """{pk del equipo: la máquina que se llama como él} (sin mayúsculas; si no hay ninguna que se llame igual, la que
     tiene su mismo nombre sin el dominio, «pc01» y «pc01.example.org»), solo si hay una, con una consulta para todos.
-    Los que ya tienen máquina no se proponen."""
+    Los que ya tienen máquina no se proponen. El nombre de una retirada puede ser el de otra: entre
+    las que se llaman así, la que no está retirada."""
     from django.db.models import Func, TextField, Value
     from django.db.models.functions import Lower
 
@@ -198,25 +147,30 @@ def por_nombre(equipos):
     sin_dominio = Func(Lower('nombre'), Value('.'), Value(1), function='split_part', output_field=TextField())
     maquinas = list(Maquina.objects.annotate(entero=Lower('nombre'), corto=sin_dominio)
                     .filter(Q(entero__in=buscados) | Q(corto__in=buscados)).order_by('pk')
-                    .only('pk', 'nombre', 'tipo'))
+                    .only('pk', 'nombre', 'tipo', 'estado'))
     salida = {}
     for pk, (entero, sin) in nombres.items():
         iguales = [m for m in maquinas if m.entero == entero]
         if not iguales and sin:
             iguales = [m for m in maquinas if m.corto == sin]
+        sin_retirar = [m for m in iguales if m.estado != 'retirada']
+        iguales = sin_retirar if len(sin_retirar) == 1 else iguales
         if len(iguales) == 1:
             salida[pk] = iguales[0]
     return salida
 
 
-def calcula(equipos, prefijos=None, catalogo=None):
-    """{pk: Calculado} de varios equipos descubiertos (con su IP ya leída: select_related), con cinco consultas para
-    todos: el catálogo de fabricantes, los segmentos y las máquinas por su MAC, por nº de serie y por nombre (la que
-    se propone para asociarlo: la de su MAC; si no, la de su nº de serie; y si no, la que se llama como él)."""
+def calcula(equipos, prefijos=None, catalogo=None, sistemas=None):
+    """{pk: Calculado} de varios equipos descubiertos (con su IP ya leída: select_related), con seis consultas para
+    todos: los catálogos de fabricantes y de sistemas operativos, los segmentos y las máquinas por su MAC, por nº de
+    serie y por nombre (la que se propone para asociarlo, la de su MAC; si no, la de su nº de serie; y si no, la
+    que se llama como él)."""
     equipos = list(equipos)
     if not equipos:
         return {}
-    catalogo = catalogo or Catalogo()
+    catalogo = Catalogo() if catalogo is None else catalogo
+    if sistemas is None and any((e.sistema_detectado or '').strip() for e in equipos):
+        sistemas = Sistemas()
     de_ip = segmentos(e.ip for e in equipos if e.ip_id)
     propuestas = {}
     for buscar, por in ((por_mac, 'MAC'), (por_serie, 'nº de serie'), (por_nombre, 'nombre')):
@@ -225,7 +179,7 @@ def calcula(equipos, prefijos=None, catalogo=None):
     salida = {}
     for e in equipos:
         propuesta, por = propuestas.get(e.pk, (None, ''))
-        c = Calculado(sistema=sistema_operativo(e.sistema_detectado), segmento=de_ip.get(e.ip_id),
+        c = Calculado(sistema=sistema_operativo(e.sistema_detectado, sistemas), segmento=de_ip.get(e.ip_id),
                       propuesta=propuesta, propuesta_por=por)
         c.fabricante = catalogo.busca(e.fabricante_detectado)
         if c.fabricante is not None:

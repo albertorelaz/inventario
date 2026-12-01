@@ -165,12 +165,40 @@ class Genera(SimpleTestCase):
         # sin «/» en la etiqueta: rsyslog corta ahí el nombre del programa y en el syslog interno solo saldría «docker»
         self.assertIn('"tag": "docker-{{.Name}}"', daemon)
         override = self.lee('/srv/inventario/compose.override.yaml')
-        self.assertEqual(override.count('mem_limit:'), 5)
-        self.assertEqual(override.count('pids_limit:'), 5)
+        self.assertEqual(override.count('mem_limit:'), 6)
+        self.assertEqual(override.count('pids_limit:'), 6)
         self.assertIn('user: "999:999"', override)
         self.assertIn('pull_policy: never', override)
         self.assertNotIn('privileged', override)
         self.assertNotIn('docker.sock', override)
+
+    def test_cada_servicio_de_compose_yaml_esta_en_el_override(self):
+        """Un servicio de compose.yaml que no estuviera en el override se quedaría sin topes de memoria y en la red
+        «default», en la que no está la base: tareas, el primero que pasó, no llegaba a la base con el bastionado."""
+        compose = servicios((RAIZ / 'docker' / 'servidor' / 'compose.yaml').read_text(encoding='utf-8'))
+        override = servicios(self.lee('/srv/inventario/compose.override.yaml'))
+        self.assertGreaterEqual(set(compose), {'db', 'web', 'tareas', 'proxy'})
+        self.assertEqual(sorted(set(compose) - set(override)), [])
+        for nombre, lineas in override.items():
+            with self.subTest(nombre):
+                self.assertTrue(any(linea.startswith('mem_limit: ') for linea in lineas))
+                self.assertTrue(any(linea.startswith('pids_limit: ') for linea in lineas))
+                # en una red del override, salvo el que usa la del servidor
+                if 'network_mode: host' not in compose[nombre]:
+                    self.assertTrue(any(linea.startswith('networks:') for linea in lineas))
+
+    def test_tareas_sin_salida(self):
+        """tareas, con la base en «datos» y con IP fija fuera del tramo de la web: el cortafuegos no la deja salir."""
+        override = servicios(self.lee('/srv/inventario/compose.override.yaml'))
+        self.assertIn('ipv4_address: 10.254.250.131', override['tareas'])
+        self.assertIn('ipv4_address: 10.254.250.130', override['db'])
+        self.assertIn('mem_limit: 2g', override['tareas'])
+        nft = self.lee('/etc/bastionado/cortafuegos-a-prueba.nft')
+        salida = re.search(r'set contenedores_con_salida \{.*?elements = \{([^}]*)\}', nft, re.S)[1]
+        tramos = [ipaddress.ip_network(t.strip()) for t in salida.split(',') if t.strip()]
+        for ip in ('10.254.250.130', '10.254.250.131', '10.254.250.11', '10.254.250.12'):
+            with self.subTest(ip):
+                self.assertFalse(any(ipaddress.ip_address(ip) in t for t in tramos))
 
     def test_la_base_sin_ningun_permiso(self):
         """compose.yaml le da a la base los permisos de su arranque como root (cap_add); docker compose suma los del
@@ -358,6 +386,11 @@ class Genera(SimpleTestCase):
                          (None, ['ALL'], '999:999'))
         self.assertEqual({nombre: s.get('cap_add') for nombre, s in servicios.items() if s.get('cap_add')},
                          {'descubrimiento': ['NET_RAW']})
+        # la base solo en «datos»; tareas también, para llegar a ella (y con su tope de memoria)
+        self.assertEqual(sorted(servicios['db']['networks']), ['datos'])
+        self.assertEqual(sorted(servicios['tareas']['networks']), ['datos'])
+        self.assertTrue(servicios['tareas'].get('mem_limit'))
+        self.assertEqual({nombre for nombre, s in servicios.items() if 'default' in (s.get('networks') or {})}, set())
 
 
 @unittest.skipUnless(shutil.which('bash') and shutil.which('ps') and Path('/proc/self/environ').exists(),

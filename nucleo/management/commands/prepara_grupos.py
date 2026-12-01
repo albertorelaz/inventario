@@ -3,30 +3,37 @@ Grupos de permisos (se puede repetir sin problema). Los usuarios se crean en Adm
 permisos y se meten en uno de estos grupos:
 
 - "Uso diario": ver todo; crear, cambiar y borrar máquinas,
-  MACs, IPs, usuarios con sus asignaciones, aplicaciones con sus despliegues, el software instalado en cada máquina,
-  licencias con sus asignaciones, certificados, los puertos de red de cada equipo y los enlaces entre equipos; revisar
-  avisos y conflictos y los equipos descubiertos (sin añadirlos ni borrarlos); añadir notas. No puede tocar segmentos,
-  rangos, catálogos (tampoco el del software), las MACs vistas en los switches (las rellenan el SNMP y las
-  plantillas), perfiles de acceso ni usuarios de la aplicación.
+  MACs, IPs, personas y grupos de personas, aplicaciones con sus despliegues, el software instalado en cada máquina,
+  licencias con sus asignaciones, certificados, los puertos de red de cada equipo y los enlaces entre equipos; prestar
+  máquinas y periféricos a las personas (crear, cambiar, devolver y borrar préstamos); las líneas móviles; revisar
+  avisos y conflictos y los equipos descubiertos (sin añadirlos ni borrarlos); añadir notas; añadir fabricantes y
+  modelos de equipo (los que crean de pasada la hoja de máquinas y «Dar de alta» un equipo descubierto), sin
+  cambiarlos ni borrarlos. No puede tocar segmentos, rangos, los demás catálogos (tampoco el del software ni el de
+  los sistemas operativos), las MACs vistas en los switches (las rellenan el SNMP y las plantillas), perfiles
+  de acceso ni usuarios de la aplicación.
 - "Solo lectura": ver todo, sin cambiar nada.
 Los dos ven los perfiles de acceso (sus claves no las enseña ninguna página); los crea y cambia la administración.
 "Ver todo" es todo el inventario: los Ajustes y los Campos personalizados son de administración (como en el menú) y
-ninguno de los dos grupos los ve. Tampoco lo que ya no existe: los permisos de una tabla que quitó una migración
-siguen en la base hasta remove_stale_contenttypes, y no se dan.
+ninguno de los dos grupos los ve. Tampoco lo que ya no existe: los permisos de una tabla que quitó una migración (las
+asignaciones de personas a máquinas y sus roles) siguen en la base hasta remove_stale_contenttypes, y no se dan.
 """
 from django.contrib.auth.models import Group, Permission
 from django.core.management.base import BaseCommand
 
 APPS = ('nucleo', 'ubicaciones', 'maquinas', 'red', 'personas', 'aplicaciones', 'licencias', 'certificados',
-        'perifericos', 'escaner', 'conexiones', 'descubrimiento')
+        'perifericos', 'escaner', 'conexiones', 'descubrimiento',
+        'prestamos')
 # modelos de nucleo (y sus tablas de historial) que solo ve la administración
 SOLO_ADMINISTRACION = ('ajustes', 'ajustesevent', 'campopersonalizado', 'campopersonalizadoevent')
 INVENTARIO = ('maquinas.maquina', 'maquinas.mac', 'red.direccionip', 'personas.contacto',
-              'personas.grupocontactos', 'personas.asignacion', 'aplicaciones.aplicacion', 'aplicaciones.despliegue',
+              'personas.grupocontactos', 'aplicaciones.aplicacion', 'aplicaciones.despliegue',
               'aplicaciones.softwareinstalado', 'licencias.licencia', 'licencias.asignacionlicencia',
-              'certificados.certificado', 'perifericos.periferico', 'conexiones.puertored', 'conexiones.enlace')
+              'certificados.certificado', 'perifericos.periferico', 'conexiones.puertored', 'conexiones.enlace',
+              'prestamos.prestamo',
+              'prestamos.lineamovil')
 EXTRA = ('escaner.change_aviso', 'escaner.add_conflictorevisado', 'nucleo.add_nota',
-         'descubrimiento.change_equipodescubierto')
+         'descubrimiento.change_equipodescubierto',
+         'maquinas.add_fabricante', 'maquinas.add_modelo')
 
 
 class Command(BaseCommand):

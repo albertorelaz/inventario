@@ -112,6 +112,11 @@ cd /trabajo/inventario
 # que lanzan los pasos de publicar de pipeline.yml (nucleo/tests_servidor.py)
 apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnupg jq \
   postgresql-client >/dev/null
+# python-ldap (llega con django-auth-ldap) se compila: la imagen de Python no trae compilador. slapd y ldap-utils, para
+# las pruebas de LDAP, que arrancan su propio slapd (el del paquete no arranca: el /usr/sbin/policy-rc.d de la imagen
+# sale con 101)
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gcc libc6-dev libldap-dev libsasl2-dev \
+  slapd ldap-utils >/dev/null
 echo "-- Dependencias"
 pip install --require-hashes -r requirements-dev.txt
 echo "-- Seguridad de Django en producción (check --deploy)"

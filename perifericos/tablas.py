@@ -1,25 +1,47 @@
+from datetime import timedelta
+
 import django_tables2 as tables
 from django.utils import timezone
 from django.utils.html import format_html
 
 from nucleo import iconos
-from nucleo.tablas import ColumnaEstado, TablaBase
+from nucleo.tablas import ColumnaConIcono, ColumnaEstado, ColumnaSiNo, TablaBase
 
-from .models import Periferico
+from .models import Periferico, TipoPeriferico
+
+
+class TipoPerifericoTabla(TablaBase):
+    nombre = ColumnaConIcono(linkify=True)
+    nombre_plural = tables.Column(empty_values=(), verbose_name='En plural')
+    en_menu = ColumnaSiNo()
+    se_presta = ColumnaSiNo()
+
+    class Meta(TablaBase.Meta):
+        model = TipoPeriferico
+        fields = ('nombre', 'nombre_plural', 'orden', 'en_menu', 'se_presta')
+
+    def render_nombre_plural(self, record):
+        """El suyo o, si va vacío, el nombre (en gris: es el que sale en el menú)."""
+        if record.nombre_plural:
+            return record.nombre_plural
+        return format_html('<span class="text-secondary">{}</span>', record.plural())
 
 
 class PerifericoTabla(TablaBase):
     periferico = tables.Column(accessor='pk', linkify=True, verbose_name='Periférico',
-                               order_by=('tipo', 'modelo__nombre', 'num_inventario'))
+                               order_by=('tipo__orden', 'tipo__nombre', 'modelo__nombre', 'num_inventario'))
     estado = ColumnaEstado()
-    usuario = tables.Column(linkify=True)
-    caracteristicas = tables.Column(empty_values=(), orderable=False, verbose_name='Pantalla')
+    responsable = tables.Column(linkify=True)
+    departamento = tables.Column(linkify=True)
+    conectado_a = tables.Column(linkify=True)
     ubicacion = tables.Column(linkify=True)
+    ultima_verificacion = tables.Column(verbose_name='Última verificación', empty_values=())
     fin_garantia = tables.Column(verbose_name='Garantía')
 
     class Meta(TablaBase.Meta):
         model = Periferico
-        fields = ('periferico', 'estado', 'usuario', 'num_serie', 'caracteristicas', 'ubicacion', 'fin_garantia')
+        fields = ('periferico', 'estado', 'responsable', 'departamento', 'conectado_a', 'num_serie', 'ubicacion',
+                  'ultima_verificacion', 'fin_garantia')
 
     def render_periferico(self, record):
         return format_html('{}{}', iconos.de(record, 'me-2'), record)
@@ -28,8 +50,15 @@ class PerifericoTabla(TablaBase):
         """Con su sede delante («Sede central · Edificio B / Planta 1»): la lista no tiene columna Sede."""
         return value.texto_completo()
 
-    def render_caracteristicas(self, record):
-        return record.caracteristicas() or '—'
+    def render_ultima_verificacion(self, value):
+        """Marcada si no se ha verificado nunca o hace más de un año («Sin verificar en más de 1 año»)."""
+        from .filtros import DIAS_SIN_VERIFICAR
+        if value is None:
+            return format_html('<span class="text-warning" title="{}">{}</span>', 'Sin verificar nunca', 'Nunca')
+        if value < timezone.localdate() - timedelta(days=DIAS_SIN_VERIFICAR):
+            return format_html('<span class="text-warning" title="{}">{} · hace más de 1 año</span>',
+                               'Sin verificar en más de 1 año', f'{value:%d/%m/%Y}')
+        return f'{value:%d/%m/%Y}'
 
     def render_fin_garantia(self, value):
         if value < timezone.localdate():

@@ -2,9 +2,9 @@
 Diagramas de la virtualización: cada clúster con sus hosts (las máquinas físicas del clúster) y, bajo cada host, las
 máquinas virtuales alojadas en él (Maquina.host). Se dibujan en el servidor, con HTML y CSS (sin JavaScript).
 
-Manda dónde está alojada cada virtual: sale bajo su host aunque su ficha diga otro clúster (o ninguno), con un aviso,
-porque eso es lo que hay que corregir. Las virtuales del clúster sin host, o alojadas en un host de fuera, van
-aparte en el mismo diagrama.
+Manda dónde está alojada cada virtual: sale bajo su host. Su clúster es el de su host (Maquina.save() lo
+copia), así que no hay nada que avisar. Las virtuales del clúster sin host van aparte en el mismo diagrama, y también
+las que estuvieran en un host de fuera (lo que hubiera de antes y aún no se ha guardado otra vez).
 """
 from collections import Counter, defaultdict
 
@@ -13,7 +13,7 @@ from django.db.models import Q
 from .models import Cluster, EstadoCluster, EstadoMaquina, Maquina, TipoMaquina
 
 # lo que pinta cada caja: el icono (categoría y, en los hipervisores, la plataforma del clúster) y la IP del title
-RELACIONADOS = ('categoria', 'cluster', 'ip_principal')
+RELACIONADOS = ('categoria', 'cluster', 'ip_principal', 'sistema_operativo')
 # hasta cuántas columnas (hosts, «sin host», «en hosts de fuera») se dibujan colgando del clúster en un árbol
 COLUMNAS_EN_ARBOL = 4
 
@@ -25,12 +25,11 @@ def _numero(valor):
 
 
 def _virtual(vm, cluster, host_sin_cluster=False):
-    """Una caja de virtual con su aviso, si su ficha no cuadra con dónde está alojada."""
+    """Una caja de virtual con su aviso, si su ficha no cuadra con dónde está: una alojada lleva el clúster de su host
+    (no se avisa); una sin host, el que se le eligió (el de este diagrama)."""
     aviso = ''
-    if cluster is not None and vm.cluster_id != cluster.pk:
+    if not vm.host_id and cluster is not None and vm.cluster_id != cluster.pk:
         aviso = f'Su ficha dice clúster «{vm.cluster}»' if vm.cluster_id else 'Su ficha no tiene clúster'
-    elif host_sin_cluster and vm.cluster_id:
-        aviso = f'Su ficha dice clúster «{vm.cluster}», pero su host no es de ninguno'
     return {'m': vm, 'aviso': aviso}
 
 
@@ -38,14 +37,15 @@ def _host(host, alojadas, cluster):
     """Un host con sus virtuales y lo que tienen asignado entre todas: «3 virtuales · 10 vCPU · 24 de 256 GB»."""
     n = len(alojadas)
     partes = [f'{n} virtual{"es" if n != 1 else ""}']
-    vcpus = sum(v.vcpus or 0 for v in alojadas)
-    if vcpus:
-        partes.append(f'{_numero(vcpus)} vCPU')
+    cpu = sum(v.cpu or 0 for v in alojadas)
+    if cpu:
+        partes.append(f'{_numero(cpu)} vCPU')
     memoria_mb = sum(v.memoria_mb or 0 for v in alojadas)
+    suya = f'{_numero(host.memoria_mb / 1024)}' if host.memoria_mb else ''     # la del host, también en MB
     if memoria_mb:
-        partes.append(f'{_numero(memoria_mb / 1024)}' + (f' de {host.ram_gb}' if host.ram_gb else '') + ' GB')
-    elif host.ram_gb:
-        partes.append(f'{host.ram_gb} GB')
+        partes.append(f'{_numero(memoria_mb / 1024)}' + (f' de {suya}' if suya else '') + ' GB')
+    elif suya:
+        partes.append(f'{suya} GB')
     return {'m': host, 'recursos': ' · '.join(partes),
             'vms': [_virtual(v, cluster, host_sin_cluster=cluster is None) for v in alojadas]}
 

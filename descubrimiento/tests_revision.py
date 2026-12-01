@@ -19,7 +19,7 @@ from django.contrib.auth.models import Permission
 from django.urls import reverse
 
 from escaner.models import IPEnConflicto
-from maquinas.models import MAC, Fabricante, Maquina, Modelo
+from maquinas.models import MAC, Fabricante, Maquina, Modelo, SistemaOperativo
 from nucleo.ficha import url_de
 from nucleo.historial import modelo_eventos
 from nucleo.pruebas import PruebaWeb, inet
@@ -65,12 +65,14 @@ class Revisar(PruebaWeb):
 
 class DarDeAlta(Revisar):
     def test_el_formulario_sale_relleno_y_crea_el_fabricante_y_el_modelo(self):
+        # el sistema operativo, el del catálogo que casa con lo detectado («Firmware 4.2» empieza por su texto)
+        firmware = SistemaOperativo.objects.create(nombre='Firmware Acme', familia='firmware', textos='Firmware 4')
         r = self.abre(self.url('alta'))
         form = r.context['form']
         self.assertEqual({n: form[n].value() for n in ('tipo', 'nombre', 'num_serie', 'sistema_operativo',
                                                          'fabricante_nuevo', 'modelo_nuevo')},
                          {'tipo': 'fisica', 'nombre': 'impresora-planta2', 'num_serie': 'ACM-77001',
-                          'sistema_operativo': 'Firmware 4.2', 'fabricante_nuevo': 'Acme Redes, S.L.',
+                          'sistema_operativo': firmware.pk, 'fabricante_nuevo': 'Acme Redes, S.L.',
                           'modelo_nuevo': 'Impresora 9000'})
         self.assertIsNone(form['modelo'].value())
         for texto in ('Se le añade la MAC 00:00:5E:00:53:01.', 'La IP 10.20.0.200 pasa a ser suya, en Asignada.',
@@ -82,7 +84,7 @@ class DarDeAlta(Revisar):
         self.assertEqual((maquina.modelo.fabricante.nombre, maquina.modelo.nombre, maquina.origen_alta, maquina.tipo,
                           maquina.num_serie, maquina.sistema_operativo),
                          ('Acme Redes, S.L.', 'Impresora 9000', 'descubrimiento', 'fisica', 'ACM-77001',
-                          'Firmware 4.2'))
+                          firmware))
         mensajes = self.mensajes(r)
         for texto in ('Se ha dado de alta «impresora-planta2» desde el descubrimiento.',
                       'Se ha creado el fabricante «Acme Redes, S.L.».',
@@ -135,9 +137,32 @@ class DarDeAlta(Revisar):
         self.assertEqual(r.context['form'].errors['fabricante_nuevo'], ['Falta: el modelo va con su fabricante.'])
         self.assertFalse(Maquina.objects.filter(nombre='impresora-planta2').exists())
 
+    def sin_catalogo(self):
+        """Una cuenta que da de alta máquinas (y revisa los equipos descubiertos), pero no crea fabricantes ni
+        modelos: «Uso diario» sin esos dos permisos."""
+        from django.contrib.auth.models import Group
+        diario = self.usuario_con_grupo('Uso diario')
+        grupo = Group.objects.create(name='Uso diario sin catálogo')
+        grupo.permissions.set(Group.objects.get(name='Uso diario').permissions.exclude(
+            content_type__app_label='maquinas', codename__in=('add_fabricante', 'add_modelo')))
+        diario.groups.set([grupo])
+        return diario
+
+    def test_uso_diario_crea_el_fabricante_y_el_modelo(self):
+        """«Uso diario» los crea de pasada, como en la hoja de máquinas; cambiarlos o borrarlos, no."""
+        diario = self.usuario_con_grupo('Uso diario')
+        self.assertTrue(diario.has_perms(['maquinas.add_fabricante', 'maquinas.add_modelo']))
+        self.assertFalse(diario.has_perm('maquinas.change_fabricante') or diario.has_perm('maquinas.delete_modelo'))
+        self.client.force_login(diario)
+        r = self.abre(self.url('alta'))
+        r = self.client.post(self.url('alta'), self.datos(r), follow=True)
+        maquina = Maquina.objects.get(nombre='impresora-planta2')
+        self.assertEqual(str(maquina.modelo), 'Acme Redes, S.L. Impresora 9000')
+        self.assertIn('Se ha creado el fabricante «Acme Redes, S.L.».', self.mensajes(r))
+
     def test_sin_permiso_para_crear_el_fabricante_y_el_modelo(self):
-        """«Uso diario» da de alta máquinas, pero no crea fabricantes ni modelos (es de b-maq dárselo)."""
-        self.client.force_login(self.usuario_con_grupo('Uso diario'))
+        """Quien da de alta máquinas pero no puede crear fabricantes ni modelos: sin el modelo nuevo."""
+        self.client.force_login(self.sin_catalogo())
         r = self.abre(self.url('alta'))
         r = self.client.post(self.url('alta'), self.datos(r))
         self.assertEqual(r.status_code, 200)
@@ -300,7 +325,7 @@ class Asociar(Revisar):
                 self.assertEqual(r.context['form']['maquina'].value(), maquina.pk)
                 self.assertContains(r, '(su nombre)')
         # dos que se llaman igual (sin el dominio): no propone ninguna
-        Maquina.objects.create(nombre='SRV-WEB', tipo='fisica')
+        Maquina.objects.create(nombre='SRV-WEB.example.net', tipo='fisica')
         self.assertIsNone(self.abre(self.url('asociar', por_serie)).context['form']['maquina'].value())
         # y en la lista y la ficha
         EquipoDescubierto.objects.filter(pk=por_serie.pk).update(nombre='OFICINAPC042.example.org')

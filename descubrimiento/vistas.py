@@ -1,8 +1,10 @@
 """
 Las páginas del descubrimiento que cambian algo de las genéricas (nucleo/vistas.py): sin la clave de cifrado del
 servidor, la lista y el formulario de los perfiles de acceso lo dicen, y la ficha, también si sus claves ya no se
-pueden leer; la administración prueba un perfil leyendo un equipo con él. La lista de equipos descubiertos
-abre los pendientes y su ficha enseña lo que se calcula y, si volvió a pendiente, con qué máquina se revisó.
+pueden leer; la ficha enseña también los equipos que se leen con el perfil, con su lectura SNMP; la
+administración prueba un perfil leyendo un equipo con él. La lista de equipos descubiertos abre los pendientes
+y su ficha enseña lo que se calcula, sus avisos del escáner y, si volvió a pendiente, con qué máquina se
+revisó.
 """
 from functools import cached_property
 
@@ -21,6 +23,8 @@ from .models import VERSION_SNMP, EquipoDescubierto, EstadoDescubierto, PerfilAc
 
 # si algo fallara al guardar, el informe del error no lleva lo escrito en la comunidad ni en las claves
 SIN_SECRETOS = method_decorator(sensitive_post_parameters(*CAMPO_SECRETO.values()), name='dispatch')
+EQUIPOS_EN_LA_FICHA = 50     # los equipos de un perfil que enseña su ficha (el resto, en «Lecturas SNMP»)
+AVISOS_EN_LA_FICHA = 50     # los avisos del escáner de un equipo descubierto que enseña su ficha (como la de la máquina)
 
 
 class ConAvisoDeClave:
@@ -53,6 +57,13 @@ class PerfilAccesoFicha(ConAvisoDeClave, vistas.Ficha):
         # «Probar»: solo la administración, y solo los de SNMP
         ctx['url_probar'] = (url_de(PerfilAcceso, 'probar', self.object.pk)
                              if self.request.user.has_perm(probar.PERMISO) and self.object.tipo in VERSION_SNMP else '')
+        # los equipos que se leen con él (None mientras las máquinas no tengan su perfil de acceso) y su lectura SNMP
+        maquinas = probar.maquinas_del_perfil(self.object)
+        ctx['es_snmp'] = self.object.tipo in VERSION_SNMP
+        ctx['equipos_del_perfil'] = (None if maquinas is None else
+                                     list(maquinas.select_related('lectura_snmp')[:EQUIPOS_EN_LA_FICHA]))
+        ctx['n_equipos_del_perfil'] = None if maquinas is None else maquinas.count()
+        ctx['equipos_en_la_ficha'] = EQUIPOS_EN_LA_FICHA
         return ctx
 
 
@@ -134,6 +145,8 @@ class EquipoDescubiertoFicha(vistas.Ficha):
         c = calcula([o])[o.pk]
         ctx.update({'calculado': c, 'fabricante_calculado': html_fabricante(c),
                     'revisado_con': o.revisado_con() if o.revisado or o.maquina_id else None})
+        # sus avisos del escáner (los más recientes), con el permiso de las páginas del escáner
+        ctx['avisos'] = list(o.avisos.all()[:AVISOS_EN_LA_FICHA]) if u.has_perm('red.view_direccionip') else []
         # los botones de la revisión: cambiar equipos descubiertos y, para dar de alta o asociar, crear o cambiar
         # máquinas (lo que pide la MAC y la IP se comprueba al hacerlo)
         revisa = u.has_perm(revision.PERMISO_REVISAR)

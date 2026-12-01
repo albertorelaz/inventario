@@ -1,3 +1,5 @@
+from django.urls import path
+
 from nucleo.rutas import rutas
 
 from . import filtros, formularios, tablas, vistas
@@ -11,4 +13,5 @@ urlpatterns = [
     *rutas(MacVista, tablas.MacVistaTabla, filtros.MacVistaFiltro, formularios.MacVistaFormulario,
            ficha=vistas.MacVistaFicha, lista=vistas.MacVistaLista),
     *rutas(Enlace, tablas.EnlaceTabla, filtros.EnlaceFiltro, formularios.EnlaceFormulario, ficha=vistas.EnlaceFicha),
+    path('diagrama/', vistas.diagrama, name='diagrama'),
 ]

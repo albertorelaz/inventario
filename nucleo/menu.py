@@ -6,7 +6,8 @@ y los mismos filtros); en las fichas, la de su tipo de objeto (clave), o la que 
 un segmento, sus pestañas y sus IPs marcan su segmento).
 Algunas opciones despliegan debajo una lista sacada de la base de datos (HIJOS: los segmentos, bajo "Segmentos"),
 que se puede plegar; el navegador recuerda si se plegó. Las secciones de máquinas (de usuario, servidores y
-dispositivos) salen de las categorías de máquina: una opción por categoría (secciones()).
+dispositivos) salen de las categorías de máquina: una opción por categoría; la de periféricos, del catálogo de los tipos
+de periférico: una opción por tipo (secciones()).
 """
 from urllib.parse import parse_qsl, urlencode
 
@@ -14,7 +15,7 @@ from django.db.models import F
 from django.urls import reverse
 
 from . import iconos
-from .peticion import categorias, una_vez
+from .peticion import categorias, tipos_de_periferico, una_vez
 
 MAQUINAS = 'maquinas:maquina_lista'
 PERIFERICOS = 'perifericos:periferico_lista'
@@ -31,6 +32,17 @@ class Categorias:
         return [(c.nombre, MAQUINAS, urlencode({'categoria_nombre': c.nombre}), iconos.de_categoria(c, 'fisica'),
                  'maquinas.view_maquina', None)
                 for c in categorias() if c.tipo == self.tipo]
+
+
+class TiposDePeriferico:
+    """La sección «Periféricos»: una opción por cada tipo del catálogo que va «En el menú», en su orden, con su plural
+    y su icono, y detrás todos los periféricos (los tipos los define cada organización en su catálogo)."""
+
+    def opciones(self):
+        return [*((t.plural(), PERIFERICOS, urlencode({'tipo': t.pk}), t.icono_visible(), 'perifericos.view_periferico',
+                   f'perifericos.periferico.{t.pk}') for t in tipos_de_periferico() if t.en_menu),
+                ('Todos los periféricos', PERIFERICOS, '', 'ti-list', 'perifericos.view_periferico',
+                 'perifericos.periferico')]
 
 
 MENU = [
@@ -53,6 +65,8 @@ MENU = [
          'conexiones.macvista'),
         ('Enlaces', 'conexiones:enlace_lista', '', 'ti-arrows-left-right', 'conexiones.view_enlace',
          'conexiones.enlace'),
+        ('Diagrama de la red', 'conexiones:diagrama', '', 'ti-topology-complex', 'conexiones.view_enlace',
+         'conexiones.diagrama'),
     ]),
     # lo que encuentra la red y no está en el inventario (la lista abre los pendientes) y cómo entra la aplicación a
     # leer los equipos
@@ -63,20 +77,16 @@ MENU = [
          'descubrimiento.perfilacceso'),
     ]),
     ('Máquinas de usuario', 'ti-device-desktop-analytics', Categorias('usuario')),
-    ('Periféricos', 'ti-devices', [
-        ('Monitores', PERIFERICOS, 'tipo=monitor', iconos.PERIFERICOS['monitor'], 'perifericos.view_periferico',
-         'perifericos.periferico.monitor'),
-        ('Cámaras', PERIFERICOS, 'tipo=camara', iconos.PERIFERICOS['camara'], 'perifericos.view_periferico', 'perifericos.periferico.camara'),
-        ('Micrófonos', PERIFERICOS, 'tipo=microfono', iconos.PERIFERICOS['microfono'], 'perifericos.view_periferico',
-         'perifericos.periferico.microfono'),
-        ('Otros', PERIFERICOS, 'tipo=otro', iconos.PERIFERICOS['otro'], 'perifericos.view_periferico', 'perifericos.periferico.otro'),
-        ('Todos los periféricos', PERIFERICOS, '', 'ti-list', 'perifericos.view_periferico', 'perifericos.periferico'),
-    ]),
+    ('Periféricos', 'ti-devices', TiposDePeriferico()),
     ('Personas', 'ti-users', [
         ('Personas', 'personas:contacto_lista', '', 'ti-user', 'personas.view_contacto', 'personas.contacto'),
         ('Grupos de personas', 'personas:grupocontactos_lista', '', 'ti-users-group', 'personas.view_grupocontactos',
          'personas.grupocontactos'),
-        ('Asignaciones a máquinas', 'personas:asignacion_lista', '', 'ti-link', 'personas.view_asignacion', 'personas.asignacion'),
+        ('Préstamos', 'prestamos:prestamo_lista', '', 'ti-arrows-exchange', 'prestamos.view_prestamo',
+         'prestamos.prestamo'),
+        ('Por devolver', 'prestamos:prestamo_lista', 'estado=por_devolver', 'ti-clock', 'prestamos.view_prestamo', None),
+        ('Vencidos', 'prestamos:prestamo_lista', 'estado=vencido', 'ti-clock-exclamation', 'prestamos.view_prestamo',
+         None),
     ]),
     ('Servidores', 'ti-server', Categorias('servidor')),
     ('Aplicaciones', 'ti-apps', [
@@ -106,6 +116,8 @@ MENU = [
         ('Máquinas virtuales', MAQUINAS, 'tipo=virtual', 'ti-box', 'maquinas.view_maquina', 'maquinas.maquina.virtual'),
         ('MACs', 'maquinas:mac_lista', '', 'ti-fingerprint', 'maquinas.view_mac', 'maquinas.mac'),
         ('Accesos', 'maquinas:acceso_lista', '', 'ti-plug-connected', 'maquinas.view_acceso', 'maquinas.acceso'),
+        ('Líneas móviles', 'prestamos:lineamovil_lista', '', 'ti-device-sim', 'prestamos.view_lineamovil',
+         'prestamos.lineamovil'),
         ('Clústeres', 'maquinas:cluster_lista', '', iconos.CLUSTER, 'maquinas.view_cluster', 'maquinas.cluster'),
         # cada clúster con sus hosts y las virtuales de cada host, en un diagrama
         ('Virtualización', 'maquinas:virtualizacion', '', 'ti-hierarchy-2', 'maquinas.view_maquina',
@@ -114,15 +126,17 @@ MENU = [
     ('Catálogos', 'ti-books', [
         ('Categorías de máquina', 'maquinas:categoriamaquina_lista', '', 'ti-category', 'maquinas.view_categoriamaquina',
          'maquinas.categoriamaquina'),
+        ('Tipos de periférico', 'perifericos:tipoperiferico_lista', '', 'ti-devices', 'perifericos.view_tipoperiferico',
+         'perifericos.tipoperiferico'),
         ('Fabricantes', 'maquinas:fabricante_lista', '', 'ti-building-factory-2', 'maquinas.view_fabricante', 'maquinas.fabricante'),
         ('Proveedores', 'nucleo:proveedor_lista', '', 'ti-truck-delivery', 'nucleo.view_proveedor', 'nucleo.proveedor'),
         ('Modelos de equipo', 'maquinas:modelo_lista', '', 'ti-cpu', 'maquinas.view_modelo', 'maquinas.modelo'),
+        ('Sistemas operativos', 'maquinas:sistemaoperativo_lista', '', 'ti-brand-windows', 'maquinas.view_sistemaoperativo', 'maquinas.sistemaoperativo'),
         ('Sedes', 'ubicaciones:sede_lista', '', 'ti-building', 'ubicaciones.view_sede', 'ubicaciones.sede'),
         ('Ubicaciones', 'ubicaciones:ubicacion_lista', '', 'ti-map-pin', 'ubicaciones.view_ubicacion', 'ubicaciones.ubicacion'),
         ('Tipos de ubicación', 'ubicaciones:tipoubicacion_lista', '', 'ti-category-2', 'ubicaciones.view_tipoubicacion',
          'ubicaciones.tipoubicacion'),
         ('Etiquetas', 'nucleo:etiqueta_lista', '', 'ti-tags', 'nucleo.view_etiqueta', 'nucleo.etiqueta'),
-        ('Roles de contacto', 'personas:rolcontacto_lista', '', 'ti-id-badge-2', 'personas.view_rolcontacto', 'personas.rolcontacto'),
         ('Rangos y DHCP', 'red:rango_lista', '', 'ti-arrows-horizontal', 'red.view_rango', 'red.rango'),
         ('VRF', 'red:vrf_lista', '', 'ti-route', 'red.view_vrf', 'red.vrf'),
     ]),
@@ -141,8 +155,9 @@ MENU = [
 
 
 def secciones():
-    """El menú con las opciones de las categorías ya sacadas de la base de datos: [(sección, icono, opciones)]."""
-    return [(titulo, icono, opciones.opciones() if isinstance(opciones, Categorias) else opciones)
+    """El menú con las opciones de las categorías y de los tipos de periférico ya sacadas de la base de datos (lo que
+    tiene opciones()): [(sección, icono, opciones)]."""
+    return [(titulo, icono, opciones.opciones() if hasattr(opciones, 'opciones') else opciones)
             for titulo, icono, opciones in MENU]
 
 

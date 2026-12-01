@@ -1,0 +1,21 @@
+{% load inventario %}{# las partes de una tarjeta con listas (nucleo/tarjetas.py, parte): cada una con su número, sus primeras filas y «Ver las N». Va dentro de la list-group de la tarjeta #}
+{% for p in partes %}
+  <div class="list-group-item d-flex align-items-center gap-2 py-2">
+    <i class="ti {{ p.icono }}" aria-hidden="true"></i>
+    {% if p.n and p.url %}<a href="{{ p.url }}"><b>{{ p.titulo }}</b></a>{% else %}<b{% if not p.n %} class="text-secondary"{% endif %}>{{ p.titulo }}</b>{% endif %}
+    <span class="badge bg-{% if p.n %}blue{% else %}secondary{% endif %}-lt ms-auto">{{ p.n }}</span>
+  </div>
+  {% for f in p.filas %}
+    <div class="list-group-item d-flex align-items-center gap-2 ps-5 py-2">
+      <a href="{{ f.o.get_absolute_url }}" class="text-truncate">{% icono_de f.o 'me-1' %}{{ f.o }}</a>
+      {% if f.detalle %}<span class="small text-nowrap {% if f.rojo %}text-danger{% else %}text-secondary{% endif %}">{{ f.detalle }}</span>{% endif %}
+      <span class="ms-auto d-flex gap-1 text-nowrap">{% for i in f.insignias %}<span class="badge bg-{{ i.color }}-lt">{{ i.texto }}</span>{% endfor %}{% estado f.o %}</span>
+    </div>
+  {% endfor %}
+  {% if p.mas %}
+    {% if p.url %}<a href="{{ p.url }}" class="list-group-item list-group-item-action ps-5 py-2 small">{{ p.ver }}</a>{% else %}<div class="list-group-item ps-5 py-2 small text-secondary">y {{ p.mas }} más</div>{% endif %}
+  {% endif %}
+  {% if p.total %}
+    <div class="list-group-item ps-5 py-2 small text-secondary">{{ p.total }}</div>
+  {% endif %}
+{% endfor %}

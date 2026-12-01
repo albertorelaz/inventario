@@ -1,0 +1,54 @@
+{# «Si se para» de la ficha de la máquina (aplicaciones/fichas.py, si_se_para): las alojadas en ella, lo que deja de funcionar y a quién afecta; lo de los demás entornos, aparte #}
+<div class="card mb-3" id="si-se-para">
+  <div class="card-header"><h3 class="card-title">Si se para</h3></div>
+  <div class="list-group list-group-flush">
+    {% if t.virtuales %}
+      <div class="list-group-item d-flex align-items-center gap-2 py-2">
+        <i class="ti ti-server-2" aria-hidden="true"></i>
+        <span>Se para{{ t.virtuales|pluralize:"n" }} también {% if t.virtuales == 1 %}la máquina alojada{% else %}las <b>{{ t.virtuales }}</b> máquinas alojadas{% endif %} en ella</span>
+        <a href="{{ t.url_virtuales }}" class="ms-auto small text-nowrap">{{ t.ver_virtuales }}</a>
+      </div>
+    {% endif %}
+    {% if t.filas is not None %}
+      <div class="list-group-item d-flex align-items-center gap-2 py-2">
+        <i class="ti ti-apps" aria-hidden="true"></i>
+        <b{% if not t.n %} class="text-secondary"{% endif %}>Dejan de funcionar</b>
+        <span class="badge bg-{% if t.n %}blue{% else %}secondary{% endif %}-lt ms-auto">{{ t.n }}</span>
+      </div>
+      {% if not t.n %}
+        <div class="list-group-item ps-5 py-2 text-secondary">{% if t.hay_despliegues %}No hay nada de Producción desplegado en ella ni en las alojadas en ella.{% else %}No consta nada desplegado en ella ni en las alojadas en ella.{% endif %}</div>
+      {% endif %}
+    {% endif %}
+  </div>
+  {% if t.n %}
+    <div class="list-group list-group-flush inv-lista-alta">{% include 'aplicaciones/inc/impacto_filas.html' %}</div>
+    {% include 'aplicaciones/inc/impacto_a_quien.html' %}
+  {% endif %}
+  {% if t.otras_sin_usada_por or t.cortado %}
+    <div class="list-group list-group-flush">
+      {% if t.otras_sin_usada_por %}<div class="list-group-item py-2 small text-secondary">{{ t.otras_sin_usada_por }} de las que dejan de funcionar no dice{{ t.otras_sin_usada_por|pluralize:"n" }} quién las usa (Usada por).</div>{% endif %}
+      {% if t.cortado %}<div class="list-group-item py-2 small text-warning">Hay más: se cuentan las {{ t.limite }} más cercanas.</div>{% endif %}
+    </div>
+  {% endif %}
+  {% if t.otros %}
+    <div class="list-group list-group-flush">
+      <div class="list-group-item d-flex align-items-center gap-2 py-2">
+        <i class="ti ti-flask" aria-hidden="true"></i>
+        <b>En otros entornos</b>
+        <span class="badge bg-secondary-lt ms-auto">{{ t.otros|length }}</span>
+      </div>
+    </div>
+    <div class="list-group list-group-flush inv-lista-alta">
+      {% for d in t.otros %}
+        <div class="list-group-item d-flex align-items-center gap-2 ps-5 py-2">
+          <a href="{{ d.aplicacion.get_absolute_url }}" class="text-truncate">{{ d.aplicacion }}</a>
+          <span class="small text-secondary text-nowrap">{% if d.funcion %}{{ d.funcion }} · {% endif %}{% if d.maquina_id == object.pk %}aquí{% else %}en {{ d.maquina }}{% endif %}</span>
+          <span class="badge bg-secondary-lt ms-auto">{{ d.get_entorno_display }}</span>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+  <div class="card-footer small text-secondary">
+    A los grupos y a las personas solo les afecta lo de Producción (en ella o en las alojadas en ella); lo de los demás entornos va aparte. Lo que se queda sin red si es un switch, en sus pestañas Puertos y MACs vistas.
+  </div>
+</div>

@@ -1,13 +1,16 @@
 """
 Máquinas: equipos físicos y máquinas virtuales en una sola tabla (el supertipo "Máquina" del diagrama ER),
-con sus MACs, y los catálogos que usan (categorías, fabricantes, modelos, clústeres).
+con sus MACs, y los catálogos que usan (categorías, fabricantes, modelos, sistemas operativos, clústeres).
 """
 import re
+from urllib.parse import quote
 
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Coalesce, Greatest, Lower, Trim
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import format_html
 
 from nucleo import iconos
@@ -15,21 +18,96 @@ from nucleo.campos import MacField
 from nucleo.historial import seguir
 from nucleo.models import Base
 
+from . import recursos
+
+
+def _con_http_y_serie(url):
+    """La URL de garantía vale: http o https, con {serie} donde va el nº de serie."""
+    return url.lower().startswith(('http://', 'https://')) and '{serie}' in url
+
+
+def _textos_de_otros(objeto, normaliza):
+    """Los errores de sus «Textos que lo identifican» que ya identifican a otro de su catálogo (por su nombre o uno de
+    sus textos): lo detectado acabaría en el más antiguo, y este no se encontraría nunca. Y su nombre, si es un texto
+    de otro. {campo: mensaje}."""
+    from .catalogo import separa, textos_de
+    modelo = type(objeto)
+    de_otros, nombres = {}, {}
+    for otro in modelo.objects.exclude(pk=objeto.pk).only('pk', 'nombre', 'textos').order_by('pk'):
+        nombres.setdefault(normaliza(otro.nombre), otro)
+        for t in textos_de(otro):
+            de_otros.setdefault(normaliza(t), otro)
+    errores = {}
+    for t in separa(objeto.textos):
+        otro = nombres.get(normaliza(t)) or de_otros.get(normaliza(t))
+        if otro is not None:
+            errores['textos'] = f'«{t}» ya identifica a «{otro}»: quítalo de uno de los dos.'
+            break
+    otro = de_otros.get(normaliza(objeto.nombre or ''))
+    if otro is not None and normaliza(objeto.nombre or ''):
+        errores['nombre'] = f'«{objeto.nombre}» es uno de los textos que identifican a «{otro}»: quítalo de allí antes.'
+    return errores
+
 
 @seguir()
 class Fabricante(Base):
-    nombre = models.CharField('nombre', max_length=100, unique=True)
+    """
+    Quién fabrica los equipos y el software: común a los modelos, las licencias, el software y los sistemas
+    operativos. Quién lo vende o da soporte es otra cosa: el proveedor.
+    """
+    nombre = models.CharField('nombre', max_length=100)
+    textos = models.CharField('textos que lo identifican', max_length=500, blank=True,
+                              help_text='Cómo lo escriben el SNMP, la MAC o los scripts, separados por comas '
+                                        '(«Hewlett Packard Enterprise, HPE»): todos acaban en este fabricante.')
+    web_soporte = models.URLField('web de soporte', blank=True)
+    url_garantia = models.CharField('URL de garantía', max_length=300, blank=True,
+                                    help_text='Con {serie} donde va el nº de serie: '
+                                              'https://soporte.example.org/garantia?serie={serie}. La ficha de sus '
+                                              'máquinas trae el botón «Comprobar garantía».')
 
     URL = 'fabricantes'
     ICONO = 'ti-building-factory-2'
+    CLAVE_NATURAL = ('nombre',)     # importar: la restricción única es sin mayúsculas (por expresión)
 
     class Meta:
         ordering = ['nombre']
         verbose_name = 'fabricante'
         verbose_name_plural = 'fabricantes'
+        constraints = [models.UniqueConstraint(Lower('nombre'), name='fabricante_nombre_unico',
+                                               violation_error_message='Ya hay un fabricante con ese nombre.')]
 
     def __str__(self):
         return self.nombre
+
+    def clean(self):
+        from .catalogo import limpia, normaliza
+        errores = {}
+        nombre = (self.nombre or '').strip()
+        otro = Fabricante.objects.filter(nombre__iexact=nombre).exclude(pk=self.pk).first() if nombre else None
+        if otro is not None:
+            errores['nombre'] = f'Ya está el fabricante «{otro}» (las mayúsculas no cuentan).'
+        self.textos = limpia(self.textos)
+        if self.url_garantia and not _con_http_y_serie(self.url_garantia.strip()):
+            errores['url_garantia'] = ('Tiene que empezar por http:// o https:// y llevar {serie} donde va el nº de '
+                                       'serie.')
+        self.url_garantia = self.url_garantia.strip()
+        for campo, mensaje in _textos_de_otros(self, normaliza).items():
+            errores.setdefault(campo, mensaje)
+        if errores:
+            raise ValidationError(errores)
+
+    def html_url_garantia(self):
+        """En la ficha, como texto: con {serie} no es una página que se pueda abrir."""
+        return self.url_garantia
+
+    def url_de_garantia(self, serie):
+        """La página de la garantía de un equipo suyo: su URL de garantía con el nº de serie (codificado para una URL)
+        en {serie}. '' si falta el nº de serie o la URL, o si no es http o https con {serie}."""
+        serie = (serie or '').strip()
+        url = (self.url_garantia or '').strip()
+        if not serie or not url or not _con_http_y_serie(url):
+            return ''
+        return url.replace('{serie}', quote(serie, safe=''))
 
 
 @seguir()
@@ -37,21 +115,103 @@ class Modelo(Base):
     fabricante = models.ForeignKey(Fabricante, models.PROTECT, related_name='modelos', verbose_name='fabricante')
     nombre = models.CharField('modelo', max_length=100)
     part_number = models.CharField('part number', max_length=100, blank=True,
-                                   help_text='La referencia exacta del fabricante (lo que se pide al comprar uno igual).')
+                                   help_text='La referencia del fabricante para ese modelo: la misma en todas las '
+                                             'unidades. El número de serie de cada unidad va en la máquina o en el '
+                                             'periférico.')
 
     URL = 'modelos'
     ICONO = 'ti-cpu'
     RELACIONADOS = ('fabricante',)
+    CLAVE_NATURAL = ('fabricante', 'nombre')    # importar: la restricción única es sin mayúsculas (por expresión)
 
     class Meta:
         ordering = ['fabricante__nombre', 'nombre']
         verbose_name = 'modelo de equipo'
         verbose_name_plural = 'modelos de equipo'
-        constraints = [models.UniqueConstraint(fields=['fabricante', 'nombre'], name='modelo_unico_por_fabricante',
-                                               violation_error_message='Ese fabricante ya tiene un modelo con ese nombre.')]
+        constraints = [models.UniqueConstraint('fabricante', Lower('nombre'), name='modelo_nombre_unico_por_fabricante',
+                                               violation_error_message='Ese fabricante ya tiene un modelo con ese '
+                                                                       'nombre.')]
 
     def __str__(self):
         return f'{self.fabricante} {self.nombre}'
+
+    def clean(self):
+        nombre = (self.nombre or '').strip()
+        if not nombre or not self.fabricante_id:
+            return
+        otro = Modelo.objects.filter(fabricante_id=self.fabricante_id, nombre__iexact=nombre).exclude(pk=self.pk).first()
+        if otro is not None:
+            raise ValidationError({'nombre': f'{self.fabricante} ya tiene el modelo «{otro.nombre}» (las mayúsculas '
+                                             'no cuentan).'})
+
+
+class Familia(models.TextChoices):
+    WINDOWS = 'windows', 'Windows'
+    LINUX = 'linux', 'Linux'
+    MACOS = 'macos', 'macOS'
+    UNIX = 'unix', 'Unix'
+    ANDROID = 'android', 'Android'
+    IOS = 'ios', 'iOS / iPadOS'
+    HIPERVISOR = 'hipervisor', 'Hipervisor (ESXi, Proxmox VE…)'
+    FIRMWARE = 'firmware', 'Firmware (de red, impresoras, cámaras…)'
+    OTRO = 'otro', 'Otro'
+
+
+@seguir()
+class SistemaOperativo(Base):
+    """
+    El catálogo de sistemas operativos y firmwares: el desplegable de la máquina. El descubrimiento traduce lo que
+    detecta («Microsoft Windows 10 Pro», «Debian GNU/Linux 12»...) a uno de aquí por sus «Textos que lo identifican»
+    (maquinas/catalogo.py); si no encaja con ninguno, queda «Sin clasificar».
+    """
+    nombre = models.CharField('nombre', max_length=100, help_text='Como sale en el desplegable de la máquina.')
+    familia = models.CharField('familia', max_length=12, choices=Familia.choices)
+    fabricante = models.ForeignKey(Fabricante, models.PROTECT, null=True, blank=True,
+                                   related_name='sistemas_operativos', verbose_name='fabricante')
+    version = models.CharField('versión', max_length=50, blank=True)
+    fin_soporte = models.DateField('fin de soporte', null=True, blank=True,
+                                   help_text='Cuando el fabricante deja de darle soporte.')
+    textos = models.CharField('textos que lo identifican', max_length=500, blank=True,
+                              help_text='Lo que devuelve el descubrimiento para este sistema (nmap, SNMP, el '
+                                        'hipervisor...), separados por comas: «Microsoft Windows 10 Pro, Win10». Si '
+                                        'lo detectado no encaja con ninguno, queda «Sin clasificar».')
+
+    URL = 'sistemas-operativos'
+    ICONO = 'ti-brand-windows'
+    RELACIONADOS = ('fabricante',)
+    CLAVE_NATURAL = ('nombre',)     # importar: la restricción única es sin mayúsculas (por expresión)
+
+    class Meta:
+        ordering = ['nombre']
+        verbose_name = 'sistema operativo'
+        verbose_name_plural = 'sistemas operativos'
+        constraints = [models.UniqueConstraint(Lower('nombre'), name='sistemaoperativo_nombre_unico',
+                                               violation_error_message='Ya hay un sistema operativo con ese nombre.')]
+
+    def __str__(self):
+        return self.nombre
+
+    @property
+    def sin_soporte(self):
+        """Su fin de soporte ya ha pasado."""
+        return bool(self.fin_soporte and self.fin_soporte < timezone.localdate())
+
+    def icono(self):
+        """El logo de su marca, si se reconoce en el nombre; si no, el de su familia."""
+        return iconos.de_sistema(self.nombre) or (iconos.POR_FAMILIA.get(self.familia, iconos.SISTEMA), None)
+
+    def clean(self):
+        from .catalogo import limpia, normaliza_sistema
+        errores = {}
+        nombre = (self.nombre or '').strip()
+        otro = SistemaOperativo.objects.filter(nombre__iexact=nombre).exclude(pk=self.pk).first() if nombre else None
+        if otro is not None:
+            errores['nombre'] = f'Ya está el sistema operativo «{otro}» (las mayúsculas no cuentan).'
+        self.textos = limpia(self.textos)
+        for campo, mensaje in _textos_de_otros(self, normaliza_sistema).items():
+            errores.setdefault(campo, mensaje)
+        if errores:
+            raise ValidationError(errores)
 
 
 class TipoCategoria(models.TextChoices):
@@ -62,6 +222,7 @@ class TipoCategoria(models.TextChoices):
 
 # tipo de categoría -> sección del menú en la que salen sus categorías
 SECCIONES = {'usuario': 'Máquinas de usuario', 'servidor': 'Servidores', 'dispositivo': 'Dispositivos'}
+# lo que no cabe en el nombre de una hoja de Excel (la plantilla de cada categoría lo quita de su hoja)
 NO_VALE_EN_EXCEL = re.compile(r'[\[\]:*?/\\]')
 
 
@@ -69,37 +230,82 @@ NO_VALE_EN_EXCEL = re.compile(r'[\[\]:*?/\\]')
 class CategoriaMaquina(Base):
     """
     El catálogo de categorías de cada organización (Portátil, Surface, Hipervisor, Switch...). Cada categoría sale en
-    el menú, bajo la sección de su tipo, tiene su icono y su plantilla de importación (una hoja con su nombre).
+    el menú, bajo la sección de su tipo, da el icono a sus máquinas físicas y dice si se prestan.
     """
-    nombre = models.CharField('categoría', max_length=31, unique=True,
-                              help_text='Sale en el menú y es el nombre de su hoja en la plantilla de Excel.')
+    nombre = models.CharField('categoría', max_length=100,
+                              help_text='Sale en el menú, en singular (Portátil, Switch...). No se repite, aunque '
+                                        'cambien las mayúsculas o las tildes.')
     tipo = models.CharField('tipo', max_length=12, choices=TipoCategoria.choices,
                             help_text='La sección del menú: de usuario, servidores o dispositivos.')
     icono_propio = models.CharField('icono', max_length=40, blank=True,
-                                    help_text='Un icono de Tabler Icons (por ejemplo ti-device-laptop). Vacío: el que '
-                                              'ya conoce la aplicación por su nombre o, si no, el de su tipo.')
+                                    help_text='El de sus máquinas físicas, de Tabler Icons (por ejemplo '
+                                              'ti-device-laptop). Vacío: el de su tipo; las virtuales llevan el de '
+                                              'máquina virtual.')
     descripcion = models.CharField('descripción', max_length=200, blank=True)
+    se_presta = models.BooleanField('se presta', null=True, blank=True,
+                                    help_text='Sus máquinas se pueden prestar. Si no se dice, el de su tipo: Sí en las '
+                                              'de usuario; No en las de servidor y dispositivo.')
 
     URL = 'categorias'
     ICONO = 'ti-category'
+    CLAVE_NATURAL = ('nombre',)     # importar: la restricción única es sin mayúsculas (por expresión)
+    # al importar, «Se presta» vacía (ReglaCategoriaMaquina, maquinas/importar.py)
+    VACIAS = {'se_presta': 'la de su tipo (Sí en las de usuario; No en las de servidor y dispositivo)'}
 
     class Meta:
         ordering = ['nombre']
         verbose_name = 'categoría de máquina'
         verbose_name_plural = 'categorías de máquina'
+        # sin tildes, solo en clean() (la base no tiene unaccent inmutable para un índice)
+        constraints = [models.UniqueConstraint(Lower('nombre'), name='categoriamaquina_nombre_unico',
+                                               violation_error_message='Ya hay una categoría con ese nombre.')]
 
     def __str__(self):
         return self.nombre
 
+    @staticmethod
+    def se_presta_de(tipo):
+        """Lo que vale «Se presta» si no se dice: Sí en las de usuario; No en las de servidor y dispositivo."""
+        return tipo == TipoCategoria.USUARIO
+
+    def save(self, *args, **kwargs):
+        # nunca se queda sin valor: si no se dice, el de su tipo
+        if self.se_presta is None:
+            self.se_presta = self.se_presta_de(self.tipo)
+            if kwargs.get('update_fields') is not None:
+                kwargs['update_fields'] = {*kwargs['update_fields'], 'se_presta'}
+        super().save(*args, **kwargs)
+
     def clean(self):
-        if self.nombre and NO_VALE_EN_EXCEL.search(self.nombre):
-            raise ValidationError({'nombre': 'No puede llevar [ ] : * ? / \\ (es el nombre de su hoja de Excel).'})
-        if self.icono_propio and not re.fullmatch(r'ti-[a-z0-9-]+', self.icono_propio):
-            raise ValidationError({'icono_propio': 'Tiene que ser el nombre de un icono de Tabler: ti-...'})
+        errores = {}
+        nombre = (self.nombre or '').strip()
+        otra = (CategoriaMaquina.objects.filter(nombre__unaccent__iexact=nombre).exclude(pk=self.pk).first()
+                if nombre else None)
+        if otra is not None:
+            errores['nombre'] = f'Ya está la categoría «{otra}» (las mayúsculas y las tildes no cuentan).'
+        icono = (self.icono_propio or '').strip().lower()
+        if icono and not icono.startswith('ti-'):
+            icono = f'ti-{icono}'          # «server» es el icono ti-server (el buscador lo escribe con «ti-»)
+        if icono and not re.fullmatch(r'ti-[a-z0-9-]+', icono):
+            errores['icono_propio'] = 'Tiene que ser el nombre de un icono de Tabler: ti-...'
+        else:
+            self.icono_propio = icono
+        if errores:
+            raise ValidationError(errores)
+
+    def html_icono_propio(self):
+        """En la ficha, el icono además de su nombre."""
+        return format_html('{}{}', iconos.html(self.icono_propio, clase='me-1'), self.icono_propio)
 
     def icono(self):
-        """El icono que llevan sus máquinas (físicas; las virtuales llevan la caja salvo que tenga uno propio)."""
+        """El icono que llevan sus máquinas físicas (las virtuales llevan el de máquina virtual)."""
         return iconos.de_categoria(self, 'fisica'), None
+
+    @property
+    def es_de_red(self):
+        """Sus máquinas son equipos de red: por su icono. Se define en un solo sitio, conexiones/equipos.py."""
+        from conexiones.equipos import categoria_de_red
+        return categoria_de_red(self)
 
 
 class Plataforma(models.TextChoices):
@@ -129,11 +335,17 @@ class Cluster(Base):
     sede = models.ForeignKey('ubicaciones.Sede', models.SET_NULL, null=True, blank=True, related_name='clusteres',
                              verbose_name='sede')
     estado = models.CharField('estado', max_length=20, choices=EstadoCluster.choices, default=EstadoCluster.ACTIVO)
+    # Con qué se lee (la API de vCenter o de Proxmox, más adelante); sus claves no van en el Excel
+    perfil_de_acceso = models.ForeignKey('descubrimiento.PerfilAcceso', models.SET_NULL, null=True, blank=True,
+                                         related_name='clusteres', verbose_name='perfil de acceso',
+                                         help_text='Para leer el clúster por la API de vCenter o de Proxmox (más '
+                                                   'adelante).')
+    etiquetas = models.ManyToManyField('nucleo.Etiqueta', blank=True, related_name='clusteres', verbose_name='etiquetas')
 
     URL = 'clusteres'
     ICONO = 'ti-server-2'
     COLORES_ESTADO = {'activo': 'green', 'retirado': 'red'}
-    RELACIONADOS = ('sede',)
+    RELACIONADOS = ('sede', 'perfil_de_acceso')
 
     class Meta:
         ordering = ['nombre']
@@ -169,23 +381,153 @@ class TipoMaquina(models.TextChoices):
 class EstadoMaquina(models.TextChoices):
     ACTIVA = 'activa', 'Activa'
     APAGADA = 'apagada', 'Apagada'
-    PLANIFICADA = 'planificada', 'Planificada'
-    PREPARACION = 'preparacion', 'En preparación'
     AVERIADA = 'averiada', 'Averiada'
-    ALMACEN = 'almacen', 'En almacén'
-    PAUSADA = 'pausada', 'Pausada'
-    RETIRANDOSE = 'retirandose', 'Retirándose'
+    RETIRADA = 'retirada', 'Retirada'
 
 
-@seguir()
+def visto():
+    """Visto por última vez, como se enseña y se exporta: el campo (lo escribe el escáner con todas sus fuentes) o, si
+    es más reciente, la última respuesta de sus IPs, que aún no haya llegado al campo. Una subconsulta: no multiplica
+    las filas."""
+    from red.models import DireccionIP
+    ultima = (DireccionIP.objects.filter(maquina=models.OuterRef('pk'), ultima_respuesta__isnull=False)
+              .order_by('-ultima_respuesta').values('ultima_respuesta')[:1])
+    return Greatest('visto_por_ultima_vez', models.Subquery(ultima), output_field=models.DateTimeField())
+
+
+def con_inventario(objetos, numero):
+    """El primero (el más antiguo) de objetos con ese nº de inventario, sin mirar mayúsculas ni espacios a los lados
+    (máquinas o periféricos), o None."""
+    numero = (numero or '').strip().lower()
+    if not numero:
+        return None
+    return (objetos.annotate(_inventario=Lower(Trim('num_inventario'))).filter(_inventario=numero)
+            .order_by('creado', 'pk').first())
+
+
+def normaliza_imei(texto):
+    """Un IMEI como se guarda: sin espacios, guiones ni puntos a los lados ni dentro («35 209900 176148 1» →
+    «352099001761481»)."""
+    return re.sub(r'[\s.\-]', '', texto or '')
+
+
+def imei_valido(imei):
+    """¿15 cifras con su dígito de control (Luhn)? El IMEI ya normalizado."""
+    if not re.fullmatch(r'\d{15}', imei or ''):
+        return False
+    suma = 0
+    for i, cifra in enumerate(int(c) for c in reversed(imei)):
+        if i % 2:
+            cifra *= 2
+            cifra -= 9 if cifra > 9 else 0
+        suma += cifra
+    return suma % 10 == 0
+
+
+class Garantia(models.TextChoices):
+    """Cómo está la garantía de una máquina (el filtro Garantía y el aviso de la ficha y la lista): «pronto» es un fin
+    de garantía entre hoy y hoy + los días de aviso de Ajustes."""
+    PRONTO = 'pronto', 'Caduca pronto'
+    VENCIDA = 'vencida', 'Vencida'
+    VIGENTE = 'vigente', 'En garantía'
+    SIN_FECHA = 'sin_fecha', 'Sin fecha de fin'
+
+
+def filtra_garantia(objetos, valor):
+    """Las máquinas (objetos) cuya garantía está así (Garantia), con la fecha de hoy y los días de aviso de Ajustes."""
+    from datetime import timedelta
+
+    from nucleo.caducidad import dias_aviso
+    hoy = timezone.localdate()
+    limite = hoy + timedelta(days=dias_aviso())
+    if valor == Garantia.PRONTO:
+        return objetos.filter(fin_garantia__gte=hoy, fin_garantia__lte=limite)
+    if valor == Garantia.VENCIDA:
+        return objetos.filter(fin_garantia__lt=hoy)
+    if valor == Garantia.VIGENTE:
+        return objetos.filter(fin_garantia__gt=limite)
+    if valor == Garantia.SIN_FECHA:
+        return objetos.filter(fin_garantia__isnull=True)
+    return objetos
+
+
+def situacion_garantia(fin):
+    """La de un fin de garantía (Garantia): vencida, pronto, vigente o sin_fecha."""
+    from datetime import timedelta
+
+    from nucleo.caducidad import dias_aviso
+    if fin is None:
+        return Garantia.SIN_FECHA
+    hoy = timezone.localdate()
+    if fin < hoy:
+        return Garantia.VENCIDA
+    return Garantia.PRONTO if fin <= hoy + timedelta(days=dias_aviso()) else Garantia.VIGENTE
+
+
+def html_garantia(fin):
+    """El fin de garantía en la ficha y en la lista: la fecha y, si caduca pronto o ya ha vencido, su aviso."""
+    if fin is None:
+        return ''
+    situacion = situacion_garantia(fin)
+    if situacion == Garantia.PRONTO:
+        dias = (fin - timezone.localdate()).days
+        falta = 'caduca hoy' if dias == 0 else f'caduca pronto: falta{"n" if dias != 1 else ""} {dias} día' + (
+            's' if dias != 1 else '')
+        return format_html('{} <span class="badge bg-orange-lt" title="Días de aviso de Ajustes">{}</span>',
+                           f'{fin:%d/%m/%Y}', falta)
+    if situacion == Garantia.VENCIDA:
+        return format_html('{} <span class="badge bg-secondary-lt">vencida</span>', f'{fin:%d/%m/%Y}')
+    return f'{fin:%d/%m/%Y}'
+
+
+# la sede de una máquina, si no tiene una propia: la de su ubicación, la de su anfitrión o la de la
+# ubicación de su anfitrión. No se guarda: se calcula (Maquina.objects.con_sede() y Maquina.sede_y_origen())
+SEDE_CALCULADA = ('sede', 'ubicacion__sede', 'host__sede', 'host__ubicacion__sede')
+DE_DONDE_LA_SEDE = {'sede': '', 'ubicacion__sede': 'la de su ubicación', 'host__sede': 'la de su anfitrión',
+                    'host__ubicacion__sede': 'la de la ubicación de su anfitrión'}
+
+
+class Maquinas(models.QuerySet):
+    def con_visto(self):
+        """Con 'visto' (visto()): la columna de la lista, la ficha y la exportación."""
+        return self.annotate(visto=visto())
+
+    def con_sede(self):
+        """Con 'sede_calculada' (el id de la sede): la propia o, si está vacía, la de su ubicación, la de su anfitrión
+        o la de la ubicación de su anfitrión (SEDE_CALCULADA). La usan la columna y el filtro «Sede»."""
+        return self.annotate(sede_calculada=Coalesce(*SEDE_CALCULADA, output_field=models.BigIntegerField()))
+
+
+@seguir('visto_por_ultima_vez')
 class Maquina(Base):
     tipo = models.CharField('física o virtual', max_length=10, choices=TipoMaquina.choices, default=TipoMaquina.FISICA)
-    nombre = models.CharField('nombre', max_length=150, db_index=True)
-    estado = models.CharField('estado', max_length=20, choices=EstadoMaquina.choices, default=EstadoMaquina.ACTIVA)
+    nombre = models.CharField('nombre', max_length=150, db_index=True,
+                              help_text='Hostname o FQDN. No se repite entre las que no están retiradas, aunque cambien '
+                                        'las mayúsculas: el de una retirada se puede volver a usar.')
+    estado = models.CharField('estado', max_length=20, choices=EstadoMaquina.choices, default=EstadoMaquina.ACTIVA,
+                              help_text='Apagada la pone sola el escáner si no responde (y Activa al volver); Averiada '
+                                        'y Retirada solo las pone una persona y el escáner no las toca. Las retiradas '
+                                        'no salen en la lista (salvo con el filtro Estado) ni en los desplegables de lo '
+                                        'nuevo.')
+    fecha_baja = models.DateField('fecha de baja', null=True, blank=True,
+                                  help_text='Se pone sola (hoy) al pasar a Retirada, si está vacía, y se vacía al salir '
+                                            'de Retirada.')
     categoria = models.ForeignKey(CategoriaMaquina, models.PROTECT, null=True, blank=True, related_name='maquinas',
                                   verbose_name='categoría')
     descripcion = models.CharField('descripción', max_length=200, blank=True)
-    sistema_operativo = models.CharField('sistema operativo', max_length=100, blank=True)
+    # quién responde de ella: la persona y, si es de uso compartido, el departamento (además de ella o en su lugar)
+    responsable = models.ForeignKey('personas.Contacto', models.SET_NULL, null=True, blank=True, related_name='maquinas',
+                                    verbose_name='responsable',
+                                    help_text='La persona responsable, normalmente quien la usa. Su departamento sale de '
+                                              'la persona.')
+    departamento = models.ForeignKey('personas.GrupoContactos', models.SET_NULL, null=True, blank=True,
+                                     related_name='maquinas', verbose_name='departamento',
+                                     help_text='El departamento responsable, si es de uso compartido (los PCs de un aula, '
+                                               'una impresora de planta): además de la persona o en vez de ella.')
+    sistema_operativo = models.ForeignKey(SistemaOperativo, models.PROTECT, null=True, blank=True,
+                                          related_name='maquinas', verbose_name='sistema operativo',
+                                          help_text='Del catálogo (Catálogos → Sistemas operativos). El descubrimiento '
+                                                    'lo propone; se puede cambiar a mano.')
     cluster = models.ForeignKey(Cluster, models.PROTECT, null=True, blank=True, related_name='maquinas',
                                 verbose_name='clúster')
     ip_principal = models.OneToOneField('red.DireccionIP', models.SET_NULL, null=True, blank=True,
@@ -198,43 +540,96 @@ class Maquina(Base):
     modelo = models.ForeignKey(Modelo, models.PROTECT, null=True, blank=True, related_name='maquinas',
                                verbose_name='modelo')
     num_serie = models.CharField('nº de serie', max_length=100, blank=True)
-    num_inventario = models.CharField('nº de inventario', max_length=50, blank=True)
+    num_inventario = models.CharField('nº de inventario', max_length=50, blank=True,
+                                      help_text='No se repite, aunque cambien las mayúsculas: ni en otra máquina ni en '
+                                                'un periférico.')
+    # los móviles y las tablets (identifican uno perdido o robado): 15 cifras con su dígito de control, sin repetirse
+    imei = models.CharField('IMEI', max_length=20, blank=True,
+                            help_text='Móviles y tablets: 15 cifras (se guardan sin espacios, guiones ni puntos). No '
+                                      'se repite, tampoco en el IMEI 2 de otra.')
+    imei_2 = models.CharField('IMEI 2', max_length=20, blank=True,
+                              help_text='El segundo, en los móviles con dos SIM.')
+    proveedor = models.ForeignKey('nucleo.Proveedor', models.PROTECT, null=True, blank=True, related_name='maquinas',
+                                  verbose_name='proveedor',
+                                  help_text='Quién la vendió o la mantiene (para la garantía).')
     fecha_compra = models.DateField('fecha de compra', null=True, blank=True)
-    fin_garantia = models.DateField('fin de garantía', null=True, blank=True)
-    ram_gb = models.PositiveIntegerField('RAM (GB)', null=True, blank=True)
-    disco_gb = models.PositiveIntegerField('disco (GB)', null=True, blank=True)
+    fin_garantia = models.DateField('fin de garantía', null=True, blank=True,
+                                    help_text='Avisa de que caduca pronto con los días de aviso de Ajustes.')
     # máquina virtual
     host = models.ForeignKey('self', models.PROTECT, null=True, blank=True, related_name='alojadas',
                              limit_choices_to={'tipo': TipoMaquina.FISICA}, verbose_name='alojada en')
-    vcpus = models.DecimalField('vCPU', max_digits=6, decimal_places=2, null=True, blank=True)
-    memoria_mb = models.PositiveIntegerField('memoria (MB)', null=True, blank=True)
-    disco_mb = models.PositiveIntegerField('disco (MB)', null=True, blank=True)
+    # CPU, memoria y disco: los mismos en físicas y virtuales (en la base, MB; en la web y el Excel, GB)
+    cpu = models.DecimalField('CPU', max_digits=6, decimal_places=2, null=True, blank=True, help_text='Núcleos o vCPU.')
+    memoria_mb = models.PositiveBigIntegerField('memoria (MB)', null=True, blank=True,
+                                                help_text='En MB; en el formulario y en el Excel, en GB.')
+    disco_mb = models.PositiveBigIntegerField('disco (MB)', null=True, blank=True,
+                                              help_text='En MB; en el formulario y en el Excel, en GB.')
     usuario_admin = models.CharField('usuario admin', max_length=100, blank=True,
                                      help_text='Cuenta de administrador local (no la contraseña).')
-    # software y acceso (las URL de gestión, en Acceso)
-    software = models.TextField('software', blank=True)
+    # el software del catálogo que tiene instalado (una fila de aplicaciones.SoftwareInstalado por cada uno, con su
+    # origen y desde cuándo); las URL de gestión, en Acceso
+    software = models.ManyToManyField('aplicaciones.Software', through='aplicaciones.SoftwareInstalado',
+                                      related_name='maquinas', blank=True, verbose_name='software',
+                                      help_text='Del catálogo (Aplicaciones → Software). Lo que se marca aquí queda «A '
+                                                'mano», desde hoy; lo que se desmarca se quita de su software '
+                                                'instalado.')
     almacenamiento = models.CharField('almacenamiento', max_length=200, blank=True)
-    credenciales_ok = models.BooleanField('credenciales admin OK', default=False,
-                                          help_text='Las credenciales de administrador están en el gestor de contraseñas y funcionan.')
+    entrada_gestor = models.CharField('entrada en el gestor de contraseñas', max_length=200, blank=True,
+                                      help_text='Dónde están sus credenciales: la ruta o el título de la entrada en el '
+                                                'gestor de contraseñas. Nunca la contraseña.')
     criticidad = models.CharField('criticidad', max_length=10, choices=Criticidad.choices, blank=True,
                                   help_text='Lo importante que es para la organización.')
     origen_alta = models.CharField('origen del alta', max_length=15, choices=OrigenAlta.choices, default=OrigenAlta.MANUAL,
                                    editable=False)
+    # Con qué se lee por SNMP (o por API): «Probar» un perfil solo deja elegir las máquinas que lo tienen
+    perfil_de_acceso = models.ForeignKey('descubrimiento.PerfilAcceso', models.SET_NULL, null=True, blank=True,
+                                         related_name='maquinas', verbose_name='perfil de acceso',
+                                         help_text='Para leerla por SNMP (o por API). Sus claves están en el perfil.')
     excluir_descubrimiento = models.BooleanField(
         'excluir del descubrimiento', default=False,
         help_text='El escáner no hace ping ni busca puertos en sus IPs (solo escucha ARP), y el descubrimiento no la lee '
                   'ni la cambia. Para equipos delicados (electromedicina, industriales) o que no se pueden leer.')
     etiquetas = models.ManyToManyField('nucleo.Etiqueta', blank=True, related_name='maquinas', verbose_name='etiquetas')
+    # solo lo escribe el escáner (sus IPs, sus MACs vistas y el SNMP), y no cuenta como un cambio (@seguir)
+    visto_por_ultima_vez = models.DateTimeField(
+        'visto por última vez', null=True, blank=True, editable=False,
+        help_text='La última vez que el descubrimiento la vio viva (por cualquiera de sus IPs o MACs, el SNMP o el '
+                  'hipervisor).')
+
+    objects = Maquinas.as_manager()
 
     URL = ''
     ICONO = 'ti-device-desktop'
     COPIABLE = True     # su nombre es el del equipo en la red: se copia a menudo
     MENU_POR_TIPO = True
-    PREFETCH = ('asignaciones__contacto', 'asignaciones__rol')
-    COLORES_ESTADO = {'activa': 'green', 'apagada': 'secondary', 'planificada': 'cyan', 'preparacion': 'blue',
-                      'averiada': 'red', 'almacen': 'purple', 'pausada': 'yellow', 'retirandose': 'orange'}
-    # la ubicación con su sede: la lista la enseña con ella delante
-    RELACIONADOS = ('categoria', 'cluster', 'ip_principal', 'host', 'sede', 'ubicacion__sede', 'modelo__fabricante')
+    COLORES_ESTADO = {'activa': 'green', 'apagada': 'secondary', 'averiada': 'red', 'retirada': 'dark'}
+    # las retiradas no salen en los desplegables de lo nuevo (FormularioBase._sin_retirados) ni en las listas de las
+    # plantillas, ni, por defecto, en la lista de máquinas: la tarjeta «Relacionado» de otra ficha las cuenta
+    # todas, y su enlace abre la lista con todas
+    RETIRADOS = Q(estado='retirada')
+    RETIRADO_COMO = 'retirada'
+    LISTA_COMPLETA = 'estado=todas'
+    # las únicas que el escáner pasa de Activa a Apagada y de vuelta (no hay un campo «Apagada automática»)
+    LOS_TOCA_EL_ESCANER = Q(estado__in=('activa', 'apagada'), excluir_descubrimiento=False)
+    # lo que la exportación añade a las columnas de su plantilla y la importación no lee: lo pone la aplicación
+    # (el tipo de su categoría no se llama «Tipo» en la hoja: así se lee la columna «Física o virtual», por su campo)
+    SOLO_EXPORTACION = [('Tipo de categoría', 'texto_tipo_categoria'), ('Visto por última vez', 'visto'),
+                        ('Origen del alta', 'get_origen_alta_display')]
+    # los campos personalizados de una categoría (CampoPersonalizado.categoria): en la hoja «Máquinas», los de todas
+    # (importacion.automaticas.columnas_extra)
+    CAMPOS_DE_TIPO = ('categoria', 'categoria')
+    # la ubicación con su sede: la lista la enseña con ella delante; el responsable, con la suya (el filtro «Sede del
+    # usuario»); el anfitrión con la suya y la de su ubicación (la sede calculada: sede_y_origen())
+    RELACIONADOS = ('categoria', 'cluster', 'ip_principal', 'host__sede', 'host__ubicacion__sede', 'sede',
+                    'ubicacion__sede', 'modelo__fabricante', 'sistema_operativo', 'responsable__sede', 'departamento',
+                    'perfil_de_acceso')
+    # la tarjeta «Relacionado» de la ficha de una persona y de un grupo de personas
+    RELACIONADO_COMO = {'responsable': 'a su cargo', 'departamento': 'del departamento'}
+    # la plantilla escribe y lee su ubicación por su ruta en su sede (ubicaciones.rutas), como la de una persona
+    POR_SU_RUTA = ('ubicacion',)
+    # la tarjeta «Responsable» de la ficha los enseña (con el departamento y la sede de la persona, y dónde están sus
+    # credenciales); el software, su tarjeta «Software» (con su origen y desde cuándo)
+    NO_FICHA = ('responsable', 'departamento', 'entrada_gestor', 'software')
 
     class Meta:
         ordering = ['nombre']
@@ -244,10 +639,61 @@ class Maquina(Base):
             models.CheckConstraint(condition=Q(tipo='virtual') | Q(host__isnull=True),
                                    name='solo_las_virtuales_tienen_host',
                                    violation_error_message='Solo una máquina virtual puede estar alojada en otra.'),
+            # La clave de una máquina es su nombre entre las que no están retiradas (un hostname se puede
+            # volver a usar); el nº de inventario, cuando tiene valor (frente a los periféricos, en clean())
+            models.UniqueConstraint(Lower('nombre'), condition=~Q(estado='retirada'), name='maquina_nombre_unico',
+                                    violation_error_message='Ya hay una máquina sin retirar con ese nombre.'),
+            models.UniqueConstraint(Lower('num_inventario'), condition=~Q(num_inventario=''),
+                                    name='maquina_inventario_unico',
+                                    violation_error_message='Ya hay una máquina con ese nº de inventario.'),
+            # los IMEI, cuando tienen valor (que el de una no sea el IMEI 2 de otra, en clean())
+            models.UniqueConstraint(fields=['imei'], condition=~Q(imei=''), name='maquina_imei_unico',
+                                    violation_error_message='Ya hay una máquina con ese IMEI.'),
+            models.UniqueConstraint(fields=['imei_2'], condition=~Q(imei_2=''), name='maquina_imei_2_unico',
+                                    violation_error_message='Ya hay una máquina con ese IMEI 2.'),
         ]
 
     def __str__(self):
         return self.nombre
+
+    @classmethod
+    def para_exportar(cls, objetos):
+        """Lo que lee SOLO_EXPORTACION, para todas las filas a la vez: cuándo se vio cada una (visto())."""
+        return objetos.annotate(visto=visto())
+
+    def save(self, *args, **kwargs):
+        """Al pasar a Retirada, la fecha de baja se pone sola (hoy) si está vacía; al salir de Retirada, se vacía (el
+        historial guarda la de antes, como en las personas). Solo cuando cambia el estado de una máquina ya
+        guardada: lo que se da de alta ya retirado entra como viene (no se inventa una fecha). El nombre y el nº de
+        inventario, sin espacios a los lados (son su clave: _claves())."""
+        campos = kwargs.get('update_fields')
+        self.nombre, self.num_inventario = (self.nombre or '').strip(), (self.num_inventario or '').strip()
+        self.imei, self.imei_2 = normaliza_imei(self.imei), normaliza_imei(self.imei_2)
+        # una virtual alojada está en el clúster de su anfitrión: se copia, no se elige
+        if self.host_id and self.tipo == TipoMaquina.VIRTUAL and (campos is None or {'host', 'cluster'} & set(campos)):
+            self.cluster_id = Maquina.objects.filter(pk=self.host_id).values_list('cluster_id', flat=True).first()
+            if campos is not None:
+                kwargs['update_fields'] = campos = {*campos, 'cluster'}
+        if self.pk and (campos is None or 'estado' in campos):
+            antes = Maquina.objects.filter(pk=self.pk).values_list('estado', flat=True).first()
+            retirada = EstadoMaquina.RETIRADA
+            if antes is not None and antes != self.estado and retirada in (antes, self.estado):
+                if self.estado == retirada:
+                    self.fecha_baja = self.fecha_baja or timezone.localdate()
+                else:
+                    self.fecha_baja = None
+                if campos is not None:
+                    kwargs['update_fields'] = {*campos, 'fecha_baja'}
+        super().save(*args, **kwargs)
+        if self.tipo == TipoMaquina.FISICA and (campos is None or 'cluster' in campos):
+            self.lleva_su_cluster_a_sus_virtuales()
+
+    def lleva_su_cluster_a_sus_virtuales(self):
+        """Sus virtuales, en su clúster: al cambiar el de un anfitrión, cambia el de las suyas (cada una, con su
+        historial: lo apuntan los triggers)."""
+        otras = self.alojadas.filter(tipo=TipoMaquina.VIRTUAL).exclude(
+            **({'cluster_id': self.cluster_id} if self.cluster_id else {'cluster__isnull': True}))
+        otras.update(cluster_id=self.cluster_id)
 
     def icono(self):
         """(icono, color): el de su categoría; los hipervisores, el logo de la plataforma de su clúster."""
@@ -258,19 +704,71 @@ class Maquina(Base):
         """De usuario, servidor o dispositivo: el tipo de su categoría (se calcula)."""
         return self.categoria.tipo if self.categoria_id else ''
 
+    def texto_tipo_categoria(self):
+        """El tipo de su categoría como se ve («De usuario»): la ficha y la exportación (solo se exporta)."""
+        return TipoCategoria(self.categoria.tipo).label if self.categoria_id else ''
+
+    def sede_y_origen(self):
+        """(sede, de dónde sale): la propia ('') o, si está vacía, la de su ubicación, la de su anfitrión o la de la
+        ubicación de su anfitrión (SEDE_CALCULADA, la misma regla que con_sede()); (None, '') si no hay ninguna. Con
+        RELACIONADOS, sin consultas."""
+        for camino in SEDE_CALCULADA:
+            objeto = self
+            for paso in camino.split('__'):
+                objeto = getattr(objeto, paso) if objeto is not None and getattr(objeto, f'{paso}_id') else None
+            if objeto is not None:
+                return objeto, DE_DONDE_LA_SEDE[camino]
+        return None, ''
+
+    def html_cpu(self):
+        """Sin ceros de sobra, con el separador decimal de Ajustes: «4», «2,5»."""
+        from nucleo.formato import numero
+        return numero(self.cpu.normalize()) if self.cpu is not None else ''
+
+    def html_memoria_mb(self):
+        """En la ficha, en GB (se guarda en MB): «12,5 GB»."""
+        return recursos.texto_gb(self.memoria_mb)
+
+    def html_disco_mb(self):
+        return recursos.texto_gb(self.disco_mb)
+
     def html_sistema_operativo(self):
-        """El sistema operativo con el logo de su marca delante, si se reconoce (en la lista y en la ficha)."""
-        logo = iconos.de_sistema(self.sistema_operativo)
-        if not logo:
-            return self.sistema_operativo
-        return format_html('{}{}', iconos.html(*logo, clase='me-1'), self.sistema_operativo)
+        """El sistema operativo del catálogo con el logo de su marca (o de su familia) delante, en la lista y en la
+        ficha."""
+        so = self.sistema_operativo
+        if so is None:
+            return ''
+        return format_html('{}{}', iconos.html(*so.icono(), clase='me-1'), so)
+
+    def html_fin_garantia(self):
+        """Con su aviso si caduca pronto (los días de aviso de Ajustes) o ya ha vencido."""
+        return html_garantia(self.fin_garantia)
+
+    @property
+    def situacion_garantia(self):
+        return situacion_garantia(self.fin_garantia)
+
+    def url_de_garantia(self):
+        """La página de la garantía en la web de su fabricante, con su nº de serie (Fabricante.url_de_garantia: solo
+        http o https), o ''."""
+        if not self.modelo_id or not self.num_serie:
+            return ''
+        return self.modelo.fabricante.url_de_garantia(self.num_serie)
 
     def clean(self):
-        errores = {}
+        errores = self._claves()
+        errores.update(self._imeis())
+        if self.fecha_compra and self.fin_garantia and self.fin_garantia < self.fecha_compra:
+            errores['fin_garantia'] = 'La garantía acaba antes de la compra.'
         if self.host_id and self.pk and self.host_id == self.pk:
             errores['host'] = 'Una máquina no puede estar alojada en sí misma.'
         elif self.host_id and self.tipo != TipoMaquina.VIRTUAL:
             errores['host'] = 'Solo una máquina virtual puede estar alojada en otra.'
+        elif self.host_id and self._host_nuevo():
+            host = Maquina.objects.select_related('categoria').filter(pk=self.host_id).first()
+            if host is not None and (host.tipo != TipoMaquina.FISICA or host.tipo_categoria != TipoCategoria.SERVIDOR):
+                errores['host'] = (f'«{host}» no es un equipo físico de una categoría de tipo Servidor: solo en uno de '
+                                   'esos se puede alojar una máquina virtual.')
         if self.ubicacion_id:
             if not self.sede_id:
                 self.sede_id = self.ubicacion.sede_id
@@ -282,6 +780,59 @@ class Maquina(Base):
                 errores['ip_principal'] = 'Tiene que ser una IP de esta máquina.'
         if errores:
             raise ValidationError(errores)
+
+    def _host_nuevo(self):
+        """¿Cambia «Alojada en» (o es nueva)? La que ya estaba alojada en algo que hoy no se deja elegir (otra virtual,
+        un equipo que no es un servidor) se puede seguir editando: la lista la comprobación de datos
+        (comprobaciones.py)."""
+        if not self.pk:
+            return True
+        return Maquina.objects.filter(pk=self.pk).values_list('host_id', flat=True).first() != self.host_id
+
+    def _claves(self):
+        """El nombre (sin espacios a los lados) no lo tiene otra máquina sin retirar, y el nº de inventario, ni otra
+        máquina ni un periférico (sin mayúsculas ni espacios), con un mensaje que dice cuál: {campo: mensaje}."""
+        from django.apps import apps
+        errores = {}
+        self.nombre = (self.nombre or '').strip()
+        if self.nombre and self.estado != EstadoMaquina.RETIRADA:
+            otra = (Maquina.objects.exclude(Maquina.RETIRADOS).filter(nombre__iexact=self.nombre)
+                    .exclude(pk=self.pk).order_by('pk').first())
+            if otra is not None:
+                errores['nombre'] = (f'Ya hay otra máquina sin retirar que se llama «{otra}» (las mayúsculas no '
+                                     'cuentan): cambia el nombre de una de las dos.')
+        self.num_inventario = (self.num_inventario or '').strip()
+        if self.num_inventario:
+            otra = con_inventario(Maquina.objects.exclude(pk=self.pk), self.num_inventario)
+            periferico = None if otra else con_inventario(apps.get_model('perifericos', 'Periferico').objects,
+                                                          self.num_inventario)
+            if otra is not None:
+                errores['num_inventario'] = f'Ese nº de inventario es de la máquina «{otra}».'
+            elif periferico is not None:
+                errores['num_inventario'] = f'Ese nº de inventario es del periférico «{periferico}».'
+        return errores
+
+    def _imeis(self):
+        """Los dos IMEI, sin espacios, guiones ni puntos: 15 cifras con su dígito de control, distintos entre sí y que
+        no tenga otra máquina ni como IMEI ni como IMEI 2: {campo: mensaje}."""
+        errores = {}
+        self.imei, self.imei_2 = normaliza_imei(self.imei), normaliza_imei(self.imei_2)
+        for campo in ('imei', 'imei_2'):
+            valor = getattr(self, campo)
+            if not valor:
+                continue
+            if not imei_valido(valor):
+                errores[campo] = ('Tiene que tener 15 cifras, con su dígito de control al final (el IMEI se ve con '
+                                  '*#06#).')
+                continue
+            otra = (Maquina.objects.filter(Q(imei=valor) | Q(imei_2=valor)).exclude(pk=self.pk).order_by('pk')
+                    .first())
+            if otra is not None:
+                cual = 'IMEI' if otra.imei == valor else 'IMEI 2'
+                errores[campo] = f'Ese IMEI es el {cual} de la máquina «{otra}».'
+        if self.imei and self.imei == self.imei_2 and 'imei_2' not in errores:
+            errores['imei_2'] = 'Es el mismo que el IMEI: déjalo vacío si solo tiene uno.'
+        return errores
 
     def pestanas_extra(self):
         from red.fichas import pestana_puertos
@@ -304,10 +855,6 @@ class Maquina(Base):
     def direcciones_mac(self):
         """Sus MACs (las que el escáner espera ver en sus IPs)."""
         return set(self.macs.values_list('direccion', flat=True))
-
-    def usuarios(self):
-        """Logins de las personas asignadas con el rol "Usuario" (usa lo precargado en las listas)."""
-        return [a.contacto for a in self.asignaciones.all() if a.rol.nombre == 'Usuario']
 
 
 class TipoAcceso(models.TextChoices):
@@ -336,6 +883,8 @@ class Acceso(Base):
     ICONO = 'ti-plug-connected'
     RELACIONADOS = ('maquina', 'ip')
     CLAVE_NATURAL = ('maquina', 'direccion')
+    # en su plantilla, la IP se busca entre las de la máquina de la fila (ReglaFormulario.busca)
+    BUSCA_DENTRO = {'ip': 'maquina'}
 
     class Meta:
         ordering = ['maquina__nombre', 'tipo', 'direccion']
@@ -357,6 +906,32 @@ class Acceso(Base):
             raise ValidationError({'ip': 'Tiene que ser una IP de esta máquina.'})
 
 
+class MACs(models.QuerySet):
+    """Las MACs, y con_tarjeta(): con el catálogo de fabricantes leído una vez para todas las que se lean (el
+    fabricante de la tarjeta de cada una, sin una consulta por fila, también fuera de una petición: la exportación)."""
+    _con_tarjeta = False
+
+    def con_tarjeta(self):
+        objetos = self._chain()
+        objetos._con_tarjeta = True
+        return objetos
+
+    def _clone(self):
+        objetos = super()._clone()
+        objetos._con_tarjeta = self._con_tarjeta
+        return objetos
+
+    def _fetch_all(self):
+        leidas = self._result_cache is not None
+        super()._fetch_all()
+        if self._con_tarjeta and not leidas:
+            from .catalogo import Fabricantes
+            fabricantes = Fabricantes()
+            for mac in self._result_cache:
+                if isinstance(mac, MAC):
+                    mac._fabricantes = fabricantes
+
+
 @seguir()
 class MAC(Base):
     direccion = MacField('dirección MAC', unique=True)
@@ -368,8 +943,11 @@ class MAC(Base):
     COPIABLE = True
     ICONO = 'ti-fingerprint'
     RELACIONADOS = ('maquina',)
-    # al exportar (la importación no la lee): el fabricante, por los primeros dígitos de la MAC (nucleo/fabricantes.py)
-    SOLO_EXPORTACION = [('Fabricante', 'fabricante')]
+    # al exportar (la importación no los lee): el fabricante, por los primeros dígitos de la MAC
+    # (nucleo/fabricantes.py), y el del catálogo que casa con él (el de la tarjeta)
+    SOLO_EXPORTACION = [('Fabricante', 'fabricante'), ('Fabricante de la tarjeta', 'fabricante_de_la_tarjeta')]
+
+    objects = MACs.as_manager()
 
     class Meta:
         ordering = ['direccion']
@@ -384,3 +962,27 @@ class MAC(Base):
         """Por los primeros dígitos de la MAC: «Cisco Systems, Inc», «MAC aleatoria o local» o ''."""
         from nucleo.fabricantes import fabricante
         return fabricante(self.direccion)
+    @classmethod
+    def para_exportar(cls, objetos):
+        """Lo que lee SOLO_EXPORTACION, para todas las filas a la vez: el catálogo de fabricantes, una vez."""
+        return objetos.con_tarjeta()
+
+    def fabricante_de_la_tarjeta(self, prefijos=None):
+        """El fabricante de su tarjeta: el del catálogo (Fabricante) que casa con el que dicen sus
+        primeros dígitos (la lista de arp-scan), o ese texto si no casa con ninguno; '' si no se sabe. El catálogo, una
+        vez por petición o por lista (MACs.con_tarjeta). prefijos: {6 cifras: texto}, en las pruebas."""
+        from nucleo.peticion import una_vez
+
+        from . import catalogo
+        fabricantes = getattr(self, '_fabricantes', None) or una_vez('fabricantes', catalogo.Fabricantes)
+        return catalogo.de_la_tarjeta(self.direccion, fabricantes, prefijos)
+
+    def html_direccion(self):
+        """En su ficha, con el fabricante de su tarjeta detrás (enlazado, si es uno del catálogo)."""
+        fabricante = self.fabricante_de_la_tarjeta()
+        if not fabricante:
+            return str(self)
+        if isinstance(fabricante, models.Model):
+            fabricante = format_html('<a href="{}">{}</a>', fabricante.get_absolute_url(), fabricante)
+        return format_html('<span class="font-monospace">{}</span> <span class="text-secondary">· tarjeta de {}</span>',
+                           str(self), fabricante)

@@ -57,8 +57,8 @@ class Comprobaciones(PruebaWeb):
         casos = {
             'física alojada en otra': lambda: Maquina.objects.create(nombre='x', tipo='fisica', host=d.esxi),
             'MAC repetida (escrita de otra forma)': lambda: MAC.objects.create(direccion='02-AA-BB-CC-DD-01'),
-            'modelo repetido': lambda: Modelo.objects.create(fabricante=d.dell, nombre='OptiPlex 7010'),
-            'categoría repetida': lambda: CategoriaMaquina.objects.create(nombre='Surface', tipo='usuario'),
+            'modelo repetido': lambda: Modelo.objects.create(fabricante=d.dell, nombre=d.modelo_pc.nombre.upper()),
+            'categoría repetida': lambda: CategoriaMaquina.objects.create(nombre='SURFACE', tipo='usuario'),
         }
         for caso, crear in casos.items():
             with self.subTest(caso), self.assertRaises(IntegrityError), transaction.atomic():
@@ -74,10 +74,8 @@ class Modelos(PruebaWeb):
         MAC.objects.create(direccion='02:aa:bb:cc:dd:09', maquina=self.d.pc, descripcion='wifi')   # una segunda tarjeta
         self.assertEqual(self.d.pc.direcciones_mac(), {'02:aa:bb:cc:dd:01', '02:aa:bb:cc:dd:09'})
 
-    def test_usuarios_y_textos(self):
-        self.assertEqual(self.d.pc.usuarios(), [self.d.lucia])
-        self.assertEqual(self.d.vm.usuarios(), [])
-        self.assertEqual(str(self.d.modelo_pc), 'Dell OptiPlex 7010')
+    def test_textos(self):
+        self.assertEqual(str(self.d.modelo_pc), f'{self.d.dell} {self.d.modelo_pc.nombre}')
         self.assertEqual(self.d.pc.color_estado(), 'green')
 
     def test_pestanas(self):
@@ -86,22 +84,26 @@ class Modelos(PruebaWeb):
         self.assertEqual(pestanas(self.d.vm), {'ips': 1, 'macs': 1, 'puertos': 0, 'licencias': 1, 'certificados': 1})
 
     def test_las_categorias_de_los_datos_iniciales(self):
-        self.assertTrue(CategoriaMaquina.objects.filter(nombre='Surface', tipo='usuario').exists())
+        # con su tipo, su icono puesto y la del móvil
+        surface = CategoriaMaquina.objects.get(nombre='Surface')
+        self.assertEqual((surface.tipo, surface.icono_propio, surface.se_presta),
+                         ('usuario', 'ti-device-ipad-horizontal', True))
+        movil = CategoriaMaquina.objects.get(nombre='Móvil')
+        self.assertEqual((movil.tipo, movil.icono_propio, movil.se_presta), ('usuario', 'ti-device-mobile', True))
 
 
 class Ficha(PruebaWeb):
     def test_pc_con_su_usuaria(self):
+        # la tarjeta «Responsable», con la que era su usuaria y su grupo
         r = self.abre(self.d.pc.get_absolute_url())
-        self.assertTrue(r.context['tarjeta_usuario'])
-        self.assertEqual(r.context['asignaciones'], [self.d.asignacion])
-        self.assertIn(f'&rol={self.d.rol_usuario.pk}', r.context['url_asignar'])   # "Asignar" ya lleva el rol Usuario
+        self.assertEqual(r.context['grupos_del_responsable'], [self.d.grupo])
         self.assertContains(r, 'lucia.pruebas')
+        self.assertContains(r, 'Unidad de Pruebas')
 
     def test_vm_con_su_aplicacion(self):
         r = self.abre(self.d.vm.get_absolute_url())
         self.assertTrue(r.context['tarjeta_aplicaciones'])
         self.assertEqual(r.context['despliegues'], [self.d.despliegue])
-        self.assertContains(r, 'Credenciales admin')
 
     def test_host_con_sus_vms(self):
         r = self.abre(self.d.esxi.get_absolute_url())
@@ -134,14 +136,14 @@ class Listas(PruebaWeb):
 
     def test_filtros(self):
         d = self.d
-        self.assertEqual(self.filtra('?sin_usuario=true'), {d.esxi, d.vm})
-        self.assertEqual(self.filtra('?sin_usuario=false'), {d.pc})
-        self.assertEqual(self.filtra('?q=lucia'), {d.pc})                     # por el login de su usuaria
+        self.assertEqual(self.filtra('?sin_responsable=true'), {d.esxi, d.vm})
+        self.assertEqual(self.filtra('?sin_responsable=false'), {d.pc})
+        self.assertEqual(self.filtra('?q=lucia'), {d.pc})                     # por el login de su responsable
         self.assertEqual(self.filtra('?q=administrador'), {d.vm})             # por la cuenta de administrador
         self.assertEqual(self.filtra(f'?host={d.esxi.pk}'), {d.vm})
         self.assertEqual(self.filtra('?categoria_nombre=sobremesa'), {d.pc})        # sin distinguir mayúsculas
 
-    def test_columna_usuario(self):
+    def test_columna_responsable(self):
         self.assertContains(self.lista('?tipo=fisica'), 'lucia.pruebas')
 
     def test_buscar_macs(self):

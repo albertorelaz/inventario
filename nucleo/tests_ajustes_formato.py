@@ -164,6 +164,10 @@ class FilaDeLaMigracion(TestCase):
         from django.db.migrations.executor import MigrationExecutor
         ejecutor = MigrationExecutor(connection)
         ejecutor.loader.build_graph()
+        # deshacer nucleo también deshace (borra) las tablas que dependen de sus últimas migraciones, como las de
+        # prestamos: lo que se ha guardado en la prueba se comprueba ya, o PostgreSQL no deja borrar la tabla
+        with connection.cursor() as cursor:
+            cursor.execute('SET CONSTRAINTS ALL IMMEDIATE')
         ejecutor.migrate([('nucleo', destino)])
 
     def otra_vez(self):
@@ -205,7 +209,7 @@ class FilaDeLaMigracion(TestCase):
 
 
 class Catalogos(PruebaWeb):
-    """Desde Ajustes, los enlaces a los catálogos que tienen página y se pueden ver (espec. «Ajustes»)."""
+    """Desde Ajustes, los enlaces a los catálogos que tienen página y se pueden ver."""
 
     def usuario(self, *permisos):
         usuario = get_user_model().objects.create_user('ajustes.prueba', '', None)
@@ -219,9 +223,10 @@ class Catalogos(PruebaWeb):
 
     def test_los_que_existen(self):
         r = self.abre(reverse('nucleo:ajustes'))
-        # los sistemas operativos y los tipos de periférico aún no son tablas: saldrán solos cuando lo sean
         self.assertEqual(self.enlaces(r), [
             ('Categorías de máquina', reverse('maquinas:categoriamaquina_lista')),
+            ('Sistemas operativos', reverse('maquinas:sistemaoperativo_lista')),
+            ('Tipos de periférico', reverse('perifericos:tipoperiferico_lista')),
             ('Ubicaciones', reverse('ubicaciones:ubicacion_lista')),
             ('Campos personalizados', reverse('nucleo:campopersonalizado_lista'))])
         self.assertContains(r, 'Catálogos')

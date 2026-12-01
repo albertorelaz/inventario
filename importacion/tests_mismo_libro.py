@@ -34,7 +34,7 @@ class LoCreadoEnElMismoLibro(Cambios):
         self.assertEqual(completa.errores, [])
         self.assertEqual(self.cambios(completa), [
             'Descripción: (vacío) → Puesto de la planta 2', 'Etiquetas: (vacío) → Informática',
-            'Estado: Activa → Averiada', 'MAC: (vacío) → 02:AA:BB:CC:DD:61'])
+            'Estado: Activa → Averiada', 'MACs: (vacío) → 02:AA:BB:CC:DD:61'])
         self.assertEqual((analisis.nuevas, analisis.completan, analisis.existentes), (1, 1, 0))
         r = self.abre(importacion.get_absolute_url())
         self.assertContains(r, 'Importar 1 fila nueva y 1 que completa lo nuevo')
@@ -59,8 +59,8 @@ class LoCreadoEnElMismoLibro(Cambios):
         self.assertEqual(Maquina.objects.get(nombre='PC-PLANTA2').descripcion, 'Puesto de la planta 2')
 
     def test_sin_nada_que_anadir_ya_esta(self):
-        # las hojas van en el orden de reglas.orden(), no en el del fichero: «Sobremesa» antes que la sin categoría
-        libro = {'Máquinas sin categoría': [['Nombre *'], ['PC-PLANTA3']], 'Sobremesa': [['Nombre *'], ['PC-PLANTA3']]}
+        # las dos son hojas de antes de la misma plantilla («Máquinas»): van en el orden del fichero
+        libro = {'Sobremesa': [['Nombre *'], ['PC-PLANTA3']], 'Máquinas sin categoría': [['Nombre *'], ['PC-PLANTA3']]}
         importacion, analisis = self.sube(libro, cambios=False)
         primera, segunda = (f for h in analisis.hojas for f in h.filas)
         self.assertEqual((primera.hoja, primera.estado), ('Sobremesa', 'nueva'))
@@ -121,7 +121,7 @@ class LoCreadoEnElMismoLibro(Cambios):
     def test_importa_global_no_completa(self):
         # allí cada fila es una fila de la base de la que viene: una repetida es un error (tests_global)
         contenido = excel_con(self.libro())
-        analisis = proceso.Analisis(contenido, grande=True, solo=['categoria-sobremesa', 'sin-categoria'])
+        analisis = proceso.Analisis(contenido, grande=True, solo=['maquinas'])
         self.assertEqual([f.estado for h in analisis.hojas for f in h.filas], ['nueva', 'error'])
         self.assertFalse(any(f.completa_a for h in analisis.hojas for f in h.filas))
 

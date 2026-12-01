@@ -1,0 +1,7 @@
+{# Devolver (como Liberar): en los préstamos por devolver, para quien puede cambiarlos. En la lista, pequeño; en la ficha (en_ficha), como sus otros botones #}
+{% if record.devuelto_el is None and perms.prestamos.change_prestamo %}
+  <form method="post" action="{% url 'prestamos:prestamo_devolver' record.pk %}" class="d-inline">
+    {% csrf_token %}<input type="hidden" name="volver" value="{{ volver|default:request.get_full_path }}">
+    <button type="submit" class="btn{% if not en_ficha %} btn-sm{% endif %}" title="Devolver: Devuelto el = hoy (para otra fecha, edítalo)" aria-label="Devolver"><i class="ti ti-arrow-back-up" aria-hidden="true"></i> Devolver</button>
+  </form>
+{% endif %}

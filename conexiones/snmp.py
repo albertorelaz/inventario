@@ -1,8 +1,10 @@
 """
 Lo que hace el SNMP con lo que lee de un switch (o router, punto de acceso...) en las conexiones. Lo llamará el
-descubrimiento periódico con lo que da el lector (escaner/snmp/lectura.py: Lectura.macs, Lectura.vecinos y, para saber
-cómo se llama cada puerto, Lectura.interfaces); hoy no lo llama nadie.
+descubrimiento periódico con lo que da el lector (escaner/snmp/lectura.py: Lectura.interfaces, Lectura.macs y
+Lectura.vecinos), por escaner/snmp/aplica.aplica_lectura, que las llama en orden.
 
+- aplica_interfaces(): los puertos leídos → los puertos de red, con sus datos [auto] (descripción, estado, velocidad,
+  modo y VLANs) y su «visto por última vez».
 - aplica_tabla_macs(): la tabla de MACs → las MACs vistas (origen SNMP) y el «visto por última vez» de sus puertos.
 - aplica_vecinos(): los vecinos LLDP/CDP → los enlaces. Cada vecino se reconoce por su nombre y, si no da una
   sola máquina, por la MAC del chasis y luego por la IP de gestión; el que no se reconoce va a la cola de equipos
@@ -17,7 +19,7 @@ descubrimiento. El historial de lo que cambian lo firma «SNMP», con el motivo 
 dentro de otro pghistory.context, que se quedaría con un solo motivo para todo).
 
 Un puerto del switch que no estaba apuntado se crea solo con su nombre si lo leído dice que es un puerto de verdad
-(Interfaz.es_puerto); lo demás (descripción, estado, velocidad...) lo pone quien aplica lo leído de las interfaces.
+(Interfaz.es_puerto); lo demás (descripción, estado, velocidad...) lo pone aplica_interfaces().
 Una MAC vista en una interfaz que no es un puerto (una VLAN, la CPU) va sin puerto. Los puertos del otro extremo de un
 enlace no se crean: si el vecino no los tiene apuntados, el enlace va sin ese puerto.
 """
@@ -36,7 +38,8 @@ from nucleo.campos import normaliza_mac
 
 from .borrar import une_iguales
 from .campos import VLAN_MAXIMA, VLAN_MINIMA
-from .models import Enlace, MacVista, OrigenEnlace, OrigenMacVista, PuertoRed, PuertosRed
+from .models import (Enlace, EstadoPuertoRed, MacVista, ModoPuerto, OrigenEnlace, OrigenMacVista, PuertoRed,
+                     PuertosRed)
 
 AUTOR = 'SNMP'
 # las fuentes de la cola de equipos descubiertos (descubrimiento.models.FuenteDescubierto)
@@ -47,6 +50,7 @@ AVISO_DESCONOCIDO = 'U'         # equipo desconocido en un puerto
 AVISO_LLDP = 'L'                # LLDP/CDP cambia un enlace apuntado a mano o por plantilla
 REPETIR_AVISO = timedelta(days=7)       # como el escáner (escaner/motor.py)
 MARGEN_A_LA_VEZ = timedelta(hours=1)    # el menor entre una hora y los minutos entre consultas SNMP
+MACS_POR_PUERTO = 5                     # el de siempre (si el de Ajustes no vale)
 MAQUINAS_EN_EL_MOTIVO = 5
 
 # los nombres largos de los puertos de Cisco y los cortos con que los da ifName (CDP los anuncia largos)
@@ -185,6 +189,97 @@ class Puertos:
         resultado.puertos += 1
         self._apunta(puerto)
         return puerto
+
+
+# ---------------------------------------------------------------------------------------------------- puertos
+# los datos [auto] de un puerto: los que pone el SNMP en cada lectura (los comentarios y «Es enlace (a mano)», nunca)
+DATOS_AUTO = ('descripcion', 'estado', 'velocidad', 'modo', 'vlan_acceso', 'vlans_permitidas')
+
+
+def _vlan(valor):
+    return valor if isinstance(valor, int) and not isinstance(valor, bool) and VLAN_MINIMA <= valor <= VLAN_MAXIMA \
+        else None
+
+
+def datos_del_puerto(interfaz):
+    """Lo que el SNMP pone en el puerto de una Interfaz leída: {campo: valor}. La descripción es el ifAlias (cortada a
+    lo que cabe); la velocidad, en Mb/s (None si el equipo da 0: desconectado o no lo sabe). El modo y las VLANs solo
+    si el equipo los dice (si no, se queda lo que había): de acceso, su VLAN y sin permitidas; troncal, sus VLANs
+    ordenadas y sin VLAN de acceso."""
+    largo = PuertoRed._meta.get_field('descripcion').max_length
+    velocidad = getattr(interfaz, 'velocidad', 0)
+    estado = getattr(interfaz, 'estado', '')
+    datos = {'descripcion': ' '.join(str(getattr(interfaz, 'descripcion', '') or '').split())[:largo].strip(),
+             'estado': estado if estado in EstadoPuertoRed.values else '',
+             'velocidad': velocidad if isinstance(velocidad, int) and velocidad > 0 else None}
+    modo = getattr(interfaz, 'modo', '')
+    if modo == ModoPuerto.ACCESO:
+        datos.update(modo=modo, vlan_acceso=_vlan(getattr(interfaz, 'vlan_acceso', None)), vlans_permitidas=[])
+    elif modo == ModoPuerto.TRONCAL:
+        vlans = sorted({v for v in (getattr(interfaz, 'vlans', None) or []) if _vlan(v) is not None})
+        datos.update(modo=modo, vlan_acceso=None, vlans_permitidas=vlans)
+    return datos
+
+
+def aplica_interfaces(switch, interfaces, ahora=None):
+    """
+    Los puertos leídos de un switch (interfaces = Lectura.interfaces: {ifIndex: Interfaz}, o una lista de Interfaz).
+    Por cada interfaz que es un puerto de verdad (Interfaz.es_puerto): el puerto apuntado con ese nombre
+    (Puertos.busca: sin mayúsculas o con el nombre corto de Cisco) o, si no está, uno nuevo. Le pone sus datos [auto]
+    (datos_del_puerto) y guarda con historial solo los que cambian, firmados «SNMP» con el motivo «Leído por SNMP en
+    «<switch>»». El «visto por última vez» de todos va en bloque, fuera del historial.
+
+    Nunca toca «Es enlace (a mano)» ni los comentarios. Un puerto que no sale en la lectura se queda como estaba (lo
+    quita la limpieza de los 30 días). Unas pocas consultas por switch, no una por puerto. Devuelve un Resultado:
+    puertos = los nuevos, cambiados = los que tenían algún dato distinto.
+    """
+    ahora = ahora or timezone.now()
+    lista = list(interfaces.values() if isinstance(interfaces, dict) else interfaces or [])
+    for intento in range(2):
+        try:
+            with transaction.atomic():
+                return _aplica_interfaces(switch, lista, ahora)
+        except IntegrityError:
+            # otro lo ha apuntado a la vez (una plantilla): se vuelve a leer lo que hay
+            if intento:
+                raise
+    return None     # (no se llega)
+
+
+def _aplica_interfaces(switch, interfaces, ahora):
+    r = Resultado()
+    puertos = Puertos(switch)
+    largo = PuertoRed._meta.get_field('puerto').max_length
+    nuevos, cambiados, vistos = [], [], set()
+    for i in sorted(interfaces, key=lambda i: getattr(i, 'indice', 0) or 0):
+        nombre = ' '.join(str(getattr(i, 'nombre', '') or '').split())[:largo]
+        if not nombre or not getattr(i, 'es_puerto', False):
+            continue
+        datos = datos_del_puerto(i)
+        puerto = puertos.busca(nombre)
+        if puerto is None:
+            puerto = PuertoRed(maquina=switch, puerto=nombre, visto_por_ultima_vez=ahora, **datos)
+            nuevos.append(puerto)
+            puertos._apunta(puerto)
+            continue
+        if puerto.pk is None or puerto.pk in vistos:
+            continue            # dos interfaces que dan el mismo puerto: vale la primera
+        vistos.add(puerto.pk)
+        cambia = [campo for campo, valor in datos.items() if getattr(puerto, campo) != valor]
+        if cambia:
+            for campo in cambia:
+                setattr(puerto, campo, datos[campo])
+            puerto.modificado = ahora
+            cambiados.append(puerto)
+    if nuevos or cambiados:
+        with pghistory.context(usuario=AUTOR, motivo=f'Leído por SNMP en «{switch}»'):
+            PuertoRed.objects.bulk_create(nuevos)
+            PuertoRed.objects.bulk_update(cambiados, [*DATOS_AUTO, 'modificado'])
+    if vistos:
+        PuertoRed.objects.filter(pk__in=vistos).filter(
+            Q(visto_por_ultima_vez__isnull=True) | Q(visto_por_ultima_vez__lt=ahora)).update(visto_por_ultima_vez=ahora)
+    r.puertos, r.cambiados = len(nuevos), len(cambiados)
+    return r
 
 
 # ---------------------------------------------------------------------------------------------------- tabla de MACs
@@ -530,11 +625,24 @@ def aplica_vecinos(switch, vecinos, ahora=None, interfaces=None):
 
 
 # ---------------------------------------------------------------------------------------------------- desconocidos
-def margen_a_la_vez():
+def _vale(valor):
+    """Un número entero de Ajustes que vale: de 1 en adelante."""
+    return isinstance(valor, int) and not isinstance(valor, bool) and valor >= 1
+
+
+def margen_a_la_vez(ajustes=None):
     """Lo que es «a la vez» desde lo más reciente de un switch: el menor entre una hora y los minutos entre
-    consultas SNMP de los Ajustes."""
+    consultas SNMP de los Ajustes (una hora si su valor no vale)."""
     from nucleo.models import Ajustes
-    return min(MARGEN_A_LA_VEZ, timedelta(minutes=Ajustes.actuales().minutos_snmp))
+    minutos = (Ajustes.actuales() if ajustes is None else ajustes).minutos_snmp
+    return min(MARGEN_A_LA_VEZ, timedelta(minutes=minutos)) if _vale(minutos) else MARGEN_A_LA_VEZ
+
+
+def macs_por_puerto(ajustes=None):
+    """Las «MACs por puerto sin avisar» de los Ajustes (las de siempre si su valor no vale)."""
+    from nucleo.models import Ajustes
+    valor = (Ajustes.actuales() if ajustes is None else ajustes).macs_por_puerto
+    return valor if _vale(valor) else MACS_POR_PUERTO
 
 
 def desconocidos(switch, ahora=None):
@@ -553,13 +661,15 @@ def desconocidos(switch, ahora=None):
     ultima = MacVista.objects.filter(switch=switch).aggregate(ultima=Max('ultima_vez'))['ultima']
     if ultima is None:
         return r
-    vistas = (MacVista.objects.filter(switch=switch, puerto__isnull=False, ultima_vez__gte=ultima - margen_a_la_vez())
+    ajustes = Ajustes.actuales()
+    vistas = (MacVista.objects.filter(switch=switch, puerto__isnull=False,
+                                      ultima_vez__gte=ultima - margen_a_la_vez(ajustes))
               .filter(~PuertosRed.condicion_es_enlace('puerto__')).select_related('puerto')
               .order_by('-ultima_vez', '-pk'))
     por_puerto = defaultdict(dict)          # puerto -> {MAC: la vista más reciente}
     for v in vistas:
         por_puerto[v.puerto].setdefault(v.mac, v)
-    limite = getattr(Ajustes.actuales(), 'macs_por_puerto', 5)
+    limite = macs_por_puerto(ajustes)
     candidatas = {}
     for puerto, macs in por_puerto.items():
         if len(macs) <= limite:

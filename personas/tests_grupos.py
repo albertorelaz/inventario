@@ -425,6 +425,8 @@ class Borrar(ConGrupos):
                          for r in GrupoContactos._meta.related_objects if not r.related_model.__name__.endswith('Event'))
         self.assertEqual(apuntan, [('aplicaciones.Aplicacion', 'usada_por', None),
                                    ('licencias.Licencia', 'departamento', models.SET_NULL),
+                                   ('maquinas.Maquina', 'departamento', models.SET_NULL),
+                                   ('perifericos.Periferico', 'departamento', models.SET_NULL),
                                    ('personas.Contacto', 'grupos', None),
                                    ('personas.GrupoContactos', 'padre', models.PROTECT)])
 

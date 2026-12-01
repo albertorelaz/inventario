@@ -134,5 +134,6 @@ class PlantillaDeSedes(ConCSV):
         filas, resultado = self.importa_csv('Nombre *;Responsable\r\nSede norte;ana.prueba\r\nSede sur;nadie.aqui\r\n',
                                             'sedes')
         self.assertEqual([f.estado for f in filas], ['nueva', 'error'])
-        self.assertIn('no existe «nadie.aqui»', ' '.join(filas[1].errores))
+        self.assertIn('no hay ninguna persona con el login, el código o el correo «nadie.aqui»',
+                      ' '.join(filas[1].errores))
         self.assertEqual(Sede.objects.get(nombre='Sede norte').responsable.login, 'ana.prueba')

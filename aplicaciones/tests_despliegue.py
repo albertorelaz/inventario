@@ -246,7 +246,7 @@ class PlantillaDespliegues(PruebaWeb):
         self.assertIn('Tomcat 9.0.85', valores_de_lista(columna('Sobre').lista))
         # después de las aplicaciones, de todas las máquinas y del catálogo del software
         claves = orden()
-        for antes in ('aplicaciones', 'software', *(c for c in claves if c.startswith('categoria-'))):
+        for antes in ('aplicaciones', 'software', 'maquinas'):
             self.assertLess(claves.index(antes), claves.index('despliegues'), antes)
 
     def test_filas_nuevas_ya_estan_y_errores(self):

@@ -60,7 +60,8 @@ def modelo_eventos(modelo):
 
 # los campos que dan nombre a un objeto en una foto (el primero que tenga; «nombre» antes que «direccion»: la de una
 # sede es la postal). Lo que no tiene ninguno (un despliegue, una asignación de licencia...) se llama como en su ficha
-CAMPOS_NOMBRE = ('nombre', 'direccion', 'red', 'login', 'producto', 'nombre_comun', 'inicio')
+CAMPOS_NOMBRE = ('nombre', 'direccion', 'red', 'login', 'producto', 'nombre_comun', 'inicio',
+                 'numero')
 
 
 def campos_nombre(evento):

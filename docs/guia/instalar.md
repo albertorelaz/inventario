@@ -44,8 +44,8 @@ ya: cargadas con `docker load`, por ejemplo), comprueba que son las de su huella
 migraciones, crea los grupos de permisos y arranca. La primera vez pone además en el `.env` la clave que cifra las
 credenciales SNMP (`INVENTARIO_CLAVE_CIFRADO`) y avisa: guarda una copia del `.env` fuera del servidor, porque la
 copia de la base no la lleva. También deja preparadas, en `/srv/inventario`, `clave-copias/` (la clave pública de las
-copias) y `copias/`: lo que usa la web para la copia cifrada que hace antes de sobrescribir el inventario con un
-Excel ([Copias de seguridad](copias.md)). Después:
+copias) y `copias/`: lo que usan la web y el contenedor `tareas` para la copia cifrada de antes de sobrescribir el
+inventario con un Excel ([Copias de seguridad](copias.md)). Después:
 
 ```
 sudo bash -c 'cd /srv/inventario && docker compose ps'
@@ -95,6 +95,13 @@ una VLAN 0...) entra igual; los logins que la web no admite salen en la
 Sin Excel de inventario, los datos se dan de alta a mano o con las plantillas de cada lista, a partir de la primera
 hora (abajo).
 
+`tareas` también tiene que salir «Up» (no tiene «healthy»): es el que revisa e importa en segundo plano los ficheros
+grandes, «Sobrescribir» y «Fusionar» el Excel entero
+([Importar y exportar](importar-y-exportar.md#ficheros-grandes-en-segundo-plano)), y lanza la limpieza diaria cada
+día a las 00:00 UTC. Si una importación se queda «En cola» y la página avisa de que no
+hay ningún proceso de tareas en marcha, `sudo docker compose logs tareas` dice por qué: una línea al empezar y otra al
+acabar cada tarea, con cómo ha ido y cuánto ha tardado.
+
 ## La primera hora
 
 ### 1. La primera cuenta
@@ -110,6 +117,9 @@ cuenta se crea desde el PC del administrador. También se puede crear por consol
 ```
 sudo docker compose exec web python manage.py createsuperuser
 ```
+
+Con esta cuenta ya creada se puede activar, si se quiere, la entrada con las cuentas de la red: [Entrar con
+LDAP](ldap.md).
 
 ### 2. El nombre de tu organización
 
@@ -141,7 +151,8 @@ minutos», mira `sudo docker compose logs descubrimiento`.
 
 ### 7. Las cuentas de tus compañeros
 
-Administración → Usuarios y permisos, cada una con su grupo. Ver [Permisos y cuentas](permisos-y-cuentas.md).
+Administración → Usuarios y permisos, cada una con su grupo. Ver [Permisos y cuentas](permisos-y-cuentas.md). Con
+LDAP, se crean solas la primera vez que cada uno entra ([Entrar con LDAP](ldap.md)).
 
 Lo demás (personas, máquinas, aplicaciones...) lo va marcando la lista de [Primeros pasos](primeros-pasos.md), en
 Inicio.

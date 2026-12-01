@@ -102,8 +102,9 @@ echo "== 3. Lo que usan los contenedores, que no son root (esta carpeta solo la 
 chgrp 101 certs certs/*.key
 chmod 750 certs
 chmod 640 certs/*.key
-# la carpeta de la copia que hace la web antes de sobrescribir el inventario con un Excel: es suya (el usuario 10001 de
-# la imagen) y nadie más la ve. La clave pública con la que la cifra ya la ha dejado clave_copias.sh en clave-copias/
+# la carpeta de la copia que hacen web y tareas antes de sobrescribir el inventario con un Excel: es suya (el usuario
+# 10001 de la imagen) y nadie más la ve. La clave pública con la que la cifra ya la ha dejado clave_copias.sh en
+# clave-copias/
 mkdir -p copias
 chown 10001 copias
 chmod 700 copias
@@ -162,6 +163,9 @@ elif [ "$comprobacion" != 0 ]; then
 fi
 
 echo "== 5. Base de datos al día"
+# la cola de las importaciones, parada antes de migrar: no atiende nada con el código de antes y la base de después. Lo
+# que estuviera en marcha queda «Interrumpida», sin nada guardado (una revisión vuelve sola a la cola al arrancar)
+docker compose stop tareas
 docker compose up -d --wait db
 docker compose run --rm --no-deps web python manage.py migrate --noinput
 docker compose run --rm --no-deps web python manage.py prepara_grupos

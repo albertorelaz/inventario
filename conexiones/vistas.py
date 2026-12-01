@@ -1,3 +1,5 @@
+from django.contrib.auth.decorators import login_required, permission_required
+from django.shortcuts import render
 from django.utils.html import format_html
 
 from nucleo import iconos
@@ -75,3 +77,14 @@ class EnlaceFicha(Ficha):
             ctx['campos'] = con_calculado(ctx['campos'], 'medio', 'marca', 'Marca sus puertos como enlace', marca)
             ctx['vacios'] = sum(1 for c in ctx['campos'] if c['vacio'])
         return ctx
+
+
+@login_required
+@permission_required('conexiones.view_enlace', raise_exception=True)
+def diagrama(request):
+    """El diagrama físico de la red (conexiones/diagrama.py): los equipos y los cables que los unen, por sede, con sus
+    filtros (?sede=&ubicacion=&segmento=&maquina=&saltos=&retiradas=on)."""
+    from . import diagrama as dibujo
+    return render(request, 'conexiones/diagrama.html',
+                  {'titulo': 'Diagrama de la red', 'menu_clave': 'conexiones.diagrama',
+                   **dibujo.de_pagina(dibujo.DiagramaFiltro(request.GET), request.user)})

@@ -15,11 +15,16 @@ una lista filtrada lleva lo que fijan sus filtros (fijos).
 Entidad: de qué plantilla son sus hojas, su clave, o «varias» si son de más de una; es_global: si fue una importación
 global (un Excel con más de una hoja de plantilla, todo o nada). Se apuntan al subirla y se ponen al día al importarla
 (con lo que de verdad se ha leído).
+
+En segundo plano: lo que no cabe en una petición se revisa y se importa en la cola de tareas (Tarea), que atiende un
+proceso aparte. La importación lo dice (en_segundo_plano) y guarda lo que sale de revisarla (revision, revisada y el
+Excel de las filas con errores, errores_excel), que es lo que enseña su página; al importarla o descartarla se vacía,
+como su fichero.
 """
 from datetime import timedelta
 
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 from django.urls import reverse
 from django.utils import timezone
 
@@ -65,8 +70,18 @@ class Importacion(models.Model):
     fijos = models.JSONField('valores fijos', default=dict, blank=True,
                              help_text='Subida desde una lista filtrada: lo que sus filtros ponen en todas las filas '
                                        'de la hoja de su plantilla.')
+    # en la cola de tareas (Tarea): una vez en ella, se revisa y se importa siempre por ella
+    en_segundo_plano = models.BooleanField('en segundo plano', default=False,
+                                           help_text='Se revisa y se importa en la cola de tareas, no al momento.')
+    # lo que sale de revisarla en segundo plano, o {'error': texto} si no se ha podido
+    revision = models.JSONField('revisión guardada', default=dict, blank=True,
+                                help_text='Lo que salió de revisarla en segundo plano (o por qué no se pudo).')
+    revisada = models.DateTimeField('revisada', null=True, blank=True)
+    errores_excel = models.BinaryField('Excel de las filas con errores', default=b'', editable=False)
 
     NO_SE_IMPORTA = True        # la rellena la propia aplicación: solo se exporta
+    # lo que pesa: las listas y las exportaciones no lo leen (defer)
+    PESADOS = ('contenido', 'revision', 'errores_excel')
 
     class Meta:
         ordering = ['-subida']
@@ -96,11 +111,34 @@ class Importacion(models.Model):
         return claves.pop() if len(claves) == 1 else Importacion.VARIAS
 
     @property
+    def lo_importado(self):
+        """Lo que resumen y borradas miran del resultado: el de lista.ligeras() (anotado sin cargar el resultado, que en
+        una importación grande lleva miles de filas: sus totales, sus hojas, lo borrado y la copia) o el resultado."""
+        ligero = self.__dict__.get('ligero')
+        if ligero is not None:          # lo que el resultado no tiene viene vacío (null)
+            return {k: v for k, v in ligero.items() if v is not None}
+        return self.resultado or {}
+
+    @property
+    def en_la_cola(self):
+        """Lo que hace su tarea activa en la cola («En cola», «Revisando 45 %», «Importando 12 %»), o '': de
+        lista.ligeras() (una subconsulta, sin una consulta por fila)."""
+        tarea = self.__dict__.get('tarea_activa')
+        if not tarea:
+            return ''
+        if tarea['estado'] == Tarea.Estado.EN_COLA:
+            return 'En cola'
+        hace = 'Importando' if tarea['tipo'] == Tarea.Tipo.IMPORTAR else 'Revisando'
+        if tarea.get('total'):
+            return f'{hace} {min(100, (tarea.get("hechas") or 0) * 100 // tarea["total"])} %'
+        return hace
+
+    @property
     def resumen(self):
         """El resultado en pocas palabras («3 altas · 1 cambio · 2 con errores»), solo de las importadas."""
         if self.estado != self.Estado.HECHA:
             return ''
-        r = self.resultado or {}
+        r = self.lo_importado
         partes = [f'{r.get("creadas", 0)} alta{"s" if r.get("creadas", 0) != 1 else ""}']
         if borradas := self.borradas:
             partes.insert(0, f'{borradas} borrada{"s" if borradas != 1 else ""}')
@@ -113,20 +151,100 @@ class Importacion(models.Model):
     @property
     def borradas(self):
         """Las filas que borró al sobrescribir (0 si no sobrescribió)."""
-        return sum(n for _, n in (self.resultado or {}).get('borradas', ()))
+        return sum(n for _, n in (self.lo_importado.get('borradas') or ()))
 
     def descarta(self):
-        self.estado, self.contenido = self.Estado.DESCARTADA, b''
-        self.save(update_fields=['estado', 'contenido'])
+        """Se descarta: se borran su fichero y lo que salió de revisarlo, y lo suyo que estaba en la cola (o en marcha)
+        se para."""
+        with transaction.atomic():
+            self.estado, self.contenido, self.revision, self.errores_excel = self.Estado.DESCARTADA, b'', {}, b''
+            self.save(update_fields=['estado', 'contenido', 'revision', 'errores_excel'])
+            Tarea.para_las_de([self.pk])
 
     @classmethod
     def descarta_antiguas(cls, ahora=None):
-        """Las que llevan más de DIAS_SIN_IMPORTAR días sin importar se descartan (y se borra su fichero). Lo hace
-        la limpieza diaria (importacion/limpiezas.py) y, por si no está en marcha, la página de importar. Devuelve
-        cuántas."""
-        limite = (ahora or timezone.now()) - timedelta(days=cls.DIAS_SIN_IMPORTAR)
-        return cls.objects.filter(estado=cls.Estado.COMPROBADA, subida__lt=limite).update(
-            estado=cls.Estado.DESCARTADA, contenido=b'')
+        """Las que llevan más de DIAS_SIN_IMPORTAR días sin importar se descartan (y se borra su fichero), y lo suyo
+        que estaba en la cola se para. Las que tienen una tarea en marcha, no: su fila está bloqueada mientras se
+        importa (y no se espera a que acabe). Lo hace la limpieza diaria (importacion/limpiezas.py) y, por si no está
+        en marcha, la página de importar. Devuelve cuántas."""
+        ahora = ahora or timezone.now()
+        limite = ahora - timedelta(days=cls.DIAS_SIN_IMPORTAR)
+        with transaction.atomic():
+            viejas = list(cls.objects.filter(estado=cls.Estado.COMPROBADA, subida__lt=limite)
+                          .exclude(tareas__estado=Tarea.Estado.EN_MARCHA)
+                          .select_for_update(skip_locked=True).values_list('pk', flat=True))
+            Tarea.para_las_de(viejas, ahora)
+            return cls.objects.filter(pk__in=viejas).update(estado=cls.Estado.DESCARTADA, contenido=b'',
+                                                             revision={}, errores_excel=b'')
+
+
+class Tarea(models.Model):
+    """Una tarea de la cola de la importación en segundo plano: revisar o importar una importación. Quién la
+    pidió y cuándo, por dónde va (fase, hoja, hechas de total: lo apunta el proceso que la atiende mientras tanto, con
+    su latido, y la página lo enseña) y cómo ha acabado (estado y, si no ha ido bien, error). parar: lo pide la
+    página, y el proceso para el trabajo (no se guarda nada). datos: lo que necesita el trabajo (al importar, la
+    huella de la revisión que se vio). La rellena la propia aplicación: ni se importa ni tiene historial."""
+
+    class Tipo(models.TextChoices):
+        REVISAR = 'revisar', 'Revisar'
+        IMPORTAR = 'importar', 'Importar'
+
+    class Estado(models.TextChoices):
+        EN_COLA = 'en_cola', 'En cola'
+        EN_MARCHA = 'en_marcha', 'En marcha'
+        HECHA = 'hecha', 'Hecha'
+        FALLIDA = 'fallida', 'Ha fallado'
+        INTERRUMPIDA = 'interrumpida', 'Interrumpida'
+        PARADA = 'parada', 'Parada'
+
+    ACTIVAS = (Estado.EN_COLA, Estado.EN_MARCHA)
+    DIAS_TERMINADAS = 30        # las terminadas se borran a los 30 días (la limpieza diaria: importacion/limpiezas.py)
+    NO_SE_IMPORTA = True
+
+    importacion = models.ForeignKey(Importacion, models.CASCADE, related_name='tareas', verbose_name='importación')
+    tipo = models.CharField('tipo', max_length=10, choices=Tipo.choices)
+    estado = models.CharField('estado', max_length=12, choices=Estado.choices, default=Estado.EN_COLA)
+    pedida_por = models.ForeignKey(settings.AUTH_USER_MODEL, models.SET_NULL, null=True, blank=True,
+                                   related_name='tareas_de_importacion', verbose_name='pedida por')
+    pedida = models.DateTimeField('pedida', default=timezone.now)
+    empezada = models.DateTimeField('empezada', null=True, blank=True)
+    terminada = models.DateTimeField('terminada', null=True, blank=True)
+    # la última vez que el proceso que la atiende apuntó por dónde va
+    latido = models.DateTimeField('latido', null=True, blank=True)
+    fase = models.CharField('fase', max_length=120, blank=True)
+    hoja = models.CharField('hoja', max_length=100, blank=True)
+    hechas = models.PositiveIntegerField('filas hechas', default=0)
+    total = models.PositiveIntegerField('filas en total', default=0)
+    parar = models.BooleanField('parar', default=False)
+    intentos = models.PositiveSmallIntegerField('intentos', default=0)
+    datos = models.JSONField('datos', default=dict, blank=True)
+    error = models.TextField('error', blank=True)
+
+    class Meta:
+        ordering = ['pedida', 'pk']
+        indexes = [models.Index(fields=['estado', 'pedida'], name='importacion_tarea_cola')]
+        verbose_name = 'tarea de importación'
+        verbose_name_plural = 'tareas de importación'
+
+    def __str__(self):
+        return f'{self.get_tipo_display()} ({self.get_estado_display().lower()})'
+
+    @property
+    def activa(self):
+        return self.estado in self.ACTIVAS
+
+    @property
+    def porcentaje(self):
+        """Las filas hechas de la fase, en tanto por ciento (0 si no se sabe cuántas tiene)."""
+        return min(100, self.hechas * 100 // self.total) if self.total else 0
+
+    @classmethod
+    def para_las_de(cls, importaciones, ahora=None):
+        """Las tareas en cola de esas importaciones (sus pk) pasan a «Parada»: se han descartado (las que están en marcha
+        se paran: parar). Devuelve cuántas estaban en cola."""
+        cls.objects.filter(importacion__in=importaciones, estado=cls.Estado.EN_MARCHA).update(parar=True)
+        return cls.objects.filter(importacion__in=importaciones, estado=cls.Estado.EN_COLA).update(
+            estado=cls.Estado.PARADA, terminada=ahora or timezone.now(), error='Se ha descartado la importación.')
 
 
 def entidad_texto(entidad):

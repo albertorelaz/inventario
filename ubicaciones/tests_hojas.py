@@ -19,7 +19,7 @@ class Orden(TestCase):
         Ajustes.objects.update_or_create(pk=1, defaults={'usa_vrf': True})     # sin él, los VRF no tienen plantilla
         claves = orden()
         posicion = {c: claves.index(c) for c in ('sedes', 'ubicaciones', 'grupos-de-personas', 'personas', 'clusteres',
-                                                  'segmentos', 'categoria-servidor', 'monitores', 'direcciones-ip')}
+                                                  'segmentos', 'maquinas', 'perifericos', 'direcciones-ip')}
         self.assertEqual(sorted(posicion, key=posicion.get), list(posicion))
         self.assertLess(claves.index('etiquetas'), posicion['sedes'])
         self.assertLess(claves.index('vrf'), posicion['segmentos'])

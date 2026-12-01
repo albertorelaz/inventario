@@ -1,12 +1,11 @@
 import django_filters as df
 from django.http import QueryDict
 
-from maquinas.models import Maquina
-from nucleo.filtros import FiltroBase, oculto
+from nucleo.filtros import FiltroBase, oculto, si_no
 from nucleo.models import Proveedor
 from ubicaciones.models import Ubicacion
 
-from .models import Asignacion, Contacto, GrupoContactos, RolContacto
+from .models import Contacto, GrupoContactos
 
 # el filtro Activo de la lista de personas: vacío, las que están
 ACTIVO = (('si', 'Sí'), ('no', 'No'), ('todas', 'Todas'))
@@ -22,10 +21,13 @@ class ContactoFiltro(FiltroBase):
     activo = df.ChoiceFilter(label='Activo', choices=ACTIVO, empty_label=None, method='filtra_activo')
     empresa = oculto('empresa', 'Empresa')
     ubicacion = oculto('ubicacion', 'Ubicación')
+    # las que se van (ya no están o tienen una fecha de baja dentro de los días de aviso) y todavía tienen máquinas,
+    # periféricos o licencias: el «Ver las N» de Inicio (personas/inicio.py)
+    se_van = si_no('Se van con cosas', method='filtra_se_van')
 
     class Meta:
         model = Contacto
-        fields = ['q', 'activo', 'sede', 'tipo', 'grupos', 'etiquetas', 'empresa', 'ubicacion']
+        fields = ['q', 'activo', 'sede', 'tipo', 'grupos', 'etiquetas', 'empresa', 'ubicacion', 'se_van']
 
     def __init__(self, data=None, *args, **kwargs):
         if not (data or {}).get('activo'):
@@ -37,6 +39,16 @@ class ContactoFiltro(FiltroBase):
         if valor == 'todas':
             return queryset
         return queryset.filter(Contacto.RETIRADOS) if valor == 'no' else queryset.exclude(Contacto.RETIRADOS)
+
+    def filtra_se_van(self, queryset, nombre, valor):
+        """Sí: las que se van con cosas (de lo que la cuenta puede ver); No: las demás."""
+        from . import lo_suyo
+        if valor is None:
+            return queryset
+        con_cosas = lo_suyo.con_cosas(Contacto.objects.filter(lo_suyo.se_van()), self.request)
+        if valor:
+            return queryset.filter(pk__in=con_cosas.values('pk'))
+        return queryset.exclude(pk__in=con_cosas.values('pk'))
 
 
 class GrupoContactosFiltro(FiltroBase):
@@ -50,22 +62,3 @@ class GrupoContactosFiltro(FiltroBase):
     class Meta:
         model = GrupoContactos
         fields = ['q', 'padre', 'etiquetas', 'responsable']
-
-
-class RolContactoFiltro(FiltroBase):
-    class Meta:
-        model = RolContacto
-        fields = ['q']
-
-
-class AsignacionFiltro(FiltroBase):
-    BUSCAR_EN = ('contacto__nombre', 'contacto__login', 'maquina__nombre')
-    OCULTOS = {'maquina': Maquina, 'contacto': Contacto}
-    INICIALES = ('maquina', 'contacto', 'rol')
-
-    maquina = oculto('maquina', 'Máquina')
-    contacto = oculto('contacto', 'Contacto')
-
-    class Meta:
-        model = Asignacion
-        fields = ['q', 'rol', 'prioridad', 'maquina', 'contacto']

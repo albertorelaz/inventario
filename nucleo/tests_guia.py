@@ -165,8 +165,10 @@ class LoQueCuentaLaGuia(SimpleTestCase):
         from importacion import lectura
         from importacion.models import Importacion
         importar = texto('importar-y-exportar.md')
-        self.assertIn(f'Como mucho, {lectura.MAX_FILAS} filas', importar)
-        self.assertIn(f'{lectura.MAX_BYTES // (1024 * 1024)} MB', importar)
+        self.assertIn(f'Como mucho, {lectura.MAX_FILAS:_} filas'.replace('_', '.'), importar)
+        self.assertIn('`INVENTARIO_MAX_FILAS_IMPORTACION`', importar)
+        self.assertIn(f'Hasta {lectura.FILAS_AL_MOMENTO} filas', importar)
+        self.assertIn(f'{lectura.en_mb(lectura.MAX_BYTES)} MB', importar)
         self.assertIn(f'a los {Importacion.DIAS_SIN_IMPORTAR} días', importar)
 
     def test_la_carpeta_del_servidor_se_copia_igual_al_instalar_y_al_actualizar(self):
@@ -216,6 +218,24 @@ class LoQueCuentaLaGuia(SimpleTestCase):
         self.assertIn('02:30', temporizador)
         self.assertIn('02:30', guia)
 
+    def test_entrar_con_ldap(self):
+        """ldap.md: la cuenta de búsqueda de solo lectura, cada variable que se lee, el aviso de la página de entrar y
+        los textos de Django 5.2 en español para pasar una cuenta local a la red."""
+        from django.utils import translation
+        guia = re.sub(r'\s+', ' ', texto('ldap.md').replace('*', ''))
+        self.assertIn('sin permisos de escritura en el directorio', guia)
+        ajustes = (RAIZ / 'config' / 'ajustes_ldap.py').read_text(encoding='utf-8')
+        for variable in {v for v in re.findall(r'INVENTARIO_LDAP[A-Z_]*', ajustes) if not v.endswith('_')}:
+            with self.subTest(variable):
+                self.assertIn(f'`{variable}`', guia)
+        entrar = (RAIZ / 'nucleo' / 'templates' / 'registration' / 'login.html').read_text(encoding='utf-8')
+        self.assertIn('No se ha podido consultar el directorio', entrar)
+        self.assertIn('No se ha podido consultar el directorio', guia)
+        with translation.override('es'):
+            for texto_django in ('Reset password', 'Password-based authentication', 'Disabled'):
+                with self.subTest(texto_django):
+                    self.assertIn(str(translation.gettext(texto_django)), guia)
+
 
 class LoQueCuentaLaGuiaConLaBase(TestCase):
     def test_los_primeros_pasos(self):
@@ -243,10 +263,11 @@ class LoQueCuentaLaGuiaConLaBase(TestCase):
                                              codename=f'{accion}_{nombre}').exists()
 
         for modelo in ('maquinas.maquina', 'maquinas.mac', 'red.direccionip', 'personas.contacto',
-                       'personas.grupocontactos', 'personas.asignacion', 'aplicaciones.aplicacion',
-                       'aplicaciones.despliegue', 'licencias.licencia', 'licencias.asignacionlicencia',
-                       'certificados.certificado', 'perifericos.periferico', 'escaner.aviso',
-                       'conexiones.puertored', 'conexiones.enlace'):
+                       'personas.grupocontactos', 'aplicaciones.aplicacion', 'aplicaciones.despliegue',
+                       'licencias.licencia', 'licencias.asignacionlicencia', 'certificados.certificado',
+                       'perifericos.periferico', 'escaner.aviso', 'conexiones.puertored', 'conexiones.enlace',
+                       'prestamos.prestamo',
+                       'prestamos.lineamovil'):
             self.assertTrue(puede(modelo), modelo)
         self.assertTrue(puede('nucleo.nota', 'add'))
         self.assertTrue(puede('escaner.conflictorevisado', 'add'))
@@ -256,7 +277,7 @@ class LoQueCuentaLaGuiaConLaBase(TestCase):
         self.assertFalse(puede('descubrimiento.equipodescubierto', 'delete'))
         for modelo in ('maquinas.acceso', 'red.puertoabierto', 'red.segmento', 'red.rango', 'red.vrf',
                        'maquinas.categoriamaquina', 'maquinas.fabricante', 'maquinas.modelo', 'maquinas.cluster',
-                       'ubicaciones.sede', 'ubicaciones.ubicacion', 'nucleo.etiqueta', 'personas.rolcontacto',
+                       'ubicaciones.sede', 'ubicaciones.ubicacion', 'nucleo.etiqueta',
                        'nucleo.campopersonalizado', 'nucleo.ajustes', 'conexiones.macvista',
                        'descubrimiento.perfilacceso'):
             self.assertFalse(puede(modelo), modelo)

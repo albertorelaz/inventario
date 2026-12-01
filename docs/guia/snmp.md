@@ -1,10 +1,13 @@
 # SNMP
 
-**En construcción.** La lectura de switches y routers por SNMP ya funciona, pero de momento no guarda nada en el
-inventario: sirve para comprobar qué se lee de un equipo. Lo demás (guardar lo leído y leer los equipos solos cada
-cierto tiempo) llegará más adelante.
+La aplicación lee por SNMP los switches, los routers y los servidores que tienen un perfil de acceso, cada «Minutos
+entre consultas SNMP» de los [Ajustes](ajustes.md#escáner) (60 si no se cambia), y lo leído pasa al inventario como
+dice [Lo que guarda de cada equipo de red](#lo-que-guarda-de-cada-equipo-de-red). Cómo va cada equipo se ve en
+**Lecturas SNMP** ([La lectura periódica](#la-lectura-periódica)). `manage.py snmp` sirve para comprobar qué se lee de
+un equipo, sin guardar nada.
 
-La aplicación solo lee (GET y GETBULK): nunca escribe nada en los equipos.
+La aplicación solo lee (GET, GETNEXT y GETBULK): nunca escribe nada en los equipos (ver [Solo
+lectura](#solo-lectura)).
 
 ## Perfiles de acceso
 
@@ -25,22 +28,26 @@ administración los crea, los cambia, los borra y los prueba.
 - Las API de vCenter/ESXi y de Proxmox se ven en el tipo, pero todavía no se pueden elegir.
 - No se importan (las claves no van en un Excel) ni van en el Excel de todo el inventario (exporta_global): en otra
   instalación se crean a mano. Se exportan sin la comunidad ni las claves.
+- Las máquinas y los clústeres llevan el suyo por su nombre (la columna «Perfil de acceso»). Al importar, uno que no
+  existe es un error de la celda en una hoja suelta («créalo antes»); en el Excel entero (con importa_global, al
+  sobrescribir o fusionar, o con varias hojas en la web) es un aviso y la celda se queda vacía, para que el libro de
+  una instalación se pueda cargar en otra con los perfiles aún sin crear. Si se crean antes en la nueva, con el mismo
+  nombre, se vuelven a enlazar solos.
 
 ### Probar un perfil
 
 En la ficha de un perfil, **Probar** (solo la administración) lee un equipo con él y enseña su nombre, su
 descripción, su fabricante, su modelo, su nº de serie, su versión y cuántos puertos tiene. No guarda nada ni escribe en
-el equipo: sirve para saber si el perfil vale para ese equipo antes de usarlo. Se escribe la IP o el nombre del
-equipo, y se le mandan la comunidad o las claves del perfil (por eso solo lo puede hacer la administración).
+el equipo: sirve para saber si el perfil vale para ese equipo antes de usarlo. Se elige una de las máquinas que se
+leen con ese perfil (el «Perfil de acceso» de su ficha: nadie manda las claves a un equipo cualquiera), y se lee en su
+IP principal o, si no tiene, por su nombre; se le mandan la comunidad o las claves del perfil (por eso solo lo puede
+hacer la administración).
 
-- Se lee con la espera y los reintentos del perfil. La página se corta a los 60 segundos: si con ellos un equipo que
-  no responde tardaría más en decirlo (por ejemplo, 30 segundos de espera y 1 reintento), la página lo avisa antes de
-  probar. Para probarlo, baja la espera o los reintentos del perfil.
-- **La comunidad o las claves van al equipo que escribas, sea cual sea**, en el puerto del perfil: con SNMP v2c la
-  comunidad viaja sin cifrar, así que quien escribiera la dirección de un equipo suyo la vería llegar. Escribe solo
-  equipos de tu red que conozcas (y, en ellos, la ACL que solo acepta la IP del servidor del inventario).
-- Cuando las máquinas tengan su perfil de acceso, solo se podrán elegir las de ese perfil (y no un equipo cualquiera),
-  y se leerán con una espera corta propia (3 segundos y 1 reintento), así que el «no responde» llegará siempre.
+- Se lee con una espera corta propia (3 segundos y 1 reintento), aunque la del perfil sea más larga: la página se
+  corta a los 60 segundos, y así el «no responde» llega siempre antes.
+- Un perfil que todavía no tiene ninguna máquina no tiene nada que probar: lo dice. El perfil de una máquina se pone en
+  su formulario (Administración) o en la columna «Perfil de acceso» de la hoja «Máquinas»; la ficha del
+  perfil dice en «Relacionado» cuántas máquinas y clústeres lo usan.
 - Si falla, dice por qué, como abajo en [Si falla](#si-falla): no responde, la clave no es esa, el equipo no conoce ese
   usuario... Si falta la clave de cifrado del servidor, o las claves del perfil no se pueden leer con ella, lo dice y no
   manda nada.
@@ -71,49 +78,261 @@ en el historial de la consola.
 | `--priv` | Cifrado de v3: DES, 3DES, AES, AES192 o AES256 |
 | `--puerto` | Si no es el 161 |
 | `--sin-macs` | Sin la tabla de MACs, que en equipos grandes tarda |
+| `--software` | También el software instalado (en los servidores que lo dan por SNMP) |
 | `--json` | Todo lo leído, en JSON |
 
 El equipo tiene que dejar consultar por SNMP desde la IP del servidor (UDP, puerto 161).
 
 ## Qué enseña
 
-- **El sistema**: nombre, descripción, fabricante, modelo, nº de serie, versión, ubicación y cuánto tiempo lleva
-  encendido.
+- **El sistema**: nombre, descripción, fabricante, modelo, nº de serie, versión, ubicación, cuánto tiempo lleva
+  encendido y, si lo dice (HOST-RESOURCES-MIB, sobre todo los servidores), su memoria.
 - **Los puertos**: su nombre, estado y velocidad, si son de acceso (con su VLAN) o troncales (con sus VLANs), cuántas
   MACs se ven en cada uno y su descripción.
 - **La tabla de MACs**: cuántas hay.
 - **Los vecinos** que anuncian por LLDP y CDP los equipos de al lado: en qué puerto está cada uno, con su nombre, su
   puerto y su IP. De dónde sale cada cable.
 - **La tabla ARP** de un router o un switch de capa 3: cuántas entradas tiene.
+- **Las direcciones del equipo**: sus propias IPs con su prefijo (10.20.0.1/24) y la interfaz en la que está cada
+  una, por ejemplo la interfaz de VLAN de un switch de capa 3 (Vlan20). Solo IPv4, sin la de loopback (127.0.0.1).
+  Salen de la tabla de direcciones de siempre (ipAddrTable) o, si el equipo no la tiene, de la nueva de IP-MIB
+  (ipAddressTable), y en esa sin las de difusión. Si el equipo no dice el prefijo de una, sale sin él.
+- **El software instalado**, solo con `--software`: cuántos programas da la tabla de software de HOST-RESOURCES-MIB
+  (hrSWInstalledTable), sin el sistema operativo ni los controladores. La dan sobre todo los servidores con un agente
+  SNMP (Linux con net-snmp, Windows con su servicio SNMP); los switches casi nunca.
 
-Con `--json` sale todo lo leído, también cada MAC con su puerto y su VLAN y cada entrada ARP con su IP y su MAC (qué
-IP tiene cada equipo, también en las redes que el escáner no ve por ARP). Si un equipo no tiene alguna de esas
+Con `--json` sale todo lo leído, también cada MAC con su puerto y su VLAN, cada entrada ARP con su IP y su MAC (qué
+IP tiene cada equipo, también en las redes que el escáner no ve por ARP), cada dirección del equipo con su prefijo y
+el número de su interfaz, y, con `--software`, el nombre de cada programa. Si un equipo no tiene alguna de esas
 tablas, esa parte sale vacía. Si no se ha podido leer la tabla de MACs de alguna VLAN, sale un aviso al final.
 
-## Lo que hará con lo leído
+Para leer todo eso solo hacen falta consultas (GET y GETBULK): el equipo no cambia, y la vista de SNMP de solo lectura
+que se le dé al servidor basta.
 
-Cuando el SNMP guarde lo que lee (aún no), lo pondrá en [Conexiones](categorias-y-menu.md) así:
+## Lo que guarda de cada equipo de red
 
-- **La tabla de MACs** pasa a «MACs vistas» (origen SNMP): la que ya estaba (el mismo switch, puerto, MAC y VLAN) solo
-  cambia cuándo se vio por última vez, y conserva su origen. El «visto por última vez» de cada puerto donde se ven
-  MACs también se pone al día.
-- **Los vecinos LLDP/CDP** pasan a «Enlaces». Cada vecino se busca por su nombre (sin mayúsculas, y también por el
-  nombre corto: sw-core.example.org = sw-core); si se llama igual que varias máquinas, por la MAC de su chasis y luego
-  por su IP de gestión. Si ningún camino da una sola máquina, no se reconoce y va a Equipos descubiertos, aunque esté
-  en el inventario: allí se asocia a la buena y desde entonces se reconoce por su MAC.
-  - Sin enlace apuntado, se crea uno con origen LLDP/CDP.
-  - Si ya había uno al que solo le faltaban puertos, se le rellenan y conserva su origen (el apuntado a mano o por
-    plantilla no lo borra la limpieza de 30 días).
-  - Si lo apuntado a mano o por plantilla dice otra cosa (otro equipo u otro puerto), gana LLDP/CDP: se cambia, pasa a
-    origen LLDP/CDP y queda un aviso en Avisos del escáner. El cambio, como todo lo que hace el SNMP, sale en el
-    historial firmado por «SNMP».
-  - Si el cable ha cambiado de sitio (el puerto estaba en un enlace de LLDP/CDP con otro equipo, o el vecino sale en
-    otro puerto), el enlace se mueve; no se crea otro.
-- **Equipos desconocidos**: una MAC que no es de ninguna máquina, vista en un puerto que no es enlace donde «a la vez»
-  se ven tantas MACs como dice «MACs por puerto sin avisar» de los Ajustes, o menos, da un aviso (uno por MAC cada 7
-  días, como los del escáner) y va a Equipos descubiertos. «A la vez» es lo visto en la última lectura del switch: lo
-  de la última hora antes de lo más reciente que se ha visto en él, o de los «minutos entre consultas SNMP» si son
-  menos. En un puerto con más MACs (un punto de acceso, un hipervisor, un switch sin gestión) no se avisa.
+Lo leído de un equipo solo se guarda si es un equipo de red (por su categoría: switch, router, firewall, punto de
+acceso...) o si ya tiene puertos apuntados. De un servidor no se apuntan puertos, MACs vistas ni vecinos. Todo lo que
+cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. Va en este orden:
+
+1. **Los puertos.** Cada interfaz que es un puerto de verdad (no las de VLAN ni la CPU) es su puerto en
+   [Conexiones → Puertos](categorias-y-menu.md): el apuntado con ese nombre (sin mirar mayúsculas, y con el nombre
+   corto de Cisco: GigabitEthernet1/0/1 = Gi1/0/1) o, si no está, uno nuevo. El SNMP pone sus datos [auto]:
+   - la **descripción**, la configurada en el equipo (ifAlias);
+   - el **estado**: Conectado, Desconectado o Deshabilitado;
+   - la **velocidad**, en Mb/s (vacía si el equipo da 0, por ejemplo en uno desconectado);
+   - el **modo** y las **VLANs**: de acceso, con su VLAN; troncal, con sus VLANs permitidas. Si el equipo no dice
+     sus VLANs, se quedan las que había.
+
+   Un puerto solo sale en el historial si cambia alguno de esos datos (en el historial, «Leído por SNMP en
+   «sw-planta1»»). Su «Visto por última vez» se pone en cada lectura, sin historial. Lo escrito a mano no se toca:
+   ni los **comentarios** ni **«Es enlace (a mano)»**. Lo que dice el equipo, en cambio, gana: si se cambia a mano
+   la descripción o la VLAN de un puerto que lee el SNMP, la siguiente lectura pone la del equipo. Un puerto que deja
+   de salir en la lectura se queda como estaba; lo quita la limpieza de los 30 días.
+2. **Los vecinos LLDP/CDP** pasan a «Enlaces». Cada vecino se busca por su nombre (sin mayúsculas, y también por el
+   nombre corto: sw-core.example.org = sw-core); si se llama igual que varias máquinas, por la MAC de su chasis y luego
+   por su IP de gestión. Si ningún camino da una sola máquina, no se reconoce y va a
+   [Equipos descubiertos](equipos-descubiertos.md), con «Visto por» el switch, aunque esté en el inventario: allí se
+   asocia a la buena y desde entonces se reconoce por su MAC.
+   - Sin enlace apuntado, se crea uno con origen LLDP/CDP.
+   - Si ya había uno al que solo le faltaban puertos, se le rellenan y conserva su origen (el apuntado a mano o por
+     plantilla no lo borra la limpieza de 30 días).
+   - Si lo apuntado a mano o por plantilla dice otra cosa (otro equipo u otro puerto), gana LLDP/CDP: se cambia, pasa a
+     origen LLDP/CDP y queda un aviso L en Avisos del escáner.
+   - Si el cable ha cambiado de sitio (el puerto estaba en un enlace de LLDP/CDP con otro equipo, o el vecino sale en
+     otro puerto), el enlace se mueve; no se crea otro.
+
+   Los vecinos van antes que la tabla de MACs: así el puerto de un enlace nuevo entre dos switches ya cuenta como
+   enlace, y las MACs que se ven por él no dan avisos de equipos desconocidos.
+3. **La tabla de MACs** pasa a «MACs vistas» (origen SNMP): la que ya estaba (el mismo switch, puerto, MAC y VLAN) solo
+   cambia cuándo se vio por última vez, y conserva su origen. El «Visto por última vez» de cada puerto donde se ven
+   MACs también se pone al día. Una MAC vista en una interfaz que no es un puerto va sin puerto.
+4. **Equipos desconocidos**: una MAC que no es de ninguna máquina, vista en un puerto que no es enlace donde «a la vez»
+   se ven tantas MACs como dice «MACs por puerto sin avisar» de los Ajustes, o menos, da un aviso U (uno por MAC cada
+   7 días, como los del escáner). «A la vez» es lo visto en la última lectura del switch: lo de la última hora antes
+   de lo más reciente que se ha visto en él, o de los «minutos entre consultas SNMP» si son menos. En un puerto con más
+   MACs (un punto de acceso, un hipervisor, un switch sin gestión) no se avisa.
+5. **La cola**: los vecinos que no se reconocen y los equipos desconocidos van a
+   [Equipos descubiertos](equipos-descubiertos.md), con «Visto por» el switch. Cada aviso U enlaza con su fila
+   («En la cola»), y revisar la fila lo da por revisado. Si el equipo ya estaba en la cola, se pone al día su
+   «Última vez visto».
+6. **La tabla ARP** (la de un router o un switch de capa 3: qué IP tiene cada MAC, también en las redes que el escáner
+   no recorre) va a [Equipos descubiertos](equipos-descubiertos.md), con la fuente «SNMP: tabla ARP» y «Visto por» el
+   router, en la tabla global (sin VRF):
+   - Lo que ya está en el inventario no hace nada: una entrada cuya MAC es de una máquina y cuya IP ya está
+     registrada (casi todas, en un router que lleva tiempo leyéndose). Tampoco las direcciones del propio router ni
+     las MACs aleatorias o de multidifusión (no identifican a un equipo).
+   - Una IP que no estaba registrada se da de alta como lo hace el escáner, con el mismo aviso y el router en el
+     texto: si la MAC no es de nadie, en «Revisar», con su fila en la cola y un aviso B que lleva a ella; si es de una
+     máquina, Asignada y enlazada a ella, con un aviso A y sin fila (ya está en el inventario). Un aviso así no se
+     repite en 7 días.
+   - Una IP de un rango DHCP (o la de red o la de difusión) no se da de alta: el equipo se apunta solo por su MAC.
+   - Una MAC que no es de nadie y sale con varias IPs (un proxy ARP) cuenta una vez: con la IP de su fila o la
+     primera.
+   - Una entrada ARP **no cuenta como que el equipo responda**: el router la guarda horas después de que se apague. No
+     cambia la «Última respuesta» de ninguna IP (la que se da de alta se queda sin ella hasta que la vea el escáner)
+     ni el «Visto por última vez» de ninguna máquina.
+
+## El software instalado de los servidores
+
+De las máquinas que no son equipos de red (los servidores con un agente SNMP: Linux con net-snmp, Windows con su
+servicio SNMP) se lee la tabla de software instalado (HOST-RESOURCES-MIB), sin el sistema operativo ni los
+controladores, y se apunta en su software instalado **solo lo que está en el catálogo** de
+[Aplicaciones → Software](README.md#dónde-está-cada-cosa). Es una propuesta: nunca se crea software en el catálogo.
+Si falta uno, añádelo al catálogo y saldrá en la siguiente lectura.
+
+**Cómo se reconoce.** Sin mirar mayúsculas, tildes ni signos, y con los puntos como separadores. Un software del
+catálogo casa con un programa leído si las palabras de su nombre empiezan el nombre del programa y, si tiene versión,
+las palabras de su versión vienen después, seguidas:
+
+| Catálogo | Programa leído | ¿Casa? |
+|---|---|---|
+| PostgreSQL, versión 17 | `postgresql-17_17.2-1`, `PostgreSQL 17.2` | Sí |
+| PostgreSQL, versión 17 | `PostgreSQL 16.4` | No (otra versión) |
+| Apache Tomcat, versión 9.0 | `Apache Tomcat 9.0.85` | Sí |
+| Cliente Ofimático, sin versión | `cliente-ofimatico 2024 (64 bits)` | Sí: cualquier versión |
+| PostgreSQL, sin versión | `Herramientas de PostgreSQL` | No: el nombre tiene que ir al principio |
+
+Si casan varios, gana el de nombre más largo y, con el mismo nombre, el de versión más larga (con «PostgreSQL 17» y
+«PostgreSQL» sin versión en el catálogo, `PostgreSQL 17.2` es «PostgreSQL 17»). Si empatan (dos que solo se
+distinguen por las tildes), no se apunta ninguno.
+
+**Qué se apunta.**
+
+- Lo que no estaba en la máquina, con origen **Automático**, «Desde» el día de la lectura y su **Última vez visto**.
+  Sale en el historial firmado «SNMP», con el motivo «Leído por SNMP en «srv-datos»».
+- Lo automático que ya estaba solo cambia su Última vez visto, sin historial.
+- Lo apuntado a mano o importado no se toca: sigue con su origen, aunque el SNMP también lo vea.
+- Lo que deja de verse no se borra: su Última vez visto dice cuándo se vio por última vez. Si se ha desinstalado,
+  bórralo a mano.
+
+La columna Software de **Lecturas SNMP** cuenta los programas que casan con el catálogo, y la orden dice cuántos se
+han leído, cuántos casan, cuántos se han apuntado y cuántos se han puesto al día. A los equipos de red no se les lee
+el software.
+
+## Los datos de la máquina
+
+De cada equipo leído, sea de red o no, se ponen al día estos datos de su máquina. Se comparan con los
+[Catálogos](README.md#dónde-está-cada-cosa) de fabricantes, modelos de equipo y sistemas operativos, y nunca se crea en ellos un fabricante, un modelo ni un sistema operativo: lo que no casa con
+el catálogo no cambia lo que hay.
+
+| Dato | De dónde sale | Cuándo se pone |
+|---|---|---|
+| Sistema operativo | La descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB) | Si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento |
+| Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios |
+| Nº de serie | El del chasis (ENTITY-MIB) | Si sirve: no los de relleno («To be filled by O.E.M.», «0000000») ni los de menos de 4 letras o cifras |
+| Memoria | hrMemorySize (HOST-RESOURCES-MIB), en MB | Solo en las que no son equipos de red (los servidores) |
+
+Son datos que manda el equipo: lo leído **pisa lo escrito a mano** cuando no está vacío y es distinto. El cambio sale
+en el historial de la máquina firmado «SNMP», con el motivo «Leído por SNMP en «srv-datos»», y solo si algo cambia:
+una lectura igual que la anterior no deja nada en el historial. Si un dato leído no es el que quieres, corrige el
+catálogo (los «Textos que lo identifican» del sistema operativo o del fabricante) en vez de la máquina: si no, la
+siguiente lectura lo vuelve a poner. Las máquinas excluidas del descubrimiento y las retiradas no se leen.
+
+## La lectura periódica
+
+**Cómo se activa.** Un equipo se lee cuando su máquina tiene un **perfil de acceso** de SNMP (v2c o v3), no está
+marcada «Excluir del descubrimiento» y no está retirada. No hay nada más que encender: el contenedor del
+descubrimiento (`COMPOSE_PROFILES=descubrimiento`) lanza `manage.py lee_snmp` cada «Minutos entre consultas SNMP», en
+punto (con 60, a las en punto de cada hora). El perfil de acceso se elige en el formulario de la máquina (o en la
+columna «Perfil de acceso» de su hoja).
+
+**Qué hace cada vez.**
+
+- Lee los equipos a la vez (8 como mucho), en su IP principal o, si no tiene, por su nombre, con la comunidad o las
+  claves de su perfil. Cada equipo tiene 5 minutos para acabar; si no, se deja para la siguiente.
+- A los equipos de red (por su categoría, o los que ya tienen puertos apuntados) les lee el sistema, los puertos, la
+  tabla de MACs, los vecinos, la tabla ARP y sus direcciones, y lo guarda como dice [Lo que guarda de cada equipo de
+  red](#lo-que-guarda-de-cada-equipo-de-red). A los demás (los servidores), solo el sistema y el software instalado,
+  que se apunta como dice [El software instalado de los servidores](#el-software-instalado-de-los-servidores).
+- En todos, pone al día los datos de la propia máquina (ver [Los datos de la máquina](#los-datos-de-la-máquina)).
+- Guarda cada equipo por su lado: si uno falla, se queda con su error y los demás se guardan igual.
+- Al acabar, pone la puerta de enlace y la VLAN de los segmentos con las direcciones de todos los equipos leídos (ver
+  [Puerta de enlace y VLAN de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)), y se olvida el estado de
+  las máquinas que ya no se leen (sin perfil, excluidas o retiradas).
+- Por último, pone al día el Visto por última vez de las máquinas y las pasa entre Activa y Apagada (ver [Activa y
+  Apagada, solas](escaner.md#activa-y-apagada-solas)).
+
+**La página Lecturas SNMP** (desde **Escáner y avisos**, abajo a la derecha, o desde la ficha de un perfil de acceso,
+que enseña los equipos que se leen con él). La ven quienes ven los perfiles de acceso (los dos grupos). Por cada
+equipo: su perfil, la última lectura, la última buena, el error si lo hubo, lo que tardó y cuánto se leyó (puertos,
+MACs, vecinos, entradas ARP y programas del catálogo) en la última buena. El filtro **Con error** deja solo los que
+fallan, y **Exportar** la descarga en Excel o CSV. Es una tabla interna: no se importa ni va en el Excel de todo el
+inventario, y al sobrescribir el inventario se vacía con las máquinas.
+
+**A mano**, en el servidor, en `/srv/inventario`:
+
+```
+sudo docker compose exec descubrimiento python manage.py lee_snmp
+sudo docker compose exec descubrimiento python manage.py lee_snmp --equipo sw-planta1
+sudo docker compose exec descubrimiento python manage.py lee_snmp --simular
+```
+
+| Opción | Para qué |
+|---|---|
+| `--equipo NOMBRE` | Solo esa máquina. No borra el estado de las demás |
+| `--simular` | Lee y dice lo leído, sin guardar nada |
+
+Dice lo leído de cada equipo y sus errores, y acaba con el código 1 si alguno ha fallado (el descubrimiento dice
+entonces «La pasada de snmp ha fallado (código 1)»: el detalle está en Lecturas SNMP).
+
+**Qué hacer con cada error** (sale en la columna Error y en la orden):
+
+- **Falta la clave de cifrado del servidor** o **no se puede leer la comunidad / la clave con ella**: no se ha
+  mandado nada al equipo. Pon la clave en el `.env` o vuelve a escribir las claves del perfil (ver [Perfiles de
+  acceso](#perfiles-de-acceso)).
+- **El perfil no vale para leer**: le falta la comunidad, el usuario o una clave. Corrígelo en el perfil.
+- **No responde** y los demás de [Si falla](#si-falla): los mismos que en `manage.py snmp`. Pruébalo con **Probar** en
+  el perfil o con `manage.py snmp`.
+- **No ha acabado de leerse en 300 s**: un equipo muy grande o muy lento. Sube la espera del perfil solo si hace falta;
+  mira antes si responde con `manage.py snmp --sin-macs`.
+- **No se llega desde el servidor**: el servidor no tiene ruta hasta el equipo (o un cortafuegos lo corta: ver [El
+  cortafuegos del servidor](#el-cortafuegos-del-servidor)).
+- **Se ha leído, pero no se ha podido guardar lo leído**: un fallo de la aplicación con ese equipo; el resto se ha
+  guardado. Si se repite, avisa a quien mantiene la aplicación con el texto del error.
+
+### Puerta de enlace y VLAN de los segmentos
+
+Al acabar cada ronda entera (no con `--equipo` ni con `--simular`: con un equipo suelto no se sabría si hay otro
+router en el mismo segmento), la aplicación mira las direcciones de todos los equipos leídos bien. En cada segmento de
+la tabla global, IPv4 y que no agrupa a otros, las candidatas son las direcciones que caen dentro **con su mismo
+prefijo** (la 10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo distinto, no):
+
+- **Una sola IP candidata** (aunque la tengan varios equipos): es su **puerta de enlace** y, si se sabe, su **VLAN**:
+  la del nombre de su interfaz (Vlan10, Vl10, Vlanif30, irb.20...) o, si es un puerto de acceso, su VLAN de acceso.
+  Son datos [auto]: lo escrito a mano se pisa. Sale en el historial del segmento firmado «SNMP», con el motivo «Leída
+  en «rt-sede» (antes 10.0.10.254, VLAN 110)». Si no se sabe la VLAN, se queda la que había.
+- **Varias** (dos routers con HSRP o VRRP, cada uno con su IP): no se cambia nada, y la orden lo dice al final («2
+  routers candidatos (...), no se cambia su puerta de enlace»). Se escribe a mano la IP virtual.
+- Si en la ronda **un equipo de red no se ha podido leer**, esa ronda no se cambia ningún segmento (podría ser el otro
+  router de uno de ellos, y el que sí se ha leído parecería el único), y la orden lo dice al final.
+- Los **segmentos con VRF** no se tocan: la misma red puede estar en varias VRF y el equipo no dice de cuál es cada
+  dirección.
+
+**Las MACs vistas** que lee el SNMP y dejan de verse se borran a los 365 días, en la [limpieza
+diaria](comprobacion-de-datos.md#la-limpieza-diaria); las escritas a mano o importadas, nunca.
+
+## Solo lectura
+
+La aplicación nunca cambia nada en los equipos: solo hace consultas SNMP de lectura (GET, GETNEXT y GETBULK), y una
+prueba del código comprueba que ninguna parte manda un SET ni usa `snmpset`. Aun así, que el equipo tampoco lo deje:
+
+- **SNMPv3 con autenticación y cifrado** (authPriv: SHA o mejor, y AES) y un usuario de una vista de **solo lectura**.
+  En v2c, una comunidad de **solo lectura** (RO), nunca una de escritura, y distinta de la de fábrica.
+- **En cada equipo, una lista de acceso** que solo acepte SNMP desde la IP del servidor del inventario.
+
+## El cortafuegos del servidor
+
+El servidor del inventario solo necesita hablar con los equipos que lee: la salida **UDP 161** hacia las IPs de los
+equipos con perfil SNMP (o, si es más fácil, hacia los rangos que se escanean). Si el servidor tiene un cortafuegos de
+salida, ábrela solo para eso; la aplicación no abre nada por su cuenta. Por ejemplo, con nftables y los equipos de
+red en 10.20.0.0/24:
+
+```
+nft add rule inet filter output ip daddr 10.20.0.0/24 udp dport 161 accept
+```
+
+Hacia dentro no hace falta nada: las respuestas de SNMP vuelven por la misma conexión.
 
 ## Si falla
 

@@ -40,20 +40,20 @@ from nucleo.models import Ajustes, Etiqueta
 from nucleo.pruebas import PruebaWeb
 from perifericos.models import Periferico
 from personas.models import Contacto
-from red.models import Segmento
-from ubicaciones.models import Sede, Ubicacion
-from red.models import DireccionIP
+from red.models import DireccionIP, Segmento
 from ubicaciones.models import Sede, Ubicacion
 
-from . import excel, lectura, proceso, valores
+from . import excel, lectura, proceso, segundo_plano, valores
 from .models import Importacion
-from .plantillas import PLANTILLAS, POR_CLAVE, de_categorias, por_clave, todas
+from .lectura import por_hoja
+from .plantillas import PLANTILLAS, POR_CLAVE, por_clave, todas
+from .valores import clave
 from .vistas import TIPO_XLSX
 
 # datos que no son un campo del modelo: al importar van a otra tabla (la MAC y la IP, a la máquina...)
 EXTRAS = {
-    'maquinas.Maquina': {'mac', 'ip', 'usuario', 'fabricante', 'acceso'},
-    'perifericos.Periferico': {'fabricante'},
+    'maquinas.Maquina': {'ip', 'vrf_ip', 'usuario', 'fabricante', 'acceso'},
+    'perifericos.Periferico': {'fabricante', 'sede'},    # la sede no se guarda: dónde buscar su ubicación
     'red.DireccionIP': {'maquina', 'principal'},
     'red.PuertoAbierto': {'vrf'},                   # el de su IP
     'aplicaciones.SoftwareInstalado': {'version'},
@@ -81,9 +81,11 @@ class Definiciones(TestCase):
         lista = todas()
         claves, hojas = [p.clave for p in lista], [p.hoja for p in lista]
         self.assertEqual((len(set(claves)), len(set(hojas))), (len(lista), len(lista)))
-        # las de máquinas: una por categoría, con su nombre, y la de las que no tienen
-        self.assertEqual(sorted(p.hoja for p in lista if p.modelo == 'maquinas.Maquina'),
-                         sorted([*CategoriaMaquina.objects.values_list('nombre', flat=True), 'Máquinas sin categoría']))
+        # las de máquinas, en una sola hoja; las de antes, una por categoría, se siguen leyendo con la suya
+        maquinas, = [p for p in lista if p.modelo == 'maquinas.Maquina']
+        self.assertEqual((maquinas.hoja, maquinas.antes), ('Máquinas', ('Máquinas sin categoría',)))
+        self.assertEqual(sorted(h.fijos['categoria'] for h in maquinas.antiguas),
+                         sorted(CategoriaMaquina.objects.values_list('nombre', flat=True)))
         for p in lista:
             with self.subTest(p.hoja):
                 self.assertLessEqual(len(p.hoja), 31)                       # límite de Excel
@@ -92,7 +94,7 @@ class Definiciones(TestCase):
                 self.assertNotIn(p.hoja, ('Léeme', 'Listas'))
 
     def test_columnas_de_su_modelo(self):
-        for p in [*PLANTILLAS, *de_categorias()]:
+        for p in PLANTILLAS:
             modelo = apps.get_model(p.modelo)
             campos, titulos = [c.campo for c in p.columnas], [c.titulo for c in p.columnas]
             with self.subTest(p.hoja):
@@ -125,22 +127,19 @@ class Definiciones(TestCase):
                 self.assertEqual({k: v for k, v in p.fijos.items() if k not in filtrado and k != 'tipo'}, {})
 
     def test_lo_que_se_pone_solo(self):
-        self.assertEqual(por_clave('categoria-vdi').pone_sola, 'categoría VDI')
-        self.assertEqual(por_clave('categoria-hipervisor').pone_sola, 'categoría Hipervisor')
-        self.assertEqual(POR_CLAVE['monitores'].pone_sola, 'Monitor')
+        self.assertEqual(por_hoja(todas())[clave('VDI')].pone_sola, 'categoría VDI')     # la hoja de antes «VDI»
+        self.assertEqual(por_clave('maquinas').pone_sola, '')
+        # los periféricos, en una sola hoja con su tipo en una columna; la de antes «Monitores» pone el suyo
+        self.assertEqual(POR_CLAVE['perifericos'].pone_sola, '')
+        self.assertEqual(por_hoja(todas())['monitores'].pone_sola, 'Monitor')
         self.assertEqual(POR_CLAVE['personas'].pone_sola, '')
 
-    def test_columnas_segun_el_tipo_de_categoria(self):
-        def campos(clave):
-            return {c.campo for c in por_clave(clave).columnas}
-        self.assertIn('usuario', campos('categoria-portatil'))               # de usuario: con su usuario
-        self.assertIn('software', campos('categoria-servidor'))              # servidor
-        self.assertNotIn('usuario', campos('categoria-switch'))              # dispositivo
-        # una categoría nueva tiene su plantilla; si se llama como otra hoja, lleva «(máquinas)»
+    def test_hojas_de_antes_de_cada_categoria(self):
+        # una categoría nueva tiene su hoja de antes; si se llama como otra hoja, lleva «(máquinas)»
         CategoriaMaquina.objects.create(nombre='Quiosco', tipo='usuario')
         CategoriaMaquina.objects.create(nombre='Licencias', tipo='dispositivo')
-        hojas = {p.clave: p.hoja for p in todas()}
-        self.assertEqual((hojas['categoria-quiosco'], hojas['categoria-licencias']), ('Quiosco', 'Licencias (máquinas)'))
+        hojas = {h.fijos['categoria']: h.nombre for h in por_clave('maquinas').antiguas}
+        self.assertEqual((hojas['Quiosco'], hojas['Licencias']), ('Quiosco', 'Licencias (máquinas)'))
 
 
 class Descargas(PruebaWeb):
@@ -153,18 +152,17 @@ class Descargas(PruebaWeb):
         r = self.abre(reverse('importacion:inicio'))
         for p in todas():
             self.assertContains(r, reverse('importacion:plantilla', args=[p.clave]))
-        self.assertContains(r, 'Se pone sola: categoría VDI.')
         self.assertContains(r, 'Pulgadas')                     # las columnas de cada plantilla, en la página
         self.assertEqual(r.context['menu_url_activa'], reverse('importacion:inicio'))
 
     def test_una_plantilla(self):
-        p = por_clave('categoria-vdi')
-        r, wb = self.descarga(reverse('importacion:plantilla', args=['categoria-vdi']))
-        self.assertEqual(r['Content-Disposition'], 'attachment; filename="plantilla_categoria-vdi.xlsx"')
-        self.assertEqual(wb.sheetnames, ['Léeme', 'VDI', 'Listas'])
+        p = por_clave('maquinas')
+        r, wb = self.descarga(reverse('importacion:plantilla', args=['maquinas']))
+        self.assertEqual(r['Content-Disposition'], 'attachment; filename="plantilla_maquinas.xlsx"')
+        self.assertEqual(wb.sheetnames, ['Léeme', 'Máquinas', 'Listas'])
         self.assertEqual(wb['Listas'].sheet_state, 'hidden')
-        self.assertEqual(wb.active.title, 'VDI')                 # se abre por la hoja que hay que rellenar
-        hoja = wb['VDI']
+        self.assertEqual(wb.active.title, 'Máquinas')            # se abre por la hoja que hay que rellenar
+        hoja = wb['Máquinas']
         self.assertEqual([c.value for c in hoja[1]], [c.titulo + (' *' if c.obligatoria else '') for c in p.en_fichero])
         self.assertEqual(hoja['A1'].value, 'ID')                  # la primera, la que pone la exportación
         self.assertIn('Ejemplo: OFICINAPC042', hoja['B1'].comment.text)
@@ -188,14 +186,17 @@ class Descargas(PruebaWeb):
         texto = '\n'.join(str(c.value) for fila in wb['Léeme'].iter_rows() for c in fila if c.value)
         for p in todas():
             self.assertIn(f'Hoja «{p.hoja}»', texto)
-        self.assertIn('Pulgadas', [c.value for c in wb['Cámaras'][1]])      # todos los periféricos, como en la web
+        # todos los periféricos en una hoja, con su tipo en una columna
+        self.assertIn('Tipo *', [c.value for c in wb['Periféricos'][1]])
+        self.assertNotIn('Monitores', wb.sheetnames)
         caducidad = next(c.column_letter for c in wb['Licencias'][1] if c.value == 'Caducidad')
         self.assertEqual(wb['Licencias'][f'{caducidad}2'].number_format, 'DD/MM/YYYY')
 
     def test_listas_con_lo_que_hay_en_el_inventario(self):
-        _, wb = self.descarga(reverse('importacion:plantilla', args=['categoria-vdi']))
+        _, wb = self.descarga(reverse('importacion:plantilla', args=['maquinas']))
         valores = {c.value for fila in wb['Listas'].iter_rows(min_row=2) for c in fila if c.value}
-        for valor in ('CPD', 'esxi01', 'Dell', 'Lenovo', 'VMware Pruebas', 'Unidad de Pruebas', 'Activa', 'Sí'):
+        for valor in ('CPD', 'esxi01', self.d.dell.nombre, self.d.lenovo.nombre, 'VMware Pruebas',
+                      'Unidad de Pruebas', 'Activa', 'Sí'):
             self.assertIn(valor, valores)
         self.assertNotIn('Conflicto de IP', valores)            # ese estado lo pone el escáner
         self.assertNotIn('Gestión', valores)                    # las VRF, solo con «Usa VRF» (Ajustes)
@@ -215,13 +216,20 @@ class Descargas(PruebaWeb):
     def test_un_nombre_con_igual_no_es_una_formula(self):
         raro = '=HYPERLINK("https://example.org","x")'
         Fabricante.objects.create(nombre=raro)
-        _, wb = self.descarga(reverse('importacion:plantilla', args=['monitores']))
+        _, wb = self.descarga(reverse('importacion:plantilla', args=['perifericos']))
         celdas = [c for fila in wb['Listas'].iter_rows() for c in fila if c.value == raro]
         self.assertEqual([c.data_type for c in celdas], ['s'])
 
     def test_ubicaciones_repetidas_llevan_la_sede(self):
-        Ubicacion.objects.create(sede=Sede.objects.create(nombre='Otra sede'), nombre='CPD')
+        otra = Sede.objects.create(nombre='Otra sede')
+        Ubicacion.objects.create(sede=otra, nombre='CPD')
         self.assertEqual(excel.ubicaciones(), ['Otra sede · CPD', 'Sede central · CPD'])
+        # por su ruta: la que solo se repite en el nombre de su último nivel no lleva la sede
+        Ubicacion.objects.create(sede=otra, nombre='Rack 1', padre=Ubicacion.objects.get(sede=otra))
+        Ubicacion.objects.create(sede=self.d.sede, nombre='Rack 1', padre=self.d.cpd)
+        Ubicacion.objects.create(sede=otra, nombre='rack 1')
+        self.assertEqual(excel.ubicaciones(), ['Otra sede · CPD', 'Otra sede · CPD / Rack 1', 'rack 1',
+                                               'Sede central · CPD', 'Sede central · CPD / Rack 1'])
 
     def test_no_existe(self):
         self.abre(reverse('importacion:plantilla', args=['inventada']), 404)
@@ -357,6 +365,7 @@ class Importar(PruebaWeb):
     def importa(self, importacion):
         r = self.client.post(reverse('importacion:importar', args=[importacion.pk]), {'huella': self.huella(importacion)})
         self.assertRedirects(r, importacion.get_absolute_url())
+        segundo_plano.atiende_pendientes()      # lo que se importa en la cola (Fusionar un libro, lo grande)
         importacion.refresh_from_db()
         return importacion.resultado
 
@@ -367,41 +376,46 @@ class Importar(PruebaWeb):
     def test_maquinas(self):
         importacion, analisis = self.comprueba({'Sobremesa': [
             self.PC,
-            ['PC-NUEVO-01', '', 'lucia.pruebas', 'HP', 'EliteDesk 800', 'SN-NUEVO-1', 'INV-9001', 'Windows 11', 16, 512,
+            ['PC-NUEVO-01', '', 'lucia.pruebas', 'HP', 'EliteDesk 800', 'SN-NUEVO-1', 'INV-9001', 'debian gnu/linux 13',
+             16, 512,
              'CPD', '02-00-00-00-99-01', '10.20.0.90', 'Informática', 'Comprado en 2026'],
             ['oficinapc042'] + [''] * 14,                                       # ya está: el mismo nombre
-            ['PC-OTRO'] + [''] * 10 + ['02:AA:BB:CC:DD:01', '', '', ''],        # ya está: la misma MAC
-            ['PC-MALO', 'Rota', 'nadie.nunca', 'Dell', '', '', '', '', 'mucha', '', 'Sótano', 'xx', '10.20.0.171',
-             'NoExiste', ''],
+            ['PC-OTRO'] + [''] * 10 + ['02:AA:BB:CC:DD:01', '', '', ''],        # la MAC es de otra: error
+            ['PC-MALO', 'Rota', 'nadie.nunca', self.d.dell.nombre, '', '', '', '', 'mucha', '', 'Sótano', 'xx',
+             '10.20.0.171', 'NoExiste', ''],
             ['PC-NUEVO-01'] + [''] * 14,                                        # repetida en el fichero
         ]})
         nueva, mismo_nombre, misma_mac, mala, repetida = self.filas(analisis, 'Sobremesa')
         self.assertEqual([f.estado for f in (nueva, mismo_nombre, misma_mac, mala, repetida)],
-                         ['nueva', 'existe', 'existe', 'error', 'error'])
+                         ['nueva', 'existe', 'error', 'error', 'error'])
         self.assertEqual(nueva.avisos, ['Se creará el modelo «HP EliteDesk 800» (y el fabricante «HP»).'])
         self.assertEqual((mismo_nombre.existente, mismo_nombre.por), (self.d.pc, 'el mismo nombre'))
-        self.assertEqual((misma_mac.existente, misma_mac.por), (self.d.pc, 'la misma MAC'))
-        for texto in ('Estado: «Rota» no es ninguno de estos', 'Usuario: no hay ningún usuario con el login «nadie.nunca»',
-                      'RAM (GB): «mucha» no es un número entero', 'Ubicación: no existe la ubicación «Sótano»',
-                      'MAC: «xx» no es una MAC', 'IP: la IP 10.20.0.171 ya es de OFICINAPC042',
-                      'Etiquetas: no existe la etiqueta «NoExiste»', '«Dell» sin modelo'):
+        # la MAC no dice qué máquina es: la de otra es un error
+        self.assertMensaje(misma_mac, 'MACs: la MAC 02:AA:BB:CC:DD:01 ya es de OFICINAPC042')
+        # el responsable y la ubicación, solo su columna: sus mensajes son de quien busca personas y rutas
+        for texto in ('Estado: «Rota» no es ninguno de estos', 'Responsable: ',
+                      'Memoria (GB): «mucha» no es un número', 'Ubicación: ',
+                      'MACs: «xx» no es una MAC', 'IP principal: la IP 10.20.0.171 ya es de OFICINAPC042',
+                      'Etiquetas: no existe la etiqueta «NoExiste»', f'«{self.d.dell}» sin modelo'):
             self.assertMensaje(mala, texto)
         self.assertEqual(repetida.errores,
                          ['Repetida en el fichero: la máquina «PC-NUEVO-01» ya está en la hoja «Sobremesa», fila 2.'])
-        self.assertEqual((analisis.nuevas, analisis.existentes, analisis.errores), (1, 2, 2))
+        self.assertEqual((analisis.nuevas, analisis.existentes, analisis.errores), (1, 1, 3))
         self.assertFalse(Maquina.objects.filter(nombre='PC-NUEVO-01').exists())      # comprobar no guarda nada
 
         resultado = self.importa(importacion)
-        self.assertEqual((resultado['creadas'], resultado['existentes'], resultado['errores']), (1, 2, 2))
+        self.assertEqual((resultado['creadas'], resultado['existentes'], resultado['errores']), (1, 1, 3))
         m = Maquina.objects.get(nombre='PC-NUEVO-01')
-        self.assertEqual((m.tipo, m.categoria.nombre, m.estado, m.ram_gb, m.disco_gb), ('fisica', 'Sobremesa', 'activa', 16, 512))
+        self.assertEqual((m.tipo, m.categoria.nombre, m.estado, m.memoria_mb, m.disco_mb),
+                         ('fisica', 'Sobremesa', 'activa', 16 * 1024, 512 * 1024))
         self.assertEqual((m.modelo.fabricante.nombre, m.modelo.nombre), ('HP', 'EliteDesk 800'))
+        self.assertEqual(m.sistema_operativo, self.d.debian)                    # por uno de sus textos
         self.assertEqual((m.ubicacion, m.sede), (self.d.cpd, self.d.sede))      # la sede sale de la ubicación
         self.assertEqual(list(m.etiquetas.all()), [self.d.etiqueta])
         self.assertEqual([x.direccion for x in m.macs.all()], ['02:00:00:00:99:01'])
         self.assertEqual((str(m.ip_principal.direccion), m.ip_principal.maquina), ('10.20.0.90/23', m))
-        asignacion = m.asignaciones.get()
-        self.assertEqual((asignacion.contacto, asignacion.rol.nombre), (self.d.lucia, 'Usuario'))
+        # su «Usuario» (el título de antes), su responsable
+        self.assertEqual(m.responsable, self.d.lucia)
         cambio = eventos(m)[0]
         self.assertEqual((cambio['motivo'], cambio['quien']), ('Importación (prueba.xlsx)', 'Admin'))
         self.assertContains(self.abre(importacion.get_absolute_url()), m.get_absolute_url())
@@ -427,7 +441,7 @@ class Importar(PruebaWeb):
         self.importa(self.comprueba(sin_las_malas(hojas, analisis))[0])
         persona = Contacto.objects.get(login='nueva.persona')
         self.assertEqual(list(persona.grupos.all()), [self.d.grupo])
-        self.assertEqual(Maquina.objects.get(nombre='PC-DE-NUEVA').asignaciones.get().contacto, persona)
+        self.assertEqual(Maquina.objects.get(nombre='PC-DE-NUEVA').responsable, persona)
 
     def test_vdi(self):
         importacion, analisis = self.comprueba({'VDI': [
@@ -437,12 +451,12 @@ class Importar(PruebaWeb):
         ]})
         nueva, mala = self.filas(analisis, 'VDI')
         self.assertEqual((nueva.estado, mala.estado), ('nueva', 'error'))
-        for texto in ('Alojada en: no hay ninguna máquina física que se llame «srv-web»',
-                      'Clúster: no existe el clúster «Cluster X»', 'vCPU: «dos» no es un número'):
+        for texto in ('Alojada en: «srv-web» no es un equipo físico de una categoría de tipo Servidor',
+                      'Clúster: no existe el clúster «Cluster X»', 'CPU: «dos» no es un número'):
             self.assertMensaje(mala, texto)
         self.importa(importacion)
         vdi = Maquina.objects.get(nombre='VDI-NUEVA')
-        self.assertEqual((vdi.tipo, vdi.categoria.nombre, vdi.host, vdi.cluster, vdi.vcpus, vdi.memoria_mb),
+        self.assertEqual((vdi.tipo, vdi.categoria.nombre, vdi.host, vdi.cluster, vdi.cpu, vdi.memoria_mb),
                          ('virtual', 'VDI', self.d.esxi, self.d.cluster, Decimal('2'), 4096))
 
     def test_la_url_es_un_acceso_y_el_origen_importacion(self):
@@ -458,10 +472,11 @@ class Importar(PruebaWeb):
         self.assertEqual(nuevo.origen_alta, 'importacion')
 
     def test_un_hipervisor_nuevo_y_su_vm_en_el_mismo_fichero(self):
-        # la hoja de hipervisores va antes que las de máquinas virtuales, aunque esté después en el Excel
+        # dos hojas de antes (una por categoría) de la misma plantilla: van en el orden del fichero, y el host de una
+        # anterior se encuentra (el de una de después, no: maquinas/tests_hoja.py)
         importacion, analisis = self.comprueba({
-            'Servidor': [['Nombre *', 'Alojada en', 'Clúster'], ['vm-nueva', 'hv-nuevo', 'VMware Pruebas']],
             'Hipervisor': [['Nombre *', 'Clúster'], ['hv-nuevo', 'VMware Pruebas']],
+            'Servidor': [['Nombre *', 'Alojada en', 'Clúster'], ['vm-nueva', 'hv-nuevo', 'VMware Pruebas']],
         })
         self.assertEqual([h.titulo for h in analisis.hojas], ['Hipervisor', 'Servidor'])
         self.assertEqual([f.estado for h in analisis.hojas for f in h.filas], ['nueva', 'nueva'])
@@ -494,9 +509,9 @@ class Importar(PruebaWeb):
         importacion, analisis = self.comprueba({'Monitores': [
             ['Fabricante *', 'Modelo *', 'Nº de inventario', 'Nº de serie', 'Usuario', 'Pulgadas', 'Resolución', 'Conexiones',
              'Fecha de compra', 'Fin de garantía'],
-            ['Lenovo', 'ThinkVision T24', 'MON-0002', 'SN-M-2', 'lucia.pruebas', '23,8', '1920×1080', 'HDMI; USB-C',
-             datetime(2026, 1, 15), '15/01/2029'],
-            ['Lenovo', 'ThinkVision T24', 'mon-0001', '', '', '', '', '', '', ''],
+            [self.d.lenovo.nombre, self.d.modelo_monitor.nombre, 'MON-0002', 'SN-M-2', 'lucia.pruebas', '23,8',
+             '1920×1080', 'HDMI; USB-C', datetime(2026, 1, 15), '15/01/2029'],
+            [self.d.lenovo.nombre, self.d.modelo_monitor.nombre, 'mon-0001', '', '', '', '', '', '', ''],
             ['Samsung', '', '', '', '', '', '', '', '', ''],
             ['LG', '27UL500', '', '', '', 27, '', '', datetime(2026, 5, 1), datetime(2026, 1, 1)],
         ]})
@@ -509,10 +524,12 @@ class Importar(PruebaWeb):
         self.assertMensaje(garantia, 'Sin nº de serie ni de inventario')
         self.importa(importacion)
         p = Periferico.objects.get(num_inventario='MON-0002')
-        self.assertEqual((p.tipo, p.modelo, p.usuario, p.conexiones),
-                         ('monitor', self.d.modelo_monitor, self.d.lucia, ['HDMI', 'USB-C']))
-        self.assertEqual((p.fecha_compra, p.fin_garantia, p.caracteristicas()),
-                         (date(2026, 1, 15), date(2029, 1, 15), '23.8″ · 1920×1080'))
+        self.assertEqual((p.tipo, p.modelo, p.responsable),
+                         (self.d.tipo_monitor, self.d.modelo_monitor, self.d.lucia))
+        # la pantalla y las conexiones, en sus campos personalizados
+        self.assertEqual((p.fecha_compra, p.fin_garantia, p.campos_extra),
+                         (date(2026, 1, 15), date(2029, 1, 15),
+                          {'pulgadas': '23.8', 'resolucion': '1920×1080', 'conexiones': 'HDMI; USB-C'}))
         self.assertFalse(Fabricante.objects.filter(nombre='LG').exists())      # la fila con error no crea nada
 
     def test_aplicaciones_licencias_y_certificados(self):
@@ -543,10 +560,12 @@ class Importar(PruebaWeb):
         self.assertMensaje(office, 'Se creará el fabricante «Microsoft».')
         self.assertMensaje(office, 'Asignada a 2 y tiene 1 puesto: saldrá en rojo.')
         self.assertMensaje(visio, 'Caducidad: «31/02/2027» no es una fecha')
-        self.assertMensaje(visio, 'Asignada a personas: no hay ninguna persona con el login «alguien»')
+        self.assertMensaje(visio, 'Asignada a personas: no hay ninguna persona con el login, el código o el correo '
+                                  '«alguien»')
         # una máquina en la columna de las personas es un error que dice cuál es su columna
-        self.assertMensaje(visio, 'Asignada a personas: no hay ninguna persona con el login «OFICINAPC042» (es el '
-                                  'nombre de una máquina: va en «Asignada a máquinas»)')
+        self.assertMensaje(visio, 'Asignada a personas: no hay ninguna persona con el login, el código o el correo '
+                                  '«OFICINAPC042» (Personas) (es el nombre de una máquina: va en «Asignada a '
+                                  'máquinas»)')
         certificados = self.filas(analisis, 'Certificados')
         self.assertEqual([f.estado for f in certificados], ['nueva', 'existe', 'error'])
         self.assertMensaje(certificados[2], 'Caduca: falta (es obligatoria)')
@@ -592,16 +611,17 @@ class Importar(PruebaWeb):
         self.assertEqual(self.d.pc.ip_principal, ip)                        # no tenía: ahora es esta
 
     def test_la_plantilla_descargada_sirve_tal_cual(self):
-        r = self.abre(reverse('importacion:plantilla', args=['monitores']))
+        r = self.abre(reverse('importacion:plantilla', args=['perifericos']))
         wb = load_workbook(io.BytesIO(r.content))
-        ws = wb['Monitores']
-        ws['B2'], ws['C2'], ws['D2'] = 'Lenovo', 'ThinkVision T24', 'MON-0099'      # la A es el ID: vacío en lo nuevo
+        ws = wb['Periféricos']
+        # la A es el ID: vacío en lo nuevo
+        ws['B2'], ws['C2'], ws['D2'], ws['E2'] = 'Monitor', self.d.lenovo.nombre, self.d.modelo_monitor.nombre, 'MON-0099'
         salida = io.BytesIO()
         wb.save(salida)
-        r = self.sube(salida.getvalue(), 'plantilla_monitores.xlsx')
+        r = self.sube(salida.getvalue(), 'plantilla_perifericos.xlsx')
         analisis = self.abre(r['Location']).context['analisis']
         self.assertEqual(analisis.otras, [])                         # Léeme y Listas no cuentan
-        self.assertEqual([(f.numero, f.estado) for f in self.filas(analisis, 'Monitores')], [(2, 'nueva')])
+        self.assertEqual([(f.numero, f.estado) for f in self.filas(analisis, 'Periféricos')], [(2, 'nueva')])
 
     def test_ficheros_que_no_valen(self):
         casos = (
@@ -614,13 +634,22 @@ class Importar(PruebaWeb):
         for contenido, nombre, error in casos:
             with self.subTest(error=error):
                 self.assertContains(self.sube(contenido, nombre), error, status_code=400)
-        with mock.patch.object(lectura, 'MAX_DESCOMPRIMIDO', 100):
+        with mock.patch.multiple(lectura, MAX_DESCOMPRIMIDO=50, MAX_DESCOMPRIMIDO_GRANDE=100):
             self.assertContains(self.sube(excel_con({'VDI': [['Nombre *']]})), 'demasiado grande por dentro',
                                 status_code=400)
-        with mock.patch.object(lectura, 'MAX_FILAS', 2):              # entre todas las hojas
+        with mock.patch.object(lectura, 'MAX_FILAS', 2):              # entre todas las hojas: al momento, al subirlo
             r = self.sube(excel_con({'VDI': [['Nombre *'], ['a'], ['b']], 'Portátil': [['Nombre *'], ['c']]}))
             self.assertContains(r, 'Tiene 3 filas con datos y como mucho se pueden importar 2', status_code=400)
         self.assertFalse(Importacion.objects.exists())
+        # con más de FILAS_AL_MOMENTO, a la cola, y en ella el máximo
+        with mock.patch.object(lectura, 'FILAS_AL_MOMENTO', 2), mock.patch.object(lectura, 'MAX_FILAS', 2):
+            r = self.sube(excel_con({'VDI': [['Nombre *'], ['a'], ['b']], 'Portátil': [['Nombre *'], ['c']]}))
+            importacion = Importacion.objects.get()
+            self.assertTrue(importacion.en_segundo_plano)
+            segundo_plano.atiende_pendientes()
+            pagina = self.abre(r['Location'])
+        self.assertContains(pagina, 'Tiene más de 2 filas con datos y como mucho se pueden importar 2')
+        self.assertContains(pagina, reverse('importacion:descartar', args=[importacion.pk]))
 
     def test_columnas_y_hojas_que_no_son_de_la_plantilla(self):
         _, analisis = self.comprueba({'Personas': [['Login', 'Correo'], ['persona', 'p@example.org']],
@@ -681,7 +710,7 @@ class Importar(PruebaWeb):
         # la página es de quien da de alta alguna tabla, pero cada fila mira además los permisos, como la web: quien
         # solo da de alta sedes no da de alta máquinas
         from django.contrib.auth.models import Permission
-        hojas = {'Sobremesa': [['Nombre *', 'Fabricante', 'Modelo'], ['PC-P1', 'Dell', 'OptiPlex 7010'],
+        hojas = {'Sobremesa': [['Nombre *', 'Fabricante', 'Modelo'], ['PC-P1', self.d.dell.nombre, self.d.modelo_pc.nombre],
                                ['PC-P2', 'MarcaNueva', 'X1']]}
         lectura_ = self.usuario_con_grupo('Solo lectura')
         lectura_.user_permissions.add(Permission.objects.get(codename='add_sede'))
@@ -691,8 +720,14 @@ class Importar(PruebaWeb):
             self.assertEqual(fila.errores, ['No tienes permiso para dar de alta máquinas.'])
         self.importa(importacion)
         self.assertFalse(Maquina.objects.filter(nombre__in=['PC-P1', 'PC-P2']).exists())
-        # "Uso diario" puede dar de alta máquinas, pero no tocar los catálogos (fabricantes, modelos)
-        self.client.force_login(self.usuario_con_grupo('Uso diario'))
+        # quien da de alta máquinas pero no fabricantes ni modelos («Uso diario» sin ellos: el grupo los crea de pasada)
+        from django.contrib.auth.models import Group
+        diario = self.usuario_con_grupo('Uso diario')
+        sin_catalogo = Group.objects.create(name='Uso diario sin catálogo')
+        sin_catalogo.permissions.set(Group.objects.get(name='Uso diario').permissions.exclude(
+            content_type__app_label='maquinas', codename__in=('add_fabricante', 'add_modelo')))
+        diario.groups.set([sin_catalogo])
+        self.client.force_login(diario)
         importacion, analisis = self.comprueba(hojas)
         bien, mal = self.filas(analisis, 'Sobremesa')
         self.assertEqual(bien.estado, 'nueva')
@@ -739,11 +774,11 @@ class Importar(PruebaWeb):
         })
         self.assertEqual(self.filas(analisis, 'Sobremesa')[0].estado, 'nueva')
         self.assertEqual(self.importa(importacion)['creadas'], 2)
-        self.assertEqual(Maquina.objects.get(nombre='PC-JOSE').asignaciones.get().contacto.login, 'josé.garcía')
+        self.assertEqual(Maquina.objects.get(nombre='PC-JOSE').responsable.login, 'josé.garcía')
 
     def test_nombres_demasiado_largos_para_lo_que_se_crea_aparte(self):
         _, analisis = self.comprueba({'Sobremesa': [['Nombre *', 'Fabricante', 'Modelo'], ['PC-LARGO-1', 'F' * 150, 'M'],
-                                                   ['PC-LARGO-2', 'Dell', 'M' * 150]]})
+                                                   ['PC-LARGO-2', 'Acme', 'M' * 150]]})
         fabricante, modelo = self.filas(analisis, 'Sobremesa')
         self.assertMensaje(fabricante, 'Fabricante: «FFFF')
         self.assertMensaje(modelo, 'Modelo: «MMMM')
@@ -766,19 +801,22 @@ class Importar(PruebaWeb):
         malos = {
             'texto compartido que no existe': cabecera.format('', '<row r="2"><c r="A2" t="s"><v>999</v></c></row>'),
             'número que no es número': cabecera.format('', '<row r="2"><c r="A2"><v>abc</v></c></row>'),
-            'datos más allá de la fila 20000': cabecera.format('', '<row r="100000"><c r="A100000" t="inlineStr">'
-                                                                    '<is><t>x</t></is></c></row>'),
         }
         for caso, xml in malos.items():
             with self.subTest(caso):
                 self.assertEqual(self.sube(con_hoja(xml)).status_code, 400)
+        # datos más allá de la fila MAX_FILAS_LEIDAS: no se sigue leyendo en la petición, se lee en la cola
+        r = self.sube(con_hoja(cabecera.format('', '<row r="100000"><c r="A100000" t="inlineStr"><is><t>x</t></is></c>'
+                                                   '</row>')))
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(Importacion.objects.order_by('-pk').first().en_segundo_plano)
         # dice llegar a la columna XFD y a la fila 100000 (con openpyxl tardaba más de un minuto): solo hay una fila
         hojas, _ = lectura.lee(con_hoja(cabecera.format('<dimension ref="A1:XFD100000"/>',
                                                         '<row r="2"><c r="A2" t="inlineStr"><is><t>PC-Y</t></is></c></row>')))
         self.assertEqual([(f.numero, f.datos['nombre']) for f in hojas[0].filas], [(2, 'PC-Y')])
         # un número de 5000 cifras: error en su fila, no en la página
         _, analisis = self.comprueba({'Sobremesa': [['Nombre *', 'RAM (GB)'], ['PC-D', '9' * 5000]]})
-        self.assertMensaje(self.filas(analisis, 'Sobremesa')[0], 'RAM (GB): es un número demasiado largo')
+        self.assertMensaje(self.filas(analisis, 'Sobremesa')[0], 'Memoria (GB): es un número demasiado grande')
         # y si algo inesperado falla al comprobar, la página lo explica y deja descartar
         importacion, _ = self.comprueba({'VDI': [['Nombre *'], ['VDI-Z']]})
         with mock.patch.object(proceso, 'Analisis', side_effect=RuntimeError('algo raro')):
@@ -796,8 +834,8 @@ class Importar(PruebaWeb):
             return {ws.cell(1, n).value.rstrip(' *'): (ws.cell(2, n).number_format if ws.cell(2, n).has_style
                                                         else ws.column_dimensions[get_column_letter(n)].number_format)
                     for n in range(1, ws.max_column + 1)}
-        pc, monitor = formatos('categoria-sobremesa', 'Sobremesa'), formatos('monitores', 'Monitores')
-        self.assertEqual((pc['Nº de serie'], pc['MAC'], pc['Nombre'], pc['RAM (GB)']), ('@', '@', '@', 'General'))
+        pc, monitor = formatos('maquinas', 'Máquinas'), formatos('perifericos', 'Periféricos')
+        self.assertEqual((pc['Nº de serie'], pc['MACs'], pc['Nombre'], pc['Memoria (GB)']), ('@', '@', '@', 'General'))
         self.assertEqual((monitor['Fecha de compra'], monitor['Pulgadas']), ('DD/MM/YYYY', 'General'))
 
     def test_el_fichero_subido_no_se_guarda_mas_de_lo_necesario(self):
@@ -807,7 +845,7 @@ class Importar(PruebaWeb):
         reciente, _ = self.comprueba({'VDI': [['Nombre *'], ['VDI-4']]})
         with CaptureQueriesContext(connection) as consultas:
             self.importa(importada)
-        self.assertTrue(any('pg_advisory_xact_lock' in c['sql'] for c in consultas))   # una importación cada vez
+        self.assertTrue(any('advisory_xact_lock' in c['sql'] for c in consultas))      # una importación cada vez
         self.client.post(reverse('importacion:descartar', args=[descartada.pk]))
         Importacion.objects.filter(pk=antigua.pk).update(subida=timezone.now() - timedelta(days=31))
         self.abre(reverse('importacion:inicio'))                        # descarta las de más de 30 días
@@ -960,9 +998,9 @@ class Automaticas(PruebaWeb):
     def test_boton_importar_en_cada_lista(self):
         casos = (
             (reverse('ubicaciones:sede_lista'), 'sedes'),
-            (reverse('maquinas:maquina_lista') + '?categoria_nombre=Port%C3%A1til', 'categoria-portatil'),
-            (reverse('maquinas:maquina_lista') + '?tipo=fisica&categoria_nombre=Port%C3%A1til&q=pc', 'categoria-portatil'),
-            (reverse('maquinas:maquina_lista'), None),               # todas las máquinas: no hay una sola plantilla
+            (reverse('maquinas:maquina_lista') + '?categoria_nombre=Port%C3%A1til', 'maquinas'),
+            (reverse('maquinas:maquina_lista') + '?tipo=fisica&categoria_nombre=Port%C3%A1til&q=pc', 'maquinas'),
+            (reverse('maquinas:maquina_lista'), 'maquinas'),         # todas las máquinas: la misma hoja
         )
         for url, clave in casos:
             with self.subTest(url=url):
@@ -978,7 +1016,7 @@ class Automaticas(PruebaWeb):
         self.assertNotContains(r, reverse('importacion:plantilla_csv', args=['sedes']))
         r = self.abre(reverse('maquinas:maquina_lista') + '?categoria_nombre=Port%C3%A1til')
         self.assertTrue(r.context['puede_importar'])
-        self.assertContains(r, reverse('importacion:plantilla_csv', args=['categoria-portatil']))
+        self.assertContains(r, reverse('importacion:plantilla_csv', args=['maquinas']))
 
     def test_pagina_de_importar_con_su_plantilla_elegida(self):
         r = self.abre(reverse('importacion:inicio') + '?plantilla=sedes')
@@ -993,16 +1031,17 @@ class Exportar(PruebaWeb):
         r = self.abre(reverse('maquinas:maquina_lista') + '?categoria_nombre=Sobremesa')
         self.assertContains(r, 'categoria_nombre=Sobremesa&amp;formato=xlsx')
         r = self.abre(reverse('maquinas:maquina_exportar') + '?categoria_nombre=Sobremesa&formato=xlsx')
-        self.assertTrue(r['Content-Disposition'].startswith('attachment; filename="categoria-sobremesa_'))
+        self.assertTrue(r['Content-Disposition'].startswith('attachment; filename="maquinas_'))
         wb = load_workbook(io.BytesIO(r.content))
-        self.assertEqual(wb.sheetnames, ['Sobremesa'])                          # la hoja de su plantilla
-        hoja = wb['Sobremesa']
+        self.assertEqual(wb.sheetnames, ['Máquinas'])                           # la hoja de su plantilla
+        hoja = wb['Máquinas']
         cabeceras = [c.value for c in hoja[1]]
         fila = dict(zip(cabeceras, [c.value for c in hoja[2]]))
         self.assertEqual(hoja.max_row, 2)                                       # solo el PC
-        self.assertEqual((fila['Nombre *'], fila['Usuario'], fila['Fabricante'], fila['Modelo'], fila['MAC'],
-                          fila['Nº de inventario']),
-                         ('OFICINAPC042', 'lucia.pruebas', 'Dell', 'OptiPlex 7010', '02:aa:bb:cc:dd:01', 'INV-0042'))
+        self.assertEqual((fila['Nombre *'], fila['Categoría'], fila['Responsable'], fila['Fabricante'], fila['Modelo'],
+                          fila['MACs'], fila['Nº de inventario']),
+                         ('OFICINAPC042', 'Sobremesa', 'lucia.pruebas', self.d.dell.nombre, self.d.modelo_pc.nombre, '02:aa:bb:cc:dd:01',
+                          'INV-0042'))
 
     def test_lo_exportado_se_vuelve_a_importar(self):
         r = self.abre(reverse('ubicaciones:sede_exportar') + '?formato=csv')
@@ -1068,14 +1107,14 @@ class ErroresDeLaRevision(PruebaWeb):
     def test_lo_que_crea_una_hoja_escrita_a_mano_se_encuentra_en_una_automatica(self):
         importacion, analisis = self.sube({
             'Servidor': [['Nombre *'], ['srv-nuevo']],
-            'Accesos': [['Máquina *', 'Tipo de acceso *', 'URL o dirección *'], ['srv-nuevo', 'Web', 'https://srv-nuevo']],
-            'Asignaciones': [['Máquina *', 'Contacto *', 'Rol *'], ['SRV-NUEVO', 'Lucía Pruebas', 'Usuario']],
+            # con otras mayúsculas
+            'Accesos': [['Máquina *', 'Tipo de acceso *', 'URL o dirección *'], ['SRV-NUEVO', 'Web', 'https://srv-nuevo']],
         })
         self.assertEqual({h: [e for e, _ in filas] for h, filas in self.estados(analisis).items()},
-                         {'Servidor': ['nueva'], 'Accesos': ['nueva'], 'Asignaciones': ['nueva']})
-        self.assertEqual(self.importa(importacion)['creadas'], 3)
+                         {'Servidor': ['nueva'], 'Accesos': ['nueva']})
+        self.assertEqual(self.importa(importacion)['creadas'], 2)
         nuevo = Maquina.objects.get(nombre='srv-nuevo')
-        self.assertEqual((nuevo.accesos.count(), nuevo.asignaciones.count()), (1, 1))
+        self.assertEqual(nuevo.accesos.count(), 1)
 
     def test_con_otras_tildes_y_dos_hijos_con_el_mismo_nombre(self):
         importacion, analisis = self.sube({

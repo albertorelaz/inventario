@@ -405,14 +405,14 @@ class ImportacionesAntiguas(PruebaWeb):
 class Rendimiento(ConsultasFijas):
     """Las notas de la migración pueden ser cientos: la página y `manage.py comprueba_datos` hacen las mismas consultas
     con 4 filas que con 12, también en las tablas cuyo nombre sale de sus claves ajenas (despliegues, asignaciones de
-    licencias, asignaciones de personas y software instalado)."""
+    licencias y software instalado)."""
     NOTA = 'Se llamaba «X» (migración).'
 
     def crea(self, desde, hasta):
         from aplicaciones.models import Aplicacion, Despliegue, Software, SoftwareInstalado
         from licencias.models import AsignacionLicencia, Licencia
         from maquinas.models import Maquina
-        from personas.models import Asignacion, Contacto
+        from personas.models import Contacto
         for i in range(desde, hasta):
             maquina = Maquina.objects.create(nombre=f'pc-nota-{i:02}', tipo='fisica',
                                              categoria=self.d.categorias['Sobremesa'])
@@ -422,7 +422,6 @@ class Rendimiento(ConsultasFijas):
                                       comentarios=self.NOTA)
             AsignacionLicencia.objects.create(licencia=licencia, maquina=maquina, comentarios=self.NOTA)
             AsignacionLicencia.objects.create(licencia=licencia, contacto=contacto, comentarios=self.NOTA)
-            Asignacion.objects.create(contacto=contacto, maquina=maquina, rol=self.d.rol_usuario, comentarios=self.NOTA)
             SoftwareInstalado.objects.create(maquina=maquina, comentarios=self.NOTA,
                                              software=Software.objects.create(nombre=f'Paquete Nota {i:02}'))
 

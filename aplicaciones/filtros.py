@@ -1,10 +1,12 @@
 import django_filters as df
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from licencias.models import Licencia
 from maquinas.models import Maquina
 from nucleo.filtros import FiltroBase, oculto, si_no
 from nucleo.models import Proveedor
+from nucleo.tarjetas import retirados
 from personas.models import Contacto, GrupoContactos
 
 from .models import Aplicacion, Despliegue, Responde, Software, SoftwareInstalado
@@ -58,16 +60,25 @@ class DespliegueFiltro(FiltroBase):
         return queryset.filter(responde=valor)
 
 
+def instalado():
+    """El Exists de un programa del catálogo instalado en alguna máquina sin retirar (lo que se lee en una consulta
+    de Software)."""
+    en = SoftwareInstalado.objects.filter(software=OuterRef('pk'))
+    q = retirados(Maquina)
+    return Exists(en if q is None else en.exclude(maquina__in=Maquina.objects.filter(q)))
+
+
 class SoftwareFiltro(FiltroBase):
     BUSCAR_EN = ('nombre', 'version', 'fabricante__nombre')
     OCULTOS = {'licencia': Licencia}
 
     licencia = oculto('licencia', 'Licencia')
     sin_soporte = si_no('Sin soporte', method='filtra_sin_soporte')
+    instalado = si_no('Instalado', method='filtra_instalado')
 
     class Meta:
         model = Software
-        fields = ['q', 'fabricante', 'sin_soporte', 'etiquetas', 'licencia']
+        fields = ['q', 'fabricante', 'sin_soporte', 'instalado', 'etiquetas', 'licencia']
 
     def filtra_sin_soporte(self, queryset, nombre, valor):
         """Sí: su fin de soporte ya pasó; No: lo tiene (o no se sabe cuándo acaba)."""
@@ -75,6 +86,12 @@ class SoftwareFiltro(FiltroBase):
             return queryset
         pasado = {'fin_soporte__lt': timezone.localdate()}
         return queryset.filter(**pasado) if valor else queryset.exclude(**pasado)
+
+    def filtra_instalado(self, queryset, nombre, valor):
+        """Sí: instalado en alguna máquina sin retirar; No: en ninguna (o solo en las retiradas)."""
+        if valor is None:
+            return queryset
+        return queryset.filter(instalado() if valor else ~instalado())
 
 
 class SoftwareInstaladoFiltro(FiltroBase):

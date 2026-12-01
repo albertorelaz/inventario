@@ -66,6 +66,9 @@ docker build -q -t inventario-proxy:local "$REPO/docker/proxy" >/dev/null
 echo "   hechas"
 
 echo "== 3. Base de datos al día"
+# la cola de las importaciones, parada antes de migrar: no atiende nada con el código de antes y la base de después. Lo
+# que estuviera en marcha queda «Interrumpida», sin nada guardado (una revisión vuelve sola a la cola al arrancar)
+docker compose stop tareas
 docker compose up -d --wait db
 docker compose run --rm --no-deps web python manage.py migrate --noinput
 docker compose run --rm --no-deps web python manage.py prepara_grupos

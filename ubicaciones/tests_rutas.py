@@ -352,7 +352,7 @@ class ConsultasQueNoCrecen(ConsultasFijas):
                                               nombre='Planta 1')
             armario = Ubicacion.objects.create(sede=sede, padre=planta, nombre='Armario 1')
             Maquina.objects.create(nombre=f'equipo-{i}', tipo='fisica', sede=sede, ubicacion=armario)
-            Periferico.objects.create(tipo='monitor', num_serie=f'MON-{i}', ubicacion=planta)
+            Periferico.objects.create(tipo=self.d.tipo_monitor, num_serie=f'MON-{i}', ubicacion=planta)
 
     def test_listas_formularios_y_plantilla(self):
         self.no_crecen([

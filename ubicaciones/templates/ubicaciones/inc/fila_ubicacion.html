@@ -1,0 +1,10 @@
+{% load inventario %}{# una ubicación del árbol de la sede o de «Dentro»: f = {'u', 'nivel', 'numeros'} (ubicaciones/fichas.py) #}
+<div class="list-group-item d-flex align-items-center gap-2 py-2"{% if f.nivel %} style="padding-left: calc(1rem + {{ f.nivel }} * 1.25rem)"{% endif %}>
+  <a href="{{ f.u.get_absolute_url }}" class="text-truncate">{% icono_de f.u 'me-1' %}{{ f.u.nombre }}</a>
+  {% if f.u.estado != 'activa' %}{% estado f.u %}{% endif %}
+  <span class="ms-auto d-flex gap-2 text-nowrap small">
+    {% for n in f.numeros %}
+      {% if n.url %}<a href="{{ n.url }}" class="text-secondary" title="{{ n.texto }}" aria-label="{{ n.texto }}">{% else %}<span class="text-secondary" title="{{ n.texto }}">{% endif %}<i class="ti {{ n.icono }}" aria-hidden="true"></i> {{ n.n }}{% if n.url %}</a>{% else %}</span>{% endif %}
+    {% endfor %}
+  </span>
+</div>

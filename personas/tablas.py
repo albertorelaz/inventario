@@ -1,9 +1,10 @@
 import django_tables2 as tables
 from django.utils.html import format_html, format_html_join
 
+from maquinas.models import EstadoMaquina
 from nucleo.tablas import TablaBase
 
-from .models import Asignacion, Contacto, GrupoContactos, RolContacto
+from .models import Contacto, GrupoContactos
 
 
 class ContactoTabla(TablaBase):
@@ -28,7 +29,8 @@ class ContactoTabla(TablaBase):
         return format_html_join(', ', '<a href="{}">{}</a>', ((g.get_absolute_url(), g) for g in record.grupos.all())) or '—'
 
     def render_maquinas(self, record):
-        maquinas = [a.maquina for a in record.asignaciones.all()]
+        # las que tiene a su cargo, sin las retiradas (ya leídas con la fila: Contacto.PREFETCH)
+        maquinas = [m for m in record.maquinas.all() if m.estado != EstadoMaquina.RETIRADA]
         return format_html_join(', ', '<a href="{}">{}</a>', ((m.get_absolute_url(), m) for m in maquinas)) or '—'
 
 
@@ -40,22 +42,3 @@ class GrupoContactosTabla(TablaBase):
     class Meta(TablaBase.Meta):
         model = GrupoContactos
         fields = ('nombre', 'padre', 'responsable', 'descripcion')
-
-
-class RolContactoTabla(TablaBase):
-    nombre = tables.Column(linkify=True)
-
-    class Meta(TablaBase.Meta):
-        model = RolContacto
-        fields = ('nombre', 'descripcion')
-
-
-class AsignacionTabla(TablaBase):
-    maquina = tables.Column(linkify=True)
-    contacto = tables.Column(linkify=True)
-    rol = tables.Column(linkify=True)
-    editar = tables.TemplateColumn('<a href="{{ record.get_absolute_url }}">ver</a>', orderable=False, verbose_name='')
-
-    class Meta(TablaBase.Meta):
-        model = Asignacion
-        fields = ('maquina', 'contacto', 'rol', 'prioridad', 'editar')

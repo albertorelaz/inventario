@@ -1,0 +1,2 @@
+{# un puerto en la lista del diagrama (p, de diagrama._Pagina.puerto), con su nombre tal como lo da el equipo #}
+{% if p %}{% if p.url %}<a href="{{ p.url }}" title="{{ p.titulo }}">{{ p.texto }}</a>{% else %}<span title="{{ p.titulo }}">{{ p.texto }}</span>{% endif %}{% else %}<span class="text-secondary">—</span>{% endif %}

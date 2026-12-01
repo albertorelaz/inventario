@@ -5,12 +5,14 @@ Sondas de red del escáner. No tocan la base de datos: solo preguntan a la red y
 - ping(): ICMP con fping, para redes enrutadas.
 - puertos(): conexión TCP; cuenta como viva si algún puerto acepta la conexión.
 - nombres_dns(): el nombre de cada IP por DNS inverso (lo usa el escaneo de puertos).
+- certificado(): el certificado TLS que enseña un puerto (lo usa la lectura de certificados, escaner/certificados.py).
 Las MACs van "limpias" (AABBCCDDEEFF) dentro del escáner; en la base se guardan con el tipo macaddr.
 """
 import asyncio
 import ipaddress
 import re
 import socket
+import ssl
 import subprocess
 import threading
 import time
@@ -220,3 +222,20 @@ def nombres_dns(ips, espera=2.0, simultaneas=20, tiempo_max=300):
         hilo.join(max(0, hasta - time.monotonic()))
     with cerrojo:
         return dict(salida)
+
+
+def certificado(ip, puerto, nombre=None, espera=5):
+    """El certificado (en DER) que enseña un puerto TLS, o None si no hay TLS, no contesta o falla cualquier cosa: nunca
+    lanza. Solo se mira el certificado: no se comprueba la cadena ni el nombre (se lee también el de una CA interna o
+    uno autofirmado) y no se envía nada después del saludo TLS. `nombre` va como SNI (el nombre DNS de la IP), porque un
+    servidor con varios sitios enseña el de ese nombre; sin él, el que dé por defecto."""
+    try:
+        contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        contexto.check_hostname = False
+        contexto.verify_mode = ssl.CERT_NONE
+        with socket.create_connection((str(ip), int(puerto)), timeout=espera) as conexion:
+            conexion.settimeout(espera)
+            with contexto.wrap_socket(conexion, server_hostname=nombre or None) as tls:
+                return tls.getpeercert(binary_form=True) or None
+    except Exception:       # noqa: BLE001 — una sonda: lo que falle es que no hay certificado que leer
+        return None

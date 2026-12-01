@@ -26,8 +26,8 @@ class PermisosDeCadaFila(PruebaWeb):
         sin_url, con_url = self.filas(analisis, 'Servidor')
         firewall, = self.filas(analisis, 'Firewall')
         self.assertEqual((sin_url.estado, sin_url.errores), ('nueva', []))
-        self.assertEqual(con_url.errores, ['No tienes permiso para añadir accesos («URL de la aplicación»).'])
-        self.assertEqual(firewall.errores, ['No tienes permiso para añadir accesos («URL de gestión»).'])
+        self.assertEqual(con_url.errores, ['No tienes permiso para añadir accesos («Acceso»).'])
+        self.assertEqual(firewall.errores, ['No tienes permiso para añadir accesos («Acceso»).'])
         self.importa(self.comprueba(pruebas.sin_las_malas(hojas, analisis))[0])
         self.assertEqual(list(Maquina.objects.filter(nombre__contains='-guia').values_list('nombre', flat=True)),
                          ['srv-guia-sin-url'])

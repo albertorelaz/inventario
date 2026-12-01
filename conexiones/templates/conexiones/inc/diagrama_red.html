@@ -1,0 +1,83 @@
+{# el diagrama de la red de una sección (s, de conexiones/diagrama.py: de_pagina) en SVG: los recuadros de las ubicaciones, los cables con su velocidad y los equipos, cada uno enlazado a su ficha #}
+{# acercar, alejar, ajustar y buscar (conexiones/static/conexiones/diagrama.js): ocultos hasta que el script los enseña; sin JavaScript, el dibujo a tamaño real y con sus barras de desplazamiento #}
+<div class="inv-red-herramientas" data-inv-herramientas hidden>
+  <div class="btn-group" role="group" aria-label="Tamaño del dibujo">
+    <button type="button" class="btn btn-icon" data-inv-zoom="alejar" aria-controls="{{ s.id }}-dibujo" title="Alejar" aria-label="Alejar"><i class="ti ti-zoom-out" aria-hidden="true"></i></button>
+    <button type="button" class="btn btn-icon" data-inv-zoom="acercar" aria-controls="{{ s.id }}-dibujo" title="Acercar" aria-label="Acercar"><i class="ti ti-zoom-in" aria-hidden="true"></i></button>
+    <button type="button" class="btn btn-icon" data-inv-zoom="ajustar" aria-controls="{{ s.id }}-dibujo" title="Ajustar al ancho" aria-label="Ajustar al ancho"><i class="ti ti-arrows-maximize" aria-hidden="true"></i></button>
+    <button type="button" class="btn btn-icon" data-inv-zoom="real" aria-controls="{{ s.id }}-dibujo" title="Tamaño real" aria-label="Tamaño real"><i class="ti ti-zoom-reset" aria-hidden="true"></i></button>
+  </div>
+  <span class="text-secondary small inv-red-escala" data-inv-escala="{{ s.id }}-dibujo" aria-live="polite">100 %</span>
+  <div class="inv-red-buscar">
+    <label class="visually-hidden" for="{{ s.id }}-buscar">Buscar en el diagrama</label>
+    <div class="input-icon">
+      <span class="input-icon-addon"><i class="ti ti-search" aria-hidden="true"></i></span>
+      <input type="search" id="{{ s.id }}-buscar" class="form-control" list="{{ s.id }}-nombres" placeholder="Buscar en el diagrama" autocomplete="off" data-inv-buscar="{{ s.id }}-dibujo" aria-describedby="{{ s.id }}-buscado">
+    </div>
+    <datalist id="{{ s.id }}-nombres">{% for n in s.nombres %}<option value="{{ n.nombre }}" data-clave="{{ n.clave }}"></option>{% endfor %}</datalist>
+    <span class="text-secondary small" id="{{ s.id }}-buscado" aria-live="polite"></span>
+  </div>
+</div>
+{% spaceless %}<div class="inv-diagrama inv-red" id="{{ s.id }}-dibujo" role="region" tabindex="0" aria-label="{{ s.etiqueta }}" data-inv-zoom>
+  <svg class="inv-grafo inv-red-svg" width="{{ s.ancho }}" height="{{ s.alto }}" viewBox="0 0 {{ s.ancho }} {{ s.alto }}"
+       role="group" aria-labelledby="{{ s.id }}-titulo" aria-describedby="{{ s.id }}-texto">
+    <title id="{{ s.id }}-titulo">{{ s.titulo_svg }}</title>
+    <desc id="{{ s.id }}-texto">{{ s.texto }}</desc>
+    {% for r in s.recuadros %}
+      <rect x="{{ r.x }}" y="{{ r.y }}" width="{{ r.ancho }}" height="{{ r.alto }}" rx="8" class="inv-recuadro inv-nivel-{{ r.nivel }}{% if r.sin %} inv-sin-ubicacion{% endif %}"><title>{{ r.titulo }}</title></rect>
+    {% endfor %}
+    {% for r in s.racimos %}<rect x="{{ r.x }}" y="{{ r.y }}" width="{{ r.ancho }}" height="{{ r.alto }}" rx="6" class="inv-racimo"/>{% endfor %}
+    <g aria-hidden="true">{% for r in s.racimos %}<path d="{{ r.bus }}" class="inv-bus"/>{% endfor %}</g>
+    {% for t in s.trazos %}
+      <a href="{{ t.url }}" tabindex="-1" class="inv-red-enlace {{ t.clases }}" data-a="{{ t.data_a }}" data-b="{{ t.data_b }}"><title>{{ t.titulo }}</title>
+        <path d="{{ t.d }}" class="inv-toque"/><path d="{{ t.d }}" class="inv-cable"/>
+        {% if t.velocidad %}<text x="{{ t.mx }}" y="{{ t.my }}" class="inv-red-vel">{{ t.velocidad }}</text>{% endif %}
+      </a>
+    {% endfor %}
+    {# el nombre y la ruta de cada ubicación, encima de los cables que entran en ella (con un halo, se leen igual) #}
+    {% for r in s.recuadros %}
+      <g class="inv-recuadro-texto"><title>{{ r.titulo }}</title>
+        {% if r.url %}<a href="{{ r.url }}" tabindex="-1" class="inv-recuadro-enlace"><text x="{{ r.tx }}" y="{{ r.ty }}" class="inv-recuadro-nombre">{{ r.corto }}</text></a>{% else %}<text x="{{ r.tx }}" y="{{ r.ty }}" class="inv-recuadro-nombre">{{ r.corto }}</text>{% endif %}
+        <text x="{{ r.tx }}" y="{{ r.ty2 }}" class="inv-recuadro-ruta">{{ r.ruta_corta }}</text>
+      </g>
+    {% endfor %}
+    {% for p in s.puertos %}
+      {% if p.url %}<a href="{{ p.url }}" tabindex="-1" class="inv-red-p" data-a="{{ p.data_a }}" data-b="{{ p.data_b }}"><title>{{ p.titulo }}</title><text x="{{ p.x }}" y="{{ p.y }}">{{ p.corto }}</text></a>{% else %}<g class="inv-red-p" data-a="{{ p.data_a }}" data-b="{{ p.data_b }}"><title>{{ p.titulo }}</title><text x="{{ p.x }}" y="{{ p.y }}">{{ p.corto }}</text></g>{% endif %}
+    {% endfor %}
+    {% for c in s.cajas %}
+      {% if c.url %}<a href="{{ c.url }}" class="inv-caja inv-red-nodo{% if c.fuera %} inv-fuera{% endif %}{% if c.actual %} inv-actual{% endif %}" data-clave="{{ c.clave }}" style="--c: var(--tblr-{{ c.color }})" aria-label="{{ c.etiqueta }}">{% else %}<g class="inv-caja inv-red-nodo{% if c.fuera %} inv-fuera{% endif %}{% if c.actual %} inv-actual{% endif %}" data-clave="{{ c.clave }}" style="--c: var(--tblr-{{ c.color }})" role="img" aria-label="{{ c.etiqueta }}">{% endif %}
+        <title>{{ c.titulo }}</title>
+        <rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.ancho }}" height="{{ c.alto }}" rx="6" class="inv-fondo"/>
+        <text x="{{ c.tx }}" y="{{ c.ty }}" class="inv-nombre">{{ c.corto }}</text>
+        <text x="{{ c.tx }}" y="{{ c.ty2 }}" class="inv-detalle">{{ c.detalle }}</text>
+        {% if c.linea3 %}<text x="{{ c.tx }}" y="{{ c.ty3 }}" class="inv-detalle">{{ c.linea3 }}</text>{% endif %}
+      {% if c.url %}</a>{% else %}</g>{% endif %}
+    {% endfor %}
+    {% for r in s.racimos %}{% for f in r.filas %}
+      {# cada fila, en cuatro trozos sin anidar (SVG no deja un enlace dentro de otro): el puerto del padre, la máquina, su puerto y el cable con su velocidad #}
+      {% with e=f.enlace c=f.caja %}
+      <a href="{{ e.url }}" tabindex="-1" class="inv-red-enlace {{ e.clases }}" data-a="{{ e.data_a }}" data-b="{{ e.data_b }}"><title>{{ e.titulo }}</title>
+        <path d="{{ e.d }}" class="inv-toque"/><path d="{{ e.d }}" class="inv-cable"/>
+        {% if e.velocidad %}<text x="{{ e.vx }}" y="{{ e.vy }}" class="inv-red-vel inv-fin">{{ e.velocidad }}</text>{% endif %}
+      </a>
+      {% for p in f.puertos %}{% if p.url %}<a href="{{ p.url }}" tabindex="-1" class="inv-red-p" data-a="{{ p.data_a }}" data-b="{{ p.data_b }}"><title>{{ p.titulo }}</title><text x="{{ p.x }}" y="{{ p.y }}" class="inv-inicio">{{ p.corto }}</text></a>{% else %}<g class="inv-red-p" data-a="{{ p.data_a }}" data-b="{{ p.data_b }}"><title>{{ p.titulo }}</title><text x="{{ p.x }}" y="{{ p.y }}" class="inv-inicio">{{ p.corto }}</text></g>{% endif %}{% endfor %}
+      {% if c.url %}<a href="{{ c.url }}" class="inv-caja inv-maquina inv-red-nodo{% if c.fuera %} inv-fuera{% endif %}" data-clave="{{ c.clave }}" style="--c: var(--tblr-{{ c.color }})" aria-label="{{ c.etiqueta }}">{% else %}<g class="inv-caja inv-maquina inv-red-nodo{% if c.fuera %} inv-fuera{% endif %}" data-clave="{{ c.clave }}" style="--c: var(--tblr-{{ c.color }})" role="img" aria-label="{{ c.etiqueta }}">{% endif %}
+        <title>{{ c.titulo }}</title>
+        <rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.ancho }}" height="{{ c.alto }}" rx="4" class="inv-fondo"/>
+        <text x="{{ c.tx }}" y="{{ c.ty }}" class="inv-nombre">{{ c.corto }}</text>
+        <text x="{{ c.tx }}" y="{{ c.ty2 }}" class="inv-detalle">{{ c.detalle }}</text>
+      {% if c.url %}</a>{% else %}</g>{% endif %}
+      {% endwith %}
+    {% endfor %}{% endfor %}
+  </svg>
+</div>{% endspaceless %}
+<div class="inv-leyenda-diagrama">
+  {% for l in s.leyenda %}
+    <span class="inv-ley"><span class="inv-muestra" style="background: var(--tblr-{{ l.color }})"></span>{{ l.texto }} <span class="text-secondary">({{ l.n }})</span></span>
+  {% endfor %}
+  {% for v in grosores %}<span class="inv-ley"><svg class="inv-grafo inv-red-svg" width="36" height="12" aria-hidden="true"><path d="M2 6H34" class="inv-cable inv-v-{{ v.clase }}"/></svg> {{ v.texto }}</span>{% endfor %}
+  {% for m in medios %}<span class="inv-ley"><svg class="inv-grafo inv-red-svg" width="36" height="12" aria-hidden="true"><path d="M2 6H34" class="inv-cable inv-v-1g inv-m-{{ m.clase }}"/></svg> {{ m.texto }}</span>{% endfor %}
+  {% if s.n_lentos %}<span class="inv-ley"><svg class="inv-grafo inv-red-svg" width="36" height="12" aria-hidden="true"><g class="inv-lento"><path d="M2 6H34" class="inv-cable inv-v-lenta"/></g></svg> uplink a {{ lento_mbps }} Mb/s o menos</span>{% endif %}
+  {% if s.hay_caidos %}<span class="inv-ley"><svg class="inv-grafo inv-red-svg" width="36" height="12" aria-hidden="true"><g class="inv-caido"><path d="M2 6H34" class="inv-cable inv-v-1g"/></g></svg> puerto desconectado o deshabilitado</span>{% endif %}
+  {% if s.hay_fuera %}<span class="inv-ley"><span class="inv-muestra inv-muestra-fuera"></span>atenuado: {{ s.atenuados }}</span>{% endif %}
+</div>

@@ -1,7 +1,6 @@
 from django import forms
 from django.core.exceptions import ValidationError
 
-from maquinas.models import Maquina
 from nucleo.formularios import FormularioBase
 
 from .models import Enlace, MacVista, PuertoRed
@@ -22,7 +21,7 @@ class PuertoRedFormulario(FormularioBase):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['maquina'].queryset = Maquina.objects.order_by('nombre')
+        self.fields['maquina'].queryset = self.fields['maquina'].queryset.order_by('nombre')
 
     def clean_maquina(self):
         """Un puerto con enlace o con MACs vistas no se pasa a otra máquina (mezclaría los datos de dos
@@ -72,7 +71,7 @@ class MacVistaFormulario(FormularioBase):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['switch'].queryset = Maquina.objects.order_by('nombre')
+        self.fields['switch'].queryset = self.fields['switch'].queryset.order_by('nombre')
         puertos_de(self, 'puerto', 'switch')
 
 
@@ -93,5 +92,5 @@ class EnlaceFormulario(FormularioBase):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         for letra in ('a', 'b'):
-            self.fields[f'equipo_{letra}'].queryset = Maquina.objects.order_by('nombre')
+            self.fields[f'equipo_{letra}'].queryset = self.fields[f'equipo_{letra}'].queryset.order_by('nombre')
             puertos_de(self, f'puerto_{letra}', f'equipo_{letra}')

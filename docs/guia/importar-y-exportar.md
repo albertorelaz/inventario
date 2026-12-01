@@ -14,21 +14,23 @@ importar.
 
 Están en Administración → Importar CSV o Excel y en el botón **Importar** de cada lista (la de esa página).
 
-![La página de importar, con la plantilla «Sobremesa» elegida](img/importar.png)
+![La página de importar, con una plantilla elegida](img/importar.png)
 
-- **Una por página**. Las de máquinas, una por cada [categoría](categorias-y-menu.md), con la categoría ya puesta (y
-  «Máquinas sin categoría», para las que no tienen) y las columnas en el orden de su tipo. También hay plantillas
-  propias para monitores, cámaras, micrófonos, otros periféricos, personas, aplicaciones, despliegues, licencias,
+- **Una por página**. Las máquinas van **en una sola hoja, «Máquinas»**, con su [categoría](categorias-y-menu.md) en
+  una columna (tiene que existir; vacía, sin categoría) y todas las columnas de una máquina, en el orden de la ficha
+  ([ver abajo](#la-hoja-máquinas)). También hay plantillas propias para los periféricos (una para todos, con su tipo en
+  una columna: ver [Periféricos](perifericos.md#importar-y-exportar)), personas, aplicaciones, despliegues, licencias,
   asignaciones de licencias, certificados, direcciones IP, el resultado de un escaneo de la red (entra en la cola de
   [equipos descubiertos](equipos-descubiertos.md#importar-un-resultado-de-escaneo)), el catálogo del software y el
   software de cada máquina (Máquina, Software y Versión: lo que no está en el catálogo, se crea, con aviso). Las demás
-  páginas (sedes, ubicaciones, segmentos, rangos, fabricantes, MACs, accesos, asignaciones...) tienen la suya, sacada
+  páginas (sedes, ubicaciones, segmentos, rangos, fabricantes, MACs, accesos...) tienen la suya, sacada
   de su formulario de alta.
 - **En Excel**: cada plantilla es una hoja con su nombre. Las cabeceras obligatorias van en azul oscuro y con `*`. Al
   pinchar en una celda sale qué va en ella, su formato y un ejemplo. Las columnas con lista desplegable solo admiten
-  esos valores, salvo estas: Fabricante (si no existe, se crea, también en la plantilla de Modelos de equipo), el
+  esos valores, salvo estas: Fabricante (si no existe, se crea, también en las plantillas de Modelos de equipo y de
+  Sistemas operativos), el
   proveedor (Proveedor o soporte, la Empresa de una persona: un proveedor que no existe también se crea), Alojada en
-  (el hipervisor puede venir en otra hoja del mismo fichero), en las licencias, Departamento y Para la aplicación
+  (el equipo físico puede venir en otra fila de la misma hoja), en las licencias, Departamento y Para la aplicación
   (pueden venir en la hoja de grupos de personas o en la de aplicaciones) y, en los despliegues, Aplicación y Sobre
   (pueden venir en la hoja de aplicaciones o en la del catálogo del software). Las celdas de texto no convierten nada:
   un nº de inventario `004512` conserva sus ceros. La hoja «Léeme» explica todas las columnas.
@@ -50,7 +52,10 @@ Están en Administración → Importar CSV o Excel y en el botón **Importar** d
 
 - **Una fila por cada cosa**: una máquina, un monitor, una licencia...
 - **No cambies el nombre de las hojas**: así sabe la aplicación de qué plantilla es cada una. Las hojas con otro
-  nombre no se leen.
+  nombre no se leen. Las que tuvo una plantilla se siguen leyendo como la de hoy, y la revisión lo dice («Hoja con el
+  nombre de antes: se lee como «Personas».»): la de antes «Usuarios» es la de Personas, y las de antes Monitores,
+  Cámaras, Micrófonos y Otros periféricos son la de Periféricos con su tipo puesto en todas sus filas («..., con Tipo
+  «Monitor».»).
 - **El orden de las columnas da igual**, y las mayúsculas, las tildes y el `*` de las cabeceras también. También se
   lee el nombre del campo de una columna (`memoria_mb`), y la revisión dice qué cabecera se ha leído así.
   Una columna que no es de la plantilla **bloquea su hoja**: la revisión la enseña y la hoja no se importa hasta que
@@ -60,7 +65,7 @@ Están en Administración → Importar CSV o Excel y en el botón **Importar** d
 - **La columna ID**, la primera, la pone la exportación: la tabla, el número de la fila y la instalación
   (`sede-3@…`). Con ella se reconoce cada fila aunque cambie lo demás: así se renombra en «Altas y cambios». En lo
   nuevo, déjala vacía. Un ID de otra tabla o de una fila que ya se borró es un error de la fila; uno de otra
-  instalación no vale aquí y la fila se busca por lo demás (su nombre, su nº de serie...).
+  instalación no vale aquí y la fila se busca por lo demás (su nombre, su login...).
 - **VRF**: sin «Usa VRF» en [Ajustes](ajustes.md), ninguna plantilla ni exportación lleva la columna VRF (todo va en
   la tabla global) y no sale la plantilla de los VRF.
 - **Fechas**: dd/mm/aaaa (también vale una fecha de Excel, dd-mm-aaaa o aaaa-mm-dd).
@@ -74,12 +79,38 @@ Están en Administración → Importar CSV o Excel y en el botón **Importar** d
 - **IP**: con o sin máscara. Sin máscara, se toma la de su segmento.
 - **Listas de nombres o de logins** (etiquetas, departamentos, «Asignada a personas»...): separados por comas.
 - **Los grupos de personas** (los departamentos), por su ruta, desde el de más arriba: «Informática / Sistemas»; o
-  solo por su nombre, que no se repite en toda la base aunque estén dentro de grupos distintos. Así los escribe la
-  exportación, y así se pone su «Dentro de» en la plantilla «Grupos de personas», el Departamento de una licencia y
-  «Usada por» de una aplicación: un grupo que crea una fila de más arriba del mismo fichero se cita igual, por su
-  ruta o por su nombre.
-- **Lo que apunta a otra tabla**, por su nombre: la ubicación, el clúster, el login del usuario (sin login, su
-  nombre), la máquina. Si dos sedes tienen una ubicación con el mismo nombre, escribe «Sede · Ubicación»; si dos
+  solo por su nombre, que no se repite en toda la base aunque estén dentro de grupos distintos (sin mirar mayúsculas
+  ni tildes). Así los escribe la exportación y la lista desplegable, y así se buscan en todas las columnas que nombran
+  un grupo: su «Dentro de» en la plantilla «Grupos de personas», los Grupos de una persona, el Departamento de una
+  licencia, «Usada por» de una aplicación y las de cualquier otra plantilla. Un grupo que crea una fila de más arriba
+  (o la hoja «Grupos de personas») del mismo fichero se cita igual, por su ruta o por su nombre. Si no se encuentra,
+  el error dice por qué: la «/» va pegada («Informática/Sistemas» es un nombre: los niveles se separan con « / »),
+  ese nombre está en otro sitio (y dónde), o no hay ninguno.
+- **Las personas** (el responsable de una aplicación, de una licencia o de un certificado, a quién se asigna una
+  licencia, el usuario de un equipo...), por su login, su nº de empleado o código o su correo: si no hay ninguna con
+  ese login, la de ese código, y si tampoco, la de ese correo (gana el primero; si dos tienen lo que encuentra, como
+  un correo compartido, es un error que las nombra). También «login · nombre», como se ven en la web, y las que no
+  tienen login, por su nombre, si no hay otra sin login que se llame igual. La exportación escribe a cada una por lo
+  primero que tenga de login, código y correo (no se repite entre personas: así vuelve a su sitio aunque otra con
+  login tenga el mismo código o el mismo correo) o, si no tiene ninguno, por su nombre. Una persona que ya no está
+  (Activo = No) se acepta, con el aviso «... ya no está». **El responsable de una sede, de una ubicación o de un
+  grupo de personas** (y cualquier otra columna de una plantilla sacada de su formulario que nombre a una persona) se
+  escribe igual, y su lista desplegable da a cada una por lo que escribe la exportación; ahí, la que ya no está no se
+  ofrece para lo nuevo, como en el formulario de la web.
+- **Las máquinas**, por su nombre, que solo es único entre las que no están retiradas (así se puede reutilizar el
+  nombre de un equipo retirado). En toda columna que nombra una máquina (la de una IP, el software instalado, un
+  despliegue, «Desplegada en», una asignación de licencia, «Instalado en» de un certificado, los puertos, la tabla de
+  MACs, los enlaces, el servidor DHCP de un rango, una MAC, un acceso...) se busca primero entre las que no están
+  retiradas; si no hay ninguna, la que crea una hoja de máquinas del mismo fichero; y si tampoco, entre las retiradas,
+  con el aviso «... está retirada». Una retirada que se llama como otra en uso se escribe **«Nombre (retirada)»**, que
+  es como sale al exportar. Si hay varias retiradas con el mismo nombre, la fila da error: cámbiale el nombre a una en
+  su ficha. En las plantillas sacadas de un formulario (rangos, MACs, accesos...), lo retirado se encuentra igual, pero
+  en lo nuevo manda el formulario, que no lo ofrece.
+- **Lo que apunta a otra tabla**, por su nombre: la ubicación, el clúster (las personas y las máquinas, como dicen los
+  puntos de arriba). En la hoja «Periféricos», la columna Usuario de antes es hoy **Responsable** (la cabecera
+  «Usuario» se sigue leyendo). Si dos sedes tienen una ubicación con el mismo nombre, escribe «Sede · Ubicación» (en
+  la hoja de los periféricos y en la de las personas, la ubicación va por su ruta dentro de la sede de su columna
+  Sede, «Edificio B / Planta 1», o con la sede delante: «Sede central · Edificio B / Planta 1»); si dos
   licencias son del mismo producto, «Producto · Nº de contrato» (así salen en la exportación y en la lista
   desplegable). Con el producto solo se usa la que no tiene contrato, con el aviso «Hay más licencias «...»: se usa la
   que no tiene contrato»; si todas tienen contrato, la fila da error y dice cómo escribir cada una. Vale también para
@@ -88,8 +119,17 @@ Están en Administración → Importar CSV o Excel y en el botón **Importar** d
   exporta.
 - **Nunca pongas contraseñas ni claves**: solo dónde están guardadas.
 
-Como mucho, 500 filas con datos por fichero y 5 MB. Si tienes más, divídelas en varios ficheros. Un `.xls` antiguo,
-ábrelo en Excel y guárdalo como `.xlsx`.
+Hasta 200 filas con datos (y 5 MB) se revisan al momento; con más, y siempre al fusionar o sobrescribir un Excel de
+varias hojas, en segundo plano, con su progreso en la página de la importación (se puede salir de ella y volver, o
+pararlo), y al pulsar **Importar** se importan también en segundo plano: la página dice «Importando» y, al acabar, el
+resultado (hasta 200 filas por tipo y por hoja; todo, en **Descargar el resultado**). Si la importación falla o se
+interrumpe, no se guarda nada y la página ofrece **Volver a importar**; si el inventario ha cambiado desde la
+revisión, se revisa otra vez y luego vuelves a pulsar Importar. Lo que llega mientras otra importación está en marcha
+espera en la cola ([Ficheros grandes: en segundo plano](#ficheros-grandes-en-segundo-plano)). Como mucho, 50.000
+filas con datos por fichero, entre todas sus hojas (lo cambia `INVENTARIO_MAX_FILAS_IMPORTACION` en el `.env` del
+servidor), y 20 MB (descomprimido, un `.xlsx` es un zip: hasta 500 MB, y 64 MB entre sus textos y sus estilos; si
+no, «demasiado grande por dentro»). Si tienes más, divídelas en varios ficheros. Un `.xls` antiguo, ábrelo en Excel y guárdalo como
+`.xlsx`.
 
 ### Lo que tiene que existir antes
 
@@ -99,9 +139,10 @@ otro fichero, o en otra hoja del mismo Excel (en una [importación
 global](#la-importación-global-y-el-orden-de-las-hojas), lo de antes de las máquinas ya está guardado cuando se revisan
 las demás hojas). Dentro de un mismo fichero también se encuentra:
 
-- lo que crea otra hoja de usuarios, máquinas o aplicaciones: el usuario de un PC nuevo, el hipervisor de una máquina
-  virtual, la aplicación de la que depende otra o para la que es una licencia, las personas y máquinas a las que se
-  asigna una licencia, la máquina de una IP de la hoja Direcciones IP (que se lee después de todas las de máquinas);
+- lo que crea otra hoja de usuarios, máquinas o aplicaciones: el usuario de un PC nuevo (una persona, por su login,
+  su código o su correo, aunque cambien las tildes), el hipervisor de una máquina virtual, la aplicación de la que
+  depende otra o para la que es una licencia, las personas y máquinas a las que se asigna una licencia, la máquina de
+  una IP de la hoja Direcciones IP (que se lee después de todas las de máquinas);
 - lo que crea la hoja de licencias o la del catálogo del software: la licencia que cubre un software, el software
   de cada máquina y el software sobre el que corre un despliegue (aunque las dos hojas lo escriban con otras tildes o
   mayúsculas);
@@ -127,14 +168,15 @@ despliegue en Producción y sin función (si la hoja de despliegues del mismo fi
 entorno y su función, no se repite). Nunca quita ninguno, y en «Altas y cambios» la revisión enseña las máquinas que
 añade; «(borrar)» no vale en ella.
 
-En las licencias, «Asignada a personas» (los logins; sin login, el nombre) y «Asignada a máquinas» (los nombres) solo
-añaden: a cada persona o máquina de la celda que no la tiene ahora se le asigna desde hoy (si la hoja de asignaciones
-del mismo fichero ya se la da, con su periodo, no se repite). Nunca quitan ninguna: para eso, «Liberar» en la ficha de
-la licencia; «(borrar)» no vale en ellas. En «Altas y cambios», la revisión enseña a quién se le asigna y avisa si así
-pasa de sus puestos. Al exportar, llevan solo a quien la tiene ahora; las terminadas salen en la hoja de asignaciones.
-Una máquina en «Asignada a personas» es un error: va en «Asignada a máquinas». El departamento (un grupo de personas) va
-por su ruta o por su nombre y «Para la aplicación», por el de la aplicación. «Periodicidad del pago» vacía es Anual
-(Único si la licencia es perpetua); el coste anual no se importa: se calcula con el importe y la periodicidad.
+En las licencias, «Asignada a personas» (cada persona, como en las demás columnas) y «Asignada a máquinas» (los
+nombres) solo añaden: a cada persona o máquina de la celda que no la tiene ahora se le asigna desde hoy (si la hoja de
+asignaciones del mismo fichero ya se la da, con su periodo, no se repite). Nunca quitan ninguna: para eso, «Liberar»
+en la ficha de la licencia; «(borrar)» no vale en ellas. En «Altas y cambios», la revisión enseña a quién se le asigna
+y avisa si así pasa de sus puestos. Al exportar, llevan solo a quien la tiene ahora; las terminadas salen en la hoja de
+asignaciones. Una máquina en «Asignada a personas» es un error: va en «Asignada a máquinas» (y un nombre que es de
+varias personas, un error que las nombra). El departamento (un grupo de personas) va por su ruta o por su nombre y
+«Para la aplicación», por el de la aplicación. «Periodicidad del pago» vacía es Anual (Único si la licencia es
+perpetua); el coste anual no se importa: se calcula con el importe y la periodicidad.
 
 En las asignaciones de licencias, la licencia va en dos columnas: «Licencia (producto)» y, solo si hay varias de ese
 producto, «Licencia (nº de contrato o referencia)». Con el contrato vacío y varias licencias del producto se usa la que
@@ -155,11 +197,83 @@ la fila del anterior tiene errores, la renovación se crea igual, sin «Sustituy
 resultado lo dice.
 
 **Lo creado en el mismo fichero se completa siempre**, también en «Solo altas»: si una hoja de después tiene una fila
-que es lo mismo que una fila nueva de una hoja de antes (la misma máquina en «Sobremesa» y en «Máquinas sin
-categoría», por su nombre, su MAC o su nº de serie), sale **Completa**: pone lo que la primera dejó vacío, añade sus
-etiquetas y su MAC, y se guarda con ella. Si dice otra cosa que la primera en una columna que traen las dos (otro nº
+que es lo mismo que una fila nueva de una hoja de antes (la misma máquina en «Máquinas» y en una hoja de antes como
+«Sobremesa», por su nombre), sale **Completa**: pone lo que la primera dejó vacío, añade sus etiquetas, sus MACs, su
+acceso y su software, pone su IP principal si aún no tiene ninguna, y se guarda con ella. Si dice otra cosa que la primera en una columna que traen las dos (otro nº
 de serie, otra categoría, otro tipo de periférico), es un error: serían dos cosas distintas con la misma clave. Dentro
 de una misma hoja, dos filas de lo mismo siguen siendo un error.
+
+### La hoja «Máquinas»
+
+Todas las máquinas van en una sola hoja, con estas columnas (en este orden): Nombre, Física o virtual, Categoría,
+Estado, Fecha de baja, Descripción, Responsable, Departamento, Criticidad, Sistema operativo, Clúster, Alojada en,
+Sede, Ubicación,
+Fabricante, Modelo, Nº de serie, Nº de inventario, IMEI, IMEI 2, Proveedor, Fecha de compra, Fin de garantía, CPU,
+Memoria (GB), Disco (GB), Almacenamiento, Usuario admin, Entrada en el gestor de contraseñas, IP principal, VRF de
+la IP principal (solo con «Usa VRF»), MACs, Software, Acceso, Perfil de acceso, Excluir del descubrimiento, Etiquetas, Comentarios y los [campos
+personalizados](campos-personalizados.md) (los generales y los de cada categoría; estos no se marcan como obligatorios
+en la cabecera: lo son solo en las filas de su categoría, y un valor en una fila de otra categoría es un error de esa
+celda; con `importa_global` entra tal cual). Al exportar salen además, sin leerse al importar, Tipo de categoría (De usuario, Servidor o
+Dispositivo: el de su categoría), Visto por última vez y Origen del alta (este sí lo lee `importa_global`).
+
+- **IMEI** e **IMEI 2**: sus 15 cifras, con espacios, guiones o puntos o sin ellos (se guardan sin ellos); tienen
+  que llevar su dígito de control, y ninguno puede ser el IMEI ni el IMEI 2 de otra máquina.
+- **Proveedor**: si no está en Catálogos → Proveedores, se crea, con el aviso «Se creará el proveedor…» (hace falta
+  el permiso de crear proveedores, que «Uso diario» no tiene).
+- **Entrada en el gestor de contraseñas**: dónde están sus credenciales (la ruta o el título de la entrada), nunca la
+  contraseña. La columna «Credenciales admin OK» de los ficheros de antes ya no existe: la hoja se bloquea hasta
+  marcarla «Ignorar» en la revisión.
+
+- **Categoría**: la de su opción del menú (Portátil, Servidor, Switch...); tiene que existir. Desde la lista de una
+  categoría (la opción del menú), el botón Importar la pone en todas las filas, también en las que ya están (en «Altas
+  y cambios», «Categoría: Sobremesa → Portátil»), como cualquier [valor fijo](#desde-una-lista-filtrada).
+- **Cómo se reconoce cada fila**: por su ID y, si no lo lleva, por su nombre (ver [Cómo se sabe que ya
+  está](#cómo-se-sabe-que-ya-está)).
+- **Responsable** (la antigua «Usuario»): la persona, por su login (sin login, por su nombre), como en las demás
+  columnas que nombran a una persona; puede ser una de la hoja «Personas» del mismo libro. **Departamento**: el grupo
+  de personas, por su ruta («Informática / Sistemas») o solo por su nombre; tiene que existir o venir en la hoja
+  «Grupos de personas». Los dos se cambian también en una máquina que ya está, como las demás columnas.
+- **Ubicación**: por su ruta en la sede de la fila («Planta 1 / Despacho»), o «Sede · ruta» si la fila no lleva sede
+  o la ubicación es de otra. Así se exporta.
+- **Alojada en**: el equipo físico (sin retirar, de una categoría de tipo Servidor) donde está una máquina virtual, por
+  su nombre. Puede ser otra fila de la misma hoja, también más abajo: se aloja al acabar la hoja. Su **Clúster** es el
+  de su anfitrión: si la fila trae otro, se avisa y se pone el del anfitrión.
+- **Perfil de acceso**: por su nombre (también en la hoja de los clústeres). Los perfiles no van en el Excel (sus
+  claves no salen de la instalación): uno que no existe es un error en una hoja suelta, y en el Excel entero (varias
+  hojas, `importa_global`, sobrescribir o fusionar) un aviso, con la celda vacía; en una máquina que ya está, no
+  cambia el suyo. Crea antes los perfiles a mano en la web y se enlazan solos por su nombre.
+- **MACs** (la antigua «MAC»), varias separadas por comas, y **Acceso** (las antiguas «URL de la aplicación» y «URL de
+  gestión») **solo añaden**: en una máquina que ya está, se le añaden las que no tiene, y nunca se quita ninguna
+  («(borrar)» no vale: se quitan en su ficha). El acceso es web si empieza por `http://` o `https://`. Una MAC que ya
+  estaba registrada sin máquina se le asigna (con aviso); la de otra máquina es un error. Se exportan todas; en el
+  Excel global va vacía: viajan en la hoja MACs, con su descripción.
+- **CPU** (la antigua «vCPU»), **Memoria (GB)** y **Disco (GB)**: los mismos en físicas y virtuales, con decimales
+  si hace falta. La memoria y el disco se guardan en MB: los GB se multiplican por 1024 y se redondean al MB, con un
+  aviso si no dan un número exacto de MB o si el valor es poco probable (memoria por debajo de 0,5 GB o por encima de
+  64 TB, disco por debajo de 1 GB o por encima de 100 PB: quizá estaba en otra unidad); se guarda igual. Las
+  cabeceras de antes se leen con su unidad: «RAM (GB)» en GB, y «Memoria (MB)» y «Disco (MB)» en MB. Una hoja de antes
+  que trae las dos («RAM (GB)» y «Memoria (MB)», o «Disco (GB)» y «Disco (MB)») se lee entera: en cada fila vale la
+  que dice algo y, si las dos dicen cosas distintas, la de su tipo (GB en una física, MB en una virtual), con aviso. Al
+  exportar salen en GB, exactos y sin ceros de sobra (12,5), para que vuelvan igual.
+- **Sistema operativo** (la antigua «Versión (firmware)»): uno del catálogo, por su nombre o por uno de sus «Textos
+  que lo identifican», sin mirar mayúsculas, tildes ni signos. Uno que no existe es un error (no se crea de pasada:
+  su familia es obligatoria); vale el que crea la hoja «Sistemas operativos» del mismo fichero. Sale su nombre.
+- **Software**: el del catálogo, separados por comas y escritos como se ven en la web («Tomcat 9.0.85»), o solo por
+  su nombre si no hay dos versiones de él; tiene que estar en el catálogo (lo que no está lo crea la hoja «Software
+  instalado»). Solo añade, como la MAC, con origen «Importación». En el Excel global va vacía: viaja en la hoja
+  «Software instalado» (ver [Máquinas](maquinas.md#el-software)).
+- **IP principal** (la antigua «IP»): pasa a ser la principal de la máquina, también en una que ya está. Si estaba
+  registrada sin máquina, se le asigna; si ya es suya, se marca como la principal; si es nueva, se crea; si es de otra
+  máquina, es un error. `(borrar)` la deja sin IP principal (la IP sigue siendo suya). Con «Usa VRF», **VRF de la IP
+  principal** dice en qué VRF está (vacía: la tabla global). En una fila «Completa», se pone si la máquina aún no
+  tiene ninguna. Si en el mismo Excel la hoja Direcciones IP marca otra como Principal, gana esa (con aviso). En el
+  Excel global van vacías: la principal viaja en la hoja Direcciones IP.
+- **Las hojas de antes, una por categoría** («Portátil», «Servidor», «Licencias (máquinas)»...; y «Máquinas sin
+  categoría»), se siguen leyendo: cada una como la hoja «Máquinas» con su categoría puesta en todas sus filas (una
+  celda que dice otra categoría es un error). La revisión avisa: «Hoja con el nombre de antes: se lee como «Máquinas»,
+  con Categoría «Portátil»». Su nombre era el de la categoría sin lo que no cabe en el de una hoja de Excel
+  (`[ ] : * ? / \`), en 31 caracteres y, si así coincidía con otra hoja, con « (máquinas)» detrás. El nombre de hoy
+  de otra hoja les gana: una categoría que se llamara «Licencias» se lee en «Licencias (máquinas)».
 
 ### La importación global y el orden de las hojas
 
@@ -173,37 +287,47 @@ Las hojas se revisan y se importan en el orden en que dependen unas de otras, se
 (la página de importar lo enseña en «Orden en que se importan las hojas», y la plantilla global trae sus hojas en ese
 orden y lo explica en su Léeme):
 
-1. las categorías de máquina;
+1. las categorías de máquina y los tipos de periférico;
 2. los campos personalizados (nombran categorías);
-3. los demás catálogos: fabricantes, modelos de equipo, etiquetas, proveedores (llevan etiquetas), tipos de
-   ubicación, roles y VRF;
+3. los demás catálogos: fabricantes, modelos de equipo, sistemas operativos, etiquetas, proveedores (llevan
+   etiquetas), tipos de ubicación y VRF;
 4. las sedes, las ubicaciones, los grupos y las personas;
 5. los clústeres y los segmentos;
-6. las máquinas (primero las de la sección de servidores: los hipervisores, antes que sus máquinas virtuales) y los
-   periféricos;
+6. las máquinas (en su hoja, los anfitriones antes que sus máquinas virtuales), los periféricos, las líneas móviles
+   (nombran su dispositivo y su operador) y los préstamos (nombran lo prestado y a quién);
 7. los rangos de IPs y las direcciones IP;
 8. las aplicaciones, las licencias, los certificados, el software, los despliegues, las asignaciones de licencias y
    el software instalado;
 9. los puertos abiertos, las MACs y los accesos.
 
 Una fila puede nombrar lo que crea una hoja anterior del mismo fichero. **Lo que crea una hoja de después no se
-encuentra**: es un error de su fila (por ejemplo, una máquina virtual de «Servidor» alojada en un equipo nuevo de la
-hoja «Switch», que va detrás): pon el equipo en una hoja de servidores o impórtalo antes.
+encuentra**: es un error de su fila. En la hoja «Máquinas», una virtual puede ir antes que el equipo donde está
+alojada: se aloja al acabar la hoja. Las hojas de antes de las máquinas (una por categoría) van en el orden del
+fichero: una máquina virtual de «Servidor» alojada en un equipo nuevo de una hoja «Hipervisor» que va detrás es un
+error; ponlas en la hoja «Máquinas» o la del equipo delante.
 
 **El responsable de una sede, de una ubicación o de un grupo de personas** (una persona) no cambia ese orden: las
-personas van detrás. Si es una persona que crea la hoja «Personas» del mismo fichero, en la página de importar es un
-error de su fila: importa antes las personas (o pon el responsable después, en su ficha). `importa_global` y
-«Sobrescribir» lo ponen al acabar todas las hojas, así que lo exportado vuelve entero.
+personas van detrás (ellas nombran sus sedes, sus ubicaciones y sus grupos). Por eso, **puede ser una persona que da
+de alta la hoja «Personas» del mismo fichero**: la sede, la ubicación o el grupo se crean sin él y se pone al acabar
+de importar, cuando ya están las personas. Vale igual en la página de importar (también al fusionar: «Responsable:
+(vacío) → ana.gil (lo crea la hoja «Personas»: se pone al acabar)»), con `importa_global` y al sobrescribir, así que
+lo exportado vuelve entero. La revisión lo avisa en su fila («Responsable: «ana.gil» lo crea la hoja «Personas» de
+este fichero (fila 7): se pone al acabar de importar.») y, si la fila de esa persona tiene errores, la que la nombra
+también («no se ha creado «ana.gil» (la fila 7 de la hoja «Personas»: mira su fila)»), y no se importa nada. Como
+en su formulario, en la página de importar y al fusionar no se le da a quien ya no está (Activo = No), aunque la cree
+el mismo fichero («Esa opción no se puede elegir: ya no está o no existe.»); `importa_global` y sobrescribir lo
+cargan tal cual. En el historial, el alta sale sin responsable y, en la misma importación, el cambio que lo pone. En un CSV o en un Excel de
+una sola hoja, la persona tiene que estar ya en el inventario.
 
 **Las categorías de máquina y los campos personalizados que crea el propio fichero** valen ya en las hojas de
-después: la hoja de una categoría nueva se reconoce por su nombre y la columna de un campo personalizado nuevo se lee
-como las demás (no es una cabecera desconocida), también en los catálogos, que van detrás. Para eso, en una
-importación global las hojas de antes de las máquinas (de las categorías a los segmentos) se guardan una a una al
-revisarlas, y las de las máquinas y lo de después se revisan todas antes de guardar nada. Al comprobar, lo guardado
-se deshace al acabar: no queda nada hasta que importas. La hoja de las categorías va delante de la de los campos
-personalizados: si trae la columna de un campo personalizado de las categorías que crea el mismo fichero, se lee
-primero sin ella y, después de los campos personalizados, otra vez con ella (en la revisión sale una sola vez, con
-lo que dicen las dos).
+después: la columna Categoría de la hoja «Máquinas» la encuentra (y la hoja de una categoría con su nombre se
+reconoce) y la columna de un campo personalizado nuevo se lee como las demás (no es una cabecera desconocida), también
+en los catálogos, que van detrás. Para eso, en una importación global las hojas de antes de las máquinas (de las
+categorías a los segmentos) se guardan una a una al revisarlas, y las de las máquinas y lo de después se revisan todas
+antes de guardar nada. Al comprobar, lo guardado se deshace al acabar: no queda nada hasta que importas. Las hojas de
+las categorías y de los tipos de periférico van delante de la de los campos personalizados: si traen la columna de un
+campo personalizado suyo que crea el mismo fichero, se leen primero sin ella y, después de los campos personalizados,
+otra vez con ella (en la revisión salen una sola vez, con lo que dicen las dos).
 
 **«Usa VRF»**: sin él (en [Ajustes](ajustes.md)), los VRF no tienen plantilla y ninguna lleva la columna VRF. Si el
 fichero trae VRFs (filas en la hoja «VRF», como el de `exporta_global` de una instalación con VRFs) y «Usa VRF» está
@@ -226,9 +350,9 @@ que ya está («La instalación ya tiene datos: ¿fusionar o sobrescribir?»):
   **Un Excel sin los ID de esta instalación** (el de otra instalación, que lleva los suyos) se reconoce fila a fila
   por lo que distingue a cada una: su nombre, su login, su nº de serie... Lo que no tiene nada que lo distinga **se
   crea otra vez**: las personas sin login, código ni correo y los periféricos sin nº de serie ni de inventario. Y si
-  una de esas personas sale en otra hoja por su nombre (en «Asignaciones»), su fila da error: habría dos que se llaman
-  igual. Mira las altas en la revisión (o con `importa_global --fusionar --simular`) antes de importar; para volver a
-  cargar el Excel de otra instalación en una que ya lo tiene, usa **Sobrescribir**.
+  una de esas personas sale en otra hoja por su nombre (el Responsable de una máquina), su fila da error: habría dos
+  que se llaman igual. Mira las altas en la revisión (o con `importa_global --fusionar --simular`) antes de importar;
+  para volver a cargar el Excel de otra instalación en una que ya lo tiene, usa **Sobrescribir**.
 - **Sobrescribir** (solo un administrador, un superusuario) borra todo el inventario y carga el del Excel, como en
   una instalación nueva y vacía (la columna ID no se mira y lo que trae entra tal cual, como con
   `importa_global`). La revisión dice cuántas filas de cada tabla se borrarán, qué se quedará vacío porque el Excel no
@@ -240,20 +364,23 @@ que ya está («La instalación ya tiene datos: ¿fusionar o sobrescribir?»):
   la revisión lo avisa, el botón no deja seguir y no se borra nada. Se quedan las cuentas de la aplicación, los Ajustes
   (si el Excel trae la hoja «VRF», se marca «Usa VRF»), el historial (lo borrado queda en él como baja, con el motivo
   «Sobrescribir (fichero)»), las notas (en el [registro de cambios](historial.md), junto a la baja de su objeto), las
-  importaciones, las categorías de máquina y los tipos de ubicación (el Excel los pone al día) y lo que no va en el
-  Excel y no depende del inventario (los avisos del escáner). El resultado dice lo borrado y dónde está la copia.
+  importaciones, las categorías de máquina y los tipos de ubicación y de periférico (el Excel los pone al día) y lo
+  que no va en el Excel y no depende del inventario (los avisos del escáner). El resultado dice lo borrado y dónde
+  está la copia.
 - También puedes quedarte en **Solo altas**: solo se añade lo nuevo y lo que ya está no se toca, aunque el Excel diga
   otra cosa.
 
-Un CSV o un Excel de una sola hoja no pregunta nada (no se puede sobrescribir con él). Siguen valiendo los límites de
-la página (5 MB y 500 filas con datos): con más, desde el servidor, con `importa_global --fusionar` o
-`--sobrescribir` ([El Excel de inventario](#el-excel-de-inventario-todo-de-una-vez)).
+Un CSV o un Excel de una sola hoja no pregunta nada (no se puede sobrescribir con él). Fusionar y Sobrescribir se
+revisan (y su revisión se guarda) y se importan en segundo plano (la copia cifrada de Sobrescribir la hace el proceso
+de tareas), con su progreso en la página de la importación, y siguen valiendo los límites de la página (20 MB y
+50.000 filas con datos): con más, desde el servidor, con `importa_global --fusionar` o `--sobrescribir`
+([El Excel de inventario](#el-excel-de-inventario-todo-de-una-vez)).
 
 **La copia que hace la aplicación** necesita, en el servidor de la aplicación, `pg_dump` y `gpg`, el fichero con la
 clave pública de las copias (con ella solo se cifra) y una carpeta en la que pueda escribir, donde la deja
 (`inventario_antes_de_sobrescribir_<fecha>.dump.gpg`). En Docker ya está: la imagen lleva `pg_dump` y `gpg`,
-`actualizar.sh` prepara `clave-copias/` y `copias/` en la carpeta de la instalación y `compose.yaml` se las da al
-contenedor web ([Copias de seguridad](copias.md)). Fuera de Docker van en el `.env`:
+`actualizar.sh` prepara `clave-copias/` y `copias/` en la carpeta de la instalación y `compose.yaml` se las da a los
+contenedores tareas (el que sobrescribe desde la página) y web ([Copias de seguridad](copias.md)). Fuera de Docker van en el `.env`:
 `INVENTARIO_COPIAS_CLAVE_PUBLICA`, el fichero de la clave pública
 (`gpg --homedir /root/.inventario-copias --armor --export 'Copias del inventario'`), e `INVENTARIO_COPIAS_CARPETA`,
 la carpeta. Si falta algo no se puede sobrescribir, y la revisión dice qué falta.
@@ -299,6 +426,29 @@ Para los equipos que no tienen SNMP (los que lo tienen los rellena él):
 - Lo nuevo queda con origen «Plantilla». Cuándo vio el SNMP un puerto o LLDP/CDP un enlace, y de dónde llegaron, no
   se importan.
 
+### Préstamos y líneas móviles
+
+- **Préstamos** (hoja «Préstamos», en la sección Personas): una fila por préstamo, con la **Máquina** o el
+  **Periférico** (uno de los dos) y la **Persona**, escritos como en cualquier plantilla: la persona por su login o
+  como sale en la lista, el periférico por su nº de inventario o, si no tiene, por su nº de serie (si dos tienen ese
+  nº de serie, es un error de la fila). **Desde** vacía es hoy. Lo que no se presta (un
+  servidor), lo retirado y dos préstamos sin devolver de una misma cosa (o dos que se solapan, también en el mismo
+  fichero) son un error de la fila, como en la web. **Estado** (En curso, Vencido o Devuelto) se calcula: solo sale al
+  exportar y al importar no se lee. Para devolver uno, pon su **Devuelto el** en «Altas y cambios».
+- **Entregado por** es la cuenta que registró el préstamo (ver [Préstamos](prestamos.md#quién-lo-entregó)). En una
+  hoja o un CSV sueltos no se lee: es quien importa. Al importar el Excel entero (`importa_global`, también con
+  `--fusionar` y `--sobrescribir`, y «Sobrescribir» en la página de importar) se lee: la cuenta con ese usuario, si
+  existe en la instalación; si no, queda vacío, con un aviso. En un Excel de varias hojas subido en la página de
+  importar, igual, pero solo si quien importa es administrador. Un préstamo que ya está nunca cambia de Entregado por.
+- **Líneas móviles** (hoja «Líneas móviles», en Todo el inventario): el **Número** en formato internacional, con el
+  prefijo del país (con espacios es el mismo). El **Operador** es un proveedor: si no existe, se crea al importar,
+  con un aviso, si quien importa puede dar de alta proveedores (si no, es un error de la fila). El **Coste mensual**
+  se escribe con el separador decimal de [Ajustes](ajustes.md#formato), con la moneda o sin ella (`12,50 €`). Una
+  fila de baja con un número que tiene una línea viva es otra línea, que entra ya de baja (con un aviso): para dar de
+  baja aquella, exporta la lista, cambia su Estado a Baja y súbela en «Altas y cambios» con su columna ID. Varias
+  líneas de baja pueden tener el mismo número y la misma fecha de baja (o ninguna, si se dieron de alta ya de baja):
+  en una hoja suelta, dos filas así son «Repetida en el fichero»; en el Excel entero vuelven todas, cada fila la suya.
+
 ## Subir y revisar
 
 Sube el fichero en la página de importar y pulsa **Comprobar**. Comprobar no guarda nada: enseña qué pasaría con cada
@@ -311,14 +461,15 @@ fila.
 
 - Un Excel dice solo de qué plantilla es cada hoja.
 - Un CSV es una sola hoja: elige su plantilla en «Si es un CSV, ¿de qué plantilla?». Si conserva el nombre con el
-  que se descargó, el de la plantilla (por ejemplo `plantilla_categoria-sobremesa.csv`) o el de una exportación
-  (`categoria-sobremesa_20261122.csv`), se reconoce solo. Desde el botón Importar de una lista, la plantilla ya va
+  que se descargó, el de la plantilla (por ejemplo `plantilla_maquinas.csv`) o el de una exportación
+  (`maquinas_20261122.csv`), se reconoce solo. Desde el botón Importar de una lista, la plantilla ya va
   elegida. El separador (`;`, `,` o tabulador) y la codificación (UTF-8 o la de Windows) se averiguan solos.
 
 ### Desde una lista filtrada
 
 El botón **Importar** de una lista lleva sus filtros. Los que son una columna de su plantilla (la máquina en las MACs
-o en los accesos de una máquina, la aplicación en sus despliegues, la licencia en sus asignaciones...) **se ponen en
+o en los accesos de una máquina, la aplicación en sus despliegues, la licencia en sus asignaciones, el tipo en la
+lista de un tipo de periférico, la ubicación con su sede en los periféricos de una ubicación...) **se ponen en
 todas las filas** de la hoja de esa plantilla, y la página de importar lo dice antes de subir nada («Importar sin
 valores fijos» los quita):
 
@@ -347,21 +498,25 @@ Cada fila sale con uno de estos resultados:
 
 | Plantilla | Se busca, en este orden |
 |---|---|
-| Máquinas | La MAC (si es de una máquina), el nº de serie, el nº de inventario y el nombre |
-| Periféricos | El nº de serie y el nº de inventario (sin ninguno de los dos, se avisa de que no se puede saber) |
-| Grupos de personas | Su «Dentro de» y su nombre. Otro que se llama igual en otro sitio es un error de la fila, que dice dónde está y propone un nombre compuesto con el del grupo que lo contiene («Informática - Secretaría»): el nombre no se repite en toda la base |
+| Máquinas | El nombre, sin mirar mayúsculas: la que no está retirada que se llama así (el nombre no se repite entre ellas). Si solo se llama así una retirada, la fila que dice «Retirada» es esa (si son varias, hace falta su ID) y la que no, una máquina nueva con ese nombre, con un aviso. Ni la MAC ni el nº de serie ni el de inventario dicen qué máquina es: un nº de serie se puede repetir, y la MAC o el nº de inventario de otra máquina (o el inventario de un periférico) son un error de la fila |
+| Periféricos | El nº de inventario y, si la fila no lo trae (o trae uno que no está), el nº de serie, entre los que no tienen nº de inventario; el nº de serie de uno que tiene otro nº de inventario es otro periférico (con aviso). Sin ninguno de los dos, se avisa de que no se puede saber |
+| Grupos de personas | Su «Dentro de» y su nombre. Otro que se llama igual en otro sitio es un error de la fila, que dice dónde está y propone un nombre compuesto con el del grupo que lo contiene («Informática - Secretaría»): el nombre no se repite en toda la base. Con la columna ID, la fila es ese grupo aunque su «Dentro de» diga otro sitio: en «Altas y cambios», se cambia de sitio (ver [Cambiar lo que ya está](#cambiar-lo-que-ya-está)) |
 | Personas | Lo primero que tenga la fila de login, nº de empleado o código y correo: la persona que se reconoce por lo mismo o, si no hay, la única que lo tiene (con varias, es un error). Una fila con login es otra persona si ese login no está, aunque comparta el código o el correo. Sin ninguno de los tres (ni su ID) se crea, con un aviso: al volver a importarla solo se reconocerá por el ID que le pone la exportación |
 | Aplicaciones | El nombre |
 | Despliegues | La aplicación, la máquina, el entorno y la función |
 | Licencias | El producto con el nº de contrato o referencia, sin mirar mayúsculas (vacío cuenta como uno más: no puede haber dos del mismo producto sin él) |
 | Asignaciones de licencias | La licencia, la persona o la máquina y el Desde (la de ahora y otra que empieza más adelante son dos); y una que ya ha empezado y sigue (sin Hasta, o con Hasta más adelante), también si esa persona o máquina la tiene ahora aunque desde otro día. Dos de la misma licencia y la misma persona o máquina no empiezan el mismo día |
 | Certificados | La huella SHA-256 o, sin ella, el nombre (CN) con la fecha de caducidad y el nº de serie (vacío cuenta como uno más), escritos como sea |
+| Campos personalizados | La tabla y el nombre, sin mirar mayúsculas (no se repiten en una tabla). En «Altas y cambios», la misma fila con otra categoría o con otro tipo de periférico es ese campo, que cambia (ver [Campos personalizados](campos-personalizados.md#en-la-plantilla)) |
 | Direcciones IP | La dirección, en su VRF |
 | Puertos abiertos | La IP (en su VRF), el puerto y el protocolo. Lo que ya está no se toca, tampoco en «Altas y cambios», salvo en un resultado de escaneo (sin la columna Estado), que lo da por visto otra vez: ver [Puertos abiertos](escaner.md#puertos-abiertos) |
 | Puertos | La máquina y el puerto. En «Altas y cambios», uno con un enlace o con MACs vistas no se pasa a otra máquina: se da de alta en la otra |
 | Tabla de MACs de switch | El switch, el puerto, la MAC y la VLAN (también sin puerto o sin VLAN). La que ya está pone al día cuándo se vio, en los dos modos; su Fecha no se cambia celda a celda (ver [Puertos, tabla de MACs y enlaces](#puertos-tabla-de-macs-y-enlaces)) |
 | Enlaces | Los dos equipos con sus puertos, en cualquier orden (A y B al revés es el mismo, también en «Altas y cambios»: no cambia de lado) |
 | Resultado de escaneo | En la cola de equipos descubiertos: la MAC o, sin MAC, la IP (en su VRF). El que ya está se pone al día al importar, como visto otra vez |
+| Líneas móviles | El número, escrito como sea (`+44 7700 900123`, `0044 7700 900123`...): una fila que no es de baja es la línea con ese número que no está de baja; una de baja, la de baja con ese número y esa fecha de baja. Para dar de baja una línea con un fichero, usa la columna ID de una exportación (ver [Préstamos y líneas móviles](#préstamos-y-líneas-móviles)) |
+| Préstamos | Lo prestado (la máquina o el periférico), la persona y el Desde: no puede haber dos préstamos así |
+| Categorías de máquina | El nombre, sin mirar mayúsculas ni tildes («portatil» es «Portátil»). «Se presta» vacía es la de su tipo |
 | Las sacadas de un formulario | Lo que no se puede repetir en esa tabla: la red de un segmento (en su VRF), la primera dirección de un rango, la dirección de una MAC, el nombre de una sede, el de una ubicación en su sede y su «Dentro de»... |
 
 No importan las mayúsculas ni la forma de escribir una MAC o una IP.
@@ -371,12 +526,20 @@ No importan las mayúsculas ni la forma de escribir una MAC o una IP.
 - **Falta (es obligatoria)**: una columna con `*` vacía.
 - **«...» no es una fecha (dd/mm/aaaa)**, **no es un número**, **no es una MAC**, **no es Sí ni No**: el valor no
   tiene el formato de su columna.
-- **No hay ningún usuario con el login...**, **no existe la ubicación...**, **no existe el clúster...**, **no existe
-  la etiqueta...**: lo que nombra tiene que existir en el inventario (o crearse en otra hoja del mismo fichero, ver
-  arriba).
+- **No hay ninguna persona con el login, el código o el correo...**, **no hay ningún grupo de personas...**, **no
+  existe la ubicación...**, **no existe el clúster...**, **no existe la etiqueta...**: lo que nombra tiene que existir
+  en el inventario (o crearse en otra hoja del mismo fichero, ver arriba).
+- **Hay varias personas con...** (el mismo correo o el mismo código) o **hay varias personas sin login que se llaman
+  ...**: la celda no dice cuál es; escribe su login (o ponle a la persona un login o un código).
 - **... está retirada...**: una sede o una ubicación retiradas (o una ubicación de una sede retirada) no se pueden
   poner en lo nuevo; tampoco salen en las listas de la plantilla, como en el formulario. Lo que ya está en ellas sale
   como «Ya está».
+- **Hay varias máquinas que se llaman ...** (en uso) o **hay varias máquinas retiradas que se llaman ...**: la celda no
+  dice cuál es; cámbiale el nombre a una en su ficha (una retirada que se llama como otra en uso se escribe «Nombre
+  (retirada)»).
+- **No se ha creado «...» (la fila ... de la hoja «Personas»: mira su fila)**: el responsable de una sede, una
+  ubicación o un grupo es una persona de la hoja «Personas» del mismo fichero, y su fila tiene errores (ver
+  [La importación global y el orden de las hojas](#la-importación-global-y-el-orden-de-las-hojas)).
 - **La IP ... ya es de ...**: esa IP está registrada con otra máquina.
 - **Repetida en el fichero**: el mismo nombre de máquina, MAC, nº de serie, nº de inventario, login, correo o IP en
   dos filas (o el mismo puerto, MAC vista o enlace, o un puerto en dos enlaces). La segunda es un error, para no
@@ -401,6 +564,14 @@ En naranja, junto a una fila nueva, lo que se hará además de crearla. Por ejem
   ver [Equipos descubiertos](equipos-descubiertos.md#importar-un-resultado-de-escaneo)), en «Solo altas», son los
   únicos casos en que importar cambia algo que ya existía.
 - **«Fabricante» sin modelo: el fabricante no se guarda**: en el inventario, el fabricante va con el modelo.
+- **«...» ya no está**: una persona con Activo = No (el responsable, a quién se asigna...). Se acepta: así se ve
+  antes de dar algo a quien se fue, y lo que ya terminó (una asignación de antes) se vuelve a importar. En lo que ya
+  está solo se avisa si la fila se la pone («Altas y cambios»), y `importa_global` no lo avisa.
+- **«...» está retirada**: una máquina retirada (la de una IP, un software instalado, una asignación...). Se acepta:
+  lo que tuvo se exporta y se vuelve a importar. Como con las personas, en lo que ya está solo se avisa si la fila se
+  la pone, y `importa_global` no lo avisa.
+- **«...» lo crea la hoja «Personas» de este fichero (fila ...): se pone al acabar de importar**: el responsable de
+  una sede, una ubicación o un grupo nuevo es una persona que da de alta el mismo fichero (su hoja va detrás).
 - **Ya tiene IP principal: no se cambia**.
 - **La IP principal de X pasa a ser Y (la hoja de máquinas decía Z)**: en un mismo Excel, si la hoja de una máquina
   nueva le pone una IP y la hoja Direcciones IP marca otra como Principal, gana Direcciones IP.
@@ -420,13 +591,20 @@ columnas que trae la hoja:
   mayúsculas; si llega con otras, se guarda como viene y sale como cambio.
 - **Una columna de nombres** (etiquetas, depende de...) es la lista entera: la fila se queda con esos, y `(borrar)`
   los quita todos.
-- **Las columnas que solo añaden** nunca quitan nada: la **MAC** de una máquina se le añade a las que ya tiene (si es
-  de otra máquina, es un error: muévela desde su ficha o desde la lista de MACs) y `(borrar)` no vale.
+- **Cambiar de sitio un grupo de personas**: exporta los grupos, cambia su «Dentro de» en el Excel (por la ruta del
+  grupo al que va, o su nombre) y súbelo en «Altas y cambios». Con la columna ID de lo exportado, la fila es ese grupo
+  aunque cambie de sitio: sale «Dentro de: Informática / Sistemas → Dirección» y, al importar, se mueve con lo que
+  tiene dentro (sus rutas se ponen al día). No puede quedar dentro de sí mismo ni de uno de los que tiene dentro (es
+  un error de la fila). Sin la columna ID, un nombre que ya está en otro sitio es otro grupo que se llamaría igual: es
+  un error, que propone un nombre compuesto («Dirección - Microinformática»), porque el nombre no se repite en toda la
+  base.
+- **Las columnas que solo añaden** nunca quitan nada: las **MACs** de una máquina se le añaden a las que ya tiene (si
+  una es de otra máquina, es un error: muévela desde su ficha o desde la lista de MACs) y `(borrar)` no vale.
 - Cada fila que cambia pasa las mismas comprobaciones que al editarla en la web, y pide el permiso de cambiar esa
   tabla. Una fila que no cambia nada sale «Ya está», aunque algo de lo que tiene hoy no se dejaría escribir así (lo
   que entró tal cual con el Excel de inventario: una VLAN 0, un color de tres cifras, una máquina en una sede
   retirada); si la fila cambia otra cosa, eso sí es un error, como en la web. Lo que la web solo corrige al guardar (un
-  color en mayúsculas, el gris de uno vacío) tampoco cuenta como cambio si la celda dice lo mismo que ya tiene. Lo demás que una plantilla lleva a otras tablas (la IP, el usuario o el acceso de una máquina) no se cambia
+  color en mayúsculas, el gris de uno vacío) tampoco cuenta como cambio si la celda dice lo mismo que ya tiene. Lo demás que una plantilla lleva a otras tablas (la IP o el acceso de una máquina) no se cambia
   así: si dice otra cosa, se avisa; cámbialo en su ficha.
 - Importar no borra filas del inventario, salvo [«Sobrescribir»](#el-excel-entero-en-una-instalación-con-datos-fusionar-o-sobrescribir).
 
@@ -452,11 +630,63 @@ pasó (todas, en [la lista de importaciones](#las-importaciones)). El fichero su
 importarlo o descartarlo, y el que nadie importa se descarta solo a los 30 días (lo hace la
 [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria)).
 
+### Ficheros grandes: en segundo plano
+
+Lo que no cabe bien en una petición de la página no se revisa ni se importa mientras esperas: va a una **cola**, y la
+atiende un proceso aparte (en el servidor, el contenedor `tareas`; en un PC sin Docker, `manage.py atiende_tareas` en
+otro terminal). Van a la cola:
+
+- un fichero con más de 200 filas con datos, entre todas sus hojas, o de más de 5 MB;
+- todo **Sobrescribir**;
+- **Fusionar** un Excel de varias hojas de plantilla («Altas y cambios»), sea grande o pequeño;
+- lo que llega mientras otra importación está en marcha (espera a que acabe).
+
+Lo demás (un CSV o una hoja pequeños en cualquier modo, o un Excel pequeño en «Solo altas») se revisa e importa al
+momento, como siempre. En la cola se importa igual: un CSV o una hoja saltan sus filas con errores, y un Excel de
+varias hojas es todo o nada.
+
+**El progreso.** La página de la importación dice si está «En cola» (en qué puesto y desde cuándo) o «Revisando» o
+«Importando», con la fase (leyendo el fichero, revisando, guardando…), la hoja y cuántas filas lleva de cuántas, y se
+pone al día sola. Puedes salir de ella y volver: sigue en segundo plano. Si el proceso de tareas no está en marcha, o
+no responde, la página lo avisa. Al acabar enseña la revisión guardada (con la fecha, **Volver a revisar** y su
+descarga en Excel o CSV) o el resultado. De la revisión de un fichero grande se enseñan hasta 500 filas por hoja de
+las que dicen algo (errores, avisos, cambios); las que solo son nuevas o ya están, se cuentan. Del resultado, hasta
+200 por tipo y por hoja. Lo demás está en sus descargas y en el [registro de cambios](historial.md).
+
+**Parar.** El botón **Parar** para la tarea en la cola o en marcha (también mientras espera a otra importación), y se
+deshace todo lo que llevaba: no se guarda nada. La copia cifrada de antes de sobrescribir no se corta: si acaba, la
+importación sigue hasta el final. Si cambias el modo o las cabeceras que se ignoran, o pulsas **Volver a revisar**, se
+vuelve a revisar en la cola.
+
+**Una cada vez y en orden.** El proceso atiende una tarea cada vez, en el orden en que se pidieron. Mientras se
+importa un Excel entero, y también mientras se revisa al fusionarlo (la revisión guarda las primeras hojas, las sedes,
+las personas…, y lo deshace al acabar), el escáner y quien edite en la web esas mismas filas pueden tener que esperar a
+que acabe. Con **Sobrescribir** es todo el inventario: mientras se revisa o se importa (con un Excel grande, unos
+minutos), no se puede guardar casi nada de él, ni desde la web ni desde el escáner, porque la revisión lo vacía (y
+luego lo deshace). Quien guarde algo entonces espera y, si pasa de un minuto, la página da error y no se guarda:
+sobrescribe cuando nadie esté usando el inventario.
+
+**El máximo.** Como mucho, 50.000 filas con datos por fichero subido por la página, también en el Excel entero, y 20 MB.
+Lo cambia `INVENTARIO_MAX_FILAS_IMPORTACION` en el `.env` del servidor (luego,
+`sudo bash /srv/inventario/actualizar.sh`). `importa_global` (desde el servidor) no tiene máximo. Medido con un Excel
+entero de unas 5.900 filas (unas 480 máquinas, 3.000 IPs, 600 MACs, 540 asignaciones de licencias…), en una instalación
+vacía: la revisión tardó medio minuto y la importación uno, con unos 150 MB de memoria. Fusionar ese mismo Excel en la
+instalación que ya lo tiene: unos 45 s cada una, con 175 MB. Y con 50.000 filas (un Excel de dos hojas, un segmento y
+49.999 direcciones IP): la revisión, 2 min, y la importación, 5 min, con 325 MB; fusionarlo después, 2 min cada una, con
+420 MB. Con hojas más pesadas (máquinas, con sus IPs y MACs), 50.000 filas tardarían más, en proporción: unos 4 min la
+revisión y 8 la importación en una instalación vacía, y hasta unos 900 MB al fusionar. Cabe en un servidor con 1 GB
+libre para el contenedor `tareas`; con menos memoria, baja el máximo.
+
+**Si se cae a mitad** (un corte, un reinicio del servidor, `actualizar.sh`): no se guarda nada de lo que llevaba,
+porque todo va en una transacción y la base de datos la deshace. Al volver a arrancar, el proceso de tareas marca la
+tarea «Interrumpida» y la página lo dice. Una revisión vuelve sola a la cola (hasta dos veces); una importación no:
+pulsa **Volver a importar**, que comprueba que lo que se importa sigue siendo lo que revisaste.
+
 ## Las importaciones
 
 **Importaciones** (el botón de la página de importar, o «Todas» en «Últimas importaciones») es la lista de los
 ficheros subidos: **cada uno ve los suyos; un superusuario, los de todos**. De cada uno, cuándo se subió y quién, su
-**entidad** (la plantilla de sus hojas, por ejemplo «Sedes» o «Sobremesa», o «Varias» si son de más de una; las que
+**entidad** (la plantilla de sus hojas, por ejemplo «Sedes» o «Máquinas», o «Varias» si son de más de una; las que
 se subieron antes de que se apuntara, «Varias»), su modo, si fue **global** (todo o nada), su estado (sin importar,
 importada o descartada) y, de las importadas, su resultado: cuántas altas, cambios, filas que completan lo nuevo, ya
 estaban y con errores. Cada fichero enlaza a su revisión o a su resultado, con lo que cambió en cada fila.
@@ -482,10 +712,13 @@ primera).
   ficha, con la moneda: `1.250,50 €` (al importarlo se lee igual). El Excel lleva números.
 - **Las fechas con hora, en la hora local**, la que se ve en la web; la hora que se repite al volver el horario de
   invierno, con su desfase detrás (`25/10/2026 02:30 +01:00`), para que vuelva igual al importarla.
+- **Una máquina retirada que se llama como otra en uso sale como «Nombre (retirada)»** en las listas que la nombran
+  (sus IPs, su software, sus asignaciones...): al volver a importarlo, cada fila va a la suya.
 - **Lo que no cabe en un Excel** (los caracteres de control, como el salto de línea manual de Word, pegado en unos
   comentarios) no va en el Excel: ese salto sale como un salto de línea y los demás se quitan. En el CSV va tal cual.
-- Una máquina sale en una fila, con su primera MAC, su IP principal, su primer usuario y su primer acceso. Las demás
-  están en sus páginas: MACs, Direcciones IP, Asignaciones a máquinas y Accesos.
+- Una máquina sale en una fila, con todas sus MACs, su IP principal (y su VRF), su responsable y su primer acceso.
+  Las demás IPs y accesos están en sus páginas: Direcciones IP y Accesos. En la lista de MACs sale además, sin leerse
+  al importar, el Fabricante de la tarjeta.
 - Lo que guarda el escáner (el histórico de respuestas, los avisos, los conflictos y la cobertura) no tiene plantilla:
   se baja desde sus páginas (ver [Descargar lo del escáner](escaner.md#descargar-lo-del-escáner)).
 
@@ -498,10 +731,11 @@ que ya está, retoca lo exportado y súbelo en **Altas y cambios**.
 - Un Excel exportado se sube tal cual: su hoja dice la plantilla.
 - Un CSV exportado se llama `<plantilla>_<fecha>.csv`: se reconoce solo por su nombre (si se lo cambias, elige su
   plantilla al subirlo, o súbelo desde el botón Importar de la misma lista, que ya la trae elegida).
-- **Las máquinas, desde la opción de su categoría**. Lo que se exporta desde Todo el inventario → Equipos físicos o
-  Máquinas virtuales, y desde Todos los periféricos, sale en una hoja que no es de ninguna plantilla («Máquinas»,
-  «Periféricos») y no se puede volver a importar. Exporta cada categoría (o cada tipo de periférico) desde su opción
-  del menú.
+- **Las máquinas, desde cualquier lista de máquinas** (la de una categoría, Equipos físicos, Máquinas virtuales...):
+  salen en la hoja «Máquinas», con su categoría, y se vuelven a importar tal cual. La lista de máquinas no enseña las
+  retiradas salvo con el filtro Estado: para llevarlas también, elige «Todas».
+- **Los periféricos** salen siempre en la hoja de su plantilla, «Periféricos», con su tipo en una columna: desde
+  Todos los periféricos o desde la opción de un tipo.
 
 ## El Excel de inventario: todo de una vez
 
@@ -535,7 +769,7 @@ sudo docker compose exec -T web sh -c 'python manage.py exporta_global /tmp/inve
 - **exporta_global** escribe un Excel con las hojas y las columnas de la plantilla global, en su orden, cada una con
   todas sus filas; lo que está dentro de otra fila de su tabla (una ubicación, un departamento, una máquina virtual) va
   después de ella, y la renovación de un certificado, después del que sustituye. Lo que tiene su propia hoja (las
-  MACs, las IPs, los usuarios y los accesos de las máquinas, los despliegues,
+  MACs, las IPs y los accesos de las máquinas, los despliegues,
   las asignaciones de las licencias) va solo en ella. No van el historial, las notas, los ajustes, las cuentas de la
   aplicación, lo que guarda el escáner (los puertos abiertos sí, sin cuándo los vio) ni los perfiles de acceso (sus
   claves no salen de la instalación: en la nueva se crean a mano, también antes de importar, y exporta_global dice
@@ -552,9 +786,10 @@ sudo docker compose exec -T web sh -c 'python manage.py exporta_global /tmp/inve
   de máquina y los campos personalizados, y al final, el host de una máquina virtual que va en una hoja de después. Lo
   que trae el Excel entra igual, aunque la web no lo deje escribir (una VLAN 0, un login con espacios, una
   persona sin login, lo retirado...): corrígelo luego en su ficha. Sin más, solo carga en una
-  instalación sin datos (las categorías de máquina y los tipos de ubicación que trae toman lo del fichero), y no deja
-  dos importaciones a la vez. La columna ID no la mira (en una instalación vacía, ningún ID es de una fila suya) y, si el Excel trae la
-  hoja de los VRF, marca «Usa VRF» en Ajustes. Con `--simular` lo hace todo y lo deshace: no guarda nada.
+  instalación sin datos (las categorías de máquina y los tipos de ubicación y de periférico que trae toman lo del
+  fichero), y no deja dos importaciones a la vez. La columna ID no la mira (en una instalación vacía, ningún ID es de
+  una fila suya) y, si el Excel trae la hoja de los VRF, marca «Usa VRF» en Ajustes. Con `--simular` lo hace todo y
+  lo deshace: no guarda nada.
 - **En una instalación con datos** hay que elegir, como en la página de importar ([fusionar o
   sobrescribir](#el-excel-entero-en-una-instalación-con-datos-fusionar-o-sobrescribir)):
   - `--fusionar`: «Altas y cambios», todo o nada y sin los límites de la página; dice cada alta y cada cambio, con
@@ -573,9 +808,11 @@ sudo docker compose exec -T web sh -c 'python manage.py exporta_global /tmp/inve
   sudo docker compose exec -T web python manage.py importa_global --sobrescribir --confirmacion SOBRESCRIBIR /dev/stdin < inventario.xlsx
   ```
 - **Lo que no vuelve igual**:
-  - cuándo se dio de alta y se cambió cada fila; las máquinas quedan con origen «Importación»;
+  - cuándo se dio de alta y se cambió cada fila (el Origen del alta de las máquinas sí vuelve: `importa_global` lo
+    lee de su columna; en la página de importar, lo que se da de alta queda con origen «Importación»);
   - lo que vio el escáner en las IPs (cómo la vio y la MAC que respondió: su Última respuesta sí vuelve, al minuto) y
-    los puertos abiertos, cuándo vio el SNMP cada puerto de red y cada enlace, la
+    los puertos abiertos, cuándo se vio por última vez cada máquina (su «Visto por última vez» sale en la exportación,
+    pero no se lee), cuándo vio el SNMP cada puerto de red y cada enlace, la
     primera vez que se vio cada MAC vista (vuelve la última, de su Fecha, sin los segundos), de dónde llegaron (a
     mano, por plantilla, por SNMP o por LLDP/CDP) las MACs vistas y los enlaces (llegan como «Plantilla»), el origen
     del software de cada máquina y el de los certificados (vuelven «A mano»: los da de alta quien importa); una IP en
@@ -586,14 +823,19 @@ sudo docker compose exec -T web sh -c 'python manage.py exporta_global /tmp/inve
   - los espacios al principio y al final de un texto, y lo vacío o repetido en una lista (conexiones, otros nombres);
   - la clave de un campo personalizado al que se cambió el nombre: sale del nombre de ahora (sus valores siguen con
     él, pero cambian los enlaces que la llevan, como los de un filtro);
+  - el Entregado por de un préstamo cuya cuenta no está en la nueva instalación: queda vacío (las cuentas no van en
+    el Excel);
   - lo que apaña exporta_global, con lo de antes en los comentarios de cada fila: lo que solo cambia en mayúsculas,
     tildes o espacios (también el nombre de dos personas sin login, o la función de dos despliegues de la misma
-    aplicación en la misma máquina y el mismo entorno), o lleva comas o puntos y comas donde las listas separan nombres
-    (departamentos, máquinas, aplicaciones), la « / » de los niveles de la ruta de una ubicación o de un grupo de
-    personas, o el « · » que separa la sede de la ruta en el nombre de una sede, lleva « (2)» detrás o « - » en vez
-    del separador; un login o un nº de serie o de inventario repetidos se quedan en la fila más antigua (un correo
-    puede repetirse cuando la persona tiene login: se reconoce por él); una IP principal que no es de su máquina no
-    va; de dos certificados con el mismo nombre y la misma caducidad (solo cambia el nº de serie), si uno lo renueva
-    otro, el más nuevo lleva « (2)»: «Sustituye a» no los distinguiría; y los caracteres de control, que no caben en
-    un Excel (el salto de línea manual de Word, pegado en unos comentarios), se quitan: ese salto, como un salto de
-    línea (en un texto de una línea, como un espacio).
+    aplicación en la misma máquina y el mismo entorno), o lleva comas o puntos y comas donde las listas separan
+    nombres (departamentos, máquinas, aplicaciones), la « / » de los niveles de la ruta de una ubicación o de un
+    grupo de personas, o el « · » que separa la sede de la ruta en el nombre de una sede, lleva « (2)» detrás o
+    « - » en vez del separador (también el de una máquina retirada que se llama como otra: lo que la nombra en otras
+    hojas, sus MACs o sus IPs, la escribe por su nombre; la que no está retirada se queda el suyo); un login o un nº
+    de serie o de inventario repetidos se quedan en la fila más antigua (un correo puede repetirse cuando la persona
+    tiene login: se reconoce por él; un nº de inventario que tienen a la vez una máquina y un periférico se lo queda
+    el que se dio de alta antes y, si empatan, la máquina); una IP principal que no es de su máquina no va; de dos
+    certificados con el mismo nombre y la misma caducidad (solo cambia el nº de serie), si uno lo renueva otro, el
+    más nuevo lleva « (2)»: «Sustituye a» no los distinguiría; y los caracteres de control, que no caben en un Excel
+    (el salto de línea manual de Word, pegado en unos comentarios), se quitan: ese salto, como un salto de línea (en
+    un texto de una línea, como un espacio).

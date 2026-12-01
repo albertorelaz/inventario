@@ -190,14 +190,14 @@ class EnElMismoLibro(ConExcel):
 
     def test_creada_y_citada(self):
         """La responsable de una sede nueva, que crea la hoja Personas del mismo libro: la de las sedes va antes
-        (importacion/orden.py). En la página de importar es un error de su fila (y, con varias hojas, no se importa
-        nada): la persona se importa antes."""
+        (importacion/orden.py). La sede se crea sin ella y se pone al acabar (proceso.Analisis._segundas_pasadas),
+        con aviso en la revisión."""
         filas, _ = self.importa_excel(self.LIBRO)
         self.assertEqual(list(filas), ['Sedes', 'Personas'])
-        self.assertEqual([f.estado for h in filas.values() for f in h], ['error', 'nueva'])
-        self.assertIn('Responsable: no existe «jefa.nueva» (personas)', filas['Sedes'][0].errores)
-        self.assertFalse(Sede.objects.filter(nombre='Sede nueva').exists())
-        self.assertFalse(Contacto.objects.filter(login='jefa.nueva').exists())
+        self.assertEqual([f.estado for h in filas.values() for f in h], ['nueva', 'nueva'])
+        self.assertIn('Responsable: «jefa.nueva» lo crea la hoja «Personas» de este fichero (fila 2): se pone al '
+                      'acabar de importar.', filas['Sedes'][0].avisos)
+        self.assertEqual(Sede.objects.get(nombre='Sede nueva').responsable, Contacto.objects.get(login='jefa.nueva'))
 
     def test_creada_y_citada_en_importa_global(self):
         """importa_global (y sobrescribir) la pone al acabar todas las hojas: así vuelve lo exportado."""
@@ -213,7 +213,8 @@ class EnElMismoLibro(ConExcel):
         analisis = proceso.Analisis(excel_con(libro), grande=True)
         with self.assertRaises(proceso.NoImportada) as e:
             analisis.sin_errores()
-        self.assertIn(('Sedes', 2, 'Responsable: no existe «jefa.nueva» (personas).'), e.exception.filas)
+        self.assertIn(('Sedes', 2, 'Responsable: no hay ninguna persona con el login, el código o el correo '
+                                '«jefa.nueva» (Personas).'), e.exception.filas)
 
     # una persona con la sede, la ubicación y el grupo que crean otras hojas del mismo libro (van antes)
     DONDE = {'Personas': [['Nombre *', 'Login', 'Sede', 'Ubicación', 'Grupos'],

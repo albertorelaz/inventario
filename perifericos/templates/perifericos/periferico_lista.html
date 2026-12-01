@@ -1,0 +1,15 @@
+{% extends 'nucleo/lista.html' %}
+
+{% block acciones %}
+  {% if puede_verificar %}
+    {# los filtros de la lista, los de ahora: al filtrar, htmx cambia la dirección sin repintar este botón (inventario.js los copia al enviar) #}
+    <form method="post" action="{% url 'perifericos:marcar_verificados' %}" data-inv-filtros-actuales>
+      {% csrf_token %}
+      <input type="hidden" name="filtros" value="{{ filtros_actuales }}">
+      <button type="submit" class="btn" title="La fecha de hoy en la última verificación de todos los que se ven, con estos filtros">
+        <i class="ti ti-checklist" aria-hidden="true"></i> Marcar verificados
+      </button>
+    </form>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}

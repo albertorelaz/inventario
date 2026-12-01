@@ -9,7 +9,7 @@ descubiertos son de documentación (00:00:5E:00:53:xx).
 import inspect
 import ipaddress
 from datetime import timedelta
-from unittest import mock
+from types import SimpleNamespace
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -146,7 +146,7 @@ class Reconocer(ConSnmp):
     def setUp(self):
         super().setUp()
         # otra máquina que se llama igual (la que se retiró, por ejemplo)
-        self.otra = Maquina.objects.create(nombre='SW-Planta1', estado='retirandose')
+        self.otra = Maquina.objects.create(nombre='SW-Planta1', estado='retirada')
 
     def test_ambiguo_por_el_chasis(self):
         MAC.objects.create(direccion='02:00:00:00:50:01', maquina=self.planta)
@@ -384,10 +384,8 @@ class Desconocidos(ConSnmp):
                                     ultima_vez=self.ahora - timedelta(minutes=hace))
 
     def desconocidos(self, minutos_snmp=60, ahora=None):
-        ajustes = Ajustes.actuales()
-        ajustes.minutos_snmp = minutos_snmp
-        with mock.patch.object(Ajustes, 'actuales', return_value=ajustes):
-            return snmp.desconocidos(self.core, ahora or self.ahora)
+        Ajustes.objects.filter(pk=1).update(minutos_snmp=minutos_snmp)          # guardados en la base
+        return snmp.desconocidos(self.core, ahora or self.ahora)
 
     def test_aviso_y_cola(self):
         # el PC de los datos de las pruebas (una MAC conocida) y un equipo que no es de ninguna máquina
@@ -458,10 +456,29 @@ class Desconocidos(ConSnmp):
                          [f'00:00:5e:00:53:{n:02x}' for n in range(1, 6)] + ['00:00:5e:00:53:31'])
 
     def test_el_margen_es_como_mucho_una_hora(self):
-        self.assertEqual(snmp.margen_a_la_vez(), timedelta(hours=1))        # sin el ajuste, 60 minutos
+        self.assertEqual(snmp.margen_a_la_vez(), timedelta(hours=1))        # con los 60 minutos de siempre
         self.ve(self.core_10, *[f'00:00:5e:00:53:{n:02x}' for n in range(1, 6)])
         self.ve(self.core_10, '02:00:00:00:13:01', hace=70)
         self.assertEqual(len(self.desconocidos(90).avisos), 5)
+
+    def test_con_los_ajustes_guardados(self):
+        """Los de la base, sin simularlos: 15 minutos entre consultas SNMP y 3 MACs por puerto sin avisar."""
+        Ajustes.objects.filter(pk=1).update(minutos_snmp=15, macs_por_puerto=3)
+        self.assertEqual((snmp.margen_a_la_vez(), snmp.macs_por_puerto()), (timedelta(minutes=15), 3))
+        self.ve(self.core_10, *[f'00:00:5e:00:53:{n:02x}' for n in range(1, 5)])          # 4: más de 3, no avisa
+        self.ve(self.core_47, '00:00:5e:00:53:21', '00:00:5e:00:53:22')                   # 2: avisa
+        self.ve(self.core_47, '00:00:5e:00:53:23', hace=20)     # de una lectura anterior (más de 15 minutos): no cuenta
+        r = snmp.desconocidos(self.core, self.ahora)
+        self.assertEqual(sorted(a.mac for a in r.avisos), ['00:00:5e:00:53:21', '00:00:5e:00:53:22'])
+        self.assertEqual(sorted(c.mac for c in r.cola), ['00:00:5e:00:53:21', '00:00:5e:00:53:22'])
+
+    def test_un_ajuste_que_no_vale_es_el_de_siempre(self):
+        for malo in (0, -5, None, '15', True):
+            with self.subTest(malo=malo):
+                ajustes = SimpleNamespace(minutos_snmp=malo, macs_por_puerto=malo)
+                self.assertEqual((snmp.margen_a_la_vez(ajustes), snmp.macs_por_puerto(ajustes)), (timedelta(hours=1), 5))
+        ajustes = SimpleNamespace(minutos_snmp=90, macs_por_puerto=8)
+        self.assertEqual((snmp.margen_a_la_vez(ajustes), snmp.macs_por_puerto(ajustes)), (timedelta(hours=1), 8))
 
     def test_solo_las_de_ese_switch(self):
         self.ve(self.planta_12, '00:00:5e:00:53:10', switch=self.planta)

@@ -107,6 +107,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
+      - name: Lo que necesitan python-ldap y sus pruebas
+        # python-ldap (llega con django-auth-ldap) se compila: sus -dev. slapd y ldap-utils, para las pruebas de LDAP
+        # (arrancan su propio slapd en 127.0.0.1; sin él se saltan). El perfil de AppArmor de slapd no le deja usar las
+        # carpetas temporales de las pruebas: se quita, como hace el pipeline de python-ldap
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libldap-dev libsasl2-dev slapd ldap-utils
+          sudo ln -sf /etc/apparmor.d/usr.sbin.slapd /etc/apparmor.d/disable/ && sudo apparmor_parser -R /etc/apparmor.d/usr.sbin.slapd || true
       - name: Dependencias
         # exactamente las de requirements-dev.txt, comprobando la huella de cada fichero
         run: pip install --require-hashes -r requirements-dev.txt

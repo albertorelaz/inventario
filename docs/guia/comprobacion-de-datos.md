@@ -22,14 +22,23 @@ Las de hoy:
   persona). Si no hacen falta, bórralos desde su ficha.
 - **Personas con un login que la web no admite.** Su login lleva espacios, comas o puntos y comas: la web no los
   deja escribir, pero el Excel de inventario los carga tal cual (cambiarlos a ciegas rompería el enlace con su cuenta y
-  con los ficheros que los usan). Mientras no se corrija, esa persona no se puede guardar desde la web: corrige el
-  login en su ficha y deja de salir.
+  con los ficheros que los usan), y en las plantillas no se leen bien. Mientras no se corrija, esa persona no se puede
+  guardar desde la web: corrige el login en su ficha (y el usuario de su cuenta del inventario, si la tiene) y deja de
+  salir.
+- **Grupos de personas con un separador en el nombre.** En las plantillas, «A, B» se lee como dos grupos y «A / B» como una ruta: un grupo con una coma, un punto y coma o una « / » entre espacios en el nombre no se puede citar. Cámbialo por un guion en su ficha.
+- **Personas que no se pueden citar en las plantillas.** No tienen login, código ni correo, y otra persona sin login se llama igual (sin mirar mayúsculas), o su nombre es el login, el código o el correo de otra: una celda con ese nombre no sabe cuál es, o encuentra a la otra. Ponle un login, un código o un correo.
+- **Sedes con « · » en el nombre.** En las plantillas, el « · » entre espacios separa la sede de la ruta de una ubicación («Sede central · Planta 1»): cámbialo por un guion en su ficha.
+- **Ubicaciones con « / » en el nombre.** En las plantillas, la « / » con un espacio a algún lado separa cada nivel de la ruta («Edificio B / Planta 1»); pegada a las dos palabras («Sala E/S») sí vale. Cámbiala por un guion en su ficha.
 - **Perfiles de acceso cuyas claves no se pueden leer** con la clave de cifrado del servidor (se guardaron con otra,
   o falta la del `.env`): hasta que se vuelvan a escribir, ese perfil no sirve para leer ningún equipo (ver
   [SNMP](snmp.md#perfiles-de-acceso)).
 - **Equipos descubiertos pendientes cuya MAC ya es de una máquina** (alguien se la puso después de que se
   descubriera): asócialos a ella desde su ficha y dejan de salir (ver [Equipos
   descubiertos](equipos-descubiertos.md#cuándo-desaparece)).
+- **Máquinas virtuales alojadas en algo que no es un equipo físico de tipo Servidor** (otra virtual, un PC...), **equipos
+  físicos con clúster que no son de una categoría de tipo Servidor** y **máquinas cuya ubicación es de otra sede**: la
+  web y la importación ya no dejan guardarlas así, pero pueden venir de antes; corrige lo que esté mal en su ficha (ver
+  [Máquinas](maquinas.md#virtuales-clústeres-y-sede)).
 
 Cada parte del inventario puede añadir las suyas: salen aquí solas. Si una falla, las demás salen igual y la suya
 dice «Ha fallado» con el motivo (el detalle queda en el log del servidor).
@@ -48,6 +57,13 @@ Si alguna comprobación falla, la orden acaba con error.
 borra queda en el [registro de cambios](historial.md) con el autor «Limpieza diaria». Si una falla, se deshace solo
 lo suyo, las demás se hacen igual y la orden acaba con error.
 
+**Cuándo**: se lanza sola cada día a las 00:00 UTC desde el contenedor `tareas`, que está siempre en marcha, y
+también desde el del descubrimiento si está (ver [El escáner](escaner.md#cómo-funciona)). Antes de empezar toma un
+candado en la base de datos: si ya hay otra en marcha, dice «La limpieza diaria ya está en marcha en otro proceso: no
+se lanza otra.» y acaba sin error. Así nunca corren dos a la vez y no hace falta programarla con cron. Si una acaba
+antes de que empiece la otra, la segunda no encuentra nada que borrar. El candado se suelta al acabar, también si
+algo falla.
+
 - **Importaciones sin importar de hace más de 30 días**: se descartan (se borra el fichero subido, que lleva datos
   personales; la importación sigue en la lista, como «Descartada»). La página de importar también lo hace al abrirse,
   por si la limpieza no está en marcha (ver [Importar y exportar](importar-y-exportar.md)).
@@ -58,11 +74,14 @@ lo suyo, las demás se hacen igual y la orden acaba con error.
   (los apuntados a mano o por plantilla, nunca) y después los puertos, como si se borraran a mano: su enlace se queda
   sin él (y se une con otro igual) y sus MACs vistas, sin puerto. Un puerto que el SNMP no ha visto nunca no se borra
   (ver [Categorías y menú](categorias-y-menu.md)).
+- **Las MACs vistas por SNMP que no se ven desde hace más de 365 días**: con la lectura periódica la tabla crece con
+  cada equipo que cambia de puerto, y un año basta para saber dónde estuvo cada uno. Las escritas a mano o importadas
+  con su plantilla no se borran nunca (ver [SNMP](snmp.md#la-lectura-periódica)).
 - **Los equipos descubiertos que ya no se ven**: los pendientes que no se ven desde hace 30 días y los ignorados que
   no se ven desde hace 180. Los dados de alta y los asociados no se borran nunca: dicen de dónde salió cada máquina (ver
   [Equipos descubiertos](equipos-descubiertos.md#cuándo-desaparece)).
 
-Para lanzarla a mano:
+Para lanzarla a mano (con el mismo candado: si la de las 00:00 UTC aún no ha acabado, no hace nada):
 
 ```
 sudo docker compose exec web python manage.py limpieza_diaria

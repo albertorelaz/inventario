@@ -1,7 +1,6 @@
 from django import forms
 from django.utils.html import format_html, format_html_join
 
-from maquinas.models import Maquina
 from nucleo.formularios import FormularioBase
 
 from .models import Aplicacion, Despliegue, Software, SoftwareInstalado
@@ -51,7 +50,7 @@ class DespliegueFormulario(FormularioBase):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['maquina'].queryset = Maquina.objects.order_by('nombre')
+        self.fields['maquina'].queryset = self.fields['maquina'].queryset.order_by('nombre')
         largo = Despliegue._meta.get_field('funcion').max_length
         self.fields['funcion'].widget = TextoConSugerencias(Despliegue.funciones_usadas(), attrs={'maxlength': largo})
 
@@ -69,4 +68,4 @@ class SoftwareInstaladoFormulario(FormularioBase):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['maquina'].queryset = Maquina.objects.order_by('nombre')
+        self.fields['maquina'].queryset = self.fields['maquina'].queryset.order_by('nombre')
