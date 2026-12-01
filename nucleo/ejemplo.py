@@ -255,6 +255,11 @@ class Ejemplo:
                                          departamento=GrupoContactos.objects.filter(nombre='Atención al público').first())
             self.ip(imp, self.dispositivos)
             Acceso.objects.create(maquina=imp, tipo='web', direccion=f'http://imp-planta{n}.example.org')
+        # dos de reserva en el almacén, que no sale en el mapa de la red: no salen en él
+        for n in (1, 2):
+            Maquina.objects.create(nombre=f'IMP-RESERVA{n}', categoria=cat['Impresora'], sede=self.central,
+                                   ubicacion=self.almacen, modelo=mod['impresora'], estado='apagada',
+                                   num_serie=f'EJ-IMP-RES-{n}')
         # puestos: sobremesas en la sede central, portátiles para quien sale, unos pocos en la oficina norte
         for n, persona in enumerate(self.gente, start=1):
             portatil = n % 4 == 0

@@ -104,4 +104,4 @@ momento. Con 500 máquinas y 50 segmentos se mueve con soltura. Si aun así hay 
 Los datos de ejemplo (`manage.py datos_de_ejemplo`) traen un mapa para verlo: el CPD con tres hipervisores y sus diez
 máquinas virtuales, siete NAS («NAS ×7» en el nivel medio), el switch del núcleo con sus cables y el cortafuegos, que
 une los segmentos de servidores, puestos y dispositivos; las dos plantas con sus puestos; la oficina norte; y el
-almacén que no sale en el mapa.
+almacén, con dos impresoras de reserva, que no sale en el mapa.
