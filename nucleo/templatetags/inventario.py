@@ -148,3 +148,26 @@ def campo(campo_formulario):
 @register.filter
 def es_casilla(campo_formulario):
     return isinstance(campo_formulario.field.widget, forms.CheckboxInput)
+
+
+@register.simple_tag
+def barra_de_filtros(filtro, fijo=None):
+    """Los campos de los filtros de una lista (nucleo/inc/lista_tarjeta.html), para su barra de una línea: «Buscar»
+    (q), los ocultos (los que van como chips) y el resto, que va en el panel plegable «Filtros»; `activos` = cuántos de
+    ese panel están puestos (el panel se abre solo si hay alguno y el botón dice cuántos). `fijo` = el que fija la
+    pestaña de una ficha (nucleo.vistas.PestanaLista): no se pinta."""
+    salida = {'q': None, 'ocultos': [], 'otros': [], 'activos': 0}
+    for c in filtro.form:
+        if c.name == fijo:
+            continue
+        if c.name == 'q':
+            salida['q'] = c
+        elif c.is_hidden:
+            salida['ocultos'].append(c)
+        else:
+            salida['otros'].append(c)
+            # con errores también cuenta: si no, el campo en rojo quedaría escondido en el panel plegado
+            valor = c.value()
+            if c.errors or (valor not in (None, '') and (not isinstance(valor, (list, tuple)) or any(valor))):
+                salida['activos'] += 1
+    return salida

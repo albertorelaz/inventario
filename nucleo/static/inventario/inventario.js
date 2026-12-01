@@ -30,6 +30,44 @@
     formulario.elements.namedItem('filtros').value = window.location.search.replace(/^\?/, '');
   });
 
+  // Listas (nucleo/inc/lista_tarjeta.html): «Exportar» lo que se ve. Al filtrar, htmx solo repinta la tabla: al pulsar
+  // el enlace se le ponen «Buscar» y los filtros de ahora (los del formulario, sin los vacíos) y los que fija la
+  // pestaña de una ficha (data-inv-exportar-fijos). Sin JS vale el enlace tal cual (los filtros al pintar la página)
+  document.addEventListener('click', function (ev) {
+    var enlace = ev.target.closest('a[data-inv-exportar]');
+    var formulario = enlace && enlace.closest('form');
+    if (!formulario) { return; }
+    var datos = new URLSearchParams();
+    new FormData(formulario).forEach(function (valor, nombre) {
+      if (typeof valor === 'string' && valor.trim() !== '') { datos.append(nombre, valor); }
+    });
+    new URLSearchParams(enlace.getAttribute('data-inv-exportar-fijos') || '').forEach(function (valor, nombre) {
+      datos.set(nombre, valor);
+    });
+    datos.set('formato', enlace.getAttribute('data-inv-exportar'));
+    enlace.setAttribute('href', enlace.pathname + '?' + datos.toString());
+  });
+
+  // Listas: el botón «Filtros» dice cuántos hay puestos en su panel (al cambiarlos, htmx no lo repinta)
+  document.addEventListener('change', function (ev) {
+    var panel = ev.target.closest('#inv-mas-filtros');
+    var contador = panel && document.querySelector('[data-inv-filtros-activos]');
+    if (!contador) { return; }
+    var puestos = 0;
+    panel.querySelectorAll('input, select, textarea').forEach(function (campo) {
+      if (campo.type === 'hidden' || campo.disabled) { return; }
+      if (campo.multiple) {
+        if (campo.selectedOptions.length) { puestos += 1; }
+      } else if (campo.type === 'checkbox' || campo.type === 'radio') {
+        if (campo.checked) { puestos += 1; }
+      } else if (campo.value.trim() !== '') {
+        puestos += 1;
+      }
+    });
+    contador.textContent = puestos;
+    contador.hidden = !puestos;
+  });
+
   // Formulario de máquina: los bloques "Equipo físico" / "Máquina virtual" según el tipo elegido
   function bloquesPorTipo() {
     var bloques = document.querySelectorAll('[data-inv-tipo]');

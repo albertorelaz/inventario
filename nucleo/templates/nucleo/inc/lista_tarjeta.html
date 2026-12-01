@@ -1,5 +1,8 @@
-{% comment %}Los filtros y la tabla de una lista, en su tarjeta (la página de la lista y la pestaña de una ficha con la lista de otra tabla).{% endcomment %}
+{% comment %}Los filtros y la tabla de una lista, en su tarjeta (la página de la lista y la pestaña de una ficha con la lista de otra tabla).
+Los filtros, en una línea: «Buscar», el botón «Filtros» que despliega el resto (plegados salvo que haya alguno puesto) y
+«Exportar» lo que se ve. Los que van por un objeto concreto salen como chips encima de la tabla (nucleo/inc/tabla.html).{% endcomment %}
 {% load inventario %}
+{% barra_de_filtros filter filtro_fijo as barra %}
 <div class="card">
   {% if meta_lista %}
     {# en la pestaña de una ficha, sus botones van en la tarjeta: los de arriba son los del objeto de la ficha #}
@@ -10,24 +13,64 @@
   {% endif %}
   <div class="card-body border-bottom py-3">
     {# al cambiar un filtro, htmx pide solo la tabla y actualiza la dirección de la página #}
-    <form method="get" action="{{ request.path }}" class="inv-filtros"
+    <form method="get" action="{{ request.path }}" class="inv-lista-filtros" role="search" aria-label="Filtros de la lista"
           hx-get="{{ request.path }}" hx-target="#tabla" hx-swap="outerHTML" hx-push-url="true"
           hx-trigger="input delay:400ms, change">
-      {% for campo in filter.form %}
-        {% if campo.name == filtro_fijo %}{# lo fija la pestaña (nucleo.vistas.PestanaLista) #}
-        {% elif campo.is_hidden %}
-          {{ campo }}
-        {% else %}
-          <div class="inv-filtro{% if campo.name == 'q' %} inv-filtro-q{% endif %}">
-            <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
-            {{ campo|campo }}
+      {% for campo in barra.ocultos %}{{ campo }}{% endfor %}
+      <div class="inv-barra-filtros">
+        {% if barra.q %}
+          <div class="inv-filtro-q">
+            <label for="{{ barra.q.id_for_label }}" class="visually-hidden">{{ barra.q.label }}</label>
+            <div class="input-icon">
+              <span class="input-icon-addon"><i class="ti ti-search" aria-hidden="true"></i></span>
+              {{ barra.q|campo }}
+            </div>
           </div>
         {% endif %}
-      {% endfor %}
-      <div class="inv-filtro inv-filtro-acciones">
+        {% if barra.otros %}
+          <button type="button" class="btn inv-boton-filtros{% if not barra.activos %} collapsed{% endif %}"
+                  data-bs-toggle="collapse" data-bs-target="#inv-mas-filtros" aria-controls="inv-mas-filtros"
+                  aria-expanded="{{ barra.activos|yesno:'true,false' }}">
+            <i class="ti ti-adjustments-horizontal" aria-hidden="true"></i> Filtros
+            <span class="badge bg-primary text-white ms-1" data-inv-filtros-activos title="Filtros puestos"{% if not barra.activos %} hidden{% endif %}>{{ barra.activos }}</span>
+          </button>
+        {% endif %}
         <noscript><button type="submit" class="btn">Filtrar</button></noscript>
-        {% if hay_filtros %}<a href="{{ request.path }}" class="btn btn-link px-0">Quitar filtros</a>{% endif %}
+        {% if hay_filtros %}<a href="{{ request.path }}" class="btn btn-link px-1">Quitar filtros</a>{% endif %}
+        {% if url_exportar %}
+          {% comment %}Lo que se ve: con «Buscar» y los filtros de ahora (al filtrar, htmx no repinta este botón:
+          inventario.js pone en el enlace los del formulario al pulsarlo; los que fija la pestaña de una ficha van
+          aparte, en data-inv-exportar-fijos).{% endcomment %}
+          <div class="dropdown inv-exportar">
+            {# en el móvil, solo el icono: así cabe en la línea de «Filtros» #}
+            <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"
+                    aria-label="Exportar" title="Exportar lo que se ve">
+              <i class="ti ti-table-export" aria-hidden="true"></i><span class="d-none d-sm-inline ms-1">Exportar</span>
+            </button>
+            <div class="dropdown-menu dropdown-menu-end">
+              <h6 class="dropdown-header">Lo que se ve, con sus filtros</h6>
+              <a class="dropdown-item" href="{{ url_exportar }}formato=xlsx" data-inv-exportar="xlsx" data-inv-exportar-fijos="{{ exportar_fijos }}">
+                <i class="ti ti-file-spreadsheet dropdown-item-icon" aria-hidden="true"></i> Excel
+              </a>
+              <a class="dropdown-item" href="{{ url_exportar }}formato=csv" data-inv-exportar="csv" data-inv-exportar-fijos="{{ exportar_fijos }}">
+                <i class="ti ti-file-text dropdown-item-icon" aria-hidden="true"></i> CSV
+              </a>
+            </div>
+          </div>
+        {% endif %}
       </div>
+      {% if barra.otros %}
+        <div class="collapse{% if barra.activos %} show{% endif %}" id="inv-mas-filtros">
+          <div class="inv-filtros pt-3">
+            {% for campo in barra.otros %}
+              <div class="inv-filtro">
+                <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
+                {{ campo|campo }}
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+      {% endif %}
     </form>
   </div>
   {% include 'nucleo/inc/tabla.html' %}

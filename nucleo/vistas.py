@@ -113,6 +113,9 @@ def contexto_de_lista(request, modelo, filterset_class, filtros, tabla, ocultos=
     copia.pop('page', None)
     url = url_de(modelo, 'exportar')
     ctx['url_exportar'] = url and url + '?' + (copia.urlencode() + '&' if copia else '')
+    # al pulsarlo, inventario.js le pone los filtros del formulario (htmx no lo repinta al filtrar) y estos, que fija
+    # la pestaña de una ficha y no van en el formulario
+    ctx['exportar_fijos'] = urlencode({k: filtros[k] for k in ocultos if filtros.get(k)})
     # importar (quien puede dar de alta esta tabla): la plantilla de esta página, en Excel o CSV, y la subida con
     # ella elegida y con los filtros de la lista que fijan algo en sus filas (las MACs de una máquina)
     if puede_importar(u, modelo._meta.label):

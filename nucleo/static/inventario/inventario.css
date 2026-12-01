@@ -114,11 +114,18 @@
    Grupos) más alta que el resto */
 .inv-filtros { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: flex-start; }
 .inv-filtro { min-width: 150px; }
-.inv-filtro-q { flex: 1 1 260px; }
 .inv-filtro > label { display: block; font-size: .75rem; color: var(--tblr-secondary); margin-bottom: .2rem; }
 .inv-filtro-acciones { min-width: 0; align-self: flex-end; }
 /* en el móvil, dos filtros por fila a todo lo ancho en vez de una escalera de anchos distintos */
 @media (max-width: 575.98px) { .inv-filtro { flex: 1 1 140px; min-width: 0; } }
+/* la línea de los filtros de una lista (nucleo/inc/lista_tarjeta.html): «Buscar» a lo ancho, «Filtros» (despliega el
+   resto) y «Exportar» a la derecha. En el móvil, «Buscar» en su fila y los botones debajo */
+.inv-barra-filtros { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.inv-barra-filtros .inv-filtro-q { flex: 1 1 18rem; min-width: 0; }
+.inv-barra-filtros .inv-exportar { margin-left: auto; }
+.inv-boton-filtros .badge { min-width: 1.25rem; }
+.inv-boton-filtros:not(.collapsed) { background: var(--tblr-active-bg, rgba(var(--tblr-primary-rgb), .06)); }
+@media (max-width: 575.98px) { .inv-barra-filtros .inv-filtro-q { flex-basis: 100%; } }
 .inv-chips { display: flex; flex-wrap: wrap; gap: .4rem; }
 .inv-chip { text-decoration: none; font-weight: 500; }
 .inv-chip:hover { text-decoration: line-through; }

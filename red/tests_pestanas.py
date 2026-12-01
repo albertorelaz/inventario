@@ -60,7 +60,7 @@ class PestanaIPsDelSegmento(PruebaWeb):
     def test_el_segmento_no_se_pinta_como_filtro_ni_se_puede_quitar(self):
         r = self.abre(self.url('?estado=asignada'))
         html = r.content.decode()
-        formulario = html.split('class="inv-filtros"')[1].split('</form>')[0]
+        formulario = html.split('class="inv-lista-filtros"')[1].split('</form>')[0]
         self.assertNotIn('name="segmento"', formulario)
         self.assertIn('name="estado"', formulario)
         self.assertIn(f'hx-get="{self.url()}"', html)

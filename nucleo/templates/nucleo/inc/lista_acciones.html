@@ -1,20 +1,5 @@
-{% comment %}Los botones de una lista: «Exportar» lo que se ve, «Importar» y «Añadir» (nucleo.vistas.contexto_de_lista).{% endcomment %}
-  {% if url_exportar %}
-  <div class="dropdown">
-    <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
-      <i class="ti ti-table-export" aria-hidden="true"></i> Exportar
-    </button>
-    <div class="dropdown-menu dropdown-menu-end">
-      <h6 class="dropdown-header">Lo que se ve, con sus filtros</h6>
-      <a class="dropdown-item" href="{{ url_exportar }}formato=xlsx">
-        <i class="ti ti-file-spreadsheet dropdown-item-icon" aria-hidden="true"></i> Excel
-      </a>
-      <a class="dropdown-item" href="{{ url_exportar }}formato=csv">
-        <i class="ti ti-file-text dropdown-item-icon" aria-hidden="true"></i> CSV
-      </a>
-    </div>
-  </div>
-  {% endif %}
+{% comment %}Los botones de una lista: «Importar» y «Añadir» (nucleo.vistas.contexto_de_lista). «Exportar» lo que se ve va en la
+línea de los filtros (nucleo/inc/lista_tarjeta.html).{% endcomment %}
   {% if importar %}
     <div class="dropdown">
       <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
