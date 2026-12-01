@@ -384,5 +384,7 @@ class MaquinasSinRepetir(DesdeLaMigracion):
         fotos = {m.pk: (m.nombre, m.num_inventario, m.comentarios) for m in Maquina.objects.all()}
         self.migra(self.ANTES)
         _, salida = self.migra()
-        self.assertEqual(salida.getvalue().strip(), '')
+        # lo único que vuelve a decir algo es 0017 (las categorías de red, que al volver atrás eran Dispositivo)
+        self.assertEqual([l for l in salida.getvalue().strip().splitlines()
+                          if not l.strip().startswith('Categorías que pasan a «Comunicaciones y seguridad»')], [])
         self.assertEqual({m.pk: (m.nombre, m.num_inventario, m.comentarios) for m in Maquina.objects.all()}, fotos)

@@ -23,12 +23,12 @@ EN_PLURAL = {'fisica': 'equipos físicos', 'virtual': 'máquinas virtuales'}
 
 class MaquinaFormulario(FormularioBase):
     """
-    La categoría, según su tipo (De usuario, Servidor o Dispositivo: la sección del menú en la que salen sus
-    máquinas). El tipo va primero y el desplegable Categoría enseña solo las de ese tipo (htmx lo vuelve a llenar al
-    cambiarlo); sin tipo, todas, agrupadas por sección. Al abrirlo, el tipo sale de desde dónde se abre (seccion: la
-    vista la saca de ?seccion=, ?tipo_categoria= o de la categoría de la lista desde la que se pulsó «Añadir»; ?todas=1,
-    ninguno) o, al editar, de su categoría, con un enlace a todas. Al guardar se comprueba: una categoría de otro tipo
-    no vale, salvo la que la máquina ya tenía.
+    La categoría, según su tipo (De usuario, Servidor, Comunicaciones y seguridad o Dispositivo: la sección del menú
+    en la que salen sus máquinas). El tipo va primero y el desplegable Categoría enseña solo las de ese tipo (htmx lo
+    vuelve a llenar al cambiarlo); sin tipo, todas, agrupadas por sección. Al abrirlo, el tipo sale de desde dónde se
+    abre (seccion: la vista la saca de ?seccion=, ?tipo_categoria= o de la categoría de la lista desde la que se pulsó
+    «Añadir»; ?todas=1, ninguno) o, al editar, de su categoría, con un enlace a todas. Al guardar se comprueba: una
+    categoría de otro tipo no vale, salvo la que la máquina ya tenía.
     """
     # la memoria y el disco, en GB con decimales (se guardan en MB: recursos.a_mb, × 1024 y redondeo al MB), los mismos
     # en físicas y virtuales
@@ -39,8 +39,9 @@ class MaquinaFormulario(FormularioBase):
     # campo del formulario -> campo del modelo (en MB)
     EN_MB = {'memoria_gb': 'memoria_mb', 'disco_gb': 'disco_mb'}
 
-    # primero el tipo de su categoría (De usuario, Servidor o Dispositivo): no es un campo de la máquina, sirve para que
-    # el desplegable Categoría enseñe solo las de ese tipo; htmx lo vuelve a llenar al cambiarlo (vistas.py)
+    # primero el tipo de su categoría (De usuario, Servidor, Comunicaciones y seguridad o Dispositivo): no es un campo
+    # de la máquina, sirve para que el desplegable Categoría enseñe solo las de ese tipo; htmx lo vuelve a llenar al
+    # cambiarlo (vistas.py)
     tipo_categoria = forms.ChoiceField(label='Tipo', required=False, choices=[('', 'Todos'), *TipoCategoria.choices],
                                        help_text='El de su categoría: el desplegable Categoría enseña solo las de este '
                                                  'tipo.')

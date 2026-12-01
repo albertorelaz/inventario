@@ -59,8 +59,11 @@ class CategoriaSegunLaSeccion(PruebaWeb):
 
     def test_con_la_seccion_en_la_direccion(self):
         _, select = self.desplegable(reverse('maquinas:maquina_nuevo') + '?seccion=dispositivo')
-        self.assertIn('Switch', self.opciones(select))
+        self.assertIn('Impresora', self.opciones(select))
         self.assertNotIn('Sobremesa', self.opciones(select))
+        self.assertNotIn('Switch', self.opciones(select))       # es de Comunicaciones y seguridad
+        _, select = self.desplegable(reverse('maquinas:maquina_nuevo') + '?seccion=red')
+        self.assertEqual(self.opciones(select), ['Firewall', 'Punto de acceso wifi', 'Router', 'Switch', 'WAF'])
         # una sección que no existe es como ninguna
         _, select = self.desplegable(reverse('maquinas:maquina_nuevo') + '?seccion=otra')
         self.assertIn('<optgroup', select)
@@ -72,8 +75,10 @@ class CategoriaSegunLaSeccion(PruebaWeb):
             with self.subTest(url=url):
                 html, select = self.desplegable(url)
                 grupos = re.findall(r'<optgroup label="([^"]*)">(.*?)</optgroup>', select, re.S)
-                self.assertEqual([g for g, _ in grupos], ['Máquinas de usuario', 'Servidores', 'Dispositivos'])
-                tipos = {'Máquinas de usuario': 'usuario', 'Servidores': 'servidor', 'Dispositivos': 'dispositivo'}
+                self.assertEqual([g for g, _ in grupos], ['Máquinas de usuario', 'Servidores',
+                                                          'Comunicaciones y seguridad', 'Dispositivos'])
+                tipos = {'Máquinas de usuario': 'usuario', 'Servidores': 'servidor',
+                         'Comunicaciones y seguridad': 'red', 'Dispositivos': 'dispositivo'}
                 for grupo, opciones in grupos:
                     nombres = self.opciones(opciones)
                     self.assertEqual(nombres, sorted(c.nombre for c in self.cat.values() if c.tipo == tipos[grupo]))

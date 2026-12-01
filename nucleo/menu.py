@@ -5,9 +5,9 @@ filtros, icono, permiso necesario, clave). El permiso puede ser también 'staff'
 y los mismos filtros); en las fichas, la de su tipo de objeto (clave), o la que diga el propio objeto (clave_menu():
 un segmento, sus pestañas y sus IPs marcan su segmento).
 Algunas opciones despliegan debajo una lista sacada de la base de datos (HIJOS: los segmentos, bajo "Segmentos"),
-que se puede plegar; el navegador recuerda si se plegó. Las secciones de máquinas (de usuario, servidores y
-dispositivos) salen de las categorías de máquina: una opción por categoría; la de periféricos, del catálogo de los tipos
-de periférico: una opción por tipo (secciones()).
+que se puede plegar; el navegador recuerda si se plegó. Las secciones de máquinas (de usuario, servidores,
+comunicaciones y seguridad y dispositivos) salen de las categorías de máquina: una opción por categoría; la de
+periféricos, del catálogo de los tipos de periférico: una opción por tipo (secciones()).
 """
 from urllib.parse import parse_qsl, urlencode
 
@@ -110,7 +110,9 @@ MENU = [
         ('Por renovar', 'certificados:certificado_lista', 'situacion=renovar', 'ti-calendar-exclamation',
          'certificados.view_certificado', None),
     ]),
-    ('Dispositivos', 'ti-router', Categorias('dispositivo')),
+    # los equipos de red y de seguridad (switches, routers, firewalls, wifi, WAF...), junto a los demás dispositivos
+    ('Comunicaciones y seguridad', 'ti-router', Categorias('red')),
+    ('Dispositivos', 'ti-devices-2', Categorias('dispositivo')),
     ('Todo el inventario', 'ti-list-details', [
         ('Equipos físicos', MAQUINAS, 'tipo=fisica', 'ti-device-desktop', 'maquinas.view_maquina', 'maquinas.maquina.fisica'),
         ('Máquinas virtuales', MAQUINAS, 'tipo=virtual', 'ti-box', 'maquinas.view_maquina', 'maquinas.maquina.virtual'),

@@ -1,7 +1,9 @@
 """
-Qué es un equipo de red: una máquina cuya categoría lleva hoy el icono de un switch, un punto de acceso wifi,
-un router, un firewall, una VPN o un WAF (nucleo/iconos.py), el que le da su nombre (Switch, Router...) o el propio
-que le ponga el administrador. Las categorías iniciales ya traen esos iconos: funciona sin configurar nada.
+Qué es un equipo de red: una máquina cuya categoría es de tipo Comunicaciones y seguridad (la sección del menú de los
+switches, routers, firewalls, puntos de acceso wifi, WAF...) o, sea del tipo que sea, lleva hoy el icono de un
+switch, un punto de acceso wifi, un router, un firewall, una VPN o un WAF (nucleo/iconos.py), el que le da su nombre
+(Switch, Router...) o el propio que le ponga el administrador: una categoría que se quedó en Dispositivos con uno de
+esos iconos lo sigue siendo. Las categorías iniciales ya traen su tipo y esos iconos: funciona sin configurar nada.
 
 Decide qué fichas llevan las pestañas de conexiones (también cualquier máquina que ya tenga algo de eso: cualquier
 máquina puede tener puertos, por ejemplo un hipervisor con los suyos escritos a mano) y qué enlaces marcan sus puertos
@@ -17,10 +19,15 @@ ICONOS_DE_RED = frozenset(iconos.POR_CATEGORIA[c] for c in ('switch', 'punto de 
                                                              'vpn', 'waf'))
 
 
+# el tipo de categoría de los equipos de red (maquinas.models.TipoCategoria.RED)
+TIPO_DE_RED = 'red'
+
+
 def categoria_de_red(categoria):
-    """La categoría es de equipos de red: por el icono que llevan sus máquinas (el mismo en físicas y virtuales: un
-    firewall virtual también lo es)."""
-    return categoria is not None and iconos.de_categoria(categoria, 'fisica') in ICONOS_DE_RED
+    """La categoría es de equipos de red: por su tipo (Comunicaciones y seguridad) o por el icono que llevan sus
+    máquinas (el mismo en físicas y virtuales: un firewall virtual también lo es)."""
+    return categoria is not None and (categoria.tipo == TIPO_DE_RED
+                                      or iconos.de_categoria(categoria, 'fisica') in ICONOS_DE_RED)
 
 
 def es_de_red(maquina):

@@ -111,11 +111,11 @@ class EquipoDeRed(PruebaWeb):
         return CategoriaMaquina.objects.create(nombre=nombre, tipo='dispositivo', **extra)
 
     def test_por_el_icono_de_su_nombre(self):
-        for nombre in ('Switch', 'Router', 'Firewall', 'Punto de acceso wifi'):
+        for nombre in ('Switch', 'Router', 'Firewall', 'Punto de acceso wifi', 'WAF'):
             with self.subTest(nombre):
                 maquina = Maquina(nombre='x', categoria=CategoriaMaquina.objects.get(nombre=nombre))
                 self.assertTrue(es_de_red(maquina))
-        for nombre in ('VPN', 'WAF'):           # no las trae la instalación: con el icono que se les elige
+        for nombre in ('VPN',):                 # no la trae la instalación: con el icono que se le elige
             with self.subTest(nombre):
                 categoria = self.categoria(nombre, icono_propio=iconos.POR_CATEGORIA[nombre.lower()])
                 self.assertTrue(es_de_red(Maquina(nombre='x', categoria=categoria)))
@@ -126,9 +126,13 @@ class EquipoDeRed(PruebaWeb):
     def test_por_su_icono_propio(self):
         nucleo = self.categoria('Núcleo', icono_propio='ti-topology-star-3')
         self.assertTrue(es_de_red(Maquina(nombre='core01', categoria=nucleo)))
-        # el que lleva hoy: un «Switch» con el icono de una impresora no es de red
+        # el que lleva hoy: un «Switch» con el icono de una impresora sigue siendo de red por su tipo (Comunicaciones
+        # y seguridad); en Dispositivos, ya no
         switch = CategoriaMaquina.objects.get(nombre='Switch')
         switch.icono_propio = 'ti-printer'
+        switch.save()
+        self.assertTrue(es_de_red(Maquina(nombre='sw', categoria=switch)))
+        switch.tipo = 'dispositivo'
         switch.save()
         self.assertFalse(es_de_red(Maquina(nombre='sw', categoria=switch)))
         # también una virtual (un firewall virtual)

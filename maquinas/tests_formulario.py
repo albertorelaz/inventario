@@ -36,7 +36,7 @@ class Formulario(PruebaWeb):
         self.assertEqual({b['titulo']: b['tipo'] for b in bloques}['Equipo'], 'fisica')
 
     def test_la_categoria_solo_con_las_de_su_tipo(self):
-        self.assertEqual(categorias(MaquinaFormulario()), {'usuario', 'servidor', 'dispositivo'})
+        self.assertEqual(categorias(MaquinaFormulario()), {'usuario', 'servidor', 'red', 'dispositivo'})
         self.assertEqual(categorias(MaquinaFormulario(initial={'tipo_categoria': 'servidor'})), {'servidor'})
         # al editar, la de su categoría
         formulario = MaquinaFormulario(instance=self.d.pc)
@@ -47,6 +47,8 @@ class Formulario(PruebaWeb):
         self.assertEqual(categorias(r.context['form']), {'servidor'})
         r = self.abre(f'{NUEVA}?tipo_categoria=dispositivo')
         self.assertEqual(categorias(r.context['form']), {'dispositivo'})
+        r = self.abre(f'{NUEVA}?tipo_categoria=red')
+        self.assertEqual(categorias(r.context['form']), {'red'})
 
     def test_htmx_vuelve_a_llenar_la_categoria(self):
         formulario = MaquinaFormulario()
@@ -84,7 +86,7 @@ class Formulario(PruebaWeb):
 
     def test_guardar_desde_la_web(self):
         categoria = CategoriaMaquina.objects.get(nombre='Firewall')
-        r = self.client.post(NUEVA, {'tipo_categoria': 'dispositivo', 'categoria': categoria.pk,
+        r = self.client.post(NUEVA, {'tipo_categoria': 'red', 'categoria': categoria.pk,
                                      'nombre': 'fw-formulario', 'tipo': 'fisica', 'estado': 'activa'})
         self.assertEqual(r.status_code, 302, getattr(r, 'context', None) and r.context['form'].errors)
         self.assertEqual(Maquina.objects.get(nombre='fw-formulario').categoria, categoria)

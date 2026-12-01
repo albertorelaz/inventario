@@ -107,7 +107,7 @@ class FichaDeLaSede(ConArbol):
         self.assertEqual(portatil['url'], f'{lista}&categoria={d.categorias["Portátil"].pk}')
         # como en el menú: por tipo y nombre, y las de sin categoría al final, sin enlace
         tipos = [c['categoria'].tipo for c in que['categorias'] if c['categoria']]
-        self.assertEqual(tipos, sorted(tipos, key=('usuario', 'servidor', 'dispositivo').index))
+        self.assertEqual(tipos, sorted(tipos, key=('usuario', 'servidor', 'red', 'dispositivo').index))
         self.assertIsNone(que['categorias'][-1]['categoria'])
         self.assertIsNone(que['categorias'][-1]['url'])
         self.assertContains(r, 'Sin categoría')

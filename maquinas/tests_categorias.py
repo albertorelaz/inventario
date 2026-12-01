@@ -47,7 +47,7 @@ def errores(objeto):
 
 class SePresta(Cambios):
     def test_si_no_se_dice_la_de_su_tipo(self):
-        for tipo, esperado in (('usuario', True), ('servidor', False), ('dispositivo', False)):
+        for tipo, esperado in (('usuario', True), ('servidor', False), ('red', False), ('dispositivo', False)):
             with self.subTest(tipo):
                 c = CategoriaMaquina.objects.create(nombre=f'Nueva de {tipo}', tipo=tipo)
                 self.assertIs(CategoriaMaquina.objects.get(pk=c.pk).se_presta, esperado)
@@ -219,13 +219,17 @@ class Iconos(PruebaWeb):
 
     def test_una_fisica_sin_icono_el_de_su_tipo(self):
         for nombre, tipo, icono in (('Quiosco', 'usuario', 'ti-device-desktop'), ('Nodo', 'servidor', 'ti-server'),
-                                    ('Lector', 'dispositivo', 'ti-cpu')):
+                                    ('Balanceador', 'red', 'ti-network'), ('Lector', 'dispositivo', 'ti-cpu')):
             with self.subTest(nombre):
                 categoria = CategoriaMaquina.objects.create(nombre=nombre, tipo=tipo)
                 self.assertEqual(categoria.icono(), (icono, None))
-        # sin mirar el nombre: un «Router» sin icono es un dispositivo más (y no es de red)
+        # sin mirar el nombre: un «Router» sin icono, el de su tipo; en Comunicaciones y seguridad es de red por su
+        # tipo, y en Dispositivos es un dispositivo más (y no es de red)
         router = CategoriaMaquina.objects.get(nombre='Router')
         router.icono_propio = ''
+        router.save()
+        self.assertEqual((router.tipo, router.icono(), router.es_de_red), ('red', ('ti-network', None), True))
+        router.tipo = 'dispositivo'
         router.save()
         self.assertEqual(router.icono(), ('ti-cpu', None))
         self.assertFalse(router.es_de_red)

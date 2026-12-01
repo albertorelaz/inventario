@@ -176,7 +176,8 @@ class EsEnlace(ConRed):
         self.assertEqual(self.enlaces(self.core_47, self.planta_48), [False, False])
 
     def test_sin_equipos_de_red_ninguno(self):
-        CategoriaMaquina.objects.filter(nombre='Switch').update(icono_propio='ti-printer')
+        # un «Switch» en Dispositivos con el icono de una impresora (en Comunicaciones y seguridad sería de red)
+        CategoriaMaquina.objects.filter(nombre='Switch').update(icono_propio='ti-printer', tipo='dispositivo')
         Enlace.objects.create(equipo_a=self.core, puerto_a=self.core_48, equipo_b=self.planta, puerto_b=self.planta_48)
         self.assertEqual(self.enlaces(self.core_48, self.planta_48), [False, False])
 

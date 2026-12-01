@@ -3,9 +3,9 @@ El icono propio de cada máquina, periférico y clúster: el que sale en las lis
 el menú.
 
 - Máquinas: por su categoría: las físicas, el icono de su categoría o, si no tiene, el de su tipo (de usuario,
-  servidor o dispositivo); las virtuales, siempre el de máquina virtual (una caja). Las físicas con clúster (los
-  hipervisores), el logo de la plataforma de su clúster, si tiene logo. Las categorías que trae la instalación llevan
-  su icono puesto (los de POR_CATEGORIA, maquinas 0007).
+  servidor, comunicaciones y seguridad o dispositivo); las virtuales, siempre el de máquina virtual (una caja). Las
+  físicas con clúster (los hipervisores), el logo de la plataforma de su clúster, si tiene logo. Las categorías que
+  trae la instalación llevan su icono puesto (los de POR_CATEGORIA, maquinas 0007 y 0017).
 - Periféricos: por su tipo.
 - Sistema operativo: el logo de su marca, si se reconoce en el texto; los del catálogo que no son de una marca
   conocida, el de su familia.
@@ -23,7 +23,7 @@ VIRTUAL = 'ti-box'          # el de máquina virtual: todas las virtuales, sea c
 SERVIDOR = {'virtual': VIRTUAL, 'fisica': 'ti-server'}
 SIN_CATEGORIA = {'virtual': VIRTUAL, 'fisica': 'ti-device-unknown'}     # se ve que falta clasificarla
 # una categoría sin icono propio: el de su tipo
-POR_TIPO = {'usuario': 'ti-device-desktop', 'servidor': SERVIDOR, 'dispositivo': 'ti-cpu'}
+POR_TIPO = {'usuario': 'ti-device-desktop', 'servidor': SERVIDOR, 'red': 'ti-network', 'dispositivo': 'ti-cpu'}
 
 # los iconos iniciales: los de las categorías que trae la instalación (y los de la VPN, el WAF y el móvil), por su
 # nombre en minúsculas -> icono, o {física o virtual: icono}. Ya no se buscan por el nombre: la migración maquinas

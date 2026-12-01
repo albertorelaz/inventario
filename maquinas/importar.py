@@ -4,8 +4,11 @@ cosas propias:
 
 - Ya está en el inventario la que se llama igual sin mirar las mayúsculas ni las tildes: «portatil» es «Portátil»
   (como en la web, CategoriaMaquina.clean).
-- «Se presta» vacía es la de su tipo: Sí en las de usuario; No en las de servidor y dispositivo. Un «Sí» o un «No»
+- «Se presta» vacía es la de su tipo: Sí en las de usuario; No en las demás. Un «Sí» o un «No»
   escritos se respetan. En «Altas y cambios», la celda vacía de una que ya está no la cambia.
+- Un Excel de antes del tipo Comunicaciones y seguridad (maquinas 0017) trae «Dispositivo» en las categorías de red
+  (Switch, Router...): la que ya está en el inventario con el tipo Comunicaciones y seguridad se queda en él, con un
+  aviso, en vez de volver a Dispositivos. Para pasarla a Dispositivos, se cambia en la web.
 
 La de los clústeres también es la automática, con su «Perfil de acceso» por su nombre: los perfiles no van en el
 Excel, así que uno que no existe es un error en una hoja suelta y un aviso (y la celda no cuenta) en una importación
@@ -17,15 +20,28 @@ from importacion import valores as v
 from importacion.automaticas import ReglaFormulario
 from importacion.reglas import perfil_de_acceso
 
-from .models import CategoriaMaquina
+from .models import CategoriaMaquina, TipoCategoria
 
 
 class ReglaCategoriaMaquina(ReglaFormulario):
     def datos(self, l):
         datos, pendientes, crear = super().datos(l)
+        self._sigue_en_comunicaciones(l, datos)
         if 'se_presta' in self.columnas and v.vacio(l.fila.datos.get('se_presta')):
             datos['se_presta'] = 'on' if CategoriaMaquina.se_presta_de(datos.get('tipo')) else ''
         return datos, pendientes, crear
+
+    @staticmethod
+    def _sigue_en_comunicaciones(l, datos):
+        """«Dispositivo» en una que ya está en Comunicaciones y seguridad (un Excel de antes de ese tipo): se queda."""
+        if datos.get('tipo') != TipoCategoria.DISPOSITIVO:
+            return
+        nombre = v.texto(datos.get('nombre'))
+        if nombre and CategoriaMaquina.objects.filter(nombre__unaccent__iexact=nombre,
+                                                      tipo=TipoCategoria.RED).exists():
+            datos['tipo'] = TipoCategoria.RED.value
+            l.aviso(f'Tipo: «{nombre}» ya es de «{TipoCategoria.RED.label}» y se queda ahí (en los Excel de antes, '
+                    'los equipos de red eran «Dispositivo»). Para pasarla a Dispositivos, cámbiala en la web.')
 
     def ya_esta(self, formulario, pendientes):
         existente = super().ya_esta(formulario, pendientes)

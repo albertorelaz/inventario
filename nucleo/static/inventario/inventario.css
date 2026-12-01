@@ -18,6 +18,11 @@
 /* menú lateral: títulos de sección */
 .inv-lateral .inv-menu-titulo { list-style: none; font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; opacity: .5; padding: .7rem 1rem .2rem; }
 
+/* menú lateral: el título largo de una sección («Comunicaciones y seguridad») pasa a dos líneas en vez de meterse
+   debajo de la flecha y encoger su icono */
+.inv-lateral .navbar-nav .nav-link-title { white-space: normal; min-width: 0; line-height: 1.25; }
+.inv-lateral .navbar-nav .nav-link-icon { flex: none; }
+
 /* menú lateral compacto (en el ordenador; en el móvil se queda el de Tabler, más fácil de tocar): las opciones y las
    secciones a unos 2/3 de su alto (28px en vez de 40 las secciones; 25px en vez de 36 las opciones), para que quepan
    más en la pantalla. Solo el menú lateral: la barra de arriba y las pestañas no cambian */

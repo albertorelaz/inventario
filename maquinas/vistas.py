@@ -72,7 +72,7 @@ class MaquinaLista(Lista):
 
 class ConSeccion(ConAvisos):
     """El alta y la edición de una máquina: el tipo de las categorías que se ofrecen (la sección del menú:
-    MaquinaFormulario) sale de ?seccion= o ?tipo_categoria= (usuario, servidor o dispositivo) o, en el alta, de la
+    MaquinaFormulario) sale de ?seccion= o ?tipo_categoria= (usuario, servidor, red o dispositivo) o, en el alta, de la
     categoría con la que se abre (el «Añadir» de la lista de una categoría lleva ?categoria=<id>); ?todas=1, ninguno
     (todas, agrupadas). Sin nada de eso, el formulario lo saca de su categoría. Y al guardar, el aviso si el tipo no
     casa con la categoría."""

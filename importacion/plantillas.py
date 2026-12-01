@@ -689,8 +689,9 @@ SOFTWARE_INSTALADO = (
 PLANTILLAS = (
     # sus hojas de antes, una por categoría, salen del catálogo en cada petición (_de_las_categorias)
     Plantilla('maquinas', 'Máquinas', 'Todo el inventario', '', 'maquinas.Maquina',
-              'Todas las máquinas (de usuario, servidores y dispositivos), con su categoría en una columna. Cada fila '
-              'se reconoce por su ID y, si no lo lleva, por su nombre entre las que no están retiradas.', MAQUINAS,
+              'Todas las máquinas (de usuario, servidores, comunicaciones y seguridad y dispositivos), con su categoría '
+              'en una columna. Cada fila se reconoce por su ID y, si no lo lleva, por su nombre entre las que no están '
+              'retiradas.', MAQUINAS,
               antes=('Máquinas sin categoría',)),
     Plantilla('perifericos', 'Periféricos', 'Periféricos', 'Todos los periféricos', 'perifericos.Periferico',
               'Todos los periféricos (monitores, cámaras, micrófonos...), con su tipo, quién los tiene (la persona '

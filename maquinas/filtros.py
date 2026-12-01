@@ -45,7 +45,7 @@ class MaquinaFiltro(FiltroBase):
     # por defecto, sin las retiradas: con los años llenarían la lista; el enlace de la tarjeta «Relacionado» de otra
     # ficha las cuenta todas y abre la lista con «Todas» (Maquina.LISTA_COMPLETA)
     estado = df.ChoiceFilter(label='Estado', choices=ESTADOS, empty_label='Sin las retiradas', method='filtra_estado')
-    # el de su categoría: de usuario, servidor o dispositivo (se calcula)
+    # el de su categoría: de usuario, servidor, comunicaciones y seguridad o dispositivo (se calcula)
     tipo_categoria = df.ChoiceFilter(field_name='categoria__tipo', label='Tipo', choices=TipoCategoria.choices,
                                      empty_label='Todos')
     # la sede calculada (Maquina.objects.con_sede()): la suya o, si está vacía, la de su ubicación, la de su anfitrión

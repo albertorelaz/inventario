@@ -217,11 +217,15 @@ class SistemaOperativo(Base):
 class TipoCategoria(models.TextChoices):
     USUARIO = 'usuario', 'De usuario'
     SERVIDOR = 'servidor', 'Servidor'
+    # los equipos de red y de seguridad: switches, routers, firewalls, puntos de acceso wifi, WAF... (son equipos de
+    # red: conexiones/equipos.py)
+    RED = 'red', 'Comunicaciones y seguridad'
     DISPOSITIVO = 'dispositivo', 'Dispositivo'
 
 
-# tipo de categoría -> sección del menú en la que salen sus categorías
-SECCIONES = {'usuario': 'Máquinas de usuario', 'servidor': 'Servidores', 'dispositivo': 'Dispositivos'}
+# tipo de categoría -> sección del menú en la que salen sus categorías, en el orden del menú
+SECCIONES = {'usuario': 'Máquinas de usuario', 'servidor': 'Servidores', 'red': 'Comunicaciones y seguridad',
+             'dispositivo': 'Dispositivos'}
 # lo que no cabe en el nombre de una hoja de Excel (la plantilla de cada categoría lo quita de su hoja)
 NO_VALE_EN_EXCEL = re.compile(r'[\[\]:*?/\\]')
 
@@ -236,7 +240,8 @@ class CategoriaMaquina(Base):
                               help_text='Sale en el menú, en singular (Portátil, Switch...). No se repite, aunque '
                                         'cambien las mayúsculas o las tildes.')
     tipo = models.CharField('tipo', max_length=12, choices=TipoCategoria.choices,
-                            help_text='La sección del menú: de usuario, servidores o dispositivos.')
+                            help_text='La sección del menú: de usuario, servidores, comunicaciones y seguridad o '
+                                      'dispositivos.')
     icono_propio = models.CharField('icono', max_length=40, blank=True,
                                     help_text='El de sus máquinas físicas, de Tabler Icons (por ejemplo '
                                               'ti-device-laptop). Vacío: el de su tipo; las virtuales llevan el de '
@@ -244,13 +249,14 @@ class CategoriaMaquina(Base):
     descripcion = models.CharField('descripción', max_length=200, blank=True)
     se_presta = models.BooleanField('se presta', null=True, blank=True,
                                     help_text='Sus máquinas se pueden prestar. Si no se dice, el de su tipo: Sí en las '
-                                              'de usuario; No en las de servidor y dispositivo.')
+                                              'de usuario; No en las demás (servidores, comunicaciones y seguridad y '
+                                              'dispositivos).')
 
     URL = 'categorias'
     ICONO = 'ti-category'
     CLAVE_NATURAL = ('nombre',)     # importar: la restricción única es sin mayúsculas (por expresión)
     # al importar, «Se presta» vacía (ReglaCategoriaMaquina, maquinas/importar.py)
-    VACIAS = {'se_presta': 'la de su tipo (Sí en las de usuario; No en las de servidor y dispositivo)'}
+    VACIAS = {'se_presta': 'la de su tipo (Sí en las de usuario; No en las demás)'}
 
     class Meta:
         ordering = ['nombre']
@@ -265,7 +271,8 @@ class CategoriaMaquina(Base):
 
     @staticmethod
     def se_presta_de(tipo):
-        """Lo que vale «Se presta» si no se dice: Sí en las de usuario; No en las de servidor y dispositivo."""
+        """Lo que vale «Se presta» si no se dice: Sí en las de usuario; No en las demás (servidores, comunicaciones y
+        seguridad y dispositivos)."""
         return tipo == TipoCategoria.USUARIO
 
     def save(self, *args, **kwargs):
@@ -303,7 +310,8 @@ class CategoriaMaquina(Base):
 
     @property
     def es_de_red(self):
-        """Sus máquinas son equipos de red: por su icono. Se define en un solo sitio, conexiones/equipos.py."""
+        """Sus máquinas son equipos de red: las de tipo Comunicaciones y seguridad y, de cualquier tipo, por su icono. Se
+        define en un solo sitio, conexiones/equipos.py."""
         from conexiones.equipos import categoria_de_red
         return categoria_de_red(self)
 
@@ -701,7 +709,7 @@ class Maquina(Base):
 
     @property
     def tipo_categoria(self):
-        """De usuario, servidor o dispositivo: el tipo de su categoría (se calcula)."""
+        """De usuario, servidor, comunicaciones y seguridad o dispositivo: el tipo de su categoría (se calcula)."""
         return self.categoria.tipo if self.categoria_id else ''
 
     def texto_tipo_categoria(self):

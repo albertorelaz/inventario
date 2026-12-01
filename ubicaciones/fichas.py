@@ -25,8 +25,9 @@ MAX_ARBOL = 200
 # la ruta partida en sus niveles: ordenar por ella deja cada ubicación justo debajo de la que la contiene («Planta 1 /
 # Aula 2» antes que «Planta 1 - Norte», que con la ruta como texto iría en medio)
 NIVELES = Func(F('ruta'), Value(SEPARA_NIVELES), function='string_to_array', output_field=ArrayField(TextField()))
-# el orden de las categorías: el del menú (de usuario, servidores, dispositivos) y, dentro, por su nombre
-ORDEN_TIPOS = ('usuario', 'servidor', 'dispositivo')
+# el orden de las categorías: el del menú (de usuario, servidores, comunicaciones y seguridad, dispositivos) y, dentro,
+# por su nombre
+ORDEN_TIPOS = ('usuario', 'servidor', 'red', 'dispositivo')
 
 
 def partes(peticion):
