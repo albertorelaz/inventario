@@ -26,7 +26,7 @@ MODELOS = ('ubicaciones.Sede', 'ubicaciones.Ubicacion', 'nucleo.Etiqueta', 'red.
            'maquinas.Maquina', 'maquinas.MAC', 'perifericos.Periferico', 'aplicaciones.Aplicacion',
            'licencias.Licencia', 'certificados.Certificado')
 # las categorías que usa, de las que trae la instalación (se pueden cambiar de nombre)
-CATEGORIAS = ('Hipervisor', 'Servidor', 'Switch', 'Firewall', 'Punto de acceso wifi', 'Impresora', 'Portátil',
+CATEGORIAS = ('Hipervisor', 'Servidor', 'Switch', 'Firewall', 'Punto de acceso wifi', 'WAF', 'Impresora', 'Portátil',
               'Sobremesa')
 
 
@@ -212,10 +212,11 @@ class Ejemplo:
                                         estado='apagada' if nombre == 'srv-pruebas' else 'activa')
             self.ip(vm, self.servidores, visto=nombre != 'srv-pruebas')
             self.vms[nombre] = vm
-        # red: switches, cortafuegos y wifi
+        # comunicaciones y seguridad: switches, cortafuegos (también el de las aplicaciones web) y wifi
         for nombre, categoria, modelo, ubicacion in [
                 ('sw-core', 'Switch', 'switch', self.rack), ('sw-planta1', 'Switch', 'switch', self.plantas[0]),
                 ('sw-planta2', 'Switch', 'switch', self.plantas[1]), ('fw01', 'Firewall', None, self.rack),
+                ('waf01', 'WAF', None, self.rack),
                 ('ap-planta1', 'Punto de acceso wifi', 'ap', self.plantas[0]),
                 ('ap-planta2', 'Punto de acceso wifi', 'ap', self.plantas[1])]:
             m = Maquina.objects.create(nombre=nombre, categoria=cat[categoria], sede=self.central, ubicacion=ubicacion,

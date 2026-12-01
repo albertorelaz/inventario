@@ -662,7 +662,7 @@ class DatosDeEjemplo(TestCase):
     def test_carga_una_organizacion_inventada_solo_en_una_base_vacia(self):
         from django.core.management import CommandError, call_command
         call_command('datos_de_ejemplo', stdout=io.StringIO())
-        self.assertEqual((Maquina.objects.count(), Contacto.objects.count(), Aplicacion.objects.count()), (44, 22, 6))
+        self.assertEqual((Maquina.objects.count(), Contacto.objects.count(), Aplicacion.objects.count()), (45, 22, 6))
         self.assertEqual(Ajustes.actuales().nombre, 'Organización de Ejemplo')
         self.assertFalse(DireccionIP.objects.exclude(mac_vista__isnull=True).exclude(mac_vista__startswith='02:')
                          .exclude(mac_vista__startswith='00:00:5e:00:53:').exists())    # las de la cola: documentación

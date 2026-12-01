@@ -947,8 +947,9 @@ class ConLosDatosDeEjemplo(TestCase):
 
     def test_sw_norte_entre_los_equipos_de_red_sin_enlaces(self):
         r, html = self.pagina()
+        # y el WAF de los datos de ejemplo, que no tiene enlaces
         self.assertEqual([(m['nombre'], m['sede'], m['puertos']) for m in r.context['sin_enlaces']],
-                         [('sw-norte', 'Oficina norte', 3)])
+                         [('sw-norte', 'Oficina norte', 3), ('waf01', 'Sede central', 0)])
         self.assertIn(Maquina.objects.get(nombre='sw-norte').get_absolute_url(), html.split('id="sin-enlaces"', 1)[1])
 
     def test_la_pestana_diagrama_de_la_ficha(self):
