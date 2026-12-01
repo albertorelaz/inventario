@@ -11,7 +11,7 @@ from .models import AsignacionLicencia, Licencia
 
 
 class LicenciaFiltro(FiltroBase):
-    BUSCAR_EN = ('producto', 'proveedor__nombre', 'contrato', 'comentarios')
+    BUSCAR_EN = ('producto', 'proveedor__nombre', 'fabricante__nombre', 'contrato', 'comentarios')
     # los del «Relacionado» de una persona, un proveedor, un departamento o una aplicación
     OCULTOS = {'responsable': Contacto, 'proveedor': Proveedor, 'departamento': GrupoContactos,
                'para_la_aplicacion': Aplicacion}

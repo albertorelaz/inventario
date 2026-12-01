@@ -53,7 +53,7 @@ def por_garantia(queryset, valor, campo='fin_garantia'):
 class PerifericoFiltro(FiltroBase):
     BUSCAR_EN = ('num_inventario', 'num_serie', 'modelo__nombre', 'modelo__fabricante__nombre', 'tipo__nombre',
                  'tipo__nombre_plural', 'responsable__nombre', 'responsable__login', 'responsable__codigo',
-                 'responsable__correo', 'comentarios')
+                 'responsable__correo', 'comentarios', 'proveedor__nombre', 'conectado_a__nombre')
     # los del «Relacionado» de una persona, una máquina, una ubicación y un modelo (el de un grupo y el de un
     # proveedor van en su desplegable)
     OCULTOS = {'responsable': Contacto, 'conectado_a': Maquina, 'ubicacion': Ubicacion, 'modelo': Modelo}

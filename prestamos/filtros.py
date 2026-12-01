@@ -13,7 +13,7 @@ from nucleo.models import Proveedor
 from perifericos.models import Periferico
 from personas.models import Contacto
 
-from .lineas import condicion_cifras
+from .lineas import cifras_buscadas, condicion_cifras
 from .models import EstadoLinea, LineaMovil, Prestamo
 
 ESTADOS = [('por_devolver', 'Por devolver (en curso o vencido)'), ('en_curso', 'En curso'), ('vencido', 'Vencido'),
@@ -91,17 +91,14 @@ class LineaMovilFiltro(FiltroBase):
         # sin nada en la dirección, también sin las de baja: un filtro sin datos no filtra nada (como ContactoFiltro)
         super().__init__(data if data is not None else QueryDict(), *args, **kwargs)
 
-    def buscar(self, queryset, nombre, valor):
+    def palabras(self, valor):
+        # un número de teléfono o un ICCID con espacios se busca entero
+        return [valor] if cifras_buscadas(valor) is not None else super().palabras(valor)
+
+    def busca_palabra(self, palabra):
         """Lo de BUSCAR_EN y, si parece un número de teléfono o un ICCID (con espacios, guiones o con «+» o «00»
         delante), por sus cifras en el número y en el ICCID: se guardan sin espacios."""
-        valor = (valor or '').strip()
-        if not valor:
-            return queryset
-        condicion = condicion_cifras(valor)
-        for campo in self.BUSCAR_EN:
-            condicion |= Q(**{f'{campo}__unaccent__icontains': valor})
-        # lo de otras tablas es de una sola fila (la persona, el dispositivo): no repite líneas
-        return queryset.filter(condicion)
+        return condicion_cifras(palabra) | super().busca_palabra(palabra)
 
     def por_estado(self, queryset, nombre, valor):
         if valor == 'todas':

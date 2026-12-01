@@ -38,20 +38,23 @@ class EquipoDescubiertoFiltro(FiltroBase):
         model = EquipoDescubierto
         fields = ['q', 'estado', 'fuente', 'segmento', 'visto_por', 'maquina', 'ip']
 
-    def buscar(self, queryset, nombre, valor):
+    def palabras(self, valor):
+        # una MAC escrita con espacios («aa bb cc») se busca entera
+        return [valor] if re.fullmatch(r'[0-9a-fA-F:.\-\s]+', valor) else super().palabras(valor)
+
+    def busca_palabra(self, palabra):
         """Por lo detectado, por la MAC (escrita de cualquier forma) o por el principio de su IP."""
-        valor = (valor or '').strip()
-        if not valor:
-            return queryset
         condicion = Q()
         for campo in DETECTADOS:
-            condicion |= Q(**{f'{campo}__unaccent__icontains': valor})
-        condicion |= Q(texto_ip__startswith=valor)
-        if re.fullmatch(r'[0-9a-fA-F:.\-\s]+', valor):
-            condicion |= Q(texto_mac__contains=RE_NO_HEX.sub('', valor.lower()))
-        return (queryset.annotate(texto_ip=Func(F('ip__direccion'), function='host', output_field=CharField()),
-                                  texto_mac=Replace(Cast('mac', CharField()), Value(':'), Value('')))
-                .filter(condicion))
+            condicion |= Q(**{f'{campo}__unaccent__icontains': palabra})
+        condicion |= Q(texto_ip__startswith=palabra)
+        if re.fullmatch(r'[0-9a-fA-F:.\-\s]+', palabra):
+            condicion |= Q(texto_mac__contains=RE_NO_HEX.sub('', palabra.lower()))
+        return condicion
+
+    def prepara_busqueda(self, queryset):
+        return queryset.annotate(texto_ip=Func(F('ip__direccion'), function='host', output_field=CharField()),
+                                 texto_mac=Replace(Cast('mac', CharField()), Value(':'), Value('')))
 
     def filtra_segmento(self, queryset, nombre, segmento):
         if not segmento:

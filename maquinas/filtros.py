@@ -3,7 +3,7 @@ import re
 import django_filters as df
 from django import forms
 from django.http import QueryDict
-from django.db.models import CharField, Q, Value
+from django.db.models import CharField, Exists, F, Func, OuterRef, Q, Value
 from django.db.models.functions import Cast, Replace
 
 from aplicaciones.models import Software
@@ -18,14 +18,35 @@ from ubicaciones.models import Sede
 from .models import (MAC, Acceso, CategoriaMaquina, Cluster, EstadoMaquina, Fabricante, Garantia, Maquina, Modelo,
                      SistemaOperativo, TipoCategoria, TipoMaquina, filtra_garantia)
 
+# un trozo de MAC escrito de cualquier forma: «02:00:5e», «02-00-5E», «0200.5e01»
+RE_TROZO_MAC = r'[0-9a-fA-F:.\-\s]+'
+# un trozo de IP, por el principio: cifras con algún punto («10.0.1») o una IPv6 (con «:»)
+RE_TROZO_IP = re.compile(r'[0-9.]*\.[0-9.]*|[0-9a-fA-F:]*:[0-9a-fA-F:]*')
+# al buscar una máquina por un trozo de su MAC, al menos estas cifras y con un separador o, sin él, MIN_CIFRAS_MAC_SOLAS:
+# si no, una palabra corta («100», «2024», «cafe») encontraría las máquinas con eso en cualquier sitio de su MAC
+MIN_CIFRAS_MAC, MIN_CIFRAS_MAC_SOLAS = 4, 6
+
+
+def trozo_de_mac_buscado(palabra):
+    """Las cifras de la MAC que se busca con esta palabra, o None si no lo parece (ver MIN_CIFRAS_MAC)."""
+    if not re.fullmatch(RE_TROZO_MAC, palabra):
+        return None
+    cifras = RE_NO_HEX.sub('', palabra.lower())
+    separada = any(s in palabra for s in ':-.')
+    return cifras if len(cifras) >= (MIN_CIFRAS_MAC if separada else MIN_CIFRAS_MAC_SOLAS) else None
+
+
 # el filtro Estado de la lista de máquinas: vacío, sin las retiradas; «Todas», también ellas
 ESTADOS = (*EstadoMaquina.choices, ('todas', 'Todas'))
 
 
 class MaquinaFiltro(FiltroBase):
+    # también su modelo, su fabricante, su categoría y su proveedor (una fila de cada uno: no repiten máquinas); sus IPs
+    # y sus MACs, en busca_palabra
     BUSCAR_EN = ('nombre', 'descripcion', 'num_serie', 'num_inventario', 'imei', 'imei_2', 'usuario_admin',
                  'sistema_operativo__nombre', 'responsable__login', 'responsable__codigo', 'responsable__correo',
-                 'responsable__nombre')
+                 'responsable__nombre', 'modelo__nombre', 'modelo__part_number', 'modelo__fabricante__nombre',
+                 'categoria__nombre', 'proveedor__nombre')
     # por un objeto concreto, sin desplegable (los enlaces de otras fichas: «Relacionado», la pestaña de la persona)
     OCULTOS = {'host': Maquina, 'modelo': Modelo, 'responsable': Contacto, 'software': Software,
                'perfil_de_acceso': PerfilAcceso}
@@ -97,6 +118,21 @@ class MaquinaFiltro(FiltroBase):
             queryset = queryset.exclude(Maquina.RETIRADOS)
         return super().filter_queryset(queryset)
 
+    def busca_palabra(self, palabra):
+        """Lo de BUSCAR_EN, sus IPs (por el principio: «10.0.1») y sus MACs (un trozo, escrito como sea). Las IPs y
+        las MACs, con Exists: una máquina con varias no sale repetida y no hace falta distinct()."""
+        condicion = super().busca_palabra(palabra)
+        if RE_TROZO_IP.fullmatch(palabra):
+            ips = (DireccionIP.objects.annotate(texto_ip=Func(F('direccion'), function='host', output_field=CharField()))
+                   .filter(maquina=OuterRef('pk'), texto_ip__startswith=palabra))
+            condicion |= Exists(ips)
+        cifras = trozo_de_mac_buscado(palabra)
+        if cifras:
+            macs = (MAC.objects.annotate(texto_mac=Replace(Cast('direccion', CharField()), Value(':'), Value('')))
+                    .filter(maquina=OuterRef('pk'), texto_mac__contains=cifras))
+            condicion |= Exists(macs)
+        return condicion
+
     def filtra_estado(self, queryset, nombre, valor):
         return queryset if valor == 'todas' else queryset.filter(estado=valor)
 
@@ -118,15 +154,18 @@ class MACFiltro(FiltroBase):
         model = MAC
         fields = ['q', 'sin_maquina', 'maquina']
 
-    def buscar(self, queryset, nombre, valor):
-        valor = (valor or '').strip()
-        if not valor:
-            return queryset
-        condicion = Q(descripcion__unaccent__icontains=valor) | Q(maquina__nombre__unaccent__icontains=valor)
-        if re.fullmatch(r'[0-9a-fA-F:.\-\s]+', valor):
-            condicion |= Q(texto__contains=RE_NO_HEX.sub('', valor.lower()))
-        return (queryset.annotate(texto=Replace(Cast('direccion', CharField()), Value(':'), Value('')))
-                .filter(condicion))
+    def palabras(self, valor):
+        # una MAC escrita con espacios («aa bb cc») se busca entera
+        return [valor] if re.fullmatch(RE_TROZO_MAC, valor) else super().palabras(valor)
+
+    def busca_palabra(self, palabra):
+        condicion = Q(descripcion__unaccent__icontains=palabra) | Q(maquina__nombre__unaccent__icontains=palabra)
+        if re.fullmatch(RE_TROZO_MAC, palabra):
+            condicion |= Q(texto__contains=RE_NO_HEX.sub('', palabra.lower()))
+        return condicion
+
+    def prepara_busqueda(self, queryset):
+        return queryset.annotate(texto=Replace(Cast('direccion', CharField()), Value(':'), Value('')))
 
 
 class ClusterFiltro(FiltroBase):

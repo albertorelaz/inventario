@@ -12,7 +12,7 @@ ACTIVO = (('si', 'Sí'), ('no', 'No'), ('todas', 'Todas'))
 
 
 class ContactoFiltro(FiltroBase):
-    BUSCAR_EN = ('nombre', 'login', 'codigo', 'correo', 'cargo', 'descripcion')
+    BUSCAR_EN = ('nombre', 'login', 'codigo', 'correo', 'cargo', 'descripcion', 'empresa__nombre')
     # las de un proveedor (su tarjeta «Relacionado» y la de «Contactos») y las que se sientan en una ubicación
     OCULTOS = {'empresa': Proveedor, 'ubicacion': Ubicacion}
     INICIALES = ('sede', 'tipo', 'empresa', 'ubicacion')

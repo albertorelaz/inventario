@@ -75,17 +75,21 @@ class MacVistaFiltro(FiltroBase):
         model = MacVista
         fields = ['q', 'mac', 'vlan', 'origen', 'sin_puerto', 'switch', 'puerto', 'maquina']
 
-    def buscar(self, queryset, nombre, valor):
-        valor = (valor or '').strip()
-        if not valor:
-            return queryset
-        de_maquinas = MAC.objects.filter(maquina__nombre__unaccent__icontains=valor).values('direccion')
-        condicion = (Q(switch__nombre__unaccent__icontains=valor) | Q(puerto__puerto__icontains=valor)
-                     | Q(comentarios__unaccent__icontains=valor) | Q(mac__in=de_maquinas))
-        trozo = trozo_de_mac(valor)
+    def palabras(self, valor):
+        # una MAC escrita con espacios («aa bb cc») se busca entera
+        return [valor] if trozo_de_mac(valor) else super().palabras(valor)
+
+    def busca_palabra(self, palabra):
+        de_maquinas = MAC.objects.filter(maquina__nombre__unaccent__icontains=palabra).values('direccion')
+        condicion = (Q(switch__nombre__unaccent__icontains=palabra) | Q(puerto__puerto__icontains=palabra)
+                     | Q(comentarios__unaccent__icontains=palabra) | Q(mac__in=de_maquinas))
+        trozo = trozo_de_mac(palabra)
         if trozo:
             condicion |= Q(texto_mac__contains=trozo)
-        return con_mac_en_texto(queryset).filter(condicion)
+        return condicion
+
+    def prepara_busqueda(self, queryset):
+        return con_mac_en_texto(queryset)
 
     def filtra_mac(self, queryset, nombre, valor):
         if not (valor or '').strip():

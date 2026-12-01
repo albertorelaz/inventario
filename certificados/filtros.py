@@ -34,18 +34,14 @@ class CertificadoFiltro(FiltroBase):
         fields = ['q', 'situacion', 'tipo', 'renovacion', 'origen', 'proveedor', 'etiquetas', 'responsable', 'maquinas',
                   'aplicaciones', 'sustituye_a']
 
-    def buscar(self, queryset, nombre, valor):
-        # también en los otros nombres (SAN), que son una lista
-        valor = (valor or '').strip()
-        if not valor:
-            return queryset
-        queryset = queryset.annotate(sans=Func(F('otros_nombres'), Value(' '), function='array_to_string',
-                                               output_field=CharField()))
-        condicion = Q(sans__icontains=valor)
-        for campo in self.BUSCAR_EN:
-            condicion |= Q(**{f'{campo}__unaccent__icontains': valor})
-        # el nº de serie y la huella, escritos con «:», espacios o guiones o sin ellos (se guardan sin separadores)
-        return queryset.filter(condicion | Certificado.por_serie_o_huella(valor))
+    def busca_palabra(self, palabra):
+        # también en los otros nombres (SAN), que son una lista; el nº de serie y la huella, escritos con «:»,
+        # espacios o guiones o sin ellos (se guardan sin separadores; con espacios, el texto entero también se busca)
+        return Q(sans__icontains=palabra) | super().busca_palabra(palabra) | Certificado.por_serie_o_huella(palabra)
+
+    def prepara_busqueda(self, queryset):
+        return queryset.annotate(sans=Func(F('otros_nombres'), Value(' '), function='array_to_string',
+                                           output_field=CharField()))
 
     def por_situacion(self, queryset, nombre, valor):
         return filtra_situacion(queryset, valor, Certificado.CAMPO_BAJA)

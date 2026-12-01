@@ -77,14 +77,56 @@ class FiltroBase(df.FilterSet):
             self.filters[c.nombre_campo] = filtro
 
     def buscar(self, queryset, nombre, valor):
+        """
+        Cada palabra tiene que estar en alguno de sus campos, en cualquier orden: «forti 100» encuentra el FortiGate
+        100F aunque «forti» esté en el modelo y «100» en el nombre. También vale el texto entero tal cual (lo que se
+        busca de una vez: un teléfono o una MAC con espacios).
+        Cada lista dice qué es una palabra que se encuentra en `busca_palabra` (por defecto, que esté en uno de los
+        campos de BUSCAR_EN) y lo que eso necesita calculado en `prepara_busqueda`.
+        """
         valor = (valor or '').strip()
         if not valor:
             return queryset
+        palabras = self.palabras(valor)
+        condicion = Q()
+        for palabra in palabras:
+            condicion &= self.busca_palabra(palabra)
+        if len(palabras) > 1:
+            condicion |= self.busca_palabra(valor)
+        queryset = self.prepara_busqueda(queryset).filter(condicion)
+        # buscar en una tabla de la que cuelgan varias filas (los despliegues de una aplicación) las repetiría
+        return queryset.distinct() if self.busqueda_repite_filas() else queryset
+
+    def palabras(self, valor):
+        """Las palabras que se buscan cada una por su lado (una lista que lo busca de una vez lo devuelve entero: un
+        teléfono con espacios no son varias palabras)."""
+        return valor.split()
+
+    def busca_palabra(self, palabra):
+        """Lo que tiene que cumplir una fila para que se encuentre esta palabra (o el texto entero)."""
         condicion = Q()
         for campo in self.BUSCAR_EN:
-            condicion |= Q(**{f'{campo}__unaccent__icontains': valor})
-        # buscar en tablas relacionadas puede repetir filas
-        return queryset.filter(condicion).distinct() if any('__' in c for c in self.BUSCAR_EN) else queryset.filter(condicion)
+            condicion |= Q(**{f'{campo}__unaccent__icontains': palabra})
+        return condicion
+
+    def prepara_busqueda(self, queryset):
+        """Lo que necesita calculado `busca_palabra` (la IP o la MAC como texto...)."""
+        return queryset
+
+    def busqueda_repite_filas(self):
+        """Si algún campo de BUSCAR_EN va por una tabla de la que cuelgan varias filas de cada una de estas (las
+        de una clave ajena hacia aquí o las de una relación de muchos a muchos): con eso, una fila saldría repetida.
+        Por una clave ajena de aquí (el modelo de la máquina, su fabricante) no se repite nada."""
+        for ruta in self.BUSCAR_EN:
+            modelo = self._meta.model
+            for parte in ruta.split('__')[:-1]:
+                if modelo is None:          # dentro de un campo (una clave de un JSON)
+                    break
+                campo = modelo._meta.get_field(parte)
+                if campo.many_to_many or campo.one_to_many:
+                    return True
+                modelo = campo.related_model
+        return False
 
     # los que fija la página y no se pueden quitar (el segmento en su pestaña de IPs, nucleo.vistas.PestanaLista)
     fijos = frozenset()

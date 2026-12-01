@@ -14,12 +14,11 @@ from .models import VRF, DireccionIP, PuertoAbierto, Rango, Segmento, actividade
 class SegmentoFiltro(FiltroBase):
     escanear = si_no('Escanear')
 
-    def buscar(self, queryset, nombre, valor):
-        valor = (valor or '').strip()
-        if not valor:
-            return queryset
-        return (queryset.annotate(texto=Cast('red', CharField()))
-                .filter(Q(texto__startswith=valor) | Q(descripcion__unaccent__icontains=valor)))
+    def busca_palabra(self, palabra):
+        return Q(texto__startswith=palabra) | Q(descripcion__unaccent__icontains=palabra)
+
+    def prepara_busqueda(self, queryset):
+        return queryset.annotate(texto=Cast('red', CharField()))
 
     class Meta:
         model = Segmento
@@ -48,13 +47,14 @@ class DireccionIPFiltro(FiltroBase):
         filtro.extra['choices'] = [(k, f'{v[0]} {v[2]}') for k, v in actividades(self.plazos).items()]
         filtro.__dict__.pop('_field', None)         # si ya se hubiera creado su campo, con las opciones de antes
 
-    def buscar(self, queryset, nombre, valor):
-        valor = (valor or '').strip()
-        if not valor:
-            return queryset
-        return (queryset.annotate(texto=Func(F('direccion'), function='host', output_field=CharField()))
-                .filter(Q(texto__startswith=valor) | Q(nombre_dns__unaccent__icontains=valor)
-                        | Q(descripcion__unaccent__icontains=valor) | Q(reserva_nombre__unaccent__icontains=valor)))
+    def busca_palabra(self, palabra):
+        # también por el nombre de su máquina (una sola por IP: no repite filas)
+        return (Q(texto__startswith=palabra) | Q(nombre_dns__unaccent__icontains=palabra)
+                | Q(descripcion__unaccent__icontains=palabra) | Q(reserva_nombre__unaccent__icontains=palabra)
+                | Q(maquina__nombre__unaccent__icontains=palabra))
+
+    def prepara_busqueda(self, queryset):
+        return queryset.annotate(texto=Func(F('direccion'), function='host', output_field=CharField()))
 
     def filtra_segmento(self, queryset, nombre, segmento):
         if not segmento:
