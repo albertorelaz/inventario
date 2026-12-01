@@ -42,9 +42,9 @@ código.
   exportar](importar-y-exportar.md)). Lo que lee el SNMP se borra solo si no se ve en 30 días: un puerto que el SNMP
   ha visto (también uno apuntado a mano o por plantilla en el que ha visto MACs), como si se borrara a mano (su enlace
   se queda sin él y sus MACs vistas, sin puerto); un enlace, solo si es de LLDP/CDP. Un puerto que el SNMP no ha visto
-  nunca y un enlace apuntado a mano o por plantilla no se borran solos. Con los enlaces se dibuja el [diagrama de la
-  red](diagrama-de-red.md) (Conexiones → Diagrama de la red), y la ficha de cada máquina con algún enlace lleva la
-  pestaña «Diagrama».
+  nunca y un enlace apuntado a mano o por plantilla no se borran solos. Con los enlaces se dibujan el [mapa de
+  red](mapa-de-red.md) (Conexiones → Mapa de red, de cerca) y la [vista de cables](diagrama-de-red.md) (Conexiones →
+  Vista de cables), y la ficha de cada máquina con algún enlace lleva la pestaña «Cables».
 - **Puede tener campos personalizados propios**: «Modelo de tóner», solo en las impresoras. Ver
   [Campos personalizados](campos-personalizados.md).
 

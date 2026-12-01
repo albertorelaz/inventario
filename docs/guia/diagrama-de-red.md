@@ -1,8 +1,11 @@
-# Diagrama de la red
+# Vista de cables
 
-En **Conexiones → Diagrama de la red** se ve la red física: cada equipo, los cables que lo unen a los demás, con la
+En **Conexiones → Vista de cables** se ve la red física: cada equipo, los cables que lo unen a los demás, con la
 velocidad de cada uno, y dónde está cada cosa (agrupado por su ubicación). Cada equipo, cada puerto y cada cable
 enlazan a su ficha. Lo abre quien puede ver los enlaces (los dos grupos).
+
+Para ver la red de un vistazo (las ubicaciones con todo lo que tienen, los segmentos y cómo se unen, con más detalle
+al acercarse), el [mapa de red](mapa-de-red.md): Conexiones → Mapa de red, o el botón de arriba a la derecha.
 
 ## De dónde sale
 
@@ -70,7 +73,7 @@ sale sin él.
 - **Segmento**: las máquinas con alguna IP en él (en su VRF, también en sus subsegmentos) y, si tiene VLAN, las que
   tienen un puerto en esa VLAN, de acceso o permitida en un troncal. Si el segmento tiene sede, solo las de esa sede.
 - **Alrededor de una máquina**: ella y lo que está a 1, 2, 3 o 4 cables de ella (2, si no se dice). Se abre desde la
-  pestaña **«Diagrama»** de la ficha de cada máquina con algún enlace; ella va arriba y marcada.
+  pestaña **«Cables»** de la ficha de cada máquina con algún enlace; ella va arriba y marcada.
 - **Con las retiradas**: las máquinas retiradas no salen (arriba se dice cuántos enlaces quedan sin dibujar por
   ellas); con la casilla, salen, y su title lo dice.
 

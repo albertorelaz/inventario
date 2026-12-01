@@ -41,7 +41,10 @@ MACs y dominios de mentira.
   qué se puede prestar, los estados, «Devolver», quién lo entregó y la pestaña en las fichas.
 - [Líneas móviles](lineas-moviles.md). El número y la SIM de cada móvil o router: el formato internacional, los
   estados y la fecha de baja, quién la usa, el coste, el fin de permanencia y dónde se ven.
-- [Diagrama de la red](diagrama-de-red.md). Los equipos y sus cables, con su velocidad y agrupados por ubicación:
+- [Mapa de red](mapa-de-red.md). Las ubicaciones con todo lo que tienen dentro, los segmentos y cómo se unen, en
+  tres niveles al acercarse (de lejos, el resumen de cada ubicación; muy cerca, cada máquina virtual y los cables),
+  qué es nivel 3 y nivel 2 y cómo se quita una ubicación del mapa.
+- [Vista de cables](diagrama-de-red.md). Los equipos y sus cables, con su velocidad y agrupados por ubicación:
   el uplink lento en rojo, los filtros por sede, segmento y alrededor de una máquina, y cómo moverse con cientos de
   equipos.
 - [Historial y registro de cambios](historial.md). Quién cambió qué, cuándo y por qué, venga de la web, del
@@ -69,7 +72,7 @@ MACs y dominios de mentira.
 | En el menú | Qué hay |
 |---|---|
 | IPs | Segmentos (con sus IPs, su ocupación y sus avisos), conflictos de IP, puertos abiertos y avisos del escáner (desde ahí, «Lecturas SNMP»: cómo va la lectura SNMP de cada equipo) |
-| Conexiones | Los puertos de red de cada equipo (switch, router, firewall...), las MACs que ve cada switch en sus puertos y los enlaces (cables) entre equipos, y el diagrama físico de la red con sus velocidades |
+| Conexiones | Los puertos de red de cada equipo (switch, router, firewall...), las MACs que ve cada switch en sus puertos y los enlaces (cables) entre equipos; el [mapa de red](mapa-de-red.md) (las ubicaciones con lo que tienen, los segmentos y cómo se unen, con más detalle al acercarse) y la vista de cables: el diagrama físico de la red con sus velocidades |
 | Descubrimiento | Equipos descubiertos (lo que ve la red y no está en el inventario; se abre con los pendientes) y perfiles de acceso: cómo entra la aplicación a leer los equipos por SNMP |
 | Máquinas de usuario, Servidores, Comunicaciones y seguridad, Dispositivos | Una opción por cada categoría de máquina (en Comunicaciones y seguridad, los switches, routers, firewalls, puntos de acceso wifi, WAF...) |
 | Periféricos | Una opción por cada tipo de periférico (Monitores, Cámaras, Micrófonos, Otros periféricos... los del catálogo) y todos los periféricos |
