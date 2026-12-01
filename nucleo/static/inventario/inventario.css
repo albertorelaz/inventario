@@ -118,8 +118,8 @@
 .inv-filtro-acciones { min-width: 0; align-self: flex-end; }
 /* en el móvil, dos filtros por fila a todo lo ancho en vez de una escalera de anchos distintos */
 @media (max-width: 575.98px) { .inv-filtro { flex: 1 1 140px; min-width: 0; } }
-/* la línea de los filtros de una lista (nucleo/inc/lista_tarjeta.html): «Buscar» a lo ancho, «Filtros» (despliega el
-   resto) y «Exportar» a la derecha. En el móvil, «Buscar» en su fila y los botones debajo */
+/* la línea de los filtros de una lista (nucleo/inc/lista_tarjeta.html): «Buscar» a lo ancho, «Búsqueda avanzada»
+   (despliega el resto) y «Exportar» a la derecha. En el móvil, «Buscar» en su fila y los botones debajo */
 .inv-barra-filtros { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .inv-barra-filtros .inv-filtro-q { flex: 1 1 18rem; min-width: 0; }
 .inv-barra-filtros .inv-exportar { margin-left: auto; }

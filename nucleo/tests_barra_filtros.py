@@ -1,7 +1,8 @@
 """
-La línea de los filtros de las listas (nucleo/inc/lista_tarjeta.html): «Buscar», el botón «Filtros» que despliega el
-resto (plegados salvo que haya alguno puesto, y dice cuántos) y «Exportar» lo que se ve, todo en un formulario. Los
-filtros por un objeto concreto, como chips encima de la tabla. «Exportar» lleva «Buscar» y los filtros.
+La línea de los filtros de las listas (nucleo/inc/lista_tarjeta.html): «Buscar», el botón «Búsqueda avanzada» que
+despliega el resto (plegados salvo que haya alguno puesto, y dice cuántos) y «Exportar» lo que se ve, todo en un
+formulario. Los filtros por un objeto concreto, como chips encima de la tabla. «Exportar» lleva «Buscar» y los
+filtros.
 """
 import csv
 import io
@@ -51,6 +52,20 @@ class BarraDeFiltros(PruebaWeb):
         self.assertIn('hx-target="#tabla"', formulario)
         # sin código en la página (Content-Security-Policy)
         self.assertNotRegex(formulario, r'\son[a-z]+=|<script|style=')
+
+    def test_el_boton_dice_busqueda_avanzada(self):
+        servidor = self.d.categorias['Servidor'].pk
+        for consulta in ('', f'?categoria={servidor}'):
+            with self.subTest(consulta=consulta):
+                _, html = self.pagina(consulta)
+                boton = re.search(r'<button[^>]*inv-boton-filtros.*?</button>', html, re.S).group(0)
+                self.assertIn('>Búsqueda avanzada</span>', boton)
+                self.assertIn('>Avanzada</span>', boton)            # en el móvil, más corto
+                self.assertNotIn('> Filtros', boton)
+                self.assertIn('data-inv-filtros-activos', boton)     # con su contador
+        # también la lista de la pestaña de una ficha (nucleo/pestana_lista.html)
+        html = self.abre(reverse('red:segmento_ips', args=[self.d.segmento.pk])).content.decode()
+        self.assertIn('Búsqueda avanzada', html)
 
     def test_buscar_no_despliega_el_panel(self):
         _, html = self.pagina('?q=srv')

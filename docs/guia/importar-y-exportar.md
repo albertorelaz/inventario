@@ -700,7 +700,7 @@ estaban y con errores. Cada fichero enlaza a su revisión o a su resultado, con 
 
 ## Exportar
 
-En cada lista, **Exportar** (en la línea de «Buscar» y «Filtros») baja en Excel o en CSV lo que se ve, con lo escrito
+En cada lista, **Exportar** (en la línea de «Buscar» y «Búsqueda avanzada») baja en Excel o en CSV lo que se ve, con lo escrito
 en «Buscar» y los filtros puestos (todas las páginas, no solo la primera).
 
 ![El botón Exportar de la lista de una categoría, con una búsqueda](img/exportar.png)

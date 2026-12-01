@@ -48,7 +48,7 @@
     enlace.setAttribute('href', enlace.pathname + '?' + datos.toString());
   });
 
-  // Listas: el botón «Filtros» dice cuántos hay puestos en su panel (al cambiarlos, htmx no lo repinta)
+  // Listas: el botón «Búsqueda avanzada» dice cuántos hay puestos en su panel (al cambiarlos, htmx no lo repinta)
   document.addEventListener('change', function (ev) {
     var panel = ev.target.closest('#inv-mas-filtros');
     var contador = panel && document.querySelector('[data-inv-filtros-activos]');
