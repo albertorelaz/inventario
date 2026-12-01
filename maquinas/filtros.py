@@ -22,8 +22,9 @@ from .models import (MAC, Acceso, CategoriaMaquina, Cluster, EstadoMaquina, Fabr
 RE_TROZO_MAC = r'[0-9a-fA-F:.\-\s]+'
 # un trozo de IP, por el principio: cifras con algún punto («10.0.1») o una IPv6 (con «:»)
 RE_TROZO_IP = re.compile(r'[0-9.]*\.[0-9.]*|[0-9a-fA-F:]*:[0-9a-fA-F:]*')
-# al buscar una máquina por un trozo de su MAC, al menos estas cifras y con un separador o, sin él, MIN_CIFRAS_MAC_SOLAS:
-# si no, una palabra corta («100», «2024», «cafe») encontraría las máquinas con eso en cualquier sitio de su MAC
+# al buscar una máquina por un trozo de su MAC, al menos estas cifras y con un separador o, sin él,
+# MIN_CIFRAS_MAC_SOLAS: si no, una palabra corta («100», «2024», «cafe») encontraría las máquinas con eso en cualquier
+# sitio de su MAC
 MIN_CIFRAS_MAC, MIN_CIFRAS_MAC_SOLAS = 4, 6
 
 
@@ -123,8 +124,9 @@ class MaquinaFiltro(FiltroBase):
         las MACs, con Exists: una máquina con varias no sale repetida y no hace falta distinct()."""
         condicion = super().busca_palabra(palabra)
         if RE_TROZO_IP.fullmatch(palabra):
-            ips = (DireccionIP.objects.annotate(texto_ip=Func(F('direccion'), function='host', output_field=CharField()))
-                   .filter(maquina=OuterRef('pk'), texto_ip__startswith=palabra))
+            texto_ip = Func(F('direccion'), function='host', output_field=CharField())
+            ips = DireccionIP.objects.annotate(texto_ip=texto_ip).filter(maquina=OuterRef('pk'),
+                                                                         texto_ip__startswith=palabra)
             condicion |= Exists(ips)
         cifras = trozo_de_mac_buscado(palabra)
         if cifras:

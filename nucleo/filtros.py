@@ -78,9 +78,9 @@ class FiltroBase(df.FilterSet):
 
     def buscar(self, queryset, nombre, valor):
         """
-        Cada palabra tiene que estar en alguno de sus campos, en cualquier orden: «forti 100» encuentra el FortiGate
-        100F aunque «forti» esté en el modelo y «100» en el nombre. También vale el texto entero tal cual (lo que se
-        busca de una vez: un teléfono o una MAC con espacios).
+        Cada palabra tiene que estar en alguno de sus campos, en cualquier orden: «globex 7010» encuentra la máquina
+        del modelo GX-7010 de Globex aunque «globex» esté en el fabricante y «7010» en el modelo. También vale el
+        texto entero tal cual (lo que se busca de una vez: un teléfono o una MAC con espacios).
         Cada lista dice qué es una palabra que se encuentra en `busca_palabra` (por defecto, que esté en uno de los
         campos de BUSCAR_EN) y lo que eso necesita calculado en `prepara_busqueda`.
         """

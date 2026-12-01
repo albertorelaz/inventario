@@ -22,11 +22,13 @@ from .models import MAC, Fabricante, Maquina, Modelo
 def crea_cortafuegos(d, nombre, i, fabricante=None, proveedor=None):
     """Un cortafuegos del modelo BX-100F de «Bastiónix» con dos IPs (10.20.1.2<i>0, 10.20.1.2<i>1) y dos MACs."""
     fabricante = fabricante or Fabricante.objects.get_or_create(nombre='Bastiónix')[0]
-    modelo = Modelo.objects.get_or_create(fabricante=fabricante, nombre='BX-100F', defaults={'part_number': 'BX100F-K9'})[0]
+    modelo = Modelo.objects.get_or_create(fabricante=fabricante, nombre='BX-100F',
+                                          defaults={'part_number': 'BX100F-K9'})[0]
     maquina = Maquina.objects.create(nombre=nombre, categoria=d.categorias['Firewall'], modelo=modelo, sede=d.sede,
                                      proveedor=proveedor)
     for n in (0, 1):
-        ip = DireccionIP.objects.create(direccion=ipaddress.ip_interface(f'10.20.1.{200 + i * 2 + n}/23'), maquina=maquina)
+        ip = DireccionIP.objects.create(direccion=ipaddress.ip_interface(f'10.20.1.{200 + i * 2 + n}/23'),
+                                        maquina=maquina)
         MAC.objects.create(direccion=f'02:00:77:00:{i:02x}:{n:02x}', maquina=maquina)
     maquina.ip_principal = ip
     maquina.save()
@@ -74,7 +76,8 @@ class BuscarMaquinas(PruebaWeb):
         self.assertEqual(self.encontradas('bastionix esxi01'), [])
 
     def test_con_los_demas_filtros(self):
-        self.assertEqual(self.encontradas('bastionix', categoria=self.d.categorias['Firewall'].pk), ['perimetro-oficina'])
+        firewall = self.d.categorias['Firewall'].pk
+        self.assertEqual(self.encontradas('bastionix', categoria=firewall), ['perimetro-oficina'])
         self.assertEqual(self.encontradas('bastionix', categoria=self.d.categorias['Servidor'].pk), [])
         self.assertEqual(self.encontradas('bastionix', categoria_nombre='Firewall'), ['perimetro-oficina'])
 

@@ -700,10 +700,10 @@ estaban y con errores. Cada fichero enlaza a su revisión o a su resultado, con 
 
 ## Exportar
 
-En cada lista, **Exportar** baja en Excel o en CSV lo que se ve, con los filtros puestos (todas las páginas, no solo la
-primera).
+En cada lista, **Exportar** (en la línea de «Buscar» y «Filtros») baja en Excel o en CSV lo que se ve, con lo escrito
+en «Buscar» y los filtros puestos (todas las páginas, no solo la primera).
 
-![El botón Exportar de la lista de una categoría](img/exportar.png)
+![El botón Exportar de la lista de una categoría, con una búsqueda](img/exportar.png)
 
 - **Las columnas y la hoja son las de su plantilla**: se puede retocar y volver a importar.
 - **El CSV va separado por `;` y en UTF-8**, como lo abre Excel en español. El texto que empieza por `=`, `+`, `-` o

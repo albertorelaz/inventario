@@ -31,7 +31,17 @@ Lo único que no se elige es el clúster de una virtual alojada: es el de su anf
 
 ## La lista y sus filtros
 
-La lista de máquinas no enseña las retiradas (ver [Las retiradas](#las-retiradas)). Sus filtros:
+La lista de máquinas no enseña las retiradas (ver [Las retiradas](#las-retiradas)). Arriba, en una línea, «Buscar»,
+el botón **Filtros** (despliega los demás; se abre solo si hay alguno puesto y dice cuántos) y **Exportar** lo que se
+ve, con la búsqueda y los filtros (ver [Exportar](importar-y-exportar.md#exportar)). Lo mismo en todas las listas.
+
+«Buscar» mira el nombre, la descripción, los números de serie y de inventario, los IMEI, el usuario admin, el sistema
+operativo, el responsable, el modelo (y su part number), el fabricante del modelo, la categoría, el proveedor, sus IPs
+(por el principio: «10.0.1») y sus MACs (un trozo, escrito como sea: «02:00:5e», «02-00-5E»; sin separadores, al menos
+6 cifras). Con varias palabras, cada una tiene que estar en alguno de esos sitios: «globex 7010» encuentra las del modelo
+GX-7010 del fabricante Globex.
+
+Sus filtros:
 
 - **Tipo** (el de su categoría), **Física o virtual**, **Estado** (vacío: sin las retiradas; «Todas»: también ellas)
   y **Categoría**.
