@@ -22,7 +22,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import connection, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from openpyxl import load_workbook
@@ -663,6 +663,8 @@ class LaListaSinElResultado(ConsultasFijas):
         self.assertEqual(filas['en_marcha.xlsx']['Altas'], None)
 
 
+# sin DEBUG (como en el pipeline), la web manda a https lo que llega por http
+@override_settings(SECURE_SSL_REDIRECT=False)
 class ElExcelEnteroPorLaPagina(ConCopias, TestCase):
     """El ensayo de Fusionar y Sobrescribir por la página con el Excel entero, con los datos de ejemplo de esta
     aplicación (más de FILAS_AL_MOMENTO filas): subido por un administrador, va a la cola; revisado como «Fusionar», no

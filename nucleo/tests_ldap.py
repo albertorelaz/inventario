@@ -28,7 +28,7 @@ from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.models import Group
 from django.core.management import CommandError, call_command
-from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from config.ajustes_ldap import CA_DEL_SISTEMA, lee
@@ -562,6 +562,8 @@ class EnElDirectorio:
 
 
 @unittest.skipUnless(hay_slapd(), 'faltan slapd y ldap-utils (docs/contribuir.md)')
+# sin DEBUG (como en el pipeline), la web manda a https lo que llega por http
+@override_settings(SECURE_SSL_REDIRECT=False)
 class ConDirectorio(EnElDirectorio, TestCase):
     """Con un directorio de verdad (nucleo/pruebas_ldap.py), entrando por la página de entrar."""
 
@@ -730,6 +732,8 @@ def sin_lo_que_cambia(html, usuario):
 
 
 @unittest.skipUnless(HAY_LDAP, 'falta python-ldap')
+# sin DEBUG (como en el pipeline), la web manda a https lo que llega por http
+@override_settings(SECURE_SSL_REDIRECT=False)
 class PaginaDeEntrar(TestCase):
     """La página de entrar con LDAP: dice que se entra con la cuenta de la red, avisa si el directorio no responde y
     nunca dice si el usuario existe ni en qué grupos está."""
@@ -801,6 +805,8 @@ class PaginaDeEntrar(TestCase):
 
 
 @unittest.skipUnless(HAY_LDAP, 'falta python-ldap')
+# sin DEBUG (como en el pipeline), la web manda a https lo que llega por http
+@override_settings(SECURE_SSL_REDIRECT=False)
 class Contrasena(TestCase):
     """La contraseña de las cuentas de la red se cambia en la red: ni el enlace ni la página de cambiarla."""
     # contraseñas de usar y tirar, en variables (gitleaks toma por un secreto un texto suelto tras «password»)
@@ -866,6 +872,8 @@ class Contrasena(TestCase):
 
 
 @unittest.skipUnless(hay_slapd(), 'faltan slapd y ldap-utils (docs/contribuir.md)')
+# sin DEBUG (como en el pipeline), la web manda a https lo que llega por http
+@override_settings(SECURE_SSL_REDIRECT=False)
 class CuentaDeLaPersona(EnElDirectorio, TestCase):
     """La cuenta que se crea al entrar por primera vez con LDAP se enlaza sola con su persona por el login
     (personas/cuentas.py), sin código propio: django-auth-ldap la guarda una vez al crearla."""
@@ -940,6 +948,8 @@ class PruebaLdapSinServidor(TestCase):
 
 
 @unittest.skipUnless(hay_slapd(), 'faltan slapd y ldap-utils (docs/contribuir.md)')
+# sin DEBUG (como en el pipeline), la web manda a https lo que llega por http
+@override_settings(SECURE_SSL_REDIRECT=False)
 class PruebaLdap(EnElDirectorio, TestCase):
     """manage.py prueba_ldap con el directorio de pruebas: comprueba sin crear ni cambiar cuentas."""
 
