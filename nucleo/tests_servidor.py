@@ -1964,7 +1964,7 @@ class Disparadores(SimpleTestCase):
             with self.subTest(nombre):
                 limite = re.search(r'(?m)^    timeout-minutes: (\d+)$', texto)
                 self.assertTrue(limite, nombre)
-                self.assertTrue(5 <= int(limite.group(1)) <= 45, limite.group(1))
+                self.assertTrue(5 <= int(limite.group(1)) <= 60, limite.group(1))
 
     def test_lo_que_dicen_los_documentos(self):
         """Cuándo corre: en GitHub, solo lo que va a producción; en el PC, lo demás (y cómo probar una pull request)."""

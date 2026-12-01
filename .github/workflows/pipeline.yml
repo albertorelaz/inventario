@@ -75,8 +75,8 @@ jobs:
       group: pruebas-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    # tarda unos 10 minutos (las pruebas, unos 8; Sonar espera su «quality gate» hasta 5)
-    timeout-minutes: 30
+    # tarda unos 35 minutos (las pruebas, unas 3.000, unos 28; Sonar espera su «quality gate» hasta 5)
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:17@sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf
