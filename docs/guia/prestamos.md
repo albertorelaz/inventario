@@ -10,7 +10,7 @@ prestar, cambiar, devolver y borrar, «Uso diario» y la administración (ver [P
 ## Qué se puede prestar
 
 - **Una máquina**, si su categoría se presta: la casilla **Se presta** de la categoría, en Catálogos → Categorías de
-  máquina. Si se deja vacía, se prestan las De usuario y no los servidores ni los dispositivos. Una máquina sin
+  máquina. Si se deja vacía, se prestan las De usuario y no las demás (servidores, comunicaciones y seguridad y dispositivos). Una máquina sin
   categoría no se presta.
 - **Un periférico**, si su tipo se presta: **Se presta** del tipo, en Catálogos → Tipos de periférico (por defecto,
   sí).

@@ -111,8 +111,8 @@ que se le dé al servidor basta.
 
 ## Lo que guarda de cada equipo de red
 
-Lo leído de un equipo solo se guarda si es un equipo de red (por su categoría: switch, router, firewall, punto de
-acceso...) o si ya tiene puertos apuntados. De un servidor no se apuntan puertos, MACs vistas ni vecinos. Todo lo que
+Lo leído de un equipo solo se guarda si es un equipo de red (por su categoría: las de Comunicaciones y seguridad, como
+switch, router, firewall o punto de acceso, y las que llevan su icono) o si ya tiene puertos apuntados. De un servidor no se apuntan puertos, MACs vistas ni vecinos. Todo lo que
 cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. Va en este orden:
 
 1. **Los puertos.** Cada interfaz que es un puerto de verdad (no las de VLAN ni la CPU) es su puerto en

@@ -213,8 +213,8 @@ Memoria (GB), Disco (GB), Almacenamiento, Usuario admin, Entrada en el gestor de
 la IP principal (solo con «Usa VRF»), MACs, Software, Acceso, Perfil de acceso, Excluir del descubrimiento, Etiquetas, Comentarios y los [campos
 personalizados](campos-personalizados.md) (los generales y los de cada categoría; estos no se marcan como obligatorios
 en la cabecera: lo son solo en las filas de su categoría, y un valor en una fila de otra categoría es un error de esa
-celda; con `importa_global` entra tal cual). Al exportar salen además, sin leerse al importar, Tipo de categoría (De usuario, Servidor o
-Dispositivo: el de su categoría), Visto por última vez y Origen del alta (este sí lo lee `importa_global`).
+celda; con `importa_global` entra tal cual). Al exportar salen además, sin leerse al importar, Tipo de categoría (De usuario, Servidor,
+Comunicaciones y seguridad o Dispositivo: el de su categoría), Visto por última vez y Origen del alta (este sí lo lee `importa_global`).
 
 - **IMEI** e **IMEI 2**: sus 15 cifras, con espacios, guiones o puntos o sin ellos (se guardan sin ellos); tienen
   que llevar su dígito de control, y ninguno puede ser el IMEI ni el IMEI 2 de otra máquina.

@@ -33,8 +33,8 @@ En las tarjetas, lo retirado no cuenta: ni las máquinas ni los periféricos ret
 
 ## Sede
 
-- **Qué hay en la sede**: las máquinas, contadas por categoría (en el orden del menú: de usuario, servidores y
-  dispositivos), y los periféricos de sus ubicaciones. Cada número abre la lista de máquinas de esa sede y esa
+- **Qué hay en la sede**: las máquinas, contadas por categoría (en el orden del menú: de usuario, servidores,
+  comunicaciones y seguridad y dispositivos), y los periféricos de sus ubicaciones. Cada número abre la lista de máquinas de esa sede y esa
   categoría.
   - Una máquina cuenta en su sede o, si no tiene, en la de su ubicación, en la de la máquina en la que está alojada
     (una máquina virtual, en la de su anfitrión) o en la de la ubicación de esa. Así, las virtuales cuentan donde está

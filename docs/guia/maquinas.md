@@ -5,8 +5,8 @@ o Máquinas virtuales, y cada categoría en su sección del menú (ver [Categor�
 
 ## El formulario
 
-Al dar de alta o editar una máquina, lo primero es el **Tipo** de su categoría (De usuario, Servidor o Dispositivo:
-la sección del menú en la que sale): el desplegable **Categoría** enseña solo las de ese tipo, y cambia al cambiarlo
+Al dar de alta o editar una máquina, lo primero es el **Tipo** de su categoría (De usuario, Servidor, Comunicaciones y
+seguridad o Dispositivo: la sección del menú en la que sale): el desplegable **Categoría** enseña solo las de ese tipo, y cambia al cambiarlo
 sin recargar la página; debajo, «Ver todas las categorías» las enseña todas. Vacío, salen todas, agrupadas por
 sección. Al editar, y al pulsar «Añadir» en la lista de una categoría o con el filtro Tipo puesto, llega ya elegido. Al
 guardar, una categoría de otro tipo no vale (salvo la que la máquina ya tenía). Si todas las demás máquinas de su
@@ -234,7 +234,7 @@ catálogo y se borra la nota.
   No se guarda: se calcula. La columna y el filtro «Sede» de la lista usan la calculada (las virtuales salen en la sede
   de su anfitrión), y la ficha dice de dónde sale («Sede central (la de su anfitrión)»). Las virtuales también tienen
   Sede en el formulario, por si no tienen anfitrión.
-- **El tipo** (de usuario, servidor o dispositivo) es el de su categoría: sale en la ficha, en la lista (columna y
+- **El tipo** (de usuario, servidor, comunicaciones y seguridad o dispositivo) es el de su categoría: sale en la ficha, en la lista (columna y
   filtro «Tipo») y, al exportar, en la columna «Tipo de categoría», que no se importa.
 - **El perfil de acceso** dice con qué se lee la máquina por SNMP (o por API): sus claves están en el perfil (ver
   [SNMP](snmp.md#perfiles-de-acceso)). Los clústeres también llevan el suyo, y sus etiquetas.

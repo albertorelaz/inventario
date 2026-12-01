@@ -14,7 +14,11 @@ código.
   |---|---|
   | De usuario | Máquinas de usuario |
   | Servidor | Servidores |
+  | Comunicaciones y seguridad | Comunicaciones y seguridad |
   | Dispositivo | Dispositivos |
+
+  Comunicaciones y seguridad es la de los equipos de red y de seguridad (switches, routers, firewalls, puntos de
+  acceso wifi, WAF...); Dispositivos, la del resto (impresoras, NAS, SAI, cámaras IP, teléfonos IP...).
 
   Las opciones van por orden alfabético y cada una lleva a la lista de las máquinas de esa categoría. «Añadir», desde
   esa lista, abre el formulario con la categoría (y su tipo) ya puesta.
@@ -25,8 +29,9 @@ código.
 - **Da el icono** a sus máquinas físicas, en las listas, las fichas, la búsqueda y el menú. Las máquinas virtuales
   llevan siempre el de máquina virtual (una caja), sea cual sea su categoría.
 - **Dice si sus máquinas se prestan** («Se presta»).
-- **Dice si sus máquinas son equipos de red**: las de una categoría con el icono de un switch, un punto de acceso wifi,
-  un router, un firewall, una VPN o un WAF. Su ficha lleva las
+- **Dice si sus máquinas son equipos de red**: las de una categoría de tipo Comunicaciones y seguridad y, sea del tipo
+  que sea, las de una con el icono de un switch, un punto de acceso wifi, un router, un firewall, una VPN o un WAF. Su
+  ficha lleva las
   pestañas «Puertos», «MACs vistas» (las de su tabla de MACs) y «Enlaces» (Conexiones); cada una la lleva también
   cualquier máquina que ya tenga algo de eso (un hipervisor con sus puertos apuntados, un PC con su cable). Un puerto
   **es enlace** (uplink o troncal) si se marca a mano o si está en un enlace cuyos dos extremos son equipos de red: el
@@ -49,10 +54,11 @@ código.
 |---|---|
 | De usuario | Sobremesa, Portátil, Tablet, VDI, SharedPC, Surface, Móvil |
 | Servidor | Servidor, Hipervisor |
-| Dispositivo | Switch, Router, Firewall, Punto de acceso wifi, Impresora, NAS, SAI, Cámara IP, Teléfono IP |
+| Comunicaciones y seguridad | Switch, Router, Firewall, Punto de acceso wifi, WAF (cortafuegos de aplicaciones web) |
+| Dispositivo | Impresora, NAS, SAI, Cámara IP, Teléfono IP |
 
-Cada una trae su icono puesto (el de un portátil, el de un switch...): las de Switch, Router, Firewall y Punto de
-acceso wifi son de equipos de red. Los teléfonos móviles de la organización son máquinas de la categoría Móvil.
+Cada una trae su icono puesto (el de un portátil, el de un switch...): las de Comunicaciones y seguridad son de
+equipos de red. Los teléfonos móviles de la organización son máquinas de la categoría Móvil.
 
 Borra las que no uses y añade las tuyas antes de cargar las máquinas: así el menú y las plantillas salen ya como los
 necesitas.
@@ -62,16 +68,16 @@ necesitas.
 - **Categoría**: el nombre, en singular, de hasta 100 caracteres. No se repite, aunque cambien las mayúsculas o las
   tildes («portatil» sería la misma que «Portátil»). En la columna Categoría de la hoja «Máquinas» se escribe tal
   cual, con cualquier carácter.
-- **Tipo**: de usuario, servidor o dispositivo. Decide la sección del menú. Una máquina virtual solo se puede alojar
+- **Tipo**: de usuario, servidor, comunicaciones y seguridad o dispositivo. Decide la sección del menú. Una máquina virtual solo se puede alojar
   en un equipo físico de una categoría de tipo Servidor.
 - **Se presta**: si sus máquinas se pueden prestar. Al elegir el tipo se marca sola la de ese tipo (Sí en las de
-  usuario; No en las de servidor y dispositivo), y puedes cambiarla.
+  usuario; No en las demás), y puedes cambiarla.
 - **Icono**: el de sus máquinas físicas, de [Tabler Icons](https://tabler.io/icons): escribe en inglés (laptop,
   router, printer...) y elige uno de los que salen debajo. Vacío, el de su tipo (un ordenador, un servidor o un chip),
-  sin mirar el nombre de la categoría. Las máquinas virtuales llevan siempre el de máquina virtual (una caja), y las
+  sin mirar el nombre de la categoría (en las de Comunicaciones y seguridad, el de una red). Las máquinas virtuales llevan siempre el de máquina virtual (una caja), y las
   físicas que están en un clúster (los hipervisores), el logo de la plataforma de su clúster si es VMware o Proxmox.
-  Para que una categoría nueva sea de equipos de red, ponle el icono de un switch, un punto de acceso wifi, un router,
-  un firewall, una VPN o un WAF.
+  Para que una categoría nueva sea de equipos de red, ponla en Comunicaciones y seguridad (o, en otro tipo, ponle el
+  icono de un switch, un punto de acceso wifi, un router, un firewall, una VPN o un WAF).
 - **Descripción**: sale en su ficha.
 
 Al cambiar el nombre, el menú cambia con él y la lista desplegable de la columna Categoría también: en los Excel ya
@@ -89,6 +95,14 @@ Router...) pasa a llevar ese icono como suyo, así que ninguna máquina cambia d
 distinguían en mayúsculas, tildes o espacios a los lados («Servidor» y «servidor»), la más antigua se queda su nombre
 y la otra pasa a llamarse «servidor (2)», con el nombre de antes en sus comentarios: júntalas tú si eran la misma.
 «Se presta» queda como la de su tipo, y se crea la categoría Móvil si no había ninguna que se llamara así.
+
+Al actualizar a la versión con Comunicaciones y seguridad, las categorías que se llaman Switch, Router, Firewall,
+Punto de acceso wifi o WAF (sin mirar mayúsculas ni tildes) y eran de tipo Dispositivo pasan a Comunicaciones y
+seguridad, con sus máquinas (el cambio sale en su historial, de la mano de «Migración»), y se crea la categoría WAF si
+no había ninguna que se llamara así. Las demás se quedan donde estaban: si tienes otras de equipos de red en
+Dispositivos (una VPN, un balanceador...), cámbiales el tipo tú; mientras, las que llevan el icono de un equipo de red
+siguen siéndolo. En la plantilla «Categorías de máquina», un Excel de antes que dice «Dispositivo» en una que ya es de
+Comunicaciones y seguridad no la devuelve a Dispositivos: se queda, con un aviso.
 
 ## Máquinas sin categoría
 

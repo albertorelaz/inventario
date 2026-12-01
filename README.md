@@ -14,7 +14,7 @@ importar y exportar, el escáner, permisos, copias de seguridad...
 - **Red**: segmentos, rangos (DHCP o reservados), direcciones IP con su estado y su máquina, VRF si se activan en
   Ajustes, y los **puertos abiertos** de cada IP.
 - **Máquinas**: físicas y virtuales en una sola tabla. Cada organización define sus **categorías** (Portátil,
-  Hipervisor, Switch...), que forman el menú (de usuario, servidores y dispositivos). Con sus MACs, IPs, clúster
+  Hipervisor, Switch...), que forman el menú (de usuario, servidores, comunicaciones y seguridad y dispositivos). Con sus MACs, IPs, clúster
   (por plataforma: VMware, Proxmox, Hyper-V...), ubicación, usuarios y **accesos** (web, SSH, RDP, iDRAC...).
 - **Personas, aplicaciones, licencias, certificados y periféricos**, con lo que caduca a la vista.
 - **Escáner**: ARP y ping cada 5 minutos o los de Ajustes (el método lo averigua solo), escucha pasiva de ARP y **escaneo de puertos**
