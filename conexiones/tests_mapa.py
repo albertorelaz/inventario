@@ -432,6 +432,14 @@ class LaPagina(ConMapa):
         self.assertEqual(cables.context['titulo'], 'Vista de cables')
         self.assertContains(cables, f'href="{MAPA}"')
 
+    def test_los_datos_van_comprimidos_si_se_aceptan(self):
+        r = self.client.get(DATOS, HTTP_ACCEPT_ENCODING='gzip, deflate')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r['Content-Encoding'], 'gzip')
+        import gzip
+        self.assertIn('elementos', json.loads(gzip.decompress(r.content)))
+        self.assertNotIn('Content-Encoding', self.client.get(DATOS))
+
     def test_la_libreria_es_la_del_dockerfile(self):
         dockerfile = (Path(settings.BASE_DIR) / 'Dockerfile').read_text(encoding='utf-8')
         self.assertIn('"$cdn/cytoscape@3.35.0/dist/cytoscape.min.js"', dockerfile)

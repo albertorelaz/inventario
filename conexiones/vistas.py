@@ -6,6 +6,7 @@ from django.http import HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils.html import format_html
+from django.views.decorators.gzip import gzip_page
 
 from nucleo import iconos
 from nucleo.vistas import Ficha, Lista
@@ -119,8 +120,12 @@ def mapa(request):
 
 @login_required
 @permission_required('conexiones.view_enlace', raise_exception=True)
+@gzip_page
 def mapa_datos(request):
-    """Los datos del mapa en JSON (conexiones/mapa.py: datos), con los mismos filtros que la página."""
+    """Los datos del mapa en JSON (conexiones/mapa.py: datos), con los mismos filtros que la página. Comprimidos si el
+    navegador lo acepta (con cientos de máquinas, medio mega cada pocos minutos en cada pestaña abierta; ni Django ni
+    el proxy comprimen lo demás). No lleva nada secreto junto a algo que escriba quien pide (lo que hace falta para
+    BREACH): solo el inventario y los mensajes fijos de los filtros."""
     from . import mapa as m
     texto = json.dumps(m.datos(request.GET, request.user), cls=DjangoJSONEncoder, ensure_ascii=False,
                        separators=(',', ':'))
