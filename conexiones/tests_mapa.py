@@ -33,7 +33,8 @@ GUIA = Path(settings.BASE_DIR) / 'docs' / 'guia'
 
 class ConMapa(PruebaWeb):
     """Una sede con un CPD (y un rack dentro), una ubicación que no sale (con otra dentro que sí) y sus máquinas: un
-    hipervisor con tres virtuales, tres NAS sin cables, un switch con un cable al hipervisor, un cortafuegos en tres
+    hipervisor con tres virtuales, tres NAS sin cables, un switch con un cable al hipervisor y otro a una máquina que
+    no sale, un cortafuegos en tres segmentos, un servidor con la puerta de enlace de uno, otro sin ubicación en dos
     segmentos, una retirada y una con un nombre que parece HTML."""
 
     @classmethod
@@ -63,7 +64,8 @@ class ConMapa(PruebaWeb):
         cls.suelta = m('srv-sin-ubicacion', 'Servidor')
         # los segmentos: tres /24 dentro de un /16 (el contenedor), y una IP que solo está en el /16
         cls.contenedor = Segmento.objects.create(red=red('10.50.0.0/16'), descripcion='Todo el mapa')
-        cls.segs = [Segmento.objects.create(red=red(f'10.50.{n}.0/24'), vlan=100 + n, descripcion=f'Red {n}')
+        cls.segs = [Segmento.objects.create(red=red(f'10.50.{n}.0/24'), vlan=100 + n, descripcion=f'Red {n}',
+                                            puerta_enlace=inet('10.50.3.51/24') if n == 3 else None)
                     for n in (1, 2, 3)]
 
         def ip(maquina, direccion, principal=False):
@@ -82,12 +84,17 @@ class ConMapa(PruebaWeb):
         ip(cls.sw, '10.50.9.5/16', principal=True)              # solo en el contenedor
         ip(cls.retirada, '10.50.3.99/24')
         ip(cls.en_oculta, '10.50.3.50/24')
-        ip(cls.en_dentro, '10.50.3.51/24')
+        ip(cls.en_dentro, '10.50.3.51/24')                     # la puerta de enlace del tercero
+        ip(cls.suelta, '10.50.1.77/24')                         # en dos, pero no es un equipo de red
+        ip(cls.suelta, '10.50.2.77/24')
         # el cable del switch al hipervisor, con sus puertos, y uno con la retirada
         pa = PuertoRed.objects.create(maquina=cls.sw, puerto='GigabitEthernet1/0/1', velocidad=10000)
         pb = PuertoRed.objects.create(maquina=cls.hv, puerto='eno1', velocidad=10000)
         cls.cable = Enlace.objects.create(equipo_a=cls.sw, puerto_a=pa, equipo_b=cls.hv, puerto_b=pb, medio='fibra')
         cls.cable_retirada = Enlace.objects.create(equipo_a=cls.sw, equipo_b=cls.retirada)
+        cls.cable_fuera = Enlace.objects.create(
+            equipo_a=cls.en_oculta, equipo_b=cls.sw,
+            puerto_b=PuertoRed.objects.create(maquina=cls.sw, puerto='GigabitEthernet1/0/2'))
 
     def datos(self, consulta='', usuario=None):
         if usuario is not None:
@@ -136,9 +143,14 @@ class QueSale(ConMapa):
             self.assertEqual((datos['parent'], datos['niveles']), (f'v{self.hv.pk}', 'n'))
             self.assertIn('mv', e[f'm{vm.pk}']['classes'].split())
             self.assertEqual(datos['info']['host'], 'hv-mapa')
-        self.assertEqual(e[f'v{self.hv.pk}']['data']['parent'], f'u{self.rack.pk}')
-        self.assertEqual(e[f'b{self.hv.pk}']['data']['etiqueta'], '+3 MV')
-        self.assertEqual(e[f'b{self.hv.pk}']['data']['niveles'], 'm')
+        # el recuadro de las virtuales, solo de cerca; en el medio, «+3 MV» debajo del anfitrión
+        self.assertEqual((e[f'v{self.hv.pk}']['data']['parent'], e[f'v{self.hv.pk}']['data']['niveles']),
+                         (f'u{self.rack.pk}', 'n'))
+        insignia = e[f'b{self.hv.pk}']
+        self.assertEqual((insignia['data']['etiqueta'], insignia['data']['niveles'], insignia['data']['parent']),
+                         ('+3 MV', 'm', f'u{self.rack.pk}'))
+        self.assertEqual(insignia['position']['x'], e[f'm{self.hv.pk}']['position']['x'])
+        self.assertGreater(insignia['position']['y'], e[f'm{self.hv.pk}']['position']['y'])
 
     def test_las_de_la_misma_categoria_sin_cables_en_un_grupo(self):
         _, d = self.datos()
@@ -164,6 +176,60 @@ class QueSale(ConMapa):
                          ('Hooli', 'HX-9', 'Switch'))
         self.assertEqual(sw['info']['url'], self.sw.get_absolute_url())
         self.assertEqual(sw['info']['ubicacion'], 'Sede del mapa · CPD del mapa / Rack A')
+
+    def test_de_lejos_las_pasarelas_y_los_hipervisores(self):
+        _, d = self.datos('sin_ubicacion=on')
+        e = self.por_id(d)
+        lejanos = {x['data']['id']: x for x in d['elementos'] if x['data']['tipo'] == 'lejano'
+                   and x['data']['parent'] in (f'u{self.cpd.pk}', f'u{self.dentro.pk}', mapa.SIN_UBICACION)}
+        # en el recuadro de arriba (el CPD, aunque estén en su rack): el cortafuegos (un equipo de red en tres
+        # segmentos) y el hipervisor; en el armario, el servidor con la puerta de enlace del tercero
+        self.assertEqual(set(lejanos), {f'f{self.fw.pk}', f'f{self.hv.pk}', f'f{self.en_dentro.pk}'})
+        fw = lejanos[f'f{self.fw.pk}']
+        self.assertEqual((fw['data']['parent'], fw['data']['niveles'], fw['data']['de']),
+                         (f'u{self.cpd.pk}', 'l', f'm{self.fw.pk}'))
+        self.assertEqual(fw['data']['etiqueta'], 'fw-mapa\n10.50.1.1')
+        self.assertEqual(set(fw['classes'].split()), {'lejano', 'de-red', 'pasarela'})
+        self.assertEqual(set(lejanos[f'f{self.hv.pk}']['classes'].split()), {'lejano', 'hipervisor'})
+        self.assertEqual(lejanos[f'f{self.en_dentro.pk}']['data']['parent'], f'u{self.dentro.pk}')
+        # el sin ubicación en dos segmentos no es una pasarela: no es un equipo de red
+        self.assertNotIn(f'f{self.suelta.pk}', e)
+        self.assertNotIn('une', e[f'm{self.suelta.pk}']['data']['info'])
+        self.assertEqual(e[f'm{self.fw.pk}']['data']['info']['une'], [str(s.red) for s in self.segs])
+        # dentro de su recuadro, arriba; el resumen, debajo
+        a, b = e[f'u{self.cpd.pk}-a']['position'], e[f'u{self.cpd.pk}-b']['position']
+        resumen = e[f'r{self.cpd.pk}']['position']
+        for x in lejanos.values():
+            if x['data']['parent'] == f'u{self.cpd.pk}':
+                p = x['position']
+                self.assertTrue(a['x'] < p['x'] < b['x'] and a['y'] < p['y'] < resumen['y'], x['data']['id'])
+
+    def test_de_lejos_muchos_hipervisores_en_uno(self):
+        cat = CategoriaMaquina.objects.get(nombre='Hipervisor')
+        sala = Ubicacion.objects.create(sede=self.sede, nombre='Sala de hipervisores')
+        hvs = [Maquina.objects.create(nombre=f'hv-sala-{n}', categoria=cat, ubicacion=sala)
+               for n in range(mapa.HIPERVISORES_LEJOS + 1)]
+        for n, hv in enumerate(hvs):
+            Maquina.objects.create(nombre=f'vm-sala-{n}', tipo='virtual', categoria=cat, host=hv)
+        _, d = self.datos()
+        lejanos = [x['data'] for x in d['elementos']
+                   if x['data']['tipo'] == 'lejano' and x['data']['parent'] == f'u{sala.pk}']
+        self.assertEqual(len(lejanos), 1)
+        self.assertEqual(lejanos[0]['nombre'], f'{mapa.HIPERVISORES_LEJOS + 1} hipervisores')
+        self.assertEqual([m['nombre'] for m in lejanos[0]['miembros']], [h.nombre for h in hvs])
+
+    def test_los_cables_a_una_que_no_sale_en_su_panel(self):
+        _, d = self.datos()
+        e = self.por_id(d)
+        self.assertNotIn(f'l2-{self.cable_fuera.pk}', e)
+        self.assertEqual(d['cifras']['enlaces'], 1)
+        self.assertEqual(e[f'm{self.sw.pk}']['data']['info']['fuera'], [
+            {'nombre': 'srv-en-la-oculta', 'url': self.en_oculta.get_absolute_url(),
+             'puertos': 'GigabitEthernet1/0/2 → ?'}])
+        self.assertNotIn('fuera', e[f'm{self.hv.pk}']['data']['info'])
+        # con un filtro que la deja fuera, también
+        _, d = self.datos(f'ubicacion={self.cpd.pk}')
+        self.assertEqual([f['nombre'] for f in self.nodo(d, self.sw)['data']['info']['fuera']], ['srv-en-la-oculta'])
 
     def test_lo_retirado_no_sale(self):
         _, d = self.datos()
@@ -217,18 +283,28 @@ class Lineas(ConMapa):
 
     def test_nivel_3_en_medio_y_de_lejos_juntas(self):
         _, d = self.datos()
-        medio = {(x['data']['source'], x['data']['target']): x['data']['n'] for x in d['elementos']
+        medio = {(x['data']['source'], x['data']['target']): x['data'].get('n') for x in d['elementos']
                  if x['data']['tipo'] == 'l3' and x['data']['niveles'] == 'm'}
-        # las virtuales, en el hipervisor; los NAS, en su grupo
-        self.assertEqual(medio[(f'm{self.hv.pk}', f'red{self.segs[1].pk}')], 3)
-        self.assertEqual(medio[(f'm{self.hv.pk}', f'red{self.segs[0].pk}')], 1)
-        grupo = next(x['data']['id'] for x in d['elementos'] if x['data']['tipo'] == 'grupo')
-        self.assertEqual(medio[(grupo, f'red{self.segs[0].pk}')], 3)
-        lejos = {(x['data']['source'], x['data']['target']): x['data']['n'] for x in d['elementos']
+        # los equipos de red, cada uno la suya; lo demás, del recuadro de su ubicación: en el rack, el hipervisor y
+        # los 3 NAS en el primero y las 3 virtuales en el segundo
+        self.assertEqual({k: n for k, n in medio.items() if k[0] == f'm{self.fw.pk}'},
+                         {(f'm{self.fw.pk}', f'red{s.pk}'): 1 for s in self.segs})
+        self.assertEqual(medio[(f'm{self.sw.pk}', f'red{self.contenedor.pk}')], 1)
+        self.assertEqual(medio[(f'u{self.rack.pk}', f'red{self.segs[0].pk}')], 4)
+        self.assertEqual(medio[(f'u{self.rack.pk}', f'red{self.segs[1].pk}')], 3)
+        self.assertFalse({s for s, _ in medio} & {f'm{self.hv.pk}', *(f'm{n.pk}' for n in self.nas)})
+        self.assertFalse([s for s, _ in medio if s.startswith('g')])
+        lejos = {(x['data']['source'], x['data']['target']): x for x in d['elementos']
                  if x['data']['tipo'] == 'l3' and x['data']['niveles'] == 'l'}
-        # del CPD (con lo de su rack) a cada segmento: el hipervisor, los 3 NAS y el cortafuegos en el primero
-        self.assertEqual(lejos[(f'u{self.cpd.pk}', f'red{self.segs[0].pk}')], 5)
-        self.assertEqual(lejos[(f'u{self.dentro.pk}', f'red{self.segs[2].pk}')], 1)
+        # de cada pasarela, a sus segmentos (las suyas, gruesas)
+        for s in self.segs:
+            self.assertIn('pasarela', lejos[(f'f{self.fw.pk}', f'red{s.pk}')]['classes'])
+        self.assertIn((f'f{self.en_dentro.pk}', f'red{self.segs[2].pk}'), lejos)
+        # del CPD (con lo de su rack) a cada segmento, lo demás: el hipervisor y los 3 NAS en el primero
+        self.assertEqual(lejos[(f'u{self.cpd.pk}', f'red{self.segs[0].pk}')]['data']['n'], 4)
+        self.assertEqual(lejos[(f'u{self.cpd.pk}', f'red{self.segs[1].pk}')]['data']['n'], 3)
+        self.assertNotIn((f'u{self.cpd.pk}', f'red{self.segs[2].pk}'), lejos)      # solo el cortafuegos
+        self.assertNotIn((f'u{self.dentro.pk}', f'red{self.segs[2].pk}'), lejos)   # solo la pasarela
 
     def test_nivel_2_los_cables_de_cerca(self):
         _, d = self.datos()
@@ -236,6 +312,7 @@ class Lineas(ConMapa):
         self.assertEqual((cable['source'], cable['target'], cable['niveles']),
                          (f'm{self.sw.pk}', f'm{self.hv.pk}', 'n'))
         self.assertEqual((cable['pa'], cable['pb'], cable['etiqueta']), ('Gi1/0/1', 'eno1', '10G'))
+        self.assertEqual(self.por_id(d)[f'l2-{self.cable.pk}']['classes'], 'l2 fibra')
         self.assertEqual(cable['info']['puerto_a'], 'GigabitEthernet1/0/1')
         self.assertEqual(d['cifras']['enlaces'], 1)
 

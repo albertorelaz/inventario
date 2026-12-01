@@ -97,15 +97,15 @@
       <div class="col-md-6">
         <h4 class="mb-2">Las líneas</h4>
         <ul class="list-unstyled mb-0 inv-mapa-leyenda">
-          <li><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l3-lejos"/></svg><b>Nivel 3, de lejos</b>: una ubicación con algo en un segmento (gruesa, discontinua y del color del segmento; más gruesa cuantas más máquinas).</li>
-          <li><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l3"/></svg><b>Nivel 3</b>: una máquina (o un grupo) con una IP en un segmento: lo que se habla por IP, a través de los routers y cortafuegos que están en varios.</li>
+          <li><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l3-lejos"/></svg><b>Nivel 3, de lejos</b>: una pasarela (lo que une segmentos: el router o el cortafuegos con su puerta de enlace) con cada segmento en el que está (gruesa, discontinua y del color del segmento); más fina y más clara, una ubicación con algo más en un segmento.</li>
+          <li><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l3"/></svg><b>Nivel 3</b>: una máquina con una IP en un segmento: lo que se habla por IP, a través de los routers y cortafuegos que están en varios. En el nivel medio, la de cada equipo de red y, de lo demás, una por ubicación.</li>
           <li><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l2"/></svg><b>Nivel 2</b>, solo de cerca: un cable o enlace entre dos máquinas (fina, continua y gris), con sus puertos en las puntas y su velocidad en medio.</li>
         </ul>
       </div>
       <div class="col-md-6">
         <h4 class="mb-2">Lo que se ve al acercarse</h4>
         <ul class="list-unstyled mb-0 inv-mapa-leyenda">
-          <li><span class="badge" data-mapa-nivel-ley="l">Lejos</span> Cada ubicación con su resumen («2 hipervisores · 7 NAS») y los segmentos fuera de ellas.</li>
+          <li><span class="badge" data-mapa-nivel-ley="l">Lejos</span> Cada ubicación con sus pasarelas, sus hipervisores y su resumen («2 hipervisores · 7 NAS»), y los segmentos fuera de ellas.</li>
           <li><span class="badge" data-mapa-nivel-ley="m">Medio</span> Las máquinas de cada ubicación con su IP y su modelo: un hipervisor con «+N MV», varias iguales sin cables en uno («NAS ×7»).</li>
           <li><span class="badge" data-mapa-nivel-ley="n">Cerca</span> Todo abierto: las virtuales dentro de su hipervisor, cada máquina y los cables.</li>
         </ul>

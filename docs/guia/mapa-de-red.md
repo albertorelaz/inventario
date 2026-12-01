@@ -19,7 +19,12 @@ la **vista de cables**: el botón de arriba a la derecha o Conexiones → Vista 
   Cada IP es del segmento más pequeño de su VRF que la contiene (un /24 antes que el /16 que lo contiene), como en el
   resto del inventario.
 - **Los enlaces** (cables o enlaces virtuales, leídos por LLDP/CDP o apuntados a mano o por plantilla) entre dos
-  máquinas del mapa, con sus puertos y su velocidad.
+  máquinas del mapa, con sus puertos y su velocidad. Los que van a una máquina que no sale (en una ubicación que no
+  sale o que deja fuera un filtro) no se dibujan: el panel de la que sí sale los dice, en **«Cables fuera del
+  mapa»**, con la otra máquina y los puertos. Los que van a una retirada, no.
+- **Las pasarelas**: las máquinas que unen segmentos, por las que pasa lo que va de un rango a otro: las que tienen
+  la **puerta de enlace** de un segmento (la de su ficha, en su VRF) y los equipos de red (switches, routers,
+  cortafuegos...) con IPs en dos o más segmentos. Un servidor con dos tarjetas en dos redes no lo es.
 - Las máquinas **sin ubicación** (ni anfitrión con ella) no salen: con la casilla **«Con las máquinas sin
   ubicación»**, van en un recuadro aparte.
 
@@ -31,15 +36,15 @@ lo de dentro aparece donde estaba lo que lo resumía.
 
 | Nivel | Cuándo | Qué se ve |
 |---|---|---|
-| **Lejos** | por debajo del 50 % del tamaño real | Cada ubicación de arriba (la que está directamente en su sede) es un recuadro con su nombre y su resumen: «3 hipervisores · 7 NAS · 1 firewall · 10 MV» (las categorías con más máquinas primero, también lo de las ubicaciones de dentro, y las máquinas virtuales al final). Encima, los segmentos, con su red. Una línea gruesa y discontinua, del color del segmento, une cada ubicación con cada segmento en el que tiene algo (más gruesa cuantas más máquinas). Los cables no salen. |
-| **Medio** | del 50 % al 110 % | Dentro de cada ubicación, sus máquinas, cada una con su nombre, su IP principal y su fabricante y modelo. Un hipervisor es un solo nodo, con el recuadro de sus virtuales vacío y «+N MV» en el centro. Varias máquinas de la misma categoría sin cables (siete NAS, veinte sobremesas) van juntas en un nodo «NAS ×7». Los equipos de red (switches, routers, cortafuegos...), las máquinas con cables y las que van solas, cada una en su nodo. Una línea discontinua une cada nodo con los segmentos de sus IPs (la de un grupo o un hipervisor, por todo lo que tiene). |
-| **Cerca** | desde el 110 % | Todo abierto: las máquinas virtuales dentro de su hipervisor, cada NAS por separado y los cables (nivel 2), con el nombre del puerto en cada punta y la velocidad en medio. Las líneas a los segmentos siguen, más claras. |
+| **Lejos** | por debajo del 50 % del tamaño real | Cada ubicación de arriba (la que está directamente en su sede) es un recuadro. Arriba, el símbolo de sus **pasarelas** (el cortafuegos, el router) y de sus **hipervisores**, con su nombre y su IP (con más de seis hipervisores, uno solo: «12 hipervisores»); debajo, su nombre y su resumen: «3 hipervisores · 7 NAS · 1 firewall · 10 MV» (las categorías con más máquinas primero, también lo de las ubicaciones de dentro, y las máquinas virtuales al final). Encima, los segmentos, con su red. Una línea gruesa y discontinua, del color del segmento, une cada pasarela con cada segmento en el que está; otra más fina y más clara, cada ubicación con cada segmento en el que tiene algo más (más gruesa cuantas más máquinas). Los cables no salen. |
+| **Medio** | del 50 % al 110 % | Dentro de cada ubicación, sus máquinas, cada una con su nombre, su IP principal y su fabricante y modelo. Un hipervisor es un solo nodo, con «+N MV» debajo. Varias máquinas de la misma categoría sin cables (siete NAS, veinte sobremesas) van juntas en un nodo «NAS ×7». Los equipos de red (switches, routers, cortafuegos...), las máquinas con cables y las que van solas, cada una en su nodo. Cada equipo de red y cada pasarela, con una línea discontinua a cada segmento de sus IPs; lo demás de una ubicación, con una sola por segmento, desde su recuadro (con cientos de máquinas, una por máquina sería una maraña). |
+| **Cerca** | desde el 110 % | Todo abierto: las máquinas virtuales dentro de su hipervisor, cada NAS por separado, las líneas de cada máquina a sus segmentos (más claras) y los cables (nivel 2), con el nombre del puerto en cada punta y la velocidad en medio. En una máquina con más de tres cables, los puertos de sus puntas salen al pulsarla (si no, tapan su nombre). |
 
 ## Nivel 3 y nivel 2
 
 - **Nivel 3 (IP)**: las líneas **discontinuas y del color de su segmento**. Unen una máquina con un segmento en el
   que tiene una IP: lo que se habla por IP. Un router o un cortafuegos con IPs en tres segmentos sale unido a los
-  tres: es lo que comunica unos con otros.
+  tres: es lo que comunica unos con otros, y por eso se ve ya de lejos.
 - **Nivel 2 (cables)**: las líneas **finas, continuas y grises**, solo de cerca. Unen dos máquinas con un enlace
   (un switch con un hipervisor, dos switches entre sí); las inalámbricas, punteadas.
 
@@ -49,7 +54,8 @@ La leyenda de debajo del mapa lo recuerda, y marca el nivel en el que se está.
 
 Pulsa cualquier cosa (una máquina, un grupo, un segmento, una ubicación, una línea) y el panel de la derecha dice
 sus datos: de una máquina, su categoría, sus IPs y sus segmentos, su fabricante y modelo, su estado, su ubicación, su
-anfitrión o sus máquinas virtuales y cuántos cables tiene; de un grupo, sus máquinas una a una; de un segmento, su
+anfitrión o sus máquinas virtuales, qué segmentos une (si es una pasarela), cuántos cables tiene y los que van
+a máquinas fuera del mapa; de un grupo, sus máquinas una a una; de un segmento, su
 VRF, su VLAN y cuántas máquinas tiene en el mapa. **Abrir la ficha** lleva a la suya (si se puede ver). Las líneas
 de lo pulsado se marcan más.
 
@@ -79,6 +85,8 @@ En la ficha de la ubicación, **Editar** y desmarca **«Mostrar en el mapa»**. 
 máquinas; las ubicaciones de dentro que sigan marcadas salen igual, en la de más arriba que salga (o directamente en
 la sede). Sirve para lo que no aporta al mapa: un almacén, los despachos con sus PCs.
 
+- Las ubicaciones de dentro no se quitan solas: para quitar un edificio entero, desmarca también las suyas (la
+  lista de ubicaciones, filtrada por la de arriba, enseña las que tiene directamente dentro).
 - La lista de ubicaciones tiene la columna y el filtro **«En el mapa»**; la cifra «ubicaciones que no salen» de
   encima del mapa lleva a las desmarcadas.
 - En las plantillas y en el Excel de inventario es la columna **«En el mapa»** (Sí o No; vacía, Sí).
@@ -95,4 +103,4 @@ momento. Con 500 máquinas y 50 segmentos se mueve con soltura. Si aun así hay 
 Los datos de ejemplo (`manage.py datos_de_ejemplo`) traen un mapa para verlo: el CPD con tres hipervisores y sus diez
 máquinas virtuales, siete NAS («NAS ×7» en el nivel medio), el switch del núcleo con sus cables y el cortafuegos, que
 une los segmentos de servidores, puestos y dispositivos; las dos plantas con sus puestos; la oficina norte; y el
-almacén, que no sale en el mapa.
+almacén que no sale en el mapa.

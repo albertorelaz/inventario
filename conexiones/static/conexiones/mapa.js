@@ -96,7 +96,7 @@
   function pinta(datos, c) {
     if (datos.tipo === 'segmento' || datos.tipo === 'l3') {
       datos.colorSeg = c.paleta[(datos.color || 0) % c.paleta.length];
-    } else if (datos.tipo === 'maquina' || datos.tipo === 'grupo') {
+    } else if (datos.tipo === 'maquina' || datos.tipo === 'grupo' || datos.tipo === 'lejano') {
       datos.colorBorde = c.tipos[datos.color] || c.tipos.otro;
       datos.img = imagen(datos.icono, datos.colorBorde);
     }
@@ -144,6 +144,17 @@
         'text-halign': 'center', 'text-margin-y': 5, 'font-size': 14, 'line-height': 1.25,
         'text-background-color': c.fondo, 'text-background-opacity': 0.8, 'text-background-padding': 1,
         'text-background-shape': 'round-rectangle'}},
+      // de lejos, las pasarelas y los hipervisores: su tamaño y su letra los pone letraDeLejos
+      {selector: 'node.lejano', style: {
+        shape: 'round-rectangle', width: 46, height: 46, 'background-color': c.fondo, 'border-width': 3,
+        'border-color': 'data(colorBorde)', 'background-image': 'data(img)', 'background-fit': 'none',
+        'background-width': '68%', 'background-height': '68%', 'background-clip': 'none', label: 'data(etiqueta)',
+        'text-wrap': 'wrap', 'text-max-width': 'data(ancho)', 'text-valign': 'bottom', 'text-halign': 'center',
+        'font-size': 14, 'font-weight': 600, 'line-height': 1.2, 'min-zoomed-font-size': 4,
+        'text-background-color': c.fondo, 'text-background-opacity': 0.85, 'text-background-padding': 1,
+        'text-background-shape': 'round-rectangle'}},
+      {selector: 'node.lejano.de-red', style: {shape: 'round-hexagon'}},
+      {selector: 'node.lejano.hipervisor', style: {'border-style': 'double', 'border-width': 6}},
       {selector: 'node.maquina.mv', style: {width: 38, height: 38, 'font-size': 13, 'text-max-width': 168}},
       {selector: 'node.maquina.de-red', style: {shape: 'round-hexagon', width: 52, 'border-width': 3}},
       {selector: 'node.maquina.apagada', style: {'border-style': 'dashed', opacity: 0.65}},
@@ -171,9 +182,12 @@
       {selector: 'node.segmento.lejos.abajo', style: {'text-valign': 'bottom', 'text-margin-y': 4}},
       {selector: 'edge.l3', style: {'line-style': 'dashed', 'line-color': 'data(colorSeg)',
                                     'line-dash-pattern': [7, 5]}},
-      {selector: 'edge.l3.lejos', style: {width: 'mapData(n, 1, 40, 5, 16)', 'line-dash-pattern': [18, 10],
-                                          opacity: 0.85}},
+      // de lejos: de cada pasarela, gruesa; de cada ubicación (lo demás que tiene), más fina y más clara
+      {selector: 'edge.l3.lejos', style: {width: 'mapData(n, 1, 40, 3, 9)', 'line-dash-pattern': [14, 10],
+                                          opacity: 0.55}},
+      {selector: 'edge.l3.lejos.pasarela', style: {width: 10, 'line-dash-pattern': [20, 10], opacity: 0.95}},
       {selector: 'edge.l3.medio', style: {width: 'mapData(n, 1, 20, 2.5, 7)', opacity: 0.8}},
+      {selector: 'edge.l3.medio.recuadro', style: {opacity: 0.5}},
       {selector: 'edge.l3.cerca', style: {width: 1.2, opacity: 0.3}},
       // los cables, un poco curvos: uno entre dos de la misma fila no pasa por encima de los de en medio
       {selector: 'edge.l2', style: {'curve-style': 'unbundled-bezier', 'control-point-distances': 46,
@@ -181,8 +195,12 @@
                                     label: 'data(etiqueta)', 'font-size': 10, 'font-weight': 600, color: c.texto,
                                     'text-background-color': c.fondo, 'text-background-opacity': 1,
                                     'text-background-padding': 2, 'source-label': 'data(pa)',
-                                    'target-label': 'data(pb)', 'source-text-offset': 36, 'target-text-offset': 36,
+                                    'target-label': 'data(pb)', 'source-text-offset': 64, 'target-text-offset': 64,
                                     'text-rotation': 'none'}},
+      // en la punta de una máquina con muchos cables, su puerto solo si está pulsada (si no, tapan su nombre)
+      {selector: 'edge.l2.muchos-a', style: {'source-label': ''}},
+      {selector: 'edge.l2.muchos-b', style: {'target-label': ''}},
+      {selector: 'edge.l2.vecina', style: {'source-label': 'data(pa)', 'target-label': 'data(pb)'}},
       {selector: 'edge.l2.inalambrica', style: {'line-style': 'dotted'}},
       {selector: 'node.insignia.medio', style: {width: 86, height: 32, 'font-size': 17}},
       {selector: ':selected', style: {'overlay-color': c.primario, 'overlay-opacity': 0.2, 'overlay-padding': 6}},
@@ -241,12 +259,19 @@
   // de lejos, los nombres de las sedes, los resúmenes y los segmentos se leen a un tamaño fijo en la pantalla (el
   // de LETRA_LEJOS px, sin pasar del que cabe en su recuadro); al acercarse, vuelven al suyo
   var LETRA_LEJOS = 13;
+  // y las pasarelas y los hipervisores, de LADO_LEJOS px, sin pasar del lado que cabe en su celda (data.tope)
+  var LADO_LEJOS = 34;
   function letraDeLejos() {
     var lejos = nivel === 'l', z = cy.zoom();
     cy.batch(function () {
       cy.nodes('.sede, .resumen, .segmento').forEach(function (n) {
         if (!lejos) { n.removeStyle('font-size'); return; }
         n.style('font-size', Math.min(n.data('tope') || 60, LETRA_LEJOS / z));
+      });
+      if (!lejos) { return; }
+      porNivel.l.nodes('.lejano').forEach(function (n) {
+        var lado = Math.min(n.data('tope') || 46, LADO_LEJOS / z);
+        n.style({width: lado, height: lado, 'font-size': Math.min(lado * 0.42, (LETRA_LEJOS - 1) / z)});
       });
     });
   }
@@ -300,7 +325,7 @@
 
   function muestra(e) {
     var d = e.data();
-    if ((d.tipo === 'insignia' || d.tipo === 'resumen') && d.de) {
+    if ((d.tipo === 'insignia' || d.tipo === 'resumen' || d.tipo === 'lejano') && d.de) {
       var de = cy.getElementById(d.de);
       if (de.nonempty()) { cy.elements(':selected').unselect(); de.select(); muestra(de); }
       return;
@@ -331,10 +356,16 @@
       fila(dl, 'Sede', info.sede);
       var segmentos = (info.ips || []).map(function (i) { return i.segmento; }).filter(Boolean);
       fila(dl, 'Segmentos', segmentos.filter(function (s, n) { return segmentos.indexOf(s) === n; }).join(', '));
+      fila(dl, 'Une los segmentos', (info.une || []).join(', '));
       fila(dl, 'Cables', e.connectedEdges('.l2').length || '');
+      fila(dl, 'Cables fuera del mapa', (info.fuera || []).length || '');
       (info.mv || []).forEach(function (v) { elemento(lista, v.nombre, v.url, 'MV'); });
-    } else if (d.tipo === 'grupo') {
-      tipo.textContent = 'Máquinas de la misma categoría sin cables (de cerca, cada una)';
+      (info.fuera || []).forEach(function (f) {
+        elemento(lista, f.nombre, f.url, 'cable fuera del mapa' + (f.puertos ? ' (' + f.puertos + ')' : ''));
+      });
+    } else if (d.tipo === 'grupo' || d.tipo === 'lejano') {
+      tipo.textContent = d.tipo === 'grupo' ? 'Máquinas de la misma categoría sin cables (de cerca, cada una)'
+        : 'Hipervisores (al acercarse, cada uno)';
       (d.miembros || []).forEach(function (m) { elemento(lista, m.nombre, m.url, m.ip); });
     } else if (d.tipo === 'ubicacion' || d.tipo === 'sede') {
       tipo.textContent = d.tipo === 'sede' ? 'Sede' : (info.tipo || 'Ubicación');

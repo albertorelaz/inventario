@@ -15,25 +15,34 @@ Qué sale:
   red/models.py). Cada máquina se une con los segmentos de sus IPs (nivel 3: lo que se habla por IP, a través de los
   routers y cortafuegos que están en varios).
 - Los enlaces (cables, LLDP/CDP, de puerto a puerto) entre dos máquinas del mapa (nivel 2), con sus puertos y su
-  velocidad.
+  velocidad. Los que van a una máquina que no sale (en una ubicación oculta o fuera del filtro; no las retiradas), en
+  el panel de la que sí sale: «Cables fuera del mapa».
+- Las pasarelas: las máquinas que unen segmentos (lo que se habla de un rango a otro pasa por ellas): las que tienen
+  la puerta de enlace de un segmento (la IP de Segmento.puerta_enlace, en su VRF) y los equipos de red con IPs en dos
+  o más. Un servidor con dos tarjetas en dos redes no lo es (no es un equipo de red).
 
 Los tres niveles (NIVELES, los mismos que lee el navegador): según cuánto se acerca uno, se ve más.
-- Lejos: cada ubicación de arriba, un recuadro con su resumen («2 hipervisores · 7 NAS · 3 switches»), los segmentos
-  fuera de las ubicaciones y una línea gruesa y discontinua, del color del segmento, de cada ubicación a cada segmento
-  en el que tiene algo. Los enlaces no salen.
-- Medio: dentro de cada ubicación, sus máquinas por categoría: un hipervisor es un solo nodo con «+N MV»; varias de la
-  misma categoría sin enlaces (7 NAS) van juntas en un nodo «NAS ×7»; los equipos de red (conexiones/equipos.py), las
-  que tienen enlaces y las que van solas, cada una en su nodo. Cada nodo, con su nombre, su IP y su fabricante y
-  modelo, y una línea discontinua a cada segmento.
-- Cerca: todo: las virtuales dentro de su hipervisor, cada NAS por separado y los enlaces de nivel 2 (finos,
-  continuos y grises, con los puertos en sus puntas); las líneas a los segmentos siguen, más claras.
+- Lejos: cada ubicación de arriba, un recuadro con, arriba, el símbolo de sus pasarelas y de sus hipervisores (de
+  más de HIPERVISORES_LEJOS, uno: «12 hipervisores») y, debajo, su resumen («2 hipervisores · 7 NAS · 3 switches»);
+  los segmentos, fuera de las ubicaciones. De cada pasarela, una línea gruesa y discontinua, del color del segmento, a
+  cada segmento en el que está; de cada ubicación, una más fina a cada segmento en el que tiene algo más. Los enlaces
+  no salen.
+- Medio: dentro de cada ubicación, sus máquinas por categoría: un hipervisor es un solo nodo con «+N MV» debajo;
+  varias de la misma categoría sin enlaces (7 NAS) van juntas en un nodo «NAS ×7»; los equipos de red
+  (conexiones/equipos.py), las que tienen enlaces y las que van solas, cada una en su nodo. Cada nodo, con su nombre,
+  su IP y su fabricante y modelo. Las líneas a los segmentos: de cada equipo de red y cada pasarela, la suya; de lo
+  demás, una por ubicación (de su recuadro) y segmento, para que cientos de máquinas no sean una maraña.
+- Cerca: todo: las virtuales dentro de su hipervisor, cada NAS por separado, las líneas de cada máquina a sus
+  segmentos (más claras) y los enlaces de nivel 2 (finos, continuos y grises, con los puertos en sus puntas).
 
 La colocación (coloca) es la del nivel más cercano, con todo abierto: cada ubicación es un recuadro del tamaño de todo
 lo que tiene, y lo de los otros niveles va encima de lo que resume (el nodo «NAS ×7», en el centro de sus siete NAS).
-Así, al acercarse, nada se mueve: aparece lo de dentro. Los recuadros van en estanterías (filas de un ancho que deja
-el conjunto más o menos como la pantalla), las ubicaciones dentro de su sede y las sedes una al lado de otra, con sus
-segmentos encima, ordenados por dónde están sus máquinas (los de varias sedes, encima de la que más tiene). Cada paso
-es lineal en lo que coloca: cientos de máquinas se colocan en milisegundos.
+Así, al acercarse, nada se mueve: aparece lo de dentro. Lo de lejos (las pasarelas y los hipervisores) va en una
+rejilla arriba del recuadro de arriba (de lejos, vacío): al acercarse se funde con su máquina, en su sitio. Los
+recuadros van en estanterías (filas de un ancho que deja el conjunto más o menos como la pantalla), las ubicaciones
+dentro de su sede y las sedes una al lado de otra, con sus segmentos encima, ordenados por dónde están sus máquinas
+(los de varias sedes, encima de la que más tiene). Cada paso es lineal en lo que coloca: cientos de máquinas se
+colocan en milisegundos.
 
 Se lee con un número fijo de consultas, sean cuantas sean las máquinas (lee). El permiso es el del diagrama de los
 cables (ver los enlaces); el enlace a la ficha de cada cosa, solo si se puede ver.
@@ -68,6 +77,9 @@ SEP = 36                    # entre las cosas de un recuadro
 SEP_RECUADRO = 64           # entre recuadros: cabe el nombre de cada uno, encima
 COLUMNAS_MV = 4             # las virtuales de un hipervisor, en filas de como mucho estas
 HUECO_MV = 30               # entre un hipervisor y el recuadro de sus virtuales: cabe su nombre en el nivel medio
+HIPERVISORES_LEJOS = 6      # de lejos, cada hipervisor de una ubicación con su símbolo; con más, uno con cuántos
+CABLES_CON_PUERTOS = 3      # de cerca, los puertos en la punta de una máquina con más cables, solo al pulsarla
+ZONA_LEJOS = 0.55           # de lejos, la parte de arriba de cada recuadro con las pasarelas y los hipervisores
 SEGMENTO = (250, 44)
 SEP_SEGMENTO = 60
 FILA_SEGMENTOS = SEGMENTO[1] + 150     # de una fila de segmentos a la siguiente: caben sus nombres de lejos
@@ -173,8 +185,8 @@ class MapaFiltro(forms.Form):
 @dataclass
 class Lectura:
     """Lo leído: {sede: (nombre, retirada)}, {ubicación: Ubicacion} (todas), las máquinas que salen {pk: Maquina},
-    sus IPs [(máquina, dirección, vrf)], los segmentos {pk: Segmento}, los enlaces entre dos que salen, las
-    categorías de red y cuántas máquinas sin ubicación no salen."""
+    sus IPs [(máquina, dirección, vrf)], los segmentos {pk: Segmento}, los enlaces con alguna punta en una que sale
+    (sin los que van a una retirada), las categorías de red y cuántas máquinas sin ubicación no salen."""
     sedes: dict
     ubicaciones: dict
     maquinas: dict
@@ -244,8 +256,10 @@ def lee(filtro=None):
     ips = list(DireccionIP.objects.filter(maquina__in=consulta.values('pk')).order_by('direccion')
                .values_list('maquina_id', 'direccion', 'vrf_id'))
     segmentos = {s.pk: s for s in Segmento.objects.select_related('vrf')}
-    enlaces = list(Enlace.objects.filter(equipo_a__in=consulta.values('pk'), equipo_b__in=consulta.values('pk'))
-                   .select_related('puerto_a', 'puerto_b').order_by('pk'))
+    # los de dos que salen (nivel 2) y los que van de una que sale a otra que no (en el panel); a una retirada, no
+    enlaces = list(Enlace.objects.filter(Q(equipo_a__in=consulta.values('pk')) | Q(equipo_b__in=consulta.values('pk')))
+                   .exclude(equipo_a__estado='retirada').exclude(equipo_b__estado='retirada')
+                   .select_related('puerto_a', 'puerto_b', 'equipo_a', 'equipo_b').order_by('pk'))
     segmento = filtro.get('segmento')
     if segmento is not None and segmento.red is not None:
         # las que tienen alguna IP en él (en su VRF, también en sus subsegmentos), y el anfitrión de sus virtuales
@@ -254,7 +268,7 @@ def lee(filtro=None):
         dentro |= {maquinas[m].host_id for m in dentro if maquinas[m].host_id in maquinas}
         maquinas = {pk: m for pk, m in maquinas.items() if pk in dentro}
         ips = [i for i in ips if i[0] in maquinas]
-        enlaces = [e for e in enlaces if e.equipo_a_id in maquinas and e.equipo_b_id in maquinas]
+        enlaces = [e for e in enlaces if e.equipo_a_id in maquinas or e.equipo_b_id in maquinas]
     return Lectura(sedes=sedes, ubicaciones=ubicaciones, maquinas=maquinas, ips=ips, segmentos=segmentos,
                    enlaces=enlaces, de_red=set(categorias_de_red()), sin_ubicacion=sin_ubicacion, en_el_mapa=salen)
 
@@ -383,7 +397,7 @@ class _Grupo:
 
 class _Hipervisor:
     """Un anfitrión con sus virtuales: su nodo arriba y, debajo, el recuadro de sus virtuales (solo de cerca). En el
-    nivel medio, su nodo con «+N MV»."""
+    nivel medio, su nodo con «+N MV» justo debajo (sin el recuadro vacío)."""
 
     def __init__(self, mapa, host, virtuales):
         self.mapa, self.host, self.virtuales = mapa, host, virtuales
@@ -399,9 +413,9 @@ class _Hipervisor:
         self.mapa.nodo_maquina(salida, h, cx, y + NODO / 2 + 6, padre, MEDIO + CERCA)
         caja = f'v{h.pk}'
         x0, y0 = x + (self.w - self.ancho_mv) / 2, y + CELDA[1] + HUECO_MV
-        salida.nodo(caja, MEDIO + CERCA, 'caja', padre=padre, nombre=f'{len(self.virtuales)} MV de {h.nombre}')
-        salida.esquinas(caja, caja, x0, y0, x0 + self.ancho_mv, y + self.h, MEDIO + CERCA)
-        salida.nodo(f'b{h.pk}', MEDIO, 'insignia', cx, (y0 + y + self.h) / 2, caja,
+        salida.nodo(caja, CERCA, 'caja', padre=padre, nombre=f'{len(self.virtuales)} MV de {h.nombre}')
+        salida.esquinas(caja, caja, x0, y0, x0 + self.ancho_mv, y + self.h, CERCA)
+        salida.nodo(f'b{h.pk}', MEDIO, 'insignia', cx, y + CELDA[1] + 18, padre,
                     etiqueta=f'+{len(self.virtuales)} MV', de=f'm{h.pk}')
         for i, vm in enumerate(self.virtuales):
             fila, columna = divmod(i, self.columnas)
@@ -428,11 +442,20 @@ class _Recuadro:
                     nombre=self.nombre, **datos)
         salida.esquinas(self.ident, self.ident, x, y, x + self.w, y + self.h, niveles)
         if self.arriba:
-            # lo que se ve de lejos: el resumen de todo lo que tiene, con letra a la medida del recuadro
-            salida.nodo(f'r{self.ident[1:]}', LEJOS, 'resumen', x + self.w / 2, y + self.h / 2, self.ident,
-                        etiqueta=f'{self.nombre}\n{datos["resumen"]}', letra=round(min(90, max(18, self.w / 15))),
-                        tope=round(1.8 * min(90, max(18, self.w / 15))),
-                        ancho=round(self.w * 0.86), de=self.ident)
+            # lo que se ve de lejos: arriba, sus pasarelas y sus hipervisores; debajo (o en medio, si no tiene), el
+            # resumen de todo lo que tiene, con letra a la medida de su hueco
+            lejanos = mapa.lejanos.get(self.ident, [])
+            alto = self.h * (1 - ZONA_LEJOS) if lejanos else self.h
+            if lejanos:
+                mapa.coloca_lejanos(salida, lejanos, x, y, self.w, self.h * ZONA_LEJOS, self.ident)
+            etiqueta = f'{self.nombre}\n{datos["resumen"]}'
+            letra = min(90, max(18, self.w / 15))
+            ancho = self.w * 0.86
+            lineas = 1 + math.ceil(len(datos['resumen']) * 0.55 * letra / ancho)
+            tope = min(1.8 * letra, 0.85 * alto / (1.3 * lineas))
+            salida.nodo(f'r{self.ident[1:]}', LEJOS, 'resumen', x + self.w / 2, y + self.h - alto / 2, self.ident,
+                        etiqueta=etiqueta, letra=round(letra), tope=round(tope, 1), ancho=round(ancho),
+                        de=self.ident)
         for (bx, by), b in zip(self.posiciones, self.bloques):
             b.coloca(x + RELLENO + bx, y + RELLENO + by, self.ident, salida)
 
@@ -538,6 +561,47 @@ class Mapa:
     def datos_ubicacion(self, ident):
         return self._ubicacion_datos[ident]
 
+    def coloca_lejanos(self, salida, maquinas, x, y, ancho, alto, padre):
+        """Lo que se ve de lejos en un recuadro de arriba (sus pasarelas y sus hipervisores, en ese orden), en una
+        rejilla en su parte de arriba (x, y, ancho, alto): las pasarelas, cada una; los hipervisores, cada uno hasta
+        HIPERVISORES_LEJOS y, con más, uno con cuántos. Cada nodo lleva el lado más grande que cabe en su celda
+        (tope): el navegador lo dibuja de un tamaño fijo en la pantalla, sin pasar de ahí."""
+        pasarelas = [m for m in maquinas if m.pk in self.pasarelas]
+        hipervisores = [m for m in maquinas if m.pk not in self.pasarelas]
+        nodos = [(m, None) for m in pasarelas]
+        if len(hipervisores) > HIPERVISORES_LEJOS:
+            nodos.append((hipervisores[0], hipervisores))
+        else:
+            nodos += [(m, None) for m in hipervisores]
+        x0, y0 = x + RELLENO, y + RELLENO
+        ancho, alto = max(1, ancho - 2 * RELLENO), max(1, alto - RELLENO)
+        n = len(nodos)
+        # las columnas que dejan las celdas más grandes (cada una, el nodo y debajo su nombre y su IP, que piden el
+        # doble de ancho que de alto)
+        columnas = max(range(1, n + 1), key=lambda c: min(ancho / c / 2, alto / math.ceil(n / c) / 1.6))
+        filas = math.ceil(n / columnas)
+        celda_w, celda_h = ancho / columnas, alto / filas
+        lado = min(celda_w * 0.5, celda_h / 1.6 * 0.6)
+        for i, (m, varios) in enumerate(nodos):
+            fila, columna = divmod(i, columnas)
+            en_fila = min(columnas, n - fila * columnas)
+            cx = x0 + (ancho - en_fila * celda_w) / 2 + (columna + 0.5) * celda_w
+            cy = y0 + fila * celda_h + lado / 2
+            clases = ['de-red' if m.categoria_id in self.d.de_red else '',
+                      'pasarela' if varios is None and m.pk in self.pasarelas else 'hipervisor']
+            comun = {'icono': self.icono(m), 'color': self.color(m), 'tope': round(lado, 1),
+                     'ancho': round(celda_w * 0.95)}
+            if varios is None:
+                salida.nodo(f'f{m.pk}', LEJOS, 'lejano', cx, cy, padre, ' '.join(c for c in clases if c),
+                            etiqueta='\n'.join(t for t in (corta(m.nombre, LETRAS_NOMBRE), self.ip(m)) if t),
+                            nombre=m.nombre, de=f'm{m.pk}', **comun)
+            else:
+                nombre = plural(m.categoria.nombre if m.categoria_id else 'Hipervisor', len(varios))
+                salida.nodo(f'f{padre}-hv', LEJOS, 'lejano', cx, cy, padre, ' '.join(c for c in clases if c),
+                            etiqueta=nombre, nombre=nombre,
+                            miembros=[{'nombre': h.nombre, 'ip': self.ip(h), 'url': self.url(h)} for h in varios],
+                            **comun)
+
     # -------------------------------------------------------------- todo
     def monta(self):
         """Los elementos de Cytoscape del mapa y las cifras de arriba."""
@@ -559,10 +623,23 @@ class Mapa:
                 self.virtuales[m.host_id].append(m)
             else:
                 sitio[m.pk] = self.sitio(m)
-        self.con_enlaces = {pk for e in d.enlaces for pk in (e.equipo_a_id, e.equipo_b_id)}
+        # los enlaces: los de dos del mapa se dibujan; los de una del mapa con otra que no, en su panel
+        self.enlaces = [e for e in d.enlaces if e.equipo_a_id in d.maquinas and e.equipo_b_id in d.maquinas]
+        self.con_enlaces = {pk for e in self.enlaces for pk in (e.equipo_a_id, e.equipo_b_id)}
+        self.pasarelas = self.busca_pasarelas(ips)
         self.info = {}
         for m in d.maquinas.values():
             self.info[m.pk] = self.describe(m, ips[m.pk])
+            if m.pk in self.pasarelas:
+                self.info[m.pk]['une'] = sorted({str(s.red) for _, s in ips[m.pk] if s is not None})
+        for e in d.enlaces:
+            for suya, puerto, otra, su_puerto in ((e.equipo_a, e.puerto_a, e.equipo_b, e.puerto_b),
+                                                  (e.equipo_b, e.puerto_b, e.equipo_a, e.puerto_a)):
+                if suya.pk in d.maquinas and otra.pk not in d.maquinas:
+                    self.info[suya.pk].setdefault('fuera', []).append({
+                        'nombre': otra.nombre, 'url': self.url(otra),
+                        'puertos': ' → '.join(p.puerto if p else '?' for p in (puerto, su_puerto))
+                        if puerto or su_puerto else ''})
         for host, lista in self.virtuales.items():
             self.info[host]['mv'] = [{'nombre': vm.nombre, 'url': self.url(vm)} for vm in lista]
         for m in d.maquinas.values():
@@ -584,6 +661,7 @@ class Mapa:
             hijas[None] = [pk for pk in hijas.get(None, []) if con_algo(pk)]
         # el resumen de cada una: lo de dentro, también lo de las de dentro
         cuentas, virtuales = self.cuentas(por_ubicacion, hijas)
+        self.lejanos = self.lo_de_lejos(sitio, hijas)
         for pk in list(d.en_el_mapa) + ([SIN_UBICACION] if por_ubicacion.get(SIN_UBICACION) else []):
             u = d.ubicaciones.get(pk)
             ident = f'u{pk}' if pk != SIN_UBICACION else SIN_UBICACION
@@ -627,6 +705,44 @@ class Mapa:
             b.coloca(x, y, salida, self)
         self.aristas(salida, ips, miembros)
         return salida, ancho, alto
+
+    def busca_pasarelas(self, ips):
+        """Las máquinas del mapa que unen segmentos: con la puerta de enlace de alguno (en su VRF) o, si son equipos
+        de red, con IPs en dos o más."""
+        d = self.d
+        puertas = {(s.vrf_id, _ip(s.puerta_enlace)) for s in d.segmentos.values() if s.puerta_enlace}
+        suyas = {(maquina, vrf, _ip(direccion)) for maquina, direccion, vrf in d.ips}
+        salida = {maquina for maquina, vrf, ip in suyas if (vrf, ip) in puertas}
+        for m in d.maquinas.values():
+            if m.categoria_id in d.de_red and len({s.pk for _, s in ips[m.pk] if s is not None}) >= 2:
+                salida.add(m.pk)
+        return salida & set(d.maquinas)
+
+    def lo_de_lejos(self, sitio, hijas):
+        """{recuadro de arriba (su ident): [máquinas]}: lo que se ve de lejos en cada uno (también lo de las de
+        dentro): sus pasarelas y sus hipervisores, por nombre. Las virtuales, en el de su anfitrión."""
+        d = self.d
+        arriba = {SIN_UBICACION: SIN_UBICACION}
+
+        def baja(pk, de):
+            arriba[pk] = de
+            for h in hijas.get(pk, []):
+                baja(h, de)
+        for pk in hijas.get(None, []):
+            baja(pk, pk)
+        salida = defaultdict(list)
+        for m in d.maquinas.values():
+            if m.pk not in self.pasarelas and not self.virtuales.get(m.pk):
+                continue
+            donde = sitio.get(m.pk)
+            if donde is None and m.pk not in sitio:         # una virtual: donde está su anfitrión
+                donde = sitio.get(m.host_id)
+            if donde in arriba:
+                de = arriba[donde]
+                salida[f'u{de}' if de != SIN_UBICACION else SIN_UBICACION].append(m)
+        for lista in salida.values():
+            lista.sort(key=lambda m: (m.nombre.lower(), m.pk))
+        return salida
 
     def sitio(self, m):
         """La ubicación que sale en la que va una máquina (la suya o la de más arriba que sale), SIN_UBICACION si no
@@ -723,7 +839,10 @@ class Mapa:
                           'url': s.get_absolute_url() if self.ver['segmento'] else None})
 
     def aristas(self, salida, ips, miembros):
-        """Las líneas: de nivel 3 (máquina ↔ segmento) para cada nivel, y de nivel 2 (los enlaces) de cerca."""
+        """Las líneas: de nivel 3 (máquina ↔ segmento) para cada nivel, y de nivel 2 (los enlaces) de cerca. De lejos,
+        de cada pasarela a sus segmentos y de cada recuadro de arriba a los segmentos de lo demás que tiene; en el
+        medio, de cada equipo de red y cada pasarela a los suyos y de cada recuadro a los de lo demás; de cerca, de
+        cada máquina a los suyos."""
         d = self.d
         padres = {e['data']['id']: e['data'].get('parent') for e in salida.elementos if e['group'] == 'nodes'}
 
@@ -733,6 +852,18 @@ class Mapa:
             while p is not None and padres.get(p) is not None and not padres[p].startswith('s'):
                 p = padres[p]
             return p
+
+        def su_recuadro(ident):
+            """La ubicación (la de más abajo) en la que está un nodo."""
+            p = padres.get(ident)
+            while p is not None and not p.startswith('u'):
+                p = padres.get(p)
+            return p
+
+        def solo(ident):
+            """Un nodo de una máquina que en el medio lleva sus propias líneas: un equipo de red o una pasarela."""
+            pk = int(ident[1:]) if ident.startswith('m') else None
+            return pk is not None and (pk in self.pasarelas or d.maquinas[pk].categoria_id in d.de_red)
         lejos, medio = Counter(), Counter()
         for pk, lista in sorted(miembros.items()):
             for m in lista:
@@ -741,22 +872,35 @@ class Mapa:
                     continue
                 salida.arista(f'l3n-{m}-{pk}', ident, f'red{pk}', CERCA, 'l3', 'cerca', color=pk % COLORES)
                 representante = self.colocadas.get(m, ident)
+                if not solo(representante):
+                    representante = su_recuadro(representante) or representante
                 medio[(representante, pk)] += 1
+                if m in self.pasarelas and f'f{m}' in salida.posiciones:
+                    salida.arista(f'l3l-f{m}-{pk}', f'f{m}', f'red{pk}', LEJOS, 'l3', 'lejos pasarela',
+                                  color=pk % COLORES)
+                    continue
                 arriba = de_arriba(ident)
                 if arriba is not None:
                     lejos[(arriba, pk)] += 1
         for (ident, pk), n in sorted(medio.items()):
-            salida.arista(f'l3m-{ident}-{pk}', ident, f'red{pk}', MEDIO, 'l3', 'medio', color=pk % COLORES, n=n)
+            clases = 'medio' if ident.startswith('m') else 'medio recuadro'
+            salida.arista(f'l3m-{ident}-{pk}', ident, f'red{pk}', MEDIO, 'l3', clases, color=pk % COLORES, n=n)
         for (ident, pk), n in sorted(lejos.items()):
-            salida.arista(f'l3l-{ident}-{pk}', ident, f'red{pk}', LEJOS, 'l3', 'lejos', color=pk % COLORES, n=n)
-        for e in d.enlaces:
+            salida.arista(f'l3l-{ident}-{pk}', ident, f'red{pk}', LEJOS, 'l3', 'lejos recuadro', color=pk % COLORES,
+                          n=n)
+        cables = Counter(pk for e in self.enlaces for pk in (e.equipo_a_id, e.equipo_b_id))
+        for e in self.enlaces:
             a, b = f'm{e.equipo_a_id}', f'm{e.equipo_b_id}'
             if a not in salida.posiciones or b not in salida.posiciones:
                 continue
             pa = e.puerto_a if e.puerto_a_id else None
             pb = e.puerto_b if e.puerto_b_id else None
             mbps, _ = velocidad_enlace(e)
-            salida.arista(f'l2-{e.pk}', a, b, CERCA, 'l2', e.medio or '', etiqueta=texto_velocidad(mbps),
+            # en la punta de una con muchos cables, el puerto solo al pulsarla (si no, tapan su nombre)
+            clases = [e.medio or ''] + [c for c, pk in (('muchos-a', e.equipo_a_id), ('muchos-b', e.equipo_b_id))
+                                        if cables[pk] > CABLES_CON_PUERTOS]
+            salida.arista(f'l2-{e.pk}', a, b, CERCA, 'l2', ' '.join(c for c in clases if c),
+                          etiqueta=texto_velocidad(mbps),
                           pa=corta(abrevia_puerto(pa.puerto), 12) if pa else '',
                           pb=corta(abrevia_puerto(pb.puerto), 12) if pb else '',
                           info={'a': d.maquinas[e.equipo_a_id].nombre, 'b': d.maquinas[e.equipo_b_id].nombre,
