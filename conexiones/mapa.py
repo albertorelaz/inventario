@@ -6,11 +6,13 @@ calcula dónde va cada cosa, una sola vez y para los tres niveles.
 
 Qué sale:
 - Las ubicaciones marcadas «En el mapa» (Ubicacion.en_mapa) que no están retiradas (ni su sede), cada una en su sede
-  y dentro de la de más arriba que también sale (la que no sale no deja hueco: lo de dentro que sí sale sube a la de
-  más arriba, o a la sede).
+  y dentro de la que la contiene. Una sin marcar oculta todo lo que tiene dentro, a cualquier profundidad (las
+  ubicaciones y sus máquinas), aunque lo de dentro esté marcado: cada una guarda su marca, y al volver a marcar la de
+  arriba, cada una de dentro sale o no según la suya (ocultas).
 - Las máquinas sin retirar de esas ubicaciones; las virtuales, dentro de su anfitrión (aunque digan otra ubicación),
-  y si su anfitrión no sale, en su ubicación. Las que no tienen ubicación (ni anfitrión con ella), en un recuadro «Sin
-  ubicación», solo con el filtro que lo pide.
+  y si su anfitrión no sale, en su ubicación; pero si su anfitrión está en una ubicación oculta, tampoco salen (van con
+  él). Las que no tienen ubicación (ni anfitrión con ella), en un recuadro «Sin ubicación», solo con el filtro que lo
+  pide.
 - Los segmentos con alguna máquina del mapa: cada IP es del segmento más pequeño de su VRF que la contiene (como en
   red/models.py). Cada máquina se une con los segmentos de sus IPs (nivel 3: lo que se habla por IP, a través de los
   routers y cortafuegos que están en varios).
@@ -164,6 +166,10 @@ class MapaFiltro(forms.Form):
         campos['sede'].queryset = Sede.objects.filter(~Sede.RETIRADOS)
         campos['ubicacion'].queryset = (Ubicacion.objects.filter(~Ubicacion.RETIRADOS, en_mapa=True)
                                         .select_related('sede'))
+        if not self.is_bound or self.data.get('ubicacion'):
+            # ni las de dentro de una oculta (una consulta más, solo para el desplegable o una ubicación pedida)
+            dentro = ocultas(Ubicacion.objects.values_list('pk', 'padre_id', 'en_mapa'))
+            campos['ubicacion'].queryset = campos['ubicacion'].queryset.exclude(pk__in=list(dentro))
         campos['ubicacion'].label_from_instance = lambda u: u.texto_completo()
         campos['segmento'].queryset = (Segmento.objects.select_related('vrf', 'sede')
                                        .order_by(F('vrf__nombre').asc(nulls_first=True), 'red'))
@@ -196,13 +202,35 @@ class Lectura:
     de_red: set
     sin_ubicacion: int = 0
     en_el_mapa: set = field(default_factory=set)        # las ubicaciones que salen
+    ocultas: dict = field(default_factory=dict)         # las que no salen por su marca o la de una de arriba (ocultas)
 
 
-def ubicaciones_del_mapa(ubicaciones, sedes, filtro):
-    """Las ubicaciones que salen: marcadas «En el mapa», sin retirar ni ser de una sede retirada, y con los filtros
-    de sede y ubicación (ella y lo que tiene dentro)."""
+def ocultas(filas):
+    """{ubicación: la que la oculta}: las sin marcar «En el mapa» (ellas mismas) y todo lo que tienen dentro, a
+    cualquier profundidad (la de más abajo sin marcar de las que la contienen), aunque esté marcado. `filas`:
+    (pk, padre, en_mapa, ...) de todas las que hagan falta (las ya leídas: sin consultas)."""
+    filas = {f[0]: (f[1], f[2]) for f in filas}
+    por = {}            # pk -> la que la oculta, o None
+    for inicio in filas:
+        camino, pk, oculta = [], inicio, None
+        while pk in filas and pk not in por and pk not in camino:
+            if not filas[pk][1]:
+                oculta = por[pk] = pk
+                break
+            camino.append(pk)
+            pk = filas[pk][0]
+        else:
+            oculta = por.get(pk)
+        for c in camino:
+            por[c] = oculta
+    return {pk: oculta for pk, oculta in por.items() if oculta is not None}
+
+
+def ubicaciones_del_mapa(ubicaciones, sedes, filtro, escondidas):
+    """Las ubicaciones que salen: ni ocultas (`escondidas`: sin marcar «En el mapa» o dentro de una sin marcar) ni
+    retiradas ni de una sede retirada, y con los filtros de sede y ubicación (ella y lo que tiene dentro)."""
     salen = {pk for pk, u in ubicaciones.items()
-             if u.en_mapa and u.estado != 'retirada' and not sedes.get(u.sede_id, ('', False))[1]}
+             if pk not in escondidas and u.estado != 'retirada' and not sedes.get(u.sede_id, ('', False))[1]}
     if filtro.get('sede') is not None:
         salen = {pk for pk in salen if ubicaciones[pk].sede_id == filtro['sede'].pk}
     if filtro.get('ubicacion') is not None:
@@ -239,9 +267,11 @@ def lee(filtro=None):
     sedes = {pk: (nombre, estado == 'retirada') for pk, nombre, estado in
              Sede.objects.values_list('pk', 'nombre', 'estado')}
     ubicaciones = {u.pk: u for u in Ubicacion.objects.select_related('tipo').order_by('ruta', 'pk')}
-    salen = ubicaciones_del_mapa(ubicaciones, sedes, filtro)
+    escondidas = ocultas((u.pk, u.padre_id, u.en_mapa) for u in ubicaciones.values())
+    salen = ubicaciones_del_mapa(ubicaciones, sedes, filtro, escondidas)
     sin = Q(ubicacion__isnull=True) & (Q(host__isnull=True) | Q(host__ubicacion__isnull=True))
-    donde = Q(ubicacion__in=salen) | Q(host__ubicacion__in=salen, host__estado__in=('activa', 'apagada', 'averiada'))
+    vivo = ('activa', 'apagada', 'averiada')
+    donde = Q(ubicacion__in=salen) | Q(host__ubicacion__in=salen, host__estado__in=vivo)
     if filtro.get('sin_ubicacion'):
         sueltas = sin
         if filtro.get('sede') is not None:
@@ -249,7 +279,9 @@ def lee(filtro=None):
         if filtro.get('ubicacion') is not None:
             sueltas = Q(pk__in=[])         # con una ubicación pedida, las sueltas no son de ella
         donde |= sueltas
-    consulta = con_sede().exclude(Maquina.RETIRADOS).filter(donde)
+    # las virtuales cuyo anfitrión está en una ubicación oculta, tampoco (aunque la suya salga): van con él
+    consulta = (con_sede().exclude(Maquina.RETIRADOS).filter(donde)
+                .exclude(host__ubicacion__in=list(escondidas), host__estado__in=vivo))
     maquinas = {m.pk: m for m in consulta.select_related('categoria', 'modelo__fabricante', 'ip_principal')
                 .order_by('nombre', 'pk')}
     sin_ubicacion = 0 if filtro.get('sin_ubicacion') else con_sede().exclude(Maquina.RETIRADOS).filter(sin).count()
@@ -270,7 +302,8 @@ def lee(filtro=None):
         ips = [i for i in ips if i[0] in maquinas]
         enlaces = [e for e in enlaces if e.equipo_a_id in maquinas or e.equipo_b_id in maquinas]
     return Lectura(sedes=sedes, ubicaciones=ubicaciones, maquinas=maquinas, ips=ips, segmentos=segmentos,
-                   enlaces=enlaces, de_red=set(categorias_de_red()), sin_ubicacion=sin_ubicacion, en_el_mapa=salen)
+                   enlaces=enlaces, de_red=set(categorias_de_red()), sin_ubicacion=sin_ubicacion, en_el_mapa=salen,
+                   ocultas=escondidas)
 
 
 class Segmentos:
@@ -757,7 +790,8 @@ class Mapa:
         return pk if pk in d.en_el_mapa else None
 
     def de_arriba(self, pk):
-        """La ubicación de más arriba que sale en la que está otra (None: va directamente en su sede)."""
+        """La ubicación de más arriba que sale en la que está otra (None: va directamente en su sede). Las de arriba
+        de una que sale salen también, salvo las que deja fuera un filtro o están retiradas: se saltan."""
         d, vistas = self.d, {pk}
         padre = d.ubicaciones[pk].padre_id
         while padre is not None and padre not in vistas:
@@ -935,11 +969,23 @@ class _Columna:
 # ------------------------------------------------------------------------------------------------ las fichas
 def fila_ubicacion(ubicacion):
     """La fila «Mapa de red» de la ficha de una ubicación (nucleo.ficha.CAMPOS_DE_FUERA, detrás de «En el mapa»): el
-    enlace al mapa con ella y lo de dentro, si sale; si no sale, por qué. Las retiradas, sin fila. Sin consultas."""
+    enlace al mapa con ella y lo de dentro, si sale; si no sale, por qué: sin marcar, o dentro de una sin marcar (la
+    de más abajo, enlazada). Las retiradas, sin fila. Una consulta (las de su sede), si está dentro de otra."""
+    from django.utils.html import format_html
+
+    from ubicaciones.models import Ubicacion
     if ubicacion.pk is None or ubicacion.estado == 'retirada':
         return None
+    por = None
+    if ubicacion.en_mapa and ubicacion.padre_id:
+        filas = {f[0]: f for f in Ubicacion.objects.filter(sede_id=ubicacion.sede_id)
+                 .values_list('pk', 'padre_id', 'en_mapa', 'ruta')}
+        por = filas.get(ocultas(filas.values()).get(ubicacion.pk))
     if not ubicacion.en_mapa:
         valor = 'No sale: «Mostrar en el mapa» está sin marcar'
+    elif por is not None:
+        valor = format_html('No sale: está dentro de «<a href="{}">{}</a>», que tiene «Mostrar en el mapa» sin marcar',
+                            Ubicacion(pk=por[0]).get_absolute_url(), por[3])
     else:
         valor = _ver_en_el_mapa(f'ubicacion={ubicacion.pk}')
     return ('en_mapa', {'campo': 'mapa', 'etiqueta': 'Mapa de red', 'valor': valor, 'vacio': False})
@@ -977,7 +1023,7 @@ def datos(filtro=None, usuario=None):
         'virtuales': sum(1 for e in maquinas if 'mv' in e['classes'].split()),
         'segmentos': sum(1 for e in nodos if e['data']['tipo'] == 'segmento'),
         'enlaces': sum(1 for e in salida.elementos if e['data']['tipo'] == 'l2'),
-        'ocultas': sum(1 for u in lectura.ubicaciones.values() if not u.en_mapa and u.estado != 'retirada'),
+        'ocultas': sum(1 for pk in lectura.ocultas if lectura.ubicaciones[pk].estado != 'retirada'),
         'sin_ubicacion': lectura.sin_ubicacion,
     }
     return {'elementos': salida.elementos, 'niveles': NIVELES, 'cifras': cifras, 'errores': errores,

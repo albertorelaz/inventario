@@ -13,9 +13,12 @@ la **vista de cables**: el botón de arriba a la derecha o Conexiones → Vista 
 ## Qué sale
 
 - **Las ubicaciones marcadas «Mostrar en el mapa»** (todas, al principio), cada una dentro de su sede y dentro de la
-  ubicación que la contiene. Las retiradas, y las de una sede retirada, no salen.
+  ubicación que la contiene. Una sin marcar no sale, ni nada de lo que tiene dentro (ver
+  [Quitar una ubicación del mapa](#quitar-una-ubicación-del-mapa)). Las retiradas, y las de una sede retirada, no
+  salen.
 - **Sus máquinas**, menos las retiradas. Las virtuales van dentro de su anfitrión (el hipervisor), aunque digan otra
-  ubicación; si su anfitrión no sale, van en su propia ubicación.
+  ubicación; si su anfitrión no sale (está retirado, o lo deja fuera un filtro), van en su propia ubicación. Pero si su
+  anfitrión está en una ubicación que no sale por «Mostrar en el mapa», tampoco salen ellas: van con él.
 - **Los segmentos** en los que tiene una IP alguna máquina del mapa, encima de la sede en la que más máquinas tienen.
   Cada IP es del segmento más pequeño de su VRF que la contiene (un /24 antes que el /16 que lo contiene), como en el
   resto del inventario.
@@ -70,7 +73,8 @@ Se suman: cada uno deja menos. Uno que no vale (una sede que ya no existe, por e
 sin él.
 
 - **Sede**: sus ubicaciones.
-- **Ubicación**: ella y las que tiene dentro (en el desplegable, solo las que salen en el mapa).
+- **Ubicación**: ella y las que tiene dentro (en el desplegable, solo las que salen en el mapa: ni las sin marcar ni
+  las que están dentro de una sin marcar).
 - **Segmento**: las máquinas con alguna IP en él (en su VRF, también en sus subsegmentos) y el anfitrión de las
   virtuales que la tienen; las ubicaciones sin nada de él no salen.
 - **Con las máquinas sin ubicación**: también ellas, en su recuadro.
@@ -82,14 +86,20 @@ Es un mapa vivo: se vuelve a leer solo cada 5 minutos sin mover lo que se está 
 
 ## Quitar una ubicación del mapa
 
-En la ficha de la ubicación, **Editar** y desmarca **«Mostrar en el mapa»**. Desde ese momento no salen ni ella ni sus
-máquinas; las ubicaciones de dentro que sigan marcadas salen igual, en la de más arriba que salga (o directamente en
-la sede). Sirve para lo que no aporta al mapa: un almacén, los despachos con sus PCs.
+En la ficha de la ubicación, **Editar** y desmarca **«Mostrar en el mapa»**. Desde ese momento no sale **nada de lo
+que tiene dentro**: ni ella ni sus máquinas, ni las ubicaciones de dentro (a cualquier profundidad) ni sus máquinas,
+aunque estén marcadas. Para quitar un edificio entero basta con desmarcar el edificio. Sirve para lo que no aporta al
+mapa: un almacén, los despachos con sus PCs.
 
-- Las ubicaciones de dentro no se quitan solas: para quitar un edificio entero, desmarca también las suyas (la
-  lista de ubicaciones, filtrada por la de arriba, enseña las que tiene directamente dentro).
-- La lista de ubicaciones tiene la columna y el filtro **«En el mapa»**; la cifra «ubicaciones que no salen» de
-  encima del mapa lleva a las desmarcadas.
+- Las de dentro **guardan su marca**: no cambia nada en ellas. Al volver a marcar la de arriba, cada una sale o no
+  según la suya (si dentro del edificio había un almacén desmarcado, sigue sin salir).
+- Las máquinas virtuales van con su anfitrión: las de un hipervisor que está en una ubicación que no sale tampoco
+  salen, aunque digan estar en una que sí.
+- En la ficha de una ubicación de dentro, la fila **Mapa de red** dice por qué no sale: «está dentro de «Edificio B»,
+  que tiene «Mostrar en el mapa» sin marcar», con el enlace a esa (la más cercana de las de arriba sin marcar).
+- La lista de ubicaciones tiene la columna y el filtro **«En el mapa»** (la marca de cada una). La cifra «ubicaciones
+  que no salen» de encima del mapa cuenta también las de dentro de una desmarcada, y lleva a las desmarcadas, que son
+  las que hay que volver a marcar.
 - En las plantillas y en el Excel de inventario es la columna **«En el mapa»** (Sí o No; vacía, Sí).
 - El cambio queda en el historial de la ubicación, como cualquier otro.
 

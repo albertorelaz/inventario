@@ -58,6 +58,9 @@ class EnLaWeb(PruebaWeb):
         u = self.d.cpd
         r = self.abre(reverse('ubicaciones:ubicacion_editar', args=[u.pk]))
         self.assertContains(r, 'Mostrar en el mapa')
+        # sin marcar, tampoco lo de dentro, aunque lo tenga marcado
+        self.assertContains(r, 'Sin marcar, ni ella ni nada de lo que tiene dentro (las ubicaciones de dentro y sus '
+                               'máquinas), aunque lo tengan marcado.')
         datos = {'sede': u.sede_id, 'nombre': u.nombre, 'estado': u.estado}
         r = self.client.post(reverse('ubicaciones:ubicacion_editar', args=[u.pk]), datos)
         self.assertEqual(r.status_code, 302, r.content.decode()[:2000])

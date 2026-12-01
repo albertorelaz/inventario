@@ -151,12 +151,12 @@ class Ubicacion(Base):
     tipo = models.ForeignKey(TipoUbicacion, models.PROTECT, null=True, blank=True, related_name='ubicaciones',
                              verbose_name='tipo')
     estado = models.CharField('estado', max_length=20, choices=EstadoSede.choices, default=EstadoSede.ACTIVA)
-    # el mapa de la red (conexiones/mapa.py): cada una sale o no por sí misma; lo de dentro que lo tenga marcado sale
-    # aunque esta no, dentro de la de más arriba que sí salga
+    # el mapa de la red (conexiones/mapa.py): sin marcar, ni ella ni nada de lo que tiene dentro, aunque lo de dentro
+    # esté marcado (cada una guarda su marca: al volver a marcar esta, cada una de dentro sale o no según la suya)
     en_mapa = models.BooleanField('en el mapa', default=True,
                                   help_text='Sale en el mapa de la red (Conexiones → Mapa de red) con sus máquinas. '
-                                            'Sin marcar, ni ella ni sus máquinas; las ubicaciones de dentro que lo '
-                                            'tengan marcado siguen saliendo.')
+                                            'Sin marcar, ni ella ni nada de lo que tiene dentro (las ubicaciones de '
+                                            'dentro y sus máquinas), aunque lo tengan marcado.')
     responsable = models.ForeignKey('personas.Contacto', models.SET_NULL, null=True, blank=True,
                                     related_name='ubicaciones_a_cargo', verbose_name='responsable')
     etiquetas = models.ManyToManyField('nucleo.Etiqueta', blank=True, related_name='ubicaciones',

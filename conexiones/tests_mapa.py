@@ -32,10 +32,12 @@ GUIA = Path(settings.BASE_DIR) / 'docs' / 'guia'
 
 
 class ConMapa(PruebaWeb):
-    """Una sede con un CPD (y un rack dentro), una ubicación que no sale (con otra dentro que sí) y sus máquinas: un
-    hipervisor con tres virtuales, tres NAS sin cables, un switch con un cable al hipervisor y otro a una máquina que
-    no sale, un cortafuegos en tres segmentos, un servidor con la puerta de enlace de uno, otro sin ubicación en dos
-    segmentos, una retirada y una con un nombre que parece HTML."""
+    """Una sede con un CPD (y un rack dentro), un armario aparte, una ubicación que no sale (con otra dentro que sí
+    está marcada, y otra dentro de esta) y sus máquinas: un hipervisor con tres virtuales, tres NAS sin cables, un
+    switch con un cable al hipervisor y otro a una máquina que no sale, un cortafuegos en tres segmentos, un servidor
+    con la puerta de enlace de uno (en el armario), otro sin ubicación en dos segmentos, una retirada, una con un
+    nombre que parece HTML y, dentro de la que no sale, un servidor y un hipervisor con una virtual que dice estar en
+    el CPD."""
 
     @classmethod
     def setUpTestData(cls):
@@ -45,7 +47,10 @@ class ConMapa(PruebaWeb):
         cls.cpd = Ubicacion.objects.create(sede=cls.sede, nombre='CPD del mapa')
         cls.rack = Ubicacion.objects.create(sede=cls.sede, nombre='Rack A', padre=cls.cpd)
         cls.oculta = Ubicacion.objects.create(sede=cls.sede, nombre='Sala oculta', en_mapa=False)
-        cls.dentro = Ubicacion.objects.create(sede=cls.sede, nombre='Armario visible', padre=cls.oculta)
+        cls.dentro = Ubicacion.objects.create(sede=cls.sede, nombre='Armario visible')
+        # marcadas, pero dentro de la que no sale: tampoco salen
+        cls.bajo = Ubicacion.objects.create(sede=cls.sede, nombre='Armario de la oculta', padre=cls.oculta)
+        cls.balda = Ubicacion.objects.create(sede=cls.sede, nombre='Balda', padre=cls.bajo)
         modelo = Modelo.objects.create(fabricante=Fabricante.objects.create(nombre='Hooli'), nombre='HX-9')
 
         def m(nombre, categoria, ubicacion=None, **campos):
@@ -59,6 +64,11 @@ class ConMapa(PruebaWeb):
         cls.fw = m('fw-mapa', 'Firewall', cls.cpd)
         cls.en_oculta = m('srv-en-la-oculta', 'Servidor', cls.oculta)
         cls.en_dentro = m('srv-en-el-armario', 'Servidor', cls.dentro)
+        cls.en_bajo = m('srv-bajo-la-oculta', 'Servidor', cls.bajo)
+        cls.en_balda = m('srv-en-la-balda', 'Servidor', cls.balda)
+        cls.hv_bajo = m('hv-bajo-la-oculta', 'Hipervisor', cls.bajo)
+        cls.vm_bajo = Maquina.objects.create(nombre='vm-bajo-la-oculta', tipo='virtual', categoria=cat['Servidor'],
+                                             host=cls.hv_bajo, ubicacion=cls.cpd)
         cls.retirada = m('srv-retirado', 'Servidor', cls.cpd, estado='retirada')
         cls.raro = m('<script>alert(1)</script>&x', 'Servidor', cls.cpd)
         cls.suelta = m('srv-sin-ubicacion', 'Servidor')
@@ -119,17 +129,54 @@ class QueSale(ConMapa):
         self.assertEqual(e[f'u{self.rack.pk}']['data']['parent'], f'u{self.cpd.pk}')
         self.assertNotIn(f'u{self.oculta.pk}', e)                   # «Mostrar en el mapa» sin marcar
         self.assertNotIn(f'm{self.en_oculta.pk}', e)                # ni lo que tiene
-        # la de dentro sí sale, directamente en la sede (la de más arriba que sale)
+        # el armario aparte, directamente en la sede
         self.assertEqual(e[f'u{self.dentro.pk}']['data']['parent'], f's{self.sede.pk}')
         self.assertIn('arriba', e[f'u{self.dentro.pk}']['classes'])
         self.assertIn(f'm{self.en_dentro.pk}', e)
-        self.assertEqual(d['cifras']['ocultas'], 1)
+        self.assertEqual(d['cifras']['ocultas'], 3)                 # la oculta y las dos de dentro
         # de lejos, el resumen de cada ubicación de arriba
         resumen = e[f'r{self.cpd.pk}']['data']
         self.assertEqual(resumen['niveles'], 'l')
         self.assertIn('3 NAS', resumen['etiqueta'])
         self.assertIn('3 MV', resumen['etiqueta'])
         self.assertIn('1 hipervisor', resumen['etiqueta'])
+
+    def test_lo_de_dentro_de_una_oculta_tampoco_sale(self):
+        """Aunque las de dentro estén marcadas: ni ellas ni sus máquinas, ni la virtual de un anfitrión de dentro
+        (aunque diga estar en el CPD, que sale). Sus marcas no cambian."""
+        _, d = self.datos('sin_ubicacion=on')
+        e = self.por_id(d)
+        for u in (self.oculta, self.bajo, self.balda):
+            self.assertNotIn(f'u{u.pk}', e)
+        for m in (self.en_oculta, self.en_bajo, self.en_balda, self.hv_bajo, self.vm_bajo):
+            self.assertNotIn(f'm{m.pk}', e)
+        self.assertFalse([x for x in d['elementos'] if 'bajo-la-oculta' in json.dumps(x)])
+        # ni en el resumen del CPD (la virtual que dice estar en él)
+        self.assertIn('3 MV', e[f'r{self.cpd.pk}']['data']['etiqueta'])
+        self.assertEqual(sorted(Ubicacion.objects.filter(pk__in=[self.bajo.pk, self.balda.pk])
+                                .values_list('en_mapa', flat=True)), [True, True])
+
+    def test_al_volver_a_marcar_la_de_arriba_cada_una_segun_la_suya(self):
+        Ubicacion.objects.filter(pk=self.oculta.pk).update(en_mapa=True)
+        Ubicacion.objects.filter(pk=self.balda.pk).update(en_mapa=False)
+        _, d = self.datos()
+        e = self.por_id(d)
+        self.assertEqual(e[f'u{self.oculta.pk}']['data']['parent'], f's{self.sede.pk}')
+        self.assertEqual(e[f'u{self.bajo.pk}']['data']['parent'], f'u{self.oculta.pk}')
+        self.assertNotIn(f'u{self.balda.pk}', e)                    # la suya, sin marcar
+        self.assertNotIn(f'm{self.en_balda.pk}', e)
+        for m in (self.en_oculta, self.en_bajo, self.hv_bajo):
+            self.assertIn(f'm{m.pk}', e)
+        # la virtual, con su anfitrión
+        self.assertEqual(e[f'm{self.vm_bajo.pk}']['data']['parent'], f'v{self.hv_bajo.pk}')
+        self.assertEqual(d['cifras']['ocultas'], 1)
+
+    def test_las_ocultas_sin_consultas(self):
+        filas = [(1, None, True), (2, 1, False), (3, 2, True), (4, 3, False), (5, 4, True), (6, 1, True),
+                 (7, 8, True), (8, 7, True), (9, 99, True)]          # 7 y 8, una dentro de otra (no debería)
+        for orden in (filas, filas[::-1]):
+            with self.subTest(orden=orden[0][0]):
+                self.assertEqual(mapa.ocultas(orden), {2: 2, 3: 2, 4: 4, 5: 4})
 
     def test_las_virtuales_dentro_de_su_anfitrion(self):
         _, d = self.datos()
@@ -393,8 +440,24 @@ class Filtros(ConMapa):
 
     def test_la_ubicacion_solo_entre_las_que_salen(self):
         formulario = mapa.MapaFiltro()
-        self.assertIn(self.cpd, formulario.fields['ubicacion'].queryset)
-        self.assertNotIn(self.oculta, formulario.fields['ubicacion'].queryset)
+        opciones = set(formulario.fields['ubicacion'].queryset)
+        self.assertLessEqual({self.cpd, self.rack, self.dentro}, opciones)
+        # ni la oculta ni las de dentro de ella, aunque estén marcadas
+        self.assertFalse({self.oculta, self.bajo, self.balda} & opciones)
+        html = self.abre(MAPA).content.decode()
+        self.assertIn(f'<option value="{self.rack.pk}">', html)
+        self.assertNotIn(f'<option value="{self.bajo.pk}">', html)
+        # pedida, no vale: el mapa sale sin ella
+        _, d = self.datos(f'ubicacion={self.balda.pk}')
+        self.assertEqual(d['errores'], ['La ubicación pedida no existe, está retirada o no sale en el mapa. El mapa '
+                                        'sale sin ese filtro.'])
+        self.assertIn(f'u{self.cpd.pk}', self.por_id(d))
+        # al volver a marcar la de arriba, sí
+        Ubicacion.objects.filter(pk=self.oculta.pk).update(en_mapa=True)
+        self.assertLessEqual({self.oculta, self.bajo, self.balda}, set(mapa.MapaFiltro().fields['ubicacion'].queryset))
+        _, d = self.datos(f'ubicacion={self.balda.pk}')
+        self.assertEqual(d['errores'], [])
+        self.assertIn(f'm{self.en_balda.pk}', self.por_id(d))
 
 
 class LaPagina(ConMapa):
@@ -448,6 +511,21 @@ class LaPagina(ConMapa):
         r = self.abre(self.oculta.get_absolute_url())
         self.assertContains(r, 'No sale: «Mostrar en el mapa» está sin marcar')
         self.assertNotContains(r, f'{MAPA}?ubicacion=')
+        # las de dentro, marcadas: por la de más abajo sin marcar de las que la contienen, enlazada
+        for u in (self.bajo, self.balda):
+            with self.subTest(u.nombre):
+                r = self.abre(u.get_absolute_url())
+                self.assertContains(r, f'No sale: está dentro de «<a href="{self.oculta.get_absolute_url()}">Sala '
+                                       'oculta</a>», que tiene «Mostrar en el mapa» sin marcar', html=False)
+                self.assertNotContains(r, f'{MAPA}?ubicacion=')
+        Ubicacion.objects.filter(pk=self.bajo.pk).update(en_mapa=False)
+        self.assertIn(f'«<a href="{self.bajo.get_absolute_url()}">Sala oculta / Armario de la oculta</a>»',
+                      mapa.fila_ubicacion(Ubicacion.objects.get(pk=self.balda.pk))[1]['valor'])
+        self.assertEqual(mapa.fila_ubicacion(Ubicacion.objects.get(pk=self.bajo.pk))[1]['valor'],
+                         'No sale: «Mostrar en el mapa» está sin marcar')
+        # al volver a marcar las de arriba, la suya
+        Ubicacion.objects.filter(pk__in=[self.oculta.pk, self.bajo.pk]).update(en_mapa=True)
+        self.assertContains(self.abre(self.balda.get_absolute_url()), f'href="{MAPA}?ubicacion={self.balda.pk}"')
         self.assertContains(self.abre(self.sede.get_absolute_url()), f'href="{MAPA}?sede={self.sede.pk}"')
         # la retirada, sin fila
         self.cpd.estado = 'retirada'
@@ -459,14 +537,19 @@ class LaPagina(ConMapa):
 
 
 class CientosDeMaquinas(ConsultasFijas):
-    """Las consultas de los datos del mapa no crecen con las máquinas: cada tanda, un rack con un hipervisor y sus
-    virtuales, NAS, un switch con cables y sus IPs."""
+    """Las consultas de los datos del mapa (y de la ficha de una ubicación dentro de una oculta) no crecen con las
+    máquinas ni con las ubicaciones: cada tanda, un rack con un hipervisor y sus virtuales, NAS, un switch con cables
+    y sus IPs, y una ubicación oculta con otra dentro (marcada) con un hipervisor y una virtual que dice estar en el
+    rack."""
 
     def setUp(self):
         super().setUp()
         self.cat = {c.nombre: c for c in CategoriaMaquina.objects.all()}
         self.sede = Sede.objects.create(nombre='Sede grande')
         self.segmentos = [Segmento.objects.create(red=red(f'10.60.{n}.0/24')) for n in range(4)]
+        self.sala = Ubicacion.objects.create(sede=self.sede, nombre='Sala fija')
+        self.de_la_oculta = Ubicacion.objects.create(sede=self.sede, nombre='Dentro fija', padre=Ubicacion.objects
+                                                     .create(sede=self.sede, nombre='Oculta fija', en_mapa=False))
 
     def crea(self, desde, hasta):
         for n in range(desde, hasta):
@@ -483,9 +566,16 @@ class CientosDeMaquinas(ConsultasFijas):
                                                     maquina=maquina)
                     maquina.ip_principal = ip
                     maquina.save(update_fields=['ip_principal'])
+            oculta = Ubicacion.objects.create(sede=self.sede, nombre=f'Oculta {n}', en_mapa=False)
+            dentro = Ubicacion.objects.create(sede=self.sede, nombre=f'Dentro {n}', padre=oculta)
+            hv_oculto = Maquina.objects.create(nombre=f'hv-oculto-{n}', categoria=self.cat['Hipervisor'],
+                                               ubicacion=dentro)
+            Maquina.objects.create(nombre=f'vm-oculta-{n}', tipo='virtual', categoria=self.cat['Servidor'],
+                                   host=hv_oculto, ubicacion=rack)
 
     def test_las_consultas_no_crecen(self):
-        self.no_crecen([DATOS, f'{DATOS}?sin_ubicacion=on', f'{DATOS}?segmento={self.segmentos_pk()}'], self.crea)
+        self.no_crecen([DATOS, f'{DATOS}?sin_ubicacion=on', f'{DATOS}?segmento={self.segmentos_pk()}',
+                        f'{DATOS}?ubicacion={self.sala.pk}', MAPA, self.de_la_oculta.get_absolute_url()], self.crea)
 
     def segmentos_pk(self):
         return self.segmentos[0].pk
@@ -535,6 +625,9 @@ class LaGuia(SimpleTestCase):
         self.assertIn(f'desde el {texto(mapa.NIVELES["cerca"])}', guia)
         self.assertIn(f'cada {mapa.REFRESCO // 60} minutos', guia)
         self.assertIn('Mostrar en el mapa', guia)
+        # una sin marcar oculta lo de dentro, que guarda su marca
+        self.assertIn('Las de dentro **guardan su marca**', guia)
+        self.assertNotIn('las ubicaciones de dentro que sigan marcadas salen igual', guia)
         self.assertIn('](diagrama-de-red.md)', guia)
         indice = (GUIA / 'README.md').read_text(encoding='utf-8')
         self.assertIn('](mapa-de-red.md)', indice)

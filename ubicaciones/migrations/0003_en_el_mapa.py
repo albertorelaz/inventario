@@ -35,7 +35,7 @@ class Migration(migrations.Migration):
             name="en_mapa",
             field=models.BooleanField(
                 default=True,
-                help_text="Sale en el mapa de la red (Conexiones → Mapa de red) con sus máquinas. Sin marcar, ni ella ni sus máquinas; las ubicaciones de dentro que lo tengan marcado siguen saliendo.",
+                help_text="Sale en el mapa de la red (Conexiones → Mapa de red) con sus máquinas. Sin marcar, ni ella ni nada de lo que tiene dentro (las ubicaciones de dentro y sus máquinas), aunque lo tengan marcado.",
                 verbose_name="en el mapa",
             ),
         ),
@@ -44,7 +44,7 @@ class Migration(migrations.Migration):
             name="en_mapa",
             field=models.BooleanField(
                 default=True,
-                help_text="Sale en el mapa de la red (Conexiones → Mapa de red) con sus máquinas. Sin marcar, ni ella ni sus máquinas; las ubicaciones de dentro que lo tengan marcado siguen saliendo.",
+                help_text="Sale en el mapa de la red (Conexiones → Mapa de red) con sus máquinas. Sin marcar, ni ella ni nada de lo que tiene dentro (las ubicaciones de dentro y sus máquinas), aunque lo tengan marcado.",
                 verbose_name="en el mapa",
             ),
         ),
