@@ -355,8 +355,9 @@
       fila(dl, 'Ubicación', info.ubicacion);
       fila(dl, 'Sede', info.sede);
       var segmentos = (info.ips || []).map(function (i) { return i.segmento; }).filter(Boolean);
-      fila(dl, 'Segmentos', segmentos.filter(function (s, n) { return segmentos.indexOf(s) === n; }).join(', '));
-      fila(dl, 'Une los segmentos', (info.une || []).join(', '));
+      // los de una pasarela, como lo que une
+      fila(dl, info.une ? 'Une los segmentos' : 'Segmentos',
+           segmentos.filter(function (s, n) { return segmentos.indexOf(s) === n; }).join(', '));
       fila(dl, 'Cables', e.connectedEdges('.l2').length || '');
       fila(dl, 'Cables fuera del mapa', (info.fuera || []).length || '');
       (info.mv || []).forEach(function (v) { elemento(lista, v.nombre, v.url, 'MV'); });
