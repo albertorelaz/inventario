@@ -16,7 +16,8 @@ class TablaBase(tables.Table):
     MAX_POR_PAGINA = 500        # ?per_page= no puede pedir la tabla entera de golpe
 
     class Meta:
-        attrs = {'class': 'table table-vcenter card-table table-hover inv-tabla'}
+        # compacta: una línea por fila (inventario.css .inv-tabla-compacta)
+        attrs = {'class': 'table table-sm table-vcenter card-table table-hover inv-tabla inv-tabla-compacta'}
         empty_text = 'No hay nada con estos filtros.'
 
     def paginate(self, *args, per_page=None, **kwargs):

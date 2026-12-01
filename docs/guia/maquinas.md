@@ -34,7 +34,9 @@ Lo único que no se elige es el clúster de una virtual alojada: es el de su anf
 La lista de máquinas no enseña las retiradas (ver [Las retiradas](#las-retiradas)). Arriba, en una línea, «Buscar»,
 el botón **Búsqueda avanzada** (en el móvil, «Avanzada»: despliega los demás filtros; se abre solo si hay alguno puesto
 y dice cuántos) y **Exportar** lo que se ve, con la búsqueda y los filtros (ver
-[Exportar](importar-y-exportar.md#exportar)). Lo mismo en todas las listas.
+[Exportar](importar-y-exportar.md#exportar)). Debajo, la tabla compacta, una línea por máquina: lo que no cabe en su
+columna acaba en «…» y se lee entero dejando el ratón encima. Lo mismo en todas las listas y en las de las pestañas
+de las fichas.
 
 «Buscar» mira el nombre, la descripción, los números de serie y de inventario, los IMEI, el usuario admin, el sistema
 operativo, el responsable, el modelo (y su part number), el fabricante del modelo, la categoría, el proveedor, sus IPs

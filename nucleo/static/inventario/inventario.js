@@ -48,6 +48,20 @@
     enlace.setAttribute('href', enlace.pathname + '?' + datos.toString());
   });
 
+  // Tablas compactas (una línea por fila): la celda que no cabe acaba en «…»; al pasar el ratón, su texto entero
+  document.addEventListener('mouseover', function (ev) {
+    var celda = ev.target.closest && ev.target.closest('.inv-tabla-compacta td');
+    if (!celda || celda.hasAttribute('title') || celda.scrollWidth <= celda.clientWidth) { return; }
+    // los trozos separados por un espacio (la MAC y su fabricante van en elementos seguidos), sin los botones
+    var trozos = [];
+    var recorrido = document.createTreeWalker(celda, NodeFilter.SHOW_TEXT);
+    while (recorrido.nextNode()) {
+      var texto = recorrido.currentNode.nodeValue.replace(/\s+/g, ' ').trim();
+      if (texto && !recorrido.currentNode.parentNode.closest('button')) { trozos.push(texto); }
+    }
+    celda.setAttribute('title', trozos.join(' '));
+  });
+
   // Listas: el botón «Búsqueda avanzada» dice cuántos hay puestos en su panel (al cambiarlos, htmx no lo repinta)
   document.addEventListener('change', function (ev) {
     var panel = ev.target.closest('#inv-mas-filtros');

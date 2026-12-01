@@ -127,6 +127,8 @@
 .inv-boton-filtros:not(.collapsed) { background: var(--tblr-active-bg, rgba(var(--tblr-primary-rgb), .06)); }
 @media (max-width: 575.98px) { .inv-barra-filtros .inv-filtro-q { flex-basis: 100%; } }
 .inv-chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+/* la cabecera de la tarjeta de una lista en la pestaña de una ficha, baja: lo que importa es la tabla */
+.inv-lista > .card-header { padding-top: .5rem; padding-bottom: .5rem; min-height: 0; }
 .inv-chip { text-decoration: none; font-weight: 500; }
 .inv-chip:hover { text-decoration: line-through; }
 
@@ -159,6 +161,28 @@
 /* tablas */
 .inv-tabla td { vertical-align: middle; }
 .inv-tabla .orderable a { color: inherit; }
+/* las tablas de las listas (nucleo/tablas.py TablaBase, en nucleo/inc/tabla.html), compactas: cada fila en una línea,
+   con poco relleno y letra algo menor, para ver muchas filas de una vez. Lo que no cabe en su columna acaba en «…» y
+   se lee entero al pasar el ratón (inventario.js le pone el title a la celda). En el móvil la tabla se desplaza de lado */
+.inv-tabla-compacta { font-size: .8125rem; line-height: 1.3; }
+.inv-tabla-compacta > :not(caption) > * > * { padding: .2rem .5rem; }
+.inv-tabla-compacta > thead > tr > th { padding-top: .35rem; padding-bottom: .35rem; font-size: .6875rem; white-space: nowrap; }
+.inv-tabla-compacta.card-table > :not(caption) > * > :first-child { padding-left: 1rem; }
+.inv-tabla-compacta.card-table > :not(caption) > * > :last-child { padding-right: 1rem; }
+.inv-tabla-compacta > tbody > tr > td { white-space: nowrap; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; }
+/* con overflow: hidden, el anillo del foco de un enlace de la celda iría por fuera y no se vería */
+.inv-tabla-compacta td :focus-visible { outline-offset: -2px; }
+.inv-tabla-compacta .badge { padding: .1em .4em; font-size: .6875rem; line-height: 1.1; }
+.inv-tabla-compacta .ti { font-size: 1rem; }
+.inv-tabla-compacta .ti.me-2 { margin-right: .35rem !important; }
+/* lo que en otras tablas va en dos líneas, aquí al lado: el fabricante de la MAC y la ocupación de un segmento */
+.inv-tabla-compacta .inv-fabricante { display: inline; margin-left: .4rem; white-space: nowrap; }
+.inv-tabla-compacta .inv-mini { display: flex; align-items: center; gap: .5rem; }
+.inv-tabla-compacta .inv-mini .progress { flex: 0 0 4.5rem; margin-bottom: 0; }
+.inv-tabla-compacta .small { font-size: inherit; }
+/* encima de la tabla: los chips y «N resultados», pegados */
+.inv-chips .badge { font-size: .6875rem; }
+.inv-resultados { font-size: .75rem; padding: .3rem 1rem .2rem; }
 .inv-actividad { font-size: 1rem; line-height: 1; }
 
 /* fichas */

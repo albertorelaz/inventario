@@ -2,7 +2,7 @@
 La línea de los filtros de las listas (nucleo/inc/lista_tarjeta.html): «Buscar», el botón «Búsqueda avanzada» que
 despliega el resto (plegados salvo que haya alguno puesto, y dice cuántos) y «Exportar» lo que se ve, todo en un
 formulario. Los filtros por un objeto concreto, como chips encima de la tabla. «Exportar» lleva «Buscar» y los
-filtros.
+filtros. Debajo, la tabla compacta: una línea por fila.
 """
 import csv
 import io
@@ -66,6 +66,17 @@ class BarraDeFiltros(PruebaWeb):
         # también la lista de la pestaña de una ficha (nucleo/pestana_lista.html)
         html = self.abre(reverse('red:segmento_ips', args=[self.d.segmento.pk])).content.decode()
         self.assertIn('Búsqueda avanzada', html)
+
+    def test_la_tabla_es_compacta(self):
+        servidor = self.d.categorias['Servidor'].pk
+        paginas = [self.pagina(f'?categoria={servidor}')[1],
+                   # también la de la pestaña de una ficha (nucleo/pestana_lista.html)
+                   self.abre(reverse('red:segmento_ips', args=[self.d.segmento.pk])).content.decode()]
+        for html in paginas:
+            tabla = re.search(r'<table[^>]*>', html.split('id="tabla"')[1]).group(0)
+            self.assertIn('table-sm', tabla)
+            self.assertIn('inv-tabla-compacta', tabla)
+            self.assertIn('class="inv-resultados', html)
 
     def test_buscar_no_despliega_el_panel(self):
         _, html = self.pagina('?q=srv')
