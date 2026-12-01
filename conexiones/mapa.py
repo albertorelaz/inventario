@@ -932,6 +932,34 @@ class _Columna:
         sede.coloca(x, y + self.alto_banda, salida, url)
 
 
+# ------------------------------------------------------------------------------------------------ las fichas
+def fila_ubicacion(ubicacion):
+    """La fila «Mapa de red» de la ficha de una ubicación (nucleo.ficha.CAMPOS_DE_FUERA, detrás de «En el mapa»): el
+    enlace al mapa con ella y lo de dentro, si sale; si no sale, por qué. Las retiradas, sin fila. Sin consultas."""
+    if ubicacion.pk is None or ubicacion.estado == 'retirada':
+        return None
+    if not ubicacion.en_mapa:
+        valor = 'No sale: «Mostrar en el mapa» está sin marcar'
+    else:
+        valor = _ver_en_el_mapa(f'ubicacion={ubicacion.pk}')
+    return ('en_mapa', {'campo': 'mapa', 'etiqueta': 'Mapa de red', 'valor': valor, 'vacio': False})
+
+
+def fila_sede(sede):
+    """La fila «Mapa de red» de la ficha de una sede: el enlace al mapa con sus ubicaciones (las retiradas, sin
+    fila)."""
+    if sede.pk is None or sede.estado == 'retirada':
+        return None
+    return ('estado', {'campo': 'mapa', 'etiqueta': 'Mapa de red', 'valor': _ver_en_el_mapa(f'sede={sede.pk}'),
+                       'vacio': False})
+
+
+def _ver_en_el_mapa(consulta):
+    from django.utils.html import format_html
+    return format_html('<a href="{}?{}"><i class="ti ti-map-2 me-1" aria-hidden="true"></i>Ver en el mapa</a>',
+                       reverse('conexiones:mapa'), consulta)
+
+
 # ------------------------------------------------------------------------------------------------ la página
 def datos(filtro=None, usuario=None):
     """Lo que manda la dirección de los datos del mapa (JSON): los elementos de Cytoscape, los niveles, las cifras y

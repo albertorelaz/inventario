@@ -4,7 +4,8 @@ En **Conexiones → Mapa de red** se ve la red de un vistazo: cada ubicación co
 y sus máquinas virtuales, NAS, switches, cortafuegos...), los segmentos (los rangos de red: el 10.10.10.0/24, el
 192.168.1.0/24...) y cómo se une todo. Se acerca y se aleja como un mapa, y al acercarse se ve más: de lejos, cada
 ubicación con su resumen; más cerca, sus máquinas; muy cerca, cada máquina virtual y los cables. Lo abre quien puede
-ver los enlaces (los dos grupos), lo mismo que la [vista de cables](diagrama-de-red.md).
+ver los enlaces (los dos grupos), lo mismo que la [vista de cables](diagrama-de-red.md). Para ver una ubicación o una sede
+en el mapa, desde su ficha: **Mapa de red → Ver en el mapa**.
 
 Para los cables en detalle (la velocidad de cada uno, los uplinks lentos en rojo, la red alrededor de una máquina),
 la **vista de cables**: el botón de arriba a la derecha o Conexiones → Vista de cables.

@@ -440,6 +440,19 @@ class LaPagina(ConMapa):
         self.assertIn('elementos', json.loads(gzip.decompress(r.content)))
         self.assertNotIn('Content-Encoding', self.client.get(DATOS))
 
+    def test_ver_en_el_mapa_desde_la_ficha_de_la_ubicacion_y_la_sede(self):
+        enlace = f'href="{MAPA}?ubicacion={self.cpd.pk}"'
+        r = self.abre(self.cpd.get_absolute_url())
+        self.assertContains(r, enlace)
+        self.assertContains(r, 'Ver en el mapa')
+        r = self.abre(self.oculta.get_absolute_url())
+        self.assertContains(r, 'No sale: «Mostrar en el mapa» está sin marcar')
+        self.assertNotContains(r, f'{MAPA}?ubicacion=')
+        self.assertContains(self.abre(self.sede.get_absolute_url()), f'href="{MAPA}?sede={self.sede.pk}"')
+        # la retirada, sin fila
+        self.cpd.estado = 'retirada'
+        self.assertIsNone(mapa.fila_ubicacion(self.cpd))
+
     def test_la_libreria_es_la_del_dockerfile(self):
         dockerfile = (Path(settings.BASE_DIR) / 'Dockerfile').read_text(encoding='utf-8')
         self.assertIn('"$cdn/cytoscape@3.35.0/dist/cytoscape.min.js"', dockerfile)
