@@ -1,4 +1,4 @@
-/* Diagrama de la red (conexiones/diagrama.py), sin dependencias y cargado con src (sin JavaScript en línea):
+/* Vista de cables (conexiones/diagrama.py), sin dependencias y cargado con src (sin JavaScript en línea):
    - acercar, alejar, ajustar al ancho y tamaño real (los botones con data-inv-zoom y Ctrl+rueda sobre el dibujo): se
      cambian el ancho y el alto del svg, no su viewBox;
    - arrastrar el fondo desplaza el dibujo (el scroll del .inv-diagrama); desde un enlace no se arrastra;

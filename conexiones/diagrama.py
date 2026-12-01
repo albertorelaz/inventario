@@ -1,6 +1,7 @@
 """
-Diagrama físico de la red: los equipos y los cables que los unen (Enlace), dibujados en el servidor como SVG en línea,
-sin librerías, como el de dependencias de las aplicaciones (aplicaciones/grafo.py).
+Diagrama físico de la red (en la web, «Vista de cables»): los equipos y los cables que los unen (Enlace), dibujados en
+el servidor como SVG en línea, sin librerías, como el de dependencias de las aplicaciones (aplicaciones/grafo.py). La
+red de un vistazo, por ubicaciones y segmentos y con niveles al acercarse, es el mapa (conexiones/mapa.py).
 
 Esta parte es solo la geometría, en Python puro y sin consultas: dónde va cada equipo y por dónde pasa cada cable.
 Tiene que aguantar redes de cientos de equipos, así que ningún paso compara todos los pares: cada uno cuesta O(V+E) u
@@ -1689,8 +1690,8 @@ def _resumen(ident, titulo, enlaces, nodos, de_enlace, dibujo, pagina, motivo, r
         'n_equipos': len(propias), 'n_enlaces': len(enlaces), 'n_lentos': n_lentos,
         'hay_fuera': bool(n_fuera), 'atenuados': ', '.join(motivos[t] for t in sorted(motivos)),
         'hay_caidos': any(e['caido'] for e in de_enlace.values()),
-        'resumen': ' · '.join(resumen), 'titulo_svg': f'Diagrama de la red: {titulo}', 'texto': texto + '.',
-        'etiqueta': f'Diagrama de la red de {titulo}. {texto}.'}
+        'resumen': ' · '.join(resumen), 'titulo_svg': f'Vista de cables: {titulo}', 'texto': texto + '.',
+        'etiqueta': f'Vista de cables de {titulo}. {texto}.'}
 
 
 def _por_sede(enlaces, entran, motivo, pagina):
@@ -1726,7 +1727,7 @@ def _sin_filtros(valores):
 
 def de_pagina(filtro=None, usuario=None):
     """
-    El contexto de la página «Diagrama de la red». `filtro`: un DiagramaFiltro (o lo que se le da: request.GET);
+    El contexto de la página «Vista de cables». `filtro`: un DiagramaFiltro (o lo que se le da: request.GET);
     sin él, todo. Sin la máquina: una sección por sede con lo que entra en los filtros; con ella, una sola,
     «Alrededor de X», con X arriba. Además, las cifras de arriba, los uplinks lentos, los equipos de red sin enlaces
     (con los mismos filtros) y el formulario de los filtros, con lo que no valía dicho en errores_filtro.

@@ -65,7 +65,9 @@ MENU = [
          'conexiones.macvista'),
         ('Enlaces', 'conexiones:enlace_lista', '', 'ti-arrows-left-right', 'conexiones.view_enlace',
          'conexiones.enlace'),
-        ('Diagrama de la red', 'conexiones:diagrama', '', 'ti-topology-complex', 'conexiones.view_enlace',
+        # el mapa (ubicaciones, segmentos y enlaces, por niveles) y los equipos con sus cables en detalle
+        ('Mapa de red', 'conexiones:mapa', '', 'ti-map-2', 'conexiones.view_enlace', 'conexiones.mapa'),
+        ('Vista de cables', 'conexiones:diagrama', '', 'ti-topology-complex', 'conexiones.view_enlace',
          'conexiones.diagrama'),
     ]),
     # lo que encuentra la red y no está en el inventario (la lista abre los pendientes) y cómo entra la aplicación a

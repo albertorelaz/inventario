@@ -1,11 +1,11 @@
 """
-Pruebas de la página «Diagrama de la red» (conexiones/diagrama.py: lee y de_pagina): cada máquina, puerto y enlace
+Pruebas de la página «Vista de cables» (conexiones/diagrama.py: lee y de_pagina): cada máquina, puerto y enlace
 enlaza a su ficha; las velocidades («10G», «1G»); el uplink lento destacado (solo entre equipos de red o con
 «Es enlace (a mano)»); las velocidades distintas; un enlace entre sedes en las dos secciones; la sede calculada por sus
 cuatro pasos; los recuadros de las ubicaciones; las máquinas retiradas fuera; los equipos de red
 sin enlaces; los permisos; que se vuelve a leer sola, y el menú. Los filtros (DiagramaFiltro): por sede, por
 ubicación, por segmento (sus IPs y su VLAN) y alrededor de una máquina, que se suman, con los vecinos que no entran
-atenuados y su motivo; los que no valen; con las retiradas, y la pestaña «Diagrama» de la ficha. Con cientos de
+atenuados y su motivo; los que no valen; con las retiradas, y la pestaña «Cables» de la ficha. Con cientos de
 equipos: el tope por sección, las consultas fijas, el peso de la página y lo que usa diagrama.js para acercar, alejar,
 arrastrar y buscar. Los puertos y enlaces de los datos de ejemplo (conexiones/ejemplo.py) y que la guía
 (docs/guia/diagrama-de-red.md) dice lo mismo que el código. La colocación, sin base de datos, en
@@ -397,11 +397,11 @@ class Permisos(ConRed):
 
     def test_el_menu(self):
         conexiones = next(opciones for titulo, _, opciones in MENU if titulo == 'Conexiones')
-        self.assertEqual(conexiones[-1], ('Diagrama de la red', 'conexiones:diagrama', '', 'ti-topology-complex',
+        self.assertEqual(conexiones[-1], ('Vista de cables', 'conexiones:diagrama', '', 'ti-topology-complex',
                                           'conexiones.view_enlace', 'conexiones.diagrama'))
         r = self.abre(DIAGRAMA)
         self.assertEqual(r.context['menu_url_activa'], DIAGRAMA)
-        self.assertEqual(r.context['titulo'], 'Diagrama de la red')
+        self.assertEqual(r.context['titulo'], 'Vista de cables')
 
 
 class SinEnlaces(PruebaWeb):
@@ -698,7 +698,7 @@ class Pestana(ConRed):
         # en la ficha, y lleva a la red alrededor de ella
         ficha = self.abre(self.planta.get_absolute_url())
         pestana = next(p for p in ficha.context['pestanas'] if p['clave'] == 'diagrama')
-        self.assertEqual((pestana['url'], pestana['n'], pestana['texto']), (url, None, 'Diagrama'))
+        self.assertEqual((pestana['url'], pestana['n'], pestana['texto']), (url, None, 'Cables'))
         self.assertContains(ficha, f'href="{url}"')
         r, _ = self.pagina(url)
         self.assertEqual([s['nombre'] for s in r.context['diagramas']], ['Alrededor de sw-planta1'])

@@ -3,6 +3,8 @@
 
 {% block subtitulo %}<div class="text-secondary mt-1">Los equipos de la red y los cables que los unen, con la velocidad de cada uno y agrupados por su ubicación: una sección por sede. Sale de los enlaces y de los puertos de red: lo que lee el SNMP de lo que anuncian los equipos (LLDP/CDP) y lo apuntado a mano o con la plantilla «Enlaces».</div>{% endblock %}
 
+{% block acciones %}<a href="{% url 'conexiones:mapa' %}" class="btn"><i class="ti ti-map-2 me-1" aria-hidden="true"></i>Mapa de red</a>{% endblock %}
+
 {% block contenido %}
 <link rel="stylesheet" href="{% static 'conexiones/diagrama.css' %}">
 {# los filtros: al cambiar uno, htmx pide la página y cambia solo el diagrama (y la dirección, para volver a ella) #}

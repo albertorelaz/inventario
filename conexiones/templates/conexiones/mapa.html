@@ -1,0 +1,119 @@
+{% extends 'base.html' %}
+{% load static inventario %}
+
+{% block subtitulo %}<div class="text-secondary mt-1">Las ubicaciones con todo lo que tienen dentro, los segmentos y cómo se unen. De lejos, cada ubicación con su resumen y sus segmentos; al acercarse, sus máquinas (un hipervisor con sus virtuales, varios NAS en uno) y, de cerca, cada máquina y los cables entre ellas. Qué ubicaciones salen se elige en cada una: «Mostrar en el mapa».</div>{% endblock %}
+
+{% block acciones %}<a href="{% url 'conexiones:diagrama' %}" class="btn"><i class="ti ti-topology-complex me-1" aria-hidden="true"></i>Vista de cables</a>{% endblock %}
+
+{% block contenido %}
+<link rel="stylesheet" href="{% static 'conexiones/mapa.css' %}">
+{# los filtros: al cambiar uno, el script vuelve a pedir los datos (y cambia la dirección); sin JavaScript, el botón #}
+<div class="card mb-3">
+  <div class="card-body py-3">
+    <form method="get" action="{{ request.path }}" class="inv-filtros" id="mapa-filtros" aria-label="Filtros del mapa">
+      {% for campo in filtro.desplegables %}
+        <div class="inv-filtro">
+          <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
+          {{ campo|campo }}
+        </div>
+      {% endfor %}
+      <div class="inv-filtro inv-filtro-acciones">
+        <label class="form-check mb-2">{{ filtro.sin_ubicacion|campo }}<span class="form-check-label">{{ filtro.sin_ubicacion.label }}</span></label>
+      </div>
+      <div class="inv-filtro inv-filtro-acciones">
+        <noscript><button type="submit" class="btn">Filtrar</button></noscript>
+        <a href="{{ request.path }}" class="btn btn-link px-0" id="mapa-quitar"{% if not hay_filtros %} hidden{% endif %}>Quitar filtros</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="alert alert-warning" role="alert" id="mapa-errores"{% if not errores_filtro %} hidden{% endif %}>
+  <ul class="mb-0">{% for e in errores_filtro %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+
+{# las cifras: las escribe el script con lo que llega #}
+<div class="row row-cards mb-3" id="mapa-cifras">
+  <div class="col-6 col-md"><div class="card card-sm"><div class="card-body">
+    <div class="h2 mb-0" data-cifra="ubicaciones">—</div><div class="text-secondary">ubicaciones en el mapa</div>
+  </div></div></div>
+  <div class="col-6 col-md"><div class="card card-sm"><div class="card-body">
+    <div class="h2 mb-0" data-cifra="maquinas">—</div><div class="text-secondary">máquinas (<span data-cifra="virtuales">—</span> virtuales)</div>
+  </div></div></div>
+  <div class="col-6 col-md"><div class="card card-sm"><div class="card-body">
+    <div class="h2 mb-0" data-cifra="segmentos">—</div><div class="text-secondary">segmentos</div>
+  </div></div></div>
+  <div class="col-6 col-md"><div class="card card-sm"><div class="card-body">
+    <div class="h2 mb-0" data-cifra="enlaces">—</div><div class="text-secondary">enlaces entre ellas</div>
+  </div></div></div>
+  <div class="col-6 col-md"><div class="card card-sm"><div class="card-body">
+    <div class="h2 mb-0 text-secondary" data-cifra="ocultas">—</div><div class="text-secondary"><a href="{{ url_ubicaciones_ocultas }}" class="text-reset">ubicaciones que no salen</a></div>
+  </div></div></div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header flex-wrap gap-2">
+    <div class="btn-list" role="toolbar" aria-label="Herramientas del mapa" id="mapa-herramientas" hidden>
+      <button type="button" class="btn btn-icon" data-mapa="ajustar" title="Ver todo el mapa" aria-label="Ver todo el mapa"><i class="ti ti-arrows-maximize" aria-hidden="true"></i></button>
+      <button type="button" class="btn btn-icon" data-mapa="acercar" title="Acercar" aria-label="Acercar"><i class="ti ti-zoom-in" aria-hidden="true"></i></button>
+      <button type="button" class="btn btn-icon" data-mapa="alejar" title="Alejar" aria-label="Alejar"><i class="ti ti-zoom-out" aria-hidden="true"></i></button>
+      <div class="btn-group" role="group" aria-label="Nivel de detalle">
+        <button type="button" class="btn" data-mapa-nivel="l" aria-pressed="false" title="Cada ubicación con su resumen y sus segmentos">Lejos</button>
+        <button type="button" class="btn" data-mapa-nivel="m" aria-pressed="false" title="Las máquinas de cada ubicación, agrupadas">Medio</button>
+        <button type="button" class="btn" data-mapa-nivel="n" aria-pressed="false" title="Cada máquina, las virtuales y los cables">Cerca</button>
+      </div>
+      <button type="button" class="btn" data-mapa="png"><i class="ti ti-photo-down me-1" aria-hidden="true"></i>Descargar PNG</button>
+    </div>
+    <div class="card-actions text-secondary small" id="mapa-estado" aria-live="polite">
+      <i class="ti ti-refresh me-1" aria-hidden="true"></i><span id="mapa-leido">Leyendo…</span> Se vuelve a leer solo cada {{ refresco_minutos }} minutos.
+    </div>
+  </div>
+  <div class="inv-mapa-marco">
+    {# el mapa: lo dibuja el script con los datos de url_datos; sin JavaScript, solo este aviso #}
+    <div id="mapa-red" class="inv-mapa" data-datos="{{ url_datos }}" data-refresco="{{ refresco }}"
+         role="application" aria-label="Mapa de la red: rueda o pellizco para acercar, arrastrar para moverse, pulsar un elemento para ver sus datos">
+      <noscript><p class="p-3 text-secondary">El mapa necesita JavaScript. Sin él, la <a href="{% url 'conexiones:diagrama' %}">vista de cables</a> enseña los equipos y sus enlaces.</p></noscript>
+    </div>
+    <p class="inv-mapa-vacio text-secondary" id="mapa-vacio" hidden>Nada que enseñar con estos filtros: ninguna ubicación marcada «Mostrar en el mapa» con máquinas, o todas fuera de lo pedido.</p>
+    {# el panel de lo pulsado: lo escribe el script, siempre como texto #}
+    <aside class="inv-mapa-panel card" id="mapa-panel" hidden aria-labelledby="mapa-panel-titulo">
+      <div class="card-header">
+        <h3 class="card-title text-truncate" id="mapa-panel-titulo"></h3>
+        <div class="card-actions"><button type="button" class="btn-close" data-mapa="cerrar" aria-label="Cerrar"></button></div>
+      </div>
+      <div class="card-body">
+        <div class="text-secondary small mb-2" id="mapa-panel-tipo"></div>
+        <dl class="row mb-0 small" id="mapa-panel-datos"></dl>
+        <ul class="list-unstyled small mb-0 mt-2 inv-mapa-lista" id="mapa-panel-lista"></ul>
+        <a href="#" class="btn btn-primary btn-sm mt-3" id="mapa-panel-ficha" hidden><i class="ti ti-file-description me-1" aria-hidden="true"></i>Abrir la ficha</a>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<div class="card mb-3" id="mapa-leyenda">
+  <div class="card-body">
+    <div class="row g-3">
+      <div class="col-md-6">
+        <h4 class="mb-2">Las líneas</h4>
+        <ul class="list-unstyled mb-0 inv-mapa-leyenda">
+          <li><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l3-lejos"/></svg><b>Nivel 3, de lejos</b>: una ubicación con algo en un segmento (gruesa, discontinua y del color del segmento; más gruesa cuantas más máquinas).</li>
+          <li><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l3"/></svg><b>Nivel 3</b>: una máquina (o un grupo) con una IP en un segmento: lo que se habla por IP, a través de los routers y cortafuegos que están en varios.</li>
+          <li><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l2"/></svg><b>Nivel 2</b>, solo de cerca: un cable o enlace entre dos máquinas (fina, continua y gris), con sus puertos en las puntas y su velocidad en medio.</li>
+        </ul>
+      </div>
+      <div class="col-md-6">
+        <h4 class="mb-2">Lo que se ve al acercarse</h4>
+        <ul class="list-unstyled mb-0 inv-mapa-leyenda">
+          <li><span class="badge" data-mapa-nivel-ley="l">Lejos</span> Cada ubicación con su resumen («2 hipervisores · 7 NAS») y los segmentos fuera de ellas.</li>
+          <li><span class="badge" data-mapa-nivel-ley="m">Medio</span> Las máquinas de cada ubicación con su IP y su modelo: un hipervisor con «+N MV», varias iguales sin cables en uno («NAS ×7»).</li>
+          <li><span class="badge" data-mapa-nivel-ley="n">Cerca</span> Todo abierto: las virtuales dentro de su hipervisor, cada máquina y los cables.</li>
+        </ul>
+        <p class="text-secondary small mb-0 mt-2">Pulsa cualquier cosa para ver sus datos y abrir su ficha. Los equipos y sus cables con más detalle (velocidades, uplinks lentos, alrededor de una máquina), en la <a href="{% url 'conexiones:diagrama' %}">vista de cables</a>.</p>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="{% static 'vendor/cytoscape/cytoscape.min.js' %}" defer></script>
+<script src="{% static 'conexiones/mapa.js' %}" defer></script>
+{% endblock %}

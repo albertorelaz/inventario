@@ -14,4 +14,6 @@ urlpatterns = [
            ficha=vistas.MacVistaFicha, lista=vistas.MacVistaLista),
     *rutas(Enlace, tablas.EnlaceTabla, filtros.EnlaceFiltro, formularios.EnlaceFormulario, ficha=vistas.EnlaceFicha),
     path('diagrama/', vistas.diagrama, name='diagrama'),
+    path('mapa/', vistas.mapa, name='mapa'),
+    path('mapa/datos/', vistas.mapa_datos, name='mapa_datos'),
 ]

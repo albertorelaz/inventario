@@ -1,5 +1,10 @@
+import json
+
 from django.contrib.auth.decorators import login_required, permission_required
+from django.core.serializers.json import DjangoJSONEncoder
+from django.http import HttpResponse
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils.html import format_html
 
 from nucleo import iconos
@@ -86,5 +91,37 @@ def diagrama(request):
     filtros (?sede=&ubicacion=&segmento=&maquina=&saltos=&retiradas=on)."""
     from . import diagrama as dibujo
     return render(request, 'conexiones/diagrama.html',
-                  {'titulo': 'Diagrama de la red', 'menu_clave': 'conexiones.diagrama',
+                  {'titulo': 'Vista de cables', 'menu_clave': 'conexiones.diagrama',
                    **dibujo.de_pagina(dibujo.DiagramaFiltro(request.GET), request.user)})
+
+
+# <, > y & escritos como \u003c...: el JSON no lleva nada que un navegador pudiera tomar por HTML (los nombres son de
+# quien los escribe); el navegador los lee igual
+ESCAPES_JSON = {ord('<'): '\\u003c', ord('>'): '\\u003e', ord('&'): '\\u0026'}
+
+
+@login_required
+@permission_required('conexiones.view_enlace', raise_exception=True)
+def mapa(request):
+    """El mapa de la red (conexiones/mapa.py): la página con sus filtros (?sede=&ubicacion=&segmento=&sin_ubicacion=on),
+    que pide los datos a mapa_datos y los dibuja con Cytoscape.js (static/conexiones/mapa.js)."""
+    from . import mapa as m
+    valores, errores = m.MapaFiltro(request.GET or None).valores()
+    consulta = request.GET.urlencode()
+    return render(request, 'conexiones/mapa.html', {
+        'titulo': 'Mapa de red', 'menu_clave': 'conexiones.mapa',
+        'filtro': m.MapaFiltro(initial={c: v for c, v in valores.items() if v not in (None, False)}),
+        'errores_filtro': errores, 'hay_filtros': any(valores.values()),
+        'url_datos': reverse('conexiones:mapa_datos') + (f'?{consulta}' if consulta else ''),
+        'refresco': m.REFRESCO, 'refresco_minutos': m.REFRESCO // 60, 'niveles': m.NIVELES,
+        'url_ubicaciones_ocultas': reverse('ubicaciones:ubicacion_lista') + '?en_mapa=false'})
+
+
+@login_required
+@permission_required('conexiones.view_enlace', raise_exception=True)
+def mapa_datos(request):
+    """Los datos del mapa en JSON (conexiones/mapa.py: datos), con los mismos filtros que la página."""
+    from . import mapa as m
+    texto = json.dumps(m.datos(request.GET, request.user), cls=DjangoJSONEncoder, ensure_ascii=False,
+                       separators=(',', ':'))
+    return HttpResponse(texto.translate(ESCAPES_JSON), content_type='application/json; charset=utf-8')
