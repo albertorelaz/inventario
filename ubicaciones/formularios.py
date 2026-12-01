@@ -24,7 +24,8 @@ class SedeFormulario(FormularioBase):
 class UbicacionFormulario(FormularioBase):
     class Meta:
         model = Ubicacion
-        fields = ['sede', 'padre', 'nombre', 'tipo', 'estado', 'responsable', 'etiquetas', 'comentarios']
+        fields = ['sede', 'padre', 'nombre', 'tipo', 'estado', 'en_mapa', 'responsable', 'etiquetas', 'comentarios']
+        labels = {'en_mapa': 'Mostrar en el mapa'}
         help_texts = {'padre': 'Sin elegir, está directamente en la sede. En las plantillas va su ruta dentro de la '
                                'sede: «Edificio B / Planta 1».'}
 

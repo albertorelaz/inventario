@@ -1,7 +1,7 @@
 import django_tables2 as tables
 from django.utils.html import format_html
 
-from nucleo.tablas import ColumnaConIcono, ColumnaEstado, TablaBase
+from nucleo.tablas import ColumnaConIcono, ColumnaEstado, ColumnaSiNo, TablaBase
 
 from .models import Sede, TipoUbicacion, Ubicacion
 
@@ -34,8 +34,9 @@ class UbicacionTabla(TablaBase):
     padre = tables.Column(linkify=True)
     tipo = tables.Column(linkify=True)
     estado = ColumnaEstado()
+    en_mapa = ColumnaSiNo()
     responsable = tables.Column(linkify=True)
 
     class Meta(TablaBase.Meta):
         model = Ubicacion
-        fields = ('nombre', 'sede', 'padre', 'tipo', 'estado', 'responsable')
+        fields = ('nombre', 'sede', 'padre', 'tipo', 'estado', 'en_mapa', 'responsable')
