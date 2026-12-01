@@ -195,14 +195,17 @@
     return zoom < umbrales.medio ? 'l' : (zoom < umbrales.cerca ? 'm' : 'n');
   }
 
+  // lo de cada nivel, en una lista y después una colección de una vez (unir uno a uno copia la colección cada vez:
+  // con miles de elementos, un segundo parado en cada lectura)
   function indexa() {
-    porNivel = {l: cy.collection(), m: cy.collection(), n: cy.collection()};
+    var listas = {l: [], m: [], n: []};
     cy.elements().forEach(function (e) {
       var niveles = e.data('niveles') || '';
       for (var i = 0; i < niveles.length; i++) {
-        if (porNivel[niveles[i]]) { porNivel[niveles[i]] = porNivel[niveles[i]].union(e); }
+        if (listas[niveles[i]]) { listas[niveles[i]].push(e); }
       }
     });
+    porNivel = {l: cy.collection(listas.l), m: cy.collection(listas.m), n: cy.collection(listas.n)};
   }
 
   // solo cambia lo que cambia de un nivel a otro (lo que se ve en los dos no se toca); lo que entra, con un fundido
