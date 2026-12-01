@@ -445,8 +445,9 @@ class Filtros(ConMapa):
         # ni la oculta ni las de dentro de ella, aunque estén marcadas
         self.assertFalse({self.oculta, self.bajo, self.balda} & opciones)
         html = self.abre(MAPA).content.decode()
-        self.assertIn(f'<option value="{self.rack.pk}">', html)
-        self.assertNotIn(f'<option value="{self.bajo.pk}">', html)
+        desplegable = re.search(r'<select name="ubicacion".*?</select>', html, re.S).group(0)    # no la del segmento
+        self.assertIn(f'<option value="{self.rack.pk}">', desplegable)
+        self.assertNotIn(f'<option value="{self.bajo.pk}">', desplegable)
         # pedida, no vale: el mapa sale sin ella
         _, d = self.datos(f'ubicacion={self.balda.pk}')
         self.assertEqual(d['errores'], ['La ubicación pedida no existe, está retirada o no sale en el mapa. El mapa '
