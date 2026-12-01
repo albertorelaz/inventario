@@ -67,6 +67,7 @@ RELLENO = 28                # dentro de cada recuadro
 SEP = 36                    # entre las cosas de un recuadro
 SEP_RECUADRO = 64           # entre recuadros: cabe el nombre de cada uno, encima
 COLUMNAS_MV = 4             # las virtuales de un hipervisor, en filas de como mucho estas
+HUECO_MV = 30               # entre un hipervisor y el recuadro de sus virtuales: cabe su nombre en el nivel medio
 SEGMENTO = (250, 44)
 SEP_SEGMENTO = 60
 FILA_SEGMENTOS = SEGMENTO[1] + 150     # de una fila de segmentos a la siguiente: caben sus nombres de lejos
@@ -390,14 +391,14 @@ class _Hipervisor:
         filas = math.ceil(len(virtuales) / self.columnas)
         self.ancho_mv = self.columnas * CELDA_MV[0] + 2 * RELLENO
         self.w = max(CELDA[0], self.ancho_mv)
-        self.h = CELDA[1] + filas * CELDA_MV[1] + 2 * RELLENO
+        self.h = CELDA[1] + HUECO_MV + filas * CELDA_MV[1] + 2 * RELLENO
 
     def coloca(self, x, y, padre, salida):
         h = self.host
         cx = x + self.w / 2
         self.mapa.nodo_maquina(salida, h, cx, y + NODO / 2 + 6, padre, MEDIO + CERCA)
         caja = f'v{h.pk}'
-        x0, y0 = x + (self.w - self.ancho_mv) / 2, y + CELDA[1]
+        x0, y0 = x + (self.w - self.ancho_mv) / 2, y + CELDA[1] + HUECO_MV
         salida.nodo(caja, MEDIO + CERCA, 'caja', padre=padre, nombre=f'{len(self.virtuales)} MV de {h.nombre}')
         salida.esquinas(caja, caja, x0, y0, x0 + self.ancho_mv, y + self.h, MEDIO + CERCA)
         salida.nodo(f'b{h.pk}', MEDIO, 'insignia', cx, (y0 + y + self.h) / 2, caja,

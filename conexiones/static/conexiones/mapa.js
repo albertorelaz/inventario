@@ -140,7 +140,7 @@
         shape: 'round-rectangle', width: 46, height: 46, 'background-color': c.fondo, 'border-width': 2,
         'border-color': 'data(colorBorde)', 'background-image': 'data(img)', 'background-fit': 'none',
         'background-width': '68%', 'background-height': '68%', 'background-clip': 'none', label: 'data(etiqueta)',
-        'text-wrap': 'wrap', 'text-max-width': 182, 'text-overflow-wrap': 'anywhere', 'text-valign': 'bottom',
+        'text-wrap': 'wrap', 'text-max-width': 182, 'text-valign': 'bottom',
         'text-halign': 'center', 'text-margin-y': 5, 'font-size': 14, 'line-height': 1.25,
         'text-background-color': c.fondo, 'text-background-opacity': 0.8, 'text-background-padding': 1,
         'text-background-shape': 'round-rectangle'}},
@@ -150,6 +150,10 @@
       {selector: 'node.maquina.averiada', style: {'border-color': c.peligro}},
       {selector: 'node.grupo', style: {width: 58, height: 58, 'border-width': 7, 'border-style': 'double',
                                        'font-size': 15, 'font-weight': 600}},
+      {selector: 'node.maquina.medio', style: {width: 54, height: 54, 'font-size': 17, 'text-max-width': 236}},
+      {selector: 'node.maquina.de-red.medio', style: {width: 60}},
+      {selector: 'node.grupo.medio', style: {width: 66, height: 66, 'font-size': 18}},
+      {selector: 'node.caja.medio', style: {'font-size': 15}},
       {selector: 'node.insignia', style: {shape: 'round-rectangle', width: 64, height: 24, 'background-color': c.primario,
                                           'border-width': 0, label: 'data(etiqueta)', color: '#ffffff',
                                           'font-size': 13, 'font-weight': 700, 'text-valign': 'center',
@@ -180,6 +184,7 @@
                                     'target-label': 'data(pb)', 'source-text-offset': 36, 'target-text-offset': 36,
                                     'text-rotation': 'none'}},
       {selector: 'edge.l2.inalambrica', style: {'line-style': 'dotted'}},
+      {selector: 'node.insignia.medio', style: {width: 86, height: 32, 'font-size': 17}},
       {selector: ':selected', style: {'overlay-color': c.primario, 'overlay-opacity': 0.2, 'overlay-padding': 6}},
       {selector: 'edge.vecina', style: {opacity: 1, width: 3, 'z-index': 10}}
     ];
@@ -200,18 +205,25 @@
     });
   }
 
+  // solo cambia lo que cambia de un nivel a otro (lo que se ve en los dos no se toca); lo que entra, con un fundido
+  // si no es mucho
+  var FUNDIDO_HASTA = 400;
   function aplicaNivel(nuevo, forzar) {
     if (nuevo === nivel && !forzar) { return; }
     var antes = forzar ? null : nivel;
     nivel = nuevo;
-    var entran = antes ? porNivel[nuevo].difference(porNivel[antes]) : cy.collection();
+    var entran = antes ? porNivel[nuevo].difference(porNivel[antes]) : porNivel[nuevo];
+    var salen = antes ? porNivel[antes].difference(porNivel[nuevo]) : cy.elements().difference(porNivel[nuevo]);
+    var funde = antes && entran.length <= FUNDIDO_HASTA;
     cy.batch(function () {
-      cy.elements().difference(porNivel[nuevo]).addClass('oculto');
-      porNivel[nuevo].removeClass('oculto');
+      salen.addClass('oculto');
+      entran.removeClass('oculto');
       cy.nodes('.sede, .ubicacion.arriba, .segmento').toggleClass('lejos', nuevo === 'l');
-      if (entran.length && entran.length < 3000) { entran.addClass('entra'); }
+      // en medio hay sitio (lo de cerca está oculto): los nodos y sus nombres, más grandes
+      porNivel.m.nodes('.maquina, .grupo, .insignia, .caja').toggleClass('medio', nuevo === 'm');
+      if (funde) { entran.addClass('entra'); }
     });
-    if (entran.length && entran.length < 3000) {
+    if (funde) {
       window.requestAnimationFrame(function () { entran.removeClass('entra'); });
     }
     letraDeLejos();
