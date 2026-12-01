@@ -1,6 +1,6 @@
 """
 Datos de ejemplo para probar el inventario recién instalado (manage.py datos_de_ejemplo): una organización
-inventada con dos sedes, sus segmentos, un clúster de Proxmox con sus servidores virtuales, puestos de trabajo,
+inventada con dos sedes, sus segmentos, un clúster de Proxmox con sus servidores virtuales, NAS, puestos de trabajo,
 switches, impresoras, personas, aplicaciones, licencias, certificados y periféricos, y algo de lo que encuentra el
 escáner. Todo es inventado: los nombres, las MACs (de las que no son de ningún fabricante, 02:...) y los dominios
 (example.org). Siempre sale lo mismo (azar con semilla fija).
@@ -27,7 +27,7 @@ MODELOS = ('ubicaciones.Sede', 'ubicaciones.Ubicacion', 'nucleo.Etiqueta', 'red.
            'licencias.Licencia', 'certificados.Certificado')
 # las categorías que usa, de las que trae la instalación (se pueden cambiar de nombre)
 CATEGORIAS = ('Hipervisor', 'Servidor', 'Switch', 'Firewall', 'Punto de acceso wifi', 'WAF', 'Impresora', 'Portátil',
-              'Sobremesa')
+              'Sobremesa', 'NAS')
 
 
 def por_que_no():
@@ -95,9 +95,11 @@ class Ejemplo:
         self.norte = Sede.objects.create(nombre='Oficina norte', direccion='Avenida de la Prueba 22, 00000 Ciudad')
         self.cpd = Ubicacion.objects.create(sede=self.central, nombre='CPD')
         self.rack = Ubicacion.objects.create(sede=self.central, nombre='Rack 1', padre=self.cpd)
+        self.rack_2 = Ubicacion.objects.create(sede=self.central, nombre='Rack 2', padre=self.cpd)
         self.plantas = [Ubicacion.objects.create(sede=self.central, nombre=f'Planta {n}') for n in (1, 2)]
         self.oficina_norte = Ubicacion.objects.create(sede=self.norte, nombre='Planta baja')
-        self.almacen = Ubicacion.objects.create(sede=self.central, nombre='Almacén')
+        # el almacén no sale en el mapa de la red (lo que hay en él no está conectado)
+        self.almacen = Ubicacion.objects.create(sede=self.central, nombre='Almacén', en_mapa=False)
         self.critico = Etiqueta.objects.create(nombre='Crítico', color='d63939')
         self.salida('Sedes y ubicaciones')
 
@@ -143,6 +145,12 @@ class Ejemplo:
             maquina.save(update_fields=['ip_principal'])
         return ip
 
+    def puerta_de_enlace(self, maquina, segmento):
+        """La IP de la puerta de enlace de un segmento, de esa máquina (no la principal)."""
+        from red.models import DireccionIP
+        return DireccionIP.objects.create(direccion=segmento.puerta_enlace, maquina=maquina,
+                                          nombre_dns=f'{maquina.nombre.lower()}-{segmento.vlan}')
+
     # ------------------------------------------------------------------ personas
     def personas(self):
         from personas.models import Contacto, GrupoContactos
@@ -173,6 +181,7 @@ class Ejemplo:
             'switch': Modelo.objects.create(fabricante=fab['Umbrella Redes'], nombre='Switch UR-48G'),
             'ap': Modelo.objects.create(fabricante=fab['Umbrella Redes'], nombre='Punto de acceso UR-W6'),
             'impresora': Modelo.objects.create(fabricante=fab['Hooli Print'], nombre='Multifunción MF-890'),
+            'nas': Modelo.objects.create(fabricante=fab['Globex'], nombre='Almacenamiento GX-NAS8'),
         }
         # el catálogo de sistemas operativos, con su nombre real, y lo que detecta de cada uno el descubrimiento
         so = {nombre: SistemaOperativo.objects.create(nombre=nombre, familia=familia, version=version, textos=textos)
@@ -228,6 +237,14 @@ class Ejemplo:
                 for rango in Rango.objects.filter(descripcion='DHCP de los puestos'):
                     rango.servidor_dhcp = m
                     rango.save()
+                # y une los segmentos: la puerta de enlace de los servidores, los puestos y los dispositivos
+                for segmento in (self.servidores, self.puestos, self.dispositivos):
+                    self.puerta_de_enlace(m, segmento)
+        # los NAS de las copias, en el rack 2 del CPD: en el mapa de la red, uno («NAS ×7») hasta acercarse
+        for n in range(1, 8):
+            nas = Maquina.objects.create(nombre=f'nas0{n}', categoria=cat['NAS'], sede=self.central,
+                                         ubicacion=self.rack_2, modelo=mod['nas'], num_serie=f'EJ-NAS-000{n}')
+            self.ip(nas, self.servidores)
         sw_norte = Maquina.objects.create(nombre='sw-norte', categoria=cat['Switch'], sede=self.norte,
                                           ubicacion=self.oficina_norte, modelo=mod['switch'])
         self.ip(sw_norte, self.red_norte)
