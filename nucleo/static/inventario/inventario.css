@@ -16,7 +16,17 @@
 .inv-marca-acceso .inv-marca-logo { height: 72px; max-width: 200px; }
 
 /* menú lateral: títulos de sección */
-.inv-lateral .inv-menu-titulo { list-style: none; font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; opacity: .5; padding: 1.1rem 1rem .3rem; }
+.inv-lateral .inv-menu-titulo { list-style: none; font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; opacity: .5; padding: .7rem 1rem .2rem; }
+
+/* menú lateral compacto (en el ordenador; en el móvil se queda el de Tabler, más fácil de tocar): las opciones y las
+   secciones a unos 2/3 de su alto (28px en vez de 40 las secciones; 25px en vez de 36 las opciones), para que quepan
+   más en la pantalla. Solo el menú lateral: la barra de arriba y las pestañas no cambian */
+@media (min-width: 992px) {
+  .inv-lateral.navbar-vertical .navbar-collapse .navbar-nav .nav-link { min-height: 1.75rem; padding-top: .25rem; padding-bottom: .25rem; }
+  .inv-lateral.navbar-vertical .navbar-collapse .dropdown-menu .dropdown-item { padding-top: .15rem; padding-bottom: .15rem; }
+  .inv-lateral .navbar-nav.pt-lg-3 { padding-top: .5rem !important; }
+  .inv-lateral .inv-plegar { height: 1.5rem; min-height: 0; padding-top: 0; padding-bottom: 0; }
+}
 
 /* menú lateral: listas plegables bajo una opción (los segmentos bajo "Segmentos") */
 .inv-lateral .inv-plegar { color: inherit; opacity: .7; }
