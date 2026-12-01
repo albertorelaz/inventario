@@ -69,9 +69,10 @@ updates:
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
 
-  # las librerías de JavaScript y CSS que lleva la imagen (Tabler, sus iconos y htmx): docker/vendor/package.json, solo
-  # para vigilarlas (avisos de seguridad y versiones más recientes). La pull request de una nueva no basta: hay que cambiar
-  # también la versión y la huella en el Dockerfile (la batería falla mientras no coincidan) y probar la interfaz
+  # las librerías de JavaScript y CSS que lleva la imagen (Tabler, sus iconos, htmx y Cytoscape.js):
+  # docker/vendor/package.json, solo para vigilarlas (avisos de seguridad y versiones más recientes). La pull request de
+  # una nueva no basta: hay que cambiar también la versión y la huella en el Dockerfile (la batería falla mientras no
+  # coincidan) y probar la interfaz
   - package-ecosystem: npm
     directory: /docker/vendor
     schedule:

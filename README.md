@@ -224,8 +224,8 @@ Para probarlo con datos, `manage.py datos_de_ejemplo` carga una organización in
 segmentos (10.10.0.0/16 y 10.20.0.0/24) quedan marcados «Escanear»: si se arranca el escáner en esa instalación,
 los recorre.
 
-Tabler, sus iconos y htmx van en `../vendor` (las mismas versiones y huellas que el `Dockerfile`). Los datos de
-ejemplo de las pruebas (`nucleo/pruebas.py`) son inventados; normas en `docs/contribuir.md`.
+Tabler, sus iconos, htmx y Cytoscape.js van en `../vendor` (las mismas versiones y huellas que el `Dockerfile`). Los
+datos de ejemplo de las pruebas (`nucleo/pruebas.py`) son inventados; normas en `docs/contribuir.md`.
 
 ## Licencia
 

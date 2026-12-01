@@ -70,8 +70,9 @@ class Dependencias(SimpleTestCase):
                 self.assertEqual([d for d in desde if not HUELLA.search(d)], [])
 
     def test_las_librerias_web_declaradas_con_las_versiones_del_dockerfile(self):
-        """Lo que baja el Dockerfile (Tabler, sus iconos y htmx), en docker/vendor para Dependabot y osv-scanner; si
-        Dependabot cambia una versión, esto falla hasta que se cambie también (con su huella) en el Dockerfile."""
+        """Lo que baja el Dockerfile (Tabler, sus iconos, htmx y Cytoscape.js), en docker/vendor para Dependabot y
+        osv-scanner; si Dependabot cambia una versión, esto falla hasta que se cambie también (con su huella) en el
+        Dockerfile."""
         dockerfile = (RAIZ / 'Dockerfile').read_text(encoding='utf-8')
         bajadas = dict(re.findall(r'\$cdn/(@?[\w.\-/]+?)@([\d.]+)/', dockerfile))
         paquete = json.loads((DOCKER / 'vendor' / 'package.json').read_text(encoding='utf-8'))
@@ -82,6 +83,17 @@ class Dependencias(SimpleTestCase):
                 datos = bloqueo['packages'][f'node_modules/{nombre}']
                 self.assertEqual(datos['version'], version)
                 self.assertTrue(datos['integrity'].startswith('sha512-'))
+
+    def test_cada_libreria_web_bajada_con_su_huella(self):
+        """Cada fichero que baja la etapa vendor (también Cytoscape.js, la del mapa de la red) tiene su línea de
+        sha256sum: uno sin ella entraría sin comprobar."""
+        vendor = (RAIZ / 'Dockerfile').read_text(encoding='utf-8').split('\nFROM ')[1]
+        bajados = re.findall(r'curl -fsSL -o (\S+) ', vendor)
+        bajados += [f'tabler-icons/fonts/tabler-icons.{ext}' for ext in ('woff2', 'woff', 'ttf')]
+        bajados.remove('"tabler-icons/fonts/tabler-icons.$ext"')
+        huellas = re.findall(r"'[0-9a-f]{64}  (\S+)'", vendor)
+        self.assertEqual(sorted(bajados), sorted(huellas))
+        self.assertIn('cytoscape/cytoscape.min.js', huellas)
 
     def test_dependabot_lo_vigila_todo(self):
         texto = (RAIZ / '.github' / 'dependabot.yml').read_text(encoding='utf-8')

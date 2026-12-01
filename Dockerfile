@@ -1,12 +1,13 @@
 # Inventario de red: una sola imagen para la web (gunicorn) y para el descubrimiento (escáner + escucha
 # de ARP). La construye GitHub Actions (.github/workflows/pipeline.yml) y se guarda en ghcr.io. Tres etapas: vendor
-# (Tabler, sus iconos y htmx), ldap (compila python-ldap, con su compilador y sus -dev, que no pasan a la imagen) y la
-# aplicación, la final.
+# (Tabler, sus iconos, htmx y Cytoscape.js), ldap (compila python-ldap, con su compilador y sus -dev, que no pasan a
+# la imagen) y la aplicación, la final.
 # La imagen base va fijada por su huella (@sha256): cada construcción parte de la misma, y Dependabot propone la nueva
 # cuando la reconstruyen (con sus parches) en una pull request, que se prueba en el PC (docker/local/pipeline.sh) antes
 # de fusionarla.
 
-# --- Tabler, sus iconos y htmx: las mismas versiones y huellas que ../vendor para desarrollar fuera de Docker (README)
+# --- Tabler, sus iconos, htmx y Cytoscape.js (el mapa de la red): las mismas versiones y huellas que ../vendor para
+# desarrollar fuera de Docker (README)
 FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS vendor
 # con pipefail: si curl o printf fallan, la comprobación de las huellas (sha256sum, al final de una tubería) también
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -15,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 WORKDIR /vendor
 RUN set -eux; \
     cdn=https://cdn.jsdelivr.net/npm; \
-    mkdir -p tabler tabler-icons/fonts htmx; \
+    mkdir -p tabler tabler-icons/fonts htmx cytoscape; \
     curl -fsSL -o tabler/tabler.min.css "$cdn/@tabler/core@1.4.0/dist/css/tabler.min.css"; \
     curl -fsSL -o tabler/tabler.min.js "$cdn/@tabler/core@1.4.0/dist/js/tabler.min.js"; \
     curl -fsSL -o tabler-icons/tabler-icons.min.css "$cdn/@tabler/icons-webfont@3.34.0/dist/tabler-icons.min.css"; \
@@ -23,6 +24,7 @@ RUN set -eux; \
       curl -fsSL -o "tabler-icons/fonts/tabler-icons.$ext" "$cdn/@tabler/icons-webfont@3.34.0/dist/fonts/tabler-icons.$ext"; \
     done; \
     curl -fsSL -o htmx/htmx.min.js "$cdn/htmx.org@2.0.4/dist/htmx.min.js"; \
+    curl -fsSL -o cytoscape/cytoscape.min.js "$cdn/cytoscape@3.35.0/dist/cytoscape.min.js"; \
     printf '%s\n' \
       '7ef750bd10546a695d0b12767ad8048bd8f3ec5de7daefb1067f9d0daa3d1c9a  tabler/tabler.min.css' \
       'b60c76160e97624574dbb8cf10abe6aee9a6493b60096fdfc15dd1dd2bd99eb9  tabler/tabler.min.js' \
@@ -31,6 +33,7 @@ RUN set -eux; \
       '9cf8d3a6a772ded41af78594bddbfa755bee50802d4b184779af964e2085d26a  tabler-icons/fonts/tabler-icons.woff' \
       '08c31d847ad9d37effe9603f2f5a11edca9ca5314e672ca9d6c6eeb9ffe6f1eb  tabler-icons/fonts/tabler-icons.ttf' \
       'e209dda5c8235479f3166defc7750e1dbcd5a5c1808b7792fc2e6733768fb447  htmx/htmx.min.js' \
+      '71fa9ebec21a7ca2c40cff6aacc30d1f6464e363662ad4b2c197e1adc770cd94  cytoscape/cytoscape.min.js' \
       | sha256sum -c -
 
 # --- python-ldap (llega con django-auth-ldap, para entrar con las cuentas de la red): no publica ruedas para Linux y

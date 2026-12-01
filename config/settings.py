@@ -185,7 +185,7 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 STATIC_ROOT = os.environ.get('INVENTARIO_ESTATICOS', str(BASE_DIR.parent / 'estaticos'))
-# Tabler, sus iconos y htmx se guardan fuera del código (los baja el Dockerfile, comprobando su huella)
+# Tabler, sus iconos, htmx y Cytoscape.js se guardan fuera del código (los baja el Dockerfile, comprobando su huella)
 STATICFILES_DIRS = [('vendor', os.environ.get('INVENTARIO_VENDOR', str(BASE_DIR.parent / 'vendor')))]
 # los estáticos no se dan a otras webs (WhiteNoise pone «Access-Control-Allow-Origin: *» si no se le dice)
 WHITENOISE_ALLOW_ALL_ORIGINS = False

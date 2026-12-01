@@ -5,6 +5,7 @@
   "dependencies": {
     "@tabler/core": "1.4.0",
     "@tabler/icons-webfont": "3.34.0",
+    "cytoscape": "3.35.0",
     "htmx.org": "2.0.4"
   }
 }
