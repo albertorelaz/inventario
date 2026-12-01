@@ -3,9 +3,9 @@
   "private": true,
   "description": "Las librerías de JavaScript y CSS que lleva la imagen (Dockerfile, etapa vendor): solo para que Dependabot y osv-scanner las vigilen. No se instalan con npm: el Dockerfile baja estas mismas versiones y comprueba su huella.",
   "dependencies": {
-    "@tabler/core": "1.4.0",
-    "@tabler/icons-webfont": "3.34.0",
+    "@tabler/core": "1.7.5",
+    "@tabler/icons-webfont": "3.53.0",
     "cytoscape": "3.35.0",
-    "htmx.org": "2.0.4"
+    "htmx.org": "2.0.11"
   }
 }
