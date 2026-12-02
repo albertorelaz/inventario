@@ -73,6 +73,9 @@ MACs y dominios de mentira.
 - [La API de los cortafuegos](cortafuegos.md). La tabla ARP (y el sistema y los puertos) de los cortafuegos que no la
   dan por SNMP, por su API XML: la cuenta de solo lectura en el cortafuegos, la huella de su certificado, obtener la
   clave de API y las tres órdenes que lee.
+- [Switches por SNMPv3](switches.md). Cómo preparar los Juniper EX, los HPE Aruba (ArubaOS-Switch y AOS-CX) y los
+  Extreme (EXOS, Enterasys y VOSS) para leerlos por SNMPv3, de solo lectura y solo desde el servidor, con LLDP, y qué
+  se lee de cada uno.
 
 ## Dónde está cada cosa
 

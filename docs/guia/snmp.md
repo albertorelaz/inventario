@@ -7,7 +7,8 @@ dice [Lo que guarda de cada equipo de red](#lo-que-guarda-de-cada-equipo-de-red)
 un equipo, sin guardar nada.
 
 La aplicación solo lee (GET, GETNEXT y GETBULK): nunca escribe nada en los equipos (ver [Solo
-lectura](#solo-lectura)).
+lectura](#solo-lectura)). Cómo preparar los switches de Juniper, HPE Aruba y Extreme para leerlos por SNMPv3, y qué se
+lee de cada uno, está en [Switches por SNMPv3](switches.md).
 
 ## Perfiles de acceso
 
@@ -89,8 +90,9 @@ El equipo tiene que dejar consultar por SNMP desde la IP del servidor (UDP, puer
 ## Qué enseña
 
 - **El sistema**: nombre, descripción, fabricante, modelo, nº de serie, versión, ubicación, cuánto tiempo lleva
-  encendido y, si lo dice (HOST-RESOURCES-MIB, sobre todo los servidores), su memoria. De los Fortinet y los Palo
-  Alto, lo que no dan por ENTITY-MIB, de sus propias MIBs ([Los Fortinet](#los-fortinet-y-otros-fabricantes)).
+  encendido y, si lo dice (HOST-RESOURCES-MIB, sobre todo los servidores), su memoria. De los Fortinet, los Palo
+  Alto y los switches de Juniper, HPE Aruba y Extreme, lo que no dan por ENTITY-MIB, de sus propias MIBs ([Los
+  Fortinet](#los-fortinet-y-otros-fabricantes)).
 - **Los puertos**: su nombre, estado y velocidad, si son de acceso (con su VLAN) o troncales (con sus VLANs), cuántas
   MACs se ven en cada uno y su descripción.
 - **La tabla de MACs**: cuántas hay.
@@ -156,6 +158,11 @@ por ENTITY-MIB, solo si no: panSysSerialNumber, panSysSwVersion (tal cual, `10.2
 (PAN-COMMON-MIB), y «PAN-OS» delante de la versión para el catálogo. Su tabla ARP no la publican por SNMP: para ella
 está la lectura por su API ([La API de los cortafuegos](cortafuegos.md)), aparte de esta; lo que lee de su sistema casa
 con los catálogos igual (sin sysObjectID, por su fabricante).
+
+De los switches de Juniper (Junos no da el chasis en ENTITY-MIB), HPE Aruba (ArubaOS-Switch y AOS-CX) y Extreme
+(EXOS, VOSS, BOSS y Enterasys), lo mismo: lo que no da ENTITY-MIB, de la MIB del fabricante y de la descripción del
+equipo, con una consulta más como mucho; y sus VLANs y su tabla de MACs, aunque no las den como Q-BRIDGE-MIB manda.
+Qué se lee de cada uno y cómo prepararlos para SNMPv3: [Switches por SNMPv3](switches.md).
 
 ## Lo que guarda de cada equipo de red
 
@@ -283,9 +290,9 @@ que es: si no, no cambia lo que hay.
 
 | Dato | De dónde sale | Cuándo se pone |
 |---|---|---|
-| Sistema operativo | La descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB o la del fabricante), sola, detrás del fabricante o, en los Fortinet y Palo Alto, detrás de su sistema («FortiOS 7.2.5 build1517») | Si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento; si no, el de su rama, dado de alta (abajo) |
+| Sistema operativo | La descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB o la del fabricante), sola, detrás del fabricante o, en los Fortinet, los Palo Alto y los switches de Juniper, HPE Aruba y Extreme, detrás de su sistema («FortiOS 7.2.5 build1517», «Junos 18.4R4») | Si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento; si no, el de su rama, dado de alta (abajo) |
 | Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F); si no, dado de alta (abajo) |
-| Nº de serie | El del chasis (ENTITY-MIB) o, si no lo da, el de la MIB del fabricante (Fortinet, Palo Alto) | Si sirve: no los de relleno («To be filled by O.E.M.», «0000000») ni los de menos de 4 letras o cifras |
+| Nº de serie | El del chasis (ENTITY-MIB) o, si no lo da, el de la MIB del fabricante (Fortinet, Palo Alto, [switches](switches.md#lo-que-lee-de-cada-uno)) | Si sirve: no los de relleno («To be filled by O.E.M.», «0000000») ni los de menos de 4 letras o cifras |
 | Memoria | hrMemorySize (HOST-RESOURCES-MIB) o, si no la da, la de la MIB del fabricante, en MB | Solo en las que no son equipos de red (los servidores) |
 
 Son datos que manda el equipo: lo leído **pisa lo escrito a mano** cuando no está vacío y es distinto. El cambio sale
@@ -455,6 +462,9 @@ prueba del código comprueba que ninguna parte manda un SET ni usa `snmpset`. Au
 - **SNMPv3 con autenticación y cifrado** (authPriv: SHA o mejor, y AES) y un usuario de una vista de **solo lectura**.
   En v2c, una comunidad de **solo lectura** (RO), nunca una de escritura, y distinta de la de fábrica.
 - **En cada equipo, una lista de acceso** que solo acepte SNMP desde la IP del servidor del inventario.
+
+Las órdenes de cada switch (Junos, ArubaOS-Switch, AOS-CX, EXOS, Enterasys y VOSS), en [Switches por
+SNMPv3](switches.md).
 
 ## El cortafuegos del servidor
 

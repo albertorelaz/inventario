@@ -4,7 +4,8 @@ Lo que se lee de un equipo de red por SNMP, en datos de Python (sin tocar la bas
 - sistema: nombre, descripción, fabricante (por su número de empresa), modelo, nº de serie y versión (ENTITY-MIB; lo
   que deja vacío, de las MIBs propias de algunos fabricantes, como los Fortinet: fabricantes.py);
 - interfaces: los puertos con su nombre, descripción (ifAlias), estado, velocidad, MAC y, en los switches, si son
-  de acceso o troncales y sus VLANs (Q-BRIDGE-MIB o, en Cisco, VTP y VLAN membership);
+  de acceso o troncales y sus VLANs (Q-BRIDGE-MIB o, en Cisco, VTP y VLAN membership; si Q-BRIDGE-MIB no dice qué
+  puertos van en cada VLAN, IEEE8021-Q-BRIDGE-MIB o la MIB del fabricante: ver vlans());
 - macs: la tabla de MACs (qué MAC se ve en qué puerto y VLAN): Q-BRIDGE-MIB, BRIDGE-MIB o, en los Cisco (que la
   separan por VLAN), una lectura por cada VLAN de VTP;
 - vecinos: lo que anuncian por LLDP y CDP los equipos de al lado (de dónde sale el cable);
@@ -39,6 +40,19 @@ Q_VLAN_FDB = '1.3.6.1.2.1.17.7.1.4.2.1.3'                 # dot1qVlanFdbId: VLAN
 Q_EGRESO, Q_SIN_ETIQUETA = '1.3.6.1.2.1.17.7.1.4.2.1.4', '1.3.6.1.2.1.17.7.1.4.2.1.5'  # ...VlanCurrent...
 Q_EGRESO_FIJO, Q_SIN_ETIQUETA_FIJO = '1.3.6.1.2.1.17.7.1.4.3.1.2', '1.3.6.1.2.1.17.7.1.4.3.1.4'  # ...VlanStatic...
 Q_PVID = '1.3.6.1.2.1.17.7.1.4.5.1.1'
+# IEEE8021-Q-BRIDGE-MIB: lo mismo con el componente delante en el índice (los AOS-CX que no lo dan en Q-BRIDGE-MIB)
+IEEE_EGRESO, IEEE_SIN_ETIQUETA = '1.3.111.2.802.1.1.4.1.4.3.1.4', '1.3.111.2.802.1.1.4.1.4.3.1.6'  # ...VlanStatic...
+IEEE_PVID = '1.3.111.2.802.1.1.4.1.4.5.1.1'
+# Juniper, JUNIPER-L2ALD-MIB (jnxL2aldVlanTable): de cada VLAN interna, su número (802.1Q) y su base de datos de MACs
+JNX_VLAN_NUMERO, JNX_VLAN_FDB = '1.3.6.1.4.1.2636.3.48.1.3.1.1.3', '1.3.6.1.4.1.2636.3.48.1.3.1.1.5'
+# Avaya/Extreme VOSS y BOSS, RAPID-CITY: los puertos de cada VLAN (por su ifIndex) y si cada puerto etiqueta
+RC_VLAN_PUERTOS = '1.3.6.1.4.1.2272.1.3.2.1.11'           # rcVlanPortMembers (el bit n es el ifIndex n)
+RC_PUERTO_ETIQUETA = '1.3.6.1.4.1.2272.1.3.3.1.8'         # rcVlanPortPerformTagging: 2 = no etiqueta
+RC_PUERTO_VLAN = '1.3.6.1.4.1.2272.1.3.3.1.7'             # rcVlanPortDefaultVlanId
+# Extreme EXOS hasta la 15, EXTREME-VLAN-MIB: el número de cada VLAN y sus puertos, ranura a ranura
+EXTREME_VLAN_NUMERO = '1.3.6.1.4.1.1916.1.2.1.2.1.10'     # extremeVlanIfVlanId
+EXTREME_ETIQUETADOS = '1.3.6.1.4.1.1916.1.2.6.1.1.1'      # extremeVlanOpaqueTaggedPorts (índice: VLAN, ranura)
+EXTREME_SUELTOS = '1.3.6.1.4.1.1916.1.2.6.1.1.2'          # extremeVlanOpaqueUntaggedPorts
 
 CISCO_VLANS = '1.3.6.1.4.1.9.9.46.1.3.1.1.2'              # vtpVlanState (1 = operativa)
 CISCO_VLAN_PUERTO = '1.3.6.1.4.1.9.9.68.1.2.2.1.2'        # vmVlan: VLAN de un puerto de acceso
@@ -65,14 +79,23 @@ SOFTWARE_QUE_NO = {2, 3}                                  # hrSWInstalledType: s
 
 # tipos de interfaz que son puertos de verdad (Ethernet, wifi y agregados), no VLANs, loopbacks ni túneles
 TIPOS_PUERTO = {6, 62, 69, 71, 117, 161}
+# los agregados que no van como 161: el Port-channel de los Cisco (53, el de las interfaces de VLAN) y el Trk de los
+# ProCurve (54): por su nombre
+AGREGADO = re.compile(r'^(?:po|port-channel|trk)\s*\d+$', re.IGNORECASE)
+TIPOS_AGREGADO = {53, 54}
+# la unidad lógica de un puerto (ge-0/0/0.0 en Junos, Gi0/1.100 en Cisco): lo de antes del punto
+UNIDAD = re.compile(r'^(.+)\.\d+$')
 
-# fabricante por el número de empresa de sysObjectID (1.3.6.1.4.1.<número>...)
+# fabricante por el número de empresa de sysObjectID (1.3.6.1.4.1.<número>...). Los de Enterasys (5624) y los de
+# Nortel/Avaya (45, los BOSS; 2272, los VOSS) son hoy de Extreme Networks
 FABRICANTES = {
-    9: 'Cisco', 11: 'HP', 171: 'D-Link', 207: 'Allied Telesis', 311: 'Microsoft', 674: 'Dell', 2011: 'Huawei',
-    1916: 'Extreme Networks', 2620: 'Check Point', 2636: 'Juniper', 3375: 'F5', 4526: 'Netgear', 6027: 'Dell',
-    6876: 'VMware', 8072: 'Net-SNMP', 8741: 'SonicWall', 11863: 'TP-Link', 12356: 'Fortinet', 14823: 'Aruba',
-    14988: 'MikroTik', 25461: 'Palo Alto Networks', 25506: 'H3C', 30065: 'Arista', 41112: 'Ubiquiti',
+    9: 'Cisco', 11: 'HP', 45: 'Extreme Networks', 171: 'D-Link', 207: 'Allied Telesis', 311: 'Microsoft', 674: 'Dell',
+    2011: 'Huawei', 1916: 'Extreme Networks', 2272: 'Extreme Networks', 2620: 'Check Point', 2636: 'Juniper',
+    3375: 'F5', 4526: 'Netgear', 5624: 'Extreme Networks', 6027: 'Dell', 6876: 'VMware', 8072: 'Net-SNMP',
+    8741: 'SonicWall', 11863: 'TP-Link', 12356: 'Fortinet', 14823: 'Aruba', 14988: 'MikroTik',
+    25461: 'Palo Alto Networks', 25506: 'H3C', 30065: 'Arista', 41112: 'Ubiquiti', 47196: 'Aruba',
 }
+JUNIPER, EXTREME, AVAYA, BOSS = 2636, 1916, 2272, 45
 VLANS_RESERVADAS = {1002, 1003, 1004, 1005}                # las de Token Ring y FDDI de los Cisco
 
 
@@ -108,7 +131,7 @@ class Interfaz:
 
     @property
     def es_puerto(self):
-        return self.tipo in TIPOS_PUERTO
+        return self.tipo in TIPOS_PUERTO or (self.tipo in TIPOS_AGREGADO and bool(AGREGADO.match(self.nombre)))
 
 
 @dataclass
@@ -199,6 +222,25 @@ def bits(valor, desde=0):
     return salida
 
 
+LISTA_DE_PUERTOS = re.compile(rb'^\d+(?:,\d+)*$')
+
+
+def _en_texto(*tablas, juniper=False):
+    """Si los puertos de las VLANs van en texto, «3,662,4434», en vez de en un mapa de bits: así los dan los Juniper
+    con ELS (EX2300/3400/4300, QFX). Todos los valores tienen que tener esa forma y, si no es un Juniper, alguno con
+    una coma (un mapa de bits de verdad casi nunca es todo cifras, pero uno de un byte podría serlo)."""
+    valores = [v for t in tablas for v in t.values() if v]
+    return (bool(valores) and all(isinstance(v, bytes) and LISTA_DE_PUERTOS.match(v) for v in valores)
+            and (juniper or any(b',' in v for v in valores)))
+
+
+def _puertos_de(valor, en_texto, desde=1):
+    """Los puertos de una VLAN: de su lista en texto o de su mapa de bits."""
+    if en_texto:
+        return [int(p) for p in valor.split(b',')] if valor else []
+    return bits(valor, desde=desde)
+
+
 def _por_columna(tabla, columna):
     """De un walk de una tabla entera, {índice: valor} de una columna."""
     return {k[1:]: v for k, v in tabla.items() if k and k[0] == columna}
@@ -242,6 +284,19 @@ def _ipv4_propia(ip):
     return '' if ip.is_loopback or ip.is_unspecified else str(ip)
 
 
+def _pon_modos(interfaces, pvid, miembros, etiquetadas):
+    """El modo y las VLANs de cada interfaz ({ifIndex: ...}): troncal (con todas sus VLANs) si va etiquetada en
+    alguna; si no, de acceso, con su VLAN (PVID) o la única en la que va."""
+    for indice in set(pvid) | set(miembros):
+        i = interfaces.get(indice)
+        if i is None:
+            continue
+        if etiquetadas.get(indice):
+            i.modo, i.vlans, i.vlan_acceso = 'troncal', sorted(set(miembros[indice])), None
+        else:
+            i.modo, i.vlan_acceso = 'acceso', pvid.get(indice) or (miembros.get(indice) or [None])[0]
+
+
 SVI = re.compile(r'^(?:vlan(?:if)?|vl|irb)[ .]?(\d{1,4})$', re.IGNORECASE)
 
 
@@ -263,6 +318,11 @@ class Lector:
         self.f = fuente
         self.avisos = []
         self._puerto_a_if = None
+        self.empresa = None             # el número de empresa de su sysObjectID (lo pone sistema())
+        self.descripcion = ''           # su sysDescr (también)
+        self._interfaces = {}           # las leídas (lo pone interfaces())
+        self._puertos_por_nombre = None
+        self._bordes_de = None          # la tabla de puertos del bridge de la que son los bordes (_bordes())
 
     async def lee(self, macs=True, vecinos=True, arp=True, direcciones=True, software=False):
         sistema = await self.sistema()
@@ -293,7 +353,9 @@ class Lector:
                     memoria_kb=memoria if isinstance(memoria, int) and memoria > 0 else 0)
         partes = s.objeto.split('.')
         if s.objeto.startswith('1.3.6.1.4.1.') and len(partes) > 6 and partes[6].isdigit():
-            s.fabricante = FABRICANTES.get(int(partes[6]), '')
+            self.empresa = int(partes[6])
+            s.fabricante = FABRICANTES.get(self.empresa, '')
+        self.descripcion = s.descripcion
         # el chasis de ENTITY-MIB (clase 3): el primero que tenga nº de serie
         clases = await self.f.walk(ENT_CLASS)
         chasis = sorted(k for k, c in clases.items() if c == 3)
@@ -306,7 +368,7 @@ class Lector:
             s.version = texto((await self.f.walk(ENT_SOFTWARE)).get(elegido))
             s.fabricante = texto((await self.f.walk(ENT_FABRICANTE)).get(elegido)) or s.fabricante
         # lo que ENTITY-MIB y HOST-RESOURCES-MIB han dejado vacío, con lo propio de su fabricante (Fortinet, Palo
-        # Alto): una consulta GET más como mucho (fabricantes.py)
+        # Alto, Juniper, HPE/Aruba, Extreme): una consulta GET más como mucho (fabricantes.py)
         from .fabricantes import completa
         await completa(self.f, s, self.avisos)
         return s
@@ -332,6 +394,7 @@ class Lector:
             salida[i] = Interfaz(indice=i, nombre=texto(nombres.get(k)) or texto(descr.get(k)), tipo=tipos.get(k, 0),
                                  descripcion=texto(alias.get(k)), estado=estado, velocidad=velocidad,
                                  mac=mac(macs.get(k)))
+        self._interfaces, self._puertos_por_nombre = salida, None
         return salida
 
     async def puerto_a_if(self):
@@ -340,13 +403,54 @@ class Lector:
             self._puerto_a_if = {k[0]: v for k, v in (await self.f.walk(PUERTO_A_IF)).items() if len(k) == 1}
         return self._puerto_a_if
 
+    def interfaz_del_puerto(self, puerto, puertos):
+        """El ifIndex de un puerto del bridge: el de dot1dBasePortIfIndex o, si ahí no está o es 0, el propio número si
+        es una interfaz (hay equipos que dan directamente el ifIndex: los VOSS, que dan 0 en esa tabla o no la dan, la
+        agregación de un BOSS, los RouterOS, los Microsens). Pero no si el número cae entre los puertos de la tabla y
+        esa interfaz ya es la de otro puerto: es un puerto del bridge que falta en ella, y su interfaz no se sabe (un
+        Dell SONiC con el puerto 52 en la interfaz 53 no da el 53). Sin esa tabla, el número tal cual. None si no se
+        sabe."""
+        indice = puertos.get(puerto)
+        if indice:
+            return indice
+        if not puertos:
+            return puerto
+        if puerto not in self._interfaces:
+            return None
+        primero, ultimo, ocupadas = self._bordes(puertos)
+        return None if primero is not None and primero <= puerto <= ultimo and puerto in ocupadas else puerto
+
+    def _bordes(self, puertos):
+        """De la tabla puerto del bridge -> ifIndex, el primer y el último puerto con interfaz y las interfaces que ya
+        son de un puerto (se calcula una vez por tabla: se pregunta por cada MAC)."""
+        if self._bordes_de is None or self._bordes_de[0] is not puertos:
+            con_interfaz = {p: i for p, i in puertos.items() if i}
+            self._bordes_de = (puertos, min(con_interfaz, default=None), max(con_interfaz, default=None),
+                               set(con_interfaz.values()))
+        return self._bordes_de[1:]
+
+    def fisica(self, indice):
+        """La interfaz física de una unidad lógica (ge-0/0/0.0 de Junos, Gi0/1.100 de Cisco): el puerto que se llama
+        como ella sin el «.N». La misma interfaz si no es una unidad, si es la de una VLAN (vlan.2 e irb.20 de Junos,
+        que no están en ningún puerto) o si no hay ese puerto."""
+        interfaz = self._interfaces.get(indice)
+        if interfaz is None or interfaz.es_puerto or vlan_de_la_interfaz(interfaz.nombre) is not None:
+            return indice
+        unidad = UNIDAD.match(interfaz.nombre)
+        if unidad is None:
+            return indice
+        if self._puertos_por_nombre is None:
+            self._puertos_por_nombre = {i.nombre: i.indice for i in self._interfaces.values() if i.es_puerto}
+        return self._puertos_por_nombre.get(unidad[1], indice)
+
     # ------------------------------------------------------------------ VLANs
     async def vlans(self, interfaces, es_cisco):
+        """Si cada puerto es de acceso o troncal, y sus VLANs. En los Cisco, de VTP; en los demás, de Q-BRIDGE-MIB (con
+        la VLAN de cada puerto, PVID, y los puertos de cada VLAN, con o sin etiqueta) y, si esta no dice los puertos de
+        cada VLAN, de IEEE8021-Q-BRIDGE-MIB (AOS-CX) o de la MIB del fabricante (RAPID-CITY en los VOSS y BOSS;
+        EXTREME-VLAN-MIB en los EXOS de antes de la 16): solo se recorren si hacen falta."""
         if es_cisco and await self._vlans_cisco(interfaces):
             return
-        await self._vlans_qbridge(interfaces)
-
-    async def _vlans_qbridge(self, interfaces):
         puertos = await self.puerto_a_if()
         pvid = {k[0]: v for k, v in (await self.f.walk(Q_PVID)).items() if len(k) == 1}
         egreso, sin_etiqueta = await self.f.walk(Q_EGRESO), await self.f.walk(Q_SIN_ETIQUETA)
@@ -356,24 +460,77 @@ class Lector:
         else:
             egreso = {k[-1]: v for k, v in (await self.f.walk(Q_EGRESO_FIJO)).items()}
             sin_etiqueta = {k[-1]: v for k, v in (await self.f.walk(Q_SIN_ETIQUETA_FIJO)).items()}
-        if not pvid and not egreso:
-            return
-        en_vlan, etiquetadas = {}, {}
-        for vlan, mapa in egreso.items():
-            sueltos = set(bits(sin_etiqueta.get(vlan), desde=1))
-            for p in bits(mapa, desde=1):
-                en_vlan.setdefault(p, []).append(vlan)
+        if not egreso:  # la misma tabla con el componente delante en el índice (componente, VLAN)
+            egreso = {k[-1]: v for k, v in (await self.f.walk(IEEE_EGRESO)).items() if len(k) == 2}
+            if egreso:
+                sin_etiqueta = {k[-1]: v for k, v in (await self.f.walk(IEEE_SIN_ETIQUETA)).items() if len(k) == 2}
+                if not pvid:
+                    pvid = {k[-1]: v for k, v in (await self.f.walk(IEEE_PVID)).items() if len(k) == 2}
+        # todo por puerto del bridge
+        en_texto = _en_texto(egreso, sin_etiqueta, juniper=self.empresa == JUNIPER)
+        miembros, etiquetadas = {}, {}
+        for vlan, valor in egreso.items():
+            sueltos = set(_puertos_de(sin_etiqueta.get(vlan), en_texto))
+            for p in _puertos_de(valor, en_texto):
+                miembros.setdefault(p, []).append(vlan)
                 if p not in sueltos:
                     etiquetadas.setdefault(p, []).append(vlan)
-        for p in set(pvid) | set(en_vlan):
-            i = interfaces.get(puertos.get(p, p if not puertos else None))
-            if i is None:
+        # y por interfaz
+        de = {p: self.interfaz_del_puerto(p, puertos) for p in set(pvid) | set(miembros)}
+        pvid = {de[p]: v for p, v in pvid.items() if de[p] is not None}
+        miembros, etiquetadas = ({de[p]: v for p, v in t.items() if de[p] is not None} for t in (miembros, etiquetadas))
+        if not miembros:
+            if self.empresa in (AVAYA, BOSS) or (self.empresa == EXTREME and not self.es_exos):
+                miembros, etiquetadas, propio = await self._vlans_rapid_city()
+                pvid = {**propio, **pvid}
+            elif self.es_exos:
+                miembros, etiquetadas = await self._vlans_extreme()
+        _pon_modos(interfaces, pvid, miembros, etiquetadas)
+
+    @property
+    def es_exos(self):
+        return self.empresa == EXTREME and self.descripcion.startswith('ExtremeXOS')
+
+    async def _vlans_rapid_city(self):
+        """Los VOSS y los BOSS: los puertos de cada VLAN, por su ifIndex (rcVlanPortMembers, el bit n es el ifIndex
+        n), y si cada puerto etiqueta (rcVlanPortPerformTagging) y su VLAN (rcVlanPortDefaultVlanId).
+        ({ifIndex: VLANs}, {ifIndex: VLANs etiquetadas}, {ifIndex: VLAN de acceso})."""
+        miembros, etiquetadas = {}, {}
+        tabla = await self.f.walk(RC_VLAN_PUERTOS)
+        if not tabla:
+            return {}, {}, {}
+        etiqueta = {k[0]: v for k, v in (await self.f.walk(RC_PUERTO_ETIQUETA)).items() if len(k) == 1}
+        propia = {k[0]: v for k, v in (await self.f.walk(RC_PUERTO_VLAN)).items() if len(k) == 1 and v}
+        for k, valor in tabla.items():
+            if len(k) != 1:
                 continue
-            if etiquetadas.get(p):
-                i.modo, i.vlans = 'troncal', sorted(en_vlan[p])
-                i.vlan_acceso = None
-            else:
-                i.modo, i.vlan_acceso = 'acceso', pvid.get(p) or (en_vlan.get(p) or [None])[0]
+            for i in bits(valor, desde=0):
+                miembros.setdefault(i, []).append(k[0])
+                if etiqueta.get(i, 2) != 2:          # 1 todas, 3 solo la suya, 4 todas menos la suya
+                    etiquetadas.setdefault(i, []).append(k[0])
+        return miembros, etiquetadas, propia
+
+    async def _vlans_extreme(self):
+        """Los EXOS de antes de la 16: el número de cada VLAN (extremeVlanIfVlanId) y sus puertos con y sin etiqueta,
+        ranura a ranura (el puerto n de la ranura s es el ifIndex 1000·s + n). ({ifIndex: VLANs}, {ifIndex: VLANs
+        etiquetadas})."""
+        numeros = {k[0]: v for k, v in (await self.f.walk(EXTREME_VLAN_NUMERO)).items() if len(k) == 1}
+        miembros, etiquetadas = {}, {}
+        if not numeros:
+            return miembros, etiquetadas
+        for tabla, etiquetada in ((await self.f.walk(EXTREME_ETIQUETADOS), True),
+                                  (await self.f.walk(EXTREME_SUELTOS), False)):
+            for k, valor in tabla.items():
+                if len(k) != 2 or numeros.get(k[0]) not in range(1, 4095):
+                    continue
+                vlan, ranura = numeros[k[0]], k[1]
+                for n in bits(valor, desde=1):
+                    i = 1000 * ranura + n
+                    if i in self._interfaces:
+                        miembros.setdefault(i, []).append(vlan)
+                        if etiquetada:
+                            etiquetadas.setdefault(i, []).append(vlan)
+        return miembros, etiquetadas
 
     async def _vlans_cisco(self, interfaces):
         acceso = {k[0]: v for k, v in (await self.f.walk(CISCO_VLAN_PUERTO)).items() if len(k) == 1}
@@ -411,12 +568,18 @@ class Lector:
                     salida += await self._macs_bridge(self.f.en_vlan(vlan), vlan)
                 except Exception as e:      # noqa: BLE001  una VLAN sin acceso no tira las demás
                     fallos[vlan] = e
-            if len(fallos) < len(vlans):
+            if salida or 0 < len(fallos) < len(vlans):
                 self.avisos += [f'VLAN {v}: no se ha podido leer su tabla de MACs ({e})' for v, e in fallos.items()]
                 return salida
-            # ninguna se deja leer por VLAN (p. ej. un usuario v3 sin acceso a los contextos vlan-N)
-            self.avisos.append(f'No se ha podido leer la tabla de MACs por VLAN ({fallos[vlans[0]]}): sale solo la '
-                               'de la VLAN por defecto, sin saber de qué VLAN es cada MAC.')
+            defecto = await self._macs_bridge(self.f, None)
+            if fallos:      # ninguna se deja leer por VLAN (p. ej. un usuario v3 sin acceso a los contextos vlan-N)
+                self.avisos.append(f'No se ha podido leer la tabla de MACs por VLAN ({fallos[vlans[0]]}): sale solo la '
+                                   'de la VLAN por defecto, sin saber de qué VLAN es cada MAC.')
+            elif defecto:   # todas vacías, sin error: lo mismo, si el equipo no deja ver esos contextos
+                self.avisos.append('Ninguna VLAN ha dado su tabla de MACs (¿el usuario de SNMP v3 no tiene acceso a '
+                                   'los contextos vlan-N?): sale solo la de la VLAN por defecto, sin saber de qué VLAN '
+                                   'es cada MAC.')
+            return defecto
         return await self._macs_bridge(self.f, None)
 
     async def _macs_qbridge(self):
@@ -426,14 +589,28 @@ class Lector:
         puertos = await self.puerto_a_if()
         # la base de datos de MACs de cada VLAN (casi siempre es el mismo número, pero no en todos)
         vlan_de = {fdb: k[-1] for k, fdb in (await self.f.walk(Q_VLAN_FDB)).items()}
+        if self.empresa == JUNIPER and any(k[0] > 4094 and k[0] not in vlan_de for k in puertos_fdb):
+            vlan_de = {**(await self._fdb_juniper()), **vlan_de}
         salida = []
         for k, puerto in puertos_fdb.items():
             if len(k) != 7 or estados.get(k, 3) != 3 or not puerto:       # 3 = aprendida
                 continue
             m = mac(k[1:])
+            vlan = vlan_de.get(k[0], k[0])
             if m:
-                salida.append(MacVista(m, puertos.get(puerto, puerto if not puertos else None), vlan_de.get(k[0], k[0])))
+                salida.append(MacVista(m, self.fisica(self.interfaz_del_puerto(puerto, puertos)),
+                                       vlan if 1 <= vlan <= 4094 else None))
         return salida
+
+    async def _fdb_juniper(self):
+        """{base de datos de MACs: VLAN} de los Juniper con ELS, que no dan dot1qVlanFdbId: de JUNIPER-L2ALD-MIB, la
+        base de datos (jnxL2aldVlanFdbId) y el número (jnxL2aldVlanTag) de cada VLAN interna. Si el equipo no da su base
+        de datos, la que se ve en ellos: el número interno por 65536."""
+        numeros = {k[0]: v for k, v in (await self.f.walk(JNX_VLAN_NUMERO)).items() if len(k) == 1}
+        if not numeros:
+            return {}
+        fdbs = {k[0]: v for k, v in (await self.f.walk(JNX_VLAN_FDB)).items() if len(k) == 1 and v}
+        return {fdbs.get(interna, interna << 16): vlan for interna, vlan in numeros.items()}
 
     async def _macs_bridge(self, fuente, vlan):
         puertos_fdb, estados = await fuente.walk(FDB_PUERTO), await fuente.walk(FDB_ESTADO)
@@ -445,11 +622,12 @@ class Lector:
             puertos = {k[0]: v for k, v in (await fuente.walk(PUERTO_A_IF)).items() if len(k) == 1}
         salida = []
         for k, puerto in puertos_fdb.items():
-            if len(k) != 6 or estados.get(k, 3) != 3 or not puerto:
+            direccion = k[1:] if len(k) == 7 and k[0] == 6 else k      # los AOS-CX 10.04 ponen delante su longitud
+            if len(direccion) != 6 or estados.get(k, 3) != 3 or not puerto:
                 continue
-            m = mac(k)
+            m = mac(direccion)
             if m:
-                salida.append(MacVista(m, puertos.get(puerto, puerto if not puertos else None), vlan))
+                salida.append(MacVista(m, self.fisica(self.interfaz_del_puerto(puerto, puertos)), vlan))
         return salida
 
     # ------------------------------------------------------------------ vecinos
@@ -458,7 +636,11 @@ class Lector:
 
     async def _interfaz_lldp(self, interfaces, numero, locales):
         """El ifIndex de un puerto local de LLDP: por su nombre o MAC o, si no, por su número (que unos equipos
-        dan como ifIndex y otros como puerto del bridge)."""
+        dan como ifIndex y otros como puerto del bridge). Si es una unidad lógica (ge-0/0/0.0 de los Juniper sin ELS
+        y los SRX), su puerto físico (ge-0/0/0)."""
+        return self.fisica(await self._interfaz_lldp_tal_cual(interfaces, numero, locales))
+
+    async def _interfaz_lldp_tal_cual(self, interfaces, numero, locales):
         subtipo, ident = locales.get('subtipo', {}).get((numero,)), locales.get('id', {}).get((numero,))
         descripcion = texto(locales.get('descr', {}).get((numero,)))
         if subtipo == 3:
