@@ -124,7 +124,9 @@ unos pocos valores, sin recorrer ninguna tabla). Lo que dan las MIBs estándar, 
 | Versión | fgSysVersion (`1.3.6.1.4.1.12356.101.4.1.1.0`) | fwSysVersion (`1.3.6.1.4.1.12356.107.2.1.2.0`) |
 | Memoria | fgSysMemCapacity (`1.3.6.1.4.1.12356.101.4.1.5.0`, en KB) | fwSysMemCapacity (`1.3.6.1.4.1.12356.107.2.1.8.0`, en MB) |
 
-**La versión**, limpia: `v7.2.5,build1517,230606 (GA.F)` es `7.2.5 build1517` (sin la fecha ni la rama).
+**La versión**, limpia: `v7.2.5,build1517,230606 (GA.F)` es `7.2.5 build1517` (sin la fecha ni la rama). La que da
+ENTITY-MIB (muchos FortiGate físicos) se enseña tal cual, `FortiGate-60F v7.4.13,build2933,260929 (GA.M)`; para el
+catálogo cuenta también limpia, con «FortiOS» delante (`FortiOS 7.4.13 build2933`).
 
 **El modelo**, si ENTITY-MIB no lo da, del primero que lo diga:
 
@@ -133,8 +135,9 @@ unos pocos valores, sin recorrer ninguna tabla). Lo que dan las MIBs estándar, 
    FortiGate Rugged, FortiFirewall y FortiWeb que registran; un modelo que ya no sale en ellas (un FortiGate 60D, por
    ejemplo) se saca de lo que sigue, casi siempre de su nº de serie.
 2. En los FortiWeb, el modelo con el que empieza su versión (`FortiWeb-400E 7.0.2,build0067,...`).
-3. La descripción del equipo (sysDescr), si es solo un modelo (`FortiGate-200F`). Casi siempre es un texto que se le
-   escribe en el equipo, y entonces no cuenta.
+3. La descripción del equipo (sysDescr), si es solo un modelo con la forma de los de Fortinet (`FortiGate-200F`,
+   `FGT_60F_3G4G`). Casi siempre es un texto que se le escribe en el equipo (su nombre, `FGT-Madrid-01`, o un nº de
+   serie), y entonces no cuenta.
 4. El principio del nº de serie: FG200F… es un FortiGate 200F; FGT60F…, un FortiGate 60F; FWF60F…, un FortiWiFi 60F;
    FV400E…, un FortiWeb 400E (con H por cientos y K por miles: FGT5HD… es un 500D y FG1K5D…, un 1500D).
 
@@ -147,8 +150,8 @@ equipo de red.
 
 De los demás Fortinet (FortiSwitch, FortiAP...) se lee su nº de serie (fnSysSerial). De los Palo Alto, que ya los dan
 por ENTITY-MIB, solo si no: panSysSerialNumber, panSysSwVersion (tal cual, `10.2.4-h4`) y panChassisType
-(PAN-COMMON-MIB), y «PAN-OS» delante de la versión para el catálogo. Su tabla ARP no la publican por SNMP: para ella está
-la lectura por su API, aparte de esta.
+(PAN-COMMON-MIB), y «PAN-OS» delante de la versión para el catálogo. Su tabla ARP no la publican por SNMP: para ella
+está la lectura por su API, aparte de esta.
 
 ## Lo que guarda de cada equipo de red
 

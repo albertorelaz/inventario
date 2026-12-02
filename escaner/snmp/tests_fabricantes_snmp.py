@@ -131,6 +131,23 @@ class Fortinet(SimpleTestCase):
                 s, _ = sistema(fortigate(FORTIGATE_SIN_REGISTRO, serie=serie, descripcion=b'Cortafuegos de la sede'))
                 self.assertEqual(s.modelo, modelo)
 
+    def test_una_descripcion_que_no_es_un_modelo(self):
+        # su nombre o un nº de serie (aunque empiecen como un Fortinet) no son su modelo: el de su nº de serie. Con el
+        # sysObjectID de los FortiGate de hace años (.15), que no dice el modelo
+        for descripcion in (b'FGT-Madrid-01', b'FG01', b'FWB-DMZ-1', b'FGT-100F-SEDE', b'FortiGate-VMware',
+                            b'FG100FTK19000001', b'FGT60D4614037969', SERIE):
+            with self.subTest(descripcion=descripcion):
+                s, _ = sistema(fortigate('1.3.6.1.4.1.12356.15', serie=b'FG100FTK19000001', descripcion=descripcion))
+                self.assertEqual(s.modelo, 'FortiGate 100F')
+        # y la que sí lo es, aunque el nº de serie diga otra cosa
+        for descripcion, modelo in ((b'FORTIGATE 200B', 'FortiGate 200B'), (b'FortiGate-50G-5G', 'FortiGate 50G-5G'),
+                                    (b'FGR_60F_3G4G', 'FortiGate Rugged 60F-3G4G'),
+                                    (b'FGT_60E_POE', 'FortiGate 60E-POE'), (b'FortiGate-1500DT', 'FortiGate 1500DT'),
+                                    (b'FG-5001E1', 'FortiGate 5001E1'), (b'FortiGate-VM64-KVM', 'FortiGate VM64-KVM')):
+            with self.subTest(descripcion=descripcion):
+                s, _ = sistema(fortigate('1.3.6.1.4.1.12356.15', serie=b'FG100FTK19000001', descripcion=descripcion))
+                self.assertEqual(s.modelo, modelo)
+
     def test_si_falla_la_consulta_la_lectura_sigue(self):
         fuente = fortigate()
         fuente.fallan = {F.FN_SERIE}
@@ -230,6 +247,9 @@ class Textos(SimpleTestCase):
         self.assertEqual(F.otros_nombres(L.Sistema(objeto=PALO_ALTO, modelo='PA-3220')), [])
         self.assertEqual(F.textos_del_sistema(L.Sistema(objeto=FORTIGATE_60F, version=VERSION.decode())),
                          ['FortiOS 7.2.5 build1517'])
+        # la de ENTITY-MIB, que se enseña tal cual, también limpia para el catálogo
+        entity = L.Sistema(objeto=FORTIGATE_60F, version='FortiGate-60F v7.4.13,build2933,260929 (GA.M)')
+        self.assertEqual(F.textos_del_sistema(entity), ['FortiOS 7.4.13 build2933'])
         self.assertEqual(F.textos_del_sistema(L.Sistema(objeto=FORTIGATE_60F)), [])
 
 

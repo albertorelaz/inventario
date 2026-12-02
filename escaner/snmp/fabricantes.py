@@ -12,7 +12,8 @@ modelo, su nº de serie y su versión salían vacíos.
 - El modelo, si ENTITY-MIB no lo da, del primero que lo diga: la OID de modelo de la familia (Palo Alto); su
   sysObjectID en la tabla de modelos registrados en la MIB del fabricante (FortiGate, FortiWeb); en los FortiWeb, el
   modelo con el que empieza su versión («FortiWeb-400E 7.0.2,build0067,...»); la descripción (sysDescr), si es solo un
-  modelo («FortiGate-200F»); o el principio de su nº de serie (FG200F… es un FortiGate 200F).
+  modelo con la forma de los de Fortinet («FortiGate-200F», no «FGT-Madrid-01» ni un nº de serie: CODIGO_DE_MODELO);
+  o el principio de su nº de serie (FG200F… es un FortiGate 200F).
 - La versión de los Fortinet, limpia: «v7.2.5,build1517,230606 (GA.F)» es «7.2.5 build1517». La de los demás, tal cual.
 - La memoria, en KB como hrMemorySize, si HOST-RESOURCES-MIB no la da.
 - Para casar con los catálogos (aplica.py): otros_nombres() da los otros nombres del mismo modelo (FortiGate 200F,
@@ -168,6 +169,12 @@ CODIGOS = {'FortiGate': ('FG', 'FGT'), 'FortiGate Rugged': ('FGR',), 'FortiWiFi'
            'FortiFirewall': ('FFW',), 'FortiWeb': ('FWB',)}
 MODELO_FORTINET = re.compile(r'^(forti\s*gate\s*rugged|forti\s*gate|forti\s*wifi|forti\s*web|forti\s*firewall|'
                              r'fgt|fgr|fwf|ffw|fwb|fg)[\s_-]*([0-9a-z][0-9a-z_-]*)$', re.IGNORECASE)
+# el código de un modelo de verdad, para lo que se escribe a mano en el equipo (sysDescr): unas cifras y unas letras,
+# con alguna cifra más y los añadidos de Fortinet («200F», «60EPOE», «5001E1», «60F-3G4G», «50G-5G»), o una máquina
+# virtual en mayúsculas («VM64», «VM64-KVM», «ARM64KVM»). No lo son un nombre («Madrid-01», «DMZ-1», «VMware»), «01»
+# ni un nº de serie («100FTK19000001», «60D4614037969»)
+CODIGO_DE_MODELO = re.compile(r'^(?:(?i:\d{2,4}[a-z]{1,4}\d?(?:-(?:3g4g|5g|poe|dsl|lte|bp))*)|'
+                              r'(?:VM|ARM64)[0-9A-Z]*(?:-[0-9A-Z]+)?)$')
 # el principio del nº de serie: la línea y el modelo, con H por cientos y K por miles (FGT5HD: 500D; FG5H1E: 501E;
 # FG1K5D: 1500D), o una máquina virtual (FGVM…: FortiGate VM; lo que sigue es su licencia, no un modelo)
 SERIE_FORTINET = re.compile(r'^(FGT|FGR|FG|FR|FWF|FFW|FWB|FV)(\dH\d?|\dK\d|\d{1,4})([A-Z])')
@@ -231,7 +238,11 @@ def _modelo(familia, sistema, leido):
         primero = _texto(leido.get(familia.version)).split(' ', 1)[0]
         if modelo_fortinet(primero):
             return modelo_fortinet(primero)
-    return modelo_fortinet(sistema.descripcion) or modelo_de_la_serie(sistema.num_serie)
+    # la descripción, solo si es un modelo (si no, sería el nombre o el nº de serie que se le ha escrito al equipo)
+    descrito = linea_y_codigo(sistema.descripcion)
+    if descrito and CODIGO_DE_MODELO.match(descrito[1]):
+        return f'{descrito[0]} {descrito[1]}'
+    return modelo_de_la_serie(sistema.num_serie)
 
 
 # ---------------------------------------------------------------------------------------------------- la lectura
