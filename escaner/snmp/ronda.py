@@ -29,7 +29,9 @@ y guarda lo leído.
   página «Lecturas SNMP» no enseña estados viejos.
 - Al final de cada ronda (también la de un equipo suelto), el Visto por última vez de las máquinas y su paso entre
   Activa y Apagada (escaner/vivas.al_dia).
-- simular: lee y no guarda nada.
+- simular: lee y no guarda nada. De cada equipo leído dice lo que cambiaría en su máquina (sistema operativo, modelo,
+  nº de serie y memoria, con lo de antes y lo de después) y lo que se daría de alta en los catálogos
+  (aplica.simula_sistema, en una transacción que se deshace): para verlo antes de la primera ronda.
 
 La aplicación solo lee los equipos (cliente.py: GET, GETNEXT y GETBULK; api_panos.py: tres órdenes «show»).
 """
@@ -86,6 +88,7 @@ class Equipo:
     error: str = ''
     segundos: float = 0
     resumen: object = None          # aplica.Resumen, si se ha guardado
+    prevision: str = ''             # simulando: lo que cambiaría en su máquina y en los catálogos (aplica.simula_sistema)
 
     @property
     def partes(self):
@@ -110,7 +113,8 @@ class Equipo:
                      f'puertos, {len(lec.direcciones)} direcciones propias y {n["arp"]} entradas ARP leídas.')
             for aviso in lec.avisos:
                 linea += f' {aviso}'
-            return linea + (f' {self.resumen.texto()}' if self.resumen is not None else '')
+            linea += f' {self.resumen.texto()}' if self.resumen is not None else ''
+            return linea + (f' {self.prevision}' if self.prevision else '')
         linea = (f'{self.maquina.nombre} ({self.donde}), {self.segundos:.1f} s: {n["puertos"]} puertos, {n["macs"]} '
                  f'MACs, {n["vecinos"]} vecinos, {n["arp"]} entradas ARP y {len(lec.software)} programas leídos.')
         if self.resumen is not None and self.resumen.de_red:
@@ -119,7 +123,7 @@ class Equipo:
             linea += f' {self.resumen.software.texto()}'
         if self.resumen is not None and not self.resumen.de_red and self.resumen.datos:
             linea += f' {self.resumen.texto_datos()}'
-        return linea
+        return linea + (f' {self.prevision}' if self.prevision else '')
 
 
 def _frase(texto):
@@ -222,6 +226,17 @@ class Ronda:
             datos.update(ultima_buena=ahora, **equipo.numeros())
         LecturaSNMP.objects.update_or_create(maquina=equipo.maquina, defaults=datos)
 
+    def _simula(self, equipo):
+        """Simulando: lo que cambiaría en su máquina y lo que se daría de alta en los catálogos (equipo.prevision)."""
+        if equipo.error or equipo.lectura is None:
+            return
+        try:
+            equipo.prevision = aplica.simula_sistema(
+                equipo.maquina, equipo.lectura.sistema, de_red=equipo.de_red,
+                origen=aplica.API if equipo.metodo == 'api' else aplica.SNMP, catalogos=self._catalogos)
+        except Exception as e:  # noqa: BLE001  uno que falla no para los demás
+            equipo.prevision = f'No se ha podido simular lo que cambiaría ({e.__class__.__name__}: {e}).'
+
     # ------------------------------------------------------------------ la ronda
     def ejecuta(self, ahora=None, maquinas=None):
         """Lee y guarda las máquinas (las de que_leer(), si no se dicen). Devuelve [Equipo], por nombre. Con las de
@@ -235,9 +250,11 @@ class Ronda:
         por_leer = [e for e in equipos if not e.error]
         if por_leer:
             asyncio.run(self._lee_todos(por_leer))
-        if self.simular:
-            return equipos
         self._catalogos = Catalogos()
+        if self.simular:
+            for equipo in equipos:
+                self._simula(equipo)
+            return equipos
         for equipo in equipos:
             self._guarda(equipo, ahora)
         if entera:

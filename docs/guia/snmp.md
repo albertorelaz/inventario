@@ -297,21 +297,34 @@ siguiente lectura lo vuelve a poner. Las máquinas excluidas del descubrimiento 
 ### Lo que no está en el catálogo
 
 «El SNMP manda»: si lo leído no casa con nada del catálogo (buscado como arriba, también por los «Textos que lo
-identifican» y los part numbers), se da de alta en él y la máquina queda enlazada, en vez de quedarse vacía:
+identifican» y los part numbers) ni con algo que es lo mismo escrito de otra forma, se da de alta en él y la máquina
+queda enlazada, en vez de quedarse vacía:
 
 - **El sistema operativo**, uno por rama (la versión mayor y la menor, la que lleva el fin de soporte), de familia
   Firmware, con su fabricante y la rama como versión: `FortiOS 7.4.11 build2878` da de alta «FortiOS 7.4»;
   `PAN-OS 11.1.3-h1`, «PAN-OS 11.1». Solo de los que se sabe cuál es (los FortiGate, FortiWeb y Palo Alto, por SNMP o
   por la API): de los demás solo se sabe la descripción (sysDescr), un texto libre. La versión exacta no se guarda en
   la máquina (no tiene un campo para ella): sale en **Probar** y en `manage.py snmp`. Una lectura con otra rama
-  enlaza la máquina con la suya (dada de alta si hace falta); otra versión de la misma rama no cambia nada.
+  enlaza la máquina con la suya (dada de alta si hace falta); otra versión de la misma rama no cambia nada. Antes de
+  darla de alta se busca la misma rama escrita de otra forma: «FortiOS v7.2», «FortiOS 7.2.x», «Forti OS 7.2»,
+  «Fortinet FortiOS 7.2», «PANOS 10.2» o «Palo Alto PAN-OS 10.2» son «FortiOS 7.2» y «PAN-OS 10.2» (si hay varias, la
+  más antigua); una versión exacta («FortiOS 7.2.3») no es la rama. Una versión de relleno («0.0.0», «255.255.255»)
+  no da de alta nada.
 - **El modelo**, con su fabricante: el de Fortinet como lo escribe Fortinet («FGT_200F» es «FortiGate 200F»); el de
   Palo Alto, «PA-3220»; el de los demás, la referencia de ENTITY-MIB si es de una o dos palabras con letras y cifras
   («WS-C2960X-48FPD-L»). Nunca uno vacío, «Unknown», «To be filled by O.E.M.», solo cifras, sin cifras, con puntos,
-  de una pieza («Chassis 1»), el nombre del equipo o su nº de serie.
+  de una pieza («Chassis 1», «Slot1», «Member 2»), una revisión («V01», «Ver 2»), una arquitectura («x86_64»), el
+  nombre del equipo o su nº de serie. Se busca también entre los modelos del fabricante que es (abajo).
 - **El fabricante**, solo para el modelo o el sistema operativo que lo necesita: el de Fortinet o Palo Alto
   («Fortinet», «Palo Alto Networks»), o el que dice el equipo (ENTITY-MIB o su número de empresa), si no es de relleno,
-  un número, una IP, el nombre del equipo o el del agente SNMP (Net-SNMP).
+  un número, una IP, solo una forma jurídica («Inc.»), el nombre del equipo o el del agente SNMP (Net-SNMP). Antes de
+  darlo de alta se busca uno que es el mismo: escrito con otros espacios («Forti net», «PaloAlto Networks») o con un
+  nombre más largo que empieza por lo leído, palabra a palabra: el número de empresa da el nombre corto («Cisco»,
+  «Juniper», «Arista», «Huawei», «Aruba») y es el «Cisco Systems» o el «Juniper Networks» del catálogo, con sus
+  modelos. Si se parece a varios («Cisco Systems» y «Cisco Meraki»), no se sabe cuál es: no se da de alta ni el
+  fabricante ni su modelo, la máquina se queda con el suyo y la orden lo dice; pon lo leído en los «Textos que lo
+  identifican» del que es. Lo que no se parece por escrito (una sigla: «PAN», «HP» para «Hewlett Packard Enterprise»)
+  tampoco se reconoce: ponlo en sus textos.
 
 Cada alta sale en su historial firmada «SNMP» (o «API»), con el motivo «Creado por la lectura de «fw-sede»», y la
 orden lo dice («Nuevo en los catálogos: …»). Después es un elemento más del catálogo: se le puede poner su fin de
@@ -319,6 +332,13 @@ soporte o añadirle «Textos que lo identifican». Lo leído se tiene que seguir
 de antes va a sus «Textos que lo identifican» (en un modelo, que no los tiene, a su part number); si no, la siguiente
 lectura lo vuelve a dar de alta. Si sobra (ya estaba con otro nombre), pasa sus máquinas al que vale, bórralo y pon su
 nombre en los «Textos que lo identifican» del que vale (en un modelo, de part number).
+
+**Antes de la primera ronda**, mira lo que hará: `lee_snmp --simular` ([La lectura periódica](#la-lectura-periódica))
+dice de cada equipo lo que cambiaría en su máquina, con lo de antes y lo de después («Si se guardara, cambiaría en la
+máquina: modelo («Cisco Systems Catalyst 2960X» → «Cisco Systems WS-C2960X-48FPD-L»)»), y lo que se daría de alta
+(«Se daría de alta en los catálogos: …»), sin guardar nada. Lo leído pisa lo escrito a mano: si no es lo que quieres,
+pon en el catálogo, antes, los «Textos que lo identifican» de tus fabricantes y sistemas operativos (los nombres que da
+el número de empresa: «Cisco», «HP», «Juniper»...) y los part numbers de tus modelos.
 
 ## La lectura periódica
 
@@ -380,7 +400,7 @@ sudo docker compose exec lecturas python manage.py lee_snmp --simular
 | Opción | Para qué |
 |---|---|
 | `--equipo NOMBRE` | Solo esa máquina. No borra el estado de las demás |
-| `--simular` | Lee y dice lo leído, sin guardar nada |
+| `--simular` | Lee y dice lo leído, sin guardar nada: también lo que cambiaría en cada máquina y lo que se daría de alta en los catálogos ([Lo que no está en el catálogo](#lo-que-no-está-en-el-catálogo)) |
 
 Dice lo leído de cada equipo y sus errores, y acaba con el código 1 si alguno ha fallado (en la periódica, el registro
 de `lecturas` dice entonces «La pasada de snmp ha fallado (código 1)», con el detalle de cada equipo justo encima:

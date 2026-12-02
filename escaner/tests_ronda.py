@@ -28,7 +28,7 @@ from conexiones import limpiezas as limpiezas_conexiones
 from conexiones.models import MacVista, PuertoRed
 from descubrimiento.models import PerfilAcceso
 from importacion import sobrescribir
-from maquinas.models import CategoriaMaquina, Maquina
+from maquinas.models import CategoriaMaquina, Fabricante, Maquina, Modelo
 from nucleo.models import Ajustes
 from nucleo.pruebas import PruebaWeb
 
@@ -216,6 +216,19 @@ class LaRonda(ConEquipos):
         _, equipos = self.ronda({'sw-planta1': de_planta}, maquinas=[self.planta], simular=True)
         self.assertEqual(equipos['sw-planta1'].numeros()['puertos'], 5)
         self.assertFalse(LecturaSNMP.objects.exists() or PuertoRed.objects.filter(maquina=self.planta).exists())
+
+    def test_simular_dice_lo_que_cambiaria_y_lo_que_daria_de_alta(self):
+        """Antes de la primera ronda: lo que cambiaría en cada máquina y lo que se daría de alta en los catálogos, sin
+        guardar nada (aplica.simula_sistema)."""
+        leido = L.Lectura(L.Sistema(nombre='sw-planta1', objeto='1.3.6.1.4.1.9.1.1208', fabricante='Cisco',
+                                    modelo='WS-C2960X-48FPD-L', num_serie='FOC0000X0AA'))
+        _, equipos = self.ronda({'sw-planta1': leido}, maquinas=[self.planta], simular=True)
+        self.assertIn('Si se guardara, cambiaría en la máquina: modelo (vacío → «Cisco WS-C2960X-48FPD-L») y nº de '
+                      'serie (vacío → «FOC0000X0AA»). Se daría de alta en los catálogos: el fabricante «Cisco» y el '
+                      'modelo «Cisco WS-C2960X-48FPD-L».', equipos['sw-planta1'].texto())
+        self.assertFalse(Fabricante.objects.exists() or Modelo.objects.exists() or LecturaSNMP.objects.exists())
+        self.assertEqual((Maquina.objects.get(pk=self.planta.pk).modelo, Maquina.objects.get(pk=self.planta.pk)
+                          .num_serie), (None, ''))
 
     def test_lo_viejo_se_borra_al_acabar_la_ronda_entera(self):
         LecturaSNMP.objects.create(maquina=self.planta, ultima=self.ahora - timedelta(days=2), error='Viejo')

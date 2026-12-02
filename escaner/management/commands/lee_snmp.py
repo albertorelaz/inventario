@@ -11,7 +11,9 @@ la clave de cifrado de las credenciales de los perfiles; el descubrimiento, no):
 Dice lo leído de cada equipo y sus errores, y acaba con el código 1 si alguno ha fallado. Una lectura que guarda cada
 vez: antes de empezar toma el candado ronda.CANDADO de la base (pg_try_advisory_lock) y, si otra ya lo tiene (la
 periódica, o una a mano), lo dice y sale sin error (código 0), sin leer nada. Con --simular no guarda nada: no lo
-toma.
+toma. Simulando, de cada equipo dice lo que cambiaría en su máquina (sistema operativo, modelo, nº de serie y
+memoria, con lo de antes y lo de después) y lo que se daría de alta en los catálogos: para verlo antes de la primera
+ronda.
 """
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
@@ -28,7 +30,9 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--equipo', metavar='NOMBRE',
                             help='Solo esa máquina (por su nombre). No borra el estado de las demás.')
-        parser.add_argument('--simular', action='store_true', help='Lee y no guarda nada.')
+        parser.add_argument('--simular', action='store_true',
+                            help='Lee y no guarda nada: dice lo que cambiaría en cada máquina y lo que se daría de '
+                                 'alta en los catálogos.')
 
     def handle(self, equipo=None, simular=False, **opciones):
         if simular:

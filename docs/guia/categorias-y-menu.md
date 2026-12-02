@@ -138,7 +138,8 @@ periférico). Un fabricante no puede tener dos modelos que solo cambian en mayú
 
 Los fabricantes y los modelos que faltan se crean de pasada, con aviso, al importar máquinas o periféricos y al dar
 de alta un equipo descubierto. Lo puede hacer «Uso diario», que no los cambia ni los borra (ver [Permisos y
-cuentas](permisos-y-cuentas.md)).
+cuentas](permisos-y-cuentas.md)). También los da de alta la lectura SNMP o la API de un cortafuegos, firmados «SNMP» o
+«API» (ver [Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo)).
 
 Al actualizar, si ya había dos fabricantes que solo cambiaban en mayúsculas o en espacios a los lados («HP» y
 «hp »), o dos modelos así del mismo fabricante, el más antiguo se queda su nombre y el otro pasa a llamarse «hp (2)»,
@@ -157,7 +158,9 @@ firmwares. Cada uno tiene:
 - **Textos que lo identifican**: lo que devuelve el descubrimiento para él (nmap, el SNMP, el hipervisor...),
   separados por comas: «Microsoft Windows 11 Pro, Win11». Se casa sin mirar mayúsculas, tildes ni signos; si no hay
   uno igual, vale el nombre o el texto más largo con el que empieza lo detectado. Lo que no casa con ninguno sale
-  «Sin clasificar»: añade ese texto al sistema que corresponda.
+  «Sin clasificar»: añade ese texto al sistema que corresponda. La lectura SNMP o la API de un cortafuegos, en
+  cambio, da de alta el de un FortiGate, un FortiWeb o un Palo Alto, uno por rama («FortiOS 7.4», «PAN-OS 11.1»,
+  firmado «SNMP» o «API»: ver [Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo)).
 
 Su icono es el logo de su marca, si se reconoce en el nombre (Windows, Debian, Ubuntu...); si no, el de su familia.
 Lo cambia la administración; los dos grupos lo ven. En la plantilla, el fabricante que no existe se crea, con aviso.

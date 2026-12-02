@@ -245,42 +245,86 @@ def modelo_de(sistema, catalogos, altas=None):
     """El Modelo del catálogo de lo leído: el del fabricante que casa con su texto (por sus «Textos que lo
     identifican») con ese nombre o part number, sin mayúsculas, signos ni espacios; si no, con uno de los otros nombres
     del mismo modelo (fabricantes.otros_nombres: «FGT_200F» también es «FortiGate 200F» y «FG-200F»). Si no hay
-    ninguno, con altas (catalogo.Altas), el dado de alta con ese fabricante (o con el suyo, dado de alta también), si
-    lo leído tiene la forma de un modelo; si no, None."""
+    ninguno, con altas (catalogo.Altas): el fabricante, también el único que se le parece («Cisco Systems» para lo
+    leído «Cisco»: Altas.busca_fabricante), con sus modelos; si no lo tiene, el dado de alta con ese fabricante (o con
+    el suyo, dado de alta también), si lo leído tiene la forma de un modelo; si no, None."""
     from maquinas.catalogo import fabricante
 
-    from .fabricantes import otros_nombres
+    from .fabricantes import fabricante_nuevo, otros_nombres
     claves = [c for c in dict.fromkeys(_clave_modelo(t) for t in (sistema.modelo, *otros_nombres(sistema))) if c]
     if not claves:
         return None
     suyo = (fabricante(sistema.fabricante, catalogo=catalogos.fabricantes()) if (sistema.fabricante or '').strip()
             else None)
+    if suyo is None and altas is not None:
+        suyo = altas.busca_fabricante(fabricante_nuevo(sistema))
     if suyo is not None:
         modelos = catalogos.modelos(suyo)
         encontrado = next((modelos[c] for c in claves if c in modelos), None)
         if encontrado is not None:
             return encontrado
-    return altas.modelo(sistema, suyo) if altas is not None else None
+    return altas.modelo(sistema, suyo, claves) if altas is not None else None
+
+
+def _leidos(sistema, de_red, catalogos, altas):
+    """{campo: (valor, lo que es)} de lo leído para los datos [auto] de la máquina, sin mirar lo que tiene: el
+    sistema operativo y el modelo (su pk y el objeto), el nº de serie y, en las que no son de red, la memoria."""
+    from descubrimiento.catalogo import serie_util
+    datos = {}
+    so = sistema_de(sistema, catalogos, altas)
+    if so is not None:
+        datos['sistema_operativo_id'] = (so.pk, so)
+    modelo = modelo_de(sistema, catalogos, altas)
+    if modelo is not None:
+        datos['modelo_id'] = (modelo.pk, modelo)
+    serie = serie_util(sistema.num_serie)[:100].strip()
+    if serie:
+        datos['num_serie'] = (serie, serie)
+    if not de_red and sistema.memoria_kb and sistema.memoria_kb // 1024:
+        datos['memoria_mb'] = (sistema.memoria_kb // 1024, f'{sistema.memoria_kb // 1024} MB')
+    return datos
 
 
 def datos_de_la_maquina(maquina, sistema, de_red, catalogos=None, altas=None):
     """{campo: valor} de los datos [auto] de la máquina que lo leído cambia: solo lo que no está vacío y es distinto.
     altas: un catalogo.Altas, para dar de alta lo que no casa con los catálogos (sin él, no se da de alta nada)."""
-    from descubrimiento.catalogo import serie_util
     catalogos = catalogos or Catalogos()
-    datos = {}
-    so = sistema_de(sistema, catalogos, altas)
-    if so is not None:
-        datos['sistema_operativo_id'] = so.pk
-    modelo = modelo_de(sistema, catalogos, altas)
-    if modelo is not None:
-        datos['modelo_id'] = modelo.pk
-    serie = serie_util(sistema.num_serie)[:100].strip()
-    if serie:
-        datos['num_serie'] = serie
-    if not de_red and sistema.memoria_kb and sistema.memoria_kb // 1024:
-        datos['memoria_mb'] = sistema.memoria_kb // 1024
-    return {campo: valor for campo, valor in datos.items() if getattr(maquina, campo) != valor}
+    return {campo: valor for campo, (valor, _) in _leidos(sistema, de_red, catalogos, altas).items()
+            if getattr(maquina, campo) != valor}
+
+
+def simula_sistema(maquina, sistema, de_red=False, origen=None, catalogos=None):
+    """
+    Lo que haría aplica_sistema con lo leído, sin guardar nada (manage.py lee_snmp --simular): antes de la primera
+    ronda, qué se daría de alta en los catálogos y qué cambiaría en cada máquina, también lo escrito a mano (que lo
+    leído pisa). 'Si se guardara, cambiaría en la máquina: sistema operativo («FortiOS v7.0» → «FortiOS 7.4») y modelo
+    (vacío → «Fortinet FortiGate 200F»). Se daría de alta en los catálogos: el sistema operativo «FortiOS 7.4».' ('' si
+    no cambiaría nada).
+
+    Lo hace de verdad dentro de una transacción que se deshace (no queda nada, ni en el historial). Lo que daría de
+    alta entra en catalogos, como en una ronda: el siguiente equipo de la simulación lo encuentra y no lo repite.
+    """
+    from maquinas.models import Maquina
+
+    from .catalogo import Altas
+    catalogos = catalogos or Catalogos()
+    with transaction.atomic():
+        altas = Altas(maquina, origen or SNMP, catalogos)
+        partes = []
+        for campo, (valor, nuevo) in _leidos(sistema, de_red, catalogos, altas).items():
+            if getattr(maquina, campo) == valor:
+                continue
+            nombre = campo.removesuffix('_id')
+            antes = getattr(maquina, nombre)
+            if antes not in (None, '') and campo == 'memoria_mb':
+                antes = f'{antes} MB'
+            antes = f'«{antes}»' if antes not in (None, '') else 'vacío'
+            partes.append(f'{Maquina._meta.get_field(nombre).verbose_name} ({antes} → «{nuevo}»)')
+        nuevos = altas.texto(simulado=True)
+        transaction.set_rollback(True)
+    cambia = (f'Si se guardara, cambiaría en la máquina: {", ".join(partes[:-1])} y {partes[-1]}.' if len(partes) > 1
+              else f'Si se guardara, cambiaría en la máquina: {partes[0]}.' if partes else '')
+    return ' '.join(t for t in (cambia, nuevos) if t)
 
 
 def aplica_sistema(maquina, sistema, ahora=None, de_red=False, catalogos=None, origen=SNMP, altas=None):

@@ -341,6 +341,12 @@ class FormaDeLoNuevo(SimpleTestCase):
             (L.Sistema(objeto='1.3.6.1.4.1.9.1.1208', fabricante='Cisco', version='15.2(7)E8',
                        descripcion='Cisco IOS Software, C2960X Software, Version 15.2(7)E8'), None),
             (L.Sistema(fabricante='Fortinet', version='7.4.11'), None),
+            # una versión de relleno no es una rama
+            (L.Sistema(objeto=FORTIGATE_200F, version='0.0.0'), None),
+            (L.Sistema(objeto=FORTIGATE_200F, version='v0.0'), None),
+            (L.Sistema(objeto=PALO_ALTO, version='255.255.255'), None),
+            (L.Sistema(objeto=PALO_ALTO, version='10.100.1'), None),
+            (L.Sistema(objeto=PALO_ALTO, version='99.0.1'), ('PAN-OS 99.0', '99.0')),
         ]
         for leido, nuevo in casos:
             with self.subTest(objeto=leido.objeto, version=leido.version):
@@ -363,6 +369,12 @@ class FormaDeLoNuevo(SimpleTestCase):
             (cisco, 'To be filled by O.E.M.', ''), (cisco, 'N/A', ''), (cisco, '', ''), (cisco, '1234', ''),
             (cisco, 'Chassis 1', ''), (cisco, 'Stack', ''), (cisco, 'Linux 5.10', ''), (cisco, 'sw-core', ''),
             (cisco, 'SW-CORE', ''), (cisco, 'FOC1234X0AB', ''), (cisco, 'XX', ''),
+            # una pieza con su número pegado (el nombre de un miembro de una pila), una revisión o una arquitectura
+            (cisco, 'Chassis1', ''), (cisco, 'Slot1', ''), (cisco, 'Stack1', ''), (cisco, 'Switch1', ''),
+            (cisco, 'Fabric 1', ''), (cisco, 'Member 2', ''), (cisco, 'V01', ''), (cisco, 'Ver 2', ''),
+            (cisco, 'HW3', ''), (cisco, 'X86-64', ''), (cisco, 'x86_64', ''), (cisco, 'amd64', ''),
+            # y lo que sí es un modelo
+            (cisco, 'R740', 'R740'), (cisco, 'C9300-48P', 'C9300-48P'), (cisco, 'EX4300-48P', 'EX4300-48P'),
         ]
         for objeto, modelo, nuevo in casos:
             with self.subTest(modelo=modelo):
@@ -377,10 +389,29 @@ class FormaDeLoNuevo(SimpleTestCase):
         self.assertEqual(F.fabricante_nuevo(L.Sistema(fabricante='Palo Alto Networks')), 'Palo Alto Networks')
         for fabricante, nuevo in (('Nimbo Redes, S.L.', 'Nimbo Redes, S.L.'), ('  Cirro   Sistemas ', 'Cirro Sistemas'),
                                   ('F5', 'F5'), ('Unknown', ''), ('', ''), ('0', ''), ('1234', ''), ('-', ''),
-                                  ('Net-SNMP', ''), ('192.0.2.1', ''), ('sw-core', ''), ('Not specified', '')):
+                                  ('Net-SNMP', ''), ('192.0.2.1', ''), ('sw-core', ''), ('Not specified', ''),
+                                  ('Inc.', ''), ('S.L.', ''), ('GmbH', '')):
             with self.subTest(fabricante=fabricante):
                 leido = L.Sistema(nombre='sw-core', objeto='1.3.6.1.4.1.99999.1', fabricante=fabricante)
                 self.assertEqual(F.fabricante_nuevo(leido), nuevo)
+
+
+    def test_la_rama_de_un_nombre_del_catalogo(self):
+        """El sistema operativo del catálogo de la misma rama, escrito de otra forma (rama_del_nombre): para no dar de
+        alta otro igual."""
+        casos = [('FortiOS 7.2', 'FortiOS', '7.2'), ('FortiOS v7.2', 'FortiOS', '7.2'),
+                 ('Fortinet FortiOS 7.2', 'FortiOS', '7.2'), ('FortiOS 7.2.x', 'FortiOS', '7.2'),
+                 ('Forti OS 7.2', 'FortiOS', '7.2'), ('FortiOS7.2', 'FortiOS', '7.2'), ('fortios 7.02', 'FortiOS', '7.2'),
+                 ('PanOS 10.2', 'PAN-OS', '10.2'), ('PANOS 10.2', 'PAN-OS', '10.2'), ('PAN OS 10.2', 'PAN-OS', '10.2'),
+                 ('PAN-OS 10.2.x', 'PAN-OS', '10.2'), ('Palo Alto PAN-OS 10.2', 'PAN-OS', '10.2'),
+                 ('FortiWeb 7.0', 'FortiWeb', '7.0'),
+                 # una versión exacta, sin la menor, de otro sistema o con algo más: no es la rama
+                 ('FortiOS 7.2.5', 'FortiOS', None), ('FortiOS 7', 'FortiOS', None), ('FortiWeb 7.2', 'FortiOS', None),
+                 ('FortiOS 7.2 antiguo', 'FortiOS', None), ('MyFortiOS 7.2', 'FortiOS', None),
+                 ('Windows 10.2', 'PAN-OS', None)]
+        for texto, suyo, rama in casos:
+            with self.subTest(texto=texto):
+                self.assertEqual(F.rama_del_nombre(texto, suyo), rama)
 
 
 class AltasEnLosCatalogos(TestCase):
@@ -507,3 +538,127 @@ class AltasEnLosCatalogos(TestCase):
                          ('API', 'Creado por la lectura de «fw-sede»'))
         self.assertIn('Nuevo en los catálogos: el fabricante «Palo Alto Networks», el sistema operativo «PAN-OS 11.1» '
                       'y el modelo «Palo Alto Networks PA-3220».', resumen.texto())
+
+    def leido(self, maquina=None, **datos):
+        """Lo leído de un switch (no un Fortinet ni un Palo Alto): con el nombre corto del fabricante, el que da el
+        número de empresa de su sysObjectID cuando ENTITY-MIB no lo dice (lectura.FABRICANTES)."""
+        datos = {'nombre': 'sw-planta1', 'objeto': '1.3.6.1.4.1.9.1.1208', 'fabricante': 'Cisco',
+                 'modelo': 'WS-C2960X-48FPD-L', 'num_serie': 'FOC0000X0AA', **datos}
+        return aplica_lectura(Maquina.objects.get(pk=(maquina or self.fw).pk), L.Lectura(sistema=L.Sistema(**datos)),
+                              self.ahora)
+
+    def test_el_fabricante_con_su_nombre_largo_no_se_repite(self):
+        """«Cisco» (lo leído) es el «Cisco Systems» del catálogo: el que empieza por lo leído, palabra a palabra, si es
+        uno; también con otros espacios («Forti net» para Fortinet) o la forma jurídica («Palo Alto Networks,
+        Inc.»)."""
+        for catalogo, leido, objeto in (('Cisco Systems', 'Cisco', '1.3.6.1.4.1.9.1.1208'),
+                                        ('Juniper Networks', 'Juniper', '1.3.6.1.4.1.2636.1.1.1.2.63'),
+                                        ('Palo Alto Networks, Inc.', 'Palo Alto', '1.3.6.1.4.1.99999.1'),
+                                        ('Nimbo Redes', 'NimboRedes', '1.3.6.1.4.1.99999.1'),
+                                        ('Forti net', 'Fortinet', FORTIGATE_200F)):
+            with self.subTest(catalogo=catalogo):
+                Maquina.objects.filter(pk=self.fw.pk).update(modelo=None)
+                Modelo.objects.all().delete()
+                Fabricante.objects.all().delete()
+                suyo = Fabricante.objects.create(nombre=catalogo)
+                modelo = 'FortiGate 200F' if objeto == FORTIGATE_200F else 'XR-2000'
+                resumen = self.leido(objeto=objeto, fabricante=leido, modelo=modelo)
+                self.assertEqual(list(Fabricante.objects.all()), [suyo])
+                nuevo = Modelo.objects.get()
+                self.assertEqual((nuevo.fabricante, nuevo.nombre), (suyo, modelo))
+                self.assertEqual(Maquina.objects.get(pk=self.fw.pk).modelo, nuevo)
+                self.assertNotIn('el fabricante', resumen.altas)
+
+    def test_el_modelo_se_busca_entre_los_del_fabricante_largo(self):
+        """El part number de un modelo de «Cisco Systems» casa con lo leído de «Cisco»: no se da de alta otro."""
+        cisco = Fabricante.objects.create(nombre='Cisco Systems')
+        catalyst = Modelo.objects.create(fabricante=cisco, nombre='Catalyst 2960X 48 PoE',
+                                         part_number='WS-C2960X-48FPD-L')
+        resumen = self.leido()
+        self.assertEqual((Maquina.objects.get(pk=self.fw.pk).modelo, resumen.altas, self.cuantos()),
+                         (catalyst, '', (1, 1, 0)))
+
+    def test_si_se_parece_a_varios_no_se_da_de_alta_nada(self):
+        """«Cisco» puede ser «Cisco Systems» o «Cisco Meraki»: no se sabe cuál es. No se da de alta ni el fabricante ni
+        su modelo, la máquina se queda con el suyo y la orden lo dice."""
+        Fabricante.objects.create(nombre='Cisco Systems')
+        Fabricante.objects.create(nombre='Cisco Meraki')
+        a_mano = Modelo.objects.create(fabricante=Fabricante.objects.get(nombre='Cisco Systems'), nombre='Catalyst')
+        Maquina.objects.filter(pk=self.fw.pk).update(modelo=a_mano)
+        resumen = self.leido()
+        self.assertEqual((self.cuantos(), Maquina.objects.get(pk=self.fw.pk).modelo), ((2, 1, 0), a_mano))
+        self.assertIn('No se da de alta el fabricante «Cisco» ni su modelo: se parece a «Cisco Systems» y «Cisco '
+                      'Meraki»; pon «Cisco» en los «Textos que lo identifican» del que es.', resumen.texto())
+        # con «Cisco» en los textos de uno, ese
+        Fabricante.objects.filter(nombre='Cisco Systems').update(textos='Cisco')
+        self.leido()
+        self.assertEqual(Maquina.objects.get(pk=self.fw.pk).modelo.nombre, 'WS-C2960X-48FPD-L')
+        self.assertEqual(Fabricante.objects.count(), 2)
+
+    def test_el_sistema_de_la_misma_rama_escrito_de_otra_forma(self):
+        """«FortiOS 7.2.x» o «PANOS 10.2» del catálogo son la rama leída: no se da de alta otro «FortiOS 7.2» (el más
+        antiguo, si hay varios). La versión exacta de otro equipo («FortiOS 7.2.3») no es la rama: se da de alta la
+        suya (lo leído, 7.2.5)."""
+        fortinet = Fabricante.objects.create(nombre='Fortinet')
+        variante = SistemaOperativo.objects.create(nombre='FortiOS 7.2.x', familia='firmware', fabricante=fortinet)
+        SistemaOperativo.objects.create(nombre='Fortinet FortiOS v7.2', familia='firmware')
+        self.aplica(fortigate())
+        self.assertEqual(Maquina.objects.get(pk=self.fw.pk).sistema_operativo, variante)
+        self.assertEqual(SistemaOperativo.objects.count(), 2)
+        from ..tests_api_panos import lectura_de_mentira
+        from .aplica import API
+        panos = SistemaOperativo.objects.create(nombre='PANOS 11.1', familia='firmware')
+        aplica_lectura(Maquina.objects.get(pk=self.otro.pk), lectura_de_mentira(), self.ahora, origen=API,
+                       de_red=True)
+        self.assertEqual(Maquina.objects.get(pk=self.otro.pk).sistema_operativo, panos)
+        self.assertEqual(SistemaOperativo.objects.count(), 3)
+        # una versión exacta que no es la leída no vale
+        SistemaOperativo.objects.filter(pk=variante.pk).update(nombre='FortiOS 7.2.3')
+        SistemaOperativo.objects.filter(nombre='Fortinet FortiOS v7.2').delete()
+        self.aplica(fortigate())
+        self.assertEqual(Maquina.objects.get(pk=self.fw.pk).sistema_operativo.nombre, 'FortiOS 7.2')
+
+    def test_lo_que_dio_de_alta_otro_a_la_vez_entra_en_los_catalogos_de_la_ronda(self):
+        """Si otro lo ha dado de alta a la vez, se usa ese y entra en los catálogos de la ronda: la siguiente máquina
+        no lo intenta dar de alta otra vez."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from .aplica import Catalogos
+        catalogos = Catalogos()
+        catalogos.fabricantes(), catalogos.sistemas()           # leídos antes de que otro los dé de alta
+        fortinet = Fabricante.objects.create(nombre='Fortinet')
+        SistemaOperativo.objects.create(nombre='FortiOS 7.2', familia='firmware', fabricante=fortinet)
+        self.aplica(fortigate(), catalogos=catalogos)
+        with CaptureQueriesContext(connection) as consultas:
+            self.aplica(fortigate(serie=b'FG200FTK00000002'), maquina=self.otro, catalogos=catalogos)
+        self.assertFalse([q for q in consultas.captured_queries if 'INSERT INTO "maquinas_' in q['sql']])
+        self.assertEqual(self.cuantos(), (1, 1, 1))
+
+    def test_simular_dice_lo_que_haria_sin_guardar_nada(self):
+        """lee_snmp --simular (aplica.simula_sistema): lo que cambiaría en la máquina, con lo de antes (también lo
+        escrito a mano) y lo de después, y lo que se daría de alta; sin guardar nada, ni en el historial. Lo que daría
+        de alta entra en los catálogos de la ronda: el siguiente equipo no lo repite."""
+        from .aplica import Catalogos, simula_sistema
+        viejo = SistemaOperativo.objects.create(nombre='Firmware viejo', familia='firmware')
+        Maquina.objects.filter(pk=self.fw.pk).update(sistema_operativo=viejo)
+        Evento = modelo_eventos(Maquina)
+        eventos_antes = Evento.objects.count()
+        catalogos = Catalogos()
+        texto = simula_sistema(Maquina.objects.get(pk=self.fw.pk), sistema(fortigate())[0], de_red=True,
+                               catalogos=catalogos)
+        self.assertEqual(texto, 'Si se guardara, cambiaría en la máquina: sistema operativo («Firmware viejo» → '
+                                '«FortiOS 7.2»), modelo (vacío → «Fortinet FortiGate 200F») y nº de serie (vacío → '
+                                '«FG200FTK00000001»). Se daría de alta en los catálogos: el fabricante «Fortinet», el '
+                                'sistema operativo «FortiOS 7.2» y el modelo «Fortinet FortiGate 200F».')
+        fw = Maquina.objects.get(pk=self.fw.pk)
+        self.assertEqual((fw.sistema_operativo, fw.modelo, fw.num_serie), (viejo, None, ''))
+        self.assertEqual((self.cuantos(), Evento.objects.count()), ((0, 0, 1), eventos_antes))
+        otro = simula_sistema(Maquina.objects.get(pk=self.otro.pk), sistema(fortigate(serie=b'FG200FTK00000002'))[0],
+                              de_red=True, catalogos=catalogos)
+        self.assertEqual(otro, 'Si se guardara, cambiaría en la máquina: sistema operativo (vacío → «FortiOS 7.2»), '
+                               'modelo (vacío → «Fortinet FortiGate 200F») y nº de serie (vacío → «FG200FTK00000002»).')
+        self.assertEqual(self.cuantos(), (0, 0, 1))
+        # lo que ya tiene, nada
+        self.aplica(fortigate())
+        self.assertEqual(simula_sistema(Maquina.objects.get(pk=self.fw.pk), sistema(fortigate())[0], de_red=True), '')
