@@ -66,6 +66,9 @@ MACs y dominios de mentira.
   migración, proveedores sin uso) y lo que se borra solo cada día.
 - [SNMP](snmp.md). Los perfiles de acceso, probar la lectura de un switch o un router, la lectura periódica y la
   página «Lecturas SNMP», y el cortafuegos del servidor (la aplicación solo lee los equipos).
+- [La API de los cortafuegos](cortafuegos.md). La tabla ARP (y el sistema y los puertos) de los cortafuegos que no la
+  dan por SNMP, por su API XML: la cuenta de solo lectura en el cortafuegos, la huella de su certificado, obtener la
+  clave de API y las tres órdenes que lee.
 
 ## Dónde está cada cosa
 
@@ -73,7 +76,7 @@ MACs y dominios de mentira.
 |---|---|
 | IPs | Segmentos (con sus IPs, su ocupación y sus avisos), conflictos de IP, puertos abiertos y avisos del escáner (desde ahí, «Lecturas SNMP»: cómo va la lectura SNMP de cada equipo) |
 | Conexiones | Los puertos de red de cada equipo (switch, router, firewall...), las MACs que ve cada switch en sus puertos y los enlaces (cables) entre equipos; el [mapa de red](mapa-de-red.md) (las ubicaciones con lo que tienen, los segmentos y cómo se unen, con más detalle al acercarse) y la vista de cables: el diagrama físico de la red con sus velocidades |
-| Descubrimiento | Equipos descubiertos (lo que ve la red y no está en el inventario; se abre con los pendientes) y perfiles de acceso: cómo entra la aplicación a leer los equipos por SNMP |
+| Descubrimiento | Equipos descubiertos (lo que ve la red y no está en el inventario; se abre con los pendientes) y perfiles de acceso: cómo entra la aplicación a leer los equipos por SNMP o, los cortafuegos, por su API |
 | Máquinas de usuario, Servidores, Comunicaciones y seguridad, Dispositivos | Una opción por cada categoría de máquina (en Comunicaciones y seguridad, los switches, routers, firewalls, puntos de acceso wifi, WAF...) |
 | Periféricos | Una opción por cada tipo de periférico (Monitores, Cámaras, Micrófonos, Otros periféricos... los del catálogo) y todos los periféricos |
 | Personas | Las personas (por defecto, las que siguen; las que ya no están, con el filtro Activo), sus grupos (uno dentro de otro, cada uno con su responsable: se ven por su ruta, «Informática / Sistemas»), las máquinas que tienen a su cargo y los [préstamos](prestamos.md) (lo que se les deja por un tiempo, una máquina de usuario o un periférico: los que están por devolver y los vencidos tienen su opción) |

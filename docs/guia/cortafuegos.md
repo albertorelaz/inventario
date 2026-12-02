@@ -1,0 +1,126 @@
+# La API de los cortafuegos
+
+Algunos cortafuegos no publican su tabla ARP por SNMP: los PAN-OS, por ejemplo, dejan vacías por SNMPv3 las tablas
+de IPs y MACs (ipNetToPhysical, ipNetToMedia, ipAddr). Pero su API XML sí contesta a «show arp all». La aplicación
+la lee por esa API, con una cuenta de solo lectura, y así ve las IPs y las MACs de lo que hay detrás del cortafuegos,
+igual que en la tabla ARP de un router leído por SNMP ([SNMP](snmp.md#lo-que-guarda-de-cada-equipo-de-red)).
+
+Hoy, los cortafuegos **PAN-OS** (el tipo de perfil «API XML del cortafuegos (PAN-OS)»). La misma forma de leer
+(un tipo de perfil por fabricante, con su lista cerrada de órdenes de lectura, el mismo HTTPS comprobado y la clave
+cifrada) está pensada para los cortafuegos de otros fabricantes más adelante.
+
+## Qué lee y qué hace con ello
+
+La aplicación **solo manda tres órdenes**, siempre las mismas y siempre de lectura (peticiones operativas de la API
+XML, `type=op`):
+
+| Orden | Para qué |
+|---|---|
+| `show system info` | El nombre, el modelo, el nº de serie y la versión de PAN-OS: los [datos de la máquina](snmp.md#los-datos-de-la-máquina) (modelo, nº de serie y sistema operativo, si casan con el catálogo), firmados «API» en su historial con «Leído por la API en «fw-sede»» |
+| `show interface all` | Sus puertos (las interfaces físicas y los agregados: estado, velocidad y MAC; la descripción no la da esta orden y se queda la que tengan) y sus direcciones: no van a la cola, y valen para la [puerta de enlace y la VLAN de los segmentos](snmp.md#puerta-de-enlace-y-vlan-de-los-segmentos) |
+| `show arp all` | Su tabla ARP, a la [cola de equipos descubiertos](equipos-descubiertos.md) como la de un router, con la fuente «API: tabla ARP» y «Visto por» el cortafuegos: las IPs sin registrar se dan de alta en Revisar, con su aviso B (o A, si la MAC es de una máquina); las MACs aleatorias no entran; las incompletas, tampoco |
+
+Nunca manda nada de configuración (ni `type=config`, ni `commit`, ni `set`, ni ninguna otra orden): todo lo que sale
+pasa por un solo sitio del código que solo deja esas tres (y pedir la clave de API, abajo), y una prueba lo comprueba.
+La clave de API va en la cabecera `X-PAN-KEY` de un POST a `/api/`: nunca en la URL (que se queda en los registros
+del cortafuegos y de cualquier proxy), en un error ni en un registro de la aplicación.
+
+## En el cortafuegos: una cuenta solo para esto
+
+En la consola web del cortafuegos (o en Panorama, en la plantilla de ese cortafuegos):
+
+1. **Un perfil de administración** (Device → Admin Roles → Add), por ejemplo `inventario-lectura-api`, de tipo
+   Device:
+   - **Web UI**: todo deshabilitado.
+   - **XML API**: solo **Operational Requests** habilitado; todo lo demás deshabilitado (Report, Log, Configuration,
+     Commit, User-ID Agent, Export, Import y los que tenga tu versión).
+   - **Command Line**: None.
+   - **REST API** (si tu versión la tiene): todo deshabilitado.
+2. **Un administrador con ese perfil** (Device → Administrators → Add), por ejemplo `inventario-api`: autenticación
+   local con una contraseña larga y solo para esto, Administrator Type **Role Based** y el perfil de arriba.
+3. **Que el servidor del inventario llegue al HTTPS de su gestión**, y solo él:
+   - Por la interfaz de gestión: Device → Setup → Interfaces → Management, con **HTTPS** activado y la IP del servidor
+     del inventario en **Permitted IP Addresses**.
+   - O por una interfaz de datos: un perfil de gestión (Network → Network Profiles → Interface Mgmt) con solo
+     **HTTPS** y la IP del servidor en **Permitted IP Addresses**, puesto en esa interfaz; y, si el servidor está en
+     otra zona, una regla de seguridad que deje pasar HTTPS (TCP 443) del servidor a la IP de esa interfaz.
+4. **Commit.**
+
+**Lo que puede esa cuenta.** «Operational Requests» no distingue entre órdenes: deja usar todas las operativas,
+también alguna que cambia cosas (reiniciar, borrar sesiones...). La aplicación solo manda las tres de arriba, pero
+la clave, en otras manos, valdría para más. Por eso la clave se guarda cifrada (como las credenciales SNMP: solo la
+leen el contenedor `lecturas` y la web), solo se manda por HTTPS con el certificado comprobado, el bastionado solo
+deja ese HTTPS desde el servidor ([`RANGOS_API`](../bastionado.md)) y el cortafuegos, con **Permitted IP
+Addresses**, solo lo acepta del servidor. Si tu versión tiene una vida máxima de las claves de API (Device → Setup →
+Management → Authentication Settings), puedes ponerla: cuando caduque, la lectura lo dirá («rechaza la clave de API»)
+y se saca otra con **Obtener la clave de API**.
+
+## En el inventario
+
+1. **El perfil de acceso** (Descubrimiento → Perfiles de acceso → Añadir; solo la administración): tipo
+   **API XML del cortafuegos (PAN-OS)**. El puerto (443) y la espera (10 segundos por petición) se ponen solos si se
+   dejan los de SNMP; los reintentos, como en SNMP.
+2. **La huella del certificado.** El cortafuegos suele tener un certificado autofirmado, que no se puede comprobar
+   con las autoridades del sistema. La aplicación **nunca deja de comprobarlo**:
+   - sin huella en el perfil, comprueba la cadena y el nombre (o la IP) con las autoridades del sistema: vale para un
+     certificado de una autoridad en la que confía el servidor;
+   - con la **Huella SHA-256 del certificado** en el perfil, solo acepta el certificado con esa huella (la cadena y las
+     fechas no se miran: la huella es la confianza).
+
+   Si no lo puede comprobar, no le manda nada (ni la clave ni la contraseña) y el error dice la huella del
+   certificado que ha presentado. **Antes de copiarla, compárala** con la del cortafuegos desde un PC de la
+   administración: abre `https://` y la IP de su gestión en el navegador y mira la huella SHA-256 del certificado
+   (en el candado), o, con OpenSSL:
+
+   ```
+   openssl s_client -connect 192.0.2.10:443 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
+   ```
+
+   Se pega tal cual (con «:» o sin ellos, en mayúsculas o minúsculas, o con el «sha256 Fingerprint=» de OpenSSL).
+3. **La máquina del cortafuegos**: en su formulario (Administración), **Perfil de acceso** = ese perfil. Se lee en su
+   IP principal (la de la gestión a la que llega el servidor) o, si no tiene, por su nombre.
+4. **La clave de API**: en la ficha del perfil, **Obtener la clave de API** (solo la administración): se elige el
+   cortafuegos, se escriben una vez el usuario y la contraseña de la cuenta de arriba, y la aplicación se los manda
+   por POST (en el cuerpo, nunca en la URL) y por el HTTPS ya comprobado, y guarda solo la clave que devuelve, cifrada.
+   **La contraseña no se guarda** ni sale en la página, en el registro de la aplicación (que apunta quién la pidió,
+   para qué perfil, a qué cortafuegos y con qué cuenta) ni en el informe de un error. Si prefieres sacarla a mano, se
+   pega en **Editar** → «Clave de API»: como la comunidad, solo se escribe («Guardada el … · solo se escribe»).
+5. **Probar**, en la ficha del perfil: lee las tres órdenes con el cortafuegos elegido y enseña su nombre, su modelo,
+   su nº de serie, su versión, cuántos puertos, cuántas direcciones propias y cuántas entradas ARP tiene, sin guardar
+   nada (con 10 segundos por petición y sin reintentos).
+6. **El cortafuegos del servidor**: con el bastionado, la IP de gestión de cada cortafuegos en `RANGOS_API` de
+   `/etc/bastionado/bastionado.conf` (y el puerto en `PUERTOS_API`, si no es el 443), y
+   `aplica_bastionado.sh --solo cortafuegos` ([docs/bastionado.md](../bastionado.md)). En el cortafuegos perimetral,
+   la regla del servidor del inventario a esas IPs, TCP 443.
+
+## La lectura periódica
+
+No hay nada más que encender: los cortafuegos con un perfil de la API van en la misma
+[lectura periódica](snmp.md#la-lectura-periódica) que los equipos de SNMP (el contenedor `lecturas`, cada «Minutos
+entre consultas SNMP», con el mismo candado: nunca dos a la vez), cada uno con la clave de su perfil. En cada ronda:
+
+- lee las tres órdenes (5 minutos como mucho por cortafuegos) y guarda su sistema, sus puertos y su tabla ARP como
+  dice arriba;
+- su tabla ARP no cuenta sus propias direcciones (las de sus interfaces y la de gestión);
+- al acabar la ronda entera, sus direcciones cuentan para la puerta de enlace y la VLAN de los segmentos (la de una
+  subinterfaz, su etiqueta de VLAN);
+- deja su estado en **Lecturas SNMP** (columna **Cómo**: «API») y en la ficha del perfil: «leído hace…» o su error.
+
+A mano, como la de SNMP: `sudo docker compose exec lecturas python manage.py lee_snmp --equipo fw-sede`.
+
+## Si falla
+
+El error sale en Lecturas SNMP, en la ficha del perfil y en Probar:
+
+| Error | Qué pasa y qué hacer |
+|---|---|
+| No se puede comprobar su certificado (…). La huella SHA-256 del certificado que presenta es … | Un certificado autofirmado (o de una autoridad que el servidor no conoce) y el perfil sin huella. No se le ha mandado nada. Compara la huella y cópiala en el perfil (arriba) |
+| El certificado que presenta no es el de la huella del perfil (presenta …) | El cortafuegos ha cambiado de certificado (se renovó) o alguien se hace pasar por él. No se le ha mandado nada. Compárala en su consola y, si es la suya, cambia la huella del perfil |
+| Rechaza la clave de API | La clave no vale, ha caducado o la cuenta ya no tiene «Operational Requests» en la API XML. **Obtener la clave de API** |
+| Rechaza el usuario o la contraseña | Al obtener la clave: la cuenta, su contraseña, o que su perfil no deje usar la API XML |
+| No responde en 10 s | La IP o el puerto, que esa interfaz no deje entrar HTTPS desde el servidor (Permitted IP Addresses), la regla del perimetral o `RANGOS_API` del bastionado |
+| Rechaza la conexión al puerto 443 | Esa interfaz no tiene HTTPS (su perfil de gestión) |
+| Responde HTTP … sin el XML de la API | Ese puerto no es la gestión de un PAN-OS (por ejemplo, un portal de VPN en la misma IP) |
+| Responde con un error (código …) | El cortafuegos no acepta la orden (una versión sin ella, o un perfil sin «Operational Requests»): el texto es el suyo |
+| Falta la clave de API | Obtenla o escríbela (Editar) |
+| No se puede leer la clave de API con la clave de cifrado del servidor | La clave del servidor (`INVENTARIO_CLAVE_CIFRADO`) cambió: vuelve a obtenerla o escribirla, como dice [SNMP](snmp.md#perfiles-de-acceso) |
