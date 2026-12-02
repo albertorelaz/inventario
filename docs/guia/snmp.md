@@ -314,7 +314,7 @@ queda enlazada, en vez de quedarse vacía:
   con su fabricante, la versión exacta como versión y, si su **rama** está en el catálogo («FortiOS 7.4», «FortiOS
   7.4.x», «PANOS 10.2»...), el **fin de soporte de la rama** (y su fabricante, si lo tiene): la orden lo dice («el
   sistema operativo «FortiOS 7.4.11» (con el fin de soporte de «FortiOS 7.4», 31/03/2028)»). Ponle el fin de soporte a
-  la rama y cada versión nueva lo hereda al darse de alta; el de una versión ya dada de alta se cambia en ella.
+  la rama y cada una de sus versiones lo hereda al darse de alta; el de una versión ya dada de alta se cambia en ella.
 
   La máquina **nunca va con la rama**: aunque esté en el catálogo (también con la versión en sus textos), o la máquina
   la tuviera de antes, la siguiente lectura la pasa a la de su versión exacta. Una lectura con otra versión, también

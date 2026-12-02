@@ -168,7 +168,7 @@ exacta**, sin el build («FortiOS 7.4.11», «PAN-OS 10.2.4-h3»: un hotfix de P
 («FortiOS v7.4.11», «Fortinet FortiOS 7.4.11», «PANOS 10.2.4»), y si no está se da de alta, firmado «SNMP» o «API»,
 con la versión exacta y el **fin de soporte de su rama** («FortiOS 7.4»), si la rama está en el catálogo. La máquina
 nunca va con la rama: una entrada como «FortiOS 7.4» sirve para guardar el fin de soporte de todas sus versiones, que
-cada versión nueva copia al darse de alta, y la columna «Sistema operativo» de la lista de máquinas dice la versión
+cada una copia al darse de alta, y la columna «Sistema operativo» de la lista de máquinas dice la versión
 exacta de cada equipo. Ver [Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo).
 
 Su icono es el logo de su marca, si se reconoce en el nombre (Windows, Debian, Ubuntu...); si no, el de su familia.
