@@ -21,8 +21,12 @@ ESTADOS = [('por_devolver', 'Por devolver (en curso o vencido)'), ('en_curso', '
 
 
 class PrestamoFiltro(FiltroBase):
-    BUSCAR_EN = ('maquina__nombre', 'periferico__num_inventario', 'periferico__num_serie', 'persona__nombre',
-                 'persona__login', 'persona__codigo', 'persona__correo', 'notas')
+    # lo prestado: la máquina (su nombre, sus números de serie y de inventario, sus IMEI y el número y el ICCID de sus
+    # líneas móviles: en una subconsulta, no repiten préstamos) o el periférico (sus números y su modelo)
+    BUSCAR_EN = ('maquina__nombre', 'maquina__num_serie', 'maquina__num_inventario', 'maquina__imei', 'maquina__imei_2',
+                 'maquina__lineas_moviles__numero', 'maquina__lineas_moviles__iccid', 'periferico__num_inventario',
+                 'periferico__num_serie', 'periferico__modelo__nombre', 'persona__nombre', 'persona__login',
+                 'persona__codigo', 'persona__correo', 'notas')
     # los de la tarjeta «Relacionado» de una máquina, un periférico o una persona; con ellos, «Añadir» ya trae lo suyo
     OCULTOS = {'maquina': Maquina, 'periferico': Periferico, 'persona': Contacto}
     INICIALES = ('maquina', 'periferico', 'persona')
@@ -66,8 +70,10 @@ def _operadores(request):
 
 
 class LineaMovilFiltro(FiltroBase):
+    # también el IMEI del dispositivo, el operador y sus etiquetas
     BUSCAR_EN = ('numero', 'iccid', 'extension', 'contrato', 'tarifa', 'persona__nombre', 'persona__login',
-                 'dispositivo__nombre')
+                 'dispositivo__nombre', 'dispositivo__imei', 'dispositivo__imei_2', 'operador__nombre',
+                 'etiquetas__nombre')
     # los de la tarjeta «Relacionado» de una persona o de una máquina (el del operador es su desplegable); con ellos,
     # «Añadir» ya trae lo suyo
     OCULTOS = {'persona': Contacto, 'dispositivo': Maquina}
@@ -91,11 +97,13 @@ class LineaMovilFiltro(FiltroBase):
         # sin nada en la dirección, también sin las de baja: un filtro sin datos no filtra nada (como ContactoFiltro)
         super().__init__(data if data is not None else QueryDict(), *args, **kwargs)
 
-    def palabras(self, valor):
+    @classmethod
+    def palabras(cls, valor):
         # un número de teléfono o un ICCID con espacios se busca entero
         return [valor] if cifras_buscadas(valor) is not None else super().palabras(valor)
 
-    def busca_palabra(self, palabra):
+    @classmethod
+    def busca_palabra(cls, palabra):
         """Lo de BUSCAR_EN y, si parece un número de teléfono o un ICCID (con espacios, guiones o con «+» o «00»
         delante), por sus cifras en el número y en el ICCID: se guardan sin espacios."""
         return condicion_cifras(palabra) | super().busca_palabra(palabra)

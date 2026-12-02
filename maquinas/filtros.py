@@ -57,12 +57,16 @@ ESTADOS = (*EstadoMaquina.choices, ('todas', 'Todas'))
 
 
 class MaquinaFiltro(FiltroBase):
-    # también su modelo, su fabricante, su categoría y su proveedor (una fila de cada uno: no repiten máquinas); sus IPs
-    # y sus MACs, en busca_palabra
+    # también su sistema (y su versión), su responsable, su modelo, su fabricante, su categoría, su proveedor, su
+    # departamento, dónde está (la sede, la ruta de su ubicación y la sede de esa ubicación), su clúster y su anfitrión
+    # (una fila de cada uno: no repiten máquinas); sus etiquetas (en una subconsulta); sus IPs y sus MACs, en
+    # busca_palabra. Los comentarios no: son texto largo
     BUSCAR_EN = ('nombre', 'descripcion', 'num_serie', 'num_inventario', 'imei', 'imei_2', 'usuario_admin',
-                 'sistema_operativo__nombre', 'responsable__login', 'responsable__codigo', 'responsable__correo',
-                 'responsable__nombre', 'modelo__nombre', 'modelo__part_number', 'modelo__fabricante__nombre',
-                 'categoria__nombre', 'proveedor__nombre')
+                 'sistema_operativo__nombre', 'sistema_operativo__version', 'responsable__login', 'responsable__codigo',
+                 'responsable__correo', 'responsable__nombre', 'modelo__nombre', 'modelo__part_number',
+                 'modelo__fabricante__nombre', 'categoria__nombre', 'proveedor__nombre', 'departamento__nombre',
+                 'sede__nombre', 'ubicacion__ruta', 'ubicacion__sede__nombre', 'cluster__nombre', 'host__nombre',
+                 'etiquetas__nombre')
     # por un objeto concreto, sin desplegable (los enlaces de otras fichas: «Relacionado», la pestaña de la persona)
     OCULTOS = {'host': Maquina, 'modelo': Modelo, 'responsable': Contacto, 'software': Software,
                'perfil_de_acceso': PerfilAcceso}
@@ -134,7 +138,8 @@ class MaquinaFiltro(FiltroBase):
             queryset = queryset.exclude(Maquina.RETIRADOS)
         return super().filter_queryset(queryset)
 
-    def busca_palabra(self, palabra):
+    @classmethod
+    def busca_palabra(cls, palabra):
         """Lo de BUSCAR_EN, sus IPs (por el principio: «10.0.1») y sus MACs (un trozo, escrito como sea, o el nombre
         de su fabricante: con_mac_del_fabricante). Las IPs y las MACs, con Exists: una máquina con varias no sale
         repetida y no hace falta distinct()."""
@@ -163,6 +168,8 @@ class MaquinaFiltro(FiltroBase):
 
 
 class MACFiltro(FiltroBase):
+    # y la MAC (un trozo, escrito como sea) o el nombre de su fabricante, en busca_palabra
+    BUSCAR_EN = ('descripcion', 'maquina__nombre')
     OCULTOS = {'maquina': Maquina}
     INICIALES = ('maquina',)
 
@@ -173,12 +180,14 @@ class MACFiltro(FiltroBase):
         model = MAC
         fields = ['q', 'sin_maquina', 'maquina']
 
-    def palabras(self, valor):
+    @classmethod
+    def palabras(cls, valor):
         # una MAC escrita con espacios («aa bb cc») se busca entera
         return [valor] if re.fullmatch(RE_TROZO_MAC, valor) else super().palabras(valor)
 
-    def busca_palabra(self, palabra):
-        condicion = Q(descripcion__unaccent__icontains=palabra) | Q(maquina__nombre__unaccent__icontains=palabra)
+    @classmethod
+    def busca_palabra(cls, palabra):
+        condicion = super().busca_palabra(palabra)
         if re.fullmatch(RE_TROZO_MAC, palabra):
             condicion |= Q(texto__contains=RE_NO_HEX.sub('', palabra.lower()))
         # o el nombre de su fabricante (nucleo.fabricantes.prefijos_de)
@@ -187,11 +196,13 @@ class MACFiltro(FiltroBase):
             condicion |= de_fabricante
         return condicion
 
-    def prepara_busqueda(self, queryset):
+    @classmethod
+    def prepara_busqueda(cls, queryset):
         return queryset.annotate(texto=Replace(Cast('direccion', CharField()), Value(':'), Value('')))
 
 
 class ClusterFiltro(FiltroBase):
+    BUSCAR_EN = ('nombre', 'etiquetas__nombre')
     OCULTOS = {'perfil_de_acceso': PerfilAcceso}
     INICIALES = ('perfil_de_acceso',)
 

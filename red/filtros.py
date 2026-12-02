@@ -4,7 +4,9 @@ from django.db.models.functions import Cast, Replace
 from django.utils import timezone
 
 from aplicaciones.models import Aplicacion
+from conexiones.campos import VLAN_MAXIMA, VLAN_MINIMA
 from escaner.parametros import Plazos
+from maquinas.filtros import trozo_de_mac_buscado
 from maquinas.models import Maquina
 from nucleo.fabricantes import condicion_fabricante
 from nucleo.filtros import FiltroBase, oculto, si_no
@@ -13,12 +15,19 @@ from .models import VRF, DireccionIP, PuertoAbierto, Rango, Segmento, actividade
 
 
 class SegmentoFiltro(FiltroBase):
+    # y la red (por el principio: «10.20.») y la VLAN (el número entero), en busca_palabra
+    BUSCAR_EN = ('descripcion', 'etiquetas__nombre')
     escanear = si_no('Escanear')
 
-    def busca_palabra(self, palabra):
-        return Q(texto__startswith=palabra) | Q(descripcion__unaccent__icontains=palabra)
+    @classmethod
+    def busca_palabra(cls, palabra):
+        condicion = Q(texto__startswith=palabra) | super().busca_palabra(palabra)
+        if palabra.isdigit() and VLAN_MINIMA <= int(palabra) <= VLAN_MAXIMA:
+            condicion |= Q(vlan=int(palabra))
+        return condicion
 
-    def prepara_busqueda(self, queryset):
+    @classmethod
+    def prepara_busqueda(cls, queryset):
         return queryset.annotate(texto=Cast('red', CharField()))
 
     class Meta:
@@ -27,6 +36,9 @@ class SegmentoFiltro(FiltroBase):
 
 
 class DireccionIPFiltro(FiltroBase):
+    # también el nombre de su máquina (una sola por IP: no repite filas); la dirección (por el principio), la MAC vista
+    # y la de su reserva DHCP (un trozo, escrito como sea) y el fabricante de la MAC vista, en busca_palabra
+    BUSCAR_EN = ('nombre_dns', 'descripcion', 'reserva_nombre', 'maquina__nombre', 'etiquetas__nombre')
     OCULTOS = {'maquina': Maquina}
     INICIALES = ('maquina', 'vrf', 'estado')
     MENU_DE = {'segmento': Segmento}       # las IPs de un segmento marcan ese segmento en el menú
@@ -48,21 +60,24 @@ class DireccionIPFiltro(FiltroBase):
         filtro.extra['choices'] = [(k, f'{v[0]} {v[2]}') for k, v in actividades(self.plazos).items()]
         filtro.__dict__.pop('_field', None)         # si ya se hubiera creado su campo, con las opciones de antes
 
-    def busca_palabra(self, palabra):
-        # también por el nombre de su máquina (una sola por IP: no repite filas) y por el fabricante de la MAC vista
-        # (nucleo.fabricantes.prefijos_de)
-        condicion = (Q(texto__startswith=palabra) | Q(nombre_dns__unaccent__icontains=palabra)
-                     | Q(descripcion__unaccent__icontains=palabra) | Q(reserva_nombre__unaccent__icontains=palabra)
-                     | Q(maquina__nombre__unaccent__icontains=palabra))
+    @classmethod
+    def busca_palabra(cls, palabra):
+        condicion = Q(texto__startswith=palabra) | super().busca_palabra(palabra)
+        cifras = trozo_de_mac_buscado(palabra)
+        if cifras:
+            condicion |= Q(texto_mac_vista__contains=cifras) | Q(texto_reserva_mac__contains=cifras)
+        # el fabricante de la MAC vista (nucleo.fabricantes.prefijos_de)
         de_fabricante = condicion_fabricante(palabra, 'texto_mac_vista')
         if de_fabricante is not None:
             condicion |= de_fabricante
         return condicion
 
-    def prepara_busqueda(self, queryset):
+    @classmethod
+    def prepara_busqueda(cls, queryset):
         return queryset.annotate(
             texto=Func(F('direccion'), function='host', output_field=CharField()),
-            texto_mac_vista=Replace(Cast('mac_vista', CharField()), Value(':'), Value('')))
+            texto_mac_vista=Replace(Cast('mac_vista', CharField()), Value(':'), Value('')),
+            texto_reserva_mac=Replace(Cast('reserva_mac', CharField()), Value(':'), Value('')))
 
     def filtra_segmento(self, queryset, nombre, segmento):
         if not segmento:

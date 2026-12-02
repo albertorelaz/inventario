@@ -27,6 +27,9 @@ def _han_visto_algo():
 
 
 class EquipoDescubiertoFiltro(FiltroBase):
+    # lo detectado; la IP (por el principio) y la MAC (escrita de cualquier forma, o el nombre de su fabricante), en
+    # busca_palabra
+    BUSCAR_EN = DETECTADOS
     # la máquina con la que se revisó y la IP, desde la tarjeta «Relacionado» de sus fichas
     OCULTOS = {'maquina': Maquina, 'ip': DireccionIP}
 
@@ -39,17 +42,16 @@ class EquipoDescubiertoFiltro(FiltroBase):
         model = EquipoDescubierto
         fields = ['q', 'estado', 'fuente', 'segmento', 'visto_por', 'maquina', 'ip']
 
-    def palabras(self, valor):
+    @classmethod
+    def palabras(cls, valor):
         # una MAC escrita con espacios («aa bb cc») se busca entera
         return [valor] if re.fullmatch(r'[0-9a-fA-F:.\-\s]+', valor) else super().palabras(valor)
 
-    def busca_palabra(self, palabra):
+    @classmethod
+    def busca_palabra(cls, palabra):
         """Por lo detectado, por la MAC (escrita de cualquier forma, o el nombre de su fabricante) o por el principio de
         su IP."""
-        condicion = Q()
-        for campo in DETECTADOS:
-            condicion |= Q(**{f'{campo}__unaccent__icontains': palabra})
-        condicion |= Q(texto_ip__startswith=palabra)
+        condicion = super().busca_palabra(palabra) | Q(texto_ip__startswith=palabra)
         if re.fullmatch(r'[0-9a-fA-F:.\-\s]+', palabra):
             condicion |= Q(texto_mac__contains=RE_NO_HEX.sub('', palabra.lower()))
         # o el nombre del fabricante de la MAC (nucleo.fabricantes.prefijos_de)
@@ -58,7 +60,8 @@ class EquipoDescubiertoFiltro(FiltroBase):
             condicion |= de_fabricante
         return condicion
 
-    def prepara_busqueda(self, queryset):
+    @classmethod
+    def prepara_busqueda(cls, queryset):
         return queryset.annotate(texto_ip=Func(F('ip__direccion'), function='host', output_field=CharField()),
                                  texto_mac=Replace(Cast('mac', CharField()), Value(':'), Value('')))
 

@@ -12,7 +12,9 @@ from .models import Certificado, OrigenCertificado
 
 
 class CertificadoFiltro(FiltroBase):
-    BUSCAR_EN = ('nombre_comun', 'emisor', 'num_serie', 'huella', 'proveedor__nombre', 'comentarios')
+    # dónde está la clave privada, no: no se busca por lo que lleva a un secreto
+    BUSCAR_EN = ('nombre_comun', 'emisor', 'num_serie', 'huella', 'proveedor__nombre', 'contrato', 'comentarios',
+                 'etiquetas__nombre')
     # los del «Relacionado» de una persona, una máquina, una aplicación o del certificado que renuevan (el del proveedor
     # es su desplegable)
     OCULTOS = {'responsable': Contacto, 'maquinas': Maquina, 'aplicaciones': Aplicacion, 'sustituye_a': Certificado}
@@ -34,12 +36,14 @@ class CertificadoFiltro(FiltroBase):
         fields = ['q', 'situacion', 'tipo', 'renovacion', 'origen', 'proveedor', 'etiquetas', 'responsable', 'maquinas',
                   'aplicaciones', 'sustituye_a']
 
-    def busca_palabra(self, palabra):
+    @classmethod
+    def busca_palabra(cls, palabra):
         # también en los otros nombres (SAN), que son una lista; el nº de serie y la huella, escritos con «:»,
         # espacios o guiones o sin ellos (se guardan sin separadores; con espacios, el texto entero también se busca)
         return Q(sans__icontains=palabra) | super().busca_palabra(palabra) | Certificado.por_serie_o_huella(palabra)
 
-    def prepara_busqueda(self, queryset):
+    @classmethod
+    def prepara_busqueda(cls, queryset):
         return queryset.annotate(sans=Func(F('otros_nombres'), Value(' '), function='array_to_string',
                                            output_field=CharField()))
 

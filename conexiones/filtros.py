@@ -60,6 +60,8 @@ def trozo_de_mac(valor):
 
 
 class MacVistaFiltro(FiltroBase):
+    # y la MAC (un trozo, escrito como sea, o el nombre de su fabricante) y la máquina dueña de la MAC, en busca_palabra
+    BUSCAR_EN = ('switch__nombre', 'puerto__puerto', 'comentarios')
     OCULTOS = {'switch': Maquina, 'puerto': PuertoRed, 'maquina': Maquina}
     INICIALES = ('switch', 'puerto')
 
@@ -76,14 +78,15 @@ class MacVistaFiltro(FiltroBase):
         model = MacVista
         fields = ['q', 'mac', 'vlan', 'origen', 'sin_puerto', 'switch', 'puerto', 'maquina']
 
-    def palabras(self, valor):
+    @classmethod
+    def palabras(cls, valor):
         # una MAC escrita con espacios («aa bb cc») se busca entera
         return [valor] if trozo_de_mac(valor) else super().palabras(valor)
 
-    def busca_palabra(self, palabra):
+    @classmethod
+    def busca_palabra(cls, palabra):
         de_maquinas = MAC.objects.filter(maquina__nombre__unaccent__icontains=palabra).values('direccion')
-        condicion = (Q(switch__nombre__unaccent__icontains=palabra) | Q(puerto__puerto__icontains=palabra)
-                     | Q(comentarios__unaccent__icontains=palabra) | Q(mac__in=de_maquinas))
+        condicion = super().busca_palabra(palabra) | Q(mac__in=de_maquinas)
         trozo = trozo_de_mac(palabra)
         if trozo:
             condicion |= Q(texto_mac__contains=trozo)
@@ -93,7 +96,8 @@ class MacVistaFiltro(FiltroBase):
             condicion |= de_fabricante
         return condicion
 
-    def prepara_busqueda(self, queryset):
+    @classmethod
+    def prepara_busqueda(cls, queryset):
         return con_mac_en_texto(queryset)
 
     def filtra_mac(self, queryset, nombre, valor):
