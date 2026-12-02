@@ -75,8 +75,12 @@ class PorDefecto(ConUnFirewall):
         for dentro in ('modelo', 'num_serie', 'sistema_operativo', 'macs', 'ip_principal', 'visto'):
             self.assertIn(dentro, firewall)
         # sin lo que no suele tener un equipo de red, ni la categoría en la lista de una sola
-        for fuera in ('cluster', 'host', 'cpu', 'memoria_mb', 'categoria', 'tipo_categoria'):
+        for fuera in ('responsable', 'departamento', 'cluster', 'host', 'cpu', 'memoria_mb', 'categoria',
+                      'tipo_categoria', 'sede_calculada'):
             self.assertNotIn(fuera, firewall)
+        # lo que lo identifica, junto a su IP y su MAC
+        self.assertEqual(firewall[:7], ['nombre', 'estado', 'ip_principal', 'macs', 'modelo', 'num_serie',
+                                        'sistema_operativo'])
         self.assertIn('categoria', columnas(self.abre(f'{LISTA}?tipo_categoria=red')))
         fisicas = columnas(self.abre(f'{LISTA}?tipo=fisica'))
         self.assertTrue({'modelo', 'sistema_operativo', 'macs'} <= set(fisicas))
@@ -114,17 +118,17 @@ class Elegir(ConUnFirewall):
         r = self.abre(FIREWALL)
         self.assertEqual(columnas(r), ['nombre', 'fabricante', 'num_serie', 'perfil_de_acceso'])
         self.assertContains(r, self.d.perfil.nombre)
-        self.assertNotContains(r, '?sort=responsable"')
+        self.assertNotContains(r, '?sort=ubicacion"')
         # con los filtros y el orden de ahora, también
         self.assertEqual(columnas(self.abre(f'{FIREWALL}&sort=-num_serie&page=1')),
                          ['nombre', 'fabricante', 'num_serie', 'perfil_de_acceso'])
         # las demás listas, como estaban
-        self.assertIn('responsable', columnas(self.abre(f'{LISTA}?categoria_nombre=Switch')))
+        self.assertIn('ubicacion', columnas(self.abre(f'{LISTA}?categoria_nombre=Switch')))
         self.assertIn('responsable', columnas(self.abre(LISTA)))
         # y las demás cuentas, también
         otra = self.usuario_con_grupo('Solo lectura')
         self.client.force_login(otra)
-        self.assertIn('responsable', columnas(self.abre(FIREWALL)))
+        self.assertIn('ubicacion', columnas(self.abre(FIREWALL)))
         # que eligen lo suyo (también «Solo lectura»: no cambia el inventario) sin tocar lo de los demás
         self.guarda('categoria_nombre=Firewall', 'estado')
         self.assertEqual(columnas(self.abre(FIREWALL)), ['nombre', 'estado'])
@@ -133,7 +137,7 @@ class Elegir(ConUnFirewall):
         self.assertEqual(PreferenciaLista.objects.count(), 2)
         # «Restablecer»: las de la lista otra vez (las de la otra cuenta se quedan)
         self.guarda('categoria_nombre=Firewall', columnas_restablecer='1')
-        self.assertIn('responsable', columnas(self.abre(FIREWALL)))
+        self.assertIn('ubicacion', columnas(self.abre(FIREWALL)))
         self.assertEqual(list(PreferenciaLista.objects.values_list('usuario', flat=True)), [otra.pk])
 
     def test_el_nombre_siempre_y_solo_columnas_de_la_lista(self):

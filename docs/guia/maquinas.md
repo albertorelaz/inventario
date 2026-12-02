@@ -61,8 +61,9 @@ fecha de baja si no salen las retiradas). Por defecto:
 - equipos físicos: también el modelo y el sistema operativo; máquinas virtuales: también el usuario admin y el
   sistema operativo;
 - las categorías de **Comunicaciones y seguridad** (switches, routers, firewalls, wifi...): el modelo, el nº de serie,
-  el firmware y la MAC a la vista, sin el clúster, el anfitrión, la CPU ni la memoria (y sin la categoría, que es la de
-  la lista).
+  el firmware y la MAC a la vista, junto a su IP, sin lo que no suele tener un equipo de red (responsable,
+  departamento, clúster, anfitrión, CPU, memoria) ni la sede (va delante de su ubicación) ni la categoría (es la de la
+  lista).
 
 En los periféricos se pueden elegir también el modelo, su fabricante, el nº de inventario, el proveedor y la fecha de
 compra; en las IPs, la MAC vista sale por defecto.

@@ -17,9 +17,11 @@ from .models import (MAC, SEDE_CALCULADA, Acceso, CategoriaMaquina, Cluster, Est
 DE_EQUIPO_FISICO = ('modelo', 'fabricante', 'num_serie', 'num_inventario', 'imei', 'proveedor', 'fecha_compra',
                     'fin_garantia')
 # en las listas de «Comunicaciones y seguridad» (un switch, un firewall...), por defecto: su modelo, su nº de serie y
-# su firmware a la vista, y sin lo que no suele tener un equipo de red (clúster, anfitrión, CPU, memoria)
+# su firmware a la vista (que quepan con su IP y su MAC), y sin lo que no suele tener un equipo de red (responsable,
+# clúster, anfitrión, CPU, memoria) ni la sede (va delante de su ubicación)
 EN_LAS_DE_RED = ('modelo', 'num_serie', 'sistema_operativo')
-NO_EN_LAS_DE_RED = ('tipo_categoria', 'cluster', 'host', 'cpu', 'memoria_mb')
+NO_EN_LAS_DE_RED = ('responsable', 'departamento', 'tipo', 'tipo_categoria', 'cluster', 'host', 'sede_calculada', 'cpu',
+                    'memoria_mb')
 
 
 class ColumnaMACs(tables.Column):
@@ -97,11 +99,12 @@ class MaquinaTabla(TablaBase):
 
     class Meta(TablaBase.Meta):
         model = Maquina
+        # lo que identifica el equipo (modelo, nº de serie, sistema), junto a su IP y su MAC
         fields = ('nombre', 'responsable', 'departamento', 'usuario_admin', 'tipo', 'estado', 'fecha_baja', 'categoria',
-                  'tipo_categoria', 'ip_principal', 'macs', 'cluster', 'host', 'sede_calculada', 'ubicacion',
-                  'fabricante', 'modelo', 'num_serie', 'num_inventario', 'imei', 'sistema_operativo', 'cpu',
-                  'memoria_mb', 'disco_mb', 'fin_garantia', 'visto', 'descripcion', 'criticidad', 'proveedor',
-                  'fecha_compra', 'perfil_de_acceso', 'origen_alta')
+                  'tipo_categoria', 'ip_principal', 'macs', 'cluster', 'host', 'fabricante', 'modelo', 'num_serie',
+                  'num_inventario', 'imei', 'sistema_operativo', 'sede_calculada', 'ubicacion', 'cpu', 'memoria_mb',
+                  'disco_mb', 'fin_garantia', 'visto', 'descripcion', 'criticidad', 'proveedor', 'fecha_compra',
+                  'perfil_de_acceso', 'origen_alta')
 
     @classmethod
     def lista(cls, datos):
