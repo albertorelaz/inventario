@@ -320,6 +320,7 @@ class Lector:
         self.descripcion = ''           # su sysDescr (también)
         self._interfaces = {}           # las leídas (lo pone interfaces())
         self._puertos_por_nombre = None
+        self._bordes_de = None          # la tabla de puertos del bridge de la que son los bordes (_bordes())
 
     async def lee(self, macs=True, vecinos=True, arp=True, direcciones=True, software=False):
         sistema = await self.sistema()
@@ -402,12 +403,29 @@ class Lector:
 
     def interfaz_del_puerto(self, puerto, puertos):
         """El ifIndex de un puerto del bridge: el de dot1dBasePortIfIndex o, si ahí no está o es 0, el propio número si
-        es una interfaz (hay equipos que dan directamente el ifIndex: los VOSS, que dan 0 en esa tabla o no la dan, o la
-        agregación de un BOSS). Sin esa tabla, el número tal cual. None si no se sabe."""
+        es una interfaz (hay equipos que dan directamente el ifIndex: los VOSS, que dan 0 en esa tabla o no la dan, la
+        agregación de un BOSS, los RouterOS, los Microsens). Pero no si el número cae entre los puertos de la tabla y
+        esa interfaz ya es la de otro puerto: es un puerto del bridge que falta en ella, y su interfaz no se sabe (un
+        Dell SONiC con el puerto 52 en la interfaz 53 no da el 53). Sin esa tabla, el número tal cual. None si no se
+        sabe."""
         indice = puertos.get(puerto)
         if indice:
             return indice
-        return puerto if puerto in self._interfaces or not puertos else None
+        if not puertos:
+            return puerto
+        if puerto not in self._interfaces:
+            return None
+        primero, ultimo, ocupadas = self._bordes(puertos)
+        return None if primero is not None and primero <= puerto <= ultimo and puerto in ocupadas else puerto
+
+    def _bordes(self, puertos):
+        """De la tabla puerto del bridge -> ifIndex, el primer y el último puerto con interfaz y las interfaces que ya
+        son de un puerto (se calcula una vez por tabla: se pregunta por cada MAC)."""
+        if self._bordes_de is None or self._bordes_de[0] is not puertos:
+            con_interfaz = {p: i for p, i in puertos.items() if i}
+            self._bordes_de = (puertos, min(con_interfaz, default=None), max(con_interfaz, default=None),
+                               set(con_interfaz.values()))
+        return self._bordes_de[1:]
 
     def fisica(self, indice):
         """La interfaz física de una unidad lógica (ge-0/0/0.0 de Junos, Gi0/1.100 de Cisco): el puerto que se llama

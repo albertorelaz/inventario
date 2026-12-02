@@ -75,6 +75,17 @@ class Grabaciones(SimpleTestCase):
         self.assertEqual(snmprec.valor('4x', (b'x' * 16 + b'\n').hex()), b'x' * 16 + b'\n')
         self.assertEqual(snmprec.valor('4x', (b'x' * 17 + b'\n00').hex()), b'x' * 17 + b'\n00')
 
+    def test_un_volcado_cortado_a_medias(self):
+        # un mapa de bits largo con el volcado cortado en mitad de un byte («\n00 0»): tal cual, y enseguida (con 60
+        # líneas, antes no acababa: cada línea doblaba lo que se tardaba en ver que no casa)
+        lineas = b''.join(b'\n' + b'00 ' * 16 for _ in range(60))
+        for grabado in (bytes(16) + lineas + b'\n00 0', bytes(16) + lineas + b'\n00 0\n'):
+            with self.subTest(final=grabado[-5:]):
+                self.assertEqual(snmprec.valor('4x', grabado.hex()), grabado)
+        # y entero, con o sin el salto de línea del final, se junta
+        self.assertEqual(snmprec.valor('4x', (bytes(16) + lineas + b'\n').hex()), bytes(16 + 60 * 16))
+        self.assertEqual(snmprec.valor('4x', (bytes(16) + lineas).hex()), bytes(16 + 60 * 16))
+
     def test_un_switch_con_la_tabla_de_macs_de_una_vlan_al_lado(self):
         with tempfile.TemporaryDirectory() as carpeta:
             fuente = snmprec.fuente(switch(Path(carpeta)))

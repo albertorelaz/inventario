@@ -206,7 +206,8 @@ def _procurve(sistema, leido):
     return {'modelo': numero[1] if numero else '', 'version': revision[1] if revision else ''}
 
 
-EXOS_DESCRIPCION = re.compile(r'^ExtremeXOS (?:\(([^)]+)\) )?version (\S+)')
+# el modelo puede llevar paréntesis dentro: «ExtremeXOS (X480-24x(10G4X)) version 15.3.5.2 ...»
+EXOS_DESCRIPCION = re.compile(r'^ExtremeXOS (?:\((.+?)\) )?version (\S+)')
 
 
 def _exos(sistema, leido):

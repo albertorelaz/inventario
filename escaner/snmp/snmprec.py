@@ -26,8 +26,10 @@ ENTEROS = {'2', '65', '66', '67', '70', '71'}
 TEXTOS = {'4', '68'}
 
 
-# lo que sigue a los 16 primeros bytes cuando la grabación lo ha guardado como lo enseña snmpwalk
-VOLCADO = re.compile(rb'(?:\n(?:[0-9A-Fa-f]{2} )*(?:[0-9A-Fa-f]{2} ?)?)+\n?')
+# lo que sigue a los 16 primeros bytes cuando la grabación lo ha guardado como lo enseña snmpwalk: líneas de bytes en
+# hexadecimal separados por un espacio (con uno detrás o no), o vacías. Cada línea casa de una sola manera: con dos
+# maneras, un volcado cortado a medias («\n00 0») tardaba el doble por cada línea en ver que no casa (2^líneas)
+VOLCADO = re.compile(rb'(?:\n(?:[0-9A-Fa-f]{2}(?: [0-9A-Fa-f]{2})* ?)?)+')
 
 
 def _bytes(valor, codificacion):

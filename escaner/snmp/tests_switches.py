@@ -240,6 +240,16 @@ class Extreme(SimpleTestCase):
         # un apilado no dice su modelo
         self.assertEqual(F._exos(L.Sistema(descripcion='ExtremeXOS (Stack) version 16.2.5.4 16.2.5.4-patch1-31'), {}),
                          {'modelo': '', 'version': '16.2.5.4', 'num_serie': ''})
+        # un modelo con paréntesis dentro (los Summit X480 y X650) y uno de los de antes, que no dicen el modelo
+        for descripcion, modelo, version in (
+                ('ExtremeXOS (X480-24x(10G4X)) version 15.3.5.2 v1535b2-patch1-13 by release-manager',
+                 'X480-24x(10G4X)', '15.3.5.2'),
+                ('ExtremeXOS (X650-24x(SSns)) version 15.3.5.2 v1535b2-patch1-14', 'X650-24x(SSns)', '15.3.5.2'),
+                ('ExtremeXOS version 12.5.4.5 v1254b5 by release-manager', '', '12.5.4.5')):
+            with self.subTest(descripcion=descripcion):
+                leido = {F.EXTREME_ID: b'800000-00-01 1234X-00002'}
+                self.assertEqual(F._exos(L.Sistema(descripcion=descripcion), leido),
+                                 {'modelo': modelo, 'version': version, 'num_serie': '1234X-00002'})
 
     def test_voss(self):
         # VSP 8608: dot1dBasePortIfIndex da 0 en todos (los puertos van por su ifIndex) y sin ENTITY-MIB
@@ -316,6 +326,28 @@ class Generales(SimpleTestCase):
         # el de la tabla; si no está o es 0, el número si es una interfaz; sin tabla, el número tal cual
         self.assertEqual([lector.interfaz_del_puerto(p, {1: 7, 2: 0}) for p in (1, 2, 8193, 9)], [7, None, 8193, None])
         self.assertEqual(lector.interfaz_del_puerto(9, {}), 9)
+        # pero no si cae entre los puertos de la tabla y esa interfaz ya es la de otro: es un puerto que falta en ella
+        # (un Dell SONiC: el puerto 52 en la interfaz 53, sin el 53); fuera de ellos, sí (un RouterOS, que da el
+        # ifIndex, más bajo que sus puertos; un AOS6, más alto)
+        lector._interfaces = {i: L.Interfaz(i) for i in (1, 2, 52, 53, 54, 57, 1033)}
+        puertos = {0: 1, 1: 2, 51: 52, 52: 53, 56: 57, 33: 1033}
+        self.assertEqual([lector.interfaz_del_puerto(p, puertos) for p in (52, 53, 54, 55)], [53, None, 54, None])
+        self.assertEqual(lector.interfaz_del_puerto(1033, puertos), 1033)
+        puertos = {21: 52, 22: 53, 23: 2}
+        self.assertEqual([lector.interfaz_del_puerto(p, puertos) for p in (2, 53, 21)], [2, 53, 52])
+
+    def test_las_macs_de_un_puerto_que_falta_en_la_tabla_del_bridge(self):
+        # Dell SONiC: los puertos del bridge van uno por debajo de su ifIndex y faltan el 53 al 55; las MACs del 53 no
+        # van al puerto de la interfaz 53, que es la del 52: sin puerto
+        d = {L.SYS_OBJECT: '1.3.6.1.4.1.674.11000.5000.100.2.1', L.SYS_NAME: b'sw-sonic'}
+        for i, nombre in ((52, 'Eth1/52'), (53, 'Eth1/53'), (57, 'Eth1/54')):
+            d |= {f'{L.IF_NAME}.{i}': nombre.encode(), f'{L.IF_TYPE}.{i}': 6}
+        d |= {f'{L.PUERTO_A_IF}.51': 52, f'{L.PUERTO_A_IF}.52': 53, f'{L.PUERTO_A_IF}.56': 57}
+        for m, puerto in (('02:bb:00:00:00:01', 52), ('02:bb:00:00:00:02', 53), ('02:bb:00:00:00:03', 56)):
+            d |= {f'{L.QFDB_PUERTO}.1.{mac_indice(m)}': puerto, f'{L.QFDB_ESTADO}.1.{mac_indice(m)}': 3}
+        r = lee(FuenteFija(d))
+        self.assertEqual(macs(r), [('02:bb:00:00:00:01', 'Eth1/53', 1), ('02:bb:00:00:00:02', None, 1),
+                                   ('02:bb:00:00:00:03', 'Eth1/54', 1)])
 
     def test_un_cisco_sin_las_tablas_de_cada_vlan(self):
         # las de cada VLAN vacías, sin error (un usuario v3 sin los contextos vlan-N): la de por defecto, con un aviso

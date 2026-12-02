@@ -116,7 +116,7 @@ Si no quieres tocar los gestores autorizados, limita el SNMP en el cortafuegos o
 gestión.
 
 **LLDP.** Encendido de fábrica. Si no: `lldp run`, y en los puertos donde esté apagado,
-`lldp admin-status <puertos> txandrx`.
+`lldp admin-status <puertos> tx_rx`.
 
 ## HPE Aruba con AOS-CX
 
@@ -215,7 +215,8 @@ set snmp access grupo-inventario security-model usm privacy read vista-inventari
 en el cortafuegos o en la lista de acceso de la VLAN de gestión.
 
 **LLDP** **(sin comprobar)**: `set lldp port status both <puertos>` y
-`set lldp port tx-tlv port-desc,sys-name,mgmt-addr <puertos>` (por ejemplo, `ge.1.1-48`).
+`set lldp port tx-tlv port-desc sys-name mgmt-addr <puertos>` (los TLV separados por espacios; los
+puertos, por ejemplo, `ge.1.1-48`).
 
 ## Extreme VOSS
 
