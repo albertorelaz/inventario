@@ -10,16 +10,20 @@ lista) y el de arriba, además, algo más (ver [Lo que el buscador de arriba bus
 - **Un trozo vale**: «core» encuentra «SW-CORE-01».
 - **Varias palabras**: cada una tiene que estar en alguno de los campos, en cualquier orden: «globex 7010» encuentra la
   máquina del modelo GX-7010 del fabricante Globex. El texto entero también vale tal cual (un teléfono escrito con
-  espacios).
+  espacios). De un texto muy largo cuentan sus 200 primeros caracteres y, de sus palabras, las 8 primeras (una
+  repetida cuenta una vez).
 - **Da igual cómo se separe**: espacios, guiones, guiones bajos, puntos y barras no cuentan si lo buscado tiene al menos
   4 letras o cifras. «zentro gate», «zentrogate», «zentro-gate», «Zentro_Gate» y «zentro.gate» encuentran lo mismo: el
-  modelo «Zentro Gate 200F» y el «ZentroGate 100E»; «sw core» y «swcore» encuentran «SW-CORE». Esto se mira en los
+  modelo «Zentro Gate 200F» y el «ZentroGate 100E»; «sw core» y «swcore» encuentran «SW-CORE». El espacio que no parte
+  la línea (el de lo pegado de una hoja de cálculo) también es un espacio. Esto se mira en los
   campos de texto corto (nombres, modelos, part numbers, números de serie y de inventario, IMEI, descripciones), no en
   las IPs, las MACs, las webs, los correos, los comentarios ni las rutas. El principio de una IP («10.20.1») no se
   busca así: encontraría cifras sueltas en números de serie o de teléfono.
 - **IPs y MACs**: las IPs, por su principio («10.20.1»); las MACs, por un trozo escrito de cualquier forma
-  («02:00:5e», «02-00-5E», «0200.5e01»); y el **fabricante de una MAC**, por su nombre (ver
+  («02:00:5e», «02-00-5E», «0200.5e01») de al menos 4 cifras (en las máquinas y las IPs, 6 si va sin separadores:
+  «2024» o «cafe» no son una MAC); y el **fabricante de una MAC**, por su nombre (ver
   [Máquinas](maquinas.md#la-lista-y-sus-filtros)).
+- **IMEI**: también escrito a trozos, con espacios, guiones o puntos («35 123456 789012 3», «123.456»).
 - **Nunca se busca en un secreto**: ni las claves de los perfiles de acceso, ni dónde está la clave de una licencia o
   de un certificado. Buscar «caja fuerte» no encuentra la licencia cuya clave está en la caja fuerte.
 - **Los comentarios** (texto largo) solo se miran donde la lista ya los miraba: licencias, certificados, periféricos,
@@ -63,6 +67,7 @@ buscador de arriba.
   lopez», a «Ana García López». Salen primero las que más se parecen. Las personas que ya no están también salen (lo
   dice su detalle), y las máquinas retiradas también.
 - Una **IP registrada** va directa a su ficha; una que no lo está encuentra el segmento que la contiene.
-- Una **MAC** encuentra, en su propio grupo, las IPs que respondieron con ella.
+- Una **MAC** encuentra, en su propio grupo, las IPs que respondieron con ella (una que también se encuentra por su
+  nombre DNS o su descripción sale en los dos grupos).
 - Cada tabla sale solo a quien puede verla, con sus 25 primeras filas; «Ver todos en la lista» abre su lista con lo
   mismo en «Buscar».
