@@ -18,12 +18,19 @@ modelo, su nº de serie y su versión salían vacíos.
 - La memoria, en KB como hrMemorySize, si HOST-RESOURCES-MIB no la da.
 - Para casar con los catálogos (aplica.py): otros_nombres() da los otros nombres del mismo modelo (FortiGate 200F,
   FG-200F, FGT-200F: el modelo del catálogo puede llevar cualquiera, en su nombre o en su part number), y
-  textos_del_sistema(), el sistema operativo con su versión («FortiOS 7.2.5 build1517»).
+  textos_del_sistema(), el sistema operativo con su versión («FortiOS 7.2.5 build1517»). También con lo leído por la
+  API de un cortafuegos (escaner/api_panos.py), que no trae sysObjectID: su familia, la de su fabricante
+  (familia_del_sistema).
+- Para dar de alta en los catálogos lo que no casa con ninguno (catalogo.py), con qué nombre, si lo leído tiene la forma
+  de lo que es: sistema_nuevo() («FortiOS 7.4», «PAN-OS 11.1»: el de una FAMILIA con sistema, por la rama de su
+  versión), modelo_nuevo() («FortiGate 200F», «PA-3220» o una referencia con letras y cifras; nunca «Unknown», un
+  número, el nombre del equipo ni su nº de serie) y fabricante_nuevo() (el de su FAMILIA o el que dice el equipo).
 
 Las OIDs, comprobadas en las MIBs de cada fabricante: FORTINET-CORE-MIB (fnSysSerial), FORTINET-FORTIGATE-MIB
 (fgSysVersion, fgSysMemCapacity y los modelos de fgModel), FORTINET-FORTIWEB-MIB (fwSysVersion, fwSysMemCapacity y los
 modelos de fwModel) y PAN-COMMON-MIB (panSysSwVersion, panSysSerialNumber y panChassisType).
 """
+import ipaddress
 import re
 from dataclasses import dataclass, field
 
@@ -135,6 +142,19 @@ def familia_de(objeto):
     """La Familia de un sysObjectID (None si no es de ninguna)."""
     objeto = (objeto or '').strip().lstrip('.')
     return next((f for f in FAMILIAS if f.es_suya(objeto)), None)
+
+
+# la del fabricante entero, por su nombre: para lo leído sin sysObjectID (por la API de un cortafuegos)
+DEL_FABRICANTE = {f.fabricante.lower(): f for f in FAMILIAS if f.nombre in ('Fortinet', 'Palo Alto')}
+
+
+def familia_del_sistema(sistema):
+    """La Familia de lo leído (lectura.Sistema), para los catálogos: la de su sysObjectID o, si no lo trae (lo leído
+    por la API de un cortafuegos, escaner/api_panos.py), la del fabricante entero que dice (Fortinet, Palo Alto
+    Networks). None si no es de ninguna."""
+    if (sistema.objeto or '').strip():
+        return familia_de(sistema.objeto)
+    return DEL_FABRICANTE.get(' '.join((sistema.fabricante or '').split()).lower())
 
 
 # ---------------------------------------------------------------------------------------------------- textos
@@ -290,7 +310,7 @@ async def completa(fuente, sistema, avisos):
 def otros_nombres(sistema):
     """Los otros nombres del modelo leído, para casarlo con el catálogo (aplica.modelo_de): de un Fortinet, «FortiGate
     200F», «FG-200F» y «FGT-200F» para cualquiera de ellos o «FGT_200F». [] si no es de una FAMILIA de Fortinet."""
-    familia = familia_de(sistema.objeto)
+    familia = familia_del_sistema(sistema)
     if familia is None or familia.fabricante != FORTINET:
         return []
     partes = linea_y_codigo(sistema.modelo)
@@ -302,9 +322,139 @@ def otros_nombres(sistema):
 
 def textos_del_sistema(sistema):
     """El sistema operativo con su versión, para casarlo con el catálogo (aplica.sistema_de): «FortiOS 7.2.5 build1517»,
-    «PAN-OS 10.2.4». [] si no es de una FAMILIA con sistema o no se sabe su versión."""
-    familia = familia_de(sistema.objeto)
+    «PAN-OS 10.2.4» (también lo leído por la API de un Palo Alto). [] si no es de una FAMILIA con sistema o no se
+    sabe su versión."""
+    familia = familia_del_sistema(sistema)
     version = limpia_version(sistema.version, familia) if familia is not None else ''
     if familia is None or not familia.sistema or not version:
         return []
     return [f'{familia.sistema} {version}']
+
+
+# ---------------------------------------------------------------------------------------------------- las altas
+# lo que no es el nombre de un modelo ni de un fabricante (sin mayúsculas, espacios ni signos): los de relleno del nº de
+# serie (descubrimiento.catalogo.RELLENO) y estos
+NO_ES_UN_NOMBRE = {'generic', 'generico', 'na', 'nd', 'model', 'modelo', 'vendor', 'manufacturer', 'fabricante',
+                   'systemproductname', 'systemmanufacturer', 'chassis', 'chasis', 'tbd', 'test'}
+# las palabras de una pieza, un número de versión o una descripción, no de un modelo («Chassis 1», «Stack 2», «Linux 5»),
+# también con su número pegado («Chassis1», «Switch1»: el nombre de un miembro de una pila)
+NO_SON_DE_UN_MODELO = {'chassis', 'chasis', 'stack', 'slot', 'module', 'modulo', 'unit', 'unidad', 'system', 'sistema',
+                       'linux', 'windows', 'version', 'release', 'rev', 'revision', 'build', 'software', 'firmware',
+                       'hardware', 'board', 'cpu', 'port', 'puerto', 'fan', 'power', 'supply', 'psu', 'backplane',
+                       'unknown', 'default', 'generic', 'none', 'null', 'switch', 'fabric', 'member', 'node', 'nodo'}
+# una revisión del hardware o una versión, no un modelo («V01», «Ver 2», «HW3»; «R740» sí es un modelo)
+REVISION = re.compile(r'^(?:v|r|rev|ver|version|hw)[\s._-]*\d{1,2}[a-z]?$', re.I)
+# una arquitectura (sin mayúsculas ni signos: «X86-64», «x86_64»), no un modelo
+ARQUITECTURAS = {'x86', 'x8664', 'x64', 'amd64', 'i386', 'i686', 'arm', 'arm64', 'aarch64', 'armv7', 'armv7l', 'armhf',
+                 'ppc64', 'ppc64le', 's390x', 'mips', 'mips64', 'riscv64'}
+# el de un fabricante sin reglas propias (el de ENTITY-MIB): una referencia de una o dos palabras con letras y cifras,
+# sin puntos ni espacios de más («WS-C2960X-48FPD-L», «EX4300-48P», «PowerEdge R740»), de 3 a 40 letras
+FORMA_DE_MODELO = re.compile(r'^(?=.*\d)(?=.*[a-z])[0-9a-z][0-9a-z_+/()-]*(?: [0-9a-z][0-9a-z_+/()-]*)?$', re.I)
+LARGO_DE_MODELO = (3, 40)
+MODELO_PALO_ALTO = re.compile(r'^PA-(?:\d{3,4}[A-Z]{0,2}|VM)$', re.I)        # PA-220, PA-3220, PA-440R, PA-VM
+# los que da el número de empresa del agente SNMP y no del equipo (net-snmp, en cualquier Linux)
+SOLO_EL_AGENTE = {'netsnmp'}
+# la rama de una versión: la mayor y la menor («7.4» de «7.4.11 build2878», «11.1» de «11.1.3-h1»), con la mayor de 1 a
+# 99 y la menor hasta 99 (no las de relleno: «0.0.0», «255.255.255»)
+RAMA = re.compile(r'^v?(\d{1,3})\.(\d{1,3})(?!\d)')
+MAYOR, MENOR = range(1, 100), range(100)
+
+
+def _clave(texto):
+    return re.sub(r'[^a-z0-9]', '', _texto(texto).lower())
+
+
+def _es_relleno(texto):
+    from descubrimiento.catalogo import RELLENO
+    clave = _clave(texto)
+    return not clave or clave in RELLENO or clave in NO_ES_UN_NOMBRE or len(set(clave)) == 1
+
+
+def _es_del_equipo(texto, sistema):
+    """¿Es el nombre del equipo (entero o el corto: fw-sede.example.org = fw-sede) o su nº de serie?"""
+    nombre = _texto(sistema.nombre)
+    return _clave(texto) in {_clave(nombre), _clave(nombre.split('.')[0]), _clave(sistema.num_serie)} - {''}
+
+
+def sistema_nuevo(sistema):
+    """(nombre, versión) del sistema operativo leído, para darlo de alta en el catálogo si no casa con ninguno
+    (catalogo.py): el de su FAMILIA con la rama de su versión, la mayor y la menor, la que tiene su fin de soporte
+    («FortiOS 7.4» de «7.4.11 build2878», «PAN-OS 11.1» de «11.1.3-h1»). None si no es de una FAMILIA con sistema (de
+    los demás solo se sabe sysDescr, un texto libre) o si su versión no empieza por la mayor y la menor, o no son las
+    de una versión de verdad (MAYOR y MENOR: no «0.0.0» ni «255.255.255»)."""
+    familia = familia_del_sistema(sistema)
+    if familia is None or not familia.sistema:
+        return None
+    encaja = RAMA.match(limpia_version(sistema.version, familia))
+    if not encaja or int(encaja[1]) not in MAYOR or int(encaja[2]) not in MENOR:
+        return None
+    rama = f'{int(encaja[1])}.{int(encaja[2])}'
+    return f'{familia.sistema} {rama}', rama
+
+
+def rama_del_nombre(texto, sistema):
+    """La rama («7.2») que dice el nombre (o un texto) de un sistema operativo del catálogo, si es de ese sistema
+    («FortiOS», «PAN-OS»), escrito como sea: «FortiOS 7.2», «FortiOS v7.2», «FortiOS 7.2.x», «Forti OS 7.2»,
+    «FortiOS7.2», «Fortinet FortiOS 7.2», «PANOS 10.2», «Palo Alto PAN-OS 10.2». None si no es de ese sistema, no
+    acaba en su rama o dice algo más («FortiOS 7.2.5», una versión exacta, no es la rama). Para no dar de alta otro
+    igual (catalogo.Altas.sistema)."""
+    from maquinas.catalogo import normaliza_sistema
+    letras = _clave(sistema)
+    if not letras:
+        return None
+    # sin mayúsculas, tildes ni signos: los puntos separan («fortios v7 2 x»)
+    encaja = re.search(r'(?:^| )' + ' ?'.join(map(re.escape, letras)) + r' ?v? ?(\d{1,2}) (\d{1,2})(?: x)?$',
+                       normaliza_sistema(texto))
+    return f'{int(encaja[1])}.{int(encaja[2])}' if encaja else None
+
+
+def modelo_nuevo(sistema):
+    """El nombre con el que se da de alta en el catálogo el modelo leído que no casa con ninguno (catalogo.py), o '' si
+    lo leído no tiene la forma de un modelo:
+    - de un Fortinet, su línea y su código como los escribe Fortinet («FGT_200F» y «FG-200F» son «FortiGate 200F»), con
+      un código como los de sus modelos (CODIGO_DE_MODELO: no «FortiGate-Madrid01»);
+    - de un Palo Alto, «PA-3220» o «PA-VM»;
+    - de los demás (y lo de un Fortinet o un Palo Alto que no es de su línea, como un FortiSwitch), una referencia de
+      una o dos palabras con letras y cifras, sin puntos (FORMA_DE_MODELO) ni palabras de una pieza («Chassis 1»,
+      «Slot1», «Member 2»), ni una revisión («V01», «Ver 2») ni una arquitectura («X86-64»);
+    y nunca uno de relleno («Unknown», «Default string»), solo cifras, el nombre del equipo ni su nº de serie."""
+    texto = _texto(sistema.modelo)
+    if not texto or _es_relleno(texto) or _es_del_equipo(texto, sistema):
+        return ''
+    familia = familia_del_sistema(sistema)
+    if familia is not None and familia.fabricante == FORTINET:
+        partes = linea_y_codigo(texto)
+        if partes is not None:
+            codigo = partes[1].upper()
+            return f'{partes[0]} {codigo}' if CODIGO_DE_MODELO.match(codigo) else ''
+    if familia is not None and familia.fabricante == PALO_ALTO and MODELO_PALO_ALTO.match(texto):
+        return texto.upper()
+    if not LARGO_DE_MODELO[0] <= len(texto) <= LARGO_DE_MODELO[1] or not FORMA_DE_MODELO.match(texto):
+        return ''
+    if REVISION.match(texto) or _clave(texto) in ARQUITECTURAS:
+        return ''
+    # cada palabra, también sin su número pegado («Chassis1» es «Chassis»)
+    if any(p.lower() in NO_SON_DE_UN_MODELO or re.sub(r'\d+$', '', p.lower()) in NO_SON_DE_UN_MODELO
+           for p in re.split(r'[\s_+/()-]+', texto)):
+        return ''
+    return texto
+
+
+def fabricante_nuevo(sistema):
+    """El nombre con el que se da de alta en el catálogo el fabricante de lo leído, si no casa con ninguno: el de su
+    FAMILIA (Fortinet, Palo Alto Networks) o el que dice el equipo (ENTITY-MIB o su número de empresa); '' si es de
+    relleno, no tiene letras, es una IP, el nombre del equipo o solo una forma jurídica («Inc.», «S.L.»: no se sabría
+    cuál es), o es el del agente SNMP y no el del equipo (Net-SNMP)."""
+    from maquinas.catalogo import normaliza
+    familia = familia_del_sistema(sistema)
+    if familia is not None:
+        return familia.fabricante
+    texto = _texto(sistema.fabricante)[:100].strip()
+    if (len(_clave(texto)) < 2 or not re.search(r'[a-z]', texto, re.I) or _es_relleno(texto) or not normaliza(texto)
+            or _clave(texto) in SOLO_EL_AGENTE or _es_del_equipo(texto, sistema)):
+        return ''
+    try:
+        ipaddress.ip_address(texto)
+    except ValueError:
+        return texto
+    return ''

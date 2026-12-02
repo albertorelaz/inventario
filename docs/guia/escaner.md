@@ -113,7 +113,8 @@ Algunos detalles:
 Al final de cada pasada del escáner y de cada lectura SNMP, cada máquina queda con su **Visto por última vez**: lo
 último que se sabe de ella encendida. Es lo más reciente de tres cosas: la última respuesta de sus IPs, la última vez
 que un switch ha visto una de sus MACs en su tabla de MACs y su última lectura SNMP buena. Una entrada en la tabla ARP
-de un router no cuenta: el router la guarda horas y daría por encendida una máquina apagada.
+de un router no cuenta (tampoco la MAC vista de la tabla ARP en el puerto de un cortafuegos): el router la guarda horas
+y daría por encendida una máquina apagada.
 
 - **Pasa sola a Apagada** la máquina Activa que lleva las **Horas sin responder para Apagada** de
   [Ajustes](ajustes.md#escáner) (24 por defecto) o más sin verse, pero solo si el descubrimiento sigue mirando donde

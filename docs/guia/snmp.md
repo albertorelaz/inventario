@@ -25,6 +25,8 @@ administración los crea, los cambia, los borra y los prueba.
   que volver a escribir sus claves (el resto del inventario no se pierde).
 - **Lo que deja de usarse se borra.** Al pasar un perfil a SNMP v3 se borra su comunidad; a v2c, su usuario y lo de
   v3; y la clave de una autenticación o un cifrado que se pone en «Ninguno», también.
+- Los cortafuegos que no dan su tabla ARP por SNMP se leen por su API, con el tipo «API XML del cortafuegos
+  (PAN-OS)»: ver [La API de los cortafuegos](cortafuegos.md).
 - Las API de vCenter/ESXi y de Proxmox se ven en el tipo, pero todavía no se pueden elegir.
 - No se importan (las claves no van en un Excel) ni van en el Excel de todo el inventario (exporta_global): en otra
   instalación se crean a mano. Se exportan sin la comunidad ni las claves.
@@ -145,13 +147,15 @@ catálogo cuenta también limpia, con «FortiOS» delante (`FortiOS 7.4.13 build
 (por el número de empresa de su sysObjectID), y el modelo casa con el del catálogo de Fortinet que se llame, o tenga de
 part number, cualquiera de sus nombres: «FortiGate 200F», «FG-200F», «FGT-200F» o el «FGT_200F» de ENTITY-MIB. El
 sistema operativo casa también con «FortiOS» delante de la versión: «FortiOS 7.2.5 build1517» casa con un «FortiOS 7.2»
-del catálogo. La memoria de un FortiGate sale en **Probar** y en `manage.py snmp`, pero no cambia su máquina: es un
-equipo de red.
+del catálogo. Si no están, se dan de alta («Fortinet», «FortiOS 7.2», «FortiGate 200F»: [Lo que no está en el
+catálogo](#lo-que-no-está-en-el-catálogo)). La memoria de un FortiGate sale en **Probar** y en `manage.py snmp`, pero
+no cambia su máquina: es un equipo de red.
 
 De los demás Fortinet (FortiSwitch, FortiAP...) se lee su nº de serie (fnSysSerial). De los Palo Alto, que ya los dan
 por ENTITY-MIB, solo si no: panSysSerialNumber, panSysSwVersion (tal cual, `10.2.4-h4`) y panChassisType
 (PAN-COMMON-MIB), y «PAN-OS» delante de la versión para el catálogo. Su tabla ARP no la publican por SNMP: para ella
-está la lectura por su API, aparte de esta.
+está la lectura por su API ([La API de los cortafuegos](cortafuegos.md)), aparte de esta; lo que lee de su sistema casa
+con los catálogos igual (sin sysObjectID, por su fabricante).
 
 ## Lo que guarda de cada equipo de red
 
@@ -189,7 +193,8 @@ cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. 
    Los vecinos van antes que la tabla de MACs: así el puerto de un enlace nuevo entre dos switches ya cuenta como
    enlace, y las MACs que se ven por él no dan avisos de equipos desconocidos.
 3. **La tabla de MACs** pasa a «MACs vistas» (origen SNMP): la que ya estaba (el mismo switch, puerto, MAC y VLAN) solo
-   cambia cuándo se vio por última vez, y conserva su origen. El «Visto por última vez» de cada puerto donde se ven
+   cambia cuándo se vio por última vez, y conserva su origen (la de la tabla ARP del mismo equipo, el paso 6, pasa a
+   SNMP). El «Visto por última vez» de cada puerto donde se ven
    MACs también se pone al día. Una MAC vista en una interfaz que no es un puerto va sin puerto.
 4. **Equipos desconocidos**: una MAC que no es de ninguna máquina, vista en un puerto que no es enlace donde «a la vez»
    se ven tantas MACs como dice «MACs por puerto sin avisar» de los Ajustes, o menos, da un aviso U (uno por MAC cada
@@ -200,7 +205,22 @@ cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. 
    [Equipos descubiertos](equipos-descubiertos.md), con «Visto por» el switch. Cada aviso U enlaza con su fila
    («En la cola»), y revisar la fila lo da por revisado. Si el equipo ya estaba en la cola, se pone al día su
    «Última vez visto».
-6. **La tabla ARP** (la de un router o un switch de capa 3: qué IP tiene cada MAC, también en las redes que el escáner
+6. **La tabla ARP en sus puertos**: cada MAC de la tabla ARP (la de un router, un switch de capa 3 o un cortafuegos)
+   pasa a «MACs vistas» con el origen **Tabla ARP**, en el puerto del equipo por el que la ve: así se sabe a qué
+   puerto del cortafuegos está conectado cada equipo. El puerto es el de la interfaz de la entrada (por su ifIndex) o,
+   si es una subinterfaz (`ethernet1/2.20`, `Gi0/0.100`), el de su interfaz física, con la VLAN de la subinterfaz si
+   se sabe. Lo que se ve por una interfaz que no es un puerto (una VLAN, un túnel) no se apunta, y no se crean
+   puertos. Ni las direcciones del propio equipo ni las MACs de multidifusión. La que ya estaba solo cambia cuándo se
+   vio por última vez, sin historial. Es **menos precisa que la tabla de MACs de un switch** (detrás de ese puerto
+   puede haber un switch sin gestión o que no se lee):
+   - «Conectada a», en la ficha de la máquina, y «MAC vista … en el puerto X de Y», en la de una IP, solo la usan si
+     ningún switch ve esa MAC en un puerto suyo (aunque lo del switch sea más antiguo), y lo dicen: «por su tabla
+     ARP». Una virtual, antes en el puerto de su anfitrión si un switch lo ve.
+   - No cuenta como que el equipo responda (ni el «Visto por última vez» ni Activa/Apagada) ni para los equipos
+     desconocidos (el aviso U): la IP de una MAC que no es de nadie ya va a la cola, abajo.
+   - Si la tabla de MACs del mismo equipo ve esa MAC en ese puerto y VLAN, la fila pasa a origen SNMP; la que ya
+     estaba por la tabla de MACs (o a mano, o por plantilla) no la toca la tabla ARP.
+7. **La tabla ARP** (la de un router o un switch de capa 3: qué IP tiene cada MAC, también en las redes que el escáner
    no recorre) va a [Equipos descubiertos](equipos-descubiertos.md), con la fuente «SNMP: tabla ARP» y «Visto por» el
    router, en la tabla global (sin VRF):
    - Lo que ya está en el inventario no hace nada: una entrada cuya MAC es de una máquina y cuya IP ya está
@@ -257,13 +277,14 @@ el software.
 ## Los datos de la máquina
 
 De cada equipo leído, sea de red o no, se ponen al día estos datos de su máquina. Se comparan con los
-[Catálogos](README.md#dónde-está-cada-cosa) de fabricantes, modelos de equipo y sistemas operativos, y nunca se crea en ellos un fabricante, un modelo ni un sistema operativo: lo que no casa con
-el catálogo no cambia lo que hay.
+[Catálogos](README.md#dónde-está-cada-cosa) de fabricantes, modelos de equipo y sistemas operativos; lo que no está en
+ellos se da de alta ([Lo que no está en el catálogo](#lo-que-no-está-en-el-catálogo)), si lo leído tiene la forma de lo
+que es: si no, no cambia lo que hay.
 
 | Dato | De dónde sale | Cuándo se pone |
 |---|---|---|
-| Sistema operativo | La descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB o la del fabricante), sola, detrás del fabricante o, en los Fortinet y Palo Alto, detrás de su sistema («FortiOS 7.2.5 build1517») | Si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento |
-| Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F) |
+| Sistema operativo | La descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB o la del fabricante), sola, detrás del fabricante o, en los Fortinet y Palo Alto, detrás de su sistema («FortiOS 7.2.5 build1517») | Si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento; si no, el de su rama, dado de alta (abajo) |
+| Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F); si no, dado de alta (abajo) |
 | Nº de serie | El del chasis (ENTITY-MIB) o, si no lo da, el de la MIB del fabricante (Fortinet, Palo Alto) | Si sirve: no los de relleno («To be filled by O.E.M.», «0000000») ni los de menos de 4 letras o cifras |
 | Memoria | hrMemorySize (HOST-RESOURCES-MIB) o, si no la da, la de la MIB del fabricante, en MB | Solo en las que no son equipos de red (los servidores) |
 
@@ -273,10 +294,57 @@ una lectura igual que la anterior no deja nada en el historial. Si un dato leíd
 catálogo (los «Textos que lo identifican» del sistema operativo o del fabricante) en vez de la máquina: si no, la
 siguiente lectura lo vuelve a poner. Las máquinas excluidas del descubrimiento y las retiradas no se leen.
 
+### Lo que no está en el catálogo
+
+«El SNMP manda»: si lo leído no casa con nada del catálogo (buscado como arriba, también por los «Textos que lo
+identifican» y los part numbers) ni con algo que es lo mismo escrito de otra forma, se da de alta en él y la máquina
+queda enlazada, en vez de quedarse vacía:
+
+- **El sistema operativo**, uno por rama (la versión mayor y la menor, la que lleva el fin de soporte), de familia
+  Firmware, con su fabricante y la rama como versión: `FortiOS 7.4.11 build2878` da de alta «FortiOS 7.4»;
+  `PAN-OS 11.1.3-h1`, «PAN-OS 11.1». Solo de los que se sabe cuál es (los FortiGate, FortiWeb y Palo Alto, por SNMP o
+  por la API): de los demás solo se sabe la descripción (sysDescr), un texto libre. La versión exacta no se guarda en
+  la máquina (no tiene un campo para ella): sale en **Probar** y en `manage.py snmp`. Una lectura con otra rama
+  enlaza la máquina con la suya (dada de alta si hace falta); otra versión de la misma rama no cambia nada. Antes de
+  darla de alta se busca la misma rama escrita de otra forma: «FortiOS v7.2», «FortiOS 7.2.x», «Forti OS 7.2»,
+  «Fortinet FortiOS 7.2», «PANOS 10.2» o «Palo Alto PAN-OS 10.2» son «FortiOS 7.2» y «PAN-OS 10.2» (si hay varias, la
+  más antigua); una versión exacta («FortiOS 7.2.3») no es la rama. Una versión de relleno («0.0.0», «255.255.255»)
+  no da de alta nada.
+- **El modelo**, con su fabricante: el de Fortinet como lo escribe Fortinet («FGT_200F» es «FortiGate 200F»); el de
+  Palo Alto, «PA-3220»; el de los demás, la referencia de ENTITY-MIB si es de una o dos palabras con letras y cifras
+  («WS-C2960X-48FPD-L»). Nunca uno vacío, «Unknown», «To be filled by O.E.M.», solo cifras, sin cifras, con puntos,
+  de una pieza («Chassis 1», «Slot1», «Member 2»), una revisión («V01», «Ver 2»), una arquitectura («x86_64»), el
+  nombre del equipo o su nº de serie. Se busca también entre los modelos del fabricante que es (abajo).
+- **El fabricante**, solo para el modelo o el sistema operativo que lo necesita: el de Fortinet o Palo Alto
+  («Fortinet», «Palo Alto Networks»), o el que dice el equipo (ENTITY-MIB o su número de empresa), si no es de relleno,
+  un número, una IP, solo una forma jurídica («Inc.»), el nombre del equipo o el del agente SNMP (Net-SNMP). Antes de
+  darlo de alta se busca uno que es el mismo: escrito con otros espacios («Forti net», «PaloAlto Networks») o con un
+  nombre más largo que empieza por lo leído, palabra a palabra: el número de empresa da el nombre corto («Cisco»,
+  «Juniper», «Arista», «Huawei», «Aruba») y es el «Cisco Systems» o el «Juniper Networks» del catálogo, con sus
+  modelos. Si se parece a varios («Cisco Systems» y «Cisco Meraki»), no se sabe cuál es: no se da de alta ni el
+  fabricante ni su modelo, la máquina se queda con el suyo y la orden lo dice; pon lo leído en los «Textos que lo
+  identifican» del que es. Lo que no se parece por escrito (una sigla: «PAN», «HP» para «Hewlett Packard Enterprise»)
+  tampoco se reconoce: ponlo en sus textos.
+
+Cada alta sale en su historial firmada «SNMP» (o «API»), con el motivo «Creado por la lectura de «fw-sede»», y la
+orden lo dice («Nuevo en los catálogos: …»). Después es un elemento más del catálogo: se le puede poner su fin de
+soporte o añadirle «Textos que lo identifican». Lo leído se tiene que seguir encontrando: si se le cambia el nombre, el
+de antes va a sus «Textos que lo identifican» (en un modelo, que no los tiene, a su part number); si no, la siguiente
+lectura lo vuelve a dar de alta. Si sobra (ya estaba con otro nombre), pasa sus máquinas al que vale, bórralo y pon su
+nombre en los «Textos que lo identifican» del que vale (en un modelo, de part number).
+
+**Antes de la primera ronda**, mira lo que hará: `lee_snmp --simular` ([La lectura periódica](#la-lectura-periódica))
+dice de cada equipo lo que cambiaría en su máquina, con lo de antes y lo de después («Si se guardara, cambiaría en la
+máquina: modelo («Cisco Systems Catalyst 2960X» → «Cisco Systems WS-C2960X-48FPD-L»)»), y lo que se daría de alta
+(«Se daría de alta en los catálogos: …»), sin guardar nada. Lo leído pisa lo escrito a mano: si no es lo que quieres,
+pon en el catálogo, antes, los «Textos que lo identifican» de tus fabricantes y sistemas operativos (los nombres que da
+el número de empresa: «Cisco», «HP», «Juniper»...) y los part numbers de tus modelos.
+
 ## La lectura periódica
 
 **Cómo se activa.** Un equipo se lee cuando su máquina tiene un **perfil de acceso** de SNMP (v2c o v3), no está
-marcada «Excluir del descubrimiento» y no está retirada. No hay nada más que encender: el contenedor `lecturas`, que
+marcada «Excluir del descubrimiento» y no está retirada. Los cortafuegos con un perfil de su API van en la misma ronda
+([La API de los cortafuegos](cortafuegos.md#la-lectura-periódica)). No hay nada más que encender: el contenedor `lecturas`, que
 arranca con el descubrimiento (`COMPOSE_PROFILES=descubrimiento`), lanza `manage.py lee_snmp` cada «Minutos entre
 consultas SNMP», en punto (con 60, a las en punto de cada hora), una lectura cada vez. El perfil de acceso se elige en
 el formulario de la máquina (o en la columna «Perfil de acceso» de su hoja).
@@ -316,6 +384,10 @@ MACs, vecinos, entradas ARP y programas del catálogo) en la última buena. El f
 fallan, y **Exportar** la descarga en Excel o CSV. Es una tabla interna: no se importa ni va en el Excel de todo el
 inventario, y al sobrescribir el inventario se vacía con las máquinas.
 
+**En la ficha de cada máquina** que se lee, la tarjeta **Lectura periódica** dice lo mismo de ella: por SNMP o por la
+API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)), cuándo se leyó, con qué perfil, su error si lo
+hubo (con la última buena) y cuánto se leyó en la última buena. La ven quienes ven los perfiles de acceso.
+
 **A mano**, en el servidor, en `/srv/inventario`, desde el contenedor `lecturas` (o desde el de la web: los dos
 llevan la clave de cifrado; el del descubrimiento, no):
 
@@ -328,7 +400,7 @@ sudo docker compose exec lecturas python manage.py lee_snmp --simular
 | Opción | Para qué |
 |---|---|
 | `--equipo NOMBRE` | Solo esa máquina. No borra el estado de las demás |
-| `--simular` | Lee y dice lo leído, sin guardar nada |
+| `--simular` | Lee y dice lo leído, sin guardar nada: también lo que cambiaría en cada máquina y lo que se daría de alta en los catálogos ([Lo que no está en el catálogo](#lo-que-no-está-en-el-catálogo)) |
 
 Dice lo leído de cada equipo y sus errores, y acaba con el código 1 si alguno ha fallado (en la periódica, el registro
 de `lecturas` dice entonces «La pasada de snmp ha fallado (código 1)», con el detalle de cada equipo justo encima:
@@ -372,8 +444,8 @@ prefijo** (la 10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo 
 - Los **segmentos con VRF** no se tocan: la misma red puede estar en varias VRF y el equipo no dice de cuál es cada
   dirección.
 
-**Las MACs vistas** que lee el SNMP y dejan de verse se borran a los 365 días, en la [limpieza
-diaria](comprobacion-de-datos.md#la-limpieza-diaria); las escritas a mano o importadas, nunca.
+**Las MACs vistas** que lee el SNMP (de la tabla de MACs o de la tabla ARP) y dejan de verse se borran a los 365 días,
+en la [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria); las escritas a mano o importadas, nunca.
 
 ## Solo lectura
 
@@ -399,7 +471,8 @@ nft add rule inet filter forward ip daddr 10.20.0.0/24 udp dport 161 accept
 ```
 
 Con el bastionado ([docs/bastionado.md](../bastionado.md)) ya está: `RANGOS_SNMP` y `PUERTOS_SNMP` de
-`bastionado.conf`.
+`bastionado.conf` (y, para la API de los cortafuegos, TCP 443 a los de `RANGOS_API`: ver [La API de los
+cortafuegos](cortafuegos.md#en-el-inventario)).
 
 Hacia dentro no hace falta nada: las respuestas de SNMP vuelven por la misma conexión.
 

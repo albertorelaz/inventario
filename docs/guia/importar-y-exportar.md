@@ -814,7 +814,9 @@ sudo docker compose exec -T web sh -c 'python manage.py exporta_global /tmp/inve
     los puertos abiertos, cuándo se vio por última vez cada máquina (su «Visto por última vez» sale en la exportación,
     pero no se lee), cuándo vio el SNMP cada puerto de red y cada enlace, la
     primera vez que se vio cada MAC vista (vuelve la última, de su Fecha, sin los segundos), de dónde llegaron (a
-    mano, por plantilla, por SNMP o por LLDP/CDP) las MACs vistas y los enlaces (llegan como «Plantilla»), el origen
+    mano, por plantilla, por SNMP o por LLDP/CDP) las MACs vistas y los enlaces (llegan como «Plantilla»; las MACs
+    vistas por la tabla ARP de un router o un cortafuegos vuelven como «Tabla ARP»: `importa_global` lee su columna
+    Origen, en una instalación vacía o al sobrescribir), el origen
     del software de cada máquina y el de los certificados (vuelven «A mano»: los da de alta quien importa); una IP en
     «Conflicto de IP» entra igual, y el escáner la pasa a Revisar si no ve el conflicto (ver [Conflictos de
     IP](escaner.md#conflictos-de-ip));

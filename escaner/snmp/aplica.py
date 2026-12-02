@@ -9,11 +9,19 @@ Lo leído por SNMP de un equipo (lectura.Lectura), al inventario. aplica_lectura
 4. conexiones.snmp.desconocidos: las MACs sin máquina en un puerto con pocas → el aviso U.
 5. escaner.cola.a_la_cola: los vecinos que no se reconocen y los desconocidos, a la cola de equipos descubiertos, con
    cada aviso U enlazado a su fila.
-6. aplica_arp: la tabla ARP (la de un router o un switch de capa 3), a la cola, como la ve el escáner: la IP que
-   no estaba registrada se da de alta, con su aviso B (o A, si la MAC es de una máquina) que nombra al router.
+6. conexiones.snmp.aplica_tabla_arp: cada MAC de la tabla ARP (la de un router, un switch de capa 3 o un cortafuegos),
+   en las MACs vistas del puerto del equipo por el que se ve (origen «Tabla ARP»): a qué puerto del cortafuegos está
+   conectado cada equipo. Menos precisa que la tabla de MACs de un switch: no cuenta para «Conectada a» si un switch
+   la ve en uno de sus puertos, ni como que el equipo responda.
+7. aplica_arp: la tabla ARP, a la cola, como la ve el escáner: la IP que no estaba registrada se da de alta, con su
+   aviso B (o A, si la MAC es de una máquina) que nombra al router.
 
 A los vecinos y a la tabla de MACs se les pasan las interfaces leídas: lo leído lleva el ifIndex y el puerto guarda su
 nombre. No va dentro de un pghistory.context: cada paso firma lo suyo («SNMP», con su motivo).
+
+Lo leído por la API de un cortafuegos (escaner/api_panos.py) llega como una Lectura más (sin tabla de MACs, vecinos ni
+software) y se guarda igual, con su Origen (API): firmado «API», con «Leído por la API en «…»», y su tabla ARP con la
+fuente «API: tabla ARP». Un cortafuegos siempre cuenta como equipo de red (de_red=True).
 
 En las demás máquinas (los servidores) no se apuntan puertos, MACs ni vecinos: solo su software instalado, el que casa
 con el catálogo (snmp/software.py, como propuesta: nunca crea software en el catálogo).
@@ -21,8 +29,9 @@ con el catálogo (snmp/software.py, como propuesta: nunca crea software en el ca
 Antes, en todas, los datos [auto] de la propia máquina (aplica_sistema, con maquinas.catalogo): el sistema
 operativo del catálogo que casa con sysDescr (o con la versión), el modelo del catálogo de su fabricante (ENTITY-MIB
 o, si no lo da, el de fabricantes.py, como en los Fortinet), el nº de serie si sirve y, en las que no son de red, la
-memoria (hrMemorySize o la del fabricante). Nunca se crean fabricantes, modelos ni sistemas operativos: lo que no casa
-con el catálogo no cambia lo que hay.
+memoria (hrMemorySize o la del fabricante). El sistema operativo, el modelo y su fabricante que no casan con el
+catálogo se dan de alta en él, si lo leído tiene su forma (catalogo.py: «FortiOS 7.4», «FortiGate 200F», «Fortinet»),
+firmados como la lectura; lo que no la tiene («Unknown», un número, el nombre del equipo) no cambia lo que hay.
 """
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -37,6 +46,19 @@ from nucleo.campos import normaliza_mac
 FUENTE_ARP = 'snmp_arp'                 # descubrimiento.models.FuenteDescubierto
 AUTOR = 'SNMP'                          # así firma en el historial los datos [auto] de la máquina
 REPETIR_AVISO = timedelta(days=7)       # como el escáner (escaner/motor.py)
+
+
+@dataclass(frozen=True)
+class Origen:
+    """De dónde sale lo leído: quién firma en el historial, cómo se dice en su motivo («Leído por SNMP en «…»») y la
+    fuente (descubrimiento.models.FuenteDescubierto) de lo que su tabla ARP manda a la cola."""
+    autor: str
+    por: str
+    fuente_arp: str
+
+
+SNMP = Origen(AUTOR, 'por SNMP', FUENTE_ARP)
+API = Origen('API', 'por la API', 'api_arp')
 
 
 @dataclass
@@ -56,6 +78,9 @@ class Resumen:
     no_apuntados: list = field(default_factory=list)    # [(ParaLaCola, por qué)]
     software: object = None         # software.Apuntado, en las máquinas que no son de red
     datos: list = field(default_factory=list)           # los datos [auto] de la máquina que han cambiado (sus nombres)
+    altas: str = ''                 # lo dado de alta en los catálogos (catalogo.Altas.texto)
+    macs_arp_nuevas: int = 0        # las MACs vistas de la tabla ARP (aplica_tabla_arp)
+    macs_arp_al_dia: int = 0
 
     @property
     def casan(self):
@@ -79,14 +104,15 @@ class Resumen:
         return self.cola_nuevos + self.cola_al_dia
 
     def texto_datos(self):
-        """'Cambia en la máquina: sistema operativo y modelo.' ('' si no ha cambiado nada)."""
+        """'Cambia en la máquina: sistema operativo y modelo.', con lo dado de alta en los catálogos ('Nuevo en los
+        catálogos: el modelo «FortiGate 200F».'). '' si no ha cambiado nada."""
         if not self.datos:
-            return ''
+            return self.altas
         nombres = f'{", ".join(self.datos[:-1])} y {self.datos[-1]}' if len(self.datos) > 1 else self.datos[0]
-        return f'Cambia en la máquina: {nombres}.'
+        return f'Cambia en la máquina: {nombres}.' + (f' {self.altas}' if self.altas else '')
 
     def texto(self):
-        datos = f' {self.texto_datos()}' if self.datos else ''
+        datos = f' {self.texto_datos()}' if self.texto_datos() else ''
         if not self.de_red:
             texto = 'No es un equipo de red: no se apuntan sus puertos, MACs ni vecinos.'
             if self.software is not None and self.software.texto():
@@ -94,6 +120,8 @@ class Resumen:
             return texto + datos
         partes = [f'{self.puertos_nuevos} puertos nuevos y {self.puertos_cambiados} cambiados',
                   f'{self.macs_nuevas} MACs vistas nuevas y {self.macs_al_dia} puestas al día',
+                  f'{self.macs_arp_nuevas} MACs vistas por la tabla ARP nuevas y {self.macs_arp_al_dia} puestas al '
+                  f'día',
                   f'{self.enlaces_nuevos} enlaces nuevos y {self.enlaces_cambiados} puestos al día',
                   f'{self.cola_nuevos} equipos nuevos en la cola de equipos descubiertos y {self.cola_al_dia} puestos '
                   f'al día', f'{self.ips_nuevas} IPs de la tabla ARP dadas de alta', f'{len(self.avisos)} avisos']
@@ -109,24 +137,30 @@ def es_para_apuntar(maquina):
     return es_de_red(maquina) or maquina.puertos_red.exists()
 
 
-def aplica_lectura(maquina, lectura, ahora=None, catalogo=None, catalogos=None):
+def aplica_lectura(maquina, lectura, ahora=None, catalogo=None, catalogos=None, origen=SNMP, de_red=None):
     """Lo leído de un equipo, al inventario (ver arriba). Devuelve un Resumen. catalogo: el del software, ya
     preparado (software.preparado) para leer muchas máquinas con una sola consulta; sin él, se lee si hace falta.
-    catalogos: los de fabricantes y sistemas operativos (Catalogos), uno para toda la ronda."""
+    catalogos: los de fabricantes y sistemas operativos (Catalogos), uno para toda la ronda. origen: SNMP o API.
+    de_red: si es un equipo de red (None: es_para_apuntar)."""
     from conexiones import snmp
 
     from ..cola import a_la_cola
+    from .catalogo import Altas
     ahora = ahora or timezone.now()
     resumen = Resumen()
-    de_red = es_para_apuntar(maquina)
-    resumen.datos = aplica_sistema(maquina, lectura.sistema, ahora, de_red=de_red, catalogos=catalogos)
+    de_red = es_para_apuntar(maquina) if de_red is None else de_red
+    catalogos = catalogos or Catalogos()
+    altas = Altas(maquina, origen, catalogos)
+    resumen.datos = aplica_sistema(maquina, lectura.sistema, ahora, de_red=de_red, catalogos=catalogos, origen=origen,
+                                   altas=altas)
+    resumen.altas = altas.texto()
     if not de_red:
         if lectura.software:
             from .software import apunta
             resumen.software = apunta(maquina, lectura.software, ahora, catalogo)
         return resumen
     resumen.de_red = True
-    puertos = snmp.aplica_interfaces(maquina, lectura.interfaces, ahora)
+    puertos = snmp.aplica_interfaces(maquina, lectura.interfaces, ahora, autor=origen.autor, por=origen.por)
     vecinos = snmp.aplica_vecinos(maquina, lectura.vecinos, ahora, interfaces=lectura.interfaces)
     macs = snmp.aplica_tabla_macs(maquina, lectura.macs, ahora, interfaces=lectura.interfaces)
     desconocidos = snmp.desconocidos(maquina, ahora)
@@ -137,7 +171,11 @@ def aplica_lectura(maquina, lectura, ahora=None, catalogo=None, catalogos=None):
     resumen.enlaces_nuevos, resumen.enlaces_cambiados = vecinos.creados, vecinos.cambiados
     resumen.cola_nuevos, resumen.cola_al_dia, resumen.no_apuntados = nuevos, al_dia, no_apuntados
     resumen.avisos = vecinos.avisos + desconocidos.avisos
-    arp = aplica_arp(maquina, lectura.arp, ahora, propias=[d.ip for d in lectura.direcciones])
+    propias = [d.ip for d in lectura.direcciones]
+    en_puertos = snmp.aplica_tabla_arp(maquina, lectura.arp, ahora, interfaces=lectura.interfaces, propias=propias,
+                                       autor=origen.autor)
+    resumen.macs_arp_nuevas, resumen.macs_arp_al_dia = en_puertos.creados, en_puertos.cambiados
+    arp = aplica_arp(maquina, lectura.arp, ahora, propias=propias, fuente=origen.fuente_arp)
     resumen.cola_nuevos += arp.cola_nuevos
     resumen.cola_al_dia += arp.cola_al_dia
     resumen.ips_nuevas = len(arp.ips)
@@ -185,10 +223,11 @@ def _clave_modelo(texto):
     return normaliza(texto).replace(' ', '')
 
 
-def sistema_de(sistema, catalogos):
+def sistema_de(sistema, catalogos, altas=None):
     """El SistemaOperativo del catálogo de lo leído: el que casa con sysDescr o, si no, con la versión (sola, detrás
-    del fabricante o, en los de fabricantes.py, detrás del nombre de su sistema: «FortiOS 7.2.5 build1517»). None si
-    no casa con ninguno."""
+    del fabricante o, en los de fabricantes.py, detrás del nombre de su sistema: «FortiOS 7.2.5 build1517»). Si no casa
+    con ninguno, con altas (catalogo.Altas), el de su rama dado de alta («FortiOS 7.2»), si lo leído dice cuál es; si
+    no, None."""
     from maquinas.catalogo import sistema_operativo
 
     from .fabricantes import textos_del_sistema
@@ -199,56 +238,110 @@ def sistema_de(sistema, catalogos):
         encontrado = sistema_operativo(texto, catalogo=catalogos.sistemas())
         if encontrado is not None:
             return encontrado
-    return None
+    return altas.sistema(sistema) if altas is not None else None
 
 
-def modelo_de(sistema, catalogos):
+def modelo_de(sistema, catalogos, altas=None):
     """El Modelo del catálogo de lo leído: el del fabricante que casa con su texto (por sus «Textos que lo
     identifican») con ese nombre o part number, sin mayúsculas, signos ni espacios; si no, con uno de los otros nombres
-    del mismo modelo (fabricantes.otros_nombres: «FGT_200F» también es «FortiGate 200F» y «FG-200F»). None si no hay
-    ninguno."""
+    del mismo modelo (fabricantes.otros_nombres: «FGT_200F» también es «FortiGate 200F» y «FG-200F»). Si no hay
+    ninguno, con altas (catalogo.Altas): el fabricante, también el único que se le parece («Cisco Systems» para lo
+    leído «Cisco»: Altas.busca_fabricante), con sus modelos; si no lo tiene, el dado de alta con ese fabricante (o con
+    el suyo, dado de alta también), si lo leído tiene la forma de un modelo; si no, None."""
     from maquinas.catalogo import fabricante
 
-    from .fabricantes import otros_nombres
+    from .fabricantes import fabricante_nuevo, otros_nombres
     claves = [c for c in dict.fromkeys(_clave_modelo(t) for t in (sistema.modelo, *otros_nombres(sistema))) if c]
-    if not claves or not (sistema.fabricante or '').strip():
+    if not claves:
         return None
-    suyo = fabricante(sistema.fabricante, catalogo=catalogos.fabricantes())
-    if suyo is None:
-        return None
-    modelos = catalogos.modelos(suyo)
-    return next((modelos[c] for c in claves if c in modelos), None)
+    suyo = (fabricante(sistema.fabricante, catalogo=catalogos.fabricantes()) if (sistema.fabricante or '').strip()
+            else None)
+    if suyo is None and altas is not None:
+        suyo = altas.busca_fabricante(fabricante_nuevo(sistema))
+    if suyo is not None:
+        modelos = catalogos.modelos(suyo)
+        encontrado = next((modelos[c] for c in claves if c in modelos), None)
+        if encontrado is not None:
+            return encontrado
+    return altas.modelo(sistema, suyo, claves) if altas is not None else None
 
 
-def datos_de_la_maquina(maquina, sistema, de_red, catalogos=None):
-    """{campo: valor} de los datos [auto] de la máquina que lo leído cambia: solo lo que no está vacío y es distinto."""
+def _leidos(sistema, de_red, catalogos, altas):
+    """{campo: (valor, lo que es)} de lo leído para los datos [auto] de la máquina, sin mirar lo que tiene: el
+    sistema operativo y el modelo (su pk y el objeto), el nº de serie y, en las que no son de red, la memoria."""
     from descubrimiento.catalogo import serie_util
-    catalogos = catalogos or Catalogos()
     datos = {}
-    so = sistema_de(sistema, catalogos)
+    so = sistema_de(sistema, catalogos, altas)
     if so is not None:
-        datos['sistema_operativo_id'] = so.pk
-    modelo = modelo_de(sistema, catalogos)
+        datos['sistema_operativo_id'] = (so.pk, so)
+    modelo = modelo_de(sistema, catalogos, altas)
     if modelo is not None:
-        datos['modelo_id'] = modelo.pk
+        datos['modelo_id'] = (modelo.pk, modelo)
     serie = serie_util(sistema.num_serie)[:100].strip()
     if serie:
-        datos['num_serie'] = serie
+        datos['num_serie'] = (serie, serie)
     if not de_red and sistema.memoria_kb and sistema.memoria_kb // 1024:
-        datos['memoria_mb'] = sistema.memoria_kb // 1024
-    return {campo: valor for campo, valor in datos.items() if getattr(maquina, campo) != valor}
+        datos['memoria_mb'] = (sistema.memoria_kb // 1024, f'{sistema.memoria_kb // 1024} MB')
+    return datos
 
 
-def aplica_sistema(maquina, sistema, ahora=None, de_red=False, catalogos=None):
-    """Los datos [auto] de la máquina, con lo leído de su sistema: se pisan cuando lo leído no está vacío y es
-    distinto, con su historial («SNMP», «Leído por SNMP en «equipo»») solo si algo cambia. Devuelve los nombres de lo
-    que ha cambiado."""
+def datos_de_la_maquina(maquina, sistema, de_red, catalogos=None, altas=None):
+    """{campo: valor} de los datos [auto] de la máquina que lo leído cambia: solo lo que no está vacío y es distinto.
+    altas: un catalogo.Altas, para dar de alta lo que no casa con los catálogos (sin él, no se da de alta nada)."""
+    catalogos = catalogos or Catalogos()
+    return {campo: valor for campo, (valor, _) in _leidos(sistema, de_red, catalogos, altas).items()
+            if getattr(maquina, campo) != valor}
+
+
+def simula_sistema(maquina, sistema, de_red=False, origen=None, catalogos=None):
+    """
+    Lo que haría aplica_sistema con lo leído, sin guardar nada (manage.py lee_snmp --simular): antes de la primera
+    ronda, qué se daría de alta en los catálogos y qué cambiaría en cada máquina, también lo escrito a mano (que lo
+    leído pisa). 'Si se guardara, cambiaría en la máquina: sistema operativo («FortiOS v7.0» → «FortiOS 7.4») y modelo
+    (vacío → «Fortinet FortiGate 200F»). Se daría de alta en los catálogos: el sistema operativo «FortiOS 7.4».' ('' si
+    no cambiaría nada).
+
+    Lo hace de verdad dentro de una transacción que se deshace (no queda nada, ni en el historial). Lo que daría de
+    alta entra en catalogos, como en una ronda: el siguiente equipo de la simulación lo encuentra y no lo repite.
+    """
     from maquinas.models import Maquina
-    cambios = datos_de_la_maquina(maquina, sistema, de_red, catalogos)
+
+    from .catalogo import Altas
+    catalogos = catalogos or Catalogos()
+    with transaction.atomic():
+        altas = Altas(maquina, origen or SNMP, catalogos)
+        partes = []
+        for campo, (valor, nuevo) in _leidos(sistema, de_red, catalogos, altas).items():
+            if getattr(maquina, campo) == valor:
+                continue
+            nombre = campo.removesuffix('_id')
+            antes = getattr(maquina, nombre)
+            if antes not in (None, '') and campo == 'memoria_mb':
+                antes = f'{antes} MB'
+            antes = f'«{antes}»' if antes not in (None, '') else 'vacío'
+            partes.append(f'{Maquina._meta.get_field(nombre).verbose_name} ({antes} → «{nuevo}»)')
+        nuevos = altas.texto(simulado=True)
+        transaction.set_rollback(True)
+    cambia = (f'Si se guardara, cambiaría en la máquina: {", ".join(partes[:-1])} y {partes[-1]}.' if len(partes) > 1
+              else f'Si se guardara, cambiaría en la máquina: {partes[0]}.' if partes else '')
+    return ' '.join(t for t in (cambia, nuevos) if t)
+
+
+def aplica_sistema(maquina, sistema, ahora=None, de_red=False, catalogos=None, origen=SNMP, altas=None):
+    """Los datos [auto] de la máquina, con lo leído de su sistema: se pisan cuando lo leído no está vacío y es
+    distinto, con su historial («SNMP», «Leído por SNMP en «equipo»»; por la API, «API», «Leído por la API en
+    «equipo»») solo si algo cambia. Lo que no casa con los catálogos se da de alta en ellos (catalogo.Altas: el de
+    altas, si se da, que apunta lo dado de alta). Devuelve los nombres de lo que ha cambiado."""
+    from maquinas.models import Maquina
+
+    from .catalogo import Altas
+    catalogos = catalogos or Catalogos()
+    altas = altas if altas is not None else Altas(maquina, origen, catalogos)
+    cambios = datos_de_la_maquina(maquina, sistema, de_red, catalogos, altas)
     if not cambios:
         return []
     ahora = ahora or timezone.now()
-    with pghistory.context(usuario=AUTOR, motivo=f'Leído por SNMP en «{maquina}»'[:500]):
+    with pghistory.context(usuario=origen.autor, motivo=f'Leído {origen.por} en «{maquina}»'[:500]):
         Maquina.objects.filter(pk=maquina.pk).update(**cambios, modificado=ahora)
     for campo, valor in cambios.items():
         setattr(maquina, campo, valor)
@@ -310,14 +403,15 @@ def _texto_aviso(router, ip, mac, dueno, ip_nueva):
                  f'registrada. Dada de alta en {donde}.')
 
 
-def aplica_arp(router, entradas, ahora=None, propias=()):
+def aplica_arp(router, entradas, ahora=None, propias=(), fuente=FUENTE_ARP):
     """
-    La tabla ARP de un equipo (lectura.EntradaArp: ip, mac), a la cola de equipos descubiertos, en la tabla global:
+    La tabla ARP de un equipo (lectura.EntradaArp: ip, mac), a la cola de equipos descubiertos, en la tabla global
+    (fuente: «SNMP: tabla ARP» o, la de la API de un cortafuegos, «API: tabla ARP»):
     - Las entradas cuya MAC es de una máquina y cuya IP ya está registrada se saltan de una vez, con dos consultas (la
       mayoría, en un router que lleva tiempo leyéndose). También, con cuatro más, las de la MAC de una máquina con una
       IP que no se da de alta (un rango DHCP...: _no_se_dan_de_alta), las direcciones del propio equipo (propias) y las
       que no identifican a un equipo (MACs aleatorias, de multidifusión...).
-    - Las demás pasan por descubrimiento.apuntar.apunta (fuente «SNMP: tabla ARP», visto por el router): la IP que no
+    - Las demás pasan por descubrimiento.apuntar.apunta (con su fuente, visto por el router): la IP que no
       estaba registrada se da de alta como lo hace el escáner y lleva el mismo aviso que daría el escáner,
       con el router en el texto: B si la MAC no es de nadie, enlazado a su fila; A si es de una máquina (sin fila: ya
       está en el inventario). No se repite en 7 días.
@@ -348,7 +442,7 @@ def aplica_arp(router, entradas, ahora=None, propias=()):
         else:
             resto.append((ip, mac, e))
     if resto:
-        _a_la_cola(router, resto, duenos, registradas, ahora, r)
+        _a_la_cola(router, resto, duenos, registradas, ahora, r, fuente)
     return r
 
 
@@ -383,7 +477,7 @@ def _no_se_dan_de_alta(pares):
     return salida
 
 
-def _a_la_cola(router, resto, duenos, registradas, ahora, r):
+def _a_la_cola(router, resto, duenos, registradas, ahora, r, fuente):
     from descubrimiento.apuntar import apunta
     from descubrimiento.models import EquipoDescubierto, EstadoDescubierto
 
@@ -419,7 +513,7 @@ def _a_la_cola(router, resto, duenos, registradas, ahora, r):
                 continue
         try:
             with transaction.atomic(), _firmado():
-                apunte = apunta(fuente=FUENTE_ARP, ip=str(ip), mac=mac, visto_por=router, ahora=ahora)
+                apunte = apunta(fuente=fuente, ip=str(ip), mac=mac, visto_por=router, ahora=ahora)
         except Exception as error:  # noqa: BLE001  una que falla no para a las demás
             r.no_apuntados.append((e, f'No se ha podido apuntar: {error}'))
             continue
@@ -436,7 +530,7 @@ def _a_la_cola(router, resto, duenos, registradas, ahora, r):
     if al_dia:
         # como el escáner: lo que no cuenta como cambio en el historial, sin save() fila a fila
         r.cola_al_dia += EquipoDescubierto.objects.filter(pk__in=al_dia, ultima_vez__lte=ahora).update(
-            ultima_vez=ahora, fuente=FUENTE_ARP, visto_por=router)
+            ultima_vez=ahora, fuente=fuente, visto_por=router)
     if not nuevas:
         return
     previos = {(t, str(i), normaliza_mac(m) if m else None) for t, i, m in Aviso.objects.filter(

@@ -9,7 +9,7 @@
 #   entrada    lo que llega al propio servidor: SSH desde la administración (y el servidor de copias) y ping.
 #   salida     lo que sale del propio servidor; también lo del contenedor descubrimiento, que usa la red del servidor.
 #   adelante   lo que cruza el servidor: los puertos que publica Docker (el proxy) y lo que sale de los contenedores
-#              (la web y lecturas, cada uno a lo suyo).
+#              (la web y lecturas, cada uno a lo suyo: DNS, SNMP y la API de los cortafuegos).
 # Lo que se tira se apunta en el registro del sistema (con límite) con «bastionado-entrada», «bastionado-salida» o
 # «bastionado-adelante»: un proceso que intenta salir a internet deja su rastro (y su usuario, en la salida).
 # En la salida, lo que solo hace root (el escáner, Docker, apt) va con «meta skuid»: un proceso de otro usuario (un
@@ -108,6 +108,8 @@ table inet bastionado {
 		# SNMP de «Probar» un perfil de acceso (lo hace la web). Aquí no hay usuario: lo que cruza el servidor no tiene
 		# proceso en él (se reconoce por la IP de la web)
 		ip daddr @snmp udp dport @puertos_snmp accept
+		# la API de los cortafuegos (HTTPS): «Probar» y «Obtener la clave de API» de un perfil de API
+		ip daddr @api tcp dport @puertos_api accept
 		ip daddr @ldap tcp dport @puertos_ldap accept
 		ip daddr @correo tcp dport @puertos_correo accept
 		ip daddr . meta l4proto . th dport @extra_web accept
@@ -115,8 +117,10 @@ table inet bastionado {
 
 	chain salida_lecturas {
 		# el contenedor lecturas (la lectura SNMP periódica, con la clave de cifrado de los perfiles): solo SNMP a los
-		# equipos y el DNS interno (los equipos que se leen por su nombre). Ni LDAP, ni correo, ni SALIDA_EXTRA_WEB
+		# equipos, HTTPS a la API de los cortafuegos de RANGOS_API y el DNS interno (los equipos que se leen por su
+		# nombre). Ni LDAP, ni correo, ni SALIDA_EXTRA_WEB
 		ip daddr @dns meta l4proto { tcp, udp } th dport 53 accept
 		ip daddr @snmp udp dport @puertos_snmp accept
+		ip daddr @api tcp dport @puertos_api accept
 	}
 }

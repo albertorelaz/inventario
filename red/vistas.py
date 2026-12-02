@@ -87,9 +87,15 @@ class DireccionIPFicha(Ficha):
         ctx = super().get_context_data(**kwargs)
         ip = self.object
         plazos = Plazos()
+        g = general.ip(ip)
         ctx.update({
-            'g': general.ip(ip),
+            'g': g,
             'actividad': actividades(plazos)[ip.actividad],
             'explicacion': explicacion(ip.estado, plazos),
         })
+        # «MAC vista …, en el puerto X de Y»: dónde se ve esa MAC (la tabla de MACs de un switch o, si ningún switch la
+        # ve, la tabla ARP de un router o un cortafuegos: conexiones/conectada.py), para quien ve las MACs vistas
+        if g['mac_vista'] and self.request.user.has_perm('conexiones.view_macvista'):
+            from conexiones.conectada import donde_se_ve
+            ctx['donde_se_ve'] = donde_se_ve(g['mac_vista'])
         return ctx

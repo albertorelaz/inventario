@@ -244,6 +244,11 @@ class MaquinaFicha(Ficha):
             'url_nuevo_acceso': reverse('maquinas:acceso_nuevo') + f'?maquina={m.pk}&volver={volver}',
         })
         ctx.update(avisos_de_maquina(m, self.request.user))     # tarjeta "Avisos del escáner"
+        # tarjeta «Lectura periódica»: cuándo se leyó por última vez (por SNMP o por la API de un cortafuegos), la última
+        # buena y su error, para quien ve los perfiles de acceso (como la página «Lecturas SNMP»)
+        if self.request.user.has_perm('descubrimiento.view_perfilacceso'):
+            from escaner.models import LecturaSNMP
+            ctx['lectura_periodica'] = LecturaSNMP.objects.select_related('perfil').filter(maquina=m).first()
         # «Visto por última vez», el de la lista: el campo o la última respuesta de sus IPs (models.visto); el fin de
         # garantía, con su aviso (Maquina.html_fin_garantia) y el botón «Comprobar garantía»
         garantia = m.url_de_garantia()

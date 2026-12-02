@@ -32,14 +32,17 @@ código.
 - **Dice si sus máquinas son equipos de red**: las de una categoría de tipo Comunicaciones y seguridad y, sea del tipo
   que sea, las de una con el icono de un switch, un punto de acceso wifi, un router, un firewall, una VPN o un WAF. Su
   ficha lleva las
-  pestañas «Puertos», «MACs vistas» (las de su tabla de MACs) y «Enlaces» (Conexiones); cada una la lleva también
+  pestañas «Puertos», «MACs vistas» (las de su tabla de MACs y, en un router o un cortafuegos, las de su tabla ARP) y
+  «Enlaces» (Conexiones); cada una la lleva también
   cualquier máquina que ya tenga algo de eso (un hipervisor con sus puertos apuntados, un PC con su cable). Un puerto
   **es enlace** (uplink o troncal) si se marca a mano o si está en un enlace cuyos dos extremos son equipos de red: el
   enlace de un switch con un hipervisor, un teléfono IP o una impresora no lo marca. Y la ficha de cada máquina dice
   dónde está **conectada**: el switch y el puerto (que no sea enlace) en los que se ha visto más hace poco alguna de sus
-  MACs; una máquina virtual cuyas MACs no se han visto, el de su anfitrión. Lo de los equipos sin SNMP se apunta a
-  mano o con las plantillas «Puertos», «Tabla de MACs de switch» y «Enlaces» ([Importar y
-  exportar](importar-y-exportar.md)). Lo que lee el SNMP se borra solo si no se ve en 30 días: un puerto que el SNMP
+  MACs; una máquina virtual cuyas MACs no se han visto, el de su anfitrión. Si ningún switch la ve, el puerto del router
+  o del cortafuegos que la tiene en su tabla ARP («por su tabla ARP»:
+  [SNMP](snmp.md#lo-que-guarda-de-cada-equipo-de-red)). Lo de los equipos sin SNMP se apunta a mano o con las
+  plantillas «Puertos», «Tabla de MACs de switch» y «Enlaces» ([Importar y exportar](importar-y-exportar.md)).
+  Lo que lee el SNMP se borra solo si no se ve en 30 días: un puerto que el SNMP
   ha visto (también uno apuntado a mano o por plantilla en el que ha visto MACs), como si se borrara a mano (su enlace
   se queda sin él y sus MACs vistas, sin puerto); un enlace, solo si es de LLDP/CDP. Un puerto que el SNMP no ha visto
   nunca y un enlace apuntado a mano o por plantilla no se borran solos. Con los enlaces se dibujan el [mapa de
@@ -135,7 +138,8 @@ periférico). Un fabricante no puede tener dos modelos que solo cambian en mayú
 
 Los fabricantes y los modelos que faltan se crean de pasada, con aviso, al importar máquinas o periféricos y al dar
 de alta un equipo descubierto. Lo puede hacer «Uso diario», que no los cambia ni los borra (ver [Permisos y
-cuentas](permisos-y-cuentas.md)).
+cuentas](permisos-y-cuentas.md)). También los da de alta la lectura SNMP o la API de un cortafuegos, firmados «SNMP» o
+«API» (ver [Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo)).
 
 Al actualizar, si ya había dos fabricantes que solo cambiaban en mayúsculas o en espacios a los lados («HP» y
 «hp »), o dos modelos así del mismo fabricante, el más antiguo se queda su nombre y el otro pasa a llamarse «hp (2)»,
@@ -154,7 +158,9 @@ firmwares. Cada uno tiene:
 - **Textos que lo identifican**: lo que devuelve el descubrimiento para él (nmap, el SNMP, el hipervisor...),
   separados por comas: «Microsoft Windows 11 Pro, Win11». Se casa sin mirar mayúsculas, tildes ni signos; si no hay
   uno igual, vale el nombre o el texto más largo con el que empieza lo detectado. Lo que no casa con ninguno sale
-  «Sin clasificar»: añade ese texto al sistema que corresponda.
+  «Sin clasificar»: añade ese texto al sistema que corresponda. La lectura SNMP o la API de un cortafuegos, en
+  cambio, da de alta el de un FortiGate, un FortiWeb o un Palo Alto, uno por rama («FortiOS 7.4», «PAN-OS 11.1»,
+  firmado «SNMP» o «API»: ver [Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo)).
 
 Su icono es el logo de su marca, si se reconoce en el nombre (Windows, Debian, Ubuntu...); si no, el de su familia.
 Lo cambia la administración; los dos grupos lo ven. En la plantilla, el fabricante que no existe se crea, con aviso.

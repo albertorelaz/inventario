@@ -81,7 +81,7 @@ OTRAS = {
     'prestamos:prestamo_devolver': 'post',
     'descubrimiento:equipodescubierto_alta': 'revisa', 'descubrimiento:equipodescubierto_asociar': 'revisa',
     'descubrimiento:equipodescubierto_ignorar': 'revisa', 'descubrimiento:equipodescubierto_pendiente': 'post',
-    'descubrimiento:perfilacceso_probar': 'admin',
+    'descubrimiento:perfilacceso_probar': 'admin', 'descubrimiento:perfilacceso_clave_api': 'admin',
     'perifericos:ubicaciones_de_la_sede': 'inventario',
     'perifericos:marcar_verificados': 'post',
 }
@@ -200,6 +200,7 @@ class PermisosDeCadaPagina(ConGrupos):
                 'importacion:progreso': [1], 'importacion:revision_descargar': [1],
                 'importacion:resultado_descargar': [1],
                 'descubrimiento:perfilacceso_probar': [d.perfil.pk],
+                'descubrimiento:perfilacceso_clave_api': [d.perfil.pk],
                 **{f'descubrimiento:equipodescubierto_{a}': [self.descubierto.pk]
                    for a in ('alta', 'asociar', 'ignorar')}}
         for nombre, quien in OTRAS.items():

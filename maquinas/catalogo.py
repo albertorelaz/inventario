@@ -16,7 +16,8 @@ una MAC y las plantillas.
   de_la_tarjeta(), ese texto casado con el catálogo (el Fabricante, o el texto si no casa con ninguno).
 
 Fabricantes y Sistemas leen el catálogo entero en una consulta: para muchas filas, se crea uno y se pasa a cada
-llamada (catalogo=).
+llamada (catalogo=). Lo que se da de alta mientras se usa (la lectura SNMP, que crea lo que no está) entra con anade().
+Antes de dar de alta uno, la lectura SNMP mira también parecidos(): los que pueden ser el mismo aunque no casen.
 """
 import re
 import unicodedata
@@ -75,6 +76,15 @@ def textos_de(objeto):
     return separa(', '.join(str(t) for t in valor) if isinstance(valor, (list, tuple)) else valor)
 
 
+def _juntas(clave):
+    """'palo alto networks' -> {'palo', 'paloalto', 'paloaltonetworks'}: sus primeras palabras, juntas."""
+    salida, junto = set(), ''
+    for palabra in clave.split():
+        junto += palabra
+        salida.add(junto)
+    return salida
+
+
 class _Catalogo:
     """Los objetos de un catálogo por su nombre y sus textos ya normalizados (una consulta para todos)."""
     normaliza = staticmethod(normaliza)
@@ -88,6 +98,15 @@ class _Catalogo:
                     self.exactos.setdefault(clave, o)       # si dos se escriben igual, el más antiguo
         self.por_largo = sorted(self.exactos.items(), key=lambda par: -len(par[0]))
 
+    def anade(self, objeto):
+        """Uno recién dado de alta (la lectura SNMP: escaner/snmp/catalogo.py), sin volver a leer el catálogo: si su
+        nombre o un texto suyo ya identifica a otro, gana el otro, como al leerlo."""
+        for texto in (objeto.nombre, *textos_de(objeto)):
+            clave = self.normaliza(texto)
+            if clave:
+                self.exactos.setdefault(clave, objeto)
+        self.por_largo = sorted(self.exactos.items(), key=lambda par: -len(par[0]))
+
     def busca(self, texto, exacto=False):
         """El que se escribe igual o, sin exacto, el más largo por el que empieza el texto (palabra a palabra: «hp»
         no vale para «hpe»). None si no hay ninguno."""
@@ -99,6 +118,23 @@ class _Catalogo:
         if exacto:
             return None
         return next((o for nombre, o in self.por_largo if clave.startswith(nombre + ' ')), None)
+
+    def parecidos(self, texto):
+        """Los que pueden ser el del texto aunque busca() no lo encuentre, por su nombre o un texto suyo, palabra a
+        palabra y sin mirar los espacios: escrito con otros espacios («Forti net», «PaloAlto Networks» para «Palo Alto
+        Networks»), uno que empieza por el texto («Cisco Systems» para «Cisco», el nombre corto que da el número de
+        empresa de un equipo) o uno por el que empieza («Paloalto» para «Palo Alto Networks»); no «HPE» para «HP».
+        Para no dar de alta otro igual (la lectura SNMP: escaner/snmp/catalogo.py). Del más antiguo al más nuevo, sin
+        repetir; [] si ninguno."""
+        clave = self.normaliza(texto)
+        if not clave:
+            return []
+        suyas, junta = _juntas(clave), clave.replace(' ', '')
+        vistos = {}
+        for nombre, o in self.exactos.items():
+            if nombre.replace(' ', '') in suyas or junta in _juntas(nombre):
+                vistos.setdefault(id(o), o)
+        return sorted(vistos.values(), key=lambda o: (o.pk is None, o.pk or 0))
 
 
 class Fabricantes(_Catalogo):

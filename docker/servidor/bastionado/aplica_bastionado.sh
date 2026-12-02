@@ -135,6 +135,9 @@ genera_cortafuegos() {
       conjunto puertos_escaneo inet_service si "${escaneo[@]}"
       conjunto snmp ipv4_addr si $RANGOS_SNMP
       conjunto puertos_snmp inet_service si $PUERTOS_SNMP
+      # la API de los cortafuegos (HTTPS, solo de lecturas y de la web): vacío, a ninguno
+      conjunto api ipv4_addr si $RANGOS_API
+      conjunto puertos_api inet_service si $PUERTOS_API
       mapfile -t a < <(salidas $SALIDA_EXTRA_SERVIDOR)
       conjunto extra_servidor "ipv4_addr . inet_proto . inet_service" si "${a[@]}"
       mapfile -t a < <(salidas $SALIDA_EXTRA_WEB)
@@ -183,7 +186,7 @@ genera_guarda_l2() {
   [ "$GUARDA_L2" = no ] || tarjetas_l2
   # las redes con las que habla el servidor: todas las de bastionado.conf
   read -ra permitidas <<<"${REDES_USUARIOS:-0.0.0.0/0} $RED_ADMIN $RED_MONITORIZACION $RECOGIDA_IP $SERVIDORES_DNS \
-    $SERVIDORES_NTP $SERVIDOR_SYSLOG $SERVIDORES_CORREO $SERVIDORES_LDAP $RANGOS_ESCANEO $RANGOS_SNMP"
+    $SERVIDORES_NTP $SERVIDOR_SYSLOG $SERVIDORES_CORREO $SERVIDORES_LDAP $RANGOS_ESCANEO $RANGOS_SNMP $RANGOS_API"
   for d in $APT_DESTINOS $REGISTRO_DESTINOS; do permitidas+=("${d%:*}"); done
   for d in $SALIDA_EXTRA_SERVIDOR $SALIDA_EXTRA_WEB $ENTRADA_EXTRA; do IFS=: read -r _ d _ <<<"$d"; permitidas+=("$d"); done
   for t in "${TARJETAS_L2[@]}"; do

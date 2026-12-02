@@ -6,11 +6,12 @@ Lectura.vecinos), por escaner/snmp/aplica.aplica_lectura, que las llama en orden
 - aplica_interfaces(): los puertos leídos → los puertos de red, con sus datos [auto] (descripción, estado, velocidad,
   modo y VLANs) y su «visto por última vez».
 - aplica_tabla_macs(): la tabla de MACs → las MACs vistas (origen SNMP) y el «visto por última vez» de sus puertos.
+- aplica_tabla_arp(): la tabla ARP de un router o un cortafuegos → las MACs vistas en sus puertos (origen «Tabla ARP»).
 - aplica_vecinos(): los vecinos LLDP/CDP → los enlaces. Cada vecino se reconoce por su nombre y, si no da una
   sola máquina, por la MAC del chasis y luego por la IP de gestión; el que no se reconoce va a la cola de equipos
   descubiertos.
-- desconocidos(): las MACs que no son de ninguna máquina en un puerto donde «a la vez» se ven pocas → el aviso 'U' y
-  la cola.
+- desconocidos(): las MACs que no son de ninguna máquina en un puerto donde «a la vez» se ven pocas (en la tabla de
+  MACs) → el aviso 'U' y la cola.
 
 Cada una devuelve un Resultado: cuántas filas ha creado y cambiado, los avisos que ha dado (tipo 'L': LLDP/CDP ha
 cambiado un enlace apuntado a mano o por plantilla; tipo 'U': equipo desconocido en un puerto) y lo que va a la cola de
@@ -203,15 +204,17 @@ def _vlan(valor):
 
 def datos_del_puerto(interfaz):
     """Lo que el SNMP pone en el puerto de una Interfaz leída: {campo: valor}. La descripción es el ifAlias (cortada a
-    lo que cabe); la velocidad, en Mb/s (None si el equipo da 0: desconectado o no lo sabe). El modo y las VLANs solo
-    si el equipo los dice (si no, se queda lo que había): de acceso, su VLAN y sin permitidas; troncal, sus VLANs
-    ordenadas y sin VLAN de acceso."""
+    lo que cabe; si la Interfaz la trae a None, como la API del cortafuegos, no se toca); la velocidad, en Mb/s (None
+    si el equipo da 0: desconectado o no lo sabe). El modo y las VLANs solo si el equipo los dice (si no, se queda lo
+    que había): de acceso, su VLAN y sin permitidas; troncal, sus VLANs ordenadas y sin VLAN de acceso."""
     largo = PuertoRed._meta.get_field('descripcion').max_length
     velocidad = getattr(interfaz, 'velocidad', 0)
     estado = getattr(interfaz, 'estado', '')
-    datos = {'descripcion': ' '.join(str(getattr(interfaz, 'descripcion', '') or '').split())[:largo].strip(),
-             'estado': estado if estado in EstadoPuertoRed.values else '',
+    datos = {'estado': estado if estado in EstadoPuertoRed.values else '',
              'velocidad': velocidad if isinstance(velocidad, int) and velocidad > 0 else None}
+    descripcion = getattr(interfaz, 'descripcion', '')
+    if descripcion is not None:         # None: lo leído no la dice (la API del cortafuegos), se queda la que hay
+        datos['descripcion'] = ' '.join(str(descripcion or '').split())[:largo].strip()
     modo = getattr(interfaz, 'modo', '')
     if modo == ModoPuerto.ACCESO:
         datos.update(modo=modo, vlan_acceso=_vlan(getattr(interfaz, 'vlan_acceso', None)), vlans_permitidas=[])
@@ -221,13 +224,14 @@ def datos_del_puerto(interfaz):
     return datos
 
 
-def aplica_interfaces(switch, interfaces, ahora=None):
+def aplica_interfaces(switch, interfaces, ahora=None, autor=AUTOR, por='por SNMP'):
     """
     Los puertos leídos de un switch (interfaces = Lectura.interfaces: {ifIndex: Interfaz}, o una lista de Interfaz).
     Por cada interfaz que es un puerto de verdad (Interfaz.es_puerto): el puerto apuntado con ese nombre
     (Puertos.busca: sin mayúsculas o con el nombre corto de Cisco) o, si no está, uno nuevo. Le pone sus datos [auto]
     (datos_del_puerto) y guarda con historial solo los que cambian, firmados «SNMP» con el motivo «Leído por SNMP en
-    «<switch>»». El «visto por última vez» de todos va en bloque, fuera del historial.
+    «<switch>»» (lo leído por la API de un cortafuegos: autor «API», por «por la API»). El «visto por última vez» de
+    todos va en bloque, fuera del historial.
 
     Nunca toca «Es enlace (a mano)» ni los comentarios. Un puerto que no sale en la lectura se queda como estaba (lo
     quita la limpieza de los 30 días). Unas pocas consultas por switch, no una por puerto. Devuelve un Resultado:
@@ -238,7 +242,7 @@ def aplica_interfaces(switch, interfaces, ahora=None):
     for intento in range(2):
         try:
             with transaction.atomic():
-                return _aplica_interfaces(switch, lista, ahora)
+                return _aplica_interfaces(switch, lista, ahora, autor, por)
         except IntegrityError:
             # otro lo ha apuntado a la vez (una plantilla): se vuelve a leer lo que hay
             if intento:
@@ -246,7 +250,7 @@ def aplica_interfaces(switch, interfaces, ahora=None):
     return None     # (no se llega)
 
 
-def _aplica_interfaces(switch, interfaces, ahora):
+def _aplica_interfaces(switch, interfaces, ahora, autor, por):
     r = Resultado()
     puertos = Puertos(switch)
     largo = PuertoRed._meta.get_field('puerto').max_length
@@ -272,7 +276,7 @@ def _aplica_interfaces(switch, interfaces, ahora):
             puerto.modificado = ahora
             cambiados.append(puerto)
     if nuevos or cambiados:
-        with pghistory.context(usuario=AUTOR, motivo=f'Leído por SNMP en «{switch}»'):
+        with pghistory.context(usuario=autor, motivo=f'Leído {por} en «{switch}»'):
             PuertoRed.objects.bulk_create(nuevos)
             PuertoRed.objects.bulk_update(cambiados, [*DATOS_AUTO, 'modificado'])
     if vistos:
@@ -286,9 +290,9 @@ def _aplica_interfaces(switch, interfaces, ahora):
 def aplica_tabla_macs(switch, filas, ahora=None, interfaces=None):
     """
     La tabla de MACs leída de un switch: crea las MACs vistas que no estaban (origen SNMP) y pone al día la última vez
-    de las que ya estaban (el mismo switch, puerto, MAC y VLAN; conservan su origen) y el «visto por última vez» de los
-    puertos donde se ven. filas = Lectura.macs (cada una con mac, interfaz = ifIndex o None, vlan); interfaces =
-    Lectura.interfaces. Unas pocas consultas por switch, no una por MAC.
+    de las que ya estaban (el mismo switch, puerto, MAC y VLAN; conservan su origen, salvo la de su tabla ARP, que pasa
+    a SNMP) y el «visto por última vez» de los puertos donde se ven. filas = Lectura.macs (cada una con mac, interfaz =
+    ifIndex o None, vlan); interfaces = Lectura.interfaces. Unas pocas consultas por switch, no una por MAC.
     """
     ahora = ahora or timezone.now()
     for intento in range(2):
@@ -319,14 +323,20 @@ def _aplica_tabla_macs(switch, filas, ahora, interfaces):
     if not vistas:
         return r
 
-    ya = {(p, m, v): (pk, primera, ultima) for pk, p, m, v, primera, ultima in MacVista.objects.filter(
-        switch=switch, mac__in={m for _, m, _ in vistas}).values_list(
-        'pk', 'puerto_id', 'mac', 'vlan', 'primera_vez', 'ultima_vez')}
+    ya, de_arp = {}, []
+    for pk, p, m, v, primera, ultima, origen in MacVista.objects.filter(
+            switch=switch, mac__in={m for _, m, _ in vistas}).values_list(
+            'pk', 'puerto_id', 'mac', 'vlan', 'primera_vez', 'ultima_vez', 'origen'):
+        ya[(p, m, v)] = (pk, primera, ultima)
+        if origen == OrigenMacVista.ARP and (p, m, v) in vistas:
+            de_arp.append(pk)
     nuevas = [MacVista(switch=switch, puerto_id=p, mac=m, vlan=v, primera_vez=ahora, ultima_vez=ahora,
                        origen=OrigenMacVista.SNMP) for p, m, v in sorted(vistas, key=str) if (p, m, v) not in ya]
-    if nuevas:
+    if nuevas or de_arp:
         with pghistory.context(usuario=AUTOR, motivo=f'Tabla de MACs de «{switch}»'):
             MacVista.objects.bulk_create(nuevas)
+            # la que estaba por la tabla ARP del mismo equipo pasa a ser de su tabla de MACs, que es más precisa
+            MacVista.objects.filter(pk__in=de_arp).update(origen=OrigenMacVista.SNMP)
     viejas = [ya[k] for k in vistas if k in ya]
     # la última vez, la más reciente; la primera, la más antigua (la última no cuenta en el historial)
     r.creados = len(nuevas)
@@ -338,6 +348,103 @@ def _aplica_tabla_macs(switch, filas, ahora, interfaces):
             MacVista.objects.filter(pk__in=antes).update(primera_vez=ahora)
     PuertoRed.objects.filter(pk__in={p for p, _, _ in vistas if p}).filter(
         Q(visto_por_ultima_vez__isnull=True) | Q(visto_por_ultima_vez__lt=ahora)).update(visto_por_ultima_vez=ahora)
+    return r
+
+
+# ---------------------------------------------------------------------------------------------------- tabla ARP
+def _fisica(nombre):
+    """El nombre de la interfaz física de una subinterfaz («ethernet1/2.20» → «ethernet1/2», «Gi0/0.100» → «Gi0/0»,
+    «ae1.20» → «ae1»); '' si no lo es."""
+    base, punto, numero = str(nombre or '').strip().rpartition('.')
+    return base if punto and base and numero.isdigit() else ''
+
+
+def _cuenta_en_arp(mac):
+    """¿Una MAC de la tabla ARP que puede ser de un equipo? No las de multidifusión (ni la de difusión) ni la de todo
+    ceros (las aleatorias sí, como en la tabla de MACs)."""
+    return bool(mac) and mac != '00:00:00:00:00:00' and not int(mac[:2], 16) & 1
+
+
+def aplica_tabla_arp(router, entradas, ahora=None, interfaces=None, propias=(), autor=AUTOR):
+    """
+    La tabla ARP leída de un router, un switch de capa 3 o un cortafuegos, en las MACs vistas de sus puertos (origen
+    «Tabla ARP»): a qué puerto del cortafuegos está conectado cada equipo. entradas = Lectura.arp (cada una con ip, mac,
+    interfaz = el ifIndex de la interfaz por la que la ve y, si el equipo lo dice, puerto = el nombre de su puerto
+    físico, como la API de un PAN-OS); interfaces = Lectura.interfaces; propias = las IPs del propio equipo.
+
+    - El puerto: el que dice la entrada o, si no, el de su interfaz (Puertos.busca: el apuntado con ese nombre) o, si
+      es una subinterfaz (ethernet1/2.20, Gi0/0.100), el de su interfaz física, con la VLAN de la subinterfaz si se
+      sabe. No se crean puertos (los ha puesto ya aplica_interfaces con lo leído): lo visto en una interfaz que no es
+      un puerto ni de uno (una VLAN, un túnel) no se apunta.
+    - Las nuevas (otro router, puerto, MAC o VLAN), con su historial («SNMP» o, por la API, «API», con el motivo
+      «Tabla ARP de «<router>»»). Las que ya estaban de la tabla ARP solo cambian su última vez (sin historial). Si
+      esa MAC ya está en ese puerto y esa VLAN por la tabla de MACs (o a mano, o por plantilla), no se toca: la tabla
+      ARP no dice que el equipo responda (el router la guarda horas después de que se apague).
+    - No cuentan las direcciones del propio equipo ni las MACs de multidifusión o de todo ceros. La misma MAC con varias
+      IPs (un proxy ARP) va una vez.
+    Unas pocas consultas por equipo, no una por entrada. Devuelve un Resultado: creados = las nuevas, cambiados = las
+    puestas al día.
+    """
+    ahora = ahora or timezone.now()
+    for intento in range(2):
+        try:
+            with transaction.atomic():
+                return _aplica_tabla_arp(router, entradas, ahora, interfaces, propias, autor)
+        except IntegrityError:
+            # otro la ha apuntado a la vez (una plantilla): se vuelve a leer lo que hay
+            if intento:
+                raise
+    return None     # (no se llega)
+
+
+def _de_la_entrada(puertos, interfaces, entrada):
+    """(el PuertoRed del router de una entrada ARP o None, su VLAN o None)."""
+    i = interfaces.get(entrada.interfaz) if interfaces and entrada.interfaz is not None else None
+    vlan = None
+    if i is not None and not isinstance(i, str) and getattr(i, 'modo', '') == ModoPuerto.ACCESO:
+        vlan = _vlan(getattr(i, 'vlan_acceso', None))
+    nombre, es_puerto = _interfaz(interfaces, entrada.interfaz)
+    fisico = str(getattr(entrada, 'puerto', '') or '').strip()
+    puerto = puertos.busca(fisico) if fisico else None
+    if puerto is None and nombre:
+        fisico = nombre if es_puerto else _fisica(nombre)
+        puerto = puertos.busca(fisico) if fisico else None
+    return puerto, vlan
+
+
+def _aplica_tabla_arp(router, entradas, ahora, interfaces, propias, autor):
+    r = Resultado()
+    propias = {str(p).strip() for p in propias}
+    puertos = Puertos(router)
+    vistas = set()
+    for e in entradas:
+        if str(e.ip).strip() in propias:
+            continue
+        try:
+            mac = normaliza_mac(e.mac)
+        except (ValueError, TypeError):
+            continue
+        if not _cuenta_en_arp(mac):
+            continue
+        puerto, vlan = _de_la_entrada(puertos, interfaces, e)
+        if puerto is not None and puerto.pk is not None:
+            vistas.add((puerto.pk, mac, vlan))
+    if not vistas:
+        return r
+    ya = {(p, m, v): (pk, origen, ultima) for pk, p, m, v, origen, ultima in MacVista.objects.filter(
+        switch=router, puerto__in={p for p, _, _ in vistas}, mac__in={m for _, m, _ in vistas}).values_list(
+        'pk', 'puerto_id', 'mac', 'vlan', 'origen', 'ultima_vez')}
+    nuevas = [MacVista(switch=router, puerto_id=p, mac=m, vlan=v, primera_vez=ahora, ultima_vez=ahora,
+                       origen=OrigenMacVista.ARP) for p, m, v in sorted(vistas, key=str) if (p, m, v) not in ya]
+    if nuevas:
+        with pghistory.context(usuario=autor, motivo=f'Tabla ARP de «{router}»'):
+            MacVista.objects.bulk_create(nuevas)
+    r.creados = len(nuevas)
+    # las de la tabla ARP, su última vez (la de la tabla de MACs, a mano o de plantilla no se tocan)
+    al_dia = [pk for k, (pk, origen, ultima) in ya.items() if k in vistas and origen == OrigenMacVista.ARP
+              and ultima < ahora]
+    if al_dia:
+        r.cambiados = MacVista.objects.filter(pk__in=al_dia).update(ultima_vez=ahora)
     return r
 
 
@@ -658,12 +765,13 @@ def desconocidos(switch, ahora=None):
     from nucleo.models import Ajustes
     ahora = ahora or timezone.now()
     r = Resultado()
-    ultima = MacVista.objects.filter(switch=switch).aggregate(ultima=Max('ultima_vez'))['ultima']
+    # solo la tabla de MACs: la tabla ARP de un router ya manda lo suyo a la cola (escaner/snmp/aplica.aplica_arp)
+    ultima = MacVista.objects.de_tabla_de_macs().filter(switch=switch).aggregate(ultima=Max('ultima_vez'))['ultima']
     if ultima is None:
         return r
     ajustes = Ajustes.actuales()
-    vistas = (MacVista.objects.filter(switch=switch, puerto__isnull=False,
-                                      ultima_vez__gte=ultima - margen_a_la_vez(ajustes))
+    vistas = (MacVista.objects.de_tabla_de_macs().filter(switch=switch, puerto__isnull=False,
+                                                         ultima_vez__gte=ultima - margen_a_la_vez(ajustes))
               .filter(~PuertosRed.condicion_es_enlace('puerto__')).select_related('puerto')
               .order_by('-ultima_vez', '-pk'))
     por_puerto = defaultdict(dict)          # puerto -> {MAC: la vista más reciente}

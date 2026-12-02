@@ -36,7 +36,7 @@ from .pruebas import ConsultasFijas, PruebaWeb, inet, red
 from .rutas import FILTROS
 
 # los campos que guardan un secreto o dicen dónde está: ninguna búsqueda los mira
-SECRETOS = {'donde_clave', 'comunidad', 'clave_autenticacion', 'clave_cifrado', 'password', 'clave'}
+SECRETOS = {'donde_clave', 'comunidad', 'clave_autenticacion', 'clave_cifrado', 'clave_api', 'password', 'clave'}
 
 
 def grupo_de(respuesta, modelo, titulo=None):
@@ -324,8 +324,8 @@ class Secretos(ConDatos):
         self.assertTrue(issubclass(FILTROS[Licencia], FiltroBase))
 
     def test_ni_la_comunidad_ni_las_claves_de_un_perfil(self):
-        """La comunidad y las claves de un perfil de acceso, en claro o un trozo de lo guardado (cifrado), no las
-        encuentra ni el buscador de arriba ni «Buscar» de ninguna lista."""
+        """La comunidad y las claves de un perfil de acceso (también la de API de un cortafuegos), en claro o un trozo
+        de lo guardado (cifrado), no las encuentra ni el buscador de arriba ni «Buscar» de ninguna lista."""
         with override_settings(INVENTARIO_CLAVE_CIFRADO='clave-de-las-pruebas-del-buscador-1'):
             v2c = PerfilAcceso(nombre='Qzperfil dos', tipo='snmp_v2c')
             v2c.pon('comunidad', 'Qzcomunidad-oculta-7')
@@ -335,10 +335,14 @@ class Secretos(ConDatos):
             v3.pon('clave_autenticacion', 'Qzclave-autentica-8')
             v3.pon('clave_cifrado', 'Qzclave-privada-9')
             v3.save()
+            api = PerfilAcceso(nombre='Qzperfil api', tipo='panos', puerto=443, espera=10)
+            api.pon('clave_api', 'Qzclave-de-api-10')
+            api.save()
         self.maquina.perfil_de_acceso = v3
         self.maquina.save()
         busquedas = ['Qzcomunidad-oculta-7', 'qzcomunidadoculta7', 'qzclave-autentica', 'QZCLAVE PRIVADA',
-                     v2c.comunidad[20:36], v3.clave_autenticacion[30:46], v3.clave_cifrado[-24:-8]]
+                     'Qzclave-de-api-10', 'qzclavedeapi', v2c.comunidad[20:36], v3.clave_autenticacion[30:46],
+                     v3.clave_cifrado[-24:-8], api.clave_api[20:36]]
         for q in busquedas:
             with self.subTest(q=q):
                 self.assertEqual(self.busca(q).context['grupos'], [])

@@ -161,6 +161,42 @@ donde = "Cliente.walk"
 que = "pysnmp.hlapi.v3arch.asyncio.bulk_walk_cmd()"
 motivo = "SNMP GETBULK/WALK: solo lee tablas (interfaces, MACs, vecinos)."
 
+# --- la API XML de los cortafuegos, de solo lectura (escaner/api_panos.py): la lectura periódica (contenedor lecturas)
+#     y, en la web, «Probar» y «Obtener la clave de API». Todo lo que sale pasa por escaner/api_https.py
+
+[[punto]]
+fichero = "escaner/api_https.py"
+que = "import http.client"
+motivo = "HTTPSConnection (en _Conexion): el POST a /api/ del cortafuegos de un perfil de API, por HTTPS con su certificado comprobado antes de mandar nada. Sin proxy; el cuerpo sale de api_panos._cuerpo, que solo deja las tres órdenes «show» de lectura (o pedir la clave de API)."
+
+[[punto]]
+fichero = "escaner/api_https.py"
+que = "import socket"
+motivo = "La conexión que solo lee la huella del certificado para decirla (huella_presentada) y los errores de red (socket.gaierror)."
+
+[[punto]]
+fichero = "escaner/api_https.py"
+que = "import ssl"
+motivo = "El TLS de la API del cortafuegos (abajo): la cadena del sistema o la huella SHA-256 del perfil, TLS 1.2 como mínimo."
+
+[[punto]]
+fichero = "escaner/api_https.py"
+donde = "contexto_con_cadena"
+que = "ssl.create_default_context()"
+motivo = "Sin huella en el perfil: se comprueban la cadena y el nombre (o la IP) del cortafuegos con las autoridades del sistema."
+
+[[punto]]
+fichero = "escaner/api_https.py"
+donde = "contexto_para_la_huella"
+que = "ssl.SSLContext()"
+motivo = "Con huella en el perfil (un certificado autofirmado): la cadena no se mira porque lo que vale es la huella SHA-256, que _Conexion.connect compara después del saludo TLS y antes de mandar nada (si no es esa, cierra). También el de huella_presentada."
+
+[[punto]]
+fichero = "escaner/api_https.py"
+donde = "huella_presentada"
+que = "socket.create_connection()"
+motivo = "Cuando el certificado no se puede comprobar: solo el saludo TLS con ese cortafuegos (el mismo destino al que iba la petición) para decir su huella SHA-256 en el error, sin mandarle nada, y se cierra."
+
 # --- la web
 
 [[punto]]

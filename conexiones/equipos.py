@@ -49,8 +49,9 @@ def de_red(campo='', categorias=None):
 
 def pestanas(maquina):
     """Las pestañas de conexiones de la ficha de una máquina (Maquina.pestanas_extra): Puertos, MACs vistas (las de
-    su tabla de MACs) y Enlaces, en los equipos de red y, cada una, en las máquinas que ya tienen algo de eso. Y, en
-    las que tienen algún enlace, Cables: la vista de cables alrededor de ella (sin número, como General)."""
+    su tabla de MACs y, en un router o un cortafuegos, las de su tabla ARP) y Enlaces, en los equipos de red y, cada
+    una, en las máquinas que ya tienen algo de eso. Y, en las que tienen algún enlace, Cables: la vista de cables
+    alrededor de ella (sin número, como General)."""
     from .models import Enlace, MacVista
     de_red = es_de_red(maquina)
     enlaces = Enlace.objects.de_maquina(maquina).count()

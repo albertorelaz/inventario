@@ -33,6 +33,9 @@ urlpatterns = [
             nuevo=vistas.PerfilAccesoNuevo, editar=vistas.PerfilAccesoEditar),
     # leer un equipo con el perfil, sin guardar nada
     path(f'{PerfilAcceso.URL}/<int:pk>/probar/', vistas.PerfilAccesoProbar.as_view(), name='perfilacceso_probar'),
+    # pedir la clave de API al cortafuegos con el usuario y la contraseña de su cuenta (que no se guardan)
+    path(f'{PerfilAcceso.URL}/<int:pk>/clave-api/', vistas.PerfilAccesoClaveAPI.as_view(),
+         name='perfilacceso_clave_api'),
     # sin «Añadir»: la cola la llenan el descubrimiento y los resultados de escaneo
     *sin(rutas(EquipoDescubierto, tablas.EquipoDescubiertoTabla, filtros.EquipoDescubiertoFiltro,
                formularios.EquipoDescubiertoFormulario, ficha=vistas.EquipoDescubiertoFicha,

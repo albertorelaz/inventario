@@ -7,9 +7,9 @@ cuántas filas ha borrado):
   por última vez» y no se borran mientras el SNMP no los vea; en cuanto ve MACs en uno (snmp.aplica_tabla_macs), se
   borra como los demás. Se borran como a mano (conexiones/borrar.py): su enlace se queda sin ellos (y se une con
   otro igual) y sus MACs vistas, sin puerto;
-- las MACs vistas de origen SNMP que no se ven desde hace más de 365 días (las escritas a mano o por plantilla, nunca):
-  con la lectura periódica la tabla crece con cada equipo que cambia de puerto, y un año basta para saber dónde estuvo
-  cada uno.
+- las MACs vistas de origen SNMP o de la tabla ARP (la de un router o un cortafuegos) que no se ven desde hace más de
+  365 días (las escritas a mano o por plantilla, nunca): con la lectura periódica la tabla crece con cada equipo que
+  cambia de puerto, y un año basta para saber dónde estuvo cada uno.
 
 Primero los enlaces: uno de LLDP/CDP que ya no se ve no se une con otro al borrar sus puertos (si no, se quedaría con el
 origen del otro y no se borraría nunca).
@@ -47,9 +47,10 @@ def puertos_que_ya_no_se_ven(ahora):
 
 
 def macs_vistas_que_ya_no_se_ven(ahora):
-    """MACs vistas por SNMP que no se ven desde hace más de 365 días."""
+    """MACs vistas por SNMP (o por la tabla ARP de un router o un cortafuegos) que no se ven desde hace más de 365
+    días."""
     limite = ahora - timedelta(days=DIAS_MACS_VISTAS)
-    return _borra(MacVista.objects.filter(origen=OrigenMacVista.SNMP, ultima_vez__lt=limite),
+    return _borra(MacVista.objects.filter(origen__in=(OrigenMacVista.SNMP, OrigenMacVista.ARP), ultima_vez__lt=limite),
                   f'El SNMP no la ve desde hace más de {DIAS_MACS_VISTAS} días')
 
 

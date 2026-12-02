@@ -4046,12 +4046,38 @@ class ReglaMacVista(ReglaConPuertos):
     """La tabla de MACs de un switch sin SNMP: la Fecha es la última vez que se vio. Ya está si ese switch ya
     tiene esa MAC vista en ese puerto y esa VLAN (también sin puerto o sin VLAN): entonces se pone al día cuándo se vio
     (completa(), en los dos modos: la fila lo pide con datos['completa'] y lo dice un aviso). La Fecha no cambia celda
-    a celda en «Altas y cambios»: la última vez nunca va hacia atrás y la primera, nunca hacia delante (al_dia())."""
+    a celda en «Altas y cambios»: la última vez nunca va hacia atrás y la primera, nunca hacia delante (al_dia()).
+    Llegan con origen «Plantilla», salvo en importa_global las que su columna Origen (que solo se exporta) dice «Tabla
+    ARP»: lo visto en la tabla ARP de un router sigue siendo menos preciso que la tabla de MACs de un switch (_origen)."""
     modelo = MacVista
+    # la columna que solo se exporta (MacVista.SOLO_EXPORTACION) y que importa_global sí lee (_origen)
+    ORIGEN = 'Origen'
 
     def __init__(self, analisis, plantilla):
         super().__init__(analisis, plantilla)
         self.ahora = timezone.now()     # el momento de la importación
+        self.columna_origen = None
+
+    def prepara(self, hoja):
+        origen = v.clave(self.ORIGEN)
+        self.columna_origen = next((i for i, c in enumerate(hoja.cabeceras)
+                                    if v.clave(str(c or '').replace('*', '')) == origen), None)
+
+    def _origen(self, l):
+        """De dónde llegó: «Plantilla» o, en importa_global (y al sobrescribir), «Tabla ARP» si lo dice su columna
+        Origen. Así una MAC vista en la tabla ARP de un router o un cortafuegos sigue siéndolo tras exportar e importar
+        el Excel entero: «Conectada a» prefiere la de un switch, no cuenta como que el equipo responda, la siguiente
+        lectura la pone al día y la limpieza de los 365 días la borra si ya no se ve. Las demás (SNMP, a mano)
+        vuelven «Plantilla», como siempre."""
+        i = self.columna_origen
+        if not self.a.grande or i is None:
+            return OrigenMacVista.PLANTILLA
+        valores = l.fila.valores
+        try:
+            escrito = v.opcion(valores[i] if i < len(valores) else None, OrigenMacVista.choices)
+        except v.Invalido:
+            return OrigenMacVista.PLANTILLA
+        return OrigenMacVista.ARP if escrito == OrigenMacVista.ARP else OrigenMacVista.PLANTILLA
 
     def cuando(self, bruto):
         """Vacía, ahora; con solo el día, a las 12:00, salvo si es hoy, que es ahora (así nunca queda en el futuro y
@@ -4082,7 +4108,7 @@ class ReglaMacVista(ReglaConPuertos):
             l.r.texto += f' · {nombre_puerto}'
         objeto = MacVista(switch=switch if isinstance(switch, Maquina) else None,
                           puerto=puerto if isinstance(puerto, PuertoRed) else None, mac=mac, vlan=vlan,
-                          primera_vez=cuando, ultima_vez=cuando, origen=OrigenMacVista.PLANTILLA,
+                          primera_vez=cuando, ultima_vez=cuando, origen=self._origen(l),
                           comentarios=l('comentarios'))
         self.extras(l, objeto)
         l.r.datos = {'objeto': objeto, 'switch': switch, 'puerto': puerto}

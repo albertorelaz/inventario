@@ -162,6 +162,10 @@ class OrigenMacVista(models.TextChoices):
     A_MANO = 'a_mano', 'A mano'
     PLANTILLA = 'plantilla', 'Plantilla'
     SNMP = 'snmp', 'SNMP'
+    # la tabla ARP de un router o un cortafuegos (por SNMP o por su API): qué MAC se ve detrás de cada puerto suyo.
+    # Menos precisa que la tabla de MACs de un switch: no gana a esta en «Conectada a» (conectada.py), ni cuenta como
+    # que el equipo responda (escaner/vivas.py) o para los equipos desconocidos (snmp.desconocidos)
+    ARP = 'arp', 'Tabla ARP'
 
 
 class MacsVistas(models.QuerySet):
@@ -176,6 +180,11 @@ class MacsVistas(models.QuerySet):
         from maquinas.models import MAC
         return self.filter(mac__in=MAC.objects.filter(maquina=maquina).values('direccion'))
 
+    def de_tabla_de_macs(self):
+        """Sin las de la tabla ARP: las que dicen que el equipo está ahí y responde (la tabla de MACs de un switch, o
+        las apuntadas a mano o por plantilla)."""
+        return self.exclude(origen=OrigenMacVista.ARP)
+
 
 # la última vez vista la pone el SNMP en cada lectura: no cuenta como cambio
 @seguir('ultima_vez')
@@ -183,10 +192,12 @@ class MacVista(Base):
     """
     Lo que dice la tabla de MACs de cada switch: qué MAC se ha visto en qué switch, puerto y VLAN, desde cuándo y
     hasta cuándo. De aquí sale «Conectada a: switch, puerto» en la ficha de cada máquina, la pestaña «MACs vistas»
-    de cada switch y el aviso de equipos desconocidos.
+    de cada switch y el aviso de equipos desconocidos. También lo que dice la tabla ARP de un router o un cortafuegos
+    (origen «Tabla ARP»): en qué puerto suyo se ve cada MAC.
     """
     switch = models.ForeignKey('maquinas.Maquina', models.CASCADE, related_name='macs_vistas', verbose_name='switch',
-                               help_text='El switch (o router, punto de acceso...) cuya tabla de MACs la tiene.')
+                               help_text='El switch (o router, punto de acceso...) cuya tabla de MACs la tiene, o '
+                                         'el router o cortafuegos cuya tabla ARP la tiene.')
     # si se borra el puerto, la MAC vista se queda (sin él): borrar.py
     puerto = models.ForeignKey(PuertoRed, models.SET_NULL, null=True, blank=True, related_name='macs_vistas',
                                verbose_name='puerto',
@@ -206,7 +217,7 @@ class MacVista(Base):
     URL = 'macs-vistas'
     ICONO = 'ti-list-search'
     RELACIONADOS = ('switch__categoria', 'switch__cluster', 'puerto')
-    RELACIONADO_COMO = {'switch': 'en su tabla de MACs'}
+    RELACIONADO_COMO = {'switch': 'en su tabla de MACs o ARP'}
     # la última vez vista es la columna Fecha de su plantilla («Tabla de MACs de switch»)
     SOLO_EXPORTACION = [('Primera vez vista', 'primera_vez'), ('Origen', 'get_origen_display')]
 
