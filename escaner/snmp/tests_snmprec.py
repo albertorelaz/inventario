@@ -65,6 +65,16 @@ class Grabaciones(SimpleTestCase):
         self.assertEqual(L.texto(v['1.3.6.1.2.1.47.1.1.1.1.2.1']), 'Chasisde ejemplo')
         self.assertEqual(L.mac(v['1.3.6.1.2.1.2.2.1.6.1']), '02:aa:00:00:00:01')
 
+    def test_lo_grabado_como_lo_enseña_snmpwalk(self):
+        # los 16 primeros bytes tal cual y el resto en hexadecimal, en líneas: se vuelve a juntar
+        mapa = bytes(16) + bytes([0x01, 0x11, 0xff, 0xe0]) + bytes(12)
+        grabado = bytes(16) + b'\n01 11 FF E0 00 00 00 00 00 00 00 00 00 00 00 00 \n'
+        self.assertEqual(snmprec.valor('4x', grabado.hex()), mapa)
+        self.assertEqual(L.bits(snmprec.valor('4x', grabado.hex()), desde=1)[:3], [136, 140, 144])
+        # un texto de 16 bytes con un salto de línea detrás de verdad (sin hexadecimal), tal cual
+        self.assertEqual(snmprec.valor('4x', (b'x' * 16 + b'\n').hex()), b'x' * 16 + b'\n')
+        self.assertEqual(snmprec.valor('4x', (b'x' * 17 + b'\n00').hex()), b'x' * 17 + b'\n00')
+
     def test_un_switch_con_la_tabla_de_macs_de_una_vlan_al_lado(self):
         with tempfile.TemporaryDirectory() as carpeta:
             fuente = snmprec.fuente(switch(Path(carpeta)))

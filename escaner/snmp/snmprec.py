@@ -10,9 +10,14 @@ desconocido) se salta, como hace el cliente con lo que no existe; las líneas va
 
 La tabla de MACs de cada VLAN de los Cisco (comunidad@vlan, lectura.Lector.macs) va en otra grabación al lado, con la
 VLAN detrás de una @: la de la VLAN 20 de «sw.snmprec» es «sw@20.snmprec».
+
+Muchas grabaciones (las de LibreNMS, por ejemplo) guardan un texto de más de 16 bytes como lo enseña snmpwalk: los 16
+primeros tal cual y el resto como texto en hexadecimal («\\n00 11 FF E0 ...»). Un mapa de bits de VLANs grabado así
+saldría con unos puertos inventados (los de las letras del texto): se vuelve a juntar como lo da el equipo.
 """
 import codecs
 import ipaddress
+import re
 from pathlib import Path
 
 from .cliente import FuenteFija
@@ -21,9 +26,17 @@ ENTEROS = {'2', '65', '66', '67', '70', '71'}
 TEXTOS = {'4', '68'}
 
 
+# lo que sigue a los 16 primeros bytes cuando la grabación lo ha guardado como lo enseña snmpwalk
+VOLCADO = re.compile(rb'(?:\n(?:[0-9A-Fa-f]{2} )*(?:[0-9A-Fa-f]{2} ?)?)+\n?')
+
+
 def _bytes(valor, codificacion):
     if codificacion == 'x':
-        return bytes.fromhex(valor)
+        crudo = bytes.fromhex(valor)
+        resto = crudo[16:]
+        if resto.startswith(b'\n') and re.search(rb'[0-9A-Fa-f]{2}', resto) and VOLCADO.fullmatch(resto):
+            return crudo[:16] + bytes.fromhex(resto.decode('ascii').replace('\n', ' '))
+        return crudo
     if codificacion == 'e':
         return codecs.escape_decode(valor.encode('latin-1', errors='backslashreplace'))[0]
     return valor.encode('utf-8')
