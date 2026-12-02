@@ -2,13 +2,19 @@
 Lo que dicen por SNMP algunos fabricantes fuera de las MIBs estándar, para lo que estas dejan vacío en el sistema leído
 (lectura.Sistema): el nº de serie, la versión, la memoria y el modelo. Los Fortinet (FortiGate, en modo NAT/ruta y en
 modo transparente, y FortiWeb) muchas veces no rellenan ENTITY-MIB, o la dan sin la clase del chasis, y sin esto su
-modelo, su nº de serie y su versión salían vacíos.
+modelo, su nº de serie y su versión salían vacíos. Lo mismo los switches: los Juniper (Junos no da el chasis en
+ENTITY-MIB), los HPE/Aruba (ArubaOS-Switch y AOS-CX), los Extreme (EXOS y VOSS, y los BOSS) y los Enterasys.
 
-- FAMILIAS: una por línea de producto, por el principio de su sysObjectID, con las OIDs escalares que se le leen. Gana
-  la primera que casa: las de una línea (FortiGate, FortiWeb) antes que la del fabricante entero (Fortinet).
+- FAMILIAS: una por línea de producto, por el principio de su sysObjectID (y, si hace falta, de su descripción), con
+  las OIDs escalares que se le leen. Gana la primera que casa: las de una línea (FortiGate, FortiWeb) antes que la del
+  fabricante entero (Fortinet).
 - completa(): una sola consulta GET más, solo con las OIDs de lo que ha quedado vacío (sin recorrer ninguna tabla del
   fabricante): lo que dan las MIBs estándar siempre gana. Si el equipo no tiene esas OIDs, no cambia nada; si la
   consulta falla, queda un aviso y la lectura sigue. A un equipo de otro fabricante no se le pregunta nada más.
+- De los switches, lo que no está en una OID tal cual se saca de su descripción (sysDescr) y de lo leído con esa
+  consulta (extrae, ver _juniper(), _aruba_cx()...): el modelo y la versión de «Juniper Networks, Inc. ex3400-48t
+  Ethernet Switch, kernel JUNOS 15.1X53-D59.4», de «ExtremeXOS (X460G2-24x-10G4) version 30.7.2.1» o de «HP J9775A
+  2530-48G Switch, revision YA.16.11.0014».
 - El modelo, si ENTITY-MIB no lo da, del primero que lo diga: la OID de modelo de la familia (Palo Alto); su
   sysObjectID en la tabla de modelos registrados en la MIB del fabricante (FortiGate, FortiWeb); en los FortiWeb, el
   modelo con el que empieza su versión («FortiWeb-400E 7.0.2,build0067,...»); la descripción (sysDescr), si es solo un
@@ -22,10 +28,14 @@ modelo, su nº de serie y su versión salían vacíos.
 
 Las OIDs, comprobadas en las MIBs de cada fabricante: FORTINET-CORE-MIB (fnSysSerial), FORTINET-FORTIGATE-MIB
 (fgSysVersion, fgSysMemCapacity y los modelos de fgModel), FORTINET-FORTIWEB-MIB (fwSysVersion, fwSysMemCapacity y los
-modelos de fwModel) y PAN-COMMON-MIB (panSysSwVersion, panSysSerialNumber y panChassisType).
+modelos de fwModel), PAN-COMMON-MIB (panSysSwVersion, panSysSerialNumber y panChassisType), JUNIPER-MIB (jnxBoxDescr y
+jnxBoxSerialNo), JUNIPER-VIRTUALCHASSIS-MIB (jnxVirtualChassisMemberModel y jnxVirtualChassisMemberSWVersion del
+miembro 0), SEMI-MIB de HP (hpHttpMgSerialNumber), NETSWITCH-MIB de HP (hpSwitchOsVersion), EXTREME-SYSTEM-MIB
+(extremeSystemID) y RAPID-CITY (rcChasSerialNumber y rcSysVersion).
 """
 import re
 from dataclasses import dataclass, field
+from typing import Callable
 
 from .cliente import ErrorSNMP
 
@@ -38,6 +48,19 @@ FWB_MEMORIA = '1.3.6.1.4.1.12356.107.2.1.8.0'       # FORTINET-FORTIWEB-MIB::fwS
 PAN_VERSION = '1.3.6.1.4.1.25461.2.1.2.1.1.0'       # PAN-COMMON-MIB::panSysSwVersion
 PAN_SERIE = '1.3.6.1.4.1.25461.2.1.2.1.3.0'         # PAN-COMMON-MIB::panSysSerialNumber
 PAN_MODELO = '1.3.6.1.4.1.25461.2.1.2.2.1.0'        # PAN-COMMON-MIB::panChassisType
+JNX_CAJA = '1.3.6.1.4.1.2636.3.1.2.0'               # JUNIPER-MIB::jnxBoxDescr
+JNX_SERIE = '1.3.6.1.4.1.2636.3.1.3.0'              # JUNIPER-MIB::jnxBoxSerialNo
+JNX_VC_VERSION = '1.3.6.1.4.1.2636.3.40.1.4.1.1.1.5.0'      # ...VIRTUALCHASSIS-MIB::jnxVirtualChassisMemberSWVersion.0
+JNX_VC_MODELO = '1.3.6.1.4.1.2636.3.40.1.4.1.1.1.8.0'       # ...VIRTUALCHASSIS-MIB::jnxVirtualChassisMemberModel.0
+HR_SOFTWARE_2 = '1.3.6.1.2.1.25.6.3.1.2.2'          # HOST-RESOURCES-MIB::hrSWInstalledName.2 («JUNOS ... [18.4R4]»)
+HP_SERIE = '1.3.6.1.4.1.11.2.36.1.1.2.9.0'          # SEMI-MIB::hpHttpMgSerialNumber
+HP_VERSION = '1.3.6.1.4.1.11.2.14.11.5.1.1.3.0'     # NETSWITCH-MIB::hpSwitchOsVersion
+EXTREME_ID = '1.3.6.1.4.1.1916.1.1.1.16.0'          # EXTREME-SYSTEM-MIB::extremeSystemID («800770-00-06 1828N-40403»)
+RC_SERIE = '1.3.6.1.4.1.2272.1.4.2.0'               # RAPID-CITY::rcChasSerialNumber
+RC_VERSION = '1.3.6.1.4.1.2272.1.1.7.0'             # RAPID-CITY::rcSysVersion («8.0.5.0 build on Thu May 23...»)
+# ENTITY-MIB del chasis de un AOS-CX, por si no dice su clase: el índice 1 o, en un VSF, el 101001 (el miembro 1)
+ENT_AOS_CX = {campo: tuple(f'1.3.6.1.2.1.47.1.1.1.1.{columna}.{i}' for i in (1, 101001))
+              for campo, columna in (('serie', 11), ('version', 10), ('modelo', 13))}
 
 
 def _tabla(texto):
@@ -101,21 +124,133 @@ class Familia:
     nombre: str                     # la línea de producto (FortiGate) o el fabricante (Fortinet)
     fabricante: str                 # el que se pone si no lo dice nadie (y el que decide los nombres del modelo)
     objetos: tuple                  # su sysObjectID es uno de estos o va debajo
-    serie: str = ''                 # las OIDs escalares (con su .0) que se le leen si hace falta
-    version: str = ''
+    serie: str | tuple = ''         # las OIDs escalares (con su .0) que se le leen si hace falta (de varias, la
+    version: str | tuple = ''       # primera que diga algo)
     memoria: str = ''
     kb_por: int = 1                 # la memoria leída por esto es la memoria en KB (1024 si la da en MB)
-    modelo: str = ''                # una OID con el modelo, en texto
+    modelo: str | tuple = ''        # una OID con el modelo, en texto
     sistema: str = ''               # el nombre del sistema operativo, para casar «FortiOS 7.2.5» con el catálogo
     registro: str = ''              # el sysObjectID de cada modelo: registro + su número en `modelos`
     modelos: dict = field(default_factory=dict)
     modelo_en_la_version: bool = False      # la versión empieza por el modelo («FortiWeb-400E 7.0.2,build0067»)
+    descripcion: re.Pattern | None = None   # si la hay, su sysDescr también tiene que casar (EXOS y VOSS: 1916)
+    pide: tuple = ()                # otras OIDs que le hacen falta a `extrae` si falta el modelo o la versión
+    # lo que se saca de su descripción y de lo leído: extrae(sistema, leido) -> {'modelo', 'version', 'num_serie'}
+    extrae: Callable | None = None
 
-    def es_suya(self, objeto):
-        return any(objeto == o or objeto.startswith(f'{o}.') for o in self.objetos)
+    def es_suya(self, objeto, descripcion=''):
+        return (any(objeto == o or objeto.startswith(f'{o}.') for o in self.objetos)
+                and (self.descripcion is None or bool(self.descripcion.search(descripcion or ''))))
+
+
+def _oids(valor):
+    """Las OIDs de un campo de la Familia: una o varias."""
+    return (valor,) if isinstance(valor, str) else tuple(valor)
+
+
+def _primero(leido, oids):
+    """El primer valor que diga algo de esas OIDs, en texto ('' si ninguno)."""
+    return next((_texto(leido.get(o)) for o in _oids(oids) if _texto(leido.get(o))), '')
+
+
+# ---------------------------------------------------------------------------------------------------- switches
+# El modelo y la versión de cada fabricante, de su descripción y de lo leído. sysDescr es lo primero que se cambia en
+# un equipo (hay quien le pone su nombre): si no tiene la forma de la del fabricante, no cuenta.
+JUNOS_DESCRIPCION = re.compile(r'^Juniper Networks, Inc\. (\S+) .*\bkernel JUNOS ([^, ]+)')
+JUNOS_VERSION = re.compile(r'^\d+\.\d+[A-Z][\w.-]*$')       # 18.4R4, 15.1X53-D55.5, 22.2R3-S1.3-EVO
+JUNIPER_MODELO = re.compile(r'^(?:node\d+\s+)?Juniper ([A-Za-z]+\d\S*)')       # «Juniper EX3400-48T Switch»
+MODELO_SUELTO = re.compile(r'^[A-Za-z]+\d[\w+-]*$')                            # «QFX5130-32CD»
+
+
+def _juniper(sistema, leido):
+    """Modelo: el que va entre corchetes («JNP10003 [MX10003]»), el de sysDescr («ex3400-48t»), el del miembro 0 de un
+    Virtual Chassis o el de jnxBoxDescr («Juniper EX3400-48T Switch»; no «Juniper Virtual Chassis Switch»), en
+    mayúsculas. Versión: la del miembro 0 (también la dan los que van solos), la de sysDescr («kernel JUNOS 18.4R4,»)
+    o la de hrSWInstalledName.2 («JUNOS Software Release [12.1X46-D86]»)."""
+    caja, descripcion = _texto(leido.get(JNX_CAJA)), sistema.descripcion
+    junos = JUNOS_DESCRIPCION.match(descripcion)
+    corchetes = re.search(r'\[([^\]]+)\]', f'{caja} {descripcion}')
+    de_la_caja, de_la_descripcion = JUNIPER_MODELO.match(caja), JUNIPER_MODELO.match(descripcion)
+    modelos = (corchetes[1] if corchetes else '', junos[1] if junos else '', _texto(leido.get(JNX_VC_MODELO)),
+               de_la_caja[1] if de_la_caja else caja if MODELO_SUELTO.match(caja) else '',
+               de_la_descripcion[1] if de_la_descripcion else '')
+    software = re.search(r'\[([^\]]+)\]', _texto(leido.get(HR_SOFTWARE_2)))
+    versiones = (_texto(leido.get(JNX_VC_VERSION)), junos[2] if junos else '', software[1] if software else '')
+    return {'modelo': next((m for m in modelos if m), '').upper(),
+            'version': next((v for v in versiones if JUNOS_VERSION.match(v)), '')}
+
+
+# «Aruba JL635A 8325 GL.10.04.2000», «HPE ANW JL658A 6300M 24SFP+ 4SFP56 Swch FL.10.16.1006»
+AOS_CX_DESCRIPCION = re.compile(r'^(?:Aruba|HPE ANW|HPE Aruba Networking) ([A-Z0-9]+) .*?([A-Za-z]+\.\d+\.\d+\.\d+)$')
+AOS_CX_VERSION = re.compile(r'^(?:[A-Z]{2}|Virtual)\.\d+\.\d+\.\d+$')
+
+
+def _aruba_cx(sistema, leido):
+    """El part number («JL635A», como lo da ENTITY-MIB) y la versión («GL.10.04.2000») de sysDescr; la versión
+    también sola (los 10.10 dan solo «PL.10.10.0002»)."""
+    encaja = AOS_CX_DESCRIPCION.match(sistema.descripcion)
+    if encaja:
+        return {'modelo': encaja[1], 'version': encaja[2]}
+    return {'version': sistema.descripcion if AOS_CX_VERSION.match(sistema.descripcion) else ''}
+
+
+# «HP J9775A 2530-48G Switch, revision YA.16.11.0014, ROM ...», «HP 1820-8G Switch J9979A, PT.01.14, Linux ...»
+HP_NUMERO = re.compile(r'\b(J\d{4}[A-Z]|JL\d{3}[A-Z]|R\d[A-Z0-9]{3}[A-Z])\b')
+HP_REVISION = re.compile(r'(?:\brevision |, )([A-Z]{1,2}\.\d+\.\d+(?:\.\d+)?)\b')
+
+
+def _procurve(sistema, leido):
+    """El part number (J9775A, como lo da ENTITY-MIB) y la versión (revision YA.16.11.0014) de sysDescr."""
+    numero, revision = HP_NUMERO.search(sistema.descripcion), HP_REVISION.search(sistema.descripcion)
+    return {'modelo': numero[1] if numero else '', 'version': revision[1] if revision else ''}
+
+
+EXOS_DESCRIPCION = re.compile(r'^ExtremeXOS (?:\(([^)]+)\) )?version (\S+)')
+
+
+def _exos(sistema, leido):
+    """Modelo y versión de «ExtremeXOS (X460G2-24x-10G4) version 30.7.2.1 ...» (la versión que corre: la de
+    extremePrimarySoftwareRev es la de la imagen principal) y el nº de serie, lo último de extremeSystemID
+    («800770-00-06 1828N-40403»: su part number y su nº de serie). Un «Stack» no es un modelo."""
+    encaja = EXOS_DESCRIPCION.match(sistema.descripcion)
+    identificador = _texto(leido.get(EXTREME_ID)).split()
+    modelo = encaja[1] if encaja and encaja[1] and encaja[1] != 'Stack' else ''
+    return {'modelo': modelo, 'version': encaja[2] if encaja else '',
+            'num_serie': identificador[-1] if len(identificador) > 1 else ''}
+
+
+# «VSP-8404C (6.1.2.1)», «7520-48Y-8C-FabricEngine (9.0.4.0)», «VSP-4850GTS-PWR  (5.1.1.0)  HW Base: VSP 4850»
+VOSS_DESCRIPCION = re.compile(r'^([A-Za-z0-9][\w+-]*)\s+\((\d+\.\d+\.\d+\.\d+\w*)\)')
+
+
+def _voss(sistema, leido):
+    """Modelo y versión de sysDescr; la versión, mejor de rcSysVersion («8.0.5.0 build on ...»: hasta el espacio)."""
+    encaja = VOSS_DESCRIPCION.match(sistema.descripcion)
+    rc = _texto(leido.get(RC_VERSION)).split(' ', 1)[0]
+    return {'modelo': encaja[1] if encaja else '', 'version': rc or (encaja[2] if encaja else '')}
+
+
+# «Ethernet Routing Switch 4950GTS-PWR+     HW:02       FW:7.5.0.2   SW:v7.6.1.033 BN:33 (c) Extreme Networks»
+BOSS_DESCRIPCION = re.compile(r'^(?:Ethernet Routing Switch|ERS|Virtual Services Platform) (\S+)')
+
+
+def _boss(sistema, leido):
+    """Modelo (4950GTS-PWR+, como ENTITY-MIB) y versión (v7.6.1.033, también) de sysDescr."""
+    encaja, version = BOSS_DESCRIPCION.match(sistema.descripcion), re.search(r'\bSW:(\S+)', sistema.descripcion)
+    return {'modelo': encaja[1] if encaja else '', 'version': version[1] if version else ''}
+
+
+ENTERASYS_DESCRIPCION = re.compile(r'^(?:Enterasys|Extreme) Networks,? Inc\.? (\S+) Rev (\S+)')
+
+
+def _enterasys(sistema, leido):
+    """Modelo y versión de «Enterasys Networks, Inc. G3G124-24P Rev 06.03.08.0012» (o «Extreme Networks, Inc.»)."""
+    encaja = ENTERASYS_DESCRIPCION.match(sistema.descripcion)
+    return {'modelo': encaja[1], 'version': encaja[2]} if encaja else {}
 
 
 FORTINET, PALO_ALTO = 'Fortinet', 'Palo Alto Networks'
+JUNIPER, HP, ARUBA, EXTREME = 'Juniper', 'HP', 'Aruba', 'Extreme Networks'
 FAMILIAS = (
     # .101: FORTINET-FORTIGATE-MIB; .15: el de algunos FortiGate con un FortiOS de hace años (fnBridge)
     Familia('FortiGate', FORTINET, ('1.3.6.1.4.1.12356.101', '1.3.6.1.4.1.12356.15'), serie=FN_SERIE,
@@ -128,13 +263,28 @@ FAMILIAS = (
     Familia('Fortinet', FORTINET, ('1.3.6.1.4.1.12356',), serie=FN_SERIE),
     Familia('Palo Alto', PALO_ALTO, ('1.3.6.1.4.1.25461',), serie=PAN_SERIE, version=PAN_VERSION, modelo=PAN_MODELO,
             sistema='PAN-OS'),
+    # los switches: Junos no da el chasis en ENTITY-MIB, y los demás, no siempre
+    Familia('Juniper', JUNIPER, ('1.3.6.1.4.1.2636',), serie=JNX_SERIE, sistema='Junos',
+            pide=(JNX_CAJA, JNX_VC_MODELO, JNX_VC_VERSION, HR_SOFTWARE_2), extrae=_juniper),
+    Familia('AOS-CX', ARUBA, ('1.3.6.1.4.1.47196',), serie=ENT_AOS_CX['serie'], version=ENT_AOS_CX['version'],
+            modelo=ENT_AOS_CX['modelo'], sistema='AOS-CX', extrae=_aruba_cx),
+    # hpEtherSwitch (.11) y los ProCurve apilados (.8, «HP Stack»)
+    Familia('ArubaOS-Switch', HP, ('1.3.6.1.4.1.11.2.3.7.11', '1.3.6.1.4.1.11.2.3.7.8'), serie=HP_SERIE,
+            version=HP_VERSION, sistema='ArubaOS-Switch', extrae=_procurve),
+    Familia('EXOS', EXTREME, ('1.3.6.1.4.1.1916',), descripcion=re.compile(r'^ExtremeXOS\b'), sistema='EXOS',
+            pide=(EXTREME_ID,), extrae=_exos),
+    # los VOSS: los de Avaya (2272) y los de Extreme (1916, los que no son EXOS)
+    Familia('VOSS', EXTREME, ('1.3.6.1.4.1.2272', '1.3.6.1.4.1.1916'), serie=RC_SERIE, sistema='VOSS',
+            pide=(RC_VERSION,), extrae=_voss),
+    Familia('BOSS', EXTREME, ('1.3.6.1.4.1.45',), sistema='BOSS', extrae=_boss),
+    Familia('Enterasys', EXTREME, ('1.3.6.1.4.1.5624',), extrae=_enterasys),
 )
 
 
-def familia_de(objeto):
-    """La Familia de un sysObjectID (None si no es de ninguna)."""
+def familia_de(objeto, descripcion=''):
+    """La Familia de un sysObjectID y su sysDescr (None si no es de ninguna)."""
     objeto = (objeto or '').strip().lstrip('.')
-    return next((f for f in FAMILIAS if f.es_suya(objeto)), None)
+    return next((f for f in FAMILIAS if f.es_suya(objeto, descripcion)), None)
 
 
 # ---------------------------------------------------------------------------------------------------- textos
@@ -225,8 +375,8 @@ def modelo_de_la_serie(serie):
 
 def _modelo(familia, sistema, leido):
     """El modelo de un equipo que no lo da por ENTITY-MIB: el primero que lo diga (ver arriba). '' si nadie."""
-    if familia.modelo and _texto(leido.get(familia.modelo)):
-        return _texto(leido.get(familia.modelo))
+    if familia.modelo and _primero(leido, familia.modelo):
+        return _primero(leido, familia.modelo)
     objeto = sistema.objeto.strip().lstrip('.')
     if familia.registro and objeto.startswith(familia.registro):
         numero = objeto[len(familia.registro):]
@@ -235,7 +385,7 @@ def _modelo(familia, sistema, leido):
     if familia.fabricante != FORTINET:
         return ''
     if familia.modelo_en_la_version:
-        primero = _texto(leido.get(familia.version)).split(' ', 1)[0]
+        primero = _primero(leido, familia.version).split(' ', 1)[0]
         if modelo_fortinet(primero):
             return modelo_fortinet(primero)
     # la descripción, solo si es un modelo (si no, sería el nombre o el nº de serie que se le ha escrito al equipo)
@@ -250,20 +400,22 @@ def pedidos(familia, sistema):
     """Las OIDs que hacen falta para lo que está vacío (ninguna si no falta nada)."""
     oids = []
     if not sistema.num_serie:
-        oids.append(familia.serie)
+        oids += _oids(familia.serie)
     if not sistema.version or (not sistema.modelo and familia.modelo_en_la_version):
-        oids.append(familia.version)
+        oids += _oids(familia.version)
     if not sistema.memoria_kb:
-        oids.append(familia.memoria)
+        oids += _oids(familia.memoria)
     if not sistema.modelo:
-        oids.append(familia.modelo)
+        oids += _oids(familia.modelo)
+    if not (sistema.num_serie and sistema.version and sistema.modelo):
+        oids += familia.pide
     return list(dict.fromkeys(o for o in oids if o))
 
 
 async def completa(fuente, sistema, avisos):
     """Lo que las MIBs estándar han dejado vacío en `sistema` (lectura.Sistema), con lo propio de su fabricante: una
     consulta GET más como mucho, y ninguna si no es de una FAMILIA o no le falta nada. Los fallos, a `avisos`."""
-    familia = familia_de(sistema.objeto)
+    familia = familia_de(sistema.objeto, sistema.descripcion)
     if familia is None:
         return
     leido = {}
@@ -275,14 +427,18 @@ async def completa(fuente, sistema, avisos):
             avisos.append(f'No se han podido leer los datos propios de {familia.nombre} (nº de serie, versión, modelo '
                           f'y memoria): {e}.')
     if not sistema.num_serie and familia.serie:
-        sistema.num_serie = _texto(leido.get(familia.serie))
+        sistema.num_serie = _primero(leido, familia.serie)
     if not sistema.version and familia.version:
-        sistema.version = limpia_version(leido.get(familia.version), familia)
+        sistema.version = limpia_version(_primero(leido, familia.version), familia)
     memoria = leido.get(familia.memoria) if familia.memoria else None
     if not sistema.memoria_kb and isinstance(memoria, int) and memoria > 0:
         sistema.memoria_kb = memoria * familia.kb_por
     if not sistema.modelo:
         sistema.modelo = _modelo(familia, sistema, leido)
+    if familia.extrae is not None and not (sistema.num_serie and sistema.version and sistema.modelo):
+        for campo, valor in familia.extrae(sistema, leido).items():
+            if not getattr(sistema, campo) and valor:
+                setattr(sistema, campo, _texto(valor))
     sistema.fabricante = sistema.fabricante or familia.fabricante
 
 
@@ -290,7 +446,7 @@ async def completa(fuente, sistema, avisos):
 def otros_nombres(sistema):
     """Los otros nombres del modelo leído, para casarlo con el catálogo (aplica.modelo_de): de un Fortinet, «FortiGate
     200F», «FG-200F» y «FGT-200F» para cualquiera de ellos o «FGT_200F». [] si no es de una FAMILIA de Fortinet."""
-    familia = familia_de(sistema.objeto)
+    familia = familia_de(sistema.objeto, sistema.descripcion)
     if familia is None or familia.fabricante != FORTINET:
         return []
     partes = linea_y_codigo(sistema.modelo)
@@ -302,9 +458,11 @@ def otros_nombres(sistema):
 
 def textos_del_sistema(sistema):
     """El sistema operativo con su versión, para casarlo con el catálogo (aplica.sistema_de): «FortiOS 7.2.5 build1517»,
-    «PAN-OS 10.2.4». [] si no es de una FAMILIA con sistema o no se sabe su versión."""
-    familia = familia_de(sistema.objeto)
+    «PAN-OS 10.2.4», «Junos 18.4R4». La de los HPE/Aruba, también sin la letra de su plataforma delante: «AOS-CX
+    GL.10.04.2000» y «AOS-CX 10.04.2000». [] si no es de una FAMILIA con sistema o no se sabe su versión."""
+    familia = familia_de(sistema.objeto, sistema.descripcion)
     version = limpia_version(sistema.version, familia) if familia is not None else ''
     if familia is None or not familia.sistema or not version:
         return []
-    return [f'{familia.sistema} {version}']
+    sin_plataforma = re.match(r'^(?:[A-Z]{1,2}|Virtual)\.(\d+\.\d+.*)$', version)
+    return [f'{familia.sistema} {version}', *([f'{familia.sistema} {sin_plataforma[1]}'] if sin_plataforma else [])]

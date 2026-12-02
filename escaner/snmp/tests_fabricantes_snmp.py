@@ -167,14 +167,18 @@ class Fortinet(SimpleTestCase):
 
 
 class OtrosFabricantes(SimpleTestCase):
-    def test_uno_sin_familia_no_pregunta_nada_mas(self):
+    def test_si_no_le_falta_nada_o_no_es_de_una_familia_no_pregunta_nada_mas(self):
+        # un ArubaOS-Switch que lo da todo por ENTITY-MIB (la memoria no la piden los switches)
         fuente = Contada({})
         fuente.datos = switch_qbridge().datos
         s, _ = sistema(fuente)
         self.assertEqual(datos(s), ('HP', 'EJ-2400', 'SN-EJ-0001', '16.10', 0))
         self.assertEqual(len(fuente.gets), 1)
-        s, _ = sistema(equipo('1.3.6.1.4.1.8072.3.2.10'))
+        # uno de un fabricante sin familia
+        fuente = equipo('1.3.6.1.4.1.8072.3.2.10')
+        s, _ = sistema(fuente)
         self.assertEqual(datos(s), ('Net-SNMP', '', '', '', 0))
+        self.assertEqual(len(fuente.gets), 1)
 
     def test_un_palo_alto(self):
         propio = {F.PAN_SERIE: b'012345678901', F.PAN_VERSION: b'10.2.4-h4', F.PAN_MODELO: b'PA-3220'}
