@@ -10,8 +10,10 @@ una MAC y las plantillas.
 - Sistema operativo: con exacto (las plantillas), el que se llama así o tiene ese texto, sin mayúsculas, tildes ni
   signos; sin exacto (el descubrimiento), además, el más largo por el que empieza lo detectado, palabra a palabra
   («Windows 10 Pro» para «Microsoft Windows 10 Pro 22H2» si tiene el texto «Microsoft Windows 10 Pro»). Aquí no se
-  quita la forma jurídica, y los puntos separan («Debian 12.5» no es «Debian 125»). Si no casa con ninguno, None: el
-  descubrimiento lo enseña como «Sin clasificar».
+  quita la forma jurídica, y los puntos separan («Debian 12.5» no es «Debian 125»), así que cada número de una versión
+  cuenta entero: «FortiOS 7.4.1» no es el principio de «FortiOS 7.4.12». Si no casa con ninguno, None: el
+  descubrimiento lo enseña como «Sin clasificar». Los Fortinet y Palo Alto leídos por SNMP o por la API no pasan por
+  aquí: van con su versión exacta (escaner/snmp/catalogo.py).
 - La MAC: el fabricante de la tarjeta según sus primeros dígitos (la lista de arp-scan del escáner), como texto; y
   de_la_tarjeta(), ese texto casado con el catálogo (el Fabricante, o el texto si no casa con ninguno).
 

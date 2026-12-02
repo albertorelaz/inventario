@@ -158,9 +158,16 @@ firmwares. Cada uno tiene:
 - **Textos que lo identifican**: lo que devuelve el descubrimiento para él (nmap, el SNMP, el hipervisor...),
   separados por comas: «Microsoft Windows 11 Pro, Win11». Se casa sin mirar mayúsculas, tildes ni signos; si no hay
   uno igual, vale el nombre o el texto más largo con el que empieza lo detectado. Lo que no casa con ninguno sale
-  «Sin clasificar»: añade ese texto al sistema que corresponda. La lectura SNMP o la API de un cortafuegos, en
-  cambio, da de alta el de un FortiGate, un FortiWeb o un Palo Alto, uno por rama («FortiOS 7.4», «PAN-OS 11.1»,
-  firmado «SNMP» o «API»: ver [Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo)).
+  «Sin clasificar»: añade ese texto al sistema que corresponda. Se casa palabra a palabra, también cada número de una
+  versión: «FortiOS 7.4.1» no vale para «FortiOS 7.4.12».
+
+Los FortiGate, FortiWeb y Palo Alto que lee la lectura SNMP o la API de un cortafuegos van con el de su **versión
+exacta**, sin el build («FortiOS 7.4.11», «PAN-OS 10.2.4-h3»: un hotfix de PAN-OS es otra versión), escrito como sea
+(«FortiOS v7.4.11», «Fortinet FortiOS 7.4.11», «PANOS 10.2.4»), y si no está se da de alta, firmado «SNMP» o «API»,
+con la versión exacta y el **fin de soporte de su rama** («FortiOS 7.4»), si la rama está en el catálogo. La máquina
+nunca va con la rama: una entrada como «FortiOS 7.4» sirve para guardar el fin de soporte de todas sus versiones, que
+cada versión nueva copia al darse de alta, y la columna «Sistema operativo» de la lista de máquinas dice la versión
+exacta de cada equipo. Ver [Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo).
 
 Su icono es el logo de su marca, si se reconoce en el nombre (Windows, Debian, Ubuntu...); si no, el de su familia.
 Lo cambia la administración; los dos grupos lo ven. En la plantilla, el fabricante que no existe se crea, con aviso.

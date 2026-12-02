@@ -128,7 +128,8 @@ unos pocos valores, sin recorrer ninguna tabla). Lo que dan las MIBs estándar, 
 
 **La versión**, limpia: `v7.2.5,build1517,230606 (GA.F)` es `7.2.5 build1517` (sin la fecha ni la rama). La que da
 ENTITY-MIB (muchos FortiGate físicos) se enseña tal cual, `FortiGate-60F v7.4.13,build2933,260929 (GA.M)`; para el
-catálogo cuenta también limpia, con «FortiOS» delante (`FortiOS 7.4.13 build2933`).
+catálogo cuenta también limpia, con «FortiOS» delante y sin el build: la máquina va con «FortiOS 7.4.13», su versión
+exacta ([Lo que no está en el catálogo](#lo-que-no-está-en-el-catálogo)).
 
 **El modelo**, si ENTITY-MIB no lo da, del primero que lo diga:
 
@@ -146,16 +147,17 @@ catálogo cuenta también limpia, con «FortiOS» delante (`FortiOS 7.4.13 build
 **Con los catálogos**, como los demás ([Los datos de la máquina](#los-datos-de-la-máquina)): el fabricante es Fortinet
 (por el número de empresa de su sysObjectID), y el modelo casa con el del catálogo de Fortinet que se llame, o tenga de
 part number, cualquiera de sus nombres: «FortiGate 200F», «FG-200F», «FGT-200F» o el «FGT_200F» de ENTITY-MIB. El
-sistema operativo casa también con «FortiOS» delante de la versión: «FortiOS 7.2.5 build1517» casa con un «FortiOS 7.2»
-del catálogo. Si no están, se dan de alta («Fortinet», «FortiOS 7.2», «FortiGate 200F»: [Lo que no está en el
+sistema operativo es el de su **versión exacta**, sin el build: `7.2.5 build1517` va con el «FortiOS 7.2.5» del
+catálogo (escrito como sea: «FortiOS v7.2.5», «FortiOS 7.2.5 build1517»...), nunca con el «FortiOS 7.2» de su rama. Si
+no están, se dan de alta («Fortinet», «FortiOS 7.2.5», «FortiGate 200F»: [Lo que no está en el
 catálogo](#lo-que-no-está-en-el-catálogo)). La memoria de un FortiGate sale en **Probar** y en `manage.py snmp`, pero
 no cambia su máquina: es un equipo de red.
 
 De los demás Fortinet (FortiSwitch, FortiAP...) se lee su nº de serie (fnSysSerial). De los Palo Alto, que ya los dan
 por ENTITY-MIB, solo si no: panSysSerialNumber, panSysSwVersion (tal cual, `10.2.4-h4`) y panChassisType
-(PAN-COMMON-MIB), y «PAN-OS» delante de la versión para el catálogo. Su tabla ARP no la publican por SNMP: para ella
-está la lectura por su API ([La API de los cortafuegos](cortafuegos.md)), aparte de esta; lo que lee de su sistema casa
-con los catálogos igual (sin sysObjectID, por su fabricante).
+(PAN-COMMON-MIB), y «PAN-OS» delante de la versión para el catálogo, con su hotfix («PAN-OS 10.2.4-h4»). Su tabla
+ARP no la publican por SNMP: para ella está la lectura por su API ([La API de los cortafuegos](cortafuegos.md)), aparte
+de esta; lo que lee de su sistema casa con los catálogos igual (sin sysObjectID, por su fabricante).
 
 ## Lo que guarda de cada equipo de red
 
@@ -283,7 +285,7 @@ que es: si no, no cambia lo que hay.
 
 | Dato | De dónde sale | Cuándo se pone |
 |---|---|---|
-| Sistema operativo | La descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB o la del fabricante), sola, detrás del fabricante o, en los Fortinet y Palo Alto, detrás de su sistema («FortiOS 7.2.5 build1517») | Si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento; si no, el de su rama, dado de alta (abajo) |
+| Sistema operativo | En los Fortinet y Palo Alto, su sistema y su versión exacta («FortiOS 7.4.11», «PAN-OS 10.2.4-h3»). En los demás, la descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB), sola o detrás del fabricante | En los Fortinet y Palo Alto, el de esa versión, escrita como sea («FortiOS v7.4.11»), por su nombre o sus «Textos que lo identifican»; si no está, dado de alta (abajo). En los demás, si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento |
 | Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F); si no, dado de alta (abajo) |
 | Nº de serie | El del chasis (ENTITY-MIB) o, si no lo da, el de la MIB del fabricante (Fortinet, Palo Alto) | Si sirve: no los de relleno («To be filled by O.E.M.», «0000000») ni los de menos de 4 letras o cifras |
 | Memoria | hrMemorySize (HOST-RESOURCES-MIB) o, si no la da, la de la MIB del fabricante, en MB | Solo en las que no son equipos de red (los servidores) |
@@ -300,16 +302,28 @@ siguiente lectura lo vuelve a poner. Las máquinas excluidas del descubrimiento 
 identifican» y los part numbers) ni con algo que es lo mismo escrito de otra forma, se da de alta en él y la máquina
 queda enlazada, en vez de quedarse vacía:
 
-- **El sistema operativo**, uno por rama (la versión mayor y la menor, la que lleva el fin de soporte), de familia
-  Firmware, con su fabricante y la rama como versión: `FortiOS 7.4.11 build2878` da de alta «FortiOS 7.4»;
-  `PAN-OS 11.1.3-h1`, «PAN-OS 11.1». Solo de los que se sabe cuál es (los FortiGate, FortiWeb y Palo Alto, por SNMP o
-  por la API): de los demás solo se sabe la descripción (sysDescr), un texto libre. La versión exacta no se guarda en
-  la máquina (no tiene un campo para ella): sale en **Probar** y en `manage.py snmp`. Una lectura con otra rama
-  enlaza la máquina con la suya (dada de alta si hace falta); otra versión de la misma rama no cambia nada. Antes de
-  darla de alta se busca la misma rama escrita de otra forma: «FortiOS v7.2», «FortiOS 7.2.x», «Forti OS 7.2»,
-  «Fortinet FortiOS 7.2», «PANOS 10.2» o «Palo Alto PAN-OS 10.2» son «FortiOS 7.2» y «PAN-OS 10.2» (si hay varias, la
-  más antigua); una versión exacta («FortiOS 7.2.3») no es la rama. Una versión de relleno («0.0.0», «255.255.255»)
-  no da de alta nada.
+- **El sistema operativo**, el de su **versión exacta**, de los que se sabe cuál es (los FortiGate, FortiWeb y Palo
+  Alto, por SNMP o por la API): `FortiOS 7.4.11 build2878` va con «FortiOS 7.4.11» (el build no cuenta: en Fortinet
+  cada versión tiene el suyo); `PAN-OS 10.2.4-h3`, con «PAN-OS 10.2.4-h3» (un hotfix es otra versión: se publica y se
+  instala aparte, así que «PAN-OS 10.2.4» no vale para él, ni al revés). Se busca en el catálogo esa versión escrita
+  como sea, en el nombre o en los «Textos que lo identifican»: «FortiOS v7.4.11», «FortiOS 7.4.11 build2878», «Forti
+  OS 7.4.11», «Fortinet FortiOS 7.4.11», «PANOS 10.2.4», «PAN-OS 10.2.4 h3» (si hay varios, el más antiguo). Las
+  versiones se comparan enteras: «FortiOS 7.4.1» nunca es la 7.4.12. Si no está, se da de alta, de familia Firmware,
+  con su fabricante, la versión exacta como versión y, si su **rama** está en el catálogo («FortiOS 7.4», «FortiOS
+  7.4.x», «PANOS 10.2»...), el **fin de soporte de la rama** (y su fabricante, si lo tiene): la orden lo dice («el
+  sistema operativo «FortiOS 7.4.11» (con el fin de soporte de «FortiOS 7.4», 31/03/2028)»). Ponle el fin de soporte a
+  la rama y cada versión nueva lo hereda al darse de alta; el de una versión ya dada de alta se cambia en ella.
+
+  La máquina **nunca va con la rama**: aunque esté en el catálogo (también con la versión en sus textos), o la máquina
+  la tuviera de antes, la siguiente lectura la pasa a la de su versión exacta. Una lectura con otra versión, también
+  de la misma rama (al actualizar el firmware), la pasa a la suya, dada de alta si hace falta. Así la columna
+  «Sistema operativo» de la lista de máquinas, su ficha y el Excel dicen la versión que lleva cada equipo.
+
+  Si lo leído no dice la versión entera (solo `7.4`), como antes: la rama, «FortiOS 7.4», escrita como sea («FortiOS
+  v7.4», «FortiOS 7.4.x», «Palo Alto PAN-OS 10.2»...) o dada de alta con «7.4» como versión. Una versión de relleno
+  («0.0.0», «255.255.255») no da de alta nada. De los demás equipos (switches, servidores...) solo se sabe la
+  descripción (sysDescr), un texto libre: van con el del catálogo que casa con ella, como en el descubrimiento (el más
+  largo por el que empieza, palabra a palabra: un «NimboOS 4» vale para `NimboOS 4.2.1`), y no se da de alta ninguno.
 - **El modelo**, con su fabricante: el de Fortinet como lo escribe Fortinet («FGT_200F» es «FortiGate 200F»); el de
   Palo Alto, «PA-3220»; el de los demás, la referencia de ENTITY-MIB si es de una o dos palabras con letras y cifras
   («WS-C2960X-48FPD-L»). Nunca uno vacío, «Unknown», «To be filled by O.E.M.», solo cifras, sin cifras, con puntos,
@@ -335,10 +349,13 @@ nombre en los «Textos que lo identifican» del que vale (en un modelo, de part 
 
 **Antes de la primera ronda**, mira lo que hará: `lee_snmp --simular` ([La lectura periódica](#la-lectura-periódica))
 dice de cada equipo lo que cambiaría en su máquina, con lo de antes y lo de después («Si se guardara, cambiaría en la
-máquina: modelo («Cisco Systems Catalyst 2960X» → «Cisco Systems WS-C2960X-48FPD-L»)»), y lo que se daría de alta
-(«Se daría de alta en los catálogos: …»), sin guardar nada. Lo leído pisa lo escrito a mano: si no es lo que quieres,
-pon en el catálogo, antes, los «Textos que lo identifican» de tus fabricantes y sistemas operativos (los nombres que da
-el número de empresa: «Cisco», «HP», «Juniper»...) y los part numbers de tus modelos.
+máquina: modelo («Cisco Systems Catalyst 2960X» → «Cisco Systems WS-C2960X-48FPD-L»)», o, en un FortiGate que
+estaba con su rama, «sistema operativo («FortiOS 7.4» → «FortiOS 7.4.11»)»), y lo que se daría de alta («Se daría de
+alta en los catálogos: el sistema operativo «FortiOS 7.4.11» (con el fin de soporte de «FortiOS 7.4», 31/03/2028)»),
+sin guardar nada. Lo leído pisa lo escrito a mano: si no es lo que quieres, pon en el catálogo, antes, los «Textos que
+lo identifican» de tus fabricantes y sistemas operativos (los nombres que da el número de empresa: «Cisco», «HP»,
+«Juniper»...; una versión exacta que tienes con otro nombre: «FortiOS 7.4.11» en «FortiOS 7.4.11 (sede)»), los part
+numbers de tus modelos y el fin de soporte de las ramas («FortiOS 7.4»).
 
 ## La lectura periódica
 

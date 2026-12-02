@@ -333,6 +333,26 @@ class LaOrden(ConEquipos):
         _, error = self.orden({}, '--equipo', 'sw-planta1')
         self.assertIn('«sw-planta1» no se lee por SNMP', str(error))
 
+    def test_simular_dice_la_version_exacta(self):
+        """lee_snmp --simular de un FortiGate: su máquina iría con su versión exacta, que se daría de alta con el fin
+        de soporte de su rama; la rama, nunca (escaner/snmp/catalogo.py)."""
+        import datetime
+
+        from maquinas.models import SistemaOperativo
+        fortinet = Fabricante.objects.create(nombre='Fortinet')
+        rama = SistemaOperativo.objects.create(nombre='FortiOS 7.4', familia='firmware', fabricante=fortinet,
+                                               fin_soporte=datetime.date(2028, 3, 31))
+        Maquina.objects.filter(pk=self.core.pk).update(sistema_operativo=rama)
+        fortigate = L.Lectura(L.Sistema(nombre='sw-core', objeto='1.3.6.1.4.1.12356.101.1.2011',
+                                        version='7.4.11 build2878'))
+        texto, error = self.orden({'sw-core': fortigate, 'srv-ficheros': una_lectura()}, '--simular')
+        self.assertIsNone(error)
+        self.assertIn('Si se guardara, cambiaría en la máquina: sistema operativo («FortiOS 7.4» → «FortiOS '
+                      '7.4.11»). Se daría de alta en los catálogos: el sistema operativo «FortiOS 7.4.11» (con el fin '
+                      'de soporte de «FortiOS 7.4», 31/03/2028).', texto)
+        self.assertEqual((SistemaOperativo.objects.count(), Maquina.objects.get(pk=self.core.pk).sistema_operativo),
+                         (1, rama))
+
     def test_sin_equipos_que_leer_borra_lo_viejo(self):
         LecturaSNMP.objects.create(maquina=self.planta, ultima=self.ahora, error='Viejo')
         with mock.patch.object(ronda, 'que_leer', lambda: Maquina.objects.none()):

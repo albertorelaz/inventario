@@ -69,7 +69,9 @@ class ConCortafuegos(TestCase):
         # su catálogo: el fabricante, el modelo y el sistema operativo
         palo = Fabricante.objects.create(nombre='Palo Alto Networks')
         cls.modelo = Modelo.objects.create(fabricante=palo, nombre='PA-3220')
-        cls.panos = SistemaOperativo.objects.create(nombre='PAN-OS', familia='firmware')
+        # la versión exacta que lee (11.1.3), escrita a mano: la máquina va con ella, no con «PAN-OS» a secas
+        SistemaOperativo.objects.create(nombre='PAN-OS', familia='firmware')
+        cls.panos = SistemaOperativo.objects.create(nombre='PAN-OS 11.1.3', familia='firmware')
         # lo que ya hay: los segmentos de dentro, un PC con su IP y su MAC, y un puerto con su descripción a mano
         cls.interior = Segmento.objects.create(red=ipaddress.ip_network('10.30.0.0/24'), descripcion='Interior')
         cls.invitados = Segmento.objects.create(red=ipaddress.ip_network('10.30.20.0/24'), descripcion='Invitados')
