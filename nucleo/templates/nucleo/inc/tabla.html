@@ -12,3 +12,7 @@
   <div class="inv-resultados text-secondary">{{ table.paginator.count }} resultado{{ table.paginator.count|pluralize }}</div>
   {% render_table table %}
 </div>
+{% if columnas.oob %}
+  {# al repintar la tabla con htmx (otros filtros pueden ser otra lista), las casillas de «Columnas» como quedan #}
+  <div id="inv-columnas-opciones" hx-swap-oob="innerHTML">{% include 'nucleo/inc/columnas.html' %}</div>
+{% endif %}

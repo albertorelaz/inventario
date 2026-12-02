@@ -32,7 +32,8 @@
 
   // Listas (nucleo/inc/lista_tarjeta.html): «Exportar» lo que se ve. Al filtrar, htmx solo repinta la tabla: al pulsar
   // el enlace se le ponen «Buscar» y los filtros de ahora (los del formulario, sin los vacíos) y los que fija la
-  // pestaña de una ficha (data-inv-exportar-fijos). Sin JS vale el enlace tal cual (los filtros al pintar la página)
+  // pestaña de una ficha (data-inv-exportar-fijos). Sin JS vale el enlace tal cual (los filtros al pintar la página).
+  // «Lo que ves» (data-inv-exportar-como="exportar") va por la lista, con el orden de ahora (?sort=)
   document.addEventListener('click', function (ev) {
     var enlace = ev.target.closest('a[data-inv-exportar]');
     var formulario = enlace && enlace.closest('form');
@@ -44,9 +45,19 @@
     new URLSearchParams(enlace.getAttribute('data-inv-exportar-fijos') || '').forEach(function (valor, nombre) {
       datos.set(nombre, valor);
     });
-    datos.set('formato', enlace.getAttribute('data-inv-exportar'));
+    var como = enlace.getAttribute('data-inv-exportar-como') || 'formato';
+    datos.set(como, enlace.getAttribute('data-inv-exportar'));
+    var orden = new URLSearchParams(window.location.search).get('sort');
+    if (como === 'exportar' && orden) { datos.set('sort', orden); }
     enlace.setAttribute('href', enlace.pathname + '?' + datos.toString());
   });
+
+  // Listas: las casillas de «Columnas» van dentro del formulario de los filtros (en su línea), pero no son filtros:
+  // lo que escriben no llega a él (si no, htmx volvería a filtrar). Su «change» lo recoge el panel (hx-trigger
+  // «change consume», nucleo/inc/lista_tarjeta.html)
+  document.addEventListener('input', function (ev) {
+    if (ev.target.closest && ev.target.closest('[data-inv-columnas]')) { ev.stopPropagation(); }
+  }, true);
 
   // Tablas compactas (una línea por fila): la celda que no cabe acaba en «…»; al pasar el ratón, su texto entero
   document.addEventListener('mouseover', function (ev) {

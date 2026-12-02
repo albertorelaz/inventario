@@ -1,0 +1,23 @@
+{% comment %}Las casillas de «Columnas» (nucleo/columnas.py panel()), dentro de su panel de nucleo/inc/lista_tarjeta.html: una por cada
+columna que se ofrece en esta lista, en su orden; la primera (el nombre, con su enlace) siempre marcada. Son del formulario
+#inv-form-columnas (form=). Llevan id: al repintarlas htmx, la casilla que tenía el foco lo recupera.{% endcomment %}
+<div class="inv-columnas-cabecera">
+  <span class="dropdown-header p-0">Columnas que se ven</span>
+  {% if columnas.elegidas %}<span class="badge bg-blue-lt" title="Las has elegido tú: «Restablecer» vuelve a las de esta lista">Elegidas</span>{% endif %}
+</div>
+<div class="inv-columnas-lista">
+  {% for c in columnas.opciones %}
+    <label class="form-check" for="inv-columna-{{ c.nombre }}">
+      <input type="checkbox" class="form-check-input" id="inv-columna-{{ c.nombre }}" name="columna" value="{{ c.nombre }}"
+             form="inv-form-columnas"{% if c.visible %} checked{% endif %}{% if c.obligatoria %} disabled{% endif %}>
+      <span class="form-check-label">{{ c.titulo }}{% if c.obligatoria %} <span class="text-secondary">(siempre)</span>{% endif %}</span>
+    </label>
+  {% endfor %}
+</div>
+<div class="inv-columnas-botones">
+  <noscript><button type="submit" form="inv-form-columnas" class="btn btn-sm btn-primary">Aplicar</button></noscript>
+  <button type="submit" form="inv-form-columnas" name="columnas_restablecer" value="1" class="btn btn-sm"
+          id="inv-columnas-restablecer" hx-post="{% url 'nucleo:columnas' %}" title="Las columnas de siempre de esta lista">
+    <i class="ti ti-restore" aria-hidden="true"></i> Restablecer
+  </button>
+</div>

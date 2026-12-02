@@ -1,6 +1,7 @@
 {% comment %}Los filtros y la tabla de una lista, en su tarjeta (la página de la lista y la pestaña de una ficha con la lista de otra tabla).
 Los filtros, en una línea: «Buscar», el botón «Búsqueda avanzada» que despliega el resto (plegados salvo que haya alguno
-puesto) y «Exportar» lo que se ve. Los que van por un objeto concreto salen como chips encima de la tabla (nucleo/inc/tabla.html).{% endcomment %}
+puesto), «Columnas» (las que se ven: nucleo/columnas.py) y «Exportar» lo que se ve. Los que van por un objeto concreto
+salen como chips encima de la tabla (nucleo/inc/tabla.html).{% endcomment %}
 {% load inventario %}
 {% barra_de_filtros filter filtro_fijo as barra %}
 <div class="card inv-lista">
@@ -36,6 +37,22 @@ puesto) y «Exportar» lo que se ve. Los que van por un objeto concreto salen co
             <span class="badge bg-primary text-white ms-1" data-inv-filtros-activos title="Filtros puestos"{% if not barra.activos %} hidden{% endif %}>{{ barra.activos }}</span>
           </button>
         {% endif %}
+        {% if columnas %}
+          {% comment %}«Columnas»: las casillas van en el panel, pero son del formulario de abajo (form=): no cambian los filtros ni
+          van en «Exportar». Al marcar una, htmx la guarda y repinta la tabla («consume»: el cambio no llega a los filtros); sin JS,
+          «Aplicar».{% endcomment %}
+          <div class="dropdown inv-columnas">
+            <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside"
+                    aria-expanded="false" aria-label="Columnas" title="Elegir las columnas que se ven">
+              <i class="ti ti-columns-3" aria-hidden="true"></i><span class="d-none d-sm-inline ms-1">Columnas</span>
+            </button>
+            <div class="dropdown-menu dropdown-menu-end inv-panel-columnas" id="inv-columnas" data-inv-columnas
+                 hx-post="{% url 'nucleo:columnas' %}" hx-trigger="change consume" hx-include="#inv-form-columnas"
+                 hx-target="#tabla" hx-swap="outerHTML">
+              <div id="inv-columnas-opciones">{% include 'nucleo/inc/columnas.html' %}</div>
+            </div>
+          </div>
+        {% endif %}
         <noscript><button type="submit" class="btn">Filtrar</button></noscript>
         {% if hay_filtros %}<a href="{{ request.path }}" class="btn btn-link px-1">Quitar filtros</a>{% endif %}
         {% if url_exportar %}
@@ -49,13 +66,28 @@ puesto) y «Exportar» lo que se ve. Los que van por un objeto concreto salen co
               <i class="ti ti-table-export" aria-hidden="true"></i><span class="d-none d-sm-inline ms-1">Exportar</span>
             </button>
             <div class="dropdown-menu dropdown-menu-end">
-              <h6 class="dropdown-header">Lo que se ve, con sus filtros</h6>
-              <a class="dropdown-item" href="{{ url_exportar }}formato=xlsx" data-inv-exportar="xlsx" data-inv-exportar-fijos="{{ exportar_fijos }}">
+              <h6 class="dropdown-header">Con los filtros, todas las columnas</h6>
+              <a class="dropdown-item" href="{{ url_exportar }}formato=xlsx" data-inv-exportar="xlsx" data-inv-exportar-fijos="{{ exportar_fijos }}"
+                 title="Las columnas de su plantilla: se puede retocar y volver a importar">
                 <i class="ti ti-file-spreadsheet dropdown-item-icon" aria-hidden="true"></i> Excel
               </a>
-              <a class="dropdown-item" href="{{ url_exportar }}formato=csv" data-inv-exportar="csv" data-inv-exportar-fijos="{{ exportar_fijos }}">
+              <a class="dropdown-item" href="{{ url_exportar }}formato=csv" data-inv-exportar="csv" data-inv-exportar-fijos="{{ exportar_fijos }}"
+                 title="Las columnas de su plantilla: se puede retocar y volver a importar">
                 <i class="ti ti-file-text dropdown-item-icon" aria-hidden="true"></i> CSV
               </a>
+              {% if url_exportar_vistas %}
+                {# solo las columnas que se ven, con su texto y en el orden de la lista: no es para volver a importar #}
+                <div class="dropdown-divider"></div>
+                <h6 class="dropdown-header">Lo que ves: solo estas columnas</h6>
+                <a class="dropdown-item" href="{{ url_exportar_vistas }}exportar=xlsx" data-inv-exportar="xlsx" data-inv-exportar-como="exportar"
+                   data-inv-exportar-fijos="{{ exportar_fijos }}" title="Las columnas que se ven, como en la lista (no se vuelve a importar)">
+                  <i class="ti ti-file-spreadsheet dropdown-item-icon" aria-hidden="true"></i> Excel
+                </a>
+                <a class="dropdown-item" href="{{ url_exportar_vistas }}exportar=csv" data-inv-exportar="csv" data-inv-exportar-como="exportar"
+                   data-inv-exportar-fijos="{{ exportar_fijos }}" title="Las columnas que se ven, como en la lista (no se vuelve a importar)">
+                  <i class="ti ti-file-text dropdown-item-icon" aria-hidden="true"></i> CSV
+                </a>
+              {% endif %}
             </div>
           </div>
         {% endif %}
@@ -73,6 +105,17 @@ puesto) y «Exportar» lo que se ve. Los que van por un objeto concreto salen co
         </div>
       {% endif %}
     </form>
+    {% if columnas %}
+      {# el formulario de «Columnas» (sus casillas están en el panel, arriba): fuera del de los filtros #}
+      <form method="post" action="{% url 'nucleo:columnas' %}" id="inv-form-columnas" data-inv-filtros-actuales hidden>
+        {% csrf_token %}
+        <input type="hidden" name="columnas_tabla" value="{{ columnas.tabla }}">
+        <input type="hidden" name="columnas_volver" value="{{ request.path }}">
+        {# los filtros de ahora (al enviarlo sin htmx, inventario.js los pone: data-inv-filtros-actuales) #}
+        <input type="hidden" name="filtros" value="{{ columnas.filtros }}">
+        <input type="hidden" name="columnas_fijos" value="{{ columnas.fijos }}">
+      </form>
+    {% endif %}
   </div>
   {% include 'nucleo/inc/tabla.html' %}
 </div>

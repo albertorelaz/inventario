@@ -701,7 +701,13 @@ estaban y con errores. Cada fichero enlaza a su revisión o a su resultado, con 
 ## Exportar
 
 En cada lista, **Exportar** (en la línea de «Buscar» y «Búsqueda avanzada») baja en Excel o en CSV lo que se ve, con lo escrito
-en «Buscar» y los filtros puestos (todas las páginas, no solo la primera).
+en «Buscar» y los filtros puestos (todas las páginas, no solo la primera). Ofrece dos cosas:
+
+- **Con los filtros, todas las columnas**: las de su plantilla, para retocarlo y volver a importarlo (lo de abajo). No
+  cambia con las columnas elegidas en la lista.
+- **Lo que ves: solo estas columnas**: las columnas que se ven en la lista ([Columnas](maquinas.md#las-columnas)),
+  en su orden y con su texto, como en la página (las fechas, como fechas; todas las MACs de una máquina), y en el orden
+  de la lista. Es para leerlo o mandarlo: no se vuelve a importar.
 
 ![El botón Exportar de la lista de una categoría, con una búsqueda](img/exportar.png)
 

@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from nucleo.peticion import campos_personalizados, tipos_de_periferico
+from nucleo.peticion import tipos_de_periferico
 from nucleo.templatetags.inventario import campo
 from nucleo.vistas import Ficha, Lista
 
@@ -32,8 +32,8 @@ FILTROS_DE_ANTES = {'usuario': 'responsable', 'sin_usuario': 'sin_responsable'}
 
 class PerifericoLista(Lista):
     """Una sola tabla de periféricos; el título dice qué tipo se está viendo (el plural de su tipo del catálogo). Con
-    un tipo elegido, las columnas de los campos personalizados de los demás tipos no salen. Lleva el botón «Marcar
-    verificados» (lo que se ve, con sus filtros)."""
+    un tipo elegido, las columnas de los campos personalizados de los demás tipos no salen (tablas.PerifericoTabla).
+    Lleva el botón «Marcar verificados» (lo que se ve, con sus filtros)."""
     template_name = 'perifericos/periferico_lista.html'
 
     def get(self, request, *args, **kwargs):
@@ -63,15 +63,6 @@ class PerifericoLista(Lista):
         ctx['puede_verificar'] = self.request.user.has_perm('perifericos.change_periferico')
         ctx['filtros_actuales'] = sin_paginar(self.request.GET).urlencode()
         return ctx
-
-    def get_table(self, **kwargs):
-        tabla = super().get_table(**kwargs)
-        tipo = self.request.GET.get('tipo', '')
-        if tipo.isdigit():
-            for c in campos_personalizados(Periferico._meta.label):
-                if c.en_lista and c.tipo_periferico_id and c.tipo_periferico_id != int(tipo):
-                    tabla.columns.hide(c.nombre_campo)
-        return tabla
 
 
 def sin_paginar(filtros):

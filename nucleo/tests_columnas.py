@@ -1,0 +1,132 @@
+"""
+«Columnas» en todas las listas (nucleo/columnas.py), y lo que pide a la página que lo guarda:
+- cada lista con rutas() lo tiene, también la pestaña de una ficha con la lista de otra tabla (comparte lo elegido con
+  la lista de esa tabla); las IPs con la MAC vista y los periféricos con su modelo y su fabricante, para elegirlos;
+- solo POST, de quien ha entrado, con el token CSRF y si puede ver esa lista; se guarda siempre para la cuenta que ha
+  entrado y vuelve solo a una página de esta web;
+- sin código en la página (Content-Security-Policy);
+- lo elegido no es del inventario: no se borra al sobrescribirlo.
+Todo inventado.
+"""
+from django.contrib.auth import get_user_model
+from django.test import Client
+from django.urls import reverse
+
+from .models import PreferenciaLista
+from .pruebas import PruebaWeb
+from .tests_seguridad_cabeceras import MANEJADOR, SCRIPT_EN_LINEA
+
+GUARDAR = reverse('nucleo:columnas')
+IPS = reverse('red:direccionip_lista')
+PERIFERICOS = reverse('perifericos:periferico_lista')
+
+
+def columnas(r):
+    return [c.name for c in r.context['table'].columns]
+
+
+class EnTodasLasListas(PruebaWeb):
+    def test_las_listas_y_las_pestanas(self):
+        from .rutas import PAGINAS, TABLAS
+        from .ficha import url_de
+        for modelo in PAGINAS:
+            url = url_de(modelo, 'lista')
+            if url is None or modelo._meta.label_lower not in TABLAS:
+                continue
+            with self.subTest(url=url):
+                r = self.client.get(url)
+                if r.status_code == 404:        # VRF, sin «Usa VRF»
+                    continue
+                self.assertEqual(r.status_code, 200)
+                self.assertContains(r, 'id="inv-columnas"')
+                self.assertEqual(r.context['columnas']['tabla'], modelo._meta.label_lower)
+        r = self.abre(reverse('maquinas:maquina_ips', args=[self.d.pc.pk]))
+        self.assertEqual(r.context['columnas']['tabla'], 'red.direccionip')
+        self.assertEqual(r.context['columnas']['fijos'], f'maquina={self.d.pc.pk}')
+
+    def test_la_pestana_comparte_lo_de_su_tabla(self):
+        r = self.client.post(GUARDAR, {'columnas_tabla': 'red.direccionip', 'columnas_volver': IPS, 'filtros': '',
+                                       'columna': ['estado', 'mac_vista']})
+        self.assertRedirects(r, IPS, fetch_redirect_response=False)
+        self.assertEqual(columnas(self.abre(IPS)), ['direccion', 'estado', 'mac_vista'])
+        pestana = self.abre(reverse('maquinas:maquina_ips', args=[self.d.pc.pk]))
+        self.assertEqual(columnas(pestana), ['direccion', 'estado', 'mac_vista'])
+        self.assertContains(pestana, '02:AA:BB:CC:DD:01')                     # la MAC vista
+        # desde la pestaña (htmx: su dirección), lo mismo
+        pestana_url = reverse('red:segmento_ips', args=[self.d.segmento.pk])
+        r = self.client.post(GUARDAR, {'columnas_tabla': 'red.direccionip', 'columna': ['nombre_dns'],
+                                       'columnas_fijos': f'segmento={self.d.segmento.pk}'},
+                             HTTP_HX_REQUEST='true', HTTP_HX_CURRENT_URL=f'http://testserver{pestana_url}?q=10.20')
+        self.assertRedirects(r, f'{pestana_url}?q=10.20', fetch_redirect_response=False)
+        self.assertEqual(columnas(self.abre(IPS)), ['direccion', 'nombre_dns'])
+        r = self.abre(f'{pestana_url}?q=10.20', HTTP_HX_REQUEST='true', HTTP_HX_TRIGGER='inv-columnas')
+        self.assertEqual(columnas(r), ['direccion', 'nombre_dns'])
+
+    def test_los_perifericos(self):
+        d = self.d
+        tabla = self.abre(PERIFERICOS).context['table']
+        self.assertTrue({'modelo', 'fabricante', 'num_inventario', 'proveedor', 'fecha_compra'}
+                        <= set(tabla.disponibles))
+        self.assertFalse({'modelo', 'fabricante'} & set(tabla.columns.names()))
+        self.client.post(GUARDAR, {'columnas_tabla': 'perifericos.periferico', 'columnas_volver': PERIFERICOS,
+                                   'columna': ['fabricante', 'modelo', 'num_serie']})
+        r = self.abre(PERIFERICOS)
+        self.assertEqual(columnas(r), ['periferico', 'fabricante', 'modelo', 'num_serie'])
+        self.assertContains(r, d.modelo_monitor.fabricante.nombre)
+        # con un tipo, las columnas de los campos personalizados de los demás tipos ni se ofrecen
+        pulgadas = d.campos_pantalla['pulgadas'].nombre_campo
+        self.assertIn(pulgadas, self.abre(f'{PERIFERICOS}?tipo={d.tipo_monitor.pk}').context['table'].disponibles)
+        self.assertNotIn(pulgadas, self.abre(f'{PERIFERICOS}?tipo={d.tipo_camara.pk}').context['table'].disponibles)
+
+    def test_sin_codigo_en_la_pagina(self):
+        r = self.abre(IPS)
+        self.assertIn("script-src 'self'", r['Content-Security-Policy'])
+        html = r.content.decode()
+        panel = html[html.index('<div class="dropdown inv-columnas">'):html.index('id="inv-form-columnas"')]
+        self.assertEqual(SCRIPT_EN_LINEA.findall(html), [])
+        self.assertEqual(MANEJADOR.findall(panel), [])
+        self.assertNotIn('style=', panel)
+        self.assertNotIn('hx-on', panel)
+
+
+class Seguridad(PruebaWeb):
+    def datos(self, **extra):
+        return {'columnas_tabla': 'red.direccionip', 'columnas_volver': IPS, 'columna': ['estado'], **extra}
+
+    def test_solo_post_de_quien_ha_entrado_y_puede_ver_la_lista(self):
+        self.assertEqual(self.client.get(GUARDAR).status_code, 405)
+        self.client.logout()
+        r = self.client.post(GUARDAR, self.datos())
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r['Location'].startswith(reverse('login')))
+        nadie = get_user_model().objects.create_user('sin-grupo', '', None)
+        self.client.force_login(nadie)
+        self.assertEqual(self.client.post(GUARDAR, self.datos()).status_code, 403)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.post(GUARDAR, self.datos(columnas_tabla='auth.user')).status_code, 400)
+        self.assertEqual(self.client.post(GUARDAR, self.datos(columnas_tabla='')).status_code, 400)
+        self.assertFalse(PreferenciaLista.objects.exists())
+        # sin el token CSRF, nada
+        cliente = Client(enforce_csrf_checks=True)
+        cliente.force_login(self.admin)
+        self.assertEqual(cliente.post(GUARDAR, self.datos()).status_code, 403)
+        self.assertFalse(PreferenciaLista.objects.exists())
+
+    def test_cada_cuenta_lo_suyo(self):
+        """No hay forma de decir de qué cuenta: siempre la que ha entrado (lo que llegue de más no cuenta)."""
+        otra = self.usuario_con_grupo('Solo lectura')
+        self.client.post(GUARDAR, self.datos(usuario=otra.pk, usuario_id=otra.pk))
+        self.assertEqual(list(PreferenciaLista.objects.values_list('usuario', flat=True)), [self.admin.pk])
+        self.client.force_login(otra)
+        self.assertIn('nombre_dns', columnas(self.abre(IPS)))
+        self.client.post(GUARDAR, self.datos(columna=['nombre_dns']))
+        self.assertEqual(columnas(self.abre(IPS)), ['direccion', 'nombre_dns'])
+        self.client.force_login(self.admin)
+        self.assertEqual(columnas(self.abre(IPS)), ['direccion', 'estado'])
+
+    def test_no_es_del_inventario(self):
+        from importacion import sobrescribir
+        borrar, donde, anular = sobrescribir.que_se_borra()
+        self.assertNotIn(PreferenciaLista, borrar)
+        self.assertNotIn(PreferenciaLista, donde)
+        self.assertNotIn(PreferenciaLista, anular)

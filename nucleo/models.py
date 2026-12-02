@@ -3,6 +3,7 @@ import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
@@ -227,6 +228,29 @@ class Nota(models.Model):
     @property
     def color(self):
         return self.COLORES.get(self.tipo, 'secondary')
+
+
+class PreferenciaLista(models.Model):
+    """Las columnas que una cuenta ha elegido ver en una lista (el botón «Columnas», nucleo/columnas.py): una fila por
+    cuenta y lista. Cada cuenta ve y cambia solo las suyas; no es del inventario (no va en el Excel ni en el historial,
+    y se queda al sobrescribir)."""
+    NO_SE_IMPORTA = True
+
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, models.CASCADE, related_name='preferencias_lista',
+                                verbose_name='cuenta')
+    # la tabla y, si su lista cambia con la opción del menú, cuál (maquinas.maquina:categoria:switch)
+    lista = models.CharField('lista', max_length=200)
+    # {columna: True si se ve, False si no}: las que no están (una columna nueva) salen como diga su lista
+    columnas = models.JSONField('columnas', default=dict)
+    modificada = models.DateTimeField('modificada', auto_now=True)
+
+    class Meta:
+        verbose_name = 'preferencia de lista'
+        verbose_name_plural = 'preferencias de lista'
+        constraints = [models.UniqueConstraint(fields=['usuario', 'lista'], name='preferencia_lista_unica')]
+
+    def __str__(self):
+        return f'{self.usuario} · {self.lista}'
 
 
 # el proyecto: lo que enlaza el pie si el administrador no pone otra dirección

@@ -3,13 +3,43 @@ from django.db.models import F
 from django.db.models.functions import Coalesce
 from django.utils.html import format_html
 
+from nucleo import iconos
 from nucleo.fabricantes import fabricante
-from nucleo.ficha import mac_bonita
+from nucleo.ficha import boton_copiar, mac_bonita
 from nucleo.tablas import ColumnaConIcono, ColumnaEstado, ColumnaHace, ColumnaSiNo, TablaBase
 
 from . import recursos
-from .models import (MAC, SEDE_CALCULADA, Acceso, CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo,
-                     SistemaOperativo, html_garantia)
+from .models import (MAC, SEDE_CALCULADA, Acceso, CategoriaMaquina, Cluster, EstadoMaquina, Fabricante, Maquina,
+                     Modelo, SistemaOperativo, TipoCategoria, TipoMaquina, html_garantia)
+
+
+# las del grupo «Equipo» del formulario: solo de los equipos físicos (no salen en la lista de virtuales)
+DE_EQUIPO_FISICO = ('modelo', 'fabricante', 'num_serie', 'num_inventario', 'imei', 'proveedor', 'fecha_compra',
+                    'fin_garantia')
+# en las listas de «Comunicaciones y seguridad» (un switch, un firewall...), por defecto: su modelo, su nº de serie y
+# su firmware a la vista, y sin lo que no suele tener un equipo de red (clúster, anfitrión, CPU, memoria)
+EN_LAS_DE_RED = ('modelo', 'num_serie', 'sistema_operativo')
+NO_EN_LAS_DE_RED = ('tipo_categoria', 'cluster', 'host', 'cpu', 'memoria_mb')
+
+
+class ColumnaMACs(tables.Column):
+    """Las MACs de la máquina (leídas de una vez para toda la página: MaquinaTabla.PREFETCH_DE), como en su ficha: la
+    primera en mayúsculas, con su botón de copiar, y «+N» si tiene más (todas al pasar por encima). Al exportar,
+    todas."""
+    def __init__(self, **kwargs):
+        super().__init__(accessor='pk', empty_values=(), orderable=False, verbose_name='MAC', **kwargs)
+
+    def render(self, record):
+        macs = [mac_bonita(m.direccion) for m in record.macs.all()]
+        if not macs:
+            return '—'
+        mas = (format_html(' <span class="badge bg-secondary-lt" title="{}">+{}</span>', ', '.join(macs), len(macs) - 1)
+               if len(macs) > 1 else '')
+        return format_html('<span class="inv-copiable"><span class="font-monospace">{}</span>{}{}</span>', macs[0], mas,
+                           boton_copiar(macs[0]))
+
+    def value(self, record):
+        return ', '.join(mac_bonita(m.direccion) for m in record.macs.all())
 
 
 class MaquinaTabla(TablaBase):
@@ -22,25 +52,98 @@ class MaquinaTabla(TablaBase):
     # el de su categoría (se calcula; tables2 enseña el texto de la opción: «De usuario»)
     tipo_categoria = tables.Column(verbose_name='Tipo', accessor='categoria__tipo', order_by=('categoria__tipo',))
     ip_principal = tables.Column(linkify=True, verbose_name='IP principal', order_by=('ip_principal__direccion',))
+    macs = ColumnaMACs()
     cluster = tables.Column(linkify=True)
     host = tables.Column(linkify=True)
     # la suya o, si está vacía, la de su ubicación, la de su anfitrión o la de la ubicación de su anfitrión
     # (Maquina.sede_y_origen: con RELACIONADOS, sin consultas)
     sede_calculada = tables.Column(verbose_name='Sede', empty_values=())
     ubicacion = tables.Column(linkify=True)
-    modelo = tables.Column(linkify=True)
+    # el de su modelo
+    fabricante = tables.Column(accessor='modelo__fabricante', linkify=True, verbose_name='Fabricante',
+                               order_by=('modelo__fabricante__nombre',))
+    modelo = tables.Column(linkify=True, order_by=('modelo__fabricante__nombre', 'modelo__nombre'))
+    num_serie = tables.Column(verbose_name='Nº de serie')
+    num_inventario = tables.Column(verbose_name='Nº de inventario')
+    # el del catálogo con su versión: «FortiOS 7.4.11»
+    sistema_operativo = tables.Column(verbose_name='Sistema operativo / firmware',
+                                      order_by=('sistema_operativo__nombre',))
     # en GB, como en el formulario y el Excel (se guarda en MB)
     memoria_mb = tables.Column(verbose_name='Memoria')
+    disco_mb = tables.Column(verbose_name='Disco')
     # con el aviso «caduca pronto» (los días de aviso de Ajustes) o «vencida»
     fin_garantia = tables.Column(verbose_name='Garantía')
     # la anotación de Maquina.objects.con_visto(): el campo o la última respuesta de sus IPs
     visto = ColumnaHace(verbose_name='Visto por última vez')
+    proveedor = tables.Column(linkify=True)
+    fecha_compra = tables.Column(verbose_name='Fecha de compra')
+    # solo su nombre (sus claves no salen de su ficha)
+    perfil_de_acceso = tables.Column(linkify=True)
+
+    # «Columnas» (nucleo/columnas.py): las que no salen si no se marcan (en las listas de físicas y de virtuales, y en
+    # las de red, salen algunas más: columnas_por_defecto)
+    OPCIONALES = ('usuario_admin', 'fabricante', 'modelo', 'num_serie', 'num_inventario', 'sistema_operativo',
+                  'disco_mb', 'descripcion', 'criticidad', 'proveedor', 'fecha_compra', 'imei', 'perfil_de_acceso',
+                  'origen_alta')
+    # lo que lee cada columna de otras tablas (el nombre, con el icono de su categoría o de la plataforma de su clúster)
+    RELACIONADOS_SIEMPRE = ('categoria', 'cluster')
+    RELACIONADOS_DE = {'responsable': ('responsable',), 'departamento': ('departamento',),
+                       'ip_principal': ('ip_principal',), 'host': ('host',),
+                       'sede_calculada': ('sede', 'ubicacion__sede', 'host__sede', 'host__ubicacion__sede'),
+                       'ubicacion': ('ubicacion__sede',), 'fabricante': ('modelo__fabricante',),
+                       'modelo': ('modelo__fabricante',), 'sistema_operativo': ('sistema_operativo',),
+                       'proveedor': ('proveedor',), 'perfil_de_acceso': ('perfil_de_acceso',)}
+    PREFETCH_DE = {'macs': ('macs',)}
 
     class Meta(TablaBase.Meta):
         model = Maquina
         fields = ('nombre', 'responsable', 'departamento', 'usuario_admin', 'tipo', 'estado', 'fecha_baja', 'categoria',
-                  'tipo_categoria', 'ip_principal', 'cluster', 'host', 'sede_calculada', 'ubicacion', 'modelo',
-                  'sistema_operativo', 'cpu', 'memoria_mb', 'fin_garantia', 'visto')
+                  'tipo_categoria', 'ip_principal', 'macs', 'cluster', 'host', 'sede_calculada', 'ubicacion',
+                  'fabricante', 'modelo', 'num_serie', 'num_inventario', 'imei', 'sistema_operativo', 'cpu',
+                  'memoria_mb', 'disco_mb', 'fin_garantia', 'visto', 'descripcion', 'criticidad', 'proveedor',
+                  'fecha_compra', 'perfil_de_acceso', 'origen_alta')
+
+    @classmethod
+    def lista(cls, datos):
+        """Cada opción del menú, su lista: la de una categoría (por su nombre, como el menú), la de los equipos físicos,
+        la de las virtuales o la de todas."""
+        categoria = ' '.join((datos.get('categoria_nombre') or '').split()).lower()
+        if categoria:
+            return f'maquinas.maquina:categoria:{categoria[:150]}'
+        if datos.get('tipo') in TipoMaquina.values:
+            return f'maquinas.maquina:{datos["tipo"]}'
+        return 'maquinas.maquina'
+
+    @classmethod
+    def no_aplican(cls, datos):
+        """Las columnas que tienen sentido para físicas o virtuales; la fecha de baja, solo cuando salen las retiradas
+        (el filtro Estado en Retirada o en Todas)."""
+        tipo, fuera = datos.get('tipo'), []
+        if tipo in TipoMaquina.values:
+            fuera.append('tipo')
+        if tipo == TipoMaquina.FISICA:
+            fuera.append('host')
+        elif tipo == TipoMaquina.VIRTUAL:
+            fuera += ['ubicacion', *DE_EQUIPO_FISICO]
+        if datos.get('estado') not in (EstadoMaquina.RETIRADA, 'todas'):
+            fuera.append('fecha_baja')
+        return fuera
+
+    def columnas_por_defecto(self, datos, disponibles):
+        """Las de siempre; en la de físicas, también su modelo y su sistema operativo; en la de virtuales, su usuario
+        admin y su sistema operativo; en las de «Comunicaciones y seguridad», las de un equipo de red (EN_LAS_DE_RED) y
+        sin la categoría si es la lista de una sola."""
+        salen = set(super().columnas_por_defecto(datos, disponibles))
+        tipo = datos.get('tipo')
+        if tipo == TipoMaquina.FISICA:
+            salen |= {'modelo', 'sistema_operativo'}
+        elif tipo == TipoMaquina.VIRTUAL:
+            salen |= {'usuario_admin', 'sistema_operativo'}
+        if tipo_de_la_lista(datos) == TipoCategoria.RED:
+            salen = (salen | set(EN_LAS_DE_RED)) - set(NO_EN_LAS_DE_RED)
+            if datos.get('categoria_nombre'):
+                salen.discard('categoria')
+        return [c for c in disponibles if c in salen]
 
     def order_visto(self, queryset, descendente):
         """Las vistas hace menos, primero; las que nunca se han visto, al final (y al revés, al principio)."""
@@ -71,8 +174,12 @@ class MaquinaTabla(TablaBase):
     def render_ip_principal(self, value):
         return str(value.direccion.ip)
 
-    def render_sistema_operativo(self, record):
-        return record.html_sistema_operativo()
+    def render_sistema_operativo(self, value):
+        """Con el logo de su marca y su versión detrás, si su nombre no la lleva ya («FortiOS 7.4.11»)."""
+        return format_html('{}{}', iconos.html(*value.icono(), clase='me-1'), texto_sistema(value))
+
+    def value_sistema_operativo(self, value):
+        return texto_sistema(value)
 
     def render_cpu(self, value):
         from nucleo.formato import numero
@@ -81,8 +188,31 @@ class MaquinaTabla(TablaBase):
     def render_memoria_mb(self, value):
         return recursos.texto_gb(value)
 
+    def render_disco_mb(self, value):
+        return recursos.texto_gb(value)
+
     def render_fin_garantia(self, value):
         return html_garantia(value)
+
+    def render_fecha_compra(self, value):
+        return f'{value:%d/%m/%Y}'
+
+
+def texto_sistema(so):
+    """El sistema operativo (o el firmware) con su versión, si su nombre no la lleva ya: «FortiOS» y 7.4.11 →
+    «FortiOS 7.4.11»; «Debian 13» y 13 → «Debian 13»."""
+    version = (so.version or '').strip()
+    return f'{so.nombre} {version}' if version and version.lower() not in so.nombre.lower() else so.nombre
+
+
+def tipo_de_la_lista(datos):
+    """El tipo de las máquinas de la lista: el de su categoría (la del menú, por su nombre: sin consultas, de la lista
+    de categorías de la petición) o el del filtro Tipo; '' si es de varios."""
+    from nucleo.peticion import categorias
+    nombre = ' '.join((datos.get('categoria_nombre') or '').split()).lower()
+    if nombre:
+        return next((c.tipo for c in categorias() if c.nombre.lower() == nombre), '')
+    return datos.get('tipo_categoria') or ''
 
 
 class MACTabla(TablaBase):

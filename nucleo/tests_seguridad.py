@@ -75,6 +75,8 @@ OTRAS = {
     'importacion:resultado_descargar': 'importar',
     'escaner:aviso_revisar': 'post', 'escaner:avisos_revisar': 'post', 'escaner:conflicto_revisar': 'post',
     'nucleo:nota_nueva': 'post', 'nucleo:ocultar_primeros_pasos': 'post', 'nucleo:ajustes': 'admin',
+    # «Columnas» de una lista: quien puede ver esa lista, solo para su cuenta (nucleo/tests_columnas.py)
+    'nucleo:columnas': 'post',
     'nucleo:descargar_configuracion': 'admin', 'nucleo:cargar_configuracion': 'post', 'nucleo:comprobacion': 'admin',
     'licencias:asignacionlicencia_liberar': 'post',
     'licencias:liberar_sus_licencias': 'post',

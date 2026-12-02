@@ -1,0 +1,275 @@
+"""
+La lista de máquinas con «Columnas» (el filtro Fabricante, en tests_filtro_fabricante.py):
+- las columnas que se ofrecen y las que salen por defecto en cada opción del menú (en las de «Comunicaciones y
+  seguridad», el modelo, el nº de serie, el firmware y la MAC); la MAC (la primera y «+N») y el sistema operativo con su
+  versión;
+- lo elegido se guarda por cuenta y por lista, y se aplica en el servidor: lo que no se ve no se pinta ni se lee (las
+  consultas no crecen con las filas, con todas las columnas o con pocas);
+- «Exportar»: lo de siempre (la plantilla, para volver a importar) no cambia; «Lo que ves», solo las columnas que se
+  ven, con los filtros y el orden de la lista.
+Todo inventado.
+"""
+import csv
+import io
+
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+
+from nucleo.models import PreferenciaLista
+from nucleo.pruebas import ConsultasFijas, PruebaWeb
+
+from .models import MAC, Fabricante, Maquina, Modelo, SistemaOperativo
+from .tests_rendimiento import crea_maquinas
+
+LISTA = reverse('maquinas:maquina_lista')
+EXPORTAR = reverse('maquinas:maquina_exportar')
+GUARDAR = reverse('nucleo:columnas')
+FIREWALL = f'{LISTA}?categoria_nombre=Firewall'
+
+
+def columnas(r):
+    return [c.name for c in r.context['table'].columns]
+
+
+def csv_de(r):
+    return list(csv.reader(io.StringIO(r.content.decode('utf-8-sig')), delimiter=';'))
+
+
+def la_tabla(consultas):
+    """La consulta de las filas de la página (la de las máquinas con LIMIT), de las capturadas."""
+    return next(q['sql'] for q in consultas if 'FROM "maquinas_maquina"' in q['sql'] and 'LIMIT' in q['sql']
+                and 'COUNT(' not in q['sql'])
+
+
+class ConUnFirewall(PruebaWeb):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        d = cls.d
+        cls.redes = Fabricante.objects.create(nombre='Ejemplo Redes')
+        Fabricante.objects.create(nombre='Sin Modelos')
+        cls.firmware = SistemaOperativo.objects.create(nombre='EjemploOS', familia='firmware', version='7.4.11')
+        cls.fw = Maquina.objects.create(nombre='fw-columnas', categoria=d.categorias['Firewall'], sede=d.sede,
+                                        modelo=Modelo.objects.create(fabricante=cls.redes, nombre='FW-200E'),
+                                        num_serie='SERIE-FW-0001', sistema_operativo=cls.firmware,
+                                        perfil_de_acceso=d.perfil)
+        for i in range(3):
+            MAC.objects.create(direccion=f'02:00:5e:00:53:0{i + 1}', maquina=cls.fw)
+
+    def guarda(self, filtros, *marcadas, cabeceras=None, **extra):
+        """Lo que envía «Columnas» (sin JS, o con htmx: cabeceras); extra, de más en lo enviado."""
+        return self.client.post(GUARDAR, {'columnas_tabla': 'maquinas.maquina', 'columnas_volver': LISTA,
+                                          'filtros': filtros, 'columna': list(marcadas), **extra}, **(cabeceras or {}))
+
+
+class PorDefecto(ConUnFirewall):
+    def test_las_de_cada_opcion_del_menu(self):
+        general = columnas(self.abre(LISTA))
+        self.assertIn('macs', general)
+        for fuera in ('num_serie', 'modelo', 'fabricante', 'sistema_operativo', 'perfil_de_acceso', 'fecha_baja'):
+            self.assertNotIn(fuera, general)
+        firewall = columnas(self.abre(FIREWALL))
+        self.assertEqual(firewall[0], 'nombre')
+        for dentro in ('modelo', 'num_serie', 'sistema_operativo', 'macs', 'ip_principal', 'visto'):
+            self.assertIn(dentro, firewall)
+        # sin lo que no suele tener un equipo de red, ni la categoría en la lista de una sola
+        for fuera in ('cluster', 'host', 'cpu', 'memoria_mb', 'categoria', 'tipo_categoria'):
+            self.assertNotIn(fuera, firewall)
+        self.assertIn('categoria', columnas(self.abre(f'{LISTA}?tipo_categoria=red')))
+        fisicas = columnas(self.abre(f'{LISTA}?tipo=fisica'))
+        self.assertTrue({'modelo', 'sistema_operativo', 'macs'} <= set(fisicas))
+        self.assertFalse({'tipo', 'host'} & set(fisicas))
+        virtuales = self.abre(f'{LISTA}?tipo=virtual').context['table']
+        self.assertTrue({'usuario_admin', 'sistema_operativo'} <= set(virtuales.columns.names()))
+        # en las virtuales no se ofrece lo de un equipo físico
+        self.assertFalse({'modelo', 'fabricante', 'num_serie', 'ubicacion', 'fin_garantia'}
+                         & set(virtuales.disponibles))
+        # las demás, para elegirlas
+        self.assertTrue({'num_serie', 'num_inventario', 'fabricante', 'modelo', 'sistema_operativo', 'macs',
+                         'memoria_mb', 'visto', 'perfil_de_acceso', 'proveedor', 'criticidad', 'disco_mb'}
+                        <= set(self.abre(LISTA).context['table'].disponibles))
+
+    def test_la_mac_y_el_firmware(self):
+        r = self.abre(FIREWALL)
+        self.assertContains(r, '02:00:5E:00:53:01')
+        self.assertContains(r, 'title="02:00:5E:00:53:01, 02:00:5E:00:53:02, 02:00:5E:00:53:03">+2</span>')
+        self.assertNotContains(r, '>02:00:5E:00:53:02<')
+        self.assertContains(r, 'EjemploOS 7.4.11')
+        self.assertEqual(self.abre(FIREWALL).context['table'].columns['sistema_operativo'].header,
+                         'Sistema operativo / firmware')
+        # la versión no se repite si ya va en el nombre
+        self.assertContains(self.abre(f'{LISTA}?tipo=virtual'), 'Debian 13</td>')
+
+
+class Elegir(ConUnFirewall):
+    def test_se_guarda_por_cuenta_y_por_lista(self):
+        r = self.guarda('categoria_nombre=Firewall&q=fw', 'fabricante', 'num_serie', 'perfil_de_acceso')
+        self.assertRedirects(r, f'{LISTA}?categoria_nombre=Firewall&q=fw', fetch_redirect_response=False)
+        preferencia = PreferenciaLista.objects.get(usuario=self.admin)
+        self.assertEqual(preferencia.lista, 'maquinas.maquina:categoria:firewall')
+        self.assertEqual({c for c, ve in preferencia.columnas.items() if ve},
+                         {'nombre', 'fabricante', 'num_serie', 'perfil_de_acceso'})
+        r = self.abre(FIREWALL)
+        self.assertEqual(columnas(r), ['nombre', 'fabricante', 'num_serie', 'perfil_de_acceso'])
+        self.assertContains(r, self.d.perfil.nombre)
+        self.assertNotContains(r, '?sort=responsable"')
+        # con los filtros y el orden de ahora, también
+        self.assertEqual(columnas(self.abre(f'{FIREWALL}&sort=-num_serie&page=1')),
+                         ['nombre', 'fabricante', 'num_serie', 'perfil_de_acceso'])
+        # las demás listas, como estaban
+        self.assertIn('responsable', columnas(self.abre(f'{LISTA}?categoria_nombre=Switch')))
+        self.assertIn('responsable', columnas(self.abre(LISTA)))
+        # y las demás cuentas, también
+        otra = self.usuario_con_grupo('Solo lectura')
+        self.client.force_login(otra)
+        self.assertIn('responsable', columnas(self.abre(FIREWALL)))
+        # que eligen lo suyo (también «Solo lectura»: no cambia el inventario) sin tocar lo de los demás
+        self.guarda('categoria_nombre=Firewall', 'estado')
+        self.assertEqual(columnas(self.abre(FIREWALL)), ['nombre', 'estado'])
+        self.client.force_login(self.admin)
+        self.assertEqual(columnas(self.abre(FIREWALL)), ['nombre', 'fabricante', 'num_serie', 'perfil_de_acceso'])
+        self.assertEqual(PreferenciaLista.objects.count(), 2)
+        # «Restablecer»: las de la lista otra vez (las de la otra cuenta se quedan)
+        self.guarda('categoria_nombre=Firewall', columnas_restablecer='1')
+        self.assertIn('responsable', columnas(self.abre(FIREWALL)))
+        self.assertEqual(list(PreferenciaLista.objects.values_list('usuario', flat=True)), [otra.pk])
+
+    def test_el_nombre_siempre_y_solo_columnas_de_la_lista(self):
+        self.guarda('categoria_nombre=Firewall', 'no_existe', 'estado', 'macs')
+        self.assertEqual(columnas(self.abre(FIREWALL)), ['nombre', 'estado', 'macs'])
+        guardadas = PreferenciaLista.objects.get().columnas
+        self.assertNotIn('no_existe', guardadas)
+        self.assertTrue(guardadas['nombre'])
+        # en la de virtuales, no se guarda lo que no se ofrece
+        self.guarda('tipo=virtual', 'modelo', 'host')
+        self.assertEqual(columnas(self.abre(f'{LISTA}?tipo=virtual')), ['nombre', 'host'])
+        self.assertNotIn('modelo', PreferenciaLista.objects.get(lista='maquinas.maquina:virtual').columnas)
+
+    def test_una_columna_nueva_sale_como_diga_su_lista(self):
+        from nucleo.models import CampoPersonalizado
+        self.guarda('categoria_nombre=Firewall', 'estado')
+        CampoPersonalizado.objects.create(tabla='maquinas.Maquina', nombre='Rack', en_lista=True)
+        self.assertEqual(columnas(self.abre(FIREWALL)), ['nombre', 'estado', 'extra_rack'])
+
+    def test_con_htmx(self):
+        # al marcar una casilla: vuelve a la dirección de la página (la de ahora, con sus filtros) y su tabla
+        r = self.guarda('', 'estado', cabeceras={'HTTP_HX_REQUEST': 'true',
+                                                 'HTTP_HX_CURRENT_URL': f'http://testserver{FIREWALL}&q=fw-col'})
+        self.assertRedirects(r, f'{FIREWALL}&q=fw-col', fetch_redirect_response=False)
+        self.assertEqual(PreferenciaLista.objects.get().lista, 'maquinas.maquina:categoria:firewall')
+        # la tabla, sin volver a pintar el panel que la ha pedido (pisaría la casilla recién marcada)
+        r = self.abre(f'{FIREWALL}&q=fw-col', HTTP_HX_REQUEST='true', HTTP_HX_TRIGGER='inv-columnas')
+        self.assertTemplateUsed(r, 'nucleo/inc/tabla.html')
+        self.assertNotContains(r, 'hx-swap-oob')
+        self.assertEqual(columnas(r), ['nombre', 'estado'])
+        # al filtrar (otra lista: la de virtuales), con las casillas de esa lista
+        r = self.abre(f'{LISTA}?tipo=virtual', HTTP_HX_REQUEST='true')
+        self.assertContains(r, 'id="inv-columnas-opciones" hx-swap-oob="innerHTML"')
+        self.assertContains(r, 'id="inv-columna-usuario_admin"')
+        self.assertNotContains(r, 'id="inv-columna-modelo"')
+
+    def test_otra_web_no(self):
+        r = self.guarda('categoria_nombre=Firewall', 'estado', cabeceras={
+            'HTTP_HX_REQUEST': 'true', 'HTTP_HX_CURRENT_URL': 'https://otra-web.example.com/maquinas/?tipo=virtual'})
+        self.assertRedirects(r, f'{LISTA}?categoria_nombre=Firewall', fetch_redirect_response=False)
+        self.assertEqual(PreferenciaLista.objects.get().lista, 'maquinas.maquina:categoria:firewall')
+        for malo in ('https://otra-web.example.com/', '//otra-web.example.com/', 'javascript:alert(1)'):
+            with self.subTest(volver=malo):
+                r = self.guarda('', 'estado', columnas_volver=malo)
+                self.assertRedirects(r, LISTA, fetch_redirect_response=False)
+
+    def test_el_panel(self):
+        r = self.abre(FIREWALL)
+        panel = r.context['columnas']
+        self.assertEqual(panel['tabla'], 'maquinas.maquina')
+        self.assertEqual(panel['filtros'], 'categoria_nombre=Firewall')
+        opciones = {o['nombre']: o for o in panel['opciones']}
+        self.assertTrue(opciones['nombre']['obligatoria'] and opciones['nombre']['visible'])
+        self.assertTrue(opciones['num_serie']['visible'])
+        self.assertFalse(opciones['cluster']['visible'])
+        self.assertEqual([o['nombre'] for o in panel['opciones']], r.context['table'].disponibles)
+        self.assertContains(r, 'id="inv-columna-nombre" name="columna" value="nombre"')
+        self.assertContains(r, 'id="inv-form-columnas"')
+        self.assertFalse(panel['elegidas'])
+        self.guarda('categoria_nombre=Firewall', 'estado')
+        self.assertTrue(self.abre(FIREWALL).context['columnas']['elegidas'])
+
+
+class LoQueNoSeVeNoSeLee(ConUnFirewall):
+    def test_ni_sus_macs_ni_sus_relacionados(self):
+        def consultas(url):
+            with CaptureQueriesContext(connection) as capturadas:
+                self.abre(url)
+            return capturadas.captured_queries
+        con = consultas(FIREWALL)
+        self.assertEqual(sum('FROM "maquinas_mac"' in q['sql'] for q in con), 1)       # una, para toda la página
+        self.assertIn('"maquinas_sistemaoperativo"', la_tabla(con))
+        self.assertNotIn('"descubrimiento_perfilacceso"', la_tabla(con))
+        self.guarda('categoria_nombre=Firewall', 'estado', 'perfil_de_acceso')
+        sin = consultas(FIREWALL)
+        self.assertEqual(sum('FROM "maquinas_mac"' in q['sql'] for q in sin), 0)
+        for tabla in ('"maquinas_sistemaoperativo"', '"maquinas_modelo"', '"personas_contacto"', '"ubicaciones_sede"'):
+            self.assertNotIn(tabla, la_tabla(sin))
+        self.assertIn('"descubrimiento_perfilacceso"', la_tabla(sin))
+
+
+class ConsultasConColumnas(ConsultasFijas):
+    """Con todas las columnas a la vista o con pocas, las consultas no crecen con las filas."""
+
+    def test_todas_y_pocas(self):
+        listas = {'maquinas.maquina': LISTA, 'maquinas.maquina:fisica': f'{LISTA}?tipo=fisica',
+                  'maquinas.maquina:categoria:sobremesa': f'{LISTA}?categoria_nombre=Sobremesa&sort=-nombre'}
+        for lista in listas:
+            tabla = self.abre(LISTA).context['table']
+            PreferenciaLista.objects.create(usuario=self.admin, lista=lista,
+                                            columnas=dict.fromkeys(tabla.base_columns, True))
+        PreferenciaLista.objects.create(usuario=self.admin, lista='maquinas.maquina:virtual',
+                                        columnas={'macs': True, 'responsable': False, 'estado': False})
+        urls = [*listas.values(), f'{LISTA}?tipo=virtual', f'{LISTA}?estado=todas&exportar=csv',
+                f'{LISTA}?tipo=fisica&exportar=xlsx']
+        self.no_crecen(urls, lambda desde, cuantas: crea_maquinas(self.d, desde, cuantas))
+        self.assertEqual(len(self.abre(LISTA).context['table'].columns.names()),
+                         len(self.abre(LISTA).context['table'].disponibles))
+
+
+class Exportar(ConUnFirewall):
+    def test_la_plantilla_no_cambia_y_lo_que_ves_si(self):
+        self.guarda('categoria_nombre=Firewall', 'macs', 'sistema_operativo', 'visto')
+        # la de siempre: las columnas de su plantilla (para volver a importar), lo elija quien lo elija
+        plantilla = csv_de(self.abre(f'{EXPORTAR}?categoria_nombre=Firewall&formato=csv'))
+        self.assertIn('Nombre *', plantilla[0])
+        self.assertIn('Responsable', plantilla[0])
+        # lo que ves: esas columnas, con su texto (todas las MACs; el firmware con su versión)
+        r = self.abre(f'{FIREWALL}&exportar=csv')
+        self.assertEqual(r['Content-Type'], 'text/csv; charset=utf-8')
+        self.assertTrue(r['Content-Disposition'].startswith('attachment; filename="maquinas_'))
+        filas = csv_de(r)
+        self.assertEqual(filas[0], ['Nombre', 'MAC', 'Sistema operativo / firmware', 'Visto por última vez'])
+        self.assertEqual(filas[1], ['fw-columnas', '02:00:5E:00:53:01, 02:00:5E:00:53:02, 02:00:5E:00:53:03',
+                                    'EjemploOS 7.4.11', ''])
+        # con el filtro Fabricante (y los demás) y el orden de la lista, todas las páginas
+        filas = csv_de(self.abre(f'{LISTA}?fabricante={self.d.dell.pk}&exportar=csv'))
+        self.assertEqual(sorted(f[0] for f in filas[1:]), sorted(['esxi01', self.d.pc.nombre]))
+        Maquina.objects.create(nombre='fw-columnas-2', categoria=self.d.categorias['Firewall'])
+        filas = csv_de(self.abre(f'{FIREWALL}&q=fw-col&sort=-nombre&per_page=1&exportar=csv'))
+        self.assertEqual([f[0] for f in filas[1:]], ['fw-columnas-2', 'fw-columnas'])
+        # en Excel
+        from openpyxl import load_workbook
+        r = self.abre(f'{FIREWALL}&exportar=xlsx')
+        hoja = load_workbook(io.BytesIO(r.content)).active
+        self.assertEqual([c.value for c in hoja[1]], ['Nombre', 'MAC', 'Sistema operativo / firmware',
+                                                       'Visto por última vez'])
+        # el botón, en la línea de los filtros
+        r = self.abre(FIREWALL)
+        self.assertContains(r, 'data-inv-exportar-como="exportar"')
+        self.assertEqual(r.context['url_exportar_vistas'], f'{LISTA}?categoria_nombre=Firewall&')
+
+
+class Usuarios(PruebaWeb):
+    def test_lo_de_una_cuenta_se_va_con_ella(self):
+        otra = get_user_model().objects.create_user('pasajera', '', None)
+        PreferenciaLista.objects.create(usuario=otra, lista='maquinas.maquina', columnas={'estado': False})
+        otra.delete()
+        self.assertFalse(PreferenciaLista.objects.exists())

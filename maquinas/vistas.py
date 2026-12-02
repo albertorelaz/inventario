@@ -14,7 +14,7 @@ from nucleo.vistas import ConAvisos, Editar, Ficha, Lista, Nuevo, PestanaLista
 
 from . import virtualizacion as virt
 from . import filtros, tablas
-from .models import MAC, SECCIONES, CategoriaMaquina, EstadoMaquina
+from .models import MAC, SECCIONES, CategoriaMaquina
 
 TITULOS = {'fisica': 'Equipos físicos', 'virtual': 'Máquinas virtuales'}
 # en la ficha, en GB (el campo dice su unidad en la base, MB)
@@ -38,23 +38,11 @@ def boton_garantia(url, junto=None):
 
 
 class MaquinaLista(Lista):
-    """Una sola tabla de máquinas, con las columnas que tienen sentido para físicas o virtuales. La fecha de baja, solo
-    cuando salen las retiradas (el filtro Estado en Retirada o en Todas)."""
+    """Una sola tabla de máquinas, con las columnas que tienen sentido para físicas o virtuales y las que salen por
+    defecto en cada opción del menú (tablas.MaquinaTabla). La fecha de baja, solo cuando salen las retiradas (el filtro
+    Estado en Retirada o en Todas)."""
     def get_queryset(self):
         return super().get_queryset().con_visto()
-
-    def get_table_kwargs(self):
-        tipo = self.request.GET.get('tipo')
-        # la CPU y la memoria, para todas (las mismas en físicas y virtuales)
-        if tipo == 'fisica':
-            fuera = ('tipo', 'host', 'usuario_admin')
-        elif tipo == 'virtual':
-            fuera = ('tipo', 'ubicacion', 'modelo', 'fin_garantia')
-        else:
-            fuera = ('usuario_admin', 'modelo', 'sistema_operativo')
-        if self.request.GET.get('estado') not in (EstadoMaquina.RETIRADA, 'todas'):
-            fuera += ('fecha_baja',)
-        return {'exclude': fuera}
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
