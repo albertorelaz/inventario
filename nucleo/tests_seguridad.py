@@ -61,6 +61,7 @@ OTRAS = {
     'escaner:lecturas_snmp': 'inventario', 'escaner:lecturas_snmp_exportar': 'inventario',
     'maquinas:virtualizacion': 'inventario', 'aplicaciones:mapa': 'inventario',
     'conexiones:diagrama': 'inventario', 'conexiones:mapa': 'inventario', 'conexiones:mapa_datos': 'inventario',
+    'conexiones:mapa_buscar': 'inventario',
     'ubicaciones:ubicacion_dentro_de': 'inventario',
     'maquinas:categoriamaquina_se_presta': 'inventario',
     'maquinas:acceso_ips': 'inventario',

@@ -1,0 +1,36 @@
+/* El buscador del mapa de red (static/conexiones/mapa-buscar.js): su caja, en la barra del mapa, y la nota de lo
+   hallado, abajo a la izquierda del mapa (donde va la de la red resaltada: no salen a la vez). Con las variables de
+   Tabler, para el tema oscuro; lo de dentro del lienzo lo pinta el script. */
+
+.inv-mapa-buscar { flex: 0 1 15rem; min-width: 11rem; margin: 0; }
+.inv-mapa-buscar .form-control { padding-right: 2rem; }
+/* la × es la nuestra (la de los navegadores no quita la búsqueda del mapa) */
+.inv-mapa-buscar input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.inv-mapa-buscar-quitar { position: absolute; top: 50%; right: .35rem; z-index: 5; display: flex; align-items: center;
+  justify-content: center; width: 1.6rem; height: 1.6rem; padding: 0; transform: translateY(-50%); border: 0;
+  border-radius: 50%; background: transparent; color: var(--tblr-secondary); }
+.inv-mapa-buscar-quitar:hover, .inv-mapa-buscar-quitar:focus-visible { background: var(--tblr-bg-surface-secondary);
+  color: var(--tblr-body-color); }
+.inv-mapa-buscar-quitar[hidden] { display: none; }
+
+/* la nota: cuántas en el mapa y las que no salen (con su ficha y por qué); la lista, con su propia barra */
+.inv-mapa-busqueda:not([hidden]) { position: absolute; bottom: .75rem; left: .75rem; z-index: 4; display: flex;
+  flex-direction: row; align-items: flex-start; max-width: min(36rem, calc(100% - 1.5rem)); max-height: 45%;
+  padding: .45rem .5rem .45rem .75rem; box-shadow: var(--tblr-box-shadow-dropdown); }
+.inv-mapa-busqueda > .ti { margin-top: .15rem; }
+.inv-mapa-busqueda-cuerpo { min-width: 0; display: flex; flex-direction: column; max-height: 100%; }
+.inv-mapa-busqueda-cuerpo > div:not([hidden]) { display: flex; flex-direction: column; min-height: 0; }
+.inv-mapa-busqueda-lista { max-height: 8.5rem; overflow-y: auto; margin-top: .15rem; }
+.inv-mapa-busqueda-lista li { padding: .05rem 0; overflow-wrap: anywhere; }
+.inv-mapa-ley-icono { display: inline-block; width: 1.35rem; margin-right: .35rem; text-align: center;
+  color: var(--tblr-secondary); }
+
+/* en un teléfono, la caja de buscar a todo lo ancho de la barra */
+@media (max-width: 575.98px) {
+  .inv-mapa-buscar { flex: 1 1 100%; }
+  .inv-mapa-busqueda-lista { max-height: 5.5rem; }
+}
+
+@media print {
+  .inv-mapa-buscar, .inv-mapa-busqueda .btn-close { display: none !important; }
+}
