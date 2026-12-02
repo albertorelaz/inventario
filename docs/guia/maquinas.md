@@ -63,8 +63,8 @@ Sus filtros:
   sede](#virtuales-clústeres-y-sede)). **Sede del usuario**: donde trabaja su responsable, aunque la máquina esté en
   otra.
 - **Sin responsable**, **Departamento** (con su ruta), **Sistema operativo**, **Proveedor**, **Criticidad**,
-  **Garantía** (caduca pronto, vencida, vigente o sin fecha), **Clúster**, **Etiquetas**, **Sin IP principal** y
-  **Ubicación**.
+  **Garantía** (caduca pronto, vencida, vigente o sin fecha), **Clúster**, **Etiquetas**, **Sin IP principal**,
+  **Fabricante** (el de su modelo: en el desplegable, los fabricantes que tienen algún modelo) y **Ubicación**.
 
 Desde otras fichas se llega a la lista con un filtro ya puesto, que sale arriba como una etiqueta con una X para
 quitarlo: las máquinas de una persona, de un grupo, de un proveedor, de un sistema operativo, de un perfil de acceso,
