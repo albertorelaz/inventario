@@ -12,7 +12,8 @@ Va aparte del descubrimiento porque lee las credenciales de los perfiles de acce
 servidor (INVENTARIO_CLAVE_CIFRADO), y ese contenedor (root, con la red del servidor y NET_RAW) no la lleva. Este sí,
 pero sin root, sin ningún permiso y en la red de los contenedores, como la web: sus consultas salen con la IP del
 servidor, igual que las de «Probar». Con el bastionado, el cortafuegos solo le deja preguntar por SNMP a los equipos
-de RANGOS_SNMP (y al DNS de la organización, para los equipos que se leen por su nombre).
+de RANGOS_SNMP, por HTTPS a la API de los cortafuegos de RANGOS_API (los de un perfil de API, en la misma lectura) y al
+DNS de la organización (para los equipos que se leen por su nombre).
 
 Al pararlo (SIGTERM o SIGINT: docker stop, actualizar.sh), para la lectura en marcha: lo que ya se ha guardado de cada
 equipo se queda, y la siguiente lectura vuelve a leerlos todos.

@@ -10,7 +10,8 @@ from django.db.models import Q
 from django.db.models.functions import Lower
 from django.db.models.query import ModelIterable
 from django.utils import timezone
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
+from django.utils.text import capfirst
 
 from escaner.snmp.cliente import AUTH, PRIV
 from nucleo.campos import MacField
@@ -23,6 +24,7 @@ from . import cifrado
 class TipoPerfil(models.TextChoices):
     SNMP_V2C = 'snmp_v2c', 'SNMP v2c'
     SNMP_V3 = 'snmp_v3', 'SNMP v3'
+    PANOS = 'panos', 'API XML del cortafuegos (PAN-OS)'
     VCENTER = 'vcenter', 'API de vCenter/ESXi'
     PROXMOX = 'proxmox', 'API de Proxmox'
 
@@ -31,12 +33,19 @@ class TipoPerfil(models.TextChoices):
 MAS_ADELANTE = (TipoPerfil.VCENTER, TipoPerfil.PROXMOX)
 # la versión de SNMP de cada tipo, como la pide el cliente (escaner/snmp/cliente.py)
 VERSION_SNMP = {TipoPerfil.SNMP_V2C: '2c', TipoPerfil.SNMP_V3: '3'}
+# los de la API de un cortafuegos (escaner/api_panos.py)
+DE_API = (TipoPerfil.PANOS,)
+# los que lee la lectura periódica (escaner/snmp/ronda.py) y se pueden probar (probar.py)
+SE_LEEN = (*VERSION_SNMP, *DE_API)
 AUTENTICACIONES = [('', 'Ninguna'), *((p, p) for p in AUTH)]
 CIFRADOS = [('', 'Ninguno'), *((p, p) for p in PRIV)]
 # la comunidad y las claves, con su artículo (para los avisos)
 NOMBRES_SECRETOS = {'comunidad': 'la comunidad', 'clave_autenticacion': 'la clave de autenticación',
-                    'clave_cifrado': 'la clave de cifrado'}
+                    'clave_cifrado': 'la clave de cifrado', 'clave_api': 'la clave de API'}
 SECRETOS = tuple(NOMBRES_SECRETOS)
+# el puerto y la espera de un perfil nuevo de cada clase: al pasar de SNMP a la API (o al revés), los de la otra se
+# cambian por estos (PerfilAccesoFormulario)
+DE_SERIE = {'snmp': (161, 2), 'api': (443, 10)}
 
 
 def _enumera(partes):
@@ -54,12 +63,18 @@ def escrita(secreto):
 @seguir(*SECRETOS)
 class PerfilAcceso(Base):
     """
-    Cómo entra la aplicación a leer un equipo: SNMP v2c o v3 (y más adelante la API de vCenter/ESXi o de Proxmox).
+    Cómo entra la aplicación a leer un equipo: SNMP v2c o v3, o la API XML de un cortafuegos PAN-OS (y más adelante la
+    API de vCenter/ESXi o de Proxmox).
 
     Solo lectura: la aplicación nunca escribe en los equipos. Varios equipos comparten un perfil. La comunidad y las
-    claves se guardan cifradas con la clave del .env (cifrado.py) y solo se escriben: no salen en la ficha, la lista, el
-    historial (dice cuándo se escribió cada una, sin su valor) ni la exportación. Lo que el tipo, la autenticación o el
-    cifrado dejan sin usar se borra al guardar. No se importa: las claves no van en un Excel.
+    claves (también la de API) se guardan cifradas con la clave del .env (cifrado.py) y solo se escriben: no salen en la
+    ficha, la lista, el historial (dice cuándo se escribió cada una, sin su valor) ni la exportación. Lo que el tipo, la
+    autenticación o el cifrado dejan sin usar se borra al guardar. No se importa: las claves no van en un Excel.
+
+    En la API, el certificado HTTPS del cortafuegos se comprueba siempre (escaner/api_https.py): con la cadena del
+    sistema o, si tiene huella_tls (lo normal: uno autofirmado), solo el de esa huella SHA-256. Cada cortafuegos tiene
+    su certificado: si el perfil lee varios (o los dos de un par en alta disponibilidad), lleva la huella de cada uno,
+    una por línea. La clave de API, en cambio, es una: la usan todos los del perfil.
     """
     nombre = models.CharField('nombre', max_length=100,
                               help_text='Por ejemplo, «Switches de planta»: varios equipos comparten un perfil.')
@@ -79,11 +94,21 @@ class PerfilAcceso(Base):
                                help_text='SNMP v3. Sin autenticación no hay cifrado.')
     clave_cifrado = models.TextField('clave de cifrado', blank=True, editable=False, help_text='SNMP v3. Cifrada.')
     clave_cifrado_escrita = models.DateTimeField('clave de cifrado (escrita el)', null=True, blank=True, editable=False)
+    clave_api = models.TextField('clave de API', blank=True, editable=False,
+                                 help_text='API del cortafuegos (la de una cuenta de solo lectura). Cifrada.')
+    clave_api_escrita = models.DateTimeField('clave de API (escrita el)', null=True, blank=True, editable=False)
+    huella_tls = models.TextField('huella SHA-256 del certificado', blank=True,
+                                  help_text='API del cortafuegos. Con ella, solo se acepta el certificado HTTPS con '
+                                            'esa huella (uno autofirmado); vacía, el que valide la cadena del sistema. '
+                                            'Si el perfil lee varios cortafuegos (también los dos de un par en alta '
+                                            'disponibilidad), la de cada uno, una por línea.')
     puerto = models.PositiveIntegerField('puerto', default=161,
-                                         validators=[MinValueValidator(1), MaxValueValidator(65535)])
+                                         validators=[MinValueValidator(1), MaxValueValidator(65535)],
+                                         help_text='SNMP: 161. API del cortafuegos: 443 (el HTTPS de su gestión).')
     espera = models.PositiveSmallIntegerField('espera (s)', default=2,
                                               validators=[MinValueValidator(1), MaxValueValidator(60)],
-                                              help_text='Segundos por intento, de 1 a 60.')
+                                              help_text='Segundos por intento, de 1 a 60 (en la API, por petición: '
+                                                        '10 de serie).')
     reintentos = models.PositiveSmallIntegerField('reintentos', default=1, validators=[MaxValueValidator(10)],
                                                   help_text='Cuántas veces se repite una consulta sin respuesta, '
                                                             'hasta 10.')
@@ -112,6 +137,22 @@ class PerfilAcceso(Base):
                                              'mayúsculas).'})
         if self.tipo in MAS_ADELANTE:
             raise ValidationError({'tipo': 'Ese tipo todavía no se puede elegir: llegará más adelante.'})
+        from escaner.api_https import normaliza_huellas
+        try:
+            self.huella_tls = normaliza_huellas(self.huella_tls)
+        except ValueError as e:
+            raise ValidationError({'huella_tls': f'{capfirst(str(e))}.'}) from None
+
+    @property
+    def es_api(self):
+        """Se lee por la API de un cortafuegos (no por SNMP)."""
+        return self.tipo in DE_API
+
+    @property
+    def huellas(self):
+        """Las huellas SHA-256 de huella_tls, en una tupla (una por cortafuegos)."""
+        from escaner.api_https import huellas_de
+        return huellas_de(self.huella_tls)
 
     def save(self, *args, **kwargs):
         self.olvida_lo_que_no_usa()
@@ -122,17 +163,22 @@ class PerfilAcceso(Base):
         autenticación o ese cifrado."""
         if secreto == 'comunidad':
             return self.tipo == TipoPerfil.SNMP_V2C
+        if secreto == 'clave_api':
+            return self.es_api
         if self.tipo != TipoPerfil.SNMP_V3:
             return False
         return bool(self.autenticacion if secreto == 'clave_autenticacion' else self.cifrado)
 
     def olvida_lo_que_no_usa(self):
         """No se guardan credenciales que el perfil ya no usa: la comunidad, si no es SNMP v2c; el usuario y lo
-        de SNMP v3, si es v2c; la clave de la autenticación o del cifrado que está en «Ninguno»."""
-        if self.tipo == TipoPerfil.SNMP_V2C:
+        de SNMP v3, si es v2c o de la API; la clave de la autenticación o del cifrado que está en «Ninguno»; la clave
+        de API y la huella del certificado, si no es de la API."""
+        if self.tipo == TipoPerfil.SNMP_V2C or self.es_api:
             self.usuario = ''
         if self.tipo != TipoPerfil.SNMP_V3:
             self.autenticacion = self.cifrado = ''
+        if not self.es_api:
+            self.huella_tls = ''
         for secreto in SECRETOS:
             if not self.usa(secreto):
                 setattr(self, secreto, '')
@@ -141,8 +187,8 @@ class PerfilAcceso(Base):
 
     # ------------------------------------------------------------------ las credenciales cifradas
     def pon(self, secreto, texto):
-        """Guarda cifrado un secreto (comunidad, clave_autenticacion o clave_cifrado) y apunta cuándo se escribió.
-        cifrado.SinClave si falta la clave del .env."""
+        """Guarda cifrado un secreto (comunidad, clave_autenticacion, clave_cifrado o clave_api) y apunta cuándo se
+        escribió. cifrado.SinClave si falta la clave del .env."""
         if secreto not in SECRETOS:
             raise ValueError(secreto)
         setattr(self, secreto, cifrado.cifra(texto))
@@ -197,6 +243,15 @@ class PerfilAcceso(Base):
                             priv_clave=self.lee('clave_cifrado'), puerto=self.puerto, espera=float(self.espera),
                             reintentos=self.reintentos)
 
+    def acceso_api(self):
+        """El acceso a la API del cortafuegos (escaner/api_panos.Acceso), con la clave en claro. ErrorAPI si el tipo no
+        es de API; cifrado.SinClave o cifrado.NoSeDescifra si no se puede leer."""
+        from escaner.api_panos import Acceso, ErrorAPI
+        if not self.es_api:
+            raise ErrorAPI(f'el tipo «{self.get_tipo_display()}» no es el de la API de un cortafuegos')
+        return Acceso(clave=self.lee('clave_api'), puerto=self.puerto, huella=self.huella_tls,
+                      espera=float(self.espera), reintentos=self.reintentos)
+
     # ------------------------------------------------------------------ la ficha (nucleo/ficha.valor_html)
     def _html_secreto(self, secreto):
         if secreto in self.ilegibles():
@@ -213,6 +268,13 @@ class PerfilAcceso(Base):
 
     def html_clave_cifrado(self):
         return self._html_secreto('clave_cifrado')
+
+    def html_clave_api(self):
+        return self._html_secreto('clave_api')
+
+    def html_huella_tls(self):
+        return format_html_join(format_html('<br>'), '<code class="text-break">{}</code>',
+                                ((h,) for h in self.huellas))
 
 
 # ---------------------------------------------------------------------------------------------- equipos descubiertos
@@ -232,7 +294,12 @@ class FuenteDescubierto(models.TextChoices):
     SNMP_MACS = 'snmp_macs', 'SNMP: tabla de MACs'
     SNMP_ARP = 'snmp_arp', 'SNMP: tabla ARP'
     SNMP_VECINO = 'snmp_vecino', 'SNMP: vecino LLDP/CDP'
+    API_ARP = 'api_arp', 'API: tabla ARP'
     RESULTADO = 'resultado', 'Resultado de escaneo'
+
+
+# las de la tabla ARP de un router o un cortafuegos (por SNMP o por su API): no cuentan como que el equipo responda
+DE_TABLA_ARP = (FuenteDescubierto.SNMP_ARP, FuenteDescubierto.API_ARP)
 
 
 class ConLoQueSeCalcula(ModelIterable):

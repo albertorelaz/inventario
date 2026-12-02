@@ -26,6 +26,8 @@ uno. La página se abre con los pendientes; con **Estado: Todos** salen también
   fila) o, si la MAC es de una máquina, Asignada con un aviso A y sin fila; las de un rango DHCP, solo por su MAC. Las
   MACs aleatorias no entran, y una MAC con varias IPs (un proxy ARP) cuenta una vez. Ver
   [SNMP](snmp.md#lo-que-guarda-de-cada-equipo-de-red).
+- **La tabla ARP de los cortafuegos** que se leen por su API (fuente «API: tabla ARP», «Visto por» el cortafuegos):
+  igual que la de un router. Ver [La API de los cortafuegos](cortafuegos.md).
 - **Un resultado de escaneo** que se importa (abajo).
 
 ## Cómo se apunta cada equipo

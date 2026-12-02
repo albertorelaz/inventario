@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+{# Obtener la clave de API de un perfil de la API de un cortafuegos: el usuario y la contraseña, una vez, no se guardan #}
+
+{% block migas %}
+  <div class="page-pretitle"><a href="{{ url_lista }}" class="text-reset">{{ meta.verbose_name_plural|capfirst }}</a></div>
+{% endblock %}
+
+{% block contenido %}
+{% if sin_clave %}
+  <div class="alert alert-warning" role="alert">{{ sin_clave }}</div>
+{% endif %}
+
+<div class="row row-cards">
+  <div class="col-lg-6">
+    <form method="post" novalidate class="inv-formulario" autocomplete="off">
+      {% csrf_token %}
+      {% if form.non_field_errors %}
+        <div class="alert alert-danger" role="alert">{% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}</div>
+      {% endif %}
+      {% if huella %}
+        <div class="alert alert-warning" role="alert">
+          Huella SHA-256 del certificado que presenta: <code class="text-break">{{ huella }}</code>. Compárala con la del
+          cortafuegos antes de copiarla en el perfil (Editar).
+        </div>
+      {% endif %}
+      <div class="card mb-3">
+        <div class="card-body">
+          <p class="text-secondary">
+            Se le pide la clave de API al cortafuegos con el usuario y la contraseña de su cuenta de solo lectura (las
+            peticiones operativas de la API XML, nada más). Van por HTTPS, con su certificado comprobado
+            {% if object.huella_tls %}(solo el de la huella del perfil){% else %}(con la cadena del sistema){% endif %},
+            y la contraseña no se guarda ni se apunta en ningún sitio: solo la clave que devuelve, cifrada, que
+            sustituye a la que tenga el perfil.
+          </p>
+          {% if n_cortafuegos > 1 %}
+            <div class="alert alert-info" role="alert">
+              La clave se guarda en el perfil y la usan sus {{ n_cortafuegos }} cortafuegos. Si no la aceptan todos
+              (cada uno da la suya: otra cuenta, otra contraseña u otra clave maestra), «Probar» lo dirá en los demás: cada
+              uno de esos necesita entonces su propio perfil, con su clave (y su huella).
+            </div>
+          {% endif %}
+          {% if not form.maquina.field.queryset.exists %}
+            <p class="text-secondary">Ninguna máquina se lee todavía con este perfil: ponlo en la del cortafuegos (su formulario, Administración).</p>
+          {% endif %}
+          {% for c in form %}
+            <div class="mb-3">{% include 'nucleo/inc/campo.html' with campo=c %}</div>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="d-flex gap-2 justify-content-end mb-4">
+        <a href="{{ volver }}" class="btn btn-link">Volver al perfil</a>
+        <button type="submit" class="btn btn-primary"><i class="ti ti-key" aria-hidden="true"></i> Obtener la clave</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

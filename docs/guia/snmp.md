@@ -25,6 +25,8 @@ administración los crea, los cambia, los borra y los prueba.
   que volver a escribir sus claves (el resto del inventario no se pierde).
 - **Lo que deja de usarse se borra.** Al pasar un perfil a SNMP v3 se borra su comunidad; a v2c, su usuario y lo de
   v3; y la clave de una autenticación o un cifrado que se pone en «Ninguno», también.
+- Los cortafuegos que no dan su tabla ARP por SNMP se leen por su API, con el tipo «API XML del cortafuegos
+  (PAN-OS)»: ver [La API de los cortafuegos](cortafuegos.md).
 - Las API de vCenter/ESXi y de Proxmox se ven en el tipo, pero todavía no se pueden elegir.
 - No se importan (las claves no van en un Excel) ni van en el Excel de todo el inventario (exporta_global): en otra
   instalación se crean a mano. Se exportan sin la comunidad ni las claves.
@@ -151,7 +153,8 @@ equipo de red.
 De los demás Fortinet (FortiSwitch, FortiAP...) se lee su nº de serie (fnSysSerial). De los Palo Alto, que ya los dan
 por ENTITY-MIB, solo si no: panSysSerialNumber, panSysSwVersion (tal cual, `10.2.4-h4`) y panChassisType
 (PAN-COMMON-MIB), y «PAN-OS» delante de la versión para el catálogo. Su tabla ARP no la publican por SNMP: para ella
-está la lectura por su API, aparte de esta.
+está la lectura por su API ([La API de los cortafuegos](cortafuegos.md)), aparte de esta; lo que lee de su sistema casa
+con los catálogos igual (sin sysObjectID, por su fabricante).
 
 ## Lo que guarda de cada equipo de red
 
@@ -276,7 +279,8 @@ siguiente lectura lo vuelve a poner. Las máquinas excluidas del descubrimiento 
 ## La lectura periódica
 
 **Cómo se activa.** Un equipo se lee cuando su máquina tiene un **perfil de acceso** de SNMP (v2c o v3), no está
-marcada «Excluir del descubrimiento» y no está retirada. No hay nada más que encender: el contenedor `lecturas`, que
+marcada «Excluir del descubrimiento» y no está retirada. Los cortafuegos con un perfil de su API van en la misma ronda
+([La API de los cortafuegos](cortafuegos.md#la-lectura-periódica)). No hay nada más que encender: el contenedor `lecturas`, que
 arranca con el descubrimiento (`COMPOSE_PROFILES=descubrimiento`), lanza `manage.py lee_snmp` cada «Minutos entre
 consultas SNMP», en punto (con 60, a las en punto de cada hora), una lectura cada vez. El perfil de acceso se elige en
 el formulario de la máquina (o en la columna «Perfil de acceso» de su hoja).
@@ -315,6 +319,10 @@ equipo: su perfil, la última lectura, la última buena, el error si lo hubo, lo
 MACs, vecinos, entradas ARP y programas del catálogo) en la última buena. El filtro **Con error** deja solo los que
 fallan, y **Exportar** la descarga en Excel o CSV. Es una tabla interna: no se importa ni va en el Excel de todo el
 inventario, y al sobrescribir el inventario se vacía con las máquinas.
+
+**En la ficha de cada máquina** que se lee, la tarjeta **Lectura periódica** dice lo mismo de ella: por SNMP o por la
+API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)), cuándo se leyó, con qué perfil, su error si lo
+hubo (con la última buena) y cuánto se leyó en la última buena. La ven quienes ven los perfiles de acceso.
 
 **A mano**, en el servidor, en `/srv/inventario`, desde el contenedor `lecturas` (o desde el de la web: los dos
 llevan la clave de cifrado; el del descubrimiento, no):
@@ -399,7 +407,8 @@ nft add rule inet filter forward ip daddr 10.20.0.0/24 udp dport 161 accept
 ```
 
 Con el bastionado ([docs/bastionado.md](../bastionado.md)) ya está: `RANGOS_SNMP` y `PUERTOS_SNMP` de
-`bastionado.conf`.
+`bastionado.conf` (y, para la API de los cortafuegos, TCP 443 a los de `RANGOS_API`: ver [La API de los
+cortafuegos](cortafuegos.md#en-el-inventario)).
 
 Hacia dentro no hace falta nada: las respuestas de SNMP vuelven por la misma conexión.
 

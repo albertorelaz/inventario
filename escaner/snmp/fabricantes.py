@@ -18,7 +18,9 @@ modelo, su nº de serie y su versión salían vacíos.
 - La memoria, en KB como hrMemorySize, si HOST-RESOURCES-MIB no la da.
 - Para casar con los catálogos (aplica.py): otros_nombres() da los otros nombres del mismo modelo (FortiGate 200F,
   FG-200F, FGT-200F: el modelo del catálogo puede llevar cualquiera, en su nombre o en su part number), y
-  textos_del_sistema(), el sistema operativo con su versión («FortiOS 7.2.5 build1517»).
+  textos_del_sistema(), el sistema operativo con su versión («FortiOS 7.2.5 build1517»). También con lo leído por la
+  API de un cortafuegos (escaner/api_panos.py), que no trae sysObjectID: su familia, la de su fabricante
+  (familia_del_sistema).
 
 Las OIDs, comprobadas en las MIBs de cada fabricante: FORTINET-CORE-MIB (fnSysSerial), FORTINET-FORTIGATE-MIB
 (fgSysVersion, fgSysMemCapacity y los modelos de fgModel), FORTINET-FORTIWEB-MIB (fwSysVersion, fwSysMemCapacity y los
@@ -135,6 +137,19 @@ def familia_de(objeto):
     """La Familia de un sysObjectID (None si no es de ninguna)."""
     objeto = (objeto or '').strip().lstrip('.')
     return next((f for f in FAMILIAS if f.es_suya(objeto)), None)
+
+
+# la del fabricante entero, por su nombre: para lo leído sin sysObjectID (por la API de un cortafuegos)
+DEL_FABRICANTE = {f.fabricante.lower(): f for f in FAMILIAS if f.nombre in ('Fortinet', 'Palo Alto')}
+
+
+def familia_del_sistema(sistema):
+    """La Familia de lo leído (lectura.Sistema), para los catálogos: la de su sysObjectID o, si no lo trae (lo leído
+    por la API de un cortafuegos, escaner/api_panos.py), la del fabricante entero que dice (Fortinet, Palo Alto
+    Networks). None si no es de ninguna."""
+    if (sistema.objeto or '').strip():
+        return familia_de(sistema.objeto)
+    return DEL_FABRICANTE.get(' '.join((sistema.fabricante or '').split()).lower())
 
 
 # ---------------------------------------------------------------------------------------------------- textos
@@ -290,7 +305,7 @@ async def completa(fuente, sistema, avisos):
 def otros_nombres(sistema):
     """Los otros nombres del modelo leído, para casarlo con el catálogo (aplica.modelo_de): de un Fortinet, «FortiGate
     200F», «FG-200F» y «FGT-200F» para cualquiera de ellos o «FGT_200F». [] si no es de una FAMILIA de Fortinet."""
-    familia = familia_de(sistema.objeto)
+    familia = familia_del_sistema(sistema)
     if familia is None or familia.fabricante != FORTINET:
         return []
     partes = linea_y_codigo(sistema.modelo)
@@ -302,8 +317,9 @@ def otros_nombres(sistema):
 
 def textos_del_sistema(sistema):
     """El sistema operativo con su versión, para casarlo con el catálogo (aplica.sistema_de): «FortiOS 7.2.5 build1517»,
-    «PAN-OS 10.2.4». [] si no es de una FAMILIA con sistema o no se sabe su versión."""
-    familia = familia_de(sistema.objeto)
+    «PAN-OS 10.2.4» (también lo leído por la API de un Palo Alto). [] si no es de una FAMILIA con sistema o no se
+    sabe su versión."""
+    familia = familia_del_sistema(sistema)
     version = limpia_version(sistema.version, familia) if familia is not None else ''
     if familia is None or not familia.sistema or not version:
         return []

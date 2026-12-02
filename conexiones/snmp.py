@@ -203,15 +203,17 @@ def _vlan(valor):
 
 def datos_del_puerto(interfaz):
     """Lo que el SNMP pone en el puerto de una Interfaz leída: {campo: valor}. La descripción es el ifAlias (cortada a
-    lo que cabe); la velocidad, en Mb/s (None si el equipo da 0: desconectado o no lo sabe). El modo y las VLANs solo
-    si el equipo los dice (si no, se queda lo que había): de acceso, su VLAN y sin permitidas; troncal, sus VLANs
-    ordenadas y sin VLAN de acceso."""
+    lo que cabe; si la Interfaz la trae a None, como la API del cortafuegos, no se toca); la velocidad, en Mb/s (None
+    si el equipo da 0: desconectado o no lo sabe). El modo y las VLANs solo si el equipo los dice (si no, se queda lo
+    que había): de acceso, su VLAN y sin permitidas; troncal, sus VLANs ordenadas y sin VLAN de acceso."""
     largo = PuertoRed._meta.get_field('descripcion').max_length
     velocidad = getattr(interfaz, 'velocidad', 0)
     estado = getattr(interfaz, 'estado', '')
-    datos = {'descripcion': ' '.join(str(getattr(interfaz, 'descripcion', '') or '').split())[:largo].strip(),
-             'estado': estado if estado in EstadoPuertoRed.values else '',
+    datos = {'estado': estado if estado in EstadoPuertoRed.values else '',
              'velocidad': velocidad if isinstance(velocidad, int) and velocidad > 0 else None}
+    descripcion = getattr(interfaz, 'descripcion', '')
+    if descripcion is not None:         # None: lo leído no la dice (la API del cortafuegos), se queda la que hay
+        datos['descripcion'] = ' '.join(str(descripcion or '').split())[:largo].strip()
     modo = getattr(interfaz, 'modo', '')
     if modo == ModoPuerto.ACCESO:
         datos.update(modo=modo, vlan_acceso=_vlan(getattr(interfaz, 'vlan_acceso', None)), vlans_permitidas=[])
@@ -221,13 +223,14 @@ def datos_del_puerto(interfaz):
     return datos
 
 
-def aplica_interfaces(switch, interfaces, ahora=None):
+def aplica_interfaces(switch, interfaces, ahora=None, autor=AUTOR, por='por SNMP'):
     """
     Los puertos leídos de un switch (interfaces = Lectura.interfaces: {ifIndex: Interfaz}, o una lista de Interfaz).
     Por cada interfaz que es un puerto de verdad (Interfaz.es_puerto): el puerto apuntado con ese nombre
     (Puertos.busca: sin mayúsculas o con el nombre corto de Cisco) o, si no está, uno nuevo. Le pone sus datos [auto]
     (datos_del_puerto) y guarda con historial solo los que cambian, firmados «SNMP» con el motivo «Leído por SNMP en
-    «<switch>»». El «visto por última vez» de todos va en bloque, fuera del historial.
+    «<switch>»» (lo leído por la API de un cortafuegos: autor «API», por «por la API»). El «visto por última vez» de
+    todos va en bloque, fuera del historial.
 
     Nunca toca «Es enlace (a mano)» ni los comentarios. Un puerto que no sale en la lectura se queda como estaba (lo
     quita la limpieza de los 30 días). Unas pocas consultas por switch, no una por puerto. Devuelve un Resultado:
@@ -238,7 +241,7 @@ def aplica_interfaces(switch, interfaces, ahora=None):
     for intento in range(2):
         try:
             with transaction.atomic():
-                return _aplica_interfaces(switch, lista, ahora)
+                return _aplica_interfaces(switch, lista, ahora, autor, por)
         except IntegrityError:
             # otro lo ha apuntado a la vez (una plantilla): se vuelve a leer lo que hay
             if intento:
@@ -246,7 +249,7 @@ def aplica_interfaces(switch, interfaces, ahora=None):
     return None     # (no se llega)
 
 
-def _aplica_interfaces(switch, interfaces, ahora):
+def _aplica_interfaces(switch, interfaces, ahora, autor, por):
     r = Resultado()
     puertos = Puertos(switch)
     largo = PuertoRed._meta.get_field('puerto').max_length
@@ -272,7 +275,7 @@ def _aplica_interfaces(switch, interfaces, ahora):
             puerto.modificado = ahora
             cambiados.append(puerto)
     if nuevos or cambiados:
-        with pghistory.context(usuario=AUTOR, motivo=f'Leído por SNMP en «{switch}»'):
+        with pghistory.context(usuario=autor, motivo=f'Leído {por} en «{switch}»'):
             PuertoRed.objects.bulk_create(nuevos)
             PuertoRed.objects.bulk_update(cambiados, [*DATOS_AUTO, 'modificado'])
     if vistos:

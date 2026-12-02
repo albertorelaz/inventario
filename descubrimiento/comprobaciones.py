@@ -14,7 +14,8 @@ def perfiles_con_claves_ilegibles():
     ningún equipo.
     """
     salida = []
-    for perfil in PerfilAcceso.objects.exclude(comunidad='', clave_autenticacion='', clave_cifrado=''):
+    for perfil in PerfilAcceso.objects.exclude(comunidad='', clave_autenticacion='', clave_cifrado='',
+                                                 clave_api=''):
         aviso = perfil.aviso_claves()
         if aviso:
             salida.append((perfil, aviso))

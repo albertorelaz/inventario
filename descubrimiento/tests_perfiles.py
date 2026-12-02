@@ -217,7 +217,8 @@ class Paginas(ConPerfiles):
                     self.assertNotIn(escrito, html)
                 # ni en el informe de un error, si algo fallara al guardar
                 self.assertEqual(set(r.wsgi_request.sensitive_post_parameters),
-                                 {'nueva_comunidad', 'nueva_clave_autenticacion', 'nueva_clave_cifrado'})
+                                 {'nueva_comunidad', 'nueva_clave_autenticacion', 'nueva_clave_cifrado',
+                                  'nueva_clave_api'})
         self.assertFalse(PerfilAcceso.objects.filter(nombre='Routers').exists())
 
     def test_limites_y_nombre_unico(self):

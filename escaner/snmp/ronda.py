@@ -1,13 +1,19 @@
 """
 La lectura SNMP periódica (manage.py lee_snmp, que el contenedor lecturas lanza cada «Minutos entre consultas SNMP» de
-Ajustes: manage.py lecturas_snmp): una ronda lee todos los equipos que se leen por SNMP y guarda lo leído.
+Ajustes: manage.py lecturas_snmp): una ronda lee todos los equipos que se leen por SNMP o por la API de un cortafuegos
+y guarda lo leído.
 
-- Qué se lee (que_leer()): las máquinas con un perfil de acceso de SNMP, sin «Excluir del descubrimiento» y no
-  retiradas (Maquina.perfil_de_acceso y Maquina.RETIRADOS).
+- Qué se lee (que_leer()): las máquinas con un perfil de acceso de SNMP o de la API de un cortafuegos, sin «Excluir
+  del descubrimiento» y no retiradas (Maquina.perfil_de_acceso y Maquina.RETIRADOS).
+- Los cortafuegos de un perfil de API (escaner/api_panos.py) van en la misma ronda, con el mismo candado, a la vez que
+  los demás (cada uno en un hilo: su cliente no es asíncrono): su sistema, sus interfaces, sus direcciones y su tabla
+  ARP, que se guardan como los de un router leído por SNMP (aplica.aplica_lectura con aplica.API: su tabla ARP, a la
+  cola con la fuente «API: tabla ARP», con sus propias direcciones fuera).
 - Dónde: en su IP principal o, si no tiene, por su nombre (descubrimiento/probar.donde). Con las credenciales del
   perfil: si no se pueden leer (falta la clave de cifrado del servidor, o se guardaron con otra), el equipo se queda
   con ese error y no se le manda nada.
-- Cómo: los equipos se leen a la vez (CONCURRENTES como mucho), y cada uno tiene LIMITE segundos para acabar. A los
+- Cómo: los equipos se leen a la vez (CONCURRENTES como mucho), y cada uno tiene LIMITE segundos para acabar (los de
+  la API, en su hilo, con su propio plazo un poco antes, PLAZO_API: su hilo acaba, no se queda colgado). A los
   equipos de red (los que snmp.aplica.es_para_apuntar da por buenos) se les leen la tabla de MACs, los vecinos, la
   tabla ARP y sus direcciones; a los demás, solo el sistema y el software instalado.
 - Después, lo leído de cada equipo se guarda de uno en uno (snmp.aplica.aplica_lectura, fuera de cualquier
@@ -25,15 +31,16 @@ Ajustes: manage.py lecturas_snmp): una ronda lee todos los equipos que se leen p
   Activa y Apagada (escaner/vivas.al_dia).
 - simular: lee y no guarda nada.
 
-La aplicación solo lee los equipos (cliente.py: GET, GETNEXT y GETBULK).
+La aplicación solo lee los equipos (cliente.py: GET, GETNEXT y GETBULK; api_panos.py: tres órdenes «show»).
 """
 import asyncio
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from django.utils import timezone
 
-from . import cliente
+from .. import api_panos
+from . import aplica, cliente
 from .aplica import Catalogos, aplica_lectura, es_para_apuntar
 
 CONCURRENTES = 8            # equipos que se leen a la vez
@@ -41,6 +48,9 @@ CONCURRENTES = 8            # equipos que se leen a la vez
 # Los demás candados de la base, en nucleo/management/commands/limpieza_diaria.py
 CANDADO = 7203104
 LIMITE = 300                # segundos que tiene cada equipo para acabar de leerse
+# el plazo de un cortafuegos de la API (api_panos.Acceso.plazo): el hilo en el que se lee acaba antes del LIMITE, con
+# las esperas y los reintentos que tenga su perfil
+PLAZO_API = LIMITE - 10
 
 
 def leibles(maquinas):
@@ -50,11 +60,11 @@ def leibles(maquinas):
 
 
 def que_leer():
-    """Las máquinas que se leen por SNMP: con un perfil de acceso de SNMP, sin «Excluir del descubrimiento» y no
-    retiradas."""
-    from descubrimiento.models import VERSION_SNMP
+    """Las máquinas que se leen: con un perfil de acceso de SNMP o de la API de un cortafuegos, sin «Excluir del
+    descubrimiento» y no retiradas."""
+    from descubrimiento.models import SE_LEEN
     from maquinas.models import Maquina
-    return (leibles(Maquina.objects.filter(perfil_de_acceso__tipo__in=list(VERSION_SNMP)))
+    return (leibles(Maquina.objects.filter(perfil_de_acceso__tipo__in=list(SE_LEEN)))
             .select_related('perfil_de_acceso', 'ip_principal', 'categoria').order_by('nombre'))
 
 
@@ -70,7 +80,8 @@ class Equipo:
     perfil: object
     donde: str = ''
     de_red: bool = False
-    credenciales: object = None
+    credenciales: object = None     # cliente.Credenciales o, por la API, api_panos.Acceso
+    metodo: str = 'snmp'            # 'snmp' o 'api' (escaner.models.MetodoLectura)
     lectura: object = None          # lectura.Lectura, si se ha leído
     error: str = ''
     segundos: float = 0
@@ -94,6 +105,12 @@ class Equipo:
         if self.error:
             return f'{self.maquina.nombre} ({self.donde}): {self.error}'
         n, lec = self.numeros(), self.lectura
+        if self.metodo == 'api':
+            linea = (f'{self.maquina.nombre} ({self.donde}), {self.segundos:.1f} s, por la API: {n["puertos"]} '
+                     f'puertos, {len(lec.direcciones)} direcciones propias y {n["arp"]} entradas ARP leídas.')
+            for aviso in lec.avisos:
+                linea += f' {aviso}'
+            return linea + (f' {self.resumen.texto()}' if self.resumen is not None else '')
         linea = (f'{self.maquina.nombre} ({self.donde}), {self.segundos:.1f} s: {n["puertos"]} puertos, {n["macs"]} '
                  f'MACs, {n["vecinos"]} vecinos, {n["arp"]} entradas ARP y {len(lec.software)} programas leídos.')
         if self.resumen is not None and self.resumen.de_red:
@@ -112,39 +129,47 @@ def _frase(texto):
 
 
 def prepara(maquina):
-    """El Equipo de una máquina, con sus credenciales o con el error que impide leerla."""
+    """El Equipo de una máquina, con sus credenciales (o, por la API, su acceso) o con el error que impide leerla."""
     from descubrimiento import cifrado
     from descubrimiento.probar import donde
 
     perfil = perfil_de(maquina)
-    equipo = Equipo(maquina, perfil, donde=donde(maquina), de_red=es_para_apuntar(maquina))
+    if perfil is not None and perfil.es_api:
+        # un cortafuegos leído por su API: siempre es un equipo de red (su tabla ARP es a lo que se va)
+        equipo = Equipo(maquina, perfil, donde=donde(maquina), de_red=True, metodo='api')
+    else:
+        equipo = Equipo(maquina, perfil, donde=donde(maquina), de_red=es_para_apuntar(maquina))
     if perfil is None:
         equipo.error = 'No tiene perfil de acceso.'
         return equipo
     try:
-        credenciales = perfil.credenciales()
+        credenciales = perfil.acceso_api() if equipo.metodo == 'api' else perfil.credenciales()
     except (cifrado.SinClave, cifrado.NoSeDescifra):
         equipo.error = (cifrado.problema() or perfil.aviso_claves()
                         or 'No se pueden leer las claves del perfil: hay que volver a escribirlas.')
         return equipo
-    except cliente.ErrorSNMP as e:
+    except (cliente.ErrorSNMP, api_panos.ErrorAPI) as e:
         equipo.error = _frase(e)
         return equipo
     try:
         credenciales.comprueba()
-    except cliente.ErrorSNMP as e:
+    except (cliente.ErrorSNMP, api_panos.ErrorAPI) as e:
         equipo.error = f'El perfil «{perfil}» no vale para leer: {_frase(e)}'
         return equipo
+    if equipo.metodo == 'api':
+        credenciales = replace(credenciales, plazo=float(min(PLAZO_API, LIMITE)))
     equipo.credenciales = credenciales
     return equipo
 
 
 class Ronda:
     """Una ronda de lectura. lector(host, credenciales, **partes) es una corrutina que devuelve una lectura.Lectura
-    (la de verdad, cliente.lee_equipo; en las pruebas, una que devuelve lo que se quiera)."""
+    (la de verdad, cliente.lee_equipo; en las pruebas, una que devuelve lo que se quiera). lector_api(host, acceso),
+    lo mismo para los cortafuegos de la API, pero no asíncrono: va en un hilo (la de verdad, api_panos.lee_equipo)."""
 
-    def __init__(self, lector=None, simular=False):
+    def __init__(self, lector=None, simular=False, lector_api=None):
         self.lector = lector or cliente.lee_equipo
+        self.lector_api = lector_api or api_panos.lee_equipo
         self.simular = simular
         self.puertas = None         # red.snmp.Resultado, tras una ronda entera
         self.vivas = None           # escaner.vivas.Resultado, tras guardar
@@ -156,9 +181,12 @@ class Ronda:
         async with semaforo:
             empieza = time.monotonic()
             try:
-                equipo.lectura = await asyncio.wait_for(
-                    self.lector(equipo.donde, equipo.credenciales, **equipo.partes), LIMITE)
-            except cliente.ErrorSNMP as e:
+                if equipo.metodo == 'api':
+                    lee = asyncio.to_thread(self.lector_api, equipo.donde, equipo.credenciales)
+                else:
+                    lee = self.lector(equipo.donde, equipo.credenciales, **equipo.partes)
+                equipo.lectura = await asyncio.wait_for(lee, LIMITE)
+            except (cliente.ErrorSNMP, api_panos.ErrorAPI) as e:
                 equipo.error = _frase(e)
             except (asyncio.TimeoutError, TimeoutError):
                 equipo.error = f'No ha acabado de leerse en {LIMITE} s: se deja para la ronda siguiente.'
@@ -180,11 +208,16 @@ class Ronda:
                 if equipo.lectura.software and not equipo.de_red and self._catalogo is None:
                     from .software import preparado
                     self._catalogo = preparado()
-                equipo.resumen = aplica_lectura(equipo.maquina, equipo.lectura, ahora, catalogo=self._catalogo,
-                                                catalogos=self._catalogos)
+                if equipo.metodo == 'api':
+                    equipo.resumen = aplica_lectura(equipo.maquina, equipo.lectura, ahora, catalogos=self._catalogos,
+                                                    origen=aplica.API, de_red=True)
+                else:
+                    equipo.resumen = aplica_lectura(equipo.maquina, equipo.lectura, ahora, catalogo=self._catalogo,
+                                                    catalogos=self._catalogos)
             except Exception as e:  # noqa: BLE001  uno que falla no para los demás
                 equipo.error = f'Se ha leído, pero no se ha podido guardar lo leído ({e.__class__.__name__}: {e}).'
-        datos = {'perfil': equipo.perfil, 'ultima': ahora, 'error': equipo.error, 'segundos': equipo.segundos}
+        datos = {'perfil': equipo.perfil, 'ultima': ahora, 'error': equipo.error, 'segundos': equipo.segundos,
+                 'metodo': equipo.metodo}
         if not equipo.error:
             datos.update(ultima_buena=ahora, **equipo.numeros())
         LecturaSNMP.objects.update_or_create(maquina=equipo.maquina, defaults=datos)

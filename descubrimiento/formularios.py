@@ -7,7 +7,8 @@ from maquinas.formularios import MaquinaFormulario
 from nucleo.formularios import FormularioBase
 
 from . import cifrado
-from .models import DETECTADOS, MAS_ADELANTE, SECRETOS, VERSION_SNMP, EquipoDescubierto, PerfilAcceso, TipoPerfil
+from .models import (DE_API, DE_SERIE, DETECTADOS, MAS_ADELANTE, SECRETOS, VERSION_SNMP, EquipoDescubierto,
+                     PerfilAcceso, TipoPerfil)
 
 # el campo del formulario de cada secreto: no se llaman como los del modelo, para que no salgan en su plantilla ni en
 # lo exportado (que se sacan de los campos del formulario que son del modelo)
@@ -30,10 +31,15 @@ class TiposMasAdelante(forms.Select):
         return opcion
 
 
-def _secreto(etiqueta, ayuda):
+def _secreto(etiqueta, ayuda, largo=200):
     """Un campo de contraseña: no enseña lo guardado ni, si el formulario vuelve con errores, lo escrito."""
-    return forms.CharField(label=etiqueta, required=False, strip=False, max_length=200, help_text=ayuda,
+    return forms.CharField(label=etiqueta, required=False, strip=False, max_length=largo, help_text=ayuda,
                            widget=forms.PasswordInput(render_value=False, attrs={'autocomplete': 'new-password'}))
+
+
+def clase(tipo):
+    """'api' o 'snmp': la clase de un tipo de perfil, por el puerto y la espera de serie (DE_SERIE)."""
+    return 'api' if tipo in DE_API else 'snmp'
 
 
 class PerfilAccesoFormulario(FormularioBase):
@@ -41,20 +47,29 @@ class PerfilAccesoFormulario(FormularioBase):
     nueva_clave_autenticacion = _secreto('clave de autenticación',
                                          f'Al menos {CLAVE_MINIMA} caracteres. {SOLO_SE_ESCRIBE}')
     nueva_clave_cifrado = _secreto('clave de cifrado', f'Al menos {CLAVE_MINIMA} caracteres. {SOLO_SE_ESCRIBE}')
+    nueva_clave_api = _secreto('clave de API', 'La de la cuenta de solo lectura del cortafuegos (o «Obtener la clave '
+                                               f'de API», en la ficha del perfil). {SOLO_SE_ESCRIBE}', largo=1000)
 
     GRUPOS = [
         ('Perfil', ['nombre', 'tipo', 'puerto', 'espera', 'reintentos']),
         ('SNMP v2c', [CAMPO_SECRETO['comunidad']], TipoPerfil.SNMP_V2C),
         ('SNMP v3', ['usuario', 'autenticacion', CAMPO_SECRETO['clave_autenticacion'], 'cifrado',
                      CAMPO_SECRETO['clave_cifrado']], TipoPerfil.SNMP_V3),
+        ('API del cortafuegos', [CAMPO_SECRETO['clave_api'], 'huella_tls'], TipoPerfil.PANOS),
         ('Comentarios', ['comentarios']),
     ]
 
     class Meta:
         model = PerfilAcceso
-        fields = ['nombre', 'tipo', 'usuario', 'autenticacion', 'cifrado', 'puerto', 'espera', 'reintentos',
-                  'comentarios']
-        widgets = {'tipo': TiposMasAdelante}
+        fields = ['nombre', 'tipo', 'usuario', 'autenticacion', 'cifrado', 'huella_tls', 'puerto', 'espera',
+                  'reintentos', 'comentarios']
+        widgets = {'tipo': TiposMasAdelante,
+                   'huella_tls': forms.Textarea(attrs={'rows': 2, 'autocomplete': 'off', 'spellcheck': 'false'})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['puerto'].help_text += (' Al pasar de SNMP a la API (o al revés), el puerto y la espera de serie '
+                                            'de la una (161 y 2 s; 443 y 10 s) cambian a los de la otra.')
 
     def clean(self):
         datos = super().clean()
@@ -62,6 +77,10 @@ class PerfilAccesoFormulario(FormularioBase):
         if motivo:
             raise ValidationError(motivo)       # sin la clave del .env no se guarda nada
         tipo = datos.get('tipo')
+        self._de_serie(tipo, datos)
+        if tipo in DE_API:
+            self._valor('clave_api', CAMPO_SECRETO['clave_api'], datos)     # la que había, si no se puede leer
+            return datos
         if tipo not in VERSION_SNMP:
             return datos                        # un tipo de más adelante: lo dice el modelo
         perfil = PerfilAcceso(tipo=tipo, autenticacion=datos.get('autenticacion') or '',
@@ -81,6 +100,34 @@ class PerfilAccesoFormulario(FormularioBase):
             campo = next((c for que, c in DONDE_VA if que in texto), None)
             self.add_error(campo, f'{capfirst(texto)}.')
         return datos
+
+    def clean_huella_tls(self):
+        """Las huellas, como se peguen (la de los navegadores, la de openssl con su «sha256 Fingerprint=», con
+        «SHA256:»...; varias, una por línea), como las guarda el modelo: una por línea, «AB:CD:…»."""
+        from escaner.api_https import normaliza_huellas
+        try:
+            return normaliza_huellas(self.cleaned_data.get('huella_tls'))
+        except ValueError as e:
+            raise ValidationError(f'{capfirst(str(e))}.') from None
+
+    def clean_nueva_clave_api(self):
+        """La clave de API, sin los espacios o saltos de línea de alrededor (al pegarla); con otros, no vale."""
+        from escaner.api_panos import clave_valida
+        clave = (self.cleaned_data.get(CAMPO_SECRETO['clave_api']) or '').strip()
+        if clave and not clave_valida(clave):
+            raise ValidationError('Una clave de API no lleva espacios ni otros caracteres que no se ven: cópiala otra '
+                                  'vez.')
+        return clave
+
+    def _de_serie(self, tipo, datos):
+        """Al pasar de SNMP a la API (o al revés; uno nuevo es de SNMP hasta que se elige otro tipo), el puerto y la
+        espera que siguen con los de serie de la clase de antes pasan a los de la nueva (DE_SERIE)."""
+        antes = clase(self.instance.tipo) if self.instance.pk else 'snmp'
+        if not tipo or clase(tipo) == antes:
+            return
+        for campo, de_antes, de_ahora in zip(('puerto', 'espera'), DE_SERIE[antes], DE_SERIE[clase(tipo)]):
+            if datos.get(campo) == de_antes:
+                datos[campo] = de_ahora
 
     def _valor(self, secreto, campo, datos):
         """El secreto con el que va a quedar el perfil: lo escrito o, si se deja vacío, lo que ya tenía. None (con el
@@ -254,3 +301,28 @@ class ProbarFormulario(forms.Form):
         if self.con_maquinas:
             return donde(self.cleaned_data['maquina']), True, None
         return self.cleaned_data['equipo'], False, self.ip
+
+
+# ---------------------------------------------------------------------------------------------- la clave de API
+class ClaveAPIFormulario(forms.Form):
+    """
+    Obtener la clave de API de un perfil de la API de un cortafuegos (vistas.PerfilAccesoClaveAPI): el cortafuegos al
+    que se le pide (uno de los que se leen con el perfil) y el usuario y la contraseña de su cuenta de solo lectura,
+    una vez. La contraseña va al cortafuegos por HTTPS, con su certificado comprobado, y no se guarda en ningún sitio:
+    solo la clave que devuelve, cifrada.
+    """
+    usuario = forms.CharField(label='usuario', max_length=100,
+                              help_text='La cuenta de solo lectura de la API en el cortafuegos.',
+                              widget=forms.TextInput(attrs={'autocomplete': 'off', 'spellcheck': 'false'}))
+    contrasena = forms.CharField(label='contraseña', max_length=200, strip=False,
+                                 help_text='Se le manda al cortafuegos para que dé la clave y no se guarda.',
+                                 widget=forms.PasswordInput(render_value=False, attrs={'autocomplete': 'off'}))
+
+    def __init__(self, *args, maquinas=None, **kwargs):
+        from maquinas.models import Maquina
+        super().__init__(*args, **kwargs)
+        self.fields['maquina'] = forms.ModelChoiceField(
+            label='cortafuegos', queryset=maquinas if maquinas is not None else Maquina.objects.none(),
+            help_text='Solo los que se leen con este perfil.',
+            error_messages={'invalid_choice': 'Esa máquina no se lee con este perfil.'})
+        self.order_fields(['maquina', 'usuario', 'contrasena'])

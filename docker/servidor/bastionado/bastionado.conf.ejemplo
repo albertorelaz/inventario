@@ -40,6 +40,12 @@ PUERTOS_ESCANEO=""
 RANGOS_SNMP="198.51.100.0/26"
 # Puertos UDP del SNMP: el 161, y el de cualquier perfil de acceso que use otro.
 PUERTOS_SNMP="161"
+# Cortafuegos que se leen por su API XML (HTTPS, solo lectura: docs/guia/cortafuegos.md): las IPs de su gestión, una
+# por cortafuegos mejor que una red. Les preguntan el contenedor lecturas (la lectura periódica) y la web («Probar» y
+# «Obtener la clave de API»); nadie más. Vacío: a ninguno (un perfil de API se queda «no responde»).
+RANGOS_API="198.51.100.1"
+# Puertos TCP de esa API: el 443, y el de cualquier perfil de API que use otro.
+PUERTOS_API="443"
 # El escáner, los paquetes y el registro solo los puede usar root (y _apt, los paquetes): un proceso de otro usuario
 # del servidor no llega a los equipos escaneados.
 
@@ -118,7 +124,8 @@ DOCKER_REDES="10.254.0.0/16"
 # Las redes fijas de los contenedores del inventario, en una /24 dentro de DOCKER_REDES: «frontal» (la .0/25: el proxy
 # en la .11 y la redirección en la .12) y «datos» (la .128/25: la base en la .130, tareas en la .131 y lecturas en la
 # .132). La base, tareas, el proxy y la redirección no salen a ningún sitio; lecturas (la lectura SNMP periódica), solo
-# al SNMP de RANGOS_SNMP y al DNS; la web, en las dos (.64 a .127 y .192 a .254), a lo suyo (DNS, SNMP, LDAP, correo).
+# al SNMP de RANGOS_SNMP, a la API de RANGOS_API y al DNS; la web, en las dos (.64 a .127 y .192 a .254), a lo suyo
+# (DNS, SNMP, la API de los cortafuegos, LDAP, correo).
 RED_CONTENEDORES="10.254.250.0/24"
 # Memoria máxima de cada contenedor.
 MEMORIA_DB="2g"

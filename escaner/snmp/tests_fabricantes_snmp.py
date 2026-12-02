@@ -252,6 +252,24 @@ class Textos(SimpleTestCase):
         self.assertEqual(F.textos_del_sistema(entity), ['FortiOS 7.4.13 build2933'])
         self.assertEqual(F.textos_del_sistema(L.Sistema(objeto=FORTIGATE_60F)), [])
 
+    def test_sin_sysobjectid_por_su_fabricante(self):
+        """Lo leído por la API de un cortafuegos (escaner/api_panos.py) no trae sysObjectID: para los catálogos, la
+        familia del fabricante entero que dice."""
+        api = L.Sistema(fabricante='Palo Alto Networks', modelo='PA-3220', version='10.2.4-h4',
+                        descripcion='PAN-OS 10.2.4-h4')
+        self.assertEqual(F.familia_del_sistema(api).nombre, 'Palo Alto')
+        self.assertEqual(F.textos_del_sistema(api), ['PAN-OS 10.2.4-h4'])
+        self.assertEqual(F.otros_nombres(api), [])
+        fortinet = L.Sistema(fabricante=' fortinet ', modelo='FGT_60F', version='v7.2.5,build1517,230606 (GA.F)')
+        self.assertEqual(F.otros_nombres(fortinet), ['FortiGate 60F', 'FG-60F', 'FGT-60F'])
+        # FortiOS o FortiWeb: sin su línea no se sabe su sistema
+        self.assertEqual(F.textos_del_sistema(fortinet), [])
+        # con un sysObjectID, solo el suyo (aunque diga otro fabricante); de otro fabricante, ninguna
+        self.assertIsNone(F.familia_del_sistema(L.Sistema(objeto='1.3.6.1.4.1.8072.3.2.10', fabricante='Fortinet')))
+        self.assertEqual(F.familia_del_sistema(L.Sistema(objeto=FORTIGATE_60F, fabricante='Otro')).nombre, 'FortiGate')
+        self.assertIsNone(F.familia_del_sistema(L.Sistema(fabricante='Nimbo Networks')))
+        self.assertIsNone(F.familia_del_sistema(L.Sistema()))
+
 
 class AlInventario(TestCase):
     """aplica_sistema con un FortiGate: el modelo del catálogo por cualquiera de sus nombres, el nº de serie y el

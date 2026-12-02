@@ -1,9 +1,9 @@
 """
-La lectura SNMP periódica (escaner/snmp/ronda.py): lee todos los equipos con un perfil de acceso de SNMP y guarda lo
-leído (sus puertos, sus vecinos, su tabla de MACs...) y el estado de cada uno (la página «Lecturas SNMP»). La lanza el
-contenedor lecturas cada «Minutos entre consultas SNMP» de Ajustes (manage.py lecturas_snmp); también se puede lanzar
-a mano, en ese contenedor o en el de la web (los dos llevan la clave de cifrado de las credenciales de los perfiles; el
-descubrimiento, no):
+La lectura SNMP periódica (escaner/snmp/ronda.py): lee todos los equipos con un perfil de acceso de SNMP (y los
+cortafuegos con uno de su API) y guarda lo leído (sus puertos, sus vecinos, su tabla de MACs, su tabla ARP...) y el
+estado de cada uno (la página «Lecturas SNMP»). La lanza el contenedor lecturas cada «Minutos entre consultas SNMP» de
+Ajustes (manage.py lecturas_snmp); también se puede lanzar a mano, en ese contenedor o en el de la web (los dos llevan
+la clave de cifrado de las credenciales de los perfiles; el descubrimiento, no):
 
     docker compose exec lecturas python manage.py lee_snmp
     docker compose exec lecturas python manage.py lee_snmp --equipo sw-planta1 --simular
@@ -22,7 +22,8 @@ YA_EN_MARCHA = 'Ya hay una lectura SNMP en marcha en otro proceso: no se lanza o
 
 
 class Command(BaseCommand):
-    help = 'Lee por SNMP los equipos con perfil de acceso y guarda lo leído (solo lee: nunca escribe en los equipos).'
+    help = ('Lee por SNMP (o por la API de un cortafuegos) los equipos con perfil de acceso y guarda lo leído (solo '
+            'lee: nunca escribe en los equipos).')
 
     def add_arguments(self, parser):
         parser.add_argument('--equipo', metavar='NOMBRE',
@@ -50,10 +51,11 @@ class Command(BaseCommand):
         if equipo:
             maquinas = list(ronda.que_leer().filter(nombre__iexact=equipo.strip()))
             if not maquinas:
-                raise CommandError(f'«{equipo}» no se lee por SNMP: no hay una máquina con ese nombre que tenga un '
-                                   'perfil de acceso de SNMP, no esté excluida del descubrimiento y no esté retirada.')
+                raise CommandError(f'«{equipo}» no se lee por SNMP ni por API: no hay una máquina con ese nombre que '
+                                   'tenga un perfil de acceso de SNMP o de API, no esté excluida del descubrimiento y '
+                                   'no esté retirada.')
         elif not ronda.que_leer().exists():
-            self.stdout.write('Ninguna máquina tiene un perfil de acceso de SNMP: no hay nada que leer.')
+            self.stdout.write('Ninguna máquina tiene un perfil de acceso de SNMP ni de API: no hay nada que leer.')
             ronda.Ronda(simular=simular).ejecuta()      # sin equipos: solo borra el estado de los que ya no se leen
             return
         la_ronda = ronda.Ronda(simular=simular)

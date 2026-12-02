@@ -104,6 +104,7 @@ class Interfaz:
     modo: str = ''                     # acceso / troncal ('' si no se sabe)
     vlan_acceso: int | None = None
     vlans: list = field(default_factory=list)
+    zona: str = ''                     # por la API de un cortafuegos: su zona (no la da SNMP)
 
     @property
     def es_puerto(self):
