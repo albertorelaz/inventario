@@ -4,11 +4,14 @@
 {% block subtitulo %}
   <div class="text-secondary mt-1">
     {{ object.get_tipo_display }}{% if object.usuario %} · usuario {{ object.usuario }}{% endif %}
-    · puerto {{ object.puerto }}
+    · puerto {{ object.puerto }}{% if object.es_api %} · {% if object.huella_tls %}certificado por su huella{% else %}certificado por la cadena del sistema{% endif %}{% endif %}
   </div>
 {% endblock %}
 
 {% block acciones %}
+  {% if url_clave_api %}
+    <a href="{{ url_clave_api }}" class="btn"><i class="ti ti-key" aria-hidden="true"></i> Obtener la clave de API</a>
+  {% endif %}
   {% if url_probar %}
     <a href="{{ url_probar }}" class="btn"><i class="ti ti-plug-connected" aria-hidden="true"></i> Probar</a>
   {% endif %}
@@ -31,9 +34,19 @@
       Se guardan cifradas con la clave del servidor y solo se escriben: no se vuelven a enseñar, ni aquí ni en la
       lista, el historial (que dice cuándo se escribió cada una) o lo exportado. Para cambiarlas, <b>Editar</b> y
       escribirlas otra vez. La aplicación solo lee los equipos: nunca escribe en ellos.
+      {% if object.es_api %}
+        <p class="mt-2 mb-0">
+          Por la API del cortafuegos solo pide <code>show system info</code>, <code>show interface all</code> y
+          <code>show arp all</code>, por HTTPS y con su certificado comprobado
+          {% if object.huella_tls %}(solo el de la huella de arriba){% else %}(con la cadena del sistema: si es
+          autofirmado, «Probar» dice su huella para copiarla aquí){% endif %}. La clave de API se puede escribir
+          (<b>Editar</b>) u obtener del cortafuegos con el usuario y la contraseña de su cuenta, que no se guardan
+          (<b>Obtener la clave de API</b>).
+        </p>
+      {% endif %}
     </div>
   </div>
-  {% if es_snmp %}
+  {% if se_lee %}
   <div class="card mb-3">
     <div class="card-header">
       <h3 class="card-title">Equipos que se leen con este perfil{% if n_equipos_del_perfil is not None %} ({{ n_equipos_del_perfil }}){% endif %}</h3>

@@ -1,28 +1,35 @@
 """
 Las páginas del descubrimiento que cambian algo de las genéricas (nucleo/vistas.py): sin la clave de cifrado del
 servidor, la lista y el formulario de los perfiles de acceso lo dicen, y la ficha, también si sus claves ya no se
-pueden leer; la ficha enseña también los equipos que se leen con el perfil, con su lectura SNMP; la
-administración prueba un perfil leyendo un equipo con él. La lista de equipos descubiertos abre los pendientes
+pueden leer; la ficha enseña también los equipos que se leen con el perfil, con su lectura SNMP (o por la API); la
+administración prueba un perfil leyendo un equipo con él y, en uno de la API de un cortafuegos, obtiene su clave de API
+con el usuario y la contraseña de su cuenta (que no se guardan). La lista de equipos descubiertos abre los pendientes
 y su ficha enseña lo que se calcula, sus avisos del escáner y, si volvió a pendiente, con qué máquina se
 revisó.
 """
+import logging
 from functools import cached_property
 
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect
 from django.utils.decorators import method_decorator
 from django.views import generic
+from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 
 from nucleo import vistas
 from nucleo.ficha import url_de
 
 from . import cifrado, probar, revision
-from .formularios import CAMPO_SECRETO, AsociarFormulario, DarDeAltaFormulario, IgnorarFormulario, ProbarFormulario
-from .models import VERSION_SNMP, EquipoDescubierto, EstadoDescubierto, PerfilAcceso
+from .formularios import (CAMPO_SECRETO, AsociarFormulario, ClaveAPIFormulario, DarDeAltaFormulario, IgnorarFormulario,
+                          ProbarFormulario)
+from .models import SE_LEEN, EquipoDescubierto, EstadoDescubierto, PerfilAcceso
 
 # si algo fallara al guardar, el informe del error no lleva lo escrito en la comunidad ni en las claves
 SIN_SECRETOS = method_decorator(sensitive_post_parameters(*CAMPO_SECRETO.values()), name='dispatch')
+# la contraseña de la cuenta del cortafuegos, al obtener la clave de API: tampoco en el informe de un error
+SIN_CONTRASENA = method_decorator(sensitive_post_parameters('contrasena'), name='dispatch')
+registro = logging.getLogger('nucleo.auditoria')
 EQUIPOS_EN_LA_FICHA = 50     # los equipos de un perfil que enseña su ficha (el resto, en «Lecturas SNMP»)
 AVISOS_EN_LA_FICHA = 50     # los avisos del escáner de un equipo descubierto que enseña su ficha (como la de la máquina)
 
@@ -54,12 +61,16 @@ class PerfilAccesoFicha(ConAvisoDeClave, vistas.Ficha):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['aviso_claves'] = '' if ctx['sin_clave'] else self.object.aviso_claves()
-        # «Probar»: solo la administración, y solo los de SNMP
+        # «Probar»: solo la administración, y solo los que se leen (SNMP y la API de un cortafuegos); «Obtener la clave
+        # de API», los de la API
+        administra = self.request.user.has_perm(probar.PERMISO)
         ctx['url_probar'] = (url_de(PerfilAcceso, 'probar', self.object.pk)
-                             if self.request.user.has_perm(probar.PERMISO) and self.object.tipo in VERSION_SNMP else '')
+                             if administra and self.object.tipo in SE_LEEN else '')
+        ctx['url_clave_api'] = (url_de(PerfilAcceso, 'clave_api', self.object.pk)
+                                if administra and self.object.es_api else '')
         # los equipos que se leen con él (None mientras las máquinas no tengan su perfil de acceso) y su lectura SNMP
         maquinas = probar.maquinas_del_perfil(self.object)
-        ctx['es_snmp'] = self.object.tipo in VERSION_SNMP
+        ctx['se_lee'] = self.object.tipo in SE_LEEN
         ctx['equipos_del_perfil'] = (None if maquinas is None else
                                      list(maquinas.select_related('lectura_snmp')[:EQUIPOS_EN_LA_FICHA]))
         ctx['n_equipos_del_perfil'] = None if maquinas is None else maquinas.count()
@@ -103,8 +114,10 @@ class PerfilAccesoProbar(ConAvisoDeClave, vistas.Comun, generic.FormView):
         ctx = super().get_context_data(**kwargs)
         p = self.perfil
         ctx.update({'object': p, 'titulo': f'Probar «{p}»', 'volver': p.get_absolute_url(),
-                    'aviso_claves': '' if ctx['sin_clave'] else p.aviso_claves(), 'espera_corta': probar.ESPERA,
-                    'reintentos_cortos': probar.REINTENTOS, 'con_maquinas': self.maquinas is not None,
+                    'aviso_claves': '' if ctx['sin_clave'] else p.aviso_claves(),
+                    'espera_corta': probar.ESPERA_API if p.es_api else probar.ESPERA,
+                    'reintentos_cortos': probar.REINTENTOS_API if p.es_api else probar.REINTENTOS,
+                    'con_maquinas': self.maquinas is not None,
                     # con las máquinas del perfil, la espera corta propia: nunca se corta
                     'aviso_espera': probar.aviso_de_espera(p) if self.maquinas is None else ''})
         return ctx
@@ -114,6 +127,71 @@ class PerfilAccesoProbar(ConAvisoDeClave, vistas.Comun, generic.FormView):
         resultado = probar.prueba(self.perfil, equipo, corta=corta, ip=ip)
         probar.apunta(self.request.user.get_username(), self.perfil, equipo, ip or equipo, resultado)
         return self.render_to_response(self.get_context_data(form=form, resultado=resultado))
+
+
+@SIN_CONTRASENA
+@method_decorator(never_cache, name='dispatch')
+class PerfilAccesoClaveAPI(ConAvisoDeClave, vistas.Comun, generic.FormView):
+    """
+    «Obtener la clave de API» de un perfil de la API de un cortafuegos: la administración escribe una vez el usuario y
+    la contraseña de la cuenta de solo lectura, la aplicación se los manda a uno de los cortafuegos del perfil (por
+    POST y HTTPS, con su certificado comprobado como en la lectura: escaner/api_https.py) y guarda solo la clave que
+    devuelve, cifrada. La contraseña no se guarda, no sale en la página ni en el registro (que apunta quién, qué perfil,
+    contra qué equipo, con qué cuenta y cómo fue) ni en el informe de un error (sensitive_post_parameters). Solo por
+    POST con su token CSRF (el de todos los formularios).
+    """
+    model = PerfilAcceso
+    accion = 'change'
+    template_name = 'descubrimiento/perfilacceso_clave_api.html'
+    form_class = ClaveAPIFormulario
+
+    @cached_property
+    def perfil(self):
+        return get_object_or_404(PerfilAcceso, pk=self.kwargs['pk'])
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated and self.has_permission() and not self.perfil.es_api:
+            messages.error(request, f'«{self.perfil}» no es un perfil de la API de un cortafuegos: no lleva clave de '
+                                    'API.')
+            return redirect(self.perfil.get_absolute_url())
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'maquinas': probar.maquinas_del_perfil(self.perfil)}
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        p = self.perfil
+        ctx.update({'object': p, 'titulo': f'Obtener la clave de API de «{p}»', 'volver': p.get_absolute_url(),
+                    'aviso_claves': '' if ctx['sin_clave'] else p.aviso_claves()})
+        return ctx
+
+    def form_valid(self, form):
+        from escaner.api_https import Destino
+        from escaner.api_panos import ErrorAPI, pide_clave
+        p, maquina, usuario = self.perfil, form.cleaned_data['maquina'], form.cleaned_data['usuario']
+        motivo = cifrado.problema()
+        if motivo:              # sin la clave del servidor no se podría guardar: no se le pide nada al cortafuegos
+            form.add_error(None, motivo)
+            return self.form_invalid(form)
+        # en su IP principal (o por su nombre), con el puerto y la huella del perfil y la espera corta de «Probar»
+        equipo = probar.donde(maquina)
+        destino = Destino(host=equipo, puerto=p.puerto, huella=p.huella_tls, espera=float(probar.ESPERA_API),
+                          reintentos=probar.REINTENTOS_API)
+        try:
+            clave = pide_clave(destino, usuario, form.cleaned_data['contrasena'])
+        except ErrorAPI as e:
+            registro.info('Obtener la clave de API: usuario=%r perfil=%r (%s) equipo=%r cuenta=%r error: %s',
+                          self.request.user.get_username(), str(p), p.pk, equipo, usuario, e)
+            form.add_error(None, f'{equipo}: {probar.frase(e)}')
+            return self.render_to_response(self.get_context_data(form=form, huella=e.huella))
+        p.pon('clave_api', clave)
+        p.save()
+        registro.info('Obtener la clave de API: usuario=%r perfil=%r (%s) equipo=%r cuenta=%r guardada',
+                      self.request.user.get_username(), str(p), p.pk, equipo, usuario)
+        messages.success(self.request, f'Clave de API de «{usuario}» guardada en «{p}», cifrada (la contraseña no se '
+                                       'ha guardado). Pruébala con «Probar».')
+        return redirect(p.get_absolute_url())
 
 
 # ---------------------------------------------------------------------------------------------- equipos descubiertos
