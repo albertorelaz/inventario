@@ -139,7 +139,9 @@ periférico). Un fabricante no puede tener dos modelos que solo cambian en mayú
 Los fabricantes y los modelos que faltan se crean de pasada, con aviso, al importar máquinas o periféricos y al dar
 de alta un equipo descubierto. Lo puede hacer «Uso diario», que no los cambia ni los borra (ver [Permisos y
 cuentas](permisos-y-cuentas.md)). También los da de alta la lectura SNMP o la API de un cortafuegos, firmados «SNMP» o
-«API» (ver [Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo)).
+«API» (ver [Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo)), si no están ya con otro nombre: un
+FortiGate 61F leído es el «61F» o el «FortiGate 61F (FG-61F)» de Fortinet, y un PA-3220, el «Palo Alto PA-3220» de
+Palo Alto Networks (su código como palabra entera, nunca «161F» ni «60F», y solo si es uno).
 
 Al actualizar, si ya había dos fabricantes que solo cambiaban en mayúsculas o en espacios a los lados («HP» y
 «hp »), o dos modelos así del mismo fabricante, el más antiguo se queda su nombre y el otro pasa a llamarse «hp (2)»,

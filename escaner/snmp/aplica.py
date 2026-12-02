@@ -256,12 +256,16 @@ def sistema_de(sistema, catalogos, altas=None):
 def modelo_de(sistema, catalogos, altas=None):
     """El Modelo del catálogo de lo leído: el del fabricante que casa con su texto (por sus «Textos que lo
     identifican») con ese nombre o part number, sin mayúsculas, signos ni espacios; si no, con uno de los otros nombres
-    del mismo modelo (fabricantes.otros_nombres: «FGT_200F» también es «FortiGate 200F» y «FG-200F»). Si no hay
-    ninguno, con altas (catalogo.Altas): el fabricante, también el único que se le parece («Cisco Systems» para lo
-    leído «Cisco»: Altas.busca_fabricante), con sus modelos; si no lo tiene, el dado de alta con ese fabricante (o con
-    el suyo, dado de alta también), si lo leído tiene la forma de un modelo; si no, None."""
+    del mismo modelo (fabricantes.otros_nombres: «FGT_200F» también es «FortiGate 200F» y «FG-200F»); si no, en un
+    Fortinet o un Palo Alto, el único de ese fabricante que lleva su código como palabra entera
+    (catalogo.del_mismo_codigo: «61F», «FortiGate 61F (FG-61F)», «Palo Alto PA-3220»; si son varios, no se sabe cuál
+    es: ninguno, y con altas se dice). Si no hay ninguno, con altas (catalogo.Altas): el fabricante, también el único
+    que se le parece («Cisco Systems» para lo leído «Cisco»: Altas.busca_fabricante), con sus modelos; si no lo tiene,
+    el dado de alta con ese fabricante (o con el suyo, dado de alta también), si lo leído tiene la forma de un modelo;
+    si no, None."""
     from maquinas.catalogo import fabricante
 
+    from .catalogo import del_mismo_codigo
     from .fabricantes import fabricante_nuevo, otros_nombres
     claves = [c for c in dict.fromkeys(_clave_modelo(t) for t in (sistema.modelo, *otros_nombres(sistema))) if c]
     if not claves:
@@ -275,6 +279,13 @@ def modelo_de(sistema, catalogos, altas=None):
         encontrado = next((modelos[c] for c in claves if c in modelos), None)
         if encontrado is not None:
             return encontrado
+        parecidos = del_mismo_codigo(sistema, modelos)
+        if len(parecidos) == 1:
+            return parecidos[0]
+        if parecidos:
+            if altas is not None:
+                altas.duda_de_modelo(sistema, parecidos)
+            return None
     return altas.modelo(sistema, suyo, claves) if altas is not None else None
 
 

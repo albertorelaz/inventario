@@ -17,7 +17,9 @@ modelo, su nº de serie y su versión salían vacíos.
 - La versión de los Fortinet, limpia: «v7.2.5,build1517,230606 (GA.F)» es «7.2.5 build1517». La de los demás, tal cual.
 - La memoria, en KB como hrMemorySize, si HOST-RESOURCES-MIB no la da.
 - Para casar con los catálogos (aplica.py): otros_nombres() da los otros nombres del mismo modelo (FortiGate 200F,
-  FG-200F, FGT-200F: el modelo del catálogo puede llevar cualquiera, en su nombre o en su part number), y
+  FG-200F, FGT-200F: el modelo del catálogo puede llevar cualquiera, en su nombre o en su part number),
+  codigo_del_modelo() su código, para buscarlo como palabra entera en un nombre del catálogo escrito de otra forma
+  («61F», «FortiGate 61F (FG-61F)», «Palo Alto PA-3220»: catalogo.del_mismo_codigo), y
   textos_del_sistema(), el sistema operativo con su versión («FortiOS 7.2.5 build1517»). También con lo leído por la
   API de un cortafuegos (escaner/api_panos.py), que no trae sysObjectID: su familia, la de su fabricante
   (familia_del_sistema).
@@ -331,6 +333,69 @@ def textos_del_sistema(sistema):
     if familia is None or not familia.sistema or not version:
         return []
     return [f'{familia.sistema} {version}']
+
+
+# los añadidos de un modelo de Fortinet: son parte de su código («40F-3G4G» es otro modelo que el 40F)
+ANADIDOS_FORTINET = ('3g4g', '5g', 'poe', 'dsl', 'lte', 'bp')
+
+
+def _palabras_fortinet(texto):
+    """El nombre (o el part number) de un modelo de Fortinet en palabras, sin mayúsculas, tildes ni signos, para
+    buscar en él un código: con la línea separada del código («fgt61f» → «fgt 61f», «Forti Gate» → «fortigate»,
+    «FortiGate Rugged» → «fortigaterugged») y cada añadido pegado al código («60F-3G4G», «80F PoE» → «60f3g4g»,
+    «80fpoe»)."""
+    from maquinas.catalogo import normaliza_sistema
+    t = normaliza_sistema(texto)
+    t = re.sub(r'\bforti (gate|wifi|web|firewall)\b', r'forti\1', t)
+    t = re.sub(r'\bfortigate rugged\b', 'fortigaterugged', t)
+    lineas = '|'.join(sorted(LINEAS, key=len, reverse=True))        # «fgt» antes que «fg»
+    t = re.sub(r'\b(' + lineas + r')(?=\d)', r'\1 ', t)
+    return re.sub(r' (' + '|'.join(ANADIDOS_FORTINET) + r')\b', r'\1', t)
+
+
+def _palabras_palo_alto(texto):
+    """Lo mismo para un Palo Alto: «PA3220», «PA-3220» y «PA 3220» son «pa 3220»."""
+    from maquinas.catalogo import normaliza_sistema
+    return re.sub(r'\bpa(?=\d)', 'pa ', normaliza_sistema(texto))
+
+
+@dataclass(frozen=True)
+class CodigoDeModelo:
+    """El código del modelo leído («61F» de un FortiGate, «PA-3220»), para buscarlo como palabra entera en los nombres
+    del catálogo de su fabricante (catalogo.del_mismo_codigo)."""
+    codigo: str                 # en palabras, como las de palabras(): «61f», «60f3g4g», «pa 3220»
+    fabricante: str             # FORTINET o PALO_ALTO
+    linea: str = ''             # la línea de un Fortinet: el nombre del catálogo no puede decir otra
+
+    def palabras(self, texto):
+        return _palabras_fortinet(texto) if self.fabricante == FORTINET else _palabras_palo_alto(texto)
+
+    def casa(self, texto):
+        """¿Lleva ese nombre (o part number) del catálogo el código como palabra entera, sin otra línea? «61F»,
+        «FortiGate-61F», «FGT-61F», «FortiGate 61F (FG-61F)» para el 61F de un FortiGate; no «161F», «60F»,
+        «61F-3G4G» ni «FortiWiFi 61F». «Palo Alto PA-3220» o «PA-3220 Firewall» para el PA-3220; no «PA-32200»."""
+        palabras = self.palabras(texto)
+        if not palabras or f' {self.codigo} ' not in f' {palabras} ':
+            return False
+        return not self.linea or {LINEAS[p] for p in palabras.split() if p in LINEAS} <= {self.linea}
+
+
+def codigo_del_modelo(sistema):
+    """El CodigoDeModelo de lo leído, si es de un Fortinet de los que se sabe su línea y su código (linea_y_codigo, con
+    un código como los de sus modelos: CODIGO_DE_MODELO) o de un Palo Alto («PA-3220», «PA-VM»); None si no (de los
+    demás no se sabe qué parte del modelo es su código)."""
+    familia = familia_del_sistema(sistema)
+    texto = _texto(sistema.modelo)
+    if familia is None or not texto:
+        return None
+    if familia.fabricante == FORTINET:
+        partes = linea_y_codigo(texto)
+        if partes is None or not CODIGO_DE_MODELO.match(partes[1].upper()):
+            return None
+        return CodigoDeModelo(_palabras_fortinet(partes[1]), FORTINET, partes[0])
+    if familia.fabricante == PALO_ALTO and MODELO_PALO_ALTO.match(texto):
+        return CodigoDeModelo(_palabras_palo_alto(texto), PALO_ALTO)
+    return None
 
 
 # ---------------------------------------------------------------------------------------------------- las altas

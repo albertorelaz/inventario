@@ -826,6 +826,145 @@ class AltasEnLosCatalogos(TestCase):
         self.assertEqual(simula_sistema(Maquina.objects.get(pk=self.fw.pk), sistema(fortigate())[0], de_red=True), '')
 
 
+class ElCodigoDelModelo(SimpleTestCase):
+    """El código del modelo leído como palabra entera en los nombres del catálogo de su fabricante
+    (fabricantes.CodigoDeModelo): otras formas de escribir el mismo modelo, nunca otro."""
+
+    def test_un_fortigate(self):
+        for modelo in ('FGT_61F', 'FortiGate 61F', 'FortiGate-61F', 'FG-61F'):
+            with self.subTest(modelo=modelo):
+                codigo = F.codigo_del_modelo(L.Sistema(objeto=FORTIGATE_60F, modelo=modelo))
+                self.assertEqual((codigo.codigo, codigo.linea), ('61f', 'FortiGate'))
+        codigo = F.codigo_del_modelo(L.Sistema(objeto=FORTIGATE_60F, modelo='FGT_61F'))
+        casos = [('61F', True), ('61f', True), ('FortiGate-61F', True), ('FGT-61F', True), ('FGT61F', True),
+                 ('FortiGate 61F (FG-61F)', True), ('Forti Gate 61F', True), ('Cortafuegos 61F de la sede', True),
+                 ('FG-61F-BDL-950-12', True),
+                 # otro número, otro modelo con un añadido o de otra línea: no
+                 ('161F', False), ('60F', False), ('61', False), ('61FX', False), ('FortiGate 61F-3G4G', False),
+                 ('FortiGate 61F PoE', False), ('FortiWiFi 61F', False), ('FWF-61F', False),
+                 ('FortiGate Rugged 61F', False), ('', False)]
+        for texto, casa in casos:
+            with self.subTest(texto=texto):
+                self.assertEqual(codigo.casa(texto), casa)
+        # el añadido es parte del código
+        codigo = F.codigo_del_modelo(L.Sistema(objeto=FORTIGATE_60F, modelo='FGT_60F_3G4G'))
+        self.assertEqual((codigo.casa('FortiGate 60F-3G4G (FG-60F-3G4G)'), codigo.casa('FortiGate 60F')),
+                         (True, False))
+        # la de un FortiWiFi, no la de un FortiGate
+        codigo = F.codigo_del_modelo(L.Sistema(objeto=FORTIGATE_60F, modelo='FWF_61F'))
+        self.assertEqual((codigo.casa('FortiWiFi-61F'), codigo.casa('FortiGate 61F'), codigo.casa('61F')),
+                         (True, False, True))
+
+    def test_un_palo_alto(self):
+        for leido in (L.Sistema(objeto=PALO_ALTO, modelo='PA-3220'),
+                      L.Sistema(fabricante='Palo Alto Networks', modelo='pa-3220')):
+            codigo = F.codigo_del_modelo(leido)
+            for texto, casa in (('Palo Alto PA-3220', True), ('PA-3220 Firewall', True), ('PA3220', True),
+                                ('PA 3220', True), ('PA-32200', False), ('PA-220', False), ('3220', False)):
+                with self.subTest(texto=texto):
+                    self.assertEqual(codigo.casa(texto), casa)
+
+    def test_sin_codigo(self):
+        """De los demás (y de lo que no es un modelo de verdad) no se sabe qué parte del modelo es su código."""
+        for leido in (L.Sistema(objeto=FORTIGATE_60F, modelo='FGT-Sede-2'), L.Sistema(objeto=FORTIGATE_60F),
+                      L.Sistema(objeto=PALO_ALTO, modelo='M-200'),
+                      L.Sistema(objeto='1.3.6.1.4.1.12356.106.1.4480', modelo='FortiSwitch-448E'),
+                      L.Sistema(objeto='1.3.6.1.4.1.9.1.1208', fabricante='Cisco', modelo='WS-C2960X-48FPD-L')):
+            with self.subTest(modelo=leido.modelo):
+                self.assertIsNone(F.codigo_del_modelo(leido))
+
+
+class ModelosEscritosDeOtraForma(TestCase):
+    """Un modelo del catálogo de su fabricante con otro nombre que lleva el código leído («61F», «FortiGate 61F
+    (FG-61F)», «Palo Alto PA-3220») es el leído: no se da de alta otro. Solo si es uno, y nunca «161F» ni «60F»."""
+
+    @classmethod
+    def setUpTestData(cls):
+        firewall = CategoriaMaquina.objects.get(nombre='Firewall')
+        cls.fw = Maquina.objects.create(nombre='fw-sede', categoria=firewall)
+        cls.fortinet = Fabricante.objects.create(nombre='Fortinet')
+        cls.palo = Fabricante.objects.create(nombre='Palo Alto Networks')
+
+    def setUp(self):
+        self.ahora = timezone.now().replace(microsecond=0)
+
+    def aplica(self, leido):
+        return aplica_lectura(Maquina.objects.get(pk=self.fw.pk), L.Lectura(sistema=leido), self.ahora)
+
+    @staticmethod
+    def fgt_61f(modelo='FGT_61F'):
+        """Un FortiGate 61F que da su modelo por ENTITY-MIB (FGT_61F) o por la tabla de modelos de su MIB."""
+        if modelo is None:
+            return sistema(fortigate('1.3.6.1.4.1.12356.101.1.645', serie=b'FGT61FTK00000001'))[0]
+        return L.Sistema(nombre='fw-sede', objeto=FORTIGATE_60F, modelo=modelo, num_serie='FGT61FTK00000001')
+
+    def otro(self, fabricante, nombre, part_number=''):
+        Maquina.objects.filter(pk=self.fw.pk).update(modelo=None)
+        Modelo.objects.all().delete()
+        return Modelo.objects.create(fabricante=fabricante, nombre=nombre, part_number=part_number)
+
+    def test_un_fortigate(self):
+        for nombre, part_number, leido in (('61F', '', 'FGT_61F'), ('FortiGate-61F', '', 'FortiGate 61F'),
+                                           ('FGT-61F', '', None), ('FortiGate 61F (FG-61F)', '', 'FGT_61F'),
+                                           ('Cortafuegos de las delegaciones', 'FG-61F-BDL-950-12', 'FGT_61F'),
+                                           ('61F', '', None)):
+            with self.subTest(nombre=nombre, leido=leido):
+                suyo = self.otro(self.fortinet, nombre, part_number)
+                resumen = self.aplica(self.fgt_61f(leido))
+                self.assertEqual(Maquina.objects.get(pk=self.fw.pk).modelo, suyo)
+                self.assertEqual(Modelo.objects.count(), 1)
+                self.assertNotIn('el modelo', resumen.altas)
+        suyo = self.otro(self.fortinet, 'FortiGate-200F (FG-200F)')
+        self.aplica(sistema(fortigate())[0])
+        self.assertEqual((Maquina.objects.get(pk=self.fw.pk).modelo, Modelo.objects.count()), (suyo, 1))
+
+    def test_un_palo_alto(self):
+        from ..tests_api_panos import lectura_de_mentira
+        from .aplica import API
+        for nombre in ('Palo Alto PA-3220', 'PA-3220 Firewall'):
+            with self.subTest(nombre=nombre):
+                suyo = self.otro(self.palo, nombre)
+                self.aplica(L.Sistema(nombre='fw-sede', objeto=PALO_ALTO, fabricante='Palo Alto Networks',
+                                      modelo='PA-3220'))
+                self.assertEqual((Maquina.objects.get(pk=self.fw.pk).modelo, Modelo.objects.count()), (suyo, 1))
+                # y lo leído por la API, igual
+                Maquina.objects.filter(pk=self.fw.pk).update(modelo=None)
+                aplica_lectura(Maquina.objects.get(pk=self.fw.pk), lectura_de_mentira(), self.ahora, origen=API,
+                               de_red=True)
+                self.assertEqual((Maquina.objects.get(pk=self.fw.pk).modelo, Modelo.objects.count()), (suyo, 1))
+
+    def test_otro_codigo_otra_linea_u_otro_fabricante_no(self):
+        """«161F», «60F», «FortiGate 61F-3G4G» y «FortiWiFi 61F» de Fortinet, o «61F» de otro fabricante, no son el
+        61F leído: se da de alta «FortiGate 61F»."""
+        nimbo = Fabricante.objects.create(nombre='Nimbo Redes')
+        Modelo.objects.create(fabricante=nimbo, nombre='61F')
+        for nombre in ('161F', '60F', 'FortiGate 61F-3G4G', 'FortiWiFi 61F', 'FortiGate Rugged 61F'):
+            Modelo.objects.create(fabricante=self.fortinet, nombre=nombre)
+        resumen = self.aplica(self.fgt_61f())
+        nuevo = Maquina.objects.get(pk=self.fw.pk).modelo
+        self.assertEqual((nuevo.fabricante, nuevo.nombre), (self.fortinet, 'FortiGate 61F'))
+        self.assertIn('Nuevo en los catálogos: el modelo «Fortinet FortiGate 61F».', resumen.texto())
+
+    def test_si_lo_llevan_varios_no_se_sabe_cual(self):
+        """Con el código en varios modelos del fabricante, no se sabe cuál es: la máquina se queda con el suyo, no se da
+        de alta otro y la orden lo dice; con el nombre leído en el part number de uno, ese."""
+        from .aplica import simula_sistema
+        corto = Modelo.objects.create(fabricante=self.fortinet, nombre='61F')
+        Modelo.objects.create(fabricante=self.fortinet, nombre='FGT 61F (delegaciones)')
+        a_mano = Modelo.objects.create(fabricante=self.fortinet, nombre='Cortafuegos pequeño')
+        Maquina.objects.filter(pk=self.fw.pk).update(modelo=a_mano)
+        resumen = self.aplica(self.fgt_61f())
+        self.assertEqual((Maquina.objects.get(pk=self.fw.pk).modelo, Modelo.objects.count()), (a_mano, 3))
+        self.assertIn('No se da de alta el modelo «FortiGate 61F» ni cambia el de la máquina: su código está en '
+                      '«Fortinet 61F» y «Fortinet FGT 61F (delegaciones)»; pon «FortiGate 61F» de part number del que '
+                      'es.', resumen.texto())
+        self.assertIn('No se daría de alta el modelo «FortiGate 61F»',
+                      simula_sistema(Maquina.objects.get(pk=self.fw.pk), self.fgt_61f(), de_red=True))
+        Modelo.objects.filter(pk=corto.pk).update(part_number='FortiGate 61F')
+        self.aplica(self.fgt_61f())
+        self.assertEqual(Maquina.objects.get(pk=self.fw.pk).modelo, corto)
+
+
 @override_settings(SECURE_SSL_REDIRECT=False)
 class LaVersionEnLaLista(TestCase):
     """La lista de máquinas (su columna «Sistema operativo», la del firmware de los equipos de red) y su ficha dicen la

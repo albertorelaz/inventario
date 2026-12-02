@@ -146,7 +146,9 @@ exacta ([Lo que no está en el catálogo](#lo-que-no-está-en-el-catálogo)).
 
 **Con los catálogos**, como los demás ([Los datos de la máquina](#los-datos-de-la-máquina)): el fabricante es Fortinet
 (por el número de empresa de su sysObjectID), y el modelo casa con el del catálogo de Fortinet que se llame, o tenga de
-part number, cualquiera de sus nombres: «FortiGate 200F», «FG-200F», «FGT-200F» o el «FGT_200F» de ENTITY-MIB. El
+part number, cualquiera de sus nombres: «FortiGate 200F», «FG-200F», «FGT-200F» o el «FGT_200F» de ENTITY-MIB; si
+no, con el único de Fortinet que lleve su código como palabra entera («200F», «FortiGate-200F (FG-200F)»: ver [Lo que
+no está en el catálogo](#lo-que-no-está-en-el-catálogo)). El
 sistema operativo es el de su **versión exacta**, sin el build: `7.2.5 build1517` va con el «FortiOS 7.2.5» del
 catálogo (escrito como sea: «FortiOS v7.2.5», «FortiOS 7.2.5 build1517»...), nunca con el «FortiOS 7.2» de su rama. Si
 no están, se dan de alta («Fortinet», «FortiOS 7.2.5», «FortiGate 200F»: [Lo que no está en el
@@ -286,7 +288,7 @@ que es: si no, no cambia lo que hay.
 | Dato | De dónde sale | Cuándo se pone |
 |---|---|---|
 | Sistema operativo | En los Fortinet y Palo Alto, su sistema y su versión exacta («FortiOS 7.4.11», «PAN-OS 10.2.4-h3»). En los demás, la descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB), sola o detrás del fabricante | En los Fortinet y Palo Alto, el de esa versión, escrita como sea («FortiOS v7.4.11»), por su nombre o sus «Textos que lo identifican»; si no está, dado de alta (abajo). En los demás, si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento |
-| Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F); si no, dado de alta (abajo) |
+| Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F); si no, en los Fortinet y Palo Alto, el único de ese fabricante que lleva su código como palabra entera («61F», «FortiGate 61F (FG-61F)», «Palo Alto PA-3220»); si no, dado de alta (abajo) |
 | Nº de serie | El del chasis (ENTITY-MIB) o, si no lo da, el de la MIB del fabricante (Fortinet, Palo Alto) | Si sirve: no los de relleno («To be filled by O.E.M.», «0000000») ni los de menos de 4 letras o cifras |
 | Memoria | hrMemorySize (HOST-RESOURCES-MIB) o, si no la da, la de la MIB del fabricante, en MB | Solo en las que no son equipos de red (los servidores) |
 
@@ -329,6 +331,17 @@ queda enlazada, en vez de quedarse vacía:
   («WS-C2960X-48FPD-L»). Nunca uno vacío, «Unknown», «To be filled by O.E.M.», solo cifras, sin cifras, con puntos,
   de una pieza («Chassis 1», «Slot1», «Member 2»), una revisión («V01», «Ver 2»), una arquitectura («x86_64»), el
   nombre del equipo o su nº de serie. Se busca también entre los modelos del fabricante que es (abajo).
+
+  Antes de darlo de alta, en los Fortinet y los Palo Alto se busca su **código** («61F», «PA-3220») entre los
+  modelos del catálogo de su fabricante, como palabra entera de su nombre o su part number, sin mirar mayúsculas ni
+  separadores: un FortiGate que lee `FGT_61F` o `FortiGate 61F` es el «61F», el «FortiGate-61F», el «FGT-61F» o el
+  «FortiGate 61F (FG-61F)» de Fortinet, y un `PA-3220`, el «Palo Alto PA-3220» o el «PA-3220 Firewall» de Palo Alto
+  Networks. Nunca uno de otro fabricante, con otro número («161F», «60F»), con un añadido que lo hace otro modelo
+  («61F-3G4G», «80F-POE») ni de otra línea de Fortinet («FortiWiFi 61F», «FortiGate Rugged 61F» para un FortiGate). Un
+  nombre sin línea («61F») vale para cualquiera de Fortinet con ese código. Solo si es uno: si el código está en
+  varios («61F» y «FGT 61F (sede)»), no se sabe cuál es: la máquina se queda con el suyo, no se da de alta otro y la
+  orden lo dice («No se da de alta el modelo «FortiGate 61F» ni cambia el de la máquina: su código está en …»); pon el
+  nombre leído de part number del que es. De los demás fabricantes, solo el nombre o el part number enteros.
 - **El fabricante**, solo para el modelo o el sistema operativo que lo necesita: el de Fortinet o Palo Alto
   («Fortinet», «Palo Alto Networks»), o el que dice el equipo (ENTITY-MIB o su número de empresa), si no es de relleno,
   un número, una IP, solo una forma jurídica («Inc.»), el nombre del equipo o el del agente SNMP (Net-SNMP). Antes de

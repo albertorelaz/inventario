@@ -5,8 +5,8 @@ aplica.datos_de_la_maquina, para enlazar la máquina con lo dado de alta en vez 
 
 - Solo después de buscarlo como siempre (aplica.sistema_de y aplica.modelo_de, con maquinas/catalogo.py: sin mirar
   mayúsculas, tildes ni espacios, por los «Textos que lo identifican» del fabricante o del sistema operativo y, en los
-  modelos, también por su part number y por los otros nombres del mismo modelo). Solo si no casa con ninguno, y
-  tampoco con uno parecido:
+  modelos, también por su part number, por los otros nombres del mismo modelo y, en los Fortinet y Palo Alto, por su
+  código: del_mismo_codigo). Solo si no casa con ninguno, y tampoco con uno parecido:
   - el fabricante, con los que se le parecen (Fabricantes.parecidos: otros espacios, «Forti net»; uno que empieza por
     lo leído, «Cisco Systems» para «Cisco», el nombre corto que da el número de empresa): si es uno, ese (y el modelo se
     busca entre los suyos); si son varios, no se sabe cuál es: no se da de alta ni el fabricante ni su modelo, y se dice
@@ -74,16 +74,32 @@ def de_la_rama(catalogo, suyo, rama):
     return _el_mas_antiguo(o for texto, o in catalogo.exactos.items() if F.rama_del_nombre(texto, suyo) == rama)
 
 
+def del_mismo_codigo(sistema, modelos):
+    """De esos modelos (los del catálogo de su fabricante: {clave: Modelo} de aplica.Catalogos.modelos), los que llevan
+    el código del modelo leído como palabra entera en su nombre o su part number (fabricantes.CodigoDeModelo: «61F»,
+    «FortiGate 61F (FG-61F)» o «Cortafuegos 61F» para un FGT_61F, sin otra línea de Fortinet; «Palo Alto PA-3220» o
+    «PA-3220 Firewall» para un PA-3220), del más antiguo al más nuevo. [] si lo leído no es de un Fortinet o un Palo
+    Alto con un código de modelo, o si ninguno lo lleva. Para no dar de alta otro igual cuando no casa por su nombre
+    entero: aplica.modelo_de lo usa solo si es uno."""
+    codigo = F.codigo_del_modelo(sistema)
+    if codigo is None:
+        return []
+    vistos = {id(m): m for m in modelos.values() if codigo.casa(m.nombre) or codigo.casa(m.part_number)}
+    return sorted(vistos.values(), key=lambda m: (m.pk is None, m.pk or 0))
+
+
 class Altas:
     """Las altas en los catálogos de la lectura de una máquina. creados = [(qué, objeto, nota)], en el orden en que se
     han dado de alta: ('fabricante', <Fabricante Fortinet>, ''), ('sistema operativo', <SistemaOperativo FortiOS
     7.4.11>, 'con el fin de soporte de «FortiOS 7.4», 31/03/2028')...; dudas = {nombre leído: [los fabricantes del
-    catálogo a los que se parece]}, lo que no se da de alta por eso."""
+    catálogo a los que se parece]} y dudas_de_modelo = {nombre leído: [los modelos de su fabricante que llevan su
+    código]}, lo que no se da de alta por eso."""
 
     def __init__(self, maquina, origen, catalogos):
         self.maquina, self.origen, self.catalogos = maquina, origen, catalogos
         self.creados = []
         self.dudas = {}
+        self.dudas_de_modelo = {}
 
     def texto(self, simulado=False):
         """'Nuevo en los catálogos: el fabricante «Fortinet» y el sistema operativo «FortiOS 7.4».', con lo que no se
@@ -98,7 +114,17 @@ class Altas:
             frases.append(f'No se {"daría" if simulado else "da"} de alta el fabricante «{nombre}» ni su modelo: se '
                           f'parece a {_y([f"«{f}»" for f in parecidos])}; pon «{nombre}» en los «Textos que lo '
                           f'identifican» del que es.')
+        for nombre, parecidos in self.dudas_de_modelo.items():
+            frases.append(f'No se {"daría" if simulado else "da"} de alta el modelo «{nombre}» ni cambia el de la '
+                          f'máquina: su código está en {_y([f"«{m}»" for m in parecidos])}; pon «{nombre}» de part '
+                          f'number del que es.')
         return ' '.join(frases)
+
+    def duda_de_modelo(self, sistema, parecidos):
+        """Lo leído lleva el código de varios modelos de su fabricante (catalogo.del_mismo_codigo): no se sabe cuál
+        es, y no se da de alta otro."""
+        nombre = F.modelo_nuevo(sistema) or _limpio(sistema.modelo)
+        self.dudas_de_modelo[nombre] = parecidos
 
     def _crea(self, que, modelo, busca, nota='', **datos):
         """(el objeto, nuevo): el dado de alta, firmado como la lectura; si otro lo ha dado de alta a la vez, el que
