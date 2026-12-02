@@ -37,11 +37,12 @@ administración los crea, los cambia, los borra y los prueba.
 ### Probar un perfil
 
 En la ficha de un perfil, **Probar** (solo la administración) lee un equipo con él y enseña su nombre, su
-descripción, su fabricante, su modelo, su nº de serie, su versión y cuántos puertos tiene. No guarda nada ni escribe en
-el equipo: sirve para saber si el perfil vale para ese equipo antes de usarlo. Se elige una de las máquinas que se
-leen con ese perfil (el «Perfil de acceso» de su ficha: nadie manda las claves a un equipo cualquiera), y se lee en su
-IP principal o, si no tiene, por su nombre; se le mandan la comunidad o las claves del perfil (por eso solo lo puede
-hacer la administración).
+descripción, su fabricante, su modelo, su nº de serie, su versión, su memoria (si la dice) y cuántos puertos tiene; de
+un Fortinet, también lo que no da por ENTITY-MIB ([Los Fortinet](#los-fortinet-y-otros-fabricantes)). No guarda nada
+ni escribe en el equipo: sirve para saber si el perfil vale para ese equipo antes de usarlo. Se elige una de las
+máquinas que se leen con ese perfil (el «Perfil de acceso» de su ficha: nadie manda las claves a un equipo cualquiera),
+y se lee en su IP principal o, si no tiene, por su nombre; se le mandan la comunidad o las claves del perfil (por eso
+solo lo puede hacer la administración).
 
 - Se lee con una espera corta propia (3 segundos y 1 reintento), aunque la del perfil sea más larga: la página se
   corta a los 60 segundos, y así el «no responde» llega siempre antes.
@@ -86,7 +87,8 @@ El equipo tiene que dejar consultar por SNMP desde la IP del servidor (UDP, puer
 ## Qué enseña
 
 - **El sistema**: nombre, descripción, fabricante, modelo, nº de serie, versión, ubicación, cuánto tiempo lleva
-  encendido y, si lo dice (HOST-RESOURCES-MIB, sobre todo los servidores), su memoria.
+  encendido y, si lo dice (HOST-RESOURCES-MIB, sobre todo los servidores), su memoria. De los Fortinet y los Palo
+  Alto, lo que no dan por ENTITY-MIB, de sus propias MIBs ([Los Fortinet](#los-fortinet-y-otros-fabricantes)).
 - **Los puertos**: su nombre, estado y velocidad, si son de acceso (con su VLAN) o troncales (con sus VLANs), cuántas
   MACs se ven en cada uno y su descripción.
 - **La tabla de MACs**: cuántas hay.
@@ -108,6 +110,44 @@ tablas, esa parte sale vacía. Si no se ha podido leer la tabla de MACs de algun
 
 Para leer todo eso solo hacen falta consultas (GET y GETBULK): el equipo no cambia, y la vista de SNMP de solo lectura
 que se le dé al servidor basta.
+
+## Los Fortinet y otros fabricantes
+
+Muchos Fortinet (los FortiGate, en modo NAT/ruta o transparente, y los FortiWeb) no dan ENTITY-MIB, o la dan a medias
+(sin decir cuál es el chasis), y su modelo, su nº de serie y su versión salían vacíos. Lo que ENTITY-MIB y
+HOST-RESOURCES-MIB dejan vacío se le pide al equipo en las MIBs de Fortinet, con **una sola consulta más** (un GET de
+unos pocos valores, sin recorrer ninguna tabla). Lo que dan las MIBs estándar, si lo dan, siempre gana.
+
+| Dato | FortiGate | FortiWeb |
+|---|---|---|
+| Nº de serie | fnSysSerial (FORTINET-CORE-MIB, `1.3.6.1.4.1.12356.100.1.1.1.0`), el de todos los Fortinet | El mismo |
+| Versión | fgSysVersion (`1.3.6.1.4.1.12356.101.4.1.1.0`) | fwSysVersion (`1.3.6.1.4.1.12356.107.2.1.2.0`) |
+| Memoria | fgSysMemCapacity (`1.3.6.1.4.1.12356.101.4.1.5.0`, en KB) | fwSysMemCapacity (`1.3.6.1.4.1.12356.107.2.1.8.0`, en MB) |
+
+**La versión**, limpia: `v7.2.5,build1517,230606 (GA.F)` es `7.2.5 build1517` (sin la fecha ni la rama).
+
+**El modelo**, si ENTITY-MIB no lo da, del primero que lo diga:
+
+1. Su sysObjectID, en la tabla de los modelos que registran las MIBs de Fortinet (FORTINET-FORTIGATE-MIB y
+   FORTINET-FORTIWEB-MIB): `1.3.6.1.4.1.12356.101.1.2011` es un FortiGate 200F. Están los FortiGate, FortiWiFi,
+   FortiGate Rugged, FortiFirewall y FortiWeb de las MIBs de hoy.
+2. En los FortiWeb, el modelo con el que empieza su versión (`FortiWeb-400E 7.0.2,build0067,...`).
+3. La descripción del equipo (sysDescr), si es solo un modelo (`FortiGate-200F`). Casi siempre es un texto que se le
+   escribe en el equipo, y entonces no cuenta.
+4. El principio del nº de serie: FG200F… es un FortiGate 200F; FGT60F…, un FortiGate 60F; FWF60F…, un FortiWiFi 60F;
+   FV400E…, un FortiWeb 400E (con H por cientos y K por miles: FGT5HD… es un 500D y FG1K5D…, un 1500D).
+
+**Con los catálogos**, como los demás ([Los datos de la máquina](#los-datos-de-la-máquina)): el fabricante es Fortinet
+(por el número de empresa de su sysObjectID), y el modelo casa con el del catálogo de Fortinet que se llame, o tenga de
+part number, cualquiera de sus nombres: «FortiGate 200F», «FG-200F», «FGT-200F» o el «FGT_200F» de ENTITY-MIB. El
+sistema operativo casa también con «FortiOS» delante de la versión: «FortiOS 7.2.5 build1517» casa con un «FortiOS 7.2»
+del catálogo. La memoria de un FortiGate sale en **Probar** y en `manage.py snmp`, pero no cambia su máquina: es un
+equipo de red.
+
+De los demás Fortinet (FortiSwitch, FortiAP...) se lee su nº de serie (fnSysSerial). De los Palo Alto, que ya los dan
+por ENTITY-MIB, solo si no: panSysSerialNumber, panSysSwVersion (tal cual, `10.2.4-h4`) y panChassisType
+(PAN-COMMON-MIB), y «PAN-OS» delante de la versión para el catálogo. Su tabla ARP no la publican por SNMP: para ella está
+la lectura por su API, aparte de esta.
 
 ## Lo que guarda de cada equipo de red
 
@@ -218,10 +258,10 @@ el catálogo no cambia lo que hay.
 
 | Dato | De dónde sale | Cuándo se pone |
 |---|---|---|
-| Sistema operativo | La descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB) | Si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento |
-| Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios |
-| Nº de serie | El del chasis (ENTITY-MIB) | Si sirve: no los de relleno («To be filled by O.E.M.», «0000000») ni los de menos de 4 letras o cifras |
-| Memoria | hrMemorySize (HOST-RESOURCES-MIB), en MB | Solo en las que no son equipos de red (los servidores) |
+| Sistema operativo | La descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB o la del fabricante), sola, detrás del fabricante o, en los Fortinet y Palo Alto, detrás de su sistema («FortiOS 7.2.5 build1517») | Si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento |
+| Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F) |
+| Nº de serie | El del chasis (ENTITY-MIB) o, si no lo da, el de la MIB del fabricante (Fortinet, Palo Alto) | Si sirve: no los de relleno («To be filled by O.E.M.», «0000000») ni los de menos de 4 letras o cifras |
+| Memoria | hrMemorySize (HOST-RESOURCES-MIB) o, si no la da, la de la MIB del fabricante, en MB | Solo en las que no son equipos de red (los servidores) |
 
 Son datos que manda el equipo: lo leído **pisa lo escrito a mano** cuando no está vacío y es distinto. El cambio sale
 en el historial de la máquina firmado «SNMP», con el motivo «Leído por SNMP en «srv-datos»», y solo si algo cambia:

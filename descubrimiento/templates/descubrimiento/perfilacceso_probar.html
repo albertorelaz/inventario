@@ -23,7 +23,8 @@
         <div class="card-body">
           <p class="text-secondary">
             Lee el equipo por {{ object.get_tipo_display }} con este perfil y enseña su nombre, su fabricante, su modelo,
-            su nº de serie y cuántos puertos tiene. No guarda nada ni escribe en el equipo.
+            su nº de serie, su versión, su memoria (si la dice) y cuántos puertos tiene. No guarda nada ni escribe en el
+            equipo.
             {% if con_maquinas %}
               Solo las máquinas que se leen con este perfil, con una espera de {{ espera_corta }} s y
               {{ reintentos_cortos }} reintento{{ reintentos_cortos|pluralize }}.
@@ -61,6 +62,9 @@
               <dt class="col-5">Modelo</dt><dd class="col-7">{{ resultado.modelo|default:'—' }}</dd>
               <dt class="col-5">Nº de serie</dt><dd class="col-7">{{ resultado.num_serie|default:'—' }}</dd>
               <dt class="col-5">Versión</dt><dd class="col-7">{{ resultado.version|default:'—' }}</dd>
+              {% if resultado.memoria_mb %}
+                <dt class="col-5">Memoria</dt><dd class="col-7">{{ resultado.memoria_mb }} MB</dd>
+              {% endif %}
               <dt class="col-5">Puertos</dt><dd class="col-7">{{ resultado.puertos }}</dd>
             </dl>
             {% for aviso in resultado.avisos %}<div class="text-warning small mt-2">{{ aviso }}</div>{% endfor %}

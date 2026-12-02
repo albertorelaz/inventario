@@ -19,9 +19,10 @@ En las demás máquinas (los servidores) no se apuntan puertos, MACs ni vecinos:
 con el catálogo (snmp/software.py, como propuesta: nunca crea software en el catálogo).
 
 Antes, en todas, los datos [auto] de la propia máquina (aplica_sistema, con maquinas.catalogo): el sistema
-operativo del catálogo que casa con sysDescr (o con la versión), el modelo del catálogo de su fabricante (ENTITY-MIB),
-el nº de serie si sirve y, en las que no son de red, la memoria (hrMemorySize). Nunca se crean fabricantes, modelos ni
-sistemas operativos: lo que no casa con el catálogo no cambia lo que hay.
+operativo del catálogo que casa con sysDescr (o con la versión), el modelo del catálogo de su fabricante (ENTITY-MIB
+o, si no lo da, el de fabricantes.py, como en los Fortinet), el nº de serie si sirve y, en las que no son de red, la
+memoria (hrMemorySize o la del fabricante). Nunca se crean fabricantes, modelos ni sistemas operativos: lo que no casa
+con el catálogo no cambia lo que hay.
 """
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -185,11 +186,15 @@ def _clave_modelo(texto):
 
 
 def sistema_de(sistema, catalogos):
-    """El SistemaOperativo del catálogo de lo leído: el que casa con sysDescr o, si no, con la versión de ENTITY-MIB
-    (sola o detrás del fabricante). None si no casa con ninguno."""
+    """El SistemaOperativo del catálogo de lo leído: el que casa con sysDescr o, si no, con la versión (sola, detrás
+    del fabricante o, en los de fabricantes.py, detrás del nombre de su sistema: «FortiOS 7.2.5 build1517»). None si
+    no casa con ninguno."""
     from maquinas.catalogo import sistema_operativo
+
+    from .fabricantes import textos_del_sistema
     version = (sistema.version or '').strip()
-    textos = [sistema.descripcion, version, f'{sistema.fabricante} {version}' if version else '']
+    textos = [sistema.descripcion, version, f'{sistema.fabricante} {version}' if version else '',
+              *textos_del_sistema(sistema)]
     for texto in dict.fromkeys(t.strip() for t in textos if t and t.strip()):
         encontrado = sistema_operativo(texto, catalogo=catalogos.sistemas())
         if encontrado is not None:
@@ -199,13 +204,20 @@ def sistema_de(sistema, catalogos):
 
 def modelo_de(sistema, catalogos):
     """El Modelo del catálogo de lo leído: el del fabricante que casa con su texto (por sus «Textos que lo
-    identifican») con ese nombre o part number, sin mayúsculas, signos ni espacios. None si no hay ninguno."""
+    identifican») con ese nombre o part number, sin mayúsculas, signos ni espacios; si no, con uno de los otros nombres
+    del mismo modelo (fabricantes.otros_nombres: «FGT_200F» también es «FortiGate 200F» y «FG-200F»). None si no hay
+    ninguno."""
     from maquinas.catalogo import fabricante
-    clave = _clave_modelo(sistema.modelo)
-    if not clave or not (sistema.fabricante or '').strip():
+
+    from .fabricantes import otros_nombres
+    claves = [c for c in dict.fromkeys(_clave_modelo(t) for t in (sistema.modelo, *otros_nombres(sistema))) if c]
+    if not claves or not (sistema.fabricante or '').strip():
         return None
     suyo = fabricante(sistema.fabricante, catalogo=catalogos.fabricantes())
-    return catalogos.modelos(suyo).get(clave) if suyo is not None else None
+    if suyo is None:
+        return None
+    modelos = catalogos.modelos(suyo)
+    return next((modelos[c] for c in claves if c in modelos), None)
 
 
 def datos_de_la_maquina(maquina, sistema, de_red, catalogos=None):

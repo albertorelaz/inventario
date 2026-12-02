@@ -1,7 +1,8 @@
 """
 «Probar» un perfil de acceso: lee un equipo con el perfil y enseña su nombre, su fabricante, su modelo, su nº de
-serie y cuántos puertos tiene, sin guardar nada (escaner/snmp/cliente.lee_ya, sin la tabla de MACs, los vecinos ni la
-tabla ARP). Solo la administración (la que cambia los perfiles): manda las credenciales guardadas al equipo.
+serie, su versión, su memoria (si la dice) y cuántos puertos tiene, sin guardar nada (escaner/snmp/cliente.lee_ya, sin
+la tabla de MACs, los vecinos ni la tabla ARP). Solo la administración (la que cambia los perfiles): manda las
+credenciales guardadas al equipo.
 
 - Mientras las máquinas no tengan su perfil de acceso (Maquina.perfil_de_acceso, de b-maq), el equipo se escribe (su
   IP o su nombre) y se lee con la espera y los reintentos del perfil; si con ellos la página se cortaría antes de saber
@@ -123,6 +124,7 @@ class Resultado:
     modelo: str = ''
     num_serie: str = ''
     version: str = ''
+    memoria_mb: int = 0             # 0 si el equipo no la dice
     puertos: int = 0
     avisos: list = field(default_factory=list)
 
@@ -160,4 +162,5 @@ def prueba(perfil, equipo, corta=False, ip=None):
         return Resultado(equipo, error=f'{equipo}: no se llega desde el servidor ({motivo}).')
     s = lectura.sistema
     return Resultado(equipo, nombre=s.nombre, descripcion=s.descripcion, fabricante=s.fabricante, modelo=s.modelo,
-                     num_serie=s.num_serie, version=s.version, puertos=len(lectura.puertos()), avisos=lectura.avisos)
+                     num_serie=s.num_serie, version=s.version, memoria_mb=s.memoria_kb // 1024,
+                     puertos=len(lectura.puertos()), avisos=lectura.avisos)

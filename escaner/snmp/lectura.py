@@ -1,7 +1,8 @@
 """
 Lo que se lee de un equipo de red por SNMP, en datos de Python (sin tocar la base de datos):
 
-- sistema: nombre, descripción, fabricante (por su número de empresa), modelo, nº de serie y versión (ENTITY-MIB);
+- sistema: nombre, descripción, fabricante (por su número de empresa), modelo, nº de serie y versión (ENTITY-MIB; lo
+  que deja vacío, de las MIBs propias de algunos fabricantes, como los Fortinet: fabricantes.py);
 - interfaces: los puertos con su nombre, descripción (ifAlias), estado, velocidad, MAC y, en los switches, si son
   de acceso o troncales y sus VLANs (Q-BRIDGE-MIB o, en Cisco, VTP y VLAN membership);
 - macs: la tabla de MACs (qué MAC se ve en qué puerto y VLAN): Q-BRIDGE-MIB, BRIDGE-MIB o, en los Cisco (que la
@@ -302,6 +303,10 @@ class Lector:
                         or texto((await self.f.walk(ENT_DESCR)).get(elegido)))
             s.version = texto((await self.f.walk(ENT_SOFTWARE)).get(elegido))
             s.fabricante = texto((await self.f.walk(ENT_FABRICANTE)).get(elegido)) or s.fabricante
+        # lo que ENTITY-MIB y HOST-RESOURCES-MIB han dejado vacío, con lo propio de su fabricante (Fortinet, Palo
+        # Alto): una consulta GET más como mucho (fabricantes.py)
+        from .fabricantes import completa
+        await completa(self.f, s, self.avisos)
         return s
 
     # ------------------------------------------------------------------ interfaces
