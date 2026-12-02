@@ -92,8 +92,8 @@ class TablaBase(tables.Table):
         for nombre in self.disponibles:
             columna = self.columns.columns[nombre].column
             campo = str(columna.accessor or nombre).split('__')[0]
-            try:
-                de_otra = campo != 'pk' and modelo._meta.get_field(campo).is_relation
+            try:       # (una tabla sin modelo: ninguna es de otra tabla)
+                de_otra = modelo is not None and campo != 'pk' and modelo._meta.get_field(campo).is_relation
             except FieldDoesNotExist:
                 de_otra = False
             if columna.link and not de_otra:
