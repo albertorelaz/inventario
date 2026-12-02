@@ -99,15 +99,21 @@ cerrado, quitar la búsqueda). **Descargar PNG** guarda el mapa entero como imag
 La caja **Buscar en el mapa** (debajo de los botones del mapa) busca máquinas por su nombre, una IP, una MAC, su
 modelo, su fabricante, su número de serie o su categoría. Al pulsar **Intro**:
 
-1. El mapa se aleja hasta verse entero (de lejos, si es grande).
+1. El mapa se aleja hasta verse entero (de lejos, si es grande). Siempre igual: buscar otra vez lo mismo deja el mapa
+   como estaba.
 2. **Todas las que coinciden se ven a la vez**, con un halo amarillo, y lo demás se atenúa: no hay que ir de una en
    una.
 3. Las que en ese nivel no se dibujan **salen aparte**, con su icono, su nombre y su IP, del mismo tamaño en la
    pantalla que lo demás de lejos: una máquina virtual (con el icono de máquina virtual), pegada al símbolo de su
    hipervisor; una de un grupo («NAS ×7»), suelta; las demás, en su ubicación, las de cada ubicación juntas y por
-   nombre. De lejos, cada ubicación con algo hallado lleva un marco amarillo. Si no caben en su sitio, van al lado,
-   con una línea fina hasta su hipervisor o su ubicación; si son muchas, solo con su nombre (sin la IP) y, si aun así
-   no caben, el mapa se aleja un poco más. Solo salen las halladas: lo demás se ve como siempre.
+   nombre. También un hipervisor o una pasarela cuyo símbolo de lejos es tan pequeño que su nombre no se lee (en un
+   mapa con muchas ubicaciones), pegado a su símbolo. De lejos, cada ubicación con algo hallado lleva un marco
+   amarillo. **Todas caben en la pantalla**: si no caben en su sitio, van al lado, con una línea fina hasta su
+   hipervisor o su ubicación; si son muchas, solo con su nombre (sin la IP); y si son tantas que ni así caben
+   (cientos), solo su icono, y la nota lo dice: «Son muchas para ver sus nombres: acércate o afina la búsqueda» (al
+   acercarse, las que se ven vuelven a salir con su nombre). Solo salen las halladas: lo demás se ve como siempre,
+   menos el texto atenuado que queda debajo de una de ellas (el resumen de una ubicación, el nombre de un grupo), que
+   no se ve mientras dura la búsqueda.
 4. **Pulsar una** acerca el mapa a ella, en el nivel en el que se ve (una virtual, de cerca, dentro de su hipervisor;
    un hipervisor, en el medio), y abre su panel.
 5. Abajo a la izquierda, cuántas hay en el mapa y, si coinciden otras que **no salen en el mapa**, cuántas y cuáles
@@ -124,17 +130,19 @@ Cómo busca:
 
 - Sin tildes ni mayúsculas y **sin separadores**: «forti gate», «fortigate» y «Forti-Gate» encuentran FortiGate.
 - Con **varias palabras, todas**, cada una en cualquiera de los campos: «globex nas», los NAS de Globex.
-- Las **IPs, por su principio**, todas las de cada máquina (no solo la principal): «10.10.10.2» encuentra la
-  10.10.10.2 y de la 10.10.10.20 a la 10.10.10.29; «10.10.10.», todo ese rango; «10.10.10.0/24», las IPs de esa red.
-  Un número con puntos solo se busca en las IPs (así «10.1» no encuentra «PC-0101»); uno de hasta tres cifras («192»),
-  en las IPs y en los textos.
+- Las **IPs**, todas las de cada máquina (no solo la principal): una **IP entera** («10.10.10.2») encuentra esa y
+  ninguna más (no la 10.10.10.20); las **IPs, por su principio**, con un trozo: «10.10.10.», todo ese rango, y
+  «10.10», todas las que empiezan así; «10.10.10.0/24», las IPs de esa red. Un número con puntos solo se busca en las
+  IPs (así «10.1» no encuentra «PC-0101»); uno de hasta tres cifras («192»), en las IPs y en los textos.
 - Las **MACs, escritas de cualquier forma** (00:11:22:33:44:55, 0011.2233.4455, 00-11-22-33-44-55 o sin separadores)
   y también por un trozo: con separadores, desde 4 cifras («44:55»); sin ellos, desde 6 («334455»).
 - Las MACs y el número de serie, solo a quien puede verlos (las MACs, con permiso para ver las MACs; el número de
   serie, para ver las máquinas), aquí y en el panel.
 
-Busca en los datos del mapa que ya tiene el navegador, así que es al momento; solo lo que no sale en el mapa se
-pregunta aparte (llega un instante después).
+Busca en los datos del mapa que ya tiene el navegador, sin preguntar al servidor; solo lo que no sale en el mapa se
+pregunta aparte (llega un instante después). En un mapa de unas 600 máquinas, encontrarlas y colocarlas tarda unas
+centésimas de segundo, y el mapa ya resaltado se ve en una o dos décimas (lo que más tarda es volver a pintar el mapa
+atenuado; la primera búsqueda, algo más); con cientos de halladas, hasta medio segundo.
 
 **Con «Redes»**: no se mezclan los dos resaltados. Buscar quita la red resaltada (y `?red=` de la dirección), y elegir
 una red en **Redes** (o en el panel de una máquina) quita la búsqueda.
@@ -182,8 +190,8 @@ leen con las mismas pocas consultas sean cuantas sean las máquinas, y dónde va
 servidor: al acercarse y alejarse solo se enseña y se oculta lo de cada nivel, después de que el zoom se pare un
 momento. Con 500 máquinas y 50 segmentos se mueve con soltura. Si aun así hay demasiado, filtra por sede o desmarca
 «Mostrar en el mapa» en las ubicaciones que no hacen falta. Lo que el buscador necesita además (las MACs y el número de
-serie de cada máquina) son unos 45 bytes por máquina (unos 26 KB con 570 máquinas; comprimido, menos de 4 KB), y
-buscar en ellas no tarda nada.
+serie de cada máquina) son unos 45 bytes por máquina (unos 26 KB con 570 máquinas; comprimido, menos de 4 KB); lo que
+tarda buscar, en [Buscar en el mapa](#buscar-en-el-mapa).
 
 Los datos de ejemplo (`manage.py datos_de_ejemplo`) traen un mapa para verlo: el CPD con tres hipervisores y sus diez
 máquinas virtuales, siete NAS («NAS ×7» en el nivel medio), el switch del núcleo con sus cables y el cortafuegos, que

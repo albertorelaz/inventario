@@ -1,10 +1,10 @@
 """
 Pruebas del buscador del mapa de red (conexiones/mapa_buscar.py y static/conexiones/mapa-buscar.js): lo que lleva cada
 máquina en los datos del mapa para buscarla (sus MACs y su número de serie, escapados y solo a quien puede verlos), las
-reglas de búsqueda (sin tildes ni separadores, varias palabras, IPs por su principio, MACs de cualquier forma), lo que
-coincide y no sale en el mapa (cuántas y por qué, con los filtros), que las consultas no crecen, la página (la caja,
-la nota y el script, sin nada en línea) y la guía. Con el mapa de tests_mapa.ConMapa. Todo inventado: nombres, redes
-privadas y MACs 02:...
+reglas de búsqueda (sin tildes ni separadores, varias palabras, una IP entera o su principio, MACs de cualquier
+forma), lo que coincide y no sale en el mapa (cuántas y por qué, con los filtros), que las consultas no crecen, la
+página (la caja, la nota y el script, sin nada en línea) y la guía. Con el mapa de tests_mapa.ConMapa. Todo
+inventado: nombres, redes privadas y MACs 02:...
 """
 import json
 import re
@@ -123,14 +123,16 @@ class Reglas(SimpleTestCase):
         self.assertTrue(self.casa('guard  fw', 'fw-mapa', 'Firewall', 'Hooli', 'Nube-Guard 60'))
         self.assertFalse(self.casa('hooli nas', 'fw-mapa', 'Firewall', 'Hooli', 'Nube-Guard 60'))
 
-    def test_las_ips_por_su_principio(self):
+    def test_una_ip_entera_y_las_ips_por_su_principio(self):
         ips = ['10.50.1.10', '192.168.7.4']
         for q in ('10.50.1.10', '10.50.1', '10.50.1.', '10.50', '192.168.7.4', '192'):
             with self.subTest(q):
                 self.assertTrue(self.casa(q, 'srv', ips=ips))
-        for q in ('10.50.1.1.', '50.1.10', '10.50.2', '0.1'):
+        # una IP entera es esa: 10.50.1.1 no es la 10.50.1.10 (ni de la 10.50.1.10 a la 10.50.1.19)
+        for q in ('10.50.1.1', '10.50.1.1.', '192.168.7.40', '50.1.10', '10.50.2', '0.1'):
             with self.subTest(q):
                 self.assertFalse(self.casa(q, 'srv', ips=ips))
+        self.assertTrue(self.casa('10.50.1.1', 'srv', ips=['10.50.1.10', '10.50.1.1']))
         # con puntos, solo en las IPs (10.1 no es «pc101»); de hasta tres cifras, también en los textos
         self.assertFalse(self.casa('10.1', 'pc101'))
         self.assertTrue(self.casa('101', 'pc101'))
@@ -160,8 +162,9 @@ class Reglas(SimpleTestCase):
 
     def test_las_mismas_reglas_que_el_navegador(self):
         js = codigo('conexiones/mapa-buscar.js')
-        for nombre, patron in (('RE_RED', mapa_buscar.RE_RED), ('RE_PRINCIPIO_IP', mapa_buscar.RE_PRINCIPIO_IP),
-                               ('RE_NUMERO', mapa_buscar.RE_NUMERO), ('RE_IPV6', mapa_buscar.RE_IPV6)):
+        for nombre, patron in (('RE_RED', mapa_buscar.RE_RED), ('RE_IP_ENTERA', mapa_buscar.RE_IP_ENTERA),
+                               ('RE_PRINCIPIO_IP', mapa_buscar.RE_PRINCIPIO_IP), ('RE_NUMERO', mapa_buscar.RE_NUMERO),
+                               ('RE_IPV6', mapa_buscar.RE_IPV6)):
             with self.subTest(nombre):
                 en_js = re.search(rf'var {nombre} = /\^(.*)\$/;', js).group(1).replace('\\/', '/')
                 self.assertEqual(en_js, patron.pattern)
@@ -169,6 +172,8 @@ class Reglas(SimpleTestCase):
         self.assertIn("w.replace(/[:.\\-]/g, '')", js)                  # los separadores de una MAC
         self.assertIn('hexa.length >= (hexa !== w ? 4 : 6)', js)
         self.assertIn('.slice(0, 200)', js)
+        self.assertIn('p.exacta = RE_IP_ENTERA.test(w);', js)                # una IP entera, esa
+        self.assertIn("p.exacta ? ip === p.ip : ip.indexOf(p.ip) === 0", js)
         # los campos en los que busca, los mismos
         self.assertIn('[d.nombre, info.categoria, info.fabricante, info.modelo, info.serie]', js)
 
@@ -273,6 +278,8 @@ class LaPagina(ConBuscador):
         self.assertRegex(html, r'<input type="search"[^>]*id="mapa-buscar-texto"[^>]*name="q"')
         self.assertIn('aria-label="Buscar en el mapa', html)
         self.assertRegex(html, r'id="mapa-busqueda" role="status" hidden')
+        # con cientos, solo su icono: la nota lo dice (el script la enseña)
+        self.assertRegex(html, r'id="mapa-busqueda-muchas" hidden>Son muchas para ver sus nombres')
         self.assertEqual(len(re.findall(r'data-mapa-buscar-quitar', html)), 2)
         self.assertIn(f'<script src="{static("conexiones/mapa-buscar.js")}" defer></script>', html)
         self.assertIn(f'<link rel="stylesheet" href="{static("conexiones/mapa-buscar.css")}">', html)
@@ -293,6 +300,13 @@ class LaPagina(ConBuscador):
         for aviso in ("avisa('datos')", "avisa('zoom')", "avisa('red')", "avisa('escape')", "avisa('arranca')"):
             with self.subTest(aviso):
                 self.assertIn(aviso, base)
+        # todo el mapa, por sus esquinas y no por cy.fit (que mide las etiquetas, de un tamaño que cambia con el
+        # zoom): buscar dos veces lo mismo deja el mapa igual
+        self.assertIn('mira: function (vista)', base)
+        self.assertIn('mapa.mira(vista)', js)
+        self.assertNotIn('.fit(', js)
+        # lo sacado no se selecciona (al pulsarlo, su máquina; y sigue seleccionada al volver a leer el mapa)
+        self.assertIn('selectable: false', js)
         # en el panel, el número de serie y las MACs (como texto)
         self.assertIn("fila(dl, 'Nº de serie', info.serie);", base)
 
@@ -329,8 +343,10 @@ class LaGuia(SimpleTestCase):
         guia = (GUIA / 'mapa-de-red.md').read_text(encoding='utf-8')
         self.assertIn('## Buscar en el mapa', guia)
         self.assertIn('](#buscar-en-el-mapa)', guia)
-        for texto in ('«forti gate», «fortigate» y «Forti-Gate»', '**varias palabras, todas**',
+        for texto in ('«forti gate», «fortigate» y «Forti-Gate»', '**varias palabras, todas**', '**IP entera**',
                       '**IPs, por su principio**', '**MACs, escritas de cualquier forma**', 'desde 4 cifras', 'desde 6',
+                      '**Todas caben en la pantalla**',
+                      '«Son muchas para ver sus nombres: acércate o afina la búsqueda»',
                       '**no salen en el mapa**',
                       f'las {mapa_buscar.LIMITE_FUERA} primeras', '«fuera de los filtros»', '«sin ubicación»',
                       '«retirada»', '«ubicación retirada»', '«sede retirada»', 'la de su anfitrión', '**Esc**',

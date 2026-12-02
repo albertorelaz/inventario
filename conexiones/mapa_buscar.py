@@ -3,7 +3,7 @@ El buscador del mapa de red: la caja de la barra del mapa (static/conexiones/map
 IP, una MAC, un modelo, un fabricante, un número de serie o una categoría y, con Intro, el mapa se aleja hasta verse
 entero con todas las máquinas que coinciden resaltadas a la vez (las que de lejos no se ven, «sacadas»).
 
-La búsqueda en sí se hace en el navegador, sobre los datos del mapa ya leídos (al pulsar Intro, al momento): por eso
+La búsqueda en sí se hace en el navegador, sobre los datos del mapa ya leídos (al pulsar Intro, sin preguntar): por eso
 cada máquina lleva en el JSON, además de lo que ya enseña su panel (su nombre, sus IPs, su categoría, su fabricante y
 su modelo), sus MACs y su número de serie (anade_campos: una consulta más, la de las MACs), cada uno solo a quien puede
 verlo (las MACs, con ver las MACs; el número de serie, con ver las máquinas).
@@ -13,9 +13,9 @@ primeras, su nombre, su ficha y por qué no salen (en una ubicación oculta, fue
 retirada). Con las mismas reglas que el navegador (Busqueda, la misma en mapa-buscar.js):
 - sin tildes ni mayúsculas, y sin separadores: «forti gate», «fortigate» y «Forti-Gate» encuentran FortiGate;
 - con varias palabras, todas (cada una, en alguno de los campos: «hooli nas» es un NAS de Hooli);
-- una palabra que es el principio de una IP con puntos (10.50, 10.50.1.) busca las IPs que empiezan así, y no en los
-  textos (así 10.1 no encuentra «pc101»); una red (10.50.1.0/24), sus IPs; un número de hasta tres cifras (192), las
-  IPs que empiezan así y los textos que lo tienen;
+- una IP entera (10.50.1.10) busca esa IP; el principio de una con puntos (10.50, 10.50.1.), las IPs que empiezan
+  así; en los dos casos, no en los textos (así 10.1 no encuentra «pc101»); una red (10.50.1.0/24), sus IPs; un número
+  de hasta tres cifras (192), las IPs que empiezan así y los textos que lo tienen;
 - una MAC, escrita de cualquier forma: con separadores (: . -), desde 4 cifras hexadecimales; sin ellos, desde 6.
 """
 import ipaddress
@@ -27,6 +27,7 @@ LIMITE_FUERA = 30           # en la nota, las primeras (por nombre); de las dem�
 VIVO = ('activa', 'apagada', 'averiada')
 
 RE_RED = re.compile(r'(?:\d{1,3}\.){3}\d{1,3}/\d{1,2}')
+RE_IP_ENTERA = re.compile(r'(?:\d{1,3}\.){3}\d{1,3}')
 RE_PRINCIPIO_IP = re.compile(r'\d{1,3}(?:\.\d{0,3}){1,3}')
 RE_NUMERO = re.compile(r'\d{1,3}')
 RE_IPV6 = re.compile(r'[0-9a-f]*:[0-9a-f:]*')
@@ -46,12 +47,12 @@ def texto_de(*campos):
 
 
 class Palabra:
-    """Una palabra de la búsqueda y dónde se busca: en el texto (sin separadores), en el principio de las IPs, en una
-    red (IPv4) o dentro de las MACs (sus cifras hexadecimales)."""
+    """Una palabra de la búsqueda y dónde se busca: en el texto (sin separadores), en las IPs (una entera, esa; si no,
+    las que empiezan así), en una red (IPv4) o dentro de las MACs (sus cifras hexadecimales)."""
 
     def __init__(self, palabra):
         palabra = sin_tildes(palabra)
-        self.texto, self.ip, self.red, self.mac = normaliza(palabra), None, None, None
+        self.texto, self.ip, self.exacta, self.red, self.mac = normaliza(palabra), None, False, None, None
         if RE_RED.fullmatch(palabra):
             try:
                 self.red, self.texto = ipaddress.ip_network(palabra, strict=False), None
@@ -60,6 +61,7 @@ class Palabra:
             return
         if RE_PRINCIPIO_IP.fullmatch(palabra):
             self.ip, self.texto = palabra, None
+            self.exacta = bool(RE_IP_ENTERA.fullmatch(palabra))
             return
         hexa = RE_SEPARADORES.sub('', palabra)
         if RE_NUMERO.fullmatch(palabra) or (RE_IPV6.fullmatch(palabra) and hexa):
@@ -71,10 +73,10 @@ class Palabra:
         return bool(self.texto or self.ip or self.red or self.mac)
 
     def casa(self, texto, ips, macs):
-        """Si está en el texto de una máquina, en el principio de una de sus IPs (en texto: '10.50.1.10'), en la red o
-        dentro de una de sus MACs (las 12 cifras, sin separadores)."""
+        """Si está en el texto de una máquina, en una de sus IPs (en texto: '10.50.1.10'; entera, o su principio), en
+        la red o dentro de una de sus MACs (las 12 cifras, sin separadores)."""
         return bool((self.texto and self.texto in texto)
-                    or (self.ip and any(ip.startswith(self.ip) for ip in ips))
+                    or (self.ip and any(ip == self.ip if self.exacta else ip.startswith(self.ip) for ip in ips))
                     or (self.red is not None and any(_en_red(ip, self.red) for ip in ips))
                     or (self.mac and any(self.mac in mac for mac in macs)))
 

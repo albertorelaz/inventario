@@ -841,13 +841,17 @@
     resalta: resalta,
     colores: colores,
     pinta: pinta,
-    // todo el mapa en la pantalla (sin alejarse más que minimo, si se da), ya con su nivel (sin esperar a que se
-    // pare el zoom)
-    ajusta: function (minimo) {
+    // el mapa con ese zoom y ese desplazamiento ({zoom, pan}), ya con su nivel y con lo de lejos de su tamaño (sin
+    // esperar a que se pare el zoom)
+    mira: function (vista) {
       if (!cy) { return; }
-      cy.fit(undefined, 30);
-      if (minimo && cy.zoom() < minimo) { zoomA(minimo); }
+      var antes = nivel;
+      cy.viewport(vista);
       aplicaNivel(nivelDe(cy.zoom()));
+      if (nivel === antes) {
+        letraDeLejos();
+        tallaRedes();
+      }
     }
   };
 

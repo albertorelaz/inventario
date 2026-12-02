@@ -100,11 +100,12 @@
       <span><b id="mapa-resalte-texto"></b> <span class="text-secondary" id="mapa-resalte-detalle"></span></span>
       <button type="button" class="btn-close ms-2" data-mapa-red="" aria-label="Quitar el resaltado" title="Quitar el resaltado"></button>
     </div>
-    {# la búsqueda: cuántas hay en el mapa y las que no salen en él, con su ficha y por qué (la escribe mapa-buscar.js, como texto); la × la quita #}
+    {# la búsqueda: cuántas hay en el mapa, si son tantas que solo se ve su icono, y las que no salen en él, con su ficha y por qué (la escribe mapa-buscar.js, como texto); la × la quita #}
     <div class="inv-mapa-busqueda card" id="mapa-busqueda" role="status" hidden>
       <i class="ti ti-search text-secondary me-2" aria-hidden="true"></i>
       <div class="inv-mapa-busqueda-cuerpo">
         <b id="mapa-busqueda-texto"></b>
+        <span class="small text-secondary" id="mapa-busqueda-muchas" hidden>Son muchas para ver sus nombres: acércate o afina la búsqueda.</span>
         <div class="small mt-1" id="mapa-busqueda-fuera" hidden>
           <span id="mapa-busqueda-fuera-texto"></span>
           <ul class="list-unstyled mb-0 inv-mapa-busqueda-lista" id="mapa-busqueda-fuera-lista"></ul>
