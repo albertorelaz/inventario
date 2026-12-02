@@ -19,7 +19,6 @@ del propio cortafuegos (las de sus interfaces, con su prefijo; la de gestión, s
 import ipaddress
 import re
 import urllib.parse
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
 from defusedxml import DefusedXmlException
@@ -128,7 +127,7 @@ def respuesta(estado, datos, rechazo=CLAVE_NO_VALE, secretos=()):
     `rechazo` si no deja entrar (403)."""
     try:
         raiz = XML.fromstring(datos, forbid_dtd=True)
-    except (ET.ParseError, DefusedXmlException, ValueError):
+    except (XML.ParseError, DefusedXmlException, ValueError):
         if estado in (401, 403):
             raise ErrorAPI(rechazo) from None
         raise ErrorAPI(f'responde HTTP {estado} sin el XML de la API: ¿es un cortafuegos PAN-OS y ese el puerto de su '
@@ -145,7 +144,7 @@ def respuesta(estado, datos, rechazo=CLAVE_NO_VALE, secretos=()):
     if estado != 200:
         raise ErrorAPI(f'responde HTTP {estado}')
     resultado = raiz.find('result')
-    return resultado if resultado is not None else ET.Element('result')
+    return resultado if resultado is not None else XML.fromstring('<result/>')     # (sin xml.etree: bandit B405)
 
 
 def _pide(destino, campos, cabeceras=None, rechazo=CLAVE_NO_VALE, secretos=()):
