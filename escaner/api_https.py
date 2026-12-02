@@ -1,0 +1,181 @@
+"""
+Las peticiones HTTPS a la API de un equipo (hoy, la de los cortafuegos PAN-OS: api_panos.py), con su certificado
+comprobado siempre antes de mandarle nada:
+
+- Sin huella en el perfil: la cadena del certificado y el nombre (o la IP) del equipo, contra las autoridades del
+  sistema (ssl.create_default_context). Si no se puede comprobar (uno autofirmado, lo normal en un cortafuegos), no se
+  le manda nada y el error dice la huella SHA-256 del certificado que ha presentado, para que la administración la
+  compare con la del equipo y la pegue en el perfil.
+- Con huella: solo vale el certificado con esa huella SHA-256, comparada justo después del saludo TLS y antes de mandar
+  nada. La cadena, el nombre y las fechas no se miran: la confianza es la huella (como la clave de un servidor SSH).
+- La comprobación nunca se apaga sin más. La única conexión sin comprobar la cadena es la que lee la huella para
+  decirla (huella_presentada): solo hace el saludo TLS y se cierra sin mandar nada.
+- TLS 1.2 como mínimo, sin proxy (http.client no lee HTTPS_PROXY) y, de la respuesta, MAXIMO bytes como mucho.
+
+Los errores (ErrorHTTPS) están en castellano y nunca llevan lo que se manda (las cabeceras ni el cuerpo).
+"""
+import hashlib
+import hmac
+import http.client
+import re
+import socket
+import ssl
+from dataclasses import dataclass
+
+MAXIMO = 32 * 1024 * 1024       # bytes de una respuesta: la tabla ARP de un cortafuegos grande cabe de sobra
+LARGO_HUELLA = 32               # bytes de SHA-256
+NO_ES_HEX = re.compile(r'[^0-9a-f]')
+
+
+class ErrorHTTPS(Exception):
+    """El equipo no responde, no deja conectar o su certificado no vale (el texto dice por qué)."""
+
+
+class CertificadoNoValido(ErrorHTTPS):
+    """El certificado del equipo no se puede comprobar o no es el de la huella del perfil. huella = la del que ha
+    presentado ('' si no se ha podido leer)."""
+
+    def __init__(self, texto, huella=''):
+        super().__init__(texto)
+        self.huella = huella
+
+
+def huella_de(der):
+    """La huella SHA-256 de un certificado (en DER), como la enseñan los navegadores: «AB:CD:…», 32 pares."""
+    return ':'.join(f'{b:02X}' for b in hashlib.sha256(der).digest())
+
+
+def normaliza_huella(texto):
+    """La huella escrita de cualquier forma (con «:», espacios o sin nada, en mayúsculas o minúsculas, con «SHA256:»
+    delante o como la da openssl), como la da huella_de(). '' si está vacía; ValueError si no son 64 cifras
+    hexadecimales."""
+    texto = (texto or '').strip().lower()
+    if 'fingerprint=' in texto:         # lo que da «openssl x509 -noout -fingerprint -sha256»
+        texto = texto.split('fingerprint=', 1)[1]
+    for prefijo in ('sha-256', 'sha256'):
+        texto = texto.removeprefix(prefijo).lstrip(' =:')
+    cifras = NO_ES_HEX.sub('', texto)
+    if not texto:
+        return ''
+    if len(cifras) != LARGO_HUELLA * 2 or re.search(r'[g-z]', texto):
+        raise ValueError('una huella SHA-256 son 64 cifras hexadecimales (32 pares, con «:» o sin ellos)')
+    return ':'.join(cifras[i:i + 2] for i in range(0, len(cifras), 2)).upper()
+
+
+@dataclass(frozen=True)
+class Destino:
+    """Dónde y cómo se conecta: el equipo (IP o nombre), su puerto, la huella del perfil ('' = la cadena del sistema),
+    la espera de cada intento (segundos) y los reintentos de lo que no responde."""
+    host: str
+    puerto: int = 443
+    huella: str = ''
+    espera: float = 10.0
+    reintentos: int = 1
+
+
+def _minimo(contexto):
+    contexto.minimum_version = ssl.TLSVersion.TLSv1_2
+    return contexto
+
+
+def contexto_con_cadena():
+    """El de sin huella: la cadena y el nombre (o la IP), contra las autoridades del sistema."""
+    return _minimo(ssl.create_default_context())
+
+
+def contexto_para_la_huella():
+    """El de con huella (y el de leerla): la cadena no se mira aquí porque lo que vale es la huella, que se compara
+    después del saludo y antes de mandar nada (_Conexion.connect)."""
+    contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    contexto.check_hostname = False
+    contexto.verify_mode = ssl.CERT_NONE
+    return _minimo(contexto)
+
+
+class _Conexion(http.client.HTTPSConnection):
+    """Una conexión HTTPS que, con huella, la compara nada más acabar el saludo TLS: si no es esa, se cierra sin haber
+    mandado nada (http.client conecta al mandar la petición, y si connect() falla no sale nada)."""
+
+    def __init__(self, destino):
+        contexto = contexto_para_la_huella() if destino.huella else contexto_con_cadena()
+        super().__init__(destino.host, destino.puerto, timeout=destino.espera, context=contexto)
+        self._huella = destino.huella
+
+    def connect(self):
+        super().connect()
+        if self._huella:
+            vista = huella_de(self.sock.getpeercert(binary_form=True) or b'')
+            if not hmac.compare_digest(vista, self._huella):
+                self.close()
+                raise CertificadoNoValido(
+                    f'el certificado que presenta no es el de la huella del perfil (presenta {vista}). No se le ha '
+                    'mandado nada. Si el equipo ha cambiado de certificado (compruébalo en su consola), cambia la '
+                    'huella del perfil (Editar); si no, alguien puede estar haciéndose pasar por él', vista)
+
+
+def huella_presentada(destino):
+    """La huella del certificado que presenta el equipo ('' si no se puede leer): solo el saludo TLS, sin mandar nada
+    y sin fiarse de él para nada más que para decirla."""
+    try:
+        with socket.create_connection((destino.host, destino.puerto), timeout=destino.espera) as tcp:
+            with contexto_para_la_huella().wrap_socket(tcp, server_hostname=destino.host) as tls:
+                return huella_de(tls.getpeercert(binary_form=True) or b'')
+    except (OSError, ValueError):
+        return ''
+
+
+def _no_comprobado(destino, error):
+    """El error de un certificado que no se puede comprobar con la cadena del sistema, con la huella que presenta."""
+    motivo = getattr(error, 'verify_message', '') or 'la cadena o el nombre no valen'
+    huella = huella_presentada(destino)
+    if not huella:
+        return CertificadoNoValido(f'no se puede comprobar su certificado ({motivo}) y no se ha podido leer su huella. '
+                                   'No se le ha mandado nada')
+    return CertificadoNoValido(
+        f'no se puede comprobar su certificado ({motivo}). No se le ha mandado nada. La huella SHA-256 del certificado '
+        f'que presenta es {huella}: si es la del equipo (compárala con la que da su consola o el navegador desde un PC '
+        'de la administración), cópiala en «Huella SHA-256 del certificado» del perfil (Editar) y solo se aceptará ese '
+        'certificado', huella)
+
+
+def _plural(n, texto):
+    return f'{n} {texto}{"s" if n != 1 else ""}'
+
+
+def post(destino, ruta, cuerpo, cabeceras):
+    """Manda un POST a https://host:puerto/ruta con ese cuerpo y esas cabeceras (que nunca salen en un error) y
+    devuelve (estado HTTP, cuerpo de la respuesta). Lo que no responde se repite `reintentos` veces; un certificado que
+    no vale, nunca. ErrorHTTPS (o CertificadoNoValido) si no se puede."""
+    for intento in range(destino.reintentos + 1):
+        conexion = _Conexion(destino)
+        try:
+            conexion.request('POST', ruta, body=cuerpo, headers=cabeceras)
+            respuesta = conexion.getresponse()
+            datos = respuesta.read(MAXIMO + 1)
+            if len(datos) > MAXIMO:
+                raise ErrorHTTPS(f'su respuesta pasa de {MAXIMO // (1024 * 1024)} MB: no se lee')
+            return respuesta.status, datos
+        except ssl.SSLCertVerificationError as e:
+            raise _no_comprobado(destino, e) from None
+        except ssl.SSLError as e:
+            raise ErrorHTTPS(f'el saludo TLS no sale bien ({e.reason or e.__class__.__name__}): ¿es HTTPS ese puerto '
+                             f'({destino.puerto})?') from None
+        except (TimeoutError, ConnectionResetError, ConnectionAbortedError, http.client.RemoteDisconnected):
+            if intento < destino.reintentos:
+                continue
+            raise ErrorHTTPS(
+                f'no responde en {destino.espera:g} s ({_plural(destino.reintentos, "reintento")}): ¿la IP, el puerto '
+                f'({destino.puerto}), que deje entrar HTTPS desde el servidor del inventario o un cortafuegos en '
+                'medio?') from None
+        except ConnectionRefusedError:
+            raise ErrorHTTPS(f'rechaza la conexión al puerto {destino.puerto}: ¿tiene HTTPS en esa interfaz (su perfil '
+                             'de gestión)?') from None
+        except socket.gaierror:
+            raise ErrorHTTPS('no se encuentra: ¿el nombre o la IP?') from None
+        except http.client.HTTPException as e:
+            raise ErrorHTTPS(f'su respuesta no es HTTP válido ({e.__class__.__name__})') from None
+        except OSError as e:
+            raise ErrorHTTPS(f'no se llega desde el servidor ({e.strerror or e.__class__.__name__})') from None
+        finally:
+            conexion.close()
+    raise ErrorHTTPS('no responde')     # (no se llega)
