@@ -432,13 +432,18 @@ sudo docker compose exec lecturas python manage.py lee_snmp --simular
 | `--equipo NOMBRE` | Solo esa máquina. No borra el estado de las demás |
 | `--simular` | Lee y dice lo leído, sin guardar nada: también lo que cambiaría en cada máquina y lo que se daría de alta en los catálogos ([Lo que no está en el catálogo](#lo-que-no-está-en-el-catálogo)) |
 
-Dice lo leído de cada equipo y sus errores, y acaba con el código 1 si alguno ha fallado (en la periódica, el registro
-de `lecturas` dice entonces «La pasada de snmp ha fallado (código 1)», con el detalle de cada equipo justo encima:
-`sudo docker compose logs lecturas`; y en Lecturas SNMP). Nunca van dos lecturas que guardan a la vez: si ya hay una en
-marcha (la periódica, o otra a mano), dice «Ya hay una lectura SNMP en marcha en otro proceso: no se lanza otra.» y
-sale sin leer nada (`--simular` no guarda, así que va siempre).
+Dice lo leído de cada equipo y sus errores (en la periódica, en el registro de `lecturas`: `sudo docker compose logs
+lecturas`; y en Lecturas SNMP), y acaba con un resumen: «12 equipos leídos, 1 con error y 2 con un aviso de
+configuración.». Los **avisos** («AVISO: …») son los errores de la configuración, que no se arreglan solos en la ronda
+siguiente: sin perfil de acceso, un perfil al que le falta algo o con un tipo que todavía no se puede usar, claves del
+perfil que no se pueden descifrar, y credenciales de SNMP v3 o una clave de API que el equipo rechaza. Los demás (no
+responde, no acaba a tiempo, no se llega) son **errores**. Ni unos ni otros hacen fallar la orden: acaba bien (código
+0) aunque fallen equipos, y solo acaba con error si falla la propia ronda (sin base de datos, un fallo de la
+aplicación), que en la periódica sale como «La pasada de snmp ha fallado (código 1)», con la traza justo encima. Nunca
+van dos lecturas que guardan a la vez: si ya hay una en marcha (la periódica, o otra a mano), dice «Ya hay una lectura
+SNMP en marcha en otro proceso: no se lanza otra.» y sale sin leer nada (`--simular` no guarda, así que va siempre).
 
-**Qué hacer con cada error** (sale en la columna Error y en la orden):
+**Qué hacer con cada error** (sale en la columna Error y en la orden; los de la configuración, como avisos):
 
 - **Falta la clave de cifrado del servidor** o **no se puede leer la comunidad / la clave con ella**: no se ha
   mandado nada al equipo. Pon la clave en el `.env` (y `actualizar.sh`, que vuelve a crear los contenedores con ella)
@@ -469,8 +474,18 @@ prefijo** (la 10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo 
   en «rt-sede» (antes 10.0.10.254, VLAN 110)». Si no se sabe la VLAN, se queda la que había.
 - **Varias** (dos routers con HSRP o VRRP, cada uno con su IP): no se cambia nada, y la orden lo dice al final («2
   routers candidatos (...), no se cambia su puerta de enlace»). Se escribe a mano la IP virtual.
-- Si en la ronda **un equipo de red no se ha podido leer**, esa ronda no se cambia ningún segmento (podría ser el otro
-  router de uno de ellos, y el que sí se ha leído parecería el único), y la orden lo dice al final.
+- Si en la ronda **un equipo de red no se ha podido leer**, podría ser el otro router de un segmento (y el que sí se
+  ha leído parecería el único): esa ronda no cambian los segmentos de los que puede ser el router, que son los que
+  tienen dentro una de **sus IPs del inventario** (las de su máquina), una de las **direcciones de su última lectura
+  buena** (cada lectura buena las guarda) o tienen una de ellas de **puerta de enlace**. Los demás segmentos se ponen
+  como siempre. La orden dice al final cuáles no se han cambiado y por qué equipo («No se cambia la puerta de enlace
+  de 10.0.10.0/24 y 10.0.20.0/24: no se ha podido leer «rt-sede-2», que puede ser su router.»).
+- De un equipo sin leer del que **no se sabe ninguna dirección** (uno nuevo que nunca se ha leído bien y sin su IP
+  registrada) no se sabe de qué segmentos puede ser el router: no deja ninguno sin cambiar, y la orden lo dice («No
+  se ha podido leer «sw-nuevo» y no se sabe ninguna de sus direcciones…»). Es a propósito: si dejara todos sin cambiar,
+  un solo equipo nuevo con el perfil mal (o apagado) pararía las puertas de enlace de todos los segmentos ronda tras
+  ronda; a cambio, si fuera el otro router de un segmento con HSRP o VRRP, el leído pasaría por el único hasta que
+  registres su IP en su máquina o se lea bien una vez. Registra la IP de los routers nuevos al darlos de alta.
 - Los **segmentos con VRF** no se tocan: la misma red puede estar en varias VRF y el equipo no dice de cuál es cada
   dirección.
 
@@ -513,4 +528,5 @@ El error dice qué pasa:
 - **No responde: ¿la IP, el puerto, la comunidad o un firewall?** En v2c, una comunidad equivocada no da error: el
   equipo simplemente no contesta.
 - **La clave de autenticación no es esa**, **el equipo no conoce ese usuario**, **la clave de cifrado no es esa**,
-  **el equipo no admite ese nivel de seguridad**: revisa los datos de SNMP v3 del equipo.
+  **el equipo no admite ese nivel de seguridad**: revisa los datos de SNMP v3 del equipo. En la lectura periódica
+  salen como avisos de configuración ([La lectura periódica](#la-lectura-periódica)).

@@ -1,6 +1,8 @@
 """
 Pruebas de la puerta de enlace y la VLAN de los segmentos leídas por SNMP (red/snmp.puertas_de_enlace), con Lecturas
-hechas a mano (las direcciones y las interfaces que daría el lector) y routers inventados.
+hechas a mano (las direcciones y las interfaces que daría el lector) y routers inventados. Con un equipo de red sin
+leer, solo no cambian los segmentos de los que puede ser el router (por sus IPs del inventario y las direcciones de su
+última lectura buena).
 """
 import ipaddress
 from unittest import mock
@@ -8,17 +10,22 @@ from unittest import mock
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from escaner.models import LecturaSNMP
+from escaner.snmp import cliente, ronda
 from escaner.snmp import lectura as L
-from escaner.snmp import ronda
 from maquinas.models import CategoriaMaquina, Maquina
 from nucleo.historial import eventos
 
-from .models import VRF, Segmento
-from .snmp import puertas_de_enlace
+from .models import VRF, DireccionIP, Segmento
+from .snmp import direcciones_conocidas, puertas_de_enlace
 
 
 def red(texto, **datos):
     return Segmento.objects.create(red=ipaddress.ip_network(texto), **datos)
+
+
+def ip(texto):
+    return ipaddress.ip_interface(texto)
 
 
 def lectura(*direcciones, interfaces=()):
@@ -95,6 +102,67 @@ class PuertasDeEnlace(TestCase):
         self.assertEqual(eventos(s)[0]['motivo'], 'Leída en «rt-sede», «rt-sede-2» (antes sin puerta de enlace, '
                                                   'sin VLAN).')
 
+    def test_uno_sin_leer_solo_frena_los_segmentos_de_los_que_puede_ser_el_router(self):
+        """rt-sede-2 y rt-sede-3 no se han podido leer: no cambian el 10.0.10.0/24 (una IP del inventario de rt-sede-2)
+        ni el 10.0.20.0/24 (una dirección de la última lectura buena de rt-sede-3); el 10.0.30.0/24, sí. El 10.0.50.0/24
+        (otra IP de rt-sede-2) no tenía nada leído que poner: no sale."""
+        rt3 = Maquina.objects.create(nombre='rt-sede-3', categoria=self.rt1.categoria)
+        s10, s20, s30, s50 = red('10.0.10.0/24'), red('10.0.20.0/24'), red('10.0.30.0/24'), red('10.0.50.0/24')
+        DireccionIP.objects.create(direccion=ip('10.0.10.2/24'), maquina=self.rt2)
+        DireccionIP.objects.create(direccion=ip('10.0.50.2/24'), maquina=self.rt2)
+        LecturaSNMP.objects.create(maquina=rt3, ultima=self.ahora, error='No responde.',
+                                   direcciones=['10.0.20.3/24', '198.51.100.7'])
+        r = puertas_de_enlace([(self.rt1, self.tres_svi())], self.ahora, sin_leer=[self.rt2, rt3])
+        datos = {str(s.red): s.puerta_enlace and str(s.puerta_enlace) for s in Segmento.objects.all()}
+        self.assertEqual(datos, {'10.0.10.0/24': None, '10.0.20.0/24': None, '10.0.30.0/24': '10.0.30.254/24',
+                                 '10.0.50.0/24': None})
+        self.assertEqual(r.saltados, [(s10, [self.rt2]), (s20, [rt3])])
+        self.assertEqual((len(r.cambiados), r.sin_direcciones), (1, []))
+        self.assertEqual(r.lineas(), [
+            'No se cambia la puerta de enlace de 10.0.10.0/24: no se ha podido leer «rt-sede-2», que puede ser su '
+            'router.',
+            'No se cambia la puerta de enlace de 10.0.20.0/24: no se ha podido leer «rt-sede-3», que puede ser su '
+            'router.',
+            'Puerta de enlace o VLAN leída en 1 segmento.'])
+        self.assertEqual(len(eventos(Segmento.objects.get(pk=s10.pk))), 1)       # solo el alta
+        self.assertNotIn(s50, [s for s, _ in r.saltados])
+
+    def test_varios_sin_leer_y_su_puerta_de_enlace(self):
+        """Los dos sin leer pueden ser el router de los dos segmentos: una línea para los dos. Una puerta de enlace
+        que es suya también frena, aunque esté fuera del segmento (de antes de que el formulario lo comprobara)."""
+        rt3 = Maquina.objects.create(nombre='rt-sede-3', categoria=self.rt1.categoria)
+        s10, s20, s30 = red('10.0.10.0/24'), red('10.0.20.0/24'), red('10.0.30.0/24')
+        Segmento.objects.filter(pk=s30.pk).update(puerta_enlace=ip('198.51.100.30/24'))
+        DireccionIP.objects.create(direccion=ip('10.0.10.2/24'), maquina=self.rt2)
+        DireccionIP.objects.create(direccion=ip('10.0.20.2/24'), maquina=self.rt2)
+        LecturaSNMP.objects.create(maquina=rt3, ultima=self.ahora, error='No responde.',
+                                   direcciones=['10.0.10.3/24', '10.0.20.3/24', '198.51.100.30'])
+        r = puertas_de_enlace([(self.rt1, self.tres_svi())], self.ahora, sin_leer=[self.rt2, rt3])
+        self.assertEqual(r.saltados, [(s10, [self.rt2, rt3]), (s20, [self.rt2, rt3]), (s30, [rt3])])
+        self.assertEqual(r.cambiados, [])
+        self.assertIn('No se cambia la puerta de enlace de 10.0.10.0/24 y 10.0.20.0/24: no se han podido leer '
+                      '«rt-sede-2» y «rt-sede-3», que pueden ser su router.', r.texto())
+        self.assertIn('No se cambia la puerta de enlace de 10.0.30.0/24: no se ha podido leer «rt-sede-3»', r.texto())
+
+    def test_uno_sin_leer_y_sin_ninguna_direccion_no_frena_nada(self):
+        """De rt-sede-2 no se sabe ninguna dirección (ni en el inventario ni de una lectura buena: solo una IPv6 y una
+        lectura sin direcciones): no se sabe de qué segmentos puede ser el router y no frena ninguno; el resultado lo
+        dice."""
+        s10 = red('10.0.10.0/24')
+        DireccionIP.objects.create(direccion=ip('2001:db8::2/64'), maquina=self.rt2)
+        LecturaSNMP.objects.create(maquina=self.rt2, ultima=self.ahora, error='No responde.')
+        self.assertEqual(direcciones_conocidas([self.rt2, self.rt1]), {self.rt2.pk: set(), self.rt1.pk: set()})
+        r = puertas_de_enlace([(self.rt1, self.tres_svi())], self.ahora, sin_leer=[self.rt2])
+        s10.refresh_from_db()
+        self.assertEqual(str(s10.puerta_enlace), '10.0.10.1/24')
+        self.assertEqual((r.saltados, r.sin_direcciones), ([], [self.rt2]))
+        self.assertIn('No se ha podido leer «rt-sede-2» y no se sabe ninguna de sus direcciones (ni en el inventario '
+                      'ni de una lectura buena): no se sabe de qué segmentos puede ser el router y no se deja sin '
+                      'cambiar ninguno.', r.texto())
+        # sin nada que poner, también lo dice
+        r = puertas_de_enlace([], self.ahora, sin_leer=[self.rt2])
+        self.assertIn('no se sabe ninguna de sus direcciones', r.texto())
+
     def test_un_contenedor_una_vrf_y_otro_prefijo_no_se_tocan(self):
         contenedor = red('10.1.0.0/16')
         red('10.1.5.0/24')
@@ -146,36 +214,57 @@ class EnLaRonda(TestCase):
         self.assertEqual((str(self.s.puerta_enlace), self.s.vlan), ('10.0.10.1/24', 10))
         self.assertEqual(len(la_ronda.puertas.cambiados), 1)
 
-    def test_si_un_router_no_se_lee_no_las_toca(self):
-        """Dos routers con HSRP o VRRP en el mismo segmento: si uno no se lee en una ronda, el otro no pasa por ser
-        el único (su IP no se pone de puerta de enlace)."""
-        from escaner.snmp import cliente
-        rt2 = Maquina.objects.create(nombre='rt-sede-2', categoria=self.rt.categoria)
-        lec = lectura(('10.0.10.2', 24, 10), interfaces=[L.Interfaz(10, 'Vlan10', tipo=53)])
-
+    def con_dos(self, rt2, leidas):
+        """La ronda entera de rt-sede y rt2: leidas = {host: Lectura}; el que no está, no responde."""
         async def lector(host, credenciales, **partes):
-            if host == 'rt-sede-2':
+            if host not in leidas:
                 raise cliente.ErrorSNMP('no responde')
-            return lec
+            return leidas[host]
 
         with mock.patch.object(ronda, 'perfil_de', lambda m: self.perfil), \
                 mock.patch.object(ronda, 'que_leer', lambda: Maquina.objects.filter(pk__in=[self.rt.pk, rt2.pk])):
             la_ronda = ronda.Ronda(lector=lector)
             la_ronda.ejecuta()
         self.s.refresh_from_db()
+        return la_ronda
+
+    def test_si_un_router_no_se_lee_no_toca_sus_segmentos(self):
+        """Dos routers con HSRP o VRRP en el mismo segmento: si uno no se lee en una ronda, el otro no pasa por ser
+        el único (su IP no se pone de puerta de enlace) en los segmentos de los que puede ser el router (por su IP del
+        inventario); en los demás, sí."""
+        rt2 = Maquina.objects.create(nombre='rt-sede-2', categoria=self.rt.categoria)
+        DireccionIP.objects.create(direccion=ip('10.0.10.3/24'), maquina=rt2)
+        s20 = red('10.0.20.0/24')
+        lec = lectura(('10.0.10.2', 24, 10), ('10.0.20.1', 24, 20),
+                      interfaces=[L.Interfaz(10, 'Vlan10', tipo=53), L.Interfaz(20, 'Vlan20', tipo=53)])
+        la_ronda = self.con_dos(rt2, {'rt-sede': lec})
+        s20.refresh_from_db()
         self.assertIsNone(self.s.puerta_enlace)
-        self.assertEqual(la_ronda.puertas.cambiados, [])
-        self.assertIn('no se ha podido leer «rt-sede-2»', la_ronda.puertas.texto())
+        self.assertEqual((str(s20.puerta_enlace), s20.vlan), ('10.0.20.1/24', 20))
+        self.assertEqual(la_ronda.puertas.saltados, [(self.s, [rt2])])
+        self.assertIn('No se cambia la puerta de enlace de 10.0.10.0/24: no se ha podido leer «rt-sede-2», que puede '
+                      'ser su router.', la_ronda.puertas.texto())
         # con los dos leídos (cada uno con su IP), tampoco: son dos candidatas
         lec2 = lectura(('10.0.10.3', 24, 10), interfaces=[L.Interfaz(10, 'Vlan10', tipo=53)])
-
-        async def lector_bien(host, credenciales, **partes):
-            return lec2 if host == 'rt-sede-2' else lec
-
-        with mock.patch.object(ronda, 'perfil_de', lambda m: self.perfil), \
-                mock.patch.object(ronda, 'que_leer', lambda: Maquina.objects.filter(pk__in=[self.rt.pk, rt2.pk])):
-            la_ronda = ronda.Ronda(lector=lector_bien)
-            la_ronda.ejecuta()
-        self.s.refresh_from_db()
+        la_ronda = self.con_dos(rt2, {'rt-sede': lec, 'rt-sede-2': lec2})
         self.assertIsNone(self.s.puerta_enlace)
         self.assertEqual(len(la_ronda.puertas.varias), 1)
+
+    def test_por_las_direcciones_de_su_ultima_lectura_buena(self):
+        """Sin su IP en el inventario, las direcciones de la última lectura buena de rt-sede-2 (LecturaSNMP) dicen de
+        qué segmentos puede ser el router. Sin ellas, no se sabe y no frena nada."""
+        rt2 = Maquina.objects.create(nombre='rt-sede-2', categoria=self.rt.categoria)
+        leidas = {'rt-sede': lectura(('10.0.10.2', 24, 10), interfaces=[L.Interfaz(10, 'Vlan10', tipo=53)]),
+                  'rt-sede-2': lectura(('10.0.10.3', 24, 10), interfaces=[L.Interfaz(10, 'Vlan10', tipo=53)])}
+        self.con_dos(rt2, leidas)
+        self.assertEqual(LecturaSNMP.objects.get(maquina=rt2).direcciones, ['10.0.10.3/24'])
+        la_ronda = self.con_dos(rt2, {'rt-sede': leidas['rt-sede']})
+        self.assertIsNone(self.s.puerta_enlace)
+        self.assertEqual(la_ronda.puertas.saltados, [(self.s, [rt2])])
+        self.assertEqual(LecturaSNMP.objects.get(maquina=rt2).direcciones, ['10.0.10.3/24'])    # el error las deja
+        # sin ninguna dirección suya conocida, no frena: el que sí se ha leído pasa por el único
+        LecturaSNMP.objects.filter(maquina=rt2).update(direcciones=[])
+        la_ronda = self.con_dos(rt2, {'rt-sede': leidas['rt-sede']})
+        self.assertEqual(str(self.s.puerta_enlace), '10.0.10.2/24')
+        self.assertEqual(la_ronda.puertas.sin_direcciones, [rt2])
+        self.assertIn('no se sabe ninguna de sus direcciones', la_ronda.puertas.texto())

@@ -30,6 +30,11 @@ ERRORES = {
     'Decryption error': 'la clave de cifrado no es esa',
     'Ciphering services not available': 'falta la librería de cifrado (cryptography)',
 }
+# los de unas credenciales de SNMP v3 que el equipo no acepta: de la configuración (del perfil o del equipo), no de la
+# red; hasta que se corrijan, cada ronda da lo mismo (ronda.de_configuracion). En v2c, una comunidad que no vale no da
+# error: el equipo no responde
+DE_CREDENCIALES = frozenset(ERRORES[e] for e in ('Wrong SNMP PDU digest', 'Unknown USM user',
+                                                 'Unsupported SNMP security level', 'Decryption error'))
 NO_ACEPTA = 'pysnmp no acepta estas credenciales o esta consulta (sin más detalle: el suyo puede llevar la clave)'
 
 

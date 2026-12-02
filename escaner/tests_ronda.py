@@ -126,6 +126,19 @@ class LaRonda(ConEquipos):
         lec.refresh_from_db()
         self.assertEqual((lec.error, lec.ultima_buena, lec.software), ('', self.ahora, 0))
 
+    def test_guarda_sus_direcciones_y_un_error_no_las_borra(self):
+        """Las direcciones del propio equipo, de la última lectura buena: para la puerta de enlace de los segmentos
+        cuando no se puede leer (red/snmp.puertas_de_enlace)."""
+        lec = L.Lectura(L.Sistema(nombre='sw-core'), direcciones=[L.DireccionPropia('10.0.10.2', 24, None),
+                                                                 L.DireccionPropia('10.0.99.2')])
+        self.ronda({'sw-core': lec}, maquinas=[self.core], ahora=self.ahora - timedelta(hours=1))
+        self.assertEqual(LecturaSNMP.objects.get(maquina=self.core).direcciones, ['10.0.10.2/24', '10.0.99.2'])
+        _, equipos = self.ronda({'sw-core': ErrorSNMP(NO_RESPONDE)}, maquinas=[self.core])
+        guardada = LecturaSNMP.objects.get(maquina=self.core)
+        self.assertEqual((guardada.error, guardada.direcciones), ('No responde: ¿la IP, el puerto, la comunidad o un '
+                                                                 'firewall?', ['10.0.10.2/24', '10.0.99.2']))
+        self.assertFalse(equipos['sw-core'].configuracion)
+
     def test_a_un_servidor_solo_el_sistema_y_el_software(self):
         lector, equipos = self.ronda({'srv-ficheros': una_lectura()}, maquinas=[self.srv])
         self.assertEqual(lector.pedidos['srv-ficheros'], {'macs': False, 'vecinos': False, 'arp': False,
@@ -314,16 +327,42 @@ class LaOrden(ConEquipos):
                 return salida.getvalue(), e
         return salida.getvalue(), None
 
-    def test_lee_y_acaba_con_error_si_alguno_falla(self):
+    def test_lee_y_acaba_bien_aunque_alguno_falle(self):
+        """Los equipos que fallan salen con su error, pero no hacen fallar la orden (ni la pasada de lecturas_snmp)."""
         texto, error = self.orden({'sw-core': ErrorSNMP(NO_RESPONDE), 'srv-ficheros': una_lectura()})
+        self.assertIsNone(error)
         self.assertIn('sw-core (sw-core): No responde', texto)
+        self.assertNotIn('AVISO', texto)
         self.assertIn('srv-ficheros (srv-ficheros)', texto)
         self.assertIn('2 equipos leídos, 1 con error.', texto)
-        self.assertIn('1 equipo con error', str(error))
         self.assertEqual(LecturaSNMP.objects.count(), 2)
         texto, error = self.orden({'sw-core': una_lectura(), 'srv-ficheros': una_lectura()})
         self.assertIsNone(error)
         self.assertIn('2 equipos leídos, sin errores.', texto)
+
+    def test_los_de_la_configuracion_son_avisos(self):
+        """Unas credenciales de SNMP v3 que el equipo no acepta o un equipo sin perfil: avisos, no errores."""
+        clave_mala = ErrorSNMP(cliente.ERRORES['Wrong SNMP PDU digest'])
+        texto, error = self.orden({'sw-core': clave_mala, 'srv-ficheros': ErrorSNMP(NO_RESPONDE)})
+        self.assertIsNone(error)
+        self.assertIn('AVISO: sw-core (sw-core): La clave de autenticación no es esa.', texto)
+        self.assertNotIn('AVISO: srv-ficheros', texto)
+        self.assertIn('2 equipos leídos, 1 con error y 1 con un aviso de configuración.', texto)
+        self.assertEqual(LecturaSNMP.objects.get(maquina=self.core).error, 'La clave de autenticación no es esa.')
+        for mensaje in ('Unknown USM user', 'Unsupported SNMP security level', 'Decryption error'):
+            self.assertTrue(ronda.de_configuracion(ErrorSNMP(cliente.ERRORES[mensaje])))
+        self.assertFalse(ronda.de_configuracion(ErrorSNMP(NO_RESPONDE)))
+        with mock.patch.object(ronda, 'perfil_de', lambda m: None):
+            texto, error = self.orden({})
+        self.assertIsNone(error)
+        self.assertIn('AVISO: sw-core (sw-core): No tiene perfil de acceso.', texto)
+        self.assertIn('2 equipos leídos, 2 con un aviso de configuración.', texto)
+
+    def test_solo_acaba_con_error_si_falla_la_ronda(self):
+        """Un fallo de la propia ronda sí sale de la orden (manage.py acaba con el código 1)."""
+        with mock.patch.object(ronda.Ronda, 'ejecuta', side_effect=RuntimeError('sin base')), \
+                self.assertRaisesMessage(RuntimeError, 'sin base'):
+            self.orden({})
 
     def test_un_equipo_suelto_y_simular(self):
         texto, error = self.orden({'srv-ficheros': una_lectura()}, '--equipo', 'SRV-FICHEROS', '--simular')
@@ -484,6 +523,14 @@ class ElCandado(TestCase):
         texto, ejecuta = self.lanza()
         self.assertIn('no hay nada que leer', texto)
         ejecuta.assert_called_once()
+        self.assertTrue(self.toma())
+        self.otra.execute('SELECT pg_advisory_unlock(%s)', [ronda.CANDADO])
+
+    def test_si_falla_la_ronda_tambien_lo_suelta(self):
+        with mock.patch.object(ronda, 'que_leer', lambda: Maquina.objects.none()), \
+                mock.patch.object(ronda.Ronda, 'ejecuta', side_effect=RuntimeError('sin base')), \
+                self.assertRaisesMessage(RuntimeError, 'sin base'):
+            call_command('lee_snmp', stdout=io.StringIO())
         self.assertTrue(self.toma())
         self.otra.execute('SELECT pg_advisory_unlock(%s)', [ronda.CANDADO])
 

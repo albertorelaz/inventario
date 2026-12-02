@@ -8,12 +8,15 @@ la clave de cifrado de las credenciales de los perfiles; el descubrimiento, no):
     docker compose exec lecturas python manage.py lee_snmp
     docker compose exec lecturas python manage.py lee_snmp --equipo sw-planta1 --simular
 
-Dice lo leído de cada equipo y sus errores, y acaba con el código 1 si alguno ha fallado. Una lectura que guarda cada
-vez: antes de empezar toma el candado ronda.CANDADO de la base (pg_try_advisory_lock) y, si otra ya lo tiene (la
-periódica, o una a mano), lo dice y sale sin error (código 0), sin leer nada. Con --simular no guarda nada: no lo
-toma. Simulando, de cada equipo dice lo que cambiaría en su máquina (sistema operativo, modelo, nº de serie y
-memoria, con lo de antes y lo de después) y lo que se daría de alta en los catálogos: para verlo antes de la primera
-ronda.
+Dice lo leído de cada equipo y sus errores: los de la configuración (sin perfil, credenciales o clave de API que no
+valen, un tipo de perfil que no se puede usar: ronda.de_configuracion), como avisos («AVISO: ...»); los demás (no
+responde, no acaba a tiempo...), como errores. Los equipos que fallan no hacen fallar la orden (acaba con el código
+0, con ellos en la salida y en la página «Lecturas SNMP»): solo un fallo de la propia ronda (sin base, un error de la
+aplicación) acaba con error. Una lectura que guarda cada vez: antes de empezar toma el candado ronda.CANDADO de la base
+(pg_try_advisory_lock) y, si otra ya lo tiene (la periódica, o una a mano), lo dice y sale sin error (código 0), sin
+leer nada. Con --simular no guarda nada: no lo toma. Simulando, de cada equipo dice lo que cambiaría en su máquina
+(sistema operativo, modelo, nº de serie y memoria, con lo de antes y lo de después) y lo que se daría de alta en los
+catálogos: para verlo antes de la primera ronda.
 """
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
@@ -66,17 +69,24 @@ class Command(BaseCommand):
         equipos = la_ronda.ejecuta(maquinas=maquinas)
         for e in equipos:
             linea = e.texto()
-            self.stdout.write(self.style.ERROR(linea) if e.error else linea)
-        if la_ronda.puertas is not None and la_ronda.puertas.texto():
-            self.stdout.write(la_ronda.puertas.texto())
+            if e.error and e.configuracion:
+                self.stdout.write(self.style.WARNING(f'AVISO: {linea}'))
+            else:
+                self.stdout.write(self.style.ERROR(linea) if e.error else linea)
+        if la_ronda.puertas is not None:
+            for linea in la_ronda.puertas.lineas():
+                self.stdout.write(linea)
         if la_ronda.vivas is not None and la_ronda.vivas.texto():
             self.stdout.write(la_ronda.vivas.texto())
             for linea in la_ronda.vivas.lineas():
                 self.stdout.write(linea)
-        malos = sum(1 for e in equipos if e.error)
+        # los equipos que fallan no hacen fallar la orden (ni «La pasada de snmp ha fallado» en lecturas_snmp): cada
+        # uno tiene su línea arriba y su estado en Lecturas SNMP
+        avisos = sum(1 for e in equipos if e.error and e.configuracion)
+        malos = sum(1 for e in equipos if e.error) - avisos
         cierre = f'{len(equipos)} equipo{"s" if len(equipos) != 1 else ""} leído{"s" if len(equipos) != 1 else ""}'
-        cierre += f', {malos} con error' if malos else ', sin errores'
+        partes = ([f'{malos} con error'] if malos else []) + (
+            [f'{avisos} con un aviso de configuración'] if avisos else [])
+        cierre += f', {" y ".join(partes)}' if partes else ', sin errores'
         cierre += ' (simulado: no se ha guardado nada).' if simular else '.'
         self.stdout.write(cierre)
-        if malos:
-            raise CommandError(f'{malos} equipo{"s" if malos != 1 else ""} con error: ver arriba.')

@@ -20,13 +20,17 @@ y guarda lo leído.
   pghistory.context: cada paso firma lo suyo): si uno falla, se queda con su error y los demás siguen. También los
   datos [auto] de la propia máquina (sistema operativo, modelo, nº de serie y memoria), con los catálogos leídos una
   vez por ronda.
-- Cada equipo deja su LecturaSNMP: la última lectura, el error o, si fue bien, la última buena y cuánto se leyó (del
-  software, cuántos programas casan con el catálogo: snmp/software.py).
+- Cada equipo deja su LecturaSNMP: la última lectura, el error o, si fue bien, la última buena, cuánto se leyó (del
+  software, cuántos programas casan con el catálogo: snmp/software.py) y sus propias direcciones.
+- Los errores de configuración (sin perfil, un perfil con un tipo que no se puede usar o al que le falta algo, claves
+  del perfil que no se pueden descifrar, credenciales de SNMP v3 o clave de API que el equipo no acepta:
+  de_configuracion) no se arreglan solos en la ronda siguiente: Equipo.configuracion, y la orden los da como avisos.
 - Al acabar una ronda entera (sin un equipo suelto ni --simular), se ponen la puerta de enlace y la VLAN de los
   segmentos con las direcciones de todos los equipos leídos (red/snmp.puertas_de_enlace: con un equipo suelto no se
-  sabría si hay otro router en el mismo segmento; por lo mismo, si un equipo de red no se ha podido leer, esa ronda
-  no se ponen), y se borran las LecturaSNMP de las máquinas que ya no se leen: la
-  página «Lecturas SNMP» no enseña estados viejos.
+  sabría si hay otro router en el mismo segmento; por lo mismo, un equipo de red que no se ha podido leer deja sin
+  cambiar los segmentos de los que puede ser el router, por sus IPs del inventario y las direcciones de su última
+  lectura buena), y se borran las LecturaSNMP de las máquinas que ya no se leen: la página «Lecturas SNMP» no enseña
+  estados viejos.
 - Al final de cada ronda (también la de un equipo suelto), el Visto por última vez de las máquinas y su paso entre
   Activa y Apagada (escaner/vivas.al_dia).
 - simular: lee y no guarda nada. De cada equipo leído dice lo que cambiaría en su máquina (sistema operativo, modelo,
@@ -86,6 +90,7 @@ class Equipo:
     metodo: str = 'snmp'            # 'snmp' o 'api' (escaner.models.MetodoLectura)
     lectura: object = None          # lectura.Lectura, si se ha leído
     error: str = ''
+    configuracion: bool = False     # el error es de su configuración, no de la red: un aviso (de_configuracion)
     segundos: float = 0
     resumen: object = None          # aplica.Resumen, si se ha guardado
     prevision: str = ''             # simulando: lo que cambiaría en su máquina y en los catálogos (aplica.simula_sistema)
@@ -132,8 +137,16 @@ def _frase(texto):
     return texto if texto.endswith(('.', '?', '!')) else f'{texto}.'
 
 
+def de_configuracion(error):
+    """Si el error al leer un equipo es de su configuración y no de la red: unas credenciales de SNMP v3 que no acepta
+    (cliente.DE_CREDENCIALES) o una clave de API, o una cuenta, que el cortafuegos rechaza. Los de prepara() lo son
+    todos."""
+    return str(error) in cliente.DE_CREDENCIALES or str(error) in (api_panos.CLAVE_NO_VALE, api_panos.CUENTA_NO_VALE)
+
+
 def prepara(maquina):
-    """El Equipo de una máquina, con sus credenciales (o, por la API, su acceso) o con el error que impide leerla."""
+    """El Equipo de una máquina, con sus credenciales (o, por la API, su acceso) o con el error que impide leerla: de su
+    configuración (Equipo.configuracion), que la ronda siguiente dará igual hasta que se corrija."""
     from descubrimiento import cifrado
     from descubrimiento.probar import donde
 
@@ -143,6 +156,7 @@ def prepara(maquina):
         equipo = Equipo(maquina, perfil, donde=donde(maquina), de_red=True, metodo='api')
     else:
         equipo = Equipo(maquina, perfil, donde=donde(maquina), de_red=es_para_apuntar(maquina))
+    equipo.configuracion = True     # hasta tener sus credenciales: lo que falle aquí es de la configuración
     if perfil is None:
         equipo.error = 'No tiene perfil de acceso.'
         return equipo
@@ -160,10 +174,18 @@ def prepara(maquina):
     except (cliente.ErrorSNMP, api_panos.ErrorAPI) as e:
         equipo.error = f'El perfil «{perfil}» no vale para leer: {_frase(e)}'
         return equipo
+    equipo.configuracion = False
     if equipo.metodo == 'api':
         credenciales = replace(credenciales, plazo=float(min(PLAZO_API, LIMITE)))
     equipo.credenciales = credenciales
     return equipo
+
+
+def direcciones_propias(lectura):
+    """Las direcciones del propio equipo de una lectura, para LecturaSNMP.direcciones: «10.0.10.1/24», o la IP sola
+    si no dice su prefijo."""
+    return [f'{d.ip}/{d.prefijo}' if d.prefijo is not None else str(d.ip)
+            for d in getattr(lectura, 'direcciones', None) or ()]
 
 
 class Ronda:
@@ -192,6 +214,7 @@ class Ronda:
                 equipo.lectura = await asyncio.wait_for(lee, LIMITE)
             except (cliente.ErrorSNMP, api_panos.ErrorAPI) as e:
                 equipo.error = _frase(e)
+                equipo.configuracion = de_configuracion(e)
             except (asyncio.TimeoutError, TimeoutError):
                 equipo.error = f'No ha acabado de leerse en {LIMITE} s: se deja para la ronda siguiente.'
             except OSError as e:            # la red del servidor no llega (sin ruta, sin red...)
@@ -223,7 +246,8 @@ class Ronda:
         datos = {'perfil': equipo.perfil, 'ultima': ahora, 'error': equipo.error, 'segundos': equipo.segundos,
                  'metodo': equipo.metodo}
         if not equipo.error:
-            datos.update(ultima_buena=ahora, **equipo.numeros())
+            # con un error se quedan las de la última buena: para la puerta de enlace de los segmentos
+            datos.update(ultima_buena=ahora, direcciones=direcciones_propias(equipo.lectura), **equipo.numeros())
         LecturaSNMP.objects.update_or_create(maquina=equipo.maquina, defaults=datos)
 
     def _simula(self, equipo):
@@ -259,8 +283,8 @@ class Ronda:
             self._guarda(equipo, ahora)
         if entera:
             from red.snmp import puertas_de_enlace
-            # con un equipo de red sin leer no se sabe si es el otro router del segmento (HSRP o VRRP): esta ronda no
-            # se ponen las puertas de enlace
+            # con un equipo de red sin leer no se sabe si es el otro router de un segmento (HSRP o VRRP): esta ronda
+            # no cambian los segmentos de los que puede serlo (los de sus IPs; red/snmp.py)
             self.puertas = puertas_de_enlace(
                 [(e.maquina, e.lectura) for e in equipos if not e.error and e.lectura is not None], ahora,
                 sin_leer=[e.maquina for e in equipos if e.de_red and e.error])

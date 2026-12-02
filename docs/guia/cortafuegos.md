@@ -165,3 +165,7 @@ El error sale en Lecturas SNMP, en la ficha del perfil y en Probar:
 | Responde con un error (código …) | El cortafuegos no acepta la orden (una versión sin ella, o un perfil sin «Operational Requests»): el texto es el suyo |
 | Falta la clave de API | Obtenla o escríbela (Editar) |
 | No se puede leer la clave de API con la clave de cifrado del servidor | La clave del servidor (`INVENTARIO_CLAVE_CIFRADO`) cambió: vuelve a obtenerla o escribirla, como dice [SNMP](snmp.md#perfiles-de-acceso) |
+
+En la lectura periódica, «Rechaza la clave de API», «Falta la clave de API» y «No se puede leer la clave de API…» son
+de la configuración, no de la red: `lee_snmp` los da como avisos («AVISO: …»), y ni estos ni los demás errores la
+hacen acabar con error ([La lectura periódica](snmp.md#la-lectura-periódica)).
