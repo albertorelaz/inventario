@@ -130,7 +130,8 @@ unos pocos valores, sin recorrer ninguna tabla). Lo que dan las MIBs estándar, 
 
 1. Su sysObjectID, en la tabla de los modelos que registran las MIBs de Fortinet (FORTINET-FORTIGATE-MIB y
    FORTINET-FORTIWEB-MIB): `1.3.6.1.4.1.12356.101.1.2011` es un FortiGate 200F. Están los FortiGate, FortiWiFi,
-   FortiGate Rugged, FortiFirewall y FortiWeb de las MIBs de hoy.
+   FortiGate Rugged, FortiFirewall y FortiWeb que registran; un modelo que ya no sale en ellas (un FortiGate 60D, por
+   ejemplo) se saca de lo que sigue, casi siempre de su nº de serie.
 2. En los FortiWeb, el modelo con el que empieza su versión (`FortiWeb-400E 7.0.2,build0067,...`).
 3. La descripción del equipo (sysDescr), si es solo un modelo (`FortiGate-200F`). Casi siempre es un texto que se le
    escribe en el equipo, y entonces no cuenta.

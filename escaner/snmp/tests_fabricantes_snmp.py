@@ -256,7 +256,8 @@ class AlInventario(TestCase):
     def test_un_fortigate_sin_entity_mib(self):
         resumen = self.aplica(fortigate())
         fw = Maquina.objects.get(pk=self.fw.pk)
-        self.assertEqual((fw.modelo, fw.num_serie, fw.sistema_operativo), (self.fg200, 'FG200FTK00000001', self.fortios))
+        self.assertEqual((fw.modelo, fw.num_serie, fw.sistema_operativo),
+                         (self.fg200, 'FG200FTK00000001', self.fortios))
         # un equipo de red: su memoria no se toca (como con hrMemorySize)
         self.assertEqual(fw.memoria_mb, 4096)
         self.assertEqual(resumen.datos, ['sistema operativo', 'modelo', 'nº de serie'])

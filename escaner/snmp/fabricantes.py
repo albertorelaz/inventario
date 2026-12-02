@@ -4,8 +4,8 @@ Lo que dicen por SNMP algunos fabricantes fuera de las MIBs estándar, para lo q
 modo transparente, y FortiWeb) muchas veces no rellenan ENTITY-MIB, o la dan sin la clase del chasis, y sin esto su
 modelo, su nº de serie y su versión salían vacíos.
 
-- FAMILIAS: una por línea de producto, por el principio de su sysObjectID, con las OIDs escalares que se le leen. Gana la
-  primera que casa: las de una línea (FortiGate, FortiWeb) antes que la del fabricante entero (Fortinet).
+- FAMILIAS: una por línea de producto, por el principio de su sysObjectID, con las OIDs escalares que se le leen. Gana
+  la primera que casa: las de una línea (FortiGate, FortiWeb) antes que la del fabricante entero (Fortinet).
 - completa(): una sola consulta GET más, solo con las OIDs de lo que ha quedado vacío (sin recorrer ninguna tabla del
   fabricante): lo que dan las MIBs estándar siempre gana. Si el equipo no tiene esas OIDs, no cambia nada; si la
   consulta falla, queda un aviso y la lectura sigue. A un equipo de otro fabricante no se le pregunta nada más.
