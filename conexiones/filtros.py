@@ -7,6 +7,7 @@ from django.db.models.functions import Cast, Replace
 
 from maquinas.models import MAC, Maquina
 from nucleo.campos import RE_NO_HEX
+from nucleo.fabricantes import condicion_fabricante
 from nucleo.filtros import FiltroBase, oculto, si_no
 
 from .campos import VLAN_MAXIMA, VLAN_MINIMA
@@ -86,6 +87,10 @@ class MacVistaFiltro(FiltroBase):
         trozo = trozo_de_mac(palabra)
         if trozo:
             condicion |= Q(texto_mac__contains=trozo)
+        # o el nombre de su fabricante (nucleo.fabricantes.prefijos_de)
+        de_fabricante = condicion_fabricante(palabra, 'texto_mac')
+        if de_fabricante is not None:
+            condicion |= de_fabricante
         return condicion
 
     def prepara_busqueda(self, queryset):

@@ -1,8 +1,8 @@
 """
 Búsqueda global (la caja de arriba). Busca sin tildes ni mayúsculas, por parecido en los nombres de máquina
 ("pc042" encuentra OFICINAPC042) y de persona ("garcia lopez" encuentra a «Ana García López»), IPs por su principio,
-la red que contiene una IP y MACs escritas de cualquier forma. Si la búsqueda es una IP registrada, va directa a su
-ficha. Cada grupo solo sale a quien puede ver su tabla.
+la red que contiene una IP, MACs escritas de cualquier forma y las máquinas con una MAC de un fabricante (por su
+nombre). Si la búsqueda es una IP registrada, va directa a su ficha. Cada grupo solo sale a quien puede ver su tabla.
 """
 import ipaddress
 import re
@@ -100,12 +100,16 @@ def buscar(request):
         anade(Segmento, segmentos, lambda o: o.descripcion)
 
         # máquinas: por nombre (también parecido), número de serie, inventario, IMEI (sin espacios ni guiones), cuentas
+        # y el fabricante de alguna de sus MACs (por su nombre en la lista del IEEE: maquinas.filtros)
+        from maquinas.filtros import con_mac_del_fabricante
         imei = re.sub(r'[\s.\-]', '', q)
+        de_fabricante = con_mac_del_fabricante(q)
         maquinas = (Maquina.objects.annotate(parecido=TrigramSimilarity('nombre', q))
                     .filter(Q(nombre__unaccent__icontains=q) | Q(parecido__gt=0.3) | Q(num_serie__icontains=q)
                             | Q(num_inventario__icontains=q) | Q(usuario_admin__icontains=q)
                             | (Q(imei__contains=imei) | Q(imei_2__contains=imei) if len(imei) >= 4 else Q(pk__in=[]))
-                            | Q(descripcion__unaccent__icontains=q))
+                            | Q(descripcion__unaccent__icontains=q)
+                            | (de_fabricante if de_fabricante is not None else Q(pk__in=[])))
                     .select_related('categoria', 'cluster', 'ip_principal').order_by('-parecido', 'nombre'))
         anade(Maquina, maquinas, lambda o: ' · '.join(
             x for x in (o.get_tipo_display(), str(o.categoria or ''), str(o.ip_principal.direccion.ip) if o.ip_principal else '') if x))

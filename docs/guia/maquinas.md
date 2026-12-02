@@ -44,6 +44,16 @@ operativo, el responsable, el modelo (y su part number), el fabricante del model
 6 cifras). Con varias palabras, cada una tiene que estar en alguno de esos sitios: «globex 7010» encuentra las del modelo
 GX-7010 del fabricante Globex.
 
+También el **fabricante de sus MACs**: una palabra de al menos 4 letras que está en el nombre de un fabricante de la
+lista de prefijos del IEEE (la del escáner, la misma que da el fabricante de la tarjeta; sin tildes ni mayúsculas, vale
+un trozo) encuentra las máquinas con una MAC de cualquiera de sus prefijos, sin escribirlos uno a uno: «initech»
+encuentra todas las que tienen una tarjeta de Initech, y «initech 40», las de esas con «40» en algún sitio. Vale con
+los tres tamaños de prefijo de la lista (MA-L, MA-M y MA-S): una MAC es del fabricante de su prefijo más largo, como el
+que enseña su ficha. Si la palabra sale en los nombres de demasiados fabricantes (más de 300 prefijos entre todos:
+«systems», «technology»), no se busca por fabricante: solo en lo demás. Lo mismo en la lista de cada categoría, en el
+buscador de arriba (las máquinas), en las listas de MACs, de MACs vistas y de equipos descubiertos (por su MAC) y en la
+de IPs (por la MAC vista).
+
 Sus filtros:
 
 - **Tipo** (el de su categoría), **Física o virtual**, **Estado** (vacío: sin las retiradas; «Todas»: también ellas)

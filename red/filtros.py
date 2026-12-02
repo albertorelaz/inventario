@@ -1,11 +1,12 @@
 import django_filters as df
-from django.db.models import CharField, F, Func, Q
-from django.db.models.functions import Cast
+from django.db.models import CharField, F, Func, Q, Value
+from django.db.models.functions import Cast, Replace
 from django.utils import timezone
 
 from aplicaciones.models import Aplicacion
 from escaner.parametros import Plazos
 from maquinas.models import Maquina
+from nucleo.fabricantes import condicion_fabricante
 from nucleo.filtros import FiltroBase, oculto, si_no
 
 from .models import VRF, DireccionIP, PuertoAbierto, Rango, Segmento, actividades
@@ -48,13 +49,20 @@ class DireccionIPFiltro(FiltroBase):
         filtro.__dict__.pop('_field', None)         # si ya se hubiera creado su campo, con las opciones de antes
 
     def busca_palabra(self, palabra):
-        # también por el nombre de su máquina (una sola por IP: no repite filas)
-        return (Q(texto__startswith=palabra) | Q(nombre_dns__unaccent__icontains=palabra)
-                | Q(descripcion__unaccent__icontains=palabra) | Q(reserva_nombre__unaccent__icontains=palabra)
-                | Q(maquina__nombre__unaccent__icontains=palabra))
+        # también por el nombre de su máquina (una sola por IP: no repite filas) y por el fabricante de la MAC vista
+        # (nucleo.fabricantes.prefijos_de)
+        condicion = (Q(texto__startswith=palabra) | Q(nombre_dns__unaccent__icontains=palabra)
+                     | Q(descripcion__unaccent__icontains=palabra) | Q(reserva_nombre__unaccent__icontains=palabra)
+                     | Q(maquina__nombre__unaccent__icontains=palabra))
+        de_fabricante = condicion_fabricante(palabra, 'texto_mac_vista')
+        if de_fabricante is not None:
+            condicion |= de_fabricante
+        return condicion
 
     def prepara_busqueda(self, queryset):
-        return queryset.annotate(texto=Func(F('direccion'), function='host', output_field=CharField()))
+        return queryset.annotate(
+            texto=Func(F('direccion'), function='host', output_field=CharField()),
+            texto_mac_vista=Replace(Cast('mac_vista', CharField()), Value(':'), Value('')))
 
     def filtra_segmento(self, queryset, nombre, segmento):
         if not segmento:

@@ -9,6 +9,7 @@ from django.db.models.functions import Cast, Replace
 from aplicaciones.models import Software
 from descubrimiento.models import PerfilAcceso
 from nucleo.campos import RE_NO_HEX
+from nucleo.fabricantes import condicion_fabricante
 from nucleo.filtros import FiltroBase, oculto, si_no
 from nucleo.models import Proveedor
 from personas.models import Contacto, GrupoContactos
@@ -35,6 +36,20 @@ def trozo_de_mac_buscado(palabra):
     cifras = RE_NO_HEX.sub('', palabra.lower())
     separada = any(s in palabra for s in ':-.')
     return cifras if len(cifras) >= (MIN_CIFRAS_MAC if separada else MIN_CIFRAS_MAC_SOLAS) else None
+
+
+def _sus_macs():
+    """Las MACs de la máquina de fuera (OuterRef), con la dirección como texto sin separadores («texto_mac»)."""
+    return (MAC.objects.annotate(texto_mac=Replace(Cast('direccion', CharField()), Value(':'), Value('')))
+            .filter(maquina=OuterRef('pk')))
+
+
+def con_mac_del_fabricante(palabra):
+    """Las máquinas con una MAC de un fabricante en cuyo nombre (el de la lista de prefijos del IEEE) está la palabra:
+    «globex» encuentra todas las de sus prefijos (nucleo.fabricantes.prefijos_de). Un Exists, en la misma consulta;
+    None si la palabra no es de ningún fabricante (o es corta o de demasiados)."""
+    condicion = condicion_fabricante(palabra, 'texto_mac')
+    return None if condicion is None else Exists(_sus_macs().filter(condicion))
 
 
 # el filtro Estado de la lista de máquinas: vacío, sin las retiradas; «Todas», también ellas
@@ -120,8 +135,9 @@ class MaquinaFiltro(FiltroBase):
         return super().filter_queryset(queryset)
 
     def busca_palabra(self, palabra):
-        """Lo de BUSCAR_EN, sus IPs (por el principio: «10.0.1») y sus MACs (un trozo, escrito como sea). Las IPs y
-        las MACs, con Exists: una máquina con varias no sale repetida y no hace falta distinct()."""
+        """Lo de BUSCAR_EN, sus IPs (por el principio: «10.0.1») y sus MACs (un trozo, escrito como sea, o el nombre
+        de su fabricante: con_mac_del_fabricante). Las IPs y las MACs, con Exists: una máquina con varias no sale
+        repetida y no hace falta distinct()."""
         condicion = super().busca_palabra(palabra)
         if RE_TROZO_IP.fullmatch(palabra):
             texto_ip = Func(F('direccion'), function='host', output_field=CharField())
@@ -130,9 +146,10 @@ class MaquinaFiltro(FiltroBase):
             condicion |= Exists(ips)
         cifras = trozo_de_mac_buscado(palabra)
         if cifras:
-            macs = (MAC.objects.annotate(texto_mac=Replace(Cast('direccion', CharField()), Value(':'), Value('')))
-                    .filter(maquina=OuterRef('pk'), texto_mac__contains=cifras))
-            condicion |= Exists(macs)
+            condicion |= Exists(_sus_macs().filter(texto_mac__contains=cifras))
+        de_fabricante = con_mac_del_fabricante(palabra)
+        if de_fabricante is not None:
+            condicion |= de_fabricante
         return condicion
 
     def filtra_estado(self, queryset, nombre, valor):
@@ -164,6 +181,10 @@ class MACFiltro(FiltroBase):
         condicion = Q(descripcion__unaccent__icontains=palabra) | Q(maquina__nombre__unaccent__icontains=palabra)
         if re.fullmatch(RE_TROZO_MAC, palabra):
             condicion |= Q(texto__contains=RE_NO_HEX.sub('', palabra.lower()))
+        # o el nombre de su fabricante (nucleo.fabricantes.prefijos_de)
+        de_fabricante = condicion_fabricante(palabra, 'texto')
+        if de_fabricante is not None:
+            condicion |= de_fabricante
         return condicion
 
     def prepara_busqueda(self, queryset):

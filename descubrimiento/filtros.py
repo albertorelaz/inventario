@@ -6,6 +6,7 @@ from django.db.models.functions import Cast, Replace
 
 from maquinas.models import Maquina
 from nucleo.campos import RE_NO_HEX
+from nucleo.fabricantes import condicion_fabricante
 from nucleo.filtros import FiltroBase, oculto
 from red.models import DireccionIP, Segmento
 
@@ -43,13 +44,18 @@ class EquipoDescubiertoFiltro(FiltroBase):
         return [valor] if re.fullmatch(r'[0-9a-fA-F:.\-\s]+', valor) else super().palabras(valor)
 
     def busca_palabra(self, palabra):
-        """Por lo detectado, por la MAC (escrita de cualquier forma) o por el principio de su IP."""
+        """Por lo detectado, por la MAC (escrita de cualquier forma, o el nombre de su fabricante) o por el principio de
+        su IP."""
         condicion = Q()
         for campo in DETECTADOS:
             condicion |= Q(**{f'{campo}__unaccent__icontains': palabra})
         condicion |= Q(texto_ip__startswith=palabra)
         if re.fullmatch(r'[0-9a-fA-F:.\-\s]+', palabra):
             condicion |= Q(texto_mac__contains=RE_NO_HEX.sub('', palabra.lower()))
+        # o el nombre del fabricante de la MAC (nucleo.fabricantes.prefijos_de)
+        de_fabricante = condicion_fabricante(palabra, 'texto_mac')
+        if de_fabricante is not None:
+            condicion |= de_fabricante
         return condicion
 
     def prepara_busqueda(self, queryset):

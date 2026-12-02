@@ -84,7 +84,8 @@ MACs y dominios de mentira.
 | Administración | Registro de cambios, importar, usuarios y permisos, campos personalizados, Ajustes y comprobación de datos |
 
 Cada persona ve solo las opciones que le dejan sus permisos. Arriba, el buscador encuentra máquinas (por parecido:
-«pc042» encuentra OFICINAPC042), IPs (por su principio), la red que contiene una IP, MACs escritas de cualquier forma,
-licencias, certificados, periféricos, líneas móviles (por su número, también escrito con espacios, su ICCID o su
-extensión), proveedores (también por su nº de cliente), sedes, ubicaciones, categorías y clústeres. Si buscas una IP registrada, va
+«pc042» encuentra OFICINAPC042; también por el fabricante de una de sus MACs, ver
+[Máquinas](maquinas.md#la-lista-y-sus-filtros)), IPs (por su principio), la red que contiene una IP, MACs escritas de
+cualquier forma, licencias, certificados, periféricos, líneas móviles (por su número, también escrito con espacios, su
+ICCID o su extensión), proveedores (también por su nº de cliente), sedes, ubicaciones, categorías y clústeres. Si buscas una IP registrada, va
 directa a su ficha. Las personas y las aplicaciones se buscan en su propia página.
