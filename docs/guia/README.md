@@ -66,6 +66,9 @@ MACs y dominios de mentira.
   migración, proveedores sin uso) y lo que se borra solo cada día.
 - [SNMP](snmp.md). Los perfiles de acceso, probar la lectura de un switch o un router, la lectura periódica y la
   página «Lecturas SNMP», y el cortafuegos del servidor (la aplicación solo lee los equipos).
+- [Switches por SNMPv3](switches.md). Cómo preparar los Juniper EX, los HPE Aruba (ArubaOS-Switch y AOS-CX) y los
+  Extreme (EXOS, Enterasys y VOSS) para leerlos por SNMPv3, de solo lectura y solo desde el servidor, con LLDP, y qué
+  se lee de cada uno.
 
 ## Dónde está cada cosa
 
