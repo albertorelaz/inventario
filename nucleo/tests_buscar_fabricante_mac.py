@@ -27,8 +27,8 @@ LINEAS = [
     '0EB003\tZENTROVA REDES, S.A.',
     '02A001F00\tPequeña Otra Cía',
     '02C001\tQuimerix Sistemas',
-    '02D001\tQuimerix Sistemas',
-    '02D0017\tZentrova Redes S.A.',
+    '02B501\tQuimerix Sistemas',
+    '02B5017\tZentrova Redes S.A.',
     '02E001\tIxo',
 ]
 # dos fabricantes con muchos prefijos: uno justo en el máximo y otro con uno más
@@ -58,11 +58,11 @@ class PrefijosDeUnFabricante(SimpleTestCase):
         for palabra in ('zentrova', 'ZENTROVA', 'Zéntrova', 'entrov', 'zentrova redes'):
             with self.subTest(palabra):
                 suyos, de_otros = fabricantes.prefijos_de(palabra)
-                self.assertEqual(suyos, ('02a001', '02a002', '02d0017', '0eb003'))
+                self.assertEqual(suyos, ('02a001', '02a002', '02b5017', '0eb003'))
                 # el bloque pequeño de otro dentro del suyo no es suyo: manda el prefijo más largo
                 self.assertEqual(de_otros, ('02a001f00',))
         self.assertEqual(fabricantes.prefijos_de('pequena'), (('02a001f00',), ()))
-        self.assertEqual(fabricantes.prefijos_de('quimerix'), (('02c001', '02d001'), ('02d0017',)))
+        self.assertEqual(fabricantes.prefijos_de('quimerix'), (('02b501', '02c001'), ('02b5017',)))
 
     def test_corta_o_de_nadie(self):
         for palabra in ('ixo', 'zen', '40', '02a0', '', None, 'nadie-se-llama-asi'):
@@ -89,7 +89,7 @@ class BuscarPorFabricante(PruebaWeb):
         d = cls.d
         cls.perimetro = con_mac(d, 'perimetro-40', '02:a0:01:00:00:01')
         cls.nucleo = con_mac(d, 'nucleo-sw', '0e:b0:03:00:00:02', categoria='Servidor')
-        cls.acceso = con_mac(d, 'acceso-mam', '02:d0:01:70:00:05')          # el MA-M de Zentrova
+        cls.acceso = con_mac(d, 'acceso-mam', '02:b5:01:70:00:05')          # el MA-M de Zentrova
         cls.otro = con_mac(d, 'otro-01', '02:c0:01:00:00:03')               # de Quimerix
         cls.pequena = con_mac(d, 'otra-pequena', '02:a0:01:f0:00:04')       # el MA-S de otro dentro de Zentrova
         cls.justa = con_mac(d, 'justa-01', '0a:01:2b:00:00:06')
@@ -143,7 +143,7 @@ class BuscarPorFabricante(PruebaWeb):
 
     def test_lista_de_macs(self):
         macs = self.encontradas('zentrova', lista='maquinas:mac_lista')
-        self.assertEqual(macs, ['02:A0:01:00:00:01', '02:A0:02:00:00:08', '02:D0:01:70:00:05', '0E:B0:03:00:00:02'])
+        self.assertEqual(macs, ['02:A0:01:00:00:01', '02:A0:02:00:00:08', '02:B5:01:70:00:05', '0E:B0:03:00:00:02'])
         self.assertEqual(self.encontradas('zentrova 40', lista='maquinas:mac_lista'),
                          ['02:A0:01:00:00:01', '02:A0:02:00:00:08'])
 
@@ -154,7 +154,7 @@ class BuscarPorFabricante(PruebaWeb):
         MacVista.objects.create(switch=self.d.esxi, mac='02:c0:01:00:00:0b', vlan=1)
         descubierto = EquipoDescubierto.objects.create(mac='0e:b0:03:00:00:0c', fuente='escaner')
         EquipoDescubierto.objects.create(mac='02:c0:01:00:00:0d', fuente='escaner')
-        self.d.ip_revisar.mac_vista = '02:d0:01:70:00:0e'
+        self.d.ip_revisar.mac_vista = '02:b5:01:70:00:0e'
         self.d.ip_revisar.save()
         for lista, esperado in (('conexiones:macvista_lista', vista),
                                 ('descubrimiento:equipodescubierto_lista', descubierto),
