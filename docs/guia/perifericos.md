@@ -75,7 +75,7 @@ campos personalizados de los demás tipos no salen (las Pulgadas, en la lista de
 
 | Filtro | Qué enseña |
 |---|---|
-| **Buscar** | Por el nº de inventario o de serie, el modelo y su fabricante, el tipo (su nombre o su plural), el nombre, el login, el código o el correo del responsable y los comentarios |
+| **Buscar** | Por el nº de inventario o de serie, el modelo (su nombre o su part number) y su fabricante, el tipo (su nombre o su plural), el nombre, el login, el código o el correo del responsable, los comentarios, el proveedor, la máquina a la que está conectado, el departamento, la ubicación (su ruta o su sede) y las etiquetas. Lo mismo encuentra el buscador de arriba (ver [Buscar](buscar.md)) |
 | **Tipo**, **Estado**, **Etiquetas** | Los de ese tipo del catálogo, ese estado o esa etiqueta. Los retirados salen en la lista; se quitan con el estado |
 | **Sin responsable** | Los que no tienen persona responsable (los de uso compartido) |
 | **Departamento**, **Proveedor** | Los de ese grupo de personas o ese proveedor |

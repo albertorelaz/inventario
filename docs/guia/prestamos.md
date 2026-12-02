@@ -40,6 +40,9 @@ El estado no se escribe: se calcula.
 | **Devuelto** | Tiene **Devuelto el** |
 
 La lista se ordena por el estado y se filtra con **Estado**: «Por devolver» son los en curso y los vencidos.
+«Buscar» (y el buscador de arriba) encuentra un préstamo por lo prestado (la máquina: su nombre, sus números de serie y
+de inventario, sus IMEI y el número y el ICCID de sus líneas móviles; el periférico: sus números y su modelo), por la
+persona (nombre, login, código o correo) y por las notas (ver [Buscar](buscar.md)).
 
 ## Por devolver y vencidos
 

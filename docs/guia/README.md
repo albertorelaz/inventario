@@ -21,6 +21,9 @@ MACs y dominios de mentira.
   hay que renovar con él), lo que pasa si falla una aplicación o se para una máquina (a qué aplicaciones y a quién
   afecta) y la de la persona, que es su página de usuario (lo que tiene, de lo que es responsable, lo que tuvo y,
   si se va, «Liberar sus licencias»).
+- [Buscar](buscar.md). El buscador de arriba y «Buscar» de cada lista: sin tildes ni mayúsculas, cada palabra en
+  algún campo, da igual cómo se separe («zentro gate», «zentro-gate» y «zentrogate» son lo mismo), qué mira cada
+  tabla y qué no se busca nunca (los secretos).
 - [Categorías y menú](categorias-y-menu.md). Cada organización define sus categorías de máquina (Portátil,
   Hipervisor, Switch...) y el menú sale de ellas.
 - [Máquinas](maquinas.md). Sus cuatro estados, las retiradas (fuera de la lista y de los desplegables de lo nuevo),
@@ -83,9 +86,9 @@ MACs y dominios de mentira.
 | Catálogos | Categorías de máquina, tipos de periférico, fabricantes, proveedores, modelos, sistemas operativos, sedes, ubicaciones, etiquetas, rangos y VRF |
 | Administración | Registro de cambios, importar, usuarios y permisos, campos personalizados, Ajustes y comprobación de datos |
 
-Cada persona ve solo las opciones que le dejan sus permisos. Arriba, el buscador encuentra máquinas (por parecido:
-«pc042» encuentra OFICINAPC042; también por el fabricante de una de sus MACs, ver
-[Máquinas](maquinas.md#la-lista-y-sus-filtros)), IPs (por su principio), la red que contiene una IP, MACs escritas de
-cualquier forma, licencias, certificados, periféricos, líneas móviles (por su número, también escrito con espacios, su
-ICCID o su extensión), proveedores (también por su nº de cliente), sedes, ubicaciones, categorías y clústeres. Si buscas una IP registrada, va
-directa a su ficha. Las personas y las aplicaciones se buscan en su propia página.
+Cada persona ve solo las opciones que le dejan sus permisos. Arriba, el buscador busca en todas las tablas que puede
+ver lo mismo que «Buscar» de cada lista (máquinas, IPs, segmentos, personas y grupos, sedes y ubicaciones,
+aplicaciones, software, licencias, certificados, periféricos, préstamos, líneas móviles, proveedores, accesos, equipos
+descubiertos, MACs, MACs vistas, puertos de red y los catálogos) y, además, las máquinas y las personas por parecido
+(«pc042» encuentra OFICINAPC042) y la red que contiene una IP. Si buscas una IP registrada, va directa a su ficha. Qué
+mira cada tabla, en [Buscar](buscar.md).

@@ -39,10 +39,12 @@ columna acaba en «…» y se lee entero dejando el ratón encima. Lo mismo en t
 de las fichas.
 
 «Buscar» mira el nombre, la descripción, los números de serie y de inventario, los IMEI, el usuario admin, el sistema
-operativo, el responsable, el modelo (y su part number), el fabricante del modelo, la categoría, el proveedor, sus IPs
+operativo (y su versión), el responsable, el modelo (y su part number), el fabricante del modelo, la categoría, el
+proveedor, el departamento, la sede, la ubicación (su ruta y su sede), el clúster, el anfitrión, las etiquetas, sus IPs
 (por el principio: «10.0.1») y sus MACs (un trozo, escrito como sea: «02:00:5e», «02-00-5E»; sin separadores, al menos
 6 cifras). Con varias palabras, cada una tiene que estar en alguno de esos sitios: «globex 7010» encuentra las del modelo
-GX-7010 del fabricante Globex.
+GX-7010 del fabricante Globex. Da igual cómo se separe: «zentro gate», «zentro-gate» y «zentrogate» encuentran el
+modelo «Zentro Gate 200F» (ver [Buscar](buscar.md)). Los comentarios no se miran.
 
 También el **fabricante de sus MACs**: una palabra de al menos 4 letras que está en el nombre de un fabricante de la
 lista de prefijos del IEEE (la del escáner, la misma que da el fabricante de la tarjeta; sin tildes ni mayúsculas, vale
@@ -52,8 +54,8 @@ los tres tamaños de prefijo de la lista (MA-L, MA-M y MA-S): una MAC es del fab
 que enseña su ficha. Si la palabra sale en los nombres de demasiados fabricantes (más de 300 prefijos entre todos:
 «systems», «technology»), no se busca por fabricante: solo en lo demás. Lo mismo en la lista de cada categoría, en el
 buscador de arriba (las máquinas), en las listas de MACs, de MACs vistas y de equipos descubiertos (por su MAC) y en la
-de IPs (por la MAC vista). El buscador de arriba encuentra además las máquinas por su modelo (el nombre del modelo, su
-part number y su fabricante), como «Buscar» de la lista.
+de IPs (por la MAC vista). El buscador de arriba encuentra las máquinas por todo lo que mira «Buscar» de la lista y,
+además, por parecido en el nombre.
 
 Sus filtros:
 

@@ -64,8 +64,10 @@ naranja. Una línea cuya permanencia ya acabó no sale: ya no tiene permanencia 
   de baja, cada uno con su extensión y enlazado a su línea. El campo Teléfono no cambia: es el fijo o la extensión.
 - **Las fichas de la máquina, de la persona y del operador**: la tarjeta **Relacionado** cuenta sus líneas, también
   las de baja, y abre la lista con todas.
-- **El buscador** de arriba encuentra una línea por su número (también escrito con espacios, sin el «+» o con «00»
-  delante), por su ICCID o por su extensión, y enseña quién la usa y en qué equipo está.
+- **El buscador** de arriba, como «Buscar» de la lista, encuentra una línea por su número (también escrito con
+  espacios, sin el «+» o con «00» delante), su ICCID, su extensión, su contrato, su tarifa, su operador, quien la usa o
+  el nombre o el IMEI de su dispositivo, y enseña quién la usa y en qué equipo está. Un préstamo se encuentra también
+  por el número y el ICCID de las líneas de la máquina prestada (ver [Buscar](buscar.md)).
 
 ## Importar
 
