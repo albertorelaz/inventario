@@ -105,10 +105,13 @@ ESCAPES_JSON = {ord('<'): '\\u003c', ord('>'): '\\u003e', ord('&'): '\\u0026'}
 @permission_required('conexiones.view_enlace', raise_exception=True)
 def mapa(request):
     """El mapa de la red (conexiones/mapa.py): la página con sus filtros (?sede=&ubicacion=&segmento=&sin_ubicacion=on),
-    que pide los datos a mapa_datos y los dibuja con Cytoscape.js (static/conexiones/mapa.js)."""
+    que pide los datos a mapa_datos y los dibuja con Cytoscape.js (static/conexiones/mapa.js). La red resaltada
+    (?red=, el desplegable «Redes») la lee el script de la dirección: no cambia los datos."""
     from . import mapa as m
     valores, errores = m.MapaFiltro(request.GET or None).valores()
-    consulta = request.GET.urlencode()
+    filtros = request.GET.copy()
+    filtros.pop('red', None)
+    consulta = filtros.urlencode()
     return render(request, 'conexiones/mapa.html', {
         'titulo': 'Mapa de red', 'menu_clave': 'conexiones.mapa',
         'filtro': m.MapaFiltro(initial={c: v for c, v in valores.items() if v not in (None, False)}),

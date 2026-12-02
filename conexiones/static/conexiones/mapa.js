@@ -3,8 +3,15 @@
      dibuja con sus posiciones: aquí no se calcula ninguna colocación.
    - Tres niveles por el zoom (los umbrales llegan con los datos: NIVELES de mapa.py): cada elemento dice en cuáles se
      ve (data.niveles: l, m, n) y al cruzar un umbral solo se enseña y se oculta (una clase), sin mover nada; lo que
-     aparece entra con un fundido corto. El cambio espera a que el zoom se pare un momento.
+     aparece entra con un fundido corto (lo demás cambia sin animar: con miles de elementos, animar cuesta). El cambio
+     espera a que el zoom se pare un momento.
    - Al pulsar algo, el panel de la derecha dice sus datos y enlaza a su ficha: todo con textContent, nunca como HTML.
+   - Las redes (sus píldoras y sus líneas de nivel 3) llegan siempre, pero solo se ven con la casilla «Ver redes»
+     (una clase; la casilla se recuerda en este navegador). Si de lejos no caben (redes_caben), solo salen en el medio
+     y de cerca, y de lejos se dice. En el medio y de cerca, cada línea lleva junto a su máquina el nombre de su red.
+     El desplegable «Redes» (y las redes del panel de una máquina) resalta lo que tiene una IP en una (data.redes: lo
+     que se resalta en cada nivel), atenúa lo demás y deja solo las líneas de esa red; va en la dirección (?red=) como
+     los filtros, pero no vuelve a pedir los datos. Solo se cambia lo que se ve y cambia (lo oculto, al aparecer).
    - Los filtros vuelven a pedir los datos (y cambian la dirección); cada pocos minutos se vuelven a leer solos sin
      cambiar el zoom ni lo que se mira.
    - Tema claro y oscuro: los colores salen de las variables de Tabler y se cambian al cambiar el tema. Los iconos de
@@ -25,6 +32,12 @@
   var PASO = 1.35;
   var umbrales = {medio: 0.5, cerca: 1.1};
   var cy = null, nivel = null, porNivel = {}, temporizador = 0, pedido = 0;
+  // las redes: si se dibujan (la casilla, recordada en este navegador), las del mapa y la resaltada (su pk, o '')
+  var VER_REDES = 'inv-mapa-ver-redes';
+  // y si caben de lejos (redes_caben: si no, de lejos no salen)
+  var verRedes = false, redes = [], caben = true;
+  var resaltada = new URLSearchParams(window.location.search).get('red') || '';
+  try { verRedes = window.localStorage.getItem(VER_REDES) === '1'; } catch (e) { verRedes = false; }
 
   // ---------------------------------------------------------------------------------------------- colores
   function variable(nombre, defecto) {
@@ -92,13 +105,55 @@
     return imagenes[clave];
   }
 
+  // un color mezclado con otro (t: cuánto del primero), para el fondo de las píldoras de las redes y de sus nombres en
+  // las líneas: opaco, así las líneas que pasan por detrás no lo cruzan. Con un color que no se entiende, el segundo
+  function rgb(color) {
+    var m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(color || '').trim());
+    if (m) {
+      var h = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1];
+      return [0, 2, 4].map(function (i) { return parseInt(h.substr(i, 2), 16); });
+    }
+    m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(String(color || '').trim());
+    return m ? [+m[1], +m[2], +m[3]] : null;
+  }
+
+  function mezcla(color, otro, t) {
+    var a = rgb(color), b = rgb(otro);
+    if (!a || !b) { return otro; }
+    return 'rgb(' + a.map(function (v, i) { return Math.round(v * t + b[i] * (1 - t)); }).join(', ') + ')';
+  }
+
+  function colorDeRed(c, n) { return c.paleta[(n || 0) % c.paleta.length]; }
+
+  // dónde va el nombre de la red en una línea de nivel 3 (en el medio y de cerca): de una máquina, en la línea encima
+  // de ella, uno encima de otro (data.orden; el primero cabe entre ella y lo de encima); de un recuadro (en el medio),
+  // dentro, en su franja de arriba, de la esquina de la derecha hacia la izquierda (data.largo: el más largo, en
+  // letras). Su letra: LETRA_NOMBRE (de cerca) o LETRA_NOMBRE_MEDIO
+  var LETRA_NOMBRE = 11, LETRA_NOMBRE_MEDIO = 15;
+  function sitioDelNombre(datos) {
+    var k = datos.orden || 0;
+    if (datos.niveles !== 'm') {
+      datos.desfase = 18 + 22 * k;
+    } else if (String(datos.source).charAt(0) !== 'u') {
+      datos.desfase = 14 + 28 * k;
+    } else {
+      var ancho = 0.62 * LETRA_NOMBRE_MEDIO * (datos.largo || 18) + 10;
+      datos.desfase = 0;
+      datos.margenX = -Math.round(10 + ancho / 2 + k * (ancho + 8));
+      datos.margenY = 15;
+    }
+  }
+
   // los colores de cada elemento, en sus datos (el estilo los lee de ahí)
   function pinta(datos, c) {
     if (datos.tipo === 'segmento' || datos.tipo === 'l3') {
-      datos.colorSeg = c.paleta[(datos.color || 0) % c.paleta.length];
+      datos.colorSeg = colorDeRed(c, datos.color);
+      datos.colorFondo = mezcla(datos.colorSeg, c.fondo, c.oscuro ? 0.28 : 0.14);
+      if (datos.tipo === 'l3' && datos.red) { sitioDelNombre(datos); }
     } else if (datos.tipo === 'maquina' || datos.tipo === 'grupo' || datos.tipo === 'lejano') {
       datos.colorBorde = c.tipos[datos.color] || c.tipos.otro;
       datos.img = imagen(datos.icono, datos.colorBorde);
+      if (datos.tipo === 'lejano' && !datos.halo) { datos.halo = 10; }
     }
     return datos;
   }
@@ -106,13 +161,13 @@
   // ---------------------------------------------------------------------------------------------- estilo
   function estilo(c) {
     return [
-      {selector: 'node', style: {label: '', 'font-family': c.letra, color: c.texto, 'min-zoomed-font-size': 7,
-                                 'transition-property': 'opacity', 'transition-duration': '0.18s'}},
+      {selector: 'node', style: {label: '', 'font-family': c.letra, color: c.texto, 'min-zoomed-font-size': 7}},
       {selector: 'edge', style: {'curve-style': 'straight', width: 1.5, 'line-color': c.suave, 'font-family': c.letra,
-                                 color: c.suave, 'min-zoomed-font-size': 7, 'transition-property': 'opacity',
-                                 'transition-duration': '0.18s'}},
-      {selector: '.oculto', style: {display: 'none'}},
-      {selector: '.entra', style: {opacity: 0}},
+                                 color: c.suave, 'min-zoomed-font-size': 7}},
+      // el fundido, solo en lo que aparece al cambiar de nivel (atenuar o resaltar miles de cosas, sin animar)
+      {selector: '.fundido', style: {'transition-property': 'opacity', 'transition-duration': '0.18s'}},
+      // sin «Ver redes», las redes; con una resaltada, las líneas de las demás
+      {selector: '.oculto, .sin-redes, .otra-red', style: {display: 'none'}},
       {selector: 'node.ancla', style: {width: 1, height: 1, opacity: 0, events: 'no'}},
       {selector: 'node.sede', style: {shape: 'round-rectangle', 'background-color': c.fondo2, 'background-opacity': 0.6,
                                       'border-width': 2, 'border-style': 'dashed', 'border-color': c.borde, padding: 0,
@@ -169,26 +224,40 @@
                                           'border-width': 0, label: 'data(etiqueta)', color: '#ffffff',
                                           'font-size': 13, 'font-weight': 700, 'text-valign': 'center',
                                           'text-halign': 'center'}},
-      {selector: 'node.segmento', style: {shape: 'round-rectangle', width: 250, height: 44,
-                                          'background-color': 'data(colorSeg)', 'background-opacity': 0.16,
-                                          'border-width': 2.5, 'border-color': 'data(colorSeg)',
-                                          label: 'data(etiqueta)', 'text-wrap': 'wrap', 'text-max-width': 240,
-                                          'text-valign': 'center', 'text-halign': 'center', 'font-size': 13,
-                                          'font-weight': 600, 'line-height': 1.2}},
-      {selector: 'node.segmento.lejos', style: {label: 'data(nombre)', 'text-valign': 'top', 'text-margin-y': -4,
-                                                'text-max-width': 1000, 'text-wrap': 'none',
-                                                'text-background-color': c.fondo, 'text-background-opacity': 0.85,
-                                                'text-background-padding': 2}},
-      {selector: 'node.segmento.lejos.abajo', style: {'text-valign': 'bottom', 'text-margin-y': 4}},
+      // las redes (con «Ver redes»): una píldora con «Red 10.10.10.0/24» y, si no es de lejos, su descripción. Su
+      // tamaño y su letra los pone tallaRedes
+      {selector: 'node.segmento', style: {shape: 'round-rectangle', width: 240, height: 52, 'corner-radius': 26,
+                                          'background-color': 'data(colorFondo)', 'border-width': 2,
+                                          'border-color': 'data(colorSeg)', label: 'data(etiqueta)',
+                                          'text-wrap': 'wrap', 'text-max-width': 4000, 'text-valign': 'center',
+                                          'text-halign': 'center', 'font-size': 15, 'font-weight': 700,
+                                          'line-height': 1.3, color: c.texto, 'min-zoomed-font-size': 4}},
+      {selector: 'node.segmento.lejos', style: {label: 'data(nombre)'}},
+      // nivel 3: finas, discontinuas, claras (la línea: su nombre, no) y del color de su red
       {selector: 'edge.l3', style: {'line-style': 'dashed', 'line-color': 'data(colorSeg)',
-                                    'line-dash-pattern': [7, 5]}},
-      // de lejos: de cada pasarela, gruesa; de cada ubicación (lo demás que tiene), más fina y más clara
-      {selector: 'edge.l3.lejos', style: {width: 'mapData(n, 1, 40, 3, 9)', 'line-dash-pattern': [14, 10],
-                                          opacity: 0.55}},
-      {selector: 'edge.l3.lejos.pasarela', style: {width: 10, 'line-dash-pattern': [20, 10], opacity: 0.95}},
-      {selector: 'edge.l3.medio', style: {width: 'mapData(n, 1, 20, 2.5, 7)', opacity: 0.8}},
-      {selector: 'edge.l3.medio.recuadro', style: {opacity: 0.5}},
-      {selector: 'edge.l3.cerca', style: {width: 1.2, opacity: 0.3}},
+                                    'line-dash-pattern': [6, 6], width: 1.2, 'line-opacity': 0.4}},
+      // de lejos: de cada pasarela, algo más gruesa; de cada ubicación (lo demás que tiene), más clara
+      {selector: 'edge.l3.lejos', style: {width: 'mapData(n, 1, 40, 2.5, 6)', 'line-dash-pattern': [12, 10],
+                                          'line-opacity': 0.35}},
+      {selector: 'edge.l3.lejos.pasarela', style: {width: 5, 'line-dash-pattern': [14, 10], 'line-opacity': 0.6}},
+      {selector: 'edge.l3.medio', style: {width: 'mapData(n, 1, 20, 1.5, 4)', 'line-opacity': 0.5}},
+      {selector: 'edge.l3.medio.recuadro', style: {'line-opacity': 0.35}},
+      {selector: 'edge.l3.cerca', style: {width: 1, 'line-opacity': 0.3}},
+      // en el medio y de cerca, el nombre de su red junto a lo que sale (uno encima de otro: data.desfase), en una
+      // etiqueta de su color: así se sabe a qué red va aunque su píldora quede fuera de la pantalla. De lo que va a
+      // muchas, solo al pulsarlo
+      {selector: 'edge.l3.medio, edge.l3.cerca', style: {
+        'source-label': 'data(red)', 'source-text-offset': 'data(desfase)', 'source-text-rotation': 'none',
+        'font-size': LETRA_NOMBRE, 'font-weight': 700, color: c.texto, 'text-background-color': 'data(colorFondo)',
+        'text-background-opacity': 1, 'text-background-padding': 2, 'text-background-shape': 'round-rectangle',
+        'text-border-width': 1, 'text-border-color': 'data(colorSeg)', 'text-border-opacity': 1}},
+      {selector: 'edge.l3.medio', style: {'font-size': LETRA_NOMBRE_MEDIO}},
+      // la de un recuadro sale de su esquina de arriba a la derecha (su nombre va arriba en el centro)
+      {selector: 'edge.l3.medio.recuadro', style: {'source-endpoint': '50% -50%',
+                                                   'source-text-margin-x': 'data(margenX)',
+                                                   'source-text-margin-y': 'data(margenY)'}},
+      {selector: 'edge.l3.muchas', style: {'source-label': ''}},
+      {selector: 'edge.l3.muchas.vecina', style: {'source-label': 'data(red)'}},
       // los cables, un poco curvos: uno entre dos de la misma fila no pasa por encima de los de en medio
       {selector: 'edge.l2', style: {'curve-style': 'unbundled-bezier', 'control-point-distances': 46,
                                     'control-point-weights': 0.5, width: 2, 'line-color': c.cable, 'line-style': 'solid',
@@ -203,8 +272,25 @@
       {selector: 'edge.l2.vecina', style: {'source-label': 'data(pa)', 'target-label': 'data(pb)'}},
       {selector: 'edge.l2.inalambrica', style: {'line-style': 'dotted'}},
       {selector: 'node.insignia.medio', style: {width: 86, height: 32, 'font-size': 17}},
+      // una red resaltada («Redes»): lo que tiene una IP en ella, con un halo de su color (data.colorRes); de
+      // lejos, el recuadro de su ubicación; lo demás, atenuado (un recuadro, sin tocar su opacidad: pasaría a lo de
+      // dentro)
+      {selector: '.tenue', style: {opacity: 0.16}},
+      {selector: 'node.ubicacion.tenue', style: {opacity: 1, 'background-opacity': 0.02, 'border-opacity': 0.35,
+                                                 'text-opacity': 0.4}},
+      {selector: 'node.ubicacion.lejos.tenue', style: {'text-opacity': 0}},
+      {selector: 'node.resaltada.maquina, node.resaltada.grupo, node.resaltada.lejano, node.resaltada.insignia',
+       style: {'underlay-color': 'data(colorRes)', 'underlay-opacity': 0.4, 'underlay-padding': 8,
+               'underlay-shape': 'round-rectangle'}},
+      {selector: 'node.lejano.resaltada', style: {'underlay-padding': 'data(halo)'}},
+      {selector: 'node.ubicacion.arriba.lejos.resaltada', style: {'border-color': 'data(colorRes)', 'border-width': 12,
+                                                                  'background-color': 'data(colorRes)',
+                                                                  'background-opacity': 0.12}},
+      {selector: 'node.segmento.resaltada', style: {'border-width': 4}},
+      {selector: 'edge.l3.resaltada', style: {'line-opacity': 0.85}},
+      {selector: '.entra', style: {opacity: 0}},
       {selector: ':selected', style: {'overlay-color': c.primario, 'overlay-opacity': 0.2, 'overlay-padding': 6}},
-      {selector: 'edge.vecina', style: {opacity: 1, width: 3, 'z-index': 10}}
+      {selector: 'edge.vecina', style: {opacity: 1, 'line-opacity': 1, width: 3, 'z-index': 10}}
     ];
   }
 
@@ -226,8 +312,9 @@
     porNivel = {l: cy.collection(listas.l), m: cy.collection(listas.m), n: cy.collection(listas.n)};
   }
 
-  // solo cambia lo que cambia de un nivel a otro (lo que se ve en los dos no se toca); lo que entra, con un fundido
-  // si no es mucho
+  // solo cambia lo que cambia de un nivel a otro (lo que se ve en los dos no se toca; una clase que no cambia, no se
+  // vuelve a poner: Cytoscape repinta todo a lo que se le pone); lo que entra, con un fundido si no es mucho, y con
+  // lo de la red resaltada (a lo oculto no se le pone)
   var FUNDIDO_HASTA = 400;
   function aplicaNivel(nuevo, forzar) {
     if (nuevo === nivel && !forzar) { return; }
@@ -239,15 +326,23 @@
     cy.batch(function () {
       salen.addClass('oculto');
       entran.removeClass('oculto');
-      cy.nodes('.sede, .ubicacion.arriba, .segmento').toggleClass('lejos', nuevo === 'l');
+      if (!antes || (antes === 'l') !== (nuevo === 'l')) {
+        cy.nodes('.sede, .ubicacion.arriba, .segmento').toggleClass('lejos', nuevo === 'l');
+      }
       // en medio hay sitio (lo de cerca está oculto): los nodos y sus nombres, más grandes
-      porNivel.m.nodes('.maquina, .grupo, .insignia, .caja').toggleClass('medio', nuevo === 'm');
-      if (funde) { entran.addClass('entra'); }
+      if (!antes || (antes === 'm') !== (nuevo === 'm')) {
+        porNivel.m.nodes('.maquina, .grupo, .insignia, .caja').toggleClass('medio', nuevo === 'm');
+      }
+      marca(verRedes ? entran : entran.not('.segmento, .l3'));
+      if (funde) { entran.addClass('entra fundido'); }
     });
     if (funde) {
       window.requestAnimationFrame(function () { entran.removeClass('entra'); });
+      window.setTimeout(function () { entran.removeClass('fundido'); }, 250);
     }
     letraDeLejos();
+    tallaRedes();
+    avisoRedes();
     document.querySelectorAll('[data-mapa-nivel]').forEach(function (b) {
       b.setAttribute('aria-pressed', b.dataset.mapaNivel === nuevo ? 'true' : 'false');
     });
@@ -256,15 +351,15 @@
     });
   }
 
-  // de lejos, los nombres de las sedes, los resúmenes y los segmentos se leen a un tamaño fijo en la pantalla (el
-  // de LETRA_LEJOS px, sin pasar del que cabe en su recuadro); al acercarse, vuelven al suyo
+  // de lejos, los nombres de las sedes y los resúmenes se leen a un tamaño fijo en la pantalla (el de LETRA_LEJOS
+  // px, sin pasar del que cabe en su recuadro); al acercarse, vuelven al suyo
   var LETRA_LEJOS = 13;
   // y las pasarelas y los hipervisores, de LADO_LEJOS px, sin pasar del lado que cabe en su celda (data.tope)
   var LADO_LEJOS = 34;
   function letraDeLejos() {
     var lejos = nivel === 'l', z = cy.zoom();
     cy.batch(function () {
-      cy.nodes('.sede, .resumen, .segmento').forEach(function (n) {
+      cy.nodes('.sede, .resumen').forEach(function (n) {
         if (!lejos) { n.removeStyle('font-size'); return; }
         n.style('font-size', Math.min(n.data('tope') || 60, LETRA_LEJOS / z));
       });
@@ -272,8 +367,46 @@
       porNivel.l.nodes('.lejano').forEach(function (n) {
         var lado = Math.min(n.data('tope') || 46, LADO_LEJOS / z);
         n.style({width: lado, height: lado, 'font-size': Math.min(lado * 0.42, (LETRA_LEJOS - 1) / z)});
+        n.data('halo', Math.round(lado * 0.22));
       });
     });
+  }
+
+  // las píldoras de las redes (si se ven): su letra, la de LETRA_LEJOS px en la pantalla (de cerca, como poco la
+  // suya: data.letra), sin pasar de la que cabe en su hueco (data.tope); y con ella su tamaño (data.forma: ancho y
+  // alto en veces su letra; de lejos, con una línea)
+  function tallaRedes() {
+    if (!cy || !verRedes) { return; }
+    var clave = nivel === 'l' ? 'l' : 'n', z = cy.zoom();
+    cy.batch(function () {
+      cy.nodes('.segmento').forEach(function (n) {
+        var forma = (n.data('forma') || {})[clave] || [12, 2.2];
+        var tope = (n.data('tope') || {})[clave] || 40;
+        var letra = Math.min(tope, Math.max(clave === 'l' ? 0 : n.data('letra') || 15, LETRA_LEJOS / z));
+        var alto = letra * forma[1];
+        n.style({'font-size': letra, width: letra * forma[0], height: alto, 'corner-radius': alto / 2});
+      });
+    });
+  }
+
+  // «Ver redes» con redes que de lejos no caben: de lejos no salen, y se dice encima del mapa
+  function avisoRedes() {
+    var aviso = document.getElementById('mapa-redes-aviso');
+    if (!aviso) { return; }
+    var sale = verRedes && !caben && nivel === 'l' && redes.length > 0;
+    aviso.hidden = !sale;
+    if (sale) {
+      aviso.textContent = 'De lejos no caben las ' + redes.length + ' redes: se dibujan al acercarse (Medio o ' +
+        'Cerca).' + (resaltada ? '' : ' Para ver las máquinas de una, elígela en «Redes».');
+    }
+  }
+
+  // ver todo el mapa: lo de lejos (las sedes y, con «Ver redes», las redes si se ven de lejos), sin lo que solo sale
+  // más cerca ni las redes que de lejos no caben (si no, quedaría un hueco encima)
+  function ajusta() {
+    var todo = cy.nodes('.sede');
+    if (verRedes) { todo = todo.union(porNivel.l ? porNivel.l.nodes('.segmento') : cy.collection()); }
+    cy.fit(todo.nonempty() ? todo : undefined, 30);
   }
 
   function alZoom() {
@@ -281,6 +414,7 @@
     temporizador = window.setTimeout(function () {
       aplicaNivel(nivelDe(cy.zoom()));
       if (nivel === 'l') { letraDeLejos(); }
+      tallaRedes();
     }, ESPERA);
   }
 
@@ -299,9 +433,50 @@
     dt.textContent = nombre;
     var dd = document.createElement('dd');
     dd.className = 'col-7';
-    dd.textContent = String(valor);
+    if (Array.isArray(valor)) {
+      // una lista (de enlaces): uno en cada línea
+      valor.forEach(function (nodo) {
+        var linea = document.createElement('div');
+        linea.appendChild(nodo);
+        dd.appendChild(linea);
+      });
+    } else {
+      dd.textContent = String(valor);
+    }
     dl.appendChild(dt);
     dl.appendChild(dd);
+  }
+
+  // el punto del color de una red (la clase inv-red-N: el mismo color que en el lienzo)
+  function pastilla(color) {
+    var s = document.createElement('span');
+    s.className = 'inv-mapa-color inv-red-' + ((color || 0) % 10);
+    s.setAttribute('aria-hidden', 'true');
+    return s;
+  }
+
+  function redPorPk(pk) {
+    return redes.filter(function (r) { return String(r.pk) === String(pk); })[0] || null;
+  }
+
+  // la dirección de la página con una red resaltada (o sin ninguna)
+  function direccionCon(pk) {
+    var params = new URLSearchParams(consulta);
+    if (pk) { params.set('red', pk); }
+    var texto = params.toString();
+    return window.location.pathname + (texto ? '?' + texto : '');
+  }
+
+  // un enlace que resalta una red (lo atiende el clic de data-mapa-red, sin volver a cargar la página)
+  function enlaceRed(pk, texto) {
+    var a = document.createElement('a');
+    a.href = direccionCon(pk);
+    a.dataset.mapaRed = String(pk);
+    a.title = 'Resaltar en el mapa lo que tiene una IP en esta red';
+    var red = redPorPk(pk);
+    if (red) { a.appendChild(pastilla(red.color)); }
+    a.appendChild(document.createTextNode(texto));
+    return a;
   }
 
   function elemento(lista, texto, url, detalle) {
@@ -354,10 +529,16 @@
       fila(dl, 'Alojada en', info.host);
       fila(dl, 'Ubicación', info.ubicacion);
       fila(dl, 'Sede', info.sede);
-      var segmentos = (info.ips || []).map(function (i) { return i.segmento; }).filter(Boolean);
-      // los de una pasarela, como lo que une
-      fila(dl, info.une ? 'Une los segmentos' : 'Segmentos',
-           segmentos.filter(function (s, n) { return segmentos.indexOf(s) === n; }).join(', '));
+      // sus redes, cada una una vez y con el enlace que la resalta; las de una pasarela, como lo que une
+      var vistas = {};
+      var suyas = (info.ips || []).filter(function (i) {
+        if (!i.red || vistas[i.red]) { return false; }
+        vistas[i.red] = true;
+        return true;
+      });
+      if (suyas.length) {
+        fila(dl, info.une ? 'Une las redes' : 'Redes', suyas.map(function (i) { return enlaceRed(i.red, i.segmento); }));
+      }
       fila(dl, 'Cables', e.connectedEdges('.l2').length || '');
       fila(dl, 'Cables fuera del mapa', (info.fuera || []).length || '');
       (info.mv || []).forEach(function (v) { elemento(lista, v.nombre, v.url, 'MV'); });
@@ -377,12 +558,17 @@
     } else if (d.tipo === 'caja') {
       tipo.textContent = 'Grupo';
     } else if (d.tipo === 'segmento') {
-      tipo.textContent = 'Segmento';
+      tipo.textContent = 'Red (segmento)';
       fila(dl, 'VRF', info.vrf || 'Global');
       fila(dl, 'VLAN', info.vlan);
       fila(dl, 'Descripción', info.descripcion);
       fila(dl, 'Puerta de enlace', info.puerta_enlace);
       fila(dl, 'Máquinas', e.connectedEdges('.l3.cerca').length);
+      if (info.pk) {
+        var li = document.createElement('li');
+        li.appendChild(enlaceRed(info.pk, 'Resaltar sus máquinas en el mapa'));
+        lista.appendChild(li);
+      }
     } else if (d.tipo === 'l2') {
       titulo.textContent = 'Enlace';
       tipo.textContent = 'Nivel 2: cable o enlace entre dos máquinas';
@@ -393,9 +579,9 @@
       fila(dl, 'Origen', info.origen);
     } else if (d.tipo === 'l3') {
       titulo.textContent = 'Nivel 3';
-      tipo.textContent = 'Con IP en el segmento';
+      tipo.textContent = 'Con IP en la red';
       fila(dl, 'Desde', e.source().data('nombre'));
-      fila(dl, 'Segmento', e.target().data('nombre'));
+      fila(dl, 'Red', e.target().data('nombre'));
       fila(dl, 'Máquinas', d.n);
     }
     ficha.hidden = !segura(info.url);
@@ -408,6 +594,177 @@
   function oculta() {
     panel.hidden = true;
     if (cy) { cy.edges('.vecina').removeClass('vecina'); }
+  }
+
+  // ---------------------------------------------------------------------------------------------- las redes
+  // la dirección de la página: los filtros y la red resaltada
+  function ponDireccion() {
+    window.history.replaceState(null, '', direccionCon(resaltada));
+  }
+
+  function maquinas(n) { return n === 1 ? '1 máquina' : n + ' máquinas'; }
+
+  // el desplegable «Redes»: «Ninguna» y las del mapa, cada una con su color, su descripción y cuántas máquinas
+  function opcionRed(valor, texto, detalle, color, equipos) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'dropdown-item';
+    b.dataset.mapaRed = valor;
+    if (color !== null) { b.appendChild(pastilla(color)); }
+    b.appendChild(document.createTextNode(texto));
+    if (detalle) {
+      var s = document.createElement('span');
+      s.className = 'text-secondary ms-2';
+      s.textContent = detalle;
+      b.appendChild(s);
+    }
+    if (equipos !== null) {
+      var n = document.createElement('span');
+      n.className = 'ms-auto ps-3 text-secondary small';
+      n.textContent = maquinas(equipos);
+      b.appendChild(n);
+    }
+    return b;
+  }
+
+  function menuRedes() {
+    var menu = document.getElementById('mapa-redes-menu');
+    if (!menu) { return; }
+    menu.replaceChildren(opcionRed('', 'Ninguna', '', null, null));
+    if (!redes.length) {
+      var vacia = document.createElement('span');
+      vacia.className = 'dropdown-item disabled';
+      vacia.textContent = 'Ninguna red con máquinas en el mapa';
+      menu.appendChild(vacia);
+      return;
+    }
+    var raya = document.createElement('div');
+    raya.className = 'dropdown-divider';
+    menu.appendChild(raya);
+    redes.forEach(function (r) {
+      var detalle = [r.descripcion, r.vrf ? 'VRF ' + r.vrf : ''].filter(Boolean).join(' · ');
+      menu.appendChild(opcionRed(String(r.pk), r.red, detalle, r.color, r.equipos));
+    });
+  }
+
+  // «Ver redes»: sus píldoras y sus líneas, o nada de ellas (y lo mismo en la leyenda); lo que aparece, con lo de la
+  // red resaltada
+  function aplicaRedes() {
+    var casilla = document.getElementById('mapa-ver-redes');
+    if (casilla) { casilla.checked = verRedes; }
+    document.querySelectorAll('[data-mapa-con-redes]').forEach(function (el) { el.hidden = !verRedes; });
+    avisoRedes();
+    if (!cy) { return; }
+    cy.batch(function () {
+      var suyas = cy.elements('.segmento, .l3');
+      suyas.toggleClass('sin-redes', !verRedes);
+      if (verRedes && nivel) { marca(suyas.intersection(porNivel[nivel])); }
+    });
+    tallaRedes();
+  }
+
+  // lo que pide la red resaltada (deseo): sus cosas (data.redes[].resalta, en todos los niveles: su nodo id), su red
+  // y sus líneas, con su halo; los cables entre dos de ellas, como están; las líneas de las demás redes, ocultas; lo
+  // demás, atenuado
+  var deseo = null;
+  var ATENUABLES = {maquina: true, grupo: true, lejano: true, insignia: true, resumen: true, segmento: true,
+                    ubicacion: true};
+
+  function calculaDeseo(red) {
+    if (!cy || !red) { deseo = null; return; }
+    var suyos = {};
+    red.resalta.forEach(function (i) { suyos[i] = true; });
+    suyos[red.id] = true;
+    cy.getElementById(red.id).connectedEdges().forEach(function (e) { suyos[e.id()] = true; });
+    deseo = {suyos: suyos, color: colorDeRed(colores(), red.color)};
+  }
+
+  function quiere(e) {
+    var d = e.data(), q = {resaltada: false, tenue: false, 'otra-red': false};
+    if (!deseo) { return q; }
+    if (deseo.suyos[d.id]) {
+      q.resaltada = true;
+    } else if (d.tipo === 'l3') {
+      q['otra-red'] = true;
+    } else if (d.tipo === 'l2') {
+      q.tenue = !(deseo.suyos[d.source] && deseo.suyos[d.target]);
+    } else {
+      q.tenue = !!ATENUABLES[d.tipo];
+    }
+    return q;
+  }
+
+  // las clases del resaltado en unos elementos, solo en los que no las tienen ya como deben (cada clase que se pone
+  // o se quita hace que Cytoscape vuelva a calcular el estilo del elemento: con miles, se nota)
+  var CLASES_RESALTE = ['resaltada', 'tenue', 'otra-red'];
+  function marca(eles) {
+    if (!eles || eles.empty()) { return; }
+    var poner = {}, quitar = {}, color = deseo ? deseo.color : null;
+    CLASES_RESALTE.forEach(function (c) { poner[c] = []; quitar[c] = []; });
+    eles.forEach(function (e) {
+      var q = quiere(e);
+      CLASES_RESALTE.forEach(function (c) {
+        var tiene = e.hasClass(c);
+        if (q[c] && !tiene) { poner[c].push(e); } else if (!q[c] && tiene) { quitar[c].push(e); }
+      });
+      if (q.resaltada && e.data('colorRes') !== color) { e.data('colorRes', color); }
+    });
+    cy.batch(function () {
+      CLASES_RESALTE.forEach(function (c) {
+        if (quitar[c].length) { cy.collection(quitar[c]).removeClass(c); }
+        if (poner[c].length) { cy.collection(poner[c]).addClass(c); }
+      });
+    });
+  }
+
+  // lo que se ve ahora (en este nivel y, sin «Ver redes», sin las redes): a lo demás se le pone al aparecer
+  function visibles() {
+    if (!nivel || !porNivel[nivel]) { return cy.elements(); }
+    return verRedes ? porNivel[nivel] : porNivel[nivel].not('.segmento, .l3');
+  }
+
+  // la red resaltada: en el lienzo, lo que se ve; el texto de encima del mapa, el desplegable y la dirección
+  function aplicaResalte() {
+    var red = resaltada ? redPorPk(resaltada) : null;
+    if (cy) {
+      calculaDeseo(red);
+      cy.batch(function () { marca(visibles()); });
+    }
+    var aviso = document.getElementById('mapa-resalte');
+    if (aviso) {
+      var punto = document.getElementById('mapa-resalte-color');
+      var texto = document.getElementById('mapa-resalte-texto');
+      var detalle = document.getElementById('mapa-resalte-detalle');
+      aviso.hidden = !resaltada;
+      punto.hidden = !red;
+      if (red) {
+        punto.className = 'inv-mapa-color inv-red-' + (red.color % 10);
+        texto.textContent = red.texto + (red.descripcion ? ' · ' + red.descripcion : '');
+        detalle.textContent = '— ' + maquinas(red.equipos);
+      } else {
+        texto.textContent = 'La red pedida no tiene máquinas en el mapa' + (consulta ? ' con estos filtros' : '') + '.';
+        detalle.textContent = '';
+      }
+    }
+    var boton = document.getElementById('mapa-redes-texto');
+    if (boton) {
+      boton.textContent = red ? red.texto : 'Redes';
+      var color = document.getElementById('mapa-redes-color');
+      color.hidden = !red;
+      if (red) { color.className = 'inv-mapa-color inv-red-' + (red.color % 10); }
+    }
+    document.querySelectorAll('#mapa-redes-menu [data-mapa-red]').forEach(function (b) {
+      var esta = b.dataset.mapaRed === (red ? String(red.pk) : '');
+      b.classList.toggle('active', esta);
+      if (esta) { b.setAttribute('aria-current', 'true'); } else { b.removeAttribute('aria-current'); }
+    });
+  }
+
+  function resalta(pk) {
+    resaltada = pk ? String(pk) : '';
+    aplicaResalte();
+    avisoRedes();
+    ponDireccion();
   }
 
   // ---------------------------------------------------------------------------------------------- los datos
@@ -438,10 +795,17 @@
       cy.add(elementos);
     });
     indexa();
+    redes = datos.redes || [];
+    caben = datos.redes_caben !== false;
+    calculaDeseo(resaltada ? redPorPk(resaltada) : null);
+    menuRedes();
+    // sin «Ver redes», las redes ocultas antes de ajustar (el ajuste es a lo que se ve)
+    aplicaRedes();
     if (ajustar) {
-      cy.fit(undefined, 30);
+      ajusta();
     }
     aplicaNivel(nivelDe(cy.zoom()), true);
+    aplicaResalte();
     vacio.hidden = elementos.some(function (e) { return e.data.tipo === 'maquina'; });
     cifras(datos);
     var antes = seleccionado ? cy.getElementById(seleccionado) : null;
@@ -472,6 +836,7 @@
       cy.elements().forEach(function (e) { e.data(pinta(Object.assign({}, e.data()), c)); });
     });
     cy.style(estilo(c));
+    aplicaResalte();
   }
 
   function descarga() {
@@ -505,10 +870,17 @@
   }
 
   document.addEventListener('click', function (ev) {
+    // una red que resaltar (el desplegable, el panel de una máquina) o ninguna: sin ir a la página del enlace
+    var red = ev.target.closest('[data-mapa-red]');
+    if (red && cy) {
+      ev.preventDefault();
+      resalta(red.dataset.mapaRed);
+      return;
+    }
     var boton = ev.target.closest('[data-mapa], [data-mapa-nivel]');
     if (!boton || !cy) { return; }
     var accion = boton.dataset.mapa;
-    if (accion === 'ajustar') { cy.fit(undefined, 30); }
+    if (accion === 'ajustar') { ajusta(); }
     else if (accion === 'acercar') { zoomA(cy.zoom() * PASO); }
     else if (accion === 'alejar') { zoomA(cy.zoom() / PASO); }
     else if (accion === 'png') { descarga(); }
@@ -524,7 +896,7 @@
   raiz.addEventListener('keydown', function (ev) {
     if (!cy) { return; }
     var teclas = {'+': function () { zoomA(cy.zoom() * PASO); }, '-': function () { zoomA(cy.zoom() / PASO); },
-                  '0': function () { cy.fit(undefined, 30); }, Escape: function () { oculta(); }};
+                  '0': function () { ajusta(); }, Escape: function () { oculta(); }};
     if (teclas[ev.key]) { ev.preventDefault(); teclas[ev.key](); }
   });
 
@@ -534,12 +906,27 @@
       var params = new URLSearchParams();
       new FormData(formulario).forEach(function (valor, clave) { if (valor) { params.append(clave, valor); } });
       consulta = params.toString();
-      window.history.replaceState(null, '', window.location.pathname + (consulta ? '?' + consulta : ''));
+      ponDireccion();
       document.getElementById('mapa-quitar').hidden = !consulta;
       carga(true);
     };
     formulario.addEventListener('change', function () { cambia(); });
     formulario.addEventListener('submit', cambia);
+  }
+
+  // «Ver redes»: se recuerda en este navegador. De lejos (viendo todo), el mapa se ajusta a lo que se ve (ajusta)
+  var casillaRedes = document.getElementById('mapa-ver-redes');
+  if (casillaRedes) {
+    casillaRedes.checked = verRedes;
+    casillaRedes.addEventListener('change', function () {
+      verRedes = casillaRedes.checked;
+      try { window.localStorage.setItem(VER_REDES, verRedes ? '1' : '0'); } catch (e) { /* solo esta vez */ }
+      aplicaRedes();
+      if (!cy) { return; }
+      var pulsado = cy.elements(':selected');
+      if (pulsado.nonempty() && pulsado.hasClass('sin-redes')) { pulsado.unselect(); oculta(); }
+      if (nivel === 'l') { ajusta(); }
+    });
   }
 
   // el icono de cada nodo es un carácter de Tabler Icons: se espera a tener la fuente
