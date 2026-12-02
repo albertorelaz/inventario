@@ -208,3 +208,38 @@ class LaOrden(ConCortafuegos):
         self.assertIn('por la API: 4 puertos, 6 direcciones propias y 6 entradas ARP leídas.', texto)
         self.assertIn('1 equipo leído, sin errores.', texto)
         self.assertNotIn(CLAVE, texto)
+
+
+class EnLaFichaDeLaMaquina(ConCortafuegos):
+    """La ficha de la máquina dice cuándo se leyó por última vez (tarjeta «Lectura periódica»), por la API o por SNMP,
+    con su error; solo a quien ve los perfiles de acceso (como la página «Lecturas SNMP»)."""
+
+    def ficha(self, maquina, usuario):
+        self.client.force_login(usuario)
+        r = self.client.get(maquina.get_absolute_url(), secure=True)       # sin DEBUG, http manda a https
+        self.assertEqual(r.status_code, 200)
+        return r
+
+    def test_cuando_se_leyo(self):
+        from django.contrib.auth import get_user_model
+        from django.contrib.auth.models import Permission
+        admin = get_user_model().objects.create_superuser('admin', '', None)
+        r = self.ficha(self.fw, admin)
+        self.assertNotContains(r, 'Lectura periódica')          # todavía no se ha leído
+        self.ronda(respuestas={'sw-planta1': una_lectura('sw-planta1', software=())})
+        r = self.ficha(self.fw, admin)
+        self.assertContains(r, 'Lectura periódica')
+        self.assertContains(r, 'por la API')
+        self.assertContains(r, '4 puertos y 6 entradas ARP, en la última buena.')
+        self.assertContains(r, f'?perfil={self.perfil.pk}')
+        self.assertNotContains(r, CLAVE)
+        self.assertContains(self.ficha(self.sw, admin), 'por SNMP')
+        # con error: el error y que la última buena es la de antes
+        LecturaSNMP.objects.filter(maquina=self.fw).update(error='Rechaza la clave de API: no vale.')
+        r = self.ficha(self.fw, admin)
+        self.assertContains(r, 'Rechaza la clave de API: no vale.')
+        self.assertContains(r, 'la última buena, ')
+        # quien no ve los perfiles de acceso, no la ve
+        solo_maquinas = get_user_model().objects.create_user('solo.maquinas', '', None)
+        solo_maquinas.user_permissions.add(Permission.objects.get(codename='view_maquina'))
+        self.assertNotContains(self.ficha(self.fw, solo_maquinas), 'Lectura periódica')

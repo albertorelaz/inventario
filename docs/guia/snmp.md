@@ -275,6 +275,10 @@ MACs, vecinos, entradas ARP y programas del catálogo) en la última buena. El f
 fallan, y **Exportar** la descarga en Excel o CSV. Es una tabla interna: no se importa ni va en el Excel de todo el
 inventario, y al sobrescribir el inventario se vacía con las máquinas.
 
+**En la ficha de cada máquina** que se lee, la tarjeta **Lectura periódica** dice lo mismo de ella: por SNMP o por la
+API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)), cuándo se leyó, con qué perfil, su error si lo
+hubo (con la última buena) y cuánto se leyó en la última buena. La ven quienes ven los perfiles de acceso.
+
 **A mano**, en el servidor, en `/srv/inventario`, desde el contenedor `lecturas` (o desde el de la web: los dos
 llevan la clave de cifrado; el del descubrimiento, no):
 
