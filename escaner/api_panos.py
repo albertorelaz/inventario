@@ -44,6 +44,11 @@ TIPO_ETHERNET, TIPO_AGREGADO = 6, 161
 LARGO_MENSAJE = 300
 
 
+def clave_valida(clave):
+    """Una clave de API que puede ir en la cabecera X-PAN-KEY: solo caracteres ASCII visibles, sin espacios."""
+    return bool(clave) and clave.isascii() and clave.isprintable() and not any(c.isspace() for c in clave)
+
+
 class ErrorAPI(Exception):
     """El cortafuegos no responde, no deja entrar o devuelve un error (el texto dice por qué, sin la clave). huella = la
     del certificado que ha presentado, si no se ha aceptado (para enseñarla y que se pueda copiar)."""
@@ -75,9 +80,11 @@ class Acceso:
     __str__ = __repr__
 
     def comprueba(self):
-        """ErrorAPI si no vale para leer (sin la clave)."""
+        """ErrorAPI si no vale para leer (sin la clave, o con algo que no puede ir en una cabecera HTTP)."""
         if not self.clave:
             raise ErrorAPI('falta la clave de API')
+        if not clave_valida(self.clave):
+            raise ErrorAPI('la clave de API tiene espacios u otros caracteres que no van en ella: escríbela otra vez')
 
     def destino(self, host):
         return api_https.Destino(host=host, puerto=self.puerto, huella=self.huella, espera=self.espera,

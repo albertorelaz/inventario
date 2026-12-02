@@ -174,6 +174,8 @@ def post(destino, ruta, cuerpo, cabeceras):
             raise ErrorHTTPS('no se encuentra: ¿el nombre o la IP?') from None
         except http.client.HTTPException as e:
             raise ErrorHTTPS(f'su respuesta no es HTTP válido ({e.__class__.__name__})') from None
+        except ValueError:          # una cabecera que http.client no deja mandar: su error la repite, no se dice
+            raise ErrorHTTPS('lo que se le iba a mandar no se puede mandar por HTTP') from None
         except OSError as e:
             raise ErrorHTTPS(f'no se llega desde el servidor ({e.strerror or e.__class__.__name__})') from None
         finally:

@@ -101,6 +101,15 @@ class PerfilAccesoFormulario(FormularioBase):
             self.add_error(campo, f'{capfirst(texto)}.')
         return datos
 
+    def clean_nueva_clave_api(self):
+        """La clave de API, sin los espacios o saltos de línea de alrededor (al pegarla); con otros, no vale."""
+        from escaner.api_panos import clave_valida
+        clave = (self.cleaned_data.get(CAMPO_SECRETO['clave_api']) or '').strip()
+        if clave and not clave_valida(clave):
+            raise ValidationError('Una clave de API no lleva espacios ni otros caracteres que no se ven: cópiala otra '
+                                  'vez.')
+        return clave
+
     def _de_serie(self, tipo, datos):
         """Al pasar de SNMP a la API (o al revés; uno nuevo es de SNMP hasta que se elige otro tipo), el puerto y la
         espera que siguen con los de serie de la clase de antes pasan a los de la nueva (DE_SERIE)."""

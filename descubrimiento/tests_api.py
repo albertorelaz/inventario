@@ -71,6 +71,14 @@ class PerfilDeAPI(ConPerfiles):
         self.assertEqual(perfil.estado_claves(), ('Guardadas', 'green'))
         self.assertEqual(perfil.usuario, '')
 
+    def test_la_clave_pegada_con_espacios_alrededor(self):
+        perfil = self.api(nueva_clave_api=f'  {CLAVE_API}\n')
+        self.assertEqual(perfil.lee('clave_api'), CLAVE_API)
+        r = self.editar(perfil, nueva_clave_api='dos trozos')
+        self.assertEqual(r.context['form'].errors['nueva_clave_api'],
+                         ['Una clave de API no lleva espacios ni otros caracteres que no se ven: cópiala otra vez.'])
+        self.assertNotContains(r, 'dos trozos')
+
     def test_un_puerto_o_una_espera_escritos_se_quedan(self):
         perfil = self.api(puerto='8443', espera='20')
         self.assertEqual((perfil.puerto, perfil.espera), (8443, 20))

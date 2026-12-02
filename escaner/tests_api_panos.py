@@ -218,6 +218,20 @@ class Errores(SimpleTestCase):
         with self.assertRaisesMessage(api_panos.ErrorAPI, 'falta la clave de API'):
             api_panos.Cliente('192.0.2.10', api_panos.Acceso())
 
+    def test_una_clave_que_no_puede_ir_en_una_cabecera(self):
+        """Con un salto de línea (inyectaría otra cabecera), un espacio o algo que no es ASCII, no sale nada; y si
+        http.client rechazara una cabecera, su error (que la repite) no se dice."""
+        with mock.patch('http.client.HTTPSConnection.request') as manda:
+            for mala in (f'{CLAVE}\r\nX-Otra: 1', f'{CLAVE} x', f'{CLAVE}ñ', f'{CLAVE}\x00'):
+                with self.subTest(clave=repr(mala)):
+                    with self.assertRaisesMessage(api_panos.ErrorAPI, 'la clave de API tiene espacios'):
+                        api_panos.Cliente('192.0.2.10', api_panos.Acceso(clave=mala))
+            manda.assert_not_called()
+            manda.side_effect = ValueError(f'Invalid header value {CLAVE!r}')
+            with self.assertRaises(api_https.ErrorHTTPS) as e:
+                api_https.post(api_https.Destino('192.0.2.10', 443, '', 1.0, 0), '/api/', b'', {'X-PAN-KEY': CLAVE})
+        self.assertNotIn(CLAVE, str(e.exception))
+
 
 # ---------------------------------------------------------------------------------------------------- lo que sale
 class SoloLasOrdenesDeLectura(SimpleTestCase):
