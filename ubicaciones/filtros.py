@@ -13,7 +13,7 @@ class TipoUbicacionFiltro(FiltroBase):
 
 
 class SedeFiltro(FiltroBase):
-    BUSCAR_EN = ('nombre', 'codigo', 'direccion')
+    BUSCAR_EN = ('nombre', 'codigo', 'direccion', 'etiquetas__nombre')
     # las que lleva una persona (su tarjeta «Relacionado»)
     OCULTOS = {'responsable': Contacto}
     INICIALES = ('responsable',)
@@ -26,6 +26,8 @@ class SedeFiltro(FiltroBase):
 
 
 class UbicacionFiltro(FiltroBase):
+    # la ruta: el nombre de las que la contienen («Edificio B / Planta 1»)
+    BUSCAR_EN = ('nombre', 'ruta', 'etiquetas__nombre')
     OCULTOS = {'responsable': Contacto}
     INICIALES = ('sede', 'padre', 'tipo', 'responsable')
 

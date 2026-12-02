@@ -96,7 +96,7 @@ class ProveedorTabla(TablaBase):
 
 
 class ProveedorFiltro(FiltroBase):
-    BUSCAR_EN = ('nombre', 'soporte', 'num_cliente', 'web')
+    BUSCAR_EN = ('nombre', 'soporte', 'num_cliente', 'web', 'etiquetas__nombre')
 
     tipo = df.ChoiceFilter(label='Tipo', choices=TipoProveedor.choices, method='filtra_tipo')
 

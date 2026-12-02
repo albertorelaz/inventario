@@ -12,7 +12,9 @@ ACTIVO = (('si', 'Sí'), ('no', 'No'), ('todas', 'Todas'))
 
 
 class ContactoFiltro(FiltroBase):
-    BUSCAR_EN = ('nombre', 'login', 'codigo', 'correo', 'cargo', 'descripcion', 'empresa__nombre')
+    # también su teléfono, sus grupos y sus etiquetas (en una subconsulta: no repiten personas)
+    BUSCAR_EN = ('nombre', 'login', 'codigo', 'correo', 'telefono', 'cargo', 'descripcion', 'empresa__nombre',
+                 'grupos__nombre', 'etiquetas__nombre')
     # las de un proveedor (su tarjeta «Relacionado» y la de «Contactos») y las que se sientan en una ubicación
     OCULTOS = {'empresa': Proveedor, 'ubicacion': Ubicacion}
     INICIALES = ('sede', 'tipo', 'empresa', 'ubicacion')
@@ -52,7 +54,8 @@ class ContactoFiltro(FiltroBase):
 
 
 class GrupoContactosFiltro(FiltroBase):
-    BUSCAR_EN = ('nombre', 'descripcion')
+    # la ruta: el nombre de los grupos que lo contienen («Informática / Sistemas»)
+    BUSCAR_EN = ('nombre', 'descripcion', 'ruta', 'etiquetas__nombre')
     # los que dirige una persona (su tarjeta «Relacionado»)
     OCULTOS = {'responsable': Contacto}
     INICIALES = ('padre', 'responsable')

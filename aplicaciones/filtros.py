@@ -13,7 +13,9 @@ from .models import Aplicacion, Despliegue, Responde, Software, SoftwareInstalad
 
 
 class AplicacionFiltro(FiltroBase):
-    BUSCAR_EN = ('nombre', 'descripcion', 'url', 'proveedor__nombre', 'despliegues__maquina__nombre')
+    # las máquinas donde está desplegada y sus etiquetas, en una subconsulta (no repiten aplicaciones)
+    BUSCAR_EN = ('nombre', 'descripcion', 'url', 'proveedor__nombre', 'despliegues__maquina__nombre',
+                 'etiquetas__nombre')
     # los del «Relacionado» de una persona, un proveedor o un departamento
     OCULTOS = {'responsable': Contacto, 'responsable_funcional': Contacto, 'proveedor': Proveedor,
                'usada_por': GrupoContactos}
@@ -69,7 +71,7 @@ def instalado():
 
 
 class SoftwareFiltro(FiltroBase):
-    BUSCAR_EN = ('nombre', 'version', 'fabricante__nombre')
+    BUSCAR_EN = ('nombre', 'version', 'fabricante__nombre', 'etiquetas__nombre')
     OCULTOS = {'licencia': Licencia}
 
     licencia = oculto('licencia', 'Licencia')
