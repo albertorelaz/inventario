@@ -10,7 +10,7 @@ from django.db.models import Q
 from django.db.models.functions import Lower
 from django.db.models.query import ModelIterable
 from django.utils import timezone
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
 from django.utils.text import capfirst
 
 from escaner.snmp.cliente import AUTH, PRIV
@@ -72,7 +72,9 @@ class PerfilAcceso(Base):
     autenticación o el cifrado dejan sin usar se borra al guardar. No se importa: las claves no van en un Excel.
 
     En la API, el certificado HTTPS del cortafuegos se comprueba siempre (escaner/api_https.py): con la cadena del
-    sistema o, si tiene huella_tls (lo normal: uno autofirmado), solo el de esa huella SHA-256.
+    sistema o, si tiene huella_tls (lo normal: uno autofirmado), solo el de esa huella SHA-256. Cada cortafuegos tiene
+    su certificado: si el perfil lee varios (o los dos de un par en alta disponibilidad), lleva la huella de cada uno,
+    una por línea. La clave de API, en cambio, es una: la usan todos los del perfil.
     """
     nombre = models.CharField('nombre', max_length=100,
                               help_text='Por ejemplo, «Switches de planta»: varios equipos comparten un perfil.')
@@ -95,9 +97,11 @@ class PerfilAcceso(Base):
     clave_api = models.TextField('clave de API', blank=True, editable=False,
                                  help_text='API del cortafuegos (la de una cuenta de solo lectura). Cifrada.')
     clave_api_escrita = models.DateTimeField('clave de API (escrita el)', null=True, blank=True, editable=False)
-    huella_tls = models.CharField('huella SHA-256 del certificado', max_length=95, blank=True,
+    huella_tls = models.TextField('huella SHA-256 del certificado', blank=True,
                                   help_text='API del cortafuegos. Con ella, solo se acepta el certificado HTTPS con '
-                                            'esa huella (uno autofirmado); vacía, el que valide la cadena del sistema.')
+                                            'esa huella (uno autofirmado); vacía, el que valide la cadena del sistema. '
+                                            'Si el perfil lee varios cortafuegos (también los dos de un par en alta '
+                                            'disponibilidad), la de cada uno, una por línea.')
     puerto = models.PositiveIntegerField('puerto', default=161,
                                          validators=[MinValueValidator(1), MaxValueValidator(65535)],
                                          help_text='SNMP: 161. API del cortafuegos: 443 (el HTTPS de su gestión).')
@@ -133,9 +137,9 @@ class PerfilAcceso(Base):
                                              'mayúsculas).'})
         if self.tipo in MAS_ADELANTE:
             raise ValidationError({'tipo': 'Ese tipo todavía no se puede elegir: llegará más adelante.'})
-        from escaner.api_https import normaliza_huella
+        from escaner.api_https import normaliza_huellas
         try:
-            self.huella_tls = normaliza_huella(self.huella_tls)
+            self.huella_tls = normaliza_huellas(self.huella_tls)
         except ValueError as e:
             raise ValidationError({'huella_tls': f'{capfirst(str(e))}.'}) from None
 
@@ -143,6 +147,12 @@ class PerfilAcceso(Base):
     def es_api(self):
         """Se lee por la API de un cortafuegos (no por SNMP)."""
         return self.tipo in DE_API
+
+    @property
+    def huellas(self):
+        """Las huellas SHA-256 de huella_tls, en una tupla (una por cortafuegos)."""
+        from escaner.api_https import huellas_de
+        return huellas_de(self.huella_tls)
 
     def save(self, *args, **kwargs):
         self.olvida_lo_que_no_usa()
@@ -263,7 +273,8 @@ class PerfilAcceso(Base):
         return self._html_secreto('clave_api')
 
     def html_huella_tls(self):
-        return format_html('<code class="text-break">{}</code>', self.huella_tls)
+        return format_html_join(format_html('<br>'), '<code class="text-break">{}</code>',
+                                ((h,) for h in self.huellas))
 
 
 # ---------------------------------------------------------------------------------------------- equipos descubiertos

@@ -71,6 +71,7 @@
               {% if resultado.por_api %}
                 <dt class="col-5">Direcciones propias</dt><dd class="col-7">{{ resultado.direcciones }}</dd>
                 <dt class="col-5">Entradas ARP</dt><dd class="col-7">{{ resultado.arp }}</dd>
+                <dt class="col-5">Zonas</dt><dd class="col-7">{{ resultado.zonas|join:', '|default:'—' }}</dd>
               {% endif %}
             </dl>
             {% for aviso in resultado.avisos %}<div class="text-warning small mt-2">{{ aviso }}</div>{% endfor %}

@@ -4,8 +4,9 @@ serie y cuántos puertos tiene, sin guardar nada (escaner/snmp/cliente.lee_ya, s
 tabla ARP). Solo la administración (la que cambia los perfiles): manda las credenciales guardadas al equipo.
 
 Un perfil de la API de un cortafuegos (escaner/api_panos.py) lee además cuántas direcciones propias y cuántas entradas
-ARP tiene (las tres órdenes que lee la lectura periódica: así se sabe que su cuenta puede con todas), con su espera
-corta propia (ESPERA_API, REINTENTOS_API). Si su certificado no se acepta, lo dice con la huella que presenta.
+ARP tiene y sus zonas (las tres órdenes que lee la lectura periódica: así se sabe que su cuenta puede con todas), con
+su espera corta propia (ESPERA_API, REINTENTOS_API) y, con ellas, un plazo (PLAZO_API) para que la página nunca se
+corte. Si su certificado no se acepta, lo dice con la huella que presenta.
 
 - Mientras las máquinas no tengan su perfil de acceso (Maquina.perfil_de_acceso, de b-maq), el equipo se escribe (su
   IP o su nombre) y se lee con la espera y los reintentos del perfil; si con ellos la página se cortaría antes de saber
@@ -38,6 +39,7 @@ ESPERA, REINTENTOS = 3, 1           # la espera corta propia, con las máquinas 
 ESPERA_API, REINTENTOS_API = 10, 0
 LIMITE = 60                         # lo que espera el servidor web antes de cortar una página (config/gunicorn.conf.py)
 MARGEN = 10                         # lo que tarda lo demás: leer el sistema y las interfaces de uno que sí responde
+PLAZO_API = LIMITE - MARGEN         # el de una lectura por la API entera, con las esperas que sean (api_panos.Acceso)
 # lo que nunca es un equipo del inventario, aunque caiga dentro de un segmento: (atributo de ipaddress, qué es)
 PROHIBIDAS = (('is_loopback', 'de bucle local (el propio servidor)'), ('is_link_local', 'de enlace local'),
               ('is_multicast', 'de multidifusión'), ('is_unspecified', 'sin especificar'),
@@ -137,6 +139,7 @@ class Resultado:
     direcciones: int = 0            # por la API: sus direcciones propias
     arp: int = 0                    # por la API: las entradas de su tabla ARP
     huella: str = ''                # por la API: la del certificado que presenta, si no se ha aceptado
+    zonas: list = field(default_factory=list)       # por la API: las zonas de sus interfaces
 
 
 def frase(texto):
@@ -186,6 +189,7 @@ def _prueba_api(perfil, equipo, corta, ip):
                          or 'No se puede leer su clave de API: hay que volver a escribirla (Editar).')
     if corta:
         acceso = replace(acceso, espera=float(ESPERA_API), reintentos=REINTENTOS_API)
+    acceso = replace(acceso, plazo=float(PLAZO_API))
     try:
         acceso.comprueba()
     except ErrorAPI as e:
@@ -198,4 +202,5 @@ def _prueba_api(perfil, equipo, corta, ip):
     s = lectura.sistema
     return Resultado(equipo, nombre=s.nombre, descripcion=s.descripcion, fabricante=s.fabricante, modelo=s.modelo,
                      num_serie=s.num_serie, version=s.version, puertos=len(lectura.puertos()), avisos=lectura.avisos,
-                     por_api=True, direcciones=len(lectura.direcciones), arp=len(lectura.arp))
+                     por_api=True, direcciones=len(lectura.direcciones), arp=len(lectura.arp),
+                     zonas=sorted({i.zona for i in lectura.interfaces.values() if i.zona}))

@@ -74,6 +74,10 @@ class PerfilAccesoFicha(ConAvisoDeClave, vistas.Ficha):
         ctx['equipos_del_perfil'] = (None if maquinas is None else
                                      list(maquinas.select_related('lectura_snmp')[:EQUIPOS_EN_LA_FICHA]))
         ctx['n_equipos_del_perfil'] = None if maquinas is None else maquinas.count()
+        # con huella, cada cortafuegos necesita la suya: si hay más cortafuegos que huellas, alguno no se va a leer
+        n_huellas = len(self.object.huellas) if self.object.es_api else 0
+        ctx['faltan_huellas'] = (n_huellas and ctx['n_equipos_del_perfil'] is not None
+                                 and ctx['n_equipos_del_perfil'] > n_huellas)
         ctx['equipos_en_la_ficha'] = EQUIPOS_EN_LA_FICHA
         # «Falta la clave de cifrado del servidor» de una lectura hecha sin ella (hasta que la lectura periódica pasó
         # del descubrimiento, que no la lleva, al contenedor lecturas), con el servidor ya con la clave: se dice que es
@@ -162,8 +166,10 @@ class PerfilAccesoClaveAPI(ConAvisoDeClave, vistas.Comun, generic.FormView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         p = self.perfil
+        maquinas = probar.maquinas_del_perfil(p)
         ctx.update({'object': p, 'titulo': f'Obtener la clave de API de «{p}»', 'volver': p.get_absolute_url(),
-                    'aviso_claves': '' if ctx['sin_clave'] else p.aviso_claves()})
+                    'aviso_claves': '' if ctx['sin_clave'] else p.aviso_claves(),
+                    'n_cortafuegos': 0 if maquinas is None else maquinas.count()})
         return ctx
 
     def form_valid(self, form):
@@ -177,7 +183,7 @@ class PerfilAccesoClaveAPI(ConAvisoDeClave, vistas.Comun, generic.FormView):
         # en su IP principal (o por su nombre), con el puerto y la huella del perfil y la espera corta de «Probar»
         equipo = probar.donde(maquina)
         destino = Destino(host=equipo, puerto=p.puerto, huella=p.huella_tls, espera=float(probar.ESPERA_API),
-                          reintentos=probar.REINTENTOS_API)
+                          reintentos=probar.REINTENTOS_API).con_plazo(probar.PLAZO_API)
         try:
             clave = pide_clave(destino, usuario, form.cleaned_data['contrasena'])
         except ErrorAPI as e:

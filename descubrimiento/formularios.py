@@ -63,8 +63,8 @@ class PerfilAccesoFormulario(FormularioBase):
         model = PerfilAcceso
         fields = ['nombre', 'tipo', 'usuario', 'autenticacion', 'cifrado', 'huella_tls', 'puerto', 'espera',
                   'reintentos', 'comentarios']
-        widgets = {'tipo': TiposMasAdelante, 'huella_tls': forms.TextInput(attrs={'autocomplete': 'off',
-                                                                                'spellcheck': 'false'})}
+        widgets = {'tipo': TiposMasAdelante,
+                   'huella_tls': forms.Textarea(attrs={'rows': 2, 'autocomplete': 'off', 'spellcheck': 'false'})}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -100,6 +100,15 @@ class PerfilAccesoFormulario(FormularioBase):
             campo = next((c for que, c in DONDE_VA if que in texto), None)
             self.add_error(campo, f'{capfirst(texto)}.')
         return datos
+
+    def clean_huella_tls(self):
+        """Las huellas, como se peguen (la de los navegadores, la de openssl con su «sha256 Fingerprint=», con
+        «SHA256:»...; varias, una por línea), como las guarda el modelo: una por línea, «AB:CD:…»."""
+        from escaner.api_https import normaliza_huellas
+        try:
+            return normaliza_huellas(self.cleaned_data.get('huella_tls'))
+        except ValueError as e:
+            raise ValidationError(f'{capfirst(str(e))}.') from None
 
     def clean_nueva_clave_api(self):
         """La clave de API, sin los espacios o saltos de línea de alrededor (al pegarla); con otros, no vale."""

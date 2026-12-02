@@ -132,6 +132,38 @@ class PerfilDeAPI(ConPerfiles):
         self.assertEqual(r.context['form'].errors['huella_tls'],
                          ['Una huella SHA-256 son 64 cifras hexadecimales (32 pares, con «:» o sin ellos).'])
 
+    def test_la_huella_pegada_de_cualquier_forma_y_varias(self):
+        """Como la dan OpenSSL («sha256 Fingerprint=…», 114 caracteres) o «SHA256:…» (102), por el formulario de
+        verdad: se guarda como la enseñan los navegadores. Varias, una por línea (un perfil con varios cortafuegos)."""
+        otra = ':'.join(['0F'] * 32)
+        perfil = self.api(huella_tls=f'sha256 Fingerprint={HUELLA}')
+        self.assertEqual(perfil.huella_tls, HUELLA)
+        for escrita, guardada in ((f'SHA256:{HUELLA}', HUELLA),
+                                  (f'sha256 Fingerprint={HUELLA}\r\n{otra.lower()}\n', f'{HUELLA}\n{otra}'),
+                                  (f'{HUELLA}\n{HUELLA.lower()}', HUELLA)):
+            with self.subTest(escrita):
+                r = self.editar(perfil, huella_tls=escrita)
+                self.assertEqual(r.status_code, 302, r.context and r.context['form'].errors)
+                perfil.refresh_from_db()
+                self.assertEqual(perfil.huella_tls, guardada)
+        self.editar(perfil, huella_tls=f'{HUELLA}\n{otra}')
+        perfil.refresh_from_db()
+        self.assertEqual(perfil.huellas, (HUELLA, otra))
+        self.assertEqual(perfil.acceso_api().huella, f'{HUELLA}\n{otra}')
+        # en el formulario, un cuadro de texto sin largo máximo (el navegador no corta lo pegado)
+        campo = str(self.abre(url_de(PerfilAcceso, 'editar', perfil.pk)).context['form']['huella_tls'])
+        self.assertIn('<textarea', campo)
+        self.assertNotIn('maxlength', campo)
+        # en la ficha, una por línea
+        ficha = self.abre(perfil.get_absolute_url())
+        self.assertContains(ficha, f'<code class="text-break">{HUELLA}</code><br><code class="text-break">{otra}'
+                                   '</code>', html=True)
+        self.assertContains(ficha, 'certificado por sus 2 huellas')
+        # una que no vale, dice cuál
+        r = self.editar(perfil, huella_tls=f'{HUELLA}\nAB:CD')
+        self.assertEqual(r.context['form'].errors['huella_tls'],
+                         ['La 2.ª: una huella SHA-256 son 64 cifras hexadecimales (32 pares, con «:» o sin ellos).'])
+
     def test_de_la_api_a_snmp_se_borran_la_clave_y_la_huella(self):
         perfil = self.api()
         r = self.editar(perfil, tipo='snmp_v2c', nueva_comunidad=COMUNIDAD)
@@ -223,6 +255,15 @@ class ProbarPorLaAPI(ConUnCortafuegos):
         self.assertTrue(r.context['resultado'].error.startswith('fw-sede: No se puede comprobar su certificado'))
         self.assertContains(r, f'<code class="d-block text-break mt-1">{otra}</code>', html=True)
 
+    def test_con_su_plazo_y_sus_zonas(self):
+        """Un plazo para la lectura entera (la página nunca se corta, responda como responda) y las zonas leídas."""
+        r, lee_api = self.prueba()
+        _, acceso = lee_api.call_args.args
+        self.assertEqual(acceso.plazo, float(probar.PLAZO_API))
+        self.assertLess(probar.PLAZO_API, probar.LIMITE)
+        self.assertEqual(r.context['resultado'].zonas, ['dmz', 'exterior', 'gestion', 'interior', 'invitados', 'vpn'])
+        self.assertContains(r, 'dmz, exterior, gestion, interior, invitados, vpn')
+
     def test_sin_su_clave(self):
         PerfilAcceso.objects.filter(pk=self.perfil.pk).update(clave_api='', clave_api_escrita=None)
         r, lee_api = self.prueba()
@@ -243,6 +284,24 @@ class ProbarPorLaAPI(ConUnCortafuegos):
         self.assertNotContains(self.abre(self.d.perfil.get_absolute_url()), 'Obtener la clave de API')
         lecturas = self.abre(reverse('escaner:lecturas_snmp'))
         self.assertContains(lecturas, '<td class="small">API</td>', html=True)
+        self.assertNotContains(r, 'cada cortafuegos presenta su certificado')
+
+    def test_mas_cortafuegos_que_huellas(self):
+        """Con huella, cada cortafuegos del perfil necesita la suya: si son más que las huellas, la ficha lo dice."""
+        Maquina.objects.create(nombre='fw-sede-b', perfil_de_acceso=self.perfil)
+        r = self.abre(self.perfil.get_absolute_url())
+        self.assertContains(r, 'Se leen con él 2 cortafuegos y tiene 1')
+        self.assertContains(r, 'cada cortafuegos presenta su certificado')
+        PerfilAcceso.objects.filter(pk=self.perfil.pk).update(huella_tls=f'{HUELLA}\n{":".join(["0F"] * 32)}')
+        r = self.abre(self.perfil.get_absolute_url())
+        self.assertNotContains(r, 'cada cortafuegos presenta su certificado')
+        self.assertContains(r, 'certificado por sus 2 huellas')
+        # sin huella (la cadena del sistema), tampoco
+        PerfilAcceso.objects.filter(pk=self.perfil.pk).update(huella_tls='')
+        r = self.abre(self.perfil.get_absolute_url())
+        self.assertNotContains(r, 'cada cortafuegos presenta su certificado')
+        self.assertContains(r, 'certificado por la cadena del sistema')
+        self.assertContains(r, 'sin mandarle nada')
 
 
 class ObtenerLaClave(ConUnCortafuegos):
@@ -264,6 +323,7 @@ class ObtenerLaClave(ConUnCortafuegos):
         self.assertEqual((destino.host, destino.puerto, destino.huella, destino.espera, destino.reintentos, usuario,
                           contrasena), ('fw-sede', 443, HUELLA, float(probar.ESPERA_API), probar.REINTENTOS_API,
                                         'lector-api', CONTRASENA))
+        self.assertIsNotNone(destino.hasta)     # con plazo: la página nunca se corta
         # la contraseña, en ningún sitio: ni en el registro, ni en el historial, ni en el informe de un error
         self.assertIn("cuenta='lector-api' guardada", registro.output[0])
         self.assertNotIn(CONTRASENA, ' '.join(registro.output))
@@ -334,6 +394,12 @@ class ObtenerLaClave(ConUnCortafuegos):
         self.assertContains(r, 'Falta la clave de cifrado del servidor')
         pide_clave.assert_not_called()
 
+    def test_con_varios_cortafuegos_avisa_de_que_la_clave_es_una(self):
+        self.assertNotContains(self.abre(self.url('clave_api')), 'la usan sus')
+        Maquina.objects.create(nombre='fw-sede-b', perfil_de_acceso=self.perfil)
+        self.assertContains(self.abre(self.url('clave_api')), 'La clave se guarda en el perfil y la usan sus 2 '
+                                                              'cortafuegos')
+
     def test_la_pagina(self):
         r = self.abre(self.url('clave_api'))
         self.assertContains(r, 'la contraseña no se guarda')
@@ -385,3 +451,16 @@ class LaMigracion(TransactionTestCase):
         self.assertEqual((perfil.tipo, perfil.comunidad, perfil.clave_api, perfil.clave_api_escrita, perfil.huella_tls,
                           perfil.puerto), ('snmp_v2c', 'cifrada-de-antes', '', None, '', 161))
         self.assertEqual(LecturaSNMP.objects.get(maquina_id=maquina.pk).metodo, 'snmp')
+
+    def test_la_huella_de_antes_sigue(self):
+        """descubrimiento 0004 (la huella, de una a varias) sobre un perfil de la API con su huella: sigue igual."""
+        antes = [('descubrimiento', '0003_perfil_api_cortafuegos')]
+        ejecutor = MigrationExecutor(connection)
+        ejecutor.migrate(antes)
+        Perfil = ejecutor.loader.project_state(antes).apps.get_model('descubrimiento', 'PerfilAcceso')
+        perfil = Perfil.objects.create(nombre='Cortafuegos de antes', tipo='panos', huella_tls=HUELLA, puerto=443,
+                                       espera=10, reintentos=1)
+        ejecutor = MigrationExecutor(connection)
+        ejecutor.migrate(ejecutor.loader.graph.leaf_nodes())
+        perfil = PerfilAcceso.objects.get(pk=perfil.pk)
+        self.assertEqual((perfil.huella_tls, perfil.huellas), (HUELLA, (HUELLA,)))

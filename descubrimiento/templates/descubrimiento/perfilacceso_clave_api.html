@@ -32,6 +32,13 @@
             y la contraseña no se guarda ni se apunta en ningún sitio: solo la clave que devuelve, cifrada, que
             sustituye a la que tenga el perfil.
           </p>
+          {% if n_cortafuegos > 1 %}
+            <div class="alert alert-info" role="alert">
+              La clave se guarda en el perfil y la usan sus {{ n_cortafuegos }} cortafuegos. Si no la aceptan todos
+              (cada uno da la suya: otra cuenta, otra contraseña u otra clave maestra), «Probar» lo dirá en los demás: cada
+              uno de esos necesita entonces su propio perfil, con su clave (y su huella).
+            </div>
+          {% endif %}
           {% if not form.maquina.field.queryset.exists %}
             <p class="text-secondary">Ninguna máquina se lee todavía con este perfil: ponlo en la del cortafuegos (su formulario, Administración).</p>
           {% endif %}

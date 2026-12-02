@@ -4,7 +4,7 @@
 {% block subtitulo %}
   <div class="text-secondary mt-1">
     {{ object.get_tipo_display }}{% if object.usuario %} · usuario {{ object.usuario }}{% endif %}
-    · puerto {{ object.puerto }}{% if object.es_api %} · {% if object.huella_tls %}certificado por su huella{% else %}certificado por la cadena del sistema{% endif %}{% endif %}
+    · puerto {{ object.puerto }}{% if object.es_api %} · {% with n=object.huellas|length %}{% if n > 1 %}certificado por sus {{ n }} huellas{% elif n %}certificado por su huella{% else %}certificado por la cadena del sistema{% endif %}{% endwith %}{% endif %}
   </div>
 {% endblock %}
 
@@ -38,10 +38,16 @@
         <p class="mt-2 mb-0">
           Por la API del cortafuegos solo pide <code>show system info</code>, <code>show interface all</code> y
           <code>show arp all</code>, por HTTPS y con su certificado comprobado
-          {% if object.huella_tls %}(solo el de la huella de arriba){% else %}(con la cadena del sistema: si es
-          autofirmado, «Probar» dice su huella para copiarla aquí){% endif %}. La clave de API se puede escribir
+          {% if object.huella_tls %}(solo el de una de las huellas de arriba){% else %}(con la cadena del sistema: si es
+          autofirmado, <b>Obtener la clave de API</b>, o <b>Probar</b> con la clave ya puesta, dice su huella para
+          copiarla aquí, sin mandarle nada){% endif %}. La clave de API se puede escribir
           (<b>Editar</b>) u obtener del cortafuegos con el usuario y la contraseña de su cuenta, que no se guardan
           (<b>Obtener la clave de API</b>).
+        </p>
+        <p class="mt-2 mb-0">
+          Cada cortafuegos tiene su certificado: si el perfil lee varios (también los dos de un par en alta
+          disponibilidad), lleva la huella de cada uno, una por línea. La clave de API es una para todos los del perfil:
+          si un cortafuegos no la acepta, necesita su propio perfil.
         </p>
       {% endif %}
     </div>
@@ -52,6 +58,16 @@
       <h3 class="card-title">Equipos que se leen con este perfil{% if n_equipos_del_perfil is not None %} ({{ n_equipos_del_perfil }}){% endif %}</h3>
       <div class="card-actions"><a href="{% url 'escaner:lecturas_snmp' %}?perfil={{ object.pk }}">Lecturas SNMP</a></div>
     </div>
+    {% if faltan_huellas %}
+      <div class="card-body pb-0">
+        <div class="alert alert-warning mb-0" role="alert">
+          Se leen con él {{ n_equipos_del_perfil }} cortafuegos y tiene {{ object.huellas|length }}
+          huella{{ object.huellas|length|pluralize }}: cada cortafuegos presenta su certificado, y el que no tenga
+          su huella en el perfil no se lee («no es el de la huella del perfil»). Añade la de cada uno (Editar, una por
+          línea) o dale a cada cortafuegos su propio perfil.
+        </div>
+      </div>
+    {% endif %}
     {% if equipos_del_perfil is None %}
       <div class="card-body text-secondary">Las máquinas todavía no tienen su perfil de acceso: cuando lo tengan, aquí saldrán las que se leen con este.</div>
     {% else %}
