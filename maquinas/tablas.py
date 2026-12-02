@@ -108,11 +108,11 @@ class MaquinaTabla(TablaBase):
 
     @classmethod
     def lista(cls, datos):
-        """Cada opción del menú, su lista: la de una categoría (por su nombre, como el menú), la de los equipos físicos,
-        la de las virtuales o la de todas."""
-        categoria = ' '.join((datos.get('categoria_nombre') or '').split()).lower()
-        if categoria:
-            return f'maquinas.maquina:categoria:{categoria[:150]}'
+        """Cada opción del menú, su lista: la de una categoría (por su nombre, como el menú; solo una que existe), la de
+        los equipos físicos, la de las virtuales o la de todas."""
+        categoria = categoria_de_la_lista(datos)
+        if categoria is not None:
+            return f'maquinas.maquina:categoria:{categoria.nombre.lower()[:150]}'
         if datos.get('tipo') in TipoMaquina.values:
             return f'maquinas.maquina:{datos["tipo"]}'
         return 'maquinas.maquina'
@@ -208,13 +208,19 @@ def texto_sistema(so):
     return f'{so.nombre} {version}' if version and version.lower() not in so.nombre.lower() else so.nombre
 
 
-def tipo_de_la_lista(datos):
-    """El tipo de las máquinas de la lista: el de su categoría (la del menú, por su nombre: sin consultas, de la lista
-    de categorías de la petición) o el del filtro Tipo; '' si es de varios."""
+def categoria_de_la_lista(datos):
+    """La categoría de la lista (la del menú, ?categoria_nombre=, sin mirar mayúsculas), o None: de la lista de
+    categorías de la petición, sin consultas."""
     from nucleo.peticion import categorias
-    nombre = ' '.join((datos.get('categoria_nombre') or '').split()).lower()
-    if nombre:
-        return next((c.tipo for c in categorias() if c.nombre.lower() == nombre), '')
+    nombre = (datos.get('categoria_nombre') or '').strip().lower()
+    return next((c for c in categorias() if c.nombre.lower() == nombre), None) if nombre else None
+
+
+def tipo_de_la_lista(datos):
+    """El tipo de las máquinas de la lista: el de su categoría o el del filtro Tipo; '' si es de varios."""
+    if datos.get('categoria_nombre'):
+        categoria = categoria_de_la_lista(datos)
+        return categoria.tipo if categoria is not None else ''
     return datos.get('tipo_categoria') or ''
 
 

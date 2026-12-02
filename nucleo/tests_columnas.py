@@ -44,6 +44,20 @@ class EnTodasLasListas(PruebaWeb):
         self.assertEqual(r.context['columnas']['tabla'], 'red.direccionip')
         self.assertEqual(r.context['columnas']['fijos'], f'maquina={self.d.pc.pk}')
 
+    def test_la_que_lleva_a_la_ficha_sale_siempre(self):
+        """La del nombre o, si la primera es de otra tabla, la que lleva a la ficha de la fila."""
+        from .rutas import TABLAS
+        for lista, columna in {'maquinas.maquina': 'nombre', 'maquinas.modelo': 'nombre', 'red.puertoabierto': 'puerto',
+                               'conexiones.macvista': 'mac', 'aplicaciones.despliegue': 'ver',
+                               'perifericos.periferico': 'periferico'}.items():
+            with self.subTest(lista=lista):
+                tabla_class = TABLAS[lista]
+                self.assertEqual(tabla_class(tabla_class._meta.model.objects.none()).obligatoria, columna)
+        modelos = reverse('maquinas:modelo_lista')
+        self.client.post(GUARDAR, {'columnas_tabla': 'maquinas.modelo', 'columnas_volver': modelos,
+                                   'columna': ['part_number']})
+        self.assertEqual(columnas(self.abre(modelos)), ['nombre', 'part_number'])
+
     def test_la_pestana_comparte_lo_de_su_tabla(self):
         r = self.client.post(GUARDAR, {'columnas_tabla': 'red.direccionip', 'columnas_volver': IPS, 'filtros': '',
                                        'columna': ['estado', 'mac_vista']})

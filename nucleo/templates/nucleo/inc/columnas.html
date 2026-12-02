@@ -1,6 +1,6 @@
 {% comment %}Las casillas de «Columnas» (nucleo/columnas.py panel()), dentro de su panel de nucleo/inc/lista_tarjeta.html: una por cada
-columna que se ofrece en esta lista, en su orden; la primera (el nombre, con su enlace) siempre marcada. Son del formulario
-#inv-form-columnas (form=). Llevan id: al repintarlas htmx, la casilla que tenía el foco lo recupera.{% endcomment %}
+columna que se ofrece en esta lista, en su orden; la que lleva a la ficha (el nombre), siempre marcada. Son del
+formulario #inv-form-columnas (form=). Llevan id: al repintarlas htmx, la casilla que tenía el foco lo recupera.{% endcomment %}
 <div class="inv-columnas-cabecera">
   <span class="dropdown-header p-0">Columnas que se ven</span>
   {% if columnas.elegidas %}<span class="badge bg-blue-lt" title="Las has elegido tú: «Restablecer» vuelve a las de esta lista">Elegidas</span>{% endif %}

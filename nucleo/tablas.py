@@ -1,4 +1,5 @@
 import django_tables2 as tables
+from django.core.exceptions import FieldDoesNotExist
 from django.utils import timezone
 from django.utils.html import format_html
 
@@ -16,13 +17,15 @@ class TablaBase(tables.Table):
     """
     La tabla de una lista. Con sus columnas, elegibles en «Columnas» (nucleo/columnas.py): las que no aplican a la lista
     que se ve (no_aplican) no se ofrecen; de las demás salen por defecto todas menos OPCIONALES (o lo que diga
-    columnas_por_defecto) y, si la cuenta ha elegido, lo suyo. La primera (el nombre, con su enlace) sale siempre. Lo
+    columnas_por_defecto) y, si la cuenta ha elegido, lo suyo. La que lleva a la ficha (el nombre) sale siempre. Lo
     que no se ve no se pinta (exclude) ni se lee: la consulta lleva el prefetch (PREFETCH_DE) y, si la tabla lo dice
     (RELACIONADOS_DE), el select_related solo de las columnas que se ven.
     """
     MAX_POR_PAGINA = 500        # ?per_page= no puede pedir la tabla entera de golpe
     # las que se ofrecen en «Columnas» pero no salen si no se marcan
     OPCIONALES = ()
+    # la que sale siempre (la que lleva a la ficha); sin decirla, _la_de_la_ficha()
+    SIEMPRE = None
     # lo que lee cada columna de otras tablas: {columna: (camino de select_related, ...)}. Con él, la consulta lleva
     # solo RELACIONADOS_SIEMPRE y lo de las columnas que se ven (sin él, el RELACIONADOS del modelo, como siempre)
     RELACIONADOS_DE = None
@@ -62,9 +65,9 @@ class TablaBase(tables.Table):
         # con la petición, se ordena y pagina al final (con la consulta ya como queda: _lee_solo_lo_que_se_ve)
         request = kwargs.pop('request', None)
         super().__init__(*args, exclude=tuple(fuera), **kwargs)
-        # las que se pueden ver, en su orden; la primera, siempre
+        # las que se pueden ver, en su orden; la que lleva a la ficha, siempre
         self.disponibles = [c.name for c in self.columns.iterall()]
-        self.obligatoria = self.disponibles[0] if self.disponibles else None
+        self.obligatoria = self._la_de_la_ficha()
         self.por_defecto = [c for c in self.columnas_por_defecto(datos, self.disponibles) if c in self.disponibles]
         self.elegidas = columnas
         visibles = [c for c in self.disponibles if c == self.obligatoria or (
@@ -78,6 +81,24 @@ class TablaBase(tables.Table):
         for nombre in importes(modelo):
             if nombre in self.columns.names() and not hasattr(self, f'render_{nombre}'):
                 self.columns[nombre].render = _importe_html
+
+    def _la_de_la_ficha(self):
+        """La columna que sale siempre: la que lleva a la ficha de la fila (SIEMPRE, si la tabla la dice): la primera
+        con enlace que no es otra tabla (el nombre, la MAC de una MAC vista, el puerto de un puerto abierto) o, si
+        no hay, «ver» (el enlace de las que no tienen nombre: un despliegue, un préstamo...) o la primera."""
+        if self.SIEMPRE in self.disponibles:
+            return self.SIEMPRE
+        modelo = self._meta.model
+        for nombre in self.disponibles:
+            columna = self.columns.columns[nombre].column
+            campo = str(columna.accessor or nombre).split('__')[0]
+            try:
+                de_otra = campo != 'pk' and modelo._meta.get_field(campo).is_relation
+            except FieldDoesNotExist:
+                de_otra = False
+            if columna.link and not de_otra:
+                return nombre
+        return 'ver' if 'ver' in self.disponibles else next(iter(self.disponibles), None)
 
     @classmethod
     def lista(cls, datos):

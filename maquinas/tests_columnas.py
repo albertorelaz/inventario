@@ -151,6 +151,15 @@ class Elegir(ConUnFirewall):
         self.assertEqual(columnas(self.abre(f'{LISTA}?tipo=virtual')), ['nombre', 'host'])
         self.assertNotIn('modelo', PreferenciaLista.objects.get(lista='maquinas.maquina:virtual').columnas)
 
+    def test_la_lista_de_una_categoria_que_existe(self):
+        """Sin mirar mayúsculas (como el menú); una que no existe no es otra lista (no se guardan listas inventadas)."""
+        self.guarda('categoria_nombre=FIREWALL', 'estado')
+        self.guarda('categoria_nombre=No existe', 'estado')
+        self.guarda('categoria_nombre=Otra inventada&tipo=virtual', 'estado')
+        self.assertEqual(sorted(PreferenciaLista.objects.values_list('lista', flat=True)),
+                         ['maquinas.maquina', 'maquinas.maquina:categoria:firewall', 'maquinas.maquina:virtual'])
+        self.assertEqual(columnas(self.abre(FIREWALL)), ['nombre', 'estado'])
+
     def test_una_columna_nueva_sale_como_diga_su_lista(self):
         from nucleo.models import CampoPersonalizado
         self.guarda('categoria_nombre=Firewall', 'estado')
