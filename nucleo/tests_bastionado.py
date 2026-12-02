@@ -200,11 +200,11 @@ class Genera(SimpleTestCase):
             with self.subTest(ip):
                 self.assertFalse(any(ipaddress.ip_address(ip) in t for t in tramos))
 
-    def test_lecturas_solo_sale_al_snmp_y_al_dns(self):
+    def test_lecturas_solo_sale_al_snmp_a_la_api_y_al_dns(self):
         """La lectura SNMP periódica (el contenedor lecturas, con la clave de cifrado de los perfiles): en «datos» (para
         llegar a la base) con IP fija fuera del tramo de la web, y el cortafuegos solo la deja salir a UDP PUERTOS_SNMP
-        de RANGOS_SNMP y al DNS interno (los equipos que se leen por su nombre). Ni LDAP, ni correo, ni lo de
-        SALIDA_EXTRA_WEB, ni internet."""
+        de RANGOS_SNMP, a TCP PUERTOS_API de RANGOS_API (la API de los cortafuegos) y al DNS interno (los equipos que
+        se leen por su nombre). Ni LDAP, ni correo, ni lo de SALIDA_EXTRA_WEB, ni internet."""
         override = servicios(self.lee('/srv/inventario/compose.override.yaml'))
         self.assertEqual(override['lecturas'], ['mem_limit: 512m', 'pids_limit: 128', 'networks:', 'datos:',
                                                 'ipv4_address: 10.254.250.132', 'pull_policy: never'])
@@ -221,9 +221,51 @@ class Genera(SimpleTestCase):
         cadena = [linea.strip() for linea in nft.split('chain salida_lecturas {', 1)[1].split('\n\t}', 1)[0].splitlines()
                   if linea.strip() and not linea.strip().startswith('#')]
         self.assertEqual(cadena, ['ip daddr @dns meta l4proto { tcp, udp } th dport 53 accept',
-                                  'ip daddr @snmp udp dport @puertos_snmp accept'])
+                                  'ip daddr @snmp udp dport @puertos_snmp accept',
+                                  'ip daddr @api tcp dport @puertos_api accept'])
         self.assertRegex(nft, r'set snmp \{[^}]*elements = \{ 198\.51\.100\.0/26 \}')
         self.assertRegex(nft, r'set puertos_snmp \{[^}]*elements = \{ 161 \}')
+
+    def test_la_api_de_los_cortafuegos_solo_desde_lecturas_y_la_web(self):
+        """RANGOS_API y PUERTOS_API (443 si no se dice): la API XML de los cortafuegos, por HTTPS, solo la pueden
+        usar lecturas (la lectura periódica) y la web («Probar» y «Obtener la clave de API»); el propio servidor y el
+        descubrimiento (cadena salida), no. Vacío, a ninguno; un puerto que no lo es, no se genera."""
+        nft = self.lee('/etc/bastionado/cortafuegos-a-prueba.nft')
+        self.assertRegex(nft, r'set api \{[^}]*elements = \{ 198\.51\.100\.1 \}')
+        self.assertRegex(nft, r'set puertos_api \{[^}]*elements = \{ 443 \}')
+        cadenas = {c: nft.split(f'chain {c} {{', 1)[1].split('\n\t}', 1)[0] for c in ('salida', 'salida_web',
+                                                                                     'salida_lecturas', 'entrada')}
+        self.assertIn('ip daddr @api tcp dport @puertos_api accept', cadenas['salida_web'])
+        self.assertIn('ip daddr @api tcp dport @puertos_api accept', cadenas['salida_lecturas'])
+        self.assertNotIn('@api', cadenas['salida'] + cadenas['entrada'])
+        # la guarda de capa 2 deja salir hacia ellos
+        self.assertIn('198.51.100.1', self.lee('/etc/bastionado/guarda-l2-a-prueba.nft'))
+        ejemplo = EJEMPLO.read_text(encoding='utf-8')
+        self.assertRegex(ejemplo, r'(?m)^RANGOS_API="198\.51\.100\.1"$')
+        self.assertRegex(ejemplo, r'(?m)^PUERTOS_API="443"$')
+        with tempfile.TemporaryDirectory() as d:
+            for rangos, puertos, bien in (('', '443', True), ('198.51.100.1 198.51.100.2', '443 8443', True),
+                                          ('no-es-una-red', '443', False), ('198.51.100.1', '', False),
+                                          ('198.51.100.1', 'https', False)):
+                with self.subTest(rangos=rangos, puertos=puertos):
+                    conf = Path(d, 'bastionado.conf')
+                    conf.write_text(ejemplo.replace('RANGOS_API="198.51.100.1"', f'RANGOS_API="{rangos}"')
+                                    .replace('PUERTOS_API="443"', f'PUERTOS_API="{puertos}"'), encoding='utf-8')
+                    gen = Path(d, f'gen-{len(rangos)}-{len(puertos)}')
+                    r = subprocess.run(['bash', str(BASTIONADO / 'aplica_bastionado.sh'), '--genera', str(gen)],
+                                       capture_output=True, text=True, env={**os.environ, 'BASTIONADO_CONF': str(conf)})
+                    if not bien:
+                        self.assertNotEqual(r.returncode, 0)
+                        self.assertRegex(r.stderr, r'(RANGOS|PUERTOS)_API')
+                        continue
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    generado = (gen / 'etc/bastionado/cortafuegos-a-prueba.nft').read_text(encoding='utf-8')
+                    conjunto = generado.split('set api {', 1)[1].split('}', 1)[0]
+                    if rangos:
+                        self.assertIn('elements = { 198.51.100.1, 198.51.100.2 ', conjunto)
+                        self.assertRegex(generado, r'set puertos_api \{[^}]*elements = \{ 443, 8443 \}')
+                    else:
+                        self.assertNotIn('elements', conjunto)        # a ninguno
 
     def test_la_memoria_de_lecturas_se_puede_cambiar(self):
         """MEMORIA_LECTURAS de bastionado.conf (512m si no se dice), con lo que valen las demás."""

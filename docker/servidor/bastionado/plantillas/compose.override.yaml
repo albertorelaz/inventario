@@ -48,9 +48,9 @@ services:
       datos:
         ipv4_address: @IP_TAREAS@
 @PULL@
-  # la lectura SNMP periódica: habla con la base y pregunta por SNMP a los equipos. Con IP fija en «datos», fuera del
-  # tramo de la web: el cortafuegos solo la deja salir al SNMP de RANGOS_SNMP (PUERTOS_SNMP) y al DNS (cadena
-  # salida_lecturas)
+  # la lectura SNMP periódica: habla con la base y pregunta por SNMP a los equipos (y por HTTPS a la API de los
+  # cortafuegos). Con IP fija en «datos», fuera del tramo de la web: el cortafuegos solo la deja salir al SNMP de
+  # RANGOS_SNMP (PUERTOS_SNMP), a la API de RANGOS_API (PUERTOS_API) y al DNS (cadena salida_lecturas)
   lecturas:
     mem_limit: @MEMORIA_LECTURAS@
     pids_limit: 128

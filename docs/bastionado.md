@@ -45,7 +45,7 @@ El inventario son siete contenedores ([`compose.yaml`](../docker/servidor/compos
 | `tareas` | La cola de las importaciones (lo grande, «Sobrescribir» y «Fusionar» el Excel entero) y la limpieza diaria; la misma imagen que la web | «datos» | Como la web |
 | `db` | PostgreSQL 17; sus datos en el volumen `datos` | «datos»; publicada solo en 127.0.0.1:5433 | Con el bastionado: 999 (sin root), sin ningún permiso, solo lectura salvo sus datos |
 | `descubrimiento` | El escáner y la escucha de ARP | **La del servidor** (`network_mode: host`) | root con un solo permiso, NET_RAW (para ARP y ping); solo lectura. **No tiene la clave de cifrado de las credenciales SNMP** |
-| `lecturas` | La lectura SNMP periódica de los equipos con perfil de acceso (`lee_snmp` cada «Minutos entre consultas SNMP»); la misma imagen que la web, con el descubrimiento | «datos» | Como la web. Tiene la clave de cifrado de las credenciales SNMP (por eso no va en el descubrimiento) |
+| `lecturas` | La lectura SNMP periódica de los equipos con perfil de acceso (`lee_snmp` cada «Minutos entre consultas SNMP»), también la de los cortafuegos por su API; la misma imagen que la web, con el descubrimiento | «datos» | Como la web. Tiene la clave de cifrado de las credenciales SNMP y de las claves de API (por eso no va en el descubrimiento) |
 
 Todas las conexiones que necesita, y nada más (es lo que deja pasar el cortafuegos):
 
@@ -57,6 +57,7 @@ Todas las conexiones que necesita, y nada más (es lo que deja pasar el cortafue
 | Monitorización | Servidor | Ping y lo de `ENTRADA_EXTRA` (por ejemplo TCP 10050) | El agente de monitorización, si lo hay |
 | Servidor (descubrimiento) | Rangos que escanea | ARP, ICMP eco, TCP | Ver quién responde y qué puertos tiene abiertos (escaneo de puertos: los de Ajustes) |
 | Servidor (descubrimiento), lecturas y web | Switches y routers (`RANGOS_SNMP`) | UDP 161 (`PUERTOS_SNMP`) | SNMP, solo lectura (la tabla de MACs, LLDP/CDP...): la lectura periódica (lecturas); la web, para «Probar» un perfil de acceso; el descubrimiento, `manage.py snmp` a mano |
+| Lecturas y web | Cortafuegos que se leen por su API (`RANGOS_API`) | TCP 443 (`PUERTOS_API`) | La API XML de los cortafuegos, solo lectura (`show system info`, `show interface all` y `show arp all`): la lectura periódica (lecturas); la web, para «Probar» un perfil de API y «Obtener la clave de API» ([la guía](guia/cortafuegos.md)) |
 | Servidor (descubrimiento) | Rangos que escanea | TCP 443 | Leer certificados de los equipos (cuando se use) |
 | Servidor, web y lecturas | DNS internos | UDP/TCP 53 | Nombres por DNS inverso; los equipos que se escriben en «Probar» o que se leen por SNMP por su nombre (sin IP principal) |
 | Servidor | NTP internos | UDP 123 | La hora (registros, copias) |
@@ -96,7 +97,7 @@ reglas del escáner valen solo para root, y ningún otro usuario del servidor la
 | **El contenedor `proxy` comprometido** (un fallo de nginx) | Salir a internet, llegar a la base, a la red interna | Nada de eso: no sale a ningún sitio, no llega a la base (otra red) y no tiene los secretos del `.env`. Solo ve la web por el 8000 y la clave del certificado |
 | **El contenedor `web` comprometido** (un fallo de Django o de una librería) | Leer la base, salir a internet, ir a por otros servidores | Lee la base (es su trabajo) y tiene los secretos del `.env`, pero no sale a internet: solo a DNS interno y SNMP a los switches. Sin root ni permisos, sistema de ficheros de solo lectura, 2 GB y 256 procesos como mucho. **Ojo**: entra en la base con una cuenta que hoy es superusuario de PostgreSQL, así que podría ejecutar órdenes dentro del contenedor de la base (`COPY ... FROM PROGRAM`, como el usuario 999 y sin salida a ningún sitio) o cambiar su configuración. Queda apuntado fuera (cada conexión y cada cambio de estructura o de configuración, al syslog); quitarle el superusuario es lo primero de [Pendiente](#pendiente) |
 | **El contenedor `descubrimiento` comprometido** | Todo lo que puede el servidor en la red | Ver abajo: es el más delicado |
-| **El contenedor `lecturas` comprometido** | Leer las credenciales SNMP de los perfiles (tiene la clave de cifrado), usarlas contra otros equipos, salir a internet | Lee la base y descifra las credenciales SNMP (es su trabajo; son de solo lectura en los equipos). No sale a internet ni a nada más que UDP `PUERTOS_SNMP` de `RANGOS_SNMP` y el DNS interno: ni SSH, ni HTTP, ni LDAP, ni correo. Sin root ni permisos, solo lectura, 512 MB y 128 procesos como mucho. Por eso la clave va aquí y no en el descubrimiento (root, red del servidor, NET_RAW) |
+| **El contenedor `lecturas` comprometido** | Leer las credenciales SNMP y las claves de API de los perfiles (tiene la clave de cifrado), usarlas contra otros equipos, salir a internet | Lee la base y descifra las credenciales (es su trabajo; las de SNMP son de solo lectura en los equipos; la clave de API, de una cuenta con solo las peticiones operativas de la API XML). No sale a internet ni a nada más que UDP `PUERTOS_SNMP` de `RANGOS_SNMP`, TCP `PUERTOS_API` de `RANGOS_API` (los cortafuegos) y el DNS interno: ni SSH, ni HTTP, ni LDAP, ni correo. Sin root ni permisos, solo lectura, 512 MB y 128 procesos como mucho. Por eso la clave va aquí y no en el descubrimiento (root, red del servidor, NET_RAW) |
 | **Un agente o un proceso del servidor que se vuelve loco** (un agente de monitorización, de copias, de IA, un script) | Salir a internet, borrar sus huellas, usar credenciales que haya en el servidor | Ver abajo |
 | **Robo de una copia** | Leer todo el inventario | Va cifrada: sin la clave privada (fuera del servidor) y su contraseña no se abre |
 | **Una imagen o un paquete cambiado** (cadena de suministro) | Meter código | Las imágenes las construye el pipeline (con sus exámenes) y se preparan por su **digest** (la huella del registro que da el pipeline al publicarlas, en `imagenes.sha256`: con él, Docker solo acepta esa imagen exacta); en el servidor, `carga_imagenes.sh` comprueba que son las que se prepararon (por sus capas) y `comprueba_imagen.sh` y `actualizar.sh`, que son las del id de `imagenes.sha256` ([La huella de las imágenes](guia/huella-de-las-imagenes.md)). La huella del fichero (`.sha256`) viaja con él: protege de un fichero roto, no de quien pueda cambiar los dos. Con el repositorio público, el pipeline publica además una atestación de procedencia firmada de cada imagen (`gh attestation verify`; en uno privado GitHub solo las hace con Enterprise Cloud, y el pipeline no la pide); `carga_imagenes.sh` aún no la comprueba ([Pendiente](#pendiente)). Los paquetes de Debian van firmados por Debian, también desde la réplica |
@@ -163,6 +164,7 @@ objetos se crean en el cortafuegos con las IPs de verdad):
 | 4 | MONITORIZACION | SRV-INVENTARIO | ICMP eco y el puerto del agente (`ENTRADA_EXTRA`, por ejemplo TCP 10050) | Solo si se usa |
 | 5 | SRV-INVENTARIO | RANGOS-ESCANEADOS | ICMP eco, TCP (los puertos del escaneo, o todos) | Permitir |
 | 6 | SRV-INVENTARIO | EQUIPOS-SNMP | UDP 161 (`PUERTOS_SNMP`) | Permitir |
+| 6b | SRV-INVENTARIO | GESTION-CORTAFUEGOS (`RANGOS_API`) | TCP 443 (`PUERTOS_API`) | Permitir, solo si se lee algún cortafuegos por su API |
 | 7 | SRV-INVENTARIO | DNS-INTERNOS | UDP/TCP 53 | Permitir, y que esos DNS **no reenvíen a internet** las preguntas de esta IP ([El DNS](#el-dns)) |
 | 8 | SRV-INVENTARIO | NTP-INTERNOS | UDP 123 | Permitir |
 | 9 | SRV-INVENTARIO | SYSLOG-INTERNO | TCP 514 (o 6514) | Permitir |
@@ -188,7 +190,7 @@ guarda de capa 2, con una cadena por tarjeta. Todas con política **drop** (lo q
 |---|---|---|
 | `entrada` | Lo que llega al propio servidor | Las respuestas de lo que el servidor ha empezado; SSH desde `RED_ADMIN` y desde el servidor de copias; ping desde la administración y la monitorización; lo de `ENTRADA_EXTRA` (el agente de monitorización). Nada más: ni la base, ni un puerto que abra un proceso, ni nada desde los contenedores al servidor |
 | `salida` | Lo que sale del propio servidor (también del contenedor descubrimiento) | DNS y NTP a sus IPs internas (cualquier usuario); syslog y correo (si lo hay); la réplica o el proxy de paquetes, solo root y `_apt`; el registro (si lo hay), los contenedores y, para el escáner, ping, TCP y SNMP a los rangos que escanea, **solo root**. Nada más |
-| `adelante` | Lo que cruza el servidor: los contenedores en las redes de Docker | Los puertos que publica Docker (los del `.env`: 80 y 443 si no dice otros; los de la redirección si se usan; `PUERTOS_WEB_EXTRA`) solo desde las redes de los usuarios; lo que sale de la web, solo a DNS, SNMP, LDAP y correo (cadena `salida_web`); lo que sale de lecturas, solo a SNMP (UDP `PUERTOS_SNMP` a `RANGOS_SNMP`) y DNS (cadena `salida_lecturas`, por su IP fija); entre contenedores, lo que deje Docker. La base, tareas y el proxy no salen a ningún sitio |
+| `adelante` | Lo que cruza el servidor: los contenedores en las redes de Docker | Los puertos que publica Docker (los del `.env`: 80 y 443 si no dice otros; los de la redirección si se usan; `PUERTOS_WEB_EXTRA`) solo desde las redes de los usuarios; lo que sale de la web, solo a DNS, SNMP, LDAP y correo (cadena `salida_web`); lo que sale de lecturas, solo a SNMP (UDP `PUERTOS_SNMP` a `RANGOS_SNMP`), a la API de los cortafuegos (TCP `PUERTOS_API` a `RANGOS_API`) y DNS (cadena `salida_lecturas`, por su IP fija); la web, también a esa API («Probar» y «Obtener la clave de API»); entre contenedores, lo que deje Docker. La base, tareas y el proxy no salen a ningún sitio |
 | `egreso_N` (tabla `netdev bastionado_l2`) | Lo que sale por cada tarjeta del servidor, **también las tramas hechas a mano** (AF_PACKET), que no pasan por las otras tres | Solo tramas con la MAC de la tarjeta: ARP con su MAC y su IP, IPv4 con su IP de origen y hacia las redes de `bastionado.conf` (todas: usuarios, administración, servicios internos, rangos escaneados...). Nada más: ni otra MAC, ni otra IP, ni IPv6, ni internet |
 
 Por qué así:
@@ -236,7 +238,8 @@ Por qué así:
 - **Los puertos de la web** se leen del `.env` del inventario (`PUERTO_HTTP` y `PUERTO_HTTPS`; con
   `PUERTOS_REDIRECCION="si"`, también `PUERTO_REDIRECCION_1` y `PUERTO_REDIRECCION_2`; 80, 443, 8443 y 8444 si no dice
   otros) y se añaden los de `PUERTOS_WEB_EXTRA`. El SNMP, los de `PUERTOS_SNMP`
-  (161 de serie; si un perfil de acceso usa otro, se añade aquí). Ver también
+  (161 de serie; si un perfil de acceso usa otro, se añade aquí). La API de los cortafuegos, los de `PUERTOS_API` (443
+  de serie) y solo a `RANGOS_API`: vacío, a ninguno. Ver también
   [Una segunda instalación](#una-segunda-instalación-en-el-mismo-servidor).
 - **Lo que se tira se apunta** (con límite, para no llenar el disco): `bastionado-entrada`, `bastionado-salida` (con el
   UID del proceso), `bastionado-adelante` y `bastionado-l2`, en el registro del núcleo, que va al syslog interno. Es la
@@ -297,7 +300,7 @@ junto a `compose.yaml` (no se toca `compose.yaml`):
 | Procesos máximos | 512 | 256 | 256 | 128 | 128 | 64 | 256 |
 | Healthcheck | sí | sí | no | no | nuevo | nuevo | nuevo |
 | Red | «datos» (IP fija) | «frontal» y «datos» | «datos» (IP fija) | «datos» (IP fija, la .132) | «frontal» (IP fija) | «frontal» (IP fija) | la del servidor |
-| Sale a | nada | DNS, SNMP (LDAP, correo) | nada | SNMP (UDP `PUERTOS_SNMP` a `RANGOS_SNMP`) y DNS | nada | nada | lo del servidor |
+| Sale a | nada | DNS, SNMP, la API de los cortafuegos (LDAP, correo) | nada | SNMP (UDP `PUERTOS_SNMP` a `RANGOS_SNMP`), la API de los cortafuegos (TCP `PUERTOS_API` a `RANGOS_API`) y DNS | nada | nada | lo del servidor |
 
 - **La base sin ningún permiso**: `compose.yaml` le da los que necesita para arrancar como root (dejar sus datos a
   nombre de postgres y pasar a ese usuario); con el usuario 999 no hacen falta, y el override los quita con
@@ -547,7 +550,7 @@ por ejemplo 9080 y 9443). El bastionado se pensó para una: el cortafuegos lee l
 | Inventario de red (segmentos, IPs, MACs, puertos, enlaces, puertos abiertos), máquinas, aplicaciones, licencias, certificados (sin sus claves privadas) | PostgreSQL, en el volumen `datos` | La base solo escucha en la red «datos» y en 127.0.0.1; solo la ven la web, tareas, lecturas y el descubrimiento. Control de acceso por grupos en la aplicación; historial de cada cambio con quién lo hizo |
 | Personas: nombre, login, correo, teléfono, cargo, departamento, qué tienen asignado (datos personales) | PostgreSQL | Lo mismo; solo lo que hace falta para el inventario (minimización). Entran en el registro de actividades de tratamiento de la organización |
 | Cuentas de la aplicación | PostgreSQL | Contraseñas con Argon2, 10 caracteres o más; sesiones de 12 horas, cookies solo por HTTPS; 10 intentos por minuto |
-| Credenciales SNMP de los perfiles de acceso | PostgreSQL, cifradas | Cifradas con `INVENTARIO_CLAVE_CIFRADO` (que no va en las copias; solo la tienen la web, tareas y lecturas, no el descubrimiento); solo se escriben, no se enseñan nunca; de solo lectura en los equipos |
+| Credenciales SNMP y claves de API de los perfiles de acceso | PostgreSQL, cifradas | Cifradas con `INVENTARIO_CLAVE_CIFRADO` (que no va en las copias; solo la tienen la web, tareas y lecturas, no el descubrimiento); solo se escriben, no se enseñan nunca; de solo lectura en los equipos (la de API, de una cuenta del cortafuegos con solo las peticiones operativas de la API XML; la contraseña de esa cuenta no se guarda) |
 | Secretos (`.env`) y clave del certificado | `/srv/inventario` | `.env` 600 de root; clave del certificado 640 (grupo 101, el del proxy: en el servidor ese número puede ser de otro grupo, en Debian 13 `_ssh`; `comprueba_bastionado.sh` da FALLO si tiene cuentas y avisa con su nombre); auditd apunta quién los lee |
 | Copias | `/root/backups` y el servidor de copias | Cifradas con la clave pública; la privada, fuera |
 | Registros | Diario del sistema y syslog interno | Fuera del servidor en cuanto se escriben |
