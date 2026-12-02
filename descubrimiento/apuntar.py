@@ -31,7 +31,7 @@ from django.utils import timezone
 
 from nucleo.campos import normaliza_mac
 
-from .models import CON_MAQUINA, DETECTADOS, EquipoDescubierto, EstadoDescubierto, FuenteDescubierto
+from .models import CON_MAQUINA, DE_TABLA_ARP, DETECTADOS, EquipoDescubierto, EstadoDescubierto, FuenteDescubierto
 
 QEMU_KVM = '52:54:00'
 
@@ -109,13 +109,14 @@ def enlace_por_su_mac(mac):
 def da_de_alta_la_ip(direccion, segmento, vrf, mac, fuente, ahora, visto_por=None):
     """La IP que no estaba registrada, como la da de alta el escáner (escaner/altas.alta_de_ip): Asignada y enlazada a
     su máquina si su MAC es de una sola que no está excluida del descubrimiento; si no, en «Revisar».
-    Una de la tabla ARP de un router no cuenta como respuesta: el router guarda la entrada horas después de que el
-    equipo se apague, así que la IP se queda sin «Última respuesta» (y el motivo nombra al router)."""
+    Una de la tabla ARP de un router o un cortafuegos (por SNMP o por su API) no cuenta como respuesta: el router guarda
+    la entrada horas después de que el equipo se apague, así que la IP se queda sin «Última respuesta» (y el motivo
+    nombra al router)."""
     from escaner.altas import alta_de_ip
     from red.models import DireccionIP
     quien = FuenteDescubierto(fuente).label
     o, _ = alta_de_ip(direccion, segmento, [mac] if mac else [], ahora)
-    if fuente == FuenteDescubierto.SNMP_ARP:
+    if fuente in DE_TABLA_ARP:
         o.ultima_respuesta, o.visto_por = None, ''
         if visto_por is not None:
             quien = f'{quien} de «{visto_por}»'
