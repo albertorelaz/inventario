@@ -8,9 +8,14 @@
 - lo elegido no es del inventario: no se borra al sobrescribirlo.
 Todo inventado.
 """
+import io
+from datetime import date, datetime
+
 from django.contrib.auth import get_user_model
 from django.test import Client
 from django.urls import reverse
+
+from perifericos.models import Periferico
 
 from .models import PreferenciaLista
 from .pruebas import PruebaWeb
@@ -91,6 +96,20 @@ class EnTodasLasListas(PruebaWeb):
         pulgadas = d.campos_pantalla['pulgadas'].nombre_campo
         self.assertIn(pulgadas, self.abre(f'{PERIFERICOS}?tipo={d.tipo_monitor.pk}').context['table'].disponibles)
         self.assertNotIn(pulgadas, self.abre(f'{PERIFERICOS}?tipo={d.tipo_camara.pk}').context['table'].disponibles)
+        # al exportar lo que se ve, las fechas como fechas (sin «vencida» ni «hace más de 1 año»), o «Nunca»
+        from openpyxl import load_workbook
+        Periferico.objects.filter(pk=d.monitor.pk).update(ultima_verificacion=date(2020, 1, 1),
+                                                          fin_garantia=date(2021, 1, 1), fecha_compra=date(2019, 1, 1))
+        Periferico.objects.filter(pk=d.camara.pk).update(ultima_verificacion=None)
+        self.client.post(GUARDAR, {'columnas_tabla': 'perifericos.periferico', 'columnas_volver': PERIFERICOS,
+                                   'columna': ['num_serie', 'ultima_verificacion', 'fin_garantia', 'fecha_compra']})
+        hoja = load_workbook(io.BytesIO(self.abre(f'{PERIFERICOS}?exportar=xlsx').content)).active
+        filas = [dict(zip([c.value for c in hoja[1]], [c.value for c in fila])) for fila in hoja.iter_rows(min_row=2)]
+        monitor = next(f for f in filas if f['Periférico'] == str(d.monitor))
+        self.assertEqual((monitor['Última verificación'], monitor['Garantía'], monitor['Fecha de compra']),
+                         (datetime(2020, 1, 1), datetime(2021, 1, 1), datetime(2019, 1, 1)))
+        camara = next(f for f in filas if f['Periférico'] == str(d.camara))
+        self.assertEqual(camara['Última verificación'], 'Nunca')
 
     def test_sin_codigo_en_la_pagina(self):
         r = self.abre(IPS)

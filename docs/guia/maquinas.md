@@ -66,6 +66,9 @@ fecha de baja si no salen las retiradas). Por defecto:
   departamento, clúster, anfitrión, CPU, memoria) ni la sede (va delante de su ubicación) ni la categoría (es la de la
   lista).
 
+Los demás filtros no cambian de lista ni sus columnas: en todas las máquinas, con el filtro Tipo en «Comunicaciones y
+seguridad», siguen las de todas las máquinas (y lo que elijas ahí vale para todas las máquinas).
+
 En los periféricos se pueden elegir también el modelo, su fabricante, el nº de inventario, el proveedor y la fecha de
 compra; en las IPs, la MAC vista sale por defecto.
 

@@ -11,6 +11,8 @@ Todo inventado.
 """
 import csv
 import io
+from datetime import UTC, date, datetime
+from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.db import connection
@@ -94,6 +96,25 @@ class PorDefecto(ConUnFirewall):
         self.assertTrue({'num_serie', 'num_inventario', 'fabricante', 'modelo', 'sistema_operativo', 'macs',
                          'memoria_mb', 'visto', 'perfil_de_acceso', 'proveedor', 'criticidad', 'disco_mb'}
                         <= set(self.abre(LISTA).context['table'].disponibles))
+
+    def test_los_filtros_no_cambian_lo_de_la_lista(self):
+        """Lo que sale por defecto depende solo de la lista (lo que la distingue: la categoría del menú, o físicas o
+        virtuales), no de los demás filtros: al marcar una casilla se guardan todas las que se ven, y valen igual sin
+        filtros."""
+        general = columnas(self.abre(LISTA))
+        # en todas las máquinas, el filtro Tipo en «Comunicaciones y seguridad»: siguen las de todas
+        red = columnas(self.abre(f'{LISTA}?tipo_categoria=red'))
+        self.assertEqual(red, general)
+        self.assertIn('responsable', red)
+        # en la de una categoría, el filtro Física o virtual tampoco cambia las suyas
+        self.assertEqual(columnas(self.abre(f'{FIREWALL}&tipo=fisica')), columnas(self.abre(FIREWALL)))
+        # el panel como está, más una casilla: lo de todas las máquinas, que sin filtros sale igual
+        self.guarda('tipo_categoria=red', *red, 'num_inventario')
+        self.assertEqual(PreferenciaLista.objects.get().lista, 'maquinas.maquina')
+        tabla = self.abre(LISTA).context['table']
+        self.assertEqual(columnas(self.abre(LISTA)),
+                         [c for c in tabla.disponibles if c in {*general, 'num_inventario'}])
+        self.assertIn('responsable', columnas(self.abre(LISTA)))
 
     def test_la_mac_y_el_firmware(self):
         r = self.abre(FIREWALL)
@@ -188,7 +209,16 @@ class Elegir(ConUnFirewall):
             'HTTP_HX_REQUEST': 'true', 'HTTP_HX_CURRENT_URL': 'https://otra-web.example.com/maquinas/?tipo=virtual'})
         self.assertRedirects(r, f'{LISTA}?categoria_nombre=Firewall', fetch_redirect_response=False)
         self.assertEqual(PreferenciaLista.objects.get().lista, 'maquinas.maquina:categoria:firewall')
-        for malo in ('https://otra-web.example.com/', '//otra-web.example.com/', 'javascript:alert(1)'):
+        # una dirección de esta web cuya ruta el navegador lee como otra web («//otra-web...», «/\\otra-web...»)
+        for mala in ('http://testserver//otra-web.example.com/maquinas/?a=1',
+                     'http://testserver/\\otra-web.example.com/maquinas/?a=1',
+                     'http://testserver/\t/otra-web.example.com/maquinas/?a=1'):
+            with self.subTest(pagina=mala):
+                r = self.guarda('categoria_nombre=Firewall', 'estado', cabeceras={
+                    'HTTP_HX_REQUEST': 'true', 'HTTP_HX_CURRENT_URL': mala})
+                self.assertRedirects(r, f'{LISTA}?categoria_nombre=Firewall', fetch_redirect_response=False)
+        for malo in ('https://otra-web.example.com/', '//otra-web.example.com/', 'javascript:alert(1)',
+                     '//testserver//otra-web.example.com/x', '/\\otra-web.example.com/x'):
             with self.subTest(volver=malo):
                 r = self.guarda('', 'estado', columnas_volver=malo)
                 self.assertRedirects(r, LISTA, fetch_redirect_response=False)
@@ -274,6 +304,20 @@ class Exportar(ConUnFirewall):
         hoja = load_workbook(io.BytesIO(r.content)).active
         self.assertEqual([c.value for c in hoja[1]], ['Nombre', 'MAC', 'Sistema operativo / firmware',
                                                        'Visto por última vez'])
+        # las fechas, como fechas (sin «caduca pronto»), y la CPU, como número
+        Maquina.objects.filter(pk=self.fw.pk).update(fecha_compra=date(2024, 1, 1), fin_garantia=date(2027, 1, 1),
+                                                     cpu=Decimal('4'),
+                                                     visto_por_ultima_vez=datetime(2026, 11, 30, 10, 0, tzinfo=UTC))
+        self.guarda('categoria_nombre=Firewall', 'fecha_compra', 'fin_garantia', 'cpu', 'visto')
+        hoja = load_workbook(io.BytesIO(self.abre(f'{FIREWALL}&q=fw-columnas&exportar=xlsx').content)).active
+        fila = dict(zip([c.value for c in hoja[1]], [c.value for c in hoja[2]]))
+        self.assertEqual(fila['Fecha de compra'], datetime(2024, 1, 1))
+        self.assertEqual(fila['Garantía'], datetime(2027, 1, 1))
+        self.assertEqual(fila['CPU'], 4)
+        self.assertIsInstance(fila['Visto por última vez'], datetime)
+        filas = csv_de(self.abre(f'{FIREWALL}&q=fw-columnas&exportar=csv'))
+        fila = dict(zip(filas[0], filas[1]))
+        self.assertEqual((fila['Fecha de compra'], fila['Garantía'], fila['CPU']), ('01/01/2024', '01/01/2027', '4'))
         # el botón, en la línea de los filtros
         r = self.abre(FIREWALL)
         self.assertContains(r, 'data-inv-exportar-como="exportar"')

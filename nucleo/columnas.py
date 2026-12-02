@@ -67,18 +67,26 @@ def panel(request, tabla, filtros, fijos=''):
     }
 
 
+def _ruta_de_esta_web(url, request):
+    """La ruta de `url` (una dirección o una ruta) si es de esta web, o None. Mira también la ruta sola: la de
+    «http://esta-web//otra.example/x» es «//otra.example/x», que el navegador lee como otra web (y
+    «/\\otra.example», igual)."""
+    if not url_has_allowed_host_and_scheme(url, allowed_hosts={request.get_host()}):
+        return None
+    ruta = urlsplit(url).path
+    return ruta if ruta.startswith('/') and not ruta.startswith(('//', '/\\')) else None
+
+
 def _pagina(request):
     """(ruta, filtros) de la lista desde la que se guarda: la dirección de la página para htmx (HX-Current-URL, con
     los filtros de ahora aunque htmx no haya repintado el panel); sin JS, «volver» y los filtros al pintarla. Solo de
     esta web: si no, (None, '')."""
     actual = request.headers.get('HX-Current-URL', '') if request.headers.get('HX-Request') else ''
-    if actual:
-        partes = urlsplit(actual)
-        if partes.path.startswith('/') and url_has_allowed_host_and_scheme(actual, allowed_hosts={request.get_host()}):
-            return partes.path, partes.query
+    if actual and (ruta := _ruta_de_esta_web(actual, request)):
+        return ruta, urlsplit(actual).query
     volver = request.POST.get('columnas_volver', '')
-    if volver.startswith('/') and url_has_allowed_host_and_scheme(volver, allowed_hosts={request.get_host()}):
-        return urlsplit(volver).path, request.POST.get('filtros', '')
+    if volver.startswith('/') and (ruta := _ruta_de_esta_web(volver, request)):
+        return ruta, request.POST.get('filtros', '')
     return None, ''
 
 

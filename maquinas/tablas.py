@@ -109,12 +109,12 @@ class MaquinaTabla(TablaBase):
     @classmethod
     def lista(cls, datos):
         """Cada opción del menú, su lista: la de una categoría (por su nombre, como el menú; solo una que existe), la de
-        los equipos físicos, la de las virtuales o la de todas."""
-        categoria = categoria_de_la_lista(datos)
+        los equipos físicos, la de las virtuales o la de todas (de_la_lista)."""
+        categoria, tipo = de_la_lista(datos)
         if categoria is not None:
             return f'maquinas.maquina:categoria:{categoria.nombre.lower()[:150]}'
-        if datos.get('tipo') in TipoMaquina.values:
-            return f'maquinas.maquina:{datos["tipo"]}'
+        if tipo:
+            return f'maquinas.maquina:{tipo}'
         return 'maquinas.maquina'
 
     @classmethod
@@ -134,18 +134,17 @@ class MaquinaTabla(TablaBase):
 
     def columnas_por_defecto(self, datos, disponibles):
         """Las de siempre; en la de físicas, también su modelo y su sistema operativo; en la de virtuales, su usuario
-        admin y su sistema operativo; en las de «Comunicaciones y seguridad», las de un equipo de red (EN_LAS_DE_RED) y
-        sin la categoría si es la lista de una sola."""
+        admin y su sistema operativo; en la de una categoría de «Comunicaciones y seguridad», las de un equipo de red
+        (EN_LAS_DE_RED), sin la categoría. Solo según la lista (de_la_lista), no según los demás filtros: lo que se
+        guarda al marcar una casilla (todas las que se ven) es de esa lista y vale igual sin filtros."""
         salen = set(super().columnas_por_defecto(datos, disponibles))
-        tipo = datos.get('tipo')
+        categoria, tipo = de_la_lista(datos)
         if tipo == TipoMaquina.FISICA:
             salen |= {'modelo', 'sistema_operativo'}
         elif tipo == TipoMaquina.VIRTUAL:
             salen |= {'usuario_admin', 'sistema_operativo'}
-        if tipo_de_la_lista(datos) == TipoCategoria.RED:
-            salen = (salen | set(EN_LAS_DE_RED)) - set(NO_EN_LAS_DE_RED)
-            if datos.get('categoria_nombre'):
-                salen.discard('categoria')
+        if categoria is not None and categoria.tipo == TipoCategoria.RED:
+            salen = (salen | set(EN_LAS_DE_RED)) - set(NO_EN_LAS_DE_RED) - {'categoria'}
         return [c for c in disponibles if c in salen]
 
     def order_visto(self, queryset, descendente):
@@ -188,6 +187,12 @@ class MaquinaTabla(TablaBase):
         from nucleo.formato import numero
         return numero(value.normalize())
 
+    def value_cpu(self, value):
+        """Al exportar lo que se ve, el número, sin decimales de más: 4, 2,5 (la memoria y el disco, con su unidad:
+        «8 GB»)."""
+        from decimal import Decimal
+        return value.quantize(Decimal(1)) if value == value.to_integral_value() else value.normalize()
+
     def render_memoria_mb(self, value):
         return recursos.texto_gb(value)
 
@@ -197,8 +202,15 @@ class MaquinaTabla(TablaBase):
     def render_fin_garantia(self, value):
         return html_garantia(value)
 
+    def value_fin_garantia(self, value):
+        """Al exportar lo que se ve, la fecha (sin «caduca pronto»)."""
+        return value
+
     def render_fecha_compra(self, value):
         return f'{value:%d/%m/%Y}'
+
+    def value_fecha_compra(self, value):
+        return value
 
 
 def texto_sistema(so):
@@ -216,12 +228,16 @@ def categoria_de_la_lista(datos):
     return next((c for c in categorias() if c.nombre.lower() == nombre), None) if nombre else None
 
 
-def tipo_de_la_lista(datos):
-    """El tipo de las máquinas de la lista: el de su categoría o el del filtro Tipo; '' si es de varios."""
-    if datos.get('categoria_nombre'):
-        categoria = categoria_de_la_lista(datos)
-        return categoria.tipo if categoria is not None else ''
-    return datos.get('tipo_categoria') or ''
+def de_la_lista(datos):
+    """(categoría, tipo) de la lista que se ve, lo único que la distingue de otra (MaquinaTabla.lista) y de lo que
+    dependen sus columnas por defecto: la categoría del menú (una que existe; con ella, tipo '') o, si no es la de
+    una categoría, la de físicas o la de virtuales (el filtro Física o virtual; '' si no es ninguna). Los demás
+    filtros (el Tipo de la categoría, entre ellos) no cambian de lista."""
+    categoria = categoria_de_la_lista(datos)
+    if categoria is not None:
+        return categoria, ''
+    tipo = datos.get('tipo')
+    return None, tipo if tipo in TipoMaquina.values else ''
 
 
 class MACTabla(TablaBase):

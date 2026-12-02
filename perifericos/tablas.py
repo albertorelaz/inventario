@@ -80,10 +80,21 @@ class PerifericoTabla(TablaBase):
                                'Sin verificar en más de 1 año', f'{value:%d/%m/%Y}')
         return f'{value:%d/%m/%Y}'
 
+    def value_ultima_verificacion(self, value):
+        """Al exportar lo que se ve, la fecha (sin «hace más de 1 año»), o «Nunca»."""
+        return value if value is not None else 'Nunca'
+
     def render_fecha_compra(self, value):
         return f'{value:%d/%m/%Y}'
+
+    def value_fecha_compra(self, value):
+        return value
 
     def render_fin_garantia(self, value):
         if value < timezone.localdate():
             return format_html('<span class="text-secondary" title="Fuera de garantía">{} · vencida</span>', f'{value:%d/%m/%Y}')
         return f'{value:%d/%m/%Y}'
+
+    def value_fin_garantia(self, value):
+        """Al exportar lo que se ve, la fecha (sin «vencida»)."""
+        return value
