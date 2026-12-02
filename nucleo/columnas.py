@@ -1,0 +1,140 @@
+"""
+«Columnas» en cada lista (nucleo/inc/lista_tarjeta.html): qué columnas de su tabla se ven, por cuenta y por lista.
+
+- Cada tabla (nucleo.tablas.TablaBase) dice qué columnas ofrece en la lista que se ve y cuáles salen por defecto; la
+  primera (el nombre, con su enlace) sale siempre. Una lista es su tabla y, en las máquinas, la opción del menú (su
+  categoría, o físicas o virtuales): TablaBase.lista().
+- Lo elegido se guarda en el servidor (PreferenciaLista): de cada columna ofrecida, si se ve o no; la que llegue
+  después (un campo personalizado nuevo) sale como diga su lista. «Restablecer» lo borra. Cada cuenta ve y cambia
+  solo lo suyo: la página lo lee y lo guarda siempre de la cuenta que ha entrado.
+- Se aplica en el servidor: la tabla solo pinta y lee lo que se ve (TablaBase). Vale para la página de la lista y
+  para la pestaña de una ficha con la lista de otra tabla (comparten lo elegido: es la misma tabla), con sus filtros,
+  su orden, sus páginas y lo que repinta htmx.
+- «Exportar»: lo de siempre lleva las columnas de la plantilla de importación (se puede retocar y volver a importar) y
+  no cambia; «Lo que ves» (exporta()) lleva solo las columnas que se ven, con su texto, y no se vuelve a importar.
+"""
+import html
+import re
+from urllib.parse import urlsplit
+
+from django.contrib.auth.decorators import login_required
+from django.http import HttpResponseBadRequest, HttpResponseForbidden, HttpResponseRedirect, QueryDict
+from django.utils.html import strip_tags
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.http import require_POST
+
+# el id del panel (nucleo/inc/lista_tarjeta.html): lo que repinta htmx al marcar una casilla no vuelve a pintar el
+# panel (pisaría la casilla que se acaba de marcar mientras llega la respuesta)
+PANEL = 'inv-columnas'
+# los botones de una celda (copiar) no son su texto
+BOTONES = re.compile(r'<button\b.*?</button>', re.S | re.I)
+
+
+def elegidas(usuario, lista):
+    """{columna: se ve} de lo que la cuenta eligió en esa lista, o None si no ha elegido (lo de la lista)."""
+    from .models import PreferenciaLista
+    if not getattr(usuario, 'is_authenticated', False):
+        return None
+    return PreferenciaLista.objects.filter(usuario=usuario, lista=lista).values_list('columnas', flat=True).first()
+
+
+def kwargs_de_tabla(request, tabla_class, datos):
+    """Lo que la tabla necesita para saber qué se ve: los filtros de la lista y lo que eligió la cuenta."""
+    return {'datos': datos, 'columnas': elegidas(request.user, tabla_class.lista(datos))}
+
+
+def panel(request, tabla, filtros, fijos=''):
+    """Lo que pinta «Columnas» (nucleo/inc/columnas.html): cada columna que se ofrece, en su orden, si se ve y si es
+    la que sale siempre; la tabla y los filtros con los que se guarda. None si la tabla no lo tiene (no es de una
+    lista con rutas())."""
+    from .rutas import TABLAS
+    modelo = getattr(tabla._meta, 'model', None)
+    if modelo is None or TABLAS.get(modelo._meta.label_lower) is not type(tabla) or not tabla.disponibles:
+        return None
+    vistas, todas = set(tabla.columns.names()), tabla.columns.columns     # (todas: también las que no se ven)
+    copia = filtros.copy()
+    for quitar in ('page', 'exportar', 'formato'):
+        copia.pop(quitar, None)
+    return {
+        'tabla': modelo._meta.label_lower,
+        'opciones': [{'nombre': n, 'titulo': str(todas[n].header) or n, 'visible': n in vistas,
+                      'obligatoria': n == tabla.obligatoria} for n in tabla.disponibles],
+        'elegidas': tabla.elegidas is not None,
+        'filtros': copia.urlencode(),
+        'fijos': fijos,
+        # repintar el panel con la tabla (htmx), salvo cuando lo pide el propio panel
+        'oob': bool(request.headers.get('HX-Request')) and request.headers.get('HX-Trigger') != PANEL,
+    }
+
+
+def _ruta_de_esta_web(url, request):
+    """La ruta de `url` (una dirección o una ruta) si es de esta web, o None. Mira también la ruta sola: la de
+    «http://esta-web//otra.example/x» es «//otra.example/x», que el navegador lee como otra web (y
+    «/\\otra.example», igual)."""
+    if not url_has_allowed_host_and_scheme(url, allowed_hosts={request.get_host()}):
+        return None
+    ruta = urlsplit(url).path
+    return ruta if ruta.startswith('/') and not ruta.startswith(('//', '/\\')) else None
+
+
+def _pagina(request):
+    """(ruta, filtros) de la lista desde la que se guarda: la dirección de la página para htmx (HX-Current-URL, con
+    los filtros de ahora aunque htmx no haya repintado el panel); sin JS, «volver» y los filtros al pintarla. Solo de
+    esta web: si no, (None, '')."""
+    actual = request.headers.get('HX-Current-URL', '') if request.headers.get('HX-Request') else ''
+    if actual and (ruta := _ruta_de_esta_web(actual, request)):
+        return ruta, urlsplit(actual).query
+    volver = request.POST.get('columnas_volver', '')
+    if volver.startswith('/') and (ruta := _ruta_de_esta_web(volver, request)):
+        return ruta, request.POST.get('filtros', '')
+    return None, ''
+
+
+@require_POST
+@login_required
+def guardar(request):
+    """Guarda lo elegido en «Columnas» (o lo borra: «Restablecer») para la cuenta que ha entrado y vuelve a la lista;
+    con htmx, la lista pide su tabla (la misma dirección, que ya la pinta con lo nuevo). La lista se saca de la tabla
+    y de sus filtros, no de lo que llega: solo se guardan columnas que esa lista ofrece."""
+    from .ficha import permiso, url_de
+    from .models import PreferenciaLista
+    from .rutas import TABLAS
+    tabla_class = TABLAS.get(request.POST.get('columnas_tabla', ''))
+    if tabla_class is None:
+        return HttpResponseBadRequest('No existe esa lista.')
+    modelo = tabla_class._meta.model
+    if not request.user.has_perm(permiso(modelo, 'view')):
+        return HttpResponseForbidden('No puedes ver esa lista.')
+    ruta, filtros = _pagina(request)
+    datos = QueryDict(filtros, mutable=True)
+    for clave, valores in QueryDict(request.POST.get('columnas_fijos', '')).lists():
+        datos.setlist(clave, valores)
+    lista = tabla_class.lista(datos)
+    if request.POST.get('columnas_restablecer'):
+        PreferenciaLista.objects.filter(usuario=request.user, lista=lista).delete()
+    else:
+        tabla = tabla_class(modelo._default_manager.none(), datos=datos)
+        marcadas = set(request.POST.getlist('columna'))
+        columnas = {c: c == tabla.obligatoria or c in marcadas for c in tabla.disponibles}
+        PreferenciaLista.objects.update_or_create(usuario=request.user, lista=lista, defaults={'columnas': columnas})
+    destino = f'{ruta}?{filtros}' if ruta and filtros else ruta or url_de(modelo, 'lista') or '/'
+    return HttpResponseRedirect(destino)
+
+
+def texto(valor):
+    """Lo que va en una celda al exportar lo que se ve: las fechas y los números tal cual; lo demás, el texto que se
+    ve en la página (sin su HTML ni sus botones)."""
+    if valor is None or not isinstance(valor, str):
+        return valor
+    sin_html = html.unescape(strip_tags(BOTONES.sub('', valor)))
+    return ' '.join(sin_html.split())
+
+
+def exporta(tabla, nombre, formato):
+    """«Exportar» → «Lo que ves»: todas las filas de la tabla (ya con sus filtros y su orden, sin páginas) con las
+    columnas que se ven, en CSV o Excel (nucleo.descargas)."""
+    from . import descargas
+    columnas = list(tabla.columns)
+    tabla.precarga(list(tabla.data))       # lo que las columnas leen de otras tablas, para todas las filas a la vez
+    filas = ([texto(fila.get_cell_value(c.name)) for c in columnas] for fila in tabla.rows)
+    return descargas.descarga(nombre, [str(c.header) for c in columnas], filas, formato)

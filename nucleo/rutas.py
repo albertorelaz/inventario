@@ -6,6 +6,8 @@ from .vistas import Borrar, Editar, Exportar, ExportarHistorial, Ficha, Historia
 PAGINAS = {}
 # y -> los filtros de su lista: lo que fija una lista filtrada al importar desde ella (sus INICIALES)
 FILTROS = {}
+# la tabla de cada lista, por su modelo (maquinas.maquina): lo que guarda «Columnas» (nucleo/columnas.py)
+TABLAS = {}
 
 
 def rutas(modelo, tabla, filtro, formulario, ficha=Ficha, lista=Lista, extra=(), nuevo=Nuevo, editar=Editar):
@@ -19,6 +21,7 @@ def rutas(modelo, tabla, filtro, formulario, ficha=Ficha, lista=Lista, extra=(),
     nombre = modelo._meta.model_name
     PAGINAS[modelo] = formulario
     FILTROS[modelo] = filtro
+    TABLAS[modelo._meta.label_lower] = tabla
     base = f'{modelo.URL}/' if modelo.URL else ''
     urls = [
         path(base, lista.as_view(model=modelo, table_class=tabla, filterset_class=filtro), name=f'{nombre}_lista'),

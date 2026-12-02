@@ -33,10 +33,44 @@ Lo único que no se elige es el clúster de una virtual alojada: es el de su anf
 
 La lista de máquinas no enseña las retiradas (ver [Las retiradas](#las-retiradas)). Arriba, en una línea, «Buscar»,
 el botón **Búsqueda avanzada** (en el móvil, «Avanzada»: despliega los demás filtros; se abre solo si hay alguno puesto
-y dice cuántos) y **Exportar** lo que se ve, con la búsqueda y los filtros (ver
+y dice cuántos), **Columnas** (las que se ven, abajo) y **Exportar** lo que se ve, con la búsqueda y los filtros (ver
 [Exportar](importar-y-exportar.md#exportar)). Debajo, la tabla compacta, una línea por máquina: lo que no cabe en su
-columna acaba en «…» y se lee entero dejando el ratón encima. Lo mismo en todas las listas y en las de las pestañas
-de las fichas.
+columna acaba en «…» y se lee entero dejando el ratón encima; si no caben todas las columnas, la tabla se desplaza de
+lado dentro de su tarjeta. Lo mismo en todas las listas y en las de las pestañas de las fichas.
+
+### Las columnas
+
+**Columnas** abre un panel con una casilla por cada columna de la lista, en su orden: se marca o se desmarca y la
+tabla cambia en el momento, sin perder la búsqueda, los filtros, el orden ni la página. La que lleva a su ficha (el
+nombre, con su enlace; en las listas sin nombre, «Ver») sale siempre. **Restablecer** vuelve a las de la lista. Lo
+elegido se guarda en el servidor para tu cuenta y para esa lista (en las máquinas, cada opción del menú es una lista:
+cada categoría, los equipos físicos, las virtuales y todas): lo ves igual en otro navegador y no cambia lo que ven los
+demás. La pestaña de una ficha con la lista de otra
+tabla (las IPs de una máquina o de un segmento) usa lo elegido en esa lista. Lo mismo en todas las listas.
+
+La tabla solo pinta y lee lo que se ve: con pocas columnas, la página pide menos a la base de datos.
+
+En las máquinas, además de las de siempre, se pueden elegir **Nº de serie**, **Nº de inventario**, **IMEI**,
+**Fabricante** (el de su modelo), **Modelo**, **Sistema operativo / firmware** (con su versión: «FortiOS 7.4.11»),
+**MAC** (la primera, como en su ficha, y «+N» si tiene más: todas al dejar el ratón encima), **Memoria**, **Disco**,
+**Visto por última vez**, **Perfil de acceso** (su nombre), **Proveedor**, **Fecha de compra**, **Criticidad**,
+**Descripción**, **Origen del alta** y los campos personalizados marcados «Columna en la lista». Las que no tienen
+sentido en una lista no se ofrecen (el anfitrión en los equipos físicos, el modelo o la garantía en las virtuales, la
+fecha de baja si no salen las retiradas). Por defecto:
+
+- todas las máquinas: las de siempre y la MAC;
+- equipos físicos: también el modelo y el sistema operativo; máquinas virtuales: también el usuario admin y el
+  sistema operativo;
+- las categorías de **Comunicaciones y seguridad** (switches, routers, firewalls, wifi...): el modelo, el nº de serie,
+  el firmware y la MAC a la vista, junto a su IP, sin lo que no suele tener un equipo de red (responsable,
+  departamento, clúster, anfitrión, CPU, memoria) ni la sede (va delante de su ubicación) ni la categoría (es la de la
+  lista).
+
+Los demás filtros no cambian de lista ni sus columnas: en todas las máquinas, con el filtro Tipo en «Comunicaciones y
+seguridad», siguen las de todas las máquinas (y lo que elijas ahí vale para todas las máquinas).
+
+En los periféricos se pueden elegir también el modelo, su fabricante, el nº de inventario, el proveedor y la fecha de
+compra; en las IPs, la MAC vista sale por defecto.
 
 «Buscar» mira el nombre, la descripción, los números de serie y de inventario, los IMEI, el usuario admin, el sistema
 operativo (y su versión), el responsable, el modelo (y su part number), el fabricante del modelo, la categoría, el
@@ -65,8 +99,8 @@ Sus filtros:
   sede](#virtuales-clústeres-y-sede)). **Sede del usuario**: donde trabaja su responsable, aunque la máquina esté en
   otra.
 - **Sin responsable**, **Departamento** (con su ruta), **Sistema operativo**, **Proveedor**, **Criticidad**,
-  **Garantía** (caduca pronto, vencida, vigente o sin fecha), **Clúster**, **Etiquetas**, **Sin IP principal** y
-  **Ubicación**.
+  **Garantía** (caduca pronto, vencida, vigente o sin fecha), **Clúster**, **Etiquetas**, **Sin IP principal**,
+  **Fabricante** (el de su modelo: en el desplegable, los fabricantes que tienen algún modelo) y **Ubicación**.
 
 Desde otras fichas se llega a la lista con un filtro ya puesto, que sale arriba como una etiqueta con una X para
 quitarlo: las máquinas de una persona, de un grupo, de un proveedor, de un sistema operativo, de un perfil de acceso,

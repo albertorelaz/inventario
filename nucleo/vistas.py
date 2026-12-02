@@ -19,7 +19,7 @@ from django.views import generic
 from django_filters.views import FilterView
 from django_tables2 import SingleTableMixin
 
-from . import descargas, tarjetas
+from . import columnas, descargas, tarjetas
 from .ficha import campos_ficha, pestanas, permiso, relacionados, url_de
 from .historial import eventos, modelo_eventos
 
@@ -77,6 +77,27 @@ class Lista(Comun, SingleTableMixin, FilterView):
             return ['nucleo/inc/tabla.html']
         return [self.template_name]
 
+    def get(self, request, *args, **kwargs):
+        # «Exportar» → «Lo que ves» (?exportar=xlsx|csv): las columnas que se ven, con los filtros y el orden de ahora
+        if request.GET.get('exportar') in ('xlsx', 'csv'):
+            return self.exporta_lo_que_se_ve(request.GET['exportar'])
+        return super().get(request, *args, **kwargs)
+
+    def get_table_kwargs(self):
+        # las columnas que se ven: las de su lista o las que eligió la cuenta (nucleo/columnas.py)
+        return {**super().get_table_kwargs(),
+                **columnas.kwargs_de_tabla(self.request, self.get_table_class(), self.request.GET)}
+
+    def exporta_lo_que_se_ve(self, formato):
+        """Todas las filas de la lista (sin páginas), con las columnas que se ven y su texto, como en la página: no es
+        la plantilla de importación (eso es «Exportar» de siempre, Exportar) y no se vuelve a importar."""
+        from django_tables2 import RequestConfig
+        filtro = self.get_filterset(self.get_filterset_class())
+        self.object_list = filtro.qs if not filtro.is_bound or filtro.is_valid() else filtro.queryset.none()
+        tabla = self.get_table_class()(data=self.get_table_data(), **self.get_table_kwargs())
+        RequestConfig(self.request, paginate=False).configure(tabla)
+        return columnas.exporta(tabla, capfirst(self.model._meta.verbose_name_plural), formato)
+
     def clave_menu(self):
         # una lista filtrada por algo que tiene su sitio en el menú (las IPs de un segmento) marca ese sitio
         for filtro, modelo in getattr(self.filterset_class, 'MENU_DE', {}).items():
@@ -116,6 +137,10 @@ def contexto_de_lista(request, modelo, filterset_class, filtros, tabla, ocultos=
     # al pulsarlo, inventario.js le pone los filtros del formulario (htmx no lo repinta al filtrar) y estos, que fija
     # la pestaña de una ficha y no van en el formulario
     ctx['exportar_fijos'] = urlencode({k: filtros[k] for k in ocultos if filtros.get(k)})
+    # «Columnas» (nucleo/columnas.py) y «Exportar» → «Lo que ves», que va por la lista: con sus columnas
+    ctx['columnas'] = columnas.panel(request, tabla, filtros, ctx['exportar_fijos'])
+    if ctx['columnas']:
+        ctx['url_exportar_vistas'] = (ruta or request.path) + '?' + (copia.urlencode() + '&' if copia else '')
     # importar (quien puede dar de alta esta tabla): la plantilla de esta página, en Excel o CSV, y la subida con
     # ella elegida y con los filtros de la lista que fijan algo en sus filas (las MACs de una máquina)
     if puede_importar(u, modelo._meta.label):
@@ -222,7 +247,8 @@ class PestanaLista(Ficha):
         consulta = modelo.objects.select_related(*modelo.RELACIONADOS).prefetch_related(*modelo.PREFETCH)
         filtro = filtros_class(filtros, queryset=consulta, request=self.request)
         filtro.fijos = {self.filtro}
-        tabla = tabla_class(filtro.qs if filtro.is_valid() else consulta.none(), request=self.request)
+        tabla = tabla_class(filtro.qs if filtro.is_valid() else consulta.none(),
+                            **columnas.kwargs_de_tabla(self.request, tabla_class, filtros))
         RequestConfig(self.request, paginate={'per_page': self.por_pagina}).configure(tabla)
         ctx.update(contexto_de_lista(self.request, modelo, filtros_class, filtros, tabla, ocultos=(self.filtro,),
                                      ruta=url_de(modelo, 'lista')))

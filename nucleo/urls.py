@@ -9,7 +9,7 @@ from django.utils.html import format_html
 from maquinas.models import CategoriaMaquina
 from perifericos.models import TipoPeriferico
 
-from . import ajustes, primeros_pasos, vistas
+from . import ajustes, columnas, primeros_pasos, vistas
 from .ficha import es_web, permiso
 from .filtros import FiltroBase
 from .formularios import FormularioBase
@@ -194,6 +194,8 @@ urlpatterns = [
     path('cambios/notas/', vistas.registro_notas, name='registro_notas'),
     path('comprobacion/', vistas.comprobacion, name='comprobacion'),
     path('notas/nueva/', vistas.nota_nueva, name='nota_nueva'),
+    # «Columnas» de una lista: lo que elige la cuenta que ha entrado (solo POST)
+    path('columnas/', columnas.guardar, name='columnas'),
     path('ajustes/', ajustes.ajustes, name='ajustes'),
     path('ajustes/logo/', ajustes.logo, name='logo'),
     path('ajustes/configuracion/', ajustes.descargar_configuracion, name='descargar_configuracion'),

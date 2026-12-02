@@ -131,6 +131,10 @@ class MaquinaFiltro(FiltroBase):
     # del catálogo (también el «Relacionado» de la ficha de un sistema operativo)
     sistema_operativo = df.ModelChoiceFilter(label='Sistema operativo', empty_label='Todos',
                                              queryset=SistemaOperativo.objects.order_by('nombre'))
+    # el de su modelo (en el desplegable, los fabricantes que tienen algún modelo)
+    fabricante = df.ModelChoiceFilter(field_name='modelo__fabricante', label='Fabricante', empty_label='Todos',
+                                      queryset=Fabricante.objects.filter(
+                                          Exists(Modelo.objects.filter(fabricante=OuterRef('pk')))))
     host = oculto('host', 'Alojada en')
     modelo = oculto('modelo', 'Modelo')
     # la pestaña Máquinas y el «Relacionado» de la ficha de una persona y de un grupo de personas
@@ -148,7 +152,7 @@ class MaquinaFiltro(FiltroBase):
         # los visibles en su orden; detrás, los ocultos
         fields = ['q', 'tipo_categoria', 'tipo', 'estado', 'categoria', 'sede', 'sede_responsable', 'sin_responsable',
                   'departamento', 'sistema_operativo', 'proveedor', 'criticidad', 'garantia', 'cluster', 'etiquetas',
-                  'sin_ip', 'ubicacion', 'host', 'modelo', 'responsable', 'software', 'perfil_de_acceso',
+                  'sin_ip', 'fabricante', 'ubicacion', 'host', 'modelo', 'responsable', 'software', 'perfil_de_acceso',
                   'categoria_nombre']
 
     def __init__(self, data=None, *args, **kwargs):

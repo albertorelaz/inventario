@@ -37,11 +37,31 @@ class PerifericoTabla(TablaBase):
     ubicacion = tables.Column(linkify=True)
     ultima_verificacion = tables.Column(verbose_name='Última verificación', empty_values=())
     fin_garantia = tables.Column(verbose_name='Garantía')
+    # el modelo y su fabricante, del catálogo (los lee RELACIONADOS)
+    modelo = tables.Column(linkify=True, order_by=('modelo__fabricante__nombre', 'modelo__nombre'))
+    fabricante = tables.Column(accessor='modelo__fabricante', linkify=True, verbose_name='Fabricante',
+                               order_by=('modelo__fabricante__nombre',))
+    proveedor = tables.Column(linkify=True)
+    fecha_compra = tables.Column(verbose_name='Fecha de compra')
+
+    # «Columnas» (nucleo/columnas.py): las que no salen si no se marcan
+    OPCIONALES = ('modelo', 'fabricante', 'num_inventario', 'proveedor', 'fecha_compra')
 
     class Meta(TablaBase.Meta):
         model = Periferico
-        fields = ('periferico', 'estado', 'responsable', 'departamento', 'conectado_a', 'num_serie', 'ubicacion',
-                  'ultima_verificacion', 'fin_garantia')
+        fields = ('periferico', 'estado', 'responsable', 'departamento', 'conectado_a', 'fabricante', 'modelo',
+                  'num_serie', 'num_inventario', 'ubicacion', 'ultima_verificacion', 'proveedor', 'fecha_compra',
+                  'fin_garantia')
+
+    @classmethod
+    def no_aplican(cls, datos):
+        """Con un tipo elegido, las columnas de los campos personalizados de los demás tipos."""
+        from nucleo.peticion import campos_personalizados
+        tipo = datos.get('tipo', '')
+        if not tipo.isdigit():
+            return ()
+        return [c.nombre_campo for c in campos_personalizados(Periferico._meta.label)
+                if c.en_lista and c.tipo_periferico_id and c.tipo_periferico_id != int(tipo)]
 
     def render_periferico(self, record):
         return format_html('{}{}', iconos.de(record, 'me-2'), record)
@@ -60,7 +80,21 @@ class PerifericoTabla(TablaBase):
                                'Sin verificar en más de 1 año', f'{value:%d/%m/%Y}')
         return f'{value:%d/%m/%Y}'
 
+    def value_ultima_verificacion(self, value):
+        """Al exportar lo que se ve, la fecha (sin «hace más de 1 año»), o «Nunca»."""
+        return value if value is not None else 'Nunca'
+
+    def render_fecha_compra(self, value):
+        return f'{value:%d/%m/%Y}'
+
+    def value_fecha_compra(self, value):
+        return value
+
     def render_fin_garantia(self, value):
         if value < timezone.localdate():
             return format_html('<span class="text-secondary" title="Fuera de garantía">{} · vencida</span>', f'{value:%d/%m/%Y}')
         return f'{value:%d/%m/%Y}'
+
+    def value_fin_garantia(self, value):
+        """Al exportar lo que se ve, la fecha (sin «vencida»)."""
+        return value
