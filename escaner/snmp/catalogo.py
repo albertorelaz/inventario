@@ -12,9 +12,11 @@ aplica.datos_de_la_maquina, para enlazar la máquina con lo dado de alta en vez 
     busca entre los suyos); si son varios, no se sabe cuál es: no se da de alta ni el fabricante ni su modelo, y se dice
     (dudas);
   - el sistema operativo de una versión exacta, con la misma versión escrita de otra forma (de_la_version: «FortiOS
-    v7.4.11», «FortiOS 7.4.11 build2878», «Fortinet FortiOS 7.4.11», «PANOS 10.2.4»); el de una rama, con la misma
-    rama escrita de otra forma (de_la_rama: «FortiOS v7.2», «FortiOS 7.2.x», «PANOS 10.2», «Palo Alto PAN-OS 10.2»).
-    Si hay varios, el más antiguo.
+    v7.4.11», «FortiOS 7.4.11 build2878», «FortiOS 7.4.11 GA», «Fortinet FortiOS 7.4.11», «Fortinet 7.4.11»,
+    «FortiGate 7.4.11», «PANOS 10.2.4», «PAN-OS 10.2.4 Hotfix 3»); el de una rama, con la misma rama escrita de otra
+    forma (de_la_rama: «FortiOS v7.2», «FortiOS 7.2.x», «FortiOS 7.0 LTS», «PANOS 10.2», «Palo Alto PAN-OS 10.2»).
+    Si hay varios, el más antiguo. Antes que ninguno, el que ya tiene la máquina, si es esa versión (Altas.el_que_tiene:
+    también con otro nombre que la lleva, «Cortafuegos 7.4.11 (sede)»).
 - Solo con lo que tiene la forma de lo que es (fabricantes.version_exacta, sistema_nuevo, modelo_nuevo y
   fabricante_nuevo): nunca con lo vacío, «Unknown», «To be filled by O.E.M.», solo cifras, el nombre del equipo o su nº
   de serie.
@@ -24,9 +26,11 @@ aplica.datos_de_la_maquina, para enlazar la máquina con lo dado de alta en vez 
   máquina nunca se enlaza con su rama ni con otro por el que empiece lo leído (el «FortiOS 7.4» del catálogo), solo con
   esa versión escrita como sea (de_la_version, por su nombre o sus textos; uno que se llama como una rama no vale,
   aunque lleve la versión en sus textos). Si no está, se da de alta con su versión, familia Firmware, su fabricante y,
-  si su rama («FortiOS 7.4») está en el catálogo, el fin de soporte de la rama (y su fabricante, si lo tiene). Una
-  lectura con otra versión, también de la misma rama, enlaza la máquina con la suya. Si lo leído no dice la versión
-  entera (solo «7.4»), como antes: uno por rama («FortiOS 7.4», con su versión «7.4»).
+  si su rama («FortiOS 7.4») está en el catálogo, el fin de soporte de la rama (si está escrita de varias formas, el de
+  la más antigua que lo tiene) y su fabricante, si lo tiene. Una lectura con otra versión, también de la misma rama,
+  enlaza la máquina con la suya. Si lo leído no dice la versión entera (solo «7.4»), o la dice con algo pegado que no
+  se reconoce («10.2.4-h3.1»: fabricantes.version_sin_reconocer), como antes: uno por rama («FortiOS 7.4», con su
+  versión «7.4»), nunca el de otra versión.
 - El modelo, con el fabricante que casa con lo leído o, si no casa ninguno, el dado de alta (el fabricante solo se da
   de alta para el modelo o el sistema operativo que lo necesita, nunca suelto).
 - Cada alta sale en su historial firmada como la lectura («SNMP» o «API»), con el motivo «Creado por la lectura de
@@ -56,22 +60,35 @@ def _el_mas_antiguo(objetos):
     return min(objetos.values(), key=lambda o: (o.pk is None, o.pk or 0)) if objetos else None
 
 
+def _textos(objeto):
+    from maquinas.catalogo import textos_de
+    return (objeto.nombre, *textos_de(objeto))
+
+
 def de_la_version(catalogo, suyo, version):
     """El SistemaOperativo del catálogo (maquinas.catalogo.Sistemas) que es esa versión exacta («7.4.11», «10.2.4-h3»)
     de ese sistema («FortiOS», «PAN-OS») escrita como sea, por su nombre o por uno de sus textos
-    (fabricantes.version_del_nombre: «FortiOS v7.4.11», «FortiOS 7.4.11 build2878», «PANOS 10.2.4»): el más antiguo.
-    Nunca uno que se llama como una rama («FortiOS 7.4»), aunque lleve la versión en sus textos: la máquina va con su
-    versión, no con su rama. None si no hay ninguno."""
-    return _el_mas_antiguo(o for texto, o in catalogo.exactos.items()
-                           if F.version_del_nombre(texto, suyo) == version
+    (fabricantes.version_del_nombre: «FortiOS v7.4.11», «FortiOS 7.4.11 build2878», «FortiOS 7.4.11 GA», «Fortinet
+    7.4.11», «PANOS 10.2.4», «Palo Alto Networks 10.2.4-h3»): el más antiguo. Nunca uno que se llama como una rama
+    («FortiOS 7.4»), aunque lleve la versión en sus textos: la máquina va con su versión, no con su rama. Se miran
+    todos los del catálogo (Sistemas.objetos), también uno cuyo nombre es un texto de otro más antiguo (el «FortiOS
+    7.4.11» dado de alta cuando la rama lleva ese texto). None si no hay ninguno."""
+    return _el_mas_antiguo(o for o in catalogo.objetos
+                           if any(F.version_del_nombre(t, suyo) == version for t in _textos(o))
                            and F.rama_del_nombre(o.nombre, suyo) is None)
 
 
+def ramas(catalogo, suyo, rama):
+    """Los SistemaOperativo del catálogo que son esa rama («7.4») de ese sistema escrita como sea, por su nombre o por
+    uno de sus textos (fabricantes.rama_del_nombre: «FortiOS 7.4», «FortiOS v7.4», «FortiOS 7.4.x», «FortiOS 7.0 LTS»,
+    «PANOS 10.2»), del más antiguo al más nuevo."""
+    return sorted((o for o in catalogo.objetos if any(F.rama_del_nombre(t, suyo) == rama for t in _textos(o))),
+                  key=lambda o: (o.pk is None, o.pk or 0))
+
+
 def de_la_rama(catalogo, suyo, rama):
-    """El SistemaOperativo del catálogo que es esa rama («7.4») de ese sistema escrita como sea, por su nombre o por uno
-    de sus textos (fabricantes.rama_del_nombre: «FortiOS 7.4», «FortiOS v7.4», «FortiOS 7.4.x», «PANOS 10.2»): el
-    más antiguo. None si no hay ninguno."""
-    return _el_mas_antiguo(o for texto, o in catalogo.exactos.items() if F.rama_del_nombre(texto, suyo) == rama)
+    """El SistemaOperativo del catálogo que es esa rama (ramas()): el más antiguo. None si no hay ninguno."""
+    return next(iter(ramas(catalogo, suyo, rama)), None)
 
 
 def del_mismo_codigo(sistema, modelos):
@@ -195,20 +212,40 @@ class Altas:
             catalogo.anade(so)
         return so
 
+    def el_que_tiene(self, catalogo, suyo, version):
+        """El sistema operativo que ya tiene la máquina, si es esa versión escrita como sea, también de una forma que
+        de_la_version no reconoce: no es una rama, lleva la versión con sus números enteros en su nombre o en sus
+        textos (fabricantes.lleva_la_version: «FortiOS 7.4.11», «Cortafuegos 7.4.11 (sede)») y no es la de otro sistema
+        («FortiWeb 7.4.11» para un FortiGate). Lo eligió quien lo puso (o una lectura de antes): se queda, aunque haya
+        otro de la misma versión. None si no."""
+        pk = getattr(self.maquina, 'sistema_operativo_id', None)
+        actual = next((o for o in catalogo.objetos if pk is not None and o.pk == pk), None)
+        if actual is None or F.rama_del_nombre(actual.nombre, suyo) is not None:
+            return None
+        otros = {f.sistema for f in F.FAMILIAS if f.sistema} - {suyo}
+        textos = _textos(actual)
+        if any(F.version_del_nombre(t, otro, otros=False) or F.rama_del_nombre(t, otro, otros=False)
+               for t in textos for otro in otros):
+            return None
+        return actual if any(F.lleva_la_version(t, version) for t in textos) else None
+
     def _de_la_version(self, sistema, nombre, version, rama):
-        """El SistemaOperativo de esa versión exacta («FortiOS 7.4.11», '7.4.11', '7.4'): el del catálogo que es esa
-        versión escrita como sea (de_la_version) o, si no hay ninguno, el dado de alta con su versión, familia Firmware
-        y, de su rama del catálogo (de_la_rama: «FortiOS 7.4»), si está, su fin de soporte y su fabricante (si no lo
-        tiene, el de lo leído, como siempre)."""
+        """El SistemaOperativo de esa versión exacta («FortiOS 7.4.11», '7.4.11', '7.4'): el que ya tiene la máquina si
+        es esa versión (el_que_tiene), el del catálogo que es esa versión escrita como sea (de_la_version) o, si no hay
+        ninguno, el dado de alta con su versión, familia Firmware y, de su rama del catálogo (ramas: «FortiOS 7.4»), si
+        está, su fin de soporte (el de la más antigua que lo tiene) y su fabricante (si no lo tiene, el de lo leído,
+        como siempre)."""
         from maquinas.models import SistemaOperativo
         catalogo = self.catalogos.sistemas()
         suyo = F.familia_del_sistema(sistema).sistema
-        encontrado = de_la_version(catalogo, suyo, version)
+        encontrado = self.el_que_tiene(catalogo, suyo, version) or de_la_version(catalogo, suyo, version)
         if encontrado is not None:
             return encontrado
-        la_rama = de_la_rama(catalogo, suyo, rama)
-        if la_rama is not None and la_rama.fabricante_id:
-            fabricante = la_rama.fabricante
+        de_su_rama = ramas(catalogo, suyo, rama)
+        la_rama = next((r for r in de_su_rama if r.fin_soporte), de_su_rama[0] if de_su_rama else None)
+        con_fabricante = next((r for r in [la_rama, *de_su_rama] if r is not None and r.fabricante_id), None)
+        if con_fabricante is not None:
+            fabricante = con_fabricante.fabricante
         else:
             fabricante = self.fabricante(F.fabricante_nuevo(sistema))
         fin = la_rama.fin_soporte if la_rama is not None else None

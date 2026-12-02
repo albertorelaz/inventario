@@ -230,19 +230,29 @@ def sistema_de(sistema, catalogos, altas=None):
       esa versión, escrita como sea («FortiOS v7.4.11», «PANOS 10.2.4»: catalogo.de_la_version) o, con altas
       (catalogo.Altas), dado de alta («FortiOS 7.4.11», con el fin de soporte de su rama); nunca el de su rama
       («FortiOS 7.4») ni otro por el que empiece lo leído: lo que quiere el catálogo es la versión que lleva cada uno;
+    - de los de fabricantes.py con una versión entera con algo pegado que no se reconoce («10.2.4-h3.1»:
+      fabricantes.version_sin_reconocer), el de su rama, escrita como sea o, con altas, dada de alta; nunca el de otra
+      versión por la que empiece lo leído («PAN-OS 10.2.4», que es otra versión);
     - de los demás, el que casa con sysDescr o, si no, con la versión (sola, detrás del fabricante o, en los de
       fabricantes.py que no dicen su versión entera, detrás del nombre de su sistema: «FortiOS 7.2»). Si no casa con
       ninguno, con altas, el de su rama dado de alta («FortiOS 7.2»), si lo leído dice cuál es.
     Si no, None."""
     from maquinas.catalogo import sistema_operativo
 
-    from .catalogo import de_la_version
-    from .fabricantes import familia_del_sistema, textos_del_sistema, version_exacta
+    from .catalogo import de_la_rama, de_la_version
+    from .fabricantes import (familia_del_sistema, sistema_nuevo, textos_del_sistema, version_exacta,
+                              version_sin_reconocer)
     exacta = version_exacta(sistema)
     if exacta is not None:
         if altas is not None:
             return altas.sistema(sistema)
         return de_la_version(catalogos.sistemas(), familia_del_sistema(sistema).sistema, exacta[1])
+    if version_sin_reconocer(sistema):
+        if altas is not None:
+            return altas.sistema(sistema)
+        nombre, rama = sistema_nuevo(sistema)
+        return (catalogos.sistemas().busca(nombre, exacto=True)
+                or de_la_rama(catalogos.sistemas(), familia_del_sistema(sistema).sistema, rama))
     version = (sistema.version or '').strip()
     textos = [sistema.descripcion, version, f'{sistema.fabricante} {version}' if version else '',
               *textos_del_sistema(sistema)]

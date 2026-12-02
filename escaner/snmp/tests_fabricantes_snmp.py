@@ -408,10 +408,15 @@ class FormaDeLoNuevo(SimpleTestCase):
                  ('PanOS 10.2', 'PAN-OS', '10.2'), ('PANOS 10.2', 'PAN-OS', '10.2'), ('PAN OS 10.2', 'PAN-OS', '10.2'),
                  ('PAN-OS 10.2.x', 'PAN-OS', '10.2'), ('Palo Alto PAN-OS 10.2', 'PAN-OS', '10.2'),
                  ('FortiWeb 7.0', 'FortiWeb', '7.0'),
+                 # con su etiqueta, o por la línea o el fabricante (solo el sistema principal de Fortinet)
+                 ('FortiOS 7.0 LTS', 'FortiOS', '7.0'), ('FortiOS 7.4 (rama)', 'FortiOS', '7.4'),
+                 ('FortiOS 7.4 Mature', 'FortiOS', '7.4'), ('FortiOS 7.4.x LTS', 'FortiOS', '7.4'),
+                 ('FortiGate 7.4', 'FortiOS', '7.4'), ('Fortinet 7.4', 'FortiOS', '7.4'),
+                 ('Palo Alto Networks 10.2', 'PAN-OS', '10.2'), ('Fortinet 7.4', 'FortiWeb', None),
                  # una versión exacta, sin la menor, de otro sistema o con algo más: no es la rama
                  ('FortiOS 7.2.5', 'FortiOS', None), ('FortiOS 7', 'FortiOS', None), ('FortiWeb 7.2', 'FortiOS', None),
                  ('FortiOS 7.2 antiguo', 'FortiOS', None), ('MyFortiOS 7.2', 'FortiOS', None),
-                 ('Windows 10.2', 'PAN-OS', None)]
+                 ('Windows 10.2', 'PAN-OS', None), ('FortiOS 7.4 LTS antiguo', 'FortiOS', None)]
         for texto, suyo, rama in casos:
             with self.subTest(texto=texto):
                 self.assertEqual(F.rama_del_nombre(texto, suyo), rama)
@@ -440,10 +445,39 @@ class FormaDeLoNuevo(SimpleTestCase):
             (L.Sistema(objeto=FORTIGATE_200F, version=''), None),
             (L.Sistema(objeto='1.3.6.1.4.1.9.1.1208', fabricante='Cisco', version='15.2.7'), None),
             (L.Sistema(fabricante='Fortinet', version='7.4.11'), None),
+            # con algo pegado que no se reconoce: ninguna, tampoco la de sin el hotfix
+            (L.Sistema(objeto=PALO_ALTO, version='10.2.4-h3.xfr'), None),
+            (L.Sistema(objeto=PALO_ALTO, version='10.2.4-h3.1'), None),
+            (L.Sistema(objeto=PALO_ALTO, version='10.2.9-h1.sa'), None),
+            (L.Sistema(objeto=PALO_ALTO, version='11.1.0-b1'), None),
         ]
         for leido, exacta in casos:
             with self.subTest(objeto=leido.objeto, version=leido.version):
                 self.assertEqual(F.version_exacta(leido), exacta)
+
+    def test_la_version_sin_reconocer(self):
+        """Una versión entera con algo pegado que no se reconoce: se sabe su rama, no su versión (la máquina va con su
+        rama, nunca con la de sin el hotfix)."""
+        for version, sin_reconocer in (('10.2.4-h3.1', True), ('11.1.0-b1', True), ('7.4.11.2', True),
+                                       ('10.2.4-h3', False), ('10.2.4', False), ('10.2', False), ('', False),
+                                       ('0.0.0-x', False)):
+            with self.subTest(version=version):
+                self.assertEqual(F.version_sin_reconocer(L.Sistema(objeto=PALO_ALTO, version=version)),
+                                 sin_reconocer)
+        self.assertFalse(F.version_sin_reconocer(L.Sistema(objeto='1.3.6.1.4.1.9.1.1208', version='15.2.7-x')))
+
+    def test_lleva_la_version(self):
+        """Un nombre del catálogo con la versión, diga lo que diga alrededor, con sus números enteros."""
+        casos = [('Cortafuegos 7.4.11 (sede)', '7.4.11', True), ('FortiOS 7.4.11 build2878', '7.4.11', True),
+                 ('v7.4.11', '7.4.11', True), ('PAN-OS 10.2.4 Hotfix 3', '10.2.4-h3', True),
+                 ('PAN-OS 10.2.4-h3', '10.2.4-h3', True),
+                 ('FortiOS 7.4.1', '7.4.12', False), ('FortiOS 7.4.12', '7.4.1', False),
+                 ('FortiOS 17.4.11', '7.4.11', False), ('PAN-OS 10.2.4-h3', '10.2.4', False),
+                 ('PAN-OS 10.2.4', '10.2.4-h3', False), ('PAN-OS 10.2.4-h31', '10.2.4-h3', False),
+                 ('Firmware 7.4.11.2', '7.4.11', False), ('FortiOS 7.4', '7.4.11', False), ('', '7.4.11', False)]
+        for texto, version, lleva in casos:
+            with self.subTest(texto=texto, version=version):
+                self.assertEqual(F.lleva_la_version(texto, version), lleva)
 
     def test_la_version_de_un_nombre_del_catalogo(self):
         """El sistema operativo del catálogo de la misma versión, escrito de otra forma (version_del_nombre): para
@@ -456,10 +490,23 @@ class FormaDeLoNuevo(SimpleTestCase):
                  ('PANOS 10.2.4', 'PAN-OS', '10.2.4'), ('PAN-OS 10.2.4-h3', 'PAN-OS', '10.2.4-h3'),
                  ('PAN-OS 10.2.4 H3', 'PAN-OS', '10.2.4-h3'), ('Palo Alto PAN-OS 10.2.4h3', 'PAN-OS', '10.2.4-h3'),
                  ('FortiWeb 7.0.2', 'FortiWeb', '7.0.2'),
+                 # con su build o su etiqueta, como las escribe quien las da de alta a mano
+                 ('FortiOS 7.4.11 GA', 'FortiOS', '7.4.11'), ('FortiOS 7.4.11 (GA)', 'FortiOS', '7.4.11'),
+                 ('FortiOS v7.4.11 build2878 (GA.M)', 'FortiOS', '7.4.11'),
+                 ('FortiOS v7.4.11,build2878,250101 (GA.M)', 'FortiOS', '7.4.11'),
+                 ('FortiOS 7.4.11 b2878', 'FortiOS', '7.4.11'), ('FortiOS 7.4.11 Mature', 'FortiOS', '7.4.11'),
+                 ('PAN-OS 10.2.4 Hotfix 3', 'PAN-OS', '10.2.4-h3'),
+                 ('PAN-OS 10.2.4-h3 (hotfix)', 'PAN-OS', '10.2.4-h3'),
+                 # por la línea o por el fabricante solo, como casaban antes («fabricante versión»)
+                 ('FortiGate 7.4.11', 'FortiOS', '7.4.11'), ('FortiGate v7.4.11', 'FortiOS', '7.4.11'),
+                 ('Fortinet 7.4.11', 'FortiOS', '7.4.11'), ('Palo Alto Networks 10.2.4-h3', 'PAN-OS', '10.2.4-h3'),
+                 ('Palo Alto 10.2.4', 'PAN-OS', '10.2.4'),
                  # la rama, de otro sistema o con algo más: no es una versión exacta
                  ('FortiOS 7.4', 'FortiOS', None), ('FortiOS 7.4.x', 'FortiOS', None),
                  ('FortiOS 7.4.11 antiguo', 'FortiOS', None), ('MyFortiOS 7.4.11', 'FortiOS', None),
-                 ('FortiWeb 7.4.11', 'FortiOS', None), ('FortiOS 7.4.11.2', 'FortiOS', None)]
+                 ('FortiWeb 7.4.11', 'FortiOS', None), ('FortiOS 7.4.11.2', 'FortiOS', None),
+                 ('Fortinet 7.4.11', 'FortiWeb', None), ('Fortinet FortiWeb 7.4.11', 'FortiOS', None),
+                 ('PAN-OS 10.2.4 (hotfix)', 'PAN-OS', None), ('Palo Alto Networks 10.2.4-h3', 'FortiOS', None)]
         for texto, suyo, version in casos:
             with self.subTest(texto=texto):
                 self.assertEqual(F.version_del_nombre(texto, suyo), version)
@@ -755,6 +802,111 @@ class AltasEnLosCatalogos(TestCase):
         self.assertEqual(Maquina.objects.get(pk=self.otro.pk).sistema_operativo, hotfix)
         self.assertEqual(SistemaOperativo.objects.count(), 3)
 
+    def test_los_nombres_de_antes_y_con_su_etiqueta(self):
+        """Lo escrito a mano con el fabricante o la línea («Fortinet 7.4.11», «Palo Alto Networks 10.2.4-h3», que
+        casaban por «fabricante versión») o con la etiqueta de la versión («FortiOS 7.4.11 GA», «PAN-OS 10.2.4 Hotfix
+        3»...) es esa versión: la máquina se queda con él, otra que no lo tiene va con él y no se da de alta otro sin
+        su fin de soporte."""
+        import datetime
+        fin = datetime.date(2028, 3, 31)
+        casos = [('Fortinet 7.4.11', 'fortinet'), ('FortiOS 7.4.11 GA', 'fortinet'),
+                 ('FortiOS 7.4.11 (GA)', 'fortinet'),
+                 ('FortiOS v7.4.11 build2878 (GA.M)', 'fortinet'), ('FortiOS 7.4.11 b2878', 'fortinet'),
+                 ('FortiOS 7.4.11 Mature', 'fortinet'), ('FortiGate 7.4.11', 'fortinet'),
+                 ('FortiGate v7.4.11', 'fortinet'), ('Palo Alto Networks 10.2.4-h3', 'palo'),
+                 ('PAN-OS 10.2.4 Hotfix 3', 'palo'), ('PAN-OS 10.2.4-h3 (hotfix)', 'palo')]
+        for nombre, de_quien in casos:
+            with self.subTest(nombre=nombre):
+                Maquina.objects.filter(pk__in=[self.fw.pk, self.otro.pk]).update(sistema_operativo=None)
+                SistemaOperativo.objects.all().delete()
+                suyo = SistemaOperativo.objects.create(nombre=nombre, familia='firmware', fin_soporte=fin)
+                Maquina.objects.filter(pk=self.fw.pk).update(sistema_operativo=suyo)
+                for maquina, serie in ((self.fw, SERIE), (self.otro, b'FG200FTK00000002')):
+                    if de_quien == 'palo':
+                        self.palo_alto('10.2.4-h3', maquina=maquina)
+                    else:
+                        self.aplica(self.version(b'v7.4.11,build2878,250101 (GA.M)', serie=serie), maquina=maquina)
+                    self.assertEqual(Maquina.objects.get(pk=maquina.pk).sistema_operativo, suyo)
+                self.assertEqual(SistemaOperativo.objects.count(), 1)
+
+    def test_el_que_ya_tiene_la_maquina(self):
+        """El que tiene la máquina, escrito como sea, si lleva la versión leída con sus números enteros («Cortafuegos
+        7.4.11 (sede)»): se queda. Otra máquina sin él va con la versión dada de alta; una rama, otra versión u otro
+        sistema no se quedan."""
+        a_mano = SistemaOperativo.objects.create(nombre='Cortafuegos 7.4.11 (sede)', familia='firmware')
+        Maquina.objects.filter(pk=self.fw.pk).update(sistema_operativo=a_mano)
+        leido = b'v7.4.11,build2878,250101 (GA.M)'
+        resumen = self.aplica(self.version(leido))
+        self.assertEqual((Maquina.objects.get(pk=self.fw.pk).sistema_operativo, resumen.altas.count('sistema')),
+                         (a_mano, 0))
+        self.aplica(self.version(leido, serie=b'FG200FTK00000002'), maquina=self.otro)
+        exacta = SistemaOperativo.objects.get(nombre='FortiOS 7.4.11')
+        self.assertEqual(Maquina.objects.get(pk=self.otro.pk).sistema_operativo, exacta)
+        # con la de la versión dada de alta, la máquina sigue con el suyo (no va y viene entre los dos)
+        self.aplica(self.version(leido))
+        self.assertEqual(Maquina.objects.get(pk=self.fw.pk).sistema_operativo, a_mano)
+        # otra versión la cambia
+        self.aplica(self.version(b'v7.4.12,build2900,250301 (GA.M)'))
+        self.assertEqual(Maquina.objects.get(pk=self.fw.pk).sistema_operativo.nombre, 'FortiOS 7.4.12')
+        # una rama, otra versión con un número más u otro sistema, no
+        for nombre in ('Cortafuegos 7.4', 'Cortafuegos 7.4.110', 'FortiWeb 7.4.11', 'Firmware 7.4.11.2'):
+            with self.subTest(nombre=nombre):
+                otro = SistemaOperativo.objects.create(nombre=nombre, familia='firmware')
+                Maquina.objects.filter(pk=self.fw.pk).update(sistema_operativo=otro)
+                self.aplica(self.version(leido))
+                self.assertEqual(Maquina.objects.get(pk=self.fw.pk).sistema_operativo, exacta)
+
+    def test_el_fin_de_soporte_de_la_rama_escrita_de_otra_forma(self):
+        """La rama con su etiqueta («FortiOS 7.0 LTS») también da su fin de soporte; con varias de la misma rama, el de
+        la más antigua que lo tiene."""
+        import datetime
+        SistemaOperativo.objects.create(nombre='FortiOS 7.0 LTS', familia='firmware',
+                                        fin_soporte=datetime.date(2026, 3, 30))
+        resumen = self.aplica(self.version(b'v7.0.17,build0682,250101 (GA.M)'))
+        self.assertEqual(SistemaOperativo.objects.get(nombre='FortiOS 7.0.17').fin_soporte, datetime.date(2026, 3, 30))
+        self.assertIn('«FortiOS 7.0.17» (con el fin de soporte de «FortiOS 7.0 LTS», 30/03/2026)', resumen.texto())
+        SistemaOperativo.objects.create(nombre='FortiOS 7.4', familia='firmware')
+        SistemaOperativo.objects.create(nombre='FortiOS 7.4.x', familia='firmware',
+                                        fin_soporte=datetime.date(2028, 3, 31))
+        resumen = self.aplica(self.version(b'v7.4.11,build2878,250101 (GA.M)'))
+        self.assertEqual(SistemaOperativo.objects.get(nombre='FortiOS 7.4.11').fin_soporte, datetime.date(2028, 3, 31))
+        self.assertIn('(con el fin de soporte de «FortiOS 7.4.x», 31/03/2028)', resumen.texto())
+
+    def test_con_algo_pegado_su_rama_nunca_otra_version(self):
+        """Una versión con algo pegado que no se reconoce («10.2.4-h3.1»): la máquina va con su rama, nunca con la
+        10.2.4 (otra versión) por la que empieza lo leído."""
+        sin_hotfix = SistemaOperativo.objects.create(nombre='PAN-OS 10.2.4', familia='firmware')
+        Maquina.objects.filter(pk=self.otro.pk).update(sistema_operativo=sin_hotfix)
+        rama = SistemaOperativo.objects.create(nombre='Palo Alto PAN-OS 10.2', familia='firmware')
+        self.palo_alto('10.2.4-h3.1')
+        self.assertEqual(Maquina.objects.get(pk=self.fw.pk).sistema_operativo, rama)
+        Maquina.objects.filter(pk=self.fw.pk).update(sistema_operativo=None)
+        rama.delete()
+        self.palo_alto('10.2.4-h3.1', maquina=self.otro)
+        nueva = Maquina.objects.get(pk=self.otro.pk).sistema_operativo
+        self.assertEqual((nueva.nombre, nueva.version), ('PAN-OS 10.2', '10.2'))
+
+    def test_la_version_con_el_nombre_en_los_textos_de_la_rama_no_se_intenta_dar_de_alta_otra_vez(self):
+        """La rama con la versión en sus textos («FortiOS 7.4» con «FortiOS 7.4.11»): la versión dada de alta se
+        encuentra después, en la misma ronda y en la siguiente, sin intentar darla de alta otra vez."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from .aplica import Catalogos
+        SistemaOperativo.objects.create(nombre='FortiOS 7.4', familia='firmware', textos='FortiOS 7.4.11')
+        leido = b'v7.4.11,build2878,250101 (GA.M)'
+        catalogos = Catalogos()
+        self.aplica(self.version(leido), catalogos=catalogos)
+        exacta = SistemaOperativo.objects.get(nombre='FortiOS 7.4.11')
+        for catalogos in (catalogos, Catalogos()):
+            with CaptureQueriesContext(connection) as consultas:
+                self.aplica(self.version(leido, serie=b'FG200FTK00000002'), maquina=self.otro, catalogos=catalogos)
+            self.assertFalse([q for q in consultas.captured_queries
+                              if 'INSERT INTO "maquinas_sistemaoperativo"' in q['sql']])
+            self.assertEqual(Maquina.objects.get(pk=self.otro.pk).sistema_operativo, exacta)
+            Maquina.objects.filter(pk=self.otro.pk).update(sistema_operativo=None)
+        self.assertEqual(SistemaOperativo.objects.count(), 2)
+
     def test_sin_la_version_entera_su_rama(self):
         """Si lo leído no dice la versión de mantenimiento (solo «7.2»), como antes: su rama, la del catálogo escrita
         como sea («FortiOS 7.2.x», el más antiguo) o, si no hay, dada de alta («FortiOS 7.2»)."""
@@ -855,14 +1007,50 @@ class ElCodigoDelModelo(SimpleTestCase):
         self.assertEqual((codigo.casa('FortiWiFi-61F'), codigo.casa('FortiGate 61F'), codigo.casa('61F')),
                          (True, False, True))
 
+    def test_otro_producto_de_fortinet_no(self):
+        """El mismo código en otro producto de Fortinet (FortiAnalyzer, FortiManager, FortiSwitch, FortiAP...), por su
+        nombre o por el principio de su código (FAZ-, FMG-...), no es el modelo de un FortiGate; el fabricante, su
+        sistema y sus servicios en el nombre, sí."""
+        codigo = F.codigo_del_modelo(L.Sistema(objeto=FORTIGATE_200F, modelo='FortiGate 200F'))
+        for texto in ('FortiAnalyzer 200F', 'FAZ-200F', 'FortiManager 200F', 'FMG-200F', 'FortiMail 200F',
+                      'FortiADC 200F', 'FortiAuthenticator 200F', 'FortiProxy 200F', 'FortiSwitch 200F', 'FS-200F',
+                      'FortiNAC 200F', 'Forti Analyzer 200F', 'FortiSandbox 200F (FSA-200F)'):
+            with self.subTest(texto=texto):
+                self.assertFalse(codigo.casa(texto))
+        for texto in ('200F', 'Fortinet FortiGate 200F', 'FortiGate-200F (FG-200F)', 'Cortafuegos 200F',
+                      'FortiGate-200F Hardware plus FortiCare and FortiGuard UTP bundle', 'FortiGate 200F FortiOS'):
+            with self.subTest(texto=texto):
+                self.assertTrue(codigo.casa(texto))
+        codigo = F.codigo_del_modelo(L.Sistema(objeto=FORTIGATE_200F, modelo='FortiGate 40F'))
+        self.assertEqual([codigo.casa(t) for t in ('FortiAP 40F', 'FAP-40F', 'FortiExtender 40F', 'FEX-40F')],
+                         [False] * 4)
+
+    def test_los_anadidos_escritos_de_otra_forma(self):
+        """«3G/4G» separado y «DSLJ» también son parte del código: otro modelo."""
+        codigo = F.codigo_del_modelo(L.Sistema(objeto=FORTIGATE_200F, modelo='FortiGate 40F'))
+        self.assertEqual((codigo.casa('FortiGate 40F 3G/4G'), codigo.casa('FortiGate 40F')), (False, True))
+        codigo = F.codigo_del_modelo(L.Sistema(objeto=FORTIGATE_200F, modelo='FortiGate 60E'))
+        self.assertFalse(codigo.casa('FortiGate 60E-DSLJ'))
+        codigo = F.codigo_del_modelo(L.Sistema(objeto=FORTIGATE_200F, modelo='FWF_80F'))
+        self.assertEqual((codigo.casa('FortiWiFi 80F-2R'), codigo.casa('FortiWiFi 80F')), (False, True))
+        codigo = F.codigo_del_modelo(L.Sistema(objeto=FORTIGATE_200F, modelo='FGT_60E_DSLJ'))
+        self.assertEqual((codigo.codigo, codigo.casa('FortiGate 60E-DSLJ'), codigo.casa('60E')),
+                         ('60edslj', True, False))
+        self.assertEqual(F.modelo_nuevo(L.Sistema(objeto=FORTIGATE_200F, modelo='FGT_60E_DSLJ')), 'FortiGate 60E-DSLJ')
+
     def test_un_palo_alto(self):
         for leido in (L.Sistema(objeto=PALO_ALTO, modelo='PA-3220'),
                       L.Sistema(fabricante='Palo Alto Networks', modelo='pa-3220')):
             codigo = F.codigo_del_modelo(leido)
             for texto, casa in (('Palo Alto PA-3220', True), ('PA-3220 Firewall', True), ('PA3220', True),
-                                ('PA 3220', True), ('PA-32200', False), ('PA-220', False), ('3220', False)):
+                                ('PA 3220', True), ('PA-3220 (2019)', True), ('PA-32200', False), ('PA-220', False),
+                                ('3220', False)):
                 with self.subTest(texto=texto):
                     self.assertEqual(codigo.casa(texto), casa)
+        # una PA-VM no es la de una licencia («PA-VM-300»): lo leído no la dice
+        codigo = F.codigo_del_modelo(L.Sistema(objeto=PALO_ALTO, modelo='PA-VM'))
+        self.assertEqual([codigo.casa(t) for t in ('PA-VM', 'Palo Alto PA-VM', 'PA-VM-300', 'PA-VM 50')],
+                         [True, True, False, False])
 
     def test_sin_codigo(self):
         """De los demás (y de lo que no es un modelo de verdad) no se sabe qué parte del modelo es su código."""
@@ -944,6 +1132,35 @@ class ModelosEscritosDeOtraForma(TestCase):
         nuevo = Maquina.objects.get(pk=self.fw.pk).modelo
         self.assertEqual((nuevo.fabricante, nuevo.nombre), (self.fortinet, 'FortiGate 61F'))
         self.assertIn('Nuevo en los catálogos: el modelo «Fortinet FortiGate 61F».', resumen.texto())
+
+    def test_otro_producto_de_fortinet_no_es_el_fortigate(self):
+        """El FortiAnalyzer, el FortiManager o el FortiAP con el mismo código no es el FortiGate leído: ni lo pisa el
+        modelo puesto a mano, ni hace dudar con el FortiGate del catálogo que sí es."""
+        a_mano = Modelo.objects.create(fabricante=self.fortinet, nombre='Cortafuegos central')
+        for otros in (('FortiAnalyzer 200F',), ('FAZ-200F', 'FMG-200F'), ('FortiManager 200F', 'FortiAP 200F')):
+            with self.subTest(otros=otros):
+                Maquina.objects.filter(pk=self.fw.pk).update(modelo=a_mano)
+                Modelo.objects.exclude(pk=a_mano.pk).delete()
+                for nombre in otros:
+                    Modelo.objects.create(fabricante=self.fortinet, nombre=nombre)
+                resumen = self.aplica(sistema(fortigate())[0])
+                nuevo = Maquina.objects.get(pk=self.fw.pk).modelo
+                self.assertEqual(nuevo.nombre, 'FortiGate 200F')
+                self.assertIn('el modelo «Fortinet FortiGate 200F».', resumen.texto())
+                self.assertNotIn('su código está en', resumen.texto())
+        # con el FortiGate del catálogo escrito de otra forma, ese (no hay duda con el FortiAnalyzer)
+        Maquina.objects.filter(pk=self.fw.pk).update(modelo=a_mano)
+        Modelo.objects.exclude(pk=a_mano.pk).delete()
+        Modelo.objects.create(fabricante=self.fortinet, nombre='FortiAnalyzer 200F')
+        suyo = Modelo.objects.create(fabricante=self.fortinet, nombre='FortiGate-200F (FG-200F)')
+        resumen = self.aplica(sistema(fortigate())[0])
+        self.assertEqual((Maquina.objects.get(pk=self.fw.pk).modelo, resumen.altas), (suyo, ''))
+
+    def test_una_pa_vm_no_es_la_de_una_licencia(self):
+        """Lo leído «PA-VM» no dice su licencia: no es el «PA-VM-300» del catálogo, aunque sea el único."""
+        Modelo.objects.create(fabricante=self.palo, nombre='PA-VM-300')
+        self.aplica(L.Sistema(nombre='fw-sede', objeto=PALO_ALTO, fabricante='Palo Alto Networks', modelo='PA-VM'))
+        self.assertEqual(Maquina.objects.get(pk=self.fw.pk).modelo.nombre, 'PA-VM')
 
     def test_si_lo_llevan_varios_no_se_sabe_cual(self):
         """Con el código en varios modelos del fabricante, no se sabe cuál es: la máquina se queda con el suyo, no se da

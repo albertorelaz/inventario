@@ -28,7 +28,13 @@ modelo, su nº de serie y su versión salían vacíos.
   exacta, sin el build) o, si la versión no la dice entera, sistema_nuevo() («FortiOS 7.4»: por la rama de su versión),
   modelo_nuevo() («FortiGate 200F», «PA-3220» o una referencia con letras y cifras; nunca «Unknown», un número, el
   nombre del equipo ni su nº de serie) y fabricante_nuevo() (el de su FAMILIA o el que dice el equipo). Lo del
-  catálogo que es esa versión, o esa rama, escrito de otra forma: version_del_nombre() y rama_del_nombre().
+  catálogo que es esa versión, o esa rama, escrito de otra forma: version_del_nombre() y rama_del_nombre() (también
+  con el fabricante o la línea en vez del sistema, «Fortinet 7.4.11», «FortiGate 7.4.11», con «GA», «LTS», «Hotfix
+  3» o «b2878»), y lleva_la_version(), si un nombre lleva esa versión con sus números enteros. Una versión entera con
+  algo pegado que no se reconoce («10.2.4-h3.1»: version_sin_reconocer()) va con su rama, nunca con otra versión.
+- Un código de modelo (CodigoDeModelo.casa) nunca es el de otro producto de Fortinet (FortiAnalyzer, FortiManager,
+  FortiAP...: solo los de su línea o sin línea) ni, en Palo Alto, el de una «PA-VM» que lleva un número detrás
+  («PA-VM 300» es otra licencia).
 
 Las OIDs, comprobadas en las MIBs de cada fabricante: FORTINET-CORE-MIB (fnSysSerial), FORTINET-FORTIGATE-MIB
 (fgSysVersion, fgSysMemCapacity y los modelos de fgModel), FORTINET-FORTIWEB-MIB (fwSysVersion, fwSysMemCapacity y los
@@ -194,10 +200,10 @@ CODIGOS = {'FortiGate': ('FG', 'FGT'), 'FortiGate Rugged': ('FGR',), 'FortiWiFi'
 MODELO_FORTINET = re.compile(r'^(forti\s*gate\s*rugged|forti\s*gate|forti\s*wifi|forti\s*web|forti\s*firewall|'
                              r'fgt|fgr|fwf|ffw|fwb|fg)[\s_-]*([0-9a-z][0-9a-z_-]*)$', re.IGNORECASE)
 # el código de un modelo de verdad, para lo que se escribe a mano en el equipo (sysDescr): unas cifras y unas letras,
-# con alguna cifra más y los añadidos de Fortinet («200F», «60EPOE», «5001E1», «60F-3G4G», «50G-5G»), o una máquina
-# virtual en mayúsculas («VM64», «VM64-KVM», «ARM64KVM»). No lo son un nombre («Madrid-01», «DMZ-1», «VMware»), «01»
-# ni un nº de serie («100FTK19000001», «60D4614037969»)
-CODIGO_DE_MODELO = re.compile(r'^(?:(?i:\d{2,4}[a-z]{1,4}\d?(?:-(?:3g4g|5g|poe|dsl|lte|bp))*)|'
+# con alguna cifra más y los añadidos de Fortinet («200F», «60EPOE», «5001E1», «60F-3G4G», «50G-5G», «60E-DSLJ»,
+# «80F-2R-POE»), o una máquina virtual en mayúsculas («VM64», «VM64-KVM», «ARM64KVM»). No lo son un nombre
+# («Madrid-01», «DMZ-1», «VMware»), «01» ni un nº de serie («100FTK19000001», «60D4614037969»)
+CODIGO_DE_MODELO = re.compile(r'^(?:(?i:\d{2,4}[a-z]{1,4}\d?(?:-(?:3g4g|5g|poe|dslj|dsl|lte|bp|2r))*)|'
                               r'(?:VM|ARM64)[0-9A-Z]*(?:-[0-9A-Z]+)?)$')
 # el principio del nº de serie: la línea y el modelo, con H por cientos y K por miles (FGT5HD: 500D; FG5H1E: 501E;
 # FG1K5D: 1500D), o una máquina virtual (FGVM…: FortiGate VM; lo que sigue es su licencia, no un modelo)
@@ -335,19 +341,31 @@ def textos_del_sistema(sistema):
     return [f'{familia.sistema} {version}']
 
 
-# los añadidos de un modelo de Fortinet: son parte de su código («40F-3G4G» es otro modelo que el 40F)
-ANADIDOS_FORTINET = ('3g4g', '5g', 'poe', 'dsl', 'lte', 'bp')
+# los añadidos de un modelo de Fortinet: son parte de su código («40F-3G4G», «60E-DSLJ» y «80F-2R» son otros modelos
+# que el 40F, el 60E y el 80F)
+ANADIDOS_FORTINET = ('3g4g', '5g', 'poe', 'dslj', 'dsl', 'lte', 'bp', '2r')
+# las palabras «forti…» que no son una línea de producto: el fabricante, su sistema y sus servicios («FortiGate-200F
+# Hardware plus FortiCare and FortiGuard UTP bundle»). Cualquier otra es otro producto de Fortinet (FortiAnalyzer,
+# FortiManager, FortiSwitch, FortiAP...): un modelo del catálogo que la lleva no es de la línea leída
+FORTI_SIN_LINEA = {'fortinet', 'fortios', 'forticare', 'fortiguard'}
+# el principio del código de los otros productos de Fortinet («FAZ-200F» es un FortiAnalyzer, «FMG-400F» un
+# FortiManager): FortiAnalyzer, FortiManager, FortiAP, FortiSwitch, FortiMail, FortiADC, FortiAuthenticator, FortiProxy,
+# FortiExtender, FortiNAC, FortiSandbox, FortiDDoS, FortiRecorder, FortiCamera, FortiVoice, FortiFone, FortiTester,
+# FortiIsolator, FortiSIEM, FortiDeceptor, FortiNDR, FortiWLC y FortiBridge
+OTROS_PRODUCTOS_FORTINET = {'faz', 'fmg', 'fap', 'fs', 'fsw', 'fml', 'fad', 'fac', 'fpx', 'fex', 'fnc', 'fsa', 'fdd',
+                            'fsr', 'fcm', 'fve', 'fon', 'fts', 'fis', 'fsm', 'fdc', 'fai', 'fwc', 'fbg'}
 
 
 def _palabras_fortinet(texto):
     """El nombre (o el part number) de un modelo de Fortinet en palabras, sin mayúsculas, tildes ni signos, para
     buscar en él un código: con la línea separada del código («fgt61f» → «fgt 61f», «Forti Gate» → «fortigate»,
-    «FortiGate Rugged» → «fortigaterugged») y cada añadido pegado al código («60F-3G4G», «80F PoE» → «60f3g4g»,
-    «80fpoe»)."""
+    «FortiGate Rugged» → «fortigaterugged») y cada añadido pegado al código («60F-3G4G», «40F 3G/4G», «80F PoE» →
+    «60f3g4g», «40f3g4g», «80fpoe»)."""
     from maquinas.catalogo import normaliza_sistema
     t = normaliza_sistema(texto)
     t = re.sub(r'\bforti (gate|wifi|web|firewall)\b', r'forti\1', t)
     t = re.sub(r'\bfortigate rugged\b', 'fortigaterugged', t)
+    t = re.sub(r'\b3g 4g\b', '3g4g', t)
     lineas = '|'.join(sorted(LINEAS, key=len, reverse=True))        # «fgt» antes que «fg»
     t = re.sub(r'\b(' + lineas + r')(?=\d)', r'\1 ', t)
     return re.sub(r' (' + '|'.join(ANADIDOS_FORTINET) + r')\b', r'\1', t)
@@ -371,13 +389,28 @@ class CodigoDeModelo:
         return _palabras_fortinet(texto) if self.fabricante == FORTINET else _palabras_palo_alto(texto)
 
     def casa(self, texto):
-        """¿Lleva ese nombre (o part number) del catálogo el código como palabra entera, sin otra línea? «61F»,
-        «FortiGate-61F», «FGT-61F», «FortiGate 61F (FG-61F)» para el 61F de un FortiGate; no «161F», «60F»,
-        «61F-3G4G» ni «FortiWiFi 61F». «Palo Alto PA-3220» o «PA-3220 Firewall» para el PA-3220; no «PA-32200»."""
+        """¿Lleva ese nombre (o part number) del catálogo el código como palabra entera, sin otra línea ni otro
+        producto? «61F», «FortiGate-61F», «FGT-61F», «FortiGate 61F (FG-61F)» para el 61F de un FortiGate; no «161F»,
+        «60F», «61F-3G4G», «FortiWiFi 61F», «FortiAnalyzer 61F» ni «FAZ-61F». «Palo Alto PA-3220» o «PA-3220
+        Firewall» para el PA-3220; no «PA-32200»; «PA-VM» no es «PA-VM-300» (su licencia, que lo leído no dice)."""
         palabras = self.palabras(texto)
         if not palabras or f' {self.codigo} ' not in f' {palabras} ':
             return False
-        return not self.linea or {LINEAS[p] for p in palabras.split() if p in LINEAS} <= {self.linea}
+        if self.fabricante == PALO_ALTO:
+            # un código sin cifras al final («pa vm») con un número detrás es otro modelo («PA-VM-300»)
+            return bool(re.search(r'\d$', self.codigo)) or not re.search(rf'(?:^| ){re.escape(self.codigo)} \d',
+                                                                          palabras)
+        return all(self._de_su_linea(p) for p in palabras.split())
+
+    def _de_su_linea(self, palabra):
+        """¿Puede ir esa palabra en el nombre de un modelo de la línea leída? No otra línea (FortiWiFi, FWF), otro
+        producto de Fortinet («FortiAnalyzer», o cualquier «forti…» que no es una línea ni FORTI_SIN_LINEA) ni el
+        principio del código de otro (OTROS_PRODUCTOS_FORTINET: FAZ, FMG...). Una palabra cualquiera
+        («Cortafuegos», «sede»), sí."""
+        if palabra in LINEAS:
+            return LINEAS[palabra] == self.linea
+        return not ((palabra.startswith('forti') and palabra not in FORTI_SIN_LINEA)
+                    or palabra in OTROS_PRODUCTOS_FORTINET)
 
 
 def codigo_del_modelo(sistema):
@@ -427,9 +460,22 @@ RAMA = re.compile(r'^v?(\d{1,3})\.(\d{1,3})(?!\d)')
 MAYOR, MENOR = range(1, 100), range(100)
 # la versión exacta: la mayor, la menor y la de mantenimiento («7.4.11» de «7.4.11 build2878»), con el hotfix de PAN-OS
 # («10.2.4-h3», que es otra versión que la 10.2.4: se publica y se instala aparte); sin el build (en Fortinet, cada
-# versión tiene el suyo) ni lo que vaya detrás. No «7.4.11.2»
-VERSION_EXACTA = re.compile(r'^v?(\d{1,3})\.(\d{1,3})\.(\d{1,4})(?:-?h(\d{1,3}))?(?![\w.])', re.I)
+# versión tiene el suyo) ni lo que vaya detrás de un espacio, una coma o un paréntesis. Con otra cosa pegada no se
+# sabe qué versión es («7.4.11.2», «10.2.4-h3.1», «11.1.0-b1»): ninguna, ni la de sin el hotfix
+VERSION_EXACTA = re.compile(r'^v?(\d{1,3})\.(\d{1,3})\.(\d{1,4})(?:-?h(\d{1,3})(?!\d))?(?=$|[\s,(])', re.I)
+# el principio de una versión entera, para saber si lo que lleva detrás es lo que no se reconoce
+VERSION_ENTERA = re.compile(r'^v?\d{1,3}\.\d{1,3}\.\d{1,4}')
 MANTENIMIENTO = range(1000)
+# los otros nombres con los que el catálogo puede llamar al sistema de una FAMILIA (version_del_nombre y
+# rama_del_nombre): la línea de los equipos que lo llevan («FortiGate 7.4.11» es FortiOS) y, solo en el sistema
+# principal de su fabricante, el fabricante solo («Fortinet 7.4.11», «Palo Alto Networks 10.2.4-h3»: así casaba antes,
+# por «fabricante versión»). «Fortinet 7.4.11» no es un FortiWeb, que tiene su propio nombre
+OTROS_NOMBRES_DEL_SISTEMA = {'FortiOS': ('FortiGate', 'Fortinet'), 'PAN-OS': ('Palo Alto Networks', 'Palo Alto')}
+# lo que puede ir detrás de una versión en un nombre del catálogo, ya sin mayúsculas ni signos: el build, con su fecha
+# («build2878», «b2878», «build 2878 250101»: el de «v7.4.11,build2878,250101») y la etiqueta de la versión o de la
+# rama («GA», «(GA.M)», «Mature», «Feature», «LTS»)
+BUILD = r'(?: (?:build ?|b)\d{1,6}(?: \d{6})?)?'
+ETIQUETAS = r'(?: (?:ga|m|f|mature|feature|lts))*'
 
 
 def _clave(texto):
@@ -475,8 +521,8 @@ def version_exacta(sistema):
     build2878,250101 (GA.M)» (el build no cuenta: en Fortinet cada versión tiene el suyo); («PAN-OS 10.2.4-h3»,
     '10.2.4-h3', '10.2') con su hotfix, que es otra versión que la 10.2.4. None si no es de una FAMILIA con sistema (de
     los demás solo se sabe sysDescr, un texto libre) o si su versión no empieza por la mayor, la menor y la de
-    mantenimiento de una de verdad (MAYOR, MENOR y MANTENIMIENTO: no «0.0.0» ni «255.255.255»); entonces vale la rama
-    (sistema_nuevo), si se sabe."""
+    mantenimiento de una de verdad (MAYOR, MENOR y MANTENIMIENTO: no «0.0.0» ni «255.255.255»), o lleva pegado algo que
+    no se reconoce («10.2.4-h3.1», «11.1.0-b1»: VERSION_EXACTA); entonces vale la rama (sistema_nuevo), si se sabe."""
     familia = familia_del_sistema(sistema)
     if familia is None or not familia.sistema:
         return None
@@ -488,43 +534,80 @@ def version_exacta(sistema):
     return f'{familia.sistema} {version}', version, f'{int(encaja[1])}.{int(encaja[2])}'
 
 
-def _del_sistema(sistema):
-    """El principio de la expresión que busca un sistema («FortiOS», «PAN-OS») escrito como sea, ya sin mayúsculas,
-    tildes ni signos (maquinas.catalogo.normaliza_sistema): sus letras, con o sin espacios entre ellas («forti os»,
-    «pan os», «panos»), como palabra (con lo que quiera delante: «fortinet fortios», «palo alto pan os»; no
-    «myfortios»), y la «v» de la versión si la lleva. '' si no tiene letras."""
-    letras = _clave(sistema)
-    return r'(?:^| )' + ' ?'.join(map(re.escape, letras)) + r' ?v? ?' if letras else ''
+def version_sin_reconocer(sistema):
+    """¿Es de una FAMILIA con sistema y su versión empieza por una entera, pero con algo pegado que no se reconoce
+    («10.2.4-h3.1», «11.1.0-b1», «7.4.11.2»: version_exacta no la da)? Entonces se sabe su rama, no su versión: la
+    máquina va con su rama (aplica.sistema_de), nunca con otra versión por la que empiece lo leído (la 10.2.4 de
+    «10.2.4-h3.1»)."""
+    familia = familia_del_sistema(sistema)
+    if familia is None or not familia.sistema or version_exacta(sistema) is not None or sistema_nuevo(sistema) is None:
+        return False
+    return bool(VERSION_ENTERA.match(limpia_version(sistema.version, familia)))
 
 
-def version_del_nombre(texto, sistema):
+def _letras(nombre):
+    """Un nombre escrito como sea, ya sin mayúsculas, tildes ni signos (maquinas.catalogo.normaliza_sistema): sus
+    letras, con o sin espacios entre ellas («forti os», «pan os», «panos», «palo alto networks»)."""
+    return ' ?'.join(map(re.escape, _clave(nombre)))
+
+
+def _del_sistema(sistema, otros=True):
+    """El principio de la expresión que busca un sistema («FortiOS», «PAN-OS») escrito como sea: su nombre o, con
+    otros, uno de OTROS_NOMBRES_DEL_SISTEMA («FortiGate», «Fortinet»), como palabra (con lo que quiera delante:
+    «fortinet fortios», «palo alto pan os»; no «myfortios»), y la «v» de la versión si la lleva. '' si no tiene
+    letras."""
+    nombres = [sistema, *(OTROS_NOMBRES_DEL_SISTEMA.get(sistema, ()) if otros else ())]
+    letras = sorted((_letras(n) for n in nombres if _clave(n)), key=len, reverse=True)
+    return r'(?:^| )(?:' + '|'.join(letras) + r') ?v? ?' if letras else ''
+
+
+def version_del_nombre(texto, sistema, otros=True):
     """La versión exacta ('7.4.11', '10.2.4-h3', como version_exacta) que dice el nombre (o un texto) de un sistema
     operativo del catálogo, si es de ese sistema («FortiOS», «PAN-OS»), escrito como sea: «FortiOS 7.4.11», «FortiOS
-    v7.4.11», «FortiOS 7.4.11 build2878», «Fortinet FortiOS 7.4.11», «PANOS 10.2.4», «PAN-OS 10.2.4-h3», «PAN-OS
-    10.2.4 h3». None si no es de ese sistema, no acaba en una versión exacta o dice algo más («FortiOS 7.4», la rama;
-    «FortiOS 7.4.11 antiguo»). Las versiones se comparan enteras: «FortiOS 7.4.1» es la 7.4.1, nunca la 7.4.12, y
-    «PAN-OS 10.2.4» no es la 10.2.4-h3. Para enlazar la máquina con la de su versión (catalogo.de_la_version)."""
+    v7.4.11», «FortiOS 7.4.11 build2878», «FortiOS 7.4.11 b2878», «Fortinet FortiOS 7.4.11», «FortiOS 7.4.11 GA»,
+    «FortiOS v7.4.11 build2878 (GA.M)», «FortiOS 7.4.11 Mature», «PANOS 10.2.4», «PAN-OS 10.2.4-h3», «PAN-OS 10.2.4 h3»,
+    «PAN-OS 10.2.4 Hotfix 3»; con otros, también con uno de OTROS_NOMBRES_DEL_SISTEMA («FortiGate 7.4.11», «Fortinet
+    7.4.11», «Palo Alto Networks 10.2.4-h3»). None si no es de ese sistema, no acaba en una versión exacta o dice algo
+    más («FortiOS 7.4», la rama; «FortiOS 7.4.11 antiguo»). Las versiones se comparan enteras: «FortiOS 7.4.1» es la
+    7.4.1, nunca la 7.4.12, y «PAN-OS 10.2.4» no es la 10.2.4-h3. Para enlazar la máquina con la de su versión
+    (catalogo.de_la_version)."""
     from maquinas.catalogo import normaliza_sistema
-    principio = _del_sistema(sistema)
+    principio = _del_sistema(sistema, otros)
     if not principio:
         return None
-    encaja = re.search(principio + r'(\d{1,3}) (\d{1,3}) (\d{1,4})(?: ?h ?(\d{1,3}))?(?: ?build ?\d{1,6})?$',
-                       normaliza_sistema(texto))
+    encaja = re.search(principio + r'(\d{1,3}) (\d{1,3}) (\d{1,4})(?:(?: ?h ?| hotfix ?)(\d{1,3})(?: hotfix)?)?'
+                       + BUILD + ETIQUETAS + '$', normaliza_sistema(texto))
     return _version(*encaja.groups()) if encaja else None
 
 
-def rama_del_nombre(texto, sistema):
+def lleva_la_version(texto, version):
+    """¿Lleva ese texto esa versión exacta ('7.4.11', '10.2.4-h3') con sus números enteros, diga lo que diga alrededor
+    («Cortafuegos 7.4.11 (sede)»)? No si es otra: «7.4.1» no es la 7.4.12 ni «10.2.4» la 10.2.4-h3 (ni al revés), y
+    «7.4.11.2» tampoco. Para quedarse con el sistema operativo que ya tiene la máquina (catalogo.Altas)."""
+    from maquinas.catalogo import normaliza_sistema
+    partes = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:-h(\d+))?', version or '')
+    if partes is None:
+        return False
+    numeros = ' '.join(rf'0*{int(n)}' for n in partes.groups()[:3])
+    hotfix = rf'(?: ?h ?| hotfix ?)0*{int(partes[4])}' if partes[4] else ''
+    return bool(re.search(rf'(?:^| )v?{numeros}{hotfix}(?! ?\d)(?! ?h ?\d| hotfix)', normaliza_sistema(texto)))
+
+
+def rama_del_nombre(texto, sistema, otros=True):
     """La rama («7.2») que dice el nombre (o un texto) de un sistema operativo del catálogo, si es de ese sistema
     («FortiOS», «PAN-OS»), escrito como sea: «FortiOS 7.2», «FortiOS v7.2», «FortiOS 7.2.x», «Forti OS 7.2»,
-    «FortiOS7.2», «Fortinet FortiOS 7.2», «PANOS 10.2», «Palo Alto PAN-OS 10.2». None si no es de ese sistema, no
-    acaba en su rama o dice algo más («FortiOS 7.2.5», una versión exacta, no es la rama). Para no dar de alta otro
-    igual y, en los de versión exacta, para su fin de soporte (catalogo.Altas.sistema)."""
+    «FortiOS7.2», «Fortinet FortiOS 7.2», «PANOS 10.2», «Palo Alto PAN-OS 10.2», con una etiqueta detrás («FortiOS 7.0
+    LTS», «FortiOS 7.4 Mature», «FortiOS 7.4 (rama)») y, con otros, con uno de OTROS_NOMBRES_DEL_SISTEMA («FortiGate
+    7.2», «Fortinet 7.2»). None si no es de ese sistema, no acaba en su rama o dice algo más («FortiOS 7.2.5», una
+    versión exacta, no es la rama). Para no dar de alta otro igual y, en los de versión exacta, para su fin de soporte
+    (catalogo.Altas.sistema)."""
     from maquinas.catalogo import normaliza_sistema
-    principio = _del_sistema(sistema)
+    principio = _del_sistema(sistema, otros)
     if not principio:
         return None
     # sin mayúsculas, tildes ni signos: los puntos separan («fortios v7 2 x»)
-    encaja = re.search(principio + r'(\d{1,2}) (\d{1,2})(?: x)?$', normaliza_sistema(texto))
+    encaja = re.search(principio + r'(\d{1,2}) (\d{1,2})(?: x)?' + ETIQUETAS + r'(?: rama)?$',
+                       normaliza_sistema(texto))
     return f'{int(encaja[1])}.{int(encaja[2])}' if encaja else None
 
 

@@ -150,7 +150,8 @@ part number, cualquiera de sus nombres: «FortiGate 200F», «FG-200F», «FGT-2
 no, con el único de Fortinet que lleve su código como palabra entera («200F», «FortiGate-200F (FG-200F)»: ver [Lo que
 no está en el catálogo](#lo-que-no-está-en-el-catálogo)). El
 sistema operativo es el de su **versión exacta**, sin el build: `7.2.5 build1517` va con el «FortiOS 7.2.5» del
-catálogo (escrito como sea: «FortiOS v7.2.5», «FortiOS 7.2.5 build1517»...), nunca con el «FortiOS 7.2» de su rama. Si
+catálogo (escrito como sea: «FortiOS v7.2.5», «FortiOS 7.2.5 build1517», «Fortinet 7.2.5»...), nunca con el «FortiOS
+7.2» de su rama. Si
 no están, se dan de alta («Fortinet», «FortiOS 7.2.5», «FortiGate 200F»: [Lo que no está en el
 catálogo](#lo-que-no-está-en-el-catálogo)). La memoria de un FortiGate sale en **Probar** y en `manage.py snmp`, pero
 no cambia su máquina: es un equipo de red.
@@ -308,21 +309,29 @@ queda enlazada, en vez de quedarse vacía:
   Alto, por SNMP o por la API): `FortiOS 7.4.11 build2878` va con «FortiOS 7.4.11» (el build no cuenta: en Fortinet
   cada versión tiene el suyo); `PAN-OS 10.2.4-h3`, con «PAN-OS 10.2.4-h3» (un hotfix es otra versión: se publica y se
   instala aparte, así que «PAN-OS 10.2.4» no vale para él, ni al revés). Se busca en el catálogo esa versión escrita
-  como sea, en el nombre o en los «Textos que lo identifican»: «FortiOS v7.4.11», «FortiOS 7.4.11 build2878», «Forti
-  OS 7.4.11», «Fortinet FortiOS 7.4.11», «PANOS 10.2.4», «PAN-OS 10.2.4 h3» (si hay varios, el más antiguo). Las
-  versiones se comparan enteras: «FortiOS 7.4.1» nunca es la 7.4.12. Si no está, se da de alta, de familia Firmware,
-  con su fabricante, la versión exacta como versión y, si su **rama** está en el catálogo («FortiOS 7.4», «FortiOS
-  7.4.x», «PANOS 10.2»...), el **fin de soporte de la rama** (y su fabricante, si lo tiene): la orden lo dice («el
-  sistema operativo «FortiOS 7.4.11» (con el fin de soporte de «FortiOS 7.4», 31/03/2028)»). Ponle el fin de soporte a
-  la rama y cada una de sus versiones lo hereda al darse de alta; el de una versión ya dada de alta se cambia en ella.
+  como sea, en el nombre o en los «Textos que lo identifican»: «FortiOS v7.4.11», «FortiOS 7.4.11 build2878»,
+  «FortiOS 7.4.11 b2878», «FortiOS 7.4.11 GA», «Forti OS 7.4.11», «Fortinet FortiOS 7.4.11», con el fabricante o la
+  línea en vez del sistema («Fortinet 7.4.11», «FortiGate 7.4.11»), «PANOS 10.2.4», «PAN-OS 10.2.4 h3», «PAN-OS
+  10.2.4 Hotfix 3», «Palo Alto Networks 10.2.4-h3» (si hay varios, el más antiguo). Antes que ninguno, **el que ya
+  tiene la máquina**, si lleva esa versión con sus números enteros, aunque se llame de otra forma («Cortafuegos 7.4.11
+  (sede)»), y no es una rama ni de otro sistema («FortiWeb 7.4.11» para un FortiGate): lo eligió quien lo puso, y se
+  queda. Las versiones se comparan enteras: «FortiOS 7.4.1» nunca es la 7.4.12. Si no está, se da de alta, de familia
+  Firmware, con su fabricante, la versión exacta como versión y, si su **rama** está en el catálogo («FortiOS 7.4»,
+  «FortiOS 7.4.x», «FortiOS 7.0 LTS», «FortiOS 7.4 Mature», «PANOS 10.2»...), el **fin de soporte de la rama** (y su
+  fabricante, si lo tiene; si la rama está escrita de varias formas, el fin de soporte de la más antigua que lo
+  tiene): la orden lo dice («el sistema operativo «FortiOS 7.4.11» (con el fin de soporte de «FortiOS 7.4»,
+  31/03/2028)»). Ponle el fin de soporte a la rama y cada una de sus versiones lo hereda al darse de alta; el de una
+  versión ya dada de alta se cambia en ella.
 
   La máquina **nunca va con la rama**: aunque esté en el catálogo (también con la versión en sus textos), o la máquina
   la tuviera de antes, la siguiente lectura la pasa a la de su versión exacta. Una lectura con otra versión, también
   de la misma rama (al actualizar el firmware), la pasa a la suya, dada de alta si hace falta. Así la columna
   «Sistema operativo» de la lista de máquinas, su ficha y el Excel dicen la versión que lleva cada equipo.
 
-  Si lo leído no dice la versión entera (solo `7.4`), como antes: la rama, «FortiOS 7.4», escrita como sea («FortiOS
-  v7.4», «FortiOS 7.4.x», «Palo Alto PAN-OS 10.2»...) o dada de alta con «7.4» como versión. Una versión de relleno
+  Si lo leído no dice la versión entera (solo `7.4`), o la dice con algo pegado que no se reconoce (`10.2.4-h3.1`,
+  `11.1.0-b1`), como antes: la rama, «FortiOS 7.4», escrita como sea («FortiOS v7.4», «FortiOS 7.4.x», «Palo Alto
+  PAN-OS 10.2»...) o dada de alta con «7.4» como versión; nunca otra versión por la que empiece lo leído («PAN-OS
+  10.2.4» no es `10.2.4-h3.1`). Una versión de relleno
   («0.0.0», «255.255.255») no da de alta nada. De los demás equipos (switches, servidores...) solo se sabe la
   descripción (sysDescr), un texto libre: van con el del catálogo que casa con ella, como en el descubrimiento (el más
   largo por el que empieza, palabra a palabra: un «NimboOS 4» vale para `NimboOS 4.2.1`), y no se da de alta ninguno.
@@ -337,8 +346,12 @@ queda enlazada, en vez de quedarse vacía:
   separadores: un FortiGate que lee `FGT_61F` o `FortiGate 61F` es el «61F», el «FortiGate-61F», el «FGT-61F» o el
   «FortiGate 61F (FG-61F)» de Fortinet, y un `PA-3220`, el «Palo Alto PA-3220» o el «PA-3220 Firewall» de Palo Alto
   Networks. Nunca uno de otro fabricante, con otro número («161F», «60F»), con un añadido que lo hace otro modelo
-  («61F-3G4G», «80F-POE») ni de otra línea de Fortinet («FortiWiFi 61F», «FortiGate Rugged 61F» para un FortiGate). Un
-  nombre sin línea («61F») vale para cualquiera de Fortinet con ese código. Solo si es uno: si el código está en
+  («61F-3G4G», «61F 3G/4G», «60E-DSLJ», «80F-2R», «80F-POE»), de otra línea de Fortinet («FortiWiFi 61F», «FortiGate
+  Rugged 61F» para un FortiGate) ni de otro producto de Fortinet («FortiAnalyzer 200F», «FAZ-200F», «FortiManager
+  200F», «FMG-200F», «FortiAP 231F»...: cualquier «Forti…» que no es una línea de cortafuegos, salvo «Fortinet»,
+  «FortiOS», «FortiCare» y «FortiGuard»). Un nombre sin línea ni producto («61F», «Cortafuegos 61F (sede)») vale para
+  cualquier línea de cortafuegos de Fortinet con ese código. Una `PA-VM` no es el «PA-VM-300» ni el «PA-VM 50» (su
+  licencia, que lo leído no dice), sino el «PA-VM» o el «Palo Alto PA-VM». Solo si es uno: si el código está en
   varios («61F» y «FGT 61F (sede)»), no se sabe cuál es: la máquina se queda con el suyo, no se da de alta otro y la
   orden lo dice («No se da de alta el modelo «FortiGate 61F» ni cambia el de la máquina: su código está en …»); pon el
   nombre leído de part number del que es. De los demás fabricantes, solo el nombre o el part number enteros.

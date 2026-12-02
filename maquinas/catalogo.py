@@ -93,7 +93,9 @@ class _Catalogo:
 
     def __init__(self, objetos):
         self.exactos = {}
+        self.objetos = []           # todos, del más antiguo al más nuevo: también el que no gana ninguna clave
         for o in objetos:
+            self.objetos.append(o)
             for texto in (o.nombre, *textos_de(o)):
                 clave = self.normaliza(texto)
                 if clave:
@@ -103,6 +105,8 @@ class _Catalogo:
     def anade(self, objeto):
         """Uno recién dado de alta (la lectura SNMP: escaner/snmp/catalogo.py), sin volver a leer el catálogo: si su
         nombre o un texto suyo ya identifica a otro, gana el otro, como al leerlo."""
+        if all(o is not objeto and (o.pk is None or o.pk != objeto.pk) for o in self.objetos):
+            self.objetos.append(objeto)
         for texto in (objeto.nombre, *textos_de(objeto)):
             clave = self.normaliza(texto)
             if clave:

@@ -141,7 +141,8 @@ de alta un equipo descubierto. Lo puede hacer «Uso diario», que no los cambia 
 cuentas](permisos-y-cuentas.md)). También los da de alta la lectura SNMP o la API de un cortafuegos, firmados «SNMP» o
 «API» (ver [Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo)), si no están ya con otro nombre: un
 FortiGate 61F leído es el «61F» o el «FortiGate 61F (FG-61F)» de Fortinet, y un PA-3220, el «Palo Alto PA-3220» de
-Palo Alto Networks (su código como palabra entera, nunca «161F» ni «60F», y solo si es uno).
+Palo Alto Networks (su código como palabra entera, nunca «161F», «60F», el de otro producto de Fortinet como
+«FortiAnalyzer 61F» o «FAZ-61F», ni «PA-VM-300» para una PA-VM; y solo si es uno).
 
 Al actualizar, si ya había dos fabricantes que solo cambiaban en mayúsculas o en espacios a los lados («HP» y
 «hp »), o dos modelos así del mismo fabricante, el más antiguo se queda su nombre y el otro pasa a llamarse «hp (2)»,
@@ -165,11 +166,12 @@ firmwares. Cada uno tiene:
 
 Los FortiGate, FortiWeb y Palo Alto que lee la lectura SNMP o la API de un cortafuegos van con el de su **versión
 exacta**, sin el build («FortiOS 7.4.11», «PAN-OS 10.2.4-h3»: un hotfix de PAN-OS es otra versión), escrito como sea
-(«FortiOS v7.4.11», «Fortinet FortiOS 7.4.11», «PANOS 10.2.4»), y si no está se da de alta, firmado «SNMP» o «API»,
-con la versión exacta y el **fin de soporte de su rama** («FortiOS 7.4»), si la rama está en el catálogo. La máquina
-nunca va con la rama: una entrada como «FortiOS 7.4» sirve para guardar el fin de soporte de todas sus versiones, que
-cada una copia al darse de alta, y la columna «Sistema operativo» de la lista de máquinas dice la versión
-exacta de cada equipo. Ver [Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo).
+(«FortiOS v7.4.11», «Fortinet FortiOS 7.4.11», «Fortinet 7.4.11», «FortiOS 7.4.11 GA», «PANOS 10.2.4», «PAN-OS
+10.2.4 Hotfix 3»), o con el que ya tiene la máquina si lleva esa versión, y si no está se da de alta, firmado «SNMP» o
+«API», con la versión exacta y el **fin de soporte de su rama** («FortiOS 7.4», «FortiOS 7.0 LTS»), si la rama está
+en el catálogo. La máquina nunca va con la rama: una entrada como «FortiOS 7.4» sirve para guardar el fin de soporte
+de todas sus versiones, que cada una copia al darse de alta, y la columna «Sistema operativo» de la lista de máquinas
+dice la versión exacta de cada equipo. Ver [Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo).
 
 Su icono es el logo de su marca, si se reconoce en el nombre (Windows, Debian, Ubuntu...); si no, el de su familia.
 Lo cambia la administración; los dos grupos lo ven. En la plantilla, el fabricante que no existe se crea, con aviso.
