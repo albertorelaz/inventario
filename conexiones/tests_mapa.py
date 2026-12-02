@@ -454,20 +454,76 @@ class Redes(ConMapa):
         self.assertNotIn('checked', casilla)
         self.assertIn('Ver redes (nivel 3)', html)
         leyenda = re.findall(r'<li data-mapa-con-redes[^>]*>', html)
-        self.assertEqual(len(leyenda), 2)
+        self.assertEqual(len(leyenda), 3)
         self.assertTrue(all(' hidden' in li for li in leyenda))
         self.assertRegex(html, r'<div class="dropdown-menu[^"]*" id="mapa-redes-menu"[^>]*></div>')
         self.assertRegex(html, r'id="mapa-resalte"[^>]*hidden')
+        self.assertRegex(html, r'id="mapa-redes-aviso"[^>]*hidden')
+        # la cifra de las redes, con esa palabra (como el desplegable)
+        self.assertRegex(html, r'data-cifra="segmentos">—</div><div class="text-secondary">redes</div>')
         # el script: sin «Ver redes» guardado, ocultas (una clase que no se ve); lo guardado, siempre con try
         from django.contrib.staticfiles import finders
         with open(finders.find('conexiones/mapa.js'), encoding='utf-8') as f:
             codigo = f.read()
         self.assertIn('var verRedes = false', codigo)
         self.assertIn("toggleClass('sin-redes', !verRedes)", codigo)
-        self.assertIn("{selector: '.oculto, .sin-redes', style: {display: 'none'}}", codigo)
+        self.assertIn("{selector: '.oculto, .sin-redes, .otra-red', style: {display: 'none'}}", codigo)
         lineas = [li for li in codigo.splitlines() if 'localStorage' in li]
         self.assertTrue(lineas)
         self.assertTrue(all('try {' in li and 'catch (e)' in li for li in lineas), lineas)
+        # atenuar y resaltar no se animan (con miles de elementos, cuesta): el fundido, solo en lo que aparece
+        self.assertEqual(codigo.count("'transition-property'"), 1)
+        self.assertIn("{selector: '.fundido', style: {'transition-property': 'opacity'", codigo)
+
+    def test_de_lejos_se_leen_o_no_salen(self):
+        # con pocas, de lejos, con todo el mapa en una pantalla normal, se leen
+        datos = mapa.lee()
+        m = mapa.Mapa(datos, self.admin)
+        m.monta()
+        self.assertTrue(m.redes_caben)
+        self.assertGreaterEqual(m.letra_redes, mapa.LETRA_MINIMA)
+        self.assertTrue(self.datos()[1]['redes_caben'])
+        # con muchas (el cortafuegos en sesenta más), no se leerían: de lejos no salen, ni sus líneas de lejos; en el
+        # medio y de cerca, sí
+        for n in range(60):
+            Segmento.objects.create(red=red(f'10.51.{n}.0/24'))
+            DireccionIP.objects.create(direccion=inet(f'10.51.{n}.1/24'), maquina=self.fw)
+        m = mapa.Mapa(mapa.lee(), self.admin)
+        m.monta()
+        self.assertFalse(m.redes_caben)
+        self.assertLess(m.letra_redes, mapa.LETRA_MINIMA)
+        _, d = self.datos()
+        self.assertFalse(d['redes_caben'])
+        redes = [x for x in d['elementos'] if x['data']['tipo'] == 'segmento']
+        self.assertGreater(len(redes), 60)
+        self.assertEqual({x['data']['niveles'] for x in redes}, {'mn'})
+        niveles = {x['data']['niveles'] for x in d['elementos'] if x['data']['tipo'] == 'l3'}
+        self.assertEqual(niveles, {'m', 'n'})
+        # el desplegable, con todas
+        self.assertEqual(len(d['redes']), len(redes))
+
+    def test_cada_linea_dice_su_red(self):
+        _, d = self.datos()
+        lineas = [x for x in d['elementos'] if x['data']['tipo'] == 'l3']
+        # en el medio y de cerca, el nombre de su red y su sitio entre las de lo mismo (de lejos, no: se ven las redes)
+        for x in lineas:
+            dato = x['data']
+            if dato['niveles'] == 'l':
+                self.assertNotIn('red', dato)
+                continue
+            self.assertEqual(dato['red'], self.por_id(d)[dato['target']]['data']['nombre'])
+            self.assertEqual(dato['largo'], max(len(y['data']['red']) for y in lineas if y['data']['niveles'] ==
+                                                dato['niveles'] and y['data']['source'] == dato['source']))
+        del_fw = sorted((x['data']['orden'], x['data']['target']) for x in lineas
+                        if x['data']['source'] == f'm{self.fw.pk}' and x['data']['niveles'] == 'n')
+        self.assertEqual([o for o, _ in del_fw], [0, 1, 2])
+        # en tres redes: con su nombre siempre; con más, solo al pulsarla (muchas)
+        self.assertFalse([x for x in lineas if 'muchas' in x['classes']])
+        DireccionIP.objects.create(direccion=inet('10.50.9.1/16'), maquina=self.fw)
+        _, d = self.datos()
+        del_fw = [x for x in d['elementos'] if x['data']['tipo'] == 'l3' and x['data']['source'] == f'm{self.fw.pk}']
+        self.assertEqual(len(del_fw), 2 * (mapa.REDES_CON_NOMBRE + 1))       # en el medio y de cerca
+        self.assertTrue(all('muchas' in x['classes'] for x in del_fw))
 
     def test_la_red_resaltada_va_en_la_direccion_pero_no_en_los_datos(self):
         r = self.abre(f'{MAPA}?sede={self.sede.pk}&red={self.segs[0].pk}')
@@ -745,7 +801,9 @@ class LaGuia(SimpleTestCase):
         self.assertNotIn('las ubicaciones de dentro que sigan marcadas salen igual', guia)
         self.assertIn('](diagrama-de-red.md)', guia)
         # las redes: de entrada no se dibujan; «Redes» resalta (en la dirección) y «Ver redes» las dibuja
-        for texto in ('**Ver redes (nivel 3)**', '**Redes**', '`?red=`', 'no se dibujan'):
+        for texto in ('**Ver redes (nivel 3)**', '**Redes**', '`?red=`', 'no se dibujan',
+                      '**cada línea lleva el nombre de su red**', 'Con muchas redes, de lejos no se dibujan',
+                      f'está en más de {["dos", "tres", "cuatro"][mapa.REDES_CON_NOMBRE - 2]} redes'):
             self.assertIn(texto, guia)
         indice = (GUIA / 'README.md').read_text(encoding='utf-8')
         self.assertIn('](mapa-de-red.md)', indice)

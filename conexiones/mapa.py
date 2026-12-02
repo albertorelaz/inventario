@@ -7,7 +7,9 @@ calcula dónde va cada cosa, una sola vez y para los tres niveles.
 Las redes no se dibujan de entrada (con diez redes, sus líneas cruzando el mapa no se entienden): el navegador las
 oculta y las enseña la casilla «Ver redes (nivel 3)». Sin ella, el desplegable «Redes» resalta las máquinas de una
 (redes: lo que se resalta de cada una en cada nivel). Los datos las llevan siempre (sus nodos y sus líneas), y su
-sitio: una franja encima de todo el mapa (coloca_redes), así que sin ellas el mapa no tiene huecos.
+sitio: una franja encima de todo el mapa (coloca_redes), así que sin ellas el mapa no tiene huecos. Si de lejos no
+caben (con muchas redes, su letra no se leería), de lejos no salen (redes_caben): solo en el medio y de cerca, donde
+cada línea lleva, junto a su máquina, el nombre de su red (su píldora puede quedar fuera de la pantalla).
 
 Qué sale:
 - Las ubicaciones marcadas «En el mapa» (Ubicacion.en_mapa) que no están retiradas (ni su sede), cada una en su sede
@@ -31,8 +33,9 @@ Qué sale:
 Los tres niveles (NIVELES, los mismos que lee el navegador): según cuánto se acerca uno, se ve más.
 - Lejos: cada ubicación de arriba, un recuadro con, arriba, el símbolo de sus pasarelas y de sus hipervisores (de
   más de HIPERVISORES_LEJOS, uno: «12 hipervisores») y, debajo, su resumen («2 hipervisores · 7 NAS · 3 switches»).
-  Con «Ver redes», las redes en la franja de encima; de cada pasarela, una línea discontinua, del color de la red, a
-  cada red en la que está; de cada ubicación, una más clara a cada red en la que tiene algo más. Los enlaces no salen.
+  Con «Ver redes» (si caben), las redes en la franja de encima; de cada pasarela, una línea discontinua, del color de
+  la red, a cada red en la que está; de cada ubicación, una más clara a cada red en la que tiene algo más. Los enlaces
+  no salen.
 - Medio: dentro de cada ubicación, sus máquinas por categoría: un hipervisor es un solo nodo con «+N MV» debajo;
   varias de la misma categoría sin enlaces (7 NAS) van juntas en un nodo «NAS ×7»; los equipos de red
   (conexiones/equipos.py), las que tienen enlaces y las que van solas, cada una en su nodo. Cada nodo, con su nombre,
@@ -40,6 +43,8 @@ Los tres niveles (NIVELES, los mismos que lee el navegador): según cuánto se a
   demás, una por ubicación (de su recuadro) y red, para que cientos de máquinas no sean una maraña.
 - Cerca: todo: las virtuales dentro de su hipervisor, cada NAS por separado, las líneas de cada máquina a sus
   redes (más claras) y los enlaces de nivel 2 (finos, continuos y grises, con los puertos en sus puntas).
+En el medio y de cerca, cada línea a una red lleva su nombre junto a lo que sale (data.red y su sitio en la línea,
+data.orden); de una que va a más de REDES_CON_NOMBRE, solo al pulsarla (clase muchas).
 
 La colocación (coloca) es la del nivel más cercano, con todo abierto: cada ubicación es un recuadro del tamaño de todo
 lo que tiene, y lo de los otros niveles va encima de lo que resume (el nodo «NAS ×7», en el centro de sus siete NAS).
@@ -84,6 +89,7 @@ COLUMNAS_MV = 4             # las virtuales de un hipervisor, en filas de como m
 HUECO_MV = 30               # entre un hipervisor y el recuadro de sus virtuales: cabe su nombre en el nivel medio
 HIPERVISORES_LEJOS = 6      # de lejos, cada hipervisor de una ubicación con su símbolo; con más, uno con cuántos
 CABLES_CON_PUERTOS = 3      # de cerca, los puertos en la punta de una máquina con más cables, solo al pulsarla
+REDES_CON_NOMBRE = 3        # en el medio y de cerca, el nombre de la red en sus líneas, si no van más de estas juntas
 ZONA_LEJOS = 0.55           # de lejos, la parte de arriba de cada recuadro con las pasarelas y los hipervisores
 PROPORCION = 1.7            # ancho / alto al que tiende cada estantería
 LETRAS_NOMBRE, LETRAS_MODELO = 24, 24
@@ -545,6 +551,8 @@ class Mapa:
         self._ubicacion_datos = {}
         self.lejano_de = {}         # máquina -> su nodo de lejos (el suyo, o el de «12 hipervisores»)
         self.redes = []             # las del desplegable «Redes» (lista_redes)
+        # si de lejos, con todo el mapa en una pantalla normal, las redes se leen (coloca_redes), y con qué letra (px)
+        self.redes_caben, self.letra_redes = True, None
 
     # -------------------------------------------------------------- lo de cada máquina
     def url(self, m):
@@ -857,7 +865,8 @@ class Mapa:
         """Las redes, en una franja encima del mapa (con «Ver redes»; si no, el navegador las oculta y el mapa no
         tiene huecos): cada una, una píldora «Red 10.10.10.0/24» encima de la media de sus máquinas (así su línea baja
         casi recta), en filas: las menos con las que de lejos, con todo el mapa en una pantalla normal (PANTALLA), se
-        leen (con LETRA_MINIMA px; si no se puede, las que dejan la letra más grande, hasta FILAS_REDES). Por orden de
+        leen (con LETRA_MINIMA px). Si no se puede con FILAS_REDES, de lejos no caben (redes_caben): no salen de lejos
+        (ni sus líneas de lejos), solo en el medio y de cerca, en las filas que dejan la letra más grande. Por orden de
         izquierda a derecha, una en cada fila (las líneas de las de arriba pasan entre las de abajo), y en cada fila
         separadas lo que pide la más ancha: así ninguna pisa a otra ni el nombre de una sede (debajo, BANDA)."""
         d = self.d
@@ -882,7 +891,9 @@ class Mapa:
             letra = min(LETRA_PANTALLA, ancho * zoom / math.ceil(n / filas) / 1.2 / ancho_l)
             opciones.append((letra, filas, zoom))
         legibles = [o for o in opciones if o[0] >= LETRA_MINIMA]
-        _, filas, zoom = legibles[0] if legibles else max(opciones, key=lambda o: (o[0], -o[1]))
+        letra, filas, zoom = legibles[0] if legibles else max(opciones, key=lambda o: (o[0], -o[1]))
+        self.redes_caben, self.letra_redes = bool(legibles), round(letra, 1)
+        niveles = LEJOS + MEDIO + CERCA if self.redes_caben else MEDIO + CERCA
         por_fila = math.ceil(n / filas)
         # el hueco de cada una: el ancho del mapa repartido, y como poco el que pide su letra de cerca; la letra más
         # grande que cabe a lo ancho en él (de lejos y de cerca)
@@ -901,7 +912,7 @@ class Mapa:
             for i in range(len(xs) - 1, -1, -1):
                 xs[i] = min(xs[i], x0 + franja - hueco / 2, xs[i + 1] - hueco if i + 1 < len(xs) else xs[i])
             for x, (_, s) in zip(xs, lista):
-                self.nodo_red(salida, s, x, y, textos[s.pk], formas[s.pk], tope)
+                self.nodo_red(salida, s, x, y, textos[s.pk], formas[s.pk], tope, niveles)
 
     @staticmethod
     def textos_red(s):
@@ -911,12 +922,12 @@ class Mapa:
                                          f'VRF {vrf}' if vrf else '') if t)
         return [f'Red {s.red}'] + ([corta(detalle, LETRAS_DETALLE)] if detalle else [])
 
-    def nodo_red(self, salida, s, x, y, textos, formas, tope):
+    def nodo_red(self, salida, s, x, y, textos, formas, tope, niveles):
         """Una red: una píldora con «Red 10.10.10.0/24» y, en el medio y de cerca, su descripción debajo (dentro).
         Su tamaño, en veces su letra (forma: de lejos, una línea; si no, todas); el navegador le pone la letra (sin
         pasar de tope, el de lejos o el de cerca) y con ella su tamaño."""
         vrf = s.vrf.nombre if s.vrf_id else ''
-        salida.nodo(f'red{s.pk}', LEJOS + MEDIO + CERCA, 'segmento', x, y, color=self.color_red.get(s.pk, 0),
+        salida.nodo(f'red{s.pk}', niveles, 'segmento', x, y, color=self.color_red.get(s.pk, 0),
                     etiqueta='\n'.join(textos), nombre=textos[0], forma={'l': formas[0], 'n': formas[1]},
                     letra=LETRA_RED, tope=tope,
                     info={'red': str(s.red), 'pk': s.pk, 'vrf': vrf, 'vlan': s.vlan, 'descripcion': s.descripcion,
@@ -935,8 +946,23 @@ class Mapa:
         """Las líneas: de nivel 3 (máquina ↔ red) para cada nivel, y de nivel 2 (los enlaces) de cerca. De lejos,
         de cada pasarela a sus redes y de cada recuadro de arriba a las redes de lo demás que tiene; en el medio, de
         cada equipo de red y cada pasarela a las suyas y de cada recuadro a las de lo demás; de cerca, de cada máquina
-        a las suyas. Las de nivel 3 se ven solo con «Ver redes»."""
+        a las suyas. Las de nivel 3 se ven solo con «Ver redes»; las de lejos, si las redes caben de lejos. En el medio
+        y de cerca, cada una con el nombre de su red (red), su sitio entre las que salen de lo mismo (orden: por
+        dónde está su red, de izquierda a derecha) y el más largo de sus nombres (largo): el navegador lo pone junto a
+        lo que sale (de una máquina, en la línea; de un recuadro, dentro, arriba a la derecha) y así se sabe a qué red
+        va aunque su píldora no esté en la pantalla. De lo que va a más de REDES_CON_NOMBRE, solo al pulsarlo
+        (muchas)."""
         d = self.d
+        x_red = {pk: salida.posiciones[f'red{pk}'][0] for pk in miembros if f'red{pk}' in salida.posiciones}
+        nombre_red = {pk: f'Red {d.segmentos[pk].red}' for pk in x_red}
+
+        def con_nombre(redes, al_reves=False):
+            """{red: (orden, clase, largo)} de las líneas de un nodo a sus redes (de un recuadro, de derecha a
+            izquierda: sus nombres van de la esquina de la derecha hacia la izquierda)."""
+            clase = ' muchas' if len(redes) > REDES_CON_NOMBRE else ''
+            largo = max(len(nombre_red[pk]) for pk in redes)
+            orden = sorted(redes, key=lambda pk: (x_red[pk], pk), reverse=al_reves)
+            return {pk: (i, clase, largo) for i, pk in enumerate(orden)}
 
         def su_recuadro(ident):
             """La ubicación (la de más abajo) en la que está un nodo."""
@@ -949,31 +975,47 @@ class Mapa:
             """Un nodo de una máquina que en el medio lleva sus propias líneas: un equipo de red o una pasarela."""
             pk = int(ident[1:]) if ident.startswith('m') else None
             return pk is not None and (pk in self.pasarelas or d.maquinas[pk].categoria_id in d.de_red)
-        lejos, medio = Counter(), Counter()
+        lejos, medio, cerca, pasarelas = Counter(), Counter(), [], []
         for pk, lista in sorted(miembros.items()):
-            color = self.color_red.get(pk, 0)
             for m in lista:
                 ident = f'm{m}'
-                if ident not in salida.posiciones:
+                if ident not in salida.posiciones or pk not in x_red:
                     continue
-                salida.arista(f'l3n-{m}-{pk}', ident, f'red{pk}', CERCA, 'l3', 'cerca', color=color)
+                cerca.append((m, pk))
                 representante = self.colocadas.get(m, ident)
                 if not solo(representante):
                     representante = su_recuadro(representante) or representante
                 medio[(representante, pk)] += 1
                 if m in self.pasarelas and f'f{m}' in salida.posiciones:
-                    salida.arista(f'l3l-f{m}-{pk}', f'f{m}', f'red{pk}', LEJOS, 'l3', 'lejos pasarela', color=color)
+                    pasarelas.append((m, pk))
                     continue
                 arriba = self.recuadro_de_arriba(ident, padres)
                 if arriba is not None:
                     lejos[(arriba, pk)] += 1
+        suyas = defaultdict(list)
+        for m, pk in cerca:
+            suyas[f'm{m}'].append(pk)
+        for ident, pk in medio:
+            suyas[ident, MEDIO].append(pk)
+        sitio = {clave: con_nombre(redes, isinstance(clave, tuple) and clave[0].startswith('u'))
+                 for clave, redes in suyas.items()}
+        for m, pk in cerca:
+            orden, clase, largo = sitio[f'm{m}'][pk]
+            salida.arista(f'l3n-{m}-{pk}', f'm{m}', f'red{pk}', CERCA, 'l3', 'cerca' + clase,
+                          color=self.color_red.get(pk, 0), red=nombre_red[pk], orden=orden, largo=largo)
         for (ident, pk), n in sorted(medio.items()):
-            clases = 'medio' if ident.startswith('m') else 'medio recuadro'
+            orden, clase, largo = sitio[ident, MEDIO][pk]
+            clases = ('medio' if ident.startswith('m') else 'medio recuadro') + clase
             salida.arista(f'l3m-{ident}-{pk}', ident, f'red{pk}', MEDIO, 'l3', clases, color=self.color_red.get(pk, 0),
-                          n=n)
-        for (ident, pk), n in sorted(lejos.items()):
-            salida.arista(f'l3l-{ident}-{pk}', ident, f'red{pk}', LEJOS, 'l3', 'lejos recuadro',
-                          color=self.color_red.get(pk, 0), n=n)
+                          n=n, red=nombre_red[pk], orden=orden, largo=largo)
+        if self.redes_caben:
+            # de lejos, solo si las redes se ven de lejos
+            for m, pk in pasarelas:
+                salida.arista(f'l3l-f{m}-{pk}', f'f{m}', f'red{pk}', LEJOS, 'l3', 'lejos pasarela',
+                              color=self.color_red.get(pk, 0))
+            for (ident, pk), n in sorted(lejos.items()):
+                salida.arista(f'l3l-{ident}-{pk}', ident, f'red{pk}', LEJOS, 'l3', 'lejos recuadro',
+                              color=self.color_red.get(pk, 0), n=n)
         cables = Counter(pk for e in self.enlaces for pk in (e.equipo_a_id, e.equipo_b_id))
         for e in self.enlaces:
             a, b = f'm{e.equipo_a_id}', f'm{e.equipo_b_id}'
@@ -1078,7 +1120,8 @@ def _ver_en_el_mapa(consulta):
 # ------------------------------------------------------------------------------------------------ la página
 def datos(filtro=None, usuario=None):
     """Lo que manda la dirección de los datos del mapa (JSON): los elementos de Cytoscape, los niveles, las cifras,
-    las redes del desplegable «Redes» (Mapa.lista_redes) y lo que no valía de los filtros. `filtro`: un MapaFiltro o
+    las redes del desplegable «Redes» (Mapa.lista_redes), si caben de lejos (redes_caben: si no, «Ver redes» no las
+    dibuja de lejos y lo dice) y lo que no valía de los filtros. `filtro`: un MapaFiltro o
     lo que se le da (request.GET)."""
     formulario = filtro if isinstance(filtro, MapaFiltro) else MapaFiltro(filtro or None)
     valores, errores = formulario.valores()
@@ -1097,5 +1140,6 @@ def datos(filtro=None, usuario=None):
         'sin_ubicacion': lectura.sin_ubicacion,
     }
     return {'elementos': salida.elementos, 'niveles': NIVELES, 'cifras': cifras, 'errores': errores,
-            'redes': mapa.redes, 'tamano': {'ancho': round(ancho), 'alto': round(alto)},
+            'redes': mapa.redes, 'redes_caben': mapa.redes_caben,
+            'tamano': {'ancho': round(ancho), 'alto': round(alto)},
             'leido': timezone.localtime().strftime('%H:%M')}

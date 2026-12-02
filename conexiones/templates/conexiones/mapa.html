@@ -41,7 +41,7 @@
     <div class="h2 mb-0" data-cifra="maquinas">—</div><div class="text-secondary">máquinas (<span data-cifra="virtuales">—</span> virtuales)</div>
   </div></div></div>
   <div class="col-6 col-md"><div class="card card-sm"><div class="card-body">
-    <div class="h2 mb-0" data-cifra="segmentos">—</div><div class="text-secondary">segmentos</div>
+    <div class="h2 mb-0" data-cifra="segmentos">—</div><div class="text-secondary">redes</div>
   </div></div></div>
   <div class="col-6 col-md"><div class="card card-sm"><div class="card-body">
     <div class="h2 mb-0" data-cifra="enlaces">—</div><div class="text-secondary">enlaces entre ellas</div>
@@ -85,11 +85,16 @@
          role="application" aria-label="Mapa de la red: rueda o pellizco para acercar, arrastrar para moverse, pulsar un elemento para ver sus datos">
       <noscript><p class="p-3 text-secondary">El mapa necesita JavaScript. Sin él, la <a href="{% url 'conexiones:diagrama' %}">vista de cables</a> enseña los equipos y sus enlaces.</p></noscript>
     </div>
-    {# la red resaltada: la escribe el script; la × la quita #}
-    <div class="inv-mapa-resalte card" id="mapa-resalte" role="status" hidden>
-      <span class="inv-mapa-color" id="mapa-resalte-color" aria-hidden="true"></span>
-      <span><b id="mapa-resalte-texto"></b> <span class="text-secondary" id="mapa-resalte-detalle"></span></span>
-      <button type="button" class="btn-close ms-2" data-mapa-red="" aria-label="Quitar el resaltado" title="Quitar el resaltado"></button>
+    {# abajo a la izquierda, uno encima de otro: lo escribe el script #}
+    <div class="inv-mapa-abajo">
+      {# con «Ver redes», si de lejos no caben #}
+      <div class="inv-mapa-redes-aviso card text-secondary small" id="mapa-redes-aviso" role="status" hidden></div>
+      {# la red resaltada; la × la quita #}
+      <div class="inv-mapa-resalte card" id="mapa-resalte" role="status" hidden>
+        <span class="inv-mapa-color" id="mapa-resalte-color" aria-hidden="true"></span>
+        <span><b id="mapa-resalte-texto"></b> <span class="text-secondary" id="mapa-resalte-detalle"></span></span>
+        <button type="button" class="btn-close ms-2" data-mapa-red="" aria-label="Quitar el resaltado" title="Quitar el resaltado"></button>
+      </div>
     </div>
     <p class="inv-mapa-vacio text-secondary" id="mapa-vacio" hidden>Nada que enseñar con estos filtros: ninguna ubicación marcada «Mostrar en el mapa» con máquinas, o todas fuera de lo pedido.</p>
     {# el panel de lo pulsado: lo escribe el script, siempre como texto #}
@@ -117,8 +122,9 @@
           <li><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l2"/></svg><b>Nivel 2</b>, solo de cerca: un cable o enlace entre dos máquinas (fina, continua y gris), con sus puertos en las puntas y su velocidad en medio.</li>
           <li><span class="inv-mapa-color inv-red-0 ms-1 me-2" aria-hidden="true"></span><b>Redes</b>: elige una (o pulsa una en el panel de una máquina) y se resaltan las máquinas con una IP en ella; lo demás se atenúa. De lejos, se marcan las ubicaciones en las que tiene algo.</li>
           {# solo con «Ver redes»: lo quita y lo pone el script #}
-          <li data-mapa-con-redes hidden><span class="inv-mapa-pildora inv-red-0" aria-hidden="true">Red 10.0.0.0/24</span>Una <b>red</b> (un segmento: un rango de IPs), encima del mapa, sobre sus máquinas; de cerca, con su descripción.</li>
-          <li data-mapa-con-redes hidden><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l3"/></svg><b>Nivel 3</b> (fina, discontinua y del color de su red): lo que tiene una IP en esa red. De lejos, de cada pasarela (el router o el cortafuegos que une redes) y de cada ubicación con algo más; en el medio, de cada equipo de red y una por ubicación; de cerca, de cada máquina.</li>
+          <li data-mapa-con-redes hidden><span class="inv-mapa-pildora inv-red-0" aria-hidden="true">Red 10.0.0.0/24</span>Una <b>red</b> (un segmento: un rango de IPs), encima del mapa, sobre sus máquinas; en el medio y de cerca, con su descripción y su VLAN. Con muchas redes, de lejos no caben: salen al acercarse.</li>
+          <li data-mapa-con-redes hidden><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l3"/></svg><b>Nivel 3</b> (fina, discontinua y del color de su red): lo que tiene una IP en esa red. De lejos, de cada pasarela (el router o el cortafuegos que une redes) y de cada ubicación con algo más; en el medio, de cada equipo de red y una por ubicación; de cerca, de cada máquina. Con una red elegida en <b>Redes</b>, solo las suyas.</li>
+          <li data-mapa-con-redes hidden><span class="inv-mapa-chip inv-red-0" aria-hidden="true">Red 10.0.0.0/24</span>En el medio y de cerca, junto a la máquina (o la ubicación), <b>a qué red va</b> su línea: la red puede quedar fuera de la pantalla. De una con más de tres redes (un cortafuegos), al pulsarla.</li>
         </ul>
       </div>
       <div class="col-md-6">

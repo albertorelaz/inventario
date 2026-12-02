@@ -52,21 +52,28 @@ Una red (un segmento: un rango de IPs) no es una cosa que esté en un sitio, as�
 diez redes, sus líneas cruzando el mapa no se entienden. Hay dos maneras de verlas:
 
 - **Redes** (el desplegable de encima del mapa): las redes del mapa, cada una con su color, su descripción y cuántas
-  máquinas del mapa tienen una IP en ella. Al elegir una **se resaltan las máquinas con una IP en ella** (con un halo
-  de su color) y lo demás se atenúa; abajo a la izquierda del mapa lo dice: «Red 10.10.10.0/24: 21 equipos». En cada
-  nivel, lo que se ve: de cerca, cada máquina; en el medio, la máquina, su grupo («NAS ×7») o el «+3 MV» del
-  hipervisor de sus virtuales (el hipervisor no se resalta si él no está en la red); de lejos, el símbolo de la
-  pasarela o del hipervisor y el recuadro de cada ubicación en la que tiene algo. **Ninguna** (o la × del aviso) lo
-  quita. La red elegida va en la dirección de la página (`?red=`), como los filtros: se puede guardar o mandar.
-  En el panel de una máquina, sus redes son enlaces: pulsar una la resalta.
+  máquinas del mapa tienen una IP en ella («21 máquinas»). Al elegir una **se resaltan las máquinas con una IP en
+  ella** (con un halo de su color) y lo demás se atenúa; abajo a la izquierda del mapa lo dice: «Red 10.10.10.0/24 ·
+  Servidores — 21 máquinas». En cada nivel, lo que se ve: de cerca, cada máquina; en el medio, la máquina, su grupo
+  («NAS ×7») o el «+3 MV» del hipervisor de sus virtuales (el hipervisor no se resalta si él no está en la red); de
+  lejos, el símbolo de la pasarela o del hipervisor y el recuadro de cada ubicación en la que tiene algo. **Ninguna**
+  (o la × del aviso) lo quita. La red elegida va en la dirección de la página (`?red=`), como los filtros: se puede
+  guardar o mandar. En el panel de una máquina, sus redes son enlaces: pulsar una la resalta.
 - **Ver redes (nivel 3)** (la casilla de encima del mapa, sin marcar de entrada; el navegador la recuerda): dibuja
   cada red como una píldora **«Red 10.10.10.0/24»** (en el medio y de cerca, con su descripción y su VLAN), en una
   franja encima de todo el mapa, cada una sobre sus máquinas y sin pisar a otra ni los nombres de las sedes. Sus
   líneas (**nivel 3**, lo que se habla por IP) son finas, discontinuas y del color de su red: de lejos, de cada
   pasarela (un router o un cortafuegos con IPs en tres redes sale unido a las tres: es lo que las comunica) y, más
   claras, de cada ubicación con algo más en ella; en el medio, de cada equipo de red y cada pasarela y una por
-  ubicación (con cientos de máquinas, una por máquina sería una maraña); de cerca, de cada máquina. Se puede
-  combinar con **Redes**: la elegida se ve con sus líneas y las demás, atenuadas.
+  ubicación (con cientos de máquinas, una por máquina sería una maraña); de cerca, de cada máquina.
+  - En el medio y de cerca, las píldoras suelen quedar fuera de la pantalla (están encima de todo el mapa), así que
+    **cada línea lleva el nombre de su red** en una etiqueta de su color: encima de la máquina de la que sale o, si
+    sale de una ubicación (en el medio), dentro de su recuadro, arriba a la derecha, que es de donde sale. De lo que
+    está en más de tres redes (un cortafuegos, por ejemplo), los nombres salen al pulsarlo.
+  - Con muchas redes, de lejos no se dibujan: con todo el mapa en una pantalla normal, su nombre no se leería. Lo dice
+    un aviso abajo a la izquierda, y salen al acercarse (Medio o Cerca). Para ver dónde está una, **Redes**.
+  - Se puede combinar con **Redes**: de la elegida se dibujan sus líneas; de las demás, sus líneas no y sus píldoras,
+    atenuadas.
 
 El filtro **Segmento** es otra cosa: deja en el mapa solo las máquinas con una IP en esa red (y vuelve a leer el
 mapa); **Redes** las resalta sin quitar nada.
@@ -131,8 +138,9 @@ mapa: un almacén, los despachos con sus PCs.
 El mapa se dibuja en el navegador con Cytoscape.js (va con la aplicación, no se descarga de internet). Los datos se
 leen con las mismas pocas consultas sean cuantas sean las máquinas, y dónde va cada cosa se calcula una sola vez en el
 servidor: al acercarse y alejarse solo se enseña y se oculta lo de cada nivel, después de que el zoom se pare un
-momento. Con 500 máquinas y 50 segmentos se mueve con soltura. Si aun así hay demasiado, filtra por sede o desmarca
-«Mostrar en el mapa» en las ubicaciones que no hacen falta.
+momento. Con 500 máquinas y 50 segmentos se mueve con soltura; resaltar una red solo cambia lo que se ve, y tarda
+lo que tarda el navegador en volver a dibujar el mapa, como al cambiar de nivel. Si aun así hay demasiado, filtra por
+sede o desmarca «Mostrar en el mapa» en las ubicaciones que no hacen falta.
 
 Los datos de ejemplo (`manage.py datos_de_ejemplo`) traen un mapa para verlo: el CPD con tres hipervisores y sus diez
 máquinas virtuales, siete NAS («NAS ×7» en el nivel medio), el switch del núcleo con sus cables y el cortafuegos, que
