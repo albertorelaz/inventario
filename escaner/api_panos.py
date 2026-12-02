@@ -66,12 +66,15 @@ CUENTA_NO_VALE = ('rechaza el usuario o la contraseña (o esa cuenta no puede us
 @dataclass(frozen=True)
 class Acceso:
     """Cómo se entra en la API de un cortafuegos: la clave de API (en claro, recién descifrada del perfil), el puerto,
-    la huella SHA-256 de su certificado ('' = la cadena del sistema), la espera de cada petición y los reintentos."""
+    la huella SHA-256 de su certificado ('' = la cadena del sistema; si son varias, una por línea), la espera de cada
+    petición, los reintentos y el plazo de una lectura entera, con sus tres órdenes y sus reintentos (segundos; 0 = sin
+    plazo: solo la espera de cada intento)."""
     clave: str = ''
     puerto: int = PUERTO
     huella: str = ''
     espera: float = float(ESPERA)
     reintentos: int = REINTENTOS
+    plazo: float = 0.0
 
     def __repr__(self):                 # que nunca salga la clave en un error ni en un registro
         return f'Acceso(API PAN-OS, puerto={self.puerto}, huella={"sí" if self.huella else "no"})'
@@ -159,17 +162,19 @@ def _pide(destino, campos, cabeceras=None, rechazo=CLAVE_NO_VALE, secretos=()):
 
 
 class Cliente:
-    """Lee un cortafuegos: host = su IP o su nombre; acceso = un Acceso con su clave."""
+    """Lee un cortafuegos: host = su IP o su nombre; acceso = un Acceso con su clave. El plazo del acceso empieza a
+    contar al crearlo."""
 
     def __init__(self, host, acceso):
         acceso.comprueba()
         self.host, self.acceso = host, acceso
+        self.destino = acceso.destino(host).con_plazo(acceso.plazo)
 
     def orden(self, nombre):
         """El <result> de una orden de ORDENES, por su nombre. ErrorAPI con cualquier otra."""
         if nombre not in ORDENES:
             raise ErrorAPI(f'«{nombre}» no es una de las órdenes que la aplicación puede pedir')
-        return _pide(self.acceso.destino(self.host), {'type': 'op', 'cmd': ORDENES[nombre]},
+        return _pide(self.destino, {'type': 'op', 'cmd': ORDENES[nombre]},
                      cabeceras={'X-PAN-KEY': self.acceso.clave}, secretos=(self.acceso.clave,))
 
     def lee(self, arp=True):
@@ -203,6 +208,9 @@ def pide_clave(destino, usuario, contrasena):
     clave = (resultado.findtext('key') or '').strip()
     if not clave:
         raise ErrorAPI('responde sin ninguna clave de API')
+    if not clave_valida(clave):
+        raise ErrorAPI('responde con una clave de API que no vale (con espacios u otros caracteres que no van en una '
+                       'cabecera HTTP): no se ha guardado')
     return clave
 
 
@@ -264,6 +272,7 @@ def lee_interfaces(resultado):
       su MAC. Su descripción no la da esta orden: se queda la que tenga el puerto (descripcion=None).
     - Las lógicas de <ifnet> (subinterfaces, VLAN, bucle local, túneles) no son puertos; una subinterfaz con su
       etiqueta de VLAN la lleva como VLAN de acceso, para la VLAN del segmento de su dirección (red/snmp.py).
+    - La zona de cada una (la de <ifnet>), en Interfaz.zona: «Probar» las dice.
     - Las direcciones, las IPv4 de <ifnet> con su prefijo (la principal, las de <addr> y las de DHCP)."""
     interfaces, por_nombre = {}, {}
 
@@ -289,6 +298,7 @@ def lee_interfaces(resultado):
         if not nombre:
             continue
         i = interfaz(nombre)
+        i.zona = _texto(e, 'zone') or i.zona
         etiqueta = _texto(e, 'tag')
         if not i.es_puerto and etiqueta.isdigit() and 1 <= int(etiqueta) <= 4094:
             i.modo, i.vlan_acceso = 'acceso', int(etiqueta)

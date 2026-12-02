@@ -12,7 +12,8 @@ y guarda lo leído.
 - Dónde: en su IP principal o, si no tiene, por su nombre (descubrimiento/probar.donde). Con las credenciales del
   perfil: si no se pueden leer (falta la clave de cifrado del servidor, o se guardaron con otra), el equipo se queda
   con ese error y no se le manda nada.
-- Cómo: los equipos se leen a la vez (CONCURRENTES como mucho), y cada uno tiene LIMITE segundos para acabar. A los
+- Cómo: los equipos se leen a la vez (CONCURRENTES como mucho), y cada uno tiene LIMITE segundos para acabar (los de
+  la API, en su hilo, con su propio plazo un poco antes, PLAZO_API: su hilo acaba, no se queda colgado). A los
   equipos de red (los que snmp.aplica.es_para_apuntar da por buenos) se les leen la tabla de MACs, los vecinos, la
   tabla ARP y sus direcciones; a los demás, solo el sistema y el software instalado.
 - Después, lo leído de cada equipo se guarda de uno en uno (snmp.aplica.aplica_lectura, fuera de cualquier
@@ -34,7 +35,7 @@ La aplicación solo lee los equipos (cliente.py: GET, GETNEXT y GETBULK; api_pan
 """
 import asyncio
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from django.utils import timezone
 
@@ -47,6 +48,9 @@ CONCURRENTES = 8            # equipos que se leen a la vez
 # Los demás candados de la base, en nucleo/management/commands/limpieza_diaria.py
 CANDADO = 7203104
 LIMITE = 300                # segundos que tiene cada equipo para acabar de leerse
+# el plazo de un cortafuegos de la API (api_panos.Acceso.plazo): el hilo en el que se lee acaba antes del LIMITE, con
+# las esperas y los reintentos que tenga su perfil
+PLAZO_API = LIMITE - 10
 
 
 def leibles(maquinas):
@@ -152,6 +156,8 @@ def prepara(maquina):
     except (cliente.ErrorSNMP, api_panos.ErrorAPI) as e:
         equipo.error = f'El perfil «{perfil}» no vale para leer: {_frase(e)}'
         return equipo
+    if equipo.metodo == 'api':
+        credenciales = replace(credenciales, plazo=float(min(PLAZO_API, LIMITE)))
     equipo.credenciales = credenciales
     return equipo
 

@@ -96,6 +96,9 @@ class EnLaRonda(ConCortafuegos):
         (host, acceso, hilo), = lector_api.llamadas
         self.assertEqual((host, acceso.clave, acceso.puerto, acceso.huella, acceso.espera, acceso.reintentos),
                          ('fw-sede', CLAVE, 443, HUELLA, 10.0, 1))
+        # con su plazo, antes del LIMITE de la ronda: su hilo acaba aunque el cortafuegos responda a gotas
+        self.assertEqual(acceso.plazo, float(ronda.PLAZO_API))
+        self.assertLess(ronda.PLAZO_API, ronda.LIMITE)
         self.assertIsNot(hilo, threading.main_thread())
         # cada uno, con su método
         self.assertEqual(dict(LecturaSNMP.objects.values_list('maquina__nombre', 'metodo')),

@@ -25,6 +25,7 @@ import socket
 import ssl
 import tempfile
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -143,6 +144,10 @@ class LoQueSeLee(SimpleTestCase):
         for nombre in ('ethernet1/2.20', 'loopback.1', 'tunnel.1'):
             self.assertFalse(por_nombre[nombre].es_puerto, nombre)
         self.assertEqual(por_nombre['ethernet1/2.20'].vlan_acceso, 20)
+        # la zona de cada una (la de <ifnet>); las que no están en <ifnet>, sin zona
+        self.assertEqual({n: i.zona for n, i in por_nombre.items()}, {
+            'ethernet1/1': 'exterior', 'ethernet1/2': 'interior', 'ethernet1/2.20': 'invitados', 'ethernet1/3': 'dmz',
+            'loopback.1': 'gestion', 'tunnel.1': 'vpn', 'ae1': ''})
         # las direcciones con su prefijo y su interfaz (la secundaria también; las N/A, no)
         self.assertEqual([(d.ip, d.prefijo, interfaces[d.interfaz].nombre) for d in direcciones], [
             ('198.51.100.2', 29, 'ethernet1/1'), ('10.30.0.1', 24, 'ethernet1/2'), ('10.30.5.1', 24, 'ethernet1/2'),
@@ -173,6 +178,15 @@ class LoQueSeLee(SimpleTestCase):
 
 
 class Errores(SimpleTestCase):
+    def test_una_clave_generada_que_no_vale_no_se_da(self):
+        """Si keygen devuelve una clave que no puede ir en la cabecera X-PAN-KEY, no se da por buena (no se guarda)."""
+        destino = api_https.Destino('192.0.2.10', 443, ':'.join(['AB'] * 32), 1.0, 0)
+        for mala in (b'LUFRPT-dos trozos==', b'LUFRPT-con\ttabulador==', 'LUFRPT-ñ=='.encode()):
+            with self.subTest(mala), mock.patch.object(api_https, 'post', return_value=(
+                    200, b'<response status="success"><result><key>' + mala + b'</key></result></response>')):
+                with self.assertRaisesMessage(api_panos.ErrorAPI, 'responde con una clave de API que no vale'):
+                    api_panos.pide_clave(destino, 'lector-api', CONTRASENA)
+
     def test_un_error_de_la_api(self):
         with self.assertRaisesMessage(api_panos.ErrorAPI, 'responde con un error (código 17): show -> arp is '
                                                           'unexpected'):
@@ -511,6 +525,112 @@ class Certificado(ConCertificados):
         for texto in [*apuntados, salida.getvalue()]:
             self.assertNotIn(CLAVE, texto)
             self.assertNotIn(CONTRASENA, texto)
+
+
+class VariasHuellas(ConCertificados):
+    """Un perfil que lee varios cortafuegos, cada uno con su certificado: la huella de cada uno, una por línea."""
+
+    def test_dos_cortafuegos_con_un_perfil(self):
+        _, _, otro, otro_clave, der = _certificado('fw-sede-b.example.org', ip='127.0.0.1')
+        huella_b = api_https.huella_de(der)
+        las_dos = f'{self.huella}\n{huella_b}'
+        with servidor_tls(self.autofirmado, self.autofirmado_clave) as (a, puerto_a), \
+                servidor_tls(otro, otro_clave) as (b, puerto_b):
+            for puerto in (puerto_a, puerto_b):
+                lectura = api_panos.lee_equipo('127.0.0.1', self.acceso(puerto, huella=las_dos))
+                self.assertEqual(lectura.sistema.nombre, 'fw-sede')
+            # con solo la del primero, el segundo no se lee, no se le manda nada y el error dice qué hacer
+            with self.assertRaises(api_panos.ErrorAPI) as e:
+                api_panos.lee_equipo('127.0.0.1', self.acceso(puerto_b, huella=self.huella))
+            self.assertIn(f'no es el de la huella del perfil (presenta {huella_b})', str(e.exception))
+            self.assertIn('si es otro cortafuegos del perfil, añade la suya (una por línea)', str(e.exception))
+            # con dos que no son la suya, lo dice
+            with self.assertRaises(api_panos.ErrorAPI) as e:
+                api_panos.lee_equipo('127.0.0.1', self.acceso(puerto_b, huella=f'{self.huella}\n{self.huella_otra}'))
+            self.assertIn('no es el de ninguna de las 2 huellas del perfil', str(e.exception))
+        self.assertEqual((len(a.peticiones), len(b.peticiones)), (3, 3))
+
+    def test_normaliza_huellas(self):
+        h1, h2 = self.huella, self.huella_otra
+        # una por línea, con comas o con punto y coma; escritas de cualquier forma; sin repetir
+        texto = f'sha256 Fingerprint={h1}\r\n\n  SHA256:{h2.replace(":", "").lower()} ; {h1.lower()}\n'
+        self.assertEqual(api_https.normaliza_huellas(texto), f'{h1}\n{h2}')
+        self.assertEqual(api_https.normaliza_huellas(f'{h1},{h2}'), f'{h1}\n{h2}')
+        self.assertEqual(api_https.huellas_de(f'{h1}\n{h2}'), (h1, h2))
+        self.assertEqual((api_https.normaliza_huellas(' \n '), api_https.huellas_de('')), ('', ()))
+        with self.assertRaisesMessage(ValueError, 'la 2.ª: una huella SHA-256 son 64 cifras'):
+            api_https.normaliza_huellas(f'{h1}\nAB:CD')
+        with self.assertRaisesMessage(ValueError, 'son 21 huellas: como mucho, 20'):
+            api_https.normaliza_huellas('\n'.join(f'{n:064X}' for n in range(21)))
+
+
+@contextlib.contextmanager
+def servidor_a_gotas(cert_pem, clave_pem, cada=0.1):
+    """Un cortafuegos de mentira que acepta la conexión TLS y responde a gotas, un byte cada `cada` segundos, sin
+    acabar nunca: (puerto, cuántas conexiones ha aceptado)."""
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, 'cert.pem').write_bytes(cert_pem)
+        Path(d, 'clave.pem').write_bytes(clave_pem)
+        contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        contexto.load_cert_chain(Path(d, 'cert.pem'), Path(d, 'clave.pem'))
+    escucha = socket.create_server(('127.0.0.1', 0))
+    escucha.settimeout(0.2)
+    para, conexiones = threading.Event(), []
+
+    def gotea(tcp):
+        try:
+            with contexto.wrap_socket(tcp, server_side=True) as tls:
+                tls.settimeout(1)
+                tls.recv(65536)
+                for byte in b'HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nX-Relleno: ' + b'a' * 10000:
+                    if para.wait(cada):
+                        return
+                    tls.sendall(bytes([byte]))
+        except OSError:
+            pass
+
+    def atiende():
+        while not para.is_set():
+            try:
+                tcp, _ = escucha.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            conexiones.append(tcp)
+            threading.Thread(target=gotea, args=(tcp,), daemon=True).start()
+
+    hilo = threading.Thread(target=atiende, daemon=True)
+    hilo.start()
+    try:
+        yield escucha.getsockname()[1], conexiones
+    finally:
+        para.set()
+        escucha.close()
+        hilo.join(2)
+
+
+class ConPlazo(ConCertificados):
+    """Un cortafuegos que responde a gotas: la espera de cada intento no basta (cada byte llega a tiempo), el plazo
+    sí. El de la ronda y el de «Probar» se ponen en sus pruebas (tests_ronda_api y descubrimiento/tests_api)."""
+
+    def test_una_peticion_no_pasa_de_su_plazo(self):
+        with servidor_a_gotas(self.autofirmado, self.autofirmado_clave) as (puerto, conexiones):
+            destino = api_https.Destino('127.0.0.1', puerto, self.huella, espera=0.5, reintentos=3).con_plazo(1.0)
+            empieza = time.monotonic()
+            with self.assertRaisesMessage(api_https.ErrorHTTPS, 'no ha acabado de responder en el plazo de su '
+                                                                'lectura (0.5 s por intento)'):
+                api_https.post(destino, '/api/', b'type=op', {})
+            self.assertLess(time.monotonic() - empieza, 2.0)
+        self.assertEqual(len(conexiones), 1)        # sin plazo, no se repite
+
+    def test_la_lectura_entera_tampoco(self):
+        with servidor_a_gotas(self.autofirmado, self.autofirmado_clave) as (puerto, _):
+            empieza = time.monotonic()
+            with self.assertRaisesMessage(api_panos.ErrorAPI, 'no ha acabado de responder en el plazo'):
+                api_panos.lee_equipo('127.0.0.1', api_panos.Acceso(clave=CLAVE, puerto=puerto, huella=self.huella,
+                                                                   espera=0.5, reintentos=5, plazo=1.0))
+            self.assertLess(time.monotonic() - empieza, 2.0)
 
 
 class SinRespuesta(SimpleTestCase):
