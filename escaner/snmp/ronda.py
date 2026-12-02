@@ -8,7 +8,7 @@ y guarda lo leído.
 - Los cortafuegos de un perfil de API (escaner/api_panos.py) van en la misma ronda, con el mismo candado, a la vez que
   los demás (cada uno en un hilo: su cliente no es asíncrono): su sistema, sus interfaces, sus direcciones y su tabla
   ARP, que se guardan como los de un router leído por SNMP (aplica.aplica_lectura con aplica.API: su tabla ARP, a la
-  cola con la fuente «API: tabla ARP», con sus propias direcciones fuera).
+  cola con la fuente «API: tabla ARP», con sus propias direcciones fuera, y en las MACs vistas de sus puertos).
 - Dónde: en su IP principal o, si no tiene, por su nombre (descubrimiento/probar.donde). Con las credenciales del
   perfil: si no se pueden leer (falta la clave de cifrado del servidor, o se guardaron con otra), el equipo se queda
   con ese error y no se le manda nada.

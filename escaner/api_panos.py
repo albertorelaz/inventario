@@ -314,8 +314,9 @@ def lee_interfaces(resultado):
 
 def lee_arp(resultado, interfaces=None):
     """([snmp.lectura.EntradaArp], aviso o '') de «show arp all»: las completas y las estáticas (no las incompletas, sin
-    MAC), una por IP. interfaz = el índice de la interfaz por su nombre (el de lee_interfaces), si se sabe. El aviso, si
-    el cortafuegos dice que tiene más de las que ha dado."""
+    MAC), una por IP. interfaz = el índice de la interfaz por su nombre (el de lee_interfaces), si se sabe; puerto = el
+    puerto físico por el que la ve (<port>: el mismo en una subinterfaz o una interfaz de VLAN). El aviso, si el
+    cortafuegos dice que tiene más de las que ha dado."""
     indices = {i.nombre: n for n, i in (interfaces or {}).items()}
     salida, vistas = [], set()
     for e in resultado.findall('entries/entry'):
@@ -324,7 +325,7 @@ def lee_arp(resultado, interfaces=None):
         if 'i' in estado or not ip or not mac or ip in vistas:
             continue
         vistas.add(ip)
-        salida.append(L.EntradaArp(ip, mac, indices.get(_texto(e, 'interface'))))
+        salida.append(L.EntradaArp(ip, mac, indices.get(_texto(e, 'interface')), _texto(e, 'port')))
     total = _texto(resultado, 'total')
     dadas = len(resultado.findall('entries/entry'))
     aviso = ''

@@ -9,8 +9,12 @@ Lo leído por SNMP de un equipo (lectura.Lectura), al inventario. aplica_lectura
 4. conexiones.snmp.desconocidos: las MACs sin máquina en un puerto con pocas → el aviso U.
 5. escaner.cola.a_la_cola: los vecinos que no se reconocen y los desconocidos, a la cola de equipos descubiertos, con
    cada aviso U enlazado a su fila.
-6. aplica_arp: la tabla ARP (la de un router o un switch de capa 3), a la cola, como la ve el escáner: la IP que
-   no estaba registrada se da de alta, con su aviso B (o A, si la MAC es de una máquina) que nombra al router.
+6. conexiones.snmp.aplica_tabla_arp: cada MAC de la tabla ARP (la de un router, un switch de capa 3 o un cortafuegos),
+   en las MACs vistas del puerto del equipo por el que se ve (origen «Tabla ARP»): a qué puerto del cortafuegos está
+   conectado cada equipo. Menos precisa que la tabla de MACs de un switch: no cuenta para «Conectada a» si un switch
+   la ve en uno de sus puertos, ni como que el equipo responda.
+7. aplica_arp: la tabla ARP, a la cola, como la ve el escáner: la IP que no estaba registrada se da de alta, con su
+   aviso B (o A, si la MAC es de una máquina) que nombra al router.
 
 A los vecinos y a la tabla de MACs se les pasan las interfaces leídas: lo leído lleva el ifIndex y el puerto guarda su
 nombre. No va dentro de un pghistory.context: cada paso firma lo suyo («SNMP», con su motivo).
@@ -75,6 +79,8 @@ class Resumen:
     software: object = None         # software.Apuntado, en las máquinas que no son de red
     datos: list = field(default_factory=list)           # los datos [auto] de la máquina que han cambiado (sus nombres)
     altas: str = ''                 # lo dado de alta en los catálogos (catalogo.Altas.texto)
+    macs_arp_nuevas: int = 0        # las MACs vistas de la tabla ARP (aplica_tabla_arp)
+    macs_arp_al_dia: int = 0
 
     @property
     def casan(self):
@@ -114,6 +120,8 @@ class Resumen:
             return texto + datos
         partes = [f'{self.puertos_nuevos} puertos nuevos y {self.puertos_cambiados} cambiados',
                   f'{self.macs_nuevas} MACs vistas nuevas y {self.macs_al_dia} puestas al día',
+                  f'{self.macs_arp_nuevas} MACs vistas por la tabla ARP nuevas y {self.macs_arp_al_dia} puestas al '
+                  f'día',
                   f'{self.enlaces_nuevos} enlaces nuevos y {self.enlaces_cambiados} puestos al día',
                   f'{self.cola_nuevos} equipos nuevos en la cola de equipos descubiertos y {self.cola_al_dia} puestos '
                   f'al día', f'{self.ips_nuevas} IPs de la tabla ARP dadas de alta', f'{len(self.avisos)} avisos']
@@ -163,7 +171,11 @@ def aplica_lectura(maquina, lectura, ahora=None, catalogo=None, catalogos=None, 
     resumen.enlaces_nuevos, resumen.enlaces_cambiados = vecinos.creados, vecinos.cambiados
     resumen.cola_nuevos, resumen.cola_al_dia, resumen.no_apuntados = nuevos, al_dia, no_apuntados
     resumen.avisos = vecinos.avisos + desconocidos.avisos
-    arp = aplica_arp(maquina, lectura.arp, ahora, propias=[d.ip for d in lectura.direcciones], fuente=origen.fuente_arp)
+    propias = [d.ip for d in lectura.direcciones]
+    en_puertos = snmp.aplica_tabla_arp(maquina, lectura.arp, ahora, interfaces=lectura.interfaces, propias=propias,
+                                       autor=origen.autor)
+    resumen.macs_arp_nuevas, resumen.macs_arp_al_dia = en_puertos.creados, en_puertos.cambiados
+    arp = aplica_arp(maquina, lectura.arp, ahora, propias=propias, fuente=origen.fuente_arp)
     resumen.cola_nuevos += arp.cola_nuevos
     resumen.cola_al_dia += arp.cola_al_dia
     resumen.ips_nuevas = len(arp.ips)

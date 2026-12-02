@@ -18,7 +18,7 @@ XML, `type=op`):
 |---|---|
 | `show system info` | El nombre, el modelo, el nº de serie y la versión de PAN-OS: los [datos de la máquina](snmp.md#los-datos-de-la-máquina) (modelo, nº de serie y sistema operativo), firmados «API» en su historial con «Leído por la API en «fw-sede»». Lo que no está en los catálogos se da de alta: «Palo Alto Networks», «PA-3220» y «PAN-OS 11.1» (uno por rama), firmados «API» con «Creado por la lectura de «fw-sede»» ([Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo)) |
 | `show interface all` | Sus puertos (las interfaces físicas y los agregados: estado, velocidad y MAC; la descripción no la da esta orden y se queda la que tengan) y sus direcciones: no van a la cola, y valen para la [puerta de enlace y la VLAN de los segmentos](snmp.md#puerta-de-enlace-y-vlan-de-los-segmentos) |
-| `show arp all` | Su tabla ARP, a la [cola de equipos descubiertos](equipos-descubiertos.md) como la de un router, con la fuente «API: tabla ARP» y «Visto por» el cortafuegos: las IPs sin registrar se dan de alta en Revisar, con su aviso B (o A, si la MAC es de una máquina); las MACs aleatorias no entran; las incompletas, tampoco |
+| `show arp all` | Su tabla ARP, a la [cola de equipos descubiertos](equipos-descubiertos.md) como la de un router, con la fuente «API: tabla ARP» y «Visto por» el cortafuegos: las IPs sin registrar se dan de alta en Revisar, con su aviso B (o A, si la MAC es de una máquina); las MACs aleatorias no entran; las incompletas, tampoco. Y **a qué puerto del cortafuegos está conectado cada equipo**: cada MAC, en las «MACs vistas» del puerto físico que dice la entrada (el de una subinterfaz `ethernet1/2.20`, con su VLAN), con el origen «Tabla ARP» ([La tabla ARP en sus puertos](snmp.md#lo-que-guarda-de-cada-equipo-de-red)) |
 
 Nunca manda nada de configuración (ni `type=config`, ni `commit`, ni `set`, ni ninguna otra orden): todo lo que sale
 pasa por un solo sitio del código que solo deja esas tres (y pedir la clave de API, abajo), y una prueba lo comprueba.
@@ -138,6 +138,9 @@ entre consultas SNMP», con el mismo candado: nunca dos a la vez), cada uno con 
   arriba;
 - solo la tabla ARP de IPv4 (`show arp all`): los vecinos IPv6 no se leen, como en SNMP;
 - su tabla ARP no cuenta sus propias direcciones (las de sus interfaces y la de gestión);
+- cada MAC de su tabla ARP queda en la pestaña **MACs vistas** de su ficha, en su puerto: la ficha de una máquina que
+  ningún switch ve dice que está «conectada a fw-sede, ethernet1/2 por su tabla ARP», y la de una IP, «en el puerto
+  ethernet1/2 de fw-sede». Si un switch leído por SNMP la ve en uno de sus puertos, gana el switch, que es más preciso;
 - al acabar la ronda entera, sus direcciones cuentan para la puerta de enlace y la VLAN de los segmentos (la de una
   subinterfaz, su etiqueta de VLAN);
 - deja su estado en **Lecturas SNMP** (columna **Cómo**: «API»), en la ficha del perfil («leído hace…» o su error) y

@@ -32,14 +32,17 @@ código.
 - **Dice si sus máquinas son equipos de red**: las de una categoría de tipo Comunicaciones y seguridad y, sea del tipo
   que sea, las de una con el icono de un switch, un punto de acceso wifi, un router, un firewall, una VPN o un WAF. Su
   ficha lleva las
-  pestañas «Puertos», «MACs vistas» (las de su tabla de MACs) y «Enlaces» (Conexiones); cada una la lleva también
+  pestañas «Puertos», «MACs vistas» (las de su tabla de MACs y, en un router o un cortafuegos, las de su tabla ARP) y
+  «Enlaces» (Conexiones); cada una la lleva también
   cualquier máquina que ya tenga algo de eso (un hipervisor con sus puertos apuntados, un PC con su cable). Un puerto
   **es enlace** (uplink o troncal) si se marca a mano o si está en un enlace cuyos dos extremos son equipos de red: el
   enlace de un switch con un hipervisor, un teléfono IP o una impresora no lo marca. Y la ficha de cada máquina dice
   dónde está **conectada**: el switch y el puerto (que no sea enlace) en los que se ha visto más hace poco alguna de sus
-  MACs; una máquina virtual cuyas MACs no se han visto, el de su anfitrión. Lo de los equipos sin SNMP se apunta a
-  mano o con las plantillas «Puertos», «Tabla de MACs de switch» y «Enlaces» ([Importar y
-  exportar](importar-y-exportar.md)). Lo que lee el SNMP se borra solo si no se ve en 30 días: un puerto que el SNMP
+  MACs; una máquina virtual cuyas MACs no se han visto, el de su anfitrión. Si ningún switch la ve, el puerto del router
+  o del cortafuegos que la tiene en su tabla ARP («por su tabla ARP»:
+  [SNMP](snmp.md#lo-que-guarda-de-cada-equipo-de-red)). Lo de los equipos sin SNMP se apunta a mano o con las
+  plantillas «Puertos», «Tabla de MACs de switch» y «Enlaces» ([Importar y exportar](importar-y-exportar.md)).
+  Lo que lee el SNMP se borra solo si no se ve en 30 días: un puerto que el SNMP
   ha visto (también uno apuntado a mano o por plantilla en el que ha visto MACs), como si se borrara a mano (su enlace
   se queda sin él y sus MACs vistas, sin puerto); un enlace, solo si es de LLDP/CDP. Un puerto que el SNMP no ha visto
   nunca y un enlace apuntado a mano o por plantilla no se borran solos. Con los enlaces se dibujan el [mapa de

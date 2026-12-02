@@ -42,11 +42,13 @@ def _maquina():
 
 
 def _macs_vistas(**filtro):
-    """Las MACs vistas de las MACs de la máquina de fuera (la de la consulta en la que va), de la última a la primera."""
+    """Las MACs vistas de las MACs de la máquina de fuera (la de la consulta en la que va), de la última a la primera.
+    Sin las de la tabla ARP de un router: la guarda horas después de que el equipo se apague (no dice que responda)."""
     from conexiones.models import MacVista
     from maquinas.models import MAC
-    return (MacVista.objects.filter(mac__in=MAC.objects.filter(maquina_id=OuterRef(OuterRef('pk'))).values('direccion'),
-                                    **filtro).order_by('-ultima_vez'))
+    return (MacVista.objects.de_tabla_de_macs()
+            .filter(mac__in=MAC.objects.filter(maquina_id=OuterRef(OuterRef('pk'))).values('direccion'), **filtro)
+            .order_by('-ultima_vez'))
 
 
 def expresion_visto():

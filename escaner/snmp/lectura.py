@@ -134,7 +134,8 @@ class Vecino:
 class EntradaArp:
     ip: str
     mac: str
-    interfaz: int | None = None
+    interfaz: int | None = None        # ifIndex de la interfaz por la que la ve (por la API, el índice de su nombre)
+    puerto: str = ''                   # el puerto físico, si el equipo lo dice (la API de un PAN-OS); por SNMP, no
 
 
 @dataclass

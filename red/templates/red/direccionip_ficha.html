@@ -33,7 +33,8 @@
       <div class="datagrid-item">
         <div class="datagrid-title">MAC vista</div>
         <div class="datagrid-content">{% if g.mac_vista %}{% mac_fabricante g.mac_vista %}{% else %}—{% endif %}
-          {% if g.coincide is True %}<span class="badge bg-green-lt ms-1">es la de su equipo</span>{% elif g.coincide is False %}<span class="badge bg-red-lt ms-1">no es la de su equipo</span>{% endif %}</div>
+          {% if g.coincide is True %}<span class="badge bg-green-lt ms-1">es la de su equipo</span>{% elif g.coincide is False %}<span class="badge bg-red-lt ms-1">no es la de su equipo</span>{% endif %}
+          {% with c=donde_se_ve %}{% if c %}<div class="small">en el puerto <a href="{{ c.puerto.get_absolute_url }}">{{ c.puerto.puerto }}</a> de <a href="{{ c.switch.get_absolute_url }}">{% icono_de c.switch 'me-1' %}{{ c.switch }}</a>{% if c.vlan %} (VLAN {{ c.vlan }}){% endif %}{% if c.arp %} <span class="text-secondary" title="Lo dice la tabla ARP de {{ c.switch }}: ningún switch la ve en uno de sus puertos">por su tabla ARP</span>{% endif %} <span class="text-secondary" title="{{ c.cuando|date:'d/m/Y H:i' }}">· vista {{ c.cuando|hace }}</span></div>{% endif %}{% endwith %}</div>
       </div>
     </div>
   </div>

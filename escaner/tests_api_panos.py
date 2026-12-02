@@ -165,6 +165,8 @@ class LoQueSeLee(SimpleTestCase):
             ('10.30.20.50', '00:00:5e:00:53:50', 'ethernet1/2.20'),
             ('10.30.20.77', '02:00:00:00:30:77', 'ethernet1/2.20'),
             ('10.30.5.1', '00:00:5e:00:53:05', 'ethernet1/2'), ('198.51.100.1', '00:00:5e:00:53:01', 'ethernet1/1')])
+        # y el puerto físico que dice (el de la subinterfaz también): a qué puerto está conectado cada equipo
+        self.assertEqual([e.puerto for e in entradas], ['ethernet1/2'] * 5 + ['ethernet1/1'])
         self.assertEqual(aviso, '')
         # si dice que tiene más de las que da, se avisa
         _, aviso = api_panos.lee_arp(xml(ARP.replace(b'<total>7</total>', b'<total>4000</total>')))

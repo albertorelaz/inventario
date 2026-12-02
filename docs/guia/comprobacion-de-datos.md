@@ -74,7 +74,8 @@ algo falla.
   (los apuntados a mano o por plantilla, nunca) y después los puertos, como si se borraran a mano: su enlace se queda
   sin él (y se une con otro igual) y sus MACs vistas, sin puerto. Un puerto que el SNMP no ha visto nunca no se borra
   (ver [Categorías y menú](categorias-y-menu.md)).
-- **Las MACs vistas por SNMP que no se ven desde hace más de 365 días**: con la lectura periódica la tabla crece con
+- **Las MACs vistas por SNMP (las de la tabla de MACs de un switch y las de la tabla ARP de un router o un
+  cortafuegos) que no se ven desde hace más de 365 días**: con la lectura periódica la tabla crece con
   cada equipo que cambia de puerto, y un año basta para saber dónde estuvo cada uno. Las escritas a mano o importadas
   con su plantilla no se borran nunca (ver [SNMP](snmp.md#la-lectura-periódica)).
 - **Los equipos descubiertos que ya no se ven**: los pendientes que no se ven desde hace 30 días y los ignorados que

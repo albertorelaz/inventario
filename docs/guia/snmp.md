@@ -193,7 +193,8 @@ cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. 
    Los vecinos van antes que la tabla de MACs: así el puerto de un enlace nuevo entre dos switches ya cuenta como
    enlace, y las MACs que se ven por él no dan avisos de equipos desconocidos.
 3. **La tabla de MACs** pasa a «MACs vistas» (origen SNMP): la que ya estaba (el mismo switch, puerto, MAC y VLAN) solo
-   cambia cuándo se vio por última vez, y conserva su origen. El «Visto por última vez» de cada puerto donde se ven
+   cambia cuándo se vio por última vez, y conserva su origen (la de la tabla ARP del mismo equipo, el paso 6, pasa a
+   SNMP). El «Visto por última vez» de cada puerto donde se ven
    MACs también se pone al día. Una MAC vista en una interfaz que no es un puerto va sin puerto.
 4. **Equipos desconocidos**: una MAC que no es de ninguna máquina, vista en un puerto que no es enlace donde «a la vez»
    se ven tantas MACs como dice «MACs por puerto sin avisar» de los Ajustes, o menos, da un aviso U (uno por MAC cada
@@ -204,7 +205,22 @@ cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. 
    [Equipos descubiertos](equipos-descubiertos.md), con «Visto por» el switch. Cada aviso U enlaza con su fila
    («En la cola»), y revisar la fila lo da por revisado. Si el equipo ya estaba en la cola, se pone al día su
    «Última vez visto».
-6. **La tabla ARP** (la de un router o un switch de capa 3: qué IP tiene cada MAC, también en las redes que el escáner
+6. **La tabla ARP en sus puertos**: cada MAC de la tabla ARP (la de un router, un switch de capa 3 o un cortafuegos)
+   pasa a «MACs vistas» con el origen **Tabla ARP**, en el puerto del equipo por el que la ve: así se sabe a qué
+   puerto del cortafuegos está conectado cada equipo. El puerto es el de la interfaz de la entrada (por su ifIndex) o,
+   si es una subinterfaz (`ethernet1/2.20`, `Gi0/0.100`), el de su interfaz física, con la VLAN de la subinterfaz si
+   se sabe. Lo que se ve por una interfaz que no es un puerto (una VLAN, un túnel) no se apunta, y no se crean
+   puertos. Ni las direcciones del propio equipo ni las MACs de multidifusión. La que ya estaba solo cambia cuándo se
+   vio por última vez, sin historial. Es **menos precisa que la tabla de MACs de un switch** (detrás de ese puerto
+   puede haber un switch sin gestión o que no se lee):
+   - «Conectada a», en la ficha de la máquina, y «MAC vista … en el puerto X de Y», en la de una IP, solo la usan si
+     ningún switch ve esa MAC en un puerto suyo (aunque lo del switch sea más antiguo), y lo dicen: «por su tabla
+     ARP». Una virtual, antes en el puerto de su anfitrión si un switch lo ve.
+   - No cuenta como que el equipo responda (ni el «Visto por última vez» ni Activa/Apagada) ni para los equipos
+     desconocidos (el aviso U): la IP de una MAC que no es de nadie ya va a la cola, abajo.
+   - Si la tabla de MACs del mismo equipo ve esa MAC en ese puerto y VLAN, la fila pasa a origen SNMP; la que ya
+     estaba por la tabla de MACs (o a mano, o por plantilla) no la toca la tabla ARP.
+7. **La tabla ARP** (la de un router o un switch de capa 3: qué IP tiene cada MAC, también en las redes que el escáner
    no recorre) va a [Equipos descubiertos](equipos-descubiertos.md), con la fuente «SNMP: tabla ARP» y «Visto por» el
    router, en la tabla global (sin VRF):
    - Lo que ya está en el inventario no hace nada: una entrada cuya MAC es de una máquina y cuya IP ya está
@@ -408,8 +424,8 @@ prefijo** (la 10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo 
 - Los **segmentos con VRF** no se tocan: la misma red puede estar en varias VRF y el equipo no dice de cuál es cada
   dirección.
 
-**Las MACs vistas** que lee el SNMP y dejan de verse se borran a los 365 días, en la [limpieza
-diaria](comprobacion-de-datos.md#la-limpieza-diaria); las escritas a mano o importadas, nunca.
+**Las MACs vistas** que lee el SNMP (de la tabla de MACs o de la tabla ARP) y dejan de verse se borran a los 365 días,
+en la [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria); las escritas a mano o importadas, nunca.
 
 ## Solo lectura
 
