@@ -85,6 +85,27 @@ y se saca otra con **Obtener la clave de API**.
    **La contraseña no se guarda** ni sale en la página, en el registro de la aplicación (que apunta quién la pidió,
    para qué perfil, a qué cortafuegos y con qué cuenta) ni en el informe de un error. Si prefieres sacarla a mano, se
    pega en **Editar** → «Clave de API»: como la comunidad, solo se escribe («Guardada el … · solo se escribe»).
+
+   **A mano**, desde un PC de la administración, con la petición `keygen` **por POST** (el usuario y la contraseña en
+   el cuerpo, nunca en la URL, que se queda en los registros) y la contraseña leída sin que salga en pantalla ni en
+   la lista de procesos (`printf` va dentro de bash). Con un certificado autofirmado, se guarda una vez, se compara su
+   huella con la de la consola del cortafuegos y, de él, la huella de su clave pública, para que curl no mande nada a
+   otro equipo:
+
+   ```
+   openssl s_client -connect 192.0.2.10:443 </dev/null 2>/dev/null | openssl x509 > cortafuegos.pem
+   openssl x509 -in cortafuegos.pem -noout -fingerprint -sha256      # ¿la de su consola?
+   PIN=$(openssl x509 -in cortafuegos.pem -pubkey -noout | openssl pkey -pubin -outform der \
+         | openssl dgst -sha256 -binary | base64)
+   read -rsp 'Contraseña: ' CLAVE; echo
+   printf '%s' "$CLAVE" | curl -sS -k --pinnedpubkey "sha256//$PIN" -X POST https://192.0.2.10/api/ \
+     --data-urlencode type=keygen --data-urlencode user=inventario-api --data-urlencode password@-
+   unset CLAVE
+   ```
+
+   (`-k` solo quita la comprobación de la cadena: con `--pinnedpubkey`, curl corta antes de mandar nada si la clave
+   pública no es esa. Con un certificado de una autoridad que conoce el PC, sin `-k` ni `--pinnedpubkey`.) La
+   respuesta trae la clave en `<result><key>…</key></result>`: cópiala en el perfil y no la guardes en otro sitio.
 5. **Probar**, en la ficha del perfil: lee las tres órdenes con el cortafuegos elegido y enseña su nombre, su modelo,
    su nº de serie, su versión, cuántos puertos, cuántas direcciones propias y cuántas entradas ARP tiene, sin guardar
    nada (con 10 segundos por petición y sin reintentos).
@@ -104,7 +125,8 @@ entre consultas SNMP», con el mismo candado: nunca dos a la vez), cada uno con 
 - su tabla ARP no cuenta sus propias direcciones (las de sus interfaces y la de gestión);
 - al acabar la ronda entera, sus direcciones cuentan para la puerta de enlace y la VLAN de los segmentos (la de una
   subinterfaz, su etiqueta de VLAN);
-- deja su estado en **Lecturas SNMP** (columna **Cómo**: «API») y en la ficha del perfil: «leído hace…» o su error.
+- deja su estado en **Lecturas SNMP** (columna **Cómo**: «API»), en la ficha del perfil («leído hace…» o su error) y
+  en la ficha de la máquina del cortafuegos (la tarjeta **Lectura periódica**: «por la API», cuándo y su error).
 
 A mano, como la de SNMP: `sudo docker compose exec lecturas python manage.py lee_snmp --equipo fw-sede`.
 
