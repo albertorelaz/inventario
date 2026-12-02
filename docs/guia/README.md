@@ -41,9 +41,9 @@ MACs y dominios de mentira.
   qué se puede prestar, los estados, «Devolver», quién lo entregó y la pestaña en las fichas.
 - [Líneas móviles](lineas-moviles.md). El número y la SIM de cada móvil o router: el formato internacional, los
   estados y la fecha de baja, quién la usa, el coste, el fin de permanencia y dónde se ven.
-- [Mapa de red](mapa-de-red.md). Las ubicaciones con todo lo que tienen dentro, los segmentos y cómo se unen, en
-  tres niveles al acercarse (de lejos, el resumen de cada ubicación; muy cerca, cada máquina virtual y los cables),
-  qué es nivel 3 y nivel 2 y cómo se quita una ubicación del mapa.
+- [Mapa de red](mapa-de-red.md). Las ubicaciones con todo lo que tienen dentro y cómo se unen, en tres niveles al
+  acercarse (de lejos, el resumen de cada ubicación; muy cerca, cada máquina virtual y los cables), cómo resaltar las
+  máquinas de una red o dibujar las redes (nivel 3) y cómo se quita una ubicación del mapa.
 - [Vista de cables](diagrama-de-red.md). Los equipos y sus cables, con su velocidad y agrupados por ubicación:
   el uplink lento en rojo, los filtros por sede, segmento y alrededor de una máquina, y cómo moverse con cientos de
   equipos.

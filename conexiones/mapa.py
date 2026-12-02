@@ -1,8 +1,13 @@
 """
 Mapa de la red: las ubicaciones con todo lo que tienen dentro (hipervisores y sus máquinas virtuales, NAS, switches...),
-los segmentos (los rangos de red: el 10..., el 192...) y cómo se unen, para verlo de lejos y de cerca. Lo dibuja en el
+los segmentos (las redes: el 10..., el 192...) y cómo se unen, para verlo de lejos y de cerca. Lo dibuja en el
 navegador Cytoscape.js (solo su núcleo, sin extensiones: static/conexiones/mapa.js); aquí se leen los datos y se
 calcula dónde va cada cosa, una sola vez y para los tres niveles.
+
+Las redes no se dibujan de entrada (con diez redes, sus líneas cruzando el mapa no se entienden): el navegador las
+oculta y las enseña la casilla «Ver redes (nivel 3)». Sin ella, el desplegable «Redes» resalta las máquinas de una
+(redes: lo que se resalta de cada una en cada nivel). Los datos las llevan siempre (sus nodos y sus líneas), y su
+sitio: una franja encima de todo el mapa (coloca_redes), así que sin ellas el mapa no tiene huecos.
 
 Qué sale:
 - Las ubicaciones marcadas «En el mapa» (Ubicacion.en_mapa) que no están retiradas (ni su sede), cada una en su sede
@@ -25,26 +30,24 @@ Qué sale:
 
 Los tres niveles (NIVELES, los mismos que lee el navegador): según cuánto se acerca uno, se ve más.
 - Lejos: cada ubicación de arriba, un recuadro con, arriba, el símbolo de sus pasarelas y de sus hipervisores (de
-  más de HIPERVISORES_LEJOS, uno: «12 hipervisores») y, debajo, su resumen («2 hipervisores · 7 NAS · 3 switches»);
-  los segmentos, fuera de las ubicaciones. De cada pasarela, una línea gruesa y discontinua, del color del segmento, a
-  cada segmento en el que está; de cada ubicación, una más fina a cada segmento en el que tiene algo más. Los enlaces
-  no salen.
+  más de HIPERVISORES_LEJOS, uno: «12 hipervisores») y, debajo, su resumen («2 hipervisores · 7 NAS · 3 switches»).
+  Con «Ver redes», las redes en la franja de encima; de cada pasarela, una línea discontinua, del color de la red, a
+  cada red en la que está; de cada ubicación, una más clara a cada red en la que tiene algo más. Los enlaces no salen.
 - Medio: dentro de cada ubicación, sus máquinas por categoría: un hipervisor es un solo nodo con «+N MV» debajo;
   varias de la misma categoría sin enlaces (7 NAS) van juntas en un nodo «NAS ×7»; los equipos de red
   (conexiones/equipos.py), las que tienen enlaces y las que van solas, cada una en su nodo. Cada nodo, con su nombre,
-  su IP y su fabricante y modelo. Las líneas a los segmentos: de cada equipo de red y cada pasarela, la suya; de lo
-  demás, una por ubicación (de su recuadro) y segmento, para que cientos de máquinas no sean una maraña.
+  su IP y su fabricante y modelo. Las líneas a las redes: de cada equipo de red y cada pasarela, la suya; de lo
+  demás, una por ubicación (de su recuadro) y red, para que cientos de máquinas no sean una maraña.
 - Cerca: todo: las virtuales dentro de su hipervisor, cada NAS por separado, las líneas de cada máquina a sus
-  segmentos (más claras) y los enlaces de nivel 2 (finos, continuos y grises, con los puertos en sus puntas).
+  redes (más claras) y los enlaces de nivel 2 (finos, continuos y grises, con los puertos en sus puntas).
 
 La colocación (coloca) es la del nivel más cercano, con todo abierto: cada ubicación es un recuadro del tamaño de todo
 lo que tiene, y lo de los otros niveles va encima de lo que resume (el nodo «NAS ×7», en el centro de sus siete NAS).
 Así, al acercarse, nada se mueve: aparece lo de dentro. Lo de lejos (las pasarelas y los hipervisores) va en una
 rejilla arriba del recuadro de arriba (de lejos, vacío): al acercarse se funde con su máquina, en su sitio. Los
 recuadros van en estanterías (filas de un ancho que deja el conjunto más o menos como la pantalla), las ubicaciones
-dentro de su sede y las sedes una al lado de otra, con sus segmentos encima, ordenados por dónde están sus máquinas
-(los de varias sedes, encima de la que más tiene). Cada paso es lineal en lo que coloca: cientos de máquinas se
-colocan en milisegundos.
+dentro de su sede y las sedes una al lado de otra; las redes, en la franja de encima, cada una sobre sus máquinas.
+Cada paso es lineal en lo que coloca: cientos de máquinas se colocan en milisegundos.
 
 Se lee con un número fijo de consultas, sean cuantas sean las máquinas (lee). El permiso es el del diagrama de los
 cables (ver los enlaces); el enlace a la ficha de cada cosa, solo si se puede ver.
@@ -82,15 +85,22 @@ HUECO_MV = 30               # entre un hipervisor y el recuadro de sus virtuales
 HIPERVISORES_LEJOS = 6      # de lejos, cada hipervisor de una ubicación con su símbolo; con más, uno con cuántos
 CABLES_CON_PUERTOS = 3      # de cerca, los puertos en la punta de una máquina con más cables, solo al pulsarla
 ZONA_LEJOS = 0.55           # de lejos, la parte de arriba de cada recuadro con las pasarelas y los hipervisores
-SEGMENTO = (250, 44)
-SEP_SEGMENTO = 60
-FILA_SEGMENTOS = SEGMENTO[1] + 150     # de una fila de segmentos a la siguiente: caben sus nombres de lejos
-BANDA = 260                 # entre los segmentos de una sede y su recuadro: por ahí bajan las líneas
 PROPORCION = 1.7            # ancho / alto al que tiende cada estantería
 LETRAS_NOMBRE, LETRAS_MODELO = 24, 24
 EN_EL_RESUMEN = 5           # categorías en el resumen de una ubicación; las demás, «y N más»
-COLORES = 10                # los colores de los segmentos (el navegador tiene la paleta, clara y oscura)
+COLORES = 10                # los colores de las redes (el navegador tiene la paleta, clara y oscura)
 SIN_UBICACION = 'u-sin'
+# las redes (con «Ver redes»): una píldora «Red 10.10.10.0/24» (y debajo, de cerca, su descripción), en una franja
+# encima del mapa. Su letra: de cerca, LETRA_RED; de lejos, la que se lee en la pantalla (LETRA_PANTALLA px, la de
+# LETRA_LEJOS en mapa.js), sin pasar de la que cabe en su hueco (tope). Su ancho y su alto, en veces su letra
+LETRA_RED = 15
+LETRA_PANTALLA = 13
+LETRA_MINIMA = 11           # px: de lejos, con todo el mapa en la pantalla, las redes se leen al menos con esta
+PANTALLA = (1000, 650)      # px: el mapa entero en una pantalla normal; de lejos, en ella se leen todas las redes
+ALTO_FILA_PX = 4.2 * LETRA_PANTALLA     # px: cada fila de redes, de lejos (una línea en su píldora y aire)
+FILAS_REDES = 6
+BANDA = 260                 # entre la franja de las redes y el mapa: caben los nombres de las sedes, de lejos
+LETRAS_DETALLE = 28         # la descripción de una red, de cerca, en su píldora
 
 
 # ------------------------------------------------------------------------------------------------ textos
@@ -139,6 +149,19 @@ def resumen(cuentas, virtuales):
 
 def _ip(direccion):
     return str(getattr(direccion, 'ip', direccion)) if direccion else ''
+
+
+def orden_red(s):
+    """Las redes en orden: por VRF (la global primero) y por dirección."""
+    red = s.red
+    return (s.vrf.nombre.lower() if s.vrf_id else '', red is None, red.version if red else 0,
+            int(red.network_address) if red else 0, red.prefixlen if red else 0, s.pk)
+
+
+def pildora(lineas):
+    """(ancho, alto) de la píldora de una red con esas líneas de texto, en veces su letra (el texto, con su relleno;
+    cada letra, como mucho 0,6 de su altura)."""
+    return round(0.6 * max(len(t) for t in lineas) + 2.4, 2), round(1.3 * len(lineas) + 0.9, 2)
 
 
 # ------------------------------------------------------------------------------------------------ filtros
@@ -517,7 +540,11 @@ class Mapa:
             ('maquina', 'maquinas.view_maquina'), ('ubicacion', 'ubicaciones.view_ubicacion'),
             ('sede', 'ubicaciones.view_sede'), ('segmento', 'red.view_segmento'), ('enlace', 'conexiones.view_enlace'))}
         self.indice = Segmentos(datos.segmentos)
+        # el color de cada red, por su sitio entre todas (no cambia con los filtros, y diez seguidas no lo repiten)
+        self.color_red = {s.pk: n % COLORES for n, s in enumerate(sorted(datos.segmentos.values(), key=orden_red))}
         self._ubicacion_datos = {}
+        self.lejano_de = {}         # máquina -> su nodo de lejos (el suyo, o el de «12 hipervisores»)
+        self.redes = []             # las del desplegable «Redes» (lista_redes)
 
     # -------------------------------------------------------------- lo de cada máquina
     def url(self, m):
@@ -562,7 +589,7 @@ class Mapa:
         return {
             'categoria': m.categoria.nombre if m.categoria_id else '', 'tipo': m.get_tipo_display(),
             'estado': m.get_estado_display(), 'ip': self.ip(m),
-            'ips': [{'ip': ip, 'segmento': str(s.red) if s else ''} for ip, s in ips],
+            'ips': [{'ip': ip, 'segmento': str(s.red) if s else '', 'red': s.pk if s else None} for ip, s in ips],
             'fabricante': m.modelo.fabricante.nombre if m.modelo_id else '',
             'modelo': m.modelo.nombre if m.modelo_id else '',
             'ubicacion': self.texto_ubicacion.get(ubicacion.pk, '') if ubicacion else '', 'sede': sede,
@@ -628,12 +655,14 @@ class Mapa:
                 salida.nodo(f'f{m.pk}', LEJOS, 'lejano', cx, cy, padre, ' '.join(c for c in clases if c),
                             etiqueta='\n'.join(t for t in (corta(m.nombre, LETRAS_NOMBRE), self.ip(m)) if t),
                             nombre=m.nombre, de=f'm{m.pk}', **comun)
+                self.lejano_de[m.pk] = f'f{m.pk}'
             else:
                 nombre = plural(m.categoria.nombre if m.categoria_id else 'Hipervisor', len(varios))
                 salida.nodo(f'f{padre}-hv', LEJOS, 'lejano', cx, cy, padre, ' '.join(c for c in clases if c),
                             etiqueta=nombre, nombre=nombre,
                             miembros=[{'nombre': h.nombre, 'ip': self.ip(h), 'url': self.url(h)} for h in varios],
                             **comun)
+                self.lejano_de.update((h.pk, f'f{padre}-hv') for h in varios)
 
     # -------------------------------------------------------------- todo
     def monta(self):
@@ -720,23 +749,18 @@ class Mapa:
         if por_ubicacion.get(SIN_UBICACION):
             sin = _Recuadro(self, SIN_UBICACION, 'Sin ubicación', por_ubicacion[SIN_UBICACION], [], True)
             columnas.append(_Sede('s-sin', 'Sin ubicación', [sin]))
-        # cada máquina, en qué sede (para saber encima de cuál va cada segmento)
+        # las sedes, una al lado de otra; las redes, en una franja encima, cada una sobre sus máquinas
+        posiciones, ancho, alto = _estanterias(columnas, SEP_RECUADRO * 2, proporcion=16 / 9)
+        for (x, y), c in zip(posiciones, columnas):
+            url = None
+            if c.ident != 's-sin' and self.ver['sede']:
+                url = reverse('ubicaciones:sede', args=[int(c.ident[1:])])
+            c.coloca(x, y, salida, url)
         miembros = self.miembros(ips)
-        # primero se coloca cada sede sola, para saber dónde queda cada máquina; luego, con sus segmentos encima
-        prueba = Salida()
-        for c in columnas:
-            c.coloca(0, 0, prueba, None)
-        segmentos = self.segmentos_por_sede(columnas, miembros, prueba)
-        bloques = []
-        for c in columnas:
-            filas = self.filas_de_segmentos(segmentos.get(c.ident, []), c.w)
-            alto_banda = len(filas) * FILA_SEGMENTOS + (BANDA if filas else 0)
-            bloques.append(_Columna(c, filas, alto_banda))
-        posiciones, ancho, alto = _estanterias(bloques, SEP_RECUADRO * 2, proporcion=16 / 9)
-        self.colocadas = {}
-        for (x, y), b in zip(posiciones, bloques):
-            b.coloca(x, y, salida, self)
-        self.aristas(salida, ips, miembros)
+        self.coloca_redes(salida, miembros, ancho, alto)
+        padres = {e['data']['id']: e['data'].get('parent') for e in salida.elementos if e['group'] == 'nodes'}
+        self.aristas(salida, miembros, padres)
+        self.redes = self.lista_redes(salida, miembros, padres)
         return salida, ancho, alto
 
     def busca_pasarelas(self, ips):
@@ -829,63 +853,90 @@ class Mapa:
                     salida[s.pk].append(pk)
         return salida
 
-    def segmentos_por_sede(self, columnas, miembros, prueba):
-        """{sede (su ident): [(segmento, x medio de sus máquinas)]}: cada segmento, encima de la sede en la que más
-        máquinas tiene, en el orden de dónde están."""
-        sede_de, x_de = {}, {}
-        padres = {e['data']['id']: e['data'].get('parent') for e in prueba.elementos if e['group'] == 'nodes'}
-        for ident, (x, _) in prueba.posiciones.items():
-            if ident.startswith('m'):
-                p = padres.get(ident)
-                while p is not None and not p.startswith('s'):
-                    p = padres.get(p)
-                sede_de[ident], x_de[ident] = p, x
-        salida = defaultdict(list)
+    def coloca_redes(self, salida, miembros, ancho, alto):
+        """Las redes, en una franja encima del mapa (con «Ver redes»; si no, el navegador las oculta y el mapa no
+        tiene huecos): cada una, una píldora «Red 10.10.10.0/24» encima de la media de sus máquinas (así su línea baja
+        casi recta), en filas: las menos con las que de lejos, con todo el mapa en una pantalla normal (PANTALLA), se
+        leen (con LETRA_MINIMA px; si no se puede, las que dejan la letra más grande, hasta FILAS_REDES). Por orden de
+        izquierda a derecha, una en cada fila (las líneas de las de arriba pasan entre las de abajo), y en cada fila
+        separadas lo que pide la más ancha: así ninguna pisa a otra ni el nombre de una sede (debajo, BANDA)."""
+        d = self.d
+        redes = []
         for pk, lista in miembros.items():
-            sedes = Counter(sede_de.get(f'm{m}') for m in lista if f'm{m}' in sede_de)
-            if not sedes:
-                continue
-            sede = min(sedes, key=lambda s: (-sedes[s], s or ''))
-            xs = [x_de[f'm{m}'] for m in lista if sede_de.get(f'm{m}') == sede]
-            salida[sede].append((self.d.segmentos[pk], sum(xs) / len(xs)))
-        for lista in salida.values():
-            lista.sort(key=lambda s: (s[1], str(s[0].red)))
-        return salida
+            xs = [salida.posiciones[f'm{m}'][0] for m in lista if f'm{m}' in salida.posiciones]
+            if xs:
+                redes.append((sum(xs) / len(xs), d.segmentos[pk]))
+        if not redes:
+            return
+        redes.sort(key=lambda r: (r[0], orden_red(r[1])))
+        textos = {s.pk: self.textos_red(s) for _, s in redes}
+        formas = {pk: (pildora(t[:1]), pildora(t)) for pk, t in textos.items()}
+        # la más ancha y la más alta, en veces su letra: de lejos (una línea) y de cerca (todas)
+        (ancho_l, alto_l), (ancho_n, alto_n) = [(max(f[i][0] for f in formas.values()),
+                                                 max(f[i][1] for f in formas.values())) for i in (0, 1)]
+        n = len(redes)
+        opciones = []
+        for filas in range(1, min(n, FILAS_REDES) + 1):
+            # el zoom con todo en la pantalla (cada fila, de lejos, ALTO_FILA_PX) y la letra que les queda
+            zoom = min(PANTALLA[0] / max(ancho, 1), (PANTALLA[1] - filas * ALTO_FILA_PX) / max(alto + BANDA, 1))
+            letra = min(LETRA_PANTALLA, ancho * zoom / math.ceil(n / filas) / 1.2 / ancho_l)
+            opciones.append((letra, filas, zoom))
+        legibles = [o for o in opciones if o[0] >= LETRA_MINIMA]
+        _, filas, zoom = legibles[0] if legibles else max(opciones, key=lambda o: (o[0], -o[1]))
+        por_fila = math.ceil(n / filas)
+        # el hueco de cada una: el ancho del mapa repartido, y como poco el que pide su letra de cerca; la letra más
+        # grande que cabe a lo ancho en él (de lejos y de cerca)
+        hueco = max(ancho / por_fila, ancho_n * LETRA_RED * 1.2)
+        tope = {'l': round(hueco / 1.2 / ancho_l, 1), 'n': round(hueco / 1.2 / ancho_n, 1)}
+        franja = hueco * por_fila
+        x0 = (ancho - franja) / 2
+        alto_fila = max(tope['l'] * alto_l, tope['n'] * alto_n) + 2 * LETRA_PANTALLA / zoom
+        for fila in range(filas):
+            lista = redes[fila::filas]
+            y = -BANDA - (filas - fila - 0.5) * alto_fila
+            # cada una, encima de sus máquinas, sin pisar a la de al lado ni salirse de la franja
+            xs = []
+            for x, _ in lista:
+                xs.append(max(x, x0 + hueco / 2, xs[-1] + hueco if xs else x))
+            for i in range(len(xs) - 1, -1, -1):
+                xs[i] = min(xs[i], x0 + franja - hueco / 2, xs[i + 1] - hueco if i + 1 < len(xs) else xs[i])
+            for x, (_, s) in zip(xs, lista):
+                self.nodo_red(salida, s, x, y, textos[s.pk], formas[s.pk], tope)
 
     @staticmethod
-    def filas_de_segmentos(segmentos, ancho):
-        """Los segmentos de una sede en filas del ancho de su recuadro."""
-        por_fila = max(1, int((ancho + SEP_SEGMENTO) // (SEGMENTO[0] + SEP_SEGMENTO)))
-        return [[s for s, _ in segmentos[i:i + por_fila]] for i in range(0, len(segmentos), por_fila)]
-
-    def nodo_segmento(self, salida, s, x, y, abajo=False):
-        """Un segmento: su red y, debajo, su descripción, su VLAN y su VRF. De lejos, solo su red, encima (o, uno sí
-        y otro no, debajo: cabe el doble de largo), como mucho de la letra que cabe en ese hueco (tope)."""
+    def textos_red(s):
+        """Las líneas de la píldora de una red: «Red 10.10.10.0/24» y, de cerca, su descripción, su VLAN y su VRF."""
         vrf = s.vrf.nombre if s.vrf_id else ''
         detalle = ' · '.join(t for t in (s.descripcion, f'VLAN {s.vlan}' if s.vlan else '',
                                          f'VRF {vrf}' if vrf else '') if t)
-        tope = round(2 * (SEGMENTO[0] + SEP_SEGMENTO) / (0.62 * max(9, len(str(s.red)))))
-        salida.nodo(f'red{s.pk}', LEJOS + MEDIO + CERCA, 'segmento', x, y, clases='abajo' if abajo else '',
-                    color=s.pk % COLORES, tope=tope,
-                    etiqueta='\n'.join(t for t in (str(s.red), corta(detalle, 34)) if t), nombre=str(s.red),
-                    info={'red': str(s.red), 'vrf': vrf, 'vlan': s.vlan, 'descripcion': s.descripcion,
+        return [f'Red {s.red}'] + ([corta(detalle, LETRAS_DETALLE)] if detalle else [])
+
+    def nodo_red(self, salida, s, x, y, textos, formas, tope):
+        """Una red: una píldora con «Red 10.10.10.0/24» y, en el medio y de cerca, su descripción debajo (dentro).
+        Su tamaño, en veces su letra (forma: de lejos, una línea; si no, todas); el navegador le pone la letra (sin
+        pasar de tope, el de lejos o el de cerca) y con ella su tamaño."""
+        vrf = s.vrf.nombre if s.vrf_id else ''
+        salida.nodo(f'red{s.pk}', LEJOS + MEDIO + CERCA, 'segmento', x, y, color=self.color_red.get(s.pk, 0),
+                    etiqueta='\n'.join(textos), nombre=textos[0], forma={'l': formas[0], 'n': formas[1]},
+                    letra=LETRA_RED, tope=tope,
+                    info={'red': str(s.red), 'pk': s.pk, 'vrf': vrf, 'vlan': s.vlan, 'descripcion': s.descripcion,
                           'puerta_enlace': _ip(s.puerta_enlace) if s.puerta_enlace else '',
                           'url': s.get_absolute_url() if self.ver['segmento'] else None})
 
-    def aristas(self, salida, ips, miembros):
-        """Las líneas: de nivel 3 (máquina ↔ segmento) para cada nivel, y de nivel 2 (los enlaces) de cerca. De lejos,
-        de cada pasarela a sus segmentos y de cada recuadro de arriba a los segmentos de lo demás que tiene; en el
-        medio, de cada equipo de red y cada pasarela a los suyos y de cada recuadro a los de lo demás; de cerca, de
-        cada máquina a los suyos."""
-        d = self.d
-        padres = {e['data']['id']: e['data'].get('parent') for e in salida.elementos if e['group'] == 'nodes'}
+    @staticmethod
+    def recuadro_de_arriba(ident, padres):
+        """La ubicación de arriba (la del resumen de lejos) en la que está un nodo."""
+        p = padres.get(ident)
+        while p is not None and padres.get(p) is not None and not padres[p].startswith('s'):
+            p = padres[p]
+        return p
 
-        def de_arriba(ident):
-            """La ubicación de arriba (la del resumen de lejos) en la que está un nodo."""
-            p = padres.get(ident)
-            while p is not None and padres.get(p) is not None and not padres[p].startswith('s'):
-                p = padres[p]
-            return p
+    def aristas(self, salida, miembros, padres):
+        """Las líneas: de nivel 3 (máquina ↔ red) para cada nivel, y de nivel 2 (los enlaces) de cerca. De lejos,
+        de cada pasarela a sus redes y de cada recuadro de arriba a las redes de lo demás que tiene; en el medio, de
+        cada equipo de red y cada pasarela a las suyas y de cada recuadro a las de lo demás; de cerca, de cada máquina
+        a las suyas. Las de nivel 3 se ven solo con «Ver redes»."""
+        d = self.d
 
         def su_recuadro(ident):
             """La ubicación (la de más abajo) en la que está un nodo."""
@@ -900,28 +951,29 @@ class Mapa:
             return pk is not None and (pk in self.pasarelas or d.maquinas[pk].categoria_id in d.de_red)
         lejos, medio = Counter(), Counter()
         for pk, lista in sorted(miembros.items()):
+            color = self.color_red.get(pk, 0)
             for m in lista:
                 ident = f'm{m}'
                 if ident not in salida.posiciones:
                     continue
-                salida.arista(f'l3n-{m}-{pk}', ident, f'red{pk}', CERCA, 'l3', 'cerca', color=pk % COLORES)
+                salida.arista(f'l3n-{m}-{pk}', ident, f'red{pk}', CERCA, 'l3', 'cerca', color=color)
                 representante = self.colocadas.get(m, ident)
                 if not solo(representante):
                     representante = su_recuadro(representante) or representante
                 medio[(representante, pk)] += 1
                 if m in self.pasarelas and f'f{m}' in salida.posiciones:
-                    salida.arista(f'l3l-f{m}-{pk}', f'f{m}', f'red{pk}', LEJOS, 'l3', 'lejos pasarela',
-                                  color=pk % COLORES)
+                    salida.arista(f'l3l-f{m}-{pk}', f'f{m}', f'red{pk}', LEJOS, 'l3', 'lejos pasarela', color=color)
                     continue
-                arriba = de_arriba(ident)
+                arriba = self.recuadro_de_arriba(ident, padres)
                 if arriba is not None:
                     lejos[(arriba, pk)] += 1
         for (ident, pk), n in sorted(medio.items()):
             clases = 'medio' if ident.startswith('m') else 'medio recuadro'
-            salida.arista(f'l3m-{ident}-{pk}', ident, f'red{pk}', MEDIO, 'l3', clases, color=pk % COLORES, n=n)
-        for (ident, pk), n in sorted(lejos.items()):
-            salida.arista(f'l3l-{ident}-{pk}', ident, f'red{pk}', LEJOS, 'l3', 'lejos recuadro', color=pk % COLORES,
+            salida.arista(f'l3m-{ident}-{pk}', ident, f'red{pk}', MEDIO, 'l3', clases, color=self.color_red.get(pk, 0),
                           n=n)
+        for (ident, pk), n in sorted(lejos.items()):
+            salida.arista(f'l3l-{ident}-{pk}', ident, f'red{pk}', LEJOS, 'l3', 'lejos recuadro',
+                          color=self.color_red.get(pk, 0), n=n)
         cables = Counter(pk for e in self.enlaces for pk in (e.equipo_a_id, e.equipo_b_id))
         for e in self.enlaces:
             a, b = f'm{e.equipo_a_id}', f'm{e.equipo_b_id}'
@@ -943,27 +995,44 @@ class Mapa:
                                 'origen': e.get_origen_display(),
                                 'url': e.get_absolute_url() if self.ver['enlace'] else None})
 
-
-class _Columna:
-    """Una sede con sus segmentos encima."""
-
-    def __init__(self, sede, filas, alto_banda):
-        self.sede, self.filas, self.alto_banda = sede, filas, alto_banda
-        self.w = sede.w
-        self.h = sede.h + alto_banda
-
-    def coloca(self, x, y, salida, mapa):
-        for i, fila in enumerate(self.filas):
-            ancho = len(fila) * SEGMENTO[0] + (len(fila) - 1) * SEP_SEGMENTO
-            x0 = x + (self.w - ancho) / 2
-            for j, s in enumerate(fila):
-                mapa.nodo_segmento(salida, s, x0 + j * (SEGMENTO[0] + SEP_SEGMENTO) + SEGMENTO[0] / 2,
-                                   y + i * FILA_SEGMENTOS + SEGMENTO[1] / 2, abajo=j % 2 == 1)
-        sede = self.sede
-        url = None
-        if sede.ident not in ('s-sin',) and mapa.ver['sede']:
-            url = reverse('ubicaciones:sede', args=[int(sede.ident[1:])])
-        sede.coloca(x, y + self.alto_banda, salida, url)
+    def lista_redes(self, salida, miembros, padres):
+        """Las redes del mapa para el desplegable «Redes», en orden (orden_red): cada una con su texto, su color,
+        cuántas máquinas del mapa tienen una IP en ella (equipos) y lo que se resalta al elegirla (resalta), en cada
+        nivel: de cerca, esas máquinas; en el medio, lo que las representa (la misma máquina, su grupo «NAS ×7» o, de
+        una virtual, el «+N MV» de su anfitrión: el anfitrión no está en la red); de lejos, su símbolo (el de una
+        pasarela o un hipervisor; de una virtual, el de su anfitrión) y el resumen del recuadro de arriba en el que
+        está; y en todos, las ubicaciones en las que está. El navegador atenúa lo demás."""
+        d = self.d
+        salida_redes = []
+        for s in sorted((d.segmentos[pk] for pk in miembros), key=orden_red):
+            resalta, equipos = set(), 0
+            for m in miembros[s.pk]:
+                ident = f'm{m}'
+                if ident not in salida.posiciones:
+                    continue
+                equipos += 1
+                resalta.add(ident)
+                representante = self.colocadas.get(m, ident)
+                virtual = representante != ident and representante.startswith('m')
+                if virtual:
+                    representante = f'b{representante[1:]}'
+                lejano = self.lejano_de.get(d.maquinas[m].host_id if virtual else m)
+                arriba = self.recuadro_de_arriba(ident, padres)
+                resumen = f'r{arriba[1:]}' if arriba else None
+                resalta.update(i for i in (representante, lejano, resumen) if i in padres)
+                # las ubicaciones en las que está, todas (de lejos se marca la de arriba; las demás no se atenúan)
+                p = padres.get(ident)
+                while p is not None and not p.startswith('s'):
+                    if p.startswith('u'):
+                        resalta.add(p)
+                    p = padres.get(p)
+            if not equipos:
+                continue
+            salida_redes.append({
+                'id': f'red{s.pk}', 'pk': s.pk, 'red': str(s.red), 'texto': f'Red {s.red}',
+                'descripcion': s.descripcion, 'vlan': s.vlan, 'vrf': s.vrf.nombre if s.vrf_id else '',
+                'color': self.color_red.get(s.pk, 0), 'equipos': equipos, 'resalta': sorted(resalta)})
+        return salida_redes
 
 
 # ------------------------------------------------------------------------------------------------ las fichas
@@ -1008,8 +1077,9 @@ def _ver_en_el_mapa(consulta):
 
 # ------------------------------------------------------------------------------------------------ la página
 def datos(filtro=None, usuario=None):
-    """Lo que manda la dirección de los datos del mapa (JSON): los elementos de Cytoscape, los niveles, las cifras y
-    lo que no valía de los filtros. `filtro`: un MapaFiltro o lo que se le da (request.GET)."""
+    """Lo que manda la dirección de los datos del mapa (JSON): los elementos de Cytoscape, los niveles, las cifras,
+    las redes del desplegable «Redes» (Mapa.lista_redes) y lo que no valía de los filtros. `filtro`: un MapaFiltro o
+    lo que se le da (request.GET)."""
     formulario = filtro if isinstance(filtro, MapaFiltro) else MapaFiltro(filtro or None)
     valores, errores = formulario.valores()
     lectura = lee(valores)
@@ -1027,4 +1097,5 @@ def datos(filtro=None, usuario=None):
         'sin_ubicacion': lectura.sin_ubicacion,
     }
     return {'elementos': salida.elementos, 'niveles': NIVELES, 'cifras': cifras, 'errores': errores,
-            'tamano': {'ancho': round(ancho), 'alto': round(alto)}, 'leido': timezone.localtime().strftime('%H:%M')}
+            'redes': mapa.redes, 'tamano': {'ancho': round(ancho), 'alto': round(alto)},
+            'leido': timezone.localtime().strftime('%H:%M')}

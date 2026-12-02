@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load static inventario %}
 
-{% block subtitulo %}<div class="text-secondary mt-1">Las ubicaciones con todo lo que tienen dentro, los segmentos y cómo se unen. De lejos, cada ubicación con su resumen y sus segmentos; al acercarse, sus máquinas (un hipervisor con sus virtuales, varios NAS en uno) y, de cerca, cada máquina y los cables entre ellas. Qué ubicaciones salen se elige en cada una: «Mostrar en el mapa».</div>{% endblock %}
+{% block subtitulo %}<div class="text-secondary mt-1">Las ubicaciones con todo lo que tienen dentro y cómo se unen. De lejos, cada ubicación con su resumen; al acercarse, sus máquinas (un hipervisor con sus virtuales, varios NAS en uno) y, de cerca, cada máquina y los cables entre ellas. «Redes» resalta las máquinas de una red. Qué ubicaciones salen se elige en cada una: «Mostrar en el mapa».</div>{% endblock %}
 
 {% block acciones %}<a href="{% url 'conexiones:diagrama' %}" class="btn"><i class="ti ti-topology-complex me-1" aria-hidden="true"></i>Vista de cables</a>{% endblock %}
 
@@ -58,11 +58,22 @@
       <button type="button" class="btn btn-icon" data-mapa="acercar" title="Acercar" aria-label="Acercar"><i class="ti ti-zoom-in" aria-hidden="true"></i></button>
       <button type="button" class="btn btn-icon" data-mapa="alejar" title="Alejar" aria-label="Alejar"><i class="ti ti-zoom-out" aria-hidden="true"></i></button>
       <div class="btn-group" role="group" aria-label="Nivel de detalle">
-        <button type="button" class="btn" data-mapa-nivel="l" aria-pressed="false" title="Cada ubicación con su resumen y sus segmentos">Lejos</button>
+        <button type="button" class="btn" data-mapa-nivel="l" aria-pressed="false" title="Cada ubicación con su resumen">Lejos</button>
         <button type="button" class="btn" data-mapa-nivel="m" aria-pressed="false" title="Las máquinas de cada ubicación, agrupadas">Medio</button>
         <button type="button" class="btn" data-mapa-nivel="n" aria-pressed="false" title="Cada máquina, las virtuales y los cables">Cerca</button>
       </div>
       <button type="button" class="btn" data-mapa="png"><i class="ti ti-photo-down me-1" aria-hidden="true"></i>Descargar PNG</button>
+      {# las redes: el desplegable (lo llena el script con las del mapa) resalta las máquinas de una; la casilla las dibuja #}
+      <div class="dropdown">
+        <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" id="mapa-redes-boton" title="Resaltar las máquinas con una IP en una red">
+          <span class="inv-mapa-color" id="mapa-redes-color" aria-hidden="true" hidden></span><span id="mapa-redes-texto">Redes</span>
+        </button>
+        <div class="dropdown-menu inv-mapa-redes-menu" id="mapa-redes-menu" aria-labelledby="mapa-redes-boton"></div>
+      </div>
+      <label class="form-check form-switch mb-0 align-self-center" title="Dibujar las redes encima del mapa y sus líneas a lo que tiene IP en ellas">
+        <input type="checkbox" class="form-check-input" id="mapa-ver-redes">
+        <span class="form-check-label">Ver redes (nivel 3)</span>
+      </label>
     </div>
     <div class="card-actions text-secondary small" id="mapa-estado" aria-live="polite">
       <i class="ti ti-refresh me-1" aria-hidden="true"></i><span id="mapa-leido">Leyendo…</span> Se vuelve a leer solo cada {{ refresco_minutos }} minutos.
@@ -73,6 +84,12 @@
     <div id="mapa-red" class="inv-mapa" data-datos="{{ url_datos }}" data-refresco="{{ refresco }}"
          role="application" aria-label="Mapa de la red: rueda o pellizco para acercar, arrastrar para moverse, pulsar un elemento para ver sus datos">
       <noscript><p class="p-3 text-secondary">El mapa necesita JavaScript. Sin él, la <a href="{% url 'conexiones:diagrama' %}">vista de cables</a> enseña los equipos y sus enlaces.</p></noscript>
+    </div>
+    {# la red resaltada: la escribe el script; la × la quita #}
+    <div class="inv-mapa-resalte card" id="mapa-resalte" role="status" hidden>
+      <span class="inv-mapa-color" id="mapa-resalte-color" aria-hidden="true"></span>
+      <span><b id="mapa-resalte-texto"></b> <span class="text-secondary" id="mapa-resalte-detalle"></span></span>
+      <button type="button" class="btn-close ms-2" data-mapa-red="" aria-label="Quitar el resaltado" title="Quitar el resaltado"></button>
     </div>
     <p class="inv-mapa-vacio text-secondary" id="mapa-vacio" hidden>Nada que enseñar con estos filtros: ninguna ubicación marcada «Mostrar en el mapa» con máquinas, o todas fuera de lo pedido.</p>
     {# el panel de lo pulsado: lo escribe el script, siempre como texto #}
@@ -95,17 +112,19 @@
   <div class="card-body">
     <div class="row g-3">
       <div class="col-md-6">
-        <h4 class="mb-2">Las líneas</h4>
+        <h4 class="mb-2">Las líneas y las redes</h4>
         <ul class="list-unstyled mb-0 inv-mapa-leyenda">
-          <li><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l3-lejos"/></svg><b>Nivel 3, de lejos</b>: una pasarela (lo que une segmentos: el router o el cortafuegos con su puerta de enlace) con cada segmento en el que está (gruesa, discontinua y del color del segmento); más fina y más clara, una ubicación con algo más en un segmento.</li>
-          <li><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l3"/></svg><b>Nivel 3</b>: una máquina con una IP en un segmento: lo que se habla por IP, a través de los routers y cortafuegos que están en varios. En el nivel medio, la de cada equipo de red y, de lo demás, una por ubicación.</li>
           <li><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l2"/></svg><b>Nivel 2</b>, solo de cerca: un cable o enlace entre dos máquinas (fina, continua y gris), con sus puertos en las puntas y su velocidad en medio.</li>
+          <li><span class="inv-mapa-color inv-red-0 ms-1 me-2" aria-hidden="true"></span><b>Redes</b>: elige una (o pulsa una en el panel de una máquina) y se resaltan las máquinas con una IP en ella; lo demás se atenúa. De lejos, se marcan las ubicaciones en las que tiene algo.</li>
+          {# solo con «Ver redes»: lo quita y lo pone el script #}
+          <li data-mapa-con-redes hidden><span class="inv-mapa-pildora inv-red-0" aria-hidden="true">Red 10.0.0.0/24</span>Una <b>red</b> (un segmento: un rango de IPs), encima del mapa, sobre sus máquinas; de cerca, con su descripción.</li>
+          <li data-mapa-con-redes hidden><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l3"/></svg><b>Nivel 3</b> (fina, discontinua y del color de su red): lo que tiene una IP en esa red. De lejos, de cada pasarela (el router o el cortafuegos que une redes) y de cada ubicación con algo más; en el medio, de cada equipo de red y una por ubicación; de cerca, de cada máquina.</li>
         </ul>
       </div>
       <div class="col-md-6">
         <h4 class="mb-2">Lo que se ve al acercarse</h4>
         <ul class="list-unstyled mb-0 inv-mapa-leyenda">
-          <li><span class="badge" data-mapa-nivel-ley="l">Lejos</span> Cada ubicación con sus pasarelas, sus hipervisores y su resumen («2 hipervisores · 7 NAS»), y los segmentos fuera de ellas.</li>
+          <li><span class="badge" data-mapa-nivel-ley="l">Lejos</span> Cada ubicación con sus pasarelas (lo que une redes), sus hipervisores y su resumen («2 hipervisores · 7 NAS»).</li>
           <li><span class="badge" data-mapa-nivel-ley="m">Medio</span> Las máquinas de cada ubicación con su IP y su modelo: un hipervisor con «+N MV», varias iguales sin cables en uno («NAS ×7»).</li>
           <li><span class="badge" data-mapa-nivel-ley="n">Cerca</span> Todo abierto: las virtuales dentro de su hipervisor, cada máquina y los cables.</li>
         </ul>

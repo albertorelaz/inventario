@@ -1,9 +1,10 @@
 """
 Pruebas del mapa de la red (conexiones/mapa.py y su página): qué sale (las ubicaciones «En el mapa», sus máquinas, las
 virtuales dentro de su anfitrión, los grupos, los segmentos de cada IP y los enlaces), en qué nivel se ve cada cosa,
-que lo retirado no sale, que los textos van escapados, que las consultas no crecen con las máquinas, los permisos,
-los filtros, la página (Cytoscape.js de las librerías web y ningún script en línea) y que la guía dice lo mismo que
-el código. Todo inventado: nombres, redes privadas y MACs 02:...
+las redes (ocultas de entrada, en su franja y lo que resalta cada una), que lo retirado no sale, que los textos van
+escapados, que las consultas no crecen con las máquinas, los permisos, los filtros, la página (Cytoscape.js de las
+librerías web y ningún script en línea) y que la guía dice lo mismo que el código. Todo inventado: nombres, redes
+privadas y MACs 02:...
 """
 import json
 import re
@@ -325,8 +326,12 @@ class Lineas(ConMapa):
         self.assertEqual({t for s, t in cerca if s == f'm{self.sw.pk}'}, {f'red{self.contenedor.pk}'})
         segmentos = {x['data']['id']: x for x in d['elementos'] if x['data']['tipo'] == 'segmento'}
         self.assertLessEqual({f'red{s.pk}' for s in [*self.segs, self.contenedor]}, set(segmentos))
-        self.assertEqual(segmentos[f'red{self.segs[0].pk}']['data']['etiqueta'], '10.50.1.0/24\nRed 1 · VLAN 101')
-        self.assertEqual(segmentos[f'red{self.segs[0].pk}']['data']['niveles'], 'lmn')
+        # una píldora «Red ...» con, de cerca, su descripción y su VLAN; de lejos, solo «Red ...»
+        red = segmentos[f'red{self.segs[0].pk}']['data']
+        self.assertEqual((red['etiqueta'], red['nombre']), ('Red 10.50.1.0/24\nRed 1 · VLAN 101', 'Red 10.50.1.0/24'))
+        self.assertEqual(red['niveles'], 'lmn')
+        self.assertEqual(red['forma'], {'l': list(mapa.pildora(['Red 10.50.1.0/24'])),
+                                        'n': list(mapa.pildora(['Red 10.50.1.0/24', 'Red 1 · VLAN 101']))})
 
     def test_nivel_3_en_medio_y_de_lejos_juntas(self):
         _, d = self.datos()
@@ -362,6 +367,115 @@ class Lineas(ConMapa):
         self.assertEqual(self.por_id(d)[f'l2-{self.cable.pk}']['classes'], 'l2 fibra')
         self.assertEqual(cable['info']['puerto_a'], 'GigabitEthernet1/0/1')
         self.assertEqual(d['cifras']['enlaces'], 1)
+
+
+class Redes(ConMapa):
+    """Las redes no se dibujan de entrada (las enseña «Ver redes», en el navegador), pero los datos las llevan con su
+    sitio, encima del mapa y sin pisarse; y el desplegable «Redes» resalta lo que tiene una IP en una, en cada nivel."""
+
+    def test_encima_del_mapa_y_sin_pisarse(self):
+        _, d = self.datos('sin_ubicacion=on')
+        e = self.por_id(d)
+        redes = [x for x in d['elementos'] if x['data']['tipo'] == 'segmento']
+        self.assertEqual(len(redes), d['cifras']['segmentos'])
+        # todas, en la franja de encima de las sedes (entre ellas, BANDA)
+        arriba = min(x['position']['y'] for x in d['elementos']
+                     if x['data']['tipo'] == 'ancla' and x['data']['id'].startswith('s'))
+        for x in redes:
+            self.assertLess(x['position']['y'], arriba - mapa.BANDA / 2, x['data']['id'])
+        # dos de la misma fila no se pisan, de lejos ni de cerca, ni con la letra más grande que se les deja (tope)
+        for a in redes:
+            for b in redes:
+                if a is b or a['position']['y'] != b['position']['y']:
+                    continue
+                for nivel in ('l', 'n'):
+                    anchos = [x['data']['tope'][nivel] * x['data']['forma'][nivel][0] for x in (a, b)]
+                    self.assertGreaterEqual(abs(a['position']['x'] - b['position']['x']), sum(anchos) / 2,
+                                            (a['data']['id'], b['data']['id'], nivel))
+        # y sus líneas de nivel 3, en los tres niveles (el navegador las oculta con ellas)
+        niveles = {x['data']['niveles'] for x in d['elementos'] if x['data']['tipo'] == 'l3'}
+        self.assertEqual(niveles, {'l', 'm', 'n'})
+        self.assertIn(f'l3n-{self.fw.pk}-{self.segs[0].pk}', e)
+
+    def test_lo_que_resalta_cada_red(self):
+        _, d = self.datos()
+        redes = {r['pk']: r for r in d['redes']}
+        e = self.por_id(d)
+        # en orden de dirección; el contenedor, por el switch (su IP no está en ningún /24)
+        orden = [r['pk'] for r in d['redes']]
+        self.assertLess(orden.index(self.contenedor.pk), orden.index(self.segs[0].pk))
+        self.assertLess(orden.index(self.segs[0].pk), orden.index(self.segs[1].pk))
+        uno, dos, tres = (redes[s.pk] for s in self.segs)
+        self.assertEqual((uno['texto'], uno['red'], uno['descripcion'], uno['vlan']),
+                         ('Red 10.50.1.0/24', '10.50.1.0/24', 'Red 1', 101))
+        for r in d['redes']:
+            self.assertEqual(r['color'], e[r['id']]['data']['color'])
+            self.assertLessEqual(set(r['resalta']), set(e), r['texto'])
+        self.assertEqual(len({r['color'] for r in (uno, dos, tres)}), 3)
+        grupo = next(x['data']['id'] for x in d['elementos'] if x['data']['tipo'] == 'grupo'
+                     and x['data']['nombre'].startswith('NAS'))
+        # la primera: el cortafuegos, el hipervisor y los tres NAS (en el medio, su grupo); de lejos, sus símbolos
+        # y el resumen del CPD; las ubicaciones en las que están
+        self.assertEqual(uno['equipos'], 5)
+        self.assertEqual(set(uno['resalta']), {
+            f'm{self.fw.pk}', f'm{self.hv.pk}', *(f'm{n.pk}' for n in self.nas), grupo, f'f{self.fw.pk}',
+            f'f{self.hv.pk}', f'u{self.cpd.pk}', f'u{self.rack.pk}', f'r{self.cpd.pk}'})
+        # la segunda: las virtuales (en el medio, el «+3 MV» de su anfitrión, no él: no está en ella)
+        self.assertEqual(dos['equipos'], 4)
+        self.assertEqual(set(dos['resalta']), {
+            f'm{self.fw.pk}', *(f'm{v.pk}' for v in self.vms), f'b{self.hv.pk}', f'f{self.fw.pk}', f'f{self.hv.pk}',
+            f'u{self.cpd.pk}', f'u{self.rack.pk}', f'r{self.cpd.pk}'})
+        # la tercera: el cortafuegos y el servidor del armario (la puerta de enlace); ni la de la oculta ni la retirada
+        self.assertEqual(tres['equipos'], 2)
+        self.assertEqual(set(tres['resalta']), {
+            f'm{self.fw.pk}', f'f{self.fw.pk}', f'u{self.cpd.pk}', f'r{self.cpd.pk}', f'm{self.en_dentro.pk}',
+            f'f{self.en_dentro.pk}', f'u{self.dentro.pk}', f'r{self.dentro.pk}'})
+        # con las sin ubicación, la suelta (en dos) y su recuadro
+        _, d = self.datos('sin_ubicacion=on')
+        uno = next(r for r in d['redes'] if r['pk'] == self.segs[0].pk)
+        self.assertEqual(uno['equipos'], 6)
+        self.assertLessEqual({f'm{self.suelta.pk}', mapa.SIN_UBICACION, 'r-sin'}, set(uno['resalta']))
+        # una red sin nada en el mapa no sale en el desplegable
+        _, d = self.datos(f'ubicacion={self.dentro.pk}')
+        self.assertEqual([r['pk'] for r in d['redes']], [self.segs[2].pk])
+
+    def test_el_panel_de_una_maquina_enlaza_sus_redes(self):
+        _, d = self.datos()
+        ips = self.nodo(d, self.fw)['data']['info']['ips']
+        self.assertEqual({(i['segmento'], i['red']) for i in ips}, {(str(s.red), s.pk) for s in self.segs})
+        self.assertEqual(self.nodo(d, self.sw)['data']['info']['ips'],
+                         [{'ip': '10.50.9.5', 'segmento': '10.50.0.0/16', 'red': self.contenedor.pk}])
+        self.assertEqual(self.por_id(d)[f'red{self.segs[0].pk}']['data']['info']['pk'], self.segs[0].pk)
+
+    def test_la_pagina_sin_redes_de_entrada(self):
+        html = self.abre(MAPA).content.decode()
+        # la casilla, sin marcar; lo de las redes en la leyenda, oculto; el desplegable, vacío (lo llena el script)
+        casilla = re.search(r'<input[^>]*id="mapa-ver-redes"[^>]*>', html).group(0)
+        self.assertNotIn('checked', casilla)
+        self.assertIn('Ver redes (nivel 3)', html)
+        leyenda = re.findall(r'<li data-mapa-con-redes[^>]*>', html)
+        self.assertEqual(len(leyenda), 2)
+        self.assertTrue(all(' hidden' in li for li in leyenda))
+        self.assertRegex(html, r'<div class="dropdown-menu[^"]*" id="mapa-redes-menu"[^>]*></div>')
+        self.assertRegex(html, r'id="mapa-resalte"[^>]*hidden')
+        # el script: sin «Ver redes» guardado, ocultas (una clase que no se ve); lo guardado, siempre con try
+        from django.contrib.staticfiles import finders
+        with open(finders.find('conexiones/mapa.js'), encoding='utf-8') as f:
+            codigo = f.read()
+        self.assertIn('var verRedes = false', codigo)
+        self.assertIn("toggleClass('sin-redes', !verRedes)", codigo)
+        self.assertIn("{selector: '.oculto, .sin-redes', style: {display: 'none'}}", codigo)
+        lineas = [li for li in codigo.splitlines() if 'localStorage' in li]
+        self.assertTrue(lineas)
+        self.assertTrue(all('try {' in li and 'catch (e)' in li for li in lineas), lineas)
+
+    def test_la_red_resaltada_va_en_la_direccion_pero_no_en_los_datos(self):
+        r = self.abre(f'{MAPA}?sede={self.sede.pk}&red={self.segs[0].pk}')
+        self.assertContains(r, f'data-datos="{DATOS}?sede={self.sede.pk}"')
+        self.assertTrue(r.context['hay_filtros'])
+        r = self.abre(f'{MAPA}?red={self.segs[0].pk}')
+        self.assertContains(r, f'data-datos="{DATOS}"')
+        self.assertFalse(r.context['hay_filtros'])
 
 
 class Escapado(ConMapa):
@@ -630,5 +744,8 @@ class LaGuia(SimpleTestCase):
         self.assertIn('Las de dentro **guardan su marca**', guia)
         self.assertNotIn('las ubicaciones de dentro que sigan marcadas salen igual', guia)
         self.assertIn('](diagrama-de-red.md)', guia)
+        # las redes: de entrada no se dibujan; «Redes» resalta (en la dirección) y «Ver redes» las dibuja
+        for texto in ('**Ver redes (nivel 3)**', '**Redes**', '`?red=`', 'no se dibujan'):
+            self.assertIn(texto, guia)
         indice = (GUIA / 'README.md').read_text(encoding='utf-8')
         self.assertIn('](mapa-de-red.md)', indice)

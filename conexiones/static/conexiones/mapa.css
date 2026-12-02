@@ -28,11 +28,35 @@
 /* las muestras de las líneas en la leyenda: las mismas que dibuja el script */
 .inv-mapa-muestra { width: 48px; height: 12px; margin-right: .5rem; vertical-align: middle; overflow: visible; }
 .inv-mapa-muestra line { fill: none; }
-.inv-mapa-muestra .inv-l3-lejos { stroke: var(--tblr-blue); stroke-width: 5; stroke-dasharray: 9 5; }
-.inv-mapa-muestra .inv-l3 { stroke: var(--tblr-blue); stroke-width: 2.5; stroke-dasharray: 6 4; }
+.inv-mapa-muestra .inv-l3 { stroke: var(--tblr-blue); stroke-width: 1.5; stroke-dasharray: 5 4; opacity: .7; }
 .inv-mapa-muestra .inv-l2 { stroke: var(--tblr-secondary); stroke-width: 2; }
 
+/* las redes: su color, el mismo que en el lienzo (la paleta de mapa.js, en el mismo orden) */
+.inv-red-0 { --inv-red: var(--tblr-blue); }
+.inv-red-1 { --inv-red: var(--tblr-green); }
+.inv-red-2 { --inv-red: var(--tblr-orange); }
+.inv-red-3 { --inv-red: var(--tblr-purple); }
+.inv-red-4 { --inv-red: var(--tblr-teal); }
+.inv-red-5 { --inv-red: var(--tblr-red); }
+.inv-red-6 { --inv-red: var(--tblr-cyan); }
+.inv-red-7 { --inv-red: var(--tblr-pink); }
+.inv-red-8 { --inv-red: var(--tblr-yellow); }
+.inv-red-9 { --inv-red: var(--tblr-indigo); }
+.inv-mapa-color { display: inline-block; flex: none; width: .75rem; height: .75rem; border-radius: 50%;
+  background: var(--inv-red, var(--tblr-secondary)); margin-right: .45rem; vertical-align: -.05em; }
+.inv-mapa-color[hidden] { display: none; }
+.inv-mapa-redes-menu { max-height: min(60vh, 28rem); overflow-y: auto; min-width: 18rem; }
+.inv-mapa-redes-menu .dropdown-item { display: flex; align-items: center; white-space: nowrap; }
+/* la red resaltada, encima del mapa abajo a la izquierda (el panel va arriba a la derecha) */
+.inv-mapa-resalte:not([hidden]) { position: absolute; bottom: .75rem; left: .75rem; z-index: 4; display: flex;
+  flex-direction: row; align-items: center; max-width: calc(100% - 1.5rem); padding: .35rem .5rem .35rem .75rem;
+  box-shadow: var(--tblr-box-shadow-dropdown); }
+/* en la leyenda: una píldora de red, como en el lienzo */
+.inv-mapa-pildora { display: inline-block; padding: 0 .55rem; margin-right: .5rem; border: 2px solid var(--inv-red);
+  border-radius: 999px; background: color-mix(in srgb, var(--inv-red) 14%, var(--tblr-bg-surface));
+  font-size: .75rem; font-weight: 700; white-space: nowrap; }
+
 @media print {
-  #mapa-herramientas, #mapa-filtros, .inv-mapa-panel { display: none !important; }
+  #mapa-herramientas, #mapa-filtros, .inv-mapa-panel, .inv-mapa-resalte .btn-close { display: none !important; }
   .inv-mapa { height: 70vh; }
 }
