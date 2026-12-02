@@ -26,11 +26,11 @@ y guarda lo leído.
   del perfil que no se pueden descifrar, credenciales de SNMP v3 o clave de API que el equipo no acepta:
   de_configuracion) no se arreglan solos en la ronda siguiente: Equipo.configuracion, y la orden los da como avisos.
 - Al acabar una ronda entera (sin un equipo suelto ni --simular), se ponen la puerta de enlace y la VLAN de los
-  segmentos con las direcciones de todos los equipos leídos (red/snmp.puertas_de_enlace: con un equipo suelto no se
-  sabría si hay otro router en el mismo segmento; por lo mismo, un equipo de red que no se ha podido leer deja sin
-  cambiar los segmentos de los que puede ser el router, por sus IPs del inventario y las direcciones de su última
-  lectura buena), y se borran las LecturaSNMP de las máquinas que ya no se leen: la página «Lecturas SNMP» no enseña
-  estados viejos.
+  segmentos con las direcciones de todos los equipos leídos, también de los que no se ha podido guardar lo leído
+  (red/snmp.puertas_de_enlace: con un equipo suelto no se sabría si hay otro router en el mismo segmento; por lo mismo,
+  un equipo de red que no se ha podido leer deja sin cambiar los segmentos de los que puede ser el router, por sus IPs
+  del inventario y las direcciones de su última lectura buena), y se borran las LecturaSNMP de las máquinas que ya no
+  se leen: la página «Lecturas SNMP» no enseña estados viejos.
 - Al final de cada ronda (también la de un equipo suelto), el Visto por última vez de las máquinas y su paso entre
   Activa y Apagada (escaner/vivas.al_dia).
 - simular: lee y no guarda nada. De cada equipo leído dice lo que cambiaría en su máquina (sistema operativo, modelo,
@@ -284,10 +284,11 @@ class Ronda:
         if entera:
             from red.snmp import puertas_de_enlace
             # con un equipo de red sin leer no se sabe si es el otro router de un segmento (HSRP o VRRP): esta ronda
-            # no cambian los segmentos de los que puede serlo (los de sus IPs; red/snmp.py)
+            # no cambian los segmentos de los que puede serlo (los de sus IPs; red/snmp.py). Uno leído que no se ha
+            # podido guardar sí se ha leído: sus direcciones cuentan como las de los demás
             self.puertas = puertas_de_enlace(
-                [(e.maquina, e.lectura) for e in equipos if not e.error and e.lectura is not None], ahora,
-                sin_leer=[e.maquina for e in equipos if e.de_red and e.error])
+                [(e.maquina, e.lectura) for e in equipos if e.lectura is not None], ahora,
+                sin_leer=[e.maquina for e in equipos if e.de_red and e.error and e.lectura is None])
             LecturaSNMP.objects.exclude(maquina__in=[m.pk for m in maquinas]).delete()
         # con las lecturas buenas ya guardadas: Visto por última vez y Apagada automática de las máquinas
         from ..vivas import al_dia

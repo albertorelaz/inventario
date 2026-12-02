@@ -349,8 +349,24 @@ class LaOrden(ConEquipos):
         self.assertNotIn('AVISO: srv-ficheros', texto)
         self.assertIn('2 equipos leídos, 1 con error y 1 con un aviso de configuración.', texto)
         self.assertEqual(LecturaSNMP.objects.get(maquina=self.core).error, 'La clave de autenticación no es esa.')
-        for mensaje in ('Unknown USM user', 'Unsupported SNMP security level', 'Decryption error'):
-            self.assertTrue(ronda.de_configuracion(ErrorSNMP(cliente.ERRORES[mensaje])))
+        # con los errores de verdad de pysnmp (los objetos de errind, como llegan; también los informes del equipo:
+        # usmStatsDecryptionErrors es errind.decryptionError, cuyo texto no es «Decryption error»)
+        from pysnmp.proto import errind
+
+        def de_pysnmp(indicacion):
+            with self.assertRaises(ErrorSNMP) as error:
+                cliente.Cliente._comprueba(indicacion, None, None)
+            return error.exception
+
+        for indicacion, traducido in ((errind.wrongDigest, 'la clave de autenticación no es esa'),
+                                      (errind.unknownUserName, 'el equipo no conoce ese usuario'),
+                                      (errind.unsupportedSecurityLevel, 'el equipo no admite ese nivel de seguridad'),
+                                      (errind.decryptionError, 'la clave de cifrado no es esa')):
+            with self.subTest(indicacion=str(indicacion)):
+                error = de_pysnmp(indicacion)
+                self.assertTrue(str(error).startswith(traducido))
+                self.assertTrue(ronda.de_configuracion(error))
+        self.assertFalse(ronda.de_configuracion(de_pysnmp(errind.requestTimedOut)))
         self.assertFalse(ronda.de_configuracion(ErrorSNMP(NO_RESPONDE)))
         with mock.patch.object(ronda, 'perfil_de', lambda m: None):
             texto, error = self.orden({})

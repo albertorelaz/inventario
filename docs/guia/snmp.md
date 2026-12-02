@@ -477,9 +477,10 @@ SNMP en marcha en otro proceso: no se lanza otra.» y sale sin leer nada (`--sim
 ### Puerta de enlace y VLAN de los segmentos
 
 Al acabar cada ronda entera (no con `--equipo` ni con `--simular`: con un equipo suelto no se sabría si hay otro
-router en el mismo segmento), la aplicación mira las direcciones de todos los equipos leídos bien. En cada segmento de
-la tabla global, IPv4 y que no agrupa a otros, las candidatas son las direcciones que caen dentro **con su mismo
-prefijo** (la 10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo distinto, no):
+router en el mismo segmento), la aplicación mira las direcciones de todos los equipos leídos (también de uno leído
+cuyo resultado no se ha podido guardar: se ha leído, y sus direcciones cuentan). En cada segmento de la tabla global,
+IPv4 y que no agrupa a otros, las candidatas son las direcciones que caen dentro **con su mismo prefijo** (la
+10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo distinto, no):
 
 - **Una sola IP candidata** (aunque la tengan varios equipos): es su **puerta de enlace** y, si se sabe, su **VLAN**:
   la del nombre de su interfaz (Vlan10, Vl10, Vlanif30, irb.20...) o, si es un puerto de acceso, su VLAN de acceso.
@@ -492,7 +493,20 @@ prefijo** (la 10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo 
   tienen dentro una de **sus IPs del inventario** (las de su máquina), una de las **direcciones de su última lectura
   buena** (cada lectura buena las guarda) o tienen una de ellas de **puerta de enlace**. Los demás segmentos se ponen
   como siempre. La orden dice al final cuáles no se han cambiado y por qué equipo («No se cambia la puerta de enlace
-  de 10.0.10.0/24 y 10.0.20.0/24: no se ha podido leer «rt-sede-2», que puede ser su router.»).
+  de 10.0.10.0/24 y 10.0.20.0/24: no se ha podido leer «rt-sede-2», que puede ser su router.»); solo los segmentos en
+  los que algo cambiaría, no los que ya están como lo leído.
+- **Al actualizar**, las lecturas que ya había no tienen guardadas sus direcciones (se guardan desde entonces, en
+  cada lectura buena). De un equipo sin leer cuya última lectura buena es de hace **menos de 7 días** y no las
+  guardó, no se sabe en qué otros segmentos está: además de los de sus IPs del inventario, esa ronda no se cambia por
+  otra **ninguna puerta de enlace ya puesta** (las vacías sí se ponen), y la orden lo dice («De «rt-sede-2» no se
+  saben aún sus direcciones…» y «No se cambia por otra la puerta de enlace de …»). Así la IP virtual de HSRP o VRRP
+  escrita a mano no pasa a la IP propia del otro router por haberse parado un rato justo después de actualizar. En
+  cuanto se lea bien una vez, cuenta como los demás.
+- De un equipo sin leer del que **solo se saben sus IPs del inventario** (nunca se ha leído bien, o su última lectura
+  buena, sin sus direcciones, es de hace más de 7 días) solo se dejan sin cambiar los segmentos de esas IPs, y la
+  orden lo dice («De «rt-sede-2» (sin leer) solo se saben sus IPs del inventario…»). Si es un router que comparte
+  otros segmentos con otro (HSRP o VRRP), **registra en su máquina la IP de cada interfaz** en esos segmentos, o
+  espera a que se lea bien una vez: si no, mientras no responda, el leído parecería el único en ellos.
 - De un equipo sin leer del que **no se sabe ninguna dirección** (uno nuevo que nunca se ha leído bien y sin su IP
   registrada) no se sabe de qué segmentos puede ser el router: no deja ninguno sin cambiar, y la orden lo dice («No
   se ha podido leer «sw-nuevo» y no se sabe ninguna de sus direcciones…»). Es a propósito: si dejara todos sin cambiar,
