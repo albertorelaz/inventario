@@ -5,10 +5,11 @@ from django import forms
 from django.db.models import CharField, Q, Value
 from django.db.models.functions import Cast, Replace
 
+from maquinas.filtros import trozo_en_tabla_de_macs
 from maquinas.models import MAC, Maquina
 from nucleo.campos import RE_NO_HEX
 from nucleo.fabricantes import condicion_fabricante
-from nucleo.filtros import FiltroBase, oculto, si_no
+from nucleo.filtros import FiltroBase, contiene, oculto, si_no
 
 from .campos import VLAN_MAXIMA, VLAN_MINIMA
 from .models import Enlace, MacVista, PuertoRed
@@ -25,6 +26,8 @@ def campo_vlan():
 
 class PuertoRedFiltro(FiltroBase):
     BUSCAR_EN = ('puerto', 'descripcion', 'maquina__nombre', 'comentarios')
+    # el nombre de su máquina, solo entre las que tienen puertos (los switches: pocas)
+    SOLO_APUNTADAS = ('maquina',)
     OCULTOS = {'maquina': Maquina}
     INICIALES = ('maquina',)
 
@@ -62,6 +65,8 @@ def trozo_de_mac(valor):
 class MacVistaFiltro(FiltroBase):
     # y la MAC (un trozo, escrito como sea, o el nombre de su fabricante) y la máquina dueña de la MAC, en busca_palabra
     BUSCAR_EN = ('switch__nombre', 'puerto__puerto', 'comentarios')
+    # el nombre del switch, solo entre las máquinas que lo son (pocas)
+    SOLO_APUNTADAS = ('switch',)
     OCULTOS = {'switch': Maquina, 'puerto': PuertoRed, 'maquina': Maquina}
     INICIALES = ('switch', 'puerto')
 
@@ -85,9 +90,9 @@ class MacVistaFiltro(FiltroBase):
 
     @classmethod
     def busca_palabra(cls, palabra):
-        de_maquinas = MAC.objects.filter(maquina__nombre__unaccent__icontains=palabra).values('direccion')
+        de_maquinas = MAC.objects.filter(contiene('maquina__nombre', palabra)).values('direccion')
         condicion = super().busca_palabra(palabra) | Q(mac__in=de_maquinas)
-        trozo = trozo_de_mac(palabra)
+        trozo = trozo_en_tabla_de_macs(palabra)
         if trozo:
             condicion |= Q(texto_mac__contains=trozo)
         # o el nombre de su fabricante (nucleo.fabricantes.prefijos_de)

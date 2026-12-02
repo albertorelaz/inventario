@@ -9,6 +9,9 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.db import connection
+from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.text import capfirst
@@ -16,17 +19,18 @@ from django.utils.text import capfirst
 from aplicaciones.models import Aplicacion, Despliegue, Software
 from certificados.models import Certificado
 from conexiones.models import MacVista, PuertoRed
-from descubrimiento.models import EquipoDescubierto
+from descubrimiento.models import EquipoDescubierto, PerfilAcceso
 from licencias.models import Licencia
 from maquinas.models import MAC, Acceso, CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo, SistemaOperativo
 from perifericos.models import Periferico, TipoPeriferico
 from personas.models import Contacto, GrupoContactos
 from prestamos.models import LineaMovil, Prestamo
+from red.filtros import SegmentoFiltro
 from red.models import DireccionIP, Rango, Segmento
 from ubicaciones.models import Sede, Ubicacion
 
 from .ficha import url_de
-from .filtros import FiltroBase, junto
+from .filtros import MAX_PALABRAS, FiltroBase, junto
 from .models import Etiqueta, Proveedor
 from .pruebas import ConsultasFijas, PruebaWeb, inet, red
 from .rutas import FILTROS
@@ -184,6 +188,39 @@ class CadaCampo(ConDatos):
         self.assertEqual(self.arriba('02:77:66:55:44', DireccionIP, 'IPs vistas con esa MAC'),
                          {self.ip.get_absolute_url()})
 
+    def test_una_ip_por_su_texto_aunque_su_mac_vista_tambien_lo_tenga(self):
+        """Cuatro cifras hexadecimales que están en el DNS o la descripción de una IP y también en su MAC vista: la IP
+        sale en «Direcciones IP» (como en su lista) y, además, en «IPs vistas con esa MAC»."""
+        por_dns = DireccionIP.objects.create(direccion=inet('10.77.4.9/16'), nombre_dns='qz-0a1b',
+                                             mac_vista='02:00:00:00:0a:1b')
+        por_descripcion = DireccionIP.objects.create(direccion=inet('10.77.4.10/16'), descripcion='Qzcafeteria',
+                                                     mac_vista='02:ca:fe:00:00:01')
+        for ip, q in ((por_dns, '0a1b'), (por_descripcion, 'cafe')):
+            with self.subTest(q=q):
+                self.assertIn(ip.get_absolute_url(), self.arriba(q, DireccionIP))
+                self.assertIn(ip.get_absolute_url(), self.arriba(q, DireccionIP, 'IPs vistas con esa MAC'))
+                self.assertLessEqual(self.en_la_lista(q, DireccionIP), self.arriba(q, DireccionIP))
+
+    def test_un_trozo_corto_no_es_una_mac(self):
+        """En las tablas de MACs, un trozo de MAC de menos de 4 cifras («44», «a») no se busca en la MAC (estaría en
+        casi todas); de 4, sí."""
+        for q in ('44', '4', '33', '776', '99', '770'):
+            with self.subTest(q=q):
+                r = self.busca(q)
+                self.assertNotIn(self.mac.get_absolute_url(), grupo_de(r, MAC))
+                self.assertNotIn(self.vista.get_absolute_url(), grupo_de(r, MacVista))
+                self.assertNotIn(self.descubierto.get_absolute_url(), grupo_de(r, EquipoDescubierto))
+        self.assertIn(self.mac.get_absolute_url(), self.arriba('4433', MAC))
+        self.assertIn(self.vista.get_absolute_url(), self.arriba('4433', MacVista))
+        self.assertIn(self.descubierto.get_absolute_url(), self.arriba('0099', EquipoDescubierto))
+
+    def test_el_imei_escrito_a_trozos(self):
+        movil = Maquina.objects.create(nombre='qz-pasarela-uno', imei='351234567890123')
+        for q in ('123.456', '35-123456-789012-3', '35 123456 789012 3', '35.123456.789012.3', '1234 5678'):
+            with self.subTest(q=q):
+                self.assertIn(movil.get_absolute_url(), self.arriba(q, Maquina))
+                self.assertIn(movil.get_absolute_url(), self.en_la_lista(q, Maquina))
+
 
 class Separadores(ConDatos):
     def test_da_igual_como_se_separe_en_los_dos_sentidos(self):
@@ -217,6 +254,29 @@ class Separadores(ConDatos):
         # el principio de una IP no se busca junto: «10.77.30» no es el nº de serie SN107730
         self.assertNotIn(self.serie_ip.get_absolute_url(), self.arriba('10.77.30', Maquina))
         self.assertIn(self.serie_ip.get_absolute_url(), self.arriba('107730', Maquina))
+
+    def test_lo_buscado_se_junta_como_lo_guardado(self):
+        """Lo buscado y lo guardado se juntan igual (en PostgreSQL): un espacio que no parte la línea (lo pegado de
+        una hoja de cálculo), un ordinal o una letra que unaccent cambia por otras no impiden encontrarlo junto."""
+        casos = {'Qzorbe\xa0Gate 900': ('qzorbegate', 'qzorbe-gate', 'qzorbe gate', 'qzorbe_gate900'),
+                 'Qzplanta 1º Xv': ('1ºxv', '1º-xv', '1º xv'),
+                 'Fjørd Qzpuerta': ('fjordqzpuerta', 'fjørd-qzpuerta', 'fjord qzpuerta'),
+                 'Qzstraße 5': ('qzstrasse5', 'qzstraße-5', 'qzstrasse 5')}
+        for nombre, busquedas in casos.items():
+            modelo = Modelo.objects.create(fabricante=self.fabricante, nombre=nombre)
+            for q in busquedas:
+                with self.subTest(nombre=nombre, q=q):
+                    self.assertIn(modelo.get_absolute_url(), self.en_la_lista(q, Modelo))
+                    self.assertIn(modelo.get_absolute_url(), self.arriba(q, Modelo))
+
+    def test_los_caracteres_de_like_son_letras(self):
+        """«%», «_» y «\\» se buscan tal cual, no como comodines de LIKE."""
+        con = Modelo.objects.create(fabricante=self.fabricante, nombre='Qzcien% x_y')
+        sin = Modelo.objects.create(fabricante=self.fabricante, nombre='Qzcien0 xay')
+        self.assertEqual(self.en_la_lista('qzcien%', Modelo), {con.get_absolute_url()})
+        self.assertEqual(self.en_la_lista('x_y', Modelo), {con.get_absolute_url()})
+        self.assertNotIn(sin.get_absolute_url(), self.arriba('qzcien%', Modelo))
+        self.assertEqual(self.en_la_lista('qz\\cien', Modelo), set())
 
     def test_junto(self):
         self.assertEqual(junto('Zéntro-Gate_200F/x.y z'), 'zentrogate200fxyz')
@@ -263,6 +323,28 @@ class Secretos(ConDatos):
                     self.assertNotIn(ruta.split('__')[-1], SECRETOS)
         self.assertTrue(issubclass(FILTROS[Licencia], FiltroBase))
 
+    def test_ni_la_comunidad_ni_las_claves_de_un_perfil(self):
+        """La comunidad y las claves de un perfil de acceso, en claro o un trozo de lo guardado (cifrado), no las
+        encuentra ni el buscador de arriba ni «Buscar» de ninguna lista."""
+        with override_settings(INVENTARIO_CLAVE_CIFRADO='clave-de-las-pruebas-del-buscador-1'):
+            v2c = PerfilAcceso(nombre='Qzperfil dos', tipo='snmp_v2c')
+            v2c.pon('comunidad', 'Qzcomunidad-oculta-7')
+            v2c.save()
+            v3 = PerfilAcceso(nombre='Qzperfil tres', tipo='snmp_v3', usuario='qzlector', autenticacion='SHA',
+                              cifrado='AES')
+            v3.pon('clave_autenticacion', 'Qzclave-autentica-8')
+            v3.pon('clave_cifrado', 'Qzclave-privada-9')
+            v3.save()
+        self.maquina.perfil_de_acceso = v3
+        self.maquina.save()
+        busquedas = ['Qzcomunidad-oculta-7', 'qzcomunidadoculta7', 'qzclave-autentica', 'QZCLAVE PRIVADA',
+                     v2c.comunidad[20:36], v3.clave_autenticacion[30:46], v3.clave_cifrado[-24:-8]]
+        for q in busquedas:
+            with self.subTest(q=q):
+                self.assertEqual(self.busca(q).context['grupos'], [])
+                for modelo, filtro in FILTROS.items():
+                    self.assertFalse(filtro.busqueda(modelo._base_manager.all(), q).exists(), modelo.__name__)
+
     def test_ni_arriba_ni_en_la_lista(self):
         r = self.busca('qzsecreto')
         self.assertEqual(grupo_de(r, Licencia), set())
@@ -271,6 +353,36 @@ class Secretos(ConDatos):
         self.assertEqual(self.en_la_lista('qzsecreto', Certificado), set())
         r = self.abre(url_de(Licencia, 'lista'), data={'q': 'caja'})
         self.assertNotIn(self.licencia.pk, [f.record.pk for f in r.context['table'].paginated_rows])
+
+
+class BusquedasRaras(ConDatos):
+    def test_cifras_que_no_son_de_0_a_9(self):
+        """«²» es una cifra para isdigit pero no para int: ni el buscador de arriba ni la lista de segmentos fallan
+        (ni con un número de miles de cifras)."""
+        for q in ('²', '¹²³', '2²', '9' * 5000):
+            with self.subTest(q=q[:10]):
+                self.busca(q)
+                self.abre(url_de(Segmento, 'lista'), data={'q': q})
+                SegmentoFiltro.busqueda(Segmento.objects.all(), q).count()
+                self.assertIsNotNone(SegmentoFiltro.busca_palabra(q))
+
+    def test_una_busqueda_muy_larga_no_pasa_de_unas_palabras(self):
+        """Cientos de palabras (o la misma repetida) no son cientos de condiciones: de lo escrito cuenta su principio y,
+        de sus palabras, MAX_PALABRAS sin repetir. Las mismas consultas y, como mucho, el SQL de unas pocas palabras."""
+        def consultas(q):
+            with CaptureQueriesContext(connection) as capturadas:
+                self.busca(q)
+            return len(capturadas), sum(len(c['sql']) for c in capturadas)
+
+        n_corta, sql_corta = consultas(' '.join(f'qzlarga{i}' for i in range(MAX_PALABRAS)))
+        for q in (' '.join(f'qzlarga{i}' for i in range(600)), ' '.join(['qz'] * 1000)):
+            with self.subTest(q=q[:20]):
+                n, sql = consultas(q)
+                self.assertEqual(n, n_corta)
+                self.assertLessEqual(sql, sql_corta * 1.2)
+        # en una lista, igual
+        consulta = str(FILTROS[Maquina].busqueda(Maquina.objects.all(), ' '.join(['qzlarga'] * 1000)).query)
+        self.assertLess(len(consulta), len(str(FILTROS[Maquina].busqueda(Maquina.objects.all(), 'qzlarga x').query)))
 
 
 class Permisos(ConDatos):

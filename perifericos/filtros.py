@@ -55,6 +55,8 @@ class PerifericoFiltro(FiltroBase):
                  'tipo__nombre', 'tipo__nombre_plural', 'responsable__nombre', 'responsable__login',
                  'responsable__codigo', 'responsable__correo', 'comentarios', 'proveedor__nombre', 'conectado_a__nombre',
                  'departamento__nombre', 'ubicacion__ruta', 'ubicacion__sede__nombre', 'etiquetas__nombre')
+    # la máquina a la que está conectado: el nombre, solo entre las que tienen alguno (pocas)
+    SOLO_APUNTADAS = ('conectado_a',)
     # los del «Relacionado» de una persona, una máquina, una ubicación y un modelo (el de un grupo y el de un
     # proveedor van en su desplegable)
     OCULTOS = {'responsable': Contacto, 'conectado_a': Maquina, 'ubicacion': Ubicacion, 'modelo': Modelo}

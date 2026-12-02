@@ -1,3 +1,5 @@
+import re
+
 import django_filters as df
 from django.db.models import CharField, F, Func, Q, Value
 from django.db.models.functions import Cast, Replace
@@ -22,7 +24,8 @@ class SegmentoFiltro(FiltroBase):
     @classmethod
     def busca_palabra(cls, palabra):
         condicion = Q(texto__startswith=palabra) | super().busca_palabra(palabra)
-        if palabra.isdigit() and VLAN_MINIMA <= int(palabra) <= VLAN_MAXIMA:
+        # solo un número corto de cifras de 0 a 9 («²» también es una cifra para isdigit, pero no para int)
+        if re.fullmatch(r'[0-9]{1,4}', palabra) and VLAN_MINIMA <= int(palabra) <= VLAN_MAXIMA:
             condicion |= Q(vlan=int(palabra))
         return condicion
 
@@ -39,6 +42,8 @@ class DireccionIPFiltro(FiltroBase):
     # también el nombre de su máquina (una sola por IP: no repite filas); la dirección (por el principio), la MAC vista
     # y la de su reserva DHCP (un trozo, escrito como sea) y el fabricante de la MAC vista, en busca_palabra
     BUSCAR_EN = ('nombre_dns', 'descripcion', 'reserva_nombre', 'maquina__nombre', 'etiquetas__nombre')
+    # el nombre de su máquina, en la tabla de máquinas (aparte: hay más IPs que máquinas)
+    APARTE = ('maquina',)
     OCULTOS = {'maquina': Maquina}
     INICIALES = ('maquina', 'vrf', 'estado')
     MENU_DE = {'segmento': Segmento}       # las IPs de un segmento marcan ese segmento en el menú

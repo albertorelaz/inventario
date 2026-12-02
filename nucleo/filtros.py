@@ -7,15 +7,20 @@ from django import forms
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 from django.db.models import F, Func, Q, Value
-from django.db.models.functions import Lower
 from django.utils.text import capfirst
 
-# lo que no cuenta al buscar el texto «junto»: espacios, guiones, guiones bajos, puntos y barras. «zentro gate»,
-# «zentro-gate», «Zentro_Gate» y «zentro.gate» son «zentrogate», y encuentran «ZentroGate 200F» y «Zentro Gate 200F»
-SEPARADORES = r'[\s\-_./]'
-RE_SEPARADORES = re.compile(SEPARADORES)
+# lo que no cuenta al buscar el texto «junto»: espacios (también el que no parte la línea, el de lo pegado de una hoja
+# de cálculo, y el tabulador), guiones, guiones bajos, puntos y barras. «zentro gate», «zentro-gate», «Zentro_Gate» y
+# «zentro.gate» son «zentrogate», y encuentran «ZentroGate 200F» y «Zentro Gate 200F»
+SEPARADORES = (' ', '\xa0', '\t', '-', '_', '.', '/')
+RE_SEPARADORES = re.compile('[%s]' % re.escape(''.join(SEPARADORES)))
 # lo buscado junto, con al menos tantas letras o cifras: con menos encontraría cualquier cosa
 MIN_JUNTO = 4
+# De lo escrito se buscan los MAX_LARGO_BUSQUEDA primeros caracteres y, de sus palabras (sin repetir), las
+# MAX_PALABRAS primeras: cada palabra es una condición más en cada tabla, y sin tope una búsqueda de cientos de
+# palabras tendría ocupada la base minutos.
+MAX_LARGO_BUSQUEDA = 200
+MAX_PALABRAS = 8
 # un principio de IPv4 («10.20.1.20»): junto («1020120») no se busca, encontraría números de teléfono o de serie
 RE_PRINCIPIO_IPV4 = re.compile(r'[0-9]{1,3}(\.[0-9]{0,3}){1,3}')
 # los campos que se comparan juntos: los de texto corto (nombres, modelos, números de serie...), no los de una web o
@@ -30,24 +35,79 @@ TEXTO, JUNTO = 'busqueda_texto', 'busqueda_junto'
 # tabla aparte (_en): una condición que mira a la vez una docena de joins le cuesta más a PostgreSQL planearla que
 # hacerla.
 MAX_JOINS_BUSQUEDA = 4
+# Un LIMIT que no corta nada (nunca habrá tantas filas) en la subconsulta de las filas apuntadas (SOLO_APUNTADAS): así
+# PostgreSQL no la deshace y saca primero esas pocas, y solo mira el texto de ellas, no el de toda su tabla.
+SIN_TOPE = 10 ** 9
 
 
 def junto(texto):
-    """Lo buscado sin tildes, en minúsculas y sin separadores: «Zentro-Gate 200F» -> «zentrogate200f»."""
+    """Lo buscado sin tildes, en minúsculas y sin separadores: «Zentro-Gate 200F» -> «zentrogate200f». Para ver si es
+    bastante largo (MIN_JUNTO): lo que se compara lo calcula PostgreSQL (junto_en_la_base), igual que lo guardado."""
     sin_tildes = ''.join(c for c in unicodedata.normalize('NFKD', texto) if not unicodedata.combining(c))
     return RE_SEPARADORES.sub('', sin_tildes.lower())
 
 
+# el tipo de las expresiones de texto de la búsqueda (uno para todas: crear un campo por expresión cuesta)
+_TEXTO = models.TextField()
+
+
 def seguidos(rutas):
-    """Los campos uno detrás de otro, con ENTRE_CAMPOS entre ellos (los vacíos no cuentan)."""
-    return Func(Value(ENTRE_CAMPOS), *(F(r) for r in rutas), function='CONCAT_WS', output_field=models.TextField())
+    """Los campos uno detrás de otro, con ENTRE_CAMPOS (chr(1)) entre ellos (los vacíos no cuentan)."""
+    return Func(*(F(r) for r in rutas), template='CONCAT_WS(chr(1), %(expressions)s)', output_field=_TEXTO)
+
+
+# Cada expresión, un solo nodo con su SQL (y no uno por función): la búsqueda de una tabla lleva decenas y Django las
+# copia al montar cada consulta.
+_PLANTILLA_JUNTO = 'unaccent(lower(%(expressions)s))'
+for _separador in SEPARADORES:
+    _PLANTILLA_JUNTO = f"replace({_PLANTILLA_JUNTO}, '{_separador}', '')"
 
 
 def junto_en_la_base(expresion):
-    """La expresión como `junto`, calculada por PostgreSQL en la misma consulta (unaccent, lower y regexp_replace)."""
-    sin_tildes = Func(Lower(expresion), function='unaccent', output_field=models.TextField())
-    return Func(sin_tildes, Value(SEPARADORES), Value(''), Value('g'), function='regexp_replace',
-                output_field=models.TextField())
+    """La expresión como `junto`, calculada por PostgreSQL en la misma consulta: unaccent, lower y un replace por
+    separador (varios replace le cuestan a cada fila menos que un regexp_replace)."""
+    return Func(expresion, template=_PLANTILLA_JUNTO, output_field=_TEXTO)
+
+
+def normalizado(expresion):
+    """La expresión sin tildes y en mayúsculas, como la compara «Buscar» (lo mismo que unaccent__icontains)."""
+    return Func(expresion, template='upper(unaccent(%(expressions)s))', output_field=_TEXTO)
+
+
+class UnaVez(Func):
+    """La expresión (sin columnas) calculada una vez por consulta y no una por fila: una subconsulta sin tablas, que
+    PostgreSQL hace antes que lo demás."""
+    template = '(SELECT %(expressions)s)'
+    output_field = _TEXTO
+
+
+class Contiene(Func):
+    """El texto contiene el patrón (un LIKE)."""
+    arg_joiner = ' LIKE '
+    template = '(%(expressions)s)'
+    output_field = models.BooleanField()
+
+
+def patron(valor, normaliza, quita=''):
+    """
+    El patrón de LIKE que encuentra `valor` dentro de un texto pasado por `normaliza` (normalizado o
+    junto_en_la_base, que quita los caracteres de `quita`): lo buscado pasa por lo mismo que lo guardado (las mismas
+    tildes, letras y separadores cuentan igual en los dos lados) y lo calcula PostgreSQL una vez por consulta (UnaVez),
+    no una por fila como haría unaccent__icontains. Los caracteres especiales de LIKE, escapados antes (no los cambian
+    ni unaccent ni las mayúsculas; uno que se quita, como el guion bajo al juntar, no se escapa).
+    """
+    for especial in ('\\', '%', '_'):
+        if especial not in quita:
+            valor = valor.replace(especial, '\\' + especial)
+    return UnaVez(normaliza(Value(f'%{valor}%', output_field=_TEXTO)))
+
+
+def contiene(expresion, valor):
+    """La condición: `expresion` (un campo, por su ruta, o una expresión de texto) contiene `valor`, sin tildes ni
+    mayúsculas (como unaccent__icontains, con lo buscado normalizado una vez por consulta: patron)."""
+    if isinstance(expresion, str):
+        expresion = F(expresion)
+    return Q(Contiene(normalizado(expresion), patron(valor, normalizado)))
 
 
 class FiltroBase(df.FilterSet):
@@ -58,6 +118,12 @@ class FiltroBase(df.FilterSet):
     INICIALES = filtros que, si están puestos, pasan como valor inicial al botón "Añadir".
     """
     BUSCAR_EN = ('nombre',)
+    # Claves ajenas a una tabla grande (las máquinas) cuyos campos de BUSCAR_EN se buscan aparte, en su tabla (una
+    # subconsulta: _en), aunque haya pocos joins: unir cada fila con la suya le cuesta más a PostgreSQL. En las de
+    # SOLO_APUNTADAS (el anfitrión de una máquina, el switch de una MAC vista), solo entre las filas a las que apunta
+    # alguna de estas, que son pocas.
+    APARTE = ()
+    SOLO_APUNTADAS = ()
     OCULTOS = {}
     OCULTOS_TEXTO = ()    # filtros ocultos por texto (categoria_nombre=VDI): su chip enseña el texto tal cual
     INICIALES = ()
@@ -138,9 +204,10 @@ class FiltroBase(df.FilterSet):
         teléfono o una MAC con espacios) y el texto junto, sin separadores, en los campos de texto corto
         (busca_junto). `ademas`: otra condición que también vale (lo que el buscador de arriba busca de más).
         Cada lista dice qué es una palabra que se encuentra en `busca_palabra` (por defecto, que esté en uno de los
-        campos de BUSCAR_EN) y lo que eso necesita calculado en `prepara_busqueda`.
+        campos de BUSCAR_EN) y lo que eso necesita calculado en `prepara_busqueda`. De un texto muy largo, solo su
+        principio (MAX_LARGO_BUSQUEDA y MAX_PALABRAS).
         """
-        valor = valor.replace(ENTRE_CAMPOS, '').strip()
+        valor = valor.replace(ENTRE_CAMPOS, '').strip()[:MAX_LARGO_BUSQUEDA].strip()
         condicion = cls.condicion_busqueda(valor)
         if ademas is not None:
             condicion |= ademas
@@ -148,7 +215,7 @@ class FiltroBase(df.FilterSet):
         # los campos de esta tabla, seguidos (con los de sus claves ajenas o, si son muchas, cada tabla aparte: _en)
         aqui = cls._por_tablas(cls.campos_texto()).get('')
         if aqui:
-            queryset = queryset.alias(**{TEXTO: seguidos(aqui)})
+            queryset = queryset.alias(**{TEXTO: normalizado(seguidos(aqui))})
         aqui = cls._por_tablas(cls.campos_junto()).get('')
         if aqui:
             queryset = queryset.alias(**{JUNTO: junto_en_la_base(seguidos(aqui))})
@@ -158,8 +225,9 @@ class FiltroBase(df.FilterSet):
 
     @classmethod
     def condicion_busqueda(cls, valor):
-        """La condición de `busqueda` (sin `ademas`)."""
-        palabras = cls.palabras(valor)
+        """La condición de `busqueda` (sin `ademas`): cada palabra una vez y, como mucho, MAX_PALABRAS; con varias,
+        también lo que la lista busca con el texto entero (busca_palabra) y, siempre, el texto junto (busca_junto)."""
+        palabras = list(dict.fromkeys(cls.palabras(valor)))[:MAX_PALABRAS]
         condicion = Q()
         for palabra in palabras:
             condicion &= cls.busca_palabra(palabra)
@@ -178,13 +246,18 @@ class FiltroBase(df.FilterSet):
         """Lo que tiene que cumplir una fila para que se encuentre esta palabra (o el texto entero): que esté en uno de
         los campos de BUSCAR_EN, sin tildes ni mayúsculas. Los de texto, en el TEXTO de su tabla (_en); los que van por
         una tabla de la que cuelgan varias filas de cada una de estas (las etiquetas, los despliegues de una
-        aplicación), con una subconsulta de las filas que lo tienen (una vez, no una por fila): no repiten filas."""
+        aplicación), con una subconsulta de las filas que lo tienen (una vez, no una por fila): no repiten filas.
+        El texto entero de varias palabras, aquí no: si está entero en un campo, también lo está cada una de sus
+        palabras, que ya se buscan cada una por su lado (solo cuenta lo que una lista busca de más con el texto entero:
+        una MAC con espacios en las MACs de una máquina...)."""
+        if len(cls.palabras(palabra)) > 1:
+            return Q(pk__in=[])
         texto = cls.campos_texto()
-        condicion = cls._en(texto, TEXTO, seguidos, 'unaccent__icontains', palabra)
+        condicion = cls._en(texto, TEXTO, lambda rutas: normalizado(seguidos(rutas)), patron(palabra, normalizado))
         for ruta in cls.BUSCAR_EN:
             if ruta in texto:
                 continue
-            lookup = Q(**{f'{ruta}__unaccent__icontains': palabra})
+            lookup = contiene(ruta, palabra)
             if cls._por_varias_filas(ruta):
                 lookup = Q(pk__in=cls._meta.model._base_manager.filter(lookup).values('pk'))
             condicion |= lookup
@@ -194,42 +267,50 @@ class FiltroBase(df.FilterSet):
     def busca_junto(cls, valor):
         """El texto entero junto, sin separadores ni tildes ni mayúsculas (junto), dentro de los campos de texto corto
         de BUSCAR_EN también juntos (JUNTO): «zentrogate» encuentra «Zentro Gate 200F», y «sw core» o «SW_CORE»,
-        «SW-CORE». Con menos de MIN_JUNTO letras o cifras, o si es el principio de una IP, nada."""
-        buscado = junto(valor)
-        if len(buscado) < MIN_JUNTO or RE_PRINCIPIO_IPV4.fullmatch(valor) or not cls.campos_junto():
+        «SW-CORE». Con menos de MIN_JUNTO letras o cifras, o si es el principio de una IP, nada. Lo buscado lo junta
+        PostgreSQL como lo guardado (patron)."""
+        if len(junto(valor)) < MIN_JUNTO or RE_PRINCIPIO_IPV4.fullmatch(valor) or not cls.campos_junto():
             return Q(pk__in=[])
-        return cls._en(cls.campos_junto(), JUNTO, lambda rutas: junto_en_la_base(seguidos(rutas)), 'contains',
-                       buscado)
+        return cls._en(cls.campos_junto(), JUNTO, lambda rutas: junto_en_la_base(seguidos(rutas)),
+                       patron(valor, junto_en_la_base, ''.join(SEPARADORES)))
 
     @classmethod
-    def _en(cls, rutas, nombre, expresion, lookup, valor):
+    def _en(cls, rutas, nombre, expresion, buscado):
         """
-        Que `valor` cumpla `lookup` en el texto `nombre` (`expresion` de los campos seguidos) de alguna de las tablas
-        de esas rutas (_por_tablas). El de esta tabla lo calcula busqueda; el de los campos de una clave ajena, si van
-        aparte, en su tabla: la clave está entre las filas que lo cumplen (una subconsulta que PostgreSQL hace una vez,
-        no una por fila).
+        Que el texto `nombre` (`expresion` de los campos seguidos) de alguna de las tablas de esas rutas (_por_tablas)
+        contenga `buscado` (un patrón: patron). El de esta tabla lo calcula busqueda; el de los campos de una clave
+        ajena, si van aparte, en su tabla: la clave está entre las filas que lo cumplen (una subconsulta que PostgreSQL
+        hace una vez, no una por fila; en las de SOLO_APUNTADAS, solo entre las filas a las que apunta alguna de
+        estas).
         """
         condicion = Q()
         for clave, suyas in cls._por_tablas(rutas).items():
             if not clave:
-                condicion |= Q(**{f'{nombre}__{lookup}': valor})
+                condicion |= Q(Contiene(F(nombre), buscado))
                 continue
             tabla = cls._meta.model._meta.get_field(clave).related_model
-            filas = tabla._base_manager.alias(**{nombre: expresion(suyas)}).filter(**{f'{nombre}__{lookup}': valor})
+            filas = tabla._base_manager.all()
+            if clave in cls.SOLO_APUNTADAS:
+                apuntadas = cls._meta.model._base_manager.order_by().values(clave).distinct()[:SIN_TOPE]
+                filas = filas.filter(pk__in=apuntadas)
+            filas = filas.alias(**{nombre: expresion(suyas)}).filter(Contiene(F(nombre), buscado))
             condicion |= Q(**{f'{clave}__in': filas.values('pk')})
         return condicion
 
     @classmethod
     def _por_tablas(cls, rutas):
         """Las rutas por la tabla en la que se buscan: {'': las de esta tabla, 'modelo': las de su modelo desde él
-        ('nombre', 'fabricante__nombre')...}. Con MAX_JOINS_BUSQUEDA joins o menos, todas en esta ({'': rutas})."""
+        ('nombre', 'fabricante__nombre')...}. Con MAX_JOINS_BUSQUEDA joins o menos, todas en esta ({'': rutas}) salvo
+        las de APARTE y SOLO_APUNTADAS."""
         joins = {ruta.rpartition('__')[0] for ruta in cls.campos_texto()} - {''}
-        if len(joins) <= MAX_JOINS_BUSQUEDA:
-            return {'': list(rutas)} if rutas else {}
+        todas = len(joins) > MAX_JOINS_BUSQUEDA
         tablas = {}
         for ruta in rutas:
             clave, _, resto = ruta.partition('__')
-            tablas.setdefault(clave if resto else '', []).append(resto or ruta)
+            if resto and (todas or clave in cls.APARTE or clave in cls.SOLO_APUNTADAS):
+                tablas.setdefault(clave, []).append(resto)
+            else:
+                tablas.setdefault('', []).append(ruta)
         return tablas
 
     @classmethod

@@ -38,6 +38,26 @@ def trozo_de_mac_buscado(palabra):
     return cifras if len(cifras) >= (MIN_CIFRAS_MAC if separada else MIN_CIFRAS_MAC_SOLAS) else None
 
 
+def trozo_en_tabla_de_macs(palabra):
+    """Lo mismo en una tabla de MACs (la de MACs, la de MACs vistas, los equipos descubiertos), donde la MAC es lo
+    suyo: con MIN_CIFRAS_MAC basta, también sin separadores («dd01»), pero con menos («1f», «a») no se busca en la
+    MAC (estaría en cualquiera)."""
+    if not re.fullmatch(RE_TROZO_MAC, palabra):
+        return None
+    cifras = RE_NO_HEX.sub('', palabra.lower())
+    return cifras if len(cifras) >= MIN_CIFRAS_MAC else None
+
+
+# un IMEI escrito a trozos, con espacios, guiones o puntos («35 123456 789012 3», «123.456»): sus cifras, si son estas
+# o más (se guarda solo con cifras)
+MIN_CIFRAS_IMEI = 4
+
+
+def cifras_de_imei(palabra):
+    cifras = re.sub(r'[\s.\-]', '', palabra)
+    return cifras if len(cifras) >= MIN_CIFRAS_IMEI and cifras.isascii() and cifras.isdigit() else None
+
+
 def _sus_macs():
     """Las MACs de la máquina de fuera (OuterRef), con la dirección como texto sin separadores («texto_mac»)."""
     return (MAC.objects.annotate(texto_mac=Replace(Cast('direccion', CharField()), Value(':'), Value('')))
@@ -67,6 +87,8 @@ class MaquinaFiltro(FiltroBase):
                  'modelo__fabricante__nombre', 'categoria__nombre', 'proveedor__nombre', 'departamento__nombre',
                  'sede__nombre', 'ubicacion__ruta', 'ubicacion__sede__nombre', 'cluster__nombre', 'host__nombre',
                  'etiquetas__nombre')
+    # los anfitriones: el nombre, solo entre las máquinas que lo son (pocas)
+    SOLO_APUNTADAS = ('host',)
     # por un objeto concreto, sin desplegable (los enlaces de otras fichas: «Relacionado», la pestaña de la persona)
     OCULTOS = {'host': Maquina, 'modelo': Modelo, 'responsable': Contacto, 'software': Software,
                'perfil_de_acceso': PerfilAcceso}
@@ -140,10 +162,13 @@ class MaquinaFiltro(FiltroBase):
 
     @classmethod
     def busca_palabra(cls, palabra):
-        """Lo de BUSCAR_EN, sus IPs (por el principio: «10.0.1») y sus MACs (un trozo, escrito como sea, o el nombre
-        de su fabricante: con_mac_del_fabricante). Las IPs y las MACs, con Exists: una máquina con varias no sale
-        repetida y no hace falta distinct()."""
+        """Lo de BUSCAR_EN, sus IMEI escritos a trozos (cifras_de_imei), sus IPs (por el principio: «10.0.1») y sus
+        MACs (un trozo, escrito como sea, o el nombre de su fabricante: con_mac_del_fabricante). Las IPs y las MACs,
+        con Exists: una máquina con varias no sale repetida y no hace falta distinct()."""
         condicion = super().busca_palabra(palabra)
+        imei = cifras_de_imei(palabra)
+        if imei:
+            condicion |= Q(imei__contains=imei) | Q(imei_2__contains=imei)
         if RE_TROZO_IP.fullmatch(palabra):
             texto_ip = Func(F('direccion'), function='host', output_field=CharField())
             ips = DireccionIP.objects.annotate(texto_ip=texto_ip).filter(maquina=OuterRef('pk'),
@@ -170,6 +195,7 @@ class MaquinaFiltro(FiltroBase):
 class MACFiltro(FiltroBase):
     # y la MAC (un trozo, escrito como sea) o el nombre de su fabricante, en busca_palabra
     BUSCAR_EN = ('descripcion', 'maquina__nombre')
+    APARTE = ('maquina',)
     OCULTOS = {'maquina': Maquina}
     INICIALES = ('maquina',)
 
@@ -188,8 +214,9 @@ class MACFiltro(FiltroBase):
     @classmethod
     def busca_palabra(cls, palabra):
         condicion = super().busca_palabra(palabra)
-        if re.fullmatch(RE_TROZO_MAC, palabra):
-            condicion |= Q(texto__contains=RE_NO_HEX.sub('', palabra.lower()))
+        cifras = trozo_en_tabla_de_macs(palabra)
+        if cifras:
+            condicion |= Q(texto__contains=cifras)
         # o el nombre de su fabricante (nucleo.fabricantes.prefijos_de)
         de_fabricante = condicion_fabricante(palabra, 'texto')
         if de_fabricante is not None:

@@ -120,6 +120,9 @@ DATABASES = {
         'PORT': os.environ.get('INVENTARIO_BD_PUERTO', ''),
         'CONN_MAX_AGE': 60,
         'CONN_HEALTH_CHECKS': True,
+        # sin el compilador JIT de PostgreSQL: con una búsqueda de varias palabras el plan pasa de su umbral de coste y
+        # compilarla tarda más (un segundo) que hacerla; en consultas como las de esta aplicación no compensa nunca
+        'OPTIONS': {'options': '-c jit=off'},
     }
 }
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'

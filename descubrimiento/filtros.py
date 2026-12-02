@@ -4,8 +4,8 @@ import django_filters as df
 from django.db.models import CharField, F, Func, Q, Value
 from django.db.models.functions import Cast, Replace
 
+from maquinas.filtros import trozo_en_tabla_de_macs
 from maquinas.models import Maquina
-from nucleo.campos import RE_NO_HEX
 from nucleo.fabricantes import condicion_fabricante
 from nucleo.filtros import FiltroBase, oculto
 from red.models import DireccionIP, Segmento
@@ -52,8 +52,9 @@ class EquipoDescubiertoFiltro(FiltroBase):
         """Por lo detectado, por la MAC (escrita de cualquier forma, o el nombre de su fabricante) o por el principio de
         su IP."""
         condicion = super().busca_palabra(palabra) | Q(texto_ip__startswith=palabra)
-        if re.fullmatch(r'[0-9a-fA-F:.\-\s]+', palabra):
-            condicion |= Q(texto_mac__contains=RE_NO_HEX.sub('', palabra.lower()))
+        cifras = trozo_en_tabla_de_macs(palabra)
+        if cifras:
+            condicion |= Q(texto_mac__contains=cifras)
         # o el nombre del fabricante de la MAC (nucleo.fabricantes.prefijos_de)
         de_fabricante = condicion_fabricante(palabra, 'texto_mac')
         if de_fabricante is not None:

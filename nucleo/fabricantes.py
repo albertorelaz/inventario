@@ -19,7 +19,9 @@ import unicodedata
 from functools import lru_cache
 
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import F, Q
+from django.db.models.functions import Left
+from django.db.models.lookups import In
 
 LOCAL = 'MAC aleatoria o local'
 RE_NO_HEX = re.compile(r'[^0-9A-Fa-f]')
@@ -78,10 +80,10 @@ def fabricante(mac):
 
 # Buscar por el fabricante de la MAC: una palabra de «Buscar» (o lo escrito en el buscador de arriba) que está en el
 # nombre de algún fabricante de la lista encuentra lo que tiene una MAC con uno de sus prefijos. Una marca tiene
-# decenas de prefijos: se buscan todos de una vez, con una expresión regular sobre la MAC como texto, en la misma
-# consulta. Con menos de MIN_LETRAS_FABRICANTE letras no se mira (una palabra corta está en cientos de nombres) y,
-# si los prefijos pasan de MAX_PREFIJOS_FABRICANTE («systems», «technology»...), tampoco: la palabra se busca solo en lo
-# demás.
+# decenas de prefijos: se buscan todos de una vez, por su tamaño (el principio de la MAC como texto, de 6, 7 o 9
+# cifras, entre los de ese tamaño: a PostgreSQL le cuesta menos que una expresión regular), en la misma consulta. Con
+# menos de MIN_LETRAS_FABRICANTE letras no se mira (una palabra corta está en cientos de nombres) y, si los prefijos
+# pasan de MAX_PREFIJOS_FABRICANTE («systems», «technology»...), tampoco: la palabra se busca solo en lo demás.
 MIN_LETRAS_FABRICANTE = 4
 MAX_PREFIJOS_FABRICANTE = 300
 
@@ -144,7 +146,15 @@ def condicion_fabricante(palabra, campo):
     if not prefijos:
         return None
     incluidos, excluidos = prefijos
-    condicion = Q(**{f'{campo}__regex': '^(%s)' % '|'.join(incluidos)})
+    condicion = _empieza_por(campo, incluidos)
     if excluidos:
-        condicion &= ~Q(**{f'{campo}__regex': '^(%s)' % '|'.join(excluidos)})
+        condicion &= ~_empieza_por(campo, excluidos)
+    return condicion
+
+
+def _empieza_por(campo, prefijos):
+    """`campo` empieza por uno de los prefijos: su principio, de cada tamaño, está entre los de ese tamaño."""
+    condicion = Q()
+    for largo in sorted({len(p) for p in prefijos}):
+        condicion |= Q(In(Left(F(campo), largo), sorted(p for p in prefijos if len(p) == largo)))
     return condicion

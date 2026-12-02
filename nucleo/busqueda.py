@@ -22,6 +22,7 @@ from django.utils.text import capfirst
 from . import iconos
 from .campos import RE_NO_HEX
 from .ficha import badge_estado, permiso, url_de
+from .filtros import MAX_LARGO_BUSQUEDA
 from .models import Proveedor
 
 LIMITE = 25
@@ -65,7 +66,8 @@ def buscar(request):
     from red.models import VRF, DireccionIP, Rango, Segmento
     from ubicaciones.models import Sede, Ubicacion
 
-    q = request.GET.get('q', '').strip()
+    # de un texto muy largo, solo su principio (como «Buscar» de las listas)
+    q = request.GET.get('q', '').strip()[:MAX_LARGO_BUSQUEDA].strip()
     usuario = request.user
     grupos = []
 
@@ -107,12 +109,8 @@ def buscar(request):
         parece_mac = len(hexa) >= 4 and len(hexa) == len(re.sub(r'[\s:.\-]', '', q))
 
         # direcciones IP: lo de su lista (el principio de la dirección, el DNS, la descripción, la reserva DHCP, su
-        # máquina, la MAC vista...). Las que respondieron con la MAC buscada van en su propio grupo, debajo
-        if puede(DireccionIP):
-            ips = busca(DireccionIP, q, DireccionIP.objects.select_related('maquina'))
-            if parece_mac:
-                ips = ips.filter(~Q(texto_mac_vista__contains=hexa) | Q(mac_vista__isnull=True))
-            grupo(DireccionIP, ips, lambda o: juntos(o.maquina, o.nombre_dns, o.descripcion))
+        # máquina, la MAC vista...). Las que respondieron con la MAC buscada salen también en su propio grupo, debajo
+        anade(DireccionIP, lambda o: juntos(o.maquina, o.nombre_dns, o.descripcion), ('maquina',))
 
         # segmentos: lo de su lista (el principio de la red, la descripción, la VLAN) y los que contienen la IP buscada
         anade(Segmento, lambda o: o.descripcion, ('vrf',), ademas=Q(red__contiene=str(ip)) if ip is not None else None)
