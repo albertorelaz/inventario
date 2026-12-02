@@ -12,7 +12,9 @@
    - Los filtros vuelven a pedir los datos (y cambian la dirección); cada pocos minutos se vuelven a leer solos sin
      cambiar el zoom ni lo que se mira.
    - Tema claro y oscuro: los colores salen de las variables de Tabler y se cambian al cambiar el tema. Los iconos de
-     los nodos son los de Tabler Icons, pintados una vez en un canvas. */
+     los nodos son los de Tabler Icons, pintados una vez en un canvas.
+   - Otros scripts del mapa (el buscador: mapa-buscar.js) se enganchan con window.inventarioMapa.extiende: ponen sus
+     reglas de estilo y se les avisa al llegar los datos, al pararse el zoom, al elegir una red y con Esc. */
 (function () {
   'use strict';
 
@@ -33,6 +35,13 @@
   var VER_REDES = 'inv-mapa-ver-redes';
   var verRedes = false, redes = [], resaltada = new URLSearchParams(window.location.search).get('red') || '';
   try { verRedes = window.localStorage.getItem(VER_REDES) === '1'; } catch (e) { verRedes = false; }
+  // las extensiones (window.inventarioMapa, al final): sus reglas de estilo y lo que hacen en cada aviso
+  var extensiones = [];
+  function avisa(que) {
+    var atendido = false;
+    extensiones.forEach(function (x) { if (typeof x[que] === 'function' && x[que]()) { atendido = true; } });
+    return atendido;
+  }
 
   // ---------------------------------------------------------------------------------------------- colores
   function variable(nombre, defecto) {
@@ -125,7 +134,7 @@
     if (datos.tipo === 'segmento' || datos.tipo === 'l3') {
       datos.colorSeg = colorDeRed(c, datos.color);
       if (datos.tipo === 'segmento') { datos.colorFondo = mezcla(datos.colorSeg, c.fondo, c.oscuro ? 0.28 : 0.14); }
-    } else if (datos.tipo === 'maquina' || datos.tipo === 'grupo' || datos.tipo === 'lejano') {
+    } else if (/^(maquina|grupo|lejano|sacada)$/.test(datos.tipo)) {
       datos.colorBorde = c.tipos[datos.color] || c.tipos.otro;
       datos.img = imagen(datos.icono, datos.colorBorde);
       if (datos.tipo === 'lejano' && !datos.halo) { datos.halo = 10; }
@@ -250,7 +259,7 @@
       {selector: '.entra', style: {opacity: 0}},
       {selector: ':selected', style: {'overlay-color': c.primario, 'overlay-opacity': 0.2, 'overlay-padding': 6}},
       {selector: 'edge.vecina', style: {opacity: 1, width: 3, 'z-index': 10}}
-    ];
+    ].concat(extensiones.reduce(function (reglas, x) { return x.estilo ? reglas.concat(x.estilo(c)) : reglas; }, []));
   }
 
   // ---------------------------------------------------------------------------------------------- niveles
@@ -346,6 +355,7 @@
       aplicaNivel(nivelDe(cy.zoom()));
       if (nivel === 'l') { letraDeLejos(); }
       tallaRedes();
+      avisa('zoom');
     }, ESPERA);
   }
 
@@ -431,7 +441,7 @@
 
   function muestra(e) {
     var d = e.data();
-    if ((d.tipo === 'insignia' || d.tipo === 'resumen' || d.tipo === 'lejano') && d.de) {
+    if ((d.tipo === 'insignia' || d.tipo === 'resumen' || d.tipo === 'lejano' || d.tipo === 'sacada') && d.de) {
       var de = cy.getElementById(d.de);
       if (de.nonempty()) { cy.elements(':selected').unselect(); de.select(); muestra(de); }
       return;
@@ -456,6 +466,8 @@
       }).join(', '));
       fila(dl, 'Fabricante', info.fabricante);
       fila(dl, 'Modelo', info.modelo);
+      fila(dl, 'Nº de serie', info.serie);
+      fila(dl, 'MAC', (info.macs || []).join(', ').toUpperCase());
       fila(dl, 'Estado', info.estado);
       fila(dl, 'Alojada en', info.host);
       fila(dl, 'Ubicación', info.ubicacion);
@@ -641,6 +653,7 @@
 
   function resalta(pk) {
     resaltada = pk ? String(pk) : '';
+    if (resaltada) { avisa('red'); }
     aplicaResalte();
     ponDireccion();
   }
@@ -686,6 +699,7 @@
     cifras(datos);
     var antes = seleccionado ? cy.getElementById(seleccionado) : null;
     if (antes && antes.nonempty()) { antes.select(); muestra(antes); } else { oculta(); }
+    avisa('datos');
   }
 
   function carga(ajustar) {
@@ -739,6 +753,7 @@
     cy.on('zoom', alZoom);
     cy.on('tap', 'node, edge', function (ev) { muestra(ev.target); });
     cy.on('tap', function (ev) { if (ev.target === cy) { oculta(); } });
+    avisa('arranca');
     carga(true);
     window.setInterval(function () { if (!document.hidden) { carga(false); } }, REFRESCO);
     new MutationObserver(recolorea).observe(document.documentElement, {attributes: true,
@@ -771,8 +786,10 @@
 
   raiz.addEventListener('keydown', function (ev) {
     if (!cy) { return; }
+    // Esc: cierra el panel; sin panel, lo que haga una extensión (el buscador: quita la búsqueda)
     var teclas = {'+': function () { zoomA(cy.zoom() * PASO); }, '-': function () { zoomA(cy.zoom() / PASO); },
-                  '0': function () { cy.fit(undefined, 30); }, Escape: function () { oculta(); }};
+                  '0': function () { cy.fit(undefined, 30); },
+                  Escape: function () { if (panel.hidden) { avisa('escape'); } else { oculta(); } }};
     if (teclas[ev.key]) { ev.preventDefault(); teclas[ev.key](); }
   });
 
@@ -804,6 +821,35 @@
       if (nivel === 'l') { cy.fit(undefined, 30); }
     });
   }
+
+  // lo que ven las extensiones (mapa-buscar.js, cargado detrás): x.estilo(c) da sus reglas; x.datos, x.zoom, x.red y
+  // x.escape, lo que hacen en cada aviso (escape: true si lo ha atendido). Lo demás, para leer el mapa y moverse
+  window.inventarioMapa = {
+    extiende: function (x) {
+      extensiones.push(x);
+      // si el mapa ya ha arrancado (la fuente de los iconos ya estaba), sus reglas y su arranque, ahora
+      if (cy) {
+        cy.style(estilo(colores()));
+        if (typeof x.arranca === 'function') { x.arranca(); }
+      }
+    },
+    cy: function () { return cy; },
+    nivel: function () { return nivel; },
+    umbrales: function () { return umbrales; },
+    consulta: function () { return consulta; },
+    resaltada: function () { return resaltada; },
+    resalta: resalta,
+    colores: colores,
+    pinta: pinta,
+    // todo el mapa en la pantalla (sin alejarse más que minimo, si se da), ya con su nivel (sin esperar a que se
+    // pare el zoom)
+    ajusta: function (minimo) {
+      if (!cy) { return; }
+      cy.fit(undefined, 30);
+      if (minimo && cy.zoom() < minimo) { zoomA(minimo); }
+      aplicaNivel(nivelDe(cy.zoom()));
+    }
+  };
 
   // el icono de cada nodo es un carácter de Tabler Icons: se espera a tener la fuente
   if (document.fonts && document.fonts.load) {

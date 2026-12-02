@@ -133,3 +133,15 @@ def mapa_datos(request):
     texto = json.dumps(m.datos(request.GET, request.user), cls=DjangoJSONEncoder, ensure_ascii=False,
                        separators=(',', ':'))
     return HttpResponse(texto.translate(ESCAPES_JSON), content_type='application/json; charset=utf-8')
+
+
+@login_required
+@permission_required('conexiones.view_enlace', raise_exception=True)
+def mapa_buscar(request):
+    """Lo que coincide con lo buscado en el mapa (?q=, con los filtros de la página) y no sale en él: cuántas y las
+    primeras, con su ficha y por qué (conexiones/mapa_buscar.py: fuera_del_mapa). Lo que sí sale lo busca el navegador
+    en los datos que ya tiene (static/conexiones/mapa-buscar.js). En JSON, escapado como el de los datos."""
+    from .mapa_buscar import fuera_del_mapa
+    texto = json.dumps(fuera_del_mapa(request.GET, request.user), cls=DjangoJSONEncoder, ensure_ascii=False,
+                       separators=(',', ':'))
+    return HttpResponse(texto.translate(ESCAPES_JSON), content_type='application/json; charset=utf-8')

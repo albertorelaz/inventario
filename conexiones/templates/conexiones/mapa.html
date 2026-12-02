@@ -7,6 +7,7 @@
 
 {% block contenido %}
 <link rel="stylesheet" href="{% static 'conexiones/mapa.css' %}">
+<link rel="stylesheet" href="{% static 'conexiones/mapa-buscar.css' %}">
 {# los filtros: al cambiar uno, el script vuelve a pedir los datos (y cambia la dirección); sin JavaScript, el botón #}
 <div class="card mb-3">
   <div class="card-body py-3">
@@ -75,6 +76,14 @@
         <span class="form-check-label">Ver redes (nivel 3)</span>
       </label>
     </div>
+    {# el buscador (mapa-buscar.js lo enseña): con Intro, todo el mapa con lo que coincide resaltado; lo que no sale en él, lo dice data-buscar #}
+    <form class="inv-mapa-buscar" id="mapa-buscar" role="search" data-buscar="{% url 'conexiones:mapa_buscar' %}" autocomplete="off" hidden>
+      <div class="input-icon">
+        <span class="input-icon-addon"><i class="ti ti-search" aria-hidden="true"></i></span>
+        <input type="search" class="form-control" id="mapa-buscar-texto" name="q" maxlength="200" enterkeyhint="search" placeholder="Buscar en el mapa" aria-label="Buscar en el mapa (nombre, IP, MAC, modelo, fabricante, nº de serie o categoría): Intro busca, Esc lo quita" title="Nombre, IP, MAC, modelo, fabricante, nº de serie o categoría. Intro busca; Esc lo quita">
+        <button type="button" class="inv-mapa-buscar-quitar" data-mapa-buscar-quitar aria-label="Quitar la búsqueda" title="Quitar la búsqueda (Esc)" hidden><i class="ti ti-x" aria-hidden="true"></i></button>
+      </div>
+    </form>
     <div class="card-actions text-secondary small" id="mapa-estado" aria-live="polite">
       <i class="ti ti-refresh me-1" aria-hidden="true"></i><span id="mapa-leido">Leyendo…</span> Se vuelve a leer solo cada {{ refresco_minutos }} minutos.
     </div>
@@ -90,6 +99,18 @@
       <span class="inv-mapa-color" id="mapa-resalte-color" aria-hidden="true"></span>
       <span><b id="mapa-resalte-texto"></b> <span class="text-secondary" id="mapa-resalte-detalle"></span></span>
       <button type="button" class="btn-close ms-2" data-mapa-red="" aria-label="Quitar el resaltado" title="Quitar el resaltado"></button>
+    </div>
+    {# la búsqueda: cuántas hay en el mapa y las que no salen en él, con su ficha y por qué (la escribe mapa-buscar.js, como texto); la × la quita #}
+    <div class="inv-mapa-busqueda card" id="mapa-busqueda" role="status" hidden>
+      <i class="ti ti-search text-secondary me-2" aria-hidden="true"></i>
+      <div class="inv-mapa-busqueda-cuerpo">
+        <b id="mapa-busqueda-texto"></b>
+        <div class="small mt-1" id="mapa-busqueda-fuera" hidden>
+          <span id="mapa-busqueda-fuera-texto"></span>
+          <ul class="list-unstyled mb-0 inv-mapa-busqueda-lista" id="mapa-busqueda-fuera-lista"></ul>
+        </div>
+      </div>
+      <button type="button" class="btn-close ms-2" data-mapa-buscar-quitar aria-label="Quitar la búsqueda" title="Quitar la búsqueda"></button>
     </div>
     <p class="inv-mapa-vacio text-secondary" id="mapa-vacio" hidden>Nada que enseñar con estos filtros: ninguna ubicación marcada «Mostrar en el mapa» con máquinas, o todas fuera de lo pedido.</p>
     {# el panel de lo pulsado: lo escribe el script, siempre como texto #}
@@ -116,6 +137,7 @@
         <ul class="list-unstyled mb-0 inv-mapa-leyenda">
           <li><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l2"/></svg><b>Nivel 2</b>, solo de cerca: un cable o enlace entre dos máquinas (fina, continua y gris), con sus puertos en las puntas y su velocidad en medio.</li>
           <li><span class="inv-mapa-color inv-red-0 ms-1 me-2" aria-hidden="true"></span><b>Redes</b>: elige una (o pulsa una en el panel de una máquina) y se resaltan las máquinas con una IP en ella; lo demás se atenúa. De lejos, se marcan las ubicaciones en las que tiene algo.</li>
+          <li><i class="ti ti-search inv-mapa-ley-icono" aria-hidden="true"></i><b>Buscar</b> (un nombre, una IP, una MAC, un modelo, un fabricante, un nº de serie): con Intro, todo el mapa con lo que coincide resaltado; lo que de lejos no se ve (una virtual, una de «NAS ×7») sale aparte con su nombre. Pulsa una para acercarte a ella. Quita la red resaltada (y elegir una red quita la búsqueda).</li>
           {# solo con «Ver redes»: lo quita y lo pone el script #}
           <li data-mapa-con-redes hidden><span class="inv-mapa-pildora inv-red-0" aria-hidden="true">Red 10.0.0.0/24</span>Una <b>red</b> (un segmento: un rango de IPs), encima del mapa, sobre sus máquinas; de cerca, con su descripción.</li>
           <li data-mapa-con-redes hidden><svg class="inv-mapa-muestra" viewBox="0 0 48 12" aria-hidden="true"><line x1="2" y1="6" x2="46" y2="6" class="inv-l3"/></svg><b>Nivel 3</b> (fina, discontinua y del color de su red): lo que tiene una IP en esa red. De lejos, de cada pasarela (el router o el cortafuegos que une redes) y de cada ubicación con algo más; en el medio, de cada equipo de red y una por ubicación; de cerca, de cada máquina.</li>
@@ -135,4 +157,5 @@
 </div>
 <script src="{% static 'vendor/cytoscape/cytoscape.min.js' %}" defer></script>
 <script src="{% static 'conexiones/mapa.js' %}" defer></script>
+<script src="{% static 'conexiones/mapa-buscar.js' %}" defer></script>
 {% endblock %}

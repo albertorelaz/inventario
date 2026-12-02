@@ -1079,12 +1079,14 @@ def _ver_en_el_mapa(consulta):
 def datos(filtro=None, usuario=None):
     """Lo que manda la dirección de los datos del mapa (JSON): los elementos de Cytoscape, los niveles, las cifras,
     las redes del desplegable «Redes» (Mapa.lista_redes) y lo que no valía de los filtros. `filtro`: un MapaFiltro o
-    lo que se le da (request.GET)."""
+    lo que se le da (request.GET). Cada máquina, también con lo que busca el buscador del mapa (mapa_buscar)."""
+    from .mapa_buscar import anade_campos
     formulario = filtro if isinstance(filtro, MapaFiltro) else MapaFiltro(filtro or None)
     valores, errores = formulario.valores()
     lectura = lee(valores)
     mapa = Mapa(lectura, usuario, valores)
     salida, ancho, alto = mapa.monta()
+    anade_campos(salida.elementos, lectura, usuario)
     nodos = [e for e in salida.elementos if e['group'] == 'nodes']
     maquinas = [e for e in nodos if e['data']['tipo'] == 'maquina']
     cifras = {

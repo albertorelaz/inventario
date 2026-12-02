@@ -16,4 +16,5 @@ urlpatterns = [
     path('diagrama/', vistas.diagrama, name='diagrama'),
     path('mapa/', vistas.mapa, name='mapa'),
     path('mapa/datos/', vistas.mapa_datos, name='mapa_datos'),
+    path('mapa/buscar/', vistas.mapa_buscar, name='mapa_buscar'),
 ]
