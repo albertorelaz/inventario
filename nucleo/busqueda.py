@@ -99,8 +99,9 @@ def buscar(request):
         segmentos = Segmento.objects.annotate(texto=Cast('red', CharField())).filter(condicion).select_related('vrf')
         anade(Segmento, segmentos, lambda o: o.descripcion)
 
-        # máquinas: por nombre (también parecido), número de serie, inventario, IMEI (sin espacios ni guiones), cuentas
-        # y el fabricante de alguna de sus MACs (por su nombre en la lista del IEEE: maquinas.filtros)
+        # máquinas: por nombre (también parecido), número de serie, inventario, IMEI (sin espacios ni guiones), cuentas,
+        # su modelo (nombre, part number y fabricante, como «Buscar» de la lista) y el fabricante de alguna de sus MACs
+        # (por su nombre en la lista del IEEE: maquinas.filtros)
         from maquinas.filtros import con_mac_del_fabricante
         imei = re.sub(r'[\s.\-]', '', q)
         de_fabricante = con_mac_del_fabricante(q)
@@ -109,6 +110,8 @@ def buscar(request):
                             | Q(num_inventario__icontains=q) | Q(usuario_admin__icontains=q)
                             | (Q(imei__contains=imei) | Q(imei_2__contains=imei) if len(imei) >= 4 else Q(pk__in=[]))
                             | Q(descripcion__unaccent__icontains=q)
+                            | Q(modelo__nombre__unaccent__icontains=q) | Q(modelo__part_number__icontains=q)
+                            | Q(modelo__fabricante__nombre__unaccent__icontains=q)
                             | (de_fabricante if de_fabricante is not None else Q(pk__in=[])))
                     .select_related('categoria', 'cluster', 'ip_principal').order_by('-parecido', 'nombre'))
         anade(Maquina, maquinas, lambda o: ' · '.join(

@@ -52,7 +52,8 @@ los tres tamaños de prefijo de la lista (MA-L, MA-M y MA-S): una MAC es del fab
 que enseña su ficha. Si la palabra sale en los nombres de demasiados fabricantes (más de 300 prefijos entre todos:
 «systems», «technology»), no se busca por fabricante: solo en lo demás. Lo mismo en la lista de cada categoría, en el
 buscador de arriba (las máquinas), en las listas de MACs, de MACs vistas y de equipos descubiertos (por su MAC) y en la
-de IPs (por la MAC vista).
+de IPs (por la MAC vista). El buscador de arriba encuentra además las máquinas por su modelo (el nombre del modelo, su
+part number y su fabricante), como «Buscar» de la lista.
 
 Sus filtros:
 
