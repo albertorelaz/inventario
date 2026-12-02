@@ -84,6 +84,22 @@ donde = "Command.handle"
 que = "subprocess.Popen()"
 motivo = "Lanza «python manage.py <tarea>» (la escucha de ARP y las tareas de TAREAS, escritas en el código) con el mismo Python. Sin shell y sin nada que venga de fuera."
 
+[[punto]]
+fichero = "escaner/periodicas.py"
+que = "import subprocess"
+motivo = "Solo subprocess.TimeoutExpired: al parar las tareas periódicas que lanzan descubrimiento y lecturas_snmp (sus Popen, aquí arriba y abajo), mata las que no acaban a tiempo. No lanza nada."
+
+[[punto]]
+fichero = "escaner/management/commands/lecturas_snmp.py"
+que = "import subprocess"
+motivo = "Lanza la lectura SNMP periódica (abajo)."
+
+[[punto]]
+fichero = "escaner/management/commands/lecturas_snmp.py"
+donde = "Command.handle"
+que = "subprocess.Popen()"
+motivo = "Lanza «python manage.py lee_snmp» (la orden de su TAREAS, escrita en el código) con el mismo Python, en el contenedor lecturas. Sin shell y sin nada que venga de fuera."
+
 # --- el SNMP de solo lectura (pysnmp): «Probar» un perfil y la orden snmp
 
 [[punto]]

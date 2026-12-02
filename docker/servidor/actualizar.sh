@@ -189,9 +189,9 @@ docker compose ps
 if [ -f compose.override.yaml ]; then
   for servicio in $ACTIVOS; do
     if ! grep -q "^  $servicio:" compose.override.yaml; then
-      echo "   AVISO: $servicio no está en compose.override.yaml (el del bastionado, de una versión anterior): sin topes"
-      echo "   y sin llegar a la base. Vuelve a generarlo: sudo bash $PWD/bastionado/aplica_bastionado.sh --solo"
-      echo "   compose,cortafuegos --aplicar (y --confirmar desde una sesión SSH nueva; docs/bastionado.md)"
+      echo "   AVISO: $servicio no está en compose.override.yaml (el del bastionado, de antes de ese servicio): sin"
+      echo "   topes y sin llegar a la base. Vuelve a generarlo: sudo bash $PWD/bastionado/aplica_bastionado.sh"
+      echo "   --solo compose,cortafuegos --aplicar (y --confirmar desde una sesión SSH nueva; docs/bastionado.md)"
     fi
   done
 fi

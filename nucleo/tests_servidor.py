@@ -886,7 +886,8 @@ class Actualizar(SimpleTestCase):
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertEqual(re.findall(r'AVISO: (\S+) no está en compose\.override\.yaml', r.stdout), avisa)
                 if avisa:
-                    self.assertIn(f'sudo bash {self.aqui}/bastionado/aplica_bastionado.sh --solo', r.stdout)
+                    self.assertIn(f'sudo bash {self.aqui}/bastionado/aplica_bastionado.sh\n'
+                                  '   --solo compose,cortafuegos', r.stdout)
 
     def test_sin_env_no_hace_nada(self):
         r = self.lanza()
