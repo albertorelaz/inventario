@@ -76,7 +76,14 @@ y se saca otra con **Obtener la clave de API**.
    openssl s_client -connect 192.0.2.10:443 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
    ```
 
-   Se pega tal cual (con «:» o sin ellos, en mayúsculas o minúsculas, o con el «sha256 Fingerprint=» de OpenSSL).
+   Se pega tal cual (con «:» o sin ellos, en mayúsculas o minúsculas, con «SHA256:» delante o con el «sha256
+   Fingerprint=» de OpenSSL).
+
+   **Un certificado por cortafuegos.** Cada cortafuegos tiene el suyo (también cada uno de un par en alta
+   disponibilidad): si el perfil lee varios, lleva **la huella de cada uno, una por línea** (hasta 20), y vale el
+   certificado que tenga una de ellas. Si se leen con el perfil más cortafuegos que huellas tiene, su ficha lo avisa:
+   el que no tenga la suya falla en cada ronda con «no es el de la huella del perfil». Para que cada cortafuegos solo
+   acepte su certificado, dale a cada uno su propio perfil.
 3. **La máquina del cortafuegos**: en su formulario (Administración), **Perfil de acceso** = ese perfil. Se lee en su
    IP principal (la de la gestión a la que llega el servidor) o, si no tiene, por su nombre.
 4. **La clave de API**: en la ficha del perfil, **Obtener la clave de API** (solo la administración): se elige el
@@ -85,6 +92,10 @@ y se saca otra con **Obtener la clave de API**.
    **La contraseña no se guarda** ni sale en la página, en el registro de la aplicación (que apunta quién la pidió,
    para qué perfil, a qué cortafuegos y con qué cuenta) ni en el informe de un error. Si prefieres sacarla a mano, se
    pega en **Editar** → «Clave de API»: como la comunidad, solo se escribe («Guardada el … · solo se escribe»).
+
+   **La clave es una por perfil**: la usan todos los cortafuegos que se leen con él, y obtenerla con uno sustituye la
+   que usaban los demás. Si no la aceptan todos (cada cortafuegos da la suya: otra cuenta, otra contraseña u otra
+   clave maestra), **Probar** con cada uno lo dice («rechaza la clave de API»): esos necesitan su propio perfil.
 
    **A mano**, desde un PC de la administración, con la petición `keygen` **por POST** (el usuario y la contraseña en
    el cuerpo, nunca en la URL, que se queda en los registros) y la contraseña leída sin que salga en pantalla ni en
@@ -107,8 +118,10 @@ y se saca otra con **Obtener la clave de API**.
    pública no es esa. Con un certificado de una autoridad que conoce el PC, sin `-k` ni `--pinnedpubkey`.) La
    respuesta trae la clave en `<result><key>…</key></result>`: cópiala en el perfil y no la guardes en otro sitio.
 5. **Probar**, en la ficha del perfil: lee las tres órdenes con el cortafuegos elegido y enseña su nombre, su modelo,
-   su nº de serie, su versión, cuántos puertos, cuántas direcciones propias y cuántas entradas ARP tiene, sin guardar
-   nada (con 10 segundos por petición y sin reintentos).
+   su nº de serie, su versión, cuántos puertos, cuántas direcciones propias y cuántas entradas ARP tiene y las zonas
+   de sus interfaces, sin guardar nada (con 10 segundos por petición, sin reintentos y 50 segundos como mucho en
+   total). Sin la clave todavía, no se conecta: para ver la huella de un certificado autofirmado antes de tenerla,
+   **Obtener la clave de API**, que la dice sin mandarle nada si no la puede comprobar.
 6. **El cortafuegos del servidor**: con el bastionado, la IP de gestión de cada cortafuegos en `RANGOS_API` de
    `/etc/bastionado/bastionado.conf` (y el puerto en `PUERTOS_API`, si no es el 443), y
    `aplica_bastionado.sh --solo cortafuegos` ([docs/bastionado.md](../bastionado.md)). En el cortafuegos perimetral,
@@ -120,8 +133,10 @@ No hay nada más que encender: los cortafuegos con un perfil de la API van en la
 [lectura periódica](snmp.md#la-lectura-periódica) que los equipos de SNMP (el contenedor `lecturas`, cada «Minutos
 entre consultas SNMP», con el mismo candado: nunca dos a la vez), cada uno con la clave de su perfil. En cada ronda:
 
-- lee las tres órdenes (5 minutos como mucho por cortafuegos) y guarda su sistema, sus puertos y su tabla ARP como
-  dice arriba;
+- lee las tres órdenes (5 minutos como mucho por cortafuegos, con las esperas y los reintentos de su perfil: lo que
+  no acaba en ese plazo se corta y queda con su error) y guarda su sistema, sus puertos y su tabla ARP como dice
+  arriba;
+- solo la tabla ARP de IPv4 (`show arp all`): los vecinos IPv6 no se leen, como en SNMP;
 - su tabla ARP no cuenta sus propias direcciones (las de sus interfaces y la de gestión);
 - al acabar la ronda entera, sus direcciones cuentan para la puerta de enlace y la VLAN de los segmentos (la de una
   subinterfaz, su etiqueta de VLAN);
@@ -137,10 +152,11 @@ El error sale en Lecturas SNMP, en la ficha del perfil y en Probar:
 | Error | Qué pasa y qué hacer |
 |---|---|
 | No se puede comprobar su certificado (…). La huella SHA-256 del certificado que presenta es … | Un certificado autofirmado (o de una autoridad que el servidor no conoce) y el perfil sin huella. No se le ha mandado nada. Compara la huella y cópiala en el perfil (arriba) |
-| El certificado que presenta no es el de la huella del perfil (presenta …) | El cortafuegos ha cambiado de certificado (se renovó) o alguien se hace pasar por él. No se le ha mandado nada. Compárala en su consola y, si es la suya, cambia la huella del perfil |
+| El certificado que presenta no es el de la huella del perfil (presenta …) | El cortafuegos ha cambiado de certificado (se renovó), es otro cortafuegos del perfil sin su huella, o alguien se hace pasar por él. No se le ha mandado nada. Compárala en su consola y, si es la suya, cámbiala o añádela en el perfil (una por línea) |
 | Rechaza la clave de API | La clave no vale, ha caducado o la cuenta ya no tiene «Operational Requests» en la API XML. **Obtener la clave de API** |
 | Rechaza el usuario o la contraseña | Al obtener la clave: la cuenta, su contraseña, o que su perfil no deje usar la API XML |
 | No responde en 10 s | La IP o el puerto, que esa interfaz no deje entrar HTTPS desde el servidor (Permitted IP Addresses), la regla del perimetral o `RANGOS_API` del bastionado |
+| No ha acabado de responder en el plazo de su lectura | Responde, pero tan despacio (o a trozos) que no acaba en 5 minutos (50 segundos en Probar): la red hasta su gestión, o un cortafuegos muy cargado |
 | Rechaza la conexión al puerto 443 | Esa interfaz no tiene HTTPS (su perfil de gestión) |
 | Responde HTTP … sin el XML de la API | Ese puerto no es la gestión de un PAN-OS (por ejemplo, un portal de VPN en la misma IP) |
 | Responde con un error (código …) | El cortafuegos no acepta la orden (una versión sin ella, o un perfil sin «Operational Requests»): el texto es el suyo |
