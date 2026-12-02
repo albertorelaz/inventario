@@ -458,8 +458,10 @@ class Busqueda(ConLineas):
                 grupo = next(g for g in r.context['grupos'] if g['titulo'] == 'Líneas móviles')
                 self.assertEqual([f['url'] for f in grupo['filas']], [linea.get_absolute_url()])
                 self.assertEqual(grupo['filas'][0]['detalle'], 'lucia.pruebas · Lucía Pruebas · MOVIL-0001')
+        # y por quien la usa, como «Buscar» de la lista
         r = self.abre(reverse('buscar'), data={'q': 'Lucía'})
-        self.assertNotIn('Líneas móviles', [g['titulo'] for g in r.context['grupos']])
+        grupo = next(g for g in r.context['grupos'] if g['titulo'] == 'Líneas móviles')
+        self.assertEqual([f['url'] for f in grupo['filas']], [linea.get_absolute_url()])
 
     def test_sin_permiso_no_sale(self):
         self.linea()
