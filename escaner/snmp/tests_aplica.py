@@ -512,15 +512,46 @@ class DatosDeLaMaquina(TestCase):
         self.assertNotIn('Cambia en la máquina', resumen.texto())
         self.assertEqual(self.eventos(self.sw).count(), antes)
 
-    def test_lo_que_no_esta_en_el_catalogo_no_cambia_lo_que_hay(self):
-        resumen = self.aplica(descripcion='Sistema desconocido 9.1', version='', fabricante='Fabricante raro',
-                              modelo='ZZ-1', num_serie='')
-        sw = Maquina.objects.get(pk=self.sw.pk)
-        self.assertEqual((sw.sistema_operativo, sw.modelo, sw.num_serie), (self.viejo, None, 'SERIE-A-MANO'))
-        self.assertEqual(resumen.datos, [])
-        # un modelo que no es del fabricante leído tampoco
-        self.aplica(fabricante='Cirro Sistemas', modelo='Otro modelo')
-        self.assertIsNone(Maquina.objects.get(pk=self.sw.pk).modelo)
+    def test_lo_que_no_tiene_la_forma_de_lo_que_es_no_cambia_lo_que_hay(self):
+        """Un sistema que no es de una familia de fabricantes.py (sysDescr es un texto libre), un modelo de relleno,
+        solo cifras, sin cifras, de una pieza, el nombre del equipo o su nº de serie, o un fabricante de relleno: ni se
+        da de alta nada ni cambia la máquina."""
+        from maquinas.models import Fabricante, Modelo, SistemaOperativo
+        antes = (Fabricante.objects.count(), Modelo.objects.count(), SistemaOperativo.objects.count())
+        casos = [{'modelo': m} for m in ('Unknown', 'To be filled by O.E.M.', '0000', '48', 'Otro modelo', 'Chassis 1',
+                                         'sw-planta2', 'sw-planta2.example.org', 'NB-0000042', '7.4.1', '')]
+        casos += [{'fabricante': f, 'modelo': 'ZZ-100'} for f in ('Unknown', '', '1234', '192.0.2.1', 'Net-SNMP')]
+        for caso in casos:
+            with self.subTest(**caso):
+                datos = {'descripcion': 'Sistema desconocido 9.1', 'version': '9.1', 'fabricante': 'Fabricante raro',
+                         'num_serie': 'NB-0000042', **caso}
+                resumen = self.aplica(**datos)
+                sw = Maquina.objects.get(pk=self.sw.pk)
+                self.assertEqual((sw.sistema_operativo, sw.modelo), (self.viejo, None))
+                self.assertNotIn('modelo', resumen.datos)
+                self.assertEqual(resumen.altas, '')
+        self.assertEqual((Fabricante.objects.count(), Modelo.objects.count(), SistemaOperativo.objects.count()), antes)
+
+    def test_un_modelo_nuevo_se_da_de_alta_con_su_fabricante(self):
+        from maquinas.models import Fabricante, Modelo
+        resumen = self.aplica(descripcion='Sistema desconocido 9.1', fabricante='Fabricante raro', modelo='ZZ-100')
+        raro = Fabricante.objects.get(nombre='Fabricante raro')
+        zz = Modelo.objects.get(fabricante=raro, nombre='ZZ-100')
+        self.assertEqual(Maquina.objects.get(pk=self.sw.pk).modelo, zz)
+        self.assertIn('Cambia en la máquina: modelo y nº de serie. Nuevo en los catálogos: el fabricante «Fabricante '
+                      'raro» y el modelo «Fabricante raro ZZ-100».', resumen.texto())
+        # firmados como la lectura
+        for objeto in (raro, zz):
+            alta = eventos(objeto)[-1]
+            self.assertEqual((alta['quien'], alta['motivo']), ('SNMP', 'Creado por la lectura de «sw-planta2»'))
+        # con un fabricante que ya está (por sus textos), solo el modelo
+        resumen = self.aplica(fabricante='Nimbo Redes, S.L.', modelo='NX-9000')
+        self.assertEqual(Modelo.objects.get(nombre='NX-9000').fabricante, self.nimbo)
+        self.assertEqual(Fabricante.objects.filter(nombre__icontains='nimbo').count(), 1)
+        self.assertIn('Nuevo en los catálogos: el modelo «Nimbo Redes NX-9000».', resumen.texto())
+        # el que ya está, sin mayúsculas, signos ni espacios, no se repite
+        self.aplica(fabricante='NIMBO NETWORKS', modelo='nx9000')
+        self.assertEqual(Modelo.objects.filter(nombre__iexact='NX-9000').count(), 1)
 
     def test_el_sistema_por_la_version_y_el_modelo_por_su_part_number(self):
         self.aplica(descripcion='Switch gestionable', version='Nimbo Network Operating System 4', modelo='NX4800-48P-ES')

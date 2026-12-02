@@ -16,7 +16,7 @@ una MAC y las plantillas.
   de_la_tarjeta(), ese texto casado con el catálogo (el Fabricante, o el texto si no casa con ninguno).
 
 Fabricantes y Sistemas leen el catálogo entero en una consulta: para muchas filas, se crea uno y se pasa a cada
-llamada (catalogo=).
+llamada (catalogo=). Lo que se da de alta mientras se usa (la lectura SNMP, que crea lo que no está) entra con anade().
 """
 import re
 import unicodedata
@@ -86,6 +86,15 @@ class _Catalogo:
                 clave = self.normaliza(texto)
                 if clave:
                     self.exactos.setdefault(clave, o)       # si dos se escriben igual, el más antiguo
+        self.por_largo = sorted(self.exactos.items(), key=lambda par: -len(par[0]))
+
+    def anade(self, objeto):
+        """Uno recién dado de alta (la lectura SNMP: escaner/snmp/catalogo.py), sin volver a leer el catálogo: si su
+        nombre o un texto suyo ya identifica a otro, gana el otro, como al leerlo."""
+        for texto in (objeto.nombre, *textos_de(objeto)):
+            clave = self.normaliza(texto)
+            if clave:
+                self.exactos.setdefault(clave, objeto)
         self.por_largo = sorted(self.exactos.items(), key=lambda par: -len(par[0]))
 
     def busca(self, texto, exacto=False):

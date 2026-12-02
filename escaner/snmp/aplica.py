@@ -25,8 +25,9 @@ con el catálogo (snmp/software.py, como propuesta: nunca crea software en el ca
 Antes, en todas, los datos [auto] de la propia máquina (aplica_sistema, con maquinas.catalogo): el sistema
 operativo del catálogo que casa con sysDescr (o con la versión), el modelo del catálogo de su fabricante (ENTITY-MIB
 o, si no lo da, el de fabricantes.py, como en los Fortinet), el nº de serie si sirve y, en las que no son de red, la
-memoria (hrMemorySize o la del fabricante). Nunca se crean fabricantes, modelos ni sistemas operativos: lo que no casa
-con el catálogo no cambia lo que hay.
+memoria (hrMemorySize o la del fabricante). El sistema operativo, el modelo y su fabricante que no casan con el
+catálogo se dan de alta en él, si lo leído tiene su forma (catalogo.py: «FortiOS 7.4», «FortiGate 200F», «Fortinet»),
+firmados como la lectura; lo que no la tiene («Unknown», un número, el nombre del equipo) no cambia lo que hay.
 """
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -73,6 +74,7 @@ class Resumen:
     no_apuntados: list = field(default_factory=list)    # [(ParaLaCola, por qué)]
     software: object = None         # software.Apuntado, en las máquinas que no son de red
     datos: list = field(default_factory=list)           # los datos [auto] de la máquina que han cambiado (sus nombres)
+    altas: str = ''                 # lo dado de alta en los catálogos (catalogo.Altas.texto)
 
     @property
     def casan(self):
@@ -96,14 +98,15 @@ class Resumen:
         return self.cola_nuevos + self.cola_al_dia
 
     def texto_datos(self):
-        """'Cambia en la máquina: sistema operativo y modelo.' ('' si no ha cambiado nada)."""
+        """'Cambia en la máquina: sistema operativo y modelo.', con lo dado de alta en los catálogos ('Nuevo en los
+        catálogos: el modelo «FortiGate 200F».'). '' si no ha cambiado nada."""
         if not self.datos:
-            return ''
+            return self.altas
         nombres = f'{", ".join(self.datos[:-1])} y {self.datos[-1]}' if len(self.datos) > 1 else self.datos[0]
-        return f'Cambia en la máquina: {nombres}.'
+        return f'Cambia en la máquina: {nombres}.' + (f' {self.altas}' if self.altas else '')
 
     def texto(self):
-        datos = f' {self.texto_datos()}' if self.datos else ''
+        datos = f' {self.texto_datos()}' if self.texto_datos() else ''
         if not self.de_red:
             texto = 'No es un equipo de red: no se apuntan sus puertos, MACs ni vecinos.'
             if self.software is not None and self.software.texto():
@@ -134,10 +137,15 @@ def aplica_lectura(maquina, lectura, ahora=None, catalogo=None, catalogos=None, 
     from conexiones import snmp
 
     from ..cola import a_la_cola
+    from .catalogo import Altas
     ahora = ahora or timezone.now()
     resumen = Resumen()
     de_red = es_para_apuntar(maquina) if de_red is None else de_red
-    resumen.datos = aplica_sistema(maquina, lectura.sistema, ahora, de_red=de_red, catalogos=catalogos, origen=origen)
+    catalogos = catalogos or Catalogos()
+    altas = Altas(maquina, origen, catalogos)
+    resumen.datos = aplica_sistema(maquina, lectura.sistema, ahora, de_red=de_red, catalogos=catalogos, origen=origen,
+                                   altas=altas)
+    resumen.altas = altas.texto()
     if not de_red:
         if lectura.software:
             from .software import apunta
@@ -203,10 +211,11 @@ def _clave_modelo(texto):
     return normaliza(texto).replace(' ', '')
 
 
-def sistema_de(sistema, catalogos):
+def sistema_de(sistema, catalogos, altas=None):
     """El SistemaOperativo del catálogo de lo leído: el que casa con sysDescr o, si no, con la versión (sola, detrás
-    del fabricante o, en los de fabricantes.py, detrás del nombre de su sistema: «FortiOS 7.2.5 build1517»). None si
-    no casa con ninguno."""
+    del fabricante o, en los de fabricantes.py, detrás del nombre de su sistema: «FortiOS 7.2.5 build1517»). Si no casa
+    con ninguno, con altas (catalogo.Altas), el de su rama dado de alta («FortiOS 7.2»), si lo leído dice cuál es; si
+    no, None."""
     from maquinas.catalogo import sistema_operativo
 
     from .fabricantes import textos_del_sistema
@@ -217,36 +226,41 @@ def sistema_de(sistema, catalogos):
         encontrado = sistema_operativo(texto, catalogo=catalogos.sistemas())
         if encontrado is not None:
             return encontrado
-    return None
+    return altas.sistema(sistema) if altas is not None else None
 
 
-def modelo_de(sistema, catalogos):
+def modelo_de(sistema, catalogos, altas=None):
     """El Modelo del catálogo de lo leído: el del fabricante que casa con su texto (por sus «Textos que lo
     identifican») con ese nombre o part number, sin mayúsculas, signos ni espacios; si no, con uno de los otros nombres
-    del mismo modelo (fabricantes.otros_nombres: «FGT_200F» también es «FortiGate 200F» y «FG-200F»). None si no hay
-    ninguno."""
+    del mismo modelo (fabricantes.otros_nombres: «FGT_200F» también es «FortiGate 200F» y «FG-200F»). Si no hay
+    ninguno, con altas (catalogo.Altas), el dado de alta con ese fabricante (o con el suyo, dado de alta también), si
+    lo leído tiene la forma de un modelo; si no, None."""
     from maquinas.catalogo import fabricante
 
     from .fabricantes import otros_nombres
     claves = [c for c in dict.fromkeys(_clave_modelo(t) for t in (sistema.modelo, *otros_nombres(sistema))) if c]
-    if not claves or not (sistema.fabricante or '').strip():
+    if not claves:
         return None
-    suyo = fabricante(sistema.fabricante, catalogo=catalogos.fabricantes())
-    if suyo is None:
-        return None
-    modelos = catalogos.modelos(suyo)
-    return next((modelos[c] for c in claves if c in modelos), None)
+    suyo = (fabricante(sistema.fabricante, catalogo=catalogos.fabricantes()) if (sistema.fabricante or '').strip()
+            else None)
+    if suyo is not None:
+        modelos = catalogos.modelos(suyo)
+        encontrado = next((modelos[c] for c in claves if c in modelos), None)
+        if encontrado is not None:
+            return encontrado
+    return altas.modelo(sistema, suyo) if altas is not None else None
 
 
-def datos_de_la_maquina(maquina, sistema, de_red, catalogos=None):
-    """{campo: valor} de los datos [auto] de la máquina que lo leído cambia: solo lo que no está vacío y es distinto."""
+def datos_de_la_maquina(maquina, sistema, de_red, catalogos=None, altas=None):
+    """{campo: valor} de los datos [auto] de la máquina que lo leído cambia: solo lo que no está vacío y es distinto.
+    altas: un catalogo.Altas, para dar de alta lo que no casa con los catálogos (sin él, no se da de alta nada)."""
     from descubrimiento.catalogo import serie_util
     catalogos = catalogos or Catalogos()
     datos = {}
-    so = sistema_de(sistema, catalogos)
+    so = sistema_de(sistema, catalogos, altas)
     if so is not None:
         datos['sistema_operativo_id'] = so.pk
-    modelo = modelo_de(sistema, catalogos)
+    modelo = modelo_de(sistema, catalogos, altas)
     if modelo is not None:
         datos['modelo_id'] = modelo.pk
     serie = serie_util(sistema.num_serie)[:100].strip()
@@ -257,12 +271,17 @@ def datos_de_la_maquina(maquina, sistema, de_red, catalogos=None):
     return {campo: valor for campo, valor in datos.items() if getattr(maquina, campo) != valor}
 
 
-def aplica_sistema(maquina, sistema, ahora=None, de_red=False, catalogos=None, origen=SNMP):
+def aplica_sistema(maquina, sistema, ahora=None, de_red=False, catalogos=None, origen=SNMP, altas=None):
     """Los datos [auto] de la máquina, con lo leído de su sistema: se pisan cuando lo leído no está vacío y es
     distinto, con su historial («SNMP», «Leído por SNMP en «equipo»»; por la API, «API», «Leído por la API en
-    «equipo»») solo si algo cambia. Devuelve los nombres de lo que ha cambiado."""
+    «equipo»») solo si algo cambia. Lo que no casa con los catálogos se da de alta en ellos (catalogo.Altas: el de
+    altas, si se da, que apunta lo dado de alta). Devuelve los nombres de lo que ha cambiado."""
     from maquinas.models import Maquina
-    cambios = datos_de_la_maquina(maquina, sistema, de_red, catalogos)
+
+    from .catalogo import Altas
+    catalogos = catalogos or Catalogos()
+    altas = altas if altas is not None else Altas(maquina, origen, catalogos)
+    cambios = datos_de_la_maquina(maquina, sistema, de_red, catalogos, altas)
     if not cambios:
         return []
     ahora = ahora or timezone.now()

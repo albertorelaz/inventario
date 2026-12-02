@@ -147,8 +147,9 @@ catálogo cuenta también limpia, con «FortiOS» delante (`FortiOS 7.4.13 build
 (por el número de empresa de su sysObjectID), y el modelo casa con el del catálogo de Fortinet que se llame, o tenga de
 part number, cualquiera de sus nombres: «FortiGate 200F», «FG-200F», «FGT-200F» o el «FGT_200F» de ENTITY-MIB. El
 sistema operativo casa también con «FortiOS» delante de la versión: «FortiOS 7.2.5 build1517» casa con un «FortiOS 7.2»
-del catálogo. La memoria de un FortiGate sale en **Probar** y en `manage.py snmp`, pero no cambia su máquina: es un
-equipo de red.
+del catálogo. Si no están, se dan de alta («Fortinet», «FortiOS 7.2», «FortiGate 200F»: [Lo que no está en el
+catálogo](#lo-que-no-está-en-el-catálogo)). La memoria de un FortiGate sale en **Probar** y en `manage.py snmp`, pero
+no cambia su máquina: es un equipo de red.
 
 De los demás Fortinet (FortiSwitch, FortiAP...) se lee su nº de serie (fnSysSerial). De los Palo Alto, que ya los dan
 por ENTITY-MIB, solo si no: panSysSerialNumber, panSysSwVersion (tal cual, `10.2.4-h4`) y panChassisType
@@ -260,13 +261,14 @@ el software.
 ## Los datos de la máquina
 
 De cada equipo leído, sea de red o no, se ponen al día estos datos de su máquina. Se comparan con los
-[Catálogos](README.md#dónde-está-cada-cosa) de fabricantes, modelos de equipo y sistemas operativos, y nunca se crea en ellos un fabricante, un modelo ni un sistema operativo: lo que no casa con
-el catálogo no cambia lo que hay.
+[Catálogos](README.md#dónde-está-cada-cosa) de fabricantes, modelos de equipo y sistemas operativos; lo que no está en
+ellos se da de alta ([Lo que no está en el catálogo](#lo-que-no-está-en-el-catálogo)), si lo leído tiene la forma de lo
+que es: si no, no cambia lo que hay.
 
 | Dato | De dónde sale | Cuándo se pone |
 |---|---|---|
-| Sistema operativo | La descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB o la del fabricante), sola, detrás del fabricante o, en los Fortinet y Palo Alto, detrás de su sistema («FortiOS 7.2.5 build1517») | Si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento |
-| Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F) |
+| Sistema operativo | La descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB o la del fabricante), sola, detrás del fabricante o, en los Fortinet y Palo Alto, detrás de su sistema («FortiOS 7.2.5 build1517») | Si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento; si no, el de su rama, dado de alta (abajo) |
+| Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F); si no, dado de alta (abajo) |
 | Nº de serie | El del chasis (ENTITY-MIB) o, si no lo da, el de la MIB del fabricante (Fortinet, Palo Alto) | Si sirve: no los de relleno («To be filled by O.E.M.», «0000000») ni los de menos de 4 letras o cifras |
 | Memoria | hrMemorySize (HOST-RESOURCES-MIB) o, si no la da, la de la MIB del fabricante, en MB | Solo en las que no son equipos de red (los servidores) |
 
@@ -275,6 +277,32 @@ en el historial de la máquina firmado «SNMP», con el motivo «Leído por SNMP
 una lectura igual que la anterior no deja nada en el historial. Si un dato leído no es el que quieres, corrige el
 catálogo (los «Textos que lo identifican» del sistema operativo o del fabricante) en vez de la máquina: si no, la
 siguiente lectura lo vuelve a poner. Las máquinas excluidas del descubrimiento y las retiradas no se leen.
+
+### Lo que no está en el catálogo
+
+«El SNMP manda»: si lo leído no casa con nada del catálogo (buscado como arriba, también por los «Textos que lo
+identifican» y los part numbers), se da de alta en él y la máquina queda enlazada, en vez de quedarse vacía:
+
+- **El sistema operativo**, uno por rama (la versión mayor y la menor, la que lleva el fin de soporte), de familia
+  Firmware, con su fabricante y la rama como versión: `FortiOS 7.4.11 build2878` da de alta «FortiOS 7.4»;
+  `PAN-OS 11.1.3-h1`, «PAN-OS 11.1». Solo de los que se sabe cuál es (los FortiGate, FortiWeb y Palo Alto, por SNMP o
+  por la API): de los demás solo se sabe la descripción (sysDescr), un texto libre. La versión exacta no se guarda en
+  la máquina (no tiene un campo para ella): sale en **Probar** y en `manage.py snmp`. Una lectura con otra rama
+  enlaza la máquina con la suya (dada de alta si hace falta); otra versión de la misma rama no cambia nada.
+- **El modelo**, con su fabricante: el de Fortinet como lo escribe Fortinet («FGT_200F» es «FortiGate 200F»); el de
+  Palo Alto, «PA-3220»; el de los demás, la referencia de ENTITY-MIB si es de una o dos palabras con letras y cifras
+  («WS-C2960X-48FPD-L»). Nunca uno vacío, «Unknown», «To be filled by O.E.M.», solo cifras, sin cifras, con puntos,
+  de una pieza («Chassis 1»), el nombre del equipo o su nº de serie.
+- **El fabricante**, solo para el modelo o el sistema operativo que lo necesita: el de Fortinet o Palo Alto
+  («Fortinet», «Palo Alto Networks»), o el que dice el equipo (ENTITY-MIB o su número de empresa), si no es de relleno,
+  un número, una IP, el nombre del equipo o el del agente SNMP (Net-SNMP).
+
+Cada alta sale en su historial firmada «SNMP» (o «API»), con el motivo «Creado por la lectura de «fw-sede»», y la
+orden lo dice («Nuevo en los catálogos: …»). Después es un elemento más del catálogo: se le puede poner su fin de
+soporte o añadirle «Textos que lo identifican». Lo leído se tiene que seguir encontrando: si se le cambia el nombre, el
+de antes va a sus «Textos que lo identifican» (en un modelo, que no los tiene, a su part number); si no, la siguiente
+lectura lo vuelve a dar de alta. Si sobra (ya estaba con otro nombre), pasa sus máquinas al que vale, bórralo y pon su
+nombre en los «Textos que lo identifican» del que vale (en un modelo, de part number).
 
 ## La lectura periódica
 
