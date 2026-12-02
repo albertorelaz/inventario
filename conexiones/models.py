@@ -217,7 +217,7 @@ class MacVista(Base):
     URL = 'macs-vistas'
     ICONO = 'ti-list-search'
     RELACIONADOS = ('switch__categoria', 'switch__cluster', 'puerto')
-    RELACIONADO_COMO = {'switch': 'en su tabla de MACs'}
+    RELACIONADO_COMO = {'switch': 'en su tabla de MACs o ARP'}
     # la última vez vista es la columna Fecha de su plantilla («Tabla de MACs de switch»)
     SOLO_EXPORTACION = [('Primera vez vista', 'primera_vez'), ('Origen', 'get_origen_display')]
 

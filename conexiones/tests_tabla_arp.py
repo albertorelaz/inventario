@@ -10,11 +10,17 @@ conectado cada equipo.
 - Con la tabla de MACs de un switch, que es más precisa: no se tocan sus filas, la del mismo equipo pasa a SNMP,
   «Conectada a» (y la ficha de una IP) la prefieren aunque sea más antigua, y no cuenta como que el equipo responda ni
   para los equipos desconocidos. La limpieza de los 365 días, como las de SNMP. La lista, su filtro y la ficha.
+- El Excel global (exporta_global e importa_global): vuelven con su origen «Tabla ARP» (las demás, «Plantilla»), y la
+  siguiente lectura las pone al día.
 
 MACs de documentación (00:00:5E:00:53:xx) y 02:…; IPs privadas o de documentación; nombres inventados.
 """
+import io
+import tempfile
 from datetime import timedelta
+from pathlib import Path
 
+from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
@@ -261,3 +267,51 @@ class FrenteALaTablaDeMacs(PruebaWeb):
         # la ficha de la MAC vista, con su origen
         r = self.abre(MacVista.objects.get(switch=self.fw).get_absolute_url())
         self.assertContains(r, 'Tabla ARP')
+
+
+class ExcelGlobal(TestCase):
+    """Las MACs vistas de la tabla ARP de un cortafuegos, por el Excel entero (exporta_global e importa_global en la
+    instalación vacía, como en importacion/tests_global.py): vuelven como «Tabla ARP» (lo dice su columna Origen, que
+    solo se exporta), no como «Plantilla». Si no, tras la ida y vuelta serían como las de la tabla de MACs de un
+    switch para siempre: la lectura no las pondría al día, la limpieza no las borraría y «Conectada a» las
+    preferiría."""
+
+    def test_vuelven_de_la_tabla_arp(self):
+        from importacion.tests_global import tablas
+        instalacion = {m: list(m._default_manager.values_list('pk', flat=True)) for m in tablas(todas=True)}
+        categoria = {c.nombre: c for c in CategoriaMaquina.objects.all()}
+        fw = Maquina.objects.create(nombre='fw-sede', categoria=categoria['Firewall'])
+        sw = Maquina.objects.create(nombre='sw-planta1', categoria=categoria['Switch'])
+        pc = Maquina.objects.create(nombre='pc-recepcion', categoria=categoria['Sobremesa'])
+        MAC.objects.create(direccion=PC, maquina=pc)
+        ahora = timezone.now().replace(microsecond=0)
+        hace = ahora - timedelta(days=3)
+        aplica_lectura(fw, lectura_de_mentira(), hace, origen=API, de_red=True)
+        gi5 = PuertoRed.objects.create(maquina=sw, puerto='Gi1/0/5')
+        MacVista.objects.create(switch=sw, puerto=gi5, mac='00:00:5e:00:53:e1', origen='snmp', primera_vez=hace,
+                                ultima_vez=hace)
+
+        def vistas():
+            return {(s, p, m, v): o for s, p, m, v, o in MacVista.objects.values_list(
+                'switch__nombre', 'puerto__puerto', 'mac', 'vlan', 'origen')}
+        antes = vistas()
+        carpeta = tempfile.TemporaryDirectory()
+        self.addCleanup(carpeta.cleanup)
+        fichero = str(Path(carpeta.name) / 'todo.xlsx')
+        call_command('exporta_global', fichero, stdout=io.StringIO())
+        # vacía, como recién instalada
+        with connection.cursor() as cursor:
+            cursor.execute('SET CONSTRAINTS ALL DEFERRED')
+            for m, pks in instalacion.items():
+                cursor.execute(f'DELETE FROM {m._meta.db_table} WHERE NOT ({m._meta.pk.column} = ANY(%s))', [pks])
+        call_command('importa_global', fichero, stdout=io.StringIO(), stderr=io.StringIO())
+        # las del cortafuegos, de su tabla ARP; la del switch (SNMP), «Plantilla», como siempre
+        self.assertEqual(vistas(), {k: 'arp' if o == 'arp' else 'plantilla' for k, o in antes.items()})
+        self.assertEqual(sum(o == 'arp' for o in antes.values()), 5)
+        # la siguiente lectura las pone al día, sin repetirlas, y el PC sigue «por su tabla ARP»
+        fw = Maquina.objects.get(nombre='fw-sede')
+        resumen = aplica_lectura(fw, lectura_de_mentira(), ahora, origen=API, de_red=True)
+        self.assertEqual((resumen.macs_arp_nuevas, resumen.macs_arp_al_dia), (0, 5))
+        self.assertEqual(set(MacVista.objects.filter(switch=fw).values_list('origen', 'ultima_vez')),
+                         {('arp', ahora)})
+        self.assertTrue(conectada_a(Maquina.objects.get(nombre='pc-recepcion')).arp)
