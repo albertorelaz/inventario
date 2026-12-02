@@ -221,6 +221,10 @@ class ArubaOSSwitch(SimpleTestCase):
             with self.subTest(descripcion=descripcion):
                 self.assertEqual(F._procurve(L.Sistema(descripcion=descripcion), {}),
                                  {'modelo': modelo, 'version': version})
+        # los 1820 (y los 1920S, los Instant On) no llevan ArubaOS-Switch, aunque su sysObjectID sea del mismo árbol
+        otro = L.Sistema(objeto='1.3.6.1.4.1.11.2.3.7.11.167', version='PT.01.14',
+                         descripcion='HP 1820-8G Switch J9979A, PT.01.14, Linux 3.6.5')
+        self.assertEqual(F.textos_del_sistema(otro), [])
 
 
 class Extreme(SimpleTestCase):

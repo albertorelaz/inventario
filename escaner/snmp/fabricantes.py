@@ -130,6 +130,7 @@ class Familia:
     kb_por: int = 1                 # la memoria leída por esto es la memoria en KB (1024 si la da en MB)
     modelo: str | tuple = ''        # una OID con el modelo, en texto
     sistema: str = ''               # el nombre del sistema operativo, para casar «FortiOS 7.2.5» con el catálogo
+    version_del_sistema: re.Pattern | None = None   # si la hay, solo las versiones que casan son de ese sistema
     registro: str = ''              # el sysObjectID de cada modelo: registro + su número en `modelos`
     modelos: dict = field(default_factory=dict)
     modelo_en_la_version: bool = False      # la versión empieza por el modelo («FortiWeb-400E 7.0.2,build0067»)
@@ -269,8 +270,10 @@ FAMILIAS = (
     Familia('AOS-CX', ARUBA, ('1.3.6.1.4.1.47196',), serie=ENT_AOS_CX['serie'], version=ENT_AOS_CX['version'],
             modelo=ENT_AOS_CX['modelo'], sistema='AOS-CX', extrae=_aruba_cx),
     # hpEtherSwitch (.11) y los ProCurve apilados (.8, «HP Stack»)
+    # (con el mismo sysObjectID van los 1820, 1920S e Instant On, que llevan otro sistema: «PT.01.14»)
     Familia('ArubaOS-Switch', HP, ('1.3.6.1.4.1.11.2.3.7.11', '1.3.6.1.4.1.11.2.3.7.8'), serie=HP_SERIE,
-            version=HP_VERSION, sistema='ArubaOS-Switch', extrae=_procurve),
+            version=HP_VERSION, sistema='ArubaOS-Switch', version_del_sistema=re.compile(r'^[A-Z]{1,2}\.1\d\.'),
+            extrae=_procurve),
     Familia('EXOS', EXTREME, ('1.3.6.1.4.1.1916',), descripcion=re.compile(r'^ExtremeXOS\b'), sistema='EXOS',
             pide=(EXTREME_ID,), extrae=_exos),
     # los VOSS: los de Avaya (2272) y los de Extreme (1916, los que no son EXOS)
@@ -462,7 +465,8 @@ def textos_del_sistema(sistema):
     GL.10.04.2000» y «AOS-CX 10.04.2000». [] si no es de una FAMILIA con sistema o no se sabe su versión."""
     familia = familia_de(sistema.objeto, sistema.descripcion)
     version = limpia_version(sistema.version, familia) if familia is not None else ''
-    if familia is None or not familia.sistema or not version:
+    if (familia is None or not familia.sistema or not version
+            or (familia.version_del_sistema is not None and not familia.version_del_sistema.match(version))):
         return []
     sin_plataforma = re.match(r'^(?:[A-Z]{1,2}|Virtual)\.(\d+\.\d+.*)$', version)
     return [f'{familia.sistema} {version}', *([f'{familia.sistema} {sin_plataforma[1]}'] if sin_plataforma else [])]
