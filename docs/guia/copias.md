@@ -68,12 +68,12 @@ copias no sirven de nada.
 Como root (por ejemplo, después de `sudo -i`). La copia se carga en una base vacía: se borra la base que hay y se crea
 otra. Todo lo que se hizo después de esa copia se pierde.
 
-Primero se paran la web, el descubrimiento y la cola de las importaciones, y se hace una copia de cómo está ahora, por si la que vas a cargar
-resulta no ser la buena:
+Primero se paran la web, el descubrimiento, la lectura SNMP periódica y la cola de las importaciones, y se hace una
+copia de cómo está ahora, por si la que vas a cargar resulta no ser la buena:
 
 ```
 cd /srv/inventario
-docker compose stop web descubrimiento tareas
+docker compose stop web descubrimiento lecturas tareas
 bash copia_bd.sh
 ```
 

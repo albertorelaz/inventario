@@ -8,7 +8,8 @@
 # deja pasar a la siguiente. Así Docker sigue decidiendo lo suyo y esta tabla quita todo lo que no hace falta.
 #   entrada    lo que llega al propio servidor: SSH desde la administración (y el servidor de copias) y ping.
 #   salida     lo que sale del propio servidor; también lo del contenedor descubrimiento, que usa la red del servidor.
-#   adelante   lo que cruza el servidor: los puertos que publica Docker (el proxy) y lo que sale de los contenedores.
+#   adelante   lo que cruza el servidor: los puertos que publica Docker (el proxy) y lo que sale de los contenedores
+#              (la web y lecturas, cada uno a lo suyo).
 # Lo que se tira se apunta en el registro del sistema (con límite) con «bastionado-entrada», «bastionado-salida» o
 # «bastionado-adelante»: un proceso que intenta salir a internet deja su rastro (y su usuario, en la salida).
 # En la salida, lo que solo hace root (el escáner, Docker, apt) va con «meta skuid»: un proceso de otro usuario (un
@@ -94,8 +95,10 @@ table inet bastionado {
 		iifname "docker0" oifname "docker0" accept
 		# los puertos publicados por Docker (el proxy), solo desde las redes de los usuarios
 		ct status dnat meta l4proto tcp ct original proto-dst @puertos_web ip saddr @usuarios accept
-		# lo que sale de los contenedores: solo la web, y solo a lo suyo. La base y el proxy, a ningún sitio
+		# lo que sale de los contenedores: solo la web y la lectura SNMP periódica, y solo a lo suyo. La base, tareas y el
+		# proxy, a ningún sitio
 		ip saddr @contenedores_con_salida jump salida_web
+		ip saddr @contenedor_lecturas jump salida_lecturas
 		limit rate 10/minute burst 20 packets log prefix "bastionado-adelante: " level warn
 		counter drop
 	}
@@ -108,5 +111,12 @@ table inet bastionado {
 		ip daddr @ldap tcp dport @puertos_ldap accept
 		ip daddr @correo tcp dport @puertos_correo accept
 		ip daddr . meta l4proto . th dport @extra_web accept
+	}
+
+	chain salida_lecturas {
+		# el contenedor lecturas (la lectura SNMP periódica, con la clave de cifrado de los perfiles): solo SNMP a los
+		# equipos y el DNS interno (los equipos que se leen por su nombre). Ni LDAP, ni correo, ni SALIDA_EXTRA_WEB
+		ip daddr @dns meta l4proto { tcp, udp } th dport 53 accept
+		ip daddr @snmp udp dport @puertos_snmp accept
 	}
 }

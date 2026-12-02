@@ -1,6 +1,6 @@
 """
-La lectura SNMP periódica (manage.py lee_snmp, que el descubrimiento lanza cada «Minutos entre consultas SNMP» de
-Ajustes): una ronda lee todos los equipos que se leen por SNMP y guarda lo leído.
+La lectura SNMP periódica (manage.py lee_snmp, que el contenedor lecturas lanza cada «Minutos entre consultas SNMP» de
+Ajustes: manage.py lecturas_snmp): una ronda lee todos los equipos que se leen por SNMP y guarda lo leído.
 
 - Qué se lee (que_leer()): las máquinas con un perfil de acceso de SNMP, sin «Excluir del descubrimiento» y no
   retiradas (Maquina.perfil_de_acceso y Maquina.RETIRADOS).
@@ -37,6 +37,9 @@ from . import cliente
 from .aplica import Catalogos, aplica_lectura, es_para_apuntar
 
 CONCURRENTES = 8            # equipos que se leen a la vez
+# pg_advisory_lock de sesión: una lectura que guarda cada vez (manage.py lee_snmp; la periódica o una lanzada a mano).
+# Los demás candados de la base, en nucleo/management/commands/limpieza_diaria.py
+CANDADO = 7203104
 LIMITE = 300                # segundos que tiene cada equipo para acabar de leerse
 
 

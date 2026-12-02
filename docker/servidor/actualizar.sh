@@ -163,9 +163,11 @@ elif [ "$comprobacion" != 0 ]; then
 fi
 
 echo "== 5. Base de datos al día"
-# la cola de las importaciones, parada antes de migrar: no atiende nada con el código de antes y la base de después. Lo
-# que estuviera en marcha queda «Interrumpida», sin nada guardado (una revisión vuelve sola a la cola al arrancar)
-docker compose stop tareas
+# la cola de las importaciones y la lectura SNMP periódica, paradas antes de migrar: no escriben nada con el código de
+# antes y la base de después. Lo que estuviera en marcha en tareas queda «Interrumpida», sin nada guardado (una revisión
+# vuelve sola a la cola al arrancar); una lectura SNMP a medias se queda con lo que ya había guardado de cada equipo y
+# la siguiente los vuelve a leer todos. Las dos vuelven a arrancar en el paso 6
+docker compose stop tareas lecturas
 docker compose up -d --wait db
 docker compose run --rm --no-deps web python manage.py migrate --noinput
 docker compose run --rm --no-deps web python manage.py prepara_grupos
@@ -175,13 +177,24 @@ docker compose up -d --remove-orphans
 # up no para el contenedor de un perfil que se ha quitado de COMPOSE_PROFILES (y --remove-orphans tampoco: el
 # servicio sigue en compose.yaml); config --services solo lista los activos, y rm -sf lo quita por su nombre
 ACTIVOS=$(docker compose config --services)
-for servicio in descubrimiento redireccion; do      # los servicios con profiles: en compose.yaml
+for servicio in descubrimiento lecturas redireccion; do      # los servicios con profiles: en compose.yaml
   if ! grep -qx "$servicio" <<<"$ACTIVOS"; then
     docker compose rm -sf "$servicio"
   fi
 done
 docker image prune -f >/dev/null
 docker compose ps
+# con el bastionado (su compose.override.yaml), un servicio que no está en el override (uno nuevo de esta versión, como
+# lecturas) se queda sin topes y en la red «default», en la que no está la base: el override es de antes
+if [ -f compose.override.yaml ]; then
+  for servicio in $ACTIVOS; do
+    if ! grep -q "^  $servicio:" compose.override.yaml; then
+      echo "   AVISO: $servicio no está en compose.override.yaml (el del bastionado, de una versión anterior): sin topes"
+      echo "   y sin llegar a la base. Vuelve a generarlo: sudo bash $PWD/bastionado/aplica_bastionado.sh --solo"
+      echo "   compose,cortafuegos --aplicar (y --confirmar desde una sesión SSH nueva; docs/bastionado.md)"
+    fi
+  done
+fi
 
 echo "== 7. Copia diaria (inventario-copia.timer)"
 # el servicio lanza el copia_bd.sh de /srv/inventario y deja las copias con el nombre de esa: en otra carpeta no vale

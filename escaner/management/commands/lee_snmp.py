@@ -1,16 +1,24 @@
 """
 La lectura SNMP periódica (escaner/snmp/ronda.py): lee todos los equipos con un perfil de acceso de SNMP y guarda lo
 leído (sus puertos, sus vecinos, su tabla de MACs...) y el estado de cada uno (la página «Lecturas SNMP»). La lanza el
-descubrimiento cada «Minutos entre consultas SNMP» de Ajustes; también se puede lanzar a mano:
+contenedor lecturas cada «Minutos entre consultas SNMP» de Ajustes (manage.py lecturas_snmp); también se puede lanzar
+a mano, en ese contenedor o en el de la web (los dos llevan la clave de cifrado de las credenciales de los perfiles; el
+descubrimiento, no):
 
-    docker compose exec descubrimiento python manage.py lee_snmp
-    docker compose exec descubrimiento python manage.py lee_snmp --equipo sw-planta1 --simular
+    docker compose exec lecturas python manage.py lee_snmp
+    docker compose exec lecturas python manage.py lee_snmp --equipo sw-planta1 --simular
 
-Dice lo leído de cada equipo y sus errores, y acaba con el código 1 si alguno ha fallado.
+Dice lo leído de cada equipo y sus errores, y acaba con el código 1 si alguno ha fallado. Una lectura que guarda cada
+vez: antes de empezar toma el candado ronda.CANDADO de la base (pg_try_advisory_lock) y, si otra ya lo tiene (la
+periódica, o una a mano), lo dice y sale sin error (código 0), sin leer nada. Con --simular no guarda nada: no lo
+toma.
 """
 from django.core.management.base import BaseCommand, CommandError
+from django.db import connection
 
 from escaner.snmp import ronda
+
+YA_EN_MARCHA = 'Ya hay una lectura SNMP en marcha en otro proceso: no se lanza otra.'
 
 
 class Command(BaseCommand):
@@ -22,6 +30,22 @@ class Command(BaseCommand):
         parser.add_argument('--simular', action='store_true', help='Lee y no guarda nada.')
 
     def handle(self, equipo=None, simular=False, **opciones):
+        if simular:
+            self.lee(equipo, simular)
+            return
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT pg_try_advisory_lock(%s)', [ronda.CANDADO])
+            tomado = cursor.fetchone()[0]
+        if not tomado:
+            self.stdout.write(YA_EN_MARCHA)
+            return
+        try:
+            self.lee(equipo, simular)
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT pg_advisory_unlock(%s)', [ronda.CANDADO])
+
+    def lee(self, equipo, simular):
         maquinas = None
         if equipo:
             maquinas = list(ronda.que_leer().filter(nombre__iexact=equipo.strip()))

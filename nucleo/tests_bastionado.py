@@ -165,8 +165,8 @@ class Genera(SimpleTestCase):
         # sin «/» en la etiqueta: rsyslog corta ahí el nombre del programa y en el syslog interno solo saldría «docker»
         self.assertIn('"tag": "docker-{{.Name}}"', daemon)
         override = self.lee('/srv/inventario/compose.override.yaml')
-        self.assertEqual(override.count('mem_limit:'), 6)
-        self.assertEqual(override.count('pids_limit:'), 6)
+        self.assertEqual(override.count('mem_limit:'), 7)
+        self.assertEqual(override.count('pids_limit:'), 7)
         self.assertIn('user: "999:999"', override)
         self.assertIn('pull_policy: never', override)
         self.assertNotIn('privileged', override)
@@ -177,7 +177,7 @@ class Genera(SimpleTestCase):
         «default», en la que no está la base: tareas, el primero que pasó, no llegaba a la base con el bastionado."""
         compose = servicios((RAIZ / 'docker' / 'servidor' / 'compose.yaml').read_text(encoding='utf-8'))
         override = servicios(self.lee('/srv/inventario/compose.override.yaml'))
-        self.assertGreaterEqual(set(compose), {'db', 'web', 'tareas', 'proxy'})
+        self.assertGreaterEqual(set(compose), {'db', 'web', 'tareas', 'lecturas', 'proxy'})
         self.assertEqual(sorted(set(compose) - set(override)), [])
         for nombre, lineas in override.items():
             with self.subTest(nombre):
@@ -199,6 +199,55 @@ class Genera(SimpleTestCase):
         for ip in ('10.254.250.130', '10.254.250.131', '10.254.250.11', '10.254.250.12'):
             with self.subTest(ip):
                 self.assertFalse(any(ipaddress.ip_address(ip) in t for t in tramos))
+
+    def test_lecturas_solo_sale_al_snmp_y_al_dns(self):
+        """La lectura SNMP periódica (el contenedor lecturas, con la clave de cifrado de los perfiles): en «datos» (para
+        llegar a la base) con IP fija fuera del tramo de la web, y el cortafuegos solo la deja salir a UDP PUERTOS_SNMP
+        de RANGOS_SNMP y al DNS interno (los equipos que se leen por su nombre). Ni LDAP, ni correo, ni lo de
+        SALIDA_EXTRA_WEB, ni internet."""
+        override = servicios(self.lee('/srv/inventario/compose.override.yaml'))
+        self.assertEqual(override['lecturas'], ['mem_limit: 512m', 'pids_limit: 128', 'networks:', 'datos:',
+                                                'ipv4_address: 10.254.250.132', 'pull_policy: never'])
+        nft = self.lee('/etc/bastionado/cortafuegos-a-prueba.nft')
+        self.assertRegex(nft, r'set contenedor_lecturas \{\n\t\ttype ipv4_addr\n\t\telements = \{ 10\.254\.250\.132 \}')
+        salida = re.search(r'set contenedores_con_salida \{.*?elements = \{([^}]*)\}', nft, re.S)[1]
+        tramos = [ipaddress.ip_network(t.strip()) for t in salida.split(',') if t.strip()]
+        self.assertFalse(any(ipaddress.ip_address('10.254.250.132') in t for t in tramos))
+        # en «adelante», antes del drop: su cadena, con solo esas dos reglas
+        adelante = [linea.strip() for linea in nft.split('chain adelante {', 1)[1].split('\n\t}', 1)[0].splitlines()
+                    if linea.strip() and not linea.strip().startswith('#')]
+        self.assertLess(adelante.index('ip saddr @contenedor_lecturas jump salida_lecturas'),
+                        adelante.index('counter drop'))
+        cadena = [linea.strip() for linea in nft.split('chain salida_lecturas {', 1)[1].split('\n\t}', 1)[0].splitlines()
+                  if linea.strip() and not linea.strip().startswith('#')]
+        self.assertEqual(cadena, ['ip daddr @dns meta l4proto { tcp, udp } th dport 53 accept',
+                                  'ip daddr @snmp udp dport @puertos_snmp accept'])
+        self.assertRegex(nft, r'set snmp \{[^}]*elements = \{ 198\.51\.100\.0/26 \}')
+        self.assertRegex(nft, r'set puertos_snmp \{[^}]*elements = \{ 161 \}')
+
+    def test_la_memoria_de_lecturas_se_puede_cambiar(self):
+        """MEMORIA_LECTURAS de bastionado.conf (512m si no se dice), con lo que valen las demás."""
+        comun = (BASTIONADO / 'comun.sh').read_text(encoding='utf-8')
+        self.assertIn(' MEMORIA_LECTURAS=512m\n', comun)
+        self.assertIn('MEMORIA_TAREAS MEMORIA_LECTURAS; do', comun)
+        self.assertRegex(EJEMPLO.read_text(encoding='utf-8'), r'(?m)^MEMORIA_LECTURAS="512m"$')
+        ejemplo = EJEMPLO.read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as d:
+            for memoria, bien in (('768m', True), ('1g', True), ('mucha', False)):
+                with self.subTest(memoria):
+                    conf = Path(d, 'bastionado.conf')
+                    conf.write_text(ejemplo.replace('MEMORIA_LECTURAS="512m"', f'MEMORIA_LECTURAS="{memoria}"'),
+                                    encoding='utf-8')
+                    gen = Path(d, f'gen-{memoria}')
+                    r = subprocess.run(['bash', str(BASTIONADO / 'aplica_bastionado.sh'), '--genera', str(gen)],
+                                       capture_output=True, text=True, env={**os.environ, 'BASTIONADO_CONF': str(conf)})
+                    if bien:
+                        self.assertEqual(r.returncode, 0, r.stderr)
+                        override = servicios((gen / 'srv/inventario/compose.override.yaml').read_text(encoding='utf-8'))
+                        self.assertIn(f'mem_limit: {memoria}', override['lecturas'])
+                    else:
+                        self.assertNotEqual(r.returncode, 0)
+                        self.assertIn('MEMORIA_LECTURAS: un número con m o g', r.stderr)
 
     def test_la_base_sin_ningun_permiso(self):
         """compose.yaml le da a la base los permisos de su arranque como root (cap_add); docker compose suma los del
@@ -386,10 +435,14 @@ class Genera(SimpleTestCase):
                          (None, ['ALL'], '999:999'))
         self.assertEqual({nombre: s.get('cap_add') for nombre, s in servicios.items() if s.get('cap_add')},
                          {'descubrimiento': ['NET_RAW']})
-        # la base solo en «datos»; tareas también, para llegar a ella (y con su tope de memoria)
+        # la base solo en «datos»; tareas y lecturas también, para llegar a ella (y con su tope de memoria)
         self.assertEqual(sorted(servicios['db']['networks']), ['datos'])
-        self.assertEqual(sorted(servicios['tareas']['networks']), ['datos'])
-        self.assertTrue(servicios['tareas'].get('mem_limit'))
+        for nombre in ('tareas', 'lecturas'):
+            with self.subTest(nombre):
+                self.assertEqual(sorted(servicios[nombre]['networks']), ['datos'])
+                self.assertTrue(servicios[nombre].get('mem_limit'))
+        self.assertEqual(servicios['lecturas']['networks']['datos']['ipv4_address'], '10.254.250.132')
+        self.assertFalse(servicios['lecturas'].get('user'))
         self.assertEqual({nombre for nombre, s in servicios.items() if 'default' in (s.get('networks') or {})}, set())
 
 

@@ -120,6 +120,7 @@ Entrar con las cuentas de la red (LDAP o Directorio Activo) es opcional: se acti
 | `web` | La aplicación (gunicorn); solo la ve el proxy. Lleva `pg_dump` y `gpg` para la copia cifrada de antes de sobrescribir con un Excel: lee la clave pública de las copias en `clave-copias/` y solo escribe en `copias/` |
 | `tareas` | La cola de las importaciones (`manage.py atiende_tareas`): revisa e importa en segundo plano lo grande, «Sobrescribir» (y hace antes su copia cifrada, en las mismas carpetas que `web`) y «Fusionar» el Excel entero, una cada vez; y lanza la limpieza diaria a las 00:00 UTC (con el candado: si ya la hace `descubrimiento`, no la repite). La imagen de `web`, sin puertos ni permisos especiales; siempre en marcha |
 | `descubrimiento` | Escucha de ARP + escáner cada 5 min (o los de Ajustes) + escaneo de puertos (cuando toca) + limpieza diaria (a las 00:00 UTC, con candado). Red del servidor y solo el permiso NET_RAW. Solo arranca con `COMPOSE_PROFILES=descubrimiento` |
+| `lecturas` | La lectura SNMP de los equipos con perfil de acceso (`manage.py lecturas_snmp`, que lanza `lee_snmp` cada «Minutos entre consultas SNMP» de Ajustes, una cada vez). Lleva la clave de cifrado de los perfiles, que `descubrimiento` no lleva: la imagen de `web`, sin root, sin puertos ni permisos especiales, en la red de los contenedores. Arranca con `descubrimiento` (`COMPOSE_PROFILES=descubrimiento`) |
 | `proxy` | nginx: HTTPS en el 443 con el certificado de `certs/`; el 80 manda a https |
 | `redireccion` | Dos puertos más del servidor (`PUERTO_REDIRECCION_1` y `PUERTO_REDIRECCION_2`) que solo mandan al 443, para quien entra por otro puerto. Solo arranca con `redireccion` en `COMPOSE_PROFILES` |
 
@@ -138,7 +139,7 @@ y en `docker/servidor/bastionado/`.
 | Variable | Para qué |
 |---|---|
 | `INVENTARIO_SECRET_KEY` | Clave secreta de Django (obligatoria) |
-| `INVENTARIO_CLAVE_CIFRADO` | Cifra las credenciales SNMP de los perfiles de acceso. La pone `actualizar.sh` si falta; la copia de la base no la lleva: guarda una copia del `.env` |
+| `INVENTARIO_CLAVE_CIFRADO` | Cifra las credenciales SNMP de los perfiles de acceso. La leen `web`, `tareas` y `lecturas` (no `descubrimiento`). La pone `actualizar.sh` si falta; la copia de la base no la lleva: guarda una copia del `.env` |
 | `INVENTARIO_COPIAS_CLAVE_PUBLICA`, `INVENTARIO_COPIAS_CARPETA` | La copia cifrada de antes de sobrescribir el inventario con un Excel: el fichero de la clave pública de las copias y la carpeta donde la deja. La usan `web` y `tareas`. En Docker no se ponen en el `.env`: las pone `compose.yaml` (`/clave-copias/clave-publica.asc` y `/copias`, que son `clave-copias/` y `copias/` de la carpeta de la instalación) |
 | `INVENTARIO_MAX_FILAS_IMPORTACION` | El máximo de filas con datos de una importación desde la página, también la del Excel entero (por defecto, 50000). `importa_global` (manage.py) no tiene máximo |
 | `INVENTARIO_BD_CLAVE`, `INVENTARIO_BD_SERVIDOR`, `INVENTARIO_BD_PUERTO`, `INVENTARIO_BD`, `INVENTARIO_BD_USUARIO` | La base de datos |
@@ -149,7 +150,7 @@ y en `docker/servidor/bastionado/`.
 | `INVENTARIO_IMAGEN`, `INVENTARIO_PROXY_IMAGEN`, `INVENTARIO_BD_IMAGEN` | Las imágenes que arranca `compose.yaml`, las tres del pipeline: la aplicación, el proxy y la base (`…/db`, la oficial con los parches de Debian y revisada con Trivy; sin ella, la oficial `postgres:17`). Por la etiqueta de su versión o por su huella del registro (`…@sha256:…`) |
 | `INVENTARIO_IMAGEN_ID`, `INVENTARIO_PROXY_IMAGEN_ID`, `INVENTARIO_BD_IMAGEN_ID` | El id de cada una (`sha256:…`, el de `imagenes.sha256`): `actualizar.sh` no arranca otra ([La huella de las imágenes](docs/guia/huella-de-las-imagenes.md)) |
 | `INVENTARIO_HUELLA_OBLIGATORIA` | `si` (la de `env.ejemplo`; también `sí`, `yes`, `true` o `1`): sin huella ni id, `actualizar.sh` no arranca; `no` (o nada): avisa y sigue; otra cosa es un error |
-| `COMPOSE_PROFILES` | Los contenedores que no arrancan siempre: `descubrimiento` (el escáner) y `redireccion` (los dos puertos que mandan al 443). Si se quita uno, `actualizar.sh` lo para |
+| `COMPOSE_PROFILES` | Los contenedores que no arrancan siempre: `descubrimiento` (el escáner y, con él, `lecturas`, la lectura SNMP periódica) y `redireccion` (los dos puertos que mandan al 443). Si se quita uno, `actualizar.sh` lo para |
 | `COMPOSE_PROJECT_NAME` | Solo en una segunda instalación en el mismo servidor: otro nombre (sin él, comparte los contenedores y el volumen con la de `/srv/inventario`) |
 | `PUERTO_HTTP`, `PUERTO_HTTPS`, `PUERTO_BD`, `PUERTO_REDIRECCION_1`, `PUERTO_REDIRECCION_2` | Los puertos del servidor: 80, 443 y 5433 (la base, solo en 127.0.0.1) si no se dicen, otros en una segunda instalación; los de la redirección (perfil `redireccion`), 8443 y 8444 si no se dicen |
 | `INVENTARIO_DEBUG` | `1` solo para desarrollar |

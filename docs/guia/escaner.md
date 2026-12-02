@@ -27,6 +27,10 @@ Va en el contenedor `descubrimiento`, que solo arranca con `COMPOSE_PROFILES=des
 Además lanza la [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria) cada día a las 00:00 UTC, como el
 contenedor `tareas`: nunca corren dos a la vez.
 
+La [lectura SNMP periódica](snmp.md#la-lectura-periódica) de los equipos con perfil de acceso no va aquí, sino en el
+contenedor `lecturas`, que arranca con el descubrimiento: necesita la clave de cifrado de los perfiles, y este
+contenedor (root, con la red del servidor) no la lleva.
+
 Los plazos de esta página (cada 5 minutos, o los de «Minutos entre pasadas del escáner» de Ajustes; los 7 días de
 una IP que ha respondido hace poco y los 45 días sin responder para pasar a Candidata a liberar) son los de siempre y
 salen de [Ajustes](ajustes.md). Lo que depende de cada cuánto pasa se cuenta en pasadas, así que cambia con ellos: el

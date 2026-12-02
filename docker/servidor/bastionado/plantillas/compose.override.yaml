@@ -6,10 +6,11 @@
 #   - La base sin root, sin ningún permiso especial y de solo lectura salvo sus datos (como la web y el proxy). Y que
 #     apunte quién se conecta y cada cambio de estructura o de configuración (CREATE, ALTER, DROP, ALTER SYSTEM...): va
 #     al diario por Docker y de ahí al syslog interno, fuera del alcance de quien entre en la base.
-#   - Dos redes en lugar de una: «frontal» (proxy y web) y «datos» (web, tareas y base). El proxy, que es lo que ven los
-#     usuarios, no llega a la base. Con IP fija para la base, tareas, el proxy y la redirección: así el cortafuegos sabe
-#     quién es quién y solo deja salir a la web (DNS, el SNMP de «Probar»...); la base, tareas y el proxy no salen a
-#     nada. La web (y los «docker compose run» de actualizar.sh) cogen IP en el tramo de arriba de cada red.
+#   - Dos redes en lugar de una: «frontal» (proxy y web) y «datos» (web, tareas, lecturas y base). El proxy, que es lo
+#     que ven los usuarios, no llega a la base. Con IP fija para la base, tareas, lecturas, el proxy y la redirección:
+#     así el cortafuegos sabe quién es quién y solo deja salir a la web (DNS, el SNMP de «Probar»...) y a lecturas (solo
+#     el SNMP de los equipos y el DNS); la base, tareas y el proxy no salen a nada. La web (y los «docker compose run»
+#     de actualizar.sh) cogen IP en el tramo de arriba de cada red.
 #   - Todos los servicios de compose.yaml están aquí (lo mira nucleo/tests_bastionado.py): uno que faltara se quedaría
 #     sin topes y en la red «default», donde no llega a la base.
 # Solo lo que compose.yaml no pone: docker compose suma las listas de los dos ficheros (security_opt, cap_drop...) y el
@@ -46,6 +47,16 @@ services:
     networks:
       datos:
         ipv4_address: @IP_TAREAS@
+@PULL@
+  # la lectura SNMP periódica: habla con la base y pregunta por SNMP a los equipos. Con IP fija en «datos», fuera del
+  # tramo de la web: el cortafuegos solo la deja salir al SNMP de RANGOS_SNMP (PUERTOS_SNMP) y al DNS (cadena
+  # salida_lecturas)
+  lecturas:
+    mem_limit: @MEMORIA_LECTURAS@
+    pids_limit: 128
+    networks:
+      datos:
+        ipv4_address: @IP_LECTURAS@
 @PULL@
   descubrimiento:
     mem_limit: @MEMORIA_DESCUBRIMIENTO@

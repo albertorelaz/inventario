@@ -33,7 +33,8 @@ las plantillas de cada lista.
 - **El escáner**, si lo quieres: `COMPOSE_PROFILES=descubrimiento` en el `.env`. Su contenedor usa la red del propio
   servidor. Por ARP ve los segmentos que llegan a alguna de sus tarjetas de red (las usa todas); los demás, por ping
   y puertos TCP, así que los cortafuegos tienen que dejar pasar el ping y las conexiones que salen del servidor. Más
-  en [El escáner](escaner.md).
+  en [El escáner](escaner.md). Con él arranca también el contenedor `lecturas`, la lectura SNMP periódica de los
+  equipos con perfil de acceso ([SNMP](snmp.md#la-lectura-periódica)).
 - Si las redes internas de Docker (172.17–172.31) chocan con alguna de tu red, `docker/servidor/daemon.json` las
   pasa a 10.254.0.0/16 (ver el README).
 

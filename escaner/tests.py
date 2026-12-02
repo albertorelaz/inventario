@@ -27,7 +27,7 @@ from nucleo.historial import modelo_eventos
 from nucleo.pruebas import PruebaWeb, inet, red
 from red.models import DireccionIP, Rango, Segmento
 
-from . import conflictos, sondas
+from . import conflictos, periodicas, sondas
 from .escucha import SONDA, USO, Escucha
 from .management.commands import descubrimiento
 from .models import Aviso, Avistamiento, ConflictoRevisado, EstadoSegmento, IPEnConflicto
@@ -701,9 +701,9 @@ class Proceso:
 
 class Descubrimiento(SimpleTestCase):
     def test_siguiente(self):
-        self.assertEqual(descubrimiento.siguiente(300, ahora=1000), 1200)
-        self.assertEqual(descubrimiento.siguiente(300, ahora=1199.9), 1200)
-        self.assertEqual(descubrimiento.siguiente(300, ahora=1200), 1500)
+        self.assertEqual(periodicas.siguiente(300, ahora=1000), 1200)
+        self.assertEqual(periodicas.siguiente(300, ahora=1199.9), 1200)
+        self.assertEqual(periodicas.siguiente(300, ahora=1200), 1500)
 
     def test_bucle(self):
         """Lanza la escucha y el escáner a su hora, relanza la escucha si se para y al final los para a todos.

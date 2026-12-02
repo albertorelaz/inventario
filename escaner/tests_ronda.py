@@ -1,5 +1,6 @@
 """
-Pruebas de la lectura SNMP periódica (escaner/snmp/ronda.py, manage.py lee_snmp y su línea en TAREAS), de la tabla
+Pruebas de la lectura SNMP periódica (escaner/snmp/ronda.py, manage.py lee_snmp con su candado y manage.py
+lecturas_snmp, el contenedor lecturas que la lanza: ya no el descubrimiento, que no lleva la clave de cifrado), de la tabla
 LecturaSNMP (y de que sobrescribir el inventario la vacía), de la página «Lecturas SNMP» y de la limpieza de las MACs
 vistas por SNMP que ya no se ven. Sin red: el lector es una corrutina de mentira que devuelve Lecturas (o las de
 tests_aplica, leídas de tablas fijas) o lanza ErrorSNMP o TimeoutError. Los equipos y las MACs son inventados
@@ -10,6 +11,9 @@ verdad de las máquinas (Maquina.perfil_de_acceso).
 """
 import asyncio
 import io
+import signal
+import subprocess
+import sys
 from datetime import timedelta
 from unittest import mock
 
@@ -28,13 +32,14 @@ from maquinas.models import CategoriaMaquina, Maquina
 from nucleo.models import Ajustes
 from nucleo.pruebas import PruebaWeb
 
-from . import parametros
-from .management.commands import descubrimiento
+from . import parametros, periodicas
+from .management.commands import descubrimiento, lecturas_snmp
 from .models import LecturaSNMP
 from .snmp import cliente, ronda
 from .snmp import lectura as L
 from .snmp.cliente import ErrorSNMP
 from .snmp.tests_aplica import planta
+from .tests import Proceso
 
 CLAVE = 'clave-del-servidor-para-las-pruebas-1'
 NO_RESPONDE = 'no responde: ¿la IP, el puerto, la comunidad o un firewall?'
@@ -324,19 +329,137 @@ class LaOrden(ConEquipos):
 
 
 class EnTareas(SimpleTestCase):
-    """cada_snmp cierra las conexiones viejas (como cada_escaner): sin base, con los minutos parcheados."""
+    """La lanza el contenedor lecturas (manage.py lecturas_snmp), que lleva la clave de cifrado de los perfiles; ya no
+    el descubrimiento, que no la lleva (compose.yaml: INVENTARIO_CLAVE_CIFRADO vacía): desde él, cada lectura fallaba
+    en todos los equipos con «Falta la clave de cifrado del servidor». cada_snmp cierra las conexiones viejas (como
+    cada_escaner): sin base, con los minutos parcheados."""
+
+    def test_no_esta_en_el_descubrimiento(self):
+        self.assertFalse([t for t in descubrimiento.TAREAS if 'lee_snmp' in t[1]])
+        self.assertFalse(hasattr(descubrimiento, 'cada_snmp'))
+
+    def test_esta_en_lecturas_snmp(self):
+        self.assertEqual(lecturas_snmp.TAREAS, [('snmp', ['lee_snmp'], lecturas_snmp.cada_snmp)])
 
     def test_cada_minutos_snmp(self):
-        self.assertIn(('snmp', ['lee_snmp'], descubrimiento.cada_snmp), descubrimiento.TAREAS)
         with mock.patch.object(parametros, 'minutos_snmp', return_value=15):
-            self.assertEqual(descubrimiento.segundos(descubrimiento.cada_snmp), 900)
-            self.assertEqual(descubrimiento.texto_cada(descubrimiento.cada_snmp()), 'cada 15 min')
+            self.assertEqual(periodicas.segundos(lecturas_snmp.cada_snmp), 900)
+            self.assertEqual(periodicas.texto_cada(lecturas_snmp.cada_snmp()), 'cada 15 min')
         # en punto: con 15, a las :00, :15, :30, :45
-        self.assertEqual(descubrimiento.siguiente(900, ahora=1000), 1800)
+        self.assertEqual(periodicas.siguiente(900, ahora=1000), 1800)
         # sin base, los de antes (o los de siempre)
         with mock.patch.object(parametros, 'minutos_snmp', side_effect=RuntimeError('sin base')):
-            self.assertEqual(descubrimiento.cada_snmp(900), 900)
-            self.assertEqual(descubrimiento.cada_snmp(), 3600)
+            self.assertEqual(lecturas_snmp.cada_snmp(900), 900)
+            self.assertEqual(lecturas_snmp.cada_snmp(), 3600)
+
+    def bucle(self, orden, plan, vueltas):
+        """La orden con el reloj de mentira (empieza en t=960, 60 s por vuelta), 15 minutos entre consultas SNMP (5
+        entre pasadas del escáner) y Popen simulado: cada proceso lanzado sigue el siguiente de plan[su orden] (los
+        argumentos de Proceso), o acaba enseguida. Para con SIGTERM a las `vueltas`. Devuelve (la salida, [(cuándo,
+        proceso)])."""
+        lanzados, manejadores, reloj = [], {}, {'t': 960.0, 'vueltas': 0}
+
+        def lanza(orden_):
+            lista = plan.get(orden_[-1]) or []
+            proceso = Proceso(orden_, **(lista.pop(0) if lista else {'vivo': 0}))
+            lanzados.append((reloj['t'], proceso))
+            return proceso
+
+        def duerme(segundos):
+            reloj['t'] += 60
+            reloj['vueltas'] += 1
+            if reloj['vueltas'] == vueltas:
+                manejadores[signal.SIGTERM]()
+
+        salida = io.StringIO()
+        with mock.patch.object(signal, 'signal', side_effect=lambda s, h: manejadores.__setitem__(s, h)), \
+                mock.patch.object(subprocess, 'Popen', side_effect=lanza), \
+                mock.patch.object(periodicas.time, 'time', side_effect=lambda: reloj['t']), \
+                mock.patch.object(periodicas.time, 'sleep', side_effect=duerme), \
+                mock.patch.object(parametros, 'minutos_snmp', return_value=15), \
+                mock.patch.object(parametros, 'minutos_escaner', return_value=5):
+            call_command(orden, stdout=salida)
+        return salida.getvalue(), lanzados
+
+    def test_el_descubrimiento_no_la_lanza(self):
+        texto, lanzados = self.bucle('descubrimiento', {'escucha': [{'vivo': None}]}, vueltas=3 * 60)
+        self.assertNotIn('lee_snmp', [p.orden[-1] for _, p in lanzados])
+        self.assertIn('escaner', [p.orden[-1] for _, p in lanzados])
+        self.assertNotIn('snmp', texto.splitlines()[0])
+
+    @override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE)
+    def test_lecturas_snmp_la_lanza_cada_minutos_snmp_una_cada_vez(self):
+        """Con 15 minutos: la primera a las :15 en punto (t=1800); la segunda dura 20 minutos y falla, así que la
+        tercera espera a que acabe y va en la vuelta siguiente (nunca dos a la vez); las demás, otra vez en punto. Al
+        parar, la que está en marcha se para."""
+        plan = {'lee_snmp': [{'vivo': 0}, {'vivo': 20, 'codigo': 1}, {'vivo': 0}, {'vivo': 0}, {'vivo': None}]}
+        texto, lanzados = self.bucle('lecturas_snmp', plan, vueltas=80)
+        cuando = [t for t, _ in lanzados]
+        self.assertTrue(all(p.orden[-1] == 'lee_snmp' for _, p in lanzados))
+        self.assertEqual(lanzados[0][1].orden[0], sys.executable)
+        self.assertTrue(lanzados[0][1].orden[1].endswith('manage.py'))
+        self.assertEqual(cuando[:2], [1800.0, 2700.0])
+        self.assertEqual(cuando[2], 2700.0 + 21 * 60)          # en la vuelta en que acaba la segunda
+        self.assertEqual(cuando[3:5], [4500.0, 5400.0])
+        self.assertEqual(len(cuando), 5)
+        self.assertEqual(texto.splitlines()[0], 'Lecturas SNMP en marcha: snmp cada 15 min')
+        self.assertNotIn('AVISO', texto)
+        self.assertIn('La pasada de snmp ha fallado (código 1)', texto)
+        self.assertIn('Parando las lecturas SNMP', texto)
+        self.assertTrue(lanzados[-1][1].terminado)
+
+    @override_settings(INVENTARIO_CLAVE_CIFRADO='')
+    def test_lecturas_snmp_sin_la_clave_avisa_y_sigue(self):
+        texto, lanzados = self.bucle('lecturas_snmp', {}, vueltas=20)
+        self.assertIn('AVISO: Falta la clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO', texto)
+        self.assertEqual([t for t, _ in lanzados], [1800.0])
+
+
+class ElCandado(TestCase):
+    """Una lectura que guarda cada vez (ronda.CANDADO): la periódica y una a mano no se cruzan. La otra conexión es como
+    la de otro proceso (nucleo/tests_limpieza_candado.py)."""
+
+    def setUp(self):
+        from nucleo.tests_limpieza_candado import otra_conexion
+        self.otra = otra_conexion()
+        self.addCleanup(self.otra.close)
+
+    def toma(self):
+        return self.otra.execute('SELECT pg_try_advisory_lock(%s)', [ronda.CANDADO]).fetchone()[0]
+
+    def lanza(self, *args):
+        salida = io.StringIO()
+        with mock.patch.object(ronda, 'que_leer', lambda: Maquina.objects.none()), \
+                mock.patch.object(ronda.Ronda, 'ejecuta', return_value=[]) as ejecuta:
+            call_command('lee_snmp', *args, stdout=salida)
+        return salida.getvalue(), ejecuta
+
+    def test_con_otra_en_marcha_no_lee(self):
+        from .management.commands.lee_snmp import YA_EN_MARCHA
+        from nucleo.management.commands.limpieza_diaria import LIMPIEZA
+        self.assertNotIn(ronda.CANDADO, (7203101, 7203102, LIMPIEZA))
+        self.assertTrue(self.toma())
+        texto, ejecuta = self.lanza()            # sin CommandError: sale con 0
+        self.assertEqual(texto, YA_EN_MARCHA + '\n')
+        ejecuta.assert_not_called()
+        # --simular no guarda: no lo necesita
+        texto, ejecuta = self.lanza('--simular')
+        self.assertIn('no hay nada que leer', texto)
+        ejecuta.assert_called_once()
+        # cuando la otra acaba, ya se puede; y al acabar lo suelta
+        self.otra.execute('SELECT pg_advisory_unlock(%s)', [ronda.CANDADO])
+        texto, ejecuta = self.lanza()
+        self.assertIn('no hay nada que leer', texto)
+        ejecuta.assert_called_once()
+        self.assertTrue(self.toma())
+        self.otra.execute('SELECT pg_advisory_unlock(%s)', [ronda.CANDADO])
+
+    def test_lo_suelta_tambien_si_falla(self):
+        with mock.patch.object(ronda, 'que_leer', side_effect=RuntimeError('se rompe')):
+            with self.assertRaises(RuntimeError):
+                call_command('lee_snmp', stdout=io.StringIO())
+        self.assertTrue(self.toma())
+        self.otra.execute('SELECT pg_advisory_unlock(%s)', [ronda.CANDADO])
 
 
 class LosMinutosDeAjustes(TestCase):

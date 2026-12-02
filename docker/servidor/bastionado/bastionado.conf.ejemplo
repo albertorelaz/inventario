@@ -35,6 +35,8 @@ RANGOS_ESCANEO="198.51.100.0/24"
 # hasta 20.000). Si en Ajustes se fija una lista, puede ponerse aquí la misma: «22 80 135 443 445 3389 9100 1-1024».
 PUERTOS_ESCANEO=""
 # Equipos a los que se pregunta por SNMP (UDP 161, solo lectura): switches, routers... Vacío: los de RANGOS_ESCANEO.
+# Les preguntan el escáner, la web («Probar» un perfil de acceso) y el contenedor lecturas (la lectura SNMP periódica de
+# los equipos con perfil): un equipo con perfil fuera de estos rangos se queda sin leer («no responde»).
 RANGOS_SNMP="198.51.100.0/26"
 # Puertos UDP del SNMP: el 161, y el de cualquier perfil de acceso que use otro.
 PUERTOS_SNMP="161"
@@ -114,8 +116,9 @@ TARJETAS=""
 DOCKER_BIP="10.254.255.1/24"
 DOCKER_REDES="10.254.0.0/16"
 # Las redes fijas de los contenedores del inventario, en una /24 dentro de DOCKER_REDES: «frontal» (la .0/25: el proxy
-# en la .11 y la redirección en la .12) y «datos» (la .128/25: la base en la .130 y tareas en la .131). Ninguno de los
-# cuatro sale a ningún sitio; la web, en las dos (.64 a .127 y .192 a .254), es la única con salida.
+# en la .11 y la redirección en la .12) y «datos» (la .128/25: la base en la .130, tareas en la .131 y lecturas en la
+# .132). La base, tareas, el proxy y la redirección no salen a ningún sitio; lecturas (la lectura SNMP periódica), solo
+# al SNMP de RANGOS_SNMP y al DNS; la web, en las dos (.64 a .127 y .192 a .254), a lo suyo (DNS, SNMP, LDAP, correo).
 RED_CONTENEDORES="10.254.250.0/24"
 # Memoria máxima de cada contenedor.
 MEMORIA_DB="2g"
@@ -125,12 +128,14 @@ MEMORIA_PROXY="256m"
 # tareas: lo grande del Excel se importa ahí (hasta unos 900 MB con 50.000 filas, INVENTARIO_MAX_FILAS_IMPORTACION en
 # docker/servidor/env.ejemplo), con la limpieza diaria y la copia de antes de sobrescribir en sus propios procesos
 MEMORIA_TAREAS="2g"
+# lecturas: la lectura SNMP periódica (lee_snmp lee hasta 8 equipos a la vez y guarda lo leído de uno en uno)
+MEMORIA_LECTURAS="512m"
 
 # ----------------------------------------------------------------------------------------------- lo que falte
 # Salidas que la organización necesite y no estén arriba, «protocolo:red:puerto» (protocolo tcp o udp; el puerto, uno
 # o un rango 5000-5010). Del propio servidor (y del contenedor descubrimiento):
 SALIDA_EXTRA_SERVIDOR=""
-# De la web (los demás contenedores no salen a ningún sitio):
+# De la web (los demás contenedores no salen a ningún sitio, salvo lecturas: solo al SNMP de arriba y al DNS):
 SALIDA_EXTRA_WEB=""
 # Para comprueba_bastionado.sh: IPs de internet con las que se prueba que no hay salida (HTTPS y DNS).
 PRUEBAS_INTERNET="1.1.1.1 8.8.8.8 9.9.9.9"

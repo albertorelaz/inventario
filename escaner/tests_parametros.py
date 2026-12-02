@@ -28,7 +28,7 @@ from red import general
 from red.models import DireccionIP, Segmento, actividades
 from red.vistas import explicacion
 
-from . import conflictos, parametros
+from . import conflictos, parametros, periodicas
 from .escucha import Escucha
 from .management.commands import descubrimiento
 from .models import Avistamiento, EstadoSegmento
@@ -281,7 +281,7 @@ class ElDescubrimiento(SimpleTestCase):
         with mock.patch.object(parametros, 'minutos_escaner', side_effect=RuntimeError('sin base')):
             self.assertEqual(descubrimiento.cada_escaner(), 300)
             self.assertEqual(descubrimiento.cada_escaner(600), 600)
-        self.assertEqual(descubrimiento.segundos(3600), 3600)
+        self.assertEqual(periodicas.segundos(3600), 3600)
 
     def test_el_bucle_con_otros_minutos(self):
         """Arranca con 10 minutos y, al programar la siguiente, lee los nuevos (15)."""
@@ -361,9 +361,9 @@ class LaLimpiezaDiaria(SimpleTestCase):
 
     def test_esta_en_las_tareas(self):
         self.assertIn(('limpieza', ['limpieza_diaria'], 86400), descubrimiento.TAREAS)
-        self.assertEqual(utc(descubrimiento.siguiente(86400, MEDIANOCHE - 1)), utc(MEDIANOCHE))
-        self.assertEqual(utc(descubrimiento.siguiente(86400, MEDIANOCHE)), utc(MEDIANOCHE + 86400))
-        self.assertEqual((descubrimiento.texto_cada(86400), descubrimiento.texto_cada(300)), ('cada día', 'cada 5 min'))
+        self.assertEqual(utc(periodicas.siguiente(86400, MEDIANOCHE - 1)), utc(MEDIANOCHE))
+        self.assertEqual(utc(periodicas.siguiente(86400, MEDIANOCHE)), utc(MEDIANOCHE + 86400))
+        self.assertEqual((periodicas.texto_cada(86400), periodicas.texto_cada(300)), ('cada día', 'cada 5 min'))
 
     def test_a_las_00_utc_una_vez_al_dia(self):
         """Arranca a las 21:00 UTC: no la lanza al arrancar, sino a las 00:00 UTC de cada uno de los tres días."""

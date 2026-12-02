@@ -232,10 +232,20 @@ siguiente lectura lo vuelve a poner. Las máquinas excluidas del descubrimiento 
 ## La lectura periódica
 
 **Cómo se activa.** Un equipo se lee cuando su máquina tiene un **perfil de acceso** de SNMP (v2c o v3), no está
-marcada «Excluir del descubrimiento» y no está retirada. No hay nada más que encender: el contenedor del
-descubrimiento (`COMPOSE_PROFILES=descubrimiento`) lanza `manage.py lee_snmp` cada «Minutos entre consultas SNMP», en
-punto (con 60, a las en punto de cada hora). El perfil de acceso se elige en el formulario de la máquina (o en la
-columna «Perfil de acceso» de su hoja).
+marcada «Excluir del descubrimiento» y no está retirada. No hay nada más que encender: el contenedor `lecturas`, que
+arranca con el descubrimiento (`COMPOSE_PROFILES=descubrimiento`), lanza `manage.py lee_snmp` cada «Minutos entre
+consultas SNMP», en punto (con 60, a las en punto de cada hora), una lectura cada vez. El perfil de acceso se elige en
+el formulario de la máquina (o en la columna «Perfil de acceso» de su hoja).
+
+**Por qué en su propio contenedor.** Para leer, hace falta descifrar la comunidad o las claves del perfil con la clave
+del servidor (`INVENTARIO_CLAVE_CIFRADO`). El contenedor del descubrimiento no la lleva a propósito: es root, usa la
+red del servidor y puede fabricar tramas (NET_RAW), y si alguien se hiciera con él no debería poder leer las
+credenciales SNMP. `lecturas` es la misma imagen que la web, sin root, sin ningún permiso y en la red de los
+contenedores: sus preguntas salen con la IP del servidor, como las de **Probar** (que va por la web). Con el
+bastionado, el cortafuegos solo le deja preguntar por SNMP a los equipos de `RANGOS_SNMP` y al DNS interno
+([docs/bastionado.md](../bastionado.md)). Hasta la versión que lo separó, la lectura periódica iba en el descubrimiento
+y todos los equipos con perfil daban «Falta la clave de cifrado del servidor»: al actualizar (`actualizar.sh`, que
+arranca `lecturas`), la siguiente lectura pone el resultado de verdad.
 
 **Qué hace cada vez.**
 
@@ -260,12 +270,13 @@ MACs, vecinos, entradas ARP y programas del catálogo) en la última buena. El f
 fallan, y **Exportar** la descarga en Excel o CSV. Es una tabla interna: no se importa ni va en el Excel de todo el
 inventario, y al sobrescribir el inventario se vacía con las máquinas.
 
-**A mano**, en el servidor, en `/srv/inventario`:
+**A mano**, en el servidor, en `/srv/inventario`, desde el contenedor `lecturas` (o desde el de la web: los dos
+llevan la clave de cifrado; el del descubrimiento, no):
 
 ```
-sudo docker compose exec descubrimiento python manage.py lee_snmp
-sudo docker compose exec descubrimiento python manage.py lee_snmp --equipo sw-planta1
-sudo docker compose exec descubrimiento python manage.py lee_snmp --simular
+sudo docker compose exec lecturas python manage.py lee_snmp
+sudo docker compose exec lecturas python manage.py lee_snmp --equipo sw-planta1
+sudo docker compose exec lecturas python manage.py lee_snmp --simular
 ```
 
 | Opción | Para qué |
@@ -273,14 +284,20 @@ sudo docker compose exec descubrimiento python manage.py lee_snmp --simular
 | `--equipo NOMBRE` | Solo esa máquina. No borra el estado de las demás |
 | `--simular` | Lee y dice lo leído, sin guardar nada |
 
-Dice lo leído de cada equipo y sus errores, y acaba con el código 1 si alguno ha fallado (el descubrimiento dice
-entonces «La pasada de snmp ha fallado (código 1)»: el detalle está en Lecturas SNMP).
+Dice lo leído de cada equipo y sus errores, y acaba con el código 1 si alguno ha fallado (en la periódica, el registro
+de `lecturas` dice entonces «La pasada de snmp ha fallado (código 1)», con el detalle de cada equipo justo encima:
+`sudo docker compose logs lecturas`; y en Lecturas SNMP). Nunca van dos lecturas que guardan a la vez: si ya hay una en
+marcha (la periódica, o otra a mano), dice «Ya hay una lectura SNMP en marcha en otro proceso: no se lanza otra.» y
+sale sin leer nada (`--simular` no guarda, así que va siempre).
 
 **Qué hacer con cada error** (sale en la columna Error y en la orden):
 
 - **Falta la clave de cifrado del servidor** o **no se puede leer la comunidad / la clave con ella**: no se ha
-  mandado nada al equipo. Pon la clave en el `.env` o vuelve a escribir las claves del perfil (ver [Perfiles de
-  acceso](#perfiles-de-acceso)).
+  mandado nada al equipo. Pon la clave en el `.env` (y `actualizar.sh`, que vuelve a crear los contenedores con ella)
+  o vuelve a escribir las claves del perfil (ver [Perfiles de acceso](#perfiles-de-acceso)). Si la web ya tiene la
+  clave (la lista de perfiles no avisa) y aún sale este error, es de una lectura de antes: la ficha del perfil y
+  Lecturas SNMP dicen de cuándo es, y la siguiente lectura lo cambia. Si sigue, mira que el contenedor `lecturas`
+  esté en marcha (`sudo docker compose ps lecturas`).
 - **El perfil no vale para leer**: le falta la comunidad, el usuario o una clave. Corrígelo en el perfil.
 - **No responde** y los demás de [Si falla](#si-falla): los mismos que en `manage.py snmp`. Pruébalo con **Probar** en
   el perfil o con `manage.py snmp`.
@@ -325,12 +342,18 @@ prueba del código comprueba que ninguna parte manda un SET ni usa `snmpset`. Au
 
 El servidor del inventario solo necesita hablar con los equipos que lee: la salida **UDP 161** hacia las IPs de los
 equipos con perfil SNMP (o, si es más fácil, hacia los rangos que se escanean). Si el servidor tiene un cortafuegos de
-salida, ábrela solo para eso; la aplicación no abre nada por su cuenta. Por ejemplo, con nftables y los equipos de
-red en 10.20.0.0/24:
+salida, ábrela solo para eso; la aplicación no abre nada por su cuenta. Las preguntas de la lectura periódica (el
+contenedor `lecturas`) y las de **Probar** (la web) salen de contenedores de Docker, con la IP del servidor: pasan por
+la cadena de reenvío (forward), no por la de salida; las de `manage.py snmp` en el descubrimiento, por la de salida.
+Por ejemplo, con nftables y los equipos de red en 10.20.0.0/24:
 
 ```
 nft add rule inet filter output ip daddr 10.20.0.0/24 udp dport 161 accept
+nft add rule inet filter forward ip daddr 10.20.0.0/24 udp dport 161 accept
 ```
+
+Con el bastionado ([docs/bastionado.md](../bastionado.md)) ya está: `RANGOS_SNMP` y `PUERTOS_SNMP` de
+`bastionado.conf`.
 
 Hacia dentro no hace falta nada: las respuestas de SNMP vuelven por la misma conexión.
 

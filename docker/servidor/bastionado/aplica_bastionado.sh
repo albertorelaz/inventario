@@ -115,8 +115,11 @@ genera_cortafuegos() {
       # con RED_CONTENEDORES aunque esté dentro de DOCKER_REDES (lo pide carga_conf): de ella depende que un usuario sin
       # root no llegue a la base por 127.0.0.1 (auto-merge las junta)
       conjunto redes_docker ipv4_addr si $DOCKER_REDES "${DOCKER_BIP%.*}.0/${DOCKER_BIP#*/}" "$RED_CONTENEDORES"
-      # el tramo dinámico de las dos redes de compose.override.yaml: solo la web (la base, tareas y el proxy, IP fija)
+      # el tramo dinámico de las dos redes de compose.override.yaml: solo la web (la base, tareas, lecturas y el proxy,
+      # IP fija)
       conjunto contenedores_con_salida ipv4_addr si "$BASE_CONTENEDORES.64/26" "$BASE_CONTENEDORES.192/26"
+      # la IP fija de lecturas (la lectura SNMP periódica): solo SNMP y DNS (cadena salida_lecturas)
+      conjunto contenedor_lecturas ipv4_addr no "$BASE_CONTENEDORES.132"
       conjunto dns ipv4_addr si $SERVIDORES_DNS
       conjunto ntp ipv4_addr si $SERVIDORES_NTP
       conjunto syslog "ipv4_addr . inet_proto . inet_service" si "${syslog[@]}"
@@ -362,8 +365,9 @@ EOF
   fi
   plantilla compose.override.yaml PULL "$pull" PULL_COMENTARIO "$pull_comentario" \
     MEMORIA_DB "$MEMORIA_DB" MEMORIA_WEB "$MEMORIA_WEB" MEMORIA_DESCUBRIMIENTO "$MEMORIA_DESCUBRIMIENTO" \
-    MEMORIA_PROXY "$MEMORIA_PROXY" MEMORIA_TAREAS "$MEMORIA_TAREAS" IP_DB "$BASE_CONTENEDORES.130" \
-    IP_TAREAS "$BASE_CONTENEDORES.131" IP_PROXY "$BASE_CONTENEDORES.11" \
+    MEMORIA_PROXY "$MEMORIA_PROXY" MEMORIA_TAREAS "$MEMORIA_TAREAS" MEMORIA_LECTURAS "$MEMORIA_LECTURAS" \
+    IP_DB "$BASE_CONTENEDORES.130" IP_TAREAS "$BASE_CONTENEDORES.131" IP_LECTURAS "$BASE_CONTENEDORES.132" \
+    IP_PROXY "$BASE_CONTENEDORES.11" \
     IP_REDIRECCION "$BASE_CONTENEDORES.12" BASE "$BASE_CONTENEDORES" | sed '/^$/{N;/^\n$/D}' | grep -v '^$' |
     sed 's/^networks:$/\nnetworks:/' | pon compose "$INVENTARIO_DIR/compose.override.yaml" 644
 

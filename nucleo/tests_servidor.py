@@ -119,7 +119,8 @@ class Compose(SimpleTestCase):
         self.servicios = servicios(self.compose)
 
     def test_los_servicios(self):
-        self.assertEqual(sorted(self.servicios), ['db', 'descubrimiento', 'proxy', 'redireccion', 'tareas', 'web'])
+        self.assertEqual(sorted(self.servicios),
+                         ['db', 'descubrimiento', 'lecturas', 'proxy', 'redireccion', 'tareas', 'web'])
 
     def test_la_redireccion_solo_con_su_perfil(self):
         redireccion = self.servicios['redireccion']
@@ -150,17 +151,17 @@ class Compose(SimpleTestCase):
 
     def test_las_imagenes_son_las_que_compara_comprueba_imagen(self):
         """comprueba_imagen.sh compara las de INVENTARIO_IMAGEN, INVENTARIO_PROXY_IMAGEN e INVENTARIO_BD_IMAGEN
-        (docs/guia/huella-de-las-imagenes.md): las de x-app (web, descubrimiento y tareas), x-proxy (proxy y
+        (docs/guia/huella-de-las-imagenes.md): las de x-app (web, descubrimiento, tareas y lecturas), x-proxy (proxy y
         redireccion) y la de db, cada una en su grupo (las que arrancan las lee de docker compose)."""
         self.assertIn('image: ${INVENTARIO_IMAGEN:?falta INVENTARIO_IMAGEN en .env}', ancla(self.compose, 'app'))
         self.assertIn('image: ${INVENTARIO_PROXY_IMAGEN:?falta INVENTARIO_PROXY_IMAGEN en .env}',
                       ancla(self.compose, 'proxy'))
         comprueba = (SERVIDOR / 'comprueba_imagen.sh').read_text(encoding='utf-8')
         grupos = re.findall(r'"([A-Z_]+)\|(\w+)\|[^|"]+\|([\w ]+)\|[^|"]+"', comprueba)
-        self.assertEqual(grupos, [('IMAGEN', 'web', 'web descubrimiento tareas'),
+        self.assertEqual(grupos, [('IMAGEN', 'web', 'web descubrimiento tareas lecturas'),
                                   ('PROXY_IMAGEN', 'proxy', 'proxy redireccion'), ('BD_IMAGEN', 'db', 'db')])
         self.assertEqual(sorted(' '.join(g[2] for g in grupos).split()), sorted(self.servicios))
-        for variable, ancla_, servicios_ in (('IMAGEN', 'app', 'web descubrimiento tareas'),
+        for variable, ancla_, servicios_ in (('IMAGEN', 'app', 'web descubrimiento tareas lecturas'),
                                              ('PROXY_IMAGEN', 'proxy', 'proxy redireccion')):
             for servicio in servicios_.split():
                 with self.subTest(servicio):
@@ -194,7 +195,7 @@ class Compose(SimpleTestCase):
         self.assertIn('PUBLICA=${CLAVE_PUBLICA:-$(dirname "$(realpath "$0")")/clave-copias}',
                       (SERVIDOR / 'clave_copias.sh').read_text(encoding='utf-8'))
         self.assertIn('\nmkdir -p copias\n', (SERVIDOR / 'actualizar.sh').read_text(encoding='utf-8'))
-        for otro in ('descubrimiento', 'proxy', 'redireccion', 'db'):
+        for otro in ('descubrimiento', 'lecturas', 'proxy', 'redireccion', 'db'):
             self.assertFalse([linea for linea in self.servicios[otro] if 'copias' in linea], otro)
         self.assertFalse([linea for linea in ancla(self.compose, 'app') if 'copias' in linea])
 
@@ -289,11 +290,13 @@ class Tareas(SimpleTestCase):
 
     def test_se_para_antes_de_migrar(self):
         """Con el código de antes y la base de después no atiende nada: actualizar.sh y arrancar.sh lo paran antes del
-        migrate (y su up lo vuelve a arrancar)."""
-        for script in (SERVIDOR / 'actualizar.sh', DOCKER / 'local' / 'arrancar.sh'):
+        migrate (y su up lo vuelve a arrancar). actualizar.sh, también la lectura SNMP periódica (arrancar.sh no la
+        arranca: va con el descubrimiento)."""
+        for script, parada in ((SERVIDOR / 'actualizar.sh', 'tareas lecturas'),
+                               (DOCKER / 'local' / 'arrancar.sh', 'tareas')):
             with self.subTest(script.name):
                 texto = script.read_text(encoding='utf-8')
-                parar = texto.index('\ndocker compose stop tareas\n')
+                parar = texto.index(f'\ndocker compose stop {parada}\n')
                 self.assertLess(parar, texto.index('python manage.py migrate --noinput'))
                 self.assertGreater(texto.index('\ndocker compose up -d --remove-orphans'), parar)
 
@@ -307,6 +310,100 @@ class Tareas(SimpleTestCase):
         defecto = re.search(r"'INVENTARIO_MAX_FILAS_IMPORTACION', ''\)\.strip\(\) or '(\d+)'",
                             (RAIZ / 'config' / 'settings.py').read_text(encoding='utf-8')).group(1)
         self.assertRegex(ejemplo, rf'(?m)^INVENTARIO_MAX_FILAS_IMPORTACION={defecto}$')
+
+
+class Lecturas(SimpleTestCase):
+    """La lectura SNMP periódica (manage.py lecturas_snmp, que lanza lee_snmp): necesita la clave de cifrado de las
+    credenciales de los perfiles, así que va en su propio contenedor y no en el descubrimiento (root, red del servidor,
+    NET_RAW), que sigue sin ella. Fallaba en producción: el descubrimiento la lanzaba sin la clave y todos los equipos
+    con perfil daban «Falta la clave de cifrado del servidor»."""
+
+    def setUp(self):
+        self.compose = COMPOSE.read_text(encoding='utf-8')
+        self.servicios = servicios(self.compose)
+        self.lecturas = self.servicios['lecturas']
+
+    def test_el_descubrimiento_sigue_sin_la_clave(self):
+        descubrimiento = self.servicios['descubrimiento']
+        self.assertIn('INVENTARIO_CLAVE_CIFRADO: ""', descubrimiento)
+        self.assertIn('user: root', descubrimiento)
+        self.assertIn('network_mode: host', descubrimiento)
+
+    def test_lecturas_lleva_la_clave_del_env(self):
+        """La del .env (env_file del ancla x-app, como web y tareas): sin vaciarla ni ponerle otra."""
+        self.assertIn('<<: *app', self.lecturas)
+        self.assertIn('env_file: .env', ancla(self.compose, 'app'))
+        self.assertFalse([linea for linea in self.lecturas if 'INVENTARIO_CLAVE_CIFRADO' in linea])
+        self.assertFalse([linea for linea in self.lecturas if 'INVENTARIO_SECRET_KEY' in linea])
+        self.assertFalse([linea for linea in self.lecturas if linea.startswith('env_file:')])
+        self.assertFalse([linea for linea in ancla(self.compose, 'app') if 'INVENTARIO_CLAVE_CIFRADO' in linea])
+
+    def test_sin_root_sin_permisos_y_en_la_red_de_los_contenedores(self):
+        self.assertIn('command: ["python", "manage.py", "lecturas_snmp"]', self.lecturas)
+        # el usuario de la imagen (10001), sin la red del servidor, sin capacidades ni puertos
+        for clave in ('user', 'network_mode', 'cap_add', 'ports', 'expose', 'privileged', 'pid', 'ipc'):
+            with self.subTest(clave):
+                self.assertFalse([linea for linea in self.lecturas if linea.startswith(f'{clave}:')])
+        self.assertRegex((RAIZ / 'Dockerfile').read_text(encoding='utf-8'), r'(?m)^USER inventario$')
+        comun = ancla(self.compose, 'app')
+        for linea in ('read_only: true', 'cap_drop: [ALL]', 'security_opt: ["no-new-privileges:true"]',
+                      'restart: unless-stopped'):
+            with self.subTest(linea):
+                self.assertIn(linea, comun)
+        # la base por la red de los contenedores, como la web; y la CA de LDAP, como en todos los de la aplicación
+        self.assertIn('INVENTARIO_BD_SERVIDOR: db', self.lecturas)
+        self.assertIn('INVENTARIO_BD_PUERTO: "5432"', self.lecturas)
+        self.assertIn('- ./ldap:/etc/inventario/ldap:ro', self.lecturas)
+
+    def test_con_el_perfil_del_descubrimiento_y_se_para_bien(self):
+        """Como antes, solo con el descubrimiento (una segunda instalación del mismo servidor no lee por SNMP). init
+        recoge los lee_snmp; lecturas_snmp espera a la lectura en marcha (periodicas.para) menos que stop_grace_period."""
+        from escaner.periodicas import ESPERA_AL_PARAR
+        self.assertIn('profiles: [descubrimiento]', self.lecturas)
+        self.assertIn('init: true', self.lecturas)
+        [gracia] = [linea for linea in self.lecturas if linea.startswith('stop_grace_period:')]
+        self.assertEqual(gracia, 'stop_grace_period: 30s')
+        self.assertLess(ESPERA_AL_PARAR, 30)
+
+    def test_actualizar_la_arranca_y_la_para_antes_de_migrar(self):
+        texto = (SERVIDOR / 'actualizar.sh').read_text(encoding='utf-8')
+        parar = texto.index('\ndocker compose stop tareas lecturas\n')
+        self.assertLess(parar, texto.index('python manage.py migrate --noinput'))
+        self.assertGreater(texto.index('\ndocker compose up -d --remove-orphans'), parar)
+        self.assertIn('\nfor servicio in descubrimiento lecturas redireccion; do', texto)
+
+    def test_en_la_cabecera_y_en_env_ejemplo(self):
+        cabecera = ' '.join(self.compose.split('\nname:', 1)[0].replace('#', ' ').split())
+        self.assertIn('lecturas la lectura SNMP de los equipos con perfil de acceso (manage.py lecturas_snmp', cabecera)
+        ejemplo = ' '.join((SERVIDOR / 'env.ejemplo').read_text(encoding='utf-8').replace('#', ' ').split())
+        self.assertIn('la lectura SNMP periódica de los equipos con perfil de acceso (el contenedor lecturas)', ejemplo)
+
+    @unittest.skipUnless(shutil.which('docker') and subprocess.run(['docker', 'compose', 'version'],
+                                                                    capture_output=True, check=False).returncode == 0,
+                         'sin docker compose')
+    def test_docker_compose_la_entiende(self):
+        """La configuración que ve docker compose (con el perfil del descubrimiento): la clave del .env en lecturas,
+        vacía en el descubrimiento; lecturas, sin root, en la red «default» y sin capacidades."""
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        shutil.copy(COMPOSE, carpeta)
+        (carpeta / '.env').write_text('INVENTARIO_IMAGEN=inventario:prueba\nINVENTARIO_PROXY_IMAGEN=proxy:prueba\n'
+                                      'INVENTARIO_BD_CLAVE=x\nINVENTARIO_CLAVE_CIFRADO=' + '1' * 64 + '\n')
+        # sin las variables del entorno: docker compose las pondría antes que las del .env
+        entorno = {k: v for k, v in os.environ.items() if not k.startswith(('COMPOSE_', 'INVENTARIO_'))}
+        r = subprocess.run(['docker', 'compose', '-p', 'prueba-lecturas', '--profile', 'descubrimiento', 'config',
+                            '--format', 'json'], cwd=carpeta, capture_output=True, text=True, env=entorno, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        configuracion = json.loads(r.stdout)['services']
+        lecturas, descubrimiento = configuracion['lecturas'], configuracion['descubrimiento']
+        self.assertEqual(lecturas['environment']['INVENTARIO_CLAVE_CIFRADO'], '1' * 64)
+        self.assertEqual(descubrimiento['environment']['INVENTARIO_CLAVE_CIFRADO'], '')
+        self.assertFalse(lecturas.get('user'))
+        self.assertFalse(lecturas.get('network_mode'))
+        self.assertEqual(list(lecturas['networks']), ['default'])
+        self.assertFalse(lecturas.get('cap_add'))
+        self.assertEqual(lecturas['cap_drop'], ['ALL'])
+        self.assertEqual(lecturas['command'], ['python', 'manage.py', 'lecturas_snmp'])
 
 
 class ComposeLdap(SimpleTestCase):
@@ -726,10 +823,11 @@ class Actualizar(SimpleTestCase):
         # los servicios con perfil que no están activos se quitan después de arrancar
         con_perfil = [s for s, lineas in servicios(COMPOSE.read_text(encoding='utf-8')).items()
                       if any(linea.startswith('profiles:') for linea in lineas)]
-        self.assertEqual(sorted(con_perfil), ['descubrimiento', 'redireccion'])
+        self.assertEqual(sorted(con_perfil), ['descubrimiento', 'lecturas', 'redireccion'])
         self.assertEqual(llamadas, [
             'clave_copias.sh', 'docker compose ps --status running db', copia[0], 'chgrp 101 certs certs/inventario.key',
-            'chown 10001 copias', *self.IMAGENES, 'docker compose stop tareas', 'docker compose up -d --wait db',
+            'chown 10001 copias', *self.IMAGENES, 'docker compose stop tareas lecturas',
+            'docker compose up -d --wait db',
             'docker compose run --rm --no-deps web python manage.py migrate --noinput',
             'docker compose run --rm --no-deps web python manage.py prepara_grupos',
             'docker compose up -d --remove-orphans', 'docker compose config --services',
@@ -766,11 +864,29 @@ class Actualizar(SimpleTestCase):
 
     def test_un_perfil_activo_se_queda(self):
         self.escribe_env(f'{self.ENV}INVENTARIO_CLAVE_CIFRADO={"0" * 64}\n')
-        r = self.lanza(ACTIVOS='db web descubrimiento proxy')
+        r = self.lanza(ACTIVOS='db web descubrimiento lecturas proxy')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         llamadas = self.llamadas()
         self.assertNotIn('copia_bd.sh', ' '.join(llamadas))      # la base no estaba en marcha
         self.assertEqual([c for c in llamadas if ' rm ' in c], ['docker compose rm -sf redireccion'])
+
+    def test_avisa_si_el_override_del_bastionado_es_de_antes(self):
+        """Con el compose.override.yaml de un bastionado anterior a lecturas, ese servicio arrancaría sin topes y en la
+        red «default», sin la base: lo dice al final, con cómo volver a generarlo. Sin override, o con él al día, nada."""
+        self.con_clave()
+        override = self.aqui / 'compose.override.yaml'
+        viejo = 'services:\n  db:\n    pids_limit: 512\n  web:\n    pids_limit: 256\n  descubrimiento:\n    pids_limit: 256\n'
+        for texto, avisa in ((None, []), (viejo, ['lecturas']), (viejo + '  lecturas:\n    pids_limit: 128\n', [])):
+            with self.subTest(avisa=avisa, override=texto is not None):
+                if texto is None:
+                    override.unlink(missing_ok=True)
+                else:
+                    override.write_text(texto)
+                r = self.lanza(ACTIVOS='db web descubrimiento lecturas')
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(re.findall(r'AVISO: (\S+) no está en compose\.override\.yaml', r.stdout), avisa)
+                if avisa:
+                    self.assertIn(f'sudo bash {self.aqui}/bastionado/aplica_bastionado.sh --solo', r.stdout)
 
     def test_sin_env_no_hace_nada(self):
         r = self.lanza()
@@ -808,7 +924,8 @@ class Actualizar(SimpleTestCase):
         hasta = llamadas.index('docker compose up -d --wait db')
         self.assertEqual(llamadas[desde:hasta], ['comprueba_imagen.sh --ya-esta db', 'comprueba_imagen.sh --ya-esta web',
                                                  'comprueba_imagen.sh --ya-esta proxy',
-                                                 'comprueba_imagen.sh --para-arrancar', 'docker compose stop tareas'])
+                                                 'comprueba_imagen.sh --para-arrancar',
+                                                 'docker compose stop tareas lecturas'])
         self.assertEqual(r.stdout.count('ya está la imagen de su huella'), 3)
 
     def test_no_arranca_una_imagen_que_no_es_la_de_su_huella(self):
@@ -1113,7 +1230,7 @@ class CompruebaImagen(SimpleTestCase):
                 r = self.lanza()
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
-                for linea in (f'== La aplicación (web descubrimiento tareas): {self.APP}',
+                for linea in (f'== La aplicación (web descubrimiento tareas lecturas): {self.APP}',
                               f'id de la imagen:     {self.ID_APP}',
                               f'huella del registro: {self.HUELLA_APP}', 'versión:             v1',
                               f'id esperado:         {self.ID_PROXY} (.env)', f'== La base (db): {self.BD}',
@@ -1239,7 +1356,7 @@ class CompruebaImagen(SimpleTestCase):
                 r = self.lanza(str(fichero))
                 self.assertEqual(r.returncode, 0, r.stdout)
                 self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
-                self.assertIn(f'== La aplicación (web descubrimiento tareas): {self.APP}\n   en el .env, otra: '
+                self.assertIn(f'== La aplicación (web descubrimiento tareas lecturas): {self.APP}\n   en el .env, otra: '
                               f'ghcr.io/ejemplo/inventario:latest{" con el id " + id_app if id_app else ""} (para '
                               'arrancar estas, sus líneas INVENTARIO_* en el .env)', r.stdout)
                 self.assertEqual(r.stdout.count('en el .env, otra'), 1)        # las otras dos ya están
@@ -1330,7 +1447,7 @@ class CompruebaImagen(SimpleTestCase):
         """Un compose.override.yaml (o COMPOSE_FILE) que cambia la imagen de un servicio: se comprueba la que arranca de
         verdad, no la de la variable; y un servicio que no es del inventario no tiene con qué compararse."""
         otra = {'id': huella('9'), 'configs': ['9' * 64], 'digests': []}
-        for servicio, titulo in (('web', '== La aplicación (web descubrimiento tareas): otra:local'),
+        for servicio, titulo in (('web', '== La aplicación (web descubrimiento tareas lecturas): otra:local'),
                                  ('descubrimiento', '== Descubrimiento arranca con otra imagen: otra:local'),
                                  ('redireccion', '== Redireccion arranca con otra imagen: otra:local'),
                                  ('db', '== La base (db): otra:local')):

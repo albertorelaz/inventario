@@ -330,8 +330,19 @@ else
 fi
 docker_grupo=$(getent group docker | cut -d: -f4)
 if [ -n "$docker_grupo" ]; then mal "en el grupo docker (root sin contraseña): $docker_grupo"; else ok "nadie en el grupo docker"; fi
-if [ -f "$INVENTARIO_DIR/compose.override.yaml" ]; then ok "$INVENTARIO_DIR/compose.override.yaml (límites, red fija, base sin root)"
-else av "falta $INVENTARIO_DIR/compose.override.yaml"; fi
+if [ -f "$INVENTARIO_DIR/compose.override.yaml" ]; then
+  ok "$INVENTARIO_DIR/compose.override.yaml (límites, red fija, base sin root)"
+  # un servicio de compose.yaml que no está en el override (uno nuevo de una versión del inventario, como lecturas) se
+  # queda sin topes y en la red «default», donde no llega a la base: el override es de antes y hay que volver a generarlo
+  for servicio in $(awk '/^services:/ {s = 1; next} /^[^ #]/ {s = 0}
+                         s && /^  [a-z][a-z0-9_-]*:[[:space:]]*$/ {sub(/:.*/, ""); sub(/^ +/, ""); print}' \
+                        "$INVENTARIO_DIR/compose.yaml" 2>/dev/null); do
+    grep -q "^  $servicio:" "$INVENTARIO_DIR/compose.override.yaml" ||
+      mal "$servicio no está en compose.override.yaml: aplica_bastionado.sh --solo compose,cortafuegos --aplicar"
+  done
+else
+  av "falta $INVENTARIO_DIR/compose.override.yaml"
+fi
 
 # ------------------------------------------------------------------------------------------------------ SSH
 titulo "SSH"

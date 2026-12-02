@@ -148,9 +148,9 @@ INVENTARIO_PRIMER_ACCESO = _lista('INVENTARIO_PRIMER_ACCESO', '')
 # La entrada con las cuentas de la red (LDAP o Directorio Activo), solo con INVENTARIO_LDAP=1 y configurada con las
 # INVENTARIO_LDAP_* del .env (config/ajustes_ldap.py, docs/guia/ldap.md). Primero las cuentas locales, para que entren
 # aunque el servidor LDAP no responda; los permisos salen siempre de ConBloqueo (el ModelBackend de Django), sin hablar
-# con el directorio, y quien está bloqueado (accesos/bloqueo.py) no llega a probar con el directorio. Los tres
-# contenedores que cargan estos ajustes (web, descubrimiento y tareas) pasan por aquí y lee() comprueba la CA: por eso
-# la carpeta ldap/ va montada en los tres. Sin LDAP no se importa python-ldap
+# con el directorio, y quien está bloqueado (accesos/bloqueo.py) no llega a probar con el directorio. Los cuatro
+# contenedores que cargan estos ajustes (web, tareas, descubrimiento y lecturas) pasan por aquí y lee() comprueba la CA:
+# por eso la carpeta ldap/ va montada en los cuatro. Sin LDAP no se importa python-ldap
 INVENTARIO_LDAP = os.environ.get('INVENTARIO_LDAP', '0').strip() == '1'
 if INVENTARIO_LDAP:
     from config.ajustes_ldap import lee as _lee_ldap

@@ -51,7 +51,7 @@ cd "$(dirname "$(realpath "$0")")"
 
 # cada grupo: la variable de su imagen (INVENTARIO_<grupo> y su id, INVENTARIO_<grupo>_ID), su servicio principal, su
 # nombre, sus servicios en compose.yaml (nucleo/tests_servidor.py) y lo que no es si no coincide
-GRUPOS=("IMAGEN|web|la aplicación|web descubrimiento tareas|la imagen que publicó el pipeline"
+GRUPOS=("IMAGEN|web|la aplicación|web descubrimiento tareas lecturas|la imagen que publicó el pipeline"
         "PROXY_IMAGEN|proxy|el proxy|proxy redireccion|la imagen que publicó el pipeline"
         "BD_IMAGEN|db|la base|db|la imagen que publicó el pipeline")
 BASE_DE_COMPOSE=postgres:17     # la de la base si no se dice INVENTARIO_BD_IMAGEN (compose.yaml)
