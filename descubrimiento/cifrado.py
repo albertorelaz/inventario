@@ -31,11 +31,15 @@ def _clave():
     return (getattr(settings, 'INVENTARIO_CLAVE_CIFRADO', '') or '').strip()
 
 
+# cómo empieza lo que dice problema() sin la clave (también el error que deja en un equipo la lectura SNMP sin ella)
+FALTA_LA_CLAVE = 'Falta la clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO'
+
+
 def problema():
     """Por qué no se pueden guardar perfiles ahora ('' si se puede): falta la clave del .env o es muy corta."""
     clave = _clave()
     if not clave:
-        return ('Falta la clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO, en el .env): sin ella no se pueden '
+        return (f'{FALTA_LA_CLAVE}, en el .env): sin ella no se pueden '
                 'guardar perfiles de acceso, porque sus comunidades y claves se guardan cifradas con ella. La pone '
                 'actualizar.sh si falta: quien administra el servidor tiene que ejecutarlo (o escribirla en el .env, '
                 'por ejemplo la que da «openssl rand -hex 32», y reiniciar la aplicación).')

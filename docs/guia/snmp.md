@@ -264,7 +264,9 @@ arranca `lecturas`), la siguiente lectura pone el resultado de verdad.
   Apagada, solas](escaner.md#activa-y-apagada-solas)).
 
 **La página Lecturas SNMP** (desde **Escáner y avisos**, abajo a la derecha, o desde la ficha de un perfil de acceso,
-que enseña los equipos que se leen con él). La ven quienes ven los perfiles de acceso (los dos grupos). Por cada
+que enseña los equipos que se leen con él, cada uno con lo que dijo su última lectura: «leído hace…» o su error, con
+de cuándo es esa lectura y la última buena; un «Falta la clave de cifrado del servidor» de una lectura sin la clave,
+con el servidor ya con ella, dice que es de antes y que la siguiente dirá cómo va). La ven quienes ven los perfiles de acceso (los dos grupos). Por cada
 equipo: su perfil, la última lectura, la última buena, el error si lo hubo, lo que tardó y cuánto se leyó (puertos,
 MACs, vecinos, entradas ARP y programas del catálogo) en la última buena. El filtro **Con error** deja solo los que
 fallan, y **Exportar** la descarga en Excel o CSV. Es una tabla interna: no se importa ni va en el Excel de todo el

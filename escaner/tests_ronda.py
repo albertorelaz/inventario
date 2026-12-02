@@ -562,3 +562,35 @@ class LaPagina(PruebaWeb):
         r = self.abre(self.d.perfil.get_absolute_url())
         self.assertContains(r, 'Equipos que se leen con este perfil (2)')
         self.assertContains(r, 'No responde: ¿la IP')
+        # el error, con de cuándo es la lectura (y la última buena, si la hubo)
+        self.assertContains(r, 'Lectura de hace 0 min</span>.')
+        self.assertNotContains(r, 'la última buena')
+        self.assertNotContains(r, 'este error es de una lectura sin ella')
+
+    def test_la_ficha_del_perfil_con_un_error_de_antes_sin_la_clave(self):
+        """La lectura periódica iba en el descubrimiento, que no lleva la clave de cifrado: cada equipo se quedaba con
+        «Falta la clave de cifrado del servidor». Con la clave ya en el servidor (la web la tiene), la ficha dice que el
+        error es de una lectura sin ella, de cuándo es y cuándo llega la siguiente, que pone lo que haya de verdad."""
+        from descubrimiento import cifrado
+        Maquina.objects.filter(pk__in=[self.d.esxi.pk, self.d.pc.pk]).update(perfil_de_acceso=self.d.perfil)
+        with override_settings(INVENTARIO_CLAVE_CIFRADO=''):
+            sin_clave = cifrado.problema()
+        self.assertTrue(sin_clave.startswith(cifrado.FALTA_LA_CLAVE))
+        antes = timezone.now() - timedelta(minutes=30)
+        LecturaSNMP.objects.filter(maquina=self.d.esxi).update(error=sin_clave, ultima=antes)
+        Ajustes.objects.update_or_create(pk=1, defaults={'minutos_snmp': 15})
+        with override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE):
+            r = self.abre(self.d.perfil.get_absolute_url())
+            self.assertContains(r, 'Lectura de hace 30 min</span>; la última buena, <span')
+            self.assertContains(r, 'El servidor ya tiene la clave: este error es de una lectura sin ella, y la '
+                                   'siguiente (cada 15 min) dirá cómo va.', count=1)
+            # la siguiente lectura (ya con la clave) pone lo que haya: aquí, que va bien
+            LecturaSNMP.objects.filter(maquina=self.d.esxi).update(error='', ultima=timezone.now())
+            r = self.abre(self.d.perfil.get_absolute_url())
+            self.assertNotContains(r, 'Falta la clave de cifrado')
+            self.assertNotContains(r, 'este error es de una lectura sin ella')
+        # sin la clave en el servidor, el aviso de arriba lo dice (y no se dice que es de antes)
+        LecturaSNMP.objects.filter(maquina=self.d.esxi).update(error=sin_clave, ultima=antes)
+        with override_settings(INVENTARIO_CLAVE_CIFRADO=''):
+            r = self.abre(self.d.perfil.get_absolute_url())
+            self.assertNotContains(r, 'este error es de una lectura sin ella')
