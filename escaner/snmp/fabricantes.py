@@ -1,0 +1,310 @@
+"""
+Lo que dicen por SNMP algunos fabricantes fuera de las MIBs estándar, para lo que estas dejan vacío en el sistema leído
+(lectura.Sistema): el nº de serie, la versión, la memoria y el modelo. Los Fortinet (FortiGate, en modo NAT/ruta y en
+modo transparente, y FortiWeb) muchas veces no rellenan ENTITY-MIB, o la dan sin la clase del chasis, y sin esto su
+modelo, su nº de serie y su versión salían vacíos.
+
+- FAMILIAS: una por línea de producto, por el principio de su sysObjectID, con las OIDs escalares que se le leen. Gana
+  la primera que casa: las de una línea (FortiGate, FortiWeb) antes que la del fabricante entero (Fortinet).
+- completa(): una sola consulta GET más, solo con las OIDs de lo que ha quedado vacío (sin recorrer ninguna tabla del
+  fabricante): lo que dan las MIBs estándar siempre gana. Si el equipo no tiene esas OIDs, no cambia nada; si la
+  consulta falla, queda un aviso y la lectura sigue. A un equipo de otro fabricante no se le pregunta nada más.
+- El modelo, si ENTITY-MIB no lo da, del primero que lo diga: la OID de modelo de la familia (Palo Alto); su
+  sysObjectID en la tabla de modelos registrados en la MIB del fabricante (FortiGate, FortiWeb); en los FortiWeb, el
+  modelo con el que empieza su versión («FortiWeb-400E 7.0.2,build0067,...»); la descripción (sysDescr), si es solo un
+  modelo con la forma de los de Fortinet («FortiGate-200F», no «FGT-Madrid-01» ni un nº de serie: CODIGO_DE_MODELO);
+  o el principio de su nº de serie (FG200F… es un FortiGate 200F).
+- La versión de los Fortinet, limpia: «v7.2.5,build1517,230606 (GA.F)» es «7.2.5 build1517». La de los demás, tal cual.
+- La memoria, en KB como hrMemorySize, si HOST-RESOURCES-MIB no la da.
+- Para casar con los catálogos (aplica.py): otros_nombres() da los otros nombres del mismo modelo (FortiGate 200F,
+  FG-200F, FGT-200F: el modelo del catálogo puede llevar cualquiera, en su nombre o en su part number), y
+  textos_del_sistema(), el sistema operativo con su versión («FortiOS 7.2.5 build1517»).
+
+Las OIDs, comprobadas en las MIBs de cada fabricante: FORTINET-CORE-MIB (fnSysSerial), FORTINET-FORTIGATE-MIB
+(fgSysVersion, fgSysMemCapacity y los modelos de fgModel), FORTINET-FORTIWEB-MIB (fwSysVersion, fwSysMemCapacity y los
+modelos de fwModel) y PAN-COMMON-MIB (panSysSwVersion, panSysSerialNumber y panChassisType).
+"""
+import re
+from dataclasses import dataclass, field
+
+from .cliente import ErrorSNMP
+
+# ---------------------------------------------------------------------------------------------------- OIDs
+FN_SERIE = '1.3.6.1.4.1.12356.100.1.1.1.0'          # FORTINET-CORE-MIB::fnSysSerial (todos los Fortinet)
+FG_VERSION = '1.3.6.1.4.1.12356.101.4.1.1.0'        # FORTINET-FORTIGATE-MIB::fgSysVersion
+FG_MEMORIA = '1.3.6.1.4.1.12356.101.4.1.5.0'        # FORTINET-FORTIGATE-MIB::fgSysMemCapacity, en KB
+FWB_VERSION = '1.3.6.1.4.1.12356.107.2.1.2.0'       # FORTINET-FORTIWEB-MIB::fwSysVersion
+FWB_MEMORIA = '1.3.6.1.4.1.12356.107.2.1.8.0'       # FORTINET-FORTIWEB-MIB::fwSysMemCapacity, en MB
+PAN_VERSION = '1.3.6.1.4.1.25461.2.1.2.1.1.0'       # PAN-COMMON-MIB::panSysSwVersion
+PAN_SERIE = '1.3.6.1.4.1.25461.2.1.2.1.3.0'         # PAN-COMMON-MIB::panSysSerialNumber
+PAN_MODELO = '1.3.6.1.4.1.25461.2.1.2.2.1.0'        # PAN-COMMON-MIB::panChassisType
+
+
+def _tabla(texto):
+    """{número: modelo} de unas líneas «Línea: número código, número código...» (el modelo es «Línea código»)."""
+    salida = {}
+    for linea in texto.strip().splitlines():
+        nombre, _, pares = linea.partition(':')
+        for par in pares.split(','):
+            if par.strip():
+                numero, codigo = par.split()
+                salida[int(numero)] = f'{nombre.strip()} {codigo}'
+    return salida
+
+
+# FORTINET-FORTIGATE-MIB, fgModel: el sysObjectID de un FortiGate es 1.3.6.1.4.1.12356.101.1.<número>. Los nombres, los
+# del registro sin su prefijo (fgt200F: FortiGate 200F; fwf60F: FortiWiFi 60F; fgr60F: FortiGate Rugged 60F;
+# ffw1801F: FortiFirewall 1801F; fgvm01: FortiGate VM01), con -3G4G y -5G como los da su ENTITY-MIB
+MODELOS_FORTIGATE = _tabla('''
+    FortiGate: 30 VM64, 40 VM64XEN, 45 VM64AWS, 46 VM64FGCAWS, 47 VM64OPC, 60 VM64KVM, 61 VM64FGCKVM, 65 VM64GCP,
+    FortiGate: 66 ARM64KVM, 70 VM64HV, 441 40F, 442 41F, 443 40F-3G4G, 444 41F-3G4G, 450 50G, 451 50G-5G, 452 50GD,
+    FortiGate: 453 51G-5G, 459 51G, 460 50GP, 461 51GP, 463 50GS, 640 61E, 641 60E, 642 60EPOE, 644 60F, 645 61F,
+    FortiGate: 661 60EJ, 663 60EV, 701 70F, 702 71F, 841 80EPOE, 842 80E, 843 81E, 844 81EPOE, 845 80F, 846 81F,
+    FortiGate: 847 80FBP, 850 80FPOE, 851 81FPOE, 854 80FDSL, 900 900D, 940 90E, 941 91E, 942 90G, 943 91G, 1000 100F,
+    FortiGate: 1001 101F, 1005 140E, 1006 140EP, 1041 100E, 1042 100EF, 1043 101E, 1201 120G, 1202 121G, 2009 200E,
+    FortiGate: 2010 201E, 2011 200F, 2012 201F, 2013 200G, 2014 201G, 3006 300D, 3007 300E, 3008 301E, 4004 400D,
+    FortiGate: 4007 400E, 4008 401E, 4009 400EBP, 4010 400F, 4011 401F, 5004 500D, 5005 500E, 5006 501E, 6004 600D,
+    FortiGate: 6005 600E, 6006 601E, 6007 600F, 6008 601F, 8004 800D, 9001 900G, 9002 901G, 10005 1000D, 10006 1100E,
+    FortiGate: 10007 1101E, 10008 1000F, 10009 1001F, 12000 1200D, 15000 1500D, 15001 1500DT, 15002 1801F,
+    FortiGate: 15003 1800F, 18000 2200E, 18001 2201E, 20000 2000E, 25000 2500E, 26000 2600F, 26001 2601F, 30000 3000D,
+    FortiGate: 30001 3300E, 30002 3301E, 30003 3000F, 30004 3001F, 31000 3100D, 32000 3200D, 32010 3200F, 32011 3201F,
+    FortiGate: 34001 3400E, 34011 3401E, 35001 3500F, 35011 3501F, 36001 3600E, 36011 3601E, 37000 3700D, 37001 3700F,
+    FortiGate: 37011 3701F, 38001 3800D, 38002 4200F, 38101 3810D, 38150 3815D, 39001 4400F, 39601 3960E, 39801 3980E,
+    FortiGate: 42002 4201F, 44001 4401F, 48000 4800F, 48001 4801F, 50015 5001D, 50016 5001E, 50017 5001E1,
+    FortiGate: 60001 6000F, 70001 7000E, 71201 7000F, 80001 VMEV, 80002 VMXX, 80003 VMX, 80004 VM00, 80005 VM01,
+    FortiGate: 80006 VM02, 80007 VM04, 80008 VM08, 80009 VM16, 80010 VM32, 80011 VM1V, 80012 VM2V, 80013 VM4V,
+    FortiGate: 80014 VM8V, 80015 VM16V, 80016 VM32V, 80019 VMULV, 80020 VMUL, 80021 VMSL, 80022 VMSB, 80023 VMEL,
+    FortiGate: 80024 VMML, 80030 VMPG, 90007 ARM64AWS, 90008 ARM64XEN, 90019 VM64ALI, 90021 VM64RAXONDEMAND,
+    FortiGate: 90022 VM64IBM, 90025 ARM64OCI, 90026 ARM64GCP, 90027 ARM64AZURE, 90081 VM64AZURE,
+    FortiWiFi: 445 40F, 446 41F, 447 40F-3G4G, 448 41F-3G4G, 454 50G-5G, 455 50G, 456 51G, 457 50GD, 458 51G-5G,
+    FortiWiFi: 462 50GS, 626 60D, 639 60E, 646 60F, 647 61F, 649 61E, 662 60EJ, 664 60EV, 826 80FS, 827 81FS, 848 80F,
+    FortiWiFi: 849 81F, 852 81FD, 853 81FP, 944 90G, 945 91G,
+    FortiGate Rugged: 643 60F, 648 60F-3G4G, 704 70FB, 705 70FM,
+    FortiFirewall: 15004 1801F, 26002 2600F, 30005 3001F, 35012 3501F, 38006 4200F, 39007 4400F, 39804 3980E,
+    FortiFirewall: 44002 4401F, 48003 4801F, 80000 VMEV, 80025 VMBB, 90070 VM64, 90071 VM64KVM,
+''')
+
+# FORTINET-FORTIWEB-MIB, fwModel: el sysObjectID de un FortiWeb es 1.3.6.1.4.1.12356.107.1.<número>
+MODELOS_FORTIWEB = _tabla('''
+    FortiWeb: 1004 100D, 1005 100E, 4002 400B, 4003 400C, 4004 400D, 4005 400E, 6004 600D, 6005 600E, 10002 1000B,
+    FortiWeb: 10003 1000C, 10004 1000D, 10005 2000E, 10006 1000E, 30003 3000C, 30004 3000CFSX, 30005 3000D,
+    FortiWeb: 30006 3000DFSX, 30007 3000E, 30008 3010E, 40003 4000C, 40004 4000D, 40005 4000E, 50001 VM,
+    FortiWeb: 50002 XENOPEN, 50003 XENSERVER, 50004 XENAWS, 50005 HYPERV, 50006 KVM, 50007 AZURE, 50008 VMPAYG,
+    FortiWeb: 50009 KVMPAYG, 50010 GCP, 50011 VBOX, 50012 DOCKER, 50013 OCI, 50014 ALI, 50015 AZRCLD, 50016 AZROND,
+    FortiWeb: 50017 XENAWSOND, 50018 AWSCLD,
+''')
+
+
+# ---------------------------------------------------------------------------------------------------- familias
+@dataclass
+class Familia:
+    nombre: str                     # la línea de producto (FortiGate) o el fabricante (Fortinet)
+    fabricante: str                 # el que se pone si no lo dice nadie (y el que decide los nombres del modelo)
+    objetos: tuple                  # su sysObjectID es uno de estos o va debajo
+    serie: str = ''                 # las OIDs escalares (con su .0) que se le leen si hace falta
+    version: str = ''
+    memoria: str = ''
+    kb_por: int = 1                 # la memoria leída por esto es la memoria en KB (1024 si la da en MB)
+    modelo: str = ''                # una OID con el modelo, en texto
+    sistema: str = ''               # el nombre del sistema operativo, para casar «FortiOS 7.2.5» con el catálogo
+    registro: str = ''              # el sysObjectID de cada modelo: registro + su número en `modelos`
+    modelos: dict = field(default_factory=dict)
+    modelo_en_la_version: bool = False      # la versión empieza por el modelo («FortiWeb-400E 7.0.2,build0067»)
+
+    def es_suya(self, objeto):
+        return any(objeto == o or objeto.startswith(f'{o}.') for o in self.objetos)
+
+
+FORTINET, PALO_ALTO = 'Fortinet', 'Palo Alto Networks'
+FAMILIAS = (
+    # .101: FORTINET-FORTIGATE-MIB; .15: el de algunos FortiGate con un FortiOS de hace años (fnBridge)
+    Familia('FortiGate', FORTINET, ('1.3.6.1.4.1.12356.101', '1.3.6.1.4.1.12356.15'), serie=FN_SERIE,
+            version=FG_VERSION, memoria=FG_MEMORIA, sistema='FortiOS', registro='1.3.6.1.4.1.12356.101.1.',
+            modelos=MODELOS_FORTIGATE),
+    Familia('FortiWeb', FORTINET, ('1.3.6.1.4.1.12356.107',), serie=FN_SERIE, version=FWB_VERSION, memoria=FWB_MEMORIA,
+            kb_por=1024, sistema='FortiWeb', registro='1.3.6.1.4.1.12356.107.1.', modelos=MODELOS_FORTIWEB,
+            modelo_en_la_version=True),
+    # los demás Fortinet (FortiSwitch, FortiAnalyzer...): solo el nº de serie, que es de FORTINET-CORE-MIB
+    Familia('Fortinet', FORTINET, ('1.3.6.1.4.1.12356',), serie=FN_SERIE),
+    Familia('Palo Alto', PALO_ALTO, ('1.3.6.1.4.1.25461',), serie=PAN_SERIE, version=PAN_VERSION, modelo=PAN_MODELO,
+            sistema='PAN-OS'),
+)
+
+
+def familia_de(objeto):
+    """La Familia de un sysObjectID (None si no es de ninguna)."""
+    objeto = (objeto or '').strip().lstrip('.')
+    return next((f for f in FAMILIAS if f.es_suya(objeto)), None)
+
+
+# ---------------------------------------------------------------------------------------------------- textos
+def _texto(valor):
+    if valor is None:
+        return ''
+    if isinstance(valor, bytes):
+        valor = valor.replace(b'\x00', b'').decode('utf-8', errors='replace')
+    return ' '.join(str(valor).split())
+
+
+# «v7.2.5,build1517,230606 (GA.F)», «FortiGate-60F v7.4.13,build2933,...», «FortiWeb-400E 7.0.2,build0067,...»
+VERSION_FORTINET = re.compile(r'(?:^|[\s-])v?(\d+(?:\.\d+)+)\s*,\s*build\s*(\d+)', re.IGNORECASE)
+
+
+def limpia_version(texto, familia=None):
+    """La versión de un Fortinet sin la «v», la fecha ni la rama: «v7.2.5,build1517,230606 (GA.F)» → «7.2.5
+    build1517». La de otro fabricante, o una que no tiene esa forma, tal cual (sin espacios de más)."""
+    texto = _texto(texto)
+    if familia is not None and familia.fabricante != FORTINET:
+        return texto
+    encaja = VERSION_FORTINET.search(texto)
+    return f'{encaja[1]} build{encaja[2]}' if encaja else texto
+
+
+# las líneas de producto de Fortinet: por su nombre y por el código de sus modelos (FGT_60F, FG-200F, FWF_60D...)
+LINEAS = {'fortigaterugged': 'FortiGate Rugged', 'fortigate': 'FortiGate', 'fortiwifi': 'FortiWiFi',
+          'fortiweb': 'FortiWeb', 'fortifirewall': 'FortiFirewall',
+          'fgt': 'FortiGate', 'fg': 'FortiGate', 'fgr': 'FortiGate Rugged', 'fwf': 'FortiWiFi', 'ffw': 'FortiFirewall',
+          'fwb': 'FortiWeb'}
+CODIGOS = {'FortiGate': ('FG', 'FGT'), 'FortiGate Rugged': ('FGR',), 'FortiWiFi': ('FWF',),
+           'FortiFirewall': ('FFW',), 'FortiWeb': ('FWB',)}
+MODELO_FORTINET = re.compile(r'^(forti\s*gate\s*rugged|forti\s*gate|forti\s*wifi|forti\s*web|forti\s*firewall|'
+                             r'fgt|fgr|fwf|ffw|fwb|fg)[\s_-]*([0-9a-z][0-9a-z_-]*)$', re.IGNORECASE)
+# el código de un modelo de verdad, para lo que se escribe a mano en el equipo (sysDescr): unas cifras y unas letras,
+# con alguna cifra más y los añadidos de Fortinet («200F», «60EPOE», «5001E1», «60F-3G4G», «50G-5G»), o una máquina
+# virtual en mayúsculas («VM64», «VM64-KVM», «ARM64KVM»). No lo son un nombre («Madrid-01», «DMZ-1», «VMware»), «01»
+# ni un nº de serie («100FTK19000001», «60D4614037969»)
+CODIGO_DE_MODELO = re.compile(r'^(?:(?i:\d{2,4}[a-z]{1,4}\d?(?:-(?:3g4g|5g|poe|dsl|lte|bp))*)|'
+                              r'(?:VM|ARM64)[0-9A-Z]*(?:-[0-9A-Z]+)?)$')
+# el principio del nº de serie: la línea y el modelo, con H por cientos y K por miles (FGT5HD: 500D; FG5H1E: 501E;
+# FG1K5D: 1500D), o una máquina virtual (FGVM…: FortiGate VM; lo que sigue es su licencia, no un modelo)
+SERIE_FORTINET = re.compile(r'^(FGT|FGR|FG|FR|FWF|FFW|FWB|FV)(\dH\d?|\dK\d|\d{1,4})([A-Z])')
+SERIE_VM = re.compile(r'^(FG|FV)VM')
+SERIES = {'FGT': 'FortiGate', 'FG': 'FortiGate', 'FGR': 'FortiGate Rugged', 'FR': 'FortiGate Rugged',
+          'FWF': 'FortiWiFi', 'FFW': 'FortiFirewall', 'FWB': 'FortiWeb', 'FV': 'FortiWeb'}
+
+
+def linea_y_codigo(texto):
+    """(línea, código) del modelo de un Fortinet escrito de cualquiera de sus formas: «FortiGate-200F», «FortiGate
+    200F», «FGT_200F», «FG-200F», «FortiGateRugged-60F-3G4G»... None si no lo es. El código lleva alguna cifra o es
+    de una máquina virtual (VM...): «FortiGate firewall» no es un modelo."""
+    encaja = MODELO_FORTINET.match(_texto(texto))
+    if not encaja:
+        return None
+    linea = LINEAS[re.sub(r'\s+', '', encaja[1]).lower()]
+    codigo = encaja[2].replace('_', '-')
+    if not (re.search(r'\d', codigo) or codigo.lower().startswith('vm')):
+        return None
+    return linea, codigo
+
+
+def modelo_fortinet(texto):
+    """«FortiGate 200F» de cualquiera de sus formas (linea_y_codigo); '' si no es un modelo de Fortinet."""
+    partes = linea_y_codigo(texto)
+    return f'{partes[0]} {partes[1]}' if partes else ''
+
+
+def modelo_de_la_serie(serie):
+    """El modelo por el principio del nº de serie de un Fortinet: «FG200FTK…» → «FortiGate 200F», «FGT5HD…» →
+    «FortiGate 500D», «FG1K5D…» → «FortiGate 1500D», «FGVM02…» → «FortiGate VM». '' si no se sabe."""
+    serie = _texto(serie).upper()
+    virtual = SERIE_VM.match(serie)
+    if virtual:
+        return f'{SERIES[virtual[1]]} VM'
+    encaja = SERIE_FORTINET.match(serie)
+    if not encaja:
+        return ''
+    numero = encaja[2]
+    if 'H' in numero:
+        cientos, _, resto = numero.partition('H')
+        numero = str(int(cientos) * 100 + int(resto or 0))
+    elif 'K' in numero:
+        miles, _, cientos = numero.partition('K')
+        numero = str(int(miles) * 1000 + int(cientos) * 100)
+    return f'{SERIES[encaja[1]]} {numero}{encaja[3]}'
+
+
+def _modelo(familia, sistema, leido):
+    """El modelo de un equipo que no lo da por ENTITY-MIB: el primero que lo diga (ver arriba). '' si nadie."""
+    if familia.modelo and _texto(leido.get(familia.modelo)):
+        return _texto(leido.get(familia.modelo))
+    objeto = sistema.objeto.strip().lstrip('.')
+    if familia.registro and objeto.startswith(familia.registro):
+        numero = objeto[len(familia.registro):]
+        if numero.isdigit() and int(numero) in familia.modelos:
+            return familia.modelos[int(numero)]
+    if familia.fabricante != FORTINET:
+        return ''
+    if familia.modelo_en_la_version:
+        primero = _texto(leido.get(familia.version)).split(' ', 1)[0]
+        if modelo_fortinet(primero):
+            return modelo_fortinet(primero)
+    # la descripción, solo si es un modelo (si no, sería el nombre o el nº de serie que se le ha escrito al equipo)
+    descrito = linea_y_codigo(sistema.descripcion)
+    if descrito and CODIGO_DE_MODELO.match(descrito[1]):
+        return f'{descrito[0]} {descrito[1]}'
+    return modelo_de_la_serie(sistema.num_serie)
+
+
+# ---------------------------------------------------------------------------------------------------- la lectura
+def pedidos(familia, sistema):
+    """Las OIDs que hacen falta para lo que está vacío (ninguna si no falta nada)."""
+    oids = []
+    if not sistema.num_serie:
+        oids.append(familia.serie)
+    if not sistema.version or (not sistema.modelo and familia.modelo_en_la_version):
+        oids.append(familia.version)
+    if not sistema.memoria_kb:
+        oids.append(familia.memoria)
+    if not sistema.modelo:
+        oids.append(familia.modelo)
+    return list(dict.fromkeys(o for o in oids if o))
+
+
+async def completa(fuente, sistema, avisos):
+    """Lo que las MIBs estándar han dejado vacío en `sistema` (lectura.Sistema), con lo propio de su fabricante: una
+    consulta GET más como mucho, y ninguna si no es de una FAMILIA o no le falta nada. Los fallos, a `avisos`."""
+    familia = familia_de(sistema.objeto)
+    if familia is None:
+        return
+    leido = {}
+    oids = pedidos(familia, sistema)
+    if oids:
+        try:
+            leido = await fuente.get(*oids)
+        except ErrorSNMP as e:
+            avisos.append(f'No se han podido leer los datos propios de {familia.nombre} (nº de serie, versión, modelo '
+                          f'y memoria): {e}.')
+    if not sistema.num_serie and familia.serie:
+        sistema.num_serie = _texto(leido.get(familia.serie))
+    if not sistema.version and familia.version:
+        sistema.version = limpia_version(leido.get(familia.version), familia)
+    memoria = leido.get(familia.memoria) if familia.memoria else None
+    if not sistema.memoria_kb and isinstance(memoria, int) and memoria > 0:
+        sistema.memoria_kb = memoria * familia.kb_por
+    if not sistema.modelo:
+        sistema.modelo = _modelo(familia, sistema, leido)
+    sistema.fabricante = sistema.fabricante or familia.fabricante
+
+
+# ---------------------------------------------------------------------------------------------------- los catálogos
+def otros_nombres(sistema):
+    """Los otros nombres del modelo leído, para casarlo con el catálogo (aplica.modelo_de): de un Fortinet, «FortiGate
+    200F», «FG-200F» y «FGT-200F» para cualquiera de ellos o «FGT_200F». [] si no es de una FAMILIA de Fortinet."""
+    familia = familia_de(sistema.objeto)
+    if familia is None or familia.fabricante != FORTINET:
+        return []
+    partes = linea_y_codigo(sistema.modelo)
+    if partes is None:
+        return []
+    linea, codigo = partes
+    return [f'{linea} {codigo}', *(f'{c}-{codigo}' for c in CODIGOS[linea])]
+
+
+def textos_del_sistema(sistema):
+    """El sistema operativo con su versión, para casarlo con el catálogo (aplica.sistema_de): «FortiOS 7.2.5 build1517»,
+    «PAN-OS 10.2.4». [] si no es de una FAMILIA con sistema o no se sabe su versión."""
+    familia = familia_de(sistema.objeto)
+    version = limpia_version(sistema.version, familia) if familia is not None else ''
+    if familia is None or not familia.sistema or not version:
+        return []
+    return [f'{familia.sistema} {version}']

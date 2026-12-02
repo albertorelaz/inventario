@@ -114,6 +114,17 @@ class Probar(PruebaWeb):
         r, _ = self.prueba({'maquina': self.d.vm.pk}, side_effect=OSError(101, 'Network is unreachable'))
         self.assertIn('no se llega desde el servidor (Network is unreachable)', r.context['resultado'].error)
 
+    def test_un_fortigate_sin_entity_mib(self):
+        """Su modelo, nº de serie, versión y memoria, de las MIBs de Fortinet (escaner/snmp/fabricantes.py)."""
+        from escaner.snmp.tests_fabricantes_snmp import fortigate
+        r, _ = self.prueba({'maquina': self.d.vm.pk}, fuente=fortigate())
+        resultado = r.context['resultado']
+        self.assertEqual((resultado.fabricante, resultado.modelo, resultado.num_serie, resultado.version,
+                          resultado.memoria_mb), ('Fortinet', 'FortiGate 200F', 'FG200FTK00000001', '7.2.5 build1517',
+                                                  7812))
+        for texto in ('FortiGate 200F', 'FG200FTK00000001', '7.2.5 build1517', '7812 MB'):
+            self.assertContains(r, texto)
+
     def test_un_equipo_sin_nada(self):
         """Uno que responde sin ENTITY-MIB ni interfaces: lo que haya."""
         r, _ = self.prueba({'maquina': self.d.esxi.pk}, fuente=FuenteFija({lectura.SYS_NAME: b'impresora'}))
