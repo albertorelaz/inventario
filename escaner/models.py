@@ -8,9 +8,9 @@ Tablas del escáner de IPs:
 - ConflictoRevisado: conflictos de IP ya mirados (no vuelven a salir salvo que aparezca otra MAC).
 - IPEnConflicto: IPs que el escáner ha puesto en "Conflicto de IP" y el estado al que deben volver.
 - EstadoSegmento: cómo le va al escáner en cada segmento (control de calidad y desde cuándo hay cobertura).
-- LecturaSNMP: cómo le va a la lectura SNMP periódica con cada equipo (escaner/snmp/ronda.py): su última lectura, la
-  última buena, su error y cuánto se leyó. Es interna: no se importa ni va en el Excel de todo el inventario, y la de
-  una máquina que deja de leerse se borra al acabar la ronda siguiente.
+- LecturaSNMP: cómo le va a la lectura periódica con cada equipo (escaner/snmp/ronda.py), por SNMP o por la API de un
+  cortafuegos: su última lectura, la última buena, su error y cuánto se leyó. Es interna: no se importa ni va en el
+  Excel de todo el inventario, y la de una máquina que deja de leerse se borra al acabar la ronda siguiente.
 Las IPs van como texto (inet) y no como referencia: el histórico se conserva aunque se borre la IP.
 """
 from django.db import models
@@ -137,9 +137,14 @@ class EstadoSegmento(models.Model):
         return str(self.segmento)
 
 
+class MetodoLectura(models.TextChoices):
+    SNMP = 'snmp', 'SNMP'
+    API = 'api', 'API'
+
+
 class LecturaSNMP(models.Model):
-    """El estado de la lectura SNMP periódica de un equipo (escaner/snmp/ronda.py). Sin historial: cambia en cada
-    ronda. Los números son lo leído en la última lectura buena."""
+    """El estado de la lectura periódica de un equipo (escaner/snmp/ronda.py), por SNMP o por la API de un cortafuegos
+    (metodo). Sin historial: cambia en cada ronda. Los números son lo leído en la última lectura buena."""
     maquina = models.OneToOneField('maquinas.Maquina', models.CASCADE, related_name='lectura_snmp',
                                    verbose_name='equipo')
     perfil = models.ForeignKey('descubrimiento.PerfilAcceso', models.SET_NULL, null=True, blank=True,
@@ -153,6 +158,8 @@ class LecturaSNMP(models.Model):
     vecinos = models.PositiveIntegerField('vecinos', default=0)
     arp = models.PositiveIntegerField('ARP', default=0)
     software = models.PositiveIntegerField('software', default=0)
+    metodo = models.CharField('cómo', max_length=4, choices=MetodoLectura.choices, default=MetodoLectura.SNMP,
+                              help_text='Por SNMP o por la API del cortafuegos (la del tipo de su perfil).')
 
     NO_SE_IMPORTA = True        # la rellena la lectura SNMP: no va en el Excel de todo el inventario
 

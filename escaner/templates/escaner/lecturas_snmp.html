@@ -3,8 +3,8 @@
 
 {% block subtitulo %}
   <div class="text-secondary mt-1">
-    Cómo va la lectura SNMP de cada equipo con perfil de acceso: cada «Minutos entre consultas SNMP» de los Ajustes.
-    La aplicación solo lee los equipos: nunca escribe en ellos.
+    Cómo va la lectura SNMP de cada equipo con perfil de acceso (y la de los cortafuegos por su API): cada «Minutos
+    entre consultas SNMP» de los Ajustes. La aplicación solo lee los equipos: nunca escribe en ellos.
   </div>
 {% endblock %}
 
@@ -14,7 +14,7 @@
 {% include 'escaner/inc/descargas_aviso.html' %}
 <div class="card">
   <div class="card-header">
-    <h3 class="card-title">Equipos que se leen por SNMP ({{ n }}){% if perfil %} con el perfil <a href="{{ perfil.get_absolute_url }}">{{ perfil }}</a>{% endif %}</h3>
+    <h3 class="card-title">Equipos que se leen por SNMP o por API ({{ n }}){% if perfil %} con el perfil <a href="{{ perfil.get_absolute_url }}">{{ perfil }}</a>{% endif %}</h3>
   </div>
   <div class="card-body py-2 border-bottom">
     <div class="btn-list">
@@ -27,7 +27,7 @@
     <table class="table table-vcenter card-table">
       <thead>
         <tr>
-          <th>Equipo</th><th>Perfil de acceso</th><th>Última lectura</th><th>Última buena</th><th>Error</th>
+          <th>Equipo</th><th>Perfil de acceso</th><th>Cómo</th><th>Última lectura</th><th>Última buena</th><th>Error</th>
           <th class="text-end">Segundos</th><th class="text-end">Puertos</th><th class="text-end">MACs</th>
           <th class="text-end">Vecinos</th><th class="text-end">ARP</th><th class="text-end">Software</th>
         </tr>
@@ -37,6 +37,7 @@
           <tr>
             <td><a href="{{ l.maquina.get_absolute_url }}">{{ l.maquina }}</a></td>
             <td>{% if l.perfil %}<a href="{{ l.perfil.get_absolute_url }}">{{ l.perfil }}</a>{% else %}—{% endif %}</td>
+            <td class="small">{{ l.get_metodo_display }}</td>
             <td class="small" title="{{ l.ultima|date:'d/m/Y H:i' }}">{{ l.ultima|hace }}</td>
             <td class="small">{% if l.ultima_buena %}<span title="{{ l.ultima_buena|date:'d/m/Y H:i' }}">{{ l.ultima_buena|hace }}</span>{% else %}<span class="text-secondary">nunca</span>{% endif %}</td>
             <td class="small">{% if l.error %}<span class="text-danger">{{ l.error }}</span>{% else %}<span class="badge bg-green-lt">Bien</span>{% endif %}</td>
@@ -48,7 +49,7 @@
             <td class="text-end">{{ l.software }}</td>
           </tr>
         {% empty %}
-          <tr><td colspan="11" class="text-secondary">{% if con_error %}Ningún equipo da error.{% else %}Todavía no se ha leído ningún equipo. Se leen los que tienen un perfil de acceso de SNMP, sin «Excluir del descubrimiento» y no retirados.{% endif %}</td></tr>
+          <tr><td colspan="12" class="text-secondary">{% if con_error %}Ningún equipo da error.{% else %}Todavía no se ha leído ningún equipo. Se leen los que tienen un perfil de acceso de SNMP o de la API de un cortafuegos, sin «Excluir del descubrimiento» y no retirados.{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>

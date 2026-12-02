@@ -15,6 +15,10 @@ Lo leído por SNMP de un equipo (lectura.Lectura), al inventario. aplica_lectura
 A los vecinos y a la tabla de MACs se les pasan las interfaces leídas: lo leído lleva el ifIndex y el puerto guarda su
 nombre. No va dentro de un pghistory.context: cada paso firma lo suyo («SNMP», con su motivo).
 
+Lo leído por la API de un cortafuegos (escaner/api_panos.py) llega como una Lectura más (sin tabla de MACs, vecinos ni
+software) y se guarda igual, con su Origen (API): firmado «API», con «Leído por la API en «…»», y su tabla ARP con la
+fuente «API: tabla ARP». Un cortafuegos siempre cuenta como equipo de red (de_red=True).
+
 En las demás máquinas (los servidores) no se apuntan puertos, MACs ni vecinos: solo su software instalado, el que casa
 con el catálogo (snmp/software.py, como propuesta: nunca crea software en el catálogo).
 
@@ -36,6 +40,19 @@ from nucleo.campos import normaliza_mac
 FUENTE_ARP = 'snmp_arp'                 # descubrimiento.models.FuenteDescubierto
 AUTOR = 'SNMP'                          # así firma en el historial los datos [auto] de la máquina
 REPETIR_AVISO = timedelta(days=7)       # como el escáner (escaner/motor.py)
+
+
+@dataclass(frozen=True)
+class Origen:
+    """De dónde sale lo leído: quién firma en el historial, cómo se dice en su motivo («Leído por SNMP en «…»») y la
+    fuente (descubrimiento.models.FuenteDescubierto) de lo que su tabla ARP manda a la cola."""
+    autor: str
+    por: str
+    fuente_arp: str
+
+
+SNMP = Origen(AUTOR, 'por SNMP', FUENTE_ARP)
+API = Origen('API', 'por la API', 'api_arp')
 
 
 @dataclass
@@ -108,24 +125,25 @@ def es_para_apuntar(maquina):
     return es_de_red(maquina) or maquina.puertos_red.exists()
 
 
-def aplica_lectura(maquina, lectura, ahora=None, catalogo=None, catalogos=None):
+def aplica_lectura(maquina, lectura, ahora=None, catalogo=None, catalogos=None, origen=SNMP, de_red=None):
     """Lo leído de un equipo, al inventario (ver arriba). Devuelve un Resumen. catalogo: el del software, ya
     preparado (software.preparado) para leer muchas máquinas con una sola consulta; sin él, se lee si hace falta.
-    catalogos: los de fabricantes y sistemas operativos (Catalogos), uno para toda la ronda."""
+    catalogos: los de fabricantes y sistemas operativos (Catalogos), uno para toda la ronda. origen: SNMP o API.
+    de_red: si es un equipo de red (None: es_para_apuntar)."""
     from conexiones import snmp
 
     from ..cola import a_la_cola
     ahora = ahora or timezone.now()
     resumen = Resumen()
-    de_red = es_para_apuntar(maquina)
-    resumen.datos = aplica_sistema(maquina, lectura.sistema, ahora, de_red=de_red, catalogos=catalogos)
+    de_red = es_para_apuntar(maquina) if de_red is None else de_red
+    resumen.datos = aplica_sistema(maquina, lectura.sistema, ahora, de_red=de_red, catalogos=catalogos, origen=origen)
     if not de_red:
         if lectura.software:
             from .software import apunta
             resumen.software = apunta(maquina, lectura.software, ahora, catalogo)
         return resumen
     resumen.de_red = True
-    puertos = snmp.aplica_interfaces(maquina, lectura.interfaces, ahora)
+    puertos = snmp.aplica_interfaces(maquina, lectura.interfaces, ahora, autor=origen.autor, por=origen.por)
     vecinos = snmp.aplica_vecinos(maquina, lectura.vecinos, ahora, interfaces=lectura.interfaces)
     macs = snmp.aplica_tabla_macs(maquina, lectura.macs, ahora, interfaces=lectura.interfaces)
     desconocidos = snmp.desconocidos(maquina, ahora)
@@ -136,7 +154,7 @@ def aplica_lectura(maquina, lectura, ahora=None, catalogo=None, catalogos=None):
     resumen.enlaces_nuevos, resumen.enlaces_cambiados = vecinos.creados, vecinos.cambiados
     resumen.cola_nuevos, resumen.cola_al_dia, resumen.no_apuntados = nuevos, al_dia, no_apuntados
     resumen.avisos = vecinos.avisos + desconocidos.avisos
-    arp = aplica_arp(maquina, lectura.arp, ahora, propias=[d.ip for d in lectura.direcciones])
+    arp = aplica_arp(maquina, lectura.arp, ahora, propias=[d.ip for d in lectura.direcciones], fuente=origen.fuente_arp)
     resumen.cola_nuevos += arp.cola_nuevos
     resumen.cola_al_dia += arp.cola_al_dia
     resumen.ips_nuevas = len(arp.ips)
@@ -227,16 +245,16 @@ def datos_de_la_maquina(maquina, sistema, de_red, catalogos=None):
     return {campo: valor for campo, valor in datos.items() if getattr(maquina, campo) != valor}
 
 
-def aplica_sistema(maquina, sistema, ahora=None, de_red=False, catalogos=None):
+def aplica_sistema(maquina, sistema, ahora=None, de_red=False, catalogos=None, origen=SNMP):
     """Los datos [auto] de la máquina, con lo leído de su sistema: se pisan cuando lo leído no está vacío y es
-    distinto, con su historial («SNMP», «Leído por SNMP en «equipo»») solo si algo cambia. Devuelve los nombres de lo
-    que ha cambiado."""
+    distinto, con su historial («SNMP», «Leído por SNMP en «equipo»»; por la API, «API», «Leído por la API en
+    «equipo»») solo si algo cambia. Devuelve los nombres de lo que ha cambiado."""
     from maquinas.models import Maquina
     cambios = datos_de_la_maquina(maquina, sistema, de_red, catalogos)
     if not cambios:
         return []
     ahora = ahora or timezone.now()
-    with pghistory.context(usuario=AUTOR, motivo=f'Leído por SNMP en «{maquina}»'[:500]):
+    with pghistory.context(usuario=origen.autor, motivo=f'Leído {origen.por} en «{maquina}»'[:500]):
         Maquina.objects.filter(pk=maquina.pk).update(**cambios, modificado=ahora)
     for campo, valor in cambios.items():
         setattr(maquina, campo, valor)
@@ -298,14 +316,15 @@ def _texto_aviso(router, ip, mac, dueno, ip_nueva):
                  f'registrada. Dada de alta en {donde}.')
 
 
-def aplica_arp(router, entradas, ahora=None, propias=()):
+def aplica_arp(router, entradas, ahora=None, propias=(), fuente=FUENTE_ARP):
     """
-    La tabla ARP de un equipo (lectura.EntradaArp: ip, mac), a la cola de equipos descubiertos, en la tabla global:
+    La tabla ARP de un equipo (lectura.EntradaArp: ip, mac), a la cola de equipos descubiertos, en la tabla global
+    (fuente: «SNMP: tabla ARP» o, la de la API de un cortafuegos, «API: tabla ARP»):
     - Las entradas cuya MAC es de una máquina y cuya IP ya está registrada se saltan de una vez, con dos consultas (la
       mayoría, en un router que lleva tiempo leyéndose). También, con cuatro más, las de la MAC de una máquina con una
       IP que no se da de alta (un rango DHCP...: _no_se_dan_de_alta), las direcciones del propio equipo (propias) y las
       que no identifican a un equipo (MACs aleatorias, de multidifusión...).
-    - Las demás pasan por descubrimiento.apuntar.apunta (fuente «SNMP: tabla ARP», visto por el router): la IP que no
+    - Las demás pasan por descubrimiento.apuntar.apunta (con su fuente, visto por el router): la IP que no
       estaba registrada se da de alta como lo hace el escáner y lleva el mismo aviso que daría el escáner,
       con el router en el texto: B si la MAC no es de nadie, enlazado a su fila; A si es de una máquina (sin fila: ya
       está en el inventario). No se repite en 7 días.
@@ -336,7 +355,7 @@ def aplica_arp(router, entradas, ahora=None, propias=()):
         else:
             resto.append((ip, mac, e))
     if resto:
-        _a_la_cola(router, resto, duenos, registradas, ahora, r)
+        _a_la_cola(router, resto, duenos, registradas, ahora, r, fuente)
     return r
 
 
@@ -371,7 +390,7 @@ def _no_se_dan_de_alta(pares):
     return salida
 
 
-def _a_la_cola(router, resto, duenos, registradas, ahora, r):
+def _a_la_cola(router, resto, duenos, registradas, ahora, r, fuente):
     from descubrimiento.apuntar import apunta
     from descubrimiento.models import EquipoDescubierto, EstadoDescubierto
 
@@ -407,7 +426,7 @@ def _a_la_cola(router, resto, duenos, registradas, ahora, r):
                 continue
         try:
             with transaction.atomic(), _firmado():
-                apunte = apunta(fuente=FUENTE_ARP, ip=str(ip), mac=mac, visto_por=router, ahora=ahora)
+                apunte = apunta(fuente=fuente, ip=str(ip), mac=mac, visto_por=router, ahora=ahora)
         except Exception as error:  # noqa: BLE001  una que falla no para a las demás
             r.no_apuntados.append((e, f'No se ha podido apuntar: {error}'))
             continue
@@ -424,7 +443,7 @@ def _a_la_cola(router, resto, duenos, registradas, ahora, r):
     if al_dia:
         # como el escáner: lo que no cuenta como cambio en el historial, sin save() fila a fila
         r.cola_al_dia += EquipoDescubierto.objects.filter(pk__in=al_dia, ultima_vez__lte=ahora).update(
-            ultima_vez=ahora, fuente=FUENTE_ARP, visto_por=router)
+            ultima_vez=ahora, fuente=fuente, visto_por=router)
     if not nuevas:
         return
     previos = {(t, str(i), normaliza_mac(m) if m else None) for t, i, m in Aviso.objects.filter(

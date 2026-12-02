@@ -42,7 +42,7 @@ AYUDA_CONFLICTOS = {'clave': 'conflictos', 'titulo': 'Conflictos de IP', 'planti
 AYUDA_CAMBIOS = {'clave': 'cambios', 'titulo': 'Cambios del escáner', 'plantilla': 'escaner/inc/leyenda_cambios.html'}
 LECTURAS_EN_LA_PAGINA = 1000
 LECTURAS = ['Equipo', 'Perfil de acceso', 'Última lectura', 'Última buena', 'Error', 'Segundos', 'Puertos', 'MACs',
-            'Vecinos', 'ARP', 'Software']
+            'Vecinos', 'ARP', 'Software', 'Cómo']
 
 
 def _volver(request, defecto):
@@ -177,7 +177,8 @@ def lecturas_snmp(request):
 @permission_required('descubrimiento.view_perfilacceso', raise_exception=True)
 def lecturas_snmp_exportar(request):
     filas = ([str(lec.maquina), str(lec.perfil or ''), lec.ultima, lec.ultima_buena, lec.error, lec.segundos,
-              lec.puertos, lec.macs, lec.vecinos, lec.arp, lec.software] for lec in _lecturas(request).iterator())
+              lec.puertos, lec.macs, lec.vecinos, lec.arp, lec.software, lec.get_metodo_display()]
+             for lec in _lecturas(request).iterator())
     return descargas.descarga('lecturas SNMP', LECTURAS, filas, request.GET.get('formato', 'xlsx'))
 
 
