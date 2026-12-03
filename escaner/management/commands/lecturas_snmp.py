@@ -4,9 +4,11 @@ de COMPOSE_PROFILES, como el descubrimiento). Lanza manage.py lee_snmp (escaner/
 consultas SNMP» de Ajustes (60 si no se cambia), en punto (con 15: :00, :15, :30, :45) y con los minutos leídos de
 nuevo cada vez, con las mismas tareas periódicas que el descubrimiento (escaner/periodicas.py): cada lectura en su
 propio proceso, una sola a la vez (si una aún no ha acabado, la siguiente espera; lee_snmp, además, toma el candado
-ronda.CANDADO, así que tampoco se cruza con una lanzada a mano) y, si falla, se dice («La pasada de snmp ha fallado
-(código 1)», con lo que ha fallado de cada equipo justo encima, en la salida de lee_snmp) y la siguiente va a su hora.
-Todo sale por la salida estándar (docker compose logs lecturas).
+ronda.CANDADO, así que tampoco se cruza con una lanzada a mano) y, si falla la propia ronda (sin base, un error de la
+aplicación), se dice («La pasada de snmp ha fallado (código 1)», con la traza justo encima) y la siguiente va a su
+hora. Los equipos que no se han podido leer no hacen fallar la pasada: lee_snmp dice cada uno con su error (o su
+aviso, si es de la configuración) y deja su estado en la página «Lecturas SNMP». Todo sale por la salida estándar
+(docker compose logs lecturas).
 
 Va aparte del descubrimiento porque lee las credenciales de los perfiles de acceso, cifradas con la clave del
 servidor (INVENTARIO_CLAVE_CIFRADO), y ese contenedor (root, con la red del servidor y NET_RAW) no la lleva. Este sí,

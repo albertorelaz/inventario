@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from pyasn1.error import PyAsn1Error
 from pysnmp.error import PySnmpError
+from pysnmp.proto import errind
 
 # protocolos de SNMP v3, por el nombre con el que se eligen
 AUTH = ('MD5', 'SHA', 'SHA224', 'SHA256', 'SHA384', 'SHA512')
@@ -21,15 +22,21 @@ class ErrorSNMP(Exception):
     """El equipo no responde, rechaza las credenciales o devuelve un error."""
 
 
-# los errores de pysnmp, en cristiano
+# los errores de pysnmp, en cristiano: por el texto de cada uno, el de sus propios objetos (pysnmp.proto.errind), que
+# es lo que llega (los informes del equipo, como usmStatsDecryptionErrors, también llegan así)
 ERRORES = {
-    'No SNMP response received before timeout': 'no responde: ¿la IP, el puerto, la comunidad o un firewall?',
-    'Wrong SNMP PDU digest': 'la clave de autenticación no es esa',
-    'Unknown USM user': 'el equipo no conoce ese usuario',
-    'Unsupported SNMP security level': 'el equipo no admite ese nivel de seguridad (autenticación y cifrado)',
-    'Decryption error': 'la clave de cifrado no es esa',
-    'Ciphering services not available': 'falta la librería de cifrado (cryptography)',
+    str(errind.requestTimedOut): 'no responde: ¿la IP, el puerto, la comunidad o un firewall?',
+    str(errind.wrongDigest): 'la clave de autenticación no es esa',
+    str(errind.unknownUserName): 'el equipo no conoce ese usuario',
+    str(errind.unsupportedSecurityLevel): 'el equipo no admite ese nivel de seguridad (autenticación y cifrado)',
+    str(errind.decryptionError): 'la clave de cifrado no es esa',
+    str(errind.encryptionError): 'falta la librería de cifrado (cryptography)',
 }
+# los de unas credenciales de SNMP v3 que el equipo no acepta: de la configuración (del perfil o del equipo), no de la
+# red; hasta que se corrijan, cada ronda da lo mismo (ronda.de_configuracion). En v2c, una comunidad que no vale no da
+# error: el equipo no responde
+DE_CREDENCIALES = frozenset(ERRORES[str(e)] for e in (errind.wrongDigest, errind.unknownUserName,
+                                                      errind.unsupportedSecurityLevel, errind.decryptionError))
 NO_ACEPTA = 'pysnmp no acepta estas credenciales o esta consulta (sin más detalle: el suyo puede llevar la clave)'
 
 

@@ -10,8 +10,10 @@ una MAC y las plantillas.
 - Sistema operativo: con exacto (las plantillas), el que se llama así o tiene ese texto, sin mayúsculas, tildes ni
   signos; sin exacto (el descubrimiento), además, el más largo por el que empieza lo detectado, palabra a palabra
   («Windows 10 Pro» para «Microsoft Windows 10 Pro 22H2» si tiene el texto «Microsoft Windows 10 Pro»). Aquí no se
-  quita la forma jurídica, y los puntos separan («Debian 12.5» no es «Debian 125»). Si no casa con ninguno, None: el
-  descubrimiento lo enseña como «Sin clasificar».
+  quita la forma jurídica, y los puntos separan («Debian 12.5» no es «Debian 125»), así que cada número de una versión
+  cuenta entero: «FortiOS 7.4.1» no es el principio de «FortiOS 7.4.12». Si no casa con ninguno, None: el
+  descubrimiento lo enseña como «Sin clasificar». Los Fortinet y Palo Alto leídos por SNMP o por la API no pasan por
+  aquí: van con su versión exacta (escaner/snmp/catalogo.py).
 - La MAC: el fabricante de la tarjeta según sus primeros dígitos (la lista de arp-scan del escáner), como texto; y
   de_la_tarjeta(), ese texto casado con el catálogo (el Fabricante, o el texto si no casa con ninguno).
 
@@ -91,7 +93,9 @@ class _Catalogo:
 
     def __init__(self, objetos):
         self.exactos = {}
+        self.objetos = []           # todos, del más antiguo al más nuevo: también el que no gana ninguna clave
         for o in objetos:
+            self.objetos.append(o)
             for texto in (o.nombre, *textos_de(o)):
                 clave = self.normaliza(texto)
                 if clave:
@@ -101,6 +105,8 @@ class _Catalogo:
     def anade(self, objeto):
         """Uno recién dado de alta (la lectura SNMP: escaner/snmp/catalogo.py), sin volver a leer el catálogo: si su
         nombre o un texto suyo ya identifica a otro, gana el otro, como al leerlo."""
+        if all(o is not objeto and (o.pk is None or o.pk != objeto.pk) for o in self.objetos):
+            self.objetos.append(objeto)
         for texto in (objeto.nombre, *textos_de(objeto)):
             clave = self.normaliza(texto)
             if clave:

@@ -16,7 +16,7 @@ XML, `type=op`):
 
 | Orden | Para qué |
 |---|---|
-| `show system info` | El nombre, el modelo, el nº de serie y la versión de PAN-OS: los [datos de la máquina](snmp.md#los-datos-de-la-máquina) (modelo, nº de serie y sistema operativo), firmados «API» en su historial con «Leído por la API en «fw-sede»». Lo que no está en los catálogos se da de alta: «Palo Alto Networks», «PA-3220» y «PAN-OS 11.1» (uno por rama), firmados «API» con «Creado por la lectura de «fw-sede»» ([Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo)) |
+| `show system info` | El nombre, el modelo, el nº de serie y la versión de PAN-OS: los [datos de la máquina](snmp.md#los-datos-de-la-máquina) (modelo, nº de serie y sistema operativo), firmados «API» en su historial con «Leído por la API en «fw-sede»». Lo que no está en los catálogos se da de alta: «Palo Alto Networks», «PA-3220» y «PAN-OS 11.1.3» (su versión exacta, con el fin de soporte de «PAN-OS 11.1» si está), firmados «API» con «Creado por la lectura de «fw-sede»» ([Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo)) |
 | `show interface all` | Sus puertos (las interfaces físicas y los agregados: estado, velocidad y MAC; la descripción no la da esta orden y se queda la que tengan) y sus direcciones: no van a la cola, y valen para la [puerta de enlace y la VLAN de los segmentos](snmp.md#puerta-de-enlace-y-vlan-de-los-segmentos) |
 | `show arp all` | Su tabla ARP, a la [cola de equipos descubiertos](equipos-descubiertos.md) como la de un router, con la fuente «API: tabla ARP» y «Visto por» el cortafuegos: las IPs sin registrar se dan de alta en Revisar, con su aviso B (o A, si la MAC es de una máquina); las MACs aleatorias no entran; las incompletas, tampoco. Y **a qué puerto del cortafuegos está conectado cada equipo**: cada MAC, en las «MACs vistas» del puerto físico que dice la entrada (el de una subinterfaz `ethernet1/2.20`, con su VLAN), con el origen «Tabla ARP» ([La tabla ARP en sus puertos](snmp.md#lo-que-guarda-de-cada-equipo-de-red)) |
 
@@ -165,3 +165,7 @@ El error sale en Lecturas SNMP, en la ficha del perfil y en Probar:
 | Responde con un error (código …) | El cortafuegos no acepta la orden (una versión sin ella, o un perfil sin «Operational Requests»): el texto es el suyo |
 | Falta la clave de API | Obtenla o escríbela (Editar) |
 | No se puede leer la clave de API con la clave de cifrado del servidor | La clave del servidor (`INVENTARIO_CLAVE_CIFRADO`) cambió: vuelve a obtenerla o escribirla, como dice [SNMP](snmp.md#perfiles-de-acceso) |
+
+En la lectura periódica, «Rechaza la clave de API», «Falta la clave de API» y «No se puede leer la clave de API…» son
+de la configuración, no de la red: `lee_snmp` los da como avisos («AVISO: …»), y ni estos ni los demás errores la
+hacen acabar con error ([La lectura periódica](snmp.md#la-lectura-periódica)).

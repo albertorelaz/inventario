@@ -217,6 +217,16 @@ class Casar(PruebaWeb):
         for texto, esperado in detectados:
             with self.subTest(texto):
                 self.assertEqual(catalogo.sistema_operativo(texto), esperado)
+        # palabra a palabra, también las cifras de una versión: «7.4.1» no es el principio de «7.4.12»
+        rama = SistemaOperativo.objects.create(nombre='FortiOS 7.4', familia='firmware')
+        corta = SistemaOperativo.objects.create(nombre='FortiOS 7.4.1', familia='firmware')
+        larga = SistemaOperativo.objects.create(nombre='FortiOS 7.4.12', familia='firmware')
+        for texto, esperado in (('FortiOS 7.4.12 build2900', larga), ('FortiOS 7.4.1 build2463', corta),
+                                ('FortiOS 7.4.13 build2933', rama), ('FortiOS 7.4.1', corta),
+                                ('FortiOS 7.4.12', larga)):
+            with self.subTest(texto):
+                self.assertEqual(catalogo.sistema_operativo(texto), esperado)
+        self.assertIsNone(catalogo.sistema_operativo('FortiOS 7.4.13', exacto=True))
         # el descubrimiento enseña su nombre o «Sin clasificar»
         self.assertEqual(del_descubrimiento.sistema_operativo('Debian 13.2'), 'Debian 13')
         self.assertEqual(del_descubrimiento.sistema_operativo('Linux 6.1'), catalogo.SIN_CLASIFICAR)

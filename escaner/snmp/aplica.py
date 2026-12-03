@@ -27,11 +27,12 @@ En las demás máquinas (los servidores) no se apuntan puertos, MACs ni vecinos:
 con el catálogo (snmp/software.py, como propuesta: nunca crea software en el catálogo).
 
 Antes, en todas, los datos [auto] de la propia máquina (aplica_sistema, con maquinas.catalogo): el sistema
-operativo del catálogo que casa con sysDescr (o con la versión), el modelo del catálogo de su fabricante (ENTITY-MIB
-o, si no lo da, el de fabricantes.py, como en los Fortinet), el nº de serie si sirve y, en las que no son de red, la
-memoria (hrMemorySize o la del fabricante). El sistema operativo, el modelo y su fabricante que no casan con el
-catálogo se dan de alta en él, si lo leído tiene su forma (catalogo.py: «FortiOS 7.4», «FortiGate 200F», «Fortinet»),
-firmados como la lectura; lo que no la tiene («Unknown», un número, el nombre del equipo) no cambia lo que hay.
+operativo del catálogo que casa con sysDescr (o con la versión; en los Fortinet y Palo Alto, el de su versión exacta,
+«FortiOS 7.4.11», nunca el de su rama), el modelo del catálogo de su fabricante (ENTITY-MIB o, si no lo da, el de
+fabricantes.py, como en los Fortinet), el nº de serie si sirve y, en las que no son de red, la memoria (hrMemorySize o
+la del fabricante). El sistema operativo, el modelo y su fabricante que no casan con el catálogo se dan de alta en él,
+si lo leído tiene su forma (catalogo.py: «FortiOS 7.4.11», «FortiGate 200F», «Fortinet»), firmados como la lectura;
+lo que no la tiene («Unknown», un número, el nombre del equipo) no cambia lo que hay.
 """
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -224,13 +225,34 @@ def _clave_modelo(texto):
 
 
 def sistema_de(sistema, catalogos, altas=None):
-    """El SistemaOperativo del catálogo de lo leído: el que casa con sysDescr o, si no, con la versión (sola, detrás
-    del fabricante o, en los de fabricantes.py, detrás del nombre de su sistema: «FortiOS 7.2.5 build1517»). Si no casa
-    con ninguno, con altas (catalogo.Altas), el de su rama dado de alta («FortiOS 7.2»), si lo leído dice cuál es; si
-    no, None."""
+    """El SistemaOperativo del catálogo de lo leído:
+    - de los de fabricantes.py con su versión exacta (FortiOS, FortiWeb y PAN-OS: fabricantes.version_exacta), el de
+      esa versión, escrita como sea («FortiOS v7.4.11», «PANOS 10.2.4»: catalogo.de_la_version) o, con altas
+      (catalogo.Altas), dado de alta («FortiOS 7.4.11», con el fin de soporte de su rama); nunca el de su rama
+      («FortiOS 7.4») ni otro por el que empiece lo leído: lo que quiere el catálogo es la versión que lleva cada uno;
+    - de los de fabricantes.py con una versión entera con algo pegado que no se reconoce («10.2.4-h3.1»:
+      fabricantes.version_sin_reconocer), el de su rama, escrita como sea o, con altas, dada de alta; nunca el de otra
+      versión por la que empiece lo leído («PAN-OS 10.2.4», que es otra versión);
+    - de los demás, el que casa con sysDescr o, si no, con la versión (sola, detrás del fabricante o, en los de
+      fabricantes.py que no dicen su versión entera, detrás del nombre de su sistema: «FortiOS 7.2»). Si no casa con
+      ninguno, con altas, el de su rama dado de alta («FortiOS 7.2»), si lo leído dice cuál es.
+    Si no, None."""
     from maquinas.catalogo import sistema_operativo
 
-    from .fabricantes import textos_del_sistema
+    from .catalogo import de_la_rama, de_la_version
+    from .fabricantes import (familia_del_sistema, sistema_nuevo, textos_del_sistema, version_exacta,
+                              version_sin_reconocer)
+    exacta = version_exacta(sistema)
+    if exacta is not None:
+        if altas is not None:
+            return altas.sistema(sistema)
+        return de_la_version(catalogos.sistemas(), familia_del_sistema(sistema).sistema, exacta[1])
+    if version_sin_reconocer(sistema):
+        if altas is not None:
+            return altas.sistema(sistema)
+        nombre, rama = sistema_nuevo(sistema)
+        return (catalogos.sistemas().busca(nombre, exacto=True)
+                or de_la_rama(catalogos.sistemas(), familia_del_sistema(sistema).sistema, rama))
     version = (sistema.version or '').strip()
     textos = [sistema.descripcion, version, f'{sistema.fabricante} {version}' if version else '',
               *textos_del_sistema(sistema)]
@@ -244,12 +266,16 @@ def sistema_de(sistema, catalogos, altas=None):
 def modelo_de(sistema, catalogos, altas=None):
     """El Modelo del catálogo de lo leído: el del fabricante que casa con su texto (por sus «Textos que lo
     identifican») con ese nombre o part number, sin mayúsculas, signos ni espacios; si no, con uno de los otros nombres
-    del mismo modelo (fabricantes.otros_nombres: «FGT_200F» también es «FortiGate 200F» y «FG-200F»). Si no hay
-    ninguno, con altas (catalogo.Altas): el fabricante, también el único que se le parece («Cisco Systems» para lo
-    leído «Cisco»: Altas.busca_fabricante), con sus modelos; si no lo tiene, el dado de alta con ese fabricante (o con
-    el suyo, dado de alta también), si lo leído tiene la forma de un modelo; si no, None."""
+    del mismo modelo (fabricantes.otros_nombres: «FGT_200F» también es «FortiGate 200F» y «FG-200F»); si no, en un
+    Fortinet o un Palo Alto, el único de ese fabricante que lleva su código como palabra entera
+    (catalogo.del_mismo_codigo: «61F», «FortiGate 61F (FG-61F)», «Palo Alto PA-3220»; si son varios, no se sabe cuál
+    es: ninguno, y con altas se dice). Si no hay ninguno, con altas (catalogo.Altas): el fabricante, también el único
+    que se le parece («Cisco Systems» para lo leído «Cisco»: Altas.busca_fabricante), con sus modelos; si no lo tiene,
+    el dado de alta con ese fabricante (o con el suyo, dado de alta también), si lo leído tiene la forma de un modelo;
+    si no, None."""
     from maquinas.catalogo import fabricante
 
+    from .catalogo import del_mismo_codigo
     from .fabricantes import fabricante_nuevo, otros_nombres
     claves = [c for c in dict.fromkeys(_clave_modelo(t) for t in (sistema.modelo, *otros_nombres(sistema))) if c]
     if not claves:
@@ -263,6 +289,13 @@ def modelo_de(sistema, catalogos, altas=None):
         encontrado = next((modelos[c] for c in claves if c in modelos), None)
         if encontrado is not None:
             return encontrado
+        parecidos = del_mismo_codigo(sistema, modelos)
+        if len(parecidos) == 1:
+            return parecidos[0]
+        if parecidos:
+            if altas is not None:
+                altas.duda_de_modelo(sistema, parecidos)
+            return None
     return altas.modelo(sistema, suyo, claves) if altas is not None else None
 
 
@@ -297,9 +330,9 @@ def simula_sistema(maquina, sistema, de_red=False, origen=None, catalogos=None):
     """
     Lo que haría aplica_sistema con lo leído, sin guardar nada (manage.py lee_snmp --simular): antes de la primera
     ronda, qué se daría de alta en los catálogos y qué cambiaría en cada máquina, también lo escrito a mano (que lo
-    leído pisa). 'Si se guardara, cambiaría en la máquina: sistema operativo («FortiOS v7.0» → «FortiOS 7.4») y modelo
-    (vacío → «Fortinet FortiGate 200F»). Se daría de alta en los catálogos: el sistema operativo «FortiOS 7.4».' ('' si
-    no cambiaría nada).
+    leído pisa). 'Si se guardara, cambiaría en la máquina: sistema operativo («FortiOS 7.4» → «FortiOS 7.4.11») y
+    modelo (vacío → «Fortinet FortiGate 200F»). Se daría de alta en los catálogos: el sistema operativo «FortiOS 7.4.11»
+    (con el fin de soporte de «FortiOS 7.4», 31/03/2028).' ('' si no cambiaría nada).
 
     Lo hace de verdad dentro de una transacción que se deshace (no queda nada, ni en el historial). Lo que daría de
     alta entra en catalogos, como en una ronda: el siguiente equipo de la simulación lo encuentra y no lo repite.

@@ -130,7 +130,8 @@ unos pocos valores, sin recorrer ninguna tabla). Lo que dan las MIBs estándar, 
 
 **La versión**, limpia: `v7.2.5,build1517,230606 (GA.F)` es `7.2.5 build1517` (sin la fecha ni la rama). La que da
 ENTITY-MIB (muchos FortiGate físicos) se enseña tal cual, `FortiGate-60F v7.4.13,build2933,260929 (GA.M)`; para el
-catálogo cuenta también limpia, con «FortiOS» delante (`FortiOS 7.4.13 build2933`).
+catálogo cuenta también limpia, con «FortiOS» delante y sin el build: la máquina va con «FortiOS 7.4.13», su versión
+exacta ([Lo que no está en el catálogo](#lo-que-no-está-en-el-catálogo)).
 
 **El modelo**, si ENTITY-MIB no lo da, del primero que lo diga:
 
@@ -147,17 +148,21 @@ catálogo cuenta también limpia, con «FortiOS» delante (`FortiOS 7.4.13 build
 
 **Con los catálogos**, como los demás ([Los datos de la máquina](#los-datos-de-la-máquina)): el fabricante es Fortinet
 (por el número de empresa de su sysObjectID), y el modelo casa con el del catálogo de Fortinet que se llame, o tenga de
-part number, cualquiera de sus nombres: «FortiGate 200F», «FG-200F», «FGT-200F» o el «FGT_200F» de ENTITY-MIB. El
-sistema operativo casa también con «FortiOS» delante de la versión: «FortiOS 7.2.5 build1517» casa con un «FortiOS 7.2»
-del catálogo. Si no están, se dan de alta («Fortinet», «FortiOS 7.2», «FortiGate 200F»: [Lo que no está en el
+part number, cualquiera de sus nombres: «FortiGate 200F», «FG-200F», «FGT-200F» o el «FGT_200F» de ENTITY-MIB; si
+no, con el único de Fortinet que lleve su código como palabra entera («200F», «FortiGate-200F (FG-200F)»: ver [Lo que
+no está en el catálogo](#lo-que-no-está-en-el-catálogo)). El
+sistema operativo es el de su **versión exacta**, sin el build: `7.2.5 build1517` va con el «FortiOS 7.2.5» del
+catálogo (escrito como sea: «FortiOS v7.2.5», «FortiOS 7.2.5 build1517», «Fortinet 7.2.5»...), nunca con el «FortiOS
+7.2» de su rama. Si
+no están, se dan de alta («Fortinet», «FortiOS 7.2.5», «FortiGate 200F»: [Lo que no está en el
 catálogo](#lo-que-no-está-en-el-catálogo)). La memoria de un FortiGate sale en **Probar** y en `manage.py snmp`, pero
 no cambia su máquina: es un equipo de red.
 
 De los demás Fortinet (FortiSwitch, FortiAP...) se lee su nº de serie (fnSysSerial). De los Palo Alto, que ya los dan
 por ENTITY-MIB, solo si no: panSysSerialNumber, panSysSwVersion (tal cual, `10.2.4-h4`) y panChassisType
-(PAN-COMMON-MIB), y «PAN-OS» delante de la versión para el catálogo. Su tabla ARP no la publican por SNMP: para ella
-está la lectura por su API ([La API de los cortafuegos](cortafuegos.md)), aparte de esta; lo que lee de su sistema casa
-con los catálogos igual (sin sysObjectID, por su fabricante).
+(PAN-COMMON-MIB), y «PAN-OS» delante de la versión para el catálogo, con su hotfix («PAN-OS 10.2.4-h4»). Su tabla
+ARP no la publican por SNMP: para ella está la lectura por su API ([La API de los cortafuegos](cortafuegos.md)), aparte
+de esta; lo que lee de su sistema casa con los catálogos igual (sin sysObjectID, por su fabricante).
 
 De los switches de Juniper (Junos no da el chasis en ENTITY-MIB), HPE Aruba (ArubaOS-Switch y AOS-CX) y Extreme
 (EXOS, VOSS, BOSS y Enterasys), lo mismo: lo que no da ENTITY-MIB, de la MIB del fabricante y de la descripción del
@@ -290,8 +295,8 @@ que es: si no, no cambia lo que hay.
 
 | Dato | De dónde sale | Cuándo se pone |
 |---|---|---|
-| Sistema operativo | La descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB o la del fabricante), sola, detrás del fabricante o, en los Fortinet, los Palo Alto y los switches de Juniper, HPE Aruba y Extreme, detrás de su sistema («FortiOS 7.2.5 build1517», «Junos 18.4R4») | Si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento; si no, el de su rama, dado de alta (abajo) |
-| Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F); si no, dado de alta (abajo) |
+| Sistema operativo | En los Fortinet y Palo Alto, su sistema y su versión exacta («FortiOS 7.4.11», «PAN-OS 10.2.4-h3»). En los demás, la descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB o la del fabricante), sola, detrás del fabricante o, en los switches de Juniper, HPE Aruba y Extreme, detrás de su sistema («Junos 18.4R4») | En los Fortinet y Palo Alto, el de esa versión, escrita como sea («FortiOS v7.4.11»), por su nombre o sus «Textos que lo identifican»; si no está, dado de alta (abajo). En los demás, si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento; si no, el de su rama, dado de alta (abajo) |
+| Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F); si no, en los Fortinet y Palo Alto, el único de ese fabricante que lleva su código como palabra entera («61F», «FortiGate 61F (FG-61F)», «Palo Alto PA-3220»); si no, dado de alta (abajo) |
 | Nº de serie | El del chasis (ENTITY-MIB) o, si no lo da, el de la MIB del fabricante (Fortinet, Palo Alto, [switches](switches.md#lo-que-lee-de-cada-uno)) | Si sirve: no los de relleno («To be filled by O.E.M.», «0000000») ni los de menos de 4 letras o cifras |
 | Memoria | hrMemorySize (HOST-RESOURCES-MIB) o, si no la da, la de la MIB del fabricante, en MB | Solo en las que no son equipos de red (los servidores) |
 
@@ -307,21 +312,56 @@ siguiente lectura lo vuelve a poner. Las máquinas excluidas del descubrimiento 
 identifican» y los part numbers) ni con algo que es lo mismo escrito de otra forma, se da de alta en él y la máquina
 queda enlazada, en vez de quedarse vacía:
 
-- **El sistema operativo**, uno por rama (la versión mayor y la menor, la que lleva el fin de soporte), de familia
-  Firmware, con su fabricante y la rama como versión: `FortiOS 7.4.11 build2878` da de alta «FortiOS 7.4»;
-  `PAN-OS 11.1.3-h1`, «PAN-OS 11.1». Solo de los que se sabe cuál es (los FortiGate, FortiWeb y Palo Alto, por SNMP o
-  por la API): de los demás solo se sabe la descripción (sysDescr), un texto libre. La versión exacta no se guarda en
-  la máquina (no tiene un campo para ella): sale en **Probar** y en `manage.py snmp`. Una lectura con otra rama
-  enlaza la máquina con la suya (dada de alta si hace falta); otra versión de la misma rama no cambia nada. Antes de
-  darla de alta se busca la misma rama escrita de otra forma: «FortiOS v7.2», «FortiOS 7.2.x», «Forti OS 7.2»,
-  «Fortinet FortiOS 7.2», «PANOS 10.2» o «Palo Alto PAN-OS 10.2» son «FortiOS 7.2» y «PAN-OS 10.2» (si hay varias, la
-  más antigua); una versión exacta («FortiOS 7.2.3») no es la rama. Una versión de relleno («0.0.0», «255.255.255»)
-  no da de alta nada.
+- **El sistema operativo**, el de su **versión exacta**, de los que se sabe cuál es (los FortiGate, FortiWeb y Palo
+  Alto, por SNMP o por la API): `FortiOS 7.4.11 build2878` va con «FortiOS 7.4.11» (el build no cuenta: en Fortinet
+  cada versión tiene el suyo); `PAN-OS 10.2.4-h3`, con «PAN-OS 10.2.4-h3» (un hotfix es otra versión: se publica y se
+  instala aparte, así que «PAN-OS 10.2.4» no vale para él, ni al revés). Se busca en el catálogo esa versión escrita
+  como sea, en el nombre o en los «Textos que lo identifican»: «FortiOS v7.4.11», «FortiOS 7.4.11 build2878»,
+  «FortiOS 7.4.11 b2878», «FortiOS 7.4.11 GA», «Forti OS 7.4.11», «Fortinet FortiOS 7.4.11», con el fabricante o la
+  línea en vez del sistema («Fortinet 7.4.11», «FortiGate 7.4.11»), «PANOS 10.2.4», «PAN-OS 10.2.4 h3», «PAN-OS
+  10.2.4 Hotfix 3», «Palo Alto Networks 10.2.4-h3» (si hay varios, el más antiguo). Antes que ninguno, **el que ya
+  tiene la máquina**, si lleva esa versión con sus números enteros, aunque se llame de otra forma («Cortafuegos 7.4.11
+  (sede)»), y no es una rama ni de otro sistema («FortiWeb 7.4.11» para un FortiGate): lo eligió quien lo puso, y se
+  queda. Las versiones se comparan enteras: «FortiOS 7.4.1» nunca es la 7.4.12. Si no está, se da de alta, de familia
+  Firmware, con su fabricante, la versión exacta como versión y, si su **rama** está en el catálogo («FortiOS 7.4»,
+  «FortiOS 7.4.x», «FortiOS 7.0 LTS», «FortiOS 7.4 Mature», «PANOS 10.2»...), el **fin de soporte de la rama** (y su
+  fabricante, si lo tiene; si la rama está escrita de varias formas, el fin de soporte de la más antigua que lo
+  tiene): la orden lo dice («el sistema operativo «FortiOS 7.4.11» (con el fin de soporte de «FortiOS 7.4»,
+  31/03/2028)»). Ponle el fin de soporte a la rama y cada una de sus versiones lo hereda al darse de alta; el de una
+  versión ya dada de alta se cambia en ella.
+
+  La máquina **nunca va con la rama**: aunque esté en el catálogo (también con la versión en sus textos), o la máquina
+  la tuviera de antes, la siguiente lectura la pasa a la de su versión exacta. Una lectura con otra versión, también
+  de la misma rama (al actualizar el firmware), la pasa a la suya, dada de alta si hace falta. Así la columna
+  «Sistema operativo» de la lista de máquinas, su ficha y el Excel dicen la versión que lleva cada equipo.
+
+  Si lo leído no dice la versión entera (solo `7.4`), o la dice con algo pegado que no se reconoce (`10.2.4-h3.1`,
+  `11.1.0-b1`), como antes: la rama, «FortiOS 7.4», escrita como sea («FortiOS v7.4», «FortiOS 7.4.x», «Palo Alto
+  PAN-OS 10.2»...) o dada de alta con «7.4» como versión; nunca otra versión por la que empiece lo leído («PAN-OS
+  10.2.4» no es `10.2.4-h3.1`). Una versión de relleno
+  («0.0.0», «255.255.255») no da de alta nada. De los demás equipos (switches, servidores...) solo se sabe la
+  descripción (sysDescr), un texto libre: van con el del catálogo que casa con ella, como en el descubrimiento (el más
+  largo por el que empieza, palabra a palabra: un «NimboOS 4» vale para `NimboOS 4.2.1`), y no se da de alta ninguno.
 - **El modelo**, con su fabricante: el de Fortinet como lo escribe Fortinet («FGT_200F» es «FortiGate 200F»); el de
   Palo Alto, «PA-3220»; el de los demás, la referencia de ENTITY-MIB si es de una o dos palabras con letras y cifras
   («WS-C2960X-48FPD-L»). Nunca uno vacío, «Unknown», «To be filled by O.E.M.», solo cifras, sin cifras, con puntos,
   de una pieza («Chassis 1», «Slot1», «Member 2»), una revisión («V01», «Ver 2»), una arquitectura («x86_64»), el
   nombre del equipo o su nº de serie. Se busca también entre los modelos del fabricante que es (abajo).
+
+  Antes de darlo de alta, en los Fortinet y los Palo Alto se busca su **código** («61F», «PA-3220») entre los
+  modelos del catálogo de su fabricante, como palabra entera de su nombre o su part number, sin mirar mayúsculas ni
+  separadores: un FortiGate que lee `FGT_61F` o `FortiGate 61F` es el «61F», el «FortiGate-61F», el «FGT-61F» o el
+  «FortiGate 61F (FG-61F)» de Fortinet, y un `PA-3220`, el «Palo Alto PA-3220» o el «PA-3220 Firewall» de Palo Alto
+  Networks. Nunca uno de otro fabricante, con otro número («161F», «60F»), con un añadido que lo hace otro modelo
+  («61F-3G4G», «61F 3G/4G», «60E-DSLJ», «80F-2R», «80F-POE»), de otra línea de Fortinet («FortiWiFi 61F», «FortiGate
+  Rugged 61F» para un FortiGate) ni de otro producto de Fortinet («FortiAnalyzer 200F», «FAZ-200F», «FortiManager
+  200F», «FMG-200F», «FortiAP 231F»...: cualquier «Forti…» que no es una línea de cortafuegos, salvo «Fortinet»,
+  «FortiOS», «FortiCare» y «FortiGuard»). Un nombre sin línea ni producto («61F», «Cortafuegos 61F (sede)») vale para
+  cualquier línea de cortafuegos de Fortinet con ese código. Una `PA-VM` no es el «PA-VM-300» ni el «PA-VM 50» (su
+  licencia, que lo leído no dice), sino el «PA-VM» o el «Palo Alto PA-VM». Solo si es uno: si el código está en
+  varios («61F» y «FGT 61F (sede)»), no se sabe cuál es: la máquina se queda con el suyo, no se da de alta otro y la
+  orden lo dice («No se da de alta el modelo «FortiGate 61F» ni cambia el de la máquina: su código está en …»); pon el
+  nombre leído de part number del que es. De los demás fabricantes, solo el nombre o el part number enteros.
 - **El fabricante**, solo para el modelo o el sistema operativo que lo necesita: el de Fortinet o Palo Alto
   («Fortinet», «Palo Alto Networks»), o el que dice el equipo (ENTITY-MIB o su número de empresa), si no es de relleno,
   un número, una IP, solo una forma jurídica («Inc.»), el nombre del equipo o el del agente SNMP (Net-SNMP). Antes de
@@ -342,10 +382,13 @@ nombre en los «Textos que lo identifican» del que vale (en un modelo, de part 
 
 **Antes de la primera ronda**, mira lo que hará: `lee_snmp --simular` ([La lectura periódica](#la-lectura-periódica))
 dice de cada equipo lo que cambiaría en su máquina, con lo de antes y lo de después («Si se guardara, cambiaría en la
-máquina: modelo («Cisco Systems Catalyst 2960X» → «Cisco Systems WS-C2960X-48FPD-L»)»), y lo que se daría de alta
-(«Se daría de alta en los catálogos: …»), sin guardar nada. Lo leído pisa lo escrito a mano: si no es lo que quieres,
-pon en el catálogo, antes, los «Textos que lo identifican» de tus fabricantes y sistemas operativos (los nombres que da
-el número de empresa: «Cisco», «HP», «Juniper»...) y los part numbers de tus modelos.
+máquina: modelo («Cisco Systems Catalyst 2960X» → «Cisco Systems WS-C2960X-48FPD-L»)», o, en un FortiGate que
+estaba con su rama, «sistema operativo («FortiOS 7.4» → «FortiOS 7.4.11»)»), y lo que se daría de alta («Se daría de
+alta en los catálogos: el sistema operativo «FortiOS 7.4.11» (con el fin de soporte de «FortiOS 7.4», 31/03/2028)»),
+sin guardar nada. Lo leído pisa lo escrito a mano: si no es lo que quieres, pon en el catálogo, antes, los «Textos que
+lo identifican» de tus fabricantes y sistemas operativos (los nombres que da el número de empresa: «Cisco», «HP»,
+«Juniper»...; una versión exacta que tienes con otro nombre: «FortiOS 7.4.11» en «FortiOS 7.4.11 (sede)»), los part
+numbers de tus modelos y el fin de soporte de las ramas («FortiOS 7.4»).
 
 ## La lectura periódica
 
@@ -409,13 +452,18 @@ sudo docker compose exec lecturas python manage.py lee_snmp --simular
 | `--equipo NOMBRE` | Solo esa máquina. No borra el estado de las demás |
 | `--simular` | Lee y dice lo leído, sin guardar nada: también lo que cambiaría en cada máquina y lo que se daría de alta en los catálogos ([Lo que no está en el catálogo](#lo-que-no-está-en-el-catálogo)) |
 
-Dice lo leído de cada equipo y sus errores, y acaba con el código 1 si alguno ha fallado (en la periódica, el registro
-de `lecturas` dice entonces «La pasada de snmp ha fallado (código 1)», con el detalle de cada equipo justo encima:
-`sudo docker compose logs lecturas`; y en Lecturas SNMP). Nunca van dos lecturas que guardan a la vez: si ya hay una en
-marcha (la periódica, o otra a mano), dice «Ya hay una lectura SNMP en marcha en otro proceso: no se lanza otra.» y
-sale sin leer nada (`--simular` no guarda, así que va siempre).
+Dice lo leído de cada equipo y sus errores (en la periódica, en el registro de `lecturas`: `sudo docker compose logs
+lecturas`; y en Lecturas SNMP), y acaba con un resumen: «12 equipos leídos, 1 con error y 2 con un aviso de
+configuración.». Los **avisos** («AVISO: …») son los errores de la configuración, que no se arreglan solos en la ronda
+siguiente: sin perfil de acceso, un perfil al que le falta algo o con un tipo que todavía no se puede usar, claves del
+perfil que no se pueden descifrar, y credenciales de SNMP v3 o una clave de API que el equipo rechaza. Los demás (no
+responde, no acaba a tiempo, no se llega) son **errores**. Ni unos ni otros hacen fallar la orden: acaba bien (código
+0) aunque fallen equipos, y solo acaba con error si falla la propia ronda (sin base de datos, un fallo de la
+aplicación), que en la periódica sale como «La pasada de snmp ha fallado (código 1)», con la traza justo encima. Nunca
+van dos lecturas que guardan a la vez: si ya hay una en marcha (la periódica, o otra a mano), dice «Ya hay una lectura
+SNMP en marcha en otro proceso: no se lanza otra.» y sale sin leer nada (`--simular` no guarda, así que va siempre).
 
-**Qué hacer con cada error** (sale en la columna Error y en la orden):
+**Qué hacer con cada error** (sale en la columna Error y en la orden; los de la configuración, como avisos):
 
 - **Falta la clave de cifrado del servidor** o **no se puede leer la comunidad / la clave con ella**: no se ha
   mandado nada al equipo. Pon la clave en el `.env` (y `actualizar.sh`, que vuelve a crear los contenedores con ella)
@@ -436,9 +484,10 @@ sale sin leer nada (`--simular` no guarda, así que va siempre).
 ### Puerta de enlace y VLAN de los segmentos
 
 Al acabar cada ronda entera (no con `--equipo` ni con `--simular`: con un equipo suelto no se sabría si hay otro
-router en el mismo segmento), la aplicación mira las direcciones de todos los equipos leídos bien. En cada segmento de
-la tabla global, IPv4 y que no agrupa a otros, las candidatas son las direcciones que caen dentro **con su mismo
-prefijo** (la 10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo distinto, no):
+router en el mismo segmento), la aplicación mira las direcciones de todos los equipos leídos (también de uno leído
+cuyo resultado no se ha podido guardar: se ha leído, y sus direcciones cuentan). En cada segmento de la tabla global,
+IPv4 y que no agrupa a otros, las candidatas son las direcciones que caen dentro **con su mismo prefijo** (la
+10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo distinto, no):
 
 - **Una sola IP candidata** (aunque la tengan varios equipos): es su **puerta de enlace** y, si se sabe, su **VLAN**:
   la del nombre de su interfaz (Vlan10, Vl10, Vlanif30, irb.20...) o, si es un puerto de acceso, su VLAN de acceso.
@@ -446,8 +495,31 @@ prefijo** (la 10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo 
   en «rt-sede» (antes 10.0.10.254, VLAN 110)». Si no se sabe la VLAN, se queda la que había.
 - **Varias** (dos routers con HSRP o VRRP, cada uno con su IP): no se cambia nada, y la orden lo dice al final («2
   routers candidatos (...), no se cambia su puerta de enlace»). Se escribe a mano la IP virtual.
-- Si en la ronda **un equipo de red no se ha podido leer**, esa ronda no se cambia ningún segmento (podría ser el otro
-  router de uno de ellos, y el que sí se ha leído parecería el único), y la orden lo dice al final.
+- Si en la ronda **un equipo de red no se ha podido leer**, podría ser el otro router de un segmento (y el que sí se
+  ha leído parecería el único): esa ronda no cambian los segmentos de los que puede ser el router, que son los que
+  tienen dentro una de **sus IPs del inventario** (las de su máquina), una de las **direcciones de su última lectura
+  buena** (cada lectura buena las guarda) o tienen una de ellas de **puerta de enlace**. Los demás segmentos se ponen
+  como siempre. La orden dice al final cuáles no se han cambiado y por qué equipo («No se cambia la puerta de enlace
+  de 10.0.10.0/24 y 10.0.20.0/24: no se ha podido leer «rt-sede-2», que puede ser su router.»); solo los segmentos en
+  los que algo cambiaría, no los que ya están como lo leído.
+- **Al actualizar**, las lecturas que ya había no tienen guardadas sus direcciones (se guardan desde entonces, en
+  cada lectura buena). De un equipo sin leer cuya última lectura buena es de hace **menos de 7 días** y no las
+  guardó, no se sabe en qué otros segmentos está: además de los de sus IPs del inventario, esa ronda no se cambia por
+  otra **ninguna puerta de enlace ya puesta** (las vacías sí se ponen), y la orden lo dice («De «rt-sede-2» no se
+  saben aún sus direcciones…» y «No se cambia por otra la puerta de enlace de …»). Así la IP virtual de HSRP o VRRP
+  escrita a mano no pasa a la IP propia del otro router por haberse parado un rato justo después de actualizar. En
+  cuanto se lea bien una vez, cuenta como los demás.
+- De un equipo sin leer del que **solo se saben sus IPs del inventario** (nunca se ha leído bien, o su última lectura
+  buena, sin sus direcciones, es de hace más de 7 días) solo se dejan sin cambiar los segmentos de esas IPs, y la
+  orden lo dice («De «rt-sede-2» (sin leer) solo se saben sus IPs del inventario…»). Si es un router que comparte
+  otros segmentos con otro (HSRP o VRRP), **registra en su máquina la IP de cada interfaz** en esos segmentos, o
+  espera a que se lea bien una vez: si no, mientras no responda, el leído parecería el único en ellos.
+- De un equipo sin leer del que **no se sabe ninguna dirección** (uno nuevo que nunca se ha leído bien y sin su IP
+  registrada) no se sabe de qué segmentos puede ser el router: no deja ninguno sin cambiar, y la orden lo dice («No
+  se ha podido leer «sw-nuevo» y no se sabe ninguna de sus direcciones…»). Es a propósito: si dejara todos sin cambiar,
+  un solo equipo nuevo con el perfil mal (o apagado) pararía las puertas de enlace de todos los segmentos ronda tras
+  ronda; a cambio, si fuera el otro router de un segmento con HSRP o VRRP, el leído pasaría por el único hasta que
+  registres su IP en su máquina o se lea bien una vez. Registra la IP de los routers nuevos al darlos de alta.
 - Los **segmentos con VRF** no se tocan: la misma red puede estar en varias VRF y el equipo no dice de cuál es cada
   dirección.
 
@@ -493,4 +565,5 @@ El error dice qué pasa:
 - **No responde: ¿la IP, el puerto, la comunidad o un firewall?** En v2c, una comunidad equivocada no da error: el
   equipo simplemente no contesta.
 - **La clave de autenticación no es esa**, **el equipo no conoce ese usuario**, **la clave de cifrado no es esa**,
-  **el equipo no admite ese nivel de seguridad**: revisa los datos de SNMP v3 del equipo.
+  **el equipo no admite ese nivel de seguridad**: revisa los datos de SNMP v3 del equipo. En la lectura periódica
+  salen como avisos de configuración ([La lectura periódica](#la-lectura-periódica)).

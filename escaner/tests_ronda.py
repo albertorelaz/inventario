@@ -126,6 +126,19 @@ class LaRonda(ConEquipos):
         lec.refresh_from_db()
         self.assertEqual((lec.error, lec.ultima_buena, lec.software), ('', self.ahora, 0))
 
+    def test_guarda_sus_direcciones_y_un_error_no_las_borra(self):
+        """Las direcciones del propio equipo, de la última lectura buena: para la puerta de enlace de los segmentos
+        cuando no se puede leer (red/snmp.puertas_de_enlace)."""
+        lec = L.Lectura(L.Sistema(nombre='sw-core'), direcciones=[L.DireccionPropia('10.0.10.2', 24, None),
+                                                                 L.DireccionPropia('10.0.99.2')])
+        self.ronda({'sw-core': lec}, maquinas=[self.core], ahora=self.ahora - timedelta(hours=1))
+        self.assertEqual(LecturaSNMP.objects.get(maquina=self.core).direcciones, ['10.0.10.2/24', '10.0.99.2'])
+        _, equipos = self.ronda({'sw-core': ErrorSNMP(NO_RESPONDE)}, maquinas=[self.core])
+        guardada = LecturaSNMP.objects.get(maquina=self.core)
+        self.assertEqual((guardada.error, guardada.direcciones), ('No responde: ¿la IP, el puerto, la comunidad o un '
+                                                                 'firewall?', ['10.0.10.2/24', '10.0.99.2']))
+        self.assertFalse(equipos['sw-core'].configuracion)
+
     def test_a_un_servidor_solo_el_sistema_y_el_software(self):
         lector, equipos = self.ronda({'srv-ficheros': una_lectura()}, maquinas=[self.srv])
         self.assertEqual(lector.pedidos['srv-ficheros'], {'macs': False, 'vecinos': False, 'arp': False,
@@ -314,16 +327,58 @@ class LaOrden(ConEquipos):
                 return salida.getvalue(), e
         return salida.getvalue(), None
 
-    def test_lee_y_acaba_con_error_si_alguno_falla(self):
+    def test_lee_y_acaba_bien_aunque_alguno_falle(self):
+        """Los equipos que fallan salen con su error, pero no hacen fallar la orden (ni la pasada de lecturas_snmp)."""
         texto, error = self.orden({'sw-core': ErrorSNMP(NO_RESPONDE), 'srv-ficheros': una_lectura()})
+        self.assertIsNone(error)
         self.assertIn('sw-core (sw-core): No responde', texto)
+        self.assertNotIn('AVISO', texto)
         self.assertIn('srv-ficheros (srv-ficheros)', texto)
         self.assertIn('2 equipos leídos, 1 con error.', texto)
-        self.assertIn('1 equipo con error', str(error))
         self.assertEqual(LecturaSNMP.objects.count(), 2)
         texto, error = self.orden({'sw-core': una_lectura(), 'srv-ficheros': una_lectura()})
         self.assertIsNone(error)
         self.assertIn('2 equipos leídos, sin errores.', texto)
+
+    def test_los_de_la_configuracion_son_avisos(self):
+        """Unas credenciales de SNMP v3 que el equipo no acepta o un equipo sin perfil: avisos, no errores."""
+        clave_mala = ErrorSNMP(cliente.ERRORES['Wrong SNMP PDU digest'])
+        texto, error = self.orden({'sw-core': clave_mala, 'srv-ficheros': ErrorSNMP(NO_RESPONDE)})
+        self.assertIsNone(error)
+        self.assertIn('AVISO: sw-core (sw-core): La clave de autenticación no es esa.', texto)
+        self.assertNotIn('AVISO: srv-ficheros', texto)
+        self.assertIn('2 equipos leídos, 1 con error y 1 con un aviso de configuración.', texto)
+        self.assertEqual(LecturaSNMP.objects.get(maquina=self.core).error, 'La clave de autenticación no es esa.')
+        # con los errores de verdad de pysnmp (los objetos de errind, como llegan; también los informes del equipo:
+        # usmStatsDecryptionErrors es errind.decryptionError, cuyo texto no es «Decryption error»)
+        from pysnmp.proto import errind
+
+        def de_pysnmp(indicacion):
+            with self.assertRaises(ErrorSNMP) as error:
+                cliente.Cliente._comprueba(indicacion, None, None)
+            return error.exception
+
+        for indicacion, traducido in ((errind.wrongDigest, 'la clave de autenticación no es esa'),
+                                      (errind.unknownUserName, 'el equipo no conoce ese usuario'),
+                                      (errind.unsupportedSecurityLevel, 'el equipo no admite ese nivel de seguridad'),
+                                      (errind.decryptionError, 'la clave de cifrado no es esa')):
+            with self.subTest(indicacion=str(indicacion)):
+                error = de_pysnmp(indicacion)
+                self.assertTrue(str(error).startswith(traducido))
+                self.assertTrue(ronda.de_configuracion(error))
+        self.assertFalse(ronda.de_configuracion(de_pysnmp(errind.requestTimedOut)))
+        self.assertFalse(ronda.de_configuracion(ErrorSNMP(NO_RESPONDE)))
+        with mock.patch.object(ronda, 'perfil_de', lambda m: None):
+            texto, error = self.orden({})
+        self.assertIsNone(error)
+        self.assertIn('AVISO: sw-core (sw-core): No tiene perfil de acceso.', texto)
+        self.assertIn('2 equipos leídos, 2 con un aviso de configuración.', texto)
+
+    def test_solo_acaba_con_error_si_falla_la_ronda(self):
+        """Un fallo de la propia ronda sí sale de la orden (manage.py acaba con el código 1)."""
+        with mock.patch.object(ronda.Ronda, 'ejecuta', side_effect=RuntimeError('sin base')), \
+                self.assertRaisesMessage(RuntimeError, 'sin base'):
+            self.orden({})
 
     def test_un_equipo_suelto_y_simular(self):
         texto, error = self.orden({'srv-ficheros': una_lectura()}, '--equipo', 'SRV-FICHEROS', '--simular')
@@ -332,6 +387,26 @@ class LaOrden(ConEquipos):
         self.assertFalse(LecturaSNMP.objects.exists())
         _, error = self.orden({}, '--equipo', 'sw-planta1')
         self.assertIn('«sw-planta1» no se lee por SNMP', str(error))
+
+    def test_simular_dice_la_version_exacta(self):
+        """lee_snmp --simular de un FortiGate: su máquina iría con su versión exacta, que se daría de alta con el fin
+        de soporte de su rama; la rama, nunca (escaner/snmp/catalogo.py)."""
+        import datetime
+
+        from maquinas.models import SistemaOperativo
+        fortinet = Fabricante.objects.create(nombre='Fortinet')
+        rama = SistemaOperativo.objects.create(nombre='FortiOS 7.4', familia='firmware', fabricante=fortinet,
+                                               fin_soporte=datetime.date(2028, 3, 31))
+        Maquina.objects.filter(pk=self.core.pk).update(sistema_operativo=rama)
+        fortigate = L.Lectura(L.Sistema(nombre='sw-core', objeto='1.3.6.1.4.1.12356.101.1.2011',
+                                        version='7.4.11 build2878'))
+        texto, error = self.orden({'sw-core': fortigate, 'srv-ficheros': una_lectura()}, '--simular')
+        self.assertIsNone(error)
+        self.assertIn('Si se guardara, cambiaría en la máquina: sistema operativo («FortiOS 7.4» → «FortiOS '
+                      '7.4.11»). Se daría de alta en los catálogos: el sistema operativo «FortiOS 7.4.11» (con el fin '
+                      'de soporte de «FortiOS 7.4», 31/03/2028).', texto)
+        self.assertEqual((SistemaOperativo.objects.count(), Maquina.objects.get(pk=self.core.pk).sistema_operativo),
+                         (1, rama))
 
     def test_sin_equipos_que_leer_borra_lo_viejo(self):
         LecturaSNMP.objects.create(maquina=self.planta, ultima=self.ahora, error='Viejo')
@@ -464,6 +539,14 @@ class ElCandado(TestCase):
         texto, ejecuta = self.lanza()
         self.assertIn('no hay nada que leer', texto)
         ejecuta.assert_called_once()
+        self.assertTrue(self.toma())
+        self.otra.execute('SELECT pg_advisory_unlock(%s)', [ronda.CANDADO])
+
+    def test_si_falla_la_ronda_tambien_lo_suelta(self):
+        with mock.patch.object(ronda, 'que_leer', lambda: Maquina.objects.none()), \
+                mock.patch.object(ronda.Ronda, 'ejecuta', side_effect=RuntimeError('sin base')), \
+                self.assertRaisesMessage(RuntimeError, 'sin base'):
+            call_command('lee_snmp', stdout=io.StringIO())
         self.assertTrue(self.toma())
         self.otra.execute('SELECT pg_advisory_unlock(%s)', [ronda.CANDADO])
 

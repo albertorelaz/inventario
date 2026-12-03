@@ -69,7 +69,9 @@ class ConCortafuegos(TestCase):
         # su catálogo: el fabricante, el modelo y el sistema operativo
         palo = Fabricante.objects.create(nombre='Palo Alto Networks')
         cls.modelo = Modelo.objects.create(fabricante=palo, nombre='PA-3220')
-        cls.panos = SistemaOperativo.objects.create(nombre='PAN-OS', familia='firmware')
+        # la versión exacta que lee (11.1.3), escrita a mano: la máquina va con ella, no con «PAN-OS» a secas
+        SistemaOperativo.objects.create(nombre='PAN-OS', familia='firmware')
+        cls.panos = SistemaOperativo.objects.create(nombre='PAN-OS 11.1.3', familia='firmware')
         # lo que ya hay: los segmentos de dentro, un PC con su IP y su MAC, y un puerto con su descripción a mano
         cls.interior = Segmento.objects.create(red=ipaddress.ip_network('10.30.0.0/24'), descripcion='Interior')
         cls.invitados = Segmento.objects.create(red=ipaddress.ip_network('10.30.20.0/24'), descripcion='Invitados')
@@ -170,6 +172,8 @@ class SiFalla(ConCortafuegos):
         self.assertEqual((lec.metodo, lec.ultima_buena), ('api', None))
         self.assertTrue(lec.error.startswith('Rechaza la clave de API'))
         self.assertIn('Rechaza la clave de API', equipos['fw-sede'].texto())
+        # es de la configuración: un aviso en la orden
+        self.assertTrue(equipos['fw-sede'].configuracion)
         # los demás se guardan igual
         self.assertEqual(LecturaSNMP.objects.get(maquina=self.sw).error, '')
 
@@ -181,6 +185,13 @@ class SiFalla(ConCortafuegos):
         self.assertEqual(lector_api.llamadas, [])
         self.assertEqual(LecturaSNMP.objects.get(maquina=self.fw).error,
                          'El perfil «Cortafuegos» no vale para leer: Falta la clave de API.')
+        salida = io.StringIO()
+        with mock.patch.object(ronda, 'que_leer', lambda: Maquina.objects.filter(pk=self.fw.pk)
+                               .select_related('perfil_de_acceso')):
+            call_command('lee_snmp', stdout=salida)
+        self.assertIn('AVISO: fw-sede (fw-sede): El perfil «Cortafuegos» no vale para leer: Falta la clave de API.',
+                      salida.getvalue())
+        self.assertIn('1 equipo leído, 1 con un aviso de configuración.', salida.getvalue())
 
     def test_con_la_clave_del_servidor_cambiada_tampoco(self):
         lector_api = LectorAPI()
@@ -195,9 +206,10 @@ class SiFalla(ConCortafuegos):
             time.sleep(0.5)
             return lectura_de_mentira()
         with mock.patch.object(ronda, 'LIMITE', 0.1):
-            self.ronda(lector_api=LectorAPI(lento), maquinas=[self.fw])
+            _, _, equipos = self.ronda(lector_api=LectorAPI(lento), maquinas=[self.fw])
         self.assertEqual(LecturaSNMP.objects.get(maquina=self.fw).error,
                          'No ha acabado de leerse en 0.1 s: se deja para la ronda siguiente.')
+        self.assertFalse(equipos['fw-sede'].configuracion)       # un error, no un aviso
 
 
 class LaOrden(ConCortafuegos):

@@ -251,6 +251,16 @@ class Extreme(SimpleTestCase):
                 self.assertEqual(F._exos(L.Sistema(descripcion=descripcion), leido),
                                  {'modelo': modelo, 'version': version, 'num_serie': '1234X-00002'})
 
+    def test_su_sistema_no_va_por_la_version_exacta(self):
+        # la versión exacta (y la de su rama, si no se reconoce) es solo de los Fortinet y Palo Alto: el sistema de un
+        # switch casa con el catálogo como el de los demás (aplica.sistema_de, por sus textos)
+        r = lee(grabacion('extreme_exos'))
+        self.assertIsNone(F.version_exacta(r.sistema))
+        self.assertFalse(F.version_sin_reconocer(r.sistema))
+        junos = L.Sistema(objeto='1.3.6.1.4.1.2636.1.1.1.2.31', fabricante='Juniper Networks', version='21.4.1')
+        self.assertIsNone(F.version_exacta(junos))
+        self.assertIn('Junos 21.4.1', F.textos_del_sistema(junos))
+
     def test_voss(self):
         # VSP 8608: dot1dBasePortIfIndex da 0 en todos (los puertos van por su ifIndex) y sin ENTITY-MIB
         fuente = grabacion('extreme_voss')
