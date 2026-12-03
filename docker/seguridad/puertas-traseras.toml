@@ -109,6 +109,11 @@ motivo = "Los errores de pysnmp, para decirlos sin las credenciales."
 
 [[punto]]
 fichero = "escaner/snmp/cliente.py"
+que = "from pysnmp.proto import errind"
+motivo = "Los objetos de los errores de pysnmp (requestTimedOut, wrongDigest, decryptionError...), solo para reconocerlos por su texto (ERRORES). No abre nada ni manda nada."
+
+[[punto]]
+fichero = "escaner/snmp/cliente.py"
 donde = "Cliente._autenticacion"
 que = "import pysnmp.hlapi.v3arch.asyncio"
 motivo = "Las credenciales de SNMP v2c o v3 de la consulta."
