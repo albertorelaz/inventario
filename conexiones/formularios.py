@@ -1,6 +1,7 @@
 from django import forms
 from django.core.exceptions import ValidationError
 
+from nucleo.filtros import SelectQueDepende
 from nucleo.formularios import FormularioBase
 
 from .models import Enlace, MacVista, PuertoRed
@@ -36,20 +37,12 @@ class PuertoRedFormulario(FormularioBase):
         return maquina
 
 
-class SelectPuerto(forms.Select):
+class SelectPuerto(SelectQueDepende):
     """Los puertos de un desplegable con su máquina (data-de): en la página solo salen los del equipo elegido
     (inventario.js, data-inv-depende)."""
 
-    def __init__(self, depende, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.attrs['data-inv-depende'] = depende
-
-    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
-        opcion = super().create_option(name, value, label, selected, index, subindex, attrs)
-        instancia = getattr(value, 'instance', None)
-        if instancia is not None:
-            opcion['attrs']['data-de'] = instancia.maquina_id
-        return opcion
+    def __init__(self, depende, attrs=None):
+        super().__init__(depende, de=lambda puerto: [puerto.maquina_id], attrs=attrs)
 
 
 def puertos_de(formulario, campo, equipo):

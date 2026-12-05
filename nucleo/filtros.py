@@ -8,6 +8,7 @@ from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 from django.db.models import F, Func, Q, Value
 from django.utils.text import capfirst
+from django_filters.conf import settings as ajustes_de_filtros
 
 # lo que no cuenta al buscar el texto «junto»: espacios (también el que no parte la línea, el de lo pegado de una hoja
 # de cálculo, y el tabulador), guiones, guiones bajos, puntos y barras. «zentro gate», «zentro-gate», «Zentro_Gate» y
@@ -35,6 +36,9 @@ TEXTO, JUNTO = 'busqueda_texto', 'busqueda_junto'
 # tabla aparte (_en): una condición que mira a la vez una docena de joins le cuesta más a PostgreSQL planearla que
 # hacerla.
 MAX_JOINS_BUSQUEDA = 4
+# el valor de la opción «Sin …» de un desplegable (la de su null_label: «Sin modelo»), la de las filas que no tienen
+# ninguno: no es un valor que pasar a «Añadir» ni que fijar al importar desde la lista
+SIN_NINGUNO = ajustes_de_filtros.NULL_CHOICE_VALUE
 # Un LIMIT que no corta nada (nunca habrá tantas filas) en la subconsulta de las filas apuntadas (SOLO_APUNTADAS): así
 # PostgreSQL no la deshace y saca primero esas pocas, y solo mira el texto de ellas, no el de toda su tabla.
 SIN_TOPE = 10 ** 9
@@ -398,6 +402,27 @@ def _campos_junto(filtro):
                  if isinstance(campo := filtro._campo(r), models.CharField)
                  and not isinstance(campo, (models.URLField, models.EmailField))
                  and (campo.max_length or 0) <= MAX_LARGO_JUNTO)
+
+
+class SelectQueDepende(forms.Select):
+    """Un desplegable cuyas opciones van con lo elegido en otro campo del mismo formulario (`depende`): cada opción
+    lleva en data-de con qué valores del otro va (uno o varios, separados por espacios: los que da `de` de su objeto)
+    y la página enseña solo esas (inventario.js, data-inv-depende). Con el otro vacío, ninguna o, en los filtros de una
+    lista (`todas`), todas. Las opciones sin objeto («Todos», «Sin modelo») salen siempre."""
+
+    def __init__(self, depende, de, todas=False, attrs=None):
+        super().__init__(attrs)
+        self.attrs['data-inv-depende'] = depende
+        if todas:
+            self.attrs['data-inv-depende-todas'] = True
+        self.de = de
+
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        opcion = super().create_option(name, value, label, selected, index, subindex, attrs)
+        instancia = getattr(value, 'instance', None)
+        if instancia is not None:
+            opcion['attrs']['data-de'] = ' '.join(str(v) for v in self.de(instancia) if v is not None)
+        return opcion
 
 
 def oculto(campo, etiqueta):

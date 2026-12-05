@@ -40,9 +40,10 @@ def csv_de(r):
 
 
 def la_tabla(consultas):
-    """La consulta de las filas de la página (la de las máquinas con LIMIT), de las capturadas."""
-    return next(q['sql'] for q in consultas if 'FROM "maquinas_maquina"' in q['sql'] and 'LIMIT' in q['sql']
-                and 'COUNT(' not in q['sql'])
+    """La consulta de las filas de la página (la de las máquinas con LIMIT), de las capturadas (no las de los
+    desplegables de los filtros, que miran las máquinas en un EXISTS)."""
+    return next(q['sql'] for q in consultas if q['sql'].startswith('SELECT "maquinas_maquina".')
+                and 'LIMIT' in q['sql'] and 'COUNT(' not in q['sql'])
 
 
 class ConUnFirewall(PruebaWeb):

@@ -101,17 +101,23 @@ Sus filtros:
 
 - **Tipo** (el de su categoría), **Física o virtual**, **Estado** (vacío: sin las retiradas; «Todas»: también ellas)
   y **Categoría**.
+- **Fabricante** (el de su modelo: en el desplegable, los fabricantes que tienen algún modelo), **Modelo** y
+  **Sistema operativo / firmware** (con su versión: «FortiOS 7.4.11»). En estos dos salen los que tiene alguna
+  máquina, el modelo con su fabricante delante, y con un Fabricante elegido, solo los de sus máquinas: al cambiar de
+  fabricante, el modelo o el sistema elegido que no es suyo se quita. **Sin modelo** y **Sin sistema operativo** (en
+  las listas de Comunicaciones y seguridad, **Sin firmware**) dan las que no lo tienen: con un Fabricante, las suyas a
+  las que les falta el firmware.
 - **Sede**: la suya o, si está vacía, la de su ubicación o la de su anfitrión (ver [Virtuales, clústeres y
   sede](#virtuales-clústeres-y-sede)). **Sede del usuario**: donde trabaja su responsable, aunque la máquina esté en
   otra.
-- **Sin responsable**, **Departamento** (con su ruta), **Sistema operativo**, **Proveedor**, **Criticidad**,
-  **Garantía** (caduca pronto, vencida, vigente o sin fecha), **Clúster**, **Etiquetas**, **Sin IP principal**,
-  **Fabricante** (el de su modelo: en el desplegable, los fabricantes que tienen algún modelo) y **Ubicación**.
+- **Sin responsable**, **Departamento** (con su ruta), **Proveedor**, **Criticidad**, **Garantía** (caduca pronto,
+  vencida, vigente o sin fecha), **Clúster**, **Etiquetas**, **Sin IP principal** y **Ubicación**.
 
-Desde otras fichas se llega a la lista con un filtro ya puesto, que sale arriba como una etiqueta con una X para
-quitarlo: las máquinas de una persona, de un grupo, de un proveedor, de un sistema operativo, de un perfil de acceso,
-de un modelo, las alojadas en un anfitrión... Con uno de esos filtros puestos, «Añadir» abre el
-alta con ese dato ya rellenado.
+Todos se combinan entre sí y con «Buscar», cuentan en el número de «Búsqueda avanzada» y van en «Exportar» (las dos
+formas). Desde otras fichas se llega a la lista con un filtro ya puesto: las máquinas de una persona, de un perfil de
+acceso o alojadas en un anfitrión salen con una etiqueta arriba, con una X para quitarlo; las de un grupo, un
+proveedor, un modelo o un sistema operativo, con él elegido en su desplegable. Con uno de esos filtros puestos,
+«Añadir» abre el alta con ese dato ya rellenado (con «Sin modelo» o «Sin firmware», no).
 
 ## La ficha
 

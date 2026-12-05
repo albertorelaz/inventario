@@ -125,8 +125,10 @@ def contexto_de_lista(request, modelo, filterset_class, filtros, tabla, ocultos=
     ctx['hay_filtros'] = any(v for k, v in filtros.items() if k not in ('page', 'sort', 'per_page', *ocultos))
     if not ctx['hay_filtros']:
         tabla.empty_text = 'Todavía no hay nada aquí.'      # «con estos filtros» confunde si no hay ninguno
-    # el botón "Añadir" lleva los filtros que sirven de valor inicial (p. ej. la máquina en sus MACs)
-    iniciales = {k: v for k, v in filtros.items() if v and k in getattr(filterset_class, 'INICIALES', ())}
+    # el botón "Añadir" lleva los filtros que sirven de valor inicial (p. ej. la máquina en sus MACs; «Sin modelo» no)
+    from .filtros import SIN_NINGUNO
+    iniciales = {k: v for k, v in filtros.items()
+                 if v and v != SIN_NINGUNO and k in getattr(filterset_class, 'INICIALES', ())}
     if ctx['url_nuevo'] and iniciales:
         ctx['url_nuevo'] += '?' + urlencode(iniciales)
     # exportar lo que se ve (con los filtros puestos), en CSV o Excel

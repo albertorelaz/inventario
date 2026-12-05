@@ -2,6 +2,7 @@ import re
 
 import django_filters as df
 from django import forms
+from django.contrib.postgres.aggregates import ArrayAgg
 from django.http import QueryDict
 from django.db.models import CharField, Exists, F, Func, OuterRef, Q, Value
 from django.db.models.functions import Cast, Replace
@@ -10,7 +11,7 @@ from aplicaciones.models import Software
 from descubrimiento.models import PerfilAcceso
 from nucleo.campos import RE_NO_HEX
 from nucleo.fabricantes import condicion_fabricante
-from nucleo.filtros import FiltroBase, oculto, si_no
+from nucleo.filtros import FiltroBase, SelectQueDepende, oculto, si_no
 from nucleo.models import Proveedor
 from personas.models import Contacto, GrupoContactos
 from red.models import DireccionIP
@@ -74,6 +75,14 @@ def con_mac_del_fabricante(palabra):
 
 # el filtro Estado de la lista de máquinas: vacío, sin las retiradas; «Todas», también ellas
 ESTADOS = (*EstadoMaquina.choices, ('todas', 'Todas'))
+# un id de los desplegables, como mucho de tantas cifras (uno escrito a mano más largo no es de ninguno)
+MAX_CIFRAS_ID = 9
+
+
+def id_elegido(datos, nombre):
+    """El id elegido en un desplegable (uno de la dirección: el «Relacionado» de una ficha), o None."""
+    valor = str(datos.get(nombre) or '')
+    return int(valor) if valor.isdigit() and len(valor) <= MAX_CIFRAS_ID else None
 
 
 class MaquinaFiltro(FiltroBase):
@@ -90,8 +99,7 @@ class MaquinaFiltro(FiltroBase):
     # los anfitriones: el nombre, solo entre las máquinas que lo son (pocas)
     SOLO_APUNTADAS = ('host',)
     # por un objeto concreto, sin desplegable (los enlaces de otras fichas: «Relacionado», la pestaña de la persona)
-    OCULTOS = {'host': Maquina, 'modelo': Modelo, 'responsable': Contacto, 'software': Software,
-               'perfil_de_acceso': PerfilAcceso}
+    OCULTOS = {'host': Maquina, 'responsable': Contacto, 'software': Software, 'perfil_de_acceso': PerfilAcceso}
     # los que pasan al botón «Añadir» como valor inicial
     INICIALES = ('tipo', 'tipo_categoria', 'categoria', 'cluster', 'host', 'sede', 'ubicacion', 'modelo',
                  'sistema_operativo', 'responsable', 'departamento', 'sede_responsable', 'proveedor', 'garantia',
@@ -128,15 +136,20 @@ class MaquinaFiltro(FiltroBase):
     # de uso compartido: el grupo de personas (con su ruta; también el «Relacionado» de la ficha de un grupo)
     departamento = df.ModelChoiceFilter(label='Departamento', queryset=GrupoContactos.objects.all(),
                                         empty_label='Todos')
-    # del catálogo (también el «Relacionado» de la ficha de un sistema operativo)
-    sistema_operativo = df.ModelChoiceFilter(label='Sistema operativo', empty_label='Todos',
-                                             queryset=SistemaOperativo.objects.order_by('nombre'))
     # el de su modelo (en el desplegable, los fabricantes que tienen algún modelo)
     fabricante = df.ModelChoiceFilter(field_name='modelo__fabricante', label='Fabricante', empty_label='Todos',
                                       queryset=Fabricante.objects.filter(
                                           Exists(Modelo.objects.filter(fabricante=OuterRef('pk')))))
+    # el modelo y el sistema operativo (o el firmware: «FortiOS 7.4.11»), del catálogo: en el desplegable, los que
+    # tiene alguna máquina y, con un Fabricante elegido, solo los de las suyas (_modelos_y_sistemas); «Sin modelo» y
+    # «Sin sistema operativo» (en las listas de red, «Sin firmware»: SIN_NINGUNO), las que no tienen. También el
+    # «Relacionado» de sus fichas
+    modelo = df.ModelChoiceFilter(label='Modelo', empty_label='Todos', null_label='Sin modelo',
+                                  queryset=Modelo.objects.all())
+    sistema_operativo = df.ModelChoiceFilter(label='Sistema operativo / firmware', empty_label='Todos',
+                                             null_label='Sin sistema operativo',
+                                             queryset=SistemaOperativo.objects.all())
     host = oculto('host', 'Alojada en')
-    modelo = oculto('modelo', 'Modelo')
     # la pestaña Máquinas y el «Relacionado» de la ficha de una persona y de un grupo de personas
     responsable = oculto('responsable', 'Responsable')
     # el «Relacionado» de la ficha de un software (las máquinas que lo tienen instalado)
@@ -150,14 +163,41 @@ class MaquinaFiltro(FiltroBase):
     class Meta:
         model = Maquina
         # los visibles en su orden; detrás, los ocultos
-        fields = ['q', 'tipo_categoria', 'tipo', 'estado', 'categoria', 'sede', 'sede_responsable', 'sin_responsable',
-                  'departamento', 'sistema_operativo', 'proveedor', 'criticidad', 'garantia', 'cluster', 'etiquetas',
-                  'sin_ip', 'fabricante', 'ubicacion', 'host', 'modelo', 'responsable', 'software', 'perfil_de_acceso',
+        fields = ['q', 'tipo_categoria', 'tipo', 'estado', 'categoria', 'fabricante', 'modelo', 'sistema_operativo',
+                  'sede', 'sede_responsable', 'sin_responsable', 'departamento', 'proveedor', 'criticidad', 'garantia',
+                  'cluster', 'etiquetas', 'sin_ip', 'ubicacion', 'host', 'responsable', 'software', 'perfil_de_acceso',
                   'categoria_nombre']
 
     def __init__(self, data=None, *args, **kwargs):
         # sin nada en la dirección también filtra (sin datos, django-filter no llama a filter_queryset)
         super().__init__(QueryDict() if data is None else data, *args, **kwargs)
+        self._modelos_y_sistemas()
+
+    def _modelos_y_sistemas(self):
+        """Los desplegables Modelo y Sistema operativo / firmware: los que tiene alguna máquina (también retirada,
+        como cuenta su «Relacionado») y el elegido, cada uno con los fabricantes de los modelos de sus máquinas
+        (data-de): con un Fabricante elegido, la página enseña solo los suyos (SelectQueDepende). El modelo, con su
+        fabricante delante («Fortinet FortiGate 60F»); el sistema, con su versión («FortiOS 7.4.11»). Cada uno se lee
+        en una consulta al pintar el panel (no al repintar la tabla con htmx ni al exportar)."""
+        from .tablas import de_la_lista, texto_sistema
+        modelo = self.filters['modelo'].field
+        modelo.widget = SelectQueDepende('fabricante', de=lambda m: [m.fabricante_id], todas=True)
+        modelo.queryset = (Modelo.objects.select_related('fabricante')
+                           .filter(Q(Exists(Maquina.objects.filter(modelo=OuterRef('pk'))))
+                                   | Q(pk=id_elegido(self.data, 'modelo') or 0)))
+        sistema = self.filters['sistema_operativo'].field
+        sistema.widget = SelectQueDepende('fabricante', de=lambda so: so.fabricantes or (), todas=True)
+        sistema.queryset = (SistemaOperativo.objects
+                            .filter(Q(Exists(Maquina.objects.filter(sistema_operativo=OuterRef('pk'))))
+                                    | Q(pk=id_elegido(self.data, 'sistema_operativo') or 0))
+                            .annotate(fabricantes=ArrayAgg('maquinas__modelo__fabricante', distinct=True,
+                                                           filter=Q(maquinas__modelo__isnull=False)))
+                            .order_by('nombre', 'version'))
+        sistema.label_from_instance = texto_sistema
+        # en la de una categoría de red, su firmware
+        categoria, _ = de_la_lista(self.data)
+        if categoria is not None and categoria.tipo == TipoCategoria.RED:
+            sistema.null_label = 'Sin firmware'
 
     def filter_queryset(self, queryset):
         if not self.form.cleaned_data.get('estado'):

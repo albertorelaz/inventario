@@ -48,10 +48,13 @@ def filtros_fijos(plantilla, filtros):
     # también los filtros ocultos de texto que fijan una columna (FIJOS_DE_TEXTO: la categoría por su nombre, la que
     # pone el menú)
     de_texto = getattr(clase, 'FIJOS_DE_TEXTO', {})
-    # los que filtran por algo calculado (la sede de una máquina, que puede ser la de su anfitrión) no fijan su columna
+    # los que filtran por algo calculado (la sede de una máquina, que puede ser la de su anfitrión) no fijan su columna,
+    # ni «Sin modelo» (las que no tienen: SIN_NINGUNO)
+    from nucleo.filtros import SIN_NINGUNO
     no_fijan = getattr(clase, 'NO_FIJAN', ())
     return {k: filtros.get(k) for k in (*getattr(clase, 'INICIALES', ()), *de_texto)
-            if filtros.get(k) and k not in no_fijan and (de_texto.get(k) or k) in columnas}
+            if filtros.get(k) and filtros.get(k) != SIN_NINGUNO and k not in no_fijan
+            and (de_texto.get(k) or k) in columnas}
 
 
 def fijos_de_la_lista(plantilla, filtros):

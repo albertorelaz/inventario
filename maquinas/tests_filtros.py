@@ -1,8 +1,9 @@
 """
 Los filtros de la lista de máquinas: los visibles en su orden
-(Tipo, Física o virtual, Estado sin las retiradas por defecto, Categoría, Sede calculada, Sede del usuario, Sin
-responsable, Departamento, Sistema operativo, Proveedor, Criticidad, Garantía, Clúster, Etiquetas, Sin IP) y los
-ocultos que abren las demás fichas, que pasan al botón «Añadir» como valor inicial (INICIALES). Todo inventado.
+(Tipo, Física o virtual, Estado sin las retiradas por defecto, Categoría, Fabricante, Modelo, Sistema operativo /
+firmware, Sede calculada, Sede del usuario, Sin responsable, Departamento, Proveedor, Criticidad, Garantía, Clúster,
+Etiquetas, Sin IP) y los ocultos que abren las demás fichas, que pasan al botón «Añadir» como valor inicial
+(INICIALES). El Modelo y el Sistema operativo / firmware, en tests_filtro_modelo.py. Todo inventado.
 """
 from urllib.parse import parse_qs, urlparse
 
@@ -17,8 +18,9 @@ from .models import Maquina
 
 LISTA = reverse('maquinas:maquina_lista')
 
-VISIBLES = ['q', 'tipo_categoria', 'tipo', 'estado', 'categoria', 'sede', 'sede_responsable', 'sin_responsable',
-            'departamento', 'sistema_operativo', 'proveedor', 'criticidad', 'garantia', 'cluster', 'etiquetas', 'sin_ip']
+VISIBLES = ['q', 'tipo_categoria', 'tipo', 'estado', 'categoria', 'fabricante', 'modelo', 'sistema_operativo', 'sede',
+            'sede_responsable', 'sin_responsable', 'departamento', 'proveedor', 'criticidad', 'garantia', 'cluster',
+            'etiquetas', 'sin_ip']
 OCULTOS = ['responsable', 'departamento', 'proveedor', 'sistema_operativo', 'perfil_de_acceso', 'host', 'modelo',
            'cluster', 'sede', 'ubicacion', 'sede_responsable']
 
@@ -47,8 +49,9 @@ class Filtros(PruebaWeb):
         self.assertEqual(formulario.fields['tipo_categoria'].label, 'Tipo')
         self.assertEqual(formulario.fields['tipo'].label, 'Física o virtual')
         self.assertEqual(formulario.fields['sede_responsable'].label, 'Sede del usuario')
-        # los que abren otras fichas, sin desplegable (con su etiqueta y una X)
-        for nombre in ('host', 'modelo', 'responsable', 'software', 'perfil_de_acceso'):
+        # los que abren otras fichas, sin desplegable (con su etiqueta y una X); el modelo, con el suyo
+        self.assertFalse(formulario['modelo'].is_hidden)
+        for nombre in ('host', 'responsable', 'software', 'perfil_de_acceso'):
             self.assertTrue(formulario[nombre].is_hidden, nombre)
 
     def test_los_ocultos_del_contrato_pasan_a_anadir(self):
