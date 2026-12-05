@@ -1,11 +1,15 @@
 """
 «Columnas» en los periféricos (nucleo/columnas.py, PerifericoTabla.lista): cada tipo del catálogo (su opción del menú,
 ?tipo=N) es una lista con lo suyo, como cada categoría de máquina; la de todos los periféricos, otra. Solo con un tipo
-que existe: un ?tipo= inventado es la de todos (no se guardan listas inventadas). Todo inventado.
+que existe: un ?tipo= inventado es la de todos (no se guardan listas inventadas). Lo elegido antes, cuando todas eran
+una (perifericos 0008), pasa a cada tipo. Todo inventado.
 """
 import io
 
-from django.test import Client
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.test import Client, TransactionTestCase, override_settings
 from django.urls import reverse
 
 from nucleo.models import PreferenciaLista
@@ -112,6 +116,64 @@ class CadaTipo(PruebaWeb):
                                     'columna': ['estado']})
         self.assertEqual(r.status_code, 302)
         self.assertFalse(PreferenciaLista.objects.exists())
+
+
+@override_settings(SECURE_SSL_REDIRECT=False)
+class LoElegidoAntes(TransactionTestCase):
+    """perifericos 0008: lo que cada cuenta tenía elegido en «Columnas» de los periféricos (antes, una sola lista para
+    todos los tipos) pasa a cada tipo en el que no tiene nada elegido, y lo sigue viendo igual; la de todos se queda
+    con lo suyo. Hacia atrás no quita nada, y otra vez hacia delante no lo repite."""
+    serialized_rollback = True      # empieza con lo que crean las migraciones (los tipos del catálogo...)
+
+    ANTES = [('perifericos', '0007_inventario_unico_y_pantalla_en_campos')]
+
+    def test_ida_y_vuelta(self):
+        ejecutor = MigrationExecutor(connection)
+        ejecutor.migrate(self.ANTES)
+        # (la tabla de PreferenciaLista es la misma: la 0008 solo copia filas)
+        ana = get_user_model().objects.create_superuser('ana.ejemplo', '', None)
+        beto, carla = (get_user_model().objects.create_user(n, '', None) for n in ('beto.prueba', 'carla.demo'))
+        monitor = TipoPeriferico.objects.get(nombre='Monitor')
+        # como las guarda «Columnas»: todas las que ofrece la lista, si se ven o no
+        elegidas = {'periferico': True, 'estado': False, 'responsable': False, 'departamento': False,
+                    'conectado_a': False, 'fabricante': True, 'modelo': True, 'num_serie': True,
+                    'num_inventario': False, 'ubicacion': True, 'ultima_verificacion': False, 'proveedor': False,
+                    'fecha_compra': False, 'fin_garantia': False}
+        PreferenciaLista.objects.create(usuario=ana, lista=TODOS, columnas=elegidas)
+        # beto, también en los monitores (no se pisa); carla, solo en las máquinas
+        PreferenciaLista.objects.create(usuario=beto, lista=TODOS, columnas={'periferico': True, 'proveedor': True})
+        PreferenciaLista.objects.create(usuario=beto, lista=f'{TODOS}:tipo:{monitor.pk}', columnas={'estado': True})
+        PreferenciaLista.objects.create(usuario=carla, lista='maquinas.maquina', columnas={'nombre': True})
+
+        ejecutor = MigrationExecutor(connection)
+        ejecutor.migrate(ejecutor.loader.graph.leaf_nodes())
+        tipos = [f'{TODOS}:tipo:{pk}' for pk in TipoPeriferico.objects.values_list('pk', flat=True)]
+        self.assertGreaterEqual(len(tipos), 4)
+
+        def de(usuario):
+            return dict(PreferenciaLista.objects.filter(usuario=usuario).values_list('lista', 'columnas'))
+        self.assertEqual(de(ana), {TODOS: elegidas, **dict.fromkeys(tipos, elegidas)})
+        self.assertEqual(de(beto), {TODOS: {'periferico': True, 'proveedor': True},
+                                    **dict.fromkeys(tipos, {'periferico': True, 'proveedor': True}),
+                                    f'{TODOS}:tipo:{monitor.pk}': {'estado': True}})
+        self.assertEqual(de(carla), {'maquinas.maquina': {'nombre': True}})
+        # en la lista de cada tipo (la de PerifericoTabla.lista), lo que eligió antes
+        cliente = Client()
+        cliente.force_login(ana)
+        vistas = ['periferico', 'fabricante', 'modelo', 'num_serie', 'ubicacion']
+        for tipo in TipoPeriferico.objects.all():
+            with self.subTest(tipo=tipo.nombre):
+                self.assertEqual(columnas(cliente.get(f'{LISTA}?tipo={tipo.pk}')), vistas)
+        self.assertEqual(columnas(cliente.get(LISTA)), vistas)
+
+        # hacia atrás no quita nada; otra vez hacia delante, nada repetido
+        cuantas = PreferenciaLista.objects.count()
+        ejecutor = MigrationExecutor(connection)
+        ejecutor.migrate(self.ANTES)
+        self.assertEqual(PreferenciaLista.objects.count(), cuantas)
+        ejecutor = MigrationExecutor(connection)
+        ejecutor.migrate(ejecutor.loader.graph.leaf_nodes())
+        self.assertEqual(PreferenciaLista.objects.count(), cuantas)
 
 
 class ConsultasPorTipo(ConsultasFijas):
