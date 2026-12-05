@@ -1043,10 +1043,10 @@ sudo bash /srv/inventario/bastionado/comprueba_bastionado.sh | tee comprobacion.
       falla).
 - [ ] La guarda de capa 2 la acepta el núcleo del servidor (`nft -c`, paso 4 del paso a paso) y, ya puesta, una trama
       con otra MAC no sale (paso 9).
-- [ ] Con varias IPs: `IP_PRINCIPAL`, `IPS_SECUNDARIAS` y `RUTAS` como en `ip -4 addr` y `ip -4 route`; cada red (las del
-      cable y las de detrás de las rutas) en `RANGOS_ESCANEO`/`RANGOS_SNMP`/`RANGOS_API` si toca; `IP_SERVICIO` con la
-      principal; las ACL de SNMP y de la API de los equipos con la IP que el servidor usa para llegar a ellos; se entra
-      por SSH a la principal y no a una secundaria (paso 9); tras el reinicio, todo sigue (paso 13).
+- [ ] Con varias IPs: `IP_PRINCIPAL`, `IPS_SECUNDARIAS` y `RUTAS` como en `ip -4 addr` y `ip -4 route`; cada red (las
+      del cable y las de detrás de las rutas) en `RANGOS_ESCANEO`/`RANGOS_SNMP`/`RANGOS_API` si toca; `IP_SERVICIO`
+      con la principal; las ACL de SNMP y de la API de los equipos con la IP que el servidor usa para llegar a ellos; se
+      entra por SSH a la principal y no a una secundaria (paso 9); tras el reinicio, todo sigue (paso 13).
 - [ ] Cada administrador entra con su clave y tiene contraseña para sudo; consola del hipervisor a mano.
 - [ ] Sin regla NOPASSWD (la de cloud-init, quitada y confirmada en el paso 7) y `/etc/cloud/cloud.cfg.d/99-bastionado.cfg`
       puesto; si avisa de lo que manda el hipervisor a cloud-init, hablado con su equipo o cloud-init desactivado.
@@ -1162,8 +1162,8 @@ ip -4 -br addr; ip -4 route                    # con varias IPs: las de IP_PRINC
 not found».)
 
 Tienen que salir las dos líneas «bien» y la tarjeta (o tarjetas) del servidor con su MAC y sus IPs (con varias, todas:
-la principal y las secundarias). Si la guarda no se acepta: `GUARDA_L2="no"` en `bastionado.conf`, apuntarlo y seguir (la para el perimetral). Si no está `nft`, se
-instala en el paso 6: este paso se repite después de él.
+la principal y las secundarias). Si la guarda no se acepta: `GUARDA_L2="no"` en `bastionado.conf`, apuntarlo y
+seguir (la para el perimetral). Si no está `nft`, se instala en el paso 6: este paso se repite después de él.
 
 Vuelta atrás: `sudo rm -r /tmp/bastionado-gen`.
 
@@ -1297,11 +1297,11 @@ sudo docker run --rm --pull never --network host --user 0 --cap-drop ALL --cap-a
   -c 'import socket; s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW); s.bind(("TARJETA", 0)); s.send(b"\xff" * 6 + b"\x02\x00\x00\x00\x00\x01" + b"\x88\xb5" + b"\x00" * 46); print("SALE: MAL")'
 ```
 
-Con varias IPs, además, desde el puesto: `nc -zv -w 5 IP_SECUNDARIA 22` no conecta, y la web solo responde en la
-principal. La primera prueba da «Operation not permitted» y «no sale: bien»; la segunda, «root sí: bien»; las de la base, «no
+La primera prueba da «Operation not permitted» y «no sale: bien»; la segunda, «root sí: bien»; las de la base, «no
 llega: bien» (a los 5 segundos) y «root sí: bien»; la de la trama termina en «OSError: [Errno 105] No buffer space
 available» (la tira la guarda: bien) y el contador `ether saddr != ...` sube a 1. Desde un puesto de usuario, la web
-sigue funcionando. Si todo está bien, desde esa sesión nueva:
+sigue funcionando. Con varias IPs, además, desde el puesto: `nc -zv -w 5 IP_SECUNDARIA 22` no conecta, y la web solo
+responde en la principal. Si todo está bien, desde esa sesión nueva:
 
 ```
 sudo bash /srv/inventario/bastionado/aplica_bastionado.sh --confirmar
