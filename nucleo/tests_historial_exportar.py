@@ -320,6 +320,24 @@ class TopeConSuAviso(Ayudas):
         self.assertEqual(xlsx_de(respuesta)[1], ['Pegado de Word\nsegunda\npágina'])
         self.assertEqual(descargas.para_excel('a\x0bb\x1fc\td\ne', salto=' '), 'a bc\td\ne')
 
+    def test_el_ancho_de_las_columnas_del_excel(self):
+        """Cada columna, tan ancha como lo más largo de sus primeras filas (un texto, su línea más larga; una fecha,
+        como se ve) o su título, entre ANCHO_MIN y ANCHO_MAX: no solo como su título (los nombres y las MACs no se
+        leían al abrirlo)."""
+        filas = [['corto', '02:00:5E:00:53:01, 02:00:5E:00:53:02', 'y' * 300, datetime(2026, 12, 5, 10, 0),
+                  'una línea\nmuy larga ' + 'z' * 25],
+                 ['b', '', None, None, '']]
+        columnas = ['Nombre', 'MAC', 'Notas', 'Fecha de alta', 'Texto']
+
+        def anchos():
+            hoja = load_workbook(io.BytesIO(descargas.descarga('pruebas', columnas, filas, 'xlsx').content)).active
+            return [hoja.column_dimensions[letra].width for letra in 'ABCDE']
+        self.assertEqual(anchos(), [descargas.ANCHO_MIN, 38, descargas.ANCHO_MAX, 18, 37])
+        # solo las primeras filas: las de después no cuentan (sin ellas, el título)
+        filas = [['b', '', None, None, ''], filas[0]]
+        with mock.patch.object(descargas, 'MUESTRA_ANCHO', 1):
+            self.assertEqual(anchos(), [descargas.ANCHO_MIN] * 3 + [len('Fecha de alta') + 4, descargas.ANCHO_MIN])
+
     def test_la_pagina_lo_dice(self):
         url = reverse('nucleo:registro') + '?tipo=nucleo.etiqueta&dias=3650'
         with mock.patch.object(descargas, 'TOPE_DESCARGAS', 1000):

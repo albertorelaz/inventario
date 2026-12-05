@@ -7,7 +7,7 @@ importacion.exportar, con las columnas de su plantilla, para poder volver a impo
   su primera fila (AVISO_TOPE); la página que lo ofrece lo dice también (hay_mas()).
 - El CSV, como el de las listas: «;», UTF-8 con BOM, los decimales con el separador de Ajustes y un apóstrofo delante
   de lo que Excel tomaría por una fórmula. El Excel, con el texto siempre como texto, los números como números y las
-  fechas como fechas.
+  fechas como fechas, y cada columna tan ancha como lo que lleva (ANCHO_MAX como mucho).
 - Las fechas con hora, en la hora local.
 - Lo que no cabe en un Excel (los caracteres de control: para_excel), fuera de sus celdas; en el CSV, tal cual.
 """
@@ -33,6 +33,9 @@ TIPO_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 # línea manual es \x0b) o en un CSV
 NO_CABEN_EN_EXCEL = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f]')
 SALTOS = '\x0b\x0c'              # el salto de línea manual de Word y el de página: un salto de línea
+# el ancho de cada columna del Excel: lo que ocupa su título o lo más largo de sus primeras MUESTRA_ANCHO filas (una
+# máquina con tres MACs, un nombre largo), entre ANCHO_MIN y ANCHO_MAX caracteres (lo más largo se lee en la celda)
+ANCHO_MIN, ANCHO_MAX, MUESTRA_ANCHO = 12, 50, 200
 
 
 def para_excel(texto, salto='\n'):
@@ -89,8 +92,10 @@ def _xlsx(titulo, columnas, filas, aviso):
     wb = Workbook(write_only=True)
     hoja = wb.create_sheet(titulo[:31])
     hoja.freeze_panes = 'A3' if aviso else 'A2'
-    for n, columna in enumerate(columnas, start=1):
-        hoja.column_dimensions[get_column_letter(n)].width = max(12, min(40, len(columna) + 4))
+    muestra = filas[:MUESTRA_ANCHO]
+    for n, columna in enumerate(columnas):
+        largo = max([len(columna) + 4, *(_largo(fila[n]) + 2 for fila in muestra if n < len(fila))])
+        hoja.column_dimensions[get_column_letter(n + 1)].width = max(ANCHO_MIN, min(ANCHO_MAX, largo))
     if aviso:
         hoja.append([_celda(hoja, AVISO_TOPE, Font(bold=True, color='D63939'))])
     hoja.append([_celda(hoja, c, Font(bold=True), PatternFill('solid', fgColor='DCE7F7')) for c in columnas])
@@ -99,6 +104,20 @@ def _xlsx(titulo, columnas, filas, aviso):
     salida = io.BytesIO()
     wb.save(salida)
     return salida.getvalue()
+
+
+def _largo(valor):
+    """Los caracteres que ocupa un valor en su celda del Excel: un texto, su línea más larga; una fecha, como se ve
+    (DD/MM/YYYY y la hora)."""
+    if valor is None or valor == '':
+        return 0
+    if isinstance(valor, bool):
+        return 2
+    if isinstance(valor, datetime):
+        return 16
+    if isinstance(valor, date):
+        return 10
+    return max(map(len, str(valor).splitlines() or ['']))
 
 
 def _celda(hoja, valor, fuente=None, relleno=None):

@@ -437,6 +437,9 @@ class InventarioDeFirmware(PruebaWeb):
                 filas = [[c.value for c in fila] for fila in hoja.iter_rows()]
                 self.assertEqual(filas[0], self.CABECERAS)
                 fila = next(f for f in filas[1:] if f[0] == f'red-ejemplo-{i}')
+                # cada columna, tan ancha como lo que lleva (el nombre, sus dos MACs)
+                self.assertGreater(hoja.column_dimensions['A'].width, len(fila[0]))
+                self.assertGreater(hoja.column_dimensions['C'].width, len(fila[2]))
                 self.assertEqual(fila[:8], [f'red-ejemplo-{i}', f'192.0.2.{i}',
                                             f'02:00:5E:00:5{i}:01, 02:00:5E:00:5{i}:02', 'Ejemplo Redes',
                                             f'EJ-{i}00', f'EJ-SERIE-{i:04d}', f'EjemploOS 7.{i}.11',
