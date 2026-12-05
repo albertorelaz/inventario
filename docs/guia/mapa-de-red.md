@@ -151,7 +151,7 @@ pregunta aparte (llega un instante después). En un mapa de unas 575 máquinas (
 se ve en una o dos décimas de segundo, también con cientos de halladas (con 180 a 256, entre 0,1 y 0,15 s), y la
 primera búsqueda tras abrir el mapa, en unas dos décimas: lo que más tarda es volver a pintar el mapa atenuado. Con una
 búsqueda puesta, al acercarse o alejarse lo sacado se mueve y cambia de tamaño sin volver a ponerse: cada vez que el
-zoom se para, el mapa se vuelve a pintar en unas cinco centésimas (de 0,045 a 0,07 s; sin búsqueda, unas tres).
+zoom se para, el mapa se vuelve a pintar en unas cinco centésimas (de 0,045 a 0,09 s; sin búsqueda, unas tres).
 
 **Con «Redes»**: no se mezclan los dos resaltados. Buscar quita la red resaltada (y `?red=` de la dirección), y elegir
 una red en **Redes** (o en el panel de una máquina) quita la búsqueda.
