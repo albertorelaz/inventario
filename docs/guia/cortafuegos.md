@@ -173,8 +173,9 @@ El error sale en Lecturas SNMP, en la ficha del perfil y en Probar:
 | No se puede leer la clave de API con la clave de cifrado del servidor | La clave del servidor (`INVENTARIO_CLAVE_CIFRADO`) cambió: vuelve a obtenerla o escribirla, como dice [SNMP](snmp.md#perfiles-de-acceso) |
 
 En la lectura periódica, «Rechaza la clave de API», «Falta la clave de API», «No se puede leer la clave de API…» y
-los dos del certificado (el que no es el de la huella del perfil, con «Qué corregir: la huella del certificado no es
-la del perfil», y el que no se puede comprobar) son de la configuración, no de la red: en Lecturas SNMP, en la ficha
-del perfil y en la de la máquina salen como **Aviso de configuración**, con lo que hay que corregir, y `lee_snmp` los
-da como avisos («AVISO: …»). Ni estos ni los demás errores la hacen acabar con error ([La lectura
+los dos del certificado (el que no es el de la huella del perfil y el que no se puede comprobar, con «Qué corregir:
+compara la huella que presenta con la de su consola y, solo si es la suya, cámbiala o añádela en el perfil (Editar)»
+o «…cópiala en el perfil (Editar)») son de la configuración, no de la red: en Lecturas SNMP, en la ficha del perfil y
+en la de la máquina salen como **Aviso de configuración**, con lo que hay que corregir, y `lee_snmp` los da como
+avisos («AVISO: …»). Ni estos ni los demás errores la hacen acabar con error ([La lectura
 periódica](snmp.md#la-lectura-periódica)).

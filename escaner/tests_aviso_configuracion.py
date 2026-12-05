@@ -87,10 +87,12 @@ class ElCortafuegos(ConCortafuegos):
         for error, corregir in (
                 (api_panos.ErrorAPI('el certificado que presenta no es el de la huella del perfil', huella='AB',
                                     certificado=api_panos.CERTIFICADO_OTRO),
-                 'la huella del certificado no es la del perfil'),
+                 'compara la huella que presenta con la de su consola y, solo si es la suya, cámbiala o añádela en '
+                 'el perfil (Editar)'),
                 (api_panos.ErrorAPI('no se puede comprobar su certificado', huella='AB',
                                     certificado=api_panos.CERTIFICADO_SIN_COMPROBAR),
-                 'el certificado no se puede comprobar: pon su huella en el perfil'),
+                 'compara la huella que presenta con la de su consola y, solo si es la suya, cópiala en el perfil '
+                 '(Editar)'),
                 (api_panos.ErrorAPI(api_panos.CLAVE_NO_VALE), 'obtén otra clave de API para el perfil o escríbela '
                                                               'otra vez'),
                 (api_panos.ErrorAPI('responde HTTP 500'), '')):

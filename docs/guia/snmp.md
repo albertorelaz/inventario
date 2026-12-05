@@ -484,9 +484,10 @@ en la última buena. El estado es uno de tres:
 - **Bien**: la última lectura fue bien.
 - **Error** (en rojo): no responde, no acaba a tiempo, no se llega... Puede arreglarse solo en la ronda siguiente.
 - **Aviso de configuración** (en naranja): el error es de la configuración (el perfil, sus claves, el certificado del
-  cortafuegos), no de la red, y no se arregla solo: dice **qué corregir** («revisa la clave de cifrado del perfil», «la
-  huella del certificado no es la del perfil»...), con el error debajo. Qué hacer con cada uno: abajo, en «Qué hacer
-  con cada error» y [Si falla](#si-falla) (los de la API, en [La API de los cortafuegos](cortafuegos.md)).
+  cortafuegos), no de la red, y no se arregla solo: dice **qué corregir** («revisa la clave de cifrado del perfil»,
+  «compara la huella que presenta con la de su consola y, solo si es la suya, cópiala en el perfil (Editar)»...), con
+  el error debajo. Qué hacer con cada uno: abajo, en «Qué hacer con cada error» y [Si falla](#si-falla) (los de la
+  API, en [La API de los cortafuegos](cortafuegos.md)).
 
 Si en la última ronda entera **no se ha cambiado la puerta de enlace de algún segmento por ese equipo**, bajo su
 estado, en naranja, sale el segmento con el porqué en corto: «Puerta de enlace sin cambiar por él en 10.0.10.0/24: no

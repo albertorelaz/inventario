@@ -154,9 +154,13 @@ CORREGIR_API = {
     api_panos.CLAVE_NO_VALE: 'obtén otra clave de API para el perfil o escríbela otra vez',
     api_panos.CUENTA_NO_VALE: 'revisa el usuario y la contraseña del perfil en el cortafuegos',
 }
+# los del certificado, con la comprobación antes de tocar el perfil: se actúa con lo que dice la negrita, y una huella
+# que no es la del cortafuegos puede ser de alguien que se hace pasar por él
 CORREGIR_CERTIFICADO = {
-    api_panos.CERTIFICADO_OTRO: 'la huella del certificado no es la del perfil',
-    api_panos.CERTIFICADO_SIN_COMPROBAR: 'el certificado no se puede comprobar: pon su huella en el perfil',
+    api_panos.CERTIFICADO_OTRO: ('compara la huella que presenta con la de su consola y, solo si es la suya, cámbiala o '
+                                 'añádela en el perfil (Editar)'),
+    api_panos.CERTIFICADO_SIN_COMPROBAR: ('compara la huella que presenta con la de su consola y, solo si es la suya, '
+                                          'cópiala en el perfil (Editar)'),
 }
 
 

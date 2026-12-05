@@ -458,7 +458,8 @@ class Certificado(ConCertificados):
         self.assertEqual(servidor.peticiones, [])           # ni la petición ni la clave
         # es de la configuración: un aviso en la ronda, con lo que hay que corregir
         self.assertEqual(e.exception.certificado, api_panos.CERTIFICADO_OTRO)
-        self.assertEqual(ronda.que_corregir(e.exception), 'la huella del certificado no es la del perfil')
+        self.assertEqual(ronda.que_corregir(e.exception), 'compara la huella que presenta con la de su consola y, solo '
+                                                           'si es la suya, cámbiala o añádela en el perfil (Editar)')
 
     def test_sin_huella_uno_autofirmado_dice_su_huella(self):
         with servidor_tls(self.autofirmado, self.autofirmado_clave) as (servidor, puerto):
@@ -471,8 +472,8 @@ class Certificado(ConCertificados):
         self.assertEqual(e.exception.huella, self.huella)
         self.assertEqual(servidor.peticiones, [])
         self.assertEqual(e.exception.certificado, api_panos.CERTIFICADO_SIN_COMPROBAR)
-        self.assertEqual(ronda.que_corregir(e.exception),
-                         'el certificado no se puede comprobar: pon su huella en el perfil')
+        self.assertEqual(ronda.que_corregir(e.exception), 'compara la huella que presenta con la de su consola y, solo '
+                                                           'si es la suya, cópiala en el perfil (Editar)')
 
     def test_sin_huella_uno_de_una_autoridad_de_confianza_se_lee(self):
         with tempfile.NamedTemporaryFile(suffix='.pem') as ca:
