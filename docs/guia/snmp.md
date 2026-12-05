@@ -484,24 +484,31 @@ vecinos, entradas ARP y programas del catálogo) en la última buena. El estado 
 - **Error** (en rojo): no responde, no acaba a tiempo, no se llega... Puede arreglarse solo en la ronda siguiente.
 - **Aviso de configuración** (en naranja): el error es de la configuración (el perfil, sus claves, el certificado del
   cortafuegos), no de la red, y no se arregla solo: dice **qué corregir** («revisa la clave de cifrado del perfil», «la
-  huella del certificado no es la del perfil»...), con el error debajo. Están todos abajo, en «Qué hacer con cada
-  error».
+  huella del certificado no es la del perfil»...), con el error debajo. Qué hacer con cada uno: abajo, en «Qué hacer
+  con cada error» y [Si falla](#si-falla) (los de la API, en [La API de los cortafuegos](cortafuegos.md)).
+
+Si en la última ronda entera **no se ha cambiado la puerta de enlace de algún segmento por ese equipo**, bajo su
+estado, en naranja, sale el segmento con el porqué en corto: «Puerta de enlace sin cambiar por él en 10.0.10.0/24: no
+se ha podido leer y puede ser su router.» (una de sus direcciones está en el segmento o es su puerta de enlace) o «…:
+no se ha podido leer y aún no se saben sus direcciones.» (su última lectura buena no las guardó, como las de antes de
+actualizar; ver [Puerta de enlace y VLAN de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)). Cada segmento
+lleva un enlace y, al pasar por encima, lo leído que no se ha puesto y con lo que se queda. Se arregla consiguiendo
+que ese equipo se lea (su estado dice por qué no): en la siguiente ronda entera en la que se lea bien, el segmento se
+pone como los demás. Solo sale mientras su última lectura falla: si después se lee bien suelto (`--equipo`), la fila
+ya no lo dice (la ficha de la máquina, sí, como de la última ronda entera).
 
 La columna **Direcciones** da las del propio equipo en su última lectura buena (las que mira la ronda para la
 [puerta de enlace de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)), en corto: las tres primeras, cada
 una con un enlace a su segmento (el más pequeño de la tabla global en el que cae; el equipo no dice de qué VRF es
 cada una), y «y N más», que lleva a la ficha de la máquina, con todas. Una que no cae en ningún segmento sale sin
-enlace. Si en la última ronda entera **no se ha cambiado la puerta de enlace de algún segmento por ese equipo** (no se
-ha podido leer y puede ser su router), debajo, en naranja: «Puerta de enlace sin cambiar por él en 10.0.10.0/24: no
-se ha podido leer y puede ser su router.», cada segmento con un enlace (y, al pasar por encima, lo leído que no se ha
-puesto y con lo que se queda).
+enlace.
 
 Los filtros **Con error** y **Aviso de configuración** dejan solo los de cada uno (con cuántos hay), y **Exportar**
 descarga lo que se ve en Excel o CSV, con las columnas Estado, Error, Qué corregir, Direcciones (todas) y Puerta de
-enlace sin cambiar (los segmentos y el porqué). Es una tabla interna: no se importa ni va en el Excel de todo el
-inventario, y al sobrescribir el inventario se vacía con las máquinas. Al actualizar, un error de la configuración
-que ya estaba sale como error hasta la ronda siguiente, que lo pone como aviso; las puertas de enlace sin cambiar
-salen desde la primera ronda entera.
+enlace sin cambiar (los segmentos y el porqué, como en la lista: solo de los que fallan). Es una tabla interna: no se
+importa ni va en el Excel de todo el inventario, y al sobrescribir el inventario se vacía con las máquinas. Al
+actualizar, un error de la configuración que ya estaba sale como error hasta la ronda siguiente, que lo pone como
+aviso; las puertas de enlace sin cambiar salen desde la primera ronda entera.
 
 **En la ficha de cada máquina** que se lee, la tarjeta **Lectura periódica** dice lo mismo de ella: por SNMP o por la
 API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)), cuándo se leyó, con qué perfil, su error si lo
@@ -578,16 +585,19 @@ IPv4 y que no agrupa a otros, las candidatas son las direcciones que caen dentro
   buena** (cada lectura buena las guarda) o tienen una de ellas de **puerta de enlace**. Los demás segmentos se ponen
   como siempre. La orden dice al final cuáles no se han cambiado y por qué equipo («No se cambia la puerta de enlace
   de 10.0.10.0/24 y 10.0.20.0/24: no se ha podido leer «rt-sede-2», que puede ser su router.»); solo los segmentos en
-  los que algo cambiaría, no los que ya están como lo leído. Lo mismo queda en ese equipo, en **Lecturas SNMP** y en
-  la tarjeta **Lectura periódica** de su ficha (cada segmento, con lo leído que no se ha puesto y por qué), hasta la
-  siguiente ronda entera en la que ya no frene ninguno: un `--equipo` suelto no lo cambia.
+  los que algo cambiaría, no los que ya están como lo leído. Lo mismo queda en ese equipo, en **Lecturas SNMP** (bajo
+  su estado, mientras su última lectura falle) y en la tarjeta **Lectura periódica** de su ficha (cada segmento, con
+  lo leído que no se ha puesto y por qué), hasta la siguiente ronda entera en la que ya no frene ninguno: un
+  `--equipo` suelto no lo cambia.
 - **Al actualizar**, las lecturas que ya había no tienen guardadas sus direcciones (se guardan desde entonces, en
   cada lectura buena). De un equipo sin leer cuya última lectura buena es de hace **menos de 7 días** y no las
   guardó, no se sabe en qué otros segmentos está: además de los de sus IPs del inventario, esa ronda no se cambia por
   otra **ninguna puerta de enlace ya puesta** (las vacías sí se ponen), y la orden lo dice («De «rt-sede-2» no se
-  saben aún sus direcciones…» y «No se cambia por otra la puerta de enlace de …»). Así la IP virtual de HSRP o VRRP
-  escrita a mano no pasa a la IP propia del otro router por haberse parado un rato justo después de actualizar. En
-  cuanto se lea bien una vez, cuenta como los demás.
+  saben aún sus direcciones…» y «No se cambia por otra la puerta de enlace de …»). Lo mismo sale en **Lecturas SNMP**
+  («…: no se ha podido leer y aún no se saben sus direcciones.», bajo su estado) y en la ficha de la máquina. Así la IP
+  virtual de HSRP o VRRP escrita a mano no pasa a la IP propia del otro router por haberse parado un rato justo
+  después de actualizar. En cuanto se lea bien una vez, cuenta como los demás: lo que lo quita es conseguir que ese
+  equipo se lea (su estado dice por qué no).
 - De un equipo sin leer del que **solo se saben sus IPs del inventario** (nunca se ha leído bien, o su última lectura
   buena, sin sus direcciones, es de hace más de 7 días) solo se dejan sin cambiar los segmentos de esas IPs, y la
   orden lo dice («De «rt-sede-2» (sin leer) solo se saben sus IPs del inventario…»). Si es un router que comparte

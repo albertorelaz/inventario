@@ -1,4 +1,4 @@
-{# Los segmentos cuya puerta de enlace no ha cambiado la última ronda entera por este equipo (LecturaSNMP.sin_cambiar, de red/snmp.puertas_de_enlace): en la fila de Lecturas SNMP, en corto (cada segmento con lo leído en su título); con entero, en la ficha, con lo leído de cada uno y el porqué #}
+{# Los segmentos cuya puerta de enlace no ha cambiado la última ronda entera por este equipo (LecturaSNMP.sin_cambiar, de red/snmp.puertas_de_enlace): en la fila de Lecturas SNMP, en corto y bajo su estado si la última lectura ha fallado (cada segmento con lo leído en su título; de uno leído bien después, suelto, no: lo dice la ficha); con entero, en la ficha, con lo leído de cada uno y el porqué #}
 {% for g in grupos %}
   {% if entero %}
     <div class="mt-2">

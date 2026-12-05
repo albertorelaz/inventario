@@ -42,14 +42,14 @@
             <td class="small">{{ l.get_metodo_display }}</td>
             <td class="small" title="{{ l.ultima|date:'d/m/Y H:i' }}">{{ l.ultima|hace }}</td>
             <td class="small">{% if l.ultima_buena %}<span title="{{ l.ultima_buena|date:'d/m/Y H:i' }}">{{ l.ultima_buena|hace }}</span>{% else %}<span class="text-secondary">nunca</span>{% endif %}</td>
-            <td class="small">{% include 'escaner/inc/estado_lectura.html' %}</td>
+            <td class="small inv-estado-lectura">{% include 'escaner/inc/estado_lectura.html' %}{% if l.error %}{% include 'escaner/inc/sin_cambiar.html' with grupos=l.sin_cambiar entero=False %}{% endif %}</td>
             <td class="text-end">{{ l.segundos|floatformat:1 }}</td>
             <td class="text-end">{{ l.puertos }}</td>
             <td class="text-end">{{ l.macs }}</td>
             <td class="text-end">{{ l.vecinos }}</td>
             <td class="text-end">{{ l.arp }}</td>
             <td class="text-end">{{ l.software }}</td>
-            <td class="small">{% include 'escaner/inc/direcciones_lectura.html' %}{% if not l.con_segmento %}<span class="text-secondary">—</span>{% endif %}{% include 'escaner/inc/sin_cambiar.html' with grupos=l.sin_cambiar entero=False %}</td>
+            <td class="small">{% include 'escaner/inc/direcciones_lectura.html' %}{% if not l.con_segmento %}<span class="text-secondary">—</span>{% endif %}</td>
           </tr>
         {% empty %}
           <tr><td colspan="13" class="text-secondary">{% if con_error %}Ningún equipo da error.{% elif con_aviso %}Ningún equipo tiene un aviso de configuración.{% else %}Todavía no se ha leído ningún equipo. Se leen los que tienen un perfil de acceso de SNMP o de la API de un cortafuegos, sin «Excluir del descubrimiento» y no retirados.{% endif %}</td></tr>

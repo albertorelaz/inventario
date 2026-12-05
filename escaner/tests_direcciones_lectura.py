@@ -1,13 +1,14 @@
 """
 Las direcciones propias de cada equipo leído (LecturaSNMP.direcciones) y los segmentos cuya puerta de enlace no ha
 cambiado por él en la última ronda entera (LecturaSNMP.puertas_sin_cambiar, de red/snmp.Resultado.por_maquina): en
-Lecturas SNMP (en corto: cada dirección con un enlace a su segmento), en la ficha de la máquina (enteras, con lo leído
-de cada segmento y el porqué) y en lo exportado. Con las consultas de cada página fijas. Los routers, los segmentos y
-las IPs son inventados (RFC 5737).
+Lecturas SNMP (en corto: cada dirección con un enlace a su segmento; lo que no ha cambiado, bajo su estado y solo si su
+última lectura ha fallado), en la ficha de la máquina (enteras, con lo leído de cada segmento y el porqué) y en lo
+exportado. Con las consultas de cada página fijas. Los routers, los segmentos y las IPs son inventados (RFC 5737).
 """
 import csv
 import io
 import ipaddress
+import re
 from unittest import mock
 
 from django.test import TestCase, override_settings
@@ -36,6 +37,11 @@ def lectura(*direcciones):
     return L.Lectura(L.Sistema(nombre='rt'),
                      interfaces={vlan: L.Interfaz(vlan, f'Vlan{vlan}', tipo=53) for _, _, vlan in direcciones},
                      direcciones=[L.DireccionPropia(ip, prefijo, vlan) for ip, prefijo, vlan in direcciones])
+
+
+def celda(respuesta, con):
+    """La celda (<td>…</td>) de la página que tiene dentro el texto con."""
+    return next(c for c in re.findall(r'<td[^>]*>.*?</td>', respuesta.content.decode(), re.S) if con in c)
 
 
 def frenado(segmento, leida='192.0.2.1', vlan=10, porque=PUEDE_SER_SU_ROUTER, con=()):
@@ -163,12 +169,22 @@ class LasPaginas(ConsultasFijas):
         self.assertNotContains(r, '203.0.113.1/24')
         self.assertContains(r, f'<a href="{self.rt.get_absolute_url()}#lectura-periodica" class="text-secondary '
                                f'text-nowrap">y 2 más</a>', html=True)
-        # lo que no ha cambiado por él, en corto, con el porqué entero en el título
+        # leído bien después de la ronda entera (un --equipo suelto), lo que no ha cambiado por él en ella no sale en
+        # la fila: junto a «Bien» parecería de esta lectura (lo dice la ficha, con su ronda)
+        self.assertContains(r, '<span class="badge bg-green-lt">Bien</span>', html=True)
+        self.assertNotContains(r, 'Puerta de enlace sin cambiar')
+        # con la última lectura fallida, en corto y bajo su error (en Estado: Direcciones, solo las direcciones), con
+        # el porqué entero en el título; el error, partido donde haga falta
+        LecturaSNMP.objects.filter(pk=self.lec.pk).update(error='No responde.')
+        r = self.abre(reverse('escaner:lecturas_snmp'))
+        self.assertContains(r, '<span class="text-danger text-break">No responde.</span>', html=True)
         self.assertContains(r, 'Puerta de enlace sin cambiar por él en <a href="'
                                f'{self.s3.get_absolute_url()}" title="Leída 203.0.113.2, VLAN 30; se queda como está '
                                '(sin puerta de enlace, sin VLAN)">203.0.113.0/24</a>: no se ha podido leer y puede '
                                'ser su router.', html=False)
         self.assertContains(r, 'title="No se ha podido leer este equipo y puede ser su router (una de sus direcciones')
+        self.assertIn('Puerta de enlace sin cambiar por él', celda(r, 'No responde.'))
+        self.assertNotIn('Puerta de enlace', celda(r, '192.0.2.65/26'))
         # uno sin direcciones (nunca leído bien), con su raya y sin consultar los segmentos
         LecturaSNMP.objects.filter(pk=self.lec.pk).update(direcciones=[], puertas_sin_cambiar=[])
         r = self.abre(reverse('escaner:lecturas_snmp'))
@@ -201,6 +217,11 @@ class LasPaginas(ConsultasFijas):
         self.assertEqual(filas[0][-3:], ['Cómo', 'Direcciones', 'Puerta de enlace sin cambiar'])
         fila = next(f for f in filas[1:] if f[0] == 'rt-sur')
         self.assertEqual(fila[-2], '192.0.2.1/24, 198.51.100.1/25, 192.0.2.65/26, 203.0.113.1/24, 198.51.100.200')
+        # lo que no ha cambiado por él, como en la lista: solo si su última lectura ha fallado (no junto a «Bien»)
+        self.assertEqual((fila[4], fila[-1]), ('Bien', ''))
+        LecturaSNMP.objects.filter(pk=self.lec.pk).update(error='No responde.')
+        filas = list(csv.reader(io.StringIO(self.abre(url).content.decode('utf-8-sig')), delimiter=';'))
+        fila = next(f for f in filas[1:] if f[0] == 'rt-sur')
         self.assertTrue(fila[-1].startswith('203.0.113.0/24: no se ha podido leer este equipo y puede ser su router'))
 
     def test_las_consultas_no_crecen(self):
@@ -208,7 +229,7 @@ class LasPaginas(ConsultasFijas):
             for n in range(desde, hasta):
                 m = Maquina.objects.create(nombre=f'rt-{n:02d}', categoria=self.router, perfil_de_acceso=self.d.perfil)
                 LecturaSNMP.objects.create(
-                    maquina=m, perfil=self.d.perfil, ultima=self.ahora, ultima_buena=self.ahora,
+                    maquina=m, perfil=self.d.perfil, ultima=self.ahora, ultima_buena=self.ahora, error='No responde.',
                     direcciones=[f'192.0.2.{n + 10}/24', f'198.51.100.{n + 10}/25', f'203.0.113.{n + 10}/24',
                                  f'198.51.100.{n + 150}'],
                     puertas_sin_cambiar=[frenado(self.s1), frenado(self.s2, '198.51.100.1', 20, SIN_SUS_DIRECCIONES)])

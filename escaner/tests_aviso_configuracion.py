@@ -160,8 +160,8 @@ class LasPaginas(ConsultasFijas):
         self.assertContains(r, 'La clave de cifrado no es esa.')
         # un error de la red, sin «Aviso de configuración»
         r = self.abre(self.d.pc.get_absolute_url())
-        self.assertContains(r, '<span class="text-danger">No responde: ¿la IP, el puerto, la comunidad o un '
-                               'firewall?</span>', html=True)
+        self.assertContains(r, '<span class="text-danger text-break">No responde: ¿la IP, el puerto, la comunidad o '
+                               'un firewall?</span>', html=True)
         self.assertNotContains(r, 'Aviso de configuración')
         r = self.abre(self.d.perfil.get_absolute_url())
         self.assertContains(r, 'Qué corregir: <b>revisa la clave de cifrado del perfil</b>.', html=False)

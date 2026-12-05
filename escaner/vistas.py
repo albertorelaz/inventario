@@ -192,9 +192,12 @@ def lecturas_snmp(request):
 @login_required
 @permission_required('descubrimiento.view_perfilacceso', raise_exception=True)
 def lecturas_snmp_exportar(request):
+    # lo que no ha cambiado por él en la última ronda entera, como en la lista: solo si su última lectura ha fallado
+    # (de uno leído bien después, suelto, junto a «Bien» parecería de esa lectura)
     filas = ([str(lec.maquina), str(lec.perfil or ''), lec.ultima, lec.ultima_buena, lec.texto_estado(), lec.error,
               lec.corregir if lec.configuracion else '', lec.segundos, lec.puertos, lec.macs, lec.vecinos, lec.arp,
-              lec.software, lec.get_metodo_display(), ', '.join(lec.lista_direcciones()), lec.texto_sin_cambiar()]
+              lec.software, lec.get_metodo_display(), ', '.join(lec.lista_direcciones()),
+              lec.texto_sin_cambiar() if lec.error else '']
              for lec in _lecturas(request).iterator())
     return descargas.descarga('lecturas SNMP', LECTURAS, filas, request.GET.get('formato', 'xlsx'))
 
