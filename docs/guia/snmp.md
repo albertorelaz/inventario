@@ -126,6 +126,10 @@ mapa. Un valor así **nunca tira la lectura del equipo**:
   entiende sale vacío. Un puerto con una velocidad imposible sale sin velocidad (como uno desconectado); una MAC que no
   tiene 6 bytes, sin MAC; una fila de la tabla de MACs con el puerto o la MAC rotos, fuera; una VLAN que no está entre
   1 y 4094, sin VLAN.
+- Lo que no se puede saltar sin cambiar lo que dicen los demás no se salta: los puertos de una VLAN (con o sin
+  etiqueta) que no son un mapa, si un puerto etiqueta (los Extreme VOSS y BOSS) o si es troncal (los Cisco), o el
+  número de una VLAN con puertos (los EXOS), cuando no se entienden. Saltándolos, un troncal parecería de acceso, o uno
+  de acceso troncal: las VLANs de ese equipo salen vacías, con el aviso de abajo.
 - Un número que llega como texto de cifras («1000000000») vale como el número. Un texto que no es UTF-8 se lee como
   lo escriben los equipos de Windows o en Latin-1, sin los caracteres de control.
 - La velocidad sale de ifHighSpeed y, si no la da o da algo que no puede ser, de ifSpeed. El ifSpeed 4294967295 quiere

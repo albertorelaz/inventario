@@ -20,10 +20,12 @@ Todo con OIDs numéricos (sin cargar MIBs). Si un equipo no tiene una tabla, esa
 GETBULK (cliente.py), nunca se escribe nada en el equipo.
 
 Un valor que no es lo que dice su MIB (un número que llega como texto o con un tamaño imposible, una MAC corta, una
-VLAN 0, un texto que no es UTF-8, un mapa de bits que no son bytes) nunca tira la lectura del equipo: se salta ese
-valor, o esa fila, y el resto se lee (entero(), texto(), mac(), bits()). Nunca se queda un valor equivocado: lo que no
-se entiende sale vacío (sin velocidad, sin VLAN, sin MAC). Y si aun así algo que da el equipo hace fallar una parte (la
-tabla de MACs, los vecinos, la tabla ARP...), esa parte sale vacía con un aviso y las demás se leen (Lector._parte).
+VLAN 0, un texto que no es UTF-8) nunca tira la lectura del equipo: se salta ese valor, o esa fila, y el resto se lee
+(entero(), texto(), mac()). Nunca se queda un valor equivocado: lo que no se entiende sale vacío (sin velocidad, sin
+VLAN, sin MAC). Lo que no se puede saltar sin cambiar lo que dicen los demás (los puertos de una VLAN en un mapa de bits
+que no son bytes: un puerto que no estuviera en ella parecería de acceso en otra; si un puerto etiqueta o es troncal)
+hace fallar su parte (bits(), Lector.vlans()). Y si algo que da el equipo hace fallar una parte (las VLANs, la tabla de
+MACs, los vecinos, la tabla ARP...), esa parte sale vacía con un aviso y las demás se leen (Lector._parte).
 """
 import ipaddress
 import re
@@ -321,9 +323,13 @@ def mac(valor):
 
 def bits(valor, desde=0):
     """Los números cuyo bit está encendido en un mapa de bits de SNMP (el primer bit, el más alto del primer
-    byte, es el número `desde`). Nada si no son bytes (un número o un texto no es un mapa de bits)."""
-    if not isinstance(valor, (bytes, bytearray)):
+    byte, es el número `desde`); ninguno si no lo hay (None). Un valor que no son bytes (un número, un texto) no es un
+    mapa de bits, y no se puede saltar como si no tuviera ninguno (los puertos de una VLAN: uno que no está en ella
+    parecería de acceso en otra): ValueError, y su parte de la lectura sale vacía con un aviso (Lector._parte)."""
+    if valor is None:
         return []
+    if not isinstance(valor, (bytes, bytearray)):
+        raise ValueError(f'un mapa de bits que no son bytes ({valor.__class__.__name__})')
     salida = []
     for n, byte in enumerate(valor):
         for b in range(8):
@@ -345,8 +351,8 @@ def _en_texto(*tablas, juniper=False):
 
 
 def _puertos_de(valor, en_texto, desde=1):
-    """Los puertos de una VLAN: de su lista en texto o de su mapa de bits."""
-    if en_texto:
+    """Los puertos de una VLAN: de su lista en texto o de su mapa de bits (lo que no son bytes, ValueError: bits())."""
+    if en_texto and isinstance(valor, bytes):
         return [int(p) for p in valor.split(b',')] if valor else []
     return bits(valor, desde=desde)
 
@@ -635,7 +641,9 @@ class Lector:
         """Si cada puerto es de acceso o troncal, y sus VLANs. En los Cisco, de VTP; en los demás, de Q-BRIDGE-MIB (con
         la VLAN de cada puerto, PVID, y los puertos de cada VLAN, con o sin etiqueta) y, si esta no dice los puertos de
         cada VLAN, de IEEE8021-Q-BRIDGE-MIB (AOS-CX) o de la MIB del fabricante (RAPID-CITY en los VOSS y BOSS;
-        EXTREME-VLAN-MIB en los EXOS de antes de la 16): solo se recorren si hacen falta."""
+        EXTREME-VLAN-MIB en los EXOS de antes de la 16): solo se recorren si hacen falta. Lo que dice qué puertos van
+        en cada VLAN y cómo (sus mapas de bits, si un puerto etiqueta o es troncal, el número de una VLAN con puertos)
+        no se salta si no se entiende: sin eso, lo demás diría otro modo (ValueError, y ningún puerto sale con modo)."""
         if es_cisco and await self._vlans_cisco(interfaces):
             return
         puertos = await self.puerto_a_if()
@@ -653,12 +661,13 @@ class Lector:
                 sin_etiqueta = {k[-1]: v for k, v in (await self.f.walk(IEEE_SIN_ETIQUETA)).items() if len(k) == 2}
                 if not pvid:
                     pvid = _numeros(await self.f.walk(IEEE_PVID), largo=2)
-        # todo por puerto del bridge
+        # todo por puerto del bridge. La VLAN 0 o la 4095 no son VLANs: sus puertos no van en ellas, y lo que den da
+        # igual
+        egreso = {vlan: v for vlan, v in egreso.items() if vlan_valida(vlan)}
+        sin_etiqueta = {vlan: v for vlan, v in sin_etiqueta.items() if vlan_valida(vlan)}
         en_texto = _en_texto(egreso, sin_etiqueta, juniper=self.empresa == JUNIPER)
         miembros, etiquetadas = {}, {}
         for vlan, valor in egreso.items():
-            if not vlan_valida(vlan):       # la VLAN 0 o la 4095 no son VLANs: sus puertos no van en ellas
-                continue
             sueltos = set(_puertos_de(sin_etiqueta.get(vlan), en_texto))
             for p in _puertos_de(valor, en_texto):
                 miembros.setdefault(p, []).append(vlan)
@@ -685,36 +694,45 @@ class Lector:
     async def _vlans_rapid_city(self):
         """Los VOSS y los BOSS: los puertos de cada VLAN, por su ifIndex (rcVlanPortMembers, el bit n es el ifIndex
         n), y si cada puerto etiqueta (rcVlanPortPerformTagging) y su VLAN (rcVlanPortDefaultVlanId).
-        ({ifIndex: VLANs}, {ifIndex: VLANs etiquetadas}, {ifIndex: VLAN de acceso})."""
+        ({ifIndex: VLANs}, {ifIndex: VLANs etiquetadas}, {ifIndex: VLAN de acceso}). Si de un puerto que va en alguna
+        VLAN no se entiende si etiqueta (ni 1, 2, 3 ni 4), no se sabe si es troncal: ValueError."""
         miembros, etiquetadas = {}, {}
         tabla = await self.f.walk(RC_VLAN_PUERTOS)
         if not tabla:
             return {}, {}, {}
-        etiqueta = _numeros(await self.f.walk(RC_PUERTO_ETIQUETA))
+        etiqueta = {k[0]: v for k, v in (await self.f.walk(RC_PUERTO_ETIQUETA)).items() if len(k) == 1}
         propia = _numeros(await self.f.walk(RC_PUERTO_VLAN))       # la que no es una VLAN no cuenta (_pon_modos)
         for k, valor in tabla.items():
             if len(k) != 1 or not vlan_valida(k[0]):
                 continue
             for i in bits(valor, desde=0):
+                como = entero(etiqueta.get(i, 2), 1, 4)     # sin el valor, 2: no etiqueta
+                if como is None:
+                    raise ValueError(f'rcVlanPortPerformTagging del ifIndex {i}: no se entiende')
                 miembros.setdefault(i, []).append(k[0])
-                if etiqueta.get(i, 2) != 2:          # 1 todas, 3 solo la suya, 4 todas menos la suya
+                if como != 2:          # 1 todas, 3 solo la suya, 4 todas menos la suya
                     etiquetadas.setdefault(i, []).append(k[0])
         return miembros, etiquetadas, propia
 
     async def _vlans_extreme(self):
         """Los EXOS de antes de la 16: el número de cada VLAN (extremeVlanIfVlanId) y sus puertos con y sin etiqueta,
         ranura a ranura (el puerto n de la ranura s es el ifIndex 1000·s + n). ({ifIndex: VLANs}, {ifIndex: VLANs
-        etiquetadas})."""
-        numeros = _numeros(await self.f.walk(EXTREME_VLAN_NUMERO))
+        etiquetadas}). Las que no son VLANs (la 4095 es la de gestión) no cuentan; una con puertos de la que no se
+        entiende el número, o que no lo tiene, no se sabe cuál es: ValueError."""
+        numeros = {k[0]: v for k, v in (await self.f.walk(EXTREME_VLAN_NUMERO)).items() if len(k) == 1}
         miembros, etiquetadas = {}, {}
         if not numeros:
             return miembros, etiquetadas
         for tabla, etiquetada in ((await self.f.walk(EXTREME_ETIQUETADOS), True),
                                   (await self.f.walk(EXTREME_SUELTOS), False)):
             for k, valor in tabla.items():
-                if len(k) != 2 or numeros.get(k[0]) not in range(1, 4095):
+                if len(k) != 2:
                     continue
-                vlan, ranura = numeros[k[0]], k[1]
+                vlan, ranura = entero(numeros.get(k[0])), k[1]
+                if vlan is None and bits(valor):
+                    raise ValueError(f'extremeVlanIfVlanId de la VLAN {k[0]}: no se entiende')
+                if not vlan_valida(vlan):
+                    continue
                 for n in bits(valor, desde=1):
                     i = 1000 * ranura + n
                     if i in self._interfaces:
@@ -724,10 +742,17 @@ class Lector:
         return miembros, etiquetadas
 
     async def _vlans_cisco(self, interfaces):
+        """Los Cisco: la VLAN de cada puerto de acceso (vmVlan) y, de los troncales (vlanTrunkPortDynamicStatus 1),
+        sus VLANs permitidas. False si no dan ninguna de las dos. Si de una interfaz no se entiende si es troncal (ni 1
+        ni 2), su VLAN de acceso podría ser la de un troncal: ValueError."""
         acceso = _numeros(await self.f.walk(CISCO_VLAN_PUERTO))
-        troncal = _numeros(await self.f.walk(CISCO_TRONCAL))
+        troncal = {k[0]: v for k, v in (await self.f.walk(CISCO_TRONCAL)).items() if len(k) == 1}
         if not acceso and not troncal:
             return False
+        for i, estado in troncal.items():
+            if i in interfaces and entero(estado, 1, 2) is None:
+                raise ValueError(f'vlanTrunkPortDynamicStatus de la interfaz {i}: no se entiende')
+        troncal = {i: entero(estado) for i, estado in troncal.items()}
         for i, vlan in acceso.items():
             if i in interfaces and troncal.get(i) != 1:
                 if vlan_valida(vlan):

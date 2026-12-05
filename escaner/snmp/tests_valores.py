@@ -1,9 +1,10 @@
 """
 Valores que no son lo que dice su MIB: un número que llega como texto, una MAC corta, un número negativo o enorme, un
-texto que no es UTF-8, un mapa de bits que es un número, un índice con un byte de más de 255... Ninguno tira la lectura
-del equipo: se salta ese valor (o esa fila) y lo demás se lee, sin quedarse con un valor equivocado (lectura.py,
-fabricantes.py, aplica.py, conexiones/snmp.py y la API de los Palo Alto). Las grabaciones son inventadas, como las de
-snmpsim (snmprec.py), con IPs de documentación y MACs 02:.
+texto que no es UTF-8, un índice con un byte de más de 255... Ninguno tira la lectura del equipo: se salta ese valor (o
+esa fila) y lo demás se lee, sin quedarse con un valor equivocado (lectura.py, fabricantes.py, aplica.py,
+conexiones/snmp.py y la API de los Palo Alto). Lo que no se puede saltar sin cambiar lo que dicen los demás (un mapa de
+bits de los puertos de una VLAN que es un número) deja sin modo a todos los puertos, con un aviso. Las grabaciones son
+inventadas, como las de snmpsim (snmprec.py), con IPs de documentación y MACs 02:.
 """
 import asyncio
 from unittest import mock
@@ -21,6 +22,7 @@ from .aplica import datos_de_la_maquina
 from .cliente import FuenteFija
 from .tests import mac_indice, mapa
 from .tests_fabricantes_snmp import fortigate, sistema
+from .tests_pvid import modos, switch
 
 
 def _fdb(fdb, indice_mac, puerto, estado, tipo_puerto='2', tipo_estado='2'):
@@ -54,11 +56,12 @@ def grabacion_rara():
         # el bridge: el puerto 2 con su interfaz en texto (vale: es un número); las que no son una interfaz, en
         # LosPuertosDelBridge
         f'{L.PUERTO_A_IF}.1|2|1', f'{L.PUERTO_A_IF}.2|4|2', f'{L.PUERTO_A_IF}.3|2|3',
-        # las VLANs: la 10 con un mapa de bits (sin etiqueta en el 1, con ella en el 3); la 20, con un número donde va
-        # el mapa (no dice nada); el PVID del 2 en un texto que no es un número
+        # las VLANs: la 10 con un mapa de bits (sin etiqueta en el 1, con ella en el 3); la 4095, que no es una VLAN,
+        # con un número donde va el mapa (da igual: sus puertos no van en ella; en una VLAN, en LasVlansQueNoSeEntienden);
+        # el PVID del 2 en un texto que no es un número
         f'{L.Q_VLAN_FDB}.0.10|2|10', f'{L.Q_VLAN_FDB}.0.20|4|veinte',
         f'{L.Q_EGRESO}.0.10|4x|{mapa(1, 3).hex()}', f'{L.Q_SIN_ETIQUETA}.0.10|4x|{mapa(1).hex()}',
-        f'{L.Q_EGRESO}.0.20|2|5', f'{L.Q_SIN_ETIQUETA}.0.20|2|5',
+        f'{L.Q_EGRESO}.0.4095|2|5', f'{L.Q_SIN_ETIQUETA}.0.4095|2|5',
         f'{L.Q_PVID}.1|2|10', f'{L.Q_PVID}.2|4|veinte', f'{L.Q_PVID}.3|2|1',
         # LLDP en el 3: el subtipo del chasis en texto («4», una MAC) y el nombre del vecino en Latin-1 («núcleo»)
         f'{L.LLDP_LOCAL}.3.3|4|1/3',
@@ -141,9 +144,12 @@ class Utilidades(SimpleTestCase):
 
     def test_bits(self):
         self.assertEqual(L.bits(mapa(1, 3), desde=1), [1, 3])
-        for valor in (5, '5', None, [1, 2]):
+        self.assertEqual((L.bits(None), L.bits(b''), L.bits(bytearray(b'\x80'))), ([], [], [0]))
+        # lo que no son bytes no es un mapa de bits, y no se salta como si no tuviera ninguno
+        for valor in (5, 0, '5', '', [1, 2]):
             with self.subTest(valor=valor):
-                self.assertEqual(L.bits(valor), [])
+                with self.assertRaises(ValueError):
+                    L.bits(valor)
 
 
 class UnEquipoQueDaValoresRaros(SimpleTestCase):
@@ -237,6 +243,112 @@ class LosPuertosDelBridge(SimpleTestCase):
             (1, 'acceso', 10), (2, '', None), (3, '', None), (4, '', None), (5, '', None)])
 
 
+def lee_vlans(datos):
+    """Los modos de los puertos de un switch ({OID: valor}) y los avisos de la lectura."""
+    lectura = asyncio.run(L.lee(FuenteFija(datos), macs=False, vecinos=False, arp=False, direcciones=False))
+    return modos(lectura), lectura.avisos
+
+
+def con(datos, *cambios):
+    """Los datos de un switch con unos valores cambiados ((OID, valor)...)."""
+    return {**datos, **dict(cambios)}
+
+
+class LasVlansQueNoSeEntienden(SimpleTestCase):
+    """Lo que dice qué puertos van en cada VLAN y cómo no se puede saltar si no se entiende: sin los puertos de una VLAN
+    (un mapa de bits que es un número o un texto), un troncal parecería de acceso en su PVID; sin los que van sin
+    etiqueta, uno de acceso parecería troncal; sin saber si un puerto etiqueta o es troncal, no se sabe su modo. Ningún
+    puerto sale con modo, con un aviso (lo guardado se queda: LoQueSeGuarda). Lo que no cuenta (una fila de la VLAN
+    4095, un puerto que no va en ninguna VLAN, una interfaz que no se ha leído) sí se salta."""
+
+    AVISO = ('No se ha podido leer las VLANs de los puertos: el equipo da un valor que no se entiende (ValueError). '
+             'Sale vacío; lo demás se ha leído.')
+
+    def sin_modos(self, datos):
+        modos_leidos, avisos = lee_vlans(datos)
+        self.assertEqual({(modo, vlan, tuple(vlans), sin) for modo, vlan, vlans, sin in modos_leidos.values()},
+                         {('', None, (), False)})
+        self.assertEqual(avisos, [self.AVISO])
+
+    def test_q_bridge(self):
+        # 1/1 de acceso en la 10, 1/2 de acceso en la 20 y 1/3 troncal en las dos (su PVID, la 10)
+        sw = switch({'1/1': 10, '1/2': 20, '1/3': 10}, vlans={10: ((3,), (1,)), 20: ((3,), (2,))})
+        bien = {'1/1': ('acceso', 10, [], False), '1/2': ('acceso', 20, [], False),
+                '1/3': ('troncal', None, [10, 20], False)}
+        self.assertEqual(lee_vlans(sw), (bien, []))
+        for cambio in ((f'{L.Q_EGRESO}.0.20', 5), (f'{L.Q_EGRESO}.0.20', 'puertos'),
+                       (f'{L.Q_SIN_ETIQUETA}.0.20', 5), (f'{L.Q_SIN_ETIQUETA}.0.20', 0)):
+            with self.subTest(cambio=cambio):
+                self.sin_modos(con(sw, cambio))
+        # en las filas de la 4095, que no es una VLAN, da igual
+        self.assertEqual(lee_vlans(con(sw, (f'{L.Q_EGRESO}.0.4095', 5), (f'{L.Q_SIN_ETIQUETA}.0.4095', 5))),
+                         (bien, []))
+        # lo mismo con las listas en texto de un Juniper: un número donde va la de los que van sin etiqueta
+        junos = con(switch({'1/1': 10, '1/2': 10}, sistema='1.3.6.1.4.1.2636.1.1.1.2.31'),
+                    (f'{L.Q_EGRESO}.0.10', b'1,2'), (f'{L.Q_SIN_ETIQUETA}.0.10', b'1'))
+        self.assertEqual(lee_vlans(junos),
+                         ({'1/1': ('acceso', 10, [], False), '1/2': ('troncal', None, [10], False)}, []))
+        self.sin_modos(con(junos, (f'{L.Q_SIN_ETIQUETA}.0.10', 0)))
+
+    def test_rapid_city(self):
+        # un BOSS (Q-BRIDGE-MIB solo da el PVID): 1/1 de acceso en la 20, 1/2 troncal (etiqueta todas menos la suya)
+        # en la 1 y la 20, y 1/3 en ninguna (de acceso en su PVID)
+        boss = con(switch({'1/1': 20, '1/2': 1, '1/3': 1}, sistema='1.3.6.1.4.1.45.3.82.4'),
+                   (f'{L.RC_VLAN_PUERTOS}.1', bytes([0b00100000])), (f'{L.RC_VLAN_PUERTOS}.20', bytes([0b01100000])),
+                   (f'{L.RC_PUERTO_ETIQUETA}.1', 2), (f'{L.RC_PUERTO_ETIQUETA}.2', 4))
+        bien = {'1/1': ('acceso', 20, [], False), '1/2': ('troncal', None, [1, 20], False),
+                '1/3': ('acceso', 1, [], False)}
+        self.assertEqual(lee_vlans(boss), (bien, []))
+        # los puertos de la 20 en un número (1/2 parecería de acceso en la 1); si 1/2 etiqueta, en texto o con un
+        # valor que no es de los de su MIB (sin entenderlo, parecería que no etiqueta: de acceso)
+        for cambio in ((f'{L.RC_VLAN_PUERTOS}.20', 5), (f'{L.RC_PUERTO_ETIQUETA}.2', b'todas'),
+                       (f'{L.RC_PUERTO_ETIQUETA}.2', 7)):
+            with self.subTest(cambio=cambio):
+                self.sin_modos(con(boss, cambio))
+        # el de 1/3, que no va en ninguna VLAN, da igual
+        self.assertEqual(lee_vlans(con(boss, (f'{L.RC_PUERTO_ETIQUETA}.3', b'todas'))), (bien, []))
+
+    def test_cisco(self):
+        # Gi1/0/1 de acceso en la 10; Gi1/0/2 troncal con la 1, la 10 y la 20
+        cisco = {L.SYS_NAME: b'sw-cisco', L.SYS_OBJECT: '1.3.6.1.4.1.9.1.1208',
+                 f'{L.CISCO_VLAN_PUERTO}.10101': 10, f'{L.CISCO_TRONCAL}.10101': 2, f'{L.CISCO_TRONCAL}.10102': 1,
+                 f'{L.CISCO_PERMITIDAS[0]}.10102': mapa(2, 11, 21, octetos=128)}
+        for i, nombre in ((10101, 'Gi1/0/1'), (10102, 'Gi1/0/2')):
+            cisco.update({f'{L.IF_NAME}.{i}': nombre.encode(), f'{L.IF_TYPE}.{i}': 6})
+        bien = {'Gi1/0/1': ('acceso', 10, [], False), 'Gi1/0/2': ('troncal', None, [1, 10, 20], False)}
+        self.assertEqual(lee_vlans(cisco), (bien, []))
+        # si Gi1/0/1 es troncal, en texto o ni 1 ni 2 (su VLAN de acceso podría ser la de un troncal); las VLANs
+        # permitidas del troncal de la 1024 a la 2047, en un número
+        for cambio in ((f'{L.CISCO_TRONCAL}.10101', b'trunking'), (f'{L.CISCO_TRONCAL}.10101', 0),
+                       (f'{L.CISCO_PERMITIDAS[1]}.10102', 5)):
+            with self.subTest(cambio=cambio):
+                self.sin_modos(con(cisco, cambio))
+        # de una interfaz que no se ha leído, o las permitidas de uno que no es troncal: da igual
+        self.assertEqual(lee_vlans(con(cisco, (f'{L.CISCO_TRONCAL}.10199', b'trunking'),
+                                       (f'{L.CISCO_PERMITIDAS[0]}.10101', 5))), (bien, []))
+
+    def test_exos(self):
+        # un EXOS 15: la VLAN de ifIndex 1000005 es la 100, con 1:1 sin etiqueta y 1:2 con ella; la de 1000006, la de
+        # gestión (4095, no es una VLAN), con los dos
+        exos = {L.SYS_NAME: b'sw-exos', L.SYS_OBJECT: '1.3.6.1.4.1.1916.2.156',
+                L.SYS_DESCR: b'ExtremeXOS (X460-48p) version 15.6.1.4',
+                f'{L.EXTREME_VLAN_NUMERO}.1000005': 100, f'{L.EXTREME_VLAN_NUMERO}.1000006': 4095,
+                f'{L.EXTREME_SUELTOS}.1000005.1': mapa(1), f'{L.EXTREME_ETIQUETADOS}.1000005.1': mapa(2),
+                f'{L.EXTREME_SUELTOS}.1000006.1': mapa(1, 2)}
+        for i, nombre in ((1001, '1:1'), (1002, '1:2')):
+            exos.update({f'{L.IF_NAME}.{i}': nombre.encode(), f'{L.IF_TYPE}.{i}': 6})
+        bien = {'1:1': ('acceso', 100, [], False), '1:2': ('troncal', None, [100], False)}
+        self.assertEqual(lee_vlans(exos), (bien, []))
+        # el número de una VLAN con puertos, en texto (también el de la de gestión: no se sabe que lo es), o sus
+        # puertos en un número
+        for cambio in ((f'{L.EXTREME_VLAN_NUMERO}.1000005', b'cien'), (f'{L.EXTREME_VLAN_NUMERO}.1000006', b'mgmt'),
+                       (f'{L.EXTREME_ETIQUETADOS}.1000005.1', 5)):
+            with self.subTest(cambio=cambio):
+                self.sin_modos(con(exos, cambio))
+        # una sin número pero sin puertos, da igual
+        self.assertEqual(lee_vlans(con(exos, (f'{L.EXTREME_ETIQUETADOS}.1000007.1', mapa()))), (bien, []))
+
+
 class UnaParteQueFalla(SimpleTestCase):
     """Si aun así algo que da el equipo hace fallar una parte (lo que no se ha previsto), esa parte sale vacía con un
     aviso y las demás se leen. Los errores del equipo (ErrorSNMP: no responde) siguen siendo de todo el equipo."""
@@ -310,6 +422,23 @@ class LoQueSeGuarda(TestCase):
         self.assertEqual(sorted(MacVista.objects.filter(switch=ap).values_list('mac', 'puerto')),
                          [('02:ab:00:00:02:04', None), ('02:ab:00:00:02:05', None)])
         self.assertEqual(sorted(ap.puertos_red.values_list('puerto', flat=True)), ['eth0', 'wlan0'])
+
+    def test_las_vlans_que_no_se_entienden_no_cambian_lo_guardado(self):
+        # los puertos de la 20 en un número: sin ella, 1/2 (troncal en la 20) parecería de acceso en la 10, su PVID.
+        # Ningún puerto cambia de modo ni de VLANs
+        from conexiones.models import PuertoRed
+        from conexiones.snmp import aplica_interfaces
+        sw = Maquina.objects.create(nombre='sw-vlans')
+        for nombre, modo, vlan, permitidas in (('1/1', 'acceso', 10, []), ('1/2', 'troncal', None, [10, 20])):
+            PuertoRed.objects.create(maquina=sw, puerto=nombre, modo=modo, vlan_acceso=vlan,
+                                     vlans_permitidas=permitidas)
+        datos = con(switch({'1/1': 10, '1/2': 10}, vlans={10: ((), (1,)), 20: ((2,), ())}),
+                    (f'{L.Q_EGRESO}.0.20', 5))
+        lectura = asyncio.run(L.lee(FuenteFija(datos), macs=False, vecinos=False, arp=False, direcciones=False))
+        self.assertEqual(len(lectura.avisos), 1)
+        aplica_interfaces(sw, lectura.interfaces)
+        self.assertEqual(sorted(sw.puertos_red.values_list('puerto', 'modo', 'vlan_acceso', 'vlans_permitidas')),
+                         [('1/1', 'acceso', 10, []), ('1/2', 'troncal', None, [10, 20])])
 
     def test_la_memoria_de_la_maquina(self):
         maquina = Maquina(nombre='srv-ejemplo')
