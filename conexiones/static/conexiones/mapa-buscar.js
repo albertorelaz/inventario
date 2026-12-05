@@ -12,6 +12,8 @@
      lejos es tan pequeño que su nombre no se lee. Solo ellas: lo demás, como siempre;
    - al pulsar una, el mapa se acerca a ella en el nivel en el que se ve (una virtual, de cerca, dentro de su
      hipervisor) y el panel dice sus datos;
+   - al acercarse o alejarse, lo sacado se quita mientras se mueve el zoom y se vuelve a colocar cuando se para un
+     momento (una vez, no a cada paso de la rueda: con cientos, colocarlo todo cuesta unas décimas de segundo);
    - abajo a la izquierda, cuántas hay en el mapa y las que coinciden pero no salen en él (en una ubicación oculta,
      fuera de los filtros, retiradas...), con su ficha y por qué: eso lo dice el servidor (data-buscar), con los
      filtros de la página;
@@ -43,7 +45,7 @@
   var indice = null;          // las máquinas del mapa, para buscar (por nombre): [{id, pk, nombre, texto, ips, macs}]
   var halladas = [];          // las del índice que coinciden (por nombre)
   var fuera = null;           // lo que dice el servidor de las que no salen: {q, total, lista}
-  var pedido = 0, version = 0, colocado = '';
+  var pedido = 0, version = 0, colocado = '', nivelColocado = null, espera = 0;
 
   // ---------------------------------------------------------------------------------------------- las reglas
   // las mismas que mapa_buscar.py (Palabra, Busqueda)
@@ -184,13 +186,16 @@
   // ---------------------------------------------------------------------------------------------- todo el mapa
   // el zoom y el desplazamiento para ver todo el mapa, como «ver todo» (con 30 px alrededor), pero por las esquinas
   // de lo de arriba (las sedes y los recuadros sueltos: dos nodos fijos, Salida.esquinas en mapa.py) y no por sus
-  // etiquetas, cuyo tamaño cambia con el zoom: así, buscar dos veces lo mismo deja el mapa igual. Arriba, sitio para
-  // el nombre de las sedes (de lejos, de un tamaño fijo en la pantalla; si no, el suyo)
+  // etiquetas, cuyo tamaño cambia con el zoom: así, buscar dos veces lo mismo deja el mapa igual. Lo que se dibuja de
+  // lejos, desde el nivel que sea (como ajusta en mapa.js): sin las redes que de lejos no caben (data.niveles sin
+  // la l), aunque se vean en el medio o de cerca con «Ver redes» (si no, de lejos quedaría un hueco encima), ni las
+  // redes sin «Ver redes». Arriba, sitio para el nombre de las sedes (de lejos, de un tamaño fijo en la pantalla; si
+  // no, el suyo)
   var ALREDEDOR = 30, NOMBRE_SEDE = 20;
   function todoElMapa(cy) {
     var c = {x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity}, letra = 0;
     cy.nodes().orphans().forEach(function (n) {
-      if (n.hasClass('oculto') || n.hasClass('sin-redes')) { return; }
+      if (n.hasClass('sin-redes') || (n.data('niveles') || 'l').indexOf('l') < 0) { return; }
       var a = cy.getElementById(n.id() + '-a'), b = cy.getElementById(n.id() + '-b'), r;
       if (a.nonempty() && b.nonempty()) {
         var p = a.position(), q = b.position();
@@ -498,6 +503,8 @@
     var clave = [version, nivel, z.toFixed(6), Math.round(pan.x), Math.round(pan.y), ancho, alto].join('|');
     if (!forzar && clave === colocado) { return; }
     colocado = clave;
+    nivelColocado = nivel;
+    window.clearTimeout(espera);
     var c = mapa.colores();
     var pantalla = {
       ancho: ancho, alto: alto,
@@ -580,11 +587,12 @@
       forma++;
     }
     muchas(forma === ICONO);
-    // los obstáculos: lo hallado que se ve, la nota de la búsqueda y el panel; de lejos, también los símbolos de las
-    // pasarelas y los hipervisores y los nombres de las sedes
+    // los obstáculos: lo hallado que se ve, las notas de abajo a la izquierda (la de la búsqueda y, encima, la de las
+    // redes que de lejos no caben) y el panel; de lejos, también los símbolos de las pasarelas y los hipervisores y los
+    // nombres de las sedes
     var rejilla = new Rejilla(64);
     vistas.forEach(function (n) { rejilla.ocupa(n.renderedBoundingBox(MEDIDA)); });
-    [aviso, document.getElementById('mapa-panel')].forEach(function (el) {
+    [aviso, document.getElementById('mapa-redes-aviso'), document.getElementById('mapa-panel')].forEach(function (el) {
       var r = tapado(cy, el, 6);
       if (r) { rejilla.ocupa(r); }
     });
@@ -709,7 +717,34 @@
     pideFuera();
   }
 
+  // al moverse el zoom (la rueda, los botones, el pellizco, «ver todo»): lo sacado, fuera (con el zoom crecería o
+  // menguaría; lo atenuado sigue atenuado). Se vuelve a colocar al pararse (enganche zoom)
+  function alMoverse() {
+    window.clearTimeout(espera);
+    if (!buscada || !colocado) { return; }
+    colocado = '';
+    var cy = mapa.cy();
+    cy.batch(function () {
+      cy.remove(PROPIOS);
+      cy.elements('.tapada').removeClass('tapada');
+    });
+  }
+
+  // el zoom se ha parado (mapa.js avisa tras ESPERA ms): si ha cambiado el nivel (lo que se ve), se coloca en seguida
+  // (lo que entra, ya atenuado); si no, cuando lleva QUIETO ms más parado (si se sigue moviendo, nada)
+  var QUIETO = 250;
+  function alPararse() {
+    window.clearTimeout(espera);
+    if (!buscada) { return; }
+    if (mapa.nivel() !== nivelColocado) {
+      coloca(false);
+    } else {
+      espera = window.setTimeout(function () { coloca(false); }, QUIETO);
+    }
+  }
+
   function quita() {
+    window.clearTimeout(espera);
     buscada = null;
     halladas = [];
     fuera = null;
@@ -822,6 +857,7 @@
     arranca: function () {
       formulario.hidden = false;
       mapa.cy().on('tap', 'node.sacada, node.lejano.hallada', function (ev) { va(ev.target); });
+      mapa.cy().on('zoom', alMoverse);
     },
     // datos nuevos (al volver a leer, o con otros filtros): la misma búsqueda, sin mover el mapa
     datos: function () {
@@ -831,7 +867,10 @@
         pideFuera();
       }
     },
-    zoom: function () { coloca(false); },
+    zoom: alPararse,
+    // «Ver redes»: las redes y sus líneas que aparecen, atenuadas; y el aviso de las que de lejos no caben, que sale o
+    // se va, es un obstáculo
+    redes: function () { if (buscada) { coloca(true); } },
     red: function () { if (buscada) { quita(); } },
     escape: function () {
       if (!buscada) { return false; }

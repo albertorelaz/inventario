@@ -17,7 +17,8 @@
    - Tema claro y oscuro: los colores salen de las variables de Tabler y se cambian al cambiar el tema. Los iconos de
      los nodos son los de Tabler Icons, pintados una vez en un canvas.
    - Otros scripts del mapa (el buscador: mapa-buscar.js) se enganchan con window.inventarioMapa.extiende: ponen sus
-     reglas de estilo y se les avisa al llegar los datos, al pararse el zoom, al elegir una red y con Esc. */
+     reglas de estilo y se les avisa al llegar los datos, al pararse el zoom, al elegir una red, al cambiar «Ver
+     redes» y con Esc. */
 (function () {
   'use strict';
 
@@ -943,11 +944,14 @@
       var pulsado = cy.elements(':selected');
       if (pulsado.nonempty() && pulsado.hasClass('sin-redes')) { pulsado.unselect(); oculta(); }
       if (nivel === 'l') { ajusta(); }
+      // las extensiones (el buscador: lo que aparece, atenuado como lo demás)
+      avisa('redes');
     });
   }
 
-  // lo que ven las extensiones (mapa-buscar.js, cargado detrás): x.estilo(c) da sus reglas; x.datos, x.zoom, x.red y
-  // x.escape, lo que hacen en cada aviso (escape: true si lo ha atendido). Lo demás, para leer el mapa y moverse
+  // lo que ven las extensiones (mapa-buscar.js, cargado detrás): x.estilo(c) da sus reglas; x.datos, x.zoom, x.red,
+  // x.redes («Ver redes») y x.escape, lo que hacen en cada aviso (escape: true si lo ha atendido). Lo demás, para leer
+  // el mapa y moverse
   window.inventarioMapa = {
     extiende: function (x) {
       extensiones.push(x);

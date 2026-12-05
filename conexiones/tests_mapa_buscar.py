@@ -8,6 +8,7 @@ inventado: nombres, redes privadas y MACs 02:...
 """
 import json
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock, skipUnless
 
@@ -35,6 +36,45 @@ GUIA = Path(settings.BASE_DIR) / 'docs' / 'guia'
 def codigo(ruta):
     with open(finders.find(ruta), encoding='utf-8') as f:
         return f.read()
+
+
+def funcion(js, cabecera):
+    """El cuerpo de una función de primer nivel del script (sangrada dos espacios), desde su cabecera hasta su }."""
+    inicio = js.index(f'  {cabecera} {{\n')
+    return js[inicio:js.index('\n  }\n', inicio) + 4]
+
+
+def regla(css, selector):
+    """Lo de dentro de las llaves de la regla de ese selector."""
+    return re.search(re.escape(selector) + r'\s*\{([^}]*)\}', css).group(1)
+
+
+class _Dentro(HTMLParser):
+    """Los elementos que hay alrededor del de un id: sus clases y sus ids, del más de fuera al más de dentro."""
+    VACIOS = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'}
+
+    def __init__(self, buscado):
+        super().__init__()
+        self.buscado, self.pila, self.alrededor = buscado, [], None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if attrs.get('id') == self.buscado and self.alrededor is None:
+            self.alrededor = list(self.pila)
+        if tag not in self.VACIOS:
+            self.pila.append((tag, attrs.get('class') or '', attrs.get('id') or ''))
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.pila) - 1, -1, -1):
+            if self.pila[i][0] == tag:
+                del self.pila[i:]
+                break
+
+
+def alrededor(html, buscado):
+    p = _Dentro(buscado)
+    p.feed(html)
+    return p.alrededor
 
 
 class ConBuscador(ConMapa):
@@ -310,6 +350,55 @@ class LaPagina(ConBuscador):
         # en el panel, el número de serie y las MACs (como texto)
         self.assertIn("fila(dl, 'Nº de serie', info.serie);", base)
 
+    def test_todo_el_mapa_es_lo_de_lejos_desde_el_nivel_que_sea(self):
+        # lo que se dibuja de lejos (como «ver todo» de lejos: ajusta en mapa.js), sin las redes que de lejos no caben
+        # (data.niveles sin la l) aunque se vean en el medio o de cerca con «Ver redes», que de lejos dejarían un hueco
+        # encima; y no lo oculto en el nivel en el que se busca: buscar desde el medio o desde lejos, lo mismo
+        cuerpo = funcion(codigo('conexiones/mapa-buscar.js'), 'function todoElMapa(cy)')
+        self.assertIn("(n.data('niveles') || 'l').indexOf('l') < 0", cuerpo)
+        self.assertIn("n.hasClass('sin-redes')", cuerpo)
+        self.assertNotIn("hasClass('oculto')", cuerpo)
+
+    def test_la_nota_de_la_busqueda_debajo_del_aviso_de_las_redes(self):
+        # en el montón de abajo a la izquierda (.inv-mapa-abajo), debajo del aviso de las redes que de lejos no caben:
+        # no lo pisa ni va suelta encima del mapa
+        html = self.abre(MAPA).content.decode()
+        fuera = alrededor(html, 'mapa-busqueda')
+        self.assertIn('inv-mapa-abajo', ' '.join(clases for _, clases, _ in fuera).split())
+        self.assertEqual(alrededor(html, 'mapa-redes-aviso'), fuera)
+        self.assertLess(html.index('id="mapa-redes-aviso"'), html.index('id="mapa-busqueda"'))
+        self.assertNotIn('position', regla(codigo('conexiones/mapa-buscar.css'), '.inv-mapa-busqueda:not([hidden])'))
+        # y al colocar lo sacado, el aviso es un obstáculo, como la nota (aviso) y el panel
+        situa = funcion(codigo('conexiones/mapa-buscar.js'),
+                        'function situa(cy, tarjetas, vistas, nivel, pantalla, c)')
+        self.assertRegex(situa, r"\[aviso, document\.getElementById\('mapa-redes-aviso'\), "
+                                r"document\.getElementById\('mapa-panel'\)\]\.forEach")
+
+    def test_ver_redes_con_una_busqueda(self):
+        # las redes y sus líneas que aparecen salen atenuadas como lo demás: mapa.js avisa a las extensiones al
+        # cambiar «Ver redes» y el buscador vuelve a colocar la búsqueda
+        base = codigo('conexiones/mapa.js')
+        inicio = base.index("casillaRedes.addEventListener('change'")
+        self.assertIn("avisa('redes');", base[inicio:base.index('\n    });\n', inicio)])
+        self.assertIn('\n    redes: function () { if (buscada) { coloca(true); } },\n', codigo('conexiones/mapa-buscar.js'))
+
+    def test_el_zoom_coloca_una_vez_al_pararse(self):
+        # con cientos de halladas, colocarlo todo cuesta décimas de segundo: no a cada paso de la rueda (mapa.js avisa
+        # del zoom a los 90 ms de cada uno), sino al pararse; mientras se mueve, lo sacado, fuera
+        js = codigo('conexiones/mapa-buscar.js')
+        self.assertNotIn('zoom: function () { coloca(false); }', js)
+        self.assertIn("mapa.cy().on('zoom', alMoverse);", js)
+        self.assertIn('\n    zoom: alPararse,\n', js)
+        moverse = funcion(js, 'function alMoverse()')
+        self.assertIn('cy.remove(PROPIOS);', moverse)
+        self.assertNotIn('coloca(', moverse)
+        self.assertIn('window.setTimeout(function () { coloca(false); }, QUIETO);', funcion(js, 'function alPararse()'))
+        self.assertRegex(js, r'\n  var QUIETO = \d{3};\n')
+        # al quitar la búsqueda o al colocarla, nada pendiente
+        for cabecera in ('function quita()', 'function coloca(forzar)'):
+            with self.subTest(cabecera):
+                self.assertIn('window.clearTimeout(espera);', funcion(js, cabecera))
+
 
 class Consultas(ConsultasFijas):
     """Los datos del mapa y lo que no sale, con el mismo número de consultas sean cuantas sean las máquinas y las
@@ -350,7 +439,9 @@ class LaGuia(SimpleTestCase):
                       '**no salen en el mapa**',
                       f'las {mapa_buscar.LIMITE_FUERA} primeras', '«fuera de los filtros»', '«sin ubicación»',
                       '«retirada»', '«ubicación retirada»', '«sede retirada»', 'la de su anfitrión', '**Esc**',
-                      'quita la búsqueda', 'Buscar quita la red resaltada'):
+                      'quita la búsqueda', 'Buscar quita la red resaltada', 'desde el nivel en el que se esté',
+                      '**Al acercarse o alejarse**', 'cuando se para', 'debajo del aviso de las redes',
+                      'las redes y sus líneas salen atenuadas'):
             with self.subTest(texto):
                 self.assertIn(texto, guia)
         indice = (GUIA / 'README.md').read_text(encoding='utf-8')

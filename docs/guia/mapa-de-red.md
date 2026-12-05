@@ -106,8 +106,8 @@ cerrado, quitar la búsqueda). **Descargar PNG** guarda el mapa entero como imag
 La caja **Buscar en el mapa** (debajo de los botones del mapa) busca máquinas por su nombre, una IP, una MAC, su
 modelo, su fabricante, su número de serie o su categoría. Al pulsar **Intro**:
 
-1. El mapa se aleja hasta verse entero (de lejos, si es grande). Siempre igual: buscar otra vez lo mismo deja el mapa
-   como estaba.
+1. El mapa se aleja hasta verse entero (de lejos, si es grande). Siempre igual, desde el nivel en el que se esté:
+   buscar otra vez lo mismo deja el mapa como estaba.
 2. **Todas las que coinciden se ven a la vez**, con un halo amarillo, y lo demás se atenúa: no hay que ir de una en
    una.
 3. Las que en ese nivel no se dibujan **salen aparte**, con su icono, su nombre y su IP, del mismo tamaño en la
@@ -120,14 +120,15 @@ modelo, su fabricante, su número de serie o su categoría. Al pulsar **Intro**:
    (cientos), solo su icono, y la nota lo dice: «Son muchas para ver sus nombres: acércate o afina la búsqueda» (al
    acercarse, las que se ven vuelven a salir con su nombre). Solo salen las halladas: lo demás se ve como siempre,
    menos el texto atenuado que queda debajo de una de ellas (el resumen de una ubicación, el nombre de un grupo), que
-   no se ve mientras dura la búsqueda.
+   no se ve mientras dura la búsqueda. **Al acercarse o alejarse**, las que salen aparte se quitan mientras se mueve
+   el zoom y vuelven a salir, colocadas para ese zoom, cuando se para.
 4. **Pulsar una** acerca el mapa a ella, en el nivel en el que se ve (una virtual, de cerca, dentro de su hipervisor;
    un hipervisor, en el medio), y abre su panel.
-5. Abajo a la izquierda, cuántas hay en el mapa y, si coinciden otras que **no salen en el mapa**, cuántas y cuáles
-   (las 30 primeras por nombre), cada una con el enlace a su ficha y por qué: «ubicación oculta «Almacén»» (sin
-   «Mostrar en el mapa» ella o una de arriba; una virtual va con su anfitrión: «…, la de su anfitrión»),
-   «fuera de los filtros», «sin ubicación» (sin la casilla que las pide), «retirada», «ubicación retirada» o
-   «sede retirada».
+5. Abajo a la izquierda (debajo del aviso de las redes que de lejos no caben, si lo hay), cuántas hay en el mapa y,
+   si coinciden otras que **no salen en el mapa**, cuántas y cuáles (las 30 primeras por nombre), cada una con el
+   enlace a su ficha y por qué: «ubicación oculta «Almacén»» (sin «Mostrar en el mapa» ella o una de arriba; una
+   virtual va con su anfitrión: «…, la de su anfitrión»), «fuera de los filtros», «sin ubicación» (sin la casilla
+   que las pide), «retirada», «ubicación retirada» o «sede retirada».
 
 **Esc** (en la caja, o en el mapa con el panel cerrado) o la **×** la quitan, y el mapa vuelve a ser el de siempre,
 sin moverse. Al volver a leerse el mapa (cada pocos minutos o al cambiar un filtro), la búsqueda sigue: se vuelve a
@@ -149,10 +150,12 @@ Cómo busca:
 Busca en los datos del mapa que ya tiene el navegador, sin preguntar al servidor; solo lo que no sale en el mapa se
 pregunta aparte (llega un instante después). En un mapa de unas 600 máquinas, encontrarlas y colocarlas tarda unas
 centésimas de segundo, y el mapa ya resaltado se ve en una o dos décimas (lo que más tarda es volver a pintar el mapa
-atenuado; la primera búsqueda, algo más); con cientos de halladas, hasta medio segundo.
+atenuado; la primera búsqueda, algo más); con cientos de halladas, hasta medio segundo. Con la rueda, eso se hace
+una vez, cuando el zoom se para, y no a cada paso.
 
 **Con «Redes»**: no se mezclan los dos resaltados. Buscar quita la red resaltada (y `?red=` de la dirección), y elegir
-una red en **Redes** (o en el panel de una máquina) quita la búsqueda.
+una red en **Redes** (o en el panel de una máquina) quita la búsqueda. Marcar **Ver redes** con una búsqueda no la
+quita: las redes y sus líneas salen atenuadas, como lo demás que no coincide.
 
 ## Los filtros
 
