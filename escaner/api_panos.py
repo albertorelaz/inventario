@@ -261,7 +261,8 @@ def _tipo(nombre):
 
 
 def _velocidad(texto):
-    return int(texto) if texto.isdigit() else 0
+    """La velocidad en Mb/s que dice el cortafuegos («1000»); 0 si no es un número («auto», «ukn») o no puede ser."""
+    return L.entero(texto, 1, L.VELOCIDAD_MAXIMA) or 0
 
 
 def lee_interfaces(resultado):
@@ -300,8 +301,8 @@ def lee_interfaces(resultado):
         i = interfaz(nombre)
         i.zona = _texto(e, 'zone') or i.zona
         etiqueta = _texto(e, 'tag')
-        if not i.es_puerto and etiqueta.isdigit() and 1 <= int(etiqueta) <= 4094:
-            i.modo, i.vlan_acceso = 'acceso', int(etiqueta)
+        if not i.es_puerto and L.vlan_valida(etiqueta):
+            i.modo, i.vlan_acceso = 'acceso', L.vlan_valida(etiqueta)
         textos = [_texto(e, 'ip')] + [' '.join((m.text or '').split()) for m in e.findall('addr/member')]
         textos += [' '.join((m.text or '').split()) for m in e.findall('dyn-addr/member')]
         for texto in textos:
@@ -329,6 +330,6 @@ def lee_arp(resultado, interfaces=None):
     total = _texto(resultado, 'total')
     dadas = len(resultado.findall('entries/entry'))
     aviso = ''
-    if total.isdigit() and int(total) > dadas:
+    if (L.entero(total) or 0) > dadas:
         aviso = f'El cortafuegos dice que su tabla ARP tiene {total} entradas y ha dado {dadas}.'
     return salida, aviso

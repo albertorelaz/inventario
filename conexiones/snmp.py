@@ -53,6 +53,9 @@ REPETIR_AVISO = timedelta(days=7)       # como el escáner (escaner/motor.py)
 MARGEN_A_LA_VEZ = timedelta(hours=1)    # el menor entre una hora y los minutos entre consultas SNMP
 MACS_POR_PUERTO = 5                     # el de siempre (si el de Ajustes no vale)
 MAQUINAS_EN_EL_MOTIVO = 5
+# Mb/s (10 Tb/s): una velocidad leída de más no es la de un puerto (como escaner/snmp/lectura.VELOCIDAD_MAXIMA), y no
+# cabe en el campo
+VELOCIDAD_MAXIMA = 10_000_000
 
 # los nombres largos de los puertos de Cisco y los cortos con que los da ifName (CDP los anuncia largos)
 CORTOS = {'gigabitethernet': 'gi', 'tengigabitethernet': 'te', 'fastethernet': 'fa', 'ethernet': 'et',
@@ -205,13 +208,15 @@ def _vlan(valor):
 def datos_del_puerto(interfaz):
     """Lo que el SNMP pone en el puerto de una Interfaz leída: {campo: valor}. La descripción es el ifAlias (cortada a
     lo que cabe; si la Interfaz la trae a None, como la API del cortafuegos, no se toca); la velocidad, en Mb/s (None
-    si el equipo da 0: desconectado o no lo sabe). El modo y las VLANs solo si el equipo los dice (si no, se queda lo
-    que había): de acceso, su VLAN y sin permitidas; troncal, sus VLANs ordenadas y sin VLAN de acceso."""
+    si el equipo da 0, desconectado o no lo sabe, o una que no puede ser). El modo y las VLANs solo si el equipo los
+    dice (si no, se queda lo que había): de acceso, su VLAN y sin permitidas; troncal, sus VLANs ordenadas y sin VLAN
+    de acceso."""
     largo = PuertoRed._meta.get_field('descripcion').max_length
     velocidad = getattr(interfaz, 'velocidad', 0)
     estado = getattr(interfaz, 'estado', '')
     datos = {'estado': estado if estado in EstadoPuertoRed.values else '',
-             'velocidad': velocidad if isinstance(velocidad, int) and velocidad > 0 else None}
+             'velocidad': velocidad if isinstance(velocidad, int) and not isinstance(velocidad, bool)
+             and 0 < velocidad <= VELOCIDAD_MAXIMA else None}
     descripcion = getattr(interfaz, 'descripcion', '')
     if descripcion is not None:         # None: lo leído no la dice (la API del cortafuegos), se queda la que hay
         datos['descripcion'] = ' '.join(str(descripcion or '').split())[:largo].strip()

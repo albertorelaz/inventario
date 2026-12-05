@@ -138,7 +138,7 @@ def _vlan(direccion, lectura):
     vlan = vlan_de_la_interfaz(interfaz.nombre)
     if vlan is None and interfaz.modo == 'acceso':
         vlan = interfaz.vlan_acceso
-    return vlan if vlan and 1 <= vlan <= 4094 else None
+    return vlan if isinstance(vlan, int) and not isinstance(vlan, bool) and 1 <= vlan <= 4094 else None
 
 
 def _candidatas(lecturas):

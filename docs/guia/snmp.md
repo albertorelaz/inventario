@@ -115,6 +115,30 @@ tablas, esa parte sale vacía. Si no se ha podido leer la tabla de MACs de algun
 Para leer todo eso solo hacen falta consultas (GET y GETBULK): el equipo no cambia, y la vista de SNMP de solo lectura
 que se le dé al servidor basta.
 
+### Un valor que no se entiende
+
+Hay equipos que dan algún valor que no es lo que dice su MIB: la velocidad o un número de puerto como texto, una MAC
+corta, un número negativo o imposible (un puerto de 100 Tb/s, una memoria de varios PB), un nombre o una descripción
+que no está en UTF-8 (en Latin-1, por ejemplo «Almacén» escrito por un equipo antiguo), un mapa de VLANs que no es un
+mapa. Un valor así **nunca tira la lectura del equipo**:
+
+- Se salta ese valor, o esa fila de su tabla, y lo demás se lee. Nunca se queda un valor equivocado: lo que no se
+  entiende sale vacío. Un puerto con una velocidad imposible sale sin velocidad (como uno desconectado); una MAC que no
+  tiene 6 bytes, sin MAC; una fila de la tabla de MACs con el puerto o la MAC rotos, fuera; una VLAN que no está entre
+  1 y 4094, sin VLAN.
+- Un número que llega como texto de cifras («1000000000») vale como el número. Un texto que no es UTF-8 se lee como
+  lo escriben los equipos de Windows o en Latin-1, sin los caracteres de control.
+- La velocidad sale de ifHighSpeed y, si no la da o da algo que no puede ser, de ifSpeed. El ifSpeed 4294967295 quiere
+  decir «más de lo que cabe»: no se toma como velocidad.
+- Si aun así algo que da el equipo hace fallar una parte entera (la tabla de MACs, los vecinos, la tabla ARP, sus
+  direcciones, sus VLANs), esa parte sale vacía con un aviso, «No se ha podido leer la tabla ARP: el equipo da un valor
+  que no se entiende», y las demás se leen y se guardan. Las VLANs, ni a medias: si fallan, ningún puerto cambia de
+  modo ni de VLANs. El aviso sale en Probar, al final de `manage.py snmp` y en la línea del equipo de
+  `manage.py lee_snmp`.
+
+Lo mismo con lo que da la API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)): una velocidad, una
+etiqueta de VLAN o un total que no son números no tiran la lectura.
+
 ## Los Fortinet y otros fabricantes
 
 Muchos Fortinet (los FortiGate, en modo NAT/ruta o transparente, y los FortiWeb) no dan ENTITY-MIB, o la dan a medias
