@@ -165,9 +165,15 @@ while read -r t ip tipo; do
   fi
 done <<<"$IPS_AHORA"
 for r in $RUTAS; do
-  if ruta_esta "$r"; then ok "ruta a ${r%:*} por ${r#*:}: puesta"
-  else mal "ruta a ${r%:*} por ${r#*:}: no está (ip -4 route): lo que va por ella no llega"; fi
-  persiste "La ruta a ${r%:*} por ${r#*:}" "${r%%/*}" "${r#*:}"
+  # la red sin su máscara y la puerta (una ruta a un solo equipo puede ir sin máscara)
+  read -r red puerta <<<"$(partes_ruta "$r")"
+  if ruta_esta "$r"; then ok "ruta a ${r%:*} por $puerta: puesta"
+  else mal "ruta a ${r%:*} por $puerta: no está (ip -4 route): lo que va por ella no llega"; fi
+  persiste "La ruta a ${r%:*} por $puerta" "$red" "$puerta"
+done
+# quien entra a la principal desde la red de una secundaria: ida por un router, vuelta directa por el cable
+entran_desde_secundarias | while read -r v redes; do
+  av "$v tiene equipos en la red de una IP secundaria ($redes): llegan a la IP principal por un router y el servidor les contesta directamente por el cable; si ese router es un cortafuegos con estado, corta el TCP (el SSH, la web). Pruébalo desde uno de ellos (docs/bastionado.md, «Un servidor con varias IPs y rutas estáticas»)"
 done
 v=$(ip -4 route show default 2>/dev/null | head -1)
 dato "ruta por defecto: ${v:-ninguna}"

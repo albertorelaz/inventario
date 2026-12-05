@@ -179,6 +179,46 @@ ruta_esta() {   # ruta_esta RED:PUERTA: si la ruta está puesta ahora (en la tab
   r=$(ip -4 route show exact "${1%:*}" 2>/dev/null) || return 1
   grep -qE "(^| )via ${puerta//./\\.}( |$)" <<<"$r"
 }
+# Lo que se busca de una ruta en la configuración de la red: «RED PUERTA», la red sin su máscara. Una ruta a un solo
+# equipo puede ir sin máscara (203.0.113.5:192.0.2.254)
+partes_ruta() {   # partes_ruta RED:PUERTA
+  local red=${1%:*}
+  echo "${red%/*} ${1#*:}"
+}
+se_solapan() {   # se_solapan RED RED: si tienen alguna dirección en común (una IP sin máscara es solo ella)
+  en_red "${1%/*}" "$2" || en_red "${2%/*}" "$1"
+}
+# Las redes de las IPs del servidor que no son la principal, «IP/máscara», una por línea: las que tiene puestas y las de
+# IPS_SECUNDARIAS con máscara, sin las /32 (no tienen red en el cable). Sin IP_PRINCIPAL, ninguna: el SSH y la web
+# contestan en todas sus IPs
+redes_secundarias() {
+  [ -n "$IP_PRINCIPAL" ] || return 0
+  local x
+  { ips_servidor | awk '{print $2}'; for x in $IPS_SECUNDARIAS; do echo "$x"; done; } | sort -u | while read -r x; do
+    if [[ $x == */* && ${x#*/} != 32 ]] && ! en_red "$IP_PRINCIPAL" "$x"; then echo "$x"; fi
+  done
+}
+# Los que entran a la IP principal (RED_ADMIN, REDES_USUARIOS, RED_MONITORIZACION, RECOGIDA_IP y los orígenes de
+# ENTRADA_EXTRA) que tienen equipos en la red de una IP secundaria: «VARIABLE RED_SECUNDARIA...», una por línea. Esos
+# equipos llegan a la principal por un router y el servidor les contesta directamente por el cable (tiene una IP en su
+# red): un cortafuegos con estado en ese router solo ve la ida y corta la conexión. REDES_USUARIOS vacío: cualquiera
+entran_desde_secundarias() {
+  local secundarias v lista r s cuales
+  secundarias=$(redes_secundarias)
+  [ -n "$secundarias" ] || return 0
+  for v in RED_ADMIN REDES_USUARIOS RED_MONITORIZACION RECOGIDA_IP ENTRADA_EXTRA; do
+    lista=${!v}
+    [ "$v" != REDES_USUARIOS ] || lista=${REDES_USUARIOS:-0.0.0.0/0}
+    cuales=""
+    for r in $lista; do
+      [ "$v" != ENTRADA_EXTRA ] || IFS=: read -r _ r _ <<<"$r"
+      for s in $secundarias; do
+        if se_solapan "$r" "$s" && [[ " $cuales " != *" $s "* ]]; then cuales+=" $s"; fi
+      done
+    done
+    if [ -n "$cuales" ]; then echo "$v$cuales"; fi
+  done
+}
 # Los ficheros de la red que se leen al arrancar (ifupdown, systemd-networkd, netplan, NetworkManager), uno por línea
 ficheros_red() {   # ficheros_red [RAIZ]
   local f

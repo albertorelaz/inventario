@@ -15,8 +15,11 @@
 IP_PRINCIPAL="192.0.2.10"
 # Las demás IPs de la tarjeta, «IP/máscara»: las secundarias (por ejemplo el mismo número de equipo en otras redes del
 # mismo cable, para que el escáner las barra por ARP desde ellas: «198.51.100.10/24 203.0.113.10/26»). El servidor
-# no contesta en ellas. Sirven para comprobar que están y que vuelven al reiniciar, y la guarda de capa 2 las deja
-# salir aunque aún no estén puestas. Vacío: ninguna. Sus redes, en RANGOS_ESCANEO si se escanean.
+# no contesta en ellas. Sirven para comprobar que están y que vuelven al reiniciar (la guarda de capa 2 deja salir las
+# que tiene la tarjeta al aplicarlo: una que se pone después, al volver a aplicarlo). Vacío: ninguna. Sus redes, en
+# RANGOS_ESCANEO si se escanean. Quien entra al servidor (la administración, los usuarios) desde una de sus redes llega
+# a la principal por un router y la respuesta le vuelve directa por el cable: con un cortafuegos con estado en ese
+# router, no llega (los dos scripts lo avisan; docs/bastionado.md, «Un servidor con varias IPs y rutas estáticas»).
 IPS_SECUNDARIAS=""
 # Las rutas estáticas del servidor, «RED:PUERTA» (por ejemplo «203.0.113.0/25:192.0.2.1 203.0.113.128/25:192.0.2.254»:
 # unas por el cortafuegos y otra por otro router). El bastionado no las pone ni las quita (son de la configuración de

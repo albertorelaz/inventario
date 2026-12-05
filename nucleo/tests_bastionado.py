@@ -594,18 +594,22 @@ class VariasIPs(SimpleTestCase):
 
     def test_genera_sin_errores(self):
         self.assertEqual(self.resultado.returncode, 0, self.resultado.stderr)
-        self.assertIn('AVISO: 203.0.113.10 (IP_PRINCIPAL o IPS_SECUNDARIAS) no está en ninguna tarjeta',
-                      self.resultado.stdout)
+        self.assertIn('AVISO: 203.0.113.10 (IP_PRINCIPAL o IPS_SECUNDARIAS) no está en ninguna tarjeta del servidor: '
+                      'la guarda de capa 2 no la deja salir, ni por ARP', self.resultado.stdout)
 
     def test_la_guarda_deja_salir_las_secundarias(self):
         """El escáner barre cada red por ARP desde la IP que el servidor tiene en ella (arp-scan --arpspa) y lecturas
-        sale por la secundaria a su red: la guarda de capa 2 deja salir las IPs de la tarjeta (todas) y las de
-        IPS_SECUNDARIAS que aún no están; y solo esas."""
+        sale por la secundaria a su red: la guarda de capa 2 deja salir las IPs de la tarjeta (todas, también las
+        secundarias), y solo esas. Una de IPS_SECUNDARIAS que no está en la tarjeta, no: con una errata sería la de
+        otro equipo (la puerta de enlace...) y el descubrimiento podría suplantarlo; se avisa y, cuando esté puesta, se
+        vuelve a aplicar."""
         guarda = self.lee('varias', '/etc/bastionado/guarda-l2-a-prueba.nft')
         self.assertIn('type filter hook egress device "lo" priority 0; policy drop;', guarda)
-        ips = '192.0.2.10, 198.51.100.10, 203.0.113.10'
+        ips = '192.0.2.10, 198.51.100.10'
         self.assertIn(f'ether type arp arp saddr ether 00:00:00:00:00:00 arp saddr ip {{ {ips} }} accept', guarda)
         self.assertIn(f'ether type ip ip saddr {{ {ips} }} ip daddr @permitidas accept', guarda)
+        self.assertNotIn('203.0.113.10,', guarda)
+        self.assertNotIn('203.0.113.10 }', guarda)
         # las redes de detrás de las rutas también (lo que va por la puerta lleva la IP del equipo de lejos)
         permitidas = re.search(r'set permitidas \{[^}]*elements = \{ ([^}]*) \}', guarda)[1].split(', ')
         for red in ('203.0.113.128/25', '198.51.100.128/25', '203.0.113.130'):
@@ -689,6 +693,12 @@ class Ayudas(SimpleTestCase):
                            capture_output=True, text=True, env=entorno or os.environ)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
+
+    @staticmethod
+    def funcion(nombre):
+        """Una función de aplica_bastionado.sh (que no se puede cargar sin lanzarlo), para probarla sola."""
+        aplica = (BASTIONADO / 'aplica_bastionado.sh').read_text(encoding='utf-8')
+        return f'{nombre}() {{' + aplica.split(f'\n{nombre}() {{', 1)[1].split('\n}\n', 1)[0] + '\n}\n'
 
     def test_cliente_ssh_tambien_con_sudo(self):
         """sudo no pasa SSH_CONNECTION: la IP de la sesión se lee del entorno de los procesos de antes."""
@@ -909,7 +919,8 @@ done''')
             ficheros = {
                 'etc/network/interfaces': 'auto eth0\niface eth0 inet static\n    address 192.0.2.10/24\n'
                                           '    gateway 192.0.2.1\n    up ip addr add 198.51.100.10/25 dev eth0\n'
-                                          '    up ip route add 203.0.113.128/25 via 192.0.2.1\n',
+                                          '    up ip route add 203.0.113.128/25 via 192.0.2.1\n'
+                                          '    up ip route add 203.0.113.5 via 192.0.2.254\n',
                 'etc/network/interfaces.d/secundaria': 'iface eth0 inet static\n    address 203.0.113.10/26\n',
                 'etc/systemd/network/10-eth0.network': '[Network]\nAddress=192.0.2.100/24\n',
                 'etc/netplan/50-cloud-init.yaml': 'network:\n  ethernets:\n    eth0:\n      addresses:\n'
@@ -927,7 +938,11 @@ echo "== principal"; donde_red "{raiz}" 192.0.2.10
 echo "== puerta"; donde_red "{raiz}" 192.0.2.1
 echo "== ruta"; donde_red "{raiz}" 203.0.113.128 192.0.2.1
 echo "== secundaria"; donde_red "{raiz}" 203.0.113.10
-echo "== ninguna"; donde_red "{raiz}" 198.51.100.128 192.0.2.254''')
+echo "== ninguna"; donde_red "{raiz}" 198.51.100.128 192.0.2.254
+for r in 203.0.113.128/25:192.0.2.1 203.0.113.5:192.0.2.254; do
+  read -r red puerta <<<"$(partes_ruta "$r")"
+  echo "== $r: $red $puerta"; donde_red "{raiz}" "$red" "$puerta"
+done''')
         r = raiz
         self.assertEqual(salida.splitlines(), [
             '== todos', f'{r}/etc/network/interfaces', f'{r}/etc/network/interfaces.d/secundaria',
@@ -939,9 +954,163 @@ echo "== ninguna"; donde_red "{raiz}" 198.51.100.128 192.0.2.254''')
             f'{r}/etc/NetworkManager/system-connections/oficina 1.nmconnection',
             '== ruta', f'{r}/etc/network/interfaces',
             '== secundaria', f'{r}/etc/network/interfaces.d/secundaria',
-            '== ninguna'])
+            '== ninguna',
+            # una ruta a un solo equipo va sin máscara: se buscaba «203.0.113.5:192.0.2.254» y no estaba nunca
+            '== 203.0.113.128/25:192.0.2.1: 203.0.113.128 192.0.2.1', f'{r}/etc/network/interfaces',
+            '== 203.0.113.5:192.0.2.254: 203.0.113.5 192.0.2.254', f'{r}/etc/network/interfaces'])
         comprueba = (BASTIONADO / 'comprueba_bastionado.sh').read_text(encoding='utf-8')
-        self.assertIn('persiste "La ruta a ${r%:*} por ${r#*:}" "${r%%/*}" "${r#*:}"', comprueba)
+        self.assertIn('read -r red puerta <<<"$(partes_ruta "$r")"', comprueba)
+        self.assertIn('persiste "La ruta a ${r%:*} por $puerta" "$red" "$puerta"', comprueba)
+
+    def test_quien_entra_desde_la_red_de_una_secundaria(self):
+        """Quien entra a la IP principal (la administración, los usuarios...) desde la red de una IP secundaria llega
+        por su router y el servidor le contesta directamente por el cable (tiene una IP en su red): un cortafuegos con
+        estado en ese router solo ve la ida y corta el TCP. entran_desde_secundarias dice qué variables tienen equipos
+        en esas redes (las de las IPs de las tarjetas y las de IPS_SECUNDARIAS aunque aún no estén; no la de la
+        principal ni una /32), para avisar. Sin IP_PRINCIPAL se entra por cualquiera: nada."""
+        salida = self.bash(r'''
+ip() {
+  [ "$*" = "-o -4 addr show scope global" ] || return 0
+  printf '%s\n' '2: eth0    inet 192.0.2.10/24 brd 192.0.2.255 scope global eth0\       valid_lft forever' \
+    '2: eth0    inet 198.51.100.10/25 brd 198.51.100.127 scope global eth0\       valid_lft forever' \
+    '2: eth0    inet 203.0.113.99/32 scope global eth0\       valid_lft forever'
+}
+IP_PRINCIPAL=192.0.2.10 IPS_SECUNDARIAS="198.51.100.10/25 203.0.113.10/26 203.0.113.99"
+RED_ADMIN=192.0.2.16/28 REDES_USUARIOS="192.0.2.0/24 198.51.100.0/24" RED_MONITORIZACION=203.0.113.0/24
+RECOGIDA_IP=198.51.100.200 ENTRADA_EXTRA="tcp:203.0.113.40:10050 udp:192.0.2.70:161"
+echo "== secundarias"; redes_secundarias
+echo "== entran"; entran_desde_secundarias
+echo "== usuarios, cualquiera"; REDES_USUARIOS="" RED_MONITORIZACION="" ENTRADA_EXTRA=""; entran_desde_secundarias
+echo "== sin principal"; IP_PRINCIPAL=""; redes_secundarias; entran_desde_secundarias
+for p in "192.0.2.0/24 192.0.2.16/28" "192.0.2.16/28 192.0.2.0/24" "192.0.2.20 192.0.2.16/28" \
+         "192.0.2.40 192.0.2.16/28" "198.51.100.0/24 198.51.100.200/25" "198.51.100.70/26 198.51.100.10/25" \
+         "0.0.0.0/0 203.0.113.10/26"; do
+  if se_solapan $p; then echo "$p si"; else echo "$p no"; fi
+done''')
+        self.assertEqual(salida.splitlines(), [
+            '== secundarias', '198.51.100.10/25', '203.0.113.10/26',
+            '== entran', 'REDES_USUARIOS 198.51.100.10/25', 'RED_MONITORIZACION 203.0.113.10/26',
+            'ENTRADA_EXTRA 203.0.113.10/26',
+            '== usuarios, cualquiera', 'REDES_USUARIOS 198.51.100.10/25 203.0.113.10/26',
+            '== sin principal',
+            '192.0.2.0/24 192.0.2.16/28 si', '192.0.2.16/28 192.0.2.0/24 si', '192.0.2.20 192.0.2.16/28 si',
+            '192.0.2.40 192.0.2.16/28 no', '198.51.100.0/24 198.51.100.200/25 si',
+            '198.51.100.70/26 198.51.100.10/25 si', '0.0.0.0/0 203.0.113.10/26 si'])
+        # los dos scripts lo avisan
+        for script in ('aplica_bastionado.sh', 'comprueba_bastionado.sh'):
+            with self.subTest(script):
+                self.assertIn('entran_desde_secundarias | while read -r',
+                              (BASTIONADO / script).read_text(encoding='utf-8'))
+
+    def test_la_ip_principal_de_este_servidor_fija_y_por_la_que_se_entra(self):
+        """Con IP_PRINCIPAL, aplica_bastionado.sh no cambia el SSH ni el cortafuegos (comprueba_principal) si no es de
+        este servidor, si la ha dado un DHCP (caduca y, con USA_DHCP="no", el cortafuegos no deja renovarla: el SSH y la
+        web, que solo contestan en ella, se quedarían sin IP; antes solo avisaba) o si la sesión ha entrado por otra."""
+        salida = self.bash(r'''
+ip() {
+  [ "$*" = "-o -4 addr show scope global" ] || return 0
+  printf '%s\n' '2: eth0    inet 192.0.2.10/24 brd 192.0.2.255 scope global eth0\       valid_lft forever' \
+    '2: eth0    inet 198.51.100.10/25 brd 198.51.100.127 scope global eth0\       valid_lft forever' \
+    '3: eth1    inet 203.0.113.50/24 brd 203.0.113.255 scope global dynamic eth1\       valid_lft 85000sec'
+}
+servidor_ssh() { echo "$SESION"; }
+''' + self.funcion('comprueba_principal') + r'''
+for caso in 192.0.2.10: 192.0.2.10:192.0.2.10 192.0.2.10:198.51.100.10 203.0.113.50: 203.0.113.50:203.0.113.50 \
+            203.0.113.99: :198.51.100.10; do
+  IFS=: read -r IP_PRINCIPAL SESION <<<"$caso"
+  if r=$(comprueba_principal); then echo "$caso sigue"; else echo "$caso para:$r"; fi
+done''')
+        lineas = salida.splitlines()
+        self.assertEqual([x.split(':   ')[0] for x in lineas], [
+            '192.0.2.10: sigue', '192.0.2.10:192.0.2.10 sigue', '192.0.2.10:198.51.100.10 para',
+            '203.0.113.50: para', '203.0.113.50:203.0.113.50 para', '203.0.113.99: para', ':198.51.100.10 sigue'])
+        self.assertIn('Esta sesión ha entrado por 198.51.100.10 y lo nuevo solo deja entrar por IP_PRINCIPAL',
+                      lineas[2])
+        for n in (3, 4):
+            self.assertIn('IP_PRINCIPAL (203.0.113.50) la ha dado un DHCP (ip -4 addr: dynamic) y caduca', lineas[n])
+        self.assertIn('IP_PRINCIPAL (203.0.113.99) no es de este servidor', lineas[5])
+        # el SSH y el cortafuegos la miran antes de cambiar nada
+        self.assertIn('if ! comprueba_ssh || ! comprueba_principal; then', self.funcion('parte_ssh'))
+        self.assertIn('comprueba_principal', self.funcion('comprueba_origen'))
+        self.assertIn('if ! comprueba_origen; then', self.funcion('parte_cortafuegos'))
+
+    def test_los_avisos_de_la_red_antes_de_aplicar(self):
+        """avisos_red (aplica_bastionado.sh, antes de cambiar el cortafuegos): lo que no está en la configuración de la
+        red no vuelve al reiniciar (la principal, sobre todo: el SSH y la web solo contestan en ella), también una ruta
+        a un solo equipo (sin máscara), y quien entra a la principal desde la red de una secundaria. Los avisos se
+        cuentan también dentro de «... | while» (lastpipe)."""
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, 'interfaces').write_text(
+                'auto eth0\niface eth0 inet static\n    address 192.0.2.10/24\n    gateway 192.0.2.1\n'
+                '    up ip route add 203.0.113.128/25 via 192.0.2.1\n    up ip route add 203.0.113.5 via 192.0.2.254\n'
+                'iface eth0 inet static\n    address 198.51.100.10/25\n')
+            Path(d, '.env').write_text('IP_SERVICIO=192.0.2.10\n')
+            codigo = r'''
+ip() {
+  case "$*" in
+    "-o -4 addr show scope global")
+      printf '%s\n' '2: eth0    inet 192.0.2.10/24 brd 192.0.2.255 scope global eth0\       valid_lft forever' \
+        '2: eth0    inet 198.51.100.10/25 brd 198.51.100.127 scope global eth0\       valid_lft forever' \
+        '2: eth0    inet 203.0.113.10/26 brd 203.0.113.63 scope global eth0\       valid_lft forever' ;;
+    "-4 route show exact 203.0.113.128/25") echo '203.0.113.128/25 via 192.0.2.1 dev eth0' ;;
+    "-4 route show exact 203.0.113.5") echo '203.0.113.5 via 192.0.2.254 dev eth0' ;;
+    "-4 route show exact 198.51.100.128/25") echo '198.51.100.128/25 via 192.0.2.254 dev eth0' ;;
+  esac
+}
+''' + self.funcion('avisos_red') + f'''
+AVISOS=0 USA_DHCP=no INVENTARIO_DIR="{d}" IP_PRINCIPAL=192.0.2.10 IPS_SECUNDARIAS="198.51.100.10/25 203.0.113.10/26"
+RANGOS_ESCANEO="198.51.100.0/25 203.0.113.0/26" RED_ADMIN=192.0.2.16/28 RED_MONITORIZACION="" RECOGIDA_IP=""
+REDES_USUARIOS="192.0.2.0/24 198.51.100.0/24" ENTRADA_EXTRA="tcp:203.0.113.40:10050"
+RUTAS="203.0.113.128/25:192.0.2.1 203.0.113.5:192.0.2.254 198.51.100.128/25:192.0.2.254"
+ficheros_red() {{ echo "{d}/interfaces"; }}
+echo "== con la configuración de la red"; avisos_red; echo "avisos: $AVISOS"
+ficheros_red() {{ :; }}
+AVISOS=0 IPS_SECUNDARIAS="" RUTAS="" REDES_USUARIOS="192.0.2.0/24" ENTRADA_EXTRA=""
+echo "== sin ella"; avisos_red; echo "avisos: $AVISOS"'''
+            salida = self.bash(codigo)
+        con, sin = salida.split('== sin ella\n')
+        avisos = [x.split(':', 2)[1].strip() for x in con.splitlines() if 'AVISO:' in x]
+        self.assertEqual(avisos, [
+            'IPS_SECUNDARIAS', 'RUTAS',
+            'REDES_USUARIOS tiene equipos en la red de una IP secundaria (198.51.100.10/25)',
+            'ENTRADA_EXTRA tiene equipos en la red de una IP secundaria (203.0.113.10/26)'], con)
+        self.assertIn(f'IPS_SECUNDARIAS: 203.0.113.10/26 no está en la configuración de la red ({d}/interfaces): al '
+                      'reiniciar no vuelve', con)
+        self.assertIn('RUTAS: la ruta a 198.51.100.128/25 por 192.0.2.254 no está en la configuración de la red', con)
+        self.assertNotIn('203.0.113.5', con)
+        self.assertIn('avisos: 4', con)
+        # sin ficheros de la red: la principal no vuelve; y las dos de la tarjeta que no están en bastionado.conf
+        self.assertIn('IP_PRINCIPAL (192.0.2.10) no está en la configuración de la red (no hay ficheros de ifupdown, '
+                      'systemd-networkd, netplan ni NetworkManager): al reiniciar no vuelve', sin)
+        self.assertIn('avisos: 3', sin)
+
+    def test_las_instrucciones_de_la_prueba_a_la_ip_principal(self):
+        """La sesión nueva para confirmar, a la IP principal (el SSH solo contesta en ella: un nombre que lleve a una
+        secundaria no entra) y, si hay quien entra desde la red de una secundaria, probarlo desde allí."""
+        codigo = r'''
+ip() {
+  [ "$*" = "-o -4 addr show scope global" ] || return 0
+  printf '%s\n' '2: eth0    inet 192.0.2.10/24 brd 192.0.2.255 scope global eth0\       valid_lft forever' \
+    '2: eth0    inet 198.51.100.10/25 brd 198.51.100.127 scope global eth0\       valid_lft forever'
+}
+AQUI=/srv/inventario/bastionado MINUTOS_CONFIRMAR=5 SUDO_USER=admin1 IPS_SECUNDARIAS=198.51.100.10/25
+RED_ADMIN=192.0.2.16/28 RED_MONITORIZACION="" RECOGIDA_IP="" ENTRADA_EXTRA=""
+''' + self.funcion('instrucciones_prueba') + r'''
+A_PRUEBA=(ssh cortafuegos)
+echo "== principal"; IP_PRINCIPAL=192.0.2.10 REDES_USUARIOS=192.0.2.0/24; instrucciones_prueba
+echo "== desde una secundaria"; REDES_USUARIOS="192.0.2.0/24 198.51.100.0/24"; instrucciones_prueba
+echo "== solo sudo"; A_PRUEBA=(sudo); instrucciones_prueba
+echo "== una sola IP"; A_PRUEBA=(ssh cortafuegos) IP_PRINCIPAL=""; instrucciones_prueba'''
+        partes = dict(re.findall(r'(?ms)^== ([^\n]+)\n(.*?)(?=^== |\Z)', self.bash(codigo)))
+        self.assertIn('ssh -o ControlMaster=no -o ControlPath=none admin1@192.0.2.10\n', partes['principal'])
+        self.assertIn('un nombre que lleve a una secundaria no entra', partes['principal'])
+        self.assertNotIn('red de una IP secundaria', partes['principal'])
+        self.assertIn('Y desde un puesto de la red de una IP secundaria (el AVISO de arriba): la web y el SSH a '
+                      '192.0.2.10', partes['desde una secundaria'])
+        self.assertIn('nc -zv -w 5 192.0.2.10 443', partes['desde una secundaria'])
+        self.assertNotIn('red de una IP secundaria', partes['solo sudo'])
+        self.assertIn('admin1@este_servidor\n', partes['una sola IP'])
+        self.assertNotIn('secundaria', partes['una sola IP'])
 
     def test_un_valor_del_env_sin_cargarlo(self):
         with tempfile.TemporaryDirectory() as d:
