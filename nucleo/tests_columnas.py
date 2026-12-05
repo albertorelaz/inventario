@@ -5,16 +5,19 @@
 - solo POST, de quien ha entrado, con el token CSRF y si puede ver esa lista; se guarda siempre para la cuenta que ha
   entrado y vuelve solo a una página de esta web;
 - sin código en la página (Content-Security-Policy);
-- lo elegido no es del inventario: no se borra al sobrescribirlo.
+- lo elegido no es del inventario: no se borra al sobrescribirlo;
+- «Lo que ves»: lo que pide cada función que da una celda se mira una vez, no en cada celda (nucleo/tablas.py).
 Todo inventado.
 """
+import inspect
 import io
 import json
 import re
 from datetime import date, datetime
+from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import Client
+from django.test import Client, SimpleTestCase
 from django.urls import reverse
 
 from perifericos.models import Periferico
@@ -163,6 +166,40 @@ class ConHtmx(PruebaWeb):
         # marcar una columna no deja otra entrada en el historial (la misma dirección)
         self.assertIn('hx-push-url="true"', filtros)
         self.assertIn('hx-push-url="false"', panel)
+
+
+class LoQuePideCadaFuncion(SimpleTestCase):
+    """django-tables2 mira qué argumentos pide la función de cada celda (utils.signature): se mira una vez por
+    función, con lo mismo que miraría él cada vez (nucleo/tablas.py)."""
+
+    def test_una_vez_por_funcion(self):
+        from django_tables2 import utils
+
+        from . import tablas  # noqa: F401 (lo deja puesto)
+
+        def valor(record, value, *posicionales, **resto):
+            return value
+
+        class Tabla:
+            def render_estado(self, value, record):
+                return value
+
+        class Llamable:
+            def __call__(self, value):
+                return value
+        with mock.patch.object(inspect, 'signature', wraps=inspect.signature) as mirada:
+            for _ in range(3):
+                self.assertEqual(utils.signature(valor), (('record', 'value'), 'resto'))
+                # la de un método, sin el self y la misma para todos los objetos de su clase
+                self.assertEqual(utils.signature(Tabla().render_estado), (('value', 'record'), None))
+            self.assertEqual(mirada.call_count, 2)
+            # la función sola (sin objeto), con el self
+            self.assertEqual(utils.signature(Tabla.render_estado), (('self', 'value', 'record'), None))
+            self.assertEqual(mirada.call_count, 3)
+            # lo demás (un objeto que se llama), cada vez, como siempre
+            for _ in range(2):
+                self.assertEqual(utils.signature(Llamable()), (('value',), None))
+            self.assertEqual(mirada.call_count, 5)
 
 
 class Seguridad(PruebaWeb):

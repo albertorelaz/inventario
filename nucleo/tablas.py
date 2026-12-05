@@ -1,11 +1,42 @@
+import types
+import weakref
+
 import django_tables2 as tables
 from django.core.exceptions import FieldDoesNotExist
 from django.utils import timezone
 from django.utils.html import format_html
+from django_tables2 import utils as utils_tablas
 
 from . import iconos
 from .ficha import hace, html_mac, mac_bonita
 from .formato import importe, importes
+
+
+def _firma_una_vez(original):
+    """django-tables2 mira en cada celda qué argumentos pide la función que la pinta o da su valor
+    (utils.signature, con inspect.signature): con miles de filas («Exportar» → «Lo que ves»: nucleo/columnas.py
+    exporta), casi la mitad del tiempo. La firma de una función no cambia: se mira una vez por función (la de un
+    método, por la función de su clase y sin el self, la misma para todos sus objetos); lo demás (un objeto con
+    __call__, un partial), cada vez, como siempre."""
+    funciones, metodos = weakref.WeakKeyDictionary(), weakref.WeakKeyDictionary()
+
+    def signature(fn):
+        if isinstance(fn, types.MethodType) and isinstance(fn.__func__, types.FunctionType):
+            vistas, clave = metodos, fn.__func__
+        elif isinstance(fn, types.FunctionType):
+            vistas, clave = funciones, fn
+        else:
+            return original(fn)
+        firma = vistas.get(clave)
+        if firma is None:
+            vistas[clave] = firma = original(fn)
+        return firma
+    signature.original = original
+    return signature
+
+
+if not hasattr(utils_tablas.signature, 'original'):
+    utils_tablas.signature = _firma_una_vez(utils_tablas.signature)
 
 
 def _importe_html(value):

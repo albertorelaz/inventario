@@ -10,17 +10,21 @@ La lista de máquinas con «Columnas» (el filtro Fabricante, en tests_filtro_fa
 Todo inventado.
 """
 import csv
+import inspect
 import io
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from nucleo import descargas
 from nucleo.models import PreferenciaLista
-from nucleo.pruebas import ConsultasFijas, PruebaWeb
+from nucleo.pruebas import ConsultasFijas, PruebaWeb, filas_leidas
+from nucleo.rutas import TABLAS
 
 from .models import MAC, Fabricante, Maquina, Modelo, SistemaOperativo
 from .tests_rendimiento import crea_maquinas
@@ -346,6 +350,44 @@ class Exportar(ConUnFirewall):
         r = self.abre(FIREWALL)
         self.assertContains(r, 'data-inv-exportar-como="exportar"')
         self.assertEqual(r.context['url_exportar_vistas'], f'{LISTA}?categoria_nombre=Firewall&')
+
+    def test_como_mucho_las_primeras_del_tope(self):
+        # con más filas de las que caben, se leen las del tope y una más (para saber que hay más), no todas: las
+        # primeras en el orden de la lista, y el fichero lo dice en su primera fila
+        for i in range(4):
+            Maquina.objects.create(nombre=f'fw-tope-{i}', categoria=self.d.categorias['Firewall'])
+        from openpyxl import load_workbook
+        with mock.patch.object(descargas, 'TOPE_DESCARGAS', 2):
+            with filas_leidas('maquinas_maquina') as leidas:
+                filas = csv_de(self.abre(f'{FIREWALL}&sort=-nombre&exportar=csv'))
+            self.assertLessEqual(leidas['maquinas_maquina'], 3)
+            self.assertEqual(filas[0], [descargas.AVISO_TOPE_LISTA])
+            self.assertEqual(filas[1][0], 'Nombre')
+            self.assertEqual([f[0] for f in filas[2:]], ['fw-tope-3', 'fw-tope-2'])
+            hoja = load_workbook(io.BytesIO(self.abre(f'{FIREWALL}&sort=nombre&exportar=xlsx').content)).active
+            self.assertEqual([[c.value for c in fila][0] for fila in hoja.iter_rows()],
+                             [descargas.AVISO_TOPE_LISTA, 'Nombre', 'fw-columnas', 'fw-tope-0'])
+        # si caben todas, todas y sin aviso
+        with mock.patch.object(descargas, 'TOPE_DESCARGAS', 5):
+            filas = csv_de(self.abre(f'{FIREWALL}&sort=nombre&exportar=csv'))
+        self.assertEqual([f[0] for f in filas], ['Nombre', 'fw-columnas', *(f'fw-tope-{i}' for i in range(4))])
+
+    def test_lo_que_pide_cada_funcion_no_se_mira_en_cada_celda(self):
+        # cada celda sale de una función (render_…, value_…, las de las columnas): lo que pide cada una se mira una
+        # vez (nucleo/tablas.py), no en cada celda; con todas las columnas, las veces no crecen con las filas
+        self.guarda('estado=todas', *TABLAS['maquinas.maquina'].base_columns)
+        url = f'{LISTA}?estado=todas&exportar=csv'
+
+        def miradas():
+            with mock.patch.object(inspect, 'signature', wraps=inspect.signature) as mirada:
+                filas = csv_de(self.abre(url))
+            return mirada.call_count, len(filas)
+        crea_maquinas(self.d, 0, 3)
+        antes, filas_antes = miradas()
+        crea_maquinas(self.d, 3, 6)
+        despues, filas_despues = miradas()
+        self.assertEqual(filas_despues, filas_antes + 12)
+        self.assertLessEqual(despues, antes)
 
 
 class Usuarios(PruebaWeb):

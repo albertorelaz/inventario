@@ -156,9 +156,26 @@ def texto(valor):
 
 def exporta(tabla, nombre, formato):
     """«Exportar» → «Lo que ves»: todas las filas de la tabla (ya con sus filtros y su orden, sin páginas) con las
-    columnas que se ven, en CSV o Excel (nucleo.descargas)."""
+    columnas que se ven, en CSV o Excel (nucleo.descargas). Como mucho las TOPE_DESCARGAS primeras, en el orden de la
+    lista: se lee una más (para saber si hay más) y no el resto. Cada celda, con lo de django-tables2 (el valor de
+    exportar de la columna); que mire una vez qué argumentos pide cada función, y no en cada celda, lo arregla
+    nucleo/tablas.py (_firma_una_vez)."""
+    from django.db.models import QuerySet
+
     from . import descargas
     columnas = list(tabla.columns)
+    if isinstance(getattr(tabla.data, 'data', None), QuerySet):
+        tabla.data.data = tabla.data.data[:descargas.TOPE_DESCARGAS + 1]
     tabla.precarga(list(tabla.data))       # lo que las columnas leen de otras tablas, para todas las filas a la vez
-    filas = ([texto(fila.get_cell_value(c.name)) for c in columnas] for fila in tabla.rows)
-    return descargas.descarga(nombre, [str(c.header) for c in columnas], filas, formato)
+    filas = ([texto(_valor(fila, c)) for c in columnas] for fila in tabla.rows)
+    return descargas.descarga(nombre, [str(c.header) for c in columnas], filas, formato,
+                              aviso_tope=descargas.AVISO_TOPE_LISTA)
+
+
+def _valor(fila, columna):
+    """fila.get_cell_value(columna.name) (el valor de exportar de la celda) con la columna que ya se tiene: por su
+    nombre, django-tables2 la busca recorriendo todas las columnas en cada celda."""
+    obtiene = getattr(fila, '_get_and_render_with', None)
+    if obtiene is None:
+        return fila.get_cell_value(columna.name)
+    return obtiene(columna, render_func=fila._call_value, default=None)
