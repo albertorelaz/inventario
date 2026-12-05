@@ -16,8 +16,11 @@ from .models import (MAC, SEDE_CALCULADA, Acceso, CategoriaMaquina, Cluster, Est
 # las del grupo «Equipo» del formulario: solo de los equipos físicos (no salen en la lista de virtuales)
 DE_EQUIPO_FISICO = ('modelo', 'fabricante', 'num_serie', 'num_inventario', 'imei', 'proveedor', 'fecha_compra',
                     'fin_garantia')
+# en todas las listas de máquinas, delante: el nombre, su IP y su MAC (en la pantalla de un portátil, sin desplazar la
+# tabla de lado); detrás, las demás en el orden de la tabla (Meta.fields)
+PRIMERAS = ('nombre', 'ip_principal', 'macs')
 # en las listas de «Comunicaciones y seguridad» (un switch, un firewall...), por defecto: su modelo, su nº de serie y
-# su firmware a la vista (que quepan con su IP y su MAC), y sin lo que no suele tener un equipo de red (responsable,
+# su firmware a la vista, justo detrás de su IP y su MAC, y sin lo que no suele tener un equipo de red (responsable,
 # clúster, anfitrión, CPU, memoria) ni la sede (va delante de su ubicación)
 EN_LAS_DE_RED = ('modelo', 'num_serie', 'sistema_operativo')
 NO_EN_LAS_DE_RED = ('responsable', 'departamento', 'tipo', 'tipo_categoria', 'cluster', 'host', 'sede_calculada', 'cpu',
@@ -99,9 +102,10 @@ class MaquinaTabla(TablaBase):
 
     class Meta(TablaBase.Meta):
         model = Maquina
-        # lo que identifica el equipo (modelo, nº de serie, sistema), junto a su IP y su MAC
-        fields = ('nombre', 'responsable', 'departamento', 'usuario_admin', 'tipo', 'estado', 'fecha_baja', 'categoria',
-                  'tipo_categoria', 'ip_principal', 'macs', 'cluster', 'host', 'fabricante', 'modelo', 'num_serie',
+        # el nombre, su IP y su MAC delante (PRIMERAS); lo que identifica el equipo (modelo, nº de serie, sistema),
+        # junto
+        fields = (*PRIMERAS, 'responsable', 'departamento', 'usuario_admin', 'tipo', 'estado', 'fecha_baja',
+                  'categoria', 'tipo_categoria', 'cluster', 'host', 'fabricante', 'modelo', 'num_serie',
                   'num_inventario', 'imei', 'sistema_operativo', 'sede_calculada', 'ubicacion', 'cpu', 'memoria_mb',
                   'disco_mb', 'fin_garantia', 'visto', 'descripcion', 'criticidad', 'proveedor', 'fecha_compra',
                   'perfil_de_acceso', 'origen_alta')
@@ -116,6 +120,16 @@ class MaquinaTabla(TablaBase):
         if tipo:
             return f'maquinas.maquina:{tipo}'
         return 'maquinas.maquina'
+
+    @classmethod
+    def primeras(cls, datos):
+        """En la lista de una categoría de «Comunicaciones y seguridad», detrás del nombre, su IP y su MAC, lo que
+        identifica el equipo (EN_LAS_DE_RED; el fabricante, si se elige, junto a su modelo); en las demás, el orden de
+        la tabla (ya con PRIMERAS delante)."""
+        categoria, _ = de_la_lista(datos)
+        if categoria is not None and categoria.tipo == TipoCategoria.RED:
+            return (*PRIMERAS, 'fabricante', *EN_LAS_DE_RED)
+        return ()
 
     @classmethod
     def no_aplican(cls, datos):

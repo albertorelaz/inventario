@@ -80,9 +80,8 @@ class PorDefecto(ConUnFirewall):
         for fuera in ('responsable', 'departamento', 'cluster', 'host', 'cpu', 'memoria_mb', 'categoria',
                       'tipo_categoria', 'sede_calculada'):
             self.assertNotIn(fuera, firewall)
-        # lo que lo identifica, junto a su IP y su MAC
-        self.assertEqual(firewall[:7], ['nombre', 'estado', 'ip_principal', 'macs', 'modelo', 'num_serie',
-                                        'sistema_operativo'])
+        # el nombre, su IP y su MAC delante y, justo detrás, lo que lo identifica
+        self.assertEqual(firewall[:6], ['nombre', 'ip_principal', 'macs', 'modelo', 'num_serie', 'sistema_operativo'])
         self.assertIn('categoria', columnas(self.abre(f'{LISTA}?tipo_categoria=red')))
         fisicas = columnas(self.abre(f'{LISTA}?tipo=fisica'))
         self.assertTrue({'modelo', 'sistema_operativo', 'macs'} <= set(fisicas))
@@ -128,6 +127,69 @@ class PorDefecto(ConUnFirewall):
         self.assertContains(self.abre(f'{LISTA}?tipo=virtual'), 'Debian 13</td>')
 
 
+class ElOrden(ConUnFirewall):
+    """El nombre, la IP principal y la MAC, delante en todas las listas de máquinas (a 1280 px, la MAC sin desplazar la
+    tabla de lado); en las de «Comunicaciones y seguridad», detrás, el modelo, el nº de serie y el firmware. Lo
+    elegido en «Columnas» dice qué se ve, no en qué orden: el orden es el de la lista, el mismo para todas las
+    cuentas."""
+
+    def test_delante_en_todas_las_listas(self):
+        for url in (LISTA, f'{LISTA}?tipo=fisica', f'{LISTA}?tipo=virtual', f'{LISTA}?categoria_nombre=Sobremesa',
+                    f'{LISTA}?estado=todas&sort=-nombre'):
+            with self.subTest(url=url):
+                r = self.abre(url)
+                self.assertEqual(columnas(r)[:3], ['nombre', 'ip_principal', 'macs'])
+                self.assertEqual(r.context['table'].disponibles[:3], ['nombre', 'ip_principal', 'macs'])
+                # detrás, las de siempre en su orden: el responsable delante del estado
+                if 'responsable' in columnas(r):
+                    self.assertLess(columnas(r).index('responsable'), columnas(r).index('estado'))
+        for categoria in ('Firewall', 'Switch', 'Router', 'Punto de acceso wifi', 'WAF'):
+            with self.subTest(categoria=categoria):
+                r = self.abre(f'{LISTA}?categoria_nombre={categoria}')
+                self.assertEqual(columnas(r)[:6], ['nombre', 'ip_principal', 'macs', 'modelo', 'num_serie',
+                                                   'sistema_operativo'])
+                # el panel de «Columnas», en el mismo orden (el fabricante, si se marca, junto a su modelo)
+                opciones = [o['nombre'] for o in r.context['columnas']['opciones']]
+                self.assertEqual(opciones[:7], ['nombre', 'ip_principal', 'macs', 'fabricante', 'modelo', 'num_serie',
+                                                'sistema_operativo'])
+                self.assertEqual([o for o in opciones if o in columnas(r)], columnas(r))
+        # con un filtro que no cambia de lista (el Tipo en «Comunicaciones y seguridad»), el orden de todas
+        self.assertEqual(columnas(self.abre(f'{LISTA}?tipo_categoria=red'))[:4],
+                         ['nombre', 'ip_principal', 'macs', 'responsable'])
+
+    def test_lo_elegido_sigue_valiendo_con_el_orden_de_la_lista(self):
+        """Lo guardado es {columna: se ve}, sin orden (y el JSON de PostgreSQL no guarda el de sus claves): lo
+        elegido antes de cambiar el orden sale igual, con el de ahora."""
+        guardadas = {'visto': True, 'estado': True, 'sistema_operativo': True, 'num_serie': True, 'macs': True,
+                     'ip_principal': True, 'nombre': True, 'ubicacion': False, 'modelo': False,
+                     'fin_garantia': False}
+        PreferenciaLista.objects.create(usuario=self.admin, lista='maquinas.maquina:categoria:firewall',
+                                        columnas=guardadas)
+        otra = self.usuario_con_grupo('Solo lectura')
+        PreferenciaLista.objects.create(usuario=otra, lista='maquinas.maquina:categoria:firewall',
+                                        columnas=dict(reversed(guardadas.items())))
+        PreferenciaLista.objects.create(usuario=self.admin, lista='maquinas.maquina',
+                                        columnas={'estado': True, 'macs': True, 'responsable': True, 'nombre': True,
+                                                  'ip_principal': False})
+        esperadas = ['nombre', 'ip_principal', 'macs', 'num_serie', 'sistema_operativo', 'estado', 'visto']
+        self.assertEqual(columnas(self.abre(FIREWALL)), esperadas)
+        # (las que no dice, como diga la lista)
+        general = columnas(self.abre(LISTA))
+        self.assertEqual(general[:3], ['nombre', 'macs', 'responsable'])
+        self.assertNotIn('ip_principal', general)
+        self.assertLess(general.index('responsable'), general.index('estado'))
+        # «Lo que ves», en el mismo orden
+        self.assertEqual(csv_de(self.abre(f'{FIREWALL}&exportar=csv'))[0],
+                         ['Nombre', 'IP principal', 'MAC', 'Nº de serie', 'Sistema operativo / firmware', 'Estado',
+                          'Visto por última vez'])
+        self.client.force_login(otra)
+        self.assertEqual(columnas(self.abre(FIREWALL)), esperadas)
+        # al marcar una casilla, se guarda lo que se ve, sin orden, y sale en el de la lista
+        self.client.force_login(self.admin)
+        self.guarda('categoria_nombre=Firewall', 'visto', 'modelo', 'macs')
+        self.assertEqual(columnas(self.abre(FIREWALL)), ['nombre', 'macs', 'modelo', 'visto'])
+
+
 class Elegir(ConUnFirewall):
     def test_se_guarda_por_cuenta_y_por_lista(self):
         r = self.guarda('categoria_nombre=Firewall&q=fw', 'fabricante', 'num_serie', 'perfil_de_acceso')
@@ -163,7 +225,7 @@ class Elegir(ConUnFirewall):
 
     def test_el_nombre_siempre_y_solo_columnas_de_la_lista(self):
         self.guarda('categoria_nombre=Firewall', 'no_existe', 'estado', 'macs')
-        self.assertEqual(columnas(self.abre(FIREWALL)), ['nombre', 'estado', 'macs'])
+        self.assertEqual(columnas(self.abre(FIREWALL)), ['nombre', 'macs', 'estado'])
         guardadas = PreferenciaLista.objects.get().columnas
         self.assertNotIn('no_existe', guardadas)
         self.assertTrue(guardadas['nombre'])

@@ -69,6 +69,12 @@ fecha de baja si no salen las retiradas). Por defecto:
 Los demás filtros no cambian de lista ni sus columnas: en todas las máquinas, con el filtro Tipo en «Comunicaciones y
 seguridad», siguen las de todas las máquinas (y lo que elijas ahí vale para todas las máquinas).
 
+El orden es el mismo en todas las listas de máquinas: primero el **nombre**, la **IP principal** y la **MAC** (en la
+pantalla de un portátil se ven sin desplazar la tabla de lado) y detrás las demás. En las de **Comunicaciones y
+seguridad**, justo detrás de la MAC, el fabricante (si se marca), el modelo, el nº de serie y el firmware. Lo elegido
+en Columnas dice qué columnas se ven, no en qué orden: salen siempre en el de la lista, el mismo para todas las
+cuentas, y en ese orden van también en «Lo que ves» al exportar.
+
 En los periféricos se pueden elegir también el modelo, su fabricante, el nº de inventario, el proveedor y la fecha de
 compra; en las IPs, la MAC vista sale por defecto.
 
