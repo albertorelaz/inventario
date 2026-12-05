@@ -5,7 +5,7 @@ from django.utils import timezone
 from django.utils.html import format_html
 
 from nucleo import iconos
-from nucleo.tablas import ColumnaConIcono, ColumnaEstado, ColumnaSiNo, TablaBase
+from nucleo.tablas import ColumnaConIcono, ColumnaEstado, ColumnaSiNo, ModeloSinRepetirFabricante, TablaBase
 
 from .models import Periferico, TipoPeriferico
 
@@ -27,7 +27,7 @@ class TipoPerifericoTabla(TablaBase):
         return format_html('<span class="text-secondary">{}</span>', record.plural())
 
 
-class PerifericoTabla(TablaBase):
+class PerifericoTabla(ModeloSinRepetirFabricante, TablaBase):
     periferico = tables.Column(accessor='pk', linkify=True, verbose_name='Periférico',
                                order_by=('tipo__orden', 'tipo__nombre', 'modelo__nombre', 'num_inventario'))
     estado = ColumnaEstado()
@@ -37,7 +37,7 @@ class PerifericoTabla(TablaBase):
     ubicacion = tables.Column(linkify=True)
     ultima_verificacion = tables.Column(verbose_name='Última verificación', empty_values=())
     fin_garantia = tables.Column(verbose_name='Garantía')
-    # el modelo y su fabricante, del catálogo (los lee RELACIONADOS)
+    # el modelo y su fabricante, del catálogo (los lee RELACIONADOS); el modelo, sin repetir el fabricante si se ve
     modelo = tables.Column(linkify=True, order_by=('modelo__fabricante__nombre', 'modelo__nombre'))
     fabricante = tables.Column(accessor='modelo__fabricante', linkify=True, verbose_name='Fabricante',
                                order_by=('modelo__fabricante__nombre',))
@@ -54,14 +54,22 @@ class PerifericoTabla(TablaBase):
                   'fin_garantia')
 
     @classmethod
+    def lista(cls, datos):
+        """Cada tipo, su lista (la de su opción del menú, ?tipo=N; solo un tipo que existe: no se guardan listas
+        inventadas), y la de todos los periféricos (sin tipo, o uno que no existe)."""
+        tipo = tipo_de_la_lista(datos)
+        return f'perifericos.periferico:tipo:{tipo.pk}' if tipo is not None else 'perifericos.periferico'
+
+    @classmethod
     def no_aplican(cls, datos):
         """Con un tipo elegido, las columnas de los campos personalizados de los demás tipos."""
+        from nucleo.filtros import un_id
         from nucleo.peticion import campos_personalizados
-        tipo = datos.get('tipo', '')
-        if not tipo.isdigit():
+        tipo = un_id(datos.get('tipo'))
+        if tipo is None:
             return ()
         return [c.nombre_campo for c in campos_personalizados(Periferico._meta.label)
-                if c.en_lista and c.tipo_periferico_id and c.tipo_periferico_id != int(tipo)]
+                if c.en_lista and c.tipo_periferico_id and c.tipo_periferico_id != tipo]
 
     def render_periferico(self, record):
         return format_html('{}{}', iconos.de(record, 'me-2'), record)
@@ -98,3 +106,12 @@ class PerifericoTabla(TablaBase):
     def value_fin_garantia(self, value):
         """Al exportar lo que se ve, la fecha (sin «vencida»)."""
         return value
+
+
+def tipo_de_la_lista(datos):
+    """El tipo de la lista (?tipo=, el pk de uno del catálogo: el de la opción del menú o el del filtro Tipo), o None:
+    de los tipos de la petición, sin consultas."""
+    from nucleo.filtros import un_id
+    from nucleo.peticion import tipos_de_periferico
+    pk = un_id(str((datos or {}).get('tipo') or '').strip())
+    return next((t for t in tipos_de_periferico() if t.pk == pk), None) if pk is not None else None

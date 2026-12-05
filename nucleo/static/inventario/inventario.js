@@ -105,21 +105,30 @@
     aplica();
   }
 
-  // Desplegables que dependen de otro (los puertos de un enlace, los de su equipo): solo sus opciones (data-de)
+  // Desplegables que dependen de otro (nucleo.filtros.SelectQueDepende): solo las opciones que van con lo elegido en
+  // él (data-de: uno o varios valores, separados por espacios). En un formulario (los puertos de un enlace, los de su
+  // equipo), con el otro vacío, ninguna; en los filtros de una lista (data-inv-depende-todas: los modelos y los
+  // sistemas del fabricante elegido), todas, y al abrir la página se queda la elegida aunque no vaya con el otro (es
+  // lo que filtra la tabla). Al cambiar el otro, la elegida que ya no va se quita antes de que htmx pida la tabla
+  // (este «change» es del propio campo: llega antes que al formulario)
   function opcionesQueDependen() {
-    document.querySelectorAll('.inv-formulario select[data-inv-depende]').forEach(function (hijo) {
+    document.querySelectorAll('select[data-inv-depende]').forEach(function (hijo) {
       var padre = hijo.form && hijo.form.elements.namedItem(hijo.getAttribute('data-inv-depende'));
       if (!padre) { return; }
-      var aplica = function () {
+      var todas = hijo.hasAttribute('data-inv-depende-todas');
+      var aplica = function (alCambiar) {
         hijo.querySelectorAll('option[data-de]').forEach(function (o) {
-          var vale = o.getAttribute('data-de') === padre.value;
+          var vale = (todas && padre.value === '') ||
+            o.getAttribute('data-de').split(' ').indexOf(padre.value) !== -1;
+          if (!vale && o.selected) {
+            if (alCambiar || !todas) { hijo.value = ''; } else { vale = true; }
+          }
           o.hidden = !vale;
           o.disabled = !vale;
-          if (!vale && o.selected) { hijo.value = ''; }
         });
       };
-      padre.addEventListener('change', aplica);
-      aplica();
+      padre.addEventListener('change', function () { aplica(true); });
+      aplica(false);
     });
   }
 

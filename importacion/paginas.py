@@ -48,10 +48,13 @@ def filtros_fijos(plantilla, filtros):
     # también los filtros ocultos de texto que fijan una columna (FIJOS_DE_TEXTO: la categoría por su nombre, la que
     # pone el menú)
     de_texto = getattr(clase, 'FIJOS_DE_TEXTO', {})
-    # los que filtran por algo calculado (la sede de una máquina, que puede ser la de su anfitrión) no fijan su columna
+    # los que filtran por algo calculado (la sede de una máquina, que puede ser la de su anfitrión) no fijan su columna,
+    # ni «Sin modelo» (las que no tienen: SIN_NINGUNO)
+    from nucleo.filtros import SIN_NINGUNO
     no_fijan = getattr(clase, 'NO_FIJAN', ())
     return {k: filtros.get(k) for k in (*getattr(clase, 'INICIALES', ()), *de_texto)
-            if filtros.get(k) and k not in no_fijan and (de_texto.get(k) or k) in columnas}
+            if filtros.get(k) and filtros.get(k) != SIN_NINGUNO and k not in no_fijan
+            and (de_texto.get(k) or k) in columnas}
 
 
 def fijos_de_la_lista(plantilla, filtros):
@@ -61,6 +64,7 @@ def fijos_de_la_lista(plantilla, filtros):
     software: JUNTO_CON). Lo que no se encuentra (una fila que ya no está, una opción que no hay) no se fija."""
     from django.apps import apps
 
+    from nucleo.filtros import un_id
     from nucleo.rutas import FILTROS
 
     from .exportar import Valores
@@ -92,7 +96,8 @@ def fijos_de_la_lista(plantilla, filtros):
         if f is None or not f.concrete or f.many_to_many:
             continue
         if f.is_relation:
-            objeto = f.related_model._default_manager.filter(pk=valor).first() if str(valor).isdigit() else None
+            pk = un_id(valor)
+            objeto = f.related_model._default_manager.filter(pk=pk).first() if pk is not None else None
             if objeto is None:
                 continue
             setattr(falso, f.name, objeto)

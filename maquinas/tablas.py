@@ -1,12 +1,13 @@
 import django_tables2 as tables
 from django.db.models import F
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, Collate
 from django.utils.html import format_html
 
 from nucleo import iconos
 from nucleo.fabricantes import fabricante
 from nucleo.ficha import boton_copiar, mac_bonita
-from nucleo.tablas import ColumnaConIcono, ColumnaEstado, ColumnaHace, ColumnaSiNo, TablaBase
+from nucleo.tablas import (ColumnaConIcono, ColumnaEstado, ColumnaHace, ColumnaSiNo, ModeloSinRepetirFabricante,
+                           TablaBase)
 
 from . import recursos
 from .models import (MAC, SEDE_CALCULADA, Acceso, CategoriaMaquina, Cluster, EstadoMaquina, Fabricante, Maquina,
@@ -16,12 +17,17 @@ from .models import (MAC, SEDE_CALCULADA, Acceso, CategoriaMaquina, Cluster, Est
 # las del grupo «Equipo» del formulario: solo de los equipos físicos (no salen en la lista de virtuales)
 DE_EQUIPO_FISICO = ('modelo', 'fabricante', 'num_serie', 'num_inventario', 'imei', 'proveedor', 'fecha_compra',
                     'fin_garantia')
-# en las listas de «Comunicaciones y seguridad» (un switch, un firewall...), por defecto: su modelo, su nº de serie y
-# su firmware a la vista (que quepan con su IP y su MAC), y sin lo que no suele tener un equipo de red (responsable,
-# clúster, anfitrión, CPU, memoria) ni la sede (va delante de su ubicación)
-EN_LAS_DE_RED = ('modelo', 'num_serie', 'sistema_operativo')
+# en todas las listas de máquinas, delante: el nombre, su IP y su MAC (en la pantalla de un portátil, sin desplazar la
+# tabla de lado); detrás, las demás en el orden de la tabla (Meta.fields)
+PRIMERAS = ('nombre', 'ip_principal', 'macs')
+# en las listas de «Comunicaciones y seguridad» (un switch, un firewall...), por defecto, el inventario de firmware:
+# su fabricante, su modelo, su nº de serie y su firmware a la vista, justo detrás de su IP y su MAC, y detrás su
+# ubicación y cuándo se vio (con «Exportar → Lo que ves», esas columnas y nada más). Sin lo que no suele tener un
+# equipo de red (responsable, clúster, anfitrión, CPU, memoria), la sede (va delante de su ubicación), el estado (sin
+# filtros, salen los que no están retirados) ni la garantía: se marcan en «Columnas»
+EN_LAS_DE_RED = ('fabricante', 'modelo', 'num_serie', 'sistema_operativo')
 NO_EN_LAS_DE_RED = ('responsable', 'departamento', 'tipo', 'tipo_categoria', 'cluster', 'host', 'sede_calculada', 'cpu',
-                    'memoria_mb')
+                    'memoria_mb', 'estado', 'fin_garantia')
 
 
 class ColumnaMACs(tables.Column):
@@ -44,7 +50,7 @@ class ColumnaMACs(tables.Column):
         return ', '.join(mac_bonita(m.direccion) for m in record.macs.all())
 
 
-class MaquinaTabla(TablaBase):
+class MaquinaTabla(ModeloSinRepetirFabricante, TablaBase):
     nombre = ColumnaConIcono(linkify=True)
     # el login (sin login, el nombre), con el nombre al pasar por encima
     responsable = tables.Column(linkify=True, order_by=('responsable__login', 'responsable__nombre'))
@@ -67,7 +73,7 @@ class MaquinaTabla(TablaBase):
     modelo = tables.Column(linkify=True, order_by=('modelo__fabricante__nombre', 'modelo__nombre'))
     num_serie = tables.Column(verbose_name='Nº de serie')
     num_inventario = tables.Column(verbose_name='Nº de inventario')
-    # el del catálogo con su versión: «FortiOS 7.4.11»
+    # el del catálogo con su versión: «FortiOS 7.4.11» (en orden por ella: order_sistema_operativo)
     sistema_operativo = tables.Column(verbose_name='Sistema operativo / firmware',
                                       order_by=('sistema_operativo__nombre',))
     # en GB, como en el formulario y el Excel (se guarda en MB)
@@ -99,9 +105,10 @@ class MaquinaTabla(TablaBase):
 
     class Meta(TablaBase.Meta):
         model = Maquina
-        # lo que identifica el equipo (modelo, nº de serie, sistema), junto a su IP y su MAC
-        fields = ('nombre', 'responsable', 'departamento', 'usuario_admin', 'tipo', 'estado', 'fecha_baja', 'categoria',
-                  'tipo_categoria', 'ip_principal', 'macs', 'cluster', 'host', 'fabricante', 'modelo', 'num_serie',
+        # el nombre, su IP y su MAC delante (PRIMERAS); lo que identifica el equipo (modelo, nº de serie, sistema),
+        # junto
+        fields = (*PRIMERAS, 'responsable', 'departamento', 'usuario_admin', 'tipo', 'estado', 'fecha_baja',
+                  'categoria', 'tipo_categoria', 'cluster', 'host', 'fabricante', 'modelo', 'num_serie',
                   'num_inventario', 'imei', 'sistema_operativo', 'sede_calculada', 'ubicacion', 'cpu', 'memoria_mb',
                   'disco_mb', 'fin_garantia', 'visto', 'descripcion', 'criticidad', 'proveedor', 'fecha_compra',
                   'perfil_de_acceso', 'origen_alta')
@@ -118,9 +125,22 @@ class MaquinaTabla(TablaBase):
         return 'maquinas.maquina'
 
     @classmethod
+    def primeras(cls, datos):
+        """En la lista de una categoría de «Comunicaciones y seguridad», detrás del nombre, su IP y su MAC, lo que
+        identifica el equipo (EN_LAS_DE_RED: el fabricante, el modelo, el nº de serie y el firmware); en las demás, el
+        orden de la tabla (ya con PRIMERAS delante)."""
+        categoria, _ = de_la_lista(datos)
+        if categoria is not None and categoria.tipo == TipoCategoria.RED:
+            return (*PRIMERAS, *EN_LAS_DE_RED)
+        return ()
+
+    @classmethod
     def no_aplican(cls, datos):
         """Las columnas que tienen sentido para físicas o virtuales; la fecha de baja, solo cuando salen las retiradas
-        (el filtro Estado en Retirada o en Todas)."""
+        (el filtro Estado en Retirada o en Todas). En la lista de una categoría (la del menú), las de los campos
+        personalizados de las demás categorías (las máquinas de la lista no los llevan, como los de los demás tipos en
+        la de un tipo de periférico): los generales y los suyos, sí."""
+        from nucleo.peticion import campos_personalizados
         tipo, fuera = datos.get('tipo'), []
         if tipo in TipoMaquina.values:
             fuera.append('tipo')
@@ -130,13 +150,18 @@ class MaquinaTabla(TablaBase):
             fuera += ['ubicacion', *DE_EQUIPO_FISICO]
         if datos.get('estado') not in (EstadoMaquina.RETIRADA, 'todas'):
             fuera.append('fecha_baja')
+        categoria = categoria_de_la_lista(datos)
+        if categoria is not None:
+            fuera += [c.nombre_campo for c in campos_personalizados(Maquina._meta.label)
+                      if c.en_lista and c.categoria_id and c.categoria_id != categoria.pk]
         return fuera
 
     def columnas_por_defecto(self, datos, disponibles):
         """Las de siempre; en la de físicas, también su modelo y su sistema operativo; en la de virtuales, su usuario
-        admin y su sistema operativo; en la de una categoría de «Comunicaciones y seguridad», las de un equipo de red
-        (EN_LAS_DE_RED), sin la categoría. Solo según la lista (de_la_lista), no según los demás filtros: lo que se
-        guarda al marcar una casilla (todas las que se ven) es de esa lista y vale igual sin filtros."""
+        admin y su sistema operativo; en la de una categoría de «Comunicaciones y seguridad», el inventario de
+        firmware (EN_LAS_DE_RED, la ubicación y cuándo se vio; sin NO_EN_LAS_DE_RED ni la categoría). Solo según la
+        lista (de_la_lista), no según los demás filtros: lo que se guarda al marcar una casilla (todas las que se ven)
+        es de esa lista y vale igual sin filtros."""
         salen = set(super().columnas_por_defecto(datos, disponibles))
         categoria, tipo = de_la_lista(datos)
         if tipo == TipoMaquina.FISICA:
@@ -157,6 +182,14 @@ class MaquinaTabla(TablaBase):
         nombre = Coalesce(*(f'{c}__nombre' for c in SEDE_CALCULADA))
         orden = nombre.desc(nulls_last=True) if descendente else nombre.asc(nulls_last=True)
         return queryset.order_by(orden, 'nombre'), True
+
+    def order_sistema_operativo(self, queryset, descendente):
+        """Por el nombre del sistema y su versión, con los números por su valor (FortiOS 7.4.8 antes que 7.4.11:
+        ORDEN_NATURAL, como su desplegable de los filtros); las que no tienen ninguno, al final."""
+        from conexiones.models import ORDEN_NATURAL
+        claves = (Collate(f'sistema_operativo__{c}', ORDEN_NATURAL) for c in ('nombre', 'version'))
+        orden = [c.desc(nulls_last=True) if descendente else c.asc(nulls_last=True) for c in claves]
+        return queryset.order_by(*orden, 'nombre'), True
 
     def render_sede_calculada(self, record):
         sede, origen = record.sede_y_origen()

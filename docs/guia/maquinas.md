@@ -43,34 +43,47 @@ lado dentro de su tarjeta. Lo mismo en todas las listas y en las de las pestaña
 **Columnas** abre un panel con una casilla por cada columna de la lista, en su orden: se marca o se desmarca y la
 tabla cambia en el momento, sin perder la búsqueda, los filtros, el orden ni la página. La que lleva a su ficha (el
 nombre, con su enlace; en las listas sin nombre, «Ver») sale siempre. **Restablecer** vuelve a las de la lista. Lo
-elegido se guarda en el servidor para tu cuenta y para esa lista (en las máquinas, cada opción del menú es una lista:
-cada categoría, los equipos físicos, las virtuales y todas): lo ves igual en otro navegador y no cambia lo que ven los
-demás. La pestaña de una ficha con la lista de otra
+elegido se guarda en el servidor para tu cuenta y para esa lista (en las máquinas y en los periféricos, cada opción
+del menú es una lista: cada categoría, los equipos físicos, las virtuales y todas las máquinas; cada tipo de
+periférico y todos los periféricos): lo ves igual en otro navegador y no cambia lo que ven los demás. La pestaña de una ficha con la lista de otra
 tabla (las IPs de una máquina o de un segmento) usa lo elegido en esa lista. Lo mismo en todas las listas.
 
 La tabla solo pinta y lee lo que se ve: con pocas columnas, la página pide menos a la base de datos.
 
 En las máquinas, además de las de siempre, se pueden elegir **Nº de serie**, **Nº de inventario**, **IMEI**,
-**Fabricante** (el de su modelo), **Modelo**, **Sistema operativo / firmware** (con su versión: «FortiOS 7.4.11»),
-**MAC** (la primera, como en su ficha, y «+N» si tiene más: todas al dejar el ratón encima), **Memoria**, **Disco**,
-**Visto por última vez**, **Perfil de acceso** (su nombre), **Proveedor**, **Fecha de compra**, **Criticidad**,
-**Descripción**, **Origen del alta** y los campos personalizados marcados «Columna en la lista». Las que no tienen
-sentido en una lista no se ofrecen (el anfitrión en los equipos físicos, el modelo o la garantía en las virtuales, la
-fecha de baja si no salen las retiradas). Por defecto:
+**Fabricante** (el de su modelo), **Modelo** (con su fabricante delante, salvo si se ve la columna Fabricante),
+**Sistema operativo / firmware** (con su versión: «FortiOS 7.4.11»), **MAC** (la primera, como en su ficha, y «+N»
+si tiene más: todas al dejar el ratón encima), **Memoria**, **Disco**, **Visto por última vez**, **Perfil de acceso**
+(su nombre), **Proveedor**, **Fecha de compra**, **Criticidad**, **Descripción**, **Origen del alta** y los campos
+personalizados marcados «Columna en la lista». Las que no tienen sentido en una lista no se ofrecen (el anfitrión en
+los equipos físicos, el modelo o la garantía en las virtuales, la fecha de baja si no salen las retiradas, los campos
+personalizados de otra categoría en la de una categoría). Por defecto:
 
 - todas las máquinas: las de siempre y la MAC;
 - equipos físicos: también el modelo y el sistema operativo; máquinas virtuales: también el usuario admin y el
   sistema operativo;
-- las categorías de **Comunicaciones y seguridad** (switches, routers, firewalls, wifi...): el modelo, el nº de serie,
-  el firmware y la MAC a la vista, junto a su IP, sin lo que no suele tener un equipo de red (responsable,
-  departamento, clúster, anfitrión, CPU, memoria) ni la sede (va delante de su ubicación) ni la categoría (es la de la
-  lista).
+- las categorías de **Comunicaciones y seguridad** (switches, routers, firewalls, wifi...): el inventario de
+  firmware. El nombre, la IP principal, la MAC, el **fabricante**, el **modelo** (sin repetir el fabricante:
+  «FortiGate 60F»), el **nº de serie**, el **firmware** con su versión exacta («FortiOS 7.4.11»), la **ubicación** y
+  **Visto por última vez**, en ese orden (y detrás, los campos personalizados marcados «Columna en la lista»: los
+  generales y los de esa categoría). Sin lo que no suele tener un equipo de red (responsable, departamento, clúster,
+  anfitrión, CPU, memoria), la sede (va delante de su ubicación), la categoría (es la de la lista), el estado (sin
+  filtros no salen los retirados) ni la garantía: el estado y la garantía se marcan en Columnas si hacen falta.
+  Así, **Exportar → Lo que ves** en la lista de firewalls (o de switches...) es el inventario de firmware en un clic
+  (ver [Exportar](importar-y-exportar.md#exportar)).
 
 Los demás filtros no cambian de lista ni sus columnas: en todas las máquinas, con el filtro Tipo en «Comunicaciones y
 seguridad», siguen las de todas las máquinas (y lo que elijas ahí vale para todas las máquinas).
 
+El orden es el mismo en todas las listas de máquinas: primero el **nombre**, la **IP principal** y la **MAC** (en la
+pantalla de un portátil se ven sin desplazar la tabla de lado) y detrás las demás. En las de **Comunicaciones y
+seguridad**, justo detrás de la MAC, el fabricante, el modelo, el nº de serie y el firmware. Lo elegido
+en Columnas dice qué columnas se ven, no en qué orden: salen siempre en el de la lista, el mismo para todas las
+cuentas, y en ese orden van también en «Lo que ves» al exportar.
+
 En los periféricos se pueden elegir también el modelo, su fabricante, el nº de inventario, el proveedor y la fecha de
-compra; en las IPs, la MAC vista sale por defecto.
+compra, y cada tipo tiene lo suyo: en los monitores puedes ver el modelo y en las cámaras no, y elegir el tipo en
+los filtros es ir a su lista (con sus columnas). En las IPs, la MAC vista sale por defecto.
 
 «Buscar» mira el nombre, la descripción, los números de serie y de inventario, los IMEI, el usuario admin, el sistema
 operativo (y su versión), el responsable, el modelo (y su part number), el fabricante del modelo, la categoría, el
@@ -95,17 +108,25 @@ Sus filtros:
 
 - **Tipo** (el de su categoría), **Física o virtual**, **Estado** (vacío: sin las retiradas; «Todas»: también ellas)
   y **Categoría**.
+- **Fabricante** (el de su modelo: en el desplegable, los fabricantes que tienen algún modelo), **Modelo** y
+  **Sistema operativo / firmware** (con su versión: «FortiOS 7.4.11»; en orden por ella, la 7.4.8 antes que la
+  7.4.11, como al ordenar la lista por esa columna). En estos dos salen los que tiene alguna máquina, el modelo con su
+  fabricante delante, y con un Fabricante elegido, solo los de sus máquinas: al cambiar de fabricante, el modelo o el
+  sistema elegido que no es suyo se quita. En la lista de una categoría, los tres solo con lo de sus máquinas (en la de
+  firewalls, los fabricantes, los modelos y el firmware de los firewalls). **Sin modelo** y **Sin sistema operativo**
+  (en las listas de Comunicaciones y seguridad, **Sin firmware**) dan las que no lo tienen: con un Fabricante, las
+  suyas a las que les falta el firmware.
 - **Sede**: la suya o, si está vacía, la de su ubicación o la de su anfitrión (ver [Virtuales, clústeres y
   sede](#virtuales-clústeres-y-sede)). **Sede del usuario**: donde trabaja su responsable, aunque la máquina esté en
   otra.
-- **Sin responsable**, **Departamento** (con su ruta), **Sistema operativo**, **Proveedor**, **Criticidad**,
-  **Garantía** (caduca pronto, vencida, vigente o sin fecha), **Clúster**, **Etiquetas**, **Sin IP principal**,
-  **Fabricante** (el de su modelo: en el desplegable, los fabricantes que tienen algún modelo) y **Ubicación**.
+- **Sin responsable**, **Departamento** (con su ruta), **Proveedor**, **Criticidad**, **Garantía** (caduca pronto,
+  vencida, vigente o sin fecha), **Clúster**, **Etiquetas**, **Sin IP principal** y **Ubicación**.
 
-Desde otras fichas se llega a la lista con un filtro ya puesto, que sale arriba como una etiqueta con una X para
-quitarlo: las máquinas de una persona, de un grupo, de un proveedor, de un sistema operativo, de un perfil de acceso,
-de un modelo, las alojadas en un anfitrión... Con uno de esos filtros puestos, «Añadir» abre el
-alta con ese dato ya rellenado.
+Todos se combinan entre sí y con «Buscar», cuentan en el número de «Búsqueda avanzada» y van en «Exportar» (las dos
+formas). Desde otras fichas se llega a la lista con un filtro ya puesto: las máquinas de una persona, de un perfil de
+acceso o alojadas en un anfitrión salen con una etiqueta arriba, con una X para quitarlo; las de un grupo, un
+proveedor, un modelo o un sistema operativo, con él elegido en su desplegable. Con uno de esos filtros puestos,
+«Añadir» abre el alta con ese dato ya rellenado (con «Sin modelo» o «Sin firmware», no).
 
 ## La ficha
 

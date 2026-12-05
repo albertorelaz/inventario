@@ -1,6 +1,7 @@
 import django_tables2 as tables
 from django.core.exceptions import FieldDoesNotExist
 from django.utils import timezone
+from django.utils.functional import cached_property
 from django.utils.html import format_html
 
 from . import iconos
@@ -17,7 +18,8 @@ class TablaBase(tables.Table):
     """
     La tabla de una lista. Con sus columnas, elegibles en «Columnas» (nucleo/columnas.py): las que no aplican a la lista
     que se ve (no_aplican) no se ofrecen; de las demás salen por defecto todas menos OPCIONALES (o lo que diga
-    columnas_por_defecto) y, si la cuenta ha elegido, lo suyo. La que lleva a la ficha (el nombre) sale siempre. Lo
+    columnas_por_defecto) y, si la cuenta ha elegido, lo suyo, siempre en el orden de la lista (Meta.fields, con las
+    que diga primeras delante). La que lleva a la ficha (el nombre) sale siempre. Lo
     que no se ve no se pinta (exclude) ni se lee: la consulta lleva el prefetch (PREFETCH_DE) y, si la tabla lo dice
     (RELACIONADOS_DE), el select_related solo de las columnas que se ven.
     """
@@ -57,6 +59,11 @@ class TablaBase(tables.Table):
                 (c.nombre_campo, ColumnaPersonalizada(c)) for c in campos_personalizados(modelo._meta.label)
                 if c.en_lista)]
         fuera = {*(kwargs.pop('exclude', None) or self._meta.exclude or ()), *self.no_aplican(datos)}
+        # el orden: las que la lista pone primero (primeras) y detrás las demás, en el de la tabla (Meta.fields). Lo
+        # elegido en «Columnas» no lo cambia (solo dice si se ve cada una): es el mismo para todas las cuentas
+        primeras = self.primeras(datos)
+        if primeras and kwargs.get('sequence') is None:
+            kwargs['sequence'] = (*primeras, '...')
         # sin VRF en Ajustes, su columna no sale (ni se ofrece)
         if 'vrf' in type(self).base_columns:
             from .ajustes import usa_vrf
@@ -103,12 +110,19 @@ class TablaBase(tables.Table):
     @classmethod
     def lista(cls, datos):
         """La lista cuyas columnas se guardan juntas (PreferenciaLista.lista): la de su tabla (maquinas.maquina). Una
-        tabla cuya lista cambia con la opción del menú (las categorías de máquina) dice cuál."""
+        tabla cuya lista cambia con la opción del menú (las categorías de máquina, los tipos de periférico) dice
+        cuál."""
         return cls._meta.model._meta.label_lower
 
     @classmethod
     def no_aplican(cls, datos):
         """Las columnas que no tienen sentido en la lista que se ve (no se pintan ni se ofrecen)."""
+        return ()
+
+    @classmethod
+    def primeras(cls, datos):
+        """Las columnas que van delante en la lista que se ve, en su orden (las demás, detrás, en el de la tabla); ()
+        si va todo en el de la tabla."""
         return ()
 
     def columnas_por_defecto(self, datos, disponibles):
@@ -141,6 +155,19 @@ class TablaBase(tables.Table):
     def precarga(self, registros):
         """Lo que las columnas necesitan de otras tablas para las filas que se ven, leído de una vez para todas (las
         columnas no consultan nada fila a fila: el número de consultas no crece con las filas)."""
+
+
+class ModeloSinRepetirFabricante:
+    """En una tabla con las columnas Modelo y Fabricante (el de su modelo, del catálogo), delante de TablaBase: el
+    modelo con su fabricante delante («Fortinet FortiGate 60F») o, si la columna Fabricante se ve, sin repetirlo
+    («FortiGate 60F»). Igual al exportar lo que se ve."""
+
+    @cached_property
+    def _con_fabricante(self):
+        return 'fabricante' in self.columns.names()
+
+    def render_modelo(self, value):
+        return value.nombre if self._con_fabricante else str(value)
 
 
 class ColumnaEstado(tables.Column):

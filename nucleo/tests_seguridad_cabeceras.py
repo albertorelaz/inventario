@@ -2,10 +2,12 @@
 Cabeceras y caché del navegador:
 - la Content-Security-Policy no deja ejecutar scripts escritos en la página ('unsafe-inline' fuera de script-src), y
   ninguna plantilla lleva un <script> sin src ni un atributo onclick/onchange/onsubmit...;
-- lo que ve quien ha entrado no se queda en la caché del navegador (no-store), y los estáticos no se dan a otras webs;
+- lo que ve quien ha entrado no se queda en la caché del navegador (no-store) ni en su almacenamiento (htmx no guarda
+  copias de las páginas: «Atrás» las vuelve a pedir), y los estáticos no se dan a otras webs;
 - HSTS solo si se pide (INVENTARIO_HSTS_SEGUNDOS, con un certificado de confianza), y entonces check --deploy ya no
   calla su aviso.
 """
+import json
 import os
 import re
 import subprocess
@@ -69,6 +71,19 @@ class Paginas(PruebaWeb):
                 self.assertEqual(r.status_code, 200)
                 self.assertIn('no-store', r['Cache-Control'])
                 self.assertIn('private', r['Cache-Control'])
+
+    def test_htmx_no_guarda_copias_de_las_paginas(self):
+        """Al filtrar una lista, htmx cambia la dirección. Sin copias en el navegador (localStorage), «Atrás» vuelve a
+        pedir la página de esa dirección: ni lo que se ha visto se queda en el puesto, ni vuelve una copia con los
+        filtros de antes en el formulario y los scripts del final de la página ejecutados otra vez (los menús
+        «Exportar» y «Columnas» se abrían y se cerraban solos). La configuración va en la cabeza de la página, antes
+        de htmx, y no es código (script-src 'self')."""
+        for url in ('/', '/maquinas/?categoria_nombre=Firewall'):
+            with self.subTest(url=url):
+                cabeza, cuerpo = self.abre(url).content.decode().split('</head>', 1)
+                meta = re.findall(r'<meta name="htmx-config" content=\'([^\']*)\'>', cabeza)
+                self.assertEqual([json.loads(m) for m in meta], [{'historyCacheSize': 0, 'refreshOnHistoryMiss': True}])
+                self.assertIn('/static/vendor/htmx/htmx.min.js', cuerpo)
 
     def test_los_estaticos_no_se_dan_a_otras_webs(self):
         self.assertFalse(settings.WHITENOISE_ALLOW_ALL_ORIGINS)
