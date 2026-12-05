@@ -316,16 +316,17 @@
     b.alto = alto(c);
   }
 
-  // lo ocupado, en casillas (para no mirar todos los rectángulos con cada uno); los bloques ya colocados, marcados
+  // lo ocupado, en casillas (para no mirar todos los rectángulos con cada uno); los bloques ya colocados, marcados.
+  // Cada casilla, por un número (columna × 2^20 + fila) y no por un texto: buscar un hueco mira miles
   function Rejilla(celda) {
     this.celda = celda;
-    this.casillas = {};
+    this.casillas = new Map();
   }
   Rejilla.prototype.recorre = function (r, f) {
-    var c = this.celda;
-    for (var i = Math.floor(r.x1 / c); i <= Math.floor(r.x2 / c); i++) {
-      for (var j = Math.floor(r.y1 / c); j <= Math.floor(r.y2 / c); j++) {
-        if (f(i + ',' + j) === false) { return false; }
+    var c = this.celda, j1 = Math.floor(r.y1 / c), j2 = Math.floor(r.y2 / c);
+    for (var i = Math.floor(r.x1 / c), i2 = Math.floor(r.x2 / c); i <= i2; i++) {
+      for (var j = j1; j <= j2; j++) {
+        if (f(i * 1048576 + j) === false) { return false; }
       }
     }
     return true;
@@ -334,14 +335,20 @@
   Rejilla.prototype.libre = function (r, soloBloques) {
     var casillas = this.casillas;
     return this.recorre(r, function (k) {
-      return !(casillas[k] || []).some(function (o) {
-        return (!soloBloques || o.bloque) && r.x1 < o.x2 && o.x1 < r.x2 && r.y1 < o.y2 && o.y1 < r.y2;
-      });
+      var lista = casillas.get(k);
+      for (var n = 0; lista && n < lista.length; n++) {
+        var o = lista[n];
+        if ((!soloBloques || o.bloque) && r.x1 < o.x2 && o.x1 < r.x2 && r.y1 < o.y2 && o.y1 < r.y2) { return false; }
+      }
+      return true;
     });
   };
   Rejilla.prototype.ocupa = function (r, bloque) {
     var casillas = this.casillas, o = {x1: r.x1, y1: r.y1, x2: r.x2, y2: r.y2, bloque: !!bloque};
-    this.recorre(o, function (k) { (casillas[k] = casillas[k] || []).push(o); });
+    this.recorre(o, function (k) {
+      var lista = casillas.get(k);
+      if (lista) { lista.push(o); } else { casillas.set(k, [o]); }
+    });
   };
 
   function dentro(r, l) { return r.x1 >= l.x1 && r.x2 <= l.x2 && r.y1 >= l.y1 && r.y2 <= l.y2; }

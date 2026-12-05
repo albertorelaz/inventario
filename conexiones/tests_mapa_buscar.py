@@ -331,6 +331,8 @@ class LaPagina(ConBuscador):
         # los iconos, en blob: (la Content-Security-Policy los deja: nucleo.tests_seguridad_cabeceras)
         self.assertIn('URL.createObjectURL(new Blob([bytes], {type: \'image/png\'}))', base)
         self.assertIn("imagenes[clave] = enBlob(lienzo.toDataURL('image/png'));", base)
+        # buscar un hueco mira miles de casillas: cada una, por un número (sin componer un texto con cada una)
+        self.assertIn('if (f(i * 1048576 + j) === false) { return false; }', js)
 
 
 class Consultas(ConsultasFijas):
