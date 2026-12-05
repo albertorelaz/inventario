@@ -239,7 +239,9 @@ def aplica_interfaces(switch, interfaces, ahora=None, autor=AUTOR, por='por SNMP
     todos va en bloque, fuera del historial.
 
     Nunca toca «Es enlace (a mano)» ni los comentarios. Un puerto que no sale en la lectura se queda como estaba (lo
-    quita la limpieza de los 30 días). Unas pocas consultas por switch, no una por puerto. Devuelve un Resultado:
+    quita la limpieza de los 30 días). Uno cuyo modo no se sabe (el equipo no lo dice) se queda con el que tenía, salvo
+    «de acceso» sin VLAN si el equipo dice que no tiene VLAN (Interfaz.sin_vlan: un PVID 0 o 4095), que pasa a no
+    saberse. Unas pocas consultas por switch, no una por puerto. Devuelve un Resultado:
     puertos = los nuevos, cambiados = los que tenían algún dato distinto.
     """
     ahora = ahora or timezone.now()
@@ -274,6 +276,10 @@ def _aplica_interfaces(switch, interfaces, ahora, autor, por):
         if puerto.pk is None or puerto.pk in vistos:
             continue            # dos interfaces que dan el mismo puerto: vale la primera
         vistos.add(puerto.pk)
+        if getattr(i, 'sin_vlan', False) and puerto.modo == ModoPuerto.ACCESO and puerto.vlan_acceso is None:
+            # el equipo dice que no tiene VLAN (PVID 0 o 4095): «de acceso» sin VLAN es lo que dejaba una lectura que
+            # tomaba ese PVID por una VLAN, y vuelve a «no se sabe». Con una VLAN (a mano, de plantilla), se queda
+            datos = {**datos, 'modo': ''}
         cambia = [campo for campo, valor in datos.items() if getattr(puerto, campo) != valor]
         if cambia:
             for campo in cambia:

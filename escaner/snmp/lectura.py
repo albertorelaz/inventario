@@ -143,6 +143,8 @@ class Interfaz:
     modo: str = ''                     # acceso / troncal ('' si no se sabe)
     vlan_acceso: int | None = None
     vlans: list = field(default_factory=list)
+    # el equipo da para el puerto una VLAN que no lo es (un PVID 0 o 4095) y nada más dice de él: su modo no se sabe
+    sin_vlan: bool = False
     zona: str = ''                     # por la API de un cortafuegos: su zona (no la da SNMP)
 
     @property
@@ -403,16 +405,21 @@ def _ipv4_propia(ip):
 
 
 def _pon_modos(interfaces, pvid, miembros, etiquetadas):
-    """El modo y las VLANs de cada interfaz ({ifIndex: ...}): troncal (con todas sus VLANs) si va etiquetada en
-    alguna; si no, de acceso, con su VLAN (PVID) o la única en la que va."""
+    """El modo y las VLANs de cada interfaz ({ifIndex: ...}; las VLANs de miembros y etiquetadas, ya de 1 a 4094):
+    troncal (con todas sus VLANs) si va etiquetada en alguna; si no, de acceso, con su VLAN (PVID) o la primera en la
+    que va sin etiqueta. Un PVID que no es una VLAN (0, 4095...) no dice nada: si la interfaz no va en ninguna VLAN, su
+    modo no se sabe (sin_vlan), no es «de acceso»."""
     for indice in set(pvid) | set(miembros):
         i = interfaces.get(indice)
         if i is None:
             continue
+        vlan = vlan_valida(pvid.get(indice))
         if etiquetadas.get(indice):
             i.modo, i.vlans, i.vlan_acceso = 'troncal', sorted(set(miembros[indice])), None
+        elif vlan or miembros.get(indice):
+            i.modo, i.vlan_acceso = 'acceso', vlan or miembros[indice][0]
         else:
-            i.modo, i.vlan_acceso = 'acceso', pvid.get(indice) or (miembros.get(indice) or [None])[0]
+            i.sin_vlan = True
 
 
 SVI = re.compile(r'^(?:vlan(?:if)?|vl|irb)[ .]?(\d{1,4})$', re.IGNORECASE)
@@ -449,7 +456,7 @@ class Lector:
         es_cisco = sistema.objeto.startswith('1.3.6.1.4.1.9.')
         if await self._parte('las VLANs de los puertos', self.vlans(interfaces, es_cisco), False) is False:
             for i in interfaces.values():       # ni a medias: sin modo ni VLANs, como un equipo que no las da
-                i.modo, i.vlan_acceso, i.vlans = '', None, []
+                i.modo, i.vlan_acceso, i.vlans, i.sin_vlan = '', None, [], False
         if macs:
             lectura.macs = await self._parte('la tabla de MACs', self.macs(es_cisco), [])
         if vecinos:
@@ -599,6 +606,8 @@ class Lector:
         en_texto = _en_texto(egreso, sin_etiqueta, juniper=self.empresa == JUNIPER)
         miembros, etiquetadas = {}, {}
         for vlan, valor in egreso.items():
+            if not vlan_valida(vlan):       # la VLAN 0 o la 4095 no son VLANs: sus puertos no van en ellas
+                continue
             sueltos = set(_puertos_de(sin_etiqueta.get(vlan), en_texto))
             for p in _puertos_de(valor, en_texto):
                 miembros.setdefault(p, []).append(vlan)
@@ -611,7 +620,9 @@ class Lector:
         if not miembros:
             if self.empresa in (AVAYA, BOSS) or (self.empresa == EXTREME and not self.es_exos):
                 miembros, etiquetadas, propio = await self._vlans_rapid_city()
-                pvid = {**propio, **pvid}
+                # la VLAN de cada puerto: la de Q-BRIDGE-MIB o, si esa no es una VLAN, la de RAPID-CITY
+                pvid = {i: pvid[i] if vlan_valida(pvid.get(i)) else propio.get(i, pvid.get(i))
+                        for i in set(propio) | set(pvid)}
             elif self.es_exos:
                 miembros, etiquetadas = await self._vlans_extreme()
         _pon_modos(interfaces, pvid, miembros, etiquetadas)
@@ -629,9 +640,9 @@ class Lector:
         if not tabla:
             return {}, {}, {}
         etiqueta = _numeros(await self.f.walk(RC_PUERTO_ETIQUETA))
-        propia = {i: v for i, v in _numeros(await self.f.walk(RC_PUERTO_VLAN)).items() if v}
+        propia = _numeros(await self.f.walk(RC_PUERTO_VLAN))       # la que no es una VLAN no cuenta (_pon_modos)
         for k, valor in tabla.items():
-            if len(k) != 1:
+            if len(k) != 1 or not vlan_valida(k[0]):
                 continue
             for i in bits(valor, desde=0):
                 miembros.setdefault(i, []).append(k[0])
@@ -668,7 +679,10 @@ class Lector:
             return False
         for i, vlan in acceso.items():
             if i in interfaces and troncal.get(i) != 1:
-                interfaces[i].modo, interfaces[i].vlan_acceso = 'acceso', vlan
+                if vlan_valida(vlan):
+                    interfaces[i].modo, interfaces[i].vlan_acceso = 'acceso', vlan
+                else:       # vmVlan 0 (un puerto de VLAN dinámica sin asignar) o 4095: no se sabe
+                    interfaces[i].sin_vlan = True
         permitidas = [await self.f.walk(o) for o in CISCO_PERMITIDAS]
         for i, estado in troncal.items():
             if estado == 1 and i in interfaces:

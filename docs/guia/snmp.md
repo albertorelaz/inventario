@@ -206,7 +206,12 @@ cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. 
    - el **estado**: Conectado, Desconectado o Deshabilitado;
    - la **velocidad**, en Mb/s (vacía si el equipo da 0, por ejemplo en uno desconectado);
    - el **modo** y las **VLANs**: de acceso, con su VLAN; troncal, con sus VLANs permitidas. Si el equipo no dice
-     sus VLANs, se quedan las que había.
+     sus VLANs, se quedan las que había. Una VLAN que no está entre 1 y 4094 no es una VLAN: un puerto con el PVID
+     0 o 4095 (lo dan algunos equipos en los puertos que no van en ninguna VLAN, o en los de VLAN dinámica que aún no
+     la tienen) no es «de acceso»; su modo no se sabe, salvo que otra cosa lo diga (si va con etiqueta en alguna
+     VLAN, es troncal; si va sin ella en una, es de acceso en esa). Un puerto que se quedó «de acceso» sin VLAN por
+     una lectura de antes que tomaba ese PVID por una VLAN vuelve a no tener modo; uno con su VLAN (a mano o de
+     plantilla) se queda como está. En Puertos, el filtro Modo tiene «No se sabe» para los que no lo tienen.
 
    Un puerto solo sale en el historial si cambia alguno de esos datos (en el historial, «Leído por SNMP en
    «sw-planta1»»). Su «Visto por última vez» se pone en cada lectura, sin historial. Lo escrito a mano no se toca:
