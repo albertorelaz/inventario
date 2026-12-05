@@ -107,6 +107,10 @@ genera_cortafuegos() {
   c=$(
     # shellcheck disable=SC2086  # las listas del .conf van separadas por espacios
     {
+      # la IP principal del servidor: lo único a lo que se entra (SSH, la web, el ping, ENTRADA_EXTRA). Sin IP_PRINCIPAL,
+      # cualquiera de las suyas: a la entrada solo llega lo que va a una IP del servidor, y lo que Docker publica, a las
+      # que publique (todas, o la de IP_SERVICIO del .env)
+      conjunto principal ipv4_addr si "${IP_PRINCIPAL:-0.0.0.0/0}"
       conjunto admin ipv4_addr si $RED_ADMIN
       conjunto monitorizacion ipv4_addr si $RED_MONITORIZACION
       conjunto recogida ipv4_addr si $RECOGIDA_IP
@@ -176,10 +180,10 @@ tarjetas_l2() {
   )
 }
 # Lo que el servidor manda por sus tarjetas, también lo que fabrica a mano el descubrimiento (AF_PACKET, con NET_RAW:
-# no pasa por las cadenas de IP de cortafuegos.nft): solo con la MAC y la IP de la tarjeta (sin suplantar a nadie, ni
-# por ARP) y solo a las redes con las que el servidor habla (todas las de bastionado.conf). Internet, nunca (salvo que
-# REDES_USUARIOS esté vacío: entonces solo quita la suplantación). Necesita núcleo 5.16 y nftables 1.0.1 o más nuevos
-# (Debian 12 y 13). Con GUARDA_L2="no", el fichero solo quita la tabla.
+# no pasa por las cadenas de IP de cortafuegos.nft): solo con la MAC y las IPs de la tarjeta (la principal y las
+# secundarias; sin suplantar a nadie, ni por ARP) y solo a las redes con las que el servidor habla (todas las de
+# bastionado.conf). Internet, nunca (salvo que REDES_USUARIOS esté vacío: entonces solo quita la suplantación). Necesita
+# núcleo 5.16 y nftables 1.0.1 o más nuevos (Debian 12 y 13). Con GUARDA_L2="no", el fichero solo quita la tabla.
 genera_guarda_l2() {
   local permitidas=() t mac ips cadenas="" dispositivos="" n=0 d
   TARJETAS_L2=()
@@ -189,6 +193,20 @@ genera_guarda_l2() {
     $SERVIDORES_NTP $SERVIDOR_SYSLOG $SERVIDORES_CORREO $SERVIDORES_LDAP $RANGOS_ESCANEO $RANGOS_SNMP $RANGOS_API"
   for d in $APT_DESTINOS $REGISTRO_DESTINOS; do permitidas+=("${d%:*}"); done
   for d in $SALIDA_EXTRA_SERVIDOR $SALIDA_EXTRA_WEB $ENTRADA_EXTRA; do IFS=: read -r _ d _ <<<"$d"; permitidas+=("$d"); done
+  # las IPs del servidor son las de cada tarjeta, todas (también las secundarias: el escáner barre por ARP desde la de
+  # cada red, y lecturas sale por ellas). Una de IP_PRINCIPAL o IPS_SECUNDARIAS que no está en ninguna, no: con una
+  # errata sería la de otro (la puerta de enlace...) y el descubrimiento podría suplantarlo, que es lo que la guarda
+  # quita. Cuando esté puesta, se vuelve a aplicar (comprueba_bastionado.sh da FALLO por una IP de la tarjeta que no está
+  # en su guarda)
+  local faltan=() x
+  for x in $IP_PRINCIPAL $IPS_SECUNDARIAS; do
+    x=${x%/*}
+    for t in "${TARJETAS_L2[@]}"; do [[ " $t " != *" $x "* ]] || continue 2; done
+    faltan+=("$x")
+  done
+  if [ ${#faltan[@]} -gt 0 ] && [ ${#TARJETAS_L2[@]} -gt 0 ]; then
+    aviso "${faltan[*]} (IP_PRINCIPAL o IPS_SECUNDARIAS) no está en ninguna tarjeta del servidor: la guarda de capa 2 no la deja salir, ni por ARP (¿falta en la configuración de la red, o es una errata?). Cuando esté puesta: --solo cortafuegos --aplicar"
+  fi
   for t in "${TARJETAS_L2[@]}"; do
     read -r t mac ips <<<"$t"
     n=$((n + 1))
@@ -205,7 +223,9 @@ genera_guarda_l2() {
       cadenas+="		ether type arp arp saddr ether $mac accept"$'\n'
       cadenas+="		ether type ip ip daddr @permitidas accept"$'\n'
     else
-      ips=$(sed 's/ $//; s/ /, /g' <<<"$ips")
+      # shellcheck disable=SC2086  # una IP por palabra
+      ips=$(printf '%s, ' $ips)
+      ips=${ips%, }
       cadenas+="		ether type arp arp saddr ether $mac arp saddr ip { $ips } accept"$'\n'
       cadenas+="		ether type ip ip saddr { $ips } ip daddr @permitidas accept"$'\n'
     fi
@@ -306,11 +326,16 @@ genera() {
   fi
 
   # SSH
-  local grupos=$GRUPO_ADMIN puerto=""
+  local grupos=$GRUPO_ADMIN puerto="" escucha=""
   [ -z "$RECOGIDA_IP" ] || grupos="$grupos $GRUPO_RECOGIDA"
   [ "$PUERTO_SSH" = 22 ] || puerto="Port $PUERTO_SSH"$'\n'
-  plantilla sshd-bastionado.conf PUERTO "$puerto" GRUPOS_SSH "$grupos" |
+  # solo en la IP principal; ListenAddress no es «el primero que se lee»: se suman todas (también una de sshd_config)
+  [ -z "$IP_PRINCIPAL" ] ||
+    escucha="# solo en la IP principal del servidor (IP_PRINCIPAL); en las demás no escucha"$'\n'"ListenAddress $IP_PRINCIPAL"$'\n'
+  plantilla sshd-bastionado.conf PUERTO "$puerto" ESCUCHA "$escucha" GRUPOS_SSH "$grupos" |
     pon ssh /etc/ssh/sshd_config.d/01-bastionado.conf 644
+  # que sshd se reintente al arrancar si la IP principal aún no está (si no, se queda parado: nadie entra)
+  plantilla ssh-bastionado.conf | pon ssh /etc/systemd/system/ssh.service.d/bastionado.conf 644
   plantilla bastionado-aviso.txt | pon ssh /etc/ssh/bastionado-aviso.txt 644
   plantilla inactividad.sh | pon ssh /etc/profile.d/bastionado-inactividad.sh 644
 
@@ -406,6 +431,80 @@ comprueba_origen() {
   c=$(cliente_ssh)
   [ -z "$c" ] || ! es_ip "$c" || en_alguna "$c" "$RED_ADMIN" ||
     { echo "   Esta sesión viene de $c, que no está en RED_ADMIN ($RED_ADMIN): te quedarías fuera"; return 1; }
+  comprueba_principal
+}
+# Antes del SSH y del cortafuegos, con IP_PRINCIPAL: que sea de este servidor, fija, y que esta sesión haya entrado por
+# ella (con lo nuevo solo se entra por ella: la confirmación desde una sesión nueva, también)
+comprueba_principal() {
+  [ -n "$IP_PRINCIPAL" ] || return 0
+  local s tipo
+  tipo=$(ips_servidor | awk -v p="$IP_PRINCIPAL" '{split($2, a, "/")} a[1] == p && !n++ {print $3}')
+  if [ -z "$tipo" ]; then
+    echo "   IP_PRINCIPAL ($IP_PRINCIPAL) no es de este servidor (ip -4 addr): el SSH solo contestaría en ella y nadie entraría"
+    return 1
+  fi
+  # una de DHCP caduca: con USA_DHCP="no" el cortafuegos no deja renovarla y, horas después de confirmar, el servidor
+  # se queda sin ella y sin nada en lo que contesten el SSH y la web (habría que ir a la consola)
+  if [ "$tipo" = dinamica ]; then
+    echo "   IP_PRINCIPAL ($IP_PRINCIPAL) la ha dado un DHCP (ip -4 addr: dynamic) y caduca: el cortafuegos no deja renovarla y el SSH y la web, que solo contestan en ella, se quedarían sin IP. Ponla fija en la configuración de la red y vuelve a lanzarlo"
+    return 1
+  fi
+  s=$(servidor_ssh)
+  [ -z "$s" ] || [ "$s" = "$IP_PRINCIPAL" ] ||
+    { echo "   Esta sesión ha entrado por $s y lo nuevo solo deja entrar por IP_PRINCIPAL ($IP_PRINCIPAL): entra por esa y lánzalo desde ahí"; return 1; }
+}
+
+# La red del servidor frente a bastionado.conf (varias IPs y rutas estáticas): solo avisa. Lo mismo, con más detalle,
+# en comprueba_bastionado.sh
+avisos_red() {
+  local t ip tipo n=0 x env
+  while read -r t ip tipo; do
+    n=$((n + 1))
+    if [ "$tipo" = dinamica ] && [ "$USA_DHCP" = no ]; then
+      aviso "$ip ($t) es de DHCP y USA_DHCP=\"no\": el cortafuegos no deja renovarla y el servidor se quedaría sin ella"
+    fi
+    if [ -n "$IP_PRINCIPAL" ] && [ "${ip%/*}" != "$IP_PRINCIPAL" ] && ! [[ " $IPS_SECUNDARIAS " =~ \ ${ip%/*}(/[0-9]+)?\  ]]; then
+      aviso "$ip ($t) no está en IP_PRINCIPAL ni en IPS_SECUNDARIAS: ¿es del servidor? (la guarda de capa 2 la deja salir igual)"
+    fi
+  done < <(ips_servidor)
+  if [ -z "$IP_PRINCIPAL" ] && ((n > 1)); then
+    aviso "el servidor tiene $n IPs y IP_PRINCIPAL está vacío: SSH, la web y el ping contestan en todas (docs/bastionado.md, «Un servidor con varias IPs y rutas estáticas»)"
+  fi
+  for x in $IPS_SECUNDARIAS; do
+    ips_servidor | awk '{split($2, a, "/"); print a[1]}' | grep -qxF "${x%/*}" ||
+      aviso "IPS_SECUNDARIAS: $x no está en ninguna tarjeta (ip -4 addr): el escáner no barre su red desde ella"
+    [[ $x != */* ]] || en_alguna "${x%/*}" "$RANGOS_ESCANEO" ||
+      aviso "IPS_SECUNDARIAS: la red de $x no está en RANGOS_ESCANEO: el escáner no llega a ella"
+  done
+  for x in $RUTAS; do
+    ruta_esta "$x" || aviso "RUTAS: la ruta a ${x%:*} por ${x#*:} no está (ip -4 route): lo que va por ella no llega"
+  done
+  if [ -n "$IP_PRINCIPAL" ]; then
+    env=$(valor_env IP_SERVICIO)
+    [ "$env" = "$IP_PRINCIPAL" ] || [ ! -f "$INVENTARIO_DIR/.env" ] ||
+      aviso "IP_SERVICIO del .env es «$env», no IP_PRINCIPAL ($IP_PRINCIPAL): la web se publica en ${env:-todas las IPs} (el cortafuegos solo la deja en la principal). Pon IP_SERVICIO=$IP_PRINCIPAL y actualizar.sh"
+  fi
+  # lo que no está en la configuración de la red no vuelve al reiniciar: la principal, sobre todo (el SSH y la web solo
+  # contestan en ella). Antes de aplicar nada: comprueba_bastionado.sh lo mira después, con más detalle
+  local red puerta todos
+  todos=$(ficheros_red | paste -sd ' ' -)
+  todos=${todos:-no hay ficheros de ifupdown, systemd-networkd, netplan ni NetworkManager}
+  if [ -n "$IP_PRINCIPAL" ] && [ -z "$(donde_red "" "$IP_PRINCIPAL")" ]; then
+    aviso "IP_PRINCIPAL ($IP_PRINCIPAL) no está en la configuración de la red ($todos): al reiniciar no vuelve, y el SSH y la web solo contestan en ella (habría que ir a la consola). Ponla ahí antes de seguir (docs/bastionado.md, «Un servidor con varias IPs y rutas estáticas»)"
+  fi
+  for x in $IPS_SECUNDARIAS; do
+    [ -n "$(donde_red "" "${x%/*}")" ] ||
+      aviso "IPS_SECUNDARIAS: $x no está en la configuración de la red ($todos): al reiniciar no vuelve"
+  done
+  for x in $RUTAS; do
+    read -r red puerta <<<"$(partes_ruta "$x")"
+    [ -n "$(donde_red "" "$red" "$puerta")" ] ||
+      aviso "RUTAS: la ruta a ${x%:*} por $puerta no está en la configuración de la red ($todos): al reiniciar no vuelve"
+  done
+  # quien entra a la principal desde la red de una secundaria: ida por el router, vuelta directa por el cable
+  entran_desde_secundarias | while read -r x red; do
+    aviso "$x tiene equipos en la red de una IP secundaria ($red): llegan a la IP principal por un router y el servidor les contesta directamente por el cable, sin pasar por él. Si ese router es un cortafuegos con estado, solo ve la ida y corta el TCP (el SSH, la web): pruébalo desde uno de ellos antes de confirmar (docs/bastionado.md, «Un servidor con varias IPs y rutas estáticas», y paso 9)"
+  done
 }
 
 # --------------------------------------------------------------------------------------- poner cada fichero
@@ -519,6 +618,13 @@ parte_sysctl() {
     return 0
   fi
   instala_parte sysctl
+  # con IPv6 apagado, ifupdown no puede poner una IPv6 (iface ... inet6): al arrancar daría la tarjeta por fallida
+  local f
+  ficheros_red | while read -r f; do
+    if grep -qE '^[[:space:]]*iface[[:space:]]+[^[:space:]]+[[:space:]]+inet6' "$f"; then
+      aviso "$f configura IPv6 (iface ... inet6) y el bastionado apaga IPv6: quita esas líneas, o ifup fallará al arrancar (las IPv4 y las rutas de después, también)"
+    fi
+  done
   [ "$MODO" = aplicar ] && [ -n "${CAMBIADA[sysctl]:-}" ] || return 0
   sysctl -q -e -p /etc/sysctl.d/90-bastionado.conf || aviso "alguno de los ajustes del núcleo no se ha podido poner"
 }
@@ -632,18 +738,23 @@ retira_nopasswd() {
 
 parte_ssh() {
   hay sshd || { aviso "falta openssh-server"; return 0; }
-  if ! comprueba_ssh; then
+  if ! comprueba_ssh || ! comprueba_principal; then
     [ "$FORZAR" = 1 ] || { aviso "el SSH no se cambia (arréglalo y vuelve a lanzarlo, o --forzar)"; return 0; }
+  fi
+  if systemctl is-enabled --quiet ssh.socket 2>/dev/null; then
+    aviso "ssh.socket está activo: entonces sshd no lee ListenAddress ni Port (los pone el socket); el cortafuegos sigue limitando el SSH a la IP principal. Mejor: systemctl disable --now ssh.socket; systemctl enable --now ssh.service"
   fi
   instala_parte ssh
   [ "$MODO" = aplicar ] && [ -n "${CAMBIADA[ssh]:-}" ] || return 0
   if ! sshd -t 2>"$RUN/sshd-t.txt"; then
     devuelve "$RUN" /etc/ssh/sshd_config.d/01-bastionado.conf
     devuelve "$RUN" /etc/ssh/bastionado-aviso.txt
+    devuelve "$RUN" /etc/systemd/system/ssh.service.d/bastionado.conf
     falla "sshd -t no acepta la configuración nueva (se ha dejado la de antes): $(cat "$RUN/sshd-t.txt")"
   fi
   A_PRUEBA+=(ssh)
   programa_vuelta
+  recarga daemon-reload
   recarga reload ssh
 }
 
@@ -775,6 +886,7 @@ parte_cortafuegos() {
   nft -c -f "$nuevo" || falla "nft no acepta el cortafuegos generado"
   nft -c -f "$l2" ||
     falla "nft no acepta la guarda de capa 2 generada (necesita núcleo 5.16 y nftables 1.0.1 o más nuevos; sin ella: GUARDA_L2=\"no\")"
+  avisos_red
   if ! comprueba_origen; then
     [ "$FORZAR" = 1 ] || { aviso "el cortafuegos no se aplica (o --forzar si sabes lo que haces)"; return 0; }
   fi
@@ -882,8 +994,12 @@ programa_vuelta() {
       ficheros_de_carpeta "$RUN" ssh | while read -r t f; do
         if [ "$t" = "~" ]; then echo "cp -a '$RUN/ficheros$f' '$f'"; else echo "rm -f '$f'"; fi
       done
-      # al arrancar (bastionado-vuelta-arranque.service), antes que el SSH: no hay nada que recargar
-      echo 'if sshd -t; then systemctl is-active --quiet ssh && systemctl reload ssh; else logger -p auth.crit -t bastionado "FALLO: sshd -t no acepta la configuración tras la vuelta atrás"; fi'
+      # al arrancar (bastionado-vuelta-arranque.service), antes que el SSH: no hay nada que recargar. Si no, también
+      # la unidad (ssh.service.d) y, si sshd se ha parado (no pudo escuchar en la IP principal), se arranca
+      echo '[ "${1:-}" = arranque ] || systemctl daemon-reload'
+      echo 'if ! sshd -t; then logger -p auth.crit -t bastionado "FALLO: sshd -t no acepta la configuración tras la vuelta atrás"'
+      echo 'elif systemctl is-active --quiet ssh; then systemctl reload ssh'
+      echo 'elif [ "${1:-}" != arranque ] && systemctl is-enabled --quiet ssh; then systemctl restart ssh; fi'
     fi
     if [[ " ${A_PRUEBA[*]} " == *" sudo "* ]]; then
       # la regla NOPASSWD de cloud-init, otra vez en su sitio
@@ -925,12 +1041,20 @@ instala_vuelta_arranque() {
     aviso "no se ha podido activar bastionado-vuelta-arranque.service: si se reinicia antes de confirmar, no vuelve solo (bash $RUN/vuelta.sh)"
 }
 instrucciones_prueba() {
+  # con IP_PRINCIPAL, el SSH solo contesta en ella: un nombre que lleve a una secundaria no confirmaría nada
+  local destino=este_servidor
+  [ -z "$IP_PRINCIPAL" ] || destino=$IP_PRINCIPAL
   cat <<EOF
 
    *** A PRUEBA: ${A_PRUEBA[*]} ***
    Sin cerrar esta sesión, abre OTRA por SSH desde el puesto, sin reutilizar esta (con ControlMaster o ControlPersist
    en el ~/.ssh/config del puesto, un ssh normal va por la conexión que ya está abierta y no prueba nada):
-       ssh -o ControlMaster=no -o ControlPath=none ${SUDO_USER:-tu_usuario}@este_servidor
+       ssh -o ControlMaster=no -o ControlPath=none ${SUDO_USER:-tu_usuario}@$destino
+EOF
+  if [ -n "$IP_PRINCIPAL" ]; then
+    echo "   (a la IP principal: el SSH solo contesta en ella; un nombre que lleve a una secundaria no entra)"
+  fi
+  cat <<EOF
    y, desde ella:
        sudo bash $AQUI/aplica_bastionado.sh --confirmar
 EOF
@@ -941,6 +1065,11 @@ EOF
    Si en $MINUTOS_CONFIRMAR minutos no se confirma (o se reinicia antes), vuelve solo a como estaba (${A_PRUEBA[*]}).
    Antes de confirmar, comprueba también la web: https://<servidor>/ desde un puesto de los usuarios.
 EOF
+  # lo avisado antes: desde la red de una secundaria, la vuelta no pasa por el router (docs/bastionado.md, paso 9)
+  if [[ " ${A_PRUEBA[*]} " =~ \ (ssh|cortafuegos)\  ]] && [ -n "$(entran_desde_secundarias)" ]; then
+    echo "   Y desde un puesto de la red de una IP secundaria (el AVISO de arriba): la web y el SSH a $IP_PRINCIPAL"
+    echo "   (nc -zv -w 5 $IP_PRINCIPAL 443; el ping no vale). Si no conecta, no confirmes."
+  fi
 }
 
 edad_sesion_ssh() {   # segundos desde que empezó la sesión SSH de este proceso (nada si no es una sesión SSH)

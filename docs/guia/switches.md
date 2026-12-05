@@ -286,7 +286,16 @@ De cada fabricante, lo que no dan las MIBs estándar:
   apilado (`Stack`) no sale el modelo.
 - **VOSS.** El nº de serie y la versión de RAPID-CITY (rcChasSerialNumber, rcSysVersion) y el modelo de la descripción
   (`VSP-8608`). Los puertos de las VLANs y de la tabla de MACs van por su ifIndex (el switch no relaciona sus puertos
-  del bridge con sus interfaces).
+  del bridge con sus interfaces). Las MACs que se ven por un MLT vienen con el ifIndex «lógico» del MLT, que no
+  siempre es un puerto del switch: si lo es (un agregado), van al MLT, como en los demás agregados (Po1, ae0, Trk1,
+  lag1); si no, al primero de sus puertos que esté conectado (el de ifIndex más bajo; si no hay ninguno conectado, el
+  primero), y la lectura lo dice en un aviso con los puertos del MLT: al final de `manage.py snmp`
+  ([Comprobarlo](#comprobarlo), paso 3) y en la línea del switch de la lectura periódica (`docker compose logs
+  lecturas`). No es uno de los «Avisos del escáner». El MLT y sus puertos salen de RC-MLT-MIB (rcMltIfIndex y
+  rcMltPortMembers), que solo se lee si hay MACs en un ifIndex que no es un puerto; si el switch no la da o el MLT no
+  dice sus puertos en rcMltPortMembers (los de un MLT con LACP pueden estar solo en rcMltConfiguredMembers, que no se
+  lee), esas MACs van sin puerto. Probado con la tabla de MACs de grabaciones de VOSS de verdad y una tabla de los MLT
+  inventada: no hemos podido probarlo con la de un switch de verdad.
 - **BOSS (ERS).** El modelo y la versión de la descripción si no los da ENTITY-MIB; los troncales, de RAPID-CITY.
 - **Enterasys.** El modelo y la versión de la descripción (`Enterasys Networks, Inc. B5G124-48P2 Rev 06.81.05.0003`);
   el nº de serie, el de ENTITY-MIB si lo da.
@@ -300,12 +309,12 @@ operativo casa también con su nombre delante de la versión: «Junos 18.4R4», 
 
 ## Lo que todavía no se lee
 
-- **Los MLT y SMLT de los VOSS**: las MACs que se ven por un MLT van sin puerto (el MLT no es una interfaz del switch).
 - **Los EX sin ELS** (EX2200, EX3300, EX4200 con Junos de antes de ELS): no hemos podido probar con un equipo de
   verdad qué dan sus VLANs por Q-BRIDGE-MIB; si sus puertos salen sin modo, sus VLANs están en JUNIPER-VLAN-MIB, que
   todavía no se lee.
 - **La tabla de MACs de los EXOS**: ninguna grabación de un EXOS la tenía. Si el switch no la da por BRIDGE-MIB o
   Q-BRIDGE-MIB, sale vacía.
-- **Un agregado que une dos switches** (Po1, Trk1, ae0, lag1) no es un enlace por sí solo: LLDP anuncia cada cable en
-  su puerto. Las MACs del otro switch que se ven por él pueden dar avisos de equipo desconocido si son pocas: marca el
-  agregado como **Es enlace (a mano)** en Puertos.
+- **Un agregado que une dos switches** (Po1, Trk1, ae0, lag1, o el MLT de un VOSS) no es un enlace por sí solo: LLDP
+  anuncia cada cable en su puerto. Las MACs del otro switch que se ven por él pueden dar avisos de equipo desconocido si
+  son pocas: marca el agregado (en un MLT que no es un puerto, sus puertos, los que dice el aviso) como **Es enlace (a
+  mano)** en Puertos.

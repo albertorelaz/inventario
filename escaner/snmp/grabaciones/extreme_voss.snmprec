@@ -4,6 +4,9 @@
 # voss_9012.snmprec (sin ENTITY-MIB: el nº de serie y la versión en RAPID-CITY).
 # Los nombres, los nºs de serie, las MACs, las IPs, las descripciones, la ubicación y el contacto son
 # inventados; las OIDs, los tipos y la forma de los valores son los de la grabación.
+# La tabla de los MLT (RC-MLT-MIB, rcMltTable), que esas grabaciones no traen, es inventada con las OIDs y los
+# tipos de la MIB: el MLT 1 (rcMltIfIndex 6144, el de la MAC de arriba) con los puertos 1/1 y 1/2
+# (rcMltPortMembers, un PortSet de 88 bytes: el bit n es el ifIndex n) y el 2, sin puertos.
 1.0.8802.1.1.2.1.3.7.1.3.192|4|1/1
 1.0.8802.1.1.2.1.4.1.1.4.0.192.5|2|4
 1.0.8802.1.1.2.1.4.1.1.5.0.192.5|4x|02cc00000003
@@ -78,3 +81,11 @@
 1.3.6.1.2.1.31.1.1.1.18.204|4|Servidor 2
 1.3.6.1.4.1.2272.1.1.7.0|4|6.2.0.2 build on Mon Dec 10 18:25:11 EST 2018
 1.3.6.1.4.1.2272.1.4.2.0|4|EJ00ND0001
+1.3.6.1.4.1.2272.1.17.10.1.1.1|2|1
+1.3.6.1.4.1.2272.1.17.10.1.1.2|2|2
+1.3.6.1.4.1.2272.1.17.10.1.2.1|4|SMLT-core
+1.3.6.1.4.1.2272.1.17.10.1.2.2|4|Reserva
+1.3.6.1.4.1.2272.1.17.10.1.3.1|4x|00000000000000000000000000000000000000000000000088000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+1.3.6.1.4.1.2272.1.17.10.1.3.2|4x|00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+1.3.6.1.4.1.2272.1.17.10.1.11.1|2|6144
+1.3.6.1.4.1.2272.1.17.10.1.11.2|2|6145

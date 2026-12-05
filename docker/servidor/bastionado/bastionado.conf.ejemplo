@@ -6,6 +6,28 @@
 # no existen. Pon las de tu red. Listas separadas por espacios; una red es una IP o una IP/máscara (192.0.2.0/24).
 # Solo IPv4: el inventario no escanea IPv6 y el cortafuegos no deja pasar IPv6 (salvo lo justo del enlace local).
 
+# ------------------------------------------------------------------------------------------ la red del servidor
+# Un servidor con varias IPs y rutas estáticas: docs/bastionado.md, «Un servidor con varias IPs y rutas estáticas».
+# La IP principal del servidor: la única en la que contestan el SSH (sshd solo escucha en ella), la web (que el .env
+# del inventario la publique solo en ella: IP_SERVICIO, la misma), el ping y lo de ENTRADA_EXTRA. En las demás IPs del
+# servidor no se entra: solo vuelven las respuestas de lo que empieza él (el escáner, lecturas). Una IP, sin máscara.
+# Vacío: en todas (un servidor con una sola IP puede dejarlo así). Solo con USA_DHCP="no".
+IP_PRINCIPAL="192.0.2.10"
+# Las demás IPs de la tarjeta, «IP/máscara»: las secundarias (por ejemplo el mismo número de equipo en otras redes del
+# mismo cable, para que el escáner las barra por ARP desde ellas: «198.51.100.10/24 203.0.113.10/26»). El servidor
+# no contesta en ellas. Sirven para comprobar que están y que vuelven al reiniciar (la guarda de capa 2 deja salir las
+# que tiene la tarjeta al aplicarlo: una que se pone después, al volver a aplicarlo). Vacío: ninguna. Sus redes, en
+# RANGOS_ESCANEO si se escanean. Quien entra al servidor (la administración, los usuarios) desde una de sus redes llega
+# a la principal por un router y la respuesta le vuelve directa por el cable: con un cortafuegos con estado en ese
+# router, no llega (los dos scripts lo avisan; docs/bastionado.md, «Un servidor con varias IPs y rutas estáticas»).
+IPS_SECUNDARIAS=""
+# Las rutas estáticas del servidor, «RED:PUERTA» (por ejemplo «203.0.113.0/25:192.0.2.1 203.0.113.128/25:192.0.2.254»:
+# unas por el cortafuegos y otra por otro router). El bastionado no las pone ni las quita (son de la configuración de
+# la red: /etc/network/interfaces, systemd-networkd o netplan); comprueba_bastionado.sh mira que estén y que vuelvan al
+# reiniciar. Lo que se escanea o se lee por ellas va igualmente en RANGOS_ESCANEO, RANGOS_SNMP o RANGOS_API. Vacío:
+# ninguna.
+RUTAS=""
+
 # ---------------------------------------------------------------------------------------------------- quién entra
 # Red(es) de administración: las únicas desde las que se entra por SSH y se puede hacer ping al servidor.
 RED_ADMIN="192.0.2.16/28"
@@ -29,7 +51,10 @@ ENTRADA_EXTRA=""
 
 # ------------------------------------------------------------------------------------- a qué llega el inventario
 # Rangos que escanea el inventario (los segmentos con «Escanear»): ping, puertos TCP y ARP. Es lo único a lo que el
-# escáner puede llegar; un segmento que se marque «Escanear» fuera de estos rangos se verá «sin respuesta».
+# escáner puede llegar; un segmento que se marque «Escanear» fuera de estos rangos se verá «sin respuesta». Todos los
+# que hagan falta: los del cable del servidor (el ARP sale desde la IP del servidor en cada uno, la principal o una de
+# IPS_SECUNDARIAS) y los que están detrás de un router (ping y TCP, por las rutas del servidor). Lo mismo en RANGOS_SNMP
+# y RANGOS_API.
 RANGOS_ESCANEO="198.51.100.0/24"
 # Puertos TCP que puede probar el escáner en esos rangos. Vacío: todos (el escaneo de puertos de Ajustes elige cuáles,
 # hasta 20.000). Si en Ajustes se fija una lista, puede ponerse aquí la misma: «22 80 135 443 445 3389 9100 1-1024».
@@ -108,11 +133,13 @@ GRUPO_ADMIN="sudo"
 MINUTOS_CONFIRMAR=5
 # La carpeta del inventario.
 INVENTARIO_DIR="/srv/inventario"
-# Si el servidor coge su IP por DHCP (si o no). Lo normal en un servidor es que no.
+# Si el servidor coge su IP por DHCP (si o no). Lo normal en un servidor es que no (y con IP_PRINCIPAL, tiene que ser
+# que no). Con «no», el cortafuegos no deja pasar el DHCP: una IP que se haya cogido por DHCP no se renueva
+# (comprueba_bastionado.sh lo mira).
 USA_DHCP="no"
 # Guarda de capa 2 (si o no): lo que sale por cada tarjeta del servidor, también lo que fabrica a mano el contenedor
-# descubrimiento (que puede, con NET_RAW, y no pasa por el resto del cortafuegos), solo con la MAC y la IP de la
-# tarjeta y solo a las redes de este fichero. Necesita núcleo 5.16 y nftables 1.0.1 o más nuevos (Debian 12 y 13).
+# descubrimiento (que puede, con NET_RAW, y no pasa por el resto del cortafuegos), solo con la MAC y las IPs de la
+# tarjeta (la principal y las secundarias) y solo a las redes de este fichero. Necesita núcleo 5.16 y nftables 1.0.1 o más nuevos (Debian 12 y 13).
 GUARDA_L2="si"
 # Las tarjetas que guarda. Vacío: todas las que tienen IPv4, salvo las de Docker.
 TARJETAS=""
