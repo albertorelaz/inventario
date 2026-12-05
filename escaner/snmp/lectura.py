@@ -28,6 +28,7 @@ que no son bytes: un puerto que no estuviera en ella parecería de acceso en otr
 hace fallar su parte (bits(), Lector.vlans()). Y si algo que da el equipo hace fallar una parte (las VLANs, la tabla de
 MACs, los vecinos, la tabla ARP...), esa parte sale vacía con un aviso y las demás se leen (Lector._parte).
 """
+import codecs
 import ipaddress
 import re
 from collections import Counter
@@ -227,18 +228,34 @@ class Lectura:
 # de una descripción, y alguno no cabe en la base de datos (el NUL) ni en un Excel
 CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]')
 CIFRAS = re.compile(r'^\d{1,20}$', re.ASCII)
+# un carácter de UTF-8 de más de un byte: el texto que lo tiene está en UTF-8 aunque algún otro byte no lo esté
+UTF8_LARGO = re.compile(rb'[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}')
+# el primer byte en UTF-8 de las letras con tilde, la ñ, «º», «ª», «¿» (C2 y C3) o «€», «–», «“» (E2): solo, al
+# final del texto, es media letra; en Latin-1 serían «Â», «Ã» y «â», que no acaban una palabra en español
+MEDIA_LETRA = (b'\xc2', b'\xc3', b'\xe2')
+
+# cada byte que no es de UTF-8 en un texto que se lee en UTF-8, en cp1252 (los que no tiene, de control en Latin-1,
+# fuera): solo ese byte; el resto del texto sigue en UTF-8
+codecs.register_error('inventario.cp1252',
+                      lambda error: (error.object[error.start:error.end].decode('cp1252', 'ignore'), error.end))
 
 
 def decodifica(valor):
-    """El texto de unos bytes del equipo: en UTF-8 o, si no lo son (un equipo que escribe en Latin-1 o en la página de
-    códigos de Windows: «Almacén» como b'Almac\\xe9n'), en cp1252 o Latin-1, sin los caracteres de control. Nunca
-    falla."""
-    for codificacion in ('utf-8', 'cp1252', 'latin-1'):
-        try:
-            return CONTROL.sub('', valor.decode(codificacion))
-        except UnicodeDecodeError:
-            continue
-    return ''       # (no se llega: Latin-1 lo lee todo)
+    """El texto de unos bytes del equipo, sin los caracteres de control. Nunca falla.
+
+    En UTF-8, y cada byte que no lo es (un equipo que escribe en Latin-1 o en la página de códigos de Windows:
+    «Almacén» como b'Almac\\xe9n') en cp1252, solo él: una «º» en Latin-1 en una descripción en UTF-8 no cambia las
+    tildes de lo demás. La media letra del final de un texto que el equipo corta por bytes (un ifAlias tiene como mucho
+    64), fuera: los bytes del final que empiezan un carácter de UTF-8 y no lo acaban, si son más de uno, si el texto
+    tiene otros caracteres de UTF-8 o si es el primero de una letra con tilde (MEDIA_LETRA). Si no, es una letra de
+    Latin-1 al final («Café», b'Caf\\xe9')."""
+    valor = bytes(valor).replace(b'\x00', b'')      # el NUL de detrás de un texto cortado no deja ver el corte
+    lector = codecs.getincrementaldecoder('utf-8')('inventario.cp1252')
+    leido = lector.decode(valor, final=False)       # sin acabar: lo que empieza un carácter al final se queda en él
+    final = lector.getstate()[0]
+    if final and len(final) == 1 and final not in MEDIA_LETRA and not UTF8_LARGO.search(valor[:-1]):
+        leido += final.decode('cp1252', 'ignore')
+    return CONTROL.sub('', leido)
 
 
 def texto(valor):

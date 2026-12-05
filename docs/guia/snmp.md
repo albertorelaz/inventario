@@ -131,8 +131,11 @@ mapa. Un valor así **nunca tira la lectura del equipo**:
   número de una VLAN con puertos (los EXOS), cuando no se entienden. Saltándolos, un troncal parecería de acceso, o uno
   de acceso troncal: las VLANs de ese equipo salen vacías, con el aviso de abajo.
 - Un número que llega como texto de cifras («1000000000») vale como el número. Un texto que no es UTF-8 se lee como
-  lo escriben los equipos de Windows o en Latin-1, sin los caracteres de control. Una interfaz con el número 0 (los
-  números de interfaz empiezan en el 1, pero algún equipo numera así un puerto de verdad) se lee como las demás.
+  lo escriben los equipos de Windows o en Latin-1, sin los caracteres de control; si solo algún byte no lo es (una «º»
+  escrita en Latin-1 en una descripción en UTF-8), solo ese byte: las tildes de lo demás no cambian. Si el equipo corta
+  el texto por bytes a medias de una letra (la descripción de un puerto, ifAlias, tiene como mucho 64), esa media letra
+  no sale. Una interfaz con el número 0 (los números de interfaz empiezan en el 1, pero algún equipo numera así un
+  puerto de verdad) se lee como las demás.
 - La velocidad sale de ifHighSpeed y, si no la da o da algo que no puede ser, de ifSpeed. El ifSpeed 4294967295 quiere
   decir «más de lo que cabe»: no se toma como velocidad.
 - Si aun así algo que da el equipo hace fallar una parte entera (la tabla de MACs, los vecinos, la tabla ARP, sus
