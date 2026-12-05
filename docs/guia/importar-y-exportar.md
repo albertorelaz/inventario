@@ -711,6 +711,14 @@ en «Buscar» y los filtros puestos (todas las páginas, no solo la primera). Of
   verificación (sin «vencida» ni «caduca pronto»); la CPU, como número. Es para leerlo o mandarlo: no se vuelve a
   importar.
 
+**El inventario de firmware, en un clic**: en la lista de una categoría de Comunicaciones y seguridad (Firewall,
+Switch, Router, WAF, Punto de acceso wifi...), con sus columnas por defecto, **Exportar → Lo que ves** baja una fila
+por equipo con su nombre, su IP principal, todas sus MACs, el fabricante, el modelo, el nº de serie, la versión exacta
+del firmware («FortiOS 7.4.11»), la ubicación y cuándo se vio por última vez (ver [las columnas de cada
+lista](maquinas.md#las-columnas)). Con «Buscar» y los filtros (el Fabricante, el Modelo, el Sistema operativo /
+firmware) baja solo esos: los FortiGate que no están en una versión, por ejemplo. Si en esa lista has elegido otras
+columnas, **Restablecer** en Columnas vuelve a estas.
+
 ![El botón Exportar de la lista de una categoría, con una búsqueda](img/exportar.png)
 
 - **Las columnas y la hoja son las de su plantilla**: se puede retocar y volver a importar.

@@ -51,27 +51,33 @@ tabla (las IPs de una máquina o de un segmento) usa lo elegido en esa lista. Lo
 La tabla solo pinta y lee lo que se ve: con pocas columnas, la página pide menos a la base de datos.
 
 En las máquinas, además de las de siempre, se pueden elegir **Nº de serie**, **Nº de inventario**, **IMEI**,
-**Fabricante** (el de su modelo), **Modelo**, **Sistema operativo / firmware** (con su versión: «FortiOS 7.4.11»),
-**MAC** (la primera, como en su ficha, y «+N» si tiene más: todas al dejar el ratón encima), **Memoria**, **Disco**,
-**Visto por última vez**, **Perfil de acceso** (su nombre), **Proveedor**, **Fecha de compra**, **Criticidad**,
-**Descripción**, **Origen del alta** y los campos personalizados marcados «Columna en la lista». Las que no tienen
-sentido en una lista no se ofrecen (el anfitrión en los equipos físicos, el modelo o la garantía en las virtuales, la
-fecha de baja si no salen las retiradas). Por defecto:
+**Fabricante** (el de su modelo), **Modelo** (con su fabricante delante, salvo si se ve la columna Fabricante),
+**Sistema operativo / firmware** (con su versión: «FortiOS 7.4.11»), **MAC** (la primera, como en su ficha, y «+N»
+si tiene más: todas al dejar el ratón encima), **Memoria**, **Disco**, **Visto por última vez**, **Perfil de acceso**
+(su nombre), **Proveedor**, **Fecha de compra**, **Criticidad**, **Descripción**, **Origen del alta** y los campos
+personalizados marcados «Columna en la lista». Las que no tienen sentido en una lista no se ofrecen (el anfitrión en
+los equipos físicos, el modelo o la garantía en las virtuales, la fecha de baja si no salen las retiradas). Por
+defecto:
 
 - todas las máquinas: las de siempre y la MAC;
 - equipos físicos: también el modelo y el sistema operativo; máquinas virtuales: también el usuario admin y el
   sistema operativo;
-- las categorías de **Comunicaciones y seguridad** (switches, routers, firewalls, wifi...): el modelo, el nº de serie,
-  el firmware y la MAC a la vista, junto a su IP, sin lo que no suele tener un equipo de red (responsable,
-  departamento, clúster, anfitrión, CPU, memoria) ni la sede (va delante de su ubicación) ni la categoría (es la de la
-  lista).
+- las categorías de **Comunicaciones y seguridad** (switches, routers, firewalls, wifi...): el inventario de
+  firmware. El nombre, la IP principal, la MAC, el **fabricante**, el **modelo** (sin repetir el fabricante:
+  «FortiGate 60F»), el **nº de serie**, el **firmware** con su versión exacta («FortiOS 7.4.11»), la **ubicación** y
+  **Visto por última vez**, en ese orden (y detrás, los campos personalizados marcados «Columna en la lista»). Sin
+  lo que no suele tener un equipo de red (responsable, departamento, clúster, anfitrión, CPU, memoria), la sede (va
+  delante de su ubicación), la categoría (es la de la lista), el estado (sin filtros no salen los retirados) ni la
+  garantía: el estado y la garantía se marcan en Columnas si hacen falta.
+  Así, **Exportar → Lo que ves** en la lista de firewalls (o de switches...) es el inventario de firmware en un clic
+  (ver [Exportar](importar-y-exportar.md#exportar)).
 
 Los demás filtros no cambian de lista ni sus columnas: en todas las máquinas, con el filtro Tipo en «Comunicaciones y
 seguridad», siguen las de todas las máquinas (y lo que elijas ahí vale para todas las máquinas).
 
 El orden es el mismo en todas las listas de máquinas: primero el **nombre**, la **IP principal** y la **MAC** (en la
 pantalla de un portátil se ven sin desplazar la tabla de lado) y detrás las demás. En las de **Comunicaciones y
-seguridad**, justo detrás de la MAC, el fabricante (si se marca), el modelo, el nº de serie y el firmware. Lo elegido
+seguridad**, justo detrás de la MAC, el fabricante, el modelo, el nº de serie y el firmware. Lo elegido
 en Columnas dice qué columnas se ven, no en qué orden: salen siempre en el de la lista, el mismo para todas las
 cuentas, y en ese orden van también en «Lo que ves» al exportar.
 

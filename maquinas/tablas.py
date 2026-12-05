@@ -1,6 +1,7 @@
 import django_tables2 as tables
 from django.db.models import F
 from django.db.models.functions import Coalesce
+from django.utils.functional import cached_property
 from django.utils.html import format_html
 
 from nucleo import iconos
@@ -19,12 +20,14 @@ DE_EQUIPO_FISICO = ('modelo', 'fabricante', 'num_serie', 'num_inventario', 'imei
 # en todas las listas de máquinas, delante: el nombre, su IP y su MAC (en la pantalla de un portátil, sin desplazar la
 # tabla de lado); detrás, las demás en el orden de la tabla (Meta.fields)
 PRIMERAS = ('nombre', 'ip_principal', 'macs')
-# en las listas de «Comunicaciones y seguridad» (un switch, un firewall...), por defecto: su modelo, su nº de serie y
-# su firmware a la vista, justo detrás de su IP y su MAC, y sin lo que no suele tener un equipo de red (responsable,
-# clúster, anfitrión, CPU, memoria) ni la sede (va delante de su ubicación)
-EN_LAS_DE_RED = ('modelo', 'num_serie', 'sistema_operativo')
+# en las listas de «Comunicaciones y seguridad» (un switch, un firewall...), por defecto, el inventario de firmware:
+# su fabricante, su modelo, su nº de serie y su firmware a la vista, justo detrás de su IP y su MAC, y detrás su
+# ubicación y cuándo se vio (con «Exportar → Lo que ves», esas columnas y nada más). Sin lo que no suele tener un
+# equipo de red (responsable, clúster, anfitrión, CPU, memoria), la sede (va delante de su ubicación), el estado (sin
+# filtros, salen los que no están retirados) ni la garantía: se marcan en «Columnas»
+EN_LAS_DE_RED = ('fabricante', 'modelo', 'num_serie', 'sistema_operativo')
 NO_EN_LAS_DE_RED = ('responsable', 'departamento', 'tipo', 'tipo_categoria', 'cluster', 'host', 'sede_calculada', 'cpu',
-                    'memoria_mb')
+                    'memoria_mb', 'estado', 'fin_garantia')
 
 
 class ColumnaMACs(tables.Column):
@@ -124,11 +127,11 @@ class MaquinaTabla(TablaBase):
     @classmethod
     def primeras(cls, datos):
         """En la lista de una categoría de «Comunicaciones y seguridad», detrás del nombre, su IP y su MAC, lo que
-        identifica el equipo (EN_LAS_DE_RED; el fabricante, si se elige, junto a su modelo); en las demás, el orden de
-        la tabla (ya con PRIMERAS delante)."""
+        identifica el equipo (EN_LAS_DE_RED: el fabricante, el modelo, el nº de serie y el firmware); en las demás, el
+        orden de la tabla (ya con PRIMERAS delante)."""
         categoria, _ = de_la_lista(datos)
         if categoria is not None and categoria.tipo == TipoCategoria.RED:
-            return (*PRIMERAS, 'fabricante', *EN_LAS_DE_RED)
+            return (*PRIMERAS, *EN_LAS_DE_RED)
         return ()
 
     @classmethod
@@ -148,9 +151,10 @@ class MaquinaTabla(TablaBase):
 
     def columnas_por_defecto(self, datos, disponibles):
         """Las de siempre; en la de físicas, también su modelo y su sistema operativo; en la de virtuales, su usuario
-        admin y su sistema operativo; en la de una categoría de «Comunicaciones y seguridad», las de un equipo de red
-        (EN_LAS_DE_RED), sin la categoría. Solo según la lista (de_la_lista), no según los demás filtros: lo que se
-        guarda al marcar una casilla (todas las que se ven) es de esa lista y vale igual sin filtros."""
+        admin y su sistema operativo; en la de una categoría de «Comunicaciones y seguridad», el inventario de
+        firmware (EN_LAS_DE_RED, la ubicación y cuándo se vio; sin NO_EN_LAS_DE_RED ni la categoría). Solo según la
+        lista (de_la_lista), no según los demás filtros: lo que se guarda al marcar una casilla (todas las que se ven)
+        es de esa lista y vale igual sin filtros."""
         salen = set(super().columnas_por_defecto(datos, disponibles))
         categoria, tipo = de_la_lista(datos)
         if tipo == TipoMaquina.FISICA:
@@ -189,6 +193,15 @@ class MaquinaTabla(TablaBase):
 
     def render_ip_principal(self, value):
         return str(value.direccion.ip)
+
+    @cached_property
+    def _con_fabricante(self):
+        return 'fabricante' in self.columns.names()
+
+    def render_modelo(self, value):
+        """El modelo con su fabricante delante («Fortinet FortiGate 60F») o, si la columna Fabricante se ve, sin
+        repetirlo («FortiGate 60F»). Igual al exportar lo que se ve."""
+        return value.nombre if self._con_fabricante else str(value)
 
     def render_sistema_operativo(self, value):
         """Con el logo de su marca y su versión detrás, si su nombre no la lleva ya («FortiOS 7.4.11»)."""
