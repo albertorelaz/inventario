@@ -5,7 +5,7 @@ from django.utils import timezone
 from django.utils.html import format_html
 
 from nucleo import iconos
-from nucleo.tablas import ColumnaConIcono, ColumnaEstado, ColumnaSiNo, TablaBase
+from nucleo.tablas import ColumnaConIcono, ColumnaEstado, ColumnaSiNo, ModeloSinRepetirFabricante, TablaBase
 
 from .models import Periferico, TipoPeriferico
 
@@ -27,7 +27,7 @@ class TipoPerifericoTabla(TablaBase):
         return format_html('<span class="text-secondary">{}</span>', record.plural())
 
 
-class PerifericoTabla(TablaBase):
+class PerifericoTabla(ModeloSinRepetirFabricante, TablaBase):
     periferico = tables.Column(accessor='pk', linkify=True, verbose_name='Periférico',
                                order_by=('tipo__orden', 'tipo__nombre', 'modelo__nombre', 'num_inventario'))
     estado = ColumnaEstado()
@@ -37,7 +37,7 @@ class PerifericoTabla(TablaBase):
     ubicacion = tables.Column(linkify=True)
     ultima_verificacion = tables.Column(verbose_name='Última verificación', empty_values=())
     fin_garantia = tables.Column(verbose_name='Garantía')
-    # el modelo y su fabricante, del catálogo (los lee RELACIONADOS)
+    # el modelo y su fabricante, del catálogo (los lee RELACIONADOS); el modelo, sin repetir el fabricante si se ve
     modelo = tables.Column(linkify=True, order_by=('modelo__fabricante__nombre', 'modelo__nombre'))
     fabricante = tables.Column(accessor='modelo__fabricante', linkify=True, verbose_name='Fabricante',
                                order_by=('modelo__fabricante__nombre',))

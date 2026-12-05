@@ -1,6 +1,7 @@
 import django_tables2 as tables
 from django.core.exceptions import FieldDoesNotExist
 from django.utils import timezone
+from django.utils.functional import cached_property
 from django.utils.html import format_html
 
 from . import iconos
@@ -154,6 +155,19 @@ class TablaBase(tables.Table):
     def precarga(self, registros):
         """Lo que las columnas necesitan de otras tablas para las filas que se ven, leído de una vez para todas (las
         columnas no consultan nada fila a fila: el número de consultas no crece con las filas)."""
+
+
+class ModeloSinRepetirFabricante:
+    """En una tabla con las columnas Modelo y Fabricante (el de su modelo, del catálogo), delante de TablaBase: el
+    modelo con su fabricante delante («Fortinet FortiGate 60F») o, si la columna Fabricante se ve, sin repetirlo
+    («FortiGate 60F»). Igual al exportar lo que se ve."""
+
+    @cached_property
+    def _con_fabricante(self):
+        return 'fabricante' in self.columns.names()
+
+    def render_modelo(self, value):
+        return value.nombre if self._con_fabricante else str(value)
 
 
 class ColumnaEstado(tables.Column):

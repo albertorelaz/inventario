@@ -1,13 +1,13 @@
 import django_tables2 as tables
 from django.db.models import F
 from django.db.models.functions import Coalesce, Collate
-from django.utils.functional import cached_property
 from django.utils.html import format_html
 
 from nucleo import iconos
 from nucleo.fabricantes import fabricante
 from nucleo.ficha import boton_copiar, mac_bonita
-from nucleo.tablas import ColumnaConIcono, ColumnaEstado, ColumnaHace, ColumnaSiNo, TablaBase
+from nucleo.tablas import (ColumnaConIcono, ColumnaEstado, ColumnaHace, ColumnaSiNo, ModeloSinRepetirFabricante,
+                           TablaBase)
 
 from . import recursos
 from .models import (MAC, SEDE_CALCULADA, Acceso, CategoriaMaquina, Cluster, EstadoMaquina, Fabricante, Maquina,
@@ -50,7 +50,7 @@ class ColumnaMACs(tables.Column):
         return ', '.join(mac_bonita(m.direccion) for m in record.macs.all())
 
 
-class MaquinaTabla(TablaBase):
+class MaquinaTabla(ModeloSinRepetirFabricante, TablaBase):
     nombre = ColumnaConIcono(linkify=True)
     # el login (sin login, el nombre), con el nombre al pasar por encima
     responsable = tables.Column(linkify=True, order_by=('responsable__login', 'responsable__nombre'))
@@ -208,15 +208,6 @@ class MaquinaTabla(TablaBase):
 
     def render_ip_principal(self, value):
         return str(value.direccion.ip)
-
-    @cached_property
-    def _con_fabricante(self):
-        return 'fabricante' in self.columns.names()
-
-    def render_modelo(self, value):
-        """El modelo con su fabricante delante («Fortinet FortiGate 60F») o, si la columna Fabricante se ve, sin
-        repetirlo («FortiGate 60F»). Igual al exportar lo que se ve."""
-        return value.nombre if self._con_fabricante else str(value)
 
     def render_sistema_operativo(self, value):
         """Con el logo de su marca y su versión detrás, si su nombre no la lleva ya («FortiOS 7.4.11»)."""

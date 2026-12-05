@@ -4,6 +4,7 @@
 que existe: un ?tipo= inventado es la de todos (no se guardan listas inventadas). Lo elegido antes, cuando todas eran
 una (perifericos 0008), pasa a cada tipo. Todo inventado.
 """
+import csv
 import io
 
 from django.contrib.auth import get_user_model
@@ -100,6 +101,22 @@ class CadaTipo(PruebaWeb):
         self.assertIn('responsable', columnas(r))
         self.assertFalse(r.context['columnas']['elegidas'])
         self.assertEqual(r.context['columnas']['filtros'], f'tipo={self.d.tipo_camara.pk}')
+
+    def test_el_modelo_sin_repetir_el_fabricante(self):
+        """Con la columna Fabricante a la vista, el modelo sin él delante, como en las máquinas (en la página y al
+        exportar lo que se ve); sin ella, con él."""
+        fabricante, modelo = self.d.modelo_monitor.fabricante.nombre, self.d.modelo_monitor.nombre
+        self.guarda(f'tipo={self.d.tipo_monitor.pk}', 'fabricante', 'modelo')
+        # (la tabla sola, como la pide htmx: el desplegable Modelo de los filtros lo lleva delante)
+        r = self.abre(self.monitores, HTTP_HX_REQUEST='true')
+        self.assertContains(r, f'>{modelo}</a>')
+        self.assertNotContains(r, f'>{fabricante} {modelo}</a>')
+        filas = list(csv.reader(io.StringIO(self.abre(f'{self.monitores}&exportar=csv').content.decode('utf-8-sig')),
+                                delimiter=';'))
+        self.assertEqual(filas[0], ['Periférico', 'Fabricante', 'Modelo'])
+        self.assertIn([fabricante, modelo], [f[1:] for f in filas[1:]])
+        self.guarda(f'tipo={self.d.tipo_monitor.pk}', 'modelo')
+        self.assertContains(self.abre(self.monitores, HTTP_HX_REQUEST='true'), f'>{fabricante} {modelo}</a>')
 
     def test_lo_que_ves_y_las_pestanas(self):
         from openpyxl import load_workbook
