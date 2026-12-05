@@ -716,10 +716,10 @@ Switch, Router, WAF, Punto de acceso wifi...), con sus columnas por defecto, **E
 por equipo con su nombre, su IP principal, todas sus MACs, el fabricante, el modelo, el nº de serie, la versión exacta
 del firmware («FortiOS 7.4.11»), la ubicación y cuándo se vio por última vez (ver [las columnas de cada
 lista](maquinas.md#las-columnas)). Con «Buscar» y los filtros (el Fabricante, el Modelo, el Sistema operativo /
-firmware) baja solo esos: los FortiGate que no están en una versión, por ejemplo. Si en esa lista has elegido otras
-columnas, **Restablecer** en Columnas vuelve a estas.
+firmware) baja solo esos: los FortiGate en FortiOS 7.4.11, o los que no tienen el firmware puesto («Sin firmware»), por
+ejemplo. Si en esa lista has elegido otras columnas, **Restablecer** en Columnas vuelve a estas.
 
-![El botón Exportar de la lista de una categoría, con una búsqueda](img/exportar.png)
+![El menú Exportar de la lista de switches: con los filtros, todas las columnas, o lo que ves](img/exportar.png)
 
 - **Las columnas y la hoja son las de su plantilla**: se puede retocar y volver a importar.
 - **El CSV va separado por `;` y en UTF-8**, como lo abre Excel en español. El texto que empieza por `=`, `+`, `-` o
