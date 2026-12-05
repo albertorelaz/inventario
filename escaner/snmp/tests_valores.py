@@ -51,8 +51,9 @@ def grabacion_rara():
         f'{L.IF_HIGH_SPEED}.3|2|-5', f'{L.IF_SPEED}.3|4|²',
         # una interfaz con el índice 0: no es una interfaz
         f'{L.IF_NAME}.0|4|fantasma', f'{L.IF_TYPE}.0|2|6',
-        # el bridge: el puerto 2 con su interfaz en texto, el 3 con una negativa (no vale: se queda el número)
-        f'{L.PUERTO_A_IF}.1|2|1', f'{L.PUERTO_A_IF}.2|4|2', f'{L.PUERTO_A_IF}.3|2|-3',
+        # el bridge: el puerto 2 con su interfaz en texto (vale: es un número); las que no son una interfaz, en
+        # LosPuertosDelBridge
+        f'{L.PUERTO_A_IF}.1|2|1', f'{L.PUERTO_A_IF}.2|4|2', f'{L.PUERTO_A_IF}.3|2|3',
         # las VLANs: la 10 con un mapa de bits (sin etiqueta en el 1, con ella en el 3); la 20, con un número donde va
         # el mapa (no dice nada); el PVID del 2 en un texto que no es un número
         f'{L.Q_VLAN_FDB}.0.10|2|10', f'{L.Q_VLAN_FDB}.0.20|4|veinte',
@@ -188,6 +189,54 @@ class UnEquipoQueDaValoresRaros(SimpleTestCase):
         self.assertEqual(self.lectura.avisos, [])
 
 
+def _fdb_bridge(mac, puerto):
+    """Una fila de la tabla de MACs de BRIDGE-MIB (dot1dTpFdbTable): la MAC, en ese puerto del bridge, aprendida."""
+    return [f'{L.FDB_PUERTO}.{mac_indice(mac)}|2|{puerto}', f'{L.FDB_ESTADO}.{mac_indice(mac)}|2|3']
+
+
+class LosPuertosDelBridge(SimpleTestCase):
+    """dot1dBasePortIfIndex da la interfaz de cada puerto del bridge. Un valor que no es una interfaz (-1, un texto)
+    dice que la de ese puerto no se sabe: sus MACs van sin puerto y su VLAN no es la de ninguna interfaz. Nunca se toma
+    el número del puerto del bridge por su interfaz, que sería la de otro (lo que se hace sin esa tabla, o con el 0 de
+    los que dan «no tiene», los VOSS)."""
+
+    def test_un_linux_que_da_menos_uno_en_todos(self):
+        # como un punto de acceso con Linux: el bridge tiene sus puertos 1 a 9 con la interfaz -1, y sus interfaces
+        # 1 a 7 son la de loopback, un túnel, la Ethernet, las dos de wifi y el propio bridge: el puerto 4 del bridge
+        # no es eth0 (la interfaz 4), ni el 5 es wlan0
+        lineas = [f'{L.SYS_NAME}|4|ap-norte', f'{L.SYS_OBJECT}|6|1.3.6.1.4.1.207.1.4.999']
+        for indice, nombre, tipo in ((1, 'lo', 24), (2, 'sit0', 131), (3, 'dl2t0', 1), (4, 'eth0', 6),
+                                     (5, 'wlan0', 71), (6, 'wlan1', 71), (7, 'brtrunk', 209)):
+            lineas += [f'{L.IF_NAME}.{indice}|4|{nombre}', f'{L.IF_TYPE}.{indice}|2|{tipo}']
+        lineas += [f'{L.PUERTO_A_IF}.{p}|2|-1' for p in range(1, 10)]
+        for puerto in range(1, 8):
+            lineas += _fdb_bridge(f'02:ab:00:00:00:0{puerto}', puerto)
+        lectura = lee(FuenteFija(snmprec.valores('\n'.join(lineas))), vecinos=False, arp=False, direcciones=False)
+        self.assertEqual(sorted((m.mac, m.interfaz) for m in lectura.macs),
+                         [(f'02:ab:00:00:00:0{p}', None) for p in range(1, 8)])
+        self.assertEqual(lectura.avisos, [])
+
+    def test_unos_si_y_otros_no(self):
+        # el puerto 1, en su interfaz; el 2 da -2 y el 3 un texto: sin interfaz (ni sus MACs ni su VLAN van a la 2 o
+        # la 3); el 4 da 0 (no tiene) y el 5 no está en la tabla: el número tal cual, si no es la interfaz de otro
+        lineas = [f'{L.SYS_NAME}|4|sw-mezcla', f'{L.SYS_OBJECT}|6|1.3.6.1.4.1.11.2.3.7.11.1']
+        for indice in range(1, 6):
+            lineas += [f'{L.IF_NAME}.{indice}|4|1/{indice}', f'{L.IF_TYPE}.{indice}|2|6']
+        lineas += [f'{L.PUERTO_A_IF}.1|2|1', f'{L.PUERTO_A_IF}.2|2|-2', f'{L.PUERTO_A_IF}.3|4|tres',
+                   f'{L.PUERTO_A_IF}.4|2|0']
+        for puerto in range(1, 6):
+            lineas += _fdb_bridge(f'02:ab:00:00:01:0{puerto}', puerto)
+        # la VLAN 10, sin etiqueta en los puertos 1 a 3 del bridge (y su PVID)
+        lineas += [f'{L.Q_EGRESO}.0.10|4x|{mapa(1, 2, 3).hex()}', f'{L.Q_SIN_ETIQUETA}.0.10|4x|{mapa(1, 2, 3).hex()}']
+        lineas += [f'{L.Q_PVID}.{p}|2|10' for p in (1, 2, 3)]
+        lectura = lee(FuenteFija(snmprec.valores('\n'.join(lineas))), vecinos=False, arp=False, direcciones=False)
+        self.assertEqual(sorted((m.mac, m.interfaz) for m in lectura.macs), [
+            ('02:ab:00:00:01:01', 1), ('02:ab:00:00:01:02', None), ('02:ab:00:00:01:03', None),
+            ('02:ab:00:00:01:04', 4), ('02:ab:00:00:01:05', 5)])
+        self.assertEqual([(i.indice, i.modo, i.vlan_acceso) for i in lectura.puertos()], [
+            (1, 'acceso', 10), (2, '', None), (3, '', None), (4, '', None), (5, '', None)])
+
+
 class UnaParteQueFalla(SimpleTestCase):
     """Si aun así algo que da el equipo hace fallar una parte (lo que no se ha previsto), esa parte sale vacía con un
     aviso y las demás se leen. Los errores del equipo (ErrorSNMP: no responde) siguen siendo de todo el equipo."""
@@ -245,6 +294,22 @@ class LoQueSeGuarda(TestCase):
                                     (True, None), ('1000', None), (None, None)):
             with self.subTest(velocidad=velocidad):
                 self.assertEqual(datos_del_puerto(L.Interfaz(1, velocidad=velocidad))['velocidad'], esperado)
+
+    def test_las_macs_de_un_bridge_sin_interfaces(self):
+        # las MACs de los puertos del bridge sin interfaz (-1), en las MACs vistas sin puerto: no en eth0 ni en wlan0,
+        # las interfaces con el número de esos puertos
+        from conexiones.models import MacVista
+        from conexiones.snmp import aplica_interfaces, aplica_tabla_macs
+        lineas = [f'{L.IF_NAME}.4|4|eth0', f'{L.IF_TYPE}.4|2|6', f'{L.IF_NAME}.5|4|wlan0', f'{L.IF_TYPE}.5|2|71',
+                  f'{L.PUERTO_A_IF}.4|2|-1', f'{L.PUERTO_A_IF}.5|2|-1', *_fdb_bridge('02:ab:00:00:02:04', 4),
+                  *_fdb_bridge('02:ab:00:00:02:05', 5)]
+        lectura = lee(FuenteFija(snmprec.valores('\n'.join(lineas))), vecinos=False, arp=False, direcciones=False)
+        ap = Maquina.objects.create(nombre='ap-norte')
+        aplica_interfaces(ap, lectura.interfaces)
+        aplica_tabla_macs(ap, lectura.macs, interfaces=lectura.interfaces)
+        self.assertEqual(sorted(MacVista.objects.filter(switch=ap).values_list('mac', 'puerto')),
+                         [('02:ab:00:00:02:04', None), ('02:ab:00:00:02:05', None)])
+        self.assertEqual(sorted(ap.puertos_red.values_list('puerto', flat=True)), ['eth0', 'wlan0'])
 
     def test_la_memoria_de_la_maquina(self):
         maquina = Maquina(nombre='srv-ejemplo')

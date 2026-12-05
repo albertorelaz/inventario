@@ -361,10 +361,10 @@ def _numeros(tabla, largo=1):
 
 
 def _puertos_del_bridge(tabla):
-    """{puerto del bridge: ifIndex} de dot1dBasePortIfIndex, con el 0 de los que dicen que no tienen interfaz
-    (Lector.interfaz_del_puerto). Sin los que no dan un número de interfaz que lo sea (un texto, uno negativo)."""
-    return {k[0]: v for k, v in ((k, entero(v, 0, INDICE_MAXIMO)) for k, v in tabla.items())
-            if len(k) == 1 and v is not None}
+    """{puerto del bridge: ifIndex} de dot1dBasePortIfIndex, con el 0 de los que dicen que no tienen interfaz y None en
+    los que dan algo que no es un número de interfaz (un texto, uno negativo, uno enorme): de esos, la interfaz no se
+    sabe, y no se toma su número por ella (Lector.interfaz_del_puerto)."""
+    return {k[0]: entero(v, 0, INDICE_MAXIMO) for k, v in tabla.items() if len(k) == 1}
 
 
 def _por_columna(tabla, columna):
@@ -575,10 +575,13 @@ class Lector:
         agregación de un BOSS, los RouterOS, los Microsens). Pero no si el número cae entre los puertos de la tabla y
         esa interfaz ya es la de otro puerto: es un puerto del bridge que falta en ella, y su interfaz no se sabe (un
         Dell SONiC con el puerto 52 en la interfaz 53 no da el 53). Sin esa tabla, el número tal cual. None si no se
-        sabe."""
+        sabe: también si la tabla da para ese puerto algo que no es una interfaz (-1, un texto: un Linux que hace de
+        bridge da -1 en todos), que no es «no la tiene» ni deja tomar el número por ella."""
         indice = puertos.get(puerto)
         if indice:
             return indice
+        if indice is None and puerto in puertos:
+            return None
         if not puertos:
             return puerto
         if puerto not in self._interfaces:
