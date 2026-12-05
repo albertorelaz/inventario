@@ -204,13 +204,13 @@ class LecturaSNMP(models.Model):
 
     # qué corregir de un «Falta la clave de cifrado del servidor» con el servidor ya con la clave (sin_clave_de_antes):
     # no poner otra (lo cifrado con la de ahora ya no se podría leer), sino esperar a la siguiente lectura
-    CLAVE_YA_PUESTA = ('espera a la siguiente lectura (el servidor ya tiene la clave); si sigue, mira que el contenedor '
-                       'lecturas esté en marcha')
+    CLAVE_YA_PUESTA = ('espera a la siguiente lectura (el servidor ya tiene la clave); si sigue, mira que el '
+                       'contenedor lecturas esté en marcha')
 
     @property
     def sin_clave_de_antes(self):
-        """Si su error es un «Falta la clave de cifrado del servidor» de una lectura hecha sin ella (en el descubrimiento,
-        que no la lleva, o antes de ponerla), con el servidor (el de esta página) ya con la clave."""
+        """Si su error es un «Falta la clave de cifrado del servidor» de una lectura hecha sin ella (en el
+        descubrimiento, que no la lleva, o antes de ponerla), con el servidor (el de esta página) ya con la clave."""
         from descubrimiento import cifrado
         return self.error.startswith(cifrado.FALTA_LA_CLAVE) and not cifrado.problema()
 

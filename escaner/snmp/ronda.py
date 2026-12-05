@@ -157,8 +157,8 @@ CORREGIR_API = {
 # los del certificado, con la comprobación antes de tocar el perfil: se actúa con lo que dice la negrita, y una huella
 # que no es la del cortafuegos puede ser de alguien que se hace pasar por él
 CORREGIR_CERTIFICADO = {
-    api_panos.CERTIFICADO_OTRO: ('compara la huella que presenta con la de su consola y, solo si es la suya, cámbiala o '
-                                 'añádela en el perfil (Editar)'),
+    api_panos.CERTIFICADO_OTRO: ('compara la huella que presenta con la de su consola y, solo si es la suya, '
+                                 'cámbiala o añádela en el perfil (Editar)'),
     api_panos.CERTIFICADO_SIN_COMPROBAR: ('compara la huella que presenta con la de su consola y, solo si es la suya, '
                                           'cópiala en el perfil (Editar)'),
 }
