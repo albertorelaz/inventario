@@ -64,6 +64,7 @@ def fijos_de_la_lista(plantilla, filtros):
     software: JUNTO_CON). Lo que no se encuentra (una fila que ya no está, una opción que no hay) no se fija."""
     from django.apps import apps
 
+    from nucleo.filtros import un_id
     from nucleo.rutas import FILTROS
 
     from .exportar import Valores
@@ -95,7 +96,8 @@ def fijos_de_la_lista(plantilla, filtros):
         if f is None or not f.concrete or f.many_to_many:
             continue
         if f.is_relation:
-            objeto = f.related_model._default_manager.filter(pk=valor).first() if str(valor).isdigit() else None
+            pk = un_id(valor)
+            objeto = f.related_model._default_manager.filter(pk=pk).first() if pk is not None else None
             if objeto is None:
                 continue
             setattr(falso, f.name, objeto)

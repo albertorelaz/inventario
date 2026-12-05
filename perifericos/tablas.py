@@ -63,12 +63,13 @@ class PerifericoTabla(TablaBase):
     @classmethod
     def no_aplican(cls, datos):
         """Con un tipo elegido, las columnas de los campos personalizados de los demás tipos."""
+        from nucleo.filtros import un_id
         from nucleo.peticion import campos_personalizados
-        tipo = datos.get('tipo', '')
-        if not tipo.isdigit():
+        tipo = un_id(datos.get('tipo'))
+        if tipo is None:
             return ()
         return [c.nombre_campo for c in campos_personalizados(Periferico._meta.label)
-                if c.en_lista and c.tipo_periferico_id and c.tipo_periferico_id != int(tipo)]
+                if c.en_lista and c.tipo_periferico_id and c.tipo_periferico_id != tipo]
 
     def render_periferico(self, record):
         return format_html('{}{}', iconos.de(record, 'me-2'), record)
@@ -110,6 +111,7 @@ class PerifericoTabla(TablaBase):
 def tipo_de_la_lista(datos):
     """El tipo de la lista (?tipo=, el pk de uno del catálogo: el de la opción del menú o el del filtro Tipo), o None:
     de los tipos de la petición, sin consultas."""
+    from nucleo.filtros import un_id
     from nucleo.peticion import tipos_de_periferico
-    tipo = str((datos or {}).get('tipo') or '').strip()
-    return next((t for t in tipos_de_periferico() if str(t.pk) == tipo), None) if tipo.isdigit() else None
+    pk = un_id(str((datos or {}).get('tipo') or '').strip())
+    return next((t for t in tipos_de_periferico() if t.pk == pk), None) if pk is not None else None

@@ -11,7 +11,7 @@ from aplicaciones.models import Software
 from descubrimiento.models import PerfilAcceso
 from nucleo.campos import RE_NO_HEX
 from nucleo.fabricantes import condicion_fabricante
-from nucleo.filtros import FiltroBase, SelectQueDepende, oculto, si_no
+from nucleo.filtros import FiltroBase, SelectQueDepende, oculto, si_no, un_id
 from nucleo.models import Proveedor
 from personas.models import Contacto, GrupoContactos
 from red.models import DireccionIP
@@ -75,14 +75,6 @@ def con_mac_del_fabricante(palabra):
 
 # el filtro Estado de la lista de máquinas: vacío, sin las retiradas; «Todas», también ellas
 ESTADOS = (*EstadoMaquina.choices, ('todas', 'Todas'))
-# un id de los desplegables, como mucho de tantas cifras (uno escrito a mano más largo no es de ninguno)
-MAX_CIFRAS_ID = 9
-
-
-def id_elegido(datos, nombre):
-    """El id elegido en un desplegable (uno de la dirección: el «Relacionado» de una ficha), o None."""
-    valor = str(datos.get(nombre) or '')
-    return int(valor) if valor.isdigit() and len(valor) <= MAX_CIFRAS_ID else None
 
 
 class MaquinaFiltro(FiltroBase):
@@ -184,12 +176,12 @@ class MaquinaFiltro(FiltroBase):
         modelo.widget = SelectQueDepende('fabricante', de=lambda m: [m.fabricante_id], todas=True)
         modelo.queryset = (Modelo.objects.select_related('fabricante')
                            .filter(Q(Exists(Maquina.objects.filter(modelo=OuterRef('pk'))))
-                                   | Q(pk=id_elegido(self.data, 'modelo') or 0)))
+                                   | Q(pk=un_id(self.data.get('modelo')) or 0)))
         sistema = self.filters['sistema_operativo'].field
         sistema.widget = SelectQueDepende('fabricante', de=lambda so: so.fabricantes or (), todas=True)
         sistema.queryset = (SistemaOperativo.objects
                             .filter(Q(Exists(Maquina.objects.filter(sistema_operativo=OuterRef('pk'))))
-                                    | Q(pk=id_elegido(self.data, 'sistema_operativo') or 0))
+                                    | Q(pk=un_id(self.data.get('sistema_operativo')) or 0))
                             .annotate(fabricantes=ArrayAgg('maquinas__modelo__fabricante', distinct=True,
                                                            filter=Q(maquinas__modelo__isnull=False)))
                             .order_by('nombre', 'version'))

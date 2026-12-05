@@ -42,6 +42,16 @@ SIN_NINGUNO = ajustes_de_filtros.NULL_CHOICE_VALUE
 # Un LIMIT que no corta nada (nunca habrá tantas filas) en la subconsulta de las filas apuntadas (SOLO_APUNTADAS): así
 # PostgreSQL no la deshace y saca primero esas pocas, y solo mira el texto de ellas, no el de toda su tabla.
 SIN_TOPE = 10 ** 9
+# un id escrito en la dirección, como mucho de tantas cifras (uno escrito a mano más largo no es de ninguno)
+MAX_CIFRAS_ID = 9
+
+
+def un_id(valor):
+    """El id que dice `valor` (un parámetro de la dirección: ?modelo=12, el «Relacionado» de una ficha), o None si no
+    es uno: solo cifras del 0 al 9, como mucho MAX_CIFRAS_ID. str.isdigit() da por cifras también «²» o «①», que int()
+    no lee: una dirección así no es de ningún objeto (y no un error 500)."""
+    valor = '' if valor is None else str(valor)
+    return int(valor) if valor.isascii() and valor.isdigit() and len(valor) <= MAX_CIFRAS_ID else None
 
 
 def junto(texto):
@@ -378,9 +388,9 @@ class FiltroBase(df.FilterSet):
             valor = self.data.get(nombre)
             if not valor or nombre in self.fijos:
                 continue
-            modelo = self.OCULTOS.get(nombre)
-            obj = (modelo.objects.select_related(*getattr(modelo, 'LEE_TEXTO_COMPLETO', ())).filter(pk=valor).first()
-                   if modelo and str(valor).isdigit() else None)
+            modelo, pk = self.OCULTOS.get(nombre), un_id(valor)
+            obj = (modelo.objects.select_related(*getattr(modelo, 'LEE_TEXTO_COMPLETO', ())).filter(pk=pk).first()
+                   if modelo and pk is not None else None)
             resto = self.data.copy()
             for quitar in (nombre, 'page', *self.fijos):
                 resto.pop(quitar, None)

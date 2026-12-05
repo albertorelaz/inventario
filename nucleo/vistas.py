@@ -100,10 +100,11 @@ class Lista(Comun, SingleTableMixin, FilterView):
 
     def clave_menu(self):
         # una lista filtrada por algo que tiene su sitio en el menú (las IPs de un segmento) marca ese sitio
+        from .filtros import un_id
         for filtro, modelo in getattr(self.filterset_class, 'MENU_DE', {}).items():
-            valor = self.request.GET.get(filtro, '')
-            if valor.isdigit():
-                return modelo(pk=int(valor)).clave_menu()
+            pk = un_id(self.request.GET.get(filtro))
+            if pk is not None:
+                return modelo(pk=pk).clave_menu()
         return super().clave_menu()
 
     def get_context_data(self, **kwargs):
