@@ -1,2 +1,5 @@
 # Falsos positivos de gitleaks ya revisados (docs/contribuir.md): una huella por línea, tal como la da gitleaks,
-# commit:fichero:regla:línea. Hoy no hay ninguno.
+# commit:fichero:regla:línea.
+# Los valores por defecto del bastionado: «RANGOS_API="" PUERTOS_API=443» son nombres de variables, no una clave
+# (la línea ya lleva gitleaks:allow; esta huella es la del commit que la trajo, que sigue en la historia).
+242db51bca4889a57556f9b8463a8b7123cca970:docker/servidor/bastionado/comun.sh:generic-api-key:77
