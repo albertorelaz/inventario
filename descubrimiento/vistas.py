@@ -80,15 +80,13 @@ class PerfilAccesoFicha(ConAvisoDeClave, vistas.Ficha):
                                  and ctx['n_equipos_del_perfil'] > n_huellas)
         ctx['equipos_en_la_ficha'] = EQUIPOS_EN_LA_FICHA
         # «Falta la clave de cifrado del servidor» de una lectura hecha sin ella (hasta que la lectura periódica pasó
-        # del descubrimiento, que no la lleva, al contenedor lecturas), con el servidor ya con la clave: se dice que es
-        # de antes y cuándo llega la siguiente, que pone lo que haya de verdad
-        if not ctx['sin_clave']:
-            for m in ctx['equipos_del_perfil'] or []:
-                lectura = getattr(m, 'lectura_snmp', None)
-                m.sin_clave_de_antes = bool(lectura and lectura.error.startswith(cifrado.FALTA_LA_CLAVE))
-            if any(m.sin_clave_de_antes for m in ctx['equipos_del_perfil'] or []):
-                from escaner import parametros
-                ctx['minutos_snmp'] = parametros.minutos_snmp()
+        # del descubrimiento, que no la lleva, al contenedor lecturas), con el servidor ya con la clave
+        # (LecturaSNMP.sin_clave_de_antes): se dice que es de antes y cuándo llega la siguiente, que pone lo que haya
+        # de verdad (y, en qué corregir, que se espere a ella: no que se ponga la clave)
+        if any(getattr(m, 'lectura_snmp', None) and m.lectura_snmp.sin_clave_de_antes
+               for m in ctx['equipos_del_perfil'] or []):
+            from escaner import parametros
+            ctx['minutos_snmp'] = parametros.minutos_snmp()
         return ctx
 
 

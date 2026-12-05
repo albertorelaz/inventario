@@ -167,6 +167,31 @@ class LasPaginas(ConsultasFijas):
         self.assertContains(r, 'Qué corregir: <b>revisa la clave de cifrado del perfil</b>.', html=False)
         self.assertContains(r, 'No responde: ¿la IP')
 
+    def test_sin_la_clave_del_servidor_con_el_servidor_ya_con_ella(self):
+        """Un «Falta la clave de cifrado del servidor» de una lectura sin ella, con el servidor (la web) ya con la
+        clave: qué corregir es esperar a la siguiente lectura, no poner la clave (otra dejaría sin leer lo cifrado con
+        la de ahora), en todas partes; en la ficha del perfil, junto a que el error es de antes. Sin la clave en el
+        servidor, ponerla."""
+        from descubrimiento import cifrado
+        with override_settings(INVENTARIO_CLAVE_CIFRADO=''):
+            sin_clave = cifrado.problema()
+        LecturaSNMP.objects.filter(pk=self.aviso.pk).update(error=sin_clave, corregir=ronda.CLAVE_DEL_SERVIDOR)
+        paginas = [reverse('escaner:lecturas_snmp'), self.sw.get_absolute_url(), self.d.perfil.get_absolute_url()]
+        exportar = reverse('escaner:lecturas_snmp_exportar') + '?formato=csv&aviso=1'
+        for clave, corregir, otro in ((CLAVE, LecturaSNMP.CLAVE_YA_PUESTA, ronda.CLAVE_DEL_SERVIDOR),
+                                      ('', ronda.CLAVE_DEL_SERVIDOR, LecturaSNMP.CLAVE_YA_PUESTA)):
+            with override_settings(INVENTARIO_CLAVE_CIFRADO=clave):
+                for url in paginas:
+                    with self.subTest(clave=bool(clave), url=url):
+                        r = self.abre(url)
+                        self.assertContains(r, f'Qué corregir: <b>{corregir}</b>.', count=1, html=False)
+                        self.assertNotContains(r, otro)
+                        if url == self.d.perfil.get_absolute_url():
+                            self.assertContains(r, 'El servidor ya tiene la clave: este error es de una lectura sin '
+                                                   'ella', count=1 if clave else 0)
+                filas = list(csv.reader(io.StringIO(self.abre(exportar).content.decode('utf-8-sig')), delimiter=';'))
+                self.assertEqual([f[6] for f in filas[1:]], [corregir])
+
     def test_las_consultas_no_crecen(self):
         categoria = CategoriaMaquina.objects.get(nombre='Switch')
 

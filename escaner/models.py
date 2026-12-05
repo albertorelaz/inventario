@@ -202,6 +202,26 @@ class LecturaSNMP(models.Model):
     def texto_estado(self):
         return self.ESTADOS[self.estado]
 
+    # qué corregir de un «Falta la clave de cifrado del servidor» con el servidor ya con la clave (sin_clave_de_antes):
+    # no poner otra (lo cifrado con la de ahora ya no se podría leer), sino esperar a la siguiente lectura
+    CLAVE_YA_PUESTA = ('espera a la siguiente lectura (el servidor ya tiene la clave); si sigue, mira que el contenedor '
+                       'lecturas esté en marcha')
+
+    @property
+    def sin_clave_de_antes(self):
+        """Si su error es un «Falta la clave de cifrado del servidor» de una lectura hecha sin ella (en el descubrimiento,
+        que no la lleva, o antes de ponerla), con el servidor (el de esta página) ya con la clave."""
+        from descubrimiento import cifrado
+        return self.error.startswith(cifrado.FALTA_LA_CLAVE) and not cifrado.problema()
+
+    @property
+    def que_corregir(self):
+        """Lo que hay que corregir en un aviso de configuración (corregir, de cuando se leyó), dicho como es ahora: de
+        una lectura sin la clave del servidor, con el servidor ya con ella, esperar a la siguiente (CLAVE_YA_PUESTA)."""
+        if not self.configuracion:
+            return ''
+        return self.CLAVE_YA_PUESTA if self.sin_clave_de_antes else self.corregir
+
     # por qué no ha cambiado la puerta de enlace de un segmento por este equipo (red/snmp.Resultado.por_maquina): en
     # corto, para la fila de Lecturas SNMP, y entero, para la ficha y lo exportado
     POR_QUE_SIN_CAMBIAR = {

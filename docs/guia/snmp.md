@@ -476,9 +476,10 @@ arranca `lecturas`), la siguiente lectura pone el resultado de verdad.
 **La página Lecturas SNMP** (desde **Escáner y avisos**, abajo a la derecha, o desde la ficha de un perfil de acceso,
 que enseña los equipos que se leen con él, cada uno con lo que dijo su última lectura: «leído hace…» o su error, con
 de cuándo es esa lectura y la última buena; un «Falta la clave de cifrado del servidor» de una lectura sin la clave,
-con el servidor ya con ella, dice que es de antes y que la siguiente dirá cómo va). La ven quienes ven los perfiles de acceso (los dos grupos). Por cada
-equipo: su perfil, la última lectura, la última buena, su estado, lo que tardó y cuánto se leyó (puertos, MACs,
-vecinos, entradas ARP y programas del catálogo) en la última buena. El estado es uno de tres:
+con el servidor ya con ella, dice que es de antes y que la siguiente dirá cómo va, y en qué corregir, que se espere a
+ella). La ven quienes ven los perfiles de acceso (los dos grupos). Por cada equipo: su perfil, la última lectura, la
+última buena, su estado, lo que tardó y cuánto se leyó (puertos, MACs, vecinos, entradas ARP y programas del catálogo)
+en la última buena. El estado es uno de tres:
 
 - **Bien**: la última lectura fue bien.
 - **Error** (en rojo): no responde, no acaba a tiempo, no se llega... Puede arreglarse solo en la ronda siguiente.
@@ -553,8 +554,9 @@ configuración, con qué corregir):
   mandado nada al equipo. Pon la clave en el `.env` (y `actualizar.sh`, que vuelve a crear los contenedores con ella)
   o vuelve a escribir las claves del perfil (ver [Perfiles de acceso](#perfiles-de-acceso)). Si la web ya tiene la
   clave (la lista de perfiles no avisa) y aún sale este error, es de una lectura de antes: la ficha del perfil y
-  Lecturas SNMP dicen de cuándo es, y la siguiente lectura lo cambia. Si sigue, mira que el contenedor `lecturas`
-  esté en marcha (`sudo docker compose ps lecturas`).
+  Lecturas SNMP dicen de cuándo es, y la siguiente lectura lo cambia. Entonces «Qué corregir» ya no dice que pongas la
+  clave, sino que esperes a la siguiente lectura: **no pongas otra**, que lo cifrado con la de ahora dejaría de poderse
+  leer. Si sigue, mira que el contenedor `lecturas` esté en marcha (`sudo docker compose ps lecturas`).
 - **El perfil no vale para leer**: le falta la comunidad, el usuario o una clave. Corrígelo en el perfil.
 - **No responde** y los demás de [Si falla](#si-falla): los mismos que en `manage.py snmp`. Pruébalo con **Probar** en
   el perfil o con `manage.py snmp`.
