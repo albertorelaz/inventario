@@ -94,7 +94,8 @@ class ConElCodigoDeAntes(ConEquipos):
         # como la guarda Model.save() del código de antes: un INSERT con sus campos, sin los nuevos
         LecturaSNMP.objects._insert([LecturaSNMP(maquina=self.core, ultima=self.ahora)], fields=campos)
         lec = LecturaSNMP.objects.get(maquina=self.core)
-        self.assertEqual((lec.configuracion, lec.corregir, lec.puertas_sin_cambiar, lec.estado), (False, '', [], 'bien'))
+        self.assertEqual((lec.configuracion, lec.corregir, lec.puertas_sin_cambiar, lec.estado),
+                         (False, '', [], 'bien'))
 
 
 class ElCortafuegos(ConCortafuegos):
