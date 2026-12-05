@@ -18,7 +18,7 @@ from maquinas.models import CategoriaMaquina, Maquina
 from nucleo.historial import eventos
 
 from .models import VRF, DireccionIP, Segmento
-from .snmp import direcciones_conocidas, puertas_de_enlace
+from .snmp import PUEDE_SER_SU_ROUTER, SIN_SUS_DIRECCIONES, direcciones_conocidas, puertas_de_enlace
 
 
 def red(texto, **datos):
@@ -148,6 +148,19 @@ class PuertasDeEnlace(TestCase):
         self.assertIn('No se cambia la puerta de enlace de 10.0.10.0/24 y 10.0.20.0/24: no se han podido leer '
                       '«rt-sede-2» y «rt-sede-3», que pueden ser su router.', r.texto())
         self.assertIn('No se cambia la puerta de enlace de 10.0.30.0/24: no se ha podido leer «rt-sede-3»', r.texto())
+        # lo de cada uno, para su LecturaSNMP: el segmento, lo leído que no se ha puesto, lo que tiene y quién más lo
+        # ha frenado; el leído no frena nada
+        por_maquina = r.por_maquina()
+        self.assertEqual(por_maquina[self.rt2.pk], [
+            {'segmento': s10.pk, 'red': '10.0.10.0/24', 'leida': '10.0.10.1', 'vlan': 10,
+             'tiene': 'sin puerta de enlace, sin VLAN', 'porque': PUEDE_SER_SU_ROUTER, 'con': ['«rt-sede-3»']},
+            {'segmento': s20.pk, 'red': '10.0.20.0/24', 'leida': '10.0.20.1', 'vlan': 20,
+             'tiene': 'sin puerta de enlace, sin VLAN', 'porque': PUEDE_SER_SU_ROUTER, 'con': ['«rt-sede-3»']}])
+        self.assertEqual([(p['red'], p['leida'], p['tiene'], p['con']) for p in por_maquina[rt3.pk]], [
+            ('10.0.10.0/24', '10.0.10.1', 'sin puerta de enlace, sin VLAN', ['«rt-sede-2»']),
+            ('10.0.20.0/24', '10.0.20.1', 'sin puerta de enlace, sin VLAN', ['«rt-sede-2»']),
+            ('10.0.30.0/24', '10.0.30.254', '198.51.100.30, sin VLAN', [])])
+        self.assertNotIn(self.rt1.pk, por_maquina)
 
     def test_uno_sin_leer_y_sin_ninguna_direccion_no_frena_nada(self):
         """De rt-sede-2 no se sabe ninguna dirección (ni en el inventario ni de una lectura buena: solo una IPv6 y una
@@ -200,6 +213,11 @@ class PuertasDeEnlace(TestCase):
             'bien una vez, o pasen 7 días desde esa lectura, no se cambia por otra ninguna puerta de enlace ya puesta; '
             'las vacías sí se ponen.',
             'Puerta de enlace o VLAN leída en 1 segmento.'])
+        # para su LecturaSNMP, cada segmento con su porqué
+        self.assertEqual([(p['red'], p['leida'], p['vlan'], p['tiene'], p['porque'])
+                          for p in r.por_maquina()[self.rt2.pk]], [
+            ('10.99.0.0/24', '10.99.0.2', None, 'sin puerta de enlace, sin VLAN', PUEDE_SER_SU_ROUTER),
+            ('10.99.10.0/24', '10.99.10.2', None, '10.99.10.1, sin VLAN', SIN_SUS_DIRECCIONES)])
 
     def test_pasado_el_plazo_solo_sus_ips_del_inventario(self):
         """Con su última lectura buena de hace más de una semana (o ninguna), rt-sede-2 frena solo el segmento de su IP

@@ -42,7 +42,10 @@ AYUDA_CONFLICTOS = {'clave': 'conflictos', 'titulo': 'Conflictos de IP', 'planti
 AYUDA_CAMBIOS = {'clave': 'cambios', 'titulo': 'Cambios del escáner', 'plantilla': 'escaner/inc/leyenda_cambios.html'}
 LECTURAS_EN_LA_PAGINA = 1000
 LECTURAS = ['Equipo', 'Perfil de acceso', 'Última lectura', 'Última buena', 'Estado', 'Error', 'Qué corregir',
-            'Segundos', 'Puertos', 'MACs', 'Vecinos', 'ARP', 'Software', 'Cómo']
+            'Segundos', 'Puertos', 'MACs', 'Vecinos', 'ARP', 'Software', 'Cómo', 'Direcciones',
+            'Puerta de enlace sin cambiar']
+# cuántas direcciones propias de cada equipo enseña su fila de Lecturas SNMP (todas, en su ficha)
+DIRECCIONES_EN_LA_FILA = 3
 # los filtros de Lecturas SNMP por su estado (?error=1 y ?aviso=1): los errores (de la red, del equipo) y los avisos de
 # configuración, aparte (los que hay que corregir)
 CON_ERROR = Q(configuracion=False) & ~Q(error='')
@@ -174,7 +177,9 @@ def lecturas_snmp(request):
     cuantas = LecturaSNMP.objects.filter(**({'perfil_id': perfil} if perfil.isdigit() else {})).aggregate(
         errores=Count('pk', filter=CON_ERROR), avisos=Count('pk', filter=CON_AVISO))
     return render(request, 'escaner/lecturas_snmp.html', {
-        'titulo': 'Lecturas SNMP', 'menu_clave': 'escaner.escaner', 'lecturas': list(qs[:LECTURAS_EN_LA_PAGINA]),
+        'titulo': 'Lecturas SNMP', 'menu_clave': 'escaner.escaner',
+        # con sus primeras direcciones, cada una con su segmento (una consulta para todas)
+        'lecturas': LecturaSNMP.pon_segmentos(qs[:LECTURAS_EN_LA_PAGINA], tope=DIRECCIONES_EN_LA_FILA),
         'n': n, 'cortada': n > LECTURAS_EN_LA_PAGINA, 'tope': LECTURAS_EN_LA_PAGINA,
         'con_error': con_error, 'con_aviso': con_aviso,
         'n_con_error': cuantas['errores'], 'n_con_aviso': cuantas['avisos'],
@@ -189,7 +194,7 @@ def lecturas_snmp(request):
 def lecturas_snmp_exportar(request):
     filas = ([str(lec.maquina), str(lec.perfil or ''), lec.ultima, lec.ultima_buena, lec.texto_estado(), lec.error,
               lec.corregir if lec.configuracion else '', lec.segundos, lec.puertos, lec.macs, lec.vecinos, lec.arp,
-              lec.software, lec.get_metodo_display()]
+              lec.software, lec.get_metodo_display(), ', '.join(lec.lista_direcciones()), lec.texto_sin_cambiar()]
              for lec in _lecturas(request).iterator())
     return descargas.descarga('lecturas SNMP', LECTURAS, filas, request.GET.get('formato', 'xlsx'))
 

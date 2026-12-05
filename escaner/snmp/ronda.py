@@ -32,8 +32,9 @@ y guarda lo leído.
   segmentos con las direcciones de todos los equipos leídos, también de los que no se ha podido guardar lo leído
   (red/snmp.puertas_de_enlace: con un equipo suelto no se sabría si hay otro router en el mismo segmento; por lo mismo,
   un equipo de red que no se ha podido leer deja sin cambiar los segmentos de los que puede ser el router, por sus IPs
-  del inventario y las direcciones de su última lectura buena), y se borran las LecturaSNMP de las máquinas que ya no
-  se leen: la página «Lecturas SNMP» no enseña estados viejos.
+  del inventario y las direcciones de su última lectura buena; lo que no se ha cambiado por cada uno se guarda en su
+  LecturaSNMP, puertas_sin_cambiar, y lo de la ronda anterior se quita), y se borran las LecturaSNMP de las máquinas
+  que ya no se leen: la página «Lecturas SNMP» no enseña estados viejos.
 - Al final de cada ronda (también la de un equipo suelto), el Visto por última vez de las máquinas y su paso entre
   Activa y Apagada (escaner/vivas.al_dia).
 - simular: lee y no guarda nada. De cada equipo leído dice lo que cambiaría en su máquina (sistema operativo, modelo,
@@ -283,6 +284,17 @@ class Ronda:
             datos.update(ultima_buena=ahora, direcciones=direcciones_propias(equipo.lectura), **equipo.numeros())
         LecturaSNMP.objects.update_or_create(maquina=equipo.maquina, defaults=datos)
 
+    def _guarda_sin_cambiar(self, maquinas):
+        """Tras una ronda entera, deja en la LecturaSNMP de cada equipo de red sin leer los segmentos cuya puerta de
+        enlace no ha cambiado por él (red/snmp.Resultado.por_maquina), para la página Lecturas SNMP y su ficha; a los
+        demás, se les quita lo de la ronda anterior. Una consulta por cada uno que frena y una para el resto."""
+        from ..models import LecturaSNMP
+        por_maquina = self.puertas.por_maquina()
+        (LecturaSNMP.objects.filter(maquina__in=[m.pk for m in maquinas]).exclude(maquina__in=list(por_maquina))
+         .exclude(puertas_sin_cambiar=[]).update(puertas_sin_cambiar=[]))
+        for pk, segmentos in por_maquina.items():
+            LecturaSNMP.objects.filter(maquina_id=pk).update(puertas_sin_cambiar=segmentos)
+
     def _simula(self, equipo):
         """Simulando: lo que cambiaría en su máquina y lo que se daría de alta en los catálogos (equipo.prevision)."""
         if equipo.error or equipo.lectura is None:
@@ -322,6 +334,7 @@ class Ronda:
             self.puertas = puertas_de_enlace(
                 [(e.maquina, e.lectura) for e in equipos if e.lectura is not None], ahora,
                 sin_leer=[e.maquina for e in equipos if e.de_red and e.error and e.lectura is None])
+            self._guarda_sin_cambiar(maquinas)
             LecturaSNMP.objects.exclude(maquina__in=[m.pk for m in maquinas]).delete()
         # con las lecturas buenas ya guardadas: Visto por última vez y Apagada automática de las máquinas
         from ..vivas import al_dia

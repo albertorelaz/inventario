@@ -237,6 +237,9 @@ class MaquinaFicha(Ficha):
         if self.request.user.has_perm('descubrimiento.view_perfilacceso'):
             from escaner.models import LecturaSNMP
             ctx['lectura_periodica'] = LecturaSNMP.objects.select_related('perfil').filter(maquina=m).first()
+            if ctx['lectura_periodica']:
+                # sus direcciones, cada una con su segmento, y lo que no ha cambiado por ella (una consulta)
+                LecturaSNMP.pon_segmentos([ctx['lectura_periodica']])
         # «Visto por última vez», el de la lista: el campo o la última respuesta de sus IPs (models.visto); el fin de
         # garantía, con su aviso (Maquina.html_fin_garantia) y el botón «Comprobar garantía»
         garantia = m.url_de_garantia()

@@ -14,6 +14,7 @@ Tablas del escáner de IPs:
 Las IPs van como texto (inet) y no como referencia: el histórico se conserva aunque se borre la IP.
 """
 from django.db import models
+from django.urls import reverse
 from django.utils import timezone
 
 from nucleo.campos import CidrField, MacField
@@ -171,6 +172,11 @@ class LecturaSNMP(models.Model):
     # (red/snmp.puertas_de_enlace)
     direcciones = models.JSONField('direcciones propias', default=list, blank=True,
                                    help_text='Las del equipo en la última lectura buena, con su prefijo.')
+    # lo que la última ronda entera no ha cambiado por este equipo (sin leer, puede ser su router):
+    # red/snmp.Resultado.por_maquina, un dict por segmento
+    puertas_sin_cambiar = models.JSONField(
+        'puertas de enlace sin cambiar', default=list, blank=True,
+        help_text='Los segmentos cuya puerta de enlace no ha cambiado la última ronda entera por este equipo.')
 
     NO_SE_IMPORTA = True        # la rellena la lectura SNMP: no va en el Excel de todo el inventario
 
@@ -195,3 +201,63 @@ class LecturaSNMP(models.Model):
 
     def texto_estado(self):
         return self.ESTADOS[self.estado]
+
+    # por qué no ha cambiado la puerta de enlace de un segmento por este equipo (red/snmp.Resultado.por_maquina): en
+    # corto, para la fila de Lecturas SNMP, y entero, para la ficha y lo exportado
+    POR_QUE_SIN_CAMBIAR = {
+        'puede_ser_su_router': (
+            'no se ha podido leer y puede ser su router',
+            'no se ha podido leer este equipo y puede ser su router (una de sus direcciones, del inventario o de su '
+            'última lectura buena, está en el segmento o es su puerta de enlace): con HSRP o VRRP, el otro router '
+            'parecería el único'),
+        'sin_sus_direcciones': (
+            'no se ha podido leer y aún no se saben sus direcciones',
+            'no se ha podido leer este equipo y aún no se saben sus direcciones (su última lectura buena no las '
+            'guardó): hasta que se lea bien una vez, o pasen {dias} días desde esa lectura, no se cambia por otra '
+            'ninguna puerta de enlace ya puesta'),
+    }
+
+    @staticmethod
+    def pon_segmentos(lecturas, tope=None):
+        """Deja en cada lectura sus direcciones con su segmento (con_segmento: [(dirección, Segmento o None)]; con
+        tope, solo las primeras, y cuántas más hay en mas_direcciones), para la página Lecturas SNMP y la ficha de la
+        máquina: una consulta para todas (ninguna si no hay direcciones)."""
+        from red.snmp import segmentos_de
+        lecturas = list(lecturas)
+        todas = {lec.pk: lec.lista_direcciones() for lec in lecturas}
+        en_la_pagina = {pk: lista[:tope] if tope else lista for pk, lista in todas.items()}
+        textos = {t for lista in en_la_pagina.values() for t in lista}
+        segmentos = segmentos_de(textos) if textos else {}
+        for lec in lecturas:
+            lec.con_segmento = [(t, segmentos.get(t)) for t in en_la_pagina[lec.pk]]
+            lec.mas_direcciones = len(todas[lec.pk]) - len(en_la_pagina[lec.pk])
+        return lecturas
+
+    def lista_direcciones(self):
+        return [str(t) for t in self.direcciones] if isinstance(self.direcciones, list) else []
+
+    def sin_cambiar(self):
+        """Los segmentos cuya puerta de enlace no ha cambiado la última ronda entera por este equipo
+        (puertas_sin_cambiar), agrupados por el porqué: [{corto, largo (el porqué), segmentos: [{url, red, leida (la
+        puerta de enlace y la VLAN leídas que no se han puesto), tiene (con lo que se queda), con (las otras máquinas
+        que también lo han frenado)}]}]."""
+        from red.snmp import PLAZO_SIN_DIRECCIONES
+        grupos = {}
+        for p in self.puertas_sin_cambiar if isinstance(self.puertas_sin_cambiar, list) else ():
+            if not isinstance(p, dict):
+                continue
+            leida = str(p.get('leida') or '')
+            if leida and p.get('vlan'):
+                leida = f'{leida}, VLAN {p["vlan"]}'
+            segmento = p.get('segmento')
+            url = reverse('red:segmento', args=[segmento]) if isinstance(segmento, int) else ''
+            corto, largo = self.POR_QUE_SIN_CAMBIAR.get(p.get('porque'), ('no se ha podido leer',) * 2)
+            largo = largo.format(dias=PLAZO_SIN_DIRECCIONES.days)
+            grupo = grupos.setdefault(largo, {'corto': corto, 'largo': largo, 'segmentos': []})
+            grupo['segmentos'].append({'url': url, 'red': str(p.get('red') or ''), 'leida': leida,
+                                       'tiene': str(p.get('tiene') or ''), 'con': ', '.join(p.get('con') or ())})
+        return list(grupos.values())
+
+    def texto_sin_cambiar(self):
+        """sin_cambiar() en una línea, para exportar."""
+        return ' '.join(f'{", ".join(s["red"] for s in g["segmentos"])}: {g["largo"]}.' for g in self.sin_cambiar())

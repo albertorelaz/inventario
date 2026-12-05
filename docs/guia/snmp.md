@@ -468,16 +468,30 @@ vecinos, entradas ARP y programas del catálogo) en la última buena. El estado 
   huella del certificado no es la del perfil»...), con el error debajo. Están todos abajo, en «Qué hacer con cada
   error».
 
+La columna **Direcciones** da las del propio equipo en su última lectura buena (las que mira la ronda para la
+[puerta de enlace de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)), en corto: las tres primeras, cada
+una con un enlace a su segmento (el más pequeño de la tabla global en el que cae; el equipo no dice de qué VRF es
+cada una), y «y N más», que lleva a la ficha de la máquina, con todas. Una que no cae en ningún segmento sale sin
+enlace. Si en la última ronda entera **no se ha cambiado la puerta de enlace de algún segmento por ese equipo** (no se
+ha podido leer y puede ser su router), debajo, en naranja: «Puerta de enlace sin cambiar por él en 10.0.10.0/24: no
+se ha podido leer y puede ser su router.», cada segmento con un enlace (y, al pasar por encima, lo leído que no se ha
+puesto y con lo que se queda).
+
 Los filtros **Con error** y **Aviso de configuración** dejan solo los de cada uno (con cuántos hay), y **Exportar**
-descarga lo que se ve en Excel o CSV, con las columnas Estado, Error y Qué corregir. Es una tabla interna: no se
-importa ni va en el Excel de todo el inventario, y al sobrescribir el inventario se vacía con las máquinas. Al
-actualizar, un error de la configuración que ya estaba sale como error hasta la ronda siguiente, que lo pone como
-aviso.
+descarga lo que se ve en Excel o CSV, con las columnas Estado, Error, Qué corregir, Direcciones (todas) y Puerta de
+enlace sin cambiar (los segmentos y el porqué). Es una tabla interna: no se importa ni va en el Excel de todo el
+inventario, y al sobrescribir el inventario se vacía con las máquinas. Al actualizar, un error de la configuración
+que ya estaba sale como error hasta la ronda siguiente, que lo pone como aviso; las puertas de enlace sin cambiar
+salen desde la primera ronda entera.
 
 **En la ficha de cada máquina** que se lee, la tarjeta **Lectura periódica** dice lo mismo de ella: por SNMP o por la
 API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)), cuándo se leyó, con qué perfil, su error si lo
-hubo (con la última buena; si es un aviso de configuración, como tal y con qué corregir) y cuánto se leyó en la última
-buena. La ven quienes ven los perfiles de acceso. En la ficha del perfil, cada equipo dice lo mismo.
+hubo (con la última buena; si es un aviso de configuración, como tal y con qué corregir), cuánto se leyó en la última
+buena y **todas sus direcciones**, cada una con un enlace a su segmento. Si en la última ronda entera no se ha
+cambiado por ella la puerta de enlace de algún segmento, lo dice entero: cada segmento con lo leído que no se ha
+puesto y con lo que se queda («10.0.10.0/24: leída 10.0.10.2, VLAN 10; se queda como está (10.0.10.254, VLAN 10);
+también por «rt-sede-3».») y el porqué. La ven quienes ven los perfiles de acceso. En la ficha del perfil, cada equipo
+dice su estado.
 
 **A mano**, en el servidor, en `/srv/inventario`, desde el contenedor `lecturas` (o desde el de la web: los dos
 llevan la clave de cifrado; el del descubrimiento, no):
@@ -545,7 +559,9 @@ IPv4 y que no agrupa a otros, las candidatas son las direcciones que caen dentro
   buena** (cada lectura buena las guarda) o tienen una de ellas de **puerta de enlace**. Los demás segmentos se ponen
   como siempre. La orden dice al final cuáles no se han cambiado y por qué equipo («No se cambia la puerta de enlace
   de 10.0.10.0/24 y 10.0.20.0/24: no se ha podido leer «rt-sede-2», que puede ser su router.»); solo los segmentos en
-  los que algo cambiaría, no los que ya están como lo leído.
+  los que algo cambiaría, no los que ya están como lo leído. Lo mismo queda en ese equipo, en **Lecturas SNMP** y en
+  la tarjeta **Lectura periódica** de su ficha (cada segmento, con lo leído que no se ha puesto y por qué), hasta la
+  siguiente ronda entera en la que ya no frene ninguno: un `--equipo` suelto no lo cambia.
 - **Al actualizar**, las lecturas que ya había no tienen guardadas sus direcciones (se guardan desde entonces, en
   cada lectura buena). De un equipo sin leer cuya última lectura buena es de hace **menos de 7 días** y no las
   guardó, no se sabe en qué otros segmentos está: además de los de sus IPs del inventario, esa ronda no se cambia por

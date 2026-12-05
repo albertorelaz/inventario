@@ -31,6 +31,7 @@
           <th>Equipo</th><th>Perfil de acceso</th><th>Cómo</th><th>Última lectura</th><th>Última buena</th><th>Estado</th>
           <th class="text-end">Segundos</th><th class="text-end">Puertos</th><th class="text-end">MACs</th>
           <th class="text-end">Vecinos</th><th class="text-end">ARP</th><th class="text-end">Software</th>
+          <th>Direcciones</th>
         </tr>
       </thead>
       <tbody>
@@ -48,14 +49,15 @@
             <td class="text-end">{{ l.vecinos }}</td>
             <td class="text-end">{{ l.arp }}</td>
             <td class="text-end">{{ l.software }}</td>
+            <td class="small">{% include 'escaner/inc/direcciones_lectura.html' %}{% if not l.con_segmento %}<span class="text-secondary">—</span>{% endif %}{% include 'escaner/inc/sin_cambiar.html' with grupos=l.sin_cambiar entero=False %}</td>
           </tr>
         {% empty %}
-          <tr><td colspan="12" class="text-secondary">{% if con_error %}Ningún equipo da error.{% elif con_aviso %}Ningún equipo tiene un aviso de configuración.{% else %}Todavía no se ha leído ningún equipo. Se leen los que tienen un perfil de acceso de SNMP o de la API de un cortafuegos, sin «Excluir del descubrimiento» y no retirados.{% endif %}</td></tr>
+          <tr><td colspan="13" class="text-secondary">{% if con_error %}Ningún equipo da error.{% elif con_aviso %}Ningún equipo tiene un aviso de configuración.{% else %}Todavía no se ha leído ningún equipo. Se leen los que tienen un perfil de acceso de SNMP o de la API de un cortafuegos, sin «Excluir del descubrimiento» y no retirados.{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
   {% if cortada %}<div class="card-footer text-secondary small">Solo los {{ tope }} primeros: el resto, en Exportar.</div>{% endif %}
-  <div class="card-footer text-secondary small">Los números son lo leído en la última lectura buena. Un aviso de configuración no se arregla solo: dice qué hay que corregir. Qué hacer con cada error: en la guía, «SNMP» (y, los de la API, «La API de los cortafuegos»).</div>
+  <div class="card-footer text-secondary small">Los números y las direcciones (cada una, con su segmento) son lo leído en la última lectura buena. Un aviso de configuración no se arregla solo: dice qué hay que corregir. Qué hacer con cada error: en la guía, «SNMP» (y, los de la API, «La API de los cortafuegos»).</div>
 </div>
 {% endblock %}
