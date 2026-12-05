@@ -10,6 +10,8 @@ Lo que se lee de un equipo de red por SNMP, en datos de Python (sin tocar la bas
   separan por VLAN), una lectura por cada VLAN de VTP;
 - vecinos: lo que anuncian por LLDP y CDP los equipos de al lado (de dónde sale el cable);
 - arp: la tabla ARP de un router o switch de capa 3 (qué IP tiene cada MAC en redes que el escáner no ve por ARP);
+  la de una interfaz que no es un puerto (la VLAN de un FortiGate), con el puerto que el equipo dice que tiene debajo
+  (IF-MIB, ifStackTable) si es uno solo, y la VLAN si su nombre la dice;
 - direcciones: las IPs del propio equipo con su prefijo y su interfaz (IP-MIB), solo IPv4;
 - software: lo instalado según HOST-RESOURCES-MIB (servidores y algunos equipos), sin el sistema operativo ni los
   controladores; y en el sistema, la memoria (hrMemorySize).
@@ -74,6 +76,8 @@ CDP = '1.3.6.1.4.1.9.9.23.1.2.1.1'                        # cdpCacheTable
 
 ARP_NUEVA = '1.3.6.1.2.1.4.35.1'                          # ipNetToPhysicalTable
 ARP_VIEJA = '1.3.6.1.2.1.4.22.1'                          # ipNetToMediaTable
+# IF-MIB, ifStackStatus: índice = la interfaz de arriba y la de abajo (una VLAN y su puerto); 1 = active
+IF_STACK = '1.3.6.1.2.1.31.1.2.1.3'
 
 IP_ADDR = '1.3.6.1.2.1.4.20.1'                            # ipAddrTable: .1 dirección, .2 ifIndex, .3 máscara
 IP_ADDRESS = '1.3.6.1.2.1.4.34.1'                         # ipAddressTable: .3 ifIndex, .4 tipo, .5 prefijo
@@ -176,7 +180,10 @@ class EntradaArp:
     ip: str
     mac: str
     interfaz: int | None = None        # ifIndex de la interfaz por la que la ve (por la API, el índice de su nombre)
-    puerto: str = ''                   # el puerto físico, si el equipo lo dice (la API de un PAN-OS); por SNMP, no
+    # el puerto físico, si el equipo lo dice (la API de un PAN-OS) o, por SNMP, el de debajo de su interfaz cuando no
+    # es un puerto (ifStackTable: Lector.arp)
+    puerto: str = ''
+    vlan: int | None = None            # la de esa interfaz, si es una VLAN que dice su número en el nombre (vlan20)
 
 
 @dataclass
@@ -435,6 +442,29 @@ def vlan_de_la_interfaz(nombre):
     return vlan if 1 <= vlan <= 4094 else None
 
 
+def _sin_puerto(interfaz):
+    """¿Una interfaz leída que no es un puerto (una VLAN, un túnel), con nombre?"""
+    return interfaz is not None and not interfaz.es_puerto and bool(interfaz.nombre)
+
+
+def _puertos_debajo(indice, abajo, interfaces):
+    """Los ifIndex de los primeros puertos debajo de una interfaz (abajo = {la de arriba: {las de abajo}}, de
+    ifStackTable): de una VLAN sobre un agregado, el agregado (es un puerto), no sus miembros. Las de en medio que no
+    son puertos se cruzan; una tabla con un ciclo no da vueltas."""
+    puertos, vistas, pendientes = set(), {indice}, list(abajo.get(indice, ()))
+    while pendientes:
+        n = pendientes.pop()
+        if n in vistas:
+            continue
+        vistas.add(n)
+        i = interfaces.get(n)
+        if i is not None and i.es_puerto and i.nombre:
+            puertos.add(n)
+        else:
+            pendientes.extend(abajo.get(n, ()))
+    return puertos
+
+
 # ---------------------------------------------------------------------------------------------------- lectura
 class Lector:
     """Lee un equipo desde una Fuente (cliente.Cliente o cliente.FuenteFija)."""
@@ -462,7 +492,7 @@ class Lector:
         if vecinos:
             lectura.vecinos = await self._parte('los vecinos (LLDP y CDP)', self.vecinos(interfaces), [])
         if arp:
-            lectura.arp = await self._parte('la tabla ARP', self.arp(), [])
+            lectura.arp = await self._parte('la tabla ARP', self.arp(interfaces), [])
         if direcciones:
             lectura.direcciones = await self._parte('las direcciones del equipo', self.direcciones(), [])
         if software:
@@ -857,7 +887,9 @@ class Lector:
         return salida
 
     # ------------------------------------------------------------------ ARP
-    async def arp(self):
+    async def arp(self, interfaces=None):
+        """La tabla ARP (ipNetToPhysicalTable o, si está vacía, ipNetToMediaTable). Con las interfaces leídas, a las
+        entradas de una que no es un puerto, el de debajo (_puertos_de_abajo)."""
         salida, vistas = [], set()
         tabla = await self.f.walk(ARP_NUEVA)
         macs, tipos = _por_columna(tabla, 4), _por_columna(tabla, 6)      # PhysAddress, Type
@@ -879,7 +911,31 @@ class Lector:
                 if ip and m and ip not in vistas:
                     vistas.add(ip)
                     salida.append(EntradaArp(ip, m, indice_valido(k[0])))
+        if interfaces and any(_sin_puerto(interfaces.get(e.interfaz)) for e in salida):
+            await self._puertos_de_abajo(salida, interfaces)
         return salida
+
+    async def _puertos_de_abajo(self, entradas, interfaces):
+        """A cada entrada ARP vista por una interfaz que no es un puerto (una VLAN de un FortiGate, que no tiene
+        tabla de MACs), el puerto que el equipo dice que tiene debajo (ifStackTable, solo las filas activas), si es uno
+        solo: su nombre en EntradaArp.puerto y, si el nombre de la VLAN la dice (vlan20), su número en EntradaArp.vlan.
+        Con varios debajo (una VLAN sobre dos puertos sueltos), ninguno: no se sabe por cuál. Un recorrido más, solo
+        si alguna entrada es de una interfaz así."""
+        abajo = {}
+        for k, estado in (await self.f.walk(IF_STACK)).items():
+            if len(k) != 2 or entero(estado) != 1:
+                continue
+            arriba, debajo = indice_valido(k[0]), indice_valido(k[1])
+            if arriba and debajo and arriba != debajo:
+                abajo.setdefault(arriba, set()).add(debajo)
+        for e in entradas:
+            i = interfaces.get(e.interfaz)
+            if not _sin_puerto(i) or e.puerto:
+                continue
+            puertos = _puertos_debajo(e.interfaz, abajo, interfaces)
+            if len(puertos) == 1:
+                e.puerto = interfaces[puertos.pop()].nombre
+                e.vlan = vlan_de_la_interfaz(i.nombre)
 
     # ------------------------------------------------------------------ direcciones del equipo
     async def direcciones(self):

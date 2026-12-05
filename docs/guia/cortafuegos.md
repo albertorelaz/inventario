@@ -5,6 +5,11 @@ de IPs y MACs (ipNetToPhysical, ipNetToMedia, ipAddr). Pero su API XML sí conte
 la lee por esa API, con una cuenta de solo lectura, y así ve las IPs y las MACs de lo que hay detrás del cortafuegos,
 igual que en la tabla ARP de un router leído por SNMP ([SNMP](snmp.md#lo-que-guarda-de-cada-equipo-de-red)).
 
+Un cortafuegos que sí la da por SNMP (un FortiGate, por ejemplo) se lee por SNMP como un router. La que ve por sus
+VLANs (`vlan20`, `lan-voz`: interfaces que no son puertos) va al puerto que dice que tiene debajo cada VLAN (IF-MIB,
+`ifStackTable`), si es uno solo, con la VLAN si su nombre la dice ([La tabla ARP en sus
+puertos](snmp.md#lo-que-guarda-de-cada-equipo-de-red)).
+
 Hoy, los cortafuegos **PAN-OS** (el tipo de perfil «API XML del cortafuegos (PAN-OS)»). La misma forma de leer
 (un tipo de perfil por fabricante, con su lista cerrada de órdenes de lectura, el mismo HTTPS comprobado y la clave
 cifrada) está pensada para los cortafuegos de otros fabricantes más adelante.

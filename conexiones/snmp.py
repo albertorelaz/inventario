@@ -381,12 +381,14 @@ def aplica_tabla_arp(router, entradas, ahora=None, interfaces=None, propias=(), 
     La tabla ARP leída de un router, un switch de capa 3 o un cortafuegos, en las MACs vistas de sus puertos (origen
     «Tabla ARP»): a qué puerto del cortafuegos está conectado cada equipo. entradas = Lectura.arp (cada una con ip, mac,
     interfaz = el ifIndex de la interfaz por la que la ve y, si el equipo lo dice, puerto = el nombre de su puerto
-    físico, como la API de un PAN-OS); interfaces = Lectura.interfaces; propias = las IPs del propio equipo.
+    físico, como la API de un PAN-OS o, por SNMP, el de debajo de una VLAN según ifStackTable, y su vlan);
+    interfaces = Lectura.interfaces; propias = las IPs del propio equipo.
 
-    - El puerto: el que dice la entrada o, si no, el de su interfaz (Puertos.busca: el apuntado con ese nombre) o, si
-      es una subinterfaz (ethernet1/2.20, Gi0/0.100), el de su interfaz física, con la VLAN de la subinterfaz si se
-      sabe. No se crean puertos (los ha puesto ya aplica_interfaces con lo leído): lo visto en una interfaz que no es
-      un puerto ni de uno (una VLAN, un túnel) no se apunta.
+    - El puerto: el que dice la entrada (con la VLAN de la entrada, si la dice: la de la VLAN de un FortiGate) o, si
+      no, el de su interfaz (Puertos.busca: el apuntado con ese nombre) o, si es una subinterfaz (ethernet1/2.20,
+      Gi0/0.100), el de su interfaz física, con la VLAN de la subinterfaz si se sabe. No se crean puertos (los ha
+      puesto ya aplica_interfaces con lo leído): lo visto en una interfaz que no es un puerto ni de uno (un túnel, una
+      VLAN sin un solo puerto debajo) no se apunta.
     - Las nuevas (otro router, puerto, MAC o VLAN), con su historial («SNMP» o, por la API, «API», con el motivo
       «Tabla ARP de «<router>»»). Las que ya estaban de la tabla ARP solo cambian su última vez (sin historial). Si
       esa MAC ya está en ese puerto y esa VLAN por la tabla de MACs (o a mano, o por plantilla), no se toca: la tabla
@@ -414,6 +416,8 @@ def _de_la_entrada(puertos, interfaces, entrada):
     vlan = None
     if i is not None and not isinstance(i, str) and getattr(i, 'modo', '') == ModoPuerto.ACCESO:
         vlan = _vlan(getattr(i, 'vlan_acceso', None))
+    if vlan is None:            # la de la VLAN por la que la ve, si su nombre la dice (lectura.Lector.arp)
+        vlan = _vlan(getattr(entrada, 'vlan', None))
     nombre, es_puerto = _interfaz(interfaces, entrada.interfaz)
     fisico = str(getattr(entrada, 'puerto', '') or '').strip()
     puerto = puertos.busca(fisico) if fisico else None
