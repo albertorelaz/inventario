@@ -7,16 +7,20 @@
    - las que en ese nivel no se dibujan (de lejos, casi todas; una virtual dentro de su hipervisor; una de un grupo
      «NAS ×7») se «sacan»: un nodo aparte (data.tipo 'sacada') con su icono (el de máquina virtual, una virtual), su
      nombre y su IP, de un tamaño fijo en la pantalla como lo demás de lejos, cerca de donde está (una virtual, junto a
-     su hipervisor) y sin pisarse unas con otras ni con los símbolos de lejos; todas dentro de lo que se ve. Si no
-     caben, con el nombre solo, y si tampoco, solo su icono. Lo mismo un hipervisor o una pasarela cuyo símbolo de
-     lejos es tan pequeño que su nombre no se lee. Solo ellas: lo demás, como siempre;
+     su hipervisor) y sin pisarse unas con otras, con lo hallado que se ve ni con los símbolos de lejos; todas dentro
+     de lo que se ve y nunca debajo de la nota ni del panel. Si no caben, con el nombre solo, y si tampoco, solo su
+     icono; si ni así (en una pantalla pequeña), con un icono más pequeño, y si tampoco, encima de los demás símbolos
+     de lejos y de los nombres de las sedes. Las que aun así no caben no se sacan: la nota dice cuántas (salen al
+     acercarse). Lo mismo un hipervisor o una pasarela cuyo símbolo de lejos es tan pequeño que su nombre no se lee.
+     Solo ellas: lo demás, como siempre;
    - al pulsar una, el mapa se acerca a ella en el nivel en el que se ve (una virtual, de cerca, dentro de su
      hipervisor) y el panel dice sus datos;
    - abajo a la izquierda, cuántas hay en el mapa y las que coinciden pero no salen en él (en una ubicación oculta,
      fuera de los filtros, retiradas...), con su ficha y por qué: eso lo dice el servidor (data-buscar), con los
      filtros de la página;
    - Esc (en la caja, o en el mapa sin el panel abierto) o la × la quitan; al volver a leer el mapa (cada pocos
-     minutos, o con otros filtros) se vuelve a aplicar.
+     minutos, o con otros filtros) se vuelve a aplicar, y al cambiar el tamaño del mapa (la ventana, un teléfono
+     girado), lo sacado se vuelve a colocar.
    Busca en los datos del mapa ya leídos, con las reglas de mapa_buscar.Busqueda: sin tildes, mayúsculas ni
    separadores; varias palabras, todas; una IP entera, esa, y un principio de IP, las que empiezan así; MACs de
    cualquier forma. Con «Redes»: buscar quita la red resaltada, y elegir una red quita la búsqueda. Todo lo que
@@ -31,17 +35,23 @@
   var aviso = document.getElementById('mapa-busqueda');
   var urlFuera = formulario.dataset.buscar;
   // en la pantalla (px): el icono de una sacada, su letra, el aire entre dos, las letras de su nombre, el margen entre
-  // el icono y el texto, el relleno del fondo del texto y el borde; solo con el icono, más pequeño y más juntas
+  // el icono y el texto, el relleno del fondo del texto y el borde; solo con el icono, más pequeño y más juntas (y,
+  // en un bloque que ni así cabe, aún más: el punto)
   var LADO = 26, LETRA = 12, HUECO = 5, LETRAS = 24, MARGEN = 5, RELLENO = 2, BORDE = 2;
-  var LADO_ICONO = 18, HUECO_ICONO = 4;
+  var LADO_ICONO = 18, HUECO_ICONO = 4, LADO_PUNTO = 12, HUECO_PUNTO = 3;
   // y su halo (solo con el icono, más fino); el grueso de la línea de un bloque hasta su sitio y el del marco de una
   // ubicación. Su texto no se parte: el ancho hasta el que se partiría, en unidades del mapa (con el mapa lo más
   // alejado posible, minZoom 0,02, 2000 px), y así no cambia con el zoom
-  var HALO = 4, HALO_ICONO = 3, LINEA = 1.5, MARCO = 3, MAXIMO = 100000;
-  // las formas de una sacada: con su nombre y su IP, con su nombre solo, o solo su icono. Cada una, si lo sacado que
-  // se ve ocupa menos de esto de la pantalla (la última, siempre)
-  var COMPLETA = 0, NOMBRE = 1, ICONO = 2;
+  var HALO = 4, HALO_ICONO = 3, HALO_PUNTO = 2, LINEA = 1.5, MARCO = 3, MAXIMO = 100000;
+  // las formas de una sacada: con su nombre y su IP, con su nombre solo, solo su icono o solo un icono más pequeño (el
+  // punto). Cada una de las tres primeras, si lo sacado que se ve ocupa menos de esto de la pantalla (la tercera,
+  // siempre); una más pequeña, un bloque que no cabe o, si alguna no cabe, todas (si así caben más: ver situa)
+  var COMPLETA = 0, NOMBRE = 1, ICONO = 2, PUNTO = 3;
   var LLENO = [0.3, 0.5];
+  // qué tapa a qué (z-index: data.capa, lo pone situa): lo sacado, en el orden en que se coloca (los fondos debajo de
+  // todas las sacadas), y no en el orden en que entró en el mapa, que depende de lo buscado antes (lo que ya estaba
+  // se queda). Las sacadas, desde CAPA_SACADAS; los fondos, desde 0
+  var CAPA_SACADAS = 100000;
   var orden = new Intl.Collator('es', {numeric: true, sensitivity: 'base'});
   var buscada = null;         // la búsqueda activa: {q, palabras}
   var indice = null;          // las máquinas del mapa, para buscar (por nombre): [{id, pk, nombre, texto, ips, macs}]
@@ -51,6 +61,8 @@
   // las clases de lo hallado y de lo atenuado no cambian con el zoom, sino con la búsqueda, los datos, el nivel y «Ver
   // redes»: con qué se pusieron, y lo atenuado (para tapadas)
   var marcado = '', atenuadas = null;
+  // cuántas sacadas no cabían la última vez (lo dice la nota; al parar el zoom, casi siempre las mismas)
+  var faltan = 0;
 
   // ---------------------------------------------------------------------------------------------- las reglas
   // las mismas que mapa_buscar.py (Palabra, Busqueda)
@@ -146,7 +158,8 @@
   // lo hallado, con un halo amarillo (como un rotulador); lo demás que se ve, atenuado (las ubicaciones y las sedes no
   // se tocan: ver ATENUABLE), y el texto atenuado que tapa una sacada, sin él (no asoma a medias); el símbolo del
   // hipervisor de unas virtuales sacadas, a medias. Las sacadas, como una máquina de lejos pero con su nombre a la
-  // derecha, de un tamaño fijo en la pantalla (lo pone coloca)
+  // derecha, de un tamaño fijo en la pantalla (lo pone coloca), y encima unas de otras (los halos de dos seguidas se
+  // tocan) en el orden en que se colocan: CAPA_SACADAS
   function estilo(c) {
     var marca = variable('--tblr-yellow', '#f59f00');
     return [
@@ -169,14 +182,14 @@
         color: c.texto, 'min-zoomed-font-size': 0, 'text-background-color': c.fondo, 'text-background-opacity': 0.92,
         'text-background-padding': 'data(relleno)', 'text-background-shape': 'round-rectangle',
         'underlay-color': marca, 'underlay-opacity': 0.6, 'underlay-padding': 'data(halo)',
-        'underlay-shape': 'round-rectangle', 'z-index': 100, 'z-compound-depth': 'top'}},
+        'underlay-shape': 'round-rectangle', 'z-index': 'data(capa)', 'z-compound-depth': 'top'}},
       {selector: 'node.sacada.de-red', style: {shape: 'round-hexagon'}},
       {selector: 'node.sacada.apagada', style: {'border-style': 'dashed'}},
       {selector: 'node.sacada.averiada', style: {'border-color': c.peligro}},
       // detrás de un bloque de varias, un fondo; de un bloque lejos de su sitio, una línea fina hasta él
       {selector: 'node.fondo-sacadas', style: {shape: 'round-rectangle', 'background-color': c.fondo,
                                                'background-opacity': 0.9, 'border-color': marca, 'border-opacity': 0.7,
-                                               'z-index': 99, 'z-compound-depth': 'top', events: 'no'}},
+                                               'z-index': 'data(capa)', 'z-compound-depth': 'top', events: 'no'}},
       {selector: 'edge.linea-sacadas', style: {'line-color': marca, width: LINEA, opacity: 0.9,
                                                'curve-style': 'straight', 'z-index': 98, 'z-compound-depth': 'top',
                                                events: 'no'}},
@@ -282,8 +295,8 @@
   // derecha (a MARGEN), su texto con el relleno de su fondo y 2 px más; y dónde va su nodo (el centro del icono) desde
   // su esquina de arriba a la izquierda
   function mideTarjeta(t, forma, familia) {
-    if (forma === ICONO) {
-      var lado = LADO_ICONO + BORDE;
+    if (forma >= ICONO) {
+      var lado = (forma === ICONO ? LADO_ICONO : LADO_PUNTO) + BORDE;
       return {ancho: lado, alto: lado, x: lado / 2};
     }
     var texto = t.etiquetas[forma], lineas = texto.split('\n').length;
@@ -296,7 +309,7 @@
   // más ancho que alto sin pasar del 80 % del alto de lo que se ve (ni del 95 % de su ancho); y su tamaño, con el
   // borde de su fondo si son varias
   function mideBloque(b, forma, familia, vista) {
-    var cw = 0, ch = 0, n = b.tarjetas.length, aire = forma === ICONO ? HUECO_ICONO : HUECO;
+    var cw = 0, ch = 0, n = b.tarjetas.length, aire = [HUECO, HUECO, HUECO_ICONO, HUECO_PUNTO][forma];
     b.tarjetas.forEach(function (t) {
       t.caja = mideTarjeta(t, forma, familia);
       cw = Math.max(cw, t.caja.ancho);
@@ -316,8 +329,9 @@
     b.alto = alto(c);
   }
 
-  // lo ocupado, en casillas (para no mirar todos los rectángulos con cada uno); los bloques ya colocados, marcados.
-  // Cada casilla, por un número (columna × 2^20 + fila) y no por un texto: buscar un hueco mira miles
+  // lo ocupado, en casillas (para no mirar todos los rectángulos con cada uno); lo que nunca se pisa (los bloques ya
+  // colocados, lo hallado que se ve, y la nota y el panel: lo de debajo no se ve), marcado como duro. Cada casilla,
+  // por un número (columna × 2^20 + fila) y no por un texto: buscar un hueco mira miles
   function Rejilla(celda) {
     this.celda = celda;
     this.casillas = new Map();
@@ -331,20 +345,20 @@
     }
     return true;
   };
-  // si no pisa nada (con soloBloques, ningún bloque: los obstáculos no cuentan)
-  Rejilla.prototype.libre = function (r, soloBloques) {
+  // si no pisa nada (con soloDuros, nada duro: lo demás no cuenta)
+  Rejilla.prototype.libre = function (r, soloDuros) {
     var casillas = this.casillas;
     return this.recorre(r, function (k) {
       var lista = casillas.get(k);
       for (var n = 0; lista && n < lista.length; n++) {
         var o = lista[n];
-        if ((!soloBloques || o.bloque) && r.x1 < o.x2 && o.x1 < r.x2 && r.y1 < o.y2 && o.y1 < r.y2) { return false; }
+        if ((!soloDuros || o.duro) && r.x1 < o.x2 && o.x1 < r.x2 && r.y1 < o.y2 && o.y1 < r.y2) { return false; }
       }
       return true;
     });
   };
-  Rejilla.prototype.ocupa = function (r, bloque) {
-    var casillas = this.casillas, o = {x1: r.x1, y1: r.y1, x2: r.x2, y2: r.y2, bloque: !!bloque};
+  Rejilla.prototype.ocupa = function (r, duro) {
+    var casillas = this.casillas, o = {x1: r.x1, y1: r.y1, x2: r.x2, y2: r.y2, duro: !!duro};
     this.recorre(o, function (k) {
       var lista = casillas.get(k);
       if (lista) { lista.push(o); } else { casillas.set(k, [o]); }
@@ -391,8 +405,8 @@
   // el primer hueco libre para un bloque. Uno que se ve, dentro de lo que se ve: primero dentro de su ubicación (si
   // cabe); uno pegado a un símbolo (las virtuales de un hipervisor, un hipervisor pequeño), pegado a él (debajo, a un
   // lado o encima: así se ve de cuál es) y si no, lo más cerca. Uno que no se ve (su ancla, fuera de la pantalla),
-  // cerca de ella. Con soloBloques, pisando lo que no es otro bloque
-  function hueco(b, rejilla, limites, soloBloques) {
+  // cerca de ella. Con soloDuros, pisando lo que no es duro (ver Rejilla)
+  function hueco(b, rejilla, limites, soloDuros) {
     var zonas = [];
     if (b.visible) {
       if (b.recuadro) {
@@ -407,7 +421,7 @@
     function prueba(x1, y1, l) {
       var r = {x1: x1, y1: y1, x2: x1 + b.ancho, y2: y1 + b.alto};
       return (!l || dentro(r, l)) &&
-        rejilla.libre({x1: x1 - b.aire, y1: y1 - b.aire, x2: r.x2 + b.aire, y2: r.y2 + b.aire}, soloBloques) ? r : null;
+        rejilla.libre({x1: x1 - b.aire, y1: y1 - b.aire, x2: r.x2 + b.aire, y2: r.y2 + b.aire}, soloDuros) ? r : null;
     }
     var r, i, k;
     if (b.junto) {
@@ -590,7 +604,8 @@
 
   // lo propio que había (por id), lo que sigue y lo que entra: uno con ese id que ya estaba se queda (con sus datos y
   // sus clases de ahora, si han cambiado, y en su sitio); si no, uno nuevo. Con cada elemento que entra o sale,
-  // Cytoscape vuelve a ordenar todo el mapa para pintarlo
+  // Cytoscape vuelve a ordenar todo el mapa para pintarlo. A igual z-index, Cytoscape pinta encima lo que entró después:
+  // por eso el de lo sacado va en sus datos (capa), y lo que se queda no tapa distinto según lo buscado antes
   var firmas = new WeakMap();
   function Propios(cy, selector) {
     var habia = this.habia = {};
@@ -649,7 +664,8 @@
     var z = cy.zoom(), pan = cy.pan(), familia = c.letra;
     var propios = new Propios(cy, '.sacada, .fondo-sacadas, .linea-sacadas');
     if (!tarjetas.length) {
-      muchas(false);
+      faltan = 0;
+      muchas(false, 0);
       cy.batch(function () { propios.quita(); });
       return [];
     }
@@ -671,60 +687,52 @@
       if (forma === ICONO || area <= LLENO[forma] * vista.ancho * vista.alto) { break; }
       forma++;
     }
-    muchas(forma === ICONO);
-    // los obstáculos: lo hallado que se ve, la nota de la búsqueda y el panel; de lejos, también los símbolos de las
-    // pasarelas y los hipervisores y los nombres de las sedes
-    var rejilla = new Rejilla(64);
-    vistas.forEach(function (n) { rejilla.ocupa(n.renderedBoundingBox(MEDIDA)); });
-    [aviso, document.getElementById('mapa-panel')].forEach(function (el) {
-      var r = tapado(cy, el, 6);
-      if (r) { rejilla.ocupa(r); }
-    });
-    if (nivel === 'l') {
-      cy.nodes('.lejano').not('.oculto').forEach(function (n) { rejilla.ocupa(n.renderedBoundingBox(MEDIDA)); });
-      cy.nodes('.sede').forEach(function (n) { rejilla.ocupa(n.renderedBoundingBox(SOLO_TEXTO)); });
-    }
     // los pegados a un símbolo primero; después, los que se ven, de arriba abajo
     lista.sort(function (p, q) {
       return (q.junto ? 1 : 0) - (p.junto ? 1 : 0) || (q.visible ? 1 : 0) - (p.visible ? 1 : 0) || p.y - q.y ||
         p.x - q.x;
     });
-    lista.forEach(function (b) {
-      // sin hueco, con una forma más pequeña; si ni así, pisando lo que no es otro bloque; si tampoco, en su ancla
-      var r = hueco(b, rejilla, limites, false);
-      while (!r && b.forma < ICONO) {
-        mideBloque(b, b.forma + 1, familia, vista);
-        r = hueco(b, rejilla, limites, false);
+    // la nota (un obstáculo) dice si son muchas y cuántas no caben, primero las de la vez anterior. Si alguna no cabe,
+    // todas más pequeñas (hasta el punto), mientras así quepan más. Si con lo que dice la nota cambia de alto, otra vez
+    // con su alto nuevo
+    muchas(forma >= ICONO, faltan);
+    var alto = aviso ? aviso.offsetHeight : 0;
+    faltan = reparte(cy, lista, vistas, nivel, forma, familia, limites, vista);
+    while (faltan && forma < PUNTO) {
+      var menos = reparte(cy, lista, vistas, nivel, forma + 1, familia, limites, vista);
+      if (menos >= faltan) {
+        reparte(cy, lista, vistas, nivel, forma, familia, limites, vista);
+        break;
       }
-      if (!r) { r = hueco(b, rejilla, limites, true); }
-      if (!r) {
-        var x1 = b.x - b.ancho / 2, y1 = b.y - b.alto / 2;
-        if (b.visible) {
-          x1 = Math.max(limites.x1, Math.min(x1, limites.x2 - b.ancho));
-          y1 = Math.max(limites.y1, Math.min(y1, limites.y2 - b.alto));
-        }
-        r = {x1: x1, y1: y1, x2: x1 + b.ancho, y2: y1 + b.alto};
-      }
-      rejilla.ocupa(r, true);
-      b.sitio = r;
-    });
+      forma++;
+      faltan = menos;
+    }
+    muchas(forma >= ICONO, faltan);
+    for (var vez = 0; vez < 3 && aviso && aviso.offsetHeight !== alto; vez++) {
+      alto = aviso.offsetHeight;
+      faltan = reparte(cy, lista, vistas, nivel, forma, familia, limites, vista);
+      muchas(forma >= ICONO, faltan);
+    }
     // en el mapa: cada sacada, en su celda (en filas, por nombre); detrás de un bloque de varias, su fondo; de un
     // bloque lejos de su sitio (el símbolo al que va pegado, el marco de su ubicación), una línea fina hasta él. Lo
-    // que ya estaba (al parar el zoom, casi todo), en su sitio nuevo y con el tamaño de este zoom (Propios, Tallas)
+    // que ya estaba (al parar el zoom, casi todo), en su sitio nuevo y con el tamaño de este zoom (Propios, Tallas), y
+    // cada una encima de las de antes (data.capa)
     var enMapa = function (x, y) { return {x: (x - pan.x) / z, y: (y - pan.y) / z}; };
-    var tamanos = [COMPLETA, NOMBRE, ICONO].map(function (forma) {
-      var icono = forma === ICONO;
-      var t = {lado: (icono ? LADO_ICONO : LADO) / z, letra: LETRA / z, borde: BORDE / z, margen: MARGEN / z,
-               relleno: RELLENO / z, halo: (icono ? HALO_ICONO : HALO) / z};
+    var tamanos = [LADO, LADO, LADO_ICONO, LADO_PUNTO].map(function (lado, forma) {
+      var t = {lado: lado / z, letra: LETRA / z, borde: BORDE / z, margen: MARGEN / z, relleno: RELLENO / z,
+               halo: [HALO, HALO, HALO_ICONO, HALO_PUNTO][forma] / z};
       return {datos: t, firma: JSON.stringify(t)};
     });
+    var capaFondo = 0, capaSacada = CAPA_SACADAS;
     cy.batch(function () {
       lista.forEach(function (b) {
-        var r = b.sitio, icono = b.forma === ICONO, desde = null, tamano = tamanos[b.forma];
+        var r = b.sitio, icono = b.forma >= ICONO, desde = null, tamano = tamanos[b.forma];
+        if (!r) { return; }
         if (b.borde) {
           // un fondo: lo atenuado de debajo no asoma entre ellas
           desde = propios.pon({group: 'nodes', classes: 'fondo-sacadas', data: {id: 'qf' + b.clave,
-                                                                                tipo: 'fondo-sacadas'}},
+                                                                                tipo: 'fondo-sacadas',
+                                                                                capa: capaFondo++}},
                               enMapa((r.x1 + r.x2) / 2, (r.y1 + r.y2) / 2));
           tallas.pide(desde, {width: (r.x2 - r.x1) / z, height: (r.y2 - r.y1) / z, 'border-width': 1 / z}, false);
         }
@@ -733,7 +741,8 @@
           var x1 = r.x1 + b.borde + columna * (b.celda[0] + b.aire), y1 = r.y1 + b.borde + fila * (b.celda[1] + b.aire);
           var d = t.nodo.data();
           var datos = mapa.pinta({id: 'q' + t.h.pk, tipo: 'sacada', de: d.id, nombre: d.nombre,
-                                  etiqueta: icono ? '' : t.etiquetas[b.forma], icono: d.icono, color: d.color}, c);
+                                  etiqueta: icono ? '' : t.etiquetas[b.forma], icono: d.icono, color: d.color,
+                                  capa: capaSacada++}, c);
           var clases = ['sacada'].concat(['mv', 'de-red', 'apagada', 'averiada'].filter(function (x) {
             return t.nodo.hasClass(x);
           }));
@@ -756,7 +765,46 @@
       tallas.pon(cy);
       propios.quita();
     });
-    return lista.map(function (b) { return b.sitio; });
+    return lista.filter(function (b) { return b.sitio; }).map(function (b) { return b.sitio; });
+  }
+
+  // el sitio de cada bloque (b.sitio, en la pantalla), uno a uno en el orden de la lista: con la forma de todos y, si
+  // no hay hueco, con una más pequeña (hasta el punto); si ni así, pisando lo que no es duro (de lejos, los símbolos
+  // no hallados de las pasarelas y los hipervisores y los nombres de las sedes). Si tampoco, uno que se ve no se saca
+  // (b.sitio null: no cabe en la pantalla; al acercarse, sí) y uno que no se ve (fuera de la pantalla), en su ancla.
+  // Devuelve cuántas sacadas no caben
+  function reparte(cy, lista, vistas, nivel, forma, familia, limites, vista) {
+    var rejilla = new Rejilla(64), sinSitio = 0;
+    vistas.forEach(function (n) { rejilla.ocupa(n.renderedBoundingBox(MEDIDA), true); });
+    [aviso, document.getElementById('mapa-panel')].forEach(function (el) {
+      var r = tapado(cy, el, 6);
+      if (r) { rejilla.ocupa(r, true); }
+    });
+    if (nivel === 'l') {
+      cy.nodes('.lejano').not('.oculto').forEach(function (n) { rejilla.ocupa(n.renderedBoundingBox(MEDIDA)); });
+      cy.nodes('.sede').forEach(function (n) { rejilla.ocupa(n.renderedBoundingBox(SOLO_TEXTO)); });
+    }
+    lista.forEach(function (b) {
+      if (b.forma !== forma) { mideBloque(b, forma, familia, vista); }
+      var r = hueco(b, rejilla, limites, false);
+      while (!r && b.forma < PUNTO) {
+        mideBloque(b, b.forma + 1, familia, vista);
+        r = hueco(b, rejilla, limites, false);
+      }
+      if (!r) { r = hueco(b, rejilla, limites, true); }
+      if (!r && b.visible) {
+        b.sitio = null;
+        sinSitio += b.tarjetas.length;
+        return;
+      }
+      if (!r) {
+        var x1 = b.x - b.ancho / 2, y1 = b.y - b.alto / 2;
+        r = {x1: x1, y1: y1, x2: x1 + b.ancho, y2: y1 + b.alto};
+      }
+      rejilla.ocupa(r, true);
+      b.sitio = r;
+    });
+    return sinSitio;
   }
 
   // lo atenuado con texto que queda debajo de algo sacado (él o su texto: el de un grupo «NAS ×7» con una de sus NAS
@@ -775,10 +823,17 @@
     });
   }
 
-  // la línea de la nota que dice que son muchas para ver sus nombres
-  function muchas(si) {
-    var linea = document.getElementById('mapa-busqueda-muchas');
-    if (linea && linea.hidden === si) { linea.hidden = !si; }
+  // la línea de la nota que dice que son muchas: para ver sus nombres (si, el texto de la página) o, si algunas no
+  // caben en la pantalla, cuántas (solo lo que cambia: cambiar la nota vuelve a calcular la página)
+  var lineaMuchas = document.getElementById('mapa-busqueda-muchas');
+  var TEXTO_MUCHAS = lineaMuchas ? lineaMuchas.textContent : '';
+  function muchas(si, sinSitio) {
+    if (!lineaMuchas) { return; }
+    var texto = sinSitio ? 'Son muchas para verlas todas: ' + (sinSitio === 1 ? '1 no cabe' : sinSitio + ' no caben') +
+      ' en la pantalla; acércate o afina la búsqueda.' : TEXTO_MUCHAS;
+    if (lineaMuchas.textContent !== texto) { lineaMuchas.textContent = texto; }
+    var ver = !!(si || sinSitio);
+    if (lineaMuchas.hidden === ver) { lineaMuchas.hidden = !ver; }
   }
 
   function aplica(ajustar) {
@@ -791,7 +846,8 @@
     version++;
     if (ajustar) {
       // todo el mapa (si ya se ve así, como al buscar otra vez, nada: no se vuelve a pintar lo de lejos). Lo sacado de
-      // antes no cuenta, y coloca lo pone a este zoom antes de pintarse
+      // antes no cuenta, y coloca lo pone a este zoom antes de pintarse; ni las que no cabían
+      faltan = 0;
       var vista = todoElMapa(cy), pan = cy.pan();
       if (vista && (Math.abs(vista.zoom / cy.zoom() - 1) > 1e-6 || Math.abs(vista.pan.x - pan.x) > 0.5 ||
                     Math.abs(vista.pan.y - pan.y) > 0.5)) {
@@ -819,6 +875,7 @@
     colocado = '';
     marcado = '';
     atenuadas = null;
+    faltan = 0;
     caja.value = '';
     var cy = mapa.cy();
     if (cy) {
@@ -827,7 +884,7 @@
         cy.elements('.hallada, .no-hallada, .anfitriona, .tapada').removeClass(CLASES);
       });
     }
-    muchas(false);
+    muchas(false, 0);
     escribe();
   }
 
@@ -936,6 +993,8 @@
       }
     },
     zoom: function () { coloca(false); },
+    // otro tamaño del mapa (la ventana, un teléfono girado): lo sacado, dentro de lo que se ve ahora
+    tamano: function () { coloca(false); },
     red: function () { if (buscada) { quita(); } },
     escape: function () {
       if (!buscada) { return false; }

@@ -17,7 +17,8 @@
    - Tema claro y oscuro: los colores salen de las variables de Tabler y se cambian al cambiar el tema. Los iconos de
      los nodos son los de Tabler Icons, pintados una vez en un canvas.
    - Otros scripts del mapa (el buscador: mapa-buscar.js) se enganchan con window.inventarioMapa.extiende: ponen sus
-     reglas de estilo y se les avisa al llegar los datos, al pararse el zoom, al elegir una red y con Esc. */
+     reglas de estilo y se les avisa al llegar los datos, al pararse el zoom, al cambiar de tamaño el mapa, al elegir
+     una red y con Esc. */
 (function () {
   'use strict';
 
@@ -875,9 +876,31 @@
     aplicaResalte();
   }
 
+  // «Descargar PNG»: todo el mapa, al doble si cabe. Con la escala dada, Cytoscape no mira maxWidth ni maxHeight (solo
+  // dejan de multiplicarla por la densidad de la pantalla), y con un lienzo más grande de lo que aguanta el navegador
+  // da una imagen vacía (o un error): por eso la escala sale de aquí, con LADO_PNG px de lado como mucho. Si así no
+  // sale (un teléfono aguanta menos), con AREA_PNG px en total, y si tampoco, se dice
+  var LADO_PNG = 8000, AREA_PNG = 16e6;
+  function enPng(escala, c) {
+    try {
+      var blob = cy.png({output: 'blob', full: true, scale: escala, maxWidth: LADO_PNG, maxHeight: LADO_PNG,
+                         bg: c.fondo});
+      return blob && blob.size ? blob : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   function descarga() {
     var c = colores();
-    var blob = cy.png({output: 'blob', full: true, scale: 2, maxWidth: 8000, maxHeight: 8000, bg: c.fondo});
+    var caja = cy.elements().boundingBox();
+    var ancho = Math.max(1, Math.ceil(caja.w)), alto = Math.max(1, Math.ceil(caja.h));
+    var escala = Math.min(2, LADO_PNG / ancho, LADO_PNG / alto);
+    var blob = enPng(escala, c) || enPng(Math.min(escala, Math.sqrt(AREA_PNG / (ancho * alto))), c);
+    if (!blob) {
+      document.getElementById('mapa-leido').textContent = 'No se ha podido hacer la imagen del mapa en este navegador.';
+      return;
+    }
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = url;
@@ -897,6 +920,8 @@
     raiz.tabIndex = 0;
     herramientas.hidden = false;
     cy.on('zoom', alZoom);
+    // otro tamaño (la ventana, un teléfono girado): Cytoscape lo ve solo y avisa (resize)
+    cy.on('resize', function () { avisa('tamano'); });
     cy.on('tap', 'node, edge', function (ev) { muestra(ev.target); });
     cy.on('tap', function (ev) { if (ev.target === cy) { oculta(); } });
     avisa('arranca');
@@ -968,8 +993,9 @@
     });
   }
 
-  // lo que ven las extensiones (mapa-buscar.js, cargado detrás): x.estilo(c) da sus reglas; x.datos, x.zoom, x.red y
-  // x.escape, lo que hacen en cada aviso (escape: true si lo ha atendido). Lo demás, para leer el mapa y moverse
+  // lo que ven las extensiones (mapa-buscar.js, cargado detrás): x.estilo(c) da sus reglas; x.datos, x.zoom,
+  // x.tamano, x.red y x.escape, lo que hacen en cada aviso (escape: true si lo ha atendido). Lo demás, para leer el
+  // mapa y moverse
   window.inventarioMapa = {
     extiende: function (x) {
       extensiones.push(x);
