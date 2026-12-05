@@ -268,11 +268,72 @@ class Extreme(SimpleTestCase):
         self.assertEqual(sistema(r.sistema), ('Extreme Networks', 'VSP-8608', 'EJ00ND0001', '6.2.0.2'))
         self.assertEqual(modos(r), {'1/1': ('troncal', None, [10, 20]), '1/2': ('troncal', None, [10, 20]),
                                     '1/3': ('acceso', 10, []), '1/4': ('acceso', 20, [])})
-        # la del MLT (6144, que no es una interfaz) va sin puerto
+        # la del MLT 1 (6144, que no es una interfaz), en el primero de sus puertos (RC-MLT-MIB), y lo dice
         self.assertEqual(macs(r), [('02:40:00:00:00:01', '1/3', 10), ('02:40:00:00:00:02', '1/4', 20),
-                                   ('02:40:00:00:00:03', '1/1', 10), ('02:40:00:00:00:04', None, 10)])
+                                   ('02:40:00:00:00:03', '1/1', 10), ('02:40:00:00:00:04', '1/1', 10)])
+        self.assertEqual(r.avisos, ['MLT 1 (ifIndex 6144) no es una interfaz del switch: su MAC va en el primero de '
+                                    'sus puertos, 1/1 (sus puertos: 1/1, 1/2).'])
         self.assertEqual(vecinos(r), [('1/1', 'sw-core-a', '1/10', '')])
         self.assertEqual([(a.ip, a.mac) for a in r.arp], [('198.51.100.10', '02:40:00:00:00:01')])
+
+    def voss(self, mlt_en_interfaces=False, mlts=True, puertos_mlt=(192, 196)):
+        """Un VOSS de mentira: los puertos 1/1, 1/2 y 1/3 (ifIndex 192, 196 y 200; dot1dBasePortIfIndex, 0), una MAC
+        en el 1/3 y dos en el MLT 1 (ifIndex 6144)."""
+        d = {L.SYS_OBJECT: '1.3.6.1.4.1.2272.212', L.SYS_DESCR: b'VSP-8608 (6.2.0.2)'}
+        for i, nombre in ((192, '1/1'), (196, '1/2'), (200, '1/3')):
+            d.update({f'{L.IF_NAME}.{i}': nombre.encode(), f'{L.IF_TYPE}.{i}': 6, f'{L.PUERTO_A_IF}.{i}': 0})
+        if mlt_en_interfaces:
+            d.update({f'{L.IF_NAME}.6144': b'MLT 1', f'{L.IF_TYPE}.6144': 161})
+        for m, puerto in (('02:40:00:00:00:01', 200), ('02:40:00:00:00:04', 6144), ('02:40:00:00:00:05', 6144)):
+            d.update({f'{L.QFDB_PUERTO}.10.{mac_indice(m)}': puerto, f'{L.QFDB_ESTADO}.10.{mac_indice(m)}': 3})
+        if mlts:
+            miembros = bytearray(88)
+            for i in puertos_mlt:
+                miembros[i // 8] |= 0x80 >> (i % 8)
+            d.update({f'{L.RC_MLT_INDICE}.1': 6144, f'{L.RC_MLT_PUERTOS}.1': bytes(miembros),
+                      f'{L.RC_MLT_INDICE}.2': 0, f'{L.RC_MLT_PUERTOS}.2': bytes(88)})
+        return Contada(d)
+
+    def test_voss_mlt(self):
+        # el MLT no es una interfaz: sus MACs, en el primero de sus puertos (el de ifIndex más bajo), con un aviso
+        fuente = self.voss(puertos_mlt=(200, 196))
+        r = lee(fuente)
+        self.assertEqual(macs(r), [('02:40:00:00:00:01', '1/3', 10), ('02:40:00:00:00:04', '1/2', 10),
+                                   ('02:40:00:00:00:05', '1/2', 10)])
+        self.assertEqual(r.avisos, ['MLT 1 (ifIndex 6144) no es una interfaz del switch: sus 2 MACs van en el '
+                                    'primero de sus puertos, 1/2 (sus puertos: 1/2, 1/3).'])
+        # el MLT es una interfaz (un agregado, como el Po1 de un Cisco o el ae0 de un Juniper): en él, sin leer la
+        # tabla de los MLT
+        fuente = self.voss(mlt_en_interfaces=True)
+        r = lee(fuente)
+        self.assertEqual(macs(r), [('02:40:00:00:00:01', '1/3', 10), ('02:40:00:00:00:04', 'MLT 1', 10),
+                                   ('02:40:00:00:00:05', 'MLT 1', 10)])
+        self.assertEqual(r.avisos, [])
+        self.assertNotIn(L.RC_MLT_INDICE, fuente.pedidos)
+        # sin sus puertos, sin puerto (y lo dice); sin la tabla de los MLT, como antes: sin puerto y sin aviso
+        r = lee(self.voss(puertos_mlt=()))
+        self.assertEqual(macs(r)[1:], [('02:40:00:00:00:04', None, 10), ('02:40:00:00:00:05', None, 10)])
+        self.assertEqual(r.avisos, ['MLT 1 (ifIndex 6144): no es una interfaz del switch y no dice sus puertos '
+                                    '(rcMltPortMembers): sus 2 MACs van sin puerto.'])
+        fuente = self.voss(mlts=False)
+        r = lee(fuente)
+        self.assertEqual(macs(r)[1:], [('02:40:00:00:00:04', None, 10), ('02:40:00:00:00:05', None, 10)])
+        self.assertEqual(r.avisos, [])
+        self.assertIn(L.RC_MLT_INDICE, fuente.pedidos)
+        self.assertNotIn(L.RC_MLT_PUERTOS, fuente.pedidos)
+
+    def test_la_tabla_de_los_mlt_solo_si_hace_falta(self):
+        # un VOSS con todas las MACs en sus puertos no la lee; otro fabricante, nunca (aunque una MAC no tenga puerto)
+        fdb = tuple(map(int, L.QFDB_PUERTO.split('.')))
+        fuente = grabacion('extreme_voss')
+        fuente.datos = {k: v for k, v in fuente.datos.items() if k[:len(fdb)] != fdb or v != 6144}
+        lee(fuente)
+        self.assertNotIn(L.RC_MLT_INDICE, fuente.pedidos)
+        fuente = self.voss()
+        fuente.datos[tuple(map(int, L.SYS_OBJECT.split('.')))] = '1.3.6.1.4.1.9.1.1208'
+        r = lee(fuente)
+        self.assertNotIn(L.RC_MLT_INDICE, fuente.pedidos)
+        self.assertIn(('02:40:00:00:00:04', None, 10), macs(r))
 
     def test_boss(self):
         # un ERS 4950 sin ENTITY-MIB: el modelo y la versión, de sysDescr; los troncales, de RAPID-CITY (Q-BRIDGE-MIB

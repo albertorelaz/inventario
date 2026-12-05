@@ -7,7 +7,8 @@ Lo que se lee de un equipo de red por SNMP, en datos de Python (sin tocar la bas
   de acceso o troncales y sus VLANs (Q-BRIDGE-MIB o, en Cisco, VTP y VLAN membership; si Q-BRIDGE-MIB no dice qué
   puertos van en cada VLAN, IEEE8021-Q-BRIDGE-MIB o la MIB del fabricante: ver vlans());
 - macs: la tabla de MACs (qué MAC se ve en qué puerto y VLAN): Q-BRIDGE-MIB, BRIDGE-MIB o, en los Cisco (que la
-  separan por VLAN), una lectura por cada VLAN de VTP;
+  separan por VLAN), una lectura por cada VLAN de VTP. Las que un VOSS da en un MLT que no es una interfaz, en el
+  primero de sus puertos (RC-MLT-MIB: ver _puertos_de_los_mlt());
 - vecinos: lo que anuncian por LLDP y CDP los equipos de al lado (de dónde sale el cable);
 - arp: la tabla ARP de un router o switch de capa 3 (qué IP tiene cada MAC en redes que el escáner no ve por ARP);
 - direcciones: las IPs del propio equipo con su prefijo y su interfaz (IP-MIB), solo IPv4;
@@ -19,6 +20,7 @@ GETBULK (cliente.py), nunca se escribe nada en el equipo.
 """
 import ipaddress
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 # ---------------------------------------------------------------------------------------------------- OIDs
@@ -49,6 +51,9 @@ JNX_VLAN_NUMERO, JNX_VLAN_FDB = '1.3.6.1.4.1.2636.3.48.1.3.1.1.3', '1.3.6.1.4.1.
 RC_VLAN_PUERTOS = '1.3.6.1.4.1.2272.1.3.2.1.11'           # rcVlanPortMembers (el bit n es el ifIndex n)
 RC_PUERTO_ETIQUETA = '1.3.6.1.4.1.2272.1.3.3.1.8'         # rcVlanPortPerformTagging: 2 = no etiqueta
 RC_PUERTO_VLAN = '1.3.6.1.4.1.2272.1.3.3.1.7'             # rcVlanPortDefaultVlanId
+# y RC-MLT-MIB (rcMltTable, índice rcMltId): de cada MLT, su ifIndex «lógico» y sus puertos
+RC_MLT_INDICE = '1.3.6.1.4.1.2272.1.17.10.1.11'           # rcMltIfIndex (InterfaceIndexOrZero: 0, sin ifIndex)
+RC_MLT_PUERTOS = '1.3.6.1.4.1.2272.1.17.10.1.3'           # rcMltPortMembers (PortSet: el bit n es el ifIndex n)
 # Extreme EXOS hasta la 15, EXTREME-VLAN-MIB: el número de cada VLAN y sus puertos, ranura a ranura
 EXTREME_VLAN_NUMERO = '1.3.6.1.4.1.1916.1.2.1.2.1.10'     # extremeVlanIfVlanId
 EXTREME_ETIQUETADOS = '1.3.6.1.4.1.1916.1.2.6.1.1.1'      # extremeVlanOpaqueTaggedPorts (índice: VLAN, ranura)
@@ -591,15 +596,70 @@ class Lector:
         vlan_de = {fdb: k[-1] for k, fdb in (await self.f.walk(Q_VLAN_FDB)).items()}
         if self.empresa == JUNIPER and any(k[0] > 4094 and k[0] not in vlan_de for k in puertos_fdb):
             vlan_de = {**(await self._fdb_juniper()), **vlan_de}
-        salida = []
+        filas = []
         for k, puerto in puertos_fdb.items():
             if len(k) != 7 or estados.get(k, 3) != 3 or not puerto:       # 3 = aprendida
                 continue
             m = mac(k[1:])
             vlan = vlan_de.get(k[0], k[0])
             if m:
-                salida.append(MacVista(m, self.fisica(self.interfaz_del_puerto(puerto, puertos)),
-                                       vlan if 1 <= vlan <= 4094 else None))
+                filas.append((m, puerto, vlan if 1 <= vlan <= 4094 else None))
+        return await self._vistas(filas, puertos)
+
+    async def _vistas(self, filas, puertos):
+        """Las MacVista de las filas (MAC, puerto de la tabla de MACs, VLAN): cada una en la interfaz de su puerto o,
+        si es el de un MLT de un VOSS que no es una interfaz, en el primero de sus puertos."""
+        mlt = await self._puertos_de_los_mlt([p for _, p, _ in filas], puertos)
+        return [MacVista(m, mlt[p] if p in mlt else self.fisica(self.interfaz_del_puerto(p, puertos)), vlan)
+                for m, p, vlan in filas]
+
+    def _es_puerto(self, indice):
+        interfaz = self._interfaces.get(indice)
+        return interfaz is not None and interfaz.es_puerto
+
+    async def _puertos_de_los_mlt(self, numeros, puertos):
+        """Los VOSS (y los BOSS) dan en su tabla de MACs lo aprendido por un MLT (un agregado) con el ifIndex del MLT
+        (6144 en el VSP 8608 de la grabación), que no siempre está entre sus interfaces: esas MACs se quedarían sin
+        puerto. RC-MLT-MIB dice de cada MLT su ifIndex «lógico» (rcMltIfIndex) y sus puertos (rcMltPortMembers, un
+        PortSet: el bit n es el ifIndex n, como rcVlanPortMembers). Como con los agregados de los demás fabricantes
+        (Po1, ae0, Trk1, lag1), si el MLT es un puerto entre sus interfaces, en él (eso ya lo hace
+        interfaz_del_puerto); si no, en el primero de sus puertos (el de ifIndex más bajo), y la lectura lo dice en un
+        aviso. {número de la tabla de MACs: ifIndex}, solo de los que van a un MLT; vacío si no es un VOSS o un BOSS,
+        si todas tienen ya su puerto o si el equipo no da rcMltTable (entonces van sin puerto). Solo se recorre si hace
+        falta."""
+        if not (self.empresa in (AVAYA, BOSS) or (self.empresa == EXTREME and not self.es_exos)):
+            return {}
+        # el ifIndex de cada número que no es un puerto (sin interfaz en dot1dBasePortIfIndex: el propio número)
+        sueltos = {}
+        for p in set(numeros):
+            indice = self.interfaz_del_puerto(p, puertos)
+            if not self._es_puerto(indice):
+                sueltos[p] = p if indice is None else indice
+        if not sueltos:
+            return {}
+        indices = {v: k[0] for k, v in (await self.f.walk(RC_MLT_INDICE)).items()
+                   if len(k) == 1 and isinstance(v, int) and v > 0}
+        if not set(sueltos.values()) & set(indices):
+            return {}
+        miembros = {k[0]: v for k, v in (await self.f.walk(RC_MLT_PUERTOS)).items() if len(k) == 1}
+        cuantas, macs, salida = Counter(numeros), Counter(), {}
+        for p, indice in sueltos.items():
+            if indice in indices:
+                macs[indice] += cuantas[p]
+        for indice in sorted(macs):
+            mlt = indices[indice]
+            suyas = 'su MAC va' if macs[indice] == 1 else f'sus {macs[indice]} MACs van'
+            suyos = sorted(i for i in bits(miembros.get(mlt), desde=0) if self._es_puerto(i))
+            if not suyos:
+                self.avisos.append(f'MLT {mlt} (ifIndex {indice}): no es una interfaz del switch y no dice sus puertos '
+                                   f'(rcMltPortMembers): {suyas} sin puerto.')
+                continue
+            for p, i in sueltos.items():
+                if i == indice:
+                    salida[p] = suyos[0]
+            nombres = ', '.join(self._interfaces[i].nombre for i in suyos)
+            self.avisos.append(f'MLT {mlt} (ifIndex {indice}) no es una interfaz del switch: {suyas} en el primero de '
+                               f'sus puertos, {self._interfaces[suyos[0]].nombre} (sus puertos: {nombres}).')
         return salida
 
     async def _fdb_juniper(self):
@@ -620,15 +680,15 @@ class Lector:
             puertos = await self.puerto_a_if()
         else:       # en otra VLAN, la correspondencia puerto -> interfaz se lee en esa VLAN
             puertos = {k[0]: v for k, v in (await fuente.walk(PUERTO_A_IF)).items() if len(k) == 1}
-        salida = []
+        filas = []
         for k, puerto in puertos_fdb.items():
             direccion = k[1:] if len(k) == 7 and k[0] == 6 else k      # los AOS-CX 10.04 ponen delante su longitud
             if len(direccion) != 6 or estados.get(k, 3) != 3 or not puerto:
                 continue
             m = mac(direccion)
             if m:
-                salida.append(MacVista(m, self.fisica(self.interfaz_del_puerto(puerto, puertos)), vlan))
-        return salida
+                filas.append((m, puerto, vlan))
+        return await self._vistas(filas, puertos)
 
     # ------------------------------------------------------------------ vecinos
     async def vecinos(self, interfaces):
