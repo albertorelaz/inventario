@@ -7,11 +7,15 @@ usuario de SNMP v3 sin los contextos de las VLANs. Las MACs, las IPs, los nombre
 import asyncio
 from pathlib import Path
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
+
+from maquinas.models import CategoriaMaquina, Maquina, SistemaOperativo
 
 from . import fabricantes as F
 from . import lectura as L
 from . import snmprec
+from .aplica import aplica_lectura
 from .cliente import FuenteFija
 from .tests import mac_indice, mapa
 
@@ -373,3 +377,44 @@ class Generales(SimpleTestCase):
         del d[f'{L.FDB_PUERTO}.{m}']
         r = lee(FuenteFija(d, vlans={1: {}, 10: {}}))
         self.assertEqual((r.macs, r.avisos), ([], []))
+
+
+class SuSistemaConElCatalogo(TestCase):
+    """El sistema operativo de un switch casa con el catálogo por sus textos («Junos 18.4R4»: aplica.sistema_de), como
+    antes de las altas: si no casa con ninguno, la máquina se queda con el suyo y no se da de alta ninguno (ni su rama,
+    «Junos 18.4», que es solo de los Fortinet y Palo Alto: fabricantes.CON_VERSION_EXACTA)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.switch = CategoriaMaquina.objects.get(nombre='Switch')
+
+    def lee_en(self, maquina, grabado):
+        resumen = aplica_lectura(Maquina.objects.get(pk=maquina.pk), L.Lectura(sistema=lee(grabacion(grabado)).sistema),
+                                 timezone.now())
+        return Maquina.objects.get(pk=maquina.pk).sistema_operativo, resumen
+
+    def test_el_escrito_a_mano_de_otra_forma_se_queda(self):
+        for grabado, a_mano in (('juniper_ex', 'Junos OS 18.4R4'), ('extreme_exos', 'ExtremeXOS 15.6.1.4'),
+                                ('extreme_voss', 'VSP Operating System 6.2.0.2')):
+            with self.subTest(grabado=grabado):
+                suyo = SistemaOperativo.objects.create(nombre=a_mano, familia='firmware')
+                maquina = Maquina.objects.create(nombre=f'sw-{grabado}', categoria=self.switch,
+                                                 sistema_operativo=suyo)
+                antes = set(SistemaOperativo.objects.values_list('pk', flat=True))
+                sistema, resumen = self.lee_en(maquina, grabado)
+                self.assertEqual(sistema, suyo)
+                self.assertEqual(set(SistemaOperativo.objects.values_list('pk', flat=True)), antes)
+                self.assertNotIn('sistema operativo', resumen.altas)
+
+    def test_sin_sistema_se_queda_sin_el(self):
+        maquina = Maquina.objects.create(nombre='sw-core', categoria=self.switch)
+        sistema, resumen = self.lee_en(maquina, 'juniper_ex')
+        self.assertIsNone(sistema)
+        self.assertFalse(SistemaOperativo.objects.filter(nombre__istartswith='Junos').exists())
+        self.assertNotIn('sistema operativo', resumen.altas)
+
+    def test_con_sus_textos_casa(self):
+        # el que lleva lo leído en sus «Textos que lo identifican», aunque se llame de otra forma
+        suyo = SistemaOperativo.objects.create(nombre='Junos OS 18.4R4', familia='firmware', textos='Junos 18.4R4')
+        maquina = Maquina.objects.create(nombre='sw-core', categoria=self.switch)
+        self.assertEqual(self.lee_en(maquina, 'juniper_ex')[0], suyo)

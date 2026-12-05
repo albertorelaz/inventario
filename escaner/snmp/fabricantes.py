@@ -30,8 +30,9 @@ ENTITY-MIB), los HPE/Aruba (ArubaOS-Switch y AOS-CX), los Extreme (EXOS y VOSS, 
   API de un cortafuegos (escaner/api_panos.py), que no trae sysObjectID: su familia, la de su fabricante
   (familia_del_sistema).
 - Para dar de alta en los catálogos lo que no casa con ninguno (catalogo.py), con qué nombre, si lo leído tiene la forma
-  de lo que es: version_exacta() («FortiOS 7.4.11», «PAN-OS 10.2.4-h3»: el de una FAMILIA con sistema, en su versión
-  exacta, sin el build) o, si la versión no la dice entera, sistema_nuevo() («FortiOS 7.4»: por la rama de su versión),
+  de lo que es: version_exacta() («FortiOS 7.4.11», «PAN-OS 10.2.4-h3»: el de un Fortinet o un Palo Alto, en su
+  versión exacta, sin el build) o, si la versión no la dice entera, sistema_nuevo() («FortiOS 7.4»: por la rama de su
+  versión; el de un switch no se da de alta: CON_VERSION_EXACTA),
   modelo_nuevo() («FortiGate 200F», «PA-3220» o una referencia con letras y cifras; nunca «Unknown», un número, el
   nombre del equipo ni su nº de serie) y fabricante_nuevo() (el de su FAMILIA o el que dice el equipo). Lo del
   catálogo que es esa versión, o esa rama, escrito de otra forma: version_del_nombre() y rama_del_nombre() (también
@@ -269,7 +270,9 @@ def _enterasys(sistema, leido):
 
 
 FORTINET, PALO_ALTO = 'Fortinet', 'Palo Alto Networks'
-# los que van con el sistema operativo de su versión exacta («FortiOS 7.4.11», version_exacta), no el de su rama
+# los que van con el sistema operativo de su versión exacta («FortiOS 7.4.11», version_exacta), no el de su rama, y
+# los únicos cuyo sistema operativo se da de alta si no está en el catálogo (version_exacta o, si no la dice entera,
+# sistema_nuevo): el de los switches (Junos, EXOS...) solo casa con el catálogo por sus textos (textos_del_sistema)
 CON_VERSION_EXACTA = (FORTINET, PALO_ALTO)
 JUNIPER, HP, ARUBA, EXTREME = 'Juniper', 'HP', 'Aruba', 'Extreme Networks'
 FAMILIAS = (
@@ -663,10 +666,11 @@ def sistema_nuevo(sistema):
     """(nombre, versión) del sistema operativo leído, para darlo de alta en el catálogo si no casa con ninguno
     (catalogo.py): el de su FAMILIA con la rama de su versión, la mayor y la menor, la que tiene su fin de soporte
     («FortiOS 7.4» de «7.4.11 build2878», «PAN-OS 11.1» de «11.1.3-h1»). None si no es de una FAMILIA con sistema (de
-    los demás solo se sabe sysDescr, un texto libre) o si su versión no empieza por la mayor y la menor, o no son las
-    de una versión de verdad (MAYOR y MENOR: no «0.0.0» ni «255.255.255»)."""
+    los demás solo se sabe sysDescr, un texto libre) ni de CON_VERSION_EXACTA (el sistema de un switch, «Junos
+    18.4R4», solo casa con el catálogo por sus textos: no se da de alta ninguno), o si su versión no empieza por la
+    mayor y la menor, o no son las de una versión de verdad (MAYOR y MENOR: no «0.0.0» ni «255.255.255»)."""
     familia = familia_del_sistema(sistema)
-    if familia is None or not familia.sistema:
+    if familia is None or not familia.sistema or familia.fabricante not in CON_VERSION_EXACTA:
         return None
     encaja = RAMA.match(limpia_version(sistema.version, familia))
     if not encaja or int(encaja[1]) not in MAYOR or int(encaja[2]) not in MENOR:

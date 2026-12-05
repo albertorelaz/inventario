@@ -234,9 +234,10 @@ def sistema_de(sistema, catalogos, altas=None):
       fabricantes.version_sin_reconocer), el de su rama, escrita como sea o, con altas, dada de alta; nunca el de otra
       versión por la que empiece lo leído («PAN-OS 10.2.4», que es otra versión);
     - de los demás, el que casa con sysDescr o, si no, con la versión (sola, detrás del fabricante o, en los de
-      fabricantes.py que no dicen su versión entera, detrás del nombre de su sistema: «FortiOS 7.2»). Si no casa con
-      ninguno, con altas, el de su rama dado de alta («FortiOS 7.2»), si lo leído dice cuál es.
-    Si no, None."""
+      fabricantes.py, detrás del nombre de su sistema: «FortiOS 7.2» de un Fortinet que no dice su versión entera,
+      «Junos 18.4R4» de un switch). Si no casa con ninguno, con altas, en un Fortinet o un Palo Alto, el de su rama
+      dado de alta («FortiOS 7.2»), si lo leído dice cuál es; de un switch, ninguno (fabricantes.sistema_nuevo).
+    Si no, None: la máquina se queda con el que tiene."""
     from maquinas.catalogo import sistema_operativo
 
     from .catalogo import de_la_rama, de_la_version

@@ -296,7 +296,9 @@ para ArubaOS-Switch y Aruba para AOS-CX; Extreme Networks para EXOS, VOSS, BOSS 
 Pon en los «Textos que lo identifican» del fabricante de tu catálogo los otros nombres con los que salen (Hewlett
 Packard Enterprise, HPE, Aruba, Hewlett-Packard; Enterasys, Avaya, Nortel), o el modelo no casará. El sistema
 operativo casa también con su nombre delante de la versión: «Junos 18.4R4», «ArubaOS-Switch YA.16.11.0014» o
-«ArubaOS-Switch 16.11.0014», «AOS-CX 10.10.0002», «EXOS 15.6.1.4», «VOSS 6.2.0.2».
+«ArubaOS-Switch 16.11.0014», «AOS-CX 10.10.0002», «EXOS 15.6.1.4», «VOSS 6.2.0.2». Si no casa con ninguno del catálogo,
+no se da de alta ninguno (tampoco su rama, «Junos 18.4») y la máquina se queda con el que tiene; para que case uno
+escrito de otra forma («Junos OS 18.4R4»), pon lo leído en sus «Textos que lo identifican».
 
 ## Lo que todavía no se lee
 

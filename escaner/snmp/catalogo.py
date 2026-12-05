@@ -20,9 +20,10 @@ aplica.datos_de_la_maquina, para enlazar la máquina con lo dado de alta en vez 
 - Solo con lo que tiene la forma de lo que es (fabricantes.version_exacta, sistema_nuevo, modelo_nuevo y
   fabricante_nuevo): nunca con lo vacío, «Unknown», «To be filled by O.E.M.», solo cifras, el nombre del equipo o su nº
   de serie.
-- El sistema operativo de los que se sabe cuál es (los de una FAMILIA de fabricantes.py: FortiOS, FortiWeb y PAN-OS, por
-  SNMP o por la API), el de su versión exacta (fabricantes.version_exacta: «FortiOS 7.4.11», sin el build; «PAN-OS
-  10.2.4-h3», con su hotfix, que es otra versión que la 10.2.4). Aquí no se busca como siempre (aplica.sistema_de): la
+- El sistema operativo de los que se sabe cuál es (FortiOS, FortiWeb y PAN-OS, por SNMP o por la API:
+  fabricantes.CON_VERSION_EXACTA; el de un switch, «Junos 18.4R4», solo casa por sus textos), el de su versión exacta
+  (fabricantes.version_exacta: «FortiOS 7.4.11», sin el build; «PAN-OS 10.2.4-h3», con su hotfix, que es otra versión
+  que la 10.2.4). Aquí no se busca como siempre (aplica.sistema_de): la
   máquina nunca se enlaza con su rama ni con otro por el que empiece lo leído (el «FortiOS 7.4» del catálogo), solo con
   esa versión escrita como sea (de_la_version, por su nombre o sus textos; uno que se llama como una rama no vale,
   aunque lleve la versión en sus textos). Si no está, se da de alta con su versión, familia Firmware, su fabricante y,
@@ -187,8 +188,9 @@ class Altas:
         return fabricante
 
     def sistema(self, sistema):
-        """El SistemaOperativo de lo leído (lectura.Sistema) de uno de los que se sabe cuál es (los de una FAMILIA de
-        fabricantes.py), si lo leído dice cuál es; si no, None:
+        """El SistemaOperativo de lo leído (lectura.Sistema) de uno de los que se sabe cuál es (un Fortinet o un Palo
+        Alto: fabricantes.CON_VERSION_EXACTA), si lo leído dice cuál es; si no (también un switch: su sistema solo casa
+        por sus textos, aplica.sistema_de), None:
         - con su versión exacta (fabricantes.version_exacta), el de esa versión: el del catálogo escrito como sea
           (de_la_version) o, si no hay ninguno, el dado de alta con el fin de soporte de su rama;
         - si solo se sabe su rama (fabricantes.sistema_nuevo), el que no casa con el catálogo: el de su rama, el que ya

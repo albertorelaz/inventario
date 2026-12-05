@@ -295,7 +295,7 @@ que es: si no, no cambia lo que hay.
 
 | Dato | De dónde sale | Cuándo se pone |
 |---|---|---|
-| Sistema operativo | En los Fortinet y Palo Alto, su sistema y su versión exacta («FortiOS 7.4.11», «PAN-OS 10.2.4-h3»). En los demás, la descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB o la del fabricante), sola, detrás del fabricante o, en los switches de Juniper, HPE Aruba y Extreme, detrás de su sistema («Junos 18.4R4») | En los Fortinet y Palo Alto, el de esa versión, escrita como sea («FortiOS v7.4.11»), por su nombre o sus «Textos que lo identifican»; si no está, dado de alta (abajo). En los demás, si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento; si no, el de su rama, dado de alta (abajo) |
+| Sistema operativo | En los Fortinet y Palo Alto, su sistema y su versión exacta («FortiOS 7.4.11», «PAN-OS 10.2.4-h3»). En los demás, la descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB o la del fabricante), sola, detrás del fabricante o, en los switches de Juniper, HPE Aruba y Extreme, detrás de su sistema («Junos 18.4R4») | En los Fortinet y Palo Alto, el de esa versión, escrita como sea («FortiOS v7.4.11»), por su nombre o sus «Textos que lo identifican»; si no está, dado de alta (abajo). En los demás, si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento; si no, no cambia: de ellos no se da de alta ninguno (abajo) |
 | Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F); si no, en los Fortinet y Palo Alto, el único de ese fabricante que lleva su código como palabra entera («61F», «FortiGate 61F (FG-61F)», «Palo Alto PA-3220»); si no, dado de alta (abajo) |
 | Nº de serie | El del chasis (ENTITY-MIB) o, si no lo da, el de la MIB del fabricante (Fortinet, Palo Alto, [switches](switches.md#lo-que-lee-de-cada-uno)) | Si sirve: no los de relleno («To be filled by O.E.M.», «0000000») ni los de menos de 4 letras o cifras |
 | Memoria | hrMemorySize (HOST-RESOURCES-MIB) o, si no la da, la de la MIB del fabricante, en MB | Solo en las que no son equipos de red (los servidores) |
@@ -340,8 +340,11 @@ queda enlazada, en vez de quedarse vacía:
   PAN-OS 10.2»...) o dada de alta con «7.4» como versión; nunca otra versión por la que empiece lo leído («PAN-OS
   10.2.4» no es `10.2.4-h3.1`). Una versión de relleno
   («0.0.0», «255.255.255») no da de alta nada. De los demás equipos (switches, servidores...) solo se sabe la
-  descripción (sysDescr), un texto libre: van con el del catálogo que casa con ella, como en el descubrimiento (el más
-  largo por el que empieza, palabra a palabra: un «NimboOS 4» vale para `NimboOS 4.2.1`), y no se da de alta ninguno.
+  descripción (sysDescr), un texto libre, y su versión (en los switches de Juniper, HPE Aruba y Extreme, con su sistema
+  delante: «Junos 18.4R4»): van con el del catálogo que casa con ellas, como en el descubrimiento (el más largo por el
+  que empieza, palabra a palabra: un «NimboOS 4» vale para `NimboOS 4.2.1`), y no se da de alta ninguno, ni su rama:
+  si no casa con ninguno, la máquina se queda con el que tiene. Para que uno escrito de otra forma («Junos OS 18.4R4»)
+  case, pon lo leído («Junos 18.4R4») en sus «Textos que lo identifican».
 - **El modelo**, con su fabricante: el de Fortinet como lo escribe Fortinet («FGT_200F» es «FortiGate 200F»); el de
   Palo Alto, «PA-3220»; el de los demás, la referencia de ENTITY-MIB si es de una o dos palabras con letras y cifras
   («WS-C2960X-48FPD-L»). Nunca uno vacío, «Unknown», «To be filled by O.E.M.», solo cifras, sin cifras, con puntos,
