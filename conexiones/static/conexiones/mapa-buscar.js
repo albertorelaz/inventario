@@ -34,6 +34,10 @@
   // el icono y el texto, el relleno del fondo del texto y el borde; solo con el icono, más pequeño y más juntas
   var LADO = 26, LETRA = 12, HUECO = 5, LETRAS = 24, MARGEN = 5, RELLENO = 2, BORDE = 2;
   var LADO_ICONO = 18, HUECO_ICONO = 4;
+  // y su halo (solo con el icono, más fino); el grueso de la línea de un bloque hasta su sitio y el del marco de una
+  // ubicación. Su texto no se parte: el ancho hasta el que se partiría, en unidades del mapa (con el mapa lo más
+  // alejado posible, minZoom 0,02, 2000 px), y así no cambia con el zoom
+  var HALO = 4, HALO_ICONO = 3, LINEA = 1.5, MARCO = 3, MAXIMO = 100000;
   // las formas de una sacada: con su nombre y su IP, con su nombre solo, o solo su icono. Cada una, si lo sacado que
   // se ve ocupa menos de esto de la pantalla (la última, siempre)
   var COMPLETA = 0, NOMBRE = 1, ICONO = 2;
@@ -44,6 +48,9 @@
   var halladas = [];          // las del índice que coinciden (por nombre)
   var fuera = null;           // lo que dice el servidor de las que no salen: {q, total, lista}
   var pedido = 0, version = 0, colocado = '';
+  // las clases de lo hallado y de lo atenuado no cambian con el zoom, sino con la búsqueda, los datos, el nivel y «Ver
+  // redes»: con qué se pusieron, y lo atenuado (para tapadas)
+  var marcado = '', atenuadas = null;
 
   // ---------------------------------------------------------------------------------------------- las reglas
   // las mismas que mapa_buscar.py (Palabra, Busqueda)
@@ -139,7 +146,7 @@
   // lo hallado, con un halo amarillo (como un rotulador); lo demás que se ve, atenuado (las ubicaciones y las sedes no
   // se tocan: ver ATENUABLE), y el texto atenuado que tapa una sacada, sin él (no asoma a medias); el símbolo del
   // hipervisor de unas virtuales sacadas, a medias. Las sacadas, como una máquina de lejos pero con su nombre a la
-  // derecha, de un tamaño fijo en la pantalla (coloca lo pone en sus datos)
+  // derecha, de un tamaño fijo en la pantalla (lo pone coloca)
   function estilo(c) {
     var marca = variable('--tblr-yellow', '#f59f00');
     return [
@@ -150,14 +157,14 @@
                                          'underlay-shape': 'round-rectangle', 'z-index': 20}},
       {selector: 'node.lejano.hallada', style: {'underlay-padding': 'data(halo)'}},
       {selector: 'edge.hallada', style: {opacity: 1}},
-      // su tamaño, fijo en la pantalla: en sus datos (lado, letra, borde...: ya divididos por el zoom; también el ancho
-      // hasta el que no se parte su texto, que es de una línea: su nombre y su IP, ya cortados)
+      // su tamaño, fijo en la pantalla: en sus datos (lado, letra, borde...: ya divididos por el zoom; los pone coloca,
+      // ver Tallas). Su texto es de una línea (su nombre y su IP, ya cortados) y no se parte: MAXIMO
       {selector: 'node.sacada', style: {
         shape: 'round-rectangle', width: 'data(lado)', height: 'data(lado)', 'background-color': c.fondo,
         'border-width': 'data(borde)', 'border-color': 'data(colorBorde)', 'background-image': 'data(img)',
         'background-fit': 'none',
         'background-width': '70%', 'background-height': '70%', 'background-clip': 'none', label: 'data(etiqueta)',
-        'text-wrap': 'wrap', 'text-max-width': 'data(maximo)', 'text-halign': 'right', 'text-valign': 'center',
+        'text-wrap': 'wrap', 'text-max-width': MAXIMO, 'text-halign': 'right', 'text-valign': 'center',
         'text-margin-x': 'data(margen)', 'font-size': 'data(letra)', 'font-weight': 600, 'line-height': 1.2,
         color: c.texto, 'min-zoomed-font-size': 0, 'text-background-color': c.fondo, 'text-background-opacity': 0.92,
         'text-background-padding': 'data(relleno)', 'text-background-shape': 'round-rectangle',
@@ -170,7 +177,7 @@
       {selector: 'node.fondo-sacadas', style: {shape: 'round-rectangle', 'background-color': c.fondo,
                                                'background-opacity': 0.9, 'border-color': marca, 'border-opacity': 0.7,
                                                'z-index': 99, 'z-compound-depth': 'top', events: 'no'}},
-      {selector: 'edge.linea-sacadas', style: {'line-color': marca, width: 'data(ancho)', opacity: 0.9,
+      {selector: 'edge.linea-sacadas', style: {'line-color': marca, width: LINEA, opacity: 0.9,
                                                'curve-style': 'straight', 'z-index': 98, 'z-compound-depth': 'top',
                                                events: 'no'}},
       // de lejos, un marco del color del halo en cada ubicación con algo hallado (un nodo aparte: cambiar la clase de
@@ -190,7 +197,7 @@
   function todoElMapa(cy) {
     var c = {x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity}, letra = 0;
     cy.nodes().orphans().forEach(function (n) {
-      if (n.hasClass('oculto') || n.hasClass('sin-redes')) { return; }
+      if (n.hasClass('oculto') || n.hasClass('sin-redes') || PROPIO.test(n.data('tipo'))) { return; }
       var a = cy.getElementById(n.id() + '-a'), b = cy.getElementById(n.id() + '-b'), r;
       if (a.nonempty() && b.nonempty()) {
         var p = a.position(), q = b.position();
@@ -435,7 +442,8 @@
       }
       var b = porClave[clave];
       if (!b) {
-        b = porClave[clave] = {tarjetas: [], x: 0, y: 0, arriba: arriba, junto: null, hasta: t.junto || null};
+        b = porClave[clave] = {clave: clave, tarjetas: [], x: 0, y: 0, arriba: arriba, junto: null,
+                               hasta: t.junto || null};
         var u = arriba ? recuadro(cy, arriba) : null;
         if (u) { b.recuadro = pantalla.rect(u); }
         lista.push(b);
@@ -475,6 +483,7 @@
   var CON_TEXTO = /^(maquina|grupo|insignia|resumen)$/;
   var CLASES = 'hallada no-hallada anfitriona tapada';
   var PROPIOS = '.sacada, .fondo-sacadas, .marco-halladas, .linea-sacadas';   // los nodos del buscador
+  var PROPIO = /^(sacada|fondo-sacadas|marco-halladas|linea-sacadas)$/;        // por su data.tipo
   var MEDIDA = {includeLabels: true, includeOverlays: false, includeUnderlays: false};
   var SOLO_TEXTO = {includeNodes: false, includeEdges: false, includeLabels: true, includeOverlays: false,
                     includeUnderlays: false};
@@ -490,7 +499,8 @@
   function pequeno(simbolo, z) { return simbolo.numericStyle('font-size') * z < LETRA - 0.5; }
 
   // lo hallado en el nivel en el que se está: resalta lo que se ve, saca lo que no y atenúa lo demás. Solo si algo ha
-  // cambiado (la búsqueda o los datos, el nivel, el zoom, lo que se mira, el tamaño del mapa)
+  // cambiado (la búsqueda o los datos, el nivel, el zoom, lo que se mira, el tamaño del mapa); al parar el zoom en el
+  // mismo nivel, las clases ya están y lo sacado se mueve y cambia de tamaño (sin quitarlo y volverlo a poner)
   function coloca(forzar) {
     var cy = mapa.cy();
     if (!cy || !buscada) { return; }
@@ -527,40 +537,115 @@
       tarjetas.push({h: h, nodo: nodo, x: a.x * z + pan.x, y: a.y * z + pan.y, anfitrion: a.anfitrion || null,
                      junto: a.anfitrion || null});
     });
-    var resaltadas = cy.collection(vistas);
-    var anfitrionas = cy.collection(anfitriones).difference(resaltadas);
-    resaltadas = resaltadas.union(resaltadas.edgesWith(resaltadas));   // los cables entre dos halladas
-    // lo demás que se ve en este nivel, atenuado (lo que no se ve, no: cambiarle la clase cuesta y no se ve)
-    var tenues = cy.elements().filter(function (e) {
-      return ATENUABLE.test(e.data('tipo') || '') && seVe(e, nivel);
-    }).difference(resaltadas).difference(anfitrionas);
-    cy.batch(function () {
-      cy.remove(PROPIOS);
-      marca(cy, 'hallada', resaltadas);
-      marca(cy, 'anfitriona', anfitrionas);
-      marca(cy, 'no-hallada', tenues);
-      Object.keys(marcos).forEach(function (id) {
-        var r = recuadro(cy, id);
-        if (!r) { return; }
-        cy.add({group: 'nodes', classes: 'marco-halladas', data: {id: 'qm-' + id, tipo: 'marco-halladas'},
-                position: {x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2}})
-          .style({width: r.x2 - r.x1, height: r.y2 - r.y1, 'border-width': 3 / z});
+    var conClases = [version, nivel, mapa.verRedes()].join('|');
+    if (conClases !== marcado) {
+      marcado = conClases;
+      var resaltadas = cy.collection(vistas);
+      var anfitrionas = cy.collection(anfitriones).difference(resaltadas);
+      resaltadas = resaltadas.union(resaltadas.edgesWith(resaltadas));   // los cables entre dos halladas
+      // lo demás que se ve en este nivel, atenuado (lo que no se ve, no: cambiarle la clase cuesta y no se ve)
+      atenuadas = cy.elements().filter(function (e) {
+        return ATENUABLE.test(e.data('tipo') || '') && seVe(e, nivel);
+      }).difference(resaltadas).difference(anfitrionas);
+      cy.batch(function () {
+        marca(cy, 'hallada', resaltadas);
+        marca(cy, 'anfitriona', anfitrionas);
+        marca(cy, 'no-hallada', atenuadas);
       });
-    });
-    var sitios = [];
-    if (tarjetas.length) {
-      sitios = situa(cy, tarjetas, vistas, nivel, pantalla, c);
-    } else {
-      muchas(false);
     }
+    var tallas = new Tallas();
+    cy.batch(function () { enmarca(cy, marcos, z, tallas); });
+    var sitios = situa(cy, tarjetas, vistas, nivel, pantalla, c, tallas);
     // el texto atenuado que tapa algo sacado, sin él
-    cy.batch(function () { marca(cy, 'tapada', tapadas(cy, sitios, tenues)); });
+    cy.batch(function () { marca(cy, 'tapada', tapadas(cy, sitios, atenuadas)); });
+  }
+
+  // los tamaños fijos en la pantalla de lo propio, solo donde han cambiado (con el zoom) y juntos los iguales. Los de
+  // las sacadas, en sus datos (enDatos: el estilo los lee de ahí), con una llamada para todas las de una forma:
+  // Cytoscape vuelve a calcular su estilo una vez, al pintar (con style(), lo calcula propiedad a propiedad: con
+  // cientos de sacadas, el doble). Los de los fondos, los marcos y las líneas (pocos), con style()
+  var tallasPuestas = new WeakMap();
+  function Tallas() { this.grupos = {}; }
+  Tallas.prototype.pide = function (e, valores, enDatos, firma) {
+    firma = (enDatos ? 'datos ' : 'estilo ') + (firma || JSON.stringify(valores));
+    if (tallasPuestas.get(e[0]) === firma) { return; }
+    tallasPuestas.set(e[0], firma);
+    (this.grupos[firma] = this.grupos[firma] || {valores: valores, enDatos: enDatos, eles: []}).eles.push(e[0]);
+  };
+  Tallas.prototype.pon = function (cy) {
+    var grupos = this.grupos;
+    Object.keys(grupos).forEach(function (k) {
+      var g = grupos[k], eles = cy.collection(g.eles);
+      if (g.enDatos) { eles.data(g.valores); } else { eles.style(g.valores); }
+    });
+    this.grupos = {};
+  };
+
+  // lo propio que había (por id), lo que sigue y lo que entra: uno con ese id que ya estaba se queda (con sus datos y
+  // sus clases de ahora, si han cambiado, y en su sitio); si no, uno nuevo. Con cada elemento que entra o sale,
+  // Cytoscape vuelve a ordenar todo el mapa para pintarlo
+  var firmas = new WeakMap();
+  function Propios(cy, selector) {
+    var habia = this.habia = {};
+    this.cy = cy;
+    this.sigue = {};
+    cy.elements(selector).forEach(function (e) { habia[e.id()] = e; });
+  }
+  // (con, los datos que solo se ponen al crearlo: los demás los cambia Tallas)
+  Propios.prototype.pon = function (def, posicion, con) {
+    var d = def.data, e = this.habia[d.id];
+    if (e && e.isEdge() && (e.data('source') !== d.source || e.data('target') !== d.target)) {
+      e.remove();
+      e = null;
+    }
+    this.sigue[d.id] = true;
+    var firma = JSON.stringify(d) + '|' + (def.classes || '');
+    if (!e) {
+      e = this.cy.add(Object.assign({}, def, {data: Object.assign({}, d, con)}, posicion ? {position: posicion} : {}));
+      firmas.set(e[0], firma);
+      return e;
+    }
+    if (firmas.get(e[0]) !== firma) {
+      firmas.set(e[0], firma);
+      e.data(d);
+      e.classes(def.classes || '');
+    }
+    if (posicion) {
+      var p = e.position();
+      if (Math.abs(p.x - posicion.x) > 1e-9 || Math.abs(p.y - posicion.y) > 1e-9) { e.position(posicion); }
+    }
+    return e;
+  };
+  // fuera lo que ya no está
+  Propios.prototype.quita = function () {
+    var habia = this.habia, sigue = this.sigue;
+    Object.keys(habia).forEach(function (id) { if (!sigue[id]) { habia[id].remove(); } });
+  };
+
+  // de lejos, un marco en cada ubicación de arriba con algo hallado (su borde, de MARCO px en la pantalla)
+  function enmarca(cy, marcos, z, tallas) {
+    var propios = new Propios(cy, '.marco-halladas');
+    Object.keys(marcos).forEach(function (id) {
+      var r = recuadro(cy, id);
+      if (!r) { return; }
+      var n = propios.pon({group: 'nodes', classes: 'marco-halladas', data: {id: 'qm-' + id, tipo: 'marco-halladas'}},
+                          {x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2});
+      tallas.pide(n, {width: r.x2 - r.x1, height: r.y2 - r.y1, 'border-width': MARCO / z}, false);
+    });
+    tallas.pon(cy);
+    propios.quita();
   }
 
   // dónde va cada sacada (en la pantalla) y sus nodos (en el mapa): los bloques, su forma, su hueco y sus sacadas en
   // filas. Devuelve dónde ha ido cada bloque (en la pantalla)
-  function situa(cy, tarjetas, vistas, nivel, pantalla, c) {
+  function situa(cy, tarjetas, vistas, nivel, pantalla, c, tallas) {
     var z = cy.zoom(), pan = cy.pan(), familia = c.letra;
+    var propios = new Propios(cy, '.sacada, .fondo-sacadas, .linea-sacadas');
+    if (!tarjetas.length) {
+      muchas(false);
+      cy.batch(function () { propios.quita(); });
+      return [];
+    }
     tarjetas.forEach(function (t) {
       var d = t.nodo.data(), info = d.info || {};
       t.etiquetas = [corta(d.nombre) + (info.ip ? '\n' + info.ip : ''), corta(d.nombre)];
@@ -617,32 +702,38 @@
       b.sitio = r;
     });
     // en el mapa: cada sacada, en su celda (en filas, por nombre); detrás de un bloque de varias, su fondo; de un
-    // bloque lejos de su sitio (el símbolo al que va pegado, el marco de su ubicación), una línea fina hasta él
+    // bloque lejos de su sitio (el símbolo al que va pegado, el marco de su ubicación), una línea fina hasta él. Lo
+    // que ya estaba (al parar el zoom, casi todo), en su sitio nuevo y con el tamaño de este zoom (Propios, Tallas)
     var enMapa = function (x, y) { return {x: (x - pan.x) / z, y: (y - pan.y) / z}; };
+    var tamanos = [COMPLETA, NOMBRE, ICONO].map(function (forma) {
+      var icono = forma === ICONO;
+      var t = {lado: (icono ? LADO_ICONO : LADO) / z, letra: LETRA / z, borde: BORDE / z, margen: MARGEN / z,
+               relleno: RELLENO / z, halo: (icono ? HALO_ICONO : HALO) / z};
+      return {datos: t, firma: JSON.stringify(t)};
+    });
     cy.batch(function () {
-      lista.forEach(function (b, i) {
-        var r = b.sitio, icono = b.forma === ICONO, desde = null;
-        var tamanos = {lado: (icono ? LADO_ICONO : LADO) / z, letra: LETRA / z, borde: BORDE / z, margen: MARGEN / z,
-                       relleno: RELLENO / z, halo: (icono ? 3 : 4) / z, maximo: 2000 / z};
+      lista.forEach(function (b) {
+        var r = b.sitio, icono = b.forma === ICONO, desde = null, tamano = tamanos[b.forma];
         if (b.borde) {
           // un fondo: lo atenuado de debajo no asoma entre ellas
-          desde = cy.add({group: 'nodes', classes: 'fondo-sacadas', data: {id: 'qf' + i, tipo: 'fondo-sacadas'},
-                          position: enMapa((r.x1 + r.x2) / 2, (r.y1 + r.y2) / 2)})
-            .style({width: (r.x2 - r.x1) / z, height: (r.y2 - r.y1) / z, 'border-width': 1 / z});
+          desde = propios.pon({group: 'nodes', classes: 'fondo-sacadas', data: {id: 'qf' + b.clave,
+                                                                                tipo: 'fondo-sacadas'}},
+                              enMapa((r.x1 + r.x2) / 2, (r.y1 + r.y2) / 2));
+          tallas.pide(desde, {width: (r.x2 - r.x1) / z, height: (r.y2 - r.y1) / z, 'border-width': 1 / z}, false);
         }
         b.tarjetas.forEach(function (t, k) {
           var fila = Math.floor(k / b.columnas), columna = k % b.columnas;
           var x1 = r.x1 + b.borde + columna * (b.celda[0] + b.aire), y1 = r.y1 + b.borde + fila * (b.celda[1] + b.aire);
           var d = t.nodo.data();
-          var datos = mapa.pinta(Object.assign({id: 'q' + t.h.pk, tipo: 'sacada', de: d.id, nombre: d.nombre,
-                                                etiqueta: icono ? '' : t.etiquetas[b.forma], icono: d.icono,
-                                                color: d.color}, tamanos), c);
+          var datos = mapa.pinta({id: 'q' + t.h.pk, tipo: 'sacada', de: d.id, nombre: d.nombre,
+                                  etiqueta: icono ? '' : t.etiquetas[b.forma], icono: d.icono, color: d.color}, c);
           var clases = ['sacada'].concat(['mv', 'de-red', 'apagada', 'averiada'].filter(function (x) {
             return t.nodo.hasClass(x);
           }));
           // sin seleccionarse ella: al pulsarla, mapa.js selecciona su máquina (y así sigue al volver a leer el mapa)
-          var nodo = cy.add({group: 'nodes', data: datos, classes: clases.join(' '), selectable: false,
-                             position: enMapa(x1 + t.caja.x, y1 + b.celda[1] / 2)});
+          var nodo = propios.pon({group: 'nodes', data: datos, classes: clases.join(' '), selectable: false},
+                                 enMapa(x1 + t.caja.x, y1 + b.celda[1] / 2), tamano.datos);
+          tallas.pide(nodo, tamano.datos, true, tamano.firma);
           desde = desde || nodo;
         });
         var hasta = b.hasta || (b.arriba ? cy.getElementById('qm-' + b.arriba) : null);
@@ -650,9 +741,13 @@
         if (!hasta || hasta.empty() || !junto) { return; }
         var m = 3 * b.aire;
         if (r.x1 < junto.x2 + m && junto.x1 - m < r.x2 && r.y1 < junto.y2 + m && junto.y1 - m < r.y2) { return; }
-        cy.add({group: 'edges', classes: 'linea-sacadas',
-                data: {id: 'ql' + i, source: desde.id(), target: hasta.id(), tipo: 'linea-sacadas', ancho: 1.5 / z}});
+        var linea = propios.pon({group: 'edges', classes: 'linea-sacadas',
+                                 data: {id: 'ql' + b.clave, source: desde.id(), target: hasta.id(),
+                                        tipo: 'linea-sacadas'}});
+        tallas.pide(linea, {width: LINEA / z}, false);
       });
+      tallas.pon(cy);
+      propios.quita();
     });
     return lista.map(function (b) { return b.sitio; });
   }
@@ -688,8 +783,8 @@
     });
     version++;
     if (ajustar) {
-      cy.remove(PROPIOS);
-      // todo el mapa (si ya se ve así, como al buscar otra vez, nada: no se vuelve a pintar lo de lejos)
+      // todo el mapa (si ya se ve así, como al buscar otra vez, nada: no se vuelve a pintar lo de lejos). Lo sacado de
+      // antes no cuenta, y coloca lo pone a este zoom antes de pintarse
       var vista = todoElMapa(cy), pan = cy.pan();
       if (vista && (Math.abs(vista.zoom / cy.zoom() - 1) > 1e-6 || Math.abs(vista.pan.x - pan.x) > 0.5 ||
                     Math.abs(vista.pan.y - pan.y) > 0.5)) {
@@ -715,6 +810,8 @@
     fuera = null;
     pedido++;
     colocado = '';
+    marcado = '';
+    atenuadas = null;
     caja.value = '';
     var cy = mapa.cy();
     if (cy) {

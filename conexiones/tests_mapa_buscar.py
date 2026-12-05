@@ -310,6 +310,28 @@ class LaPagina(ConBuscador):
         # en el panel, el número de serie y las MACs (como texto)
         self.assertIn("fila(dl, 'Nº de serie', info.serie);", base)
 
+    def test_al_parar_el_zoom_solo_cambia_lo_que_cambia(self):
+        """Con cientos de sacadas, lo que tarda es lo que Cytoscape vuelve a calcular: al parar el zoom, lo sacado se
+        mueve y cambia de tamaño sin quitarlo y volverlo a poner, las clases no se vuelven a poner y los iconos van en
+        blob: (en data:, calcular el estilo de un nodo tarda unas seis veces más)."""
+        js = codigo('conexiones/mapa-buscar.js')
+        base = codigo('conexiones/mapa.js')
+        # lo sacado solo se quita entero al quitar la búsqueda y al ir a una (mientras se acerca)
+        self.assertEqual(js.count('cy.remove(PROPIOS)'), 2)
+        self.assertIn('Propios.prototype.quita', js)
+        # las clases, con la búsqueda, los datos, el nivel y «Ver redes», no con el zoom
+        self.assertIn("var conClases = [version, nivel, mapa.verRedes()].join('|');", js)
+        self.assertIn('verRedes: function () { return verRedes; },', base)
+        # el tamaño de las sacadas, en sus datos, con una llamada para todas las de una forma
+        self.assertIn('eles.data(g.valores)', js)
+        self.assertIn("width: 'data(lado)'", js)
+        # lo de lejos, solo si cambia el zoom; su halo (un dato), solo si cambia
+        self.assertIn("if ((lejos ? 'l' + z : nivel) === letraPuesta) { return; }", base)
+        self.assertIn("if (n.data('halo') !== halo) { n.data('halo', halo); }", base)
+        # los iconos, en blob: (la Content-Security-Policy los deja: nucleo.tests_seguridad_cabeceras)
+        self.assertIn('URL.createObjectURL(new Blob([bytes], {type: \'image/png\'}))', base)
+        self.assertIn("imagenes[clave] = enBlob(lienzo.toDataURL('image/png'));", base)
+
 
 class Consultas(ConsultasFijas):
     """Los datos del mapa y lo que no sale, con el mismo número de consultas sean cuantas sean las máquinas y las

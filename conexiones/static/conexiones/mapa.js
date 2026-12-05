@@ -81,7 +81,10 @@
   }
 
   // ---------------------------------------------------------------------------------------------- iconos
-  // el carácter de cada icono de Tabler (lo dice su ::before) y, por icono y color, su imagen en un canvas
+  // el carácter de cada icono de Tabler (lo dice su ::before) y, por icono y color, su imagen en un canvas, con una
+  // dirección corta (blob:, unos 60 caracteres) y no en data: (miles): Cytoscape recorre letra a letra el valor de
+  // cada propiedad cada vez que calcula el estilo de un elemento (para su caché), y con la imagen en data: calcular
+  // el de un nodo tardaba unas seis veces más (la Content-Security-Policy deja blob: en img-src)
   var caracteres = {}, imagenes = {};
 
   function caracter(icono) {
@@ -109,9 +112,20 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(letra, 48, 50);
-      imagenes[clave] = lienzo.toDataURL('image/png');
+      imagenes[clave] = enBlob(lienzo.toDataURL('image/png'));
     }
     return imagenes[clave];
+  }
+
+  // una imagen en data: como blob: (la misma imagen; si el navegador no puede, se queda en data:)
+  function enBlob(datos) {
+    try {
+      var bin = window.atob(datos.slice(datos.indexOf(',') + 1)), bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
+      return URL.createObjectURL(new Blob([bytes], {type: 'image/png'}));
+    } catch (e) {
+      return datos;
+    }
   }
 
   // un color mezclado con otro (t: cuánto del primero), para el fondo de las píldoras de las redes y de sus nombres en
@@ -365,8 +379,13 @@
   var LETRA_LEJOS = 13;
   // y las pasarelas y los hipervisores, de LADO_LEJOS px, sin pasar del lado que cabe en su celda (data.tope)
   var LADO_LEJOS = 34;
+  // con el zoom y el nivel de la última vez, nada que cambiar (al parar el zoom, al ir a una vista y al cambiar de
+  // nivel se pide más de una vez); con datos nuevos, otra vez
+  var letraPuesta = '';
   function letraDeLejos() {
     var lejos = nivel === 'l', z = cy.zoom();
+    if ((lejos ? 'l' + z : nivel) === letraPuesta) { return; }
+    letraPuesta = lejos ? 'l' + z : nivel;
     cy.batch(function () {
       cy.nodes('.sede, .resumen').forEach(function (n) {
         if (!lejos) { n.removeStyle('font-size'); return; }
@@ -376,7 +395,9 @@
       porNivel.l.nodes('.lejano').forEach(function (n) {
         var lado = Math.min(n.data('tope') || 46, LADO_LEJOS / z);
         n.style({width: lado, height: lado, 'font-size': Math.min(lado * 0.42, (LETRA_LEJOS - 1) / z)});
-        n.data('halo', Math.round(lado * 0.22));
+        // un dato, solo si cambia: cambiarlo vuelve a calcular todo su estilo (y el de las ubicaciones de encima)
+        var halo = Math.round(lado * 0.22);
+        if (n.data('halo') !== halo) { n.data('halo', halo); }
       });
     });
   }
@@ -808,6 +829,7 @@
       cy.add(elementos);
     });
     indexa();
+    letraPuesta = '';
     redes = datos.redes || [];
     caben = datos.redes_caben !== false;
     calculaDeseo(resaltada ? redPorPk(resaltada) : null);
@@ -962,6 +984,7 @@
     umbrales: function () { return umbrales; },
     consulta: function () { return consulta; },
     resaltada: function () { return resaltada; },
+    verRedes: function () { return verRedes; },
     resalta: resalta,
     colores: colores,
     pinta: pinta,
