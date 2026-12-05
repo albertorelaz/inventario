@@ -204,6 +204,30 @@ class Elegir(ConUnFirewall):
         self.assertContains(r, 'id="inv-columna-usuario_admin"')
         self.assertNotContains(r, 'id="inv-columna-modelo"')
 
+    def test_al_filtrar_las_casillas_solo_si_cambian(self):
+        """Al filtrar (el formulario, sin HX-Trigger), las casillas van con la tabla solo si con los filtros nuevos el
+        panel ofrece otra cosa que en la página desde la que se pide (HX-Current-URL): si no, una casilla marcada
+        mientras llega la tabla se desmarcaría y su cambio, que sale detrás (hx-sync), se perdería."""
+        def repinta(pagina, pedida, **cabeceras):
+            r = self.abre(pedida, HTTP_HX_REQUEST='true', HTTP_HX_CURRENT_URL=f'http://testserver{pagina}',
+                          **cabeceras)
+            self.assertTemplateUsed(r, 'nucleo/inc/tabla.html')
+            return 'hx-swap-oob' in r.content.decode()
+        # «Buscar» o un filtro que no cambia la lista ni lo que se ofrece: sin las casillas
+        self.assertFalse(repinta(FIREWALL, f'{FIREWALL}&q=fw-col'))
+        self.assertFalse(repinta(f'{LISTA}?tipo=virtual', f'{LISTA}?tipo=virtual&q=vm'))
+        self.assertFalse(repinta(f'{LISTA}?q=a', f'{LISTA}?q=ab&sede={self.d.sede.pk}'))
+        # otra lista (físicas → virtuales, otra categoría) u otras columnas que se ofrecen (la fecha de baja, al pedir
+        # las retiradas): con ellas
+        self.assertTrue(repinta(f'{LISTA}?tipo=fisica', f'{LISTA}?tipo=virtual'))
+        self.assertTrue(repinta(FIREWALL, f'{LISTA}?categoria_nombre=Switch'))
+        self.assertTrue(repinta(LISTA, f'{LISTA}?estado=retirada'))
+        # sin la página de la que viene (u otra), con ellas, como siempre; «Restablecer», con ellas; el panel, sin ellas
+        self.assertTrue(self.abre(f'{FIREWALL}&q=fw', HTTP_HX_REQUEST='true').context['columnas']['oob'])
+        self.assertTrue(repinta(reverse('maquinas:maquina_exportar'), f'{FIREWALL}&q=fw'))
+        self.assertTrue(repinta(FIREWALL, FIREWALL, HTTP_HX_TRIGGER='inv-columnas-restablecer'))
+        self.assertFalse(repinta(FIREWALL, FIREWALL, HTTP_HX_TRIGGER='inv-columnas'))
+
     def test_otra_web_no(self):
         r = self.guarda('categoria_nombre=Firewall', 'estado', cabeceras={
             'HTTP_HX_REQUEST': 'true', 'HTTP_HX_CURRENT_URL': 'https://otra-web.example.com/maquinas/?tipo=virtual'})

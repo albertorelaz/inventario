@@ -15,13 +15,15 @@
 """
 import html
 import re
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponseBadRequest, HttpResponseForbidden, HttpResponseRedirect, QueryDict
 from django.utils.html import strip_tags
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
+
+from .htmx import solo_la_tabla
 
 # el id del panel (nucleo/inc/lista_tarjeta.html): lo que repinta htmx al marcar una casilla no vuelve a pintar el
 # panel (pisaría la casilla que se acaba de marcar mientras llega la respuesta)
@@ -62,9 +64,31 @@ def panel(request, tabla, filtros, fijos=''):
         'elegidas': tabla.elegidas is not None,
         'filtros': copia.urlencode(),
         'fijos': fijos,
-        # repintar el panel con la tabla (htmx), salvo cuando lo pide el propio panel
-        'oob': bool(request.headers.get('HX-Request')) and request.headers.get('HX-Trigger') != PANEL,
+        'oob': _repinta(request, type(tabla), filtros, fijos),
     }
+
+
+def _repinta(request, tabla_class, filtros, fijos):
+    """Si la tabla que pide htmx lleva también las casillas de «Columnas» (fuera de banda: nucleo/inc/tabla.html).
+    Lo que pide el propio panel, no (pisaría la casilla recién marcada); «Restablecer», sí (vuelven las de la lista).
+    Al filtrar (el formulario, sin id), solo si con los filtros nuevos el panel ofrece otra cosa que en la página
+    desde la que se pide (HX-Current-URL: otra lista u otras columnas que no aplican): si no, una casilla marcada
+    mientras llega la tabla se desmarcaría, y su cambio, que sale detrás (hx-sync), se perdería."""
+    if not solo_la_tabla(request):
+        return False
+    disparo = request.headers.get('HX-Trigger', '')
+    if disparo:
+        return disparo != PANEL
+    actual = urlsplit(request.headers.get('HX-Current-URL', ''))
+    if unquote(actual.path) != request.path:
+        return True
+    pagina = QueryDict(actual.query, mutable=True)
+    for clave, valores in QueryDict(fijos).lists():
+        pagina.setlist(clave, valores)
+
+    def ofrece(datos):
+        return tabla_class.lista(datos), set(tabla_class.no_aplican(datos))
+    return ofrece(pagina) != ofrece(filtros)
 
 
 def _ruta_de_esta_web(url, request):

@@ -46,7 +46,9 @@ nombre, con su enlace; en las listas sin nombre, «Ver») sale siempre. **Restab
 elegido se guarda en el servidor para tu cuenta y para esa lista (en las máquinas, cada opción del menú es una lista:
 cada categoría, los equipos físicos, las virtuales y todas): lo ves igual en otro navegador y no cambia lo que ven los
 demás. La pestaña de una ficha con la lista de otra
-tabla (las IPs de una máquina o de un segmento) usa lo elegido en esa lista. Lo mismo en todas las listas.
+tabla (las IPs de una máquina o de un segmento) usa lo elegido en esa lista. Lo mismo en todas las listas. Al volver
+atrás con el navegador, la lista se vuelve a pedir entera: sale con las columnas que tienes guardadas, no con las de
+antes.
 
 La tabla solo pinta y lee lo que se ve: con pocas columnas, la página pide menos a la base de datos.
 

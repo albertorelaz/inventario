@@ -13,10 +13,12 @@ salen como chips encima de la tabla (nucleo/inc/tabla.html).{% endcomment %}
     </div>
   {% endif %}
   <div class="card-body border-bottom py-2">
-    {# al cambiar un filtro, htmx pide solo la tabla y actualiza la dirección de la página #}
+    {% comment %}Al cambiar un filtro, htmx pide solo la tabla y actualiza la dirección de la página. Lo que pide la
+    tarjeta (filtrar, marcar una columna) sale de uno en uno (hx-sync, también en «Columnas»): lo de después espera a que
+    llegue lo de antes y ve ya lo que cambió.{% endcomment %}
     <form method="get" action="{{ request.path }}" class="inv-lista-filtros" role="search" aria-label="Filtros de la lista"
           hx-get="{{ request.path }}" hx-target="#tabla" hx-swap="outerHTML" hx-push-url="true"
-          hx-trigger="input delay:400ms, change">
+          hx-trigger="input delay:400ms, change" hx-sync="closest .inv-lista:queue last">
       {% for campo in barra.ocultos %}{{ campo }}{% endfor %}
       <div class="inv-barra-filtros">
         {% if barra.q %}
@@ -39,8 +41,8 @@ salen como chips encima de la tabla (nucleo/inc/tabla.html).{% endcomment %}
         {% endif %}
         {% if columnas %}
           {% comment %}«Columnas»: las casillas van en el panel, pero son del formulario de abajo (form=): no cambian los filtros ni
-          van en «Exportar». Al marcar una, htmx la guarda y repinta la tabla («consume»: el cambio no llega a los filtros); sin JS,
-          «Aplicar».{% endcomment %}
+          van en «Exportar». Al marcar una, htmx la guarda y repinta la tabla («consume»: el cambio no llega a los filtros), sin
+          otra entrada en el historial del navegador (es la misma dirección); sin JS, «Aplicar».{% endcomment %}
           <div class="dropdown inv-columnas">
             <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside"
                     aria-expanded="false" aria-label="Columnas" title="Elegir las columnas que se ven">
@@ -48,7 +50,7 @@ salen como chips encima de la tabla (nucleo/inc/tabla.html).{% endcomment %}
             </button>
             <div class="dropdown-menu dropdown-menu-end inv-panel-columnas" id="inv-columnas" data-inv-columnas
                  hx-post="{% url 'nucleo:columnas' %}" hx-trigger="change consume" hx-include="#inv-form-columnas"
-                 hx-target="#tabla" hx-swap="outerHTML">
+                 hx-target="#tabla" hx-swap="outerHTML" hx-push-url="false" hx-sync="closest .inv-lista:queue last">
               <div id="inv-columnas-opciones">{% include 'nucleo/inc/columnas.html' %}</div>
             </div>
           </div>
