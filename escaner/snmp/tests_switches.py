@@ -6,12 +6,13 @@ usuario de SNMP v3 sin los contextos de las VLANs. Las MACs, las IPs, los nombre
 """
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 from django.test import SimpleTestCase
 
 from . import fabricantes as F
 from . import lectura as L
-from . import snmprec
+from . import ronda, snmprec
 from .cliente import FuenteFija
 from .tests import mac_indice, mapa
 
@@ -268,20 +269,24 @@ class Extreme(SimpleTestCase):
         self.assertEqual(sistema(r.sistema), ('Extreme Networks', 'VSP-8608', 'EJ00ND0001', '6.2.0.2'))
         self.assertEqual(modos(r), {'1/1': ('troncal', None, [10, 20]), '1/2': ('troncal', None, [10, 20]),
                                     '1/3': ('acceso', 10, []), '1/4': ('acceso', 20, [])})
-        # la del MLT 1 (6144, que no es una interfaz), en el primero de sus puertos (RC-MLT-MIB), y lo dice
+        # la del MLT 1 (6144, que no es una interfaz), en el primero de sus puertos conectados (RC-MLT-MIB), y lo dice
         self.assertEqual(macs(r), [('02:40:00:00:00:01', '1/3', 10), ('02:40:00:00:00:02', '1/4', 20),
                                    ('02:40:00:00:00:03', '1/1', 10), ('02:40:00:00:00:04', '1/1', 10)])
-        self.assertEqual(r.avisos, ['MLT 1 (ifIndex 6144) no es una interfaz del switch: su MAC va en el primero de '
-                                    'sus puertos, 1/1 (sus puertos: 1/1, 1/2).'])
+        self.assertEqual(r.avisos, ['MLT 1 (ifIndex 6144) no es un puerto del switch: su MAC va en «1/1», el primero '
+                                    'de sus puertos conectados (sus puertos: «1/1», «1/2»).'])
         self.assertEqual(vecinos(r), [('1/1', 'sw-core-a', '1/10', '')])
         self.assertEqual([(a.ip, a.mac) for a in r.arp], [('198.51.100.10', '02:40:00:00:00:01')])
 
-    def voss(self, mlt_en_interfaces=False, mlts=True, puertos_mlt=(192, 196)):
+    def voss(self, mlt_en_interfaces=False, mlts=True, puertos_mlt=(192, 196), conectados=None,
+             objeto='1.3.6.1.4.1.2272.212', descripcion=b'VSP-8608 (6.2.0.2)', nombres=('1/1', '1/2', '1/3')):
         """Un VOSS de mentira: los puertos 1/1, 1/2 y 1/3 (ifIndex 192, 196 y 200; dot1dBasePortIfIndex, 0), una MAC
-        en el 1/3 y dos en el MLT 1 (ifIndex 6144)."""
-        d = {L.SYS_OBJECT: '1.3.6.1.4.1.2272.212', L.SYS_DESCR: b'VSP-8608 (6.2.0.2)'}
-        for i, nombre in ((192, '1/1'), (196, '1/2'), (200, '1/3')):
+        en el 1/3 y dos en el MLT 1 (ifIndex 6144). Conectados, los ifIndex de `conectados` (sin él, ninguno: el
+        switch no da ifOperStatus)."""
+        d = {L.SYS_OBJECT: objeto, L.SYS_DESCR: descripcion}
+        for i, nombre in zip((192, 196, 200), nombres):
             d.update({f'{L.IF_NAME}.{i}': nombre.encode(), f'{L.IF_TYPE}.{i}': 6, f'{L.PUERTO_A_IF}.{i}': 0})
+            if conectados is not None:
+                d[f'{L.IF_OPER}.{i}'] = 1 if i in conectados else 2
         if mlt_en_interfaces:
             d.update({f'{L.IF_NAME}.6144': b'MLT 1', f'{L.IF_TYPE}.6144': 161})
         for m, puerto in (('02:40:00:00:00:01', 200), ('02:40:00:00:00:04', 6144), ('02:40:00:00:00:05', 6144)):
@@ -295,13 +300,14 @@ class Extreme(SimpleTestCase):
         return Contada(d)
 
     def test_voss_mlt(self):
-        # el MLT no es una interfaz: sus MACs, en el primero de sus puertos (el de ifIndex más bajo), con un aviso
+        # el MLT no es una interfaz: sus MACs, en el primero de sus puertos (el de ifIndex más bajo), con un aviso;
+        # aquí ninguno dice que esté conectado
         fuente = self.voss(puertos_mlt=(200, 196))
         r = lee(fuente)
         self.assertEqual(macs(r), [('02:40:00:00:00:01', '1/3', 10), ('02:40:00:00:00:04', '1/2', 10),
                                    ('02:40:00:00:00:05', '1/2', 10)])
-        self.assertEqual(r.avisos, ['MLT 1 (ifIndex 6144) no es una interfaz del switch: sus 2 MACs van en el '
-                                    'primero de sus puertos, 1/2 (sus puertos: 1/2, 1/3).'])
+        self.assertEqual(r.avisos, ['MLT 1 (ifIndex 6144) no es un puerto del switch: sus 2 MACs van en «1/2», el '
+                                    'primero de sus puertos (ninguno conectado; sus puertos: «1/2», «1/3»).'])
         # el MLT es una interfaz (un agregado, como el Po1 de un Cisco o el ae0 de un Juniper): en él, sin leer la
         # tabla de los MLT
         fuente = self.voss(mlt_en_interfaces=True)
@@ -313,7 +319,7 @@ class Extreme(SimpleTestCase):
         # sin sus puertos, sin puerto (y lo dice); sin la tabla de los MLT, como antes: sin puerto y sin aviso
         r = lee(self.voss(puertos_mlt=()))
         self.assertEqual(macs(r)[1:], [('02:40:00:00:00:04', None, 10), ('02:40:00:00:00:05', None, 10)])
-        self.assertEqual(r.avisos, ['MLT 1 (ifIndex 6144): no es una interfaz del switch y no dice sus puertos '
+        self.assertEqual(r.avisos, ['MLT 1 (ifIndex 6144): no es un puerto del switch y no dice sus puertos '
                                     '(rcMltPortMembers): sus 2 MACs van sin puerto.'])
         fuente = self.voss(mlts=False)
         r = lee(fuente)
@@ -321,6 +327,45 @@ class Extreme(SimpleTestCase):
         self.assertEqual(r.avisos, [])
         self.assertIn(L.RC_MLT_INDICE, fuente.pedidos)
         self.assertNotIn(L.RC_MLT_PUERTOS, fuente.pedidos)
+
+    def test_voss_mlt_con_el_primer_puerto_caido(self):
+        # rcMltPortMembers es lo configurado: con el 1/1 caído (para eso tiene el MLT varios), al 1/2, que sigue
+        # conectado; los dos conectados, al 1/1
+        r = lee(self.voss(conectados={196, 200}))
+        self.assertEqual(macs(r)[1:], [('02:40:00:00:00:04', '1/2', 10), ('02:40:00:00:00:05', '1/2', 10)])
+        self.assertEqual(r.avisos, ['MLT 1 (ifIndex 6144) no es un puerto del switch: sus 2 MACs van en «1/2», el '
+                                    'primero de sus puertos conectados (sus puertos: «1/1», «1/2»).'])
+        r = lee(self.voss(conectados={192, 196, 200}))
+        self.assertEqual(macs(r)[1:], [('02:40:00:00:00:04', '1/1', 10), ('02:40:00:00:00:05', '1/1', 10)])
+
+    def test_voss_mlt_nombres_con_comas(self):
+        # los VSP 9000 llaman a sus puertos «Slot 6, Port 1»: cada nombre, entre comillas
+        r = lee(self.voss(conectados={192, 196, 200}, nombres=('Slot 6, Port 1', 'Slot 6, Port 2', 'Slot 6, Port 3'),
+                          objeto='1.3.6.1.4.1.2272.209', descripcion=b'VSP-9012 (4.1.6.0)'))
+        self.assertEqual(r.avisos, ['MLT 1 (ifIndex 6144) no es un puerto del switch: sus 2 MACs van en «Slot 6, '
+                                    'Port 1», el primero de sus puertos conectados (sus puertos: «Slot 6, Port 1», '
+                                    '«Slot 6, Port 2»).'])
+
+    def test_voss_mlt_de_un_fabric_engine_no_de_un_exos(self):
+        # los VOSS de Extreme (Fabric Engine, 1916, que no son EXOS) dan los MLT igual; un EXOS no los tiene
+        fuente = self.voss(objeto='1.3.6.1.4.1.1916.2.473', descripcion=b'7520-48Y-8C-FabricEngine (9.0.4.0)',
+                           conectados={192, 196, 200})
+        r = lee(fuente)
+        self.assertEqual(macs(r)[1:], [('02:40:00:00:00:04', '1/1', 10), ('02:40:00:00:00:05', '1/1', 10)])
+        self.assertEqual(len(r.avisos), 1)
+        fuente = self.voss(objeto='1.3.6.1.4.1.1916.2.168',
+                           descripcion=b'ExtremeXOS (X460-48p) version 15.6.1.4 v1561b4 by release-manager')
+        r = lee(fuente)
+        self.assertEqual(macs(r)[1:], [('02:40:00:00:00:04', None, 10), ('02:40:00:00:00:05', None, 10)])
+        self.assertNotIn(L.RC_MLT_INDICE, fuente.pedidos)
+
+    def test_el_aviso_del_mlt_en_la_linea_de_la_lectura_periodica(self):
+        # el aviso no se queda en manage.py snmp: va también en la línea de cada equipo de lee_snmp (la lectura
+        # periódica, docker compose logs lecturas), como los de la API
+        r = lee(self.voss(conectados={192, 196, 200}))
+        equipo = ronda.Equipo(SimpleNamespace(nombre='sw-core'), None, donde='192.0.2.20', de_red=True, lectura=r)
+        self.assertIn(' 3 MACs, 0 vecinos, 0 entradas ARP y 0 programas leídos. MLT 1 (ifIndex 6144) no es un puerto '
+                      'del switch: sus 2 MACs van en «1/1», el primero de sus puertos conectados', equipo.texto())
 
     def test_la_tabla_de_los_mlt_solo_si_hace_falta(self):
         # un VOSS con todas las MACs en sus puertos no la lee; otro fabricante, nunca (aunque una MAC no tenga puerto)

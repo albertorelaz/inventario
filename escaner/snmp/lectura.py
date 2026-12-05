@@ -7,8 +7,8 @@ Lo que se lee de un equipo de red por SNMP, en datos de Python (sin tocar la bas
   de acceso o troncales y sus VLANs (Q-BRIDGE-MIB o, en Cisco, VTP y VLAN membership; si Q-BRIDGE-MIB no dice qué
   puertos van en cada VLAN, IEEE8021-Q-BRIDGE-MIB o la MIB del fabricante: ver vlans());
 - macs: la tabla de MACs (qué MAC se ve en qué puerto y VLAN): Q-BRIDGE-MIB, BRIDGE-MIB o, en los Cisco (que la
-  separan por VLAN), una lectura por cada VLAN de VTP. Las que un VOSS da en un MLT que no es una interfaz, en el
-  primero de sus puertos (RC-MLT-MIB: ver _puertos_de_los_mlt());
+  separan por VLAN), una lectura por cada VLAN de VTP. Las que un VOSS da en un MLT que no es un puerto, en el
+  primero de sus puertos conectados (RC-MLT-MIB: ver _puertos_de_los_mlt());
 - vecinos: lo que anuncian por LLDP y CDP los equipos de al lado (de dónde sale el cable);
 - arp: la tabla ARP de un router o switch de capa 3 (qué IP tiene cada MAC en redes que el escáner no ve por ARP);
 - direcciones: las IPs del propio equipo con su prefijo y su interfaz (IP-MIB), solo IPv4;
@@ -608,7 +608,7 @@ class Lector:
 
     async def _vistas(self, filas, puertos):
         """Las MacVista de las filas (MAC, puerto de la tabla de MACs, VLAN): cada una en la interfaz de su puerto o,
-        si es el de un MLT de un VOSS que no es una interfaz, en el primero de sus puertos."""
+        si es el de un MLT de un VOSS que no es un puerto, en el primero de sus puertos conectados."""
         mlt = await self._puertos_de_los_mlt([p for _, p, _ in filas], puertos)
         return [MacVista(m, mlt[p] if p in mlt else self.fisica(self.interfaz_del_puerto(p, puertos)), vlan)
                 for m, p, vlan in filas]
@@ -623,10 +623,10 @@ class Lector:
         puerto. RC-MLT-MIB dice de cada MLT su ifIndex «lógico» (rcMltIfIndex) y sus puertos (rcMltPortMembers, un
         PortSet: el bit n es el ifIndex n, como rcVlanPortMembers). Como con los agregados de los demás fabricantes
         (Po1, ae0, Trk1, lag1), si el MLT es un puerto entre sus interfaces, en él (eso ya lo hace
-        interfaz_del_puerto); si no, en el primero de sus puertos (el de ifIndex más bajo), y la lectura lo dice en un
-        aviso. {número de la tabla de MACs: ifIndex}, solo de los que van a un MLT; vacío si no es un VOSS o un BOSS,
-        si todas tienen ya su puerto o si el equipo no da rcMltTable (entonces van sin puerto). Solo se recorre si hace
-        falta."""
+        interfaz_del_puerto); si no, en el primero de sus puertos conectados (el de ifIndex más bajo; si no hay
+        ninguno conectado, el primero de todos), y la lectura lo dice en un aviso. {número de la tabla de MACs:
+        ifIndex}, solo de los que van a un MLT; vacío si no es un VOSS o un BOSS, si todas tienen ya su puerto o si el
+        equipo no da rcMltTable (entonces van sin puerto). Solo se recorre si hace falta."""
         if not (self.empresa in (AVAYA, BOSS) or (self.empresa == EXTREME and not self.es_exos)):
             return {}
         # el ifIndex de cada número que no es un puerto (sin interfaz en dot1dBasePortIfIndex: el propio número)
@@ -651,15 +651,22 @@ class Lector:
             suyas = 'su MAC va' if macs[indice] == 1 else f'sus {macs[indice]} MACs van'
             suyos = sorted(i for i in bits(miembros.get(mlt), desde=0) if self._es_puerto(i))
             if not suyos:
-                self.avisos.append(f'MLT {mlt} (ifIndex {indice}): no es una interfaz del switch y no dice sus puertos '
+                self.avisos.append(f'MLT {mlt} (ifIndex {indice}): no es un puerto del switch y no dice sus puertos '
                                    f'(rcMltPortMembers): {suyas} sin puerto.')
                 continue
+            # rcMltPortMembers es lo configurado: también los puertos caídos (un MLT tiene varios para seguir si cae
+            # alguno). El primero de los conectados y, si no hay ninguno, el primero
+            conectados = [i for i in suyos if self._interfaces[i].estado == 'conectado']
+            destino = (conectados or suyos)[0]
             for p, i in sueltos.items():
                 if i == indice:
-                    salida[p] = suyos[0]
-            nombres = ', '.join(self._interfaces[i].nombre for i in suyos)
-            self.avisos.append(f'MLT {mlt} (ifIndex {indice}) no es una interfaz del switch: {suyas} en el primero de '
-                               f'sus puertos, {self._interfaces[suyos[0]].nombre} (sus puertos: {nombres}).')
+                    salida[p] = destino
+            # entre comillas: hay nombres con comas («Slot 6, Port 1» en los VSP 9000)
+            nombres = ', '.join(f'«{self._interfaces[i].nombre}»' for i in suyos)
+            cual = (f'el primero de sus puertos conectados (sus puertos: {nombres})' if conectados else
+                    f'el primero de sus puertos (ninguno conectado; sus puertos: {nombres})')
+            self.avisos.append(f'MLT {mlt} (ifIndex {indice}) no es un puerto del switch: {suyas} en '
+                               f'«{self._interfaces[destino].nombre}», {cual}.')
         return salida
 
     async def _fdb_juniper(self):

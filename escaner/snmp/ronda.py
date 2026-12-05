@@ -122,6 +122,10 @@ class Equipo:
             return linea + (f' {self.prevision}' if self.prevision else '')
         linea = (f'{self.maquina.nombre} ({self.donde}), {self.segundos:.1f} s: {n["puertos"]} puertos, {n["macs"]} '
                  f'MACs, {n["vecinos"]} vecinos, {n["arp"]} entradas ARP y {len(lec.software)} programas leídos.')
+        # lo que la lectura ha tenido que decir (una tabla de MACs de una VLAN que no se ha podido leer, las MACs de un
+        # MLT de un VOSS en uno de sus puertos...): en la línea de la lectura periódica, como por la API
+        for aviso in lec.avisos:
+            linea += f' {_frase(aviso)}'
         if self.resumen is not None and self.resumen.de_red:
             linea += f' {self.resumen.texto()}'
         elif self.resumen is not None and self.resumen.software is not None and self.resumen.software.texto():
