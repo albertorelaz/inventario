@@ -351,6 +351,15 @@ class Exportar(ConUnFirewall):
         self.assertContains(r, 'data-inv-exportar-como="exportar"')
         self.assertEqual(r.context['url_exportar_vistas'], f'{LISTA}?categoria_nombre=Firewall&')
 
+    def test_sin_formulas_en_la_cabecera(self):
+        # la cabecera de un campo personalizado es su nombre: con un apóstrofo delante si Excel lo tomaría por una
+        # fórmula, como las celdas
+        from nucleo.models import CampoPersonalizado
+        CampoPersonalizado.objects.create(tabla='maquinas.Maquina', nombre='=HYPERLINK("http://ejemplo.example")',
+                                          en_lista=True)
+        filas = csv_de(self.abre(f'{FIREWALL}&exportar=csv'))
+        self.assertEqual(filas[0][-1], '\'=HYPERLINK("http://ejemplo.example")')
+
     def test_como_mucho_las_primeras_del_tope(self):
         # con más filas de las que caben, se leen las del tope y una más (para saber que hay más), no todas: las
         # primeras en el orden de la lista, y el fichero lo dice en su primera fila

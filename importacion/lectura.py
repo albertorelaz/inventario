@@ -251,7 +251,7 @@ def lee_csv(contenido, p, tope=MAX_FILAS_LEIDAS):
         raise FicheroInvalido('No es un CSV (tiene caracteres binarios).')
     lector = csv.reader(io.StringIO(texto, newline=''), delimiter=separador(texto.split('\n', 1)[0]))
     try:
-        cabeceras = next(lector, [])
+        cabeceras = [_sin_apostrofo(v) for v in next(lector, [])]       # también la cabecera (exportar.sin_formula)
         while cabeceras and vacio(cabeceras[-1]):
             cabeceras.pop()
         hoja = _filas(p.hoja, p, cabeceras, (tuple(_sin_apostrofo(v) for v in f[:max(1, len(cabeceras))]) for f in lector),
@@ -372,7 +372,7 @@ def cuenta(contenido, plantilla='', hasta=None, grande=False, tope=None):
         lector = csv.reader(io.StringIO(texto, newline=''), delimiter=separador(texto.split('\n', 1)[0]))
         try:
             filas = (tuple(_sin_apostrofo(v) for v in f) for f in lector)      # como lee_csv
-            return _con_datos(p.hoja, next(lector, []), filas, hasta, tope), [p], []
+            return _con_datos(p.hoja, [_sin_apostrofo(v) for v in next(lector, [])], filas, hasta, tope), [p], []
         except csv.Error as e:
             raise FicheroInvalido(f'No se puede leer el CSV: {e}') from None
     plantillas = por_hoja(todas())

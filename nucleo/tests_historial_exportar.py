@@ -313,6 +313,15 @@ class TopeConSuAviso(Ayudas):
                     self.assertEqual([f[3] for f in filas[2:]], [f[3] for f in enteras[1:4]])
                     self.assertEqual([f[5] for f in filas[2:]], [f[5] for f in enteras[1:4]])
 
+    def test_sin_formulas_tampoco_en_las_cabeceras(self):
+        """La cabecera de un campo personalizado es su nombre (lo pone la administración): en el CSV, con un apóstrofo
+        delante si Excel lo tomaría por una fórmula, como las celdas; en el Excel, como texto."""
+        cabeceras = ['=HYPERLINK("http://ejemplo.example";"x")', '@SUMA(1)', '+1', '-1', 'Nombre']
+        filas = csv_de(descargas.descarga('lista', cabeceras, [['=1+1', 'b']], 'csv'))
+        self.assertEqual(filas[0], ['\'=HYPERLINK("http://ejemplo.example";"x")', "'@SUMA(1)", "'+1", "'-1", 'Nombre'])
+        self.assertEqual(filas[1], ["'=1+1", 'b'])
+        self.assertEqual(xlsx_de(descargas.descarga('lista', cabeceras, [], 'xlsx'))[0], cabeceras)
+
     def test_lo_pegado_de_word_cabe_en_el_excel(self):
         """Una nota con el salto de línea de Word (\\x0b) u otro carácter de control, que un Excel no admite: en el
         Excel, el salto como un salto de línea y los demás fuera (con ellos, la descarga daba error)."""

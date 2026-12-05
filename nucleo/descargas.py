@@ -7,7 +7,7 @@ importacion.exportar, con las columnas de su plantilla, para poder volver a impo
   su primera fila (AVISO_TOPE; el de una lista, que va en su orden, AVISO_TOPE_LISTA); la página que lo ofrece lo dice
   también (hay_mas()).
 - El CSV, como el de las listas: «;», UTF-8 con BOM, los decimales con el separador de Ajustes y un apóstrofo delante
-  de lo que Excel tomaría por una fórmula. El Excel, con el texto siempre como texto, los números como números y las
+  de lo que Excel tomaría por una fórmula (también en las cabeceras: la de un campo personalizado es su nombre). El Excel, con el texto siempre como texto, los números como números y las
   fechas como fechas.
 - Las fechas con hora, en la hora local.
 - Lo que no cabe en un Excel (los caracteres de control: para_excel), fuera de sus celdas; en el CSV, tal cual.
@@ -79,7 +79,7 @@ def _csv(columnas, filas, aviso):
     escritor = csv.writer(salida, delimiter=';', lineterminator='\r\n')
     if aviso:
         escritor.writerow([aviso])
-    escritor.writerow(columnas)
+    escritor.writerow([_texto(c) for c in columnas])       # el nombre de un campo personalizado, como una celda
     for fila in filas:
         escritor.writerow([_texto(v) for v in fila])
     return ('﻿' + salida.getvalue()).encode('utf-8')
