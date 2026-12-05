@@ -192,3 +192,16 @@ Antes, por este orden:
 comprueba su huella (si no es la del `.env`, para sin arrancar nada y todo sigue como estaba), pasa las migraciones,
 pone al día los grupos de permisos y arranca. Esa copia se queda en `/root/backups` y no se borra sola (ver
 [Copias de seguridad](copias.md)).
+
+### Volver atrás
+
+Para volver a como estaba antes de actualizar, todo lo de antes a la vez: los ficheros de `docker/servidor` del commit
+de antes (como en el paso 1), las líneas `INVENTARIO_*` de su `imagenes.sha256` en el `.env` y la copia que hizo
+`actualizar.sh` antes de tocar nada (`/root/backups/inventario_antes_actualizar_<fecha>.dump.gpg`), cargada como dice
+[Restaurar una copia](copias.md#restaurar-una-copia): su `migrate`, ya con el código de antes, no cambia nada. Se
+pierde lo que se haya hecho después de actualizar.
+
+No vuelvas solo a las imágenes de antes con la base ya migrada (tampoco con `actualizar.sh`: su `migrate` no deshace
+nada), ni deshagas migraciones con `manage.py migrate <aplicación> <número>`: el código de antes no conoce lo que la
+base tiene de más, y alguna migración deshecha pierde datos sin avisar (las huellas de un perfil con varios
+cortafuegos se quedan en la primera).
