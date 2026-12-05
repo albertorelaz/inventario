@@ -21,6 +21,16 @@ cliente_ssh() {
   done
   echo "${c%% *}"
 }
+# La IP del servidor por la que ha entrado esa sesión SSH (el tercer campo de SSH_CONNECTION), buscada igual
+servidor_ssh() {
+  local c=${SSH_CONNECTION:-} pid=$$ a b
+  while [ -z "$c" ] && [ "${pid:-0}" -gt 1 ]; do
+    c=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^SSH_CONNECTION=//p' | head -1)
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+  done
+  read -r _ _ a b <<<"$c"
+  [ -z "$b" ] || echo "$a"
+}
 
 # ------------------------------------------------------------------------------------------- comprobar los datos
 es_ip() {
@@ -40,6 +50,7 @@ es_puertos() {
 }
 es_tarjeta() { [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$ ]]; }                     # nombre de una tarjeta de red
 es_destino() { es_ip "${1%:*}" && es_puerto "${1##*:}" && [[ $1 == *:* ]]; }       # IP:puerto
+es_ruta() { [[ $1 == *:* && ${1#*:} != *:* ]] && es_red "${1%:*}" && es_ip "${1#*:}"; }   # RED:PUERTA
 es_salida() {                                                                       # proto:red:puertos
   local proto red puertos
   IFS=: read -r proto red puertos <<<"$1"
@@ -81,6 +92,7 @@ carga_conf() {
   REINICIO_AUTOMATICO=no HORA_REINICIO=03:30 IMAGENES=carga REGISTRO_DESTINOS=""
   RECOGIDA_IP="" RECOGIDA_CLAVE="" RECOGIDA_DIAS=7
   GRUPO_ADMIN=sudo MINUTOS_CONFIRMAR=5 INVENTARIO_DIR=/srv/inventario USA_DHCP=no GUARDA_L2=si TARJETAS=""
+  IP_PRINCIPAL="" IPS_SECUNDARIAS="" RUTAS=""
   DOCKER_BIP=10.254.255.1/24 DOCKER_REDES=10.254.0.0/16 RED_CONTENEDORES=10.254.250.0/24
   MEMORIA_DB=2g MEMORIA_WEB=2g MEMORIA_DESCUBRIMIENTO=1g MEMORIA_PROXY=256m MEMORIA_TAREAS=2g MEMORIA_LECTURAS=512m
   SALIDA_EXTRA_SERVIDOR="" SALIDA_EXTRA_WEB="" PRUEBAS_INTERNET="1.1.1.1 8.8.8.8 9.9.9.9"
@@ -102,6 +114,18 @@ carga_conf() {
   for v in APT_DESTINOS REGISTRO_DESTINOS; do comprueba_lista "$v" es_destino; done
   for v in SALIDA_EXTRA_SERVIDOR SALIDA_EXTRA_WEB ENTRADA_EXTRA; do comprueba_lista "$v" es_salida; done
   comprueba_lista TARJETAS es_tarjeta
+  comprueba_lista IPS_SECUNDARIAS es_red
+  comprueba_lista RUTAS es_ruta
+  if [ -n "$IP_PRINCIPAL" ]; then
+    es_ip "$IP_PRINCIPAL" || falla "IP_PRINCIPAL en $CONF: «$IP_PRINCIPAL» no es una IP (una sola y sin máscara: 192.0.2.10)"
+    # con DHCP la IP puede cambiar, y el SSH (que solo contesta en IP_PRINCIPAL) se quedaría cerrado para todos
+    [ "$USA_DHCP" = no ] || falla "IP_PRINCIPAL es de un servidor con las IPs fijas (USA_DHCP=\"no\"): con DHCP puede cambiar y nadie podría entrar por SSH"
+    for v in $IPS_SECUNDARIAS; do
+      [ "${v%/*}" != "$IP_PRINCIPAL" ] || falla "IPS_SECUNDARIAS: $v es IP_PRINCIPAL (ahí solo van las demás)"
+    done
+  elif [ -n "$IPS_SECUNDARIAS" ]; then
+    falla "IPS_SECUNDARIAS sin IP_PRINCIPAL: con varias IPs, IP_PRINCIPAL dice en cuál contestan el SSH y la web"
+  fi
   es_puerto "$PUERTO_SSH" || falla "PUERTO_SSH no vale"
   es_puerto "$SYSLOG_PUERTO" || falla "SYSLOG_PUERTO no vale"
   [[ $SYSLOG_PROTOCOLO =~ ^(tcp|udp)$ ]] || falla "SYSLOG_PROTOCOLO: tcp o udp"
@@ -141,6 +165,51 @@ carga_conf() {
   else
     [[ $APT_PROXY_URL =~ ^https?://[^[:space:]\"]+$ ]] || falla "APT_PROXY_URL: la URL del proxy de paquetes"
   fi
+}
+
+# ------------------------------------------------------------------------ la red del servidor: varias IPs y rutas
+# Las IPv4 del servidor, «tarjeta IP/máscara fija|dinamica», una por línea: todas las de cada tarjeta (también las
+# secundarias), sin las de Docker ni la de bucle local. Dinámica: la ha dado un DHCP (caduca y hay que renovarla)
+ips_servidor() {
+  ip -o -4 addr show scope global 2>/dev/null |
+    awk '$2 !~ /^(lo|docker[0-9]*|br-.*|veth.*)$/ {print $2, $4, (/ dynamic / ? "dinamica" : "fija")}' || true
+}
+ruta_esta() {   # ruta_esta RED:PUERTA: si la ruta está puesta ahora (en la tabla principal)
+  local puerta=${1#*:} r
+  r=$(ip -4 route show exact "${1%:*}" 2>/dev/null) || return 1
+  grep -qE "(^| )via ${puerta//./\\.}( |$)" <<<"$r"
+}
+# Los ficheros de la red que se leen al arrancar (ifupdown, systemd-networkd, netplan, NetworkManager), uno por línea
+ficheros_red() {   # ficheros_red [RAIZ]
+  local f
+  for f in "${1:-}"/etc/network/interfaces "${1:-}"/etc/network/interfaces.d/* "${1:-}"/etc/systemd/network/*.network \
+           "${1:-}"/etc/systemd/network/*.network.d/*.conf "${1:-}"/etc/netplan/*.yaml \
+           "${1:-}"/etc/NetworkManager/system-connections/*; do
+    if [ -f "$f" ]; then echo "$f"; fi
+  done
+}
+# Los ficheros de la red que tienen todas esas direcciones (una IP, o la red y la puerta de una ruta), como palabra
+# entera (192.0.2.1 no vale por 192.0.2.10): así vuelven al arrancar. Uno por línea
+donde_red() {   # donde_red RAIZ DIRECCION...
+  local raiz=$1 f v
+  shift
+  ficheros_red "$raiz" | while read -r f; do
+    for v in "$@"; do
+      grep -qE "(^|[^0-9.])${v//./\\.}([^0-9.]|\$)" "$f" 2>/dev/null || continue 2
+    done
+    echo "$f"
+  done
+}
+# Si cloud-init puede volver a escribir la configuración de la red (la suya, 50-cloud-init...): está activo y no tiene
+# «network: {config: disabled}»
+cloud_init_hace_la_red() {
+  cloud_init_activo &&
+    ! grep -rqsE '^[[:space:]]*(network:[[:space:]]*\{[[:space:]]*)?config:[[:space:]]*disabled' /etc/cloud/cloud.cfg /etc/cloud/cloud.cfg.d
+}
+# Un valor del .env del inventario (IP_SERVICIO...), sin cargarlo: el último, sin comillas; vacío si no está
+valor_env() {   # valor_env VARIABLE
+  sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=[[:space:]]*[\"']?([^\"'[:space:]]*)[\"']?[[:space:]]*$/\2/p" \
+    "$INVENTARIO_DIR/.env" 2>/dev/null | tail -1 || true
 }
 
 # Un puerto del .env del inventario (PUERTO_HTTP...), sin cargarlo (no se ejecuta nada de él): el número, o el de serie

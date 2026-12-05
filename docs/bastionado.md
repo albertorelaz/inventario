@@ -16,9 +16,9 @@ ejemplos son de documentación (192.0.2.0/24, 198.51.100.0/24 y 203.0.113.0/24):
 
 | Objetivo | Cómo queda |
 |---|---|
-| **Solo los puertos que hacen falta hacia dentro** | HTTPS 443 y el 80 (que solo redirige a https) desde las redes de los usuarios; SSH solo desde la red de administración (y el servidor de copias, que solo puede leer su carpeta); los de la redirección (8443 y 8444 si no se dicen otros) solo si se usan. Nada más: ni la base, ni nada que abra un proceso |
+| **Solo los puertos que hacen falta hacia dentro** | HTTPS 443 y el 80 (que solo redirige a https) desde las redes de los usuarios; SSH solo desde la red de administración (y el servidor de copias, que solo puede leer su carpeta); los de la redirección (8443 y 8444 si no se dicen otros) solo si se usan. Con varias IPs, todo eso solo en la principal. Nada más: ni la base, ni nada que abra un proceso |
 | **Sin salida a internet** | El cortafuegos del servidor tira todo lo que sale salvo lo que necesita, que es interno: DNS, NTP, syslog, la réplica de paquetes y, para el escáner, ping, TCP y SNMP a los rangos que escanea. Lo del escáner, los contenedores y los paquetes, **solo para root**: un agente o una cuenta sin root no llega a los equipos escaneados. Lo que se fabrica a mano por debajo del cortafuegos (tramas con NET_RAW) lo para una **guarda en cada tarjeta**. Los DNS internos no tienen que resolver internet para el servidor (si lo hacen, `comprueba_bastionado.sh` da FALLO). Lo mismo en el cortafuegos perimetral. Lo que se intenta y no sale queda apuntado, con el usuario que lo intentó |
-| **Si algo se vuelve loco o lo comprometen, que no pueda hacer nada** | Ningún contenedor abre conexiones a internet; el de descubrimiento, que puede fabricar tramas (NET_RAW), solo las saca con la MAC y la IP del servidor y hacia las redes internas de `bastionado.conf`; la base y el proxy no salen a ningún sitio; el proxy no llega a la base. Ningún contenedor tiene permisos de más (el de descubrimiento, solo NET_RAW). El servidor no guarda ninguna cuenta de administración de otros equipos: SNMP de solo lectura, LDAP de solo lectura (si se usa), ninguna clave SSH hacia otros servidores, sudo siempre con contraseña y nadie en el grupo docker. Si el cortafuegos no carga al arrancar, Docker no arranca (falla cerrado). Lo que pasa se registra fuera (syslog, con un latido cada 15 minutos para saber que sigue llegando) y las copias las recoge otro servidor, que no deja que le cambien las que ya tiene |
+| **Si algo se vuelve loco o lo comprometen, que no pueda hacer nada** | Ningún contenedor abre conexiones a internet; el de descubrimiento, que puede fabricar tramas (NET_RAW), solo las saca con la MAC y las IPs del servidor y hacia las redes internas de `bastionado.conf`; la base y el proxy no salen a ningún sitio; el proxy no llega a la base. Ningún contenedor tiene permisos de más (el de descubrimiento, solo NET_RAW). El servidor no guarda ninguna cuenta de administración de otros equipos: SNMP de solo lectura, LDAP de solo lectura (si se usa), ninguna clave SSH hacia otros servidores, sudo siempre con contraseña y nadie en el grupo docker. Si el cortafuegos no carga al arrancar, Docker no arranca (falla cerrado). Lo que pasa se registra fuera (syslog, con un latido cada 15 minutos para saber que sigue llegando) y las copias las recoge otro servidor, que no deja que le cambien las que ya tiene |
 | **Se actualiza sin abrir internet** | Paquetes de Debian desde una réplica o un proxy de paquetes interno, cada día y solos (los de seguridad). Imágenes de Docker con `docker save` en el puesto de administración y `docker load` en el servidor (`carga_imagenes.sh`), o desde un registro interno. Si alguna vez hace falta salir, una ventana con hora de cierre (`--ventana`) |
 
 Se aplica con tres órdenes y se puede deshacer:
@@ -66,6 +66,10 @@ Todas las conexiones que necesita, y nada más (es lo que deja pasar el cortafue
 | Servidor | Registro interno de imágenes | TCP 443 | Solo si las imágenes no llegan con `docker load` |
 | Web | LDAP | TCP 636 | Solo si algún día se usa (hoy la aplicación no usa LDAP) |
 | Servidor y web | Relé de correo | TCP 25 | Solo si se usa (hoy la aplicación no manda correo) |
+
+Con varias IPs en el servidor, lo que llega de fuera (usuarios, administración, copias, monitorización) va a la
+principal, y el escáner y lecturas salen por la IP que el servidor tiene en cada red
+([Un servidor con varias IPs y rutas estáticas](#un-servidor-con-varias-ips-y-rutas-estáticas)).
 
 El `descubrimiento` usa la red del propio servidor, así que lo que puede hacer en la red es lo que puede hacer el
 servidor: el cortafuegos de salida del servidor es el suyo. Es root en el servidor (no hay `userns-remap`): las
@@ -188,10 +192,10 @@ guarda de capa 2, con una cadena por tarjeta. Todas con política **drop** (lo q
 
 | Cadena | Punto | Qué deja pasar |
 |---|---|---|
-| `entrada` | Lo que llega al propio servidor | Las respuestas de lo que el servidor ha empezado; SSH desde `RED_ADMIN` y desde el servidor de copias; ping desde la administración y la monitorización; lo de `ENTRADA_EXTRA` (el agente de monitorización). Nada más: ni la base, ni un puerto que abra un proceso, ni nada desde los contenedores al servidor |
+| `entrada` | Lo que llega al propio servidor | Las respuestas de lo que el servidor ha empezado (también a sus IPs secundarias); SSH desde `RED_ADMIN` y desde el servidor de copias, ping desde la administración y la monitorización y lo de `ENTRADA_EXTRA` (el agente de monitorización), solo a la IP principal (`IP_PRINCIPAL`). Nada más: ni la base, ni un puerto que abra un proceso, ni nada desde los contenedores al servidor |
 | `salida` | Lo que sale del propio servidor (también del contenedor descubrimiento) | DNS y NTP a sus IPs internas (cualquier usuario); syslog y correo (si lo hay); la réplica o el proxy de paquetes, solo root y `_apt`; el registro (si lo hay), los contenedores y, para el escáner, ping, TCP y SNMP a los rangos que escanea, **solo root**. Nada más |
-| `adelante` | Lo que cruza el servidor: los contenedores en las redes de Docker | Los puertos que publica Docker (los del `.env`: 80 y 443 si no dice otros; los de la redirección si se usan; `PUERTOS_WEB_EXTRA`) solo desde las redes de los usuarios; lo que sale de la web, solo a DNS, SNMP, LDAP y correo (cadena `salida_web`); lo que sale de lecturas, solo a SNMP (UDP `PUERTOS_SNMP` a `RANGOS_SNMP`), a la API de los cortafuegos (TCP `PUERTOS_API` a `RANGOS_API`) y DNS (cadena `salida_lecturas`, por su IP fija); la web, también a esa API («Probar» y «Obtener la clave de API»); entre contenedores, lo que deje Docker. La base, tareas y el proxy no salen a ningún sitio |
-| `egreso_N` (tabla `netdev bastionado_l2`) | Lo que sale por cada tarjeta del servidor, **también las tramas hechas a mano** (AF_PACKET), que no pasan por las otras tres | Solo tramas con la MAC de la tarjeta: ARP con su MAC y su IP, IPv4 con su IP de origen y hacia las redes de `bastionado.conf` (todas: usuarios, administración, servicios internos, rangos escaneados...). Nada más: ni otra MAC, ni otra IP, ni IPv6, ni internet |
+| `adelante` | Lo que cruza el servidor: los contenedores en las redes de Docker | Los puertos que publica Docker (los del `.env`: 80 y 443 si no dice otros; los de la redirección si se usan; `PUERTOS_WEB_EXTRA`) solo desde las redes de los usuarios y solo en la IP principal; lo que sale de la web, solo a DNS, SNMP, LDAP y correo (cadena `salida_web`); lo que sale de lecturas, solo a SNMP (UDP `PUERTOS_SNMP` a `RANGOS_SNMP`), a la API de los cortafuegos (TCP `PUERTOS_API` a `RANGOS_API`) y DNS (cadena `salida_lecturas`, por su IP fija); la web, también a esa API («Probar» y «Obtener la clave de API»); entre contenedores, lo que deje Docker. La base, tareas y el proxy no salen a ningún sitio. El servidor no enruta entre sus redes aunque tenga una IP en cada una |
+| `egreso_N` (tabla `netdev bastionado_l2`) | Lo que sale por cada tarjeta del servidor, **también las tramas hechas a mano** (AF_PACKET), que no pasan por las otras tres | Solo tramas con la MAC de la tarjeta: ARP con su MAC y sus IPs (la principal y las secundarias), IPv4 con una de ellas de origen y hacia las redes de `bastionado.conf` (todas: usuarios, administración, servicios internos, rangos escaneados...). Nada más: ni otra MAC, ni otra IP, ni IPv6, ni internet |
 
 Por qué así:
 
@@ -201,7 +205,12 @@ Por qué así:
   Docker de Debian (que usa iptables-nft) y con el motor nftables de las versiones recientes de Docker, y no depende de la
   cadena `DOCKER-USER`.
 - **Los puertos publicados** pasan por `adelante` (Docker los traslada a la IP del contenedor antes de filtrar), así
-  que se miran por su puerto original (`ct original proto-dst`) y su origen.
+  que se miran por su puerto original (`ct original proto-dst`), su IP original (`ct original ip daddr`) y su origen.
+- **Solo en la IP principal**: con `IP_PRINCIPAL`, el SSH, el ping, `ENTRADA_EXTRA` y los puertos publicados por Docker
+  solo se abren en ella (conjunto `principal`); en las secundarias solo entran las respuestas de lo que empieza el
+  servidor (el escáner y lecturas salen por ellas). Vacío, el conjunto es `0.0.0.0/0`: contestan en cualquiera de las
+  suyas, como en un servidor con una sola IP. Ver
+  [Un servidor con varias IPs y rutas estáticas](#un-servidor-con-varias-ips-y-rutas-estáticas).
 - **Lo que sale de los contenedores** se reconoce por su IP: `compose.override.yaml` fija las redes y las IPs de la
   base, el proxy y la redirección, y la web es la única con IP en el tramo dinámico de las dos redes.
 - **Quién conecta** (`meta skuid`): en la salida, lo que solo hace root lleva el usuario en la regla: el escáner (el
@@ -220,7 +229,8 @@ Por qué así:
   `https://127.0.0.1/`; un agente de monitorización que mire la web desde el propio servidor deja de llegar (que la mire
   desde fuera, o como root). Lo que se tira se apunta como `bastionado-salida`, con el usuario.
 - **La guarda de capa 2** (`/etc/bastionado/guarda-l2.nft`, tabla `netdev bastionado_l2`): una cadena `egress` en cada
-  tarjeta del servidor (las que tienen IPv4, salvo las de Docker; o las de `TARJETAS`), generada con su MAC y su IP. Es
+  tarjeta del servidor (las que tienen IPv4, salvo las de Docker; o las de `TARJETAS`), generada con su MAC y sus IPs
+  (todas las de la tarjeta, también las secundarias, y las de `IP_PRINCIPAL` e `IPS_SECUNDARIAS` que aún no estén). Es
   lo único que para las tramas que fabrica a mano el descubrimiento (NET_RAW), que no pasan por las cadenas de IP; a las
   normales también las mira, y todas cumplen. Lo que tira se apunta como `bastionado-l2`. Necesita núcleo 5.16 y
   nftables 1.0.1 o más nuevos (Debian 12 y 13 cumplen); la carga `bastionado-guarda-l2.service`, que espera a que estén
@@ -340,10 +350,19 @@ resto: en sshd manda el primer valor que se lee):
 - Sin los algoritmos viejos (CBC, SHA-1, MD5, grupos Diffie-Hellman pequeños). Probado con OpenSSH 9.2 (Debian 12) y
   10.0 (Debian 13).
 - Aviso de uso restringido al entrar.
+- Con `IP_PRINCIPAL`, solo escucha en ella (`ListenAddress`; es la excepción a «manda el primer valor»: se suman todos,
+  así que un `ListenAddress` que quede en `sshd_config` hace que escuche también ahí, y `comprueba_bastionado.sh` lo
+  ve). Si al arrancar la IP aún no está, sshd no puede escuchar y termina con el código 255, que el `ssh.service` de
+  Debian no reintenta: nadie entraría hasta ir a la consola. Por eso
+  [`ssh.service.d/bastionado.conf`](../docker/servidor/bastionado/plantillas/ssh-bastionado.conf) lo arranca después de
+  `network-online.target` y lo reintenta cada 10 segundos, sin límite. Con `ssh.socket` activo (no es lo de serie en
+  Debian), sshd no lee `ListenAddress`: los dos scripts avisan, y el cortafuegos lo limita igual.
 
 Antes de cambiarlo, `aplica_bastionado.sh` comprueba que alguien del grupo de administración tiene clave (y que quien
-lo lanza está en el grupo y tiene clave); si no, no lo cambia. Lo comprueba con `sshd -t` y, si no vale, deja el de
-antes. Y queda a prueba como el cortafuegos.
+lo lanza está en el grupo y tiene clave) y, con `IP_PRINCIPAL`, que es una IP del servidor y que la sesión desde la que
+se lanza ha entrado por ella; si no, no lo cambia. Lo comprueba con `sshd -t` y, si no vale, deja el de antes. Y queda
+a prueba como el cortafuegos: si nadie confirma, la vuelta atrás deja el SSH de antes y, si sshd se había parado, lo
+arranca.
 
 ### 6. Cuentas y sudo
 
@@ -525,10 +544,140 @@ Ya eran cifradas (ver [Copias de seguridad](guia/copias.md)). El bastionado aña
 [`sysctl.d/90-bastionado.conf`](../docker/servidor/bastionado/plantillas/sysctl-bastionado.conf): sin punteros del
 núcleo ni `dmesg` para quien no es root, ptrace solo entre padre e hijo, sin `kexec` ni BPF sin privilegios, sin
 espacios de nombres de usuario para quien no es root, enlaces y FIFOs protegidos, sin volcados de procesos setuid, sin
-redirecciones ICMP ni rutas de origen, filtro de origen «flexible» (el escáner puede tener una tarjeta en cada VLAN) e
-IPv6 apagado (también los anuncios de router; `lo` sigue con `::1`). Si la sesión SSH desde la que se aplica viene por
-IPv6, esta parte no se aplica (se cortaría a medias) y lo avisa.
-El reenvío de paquetes no se toca: lo necesita Docker.
+redirecciones ICMP ni rutas de origen, filtro de origen laxo (`rp_filter` 2: tira lo que llega de una dirección a la
+que el servidor no tiene ninguna ruta; nunca el estricto, 1, que tira las respuestas que vuelven por otra tarjeta que la
+de ida: rutas asimétricas, una tarjeta en cada VLAN; `all` en 2 manda sobre lo que diga cada tarjeta) e IPv6 apagado
+(también los anuncios de router; `lo` sigue con `::1`). Si la sesión SSH desde la que se aplica viene por IPv6, esta
+parte no se aplica (se cortaría a medias) y lo avisa. Con IPv6 apagado, una estrofa `iface ... inet6` en
+`/etc/network/interfaces` hace fallar `ifup` al arrancar: los dos scripts avisan (quitarla). El reenvío de paquetes no
+se toca: lo necesita Docker (el cortafuegos, en `adelante`, no deja pasar nada más).
+
+### Un servidor con varias IPs y rutas estáticas
+
+El servidor puede tener una sola tarjeta con su IP principal (en una red grande, por ejemplo una /23) y, en la misma
+tarjeta, una IP en cada una de las otras redes del mismo cable (las secundarias: el mismo número de equipo en cada
+una), y rutas estáticas a otras redes por el cortafuegos de la organización o por otro router. Así el escáner barre por
+ARP cada red desde la IP que tiene en ella, y lecturas lee el SNMP y la API de los cortafuegos de todas, también de las
+de detrás de las rutas. Lo que hace el bastionado con eso:
+
+| Qué | Cómo |
+|---|---|
+| SSH y la web | Solo en la IP principal (`IP_PRINCIPAL`): el cortafuegos (conjunto `principal`; lo que publica Docker, por su destino original), sshd (`ListenAddress`) y Docker (`IP_SERVICIO` del `.env`). En las secundarias el servidor no contesta a nada que no haya empezado él: ni SSH, ni la web, ni ping |
+| El escáner y lecturas | Salen por la IP de cada red (la elige el núcleo por la ruta) y les vuelven las respuestas: el cortafuegos de salida mira el destino, no la IP de origen, y la guarda de capa 2 deja salir todas las IPs de la tarjeta, también por ARP |
+| Rutas asimétricas | Lo que va por el cortafuegos de la organización y vuelve por el otro router (o al revés) pasa: filtro de origen laxo ([capa 13](#13-el-núcleo)) y el cortafuegos del servidor sigue cada conexión por su estado, no por por dónde llega |
+| `RANGOS_ESCANEO`, `RANGOS_SNMP`, `RANGOS_API` | Tantas redes como haga falta, separadas por espacios: las del cable y las de detrás de las rutas. También van a la guarda de capa 2 |
+| La configuración de la red | El bastionado no la toca: las IPs y las rutas siguen donde estén y se ponen al arrancar como siempre. `comprueba_bastionado.sh` mira que cada una de `bastionado.conf` esté puesta y en un fichero de la red (si no, al reiniciar no vuelve) |
+| El servidor como router | No: Docker necesita el reenvío de paquetes encendido, pero el cortafuegos no deja cruzar el servidor de una red a otra |
+
+En `bastionado.conf` (con direcciones de documentación: la principal va con su máscara de verdad, una /23 si lo es):
+
+```
+IP_PRINCIPAL="192.0.2.10"                                          # sin máscara; vacío si el servidor tiene una sola IP
+IPS_SECUNDARIAS="198.51.100.10/25 203.0.113.10/26"                 # con la máscara de su red
+RUTAS="203.0.113.128/25:192.0.2.1 198.51.100.128/25:192.0.2.254"   # RED:PUERTA, una por ruta estática
+RANGOS_ESCANEO="192.0.2.0/24 198.51.100.0/25 203.0.113.0/26 203.0.113.128/25"
+USA_DHCP="no"
+```
+
+- `IP_PRINCIPAL` solo con `USA_DHCP="no"` (con DHCP puede cambiar, y el SSH se quedaría escuchando en una IP que ya no
+  es del servidor); `IPS_SECUNDARIAS` sin `IP_PRINCIPAL`, tampoco: `aplica_bastionado.sh` para con un ERROR.
+- `RUTAS` no pone ninguna ruta: dice cuáles tiene que haber, para comprobarlas. Las pone la configuración de la red.
+- `aplica_bastionado.sh` no cambia el SSH ni el cortafuegos si `IP_PRINCIPAL` no es una IP del servidor o si la sesión
+  desde la que se lanza ha entrado por otra (el SSH nuevo ya no la dejaría volver a entrar por ella): entrar por la
+  principal. Y avisa, sin parar, de una IP del servidor dada por DHCP con `USA_DHCP="no"`, de una IP del servidor que
+  no está en `bastionado.conf`, de una secundaria que no está puesta o cuya red no está en `RANGOS_ESCANEO`, de una ruta
+  de `RUTAS` que no está puesta y de un `IP_SERVICIO` distinto de `IP_PRINCIPAL`.
+- En el `.env` del inventario, `IP_SERVICIO=192.0.2.10` (la principal) y `actualizar.sh`: Docker publica la web solo
+  en ella. Sin él la publica en todas; el cortafuegos la tapa en las secundarias, pero `comprueba_bastionado.sh` avisa.
+- Lo que entra al servidor (la administración, el servidor de copias, la monitorización, los usuarios a la web; y el
+  perimetral), a la IP principal.
+- En los equipos que lee el inventario, las ACL de SNMP y de la API: la IP que el servidor tiene en la red del equipo
+  (la secundaria) o, si el equipo está detrás de una ruta, la de la red de la puerta de esa ruta (la principal, en el
+  ejemplo). `ip -4 route get IP_DEL_EQUIPO` en el servidor dice cuál: la que va detrás de `src`.
+
+**Que vuelva al reiniciar.** Las IPs y las rutas, en la configuración de la red del servidor, en uno de estos (lo que ya
+use; no mezclarlos). Ifupdown, en `/etc/network/interfaces` (lo de serie en un Debian sin escritorio), una estrofa por
+IP (`interfaces(5)`: varias `iface` de la misma tarjeta suman sus direcciones):
+
+```
+auto ens18
+iface ens18 inet static
+    address 192.0.2.10/24
+    gateway 192.0.2.1
+    # las rutas estáticas: por el cortafuegos y por el otro router
+    up ip route add 203.0.113.128/25 via 192.0.2.1
+    up ip route add 198.51.100.128/25 via 192.0.2.254
+# las secundarias: el mismo número de equipo en cada red del mismo cable
+iface ens18 inet static
+    address 198.51.100.10/25
+iface ens18 inet static
+    address 203.0.113.10/26
+```
+
+systemd-networkd, en `/etc/systemd/network/10-ens18.network`:
+
+```
+[Match]
+Name=ens18
+
+[Network]
+Address=192.0.2.10/24
+Address=198.51.100.10/25
+Address=203.0.113.10/26
+Gateway=192.0.2.1
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[Route]
+Destination=203.0.113.128/25
+Gateway=192.0.2.1
+
+[Route]
+Destination=198.51.100.128/25
+Gateway=192.0.2.254
+```
+
+netplan, en un fichero propio (`/etc/netplan/60-inventario.yaml`, 600 de root):
+
+```
+network:
+  version: 2
+  ethernets:
+    ens18:
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      addresses: [192.0.2.10/24, 198.51.100.10/25, 203.0.113.10/26]
+      routes:
+        - to: default
+          via: 192.0.2.1
+        - to: 203.0.113.128/25
+          via: 192.0.2.1
+        - to: 198.51.100.128/25
+          via: 192.0.2.254
+```
+
+(Con NetworkManager: `nmcli connection modify CONEXIÓN +ipv4.addresses 198.51.100.10/25 +ipv4.routes "203.0.113.128/25
+192.0.2.1"`.) Y además:
+
+- **cloud-init**: en un servidor de nube, la configuración de la red la puede escribir cloud-init
+  (`/etc/netplan/50-cloud-init.yaml`, `/etc/network/interfaces.d/50-cloud-init`) y volver a escribirla, sin las
+  secundarias ni las rutas, si cambia la instancia. Se le dice que no la toque con
+  `echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-sin-red.cfg`, y la configuración va a un
+  fichero propio. `comprueba_bastionado.sh` avisa si una IP o una ruta solo está en lo de cloud-init.
+- **IPv6**: el bastionado lo apaga ([capa 13](#13-el-núcleo)). Una estrofa `iface ... inet6` en ifupdown hace fallar
+  `ifup` al arrancar (y lo que venga después en esa tarjeta puede no ponerse): quitarla. En netplan y networkd, lo de
+  arriba (`dhcp6: false`, `accept-ra: false`, `LinkLocalAddressing=no`).
+- **Que nada lo reescriba**: el bastionado no toca ninguno de esos ficheros; `USA_DHCP="no"` solo hace que el
+  cortafuegos no deje salir el DHCP y que la guarda de capa 2 mire la IP de origen.
+- **Antes de reiniciar**: con netplan, `sudo netplan try` (vuelve atrás solo si no se confirma); con ifupdown,
+  `sudo ifquery ens18` enseña lo que pondrá al arrancar (bajar y subir la tarjeta por SSH corta la sesión: no). Lo que
+  dice que vuelve es el reinicio del [paso 13](#13-reinicio-en-una-ventana-de-mantenimiento), con la consola del
+  hipervisor a mano.
+- **Al arrancar**, sshd espera a la red (`network-online.target`) y, si la IP principal aún no está, se reintenta cada
+  10 segundos ([capa 5](#5-ssh)). Lo que hace que `network-online.target` espere a las IPs es
+  `ifupdown-wait-online.service` (ifupdown) o `systemd-networkd-wait-online.service` (networkd):
+  `systemctl is-enabled` dice si está.
 
 ### Una segunda instalación en el mismo servidor
 
@@ -763,6 +912,34 @@ partes cuentas, sudo, docker, compose, ssh y cortafuegos:
     - Una copia en claro con nombre oculto (`/root/backups/.inventario.sql`) no daba FALLO: solo se deja fuera el
       `.bloqueo` de `copia_bd.sh`.
 
+**Un servidor con varias IPs y rutas estáticas** ([arriba](#un-servidor-con-varias-ips-y-rutas-estáticas)), con
+[`prueba_varias_ips.sh`](../docker/servidor/bastionado/prueba_varias_ips.sh) (núcleo 6.18, nftables 1.0.9; lo lanza
+también `nucleo/tests_bastionado.py` si las pruebas corren como root): en espacios de red, un «switch» con el servidor
+(la principal 192.0.2.10/24 y las secundarias 198.51.100.10/25 y 203.0.113.10/26 en la misma tarjeta, rutas a
+203.0.113.128/25 por el cortafuegos y a 198.51.100.128/25 por otro router), la administración, un usuario, un equipo
+de una red secundaria, un equipo detrás del cortafuegos que vuelve por el otro router y, detrás del servidor, la web
+publicada en el 443 de todas sus IPs (como con `IP_SERVICIO` vacío) y lecturas, con masquerade como Docker. El
+bastionado se genera dentro del servidor y se cargan el cortafuegos y la guarda de capa 2:
+
+| Prueba | Resultado |
+|---|---|
+| Administración → SSH en la IP principal / en una secundaria | Entra / **no** |
+| Usuario → la web (443) en la IP principal / en una secundaria | Entra / **no** |
+| Usuario → SSH; un equipo de la red secundaria → SSH en la secundaria | **No** |
+| Escáner (root) → un equipo de la red secundaria, desde la secundaria, también sin caché ARP | Llega, y el equipo aprende la MAC del servidor por ARP |
+| Escáner (root) → el equipo detrás del cortafuegos, que vuelve por el otro router (ruta asimétrica), desde la principal y desde una secundaria | Llega |
+| Lecturas → SNMP de un equipo de la red secundaria y del de detrás del cortafuegos; su API (443) | Llega |
+| Lecturas → SSH del equipo de detrás del cortafuegos | **No** |
+| ARP hecho a mano (como arp-scan) desde la principal y desde cada secundaria / desde una IP que no es del servidor | Sale / **no** (la guarda: «No buffer space available») |
+
+Con `IP_PRINCIPAL` vacío, el SSH y la web contestan también en la secundaria y la prueba da esos dos MAL: mira lo que
+tiene que mirar. Las pruebas de `nucleo/tests_bastionado.py` miran además las reglas generadas, que `nft -c` las acepta
+(como root), lo que no vale en `bastionado.conf` (una IP con máscara, `IP_PRINCIPAL` con DHCP, secundarias sin
+principal, una ruta sin puerta) y cómo se encuentran las IPs y las rutas en los ficheros de ifupdown, networkd, netplan
+y NetworkManager. Lo que no se ha probado es el arranque de verdad: sshd con `ListenAddress` antes de que esté la IP
+(la unidad de `ssh.service.d` lo reintenta) y que la configuración de la red de cada sistema vuelva: en el servidor,
+el [paso 13](#13-reinicio-en-una-ventana-de-mantenimiento).
+
 **Lo que no se puede probar en un contenedor, y cómo se prueba en el servidor:**
 
 | Qué | Por qué no en la prueba | En el servidor |
@@ -777,6 +954,7 @@ partes cuentas, sudo, docker, compose, ssh y cortafuegos:
 | SNMP y LDAP de verdad | Simulados: se probó que se llega al puerto | «Probar» un perfil de acceso en la aplicación |
 | La guarda de capa 2 en el núcleo del servidor (6.1 en Debian 12, 6.12 en Debian 13) | Se probó en otro núcleo (6.18) y con el nftables de Debian 12 (1.0.6) solo `nft -c` | [Paso a paso](#paso-a-paso-para-aplicarlo-hoy), pasos 4 y 9: `nft -c`, y una trama con otra MAC no sale |
 | IPv6 apagado | El núcleo de la prueba no tiene IPv6 | `ip -6 addr` sin direcciones globales; `comprueba_bastionado.sh`, «Núcleo» |
+| Varias IPs y rutas estáticas, al reiniciar | Espacios de red: se probó el cortafuegos y la guarda, no el arranque | [Paso 13](#13-reinicio-en-una-ventana-de-mantenimiento): las IPs y las rutas vuelven, sshd escucha solo en la principal; `comprueba_bastionado.sh`, «La red del servidor» |
 | Docker no arranca sin el cortafuegos (al reiniciar) | Sin systemd en esa prueba: se probó la condición con y sin la tabla | Reiniciar en una ventana de mantenimiento: arranca todo; `systemctl cat docker` enseña `bastionado.conf` |
 | El latido y las alarmas en el SIEM | No hay SIEM en la prueba | En el SIEM: «bastionado: latido» cada 15 minutos y las reglas de [Qué vigilar](#8-registros) |
 | El proxy de paquetes (si `APT_MODO="proxy"`) | No hay apt-cacher-ng en la prueba | `curl -x "$APT_PROXY_URL" http://example.org/x.deb` falla (403); `comprueba_bastionado.sh` lo prueba |
@@ -809,7 +987,11 @@ red, con direcciones de documentación):
 ### Antes
 
 1. Rellenar `bastionado.conf` (en un PC, a partir del ejemplo) con las IPs de verdad: red de administración, redes de
-   usuarios, rangos que escanea el inventario (los segmentos con «Escanear»), switches, DNS, NTP, syslog, réplica.
+   usuarios, rangos que escanea el inventario (los segmentos con «Escanear»), switches, DNS, NTP, syslog, réplica. Con
+   varias IPs en el servidor, la principal, las secundarias y las rutas estáticas (`ip -4 -br addr` y `ip -4 route` en
+   el servidor): [Un servidor con varias IPs y rutas estáticas](#un-servidor-con-varias-ips-y-rutas-estáticas). Que
+   cada IP y cada ruta estén en la configuración de la red (que vuelvan al reiniciar), sin `iface ... inet6`, y, en el
+   `.env` del inventario, `IP_SERVICIO` con la principal.
 2. Tener preparadas en el perimetral las reglas de [arriba](#1-cortafuegos-perimetral).
 3. Cada administrador con su cuenta, su contraseña (para sudo) y su clave SSH en `~/.ssh/authorized_keys`, en el grupo
    de administración. En un servidor de nube, la cuenta que crea cloud-init no tiene contraseña: ponérsela antes del
@@ -861,6 +1043,10 @@ sudo bash /srv/inventario/bastionado/comprueba_bastionado.sh | tee comprobacion.
       falla).
 - [ ] La guarda de capa 2 la acepta el núcleo del servidor (`nft -c`, paso 4 del paso a paso) y, ya puesta, una trama
       con otra MAC no sale (paso 9).
+- [ ] Con varias IPs: `IP_PRINCIPAL`, `IPS_SECUNDARIAS` y `RUTAS` como en `ip -4 addr` y `ip -4 route`; cada red (las del
+      cable y las de detrás de las rutas) en `RANGOS_ESCANEO`/`RANGOS_SNMP`/`RANGOS_API` si toca; `IP_SERVICIO` con la
+      principal; las ACL de SNMP y de la API de los equipos con la IP que el servidor usa para llegar a ellos; se entra
+      por SSH a la principal y no a una secundaria (paso 9); tras el reinicio, todo sigue (paso 13).
 - [ ] Cada administrador entra con su clave y tiene contraseña para sudo; consola del hipervisor a mano.
 - [ ] Sin regla NOPASSWD (la de cloud-init, quitada y confirmada en el paso 7) y `/etc/cloud/cloud.cfg.d/99-bastionado.cfg`
       puesto; si avisa de lo que manda el hipervisor a cloud-init, hablado con su equipo o cloud-init desactivado.
@@ -968,14 +1154,15 @@ uname -r; sudo nft --version   # la guarda: núcleo 5.16 y nftables 1.0.1 o más
 sudo bash /srv/inventario/bastionado/aplica_bastionado.sh --genera /tmp/bastionado-gen
 sudo nft -c -f /tmp/bastionado-gen/etc/bastionado/cortafuegos-a-prueba.nft && echo "cortafuegos: bien"
 sudo nft -c -f /tmp/bastionado-gen/etc/bastionado/guarda-l2-a-prueba.nft && echo "guarda de capa 2: bien"
-sudo grep -E '^\s+# |device' /tmp/bastionado-gen/etc/bastionado/guarda-l2-a-prueba.nft   # tarjetas, MAC e IP
+sudo grep -E '^\s+# |device|arp saddr ip' /tmp/bastionado-gen/etc/bastionado/guarda-l2-a-prueba.nft   # tarjetas, MAC e IPs
+ip -4 -br addr; ip -4 route                    # con varias IPs: las de IP_PRINCIPAL, IPS_SECUNDARIAS y RUTAS
 ```
 
 (`nft` y `sysctl` están en `/usr/sbin`, que no está en el `PATH` de una cuenta normal de Debian: sin `sudo`, «command
 not found».)
 
-Tienen que salir las dos líneas «bien» y la tarjeta (o tarjetas) del servidor con su MAC y su IP. Si la guarda no se
-acepta: `GUARDA_L2="no"` en `bastionado.conf`, apuntarlo y seguir (la para el perimetral). Si no está `nft`, se
+Tienen que salir las dos líneas «bien» y la tarjeta (o tarjetas) del servidor con su MAC y sus IPs (con varias, todas:
+la principal y las secundarias). Si la guarda no se acepta: `GUARDA_L2="no"` en `bastionado.conf`, apuntarlo y seguir (la para el perimetral). Si no está `nft`, se
 instala en el paso 6: este paso se repite después de él.
 
 Vuelta atrás: `sudo rm -r /tmp/bastionado-gen`.
@@ -986,8 +1173,11 @@ Vuelta atrás: `sudo rm -r /tmp/bastionado-gen`.
 sudo bash /srv/inventario/bastionado/aplica_bastionado.sh | tee ~/bastionado-ver.txt
 ```
 
-Leerlo: ningún AVISO que no se entienda, y en ningún caso «Esta sesión viene de ..., que no está en RED_ADMIN» ni
-«docker compose no aceptaría el compose.override.yaml nuevo». En un servidor de nube saldrá en la parte `sudo` lo de la
+Leerlo: ningún AVISO que no se entienda, y en ningún caso «Esta sesión viene de ..., que no está en RED_ADMIN»,
+«Esta sesión ha entrado por ... y lo nuevo solo deja entrar por IP_PRINCIPAL» (entrar por la principal), «IP_PRINCIPAL
+(...) no es de este servidor» ni «docker compose no aceptaría el compose.override.yaml nuevo». Con varias IPs, los
+avisos de la red (una IP que no está en `bastionado.conf`, una ruta que no está, `IP_SERVICIO` distinto) se arreglan
+antes de seguir. En un servidor de nube saldrá en la parte `sudo` lo de la
 regla NOPASSWD de cloud-init (se quita en el paso 7) y, si sale, lo que manda el hipervisor a cloud-init
 ([capa 6](#6-cuentas-y-sudo)).
 
@@ -1091,8 +1281,10 @@ conexión que ya está abierta: entra aunque el SSH o el cortafuegos nuevos no d
 ya estaba abierta antes de aplicar»):
 
 ```
-ssh -o ControlMaster=no -o ControlPath=none admin@SRV-INVENTARIO    # tiene que entrar, con la clave
+ssh -o ControlMaster=no -o ControlPath=none admin@SRV-INVENTARIO    # tiene que entrar, con la clave (por la IP principal)
 sudo nft list table netdev bastionado_l2 | grep -E 'device|counter'
+# con varias IPs: sshd solo en la principal, y una secundaria no contesta al SSH (desde el puesto: IP_SECUNDARIA)
+sudo ss -Htlnp | grep sshd                                          # solo IP_PRINCIPAL:22
 # un usuario sin root no llega a los equipos escaneados (IP_SNMP: un switch de RANGOS_SNMP)
 sudo -u nobody bash -c 'exec 3<>/dev/udp/IP_SNMP/161 && echo prueba >&3' && echo "SALE: MAL" || echo "no sale: bien"
 sudo bash -c 'exec 3<>/dev/udp/IP_SNMP/161 && echo prueba >&3' && echo "root sí: bien"
@@ -1105,7 +1297,8 @@ sudo docker run --rm --pull never --network host --user 0 --cap-drop ALL --cap-a
   -c 'import socket; s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW); s.bind(("TARJETA", 0)); s.send(b"\xff" * 6 + b"\x02\x00\x00\x00\x00\x01" + b"\x88\xb5" + b"\x00" * 46); print("SALE: MAL")'
 ```
 
-La primera prueba da «Operation not permitted» y «no sale: bien»; la segunda, «root sí: bien»; las de la base, «no
+Con varias IPs, además, desde el puesto: `nc -zv -w 5 IP_SECUNDARIA 22` no conecta, y la web solo responde en la
+principal. La primera prueba da «Operation not permitted» y «no sale: bien»; la segunda, «root sí: bien»; las de la base, «no
 llega: bien» (a los 5 segundos) y «root sí: bien»; la de la trama termina en «OSError: [Errno 105] No buffer space
 available» (la tira la guarda: bien) y el contador `ether saddr != ...` sube a 1. Desde un puesto de usuario, la web
 sigue funcionando. Si todo está bien, desde esa sesión nueva:
@@ -1177,7 +1370,13 @@ systemctl is-active bastionado-cortafuegos bastionado-guarda-l2 docker bastionad
 sudo -l | grep -E 'NOPASSWD|!authenticate' && echo "MAL: sudo sin contraseña" || echo "sudo con contraseña: bien"
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub     # la misma que se apuntó en el paso 7
 sudo bash /srv/inventario/bastionado/comprueba_bastionado.sh | tail -3
+ip -4 -br addr; ip -4 route; sudo ss -Htlnp | grep sshd   # con varias IPs: todas, las rutas, sshd en la principal
 ```
+
+Con varias IPs, `comprueba_bastionado.sh`, «La red del servidor», tiene que dar OK en cada IP y cada ruta («puesta» y
+«vuelve al reiniciar»). Si sshd no está (`systemctl status ssh`: «Cannot bind any address»), entrar por la consola del
+hipervisor y ver por qué no está la IP principal (`journalctl -b -u networking -u systemd-networkd`); en cuanto esté,
+sshd arranca solo (lo reintenta cada 10 segundos).
 
 Si Docker no arranca porque no ha cargado el cortafuegos («bastionado: FALLO» en el registro): ver por qué con
 `sudo journalctl -b -u bastionado-cortafuegos -u bastionado-guarda-l2` y arreglarlo. Solo si hace falta la web ya y a
@@ -1248,5 +1447,6 @@ Lo que mejoraría más, y por qué no se hace hoy:
 | [`comprueba_bastionado.sh`](../docker/servidor/bastionado/comprueba_bastionado.sh) | Lo comprueba desde el servidor y desde dentro de cada contenedor |
 | [`deshace_bastionado.sh`](../docker/servidor/bastionado/deshace_bastionado.sh) | Lo deshace todo, o solo un `--aplicar` (`--carpeta`, `--solo`, `--carpetas`) |
 | [`carga_imagenes.sh`](../docker/servidor/bastionado/carga_imagenes.sh) | Las imágenes sin internet (`docker save` en el puesto, `docker load` en el servidor) |
-| [`comun.sh`](../docker/servidor/bastionado/comun.sh) | Lo común de los tres: leer y comprobar `bastionado.conf` |
-| [`plantillas/`](../docker/servidor/bastionado/plantillas) | nftables, daemon.json, compose.override.yaml, sshd, sudoers, cloud-init, auditd, sysctl, apt, chrony, rsyslog, journald, AIDE, servicios (el cortafuegos, la guarda de capa 2, la alarma, el latido, la vuelta atrás al arrancar y lo que hace que Docker no arranque sin cortafuegos). La guarda de capa 2 (`guarda-l2.nft`) la escribe `aplica_bastionado.sh` con las tarjetas del servidor |
+| [`comun.sh`](../docker/servidor/bastionado/comun.sh) | Lo común de los tres: leer y comprobar `bastionado.conf`, y las IPs, las rutas y los ficheros de la red del servidor |
+| [`prueba_varias_ips.sh`](../docker/servidor/bastionado/prueba_varias_ips.sh) | Para un equipo de pruebas, no el servidor: el cortafuegos y la guarda con varias IPs y rutas estáticas, en espacios de red ([Cómo se ha probado](#cómo-se-ha-probado)) |
+| [`plantillas/`](../docker/servidor/bastionado/plantillas) | nftables, daemon.json, compose.override.yaml, sshd (y su unidad: `ssh.service.d`), sudoers, cloud-init, auditd, sysctl, apt, chrony, rsyslog, journald, AIDE, servicios (el cortafuegos, la guarda de capa 2, la alarma, el latido, la vuelta atrás al arrancar y lo que hace que Docker no arranque sin cortafuegos). La guarda de capa 2 (`guarda-l2.nft`) la escribe `aplica_bastionado.sh` con las tarjetas del servidor |

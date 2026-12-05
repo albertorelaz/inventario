@@ -117,7 +117,7 @@ class Genera(SimpleTestCase):
             self.assertIn(linea, nft)
         # SSH solo desde la administración; la web, solo desde los usuarios y solo 80 y 443
         self.assertRegex(nft, r'set admin \{[^}]*elements = \{ 192\.0\.2\.16/28 \}')
-        self.assertIn('ip saddr @admin tcp dport 22 ct state new accept', nft)
+        self.assertIn('ip saddr @admin ip daddr @principal tcp dport 22 ct state new accept', nft)
         self.assertRegex(nft, r'set puertos_web \{[^}]*elements = \{ 80, 443 \}')
         # solo sale la web (el tramo dinámico de sus dos redes); la base y el proxy, no
         self.assertRegex(nft, r'set contenedores_con_salida \{[^}]*elements = \{ 10\.254\.250\.64/26, '
@@ -143,6 +143,60 @@ class Genera(SimpleTestCase):
                       'AuthenticationMethods publickey', 'AllowGroups sudo', 'DisableForwarding yes'):
             with self.subTest(linea):
                 self.assertRegex(ssh, rf'(?m)^{linea}$')
+
+    def test_ssh_y_la_web_solo_en_la_ip_principal(self):
+        """Con varias IPs (la principal y secundarias en otras redes del mismo cable), lo que se abre desde fuera (SSH,
+        la web publicada por Docker, el ping y ENTRADA_EXTRA) solo en IP_PRINCIPAL: en las secundarias el servidor
+        solo recibe las respuestas de lo que empieza él (el escáner y lecturas). Probado de verdad en espacios de red:
+        prueba_varias_ips.sh."""
+        nft = self.lee('/etc/bastionado/cortafuegos-a-prueba.nft')
+        self.assertRegex(nft, r'set principal \{[^}]*elements = \{ 192\.0\.2\.10 \}')
+        entrada = [linea.strip() for linea in nft.split('chain entrada {', 1)[1].split('\n\t}', 1)[0].splitlines()
+                   if linea.strip() and not linea.strip().startswith('#')]
+        abren = [linea for linea in entrada if re.search(r'tcp dport 22 |echo-request|@extra_entrada', linea)]
+        self.assertEqual(len(abren), 5, abren)
+        for linea in abren:
+            with self.subTest(linea):
+                self.assertIn('ip daddr @principal', linea)
+        adelante = nft.split('chain adelante {', 1)[1].split('\n\t}', 1)[0]
+        self.assertIn('ct status dnat meta l4proto tcp ct original ip daddr @principal ct original proto-dst '
+                      '@puertos_web ip saddr @usuarios accept', adelante)
+        # sshd solo escucha en ella (ListenAddress se suma: una sola línea)
+        ssh = self.lee('/etc/ssh/sshd_config.d/01-bastionado.conf')
+        self.assertEqual(re.findall(r'(?m)^ListenAddress .*$', ssh), ['ListenAddress 192.0.2.10'])
+        # y si al arrancar la IP aún no está, ssh.service se reintenta (el de Debian no reintenta el 255 de «Cannot
+        # bind any address»: nadie entraría hasta ir a la consola)
+        unidad = self.lee('/etc/systemd/system/ssh.service.d/bastionado.conf')
+        for linea in ('Wants=network-online.target', 'After=network-online.target', 'StartLimitIntervalSec=0',
+                      'RestartPreventExitStatus=', 'RestartSec=10'):
+            with self.subTest(linea):
+                self.assertRegex(unidad, rf'(?m)^{re.escape(linea)}$')
+        self.assertRegex(self.resultado.stdout,
+                         r'(?m)^   ssh +/etc/systemd/system/ssh\.service\.d/bastionado\.conf \(644\)$')
+
+    def test_rp_filter_nunca_estricto(self):
+        """El filtro de origen en modo laxo (2): el estricto (1) tira las respuestas que vuelven por otra tarjeta que
+        la de ida (rutas asimétricas, VLANs). El valor que vale es el mayor de all y el de la tarjeta: all=2 manda."""
+        sysctl = self.lee('/etc/sysctl.d/90-bastionado.conf')
+        self.assertRegex(sysctl, r'(?m)^net\.ipv4\.conf\.all\.rp_filter = 2$')
+        self.assertRegex(sysctl, r'(?m)^net\.ipv4\.conf\.default\.rp_filter = 2$')
+        self.assertNotRegex(sysctl, r'(?m)^[^#]*rp_filter *= *1')
+
+    def test_la_vuelta_atras_del_ssh_tambien_si_sshd_se_ha_parado(self):
+        """Si sshd no pudo escuchar (IP_PRINCIPAL que no está) y se ha parado, la vuelta atrás no puede recargarlo:
+        lo arranca, con la unidad de antes (daemon-reload). Y si sshd -t no acepta lo nuevo, vuelve también la unidad."""
+        aplica = (BASTIONADO / 'aplica_bastionado.sh').read_text(encoding='utf-8')
+        vuelta = aplica.split('programa_vuelta() {', 1)[1].split('\n}\n', 1)[0]
+        for linea in ("""echo '[ "${1:-}" = arranque ] || systemctl daemon-reload'""",
+                      """echo 'elif systemctl is-active --quiet ssh; then systemctl reload ssh'""",
+                      """echo 'elif [ "${1:-}" != arranque ] && systemctl is-enabled --quiet ssh; then systemctl """
+                      """restart ssh; fi'"""):
+            with self.subTest(linea):
+                self.assertIn(linea, vuelta)
+        ssh = aplica.split('parte_ssh() {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('if ! comprueba_ssh || ! comprueba_principal; then', ssh)
+        self.assertIn('devuelve "$RUN" /etc/systemd/system/ssh.service.d/bastionado.conf', ssh)
+        self.assertLess(ssh.index('recarga daemon-reload'), ssh.index('recarga reload ssh'))
 
     def test_el_aviso_del_ssh_sin_tildes(self):
         # el cliente ssh enseña el aviso (Banner) con escapes como «\303\251» si su terminal no está en UTF-8 (LANG=C,
@@ -488,6 +542,143 @@ class Genera(SimpleTestCase):
         self.assertEqual({nombre for nombre, s in servicios.items() if 'default' in (s.get('networks') or {})}, set())
 
 
+def con_cambios(texto, **cambios):
+    """bastionado.conf.ejemplo con esas variables cambiadas."""
+    for variable, valor in cambios.items():
+        texto, n = re.subn(rf'(?m)^{variable}=.*$', f'{variable}="{valor}"', texto)
+        assert n == 1, variable
+    return texto
+
+
+@unittest.skipUnless(shutil.which('bash') and BASTIONADO.is_dir(), 'sin bash')
+class VariasIPs(SimpleTestCase):
+    """Un servidor con una tarjeta, su IP principal, IPs secundarias en otras redes del mismo cable y rutas estáticas
+    (docs/bastionado.md, «Un servidor con varias IPs y rutas estáticas»). La tarjeta es «lo» y sus IPs las da un «ip»
+    de mentira: --genera lee las de la tarjeta para la guarda de capa 2."""
+
+    SECUNDARIAS = '198.51.100.10/25 203.0.113.10/26'
+    RUTAS = '203.0.113.128/25:192.0.2.1 198.51.100.128/25:192.0.2.254'
+    ESCANEO = '192.0.2.0/24 198.51.100.0/25 203.0.113.0/26 203.0.113.128/25 198.51.100.128/25'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.carpeta = Path(tempfile.mkdtemp(prefix='bastionado-'))
+        falso = cls.carpeta / 'bin' / 'ip'
+        falso.parent.mkdir()
+        # la principal y una secundaria en la tarjeta; la otra secundaria aún no está (se pone después)
+        falso.write_text('#!/bin/sh\n[ "$*" = "-o -4 addr show dev lo scope global" ] || exit 0\n'
+                         "echo '1: lo    inet 192.0.2.10/24 brd 192.0.2.255 scope global lo\\       valid_lft forever'\n"
+                         "echo '1: lo    inet 198.51.100.10/25 brd 198.51.100.127 scope global lo\\       valid_lft "
+                         "forever'\n")
+        falso.chmod(0o755)
+        cls.entorno = {**os.environ, 'PATH': f'{falso.parent}:{os.environ.get("PATH", "")}'}
+        cls.resultado = cls.genera('varias', IPS_SECUNDARIAS=cls.SECUNDARIAS, RUTAS=cls.RUTAS, TARJETAS='lo',
+                                   RANGOS_ESCANEO=cls.ESCANEO, RANGOS_SNMP=cls.ESCANEO,
+                                   RANGOS_API='198.51.100.1 203.0.113.130')
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.carpeta, ignore_errors=True)
+        super().tearDownClass()
+
+    @classmethod
+    def genera(cls, nombre, **cambios):
+        conf = cls.carpeta / f'{nombre}.conf'
+        conf.write_text(con_cambios(EJEMPLO.read_text(encoding='utf-8'), **cambios), encoding='utf-8')
+        return subprocess.run(['bash', str(BASTIONADO / 'aplica_bastionado.sh'), '--genera', str(cls.carpeta / nombre)],
+                              capture_output=True, text=True, env={**cls.entorno, 'BASTIONADO_CONF': str(conf)})
+
+    def lee(self, nombre, ruta):
+        return (self.carpeta / nombre / ruta.lstrip('/')).read_text(encoding='utf-8')
+
+    def test_genera_sin_errores(self):
+        self.assertEqual(self.resultado.returncode, 0, self.resultado.stderr)
+        self.assertIn('AVISO: 203.0.113.10 (IP_PRINCIPAL o IPS_SECUNDARIAS) no está en ninguna tarjeta',
+                      self.resultado.stdout)
+
+    def test_la_guarda_deja_salir_las_secundarias(self):
+        """El escáner barre cada red por ARP desde la IP que el servidor tiene en ella (arp-scan --arpspa) y lecturas
+        sale por la secundaria a su red: la guarda de capa 2 deja salir las IPs de la tarjeta (todas) y las de
+        IPS_SECUNDARIAS que aún no están; y solo esas."""
+        guarda = self.lee('varias', '/etc/bastionado/guarda-l2-a-prueba.nft')
+        self.assertIn('type filter hook egress device "lo" priority 0; policy drop;', guarda)
+        ips = '192.0.2.10, 198.51.100.10, 203.0.113.10'
+        self.assertIn(f'ether type arp arp saddr ether 00:00:00:00:00:00 arp saddr ip {{ {ips} }} accept', guarda)
+        self.assertIn(f'ether type ip ip saddr {{ {ips} }} ip daddr @permitidas accept', guarda)
+        # las redes de detrás de las rutas también (lo que va por la puerta lleva la IP del equipo de lejos)
+        permitidas = re.search(r'set permitidas \{[^}]*elements = \{ ([^}]*) \}', guarda)[1].split(', ')
+        for red in ('203.0.113.128/25', '198.51.100.128/25', '203.0.113.130'):
+            with self.subTest(red):
+                self.assertIn(red, permitidas)
+
+    def test_muchas_redes_en_los_rangos(self):
+        """RANGOS_ESCANEO, RANGOS_SNMP y RANGOS_API: muchas redes, las del cable y las de detrás de las rutas."""
+        nft = self.lee('varias', '/etc/bastionado/cortafuegos-a-prueba.nft')
+        for conjunto in ('escaneo', 'snmp'):
+            with self.subTest(conjunto):
+                elementos = re.search(rf'set {conjunto} \{{[^}}]*elements = \{{ ([^}}]*) \}}', nft)[1]
+                self.assertEqual(elementos.split(', '), self.ESCANEO.split())
+
+    @unittest.skipUnless(shutil.which('nft') and hasattr(os, 'geteuid') and os.geteuid() == 0,
+                         'nft -c necesita nft y root')
+    def test_nft_lo_acepta(self):
+        for fichero in ('cortafuegos-a-prueba.nft', 'guarda-l2-a-prueba.nft'):
+            with self.subTest(fichero):
+                r = subprocess.run(['nft', '-c', '-f', str(self.carpeta / 'varias/etc/bastionado' / fichero)],
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(all(shutil.which(o) for o in ('ip', 'nft', 'python3')) and hasattr(os, 'geteuid')
+                         and os.geteuid() == 0, 'espacios de red: root, ip, nft y python3')
+    def test_de_verdad_en_espacios_de_red(self):
+        """prueba_varias_ips.sh: el cortafuegos y la guarda cargados en un servidor de espacios de red con varias IPs y
+        rutas estáticas (también asimétricas): lo que tiene que pasar pasa y lo que no, no."""
+        r = subprocess.run(['bash', str(BASTIONADO / 'prueba_varias_ips.sh')], capture_output=True, text=True,
+                           timeout=300)
+        if r.returncode == 77:
+            self.skipTest(r.stderr.strip())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r'(?m)^Resumen: [0-9]+ bien, 0 mal$')
+
+    def test_sin_ip_principal_como_con_una_sola(self):
+        """Sin IP_PRINCIPAL (un servidor con una sola IP): el SSH y la web contestan en cualquiera de las suyas, como
+        siempre (al cortafuegos de entrada solo llega lo que va a una IP del servidor) y sshd escucha en todas."""
+        r = self.genera('una', IP_PRINCIPAL='')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(self.lee('una', '/etc/bastionado/cortafuegos-a-prueba.nft'),
+                         r'set principal \{[^}]*elements = \{ 0\.0\.0\.0/0 \}')
+        self.assertNotRegex(self.lee('una', '/etc/ssh/sshd_config.d/01-bastionado.conf'), r'(?m)^ListenAddress')
+
+    def test_lo_que_no_vale_en_la_configuracion(self):
+        """carga_conf para antes de generar nada si la configuración de la red no tiene sentido."""
+        casos = [
+            ({'IP_PRINCIPAL': '192.0.2.10/24'}, 'IP_PRINCIPAL en '),
+            ({'USA_DHCP': 'si'}, 'IP_PRINCIPAL es de un servidor con las IPs fijas'),
+            ({'IP_PRINCIPAL': '', 'IPS_SECUNDARIAS': '198.51.100.10/25'}, 'IPS_SECUNDARIAS sin IP_PRINCIPAL'),
+            ({'IPS_SECUNDARIAS': '198.51.100.10/25 192.0.2.10/24'}, 'IPS_SECUNDARIAS: 192.0.2.10/24 es IP_PRINCIPAL'),
+            ({'IPS_SECUNDARIAS': '198.51.100.300/25'}, 'IPS_SECUNDARIAS en '),
+            ({'RUTAS': '203.0.113.128/25'}, 'RUTAS en '),
+            ({'RUTAS': '203.0.113.128/25:192.0.2.1/24'}, 'RUTAS en '),
+            ({'RUTAS': '203.0.113.128/25:192.0.2.1:22'}, 'RUTAS en '),
+            ({'RUTAS': '203.0.113.128/25:192.0.2.1 198.51.100.128/25:192.0.2.254', 'IPS_SECUNDARIAS': '198.51.100.10'},
+             None),
+            ({'IP_PRINCIPAL': '', 'USA_DHCP': 'si'}, None),
+        ]
+        for n, (cambios, error) in enumerate(casos):
+            with self.subTest(cambios):
+                conf = self.carpeta / f'caso{n}.conf'
+                conf.write_text(con_cambios(EJEMPLO.read_text(encoding='utf-8'), **cambios), encoding='utf-8')
+                r = subprocess.run(['bash', '-c', f'. "{BASTIONADO}/comun.sh"; MODO=genera CONF="{conf}" '
+                                                  f'AQUI="{BASTIONADO}"; carga_conf; echo bien'],
+                                   capture_output=True, text=True)
+                if error is None:
+                    self.assertEqual((r.returncode, r.stdout.strip()), (0, 'bien'), r.stderr)
+                else:
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertIn(error, r.stderr)
+
+
 @unittest.skipUnless(shutil.which('bash') and shutil.which('ps') and Path('/proc/self/environ').exists(),
                      'sin bash, ps o /proc')
 class Ayudas(SimpleTestCase):
@@ -665,3 +856,97 @@ limpia_redes_viejas .''')
         self.assertIn('la red inventario_default', salida)
         self.assertNotIn('inventario_datos', salida)
         self.assertNotIn('inventario_frontal', salida)
+
+    def test_la_ip_del_servidor_por_la_que_entra_la_sesion(self):
+        """Con IP_PRINCIPAL, aplica_bastionado.sh no cambia el SSH ni el cortafuegos desde una sesión que ha entrado
+        por otra IP del servidor (lo nuevo no la dejaría volver a entrar): la lee de SSH_CONNECTION, también con sudo."""
+        sesion = {**os.environ, 'SSH_CONNECTION': '192.0.2.20 50000 198.51.100.10 22'}
+        r = subprocess.run(['bash', '-c', f'env -u SSH_CONNECTION bash -c \'. "{BASTIONADO}/comun.sh"; servidor_ssh\'; true'],
+                           capture_output=True, text=True, env=sesion)
+        self.assertEqual(r.stdout.strip(), '198.51.100.10', r.stderr)
+        sin_sesion = {k: v for k, v in os.environ.items() if k != 'SSH_CONNECTION'}
+        self.assertEqual(self.bash('servidor_ssh', sin_sesion).strip(), '')
+        self.assertIn('s=$(servidor_ssh)', (BASTIONADO / 'aplica_bastionado.sh').read_text(encoding='utf-8'))
+
+    def test_las_ips_y_las_rutas_del_servidor(self):
+        """ips_servidor: todas las IPv4 de cada tarjeta, también las secundarias, sin las de Docker; las de DHCP,
+        «dinamica». ruta_esta: la ruta con esa puerta (192.0.2.1 no es 192.0.2.10)."""
+        salida = self.bash(r'''
+ip() {
+  case "$*" in
+    "-o -4 addr show scope global")
+      printf '%s\n' '2: eth0    inet 192.0.2.10/24 brd 192.0.2.255 scope global eth0\       valid_lft forever' \
+        '2: eth0    inet 198.51.100.10/25 brd 198.51.100.127 scope global eth0\       valid_lft forever' \
+        '3: eth1    inet 203.0.113.50/24 brd 203.0.113.255 scope global dynamic eth1\       valid_lft 85000sec' \
+        '4: docker0    inet 10.254.255.1/24 brd 10.254.255.255 scope global docker0\       valid_lft forever' \
+        '5: br-0a1b2c3d4e5f    inet 10.254.250.1/24 brd 10.254.250.255 scope global br-0a1b2c3d4e5f\       valid_lft forever' ;;
+    "-4 route show exact 203.0.113.128/25") echo '203.0.113.128/25 via 192.0.2.1 dev eth0 proto static' ;;
+    "-4 route show exact 198.51.100.128/25") echo '198.51.100.128/25 via 192.0.2.254 dev eth0' ;;
+  esac
+}
+ips_servidor
+for r in 203.0.113.128/25:192.0.2.1 203.0.113.128/25:192.0.2.10 198.51.100.128/25:192.0.2.25 \
+         198.51.100.128/25:192.0.2.254 203.0.113.0/25:192.0.2.1; do
+  if ruta_esta "$r"; then echo "$r si"; else echo "$r no"; fi
+done
+for r in 203.0.113.128/25:192.0.2.1 203.0.113.128/25 203.0.113.128/25:192.0.2.1/24 192.0.2.1:203.0.113.128/25 \
+         203.0.113.128/25:192.0.2.1:22 203.0.113.0/33:192.0.2.1; do
+  if es_ruta "$r"; then echo "$r vale"; else echo "$r no vale"; fi
+done''')
+        self.assertEqual(salida.splitlines(), [
+            'eth0 192.0.2.10/24 fija', 'eth0 198.51.100.10/25 fija', 'eth1 203.0.113.50/24 dinamica',
+            '203.0.113.128/25:192.0.2.1 si', '203.0.113.128/25:192.0.2.10 no', '198.51.100.128/25:192.0.2.25 no',
+            '198.51.100.128/25:192.0.2.254 si', '203.0.113.0/25:192.0.2.1 no',
+            '203.0.113.128/25:192.0.2.1 vale', '203.0.113.128/25 no vale', '203.0.113.128/25:192.0.2.1/24 no vale',
+            '192.0.2.1:203.0.113.128/25 no vale', '203.0.113.128/25:192.0.2.1:22 no vale',
+            '203.0.113.0/33:192.0.2.1 no vale'])
+
+    def test_donde_esta_la_red_para_el_arranque(self):
+        """comprueba_bastionado.sh mira que cada IP y cada ruta de bastionado.conf esté en un fichero de la red que se
+        lee al arrancar (si no, se pierde al reiniciar): ifupdown, systemd-networkd, netplan o NetworkManager (con
+        espacios en el nombre). La dirección, como palabra entera: 192.0.2.1 no está en «192.0.2.10/24»."""
+        with tempfile.TemporaryDirectory() as raiz:
+            ficheros = {
+                'etc/network/interfaces': 'auto eth0\niface eth0 inet static\n    address 192.0.2.10/24\n'
+                                          '    gateway 192.0.2.1\n    up ip addr add 198.51.100.10/25 dev eth0\n'
+                                          '    up ip route add 203.0.113.128/25 via 192.0.2.1\n',
+                'etc/network/interfaces.d/secundaria': 'iface eth0 inet static\n    address 203.0.113.10/26\n',
+                'etc/systemd/network/10-eth0.network': '[Network]\nAddress=192.0.2.100/24\n',
+                'etc/netplan/50-cloud-init.yaml': 'network:\n  ethernets:\n    eth0:\n      addresses:\n'
+                                                  '        - 192.0.2.10/24\n',
+                'etc/NetworkManager/system-connections/oficina 1.nmconnection': '[ipv4]\n'
+                                                                                'address1=192.0.2.10/24,192.0.2.1\n',
+            }
+            for ruta, texto in ficheros.items():
+                Path(raiz, ruta).parent.mkdir(parents=True, exist_ok=True)
+                Path(raiz, ruta).write_text(texto)
+            Path(raiz, 'etc/netplan/viejo.yaml.bak').write_text('192.0.2.10\n')
+            salida = self.bash(f'''
+echo "== todos"; ficheros_red "{raiz}"
+echo "== principal"; donde_red "{raiz}" 192.0.2.10
+echo "== puerta"; donde_red "{raiz}" 192.0.2.1
+echo "== ruta"; donde_red "{raiz}" 203.0.113.128 192.0.2.1
+echo "== secundaria"; donde_red "{raiz}" 203.0.113.10
+echo "== ninguna"; donde_red "{raiz}" 198.51.100.128 192.0.2.254''')
+        r = raiz
+        self.assertEqual(salida.splitlines(), [
+            '== todos', f'{r}/etc/network/interfaces', f'{r}/etc/network/interfaces.d/secundaria',
+            f'{r}/etc/systemd/network/10-eth0.network', f'{r}/etc/netplan/50-cloud-init.yaml',
+            f'{r}/etc/NetworkManager/system-connections/oficina 1.nmconnection',
+            '== principal', f'{r}/etc/network/interfaces', f'{r}/etc/netplan/50-cloud-init.yaml',
+            f'{r}/etc/NetworkManager/system-connections/oficina 1.nmconnection',
+            '== puerta', f'{r}/etc/network/interfaces',
+            f'{r}/etc/NetworkManager/system-connections/oficina 1.nmconnection',
+            '== ruta', f'{r}/etc/network/interfaces',
+            '== secundaria', f'{r}/etc/network/interfaces.d/secundaria',
+            '== ninguna'])
+        comprueba = (BASTIONADO / 'comprueba_bastionado.sh').read_text(encoding='utf-8')
+        self.assertIn('persiste "La ruta a ${r%:*} por ${r#*:}" "${r%%/*}" "${r#*:}"', comprueba)
+
+    def test_un_valor_del_env_sin_cargarlo(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, '.env').write_text('IP_SERVICIO=192.0.2.10\nPUERTO_HTTPS=443\nexport IP_SERVICIO="192.0.2.11"\n'
+                                       '# IP_SERVICIO=203.0.113.1\n')
+            salida = self.bash(f'INVENTARIO_DIR={d}; echo "[$(valor_env IP_SERVICIO)] [$(valor_env NO_ESTA)]"; '
+                               f'INVENTARIO_DIR={d}/no; echo "[$(valor_env IP_SERVICIO)]"')
+        self.assertEqual(salida.splitlines(), ['[192.0.2.11] []', '[]'])

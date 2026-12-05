@@ -6,10 +6,12 @@
 # Tres cadenas con política drop (lo que no está permitido, fuera) y prioridad filter - 10. En un mismo punto de paso
 # se recorren todas las cadenas (la nuestra y las de Docker): un drop en cualquiera es definitivo, y un accept solo
 # deja pasar a la siguiente. Así Docker sigue decidiendo lo suyo y esta tabla quita todo lo que no hace falta.
-#   entrada    lo que llega al propio servidor: SSH desde la administración (y el servidor de copias) y ping.
+#   entrada    lo que llega al propio servidor: SSH desde la administración (y el servidor de copias) y ping, solo a
+#              su IP principal (IP_PRINCIPAL; en las secundarias, solo las respuestas de lo que empieza el servidor).
 #   salida     lo que sale del propio servidor; también lo del contenedor descubrimiento, que usa la red del servidor.
-#   adelante   lo que cruza el servidor: los puertos que publica Docker (el proxy) y lo que sale de los contenedores
-#              (la web y lecturas, cada uno a lo suyo: DNS, SNMP y la API de los cortafuegos).
+#   adelante   lo que cruza el servidor: los puertos que publica Docker (el proxy), solo en la IP principal, y lo que
+#              sale de los contenedores (la web y lecturas, cada uno a lo suyo: DNS, SNMP y la API de los cortafuegos).
+#              Nada más: el servidor no enruta entre sus redes aunque tenga una IP en cada una.
 # Lo que se tira se apunta en el registro del sistema (con límite) con «bastionado-entrada», «bastionado-salida» o
 # «bastionado-adelante»: un proceso que intenta salir a internet deja su rastro (y su usuario, en la salida).
 # En la salida, lo que solo hace root (el escáner, Docker, apt) va con «meta skuid»: un proceso de otro usuario (un
@@ -29,14 +31,16 @@ table inet bastionado {
 		ct state invalid counter drop
 		# IPv6 no se usa (sysctl lo apaga): si está, solo la vecindad del enlace local; sin anuncios de router
 		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 ip6 saddr fe80::/10 accept
-		# ping desde la administración y la monitorización
-		ip saddr @admin icmp type echo-request limit rate 10/second accept
-		ip saddr @monitorizacion icmp type echo-request limit rate 10/second accept
+		# lo que se abre desde fuera, solo a la IP principal (@principal): en las secundarias el servidor no contesta (el
+		# escáner y lecturas salen por ellas y les vuelven las respuestas, arriba). Ping desde la administración y la
+		# monitorización
+		ip saddr @admin ip daddr @principal icmp type echo-request limit rate 10/second accept
+		ip saddr @monitorizacion ip daddr @principal icmp type echo-request limit rate 10/second accept
 		# SSH: la administración y el servidor que recoge las copias
-		ip saddr @admin tcp dport @PUERTO_SSH@ ct state new accept
-		ip saddr @recogida tcp dport @PUERTO_SSH@ ct state new accept
+		ip saddr @admin ip daddr @principal tcp dport @PUERTO_SSH@ ct state new accept
+		ip saddr @recogida ip daddr @principal tcp dport @PUERTO_SSH@ ct state new accept
 		# lo que haya añadido la organización (ENTRADA_EXTRA: el agente de monitorización...)
-		ip saddr . meta l4proto . th dport @extra_entrada ct state new accept
+		ip saddr . meta l4proto . th dport @extra_entrada ip daddr @principal ct state new accept
 @DHCP_ENTRADA@
 		# difusiones de la red (NetBIOS, mDNS...): fuera, sin apuntarlas
 		fib daddr type { broadcast, multicast } drop
@@ -93,8 +97,9 @@ table inet bastionado {
 		# entre contenedores (el aislamiento entre redes distintas lo pone Docker después)
 		iifname "br-*" oifname "br-*" accept
 		iifname "docker0" oifname "docker0" accept
-		# los puertos publicados por Docker (el proxy), solo desde las redes de los usuarios
-		ct status dnat meta l4proto tcp ct original proto-dst @puertos_web ip saddr @usuarios accept
+		# los puertos publicados por Docker (el proxy), solo desde las redes de los usuarios y solo a la IP principal (lo
+		# que llega a una secundaria no pasa aunque Docker publique en todas: IP_SERVICIO vacío en el .env)
+		ct status dnat meta l4proto tcp ct original ip daddr @principal ct original proto-dst @puertos_web ip saddr @usuarios accept
 		# lo que sale de los contenedores: solo la web y la lectura SNMP periódica, y solo a lo suyo. La base, tareas y el
 		# proxy, a ningún sitio
 		ip saddr @contenedores_con_salida jump salida_web

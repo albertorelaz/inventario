@@ -3,7 +3,8 @@
 # Comprueba el bastionado del servidor del inventario, desde el propio servidor y desde dentro de cada contenedor: que
 # no hay salida a internet (tampoco por DNS), qué alcanza un usuario sin root, qué puertos escuchan, qué permisos tiene
 # cada contenedor, el cortafuegos y la guarda de capa 2, el SSH, sudo, las cuentas, auditd, los registros (y el
-# latido), la hora, las actualizaciones, AIDE, las copias y quién puede leer la clave del certificado. No cambia nada.
+# latido), la hora, las actualizaciones, AIDE, las copias, quién puede leer la clave del certificado y la red del
+# servidor (la IP principal, las secundarias y las rutas: que estén y que vuelvan al reiniciar). No cambia nada.
 # Como root, en el servidor:
 #   bash comprueba_bastionado.sh                  todo
 #   bash comprueba_bastionado.sh > informe.txt    para guardarlo (o enseñarlo)
@@ -33,6 +34,12 @@ ok() { echo "  OK     $*"; N_OK=$((N_OK + 1)); }
 av() { echo "  AVISO  $*"; N_AVISO=$((N_AVISO + 1)); }
 mal() { echo "  FALLO  $*"; N_FALLO=$((N_FALLO + 1)); }
 dato() { echo "         $*"; }
+primera_ip() {   # primera_ip RED: la primera dirección de equipo de una red (la propia IP si es una sola)
+  local r=$1 n
+  if [[ $r != */* ]] || [ "${r#*/}" -ge 31 ]; then echo "${r%/*}"; return 0; fi
+  n=$(($(ip_num "${r%/*}") + 1))
+  echo "$((n >> 24 & 255)).$((n >> 16 & 255)).$((n >> 8 & 255)).$((n & 255))"
+}
 valor_sshd() { awk -v c="$1" '$1 == c {$1 = ""; sub(/^ /, ""); print; exit}' <<<"$SSHD_T"; }
 
 . /etc/os-release 2>/dev/null || true
@@ -70,10 +77,19 @@ fi
 if [ "$GUARDA_L2" = no ]; then
   av "GUARDA_L2=\"no\": lo que fabrica a mano el descubrimiento (AF_PACKET) solo lo para el perimetral"
 elif nft list table netdev bastionado_l2 >/dev/null 2>&1; then
-  guardadas=$(nft list table netdev bastionado_l2 | sed -nE 's/.*hook egress device "?([^" ;]+)"? .*policy drop.*/\1/p' | sort -u)
+  L2=$(nft list table netdev bastionado_l2)
+  guardadas=$(sed -nE 's/.*hook egress device "?([^" ;]+)"? .*policy drop.*/\1/p' <<<"$L2" | sort -u)
   for t in $(ip -o -4 addr show scope global | awk '{print $2}' | grep -vE '^(lo|docker0|br-.*|veth.*)$' | sort -u); do
-    if grep -qx "$t" <<<"$guardadas"; then ok "guarda de capa 2 en $t: solo sale con su MAC y su IP, y a las redes del .conf"
-    else mal "la tarjeta $t no tiene guarda de capa 2 (aplica_bastionado.sh --solo cortafuegos --aplicar)"; fi
+    if grep -qx "$t" <<<"$guardadas"; then ok "guarda de capa 2 en $t: solo sale con su MAC y sus IPs, y a las redes del .conf"
+    else mal "la tarjeta $t no tiene guarda de capa 2 (aplica_bastionado.sh --solo cortafuegos --aplicar)"; continue; fi
+    [ "$USA_DHCP" = no ] || continue
+    # cada IP de la tarjeta (también una secundaria puesta después de aplicarlo), en su guarda: si no, tira lo suyo
+    propias=$(awk -v t="$t" '/hook egress device/ {d = $0; sub(/.*device "?/, "", d); sub(/"? .*/, "", d)}
+      d == t && /arp saddr ip/ {s = $0; sub(/.*arp saddr ip \{? ?/, "", s); sub(/ ?\}? accept.*/, "", s); gsub(/, /, "\n", s); print s}' <<<"$L2")
+    for ip in $(ip -o -4 addr show dev "$t" scope global | awk '{split($4, a, "/"); print a[1]}'); do
+      grep -qxF "$ip" <<<"$propias" ||
+        mal "$ip ($t) no está en la guarda de capa 2: tira lo que sale con ella, también el ARP (aplica_bastionado.sh --solo cortafuegos --aplicar)"
+    done
   done
   n=$(nft list table netdev bastionado_l2 | awk '/counter packets [0-9]+ bytes [0-9]+ drop/ {s += $3} END {print s + 0}')
   dato "tramas tiradas por la guarda de capa 2 desde que se cargó: $n"
@@ -105,8 +121,78 @@ if hay journalctl; then
     sed 's/^/           /'
 fi
 
+# ------------------------------------------------------------------- la red: IP principal, secundarias y rutas
+titulo "La red del servidor (IP principal, secundarias y rutas estáticas)"
+IPS_AHORA=$(ips_servidor)
+SOLO_IPS=$(awk '{split($2, a, "/"); print a[1]}' <<<"$IPS_AHORA")
+# que una dirección (o una ruta: su red y su puerta) esté en la configuración de la red, para que vuelva al reiniciar
+persiste() {   # persiste QUÉ DIRECCIÓN...
+  local que=$1 ficheros todos
+  shift
+  ficheros=$(donde_red "" "$@")
+  todos=$(ficheros_red | paste -sd ' ' -)
+  if [ -z "$ficheros" ]; then
+    av "$que no está en la configuración de la red (${todos:-no hay ficheros de ifupdown, systemd-networkd, netplan ni NetworkManager}): al reiniciar no vuelve (docs/bastionado.md, «Un servidor con varias IPs y rutas estáticas»)"
+  elif cloud_init_hace_la_red && ! grep -v cloud-init <<<"$ficheros" >/dev/null; then
+    av "$que solo está en lo que escribe cloud-init ($(paste -sd ' ' - <<<"$ficheros")): si cambia la instancia, lo vuelve a escribir sin ella. En un fichero propio, o «network: {config: disabled}» en /etc/cloud/cloud.cfg.d"
+  else
+    ok "$que vuelve al reiniciar ($(paste -sd ' ' - <<<"$ficheros"))"
+  fi
+}
+if [ -n "$IP_PRINCIPAL" ]; then
+  if grep -qxF "$IP_PRINCIPAL" <<<"$SOLO_IPS"; then ok "IP principal $IP_PRINCIPAL: puesta"
+  else mal "IP principal $IP_PRINCIPAL: no está en ninguna tarjeta (ip -4 addr), y SSH y la web solo contestan en ella"; fi
+  persiste "La IP principal $IP_PRINCIPAL" "$IP_PRINCIPAL"
+  v=$(valor_env IP_SERVICIO)
+  if [ ! -f "$INVENTARIO_DIR/.env" ] || [ "$v" = "$IP_PRINCIPAL" ]; then ok "la web se publica solo en la IP principal (IP_SERVICIO del .env)"
+  else av "IP_SERVICIO del .env es «$v»: la web se publica en ${v:-todas las IPs} (el cortafuegos solo la deja en $IP_PRINCIPAL). IP_SERVICIO=$IP_PRINCIPAL y actualizar.sh"; fi
+elif [ "$(grep -c . <<<"$IPS_AHORA")" -gt 1 ]; then
+  av "el servidor tiene varias IPs y IP_PRINCIPAL está vacío: SSH, la web y el ping contestan en todas"
+fi
+for x in $IPS_SECUNDARIAS; do
+  if grep -qxF "${x%/*}" <<<"$SOLO_IPS"; then ok "IP secundaria $x: puesta"
+  else mal "IP secundaria $x: no está en ninguna tarjeta (ip -4 addr): el escáner no barre su red desde ella"; fi
+  persiste "La IP secundaria $x" "${x%/*}"
+done
+while read -r t ip tipo; do
+  [ -n "$t" ] || continue
+  dato "$t: $ip${tipo/fija/}"
+  if [ "$tipo" = dinamica ] && [ "$USA_DHCP" = no ]; then
+    mal "$ip ($t) la ha dado un DHCP y USA_DHCP=\"no\": el cortafuegos no deja renovarla y el servidor se quedará sin ella"
+  fi
+  if [ -n "$IP_PRINCIPAL" ] && [ "${ip%/*}" != "$IP_PRINCIPAL" ] && ! [[ " $IPS_SECUNDARIAS " =~ \ ${ip%/*}(/[0-9]+)?\  ]]; then
+    av "$ip ($t) no está en IP_PRINCIPAL ni en IPS_SECUNDARIAS de bastionado.conf"
+  fi
+done <<<"$IPS_AHORA"
+for r in $RUTAS; do
+  if ruta_esta "$r"; then ok "ruta a ${r%:*} por ${r#*:}: puesta"
+  else mal "ruta a ${r%:*} por ${r#*:}: no está (ip -4 route): lo que va por ella no llega"; fi
+  persiste "La ruta a ${r%:*} por ${r#*:}" "${r%%/*}" "${r#*:}"
+done
+v=$(ip -4 route show default 2>/dev/null | head -1)
+dato "ruta por defecto: ${v:-ninguna}"
+# a lo que tiene que llegar el inventario (lo que escanea, el SNMP, la API), por alguna ruta
+for x in $(tr ' ' '\n' <<<"$RANGOS_ESCANEO $RANGOS_SNMP $RANGOS_API" | sort -u); do
+  ip -4 route get "$(primera_ip "$x")" >/dev/null 2>&1 || mal "no hay ruta a $x (de RANGOS_ESCANEO, RANGOS_SNMP o RANGOS_API): ¿falta una de RUTAS?"
+done
+# con IPv6 apagado, ifupdown no puede poner una IPv6 y al arrancar da la tarjeta por fallida (con lo que venga después)
+ficheros_red | while read -r f; do
+  if grep -qE '^[[:space:]]*iface[[:space:]]+[^[:space:]]+[[:space:]]+inet6' "$f"; then
+    av "$f configura IPv6 (iface ... inet6) y el bastionado apaga IPv6: al arrancar, ifup fallará (quita esas líneas)"
+  fi
+done
+
 # --------------------------------------------------------------------------------------- puertos que escuchan
 titulo "Puertos abiertos hacia dentro"
+# en todas las IPs del servidor (0.0.0.0, «*», [::]) o en una
+en_todas() { [[ $1 == 0.0.0.0 || $1 == '*' || $1 == '[::]' || $1 == '::' ]]; }
+# con IP_PRINCIPAL: si escucha solo en ella (OK), en todas (AVISO: el cortafuegos la limita) o en otra (FALLO)
+donde_escucha() {   # donde_escucha QUÉ DIRECCIÓN LOCAL CÓMO_ARREGLARLO
+  if [ -z "$IP_PRINCIPAL" ]; then ok "$3: $1"
+  elif [ "$2" = "$IP_PRINCIPAL" ]; then ok "$3: $1, solo en la IP principal"
+  elif en_todas "$2"; then av "$3: $1 escucha en todas las IPs del servidor (el cortafuegos solo lo deja en la principal, $IP_PRINCIPAL): $4"
+  else mal "$3: $1 escucha en $2, que no es la IP principal ($IP_PRINCIPAL): ahí el cortafuegos no lo deja. $4"; fi
+}
 if hay ss; then
   ss -H -tulpn 2>/dev/null | while read -r proto _ _ _ local _ proceso; do
     direccion=${local%:*}
@@ -114,9 +200,11 @@ if hay ss; then
     nombre=$(sed -nE 's/.*\(\("([^"]+)".*/\1/p' <<<"$proceso")
     case "$direccion" in 127.* | '[::1]' | '::1' | '[::ffff:127.0.0.1]') continue ;; esac
     if [[ $nombre == sshd* ]] && [ "$puerto" = "$PUERTO_SSH" ]; then
-      ok "$proto $local: SSH (el cortafuegos solo lo deja a la administración)"
+      donde_escucha "SSH (el cortafuegos solo lo deja a la administración)" "$direccion" "$proto $local" \
+        "ListenAddress en sshd_config.d/01-bastionado.conf (aplica_bastionado.sh --solo ssh) y ninguna otra en sshd_config"
     elif [ "$nombre" = docker-proxy ] || [ "$nombre" = dockerd ]; then
-      ok "$proto $local: puerto publicado por Docker (ver abajo; dockerd lo reserva aunque no lo use)"
+      donde_escucha "puerto publicado por Docker (ver abajo; dockerd lo reserva aunque no lo use)" "$direccion" \
+        "$proto $local" "IP_SERVICIO=$IP_PRINCIPAL en el .env y actualizar.sh"
     else
       av "$proto $local: ${nombre:-?} escucha fuera de 127.0.0.1 (el cortafuegos lo tapa, pero ¿hace falta?)"
     fi
@@ -132,7 +220,8 @@ if hay docker && docker info >/dev/null 2>&1; then
       if [[ $ip == 127.0.0.1 || $ip == '[::1]' ]]; then
         ok "$nombre publica $ip_puerto: solo para el propio servidor"
       elif todos_en_puertos "$puerto" "$esperados"; then
-        ok "$nombre publica $ip_puerto (para los usuarios: el cortafuegos lo limita a REDES_USUARIOS)"
+        donde_escucha "para los usuarios: el cortafuegos lo limita a REDES_USUARIOS" "$ip" "$nombre publica $ip_puerto" \
+          "IP_SERVICIO=$IP_PRINCIPAL en el .env y actualizar.sh"
       else
         mal "$nombre publica $ip_puerto, que no es de los previstos (${esperados% }; PUERTOS_WEB_EXTRA si es otra instalación)"
       fi
@@ -214,12 +303,6 @@ titulo "Sin root no se llega a lo que solo usa root (el escáner, la base, los p
 # Un usuario sin privilegios (10001, como la sonda) no tiene que llegar a los equipos escaneados, a la base ni al proxy
 # o la réplica de paquetes. El SNMP (UDP) lo dice bien: si lo tira el cortafuegos del servidor, el núcleo contesta
 # «Operation not permitted» al momento; si no, el paquete sale (y se queda sin respuesta o contesta el equipo).
-primera_ip() {   # primera_ip RED: la primera dirección de equipo de una red (la propia IP si es una sola)
-  local r=$1 n
-  if [[ $r != */* ]] || [ "${r#*/}" -ge 31 ]; then echo "${r%/*}"; return 0; fi
-  n=$(($(ip_num "${r%/*}") + 1))
-  echo "$((n >> 24 & 255)).$((n >> 16 & 255)).$((n >> 8 & 255)).$((n & 255))"
-}
 juzga_sin_root() {
   local prueba r
   while read -r prueba r; do
@@ -358,6 +441,15 @@ if hay sshd && SSHD_T=$(sshd -T -C "user=nadie,host=prueba,addr=192.0.2.1" 2>/de
   if [ -n "$v" ]; then ok "solo entran los grupos: $v"; else mal "AllowGroups vacío: puede entrar cualquier cuenta"; fi
   v=$(valor_sshd authenticationmethods)
   [ "$v" = publickey ] && ok "solo con clave (authenticationmethods publickey)" || av "authenticationmethods: $v"
+  # ListenAddress se suma (una de sshd_config también vale): todas las que salen, en una línea
+  v=$(awk '$1 == "listenaddress" {printf "%s ", $2}' <<<"$SSHD_T")
+  if [ -n "$IP_PRINCIPAL" ]; then
+    if [ "${v% }" = "$IP_PRINCIPAL:$PUERTO_SSH" ]; then ok "sshd solo escucha en la IP principal ($v)"
+    else av "sshd escucha en: ${v:-todas} (con IP_PRINCIPAL, solo en $IP_PRINCIPAL:$PUERTO_SSH: aplica_bastionado.sh --solo ssh, y ninguna ListenAddress en sshd_config)"; fi
+  fi
+  if systemctl is-enabled --quiet ssh.socket 2>/dev/null; then
+    av "ssh.socket está activo: el socket decide dónde escucha el SSH, no ListenAddress (systemctl disable --now ssh.socket; systemctl enable --now ssh.service)"
+  fi
 else
   av "no se puede leer la configuración de sshd (sshd -T)"
 fi
@@ -538,6 +630,13 @@ for par in kernel.kptr_restrict=2 kernel.dmesg_restrict=1 kernel.unprivileged_bp
   v=$(sysctl -n "${par%=*}" 2>/dev/null)
   if [ "$v" = "${par#*=}" ] || { [ "${par%=*}" = kernel.unprivileged_bpf_disabled ] && [ "$v" = 2 ]; }; then ok "$par"
   else av "${par%=*} = ${v:-?} (se esperaba ${par#*=})"; fi
+done
+
+# el filtro de origen, «flexible» (2) o apagado (0): el estricto (1) tira lo que vuelve por otro camino que el de ida
+for par in net.ipv4.conf.all.rp_filter net.ipv4.conf.default.rp_filter; do
+  v=$(sysctl -n "$par" 2>/dev/null)
+  if [ "$v" = 1 ]; then av "$par = 1 (estricto): con rutas por varias puertas, una respuesta que vuelve por otro camino se tira (se esperaba 2)"
+  else ok "$par = ${v:-?} (no estricto)"; fi
 done
 
 v=$(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null)
