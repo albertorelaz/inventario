@@ -207,7 +207,9 @@ cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. 
 
 1. **Los puertos.** Cada interfaz que es un puerto de verdad (no las de VLAN ni la CPU) es su puerto en
    [Conexiones → Puertos](categorias-y-menu.md): el apuntado con ese nombre (sin mirar mayúsculas, y con el nombre
-   corto de Cisco: GigabitEthernet1/0/1 = Gi1/0/1) o, si no está, uno nuevo. El SNMP pone sus datos [auto]:
+   corto de Cisco: GigabitEthernet1/0/1 = Gi1/0/1) o, si no está, uno nuevo. El nombre va con un espacio entre
+   palabras y, si no cabe (hay equipos con nombres de más de 100 caracteres), cortado; sus MACs, su vecino y lo de su
+   tabla ARP van a ese mismo puerto. El SNMP pone sus datos [auto]:
    - la **descripción**, la configurada en el equipo (ifAlias);
    - el **estado**: Conectado, Desconectado o Deshabilitado;
    - la **velocidad**, en Mb/s (vacía si el equipo da 0, por ejemplo en uno desconectado);

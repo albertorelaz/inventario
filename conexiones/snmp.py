@@ -109,6 +109,15 @@ def clave_puerto(nombre):
     return nombre
 
 
+def nombre_de_puerto(nombre):
+    """El nombre de un puerto leído como se guarda y como se busca: sin espacios de más (entre palabras, uno) y cortado
+    a lo que cabe en el campo. El mismo al crearlo (aplica_interfaces, Puertos.del_switch) y al buscarlo
+    (Puertos.busca): si no, el de un nombre que no cabe (los hay de más de 100 caracteres) no se encontraba, y al
+    crearlo otra vez chocaba con el que ya estaba (el nombre es único en su máquina)."""
+    largo = PuertoRed._meta.get_field('puerto').max_length
+    return ' '.join(str(nombre or '').split())[:largo].strip()
+
+
 def _lado(maquina, puerto):
     return f'{maquina} · {puerto.puerto}' if puerto is not None else str(maquina)
 
@@ -157,7 +166,7 @@ def _avisa(tipo, texto, ahora, ip=None, mac=None, clave=None):
 
 class Puertos:
     """Los puertos de red de una máquina por su nombre, leídos una vez: sin mayúsculas y, si así no está, con el nombre
-    corto de Cisco (si eso da uno solo)."""
+    corto de Cisco (si eso da uno solo). Lo que se busca, como se guarda (nombre_de_puerto)."""
 
     def __init__(self, maquina):
         self.maquina = maquina
@@ -170,7 +179,7 @@ class Puertos:
         self.cortos[clave_puerto(puerto.puerto)].append(puerto)
 
     def busca(self, *nombres):
-        nombres = [str(n or '').strip() for n in nombres if str(n or '').strip()]
+        nombres = [n for n in map(nombre_de_puerto, nombres) if n]
         for n in nombres:
             if n.lower() in self.exactos:
                 return self.exactos[n.lower()]
@@ -183,11 +192,11 @@ class Puertos:
     def del_switch(self, nombre, es_puerto, ahora, resultado):
         """El puerto de la interfaz que ha leído el SNMP: el apuntado o, si es un puerto de verdad y no está, uno nuevo
         (solo con su nombre). None si no se sabe cuál es o si no es un puerto (una VLAN, la CPU)."""
+        nombre = nombre_de_puerto(nombre)
         puerto = self.busca(nombre) if nombre else None
         if puerto is not None or not nombre or not es_puerto:
             return puerto
-        puerto = PuertoRed(maquina=self.maquina, puerto=nombre[:PuertoRed._meta.get_field('puerto').max_length],
-                           visto_por_ultima_vez=ahora)
+        puerto = PuertoRed(maquina=self.maquina, puerto=nombre, visto_por_ultima_vez=ahora)
         with pghistory.context(usuario=AUTOR, motivo=f'Lo ha leído el SNMP en «{self.maquina}»'):
             puerto.save()
         resultado.puertos += 1
@@ -260,10 +269,9 @@ def aplica_interfaces(switch, interfaces, ahora=None, autor=AUTOR, por='por SNMP
 def _aplica_interfaces(switch, interfaces, ahora, autor, por):
     r = Resultado()
     puertos = Puertos(switch)
-    largo = PuertoRed._meta.get_field('puerto').max_length
     nuevos, cambiados, vistos = [], [], set()
     for i in sorted(interfaces, key=lambda i: getattr(i, 'indice', 0) or 0):
-        nombre = ' '.join(str(getattr(i, 'nombre', '') or '').split())[:largo]
+        nombre = nombre_de_puerto(getattr(i, 'nombre', ''))
         if not nombre or not getattr(i, 'es_puerto', False):
             continue
         datos = datos_del_puerto(i)

@@ -374,6 +374,41 @@ class TablaDeMacs(ConSnmp):
         self.assertEqual(consultas(5, 0), consultas(40, 100))
 
 
+class UnNombreQueNoCabe(ConSnmp):
+    """Un puerto con un nombre de más de lo que cabe (hay equipos con más de 100 caracteres) o con espacios de más se
+    guarda cortado y con un espacio entre palabras, y se busca igual (snmp.nombre_de_puerto). Antes la tabla de MACs o
+    un vecino en él no lo encontraban, lo volvían a crear y chocaban con el que ya estaba (el nombre es único en su
+    máquina): no se guardaba nada de lo leído del equipo; la tabla ARP, en ningún puerto."""
+
+    def test_sus_macs_su_vecino_y_su_tabla_arp(self):
+        largo = 'eth-0' + '.' * 115
+        self.interfaces[20] = Interfaz(indice=20, nombre=largo, tipo=6)
+        self.interfaces[21] = Interfaz(indice=21, nombre=' Puerto   de  subida ', tipo=6)
+        r = snmp.aplica_interfaces(self.core, self.interfaces, self.ahora)
+        self.assertEqual(r.puertos, 3)      # los dos y Gi1/0/3
+        cortado = PuertoRed.objects.get(maquina=self.core, puerto=largo[:100])
+        subida = PuertoRed.objects.get(maquina=self.core, puerto='Puerto de subida')
+
+        r = snmp.aplica_tabla_macs(self.core, [Leida('02:00:00:00:13:01', 20, 10), Leida('02:00:00:00:13:02', 21, 10)],
+                                   self.ahora, self.interfaces)
+        self.assertEqual((r.creados, r.puertos), (2, 0))
+        self.assertEqual(set(MacVista.objects.filter(switch=self.core).values_list('mac', 'puerto')),
+                         {('02:00:00:00:13:01', cortado.pk), ('02:00:00:00:13:02', subida.pk)})
+
+        r = self.vecinos(self.a_planta(interfaz=20))
+        self.assertEqual((r.creados, r.puertos), (1, 0))
+        enlace, = Enlace.objects.all()
+        self.assertEqual(self.lados(enlace), ((self.core, cortado), (self.planta, self.planta_48)))
+
+        # la entrada ARP que dice su puerto físico con el nombre entero (por la API, o el de debajo de una VLAN)
+        from escaner.snmp.lectura import EntradaArp
+        snmp.aplica_tabla_arp(self.core, [EntradaArp('192.0.2.5', '02:00:00:00:13:05', puerto=largo)], self.ahora,
+                              interfaces=self.interfaces)
+        self.assertEqual(list(MacVista.objects.filter(switch=self.core, origen='arp').values_list('mac', 'puerto')),
+                         [('02:00:00:00:13:05', cortado.pk)])
+        self.assertEqual(PuertoRed.objects.filter(maquina=self.core).count(), 6)     # ninguno más
+
+
 class Desconocidos(ConSnmp):
     """MACs sin máquina en un puerto que no es enlace con «MACs por puerto sin avisar» o menos a la vez."""
 
