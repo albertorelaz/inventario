@@ -253,14 +253,19 @@ cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. 
    puerto del cortafuegos está conectado cada equipo. El puerto es el de la interfaz de la entrada (por su ifIndex) o,
    si es una subinterfaz (`ethernet1/2.20`, `Gi0/0.100`), el de su interfaz física, con la VLAN de la subinterfaz si
    se sabe. Si la interfaz **es una VLAN** (las de un FortiGate: `vlan20`, `lan-voz`...), el puerto que el equipo dice
-   que tiene debajo (IF-MIB, la tabla `ifStackTable`: solo sus filas activas), si es **uno solo**: el físico o el
-   agregado (de una VLAN sobre un agregado, el agregado, no sus miembros), con la VLAN si su nombre la dice (`vlan20`,
-   `Vlan20`; `lan-voz`, sin VLAN). Esa tabla se lee solo si alguna entrada es de una interfaz así: un recorrido más.
-   Lo que se ve por una interfaz que no es un puerto y no tiene uno solo debajo (un túnel, una VLAN sin la tabla, un
-   switch por software sobre varios puertos) no se apunta, y no se crean puertos. Ni las direcciones del propio equipo
-   ni las MACs de multidifusión. La que ya estaba solo cambia cuándo se vio por última vez, sin historial. Es **menos
-   precisa que la tabla de MACs de un switch** (detrás de ese puerto puede haber un switch sin gestión o que no se
-   lee):
+   que tiene debajo (IF-MIB, la tabla `ifStackTable`: solo sus filas activas), si es **uno solo** y no hay nada más
+   debajo: el físico o el agregado (de una VLAN sobre un agregado, el agregado, no sus miembros). Con la VLAN si su
+   nombre la dice (`vlan20`, `Vlan20`; `lan-voz`, sin VLAN) y nada de lo que dice el equipo la contradice: el nombre
+   lo escribe quien lo configura, así que, si el equipo dice las VLANs de ese puerto, tiene que ir en ella, y, si su
+   tabla de MACs ve esa MAC en ese puerto, tiene que ser en ella. Un FortiGate no da ninguna de las dos (ni la tabla
+   de MACs ni las VLANs de sus puertos): la VLAN es la de su nombre (pon a sus VLANs un nombre con su número,
+   `vlan20`, o ninguno que lo parezca). Esa tabla se lee solo si alguna entrada es de una interfaz así: un recorrido
+   más. Lo que se ve por una interfaz que no es un puerto y no tiene uno solo debajo (un túnel, una VLAN sin la
+   tabla, un switch por software sobre varios puertos, un bridge con un puerto de un lado y del otro algo que no es
+   un puerto, como el lado del cable de un CMTS) no se apunta, y no se crean puertos. Ni las direcciones del propio
+   equipo ni las MACs de multidifusión. La que ya estaba solo cambia cuándo se vio por última vez, sin historial. Es
+   **menos precisa que la tabla de MACs de un switch** (detrás de ese puerto puede haber un switch sin gestión o que
+   no se lee):
    - «Conectada a», en la ficha de la máquina, y «MAC vista … en el puerto X de Y», en la de una IP, solo la usan si
      ningún switch ve esa MAC en un puerto suyo (aunque lo del switch sea más antiguo), y lo dicen: «por su tabla
      ARP». Una virtual, antes en el puerto de su anfitrión si un switch lo ve.

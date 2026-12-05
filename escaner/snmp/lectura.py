@@ -11,7 +11,7 @@ Lo que se lee de un equipo de red por SNMP, en datos de Python (sin tocar la bas
 - vecinos: lo que anuncian por LLDP y CDP los equipos de al lado (de dónde sale el cable);
 - arp: la tabla ARP de un router o switch de capa 3 (qué IP tiene cada MAC en redes que el escáner no ve por ARP);
   la de una interfaz que no es un puerto (la VLAN de un FortiGate), con el puerto que el equipo dice que tiene debajo
-  (IF-MIB, ifStackTable) si es uno solo, y la VLAN si su nombre la dice;
+  (IF-MIB, ifStackTable) si es uno solo y no hay nada más, y la VLAN si su nombre la dice y nada la contradice;
 - direcciones: las IPs del propio equipo con su prefijo y su interfaz (IP-MIB), solo IPv4;
 - software: lo instalado según HOST-RESOURCES-MIB (servidores y algunos equipos), sin el sistema operativo ni los
   controladores; y en el sistema, la memoria (hrMemorySize).
@@ -183,7 +183,8 @@ class EntradaArp:
     # el puerto físico, si el equipo lo dice (la API de un PAN-OS) o, por SNMP, el de debajo de su interfaz cuando no
     # es un puerto (ifStackTable: Lector.arp)
     puerto: str = ''
-    vlan: int | None = None            # la de esa interfaz, si es una VLAN que dice su número en el nombre (vlan20)
+    # la de esa interfaz, si es una VLAN que dice su número en el nombre (vlan20) y nada la contradice (_vlan_sobre)
+    vlan: int | None = None
 
 
 @dataclass
@@ -442,6 +443,19 @@ def vlan_de_la_interfaz(nombre):
     return vlan if 1 <= vlan <= 4094 else None
 
 
+def _vlan_sobre(vlan_de, puerto, en_la_tabla=()):
+    """La VLAN de lo que se ve por una interfaz de VLAN (vlan_de, su nombre: vlan_de_la_interfaz) en el puerto de
+    debajo. El nombre lo escribe quien la configura («VLAN2» puede no ser la 2): vale si nada de lo que dice el equipo
+    lo contradice. Si dice las VLANs de ese puerto, tiene que ir en ella; si su tabla de MACs ve esa MAC en ese puerto
+    (en_la_tabla: sus VLANs), tiene que ser en ella. Si no dice nada de eso (un FortiGate), la del nombre."""
+    vlan = vlan_de_la_interfaz(vlan_de)
+    if vlan is None:
+        return None
+    if puerto.modo and vlan != puerto.vlan_acceso and vlan not in puerto.vlans:
+        return None
+    return None if en_la_tabla and vlan not in en_la_tabla else vlan
+
+
 def _sin_puerto(interfaz):
     """¿Una interfaz leída que no es un puerto (una VLAN, un túnel), con nombre?"""
     return interfaz is not None and not interfaz.es_puerto and bool(interfaz.nombre)
@@ -450,7 +464,9 @@ def _sin_puerto(interfaz):
 def _puertos_debajo(indice, abajo, interfaces):
     """Los ifIndex de los primeros puertos debajo de una interfaz (abajo = {la de arriba: {las de abajo}}, de
     ifStackTable): de una VLAN sobre un agregado, el agregado (es un puerto), no sus miembros. Las de en medio que no
-    son puertos se cruzan; una tabla con un ciclo no da vueltas."""
+    son puertos se cruzan; una tabla con un ciclo no da vueltas. Si una rama acaba en algo que no es un puerto (una
+    interfaz sin nada debajo que no es un puerto, como el lado del cable de un bridge de un CMTS, o una que no está
+    entre las leídas), por ahí hay equipos que no se ven por ningún puerto: ninguno (lo de debajo no se sabe)."""
     puertos, vistas, pendientes = set(), {indice}, list(abajo.get(indice, ()))
     while pendientes:
         n = pendientes.pop()
@@ -460,8 +476,10 @@ def _puertos_debajo(indice, abajo, interfaces):
         i = interfaces.get(n)
         if i is not None and i.es_puerto and i.nombre:
             puertos.add(n)
+        elif abajo.get(n):
+            pendientes.extend(abajo[n])
         else:
-            pendientes.extend(abajo.get(n, ()))
+            return set()
     return puertos
 
 
@@ -492,7 +510,7 @@ class Lector:
         if vecinos:
             lectura.vecinos = await self._parte('los vecinos (LLDP y CDP)', self.vecinos(interfaces), [])
         if arp:
-            lectura.arp = await self._parte('la tabla ARP', self.arp(interfaces), [])
+            lectura.arp = await self._parte('la tabla ARP', self.arp(interfaces, lectura.macs), [])
         if direcciones:
             lectura.direcciones = await self._parte('las direcciones del equipo', self.direcciones(), [])
         if software:
@@ -890,9 +908,10 @@ class Lector:
         return salida
 
     # ------------------------------------------------------------------ ARP
-    async def arp(self, interfaces=None):
+    async def arp(self, interfaces=None, tabla_de_macs=()):
         """La tabla ARP (ipNetToPhysicalTable o, si está vacía, ipNetToMediaTable). Con las interfaces leídas, a las
-        entradas de una que no es un puerto, el de debajo (_puertos_de_abajo)."""
+        entradas de una que no es un puerto, el de debajo (_puertos_de_abajo; con la tabla de MACs leída, para su
+        VLAN)."""
         salida, vistas = [], set()
         tabla = await self.f.walk(ARP_NUEVA)
         macs, tipos = _por_columna(tabla, 4), _por_columna(tabla, 6)      # PhysAddress, Type
@@ -915,15 +934,16 @@ class Lector:
                     vistas.add(ip)
                     salida.append(EntradaArp(ip, m, indice_valido(k[0])))
         if interfaces and any(_sin_puerto(interfaces.get(e.interfaz)) for e in salida):
-            await self._puertos_de_abajo(salida, interfaces)
+            await self._puertos_de_abajo(salida, interfaces, tabla_de_macs)
         return salida
 
-    async def _puertos_de_abajo(self, entradas, interfaces):
+    async def _puertos_de_abajo(self, entradas, interfaces, tabla_de_macs=()):
         """A cada entrada ARP vista por una interfaz que no es un puerto (una VLAN de un FortiGate, que no tiene
         tabla de MACs), el puerto que el equipo dice que tiene debajo (ifStackTable, solo las filas activas), si es uno
-        solo: su nombre en EntradaArp.puerto y, si el nombre de la VLAN la dice (vlan20), su número en EntradaArp.vlan.
-        Con varios debajo (una VLAN sobre dos puertos sueltos), ninguno: no se sabe por cuál. Un recorrido más, solo
-        si alguna entrada es de una interfaz así."""
+        solo y no hay nada más debajo (_puertos_debajo): su nombre en EntradaArp.puerto y, si el nombre de la VLAN la
+        dice (vlan20) y el puerto no dice otra cosa (_vlan_sobre), su número en EntradaArp.vlan. Con varios debajo
+        (una VLAN sobre dos puertos sueltos), ninguno: no se sabe por cuál. Un recorrido más, solo si alguna entrada es
+        de una interfaz así."""
         abajo = {}
         for k, estado in (await self.f.walk(IF_STACK)).items():
             if len(k) != 2 or entero(estado) != 1:
@@ -931,14 +951,18 @@ class Lector:
             arriba, debajo = indice_valido(k[0]), indice_valido(k[1])
             if arriba and debajo and arriba != debajo:
                 abajo.setdefault(arriba, set()).add(debajo)
+        en_la_tabla = {}        # (MAC, ifIndex): las VLANs en las que la ve la tabla de MACs del equipo
+        for m in tabla_de_macs or ():
+            en_la_tabla.setdefault((m.mac, m.interfaz), set()).add(m.vlan)
         for e in entradas:
             i = interfaces.get(e.interfaz)
             if not _sin_puerto(i) or e.puerto:
                 continue
             puertos = _puertos_debajo(e.interfaz, abajo, interfaces)
             if len(puertos) == 1:
-                e.puerto = interfaces[puertos.pop()].nombre
-                e.vlan = vlan_de_la_interfaz(i.nombre)
+                puerto = interfaces[puertos.pop()]
+                e.puerto = puerto.nombre
+                e.vlan = _vlan_sobre(i.nombre, puerto, en_la_tabla.get((e.mac, puerto.indice)))
 
     # ------------------------------------------------------------------ direcciones del equipo
     async def direcciones(self):
