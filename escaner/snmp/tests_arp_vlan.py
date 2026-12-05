@@ -102,7 +102,8 @@ class LaLectura(SimpleTestCase):
         # VLAN del puerto de debajo, o la de esa MAC en su tabla de MACs en ese puerto), sin VLAN
         mas = [
             # port3, de acceso en la 31 (PVID y sin etiqueta en ella)
-            f'{L.Q_PVID}.3|2|31', f'{L.Q_EGRESO}.0.31|4x|{mapa(3).hex()}', f'{L.Q_SIN_ETIQUETA}.0.31|4x|{mapa(3).hex()}',
+            f'{L.Q_PVID}.3|2|31', f'{L.Q_EGRESO}.0.31|4x|{mapa(3).hex()}',
+            f'{L.Q_SIN_ETIQUETA}.0.31|4x|{mapa(3).hex()}',
             # la tabla de MACs: la de vlan20 en port2 y en la 20; la de vlan50, en port4 pero en la 51
             f'{L.Q_VLAN_FDB}.0.20|2|20', f'{L.Q_VLAN_FDB}.0.51|2|51',
             f'{L.QFDB_PUERTO}.20.{mac_indice("02:00:00:00:20:01")}|2|2',

@@ -572,7 +572,9 @@ class Lector:
         alta, baja, macs = await self.f.walk(IF_HIGH_SPEED), await self.f.walk(IF_SPEED), await self.f.walk(IF_MAC)
         salida = {}
         for k in sorted(set(descr) | set(tipos) | set(nombres)):
-            if len(k) != 1 or indice_valido(k[0]) is None:
+            # el índice 0 no es un ifIndex (son de 1 en adelante), pero algún equipo numera así un puerto de verdad
+            # («Management Interface 0»): se lee. Donde se apunta a una interfaz, 0 sigue siendo «ninguna»
+            if len(k) != 1 or entero(k[0], 0, INDICE_MAXIMO) is None:
                 continue
             i = k[0]
             if entero(admin.get(k)) == 2:
@@ -877,9 +879,9 @@ class Lector:
                     if valor in (i.nombre, i.descripcion):
                         return i.indice
         puertos = await self.puerto_a_if()
-        if numero in puertos and puertos[numero] in interfaces:
+        if numero in puertos and puertos[numero] and puertos[numero] in interfaces:
             return puertos[numero]
-        return numero if numero in interfaces else None
+        return numero if numero and numero in interfaces else None      # 0: ninguno (ni la interfaz 0)
 
     async def _lldp(self, interfaces):
         remotos = await self.f.walk(LLDP_REMOTO)

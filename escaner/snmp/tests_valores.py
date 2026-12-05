@@ -51,14 +51,16 @@ def grabacion_rara():
         # administrativo en texto (no es «deshabilitado»)
         f'{L.IF_NAME}.3|4|1/3', f'{L.IF_TYPE}.3|2|6', f'{L.IF_ADMIN}.3|4|up', f'{L.IF_OPER}.3|2|1',
         f'{L.IF_HIGH_SPEED}.3|2|-5', f'{L.IF_SPEED}.3|4|²',
-        # una interfaz con el índice 0: no es una interfaz
-        f'{L.IF_NAME}.0|4|fantasma', f'{L.IF_TYPE}.0|2|6',
+        # una interfaz con el índice 0 (no es un ifIndex, pero algún equipo numera así un puerto): se lee; y una con un
+        # índice de más de lo que puede ser, no
+        f'{L.IF_NAME}.0|4|mgmt0', f'{L.IF_TYPE}.0|2|6',
+        f'{L.IF_NAME}.{2 ** 31}|4|fantasma', f'{L.IF_TYPE}.{2 ** 31}|2|6',
         # el bridge: el puerto 2 con su interfaz en texto (vale: es un número); las que no son una interfaz, en
         # LosPuertosDelBridge
         f'{L.PUERTO_A_IF}.1|2|1', f'{L.PUERTO_A_IF}.2|4|2', f'{L.PUERTO_A_IF}.3|2|3',
         # las VLANs: la 10 con un mapa de bits (sin etiqueta en el 1, con ella en el 3); la 4095, que no es una VLAN,
-        # con un número donde va el mapa (da igual: sus puertos no van en ella; en una VLAN, en LasVlansQueNoSeEntienden);
-        # el PVID del 2 en un texto que no es un número
+        # con un número donde va el mapa (da igual: sus puertos no van en ella; en una VLAN, en
+        # LasVlansQueNoSeEntienden); el PVID del 2 en un texto que no es un número
         f'{L.Q_VLAN_FDB}.0.10|2|10', f'{L.Q_VLAN_FDB}.0.20|4|veinte',
         f'{L.Q_EGRESO}.0.10|4x|{mapa(1, 3).hex()}', f'{L.Q_SIN_ETIQUETA}.0.10|4x|{mapa(1).hex()}',
         f'{L.Q_EGRESO}.0.4095|2|5', f'{L.Q_SIN_ETIQUETA}.0.4095|2|5',
@@ -165,15 +167,15 @@ class UnEquipoQueDaValoresRaros(SimpleTestCase):
         self.assertEqual((s.modelo, s.num_serie), ('EJ-2400', 'SN-EJ-0009'))
 
     def test_los_puertos(self):
-        self.assertEqual(sorted(self.lectura.interfaces), [1, 2, 3])          # sin la del índice 0
+        self.assertEqual(sorted(self.lectura.interfaces), [0, 1, 2, 3])       # sin la del índice imposible
         puertos = self.lectura.puertos()
         self.assertEqual([(p.nombre, p.estado, p.velocidad, p.mac) for p in puertos], [
-            ('1/1', 'conectado', 1000, ''), ('1/2', 'desconectado', 0, '02:aa:bb:cc:dd:02'),
-            ('1/3', 'conectado', 0, '')])
+            ('mgmt0', 'desconectado', 0, ''), ('1/1', 'conectado', 1000, ''),
+            ('1/2', 'desconectado', 0, '02:aa:bb:cc:dd:02'), ('1/3', 'conectado', 0, '')])
         self.assertEqual(self.lectura.interfaces[2].descripcion, 'Almacén')
         # el 1 de acceso en la 10, el 3 troncal; el 2 no se sabe (su PVID no es un número): sin modo, no «de acceso»
         self.assertEqual([(p.modo, p.vlan_acceso, p.vlans) for p in puertos], [
-            ('acceso', 10, []), ('', None, []), ('troncal', None, [10])])
+            ('', None, []), ('acceso', 10, []), ('', None, []), ('troncal', None, [10])])
 
     def test_la_tabla_de_macs(self):
         # la buena; la de una VLAN sin su base de datos, con la VLAN de su número; la de la 5000, sin VLAN. Las demás
@@ -241,6 +243,32 @@ class LosPuertosDelBridge(SimpleTestCase):
             ('02:ab:00:00:01:04', 4), ('02:ab:00:00:01:05', 5)])
         self.assertEqual([(i.indice, i.modo, i.vlan_acceso) for i in lectura.puertos()], [
             (1, 'acceso', 10), (2, '', None), (3, '', None), (4, '', None), (5, '', None)])
+
+
+class LaInterfazDelIndiceCero(SimpleTestCase):
+    """El índice 0 no es un ifIndex, pero algún equipo numera así un puerto de verdad («Management Interface 0»): se
+    lee. Donde el equipo apunta a una interfaz (la de un puerto del bridge, el puerto local de LLDP), 0 sigue siendo
+    «ninguna», no esa."""
+
+    def test_se_lee_y_el_cero_de_las_demas_tablas_no_es_ella(self):
+        lineas = [f'{L.SYS_NAME}|4|sw-cero', f'{L.SYS_OBJECT}|6|1.3.6.1.4.1.11.2.3.7.11.1']
+        for indice, nombre in ((0, 'Management Interface 0'), (1, '1/1'), (2, '1/2')):
+            lineas += [f'{L.IF_NAME}.{indice}|4|{nombre}', f'{L.IF_TYPE}.{indice}|2|6']
+        # el puerto 1 del bridge, en la interfaz 1; el 2 da 0 («no tiene»: como los VOSS, su número tal cual)
+        lineas += [f'{L.PUERTO_A_IF}.1|2|1', f'{L.PUERTO_A_IF}.2|2|0', *_fdb_bridge('02:ab:00:00:03:01', 1),
+                   *_fdb_bridge('02:ab:00:00:03:02', 2)]
+        # LLDP: un vecino en el puerto local 2 (sin su nombre: por su número), otro en el 0 (ninguno) y otro en el
+        # que se llama como la interfaz 0
+        lineas += [f'{L.LLDP_REMOTO}.9.0.2.1|4|sw-dos', f'{L.LLDP_REMOTO}.9.0.0.1|4|sw-ninguno',
+                   f'{L.LLDP_LOCAL}.3.7|4|Management Interface 0', f'{L.LLDP_REMOTO}.9.0.7.1|4|sw-gestion']
+        lectura = lee(FuenteFija(snmprec.valores('\n'.join(lineas))), arp=False, direcciones=False)
+        self.assertEqual([(p.indice, p.nombre) for p in lectura.puertos()],
+                         [(0, 'Management Interface 0'), (1, '1/1'), (2, '1/2')])
+        self.assertEqual(sorted((m.mac, m.interfaz) for m in lectura.macs),
+                         [('02:ab:00:00:03:01', 1), ('02:ab:00:00:03:02', 2)])
+        self.assertEqual(sorted((v.nombre, v.interfaz) for v in lectura.vecinos),
+                         [('sw-dos', 2), ('sw-gestion', 0), ('sw-ninguno', None)])
+        self.assertEqual(lectura.avisos, [])
 
 
 def lee_vlans(datos):
