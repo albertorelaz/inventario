@@ -12,7 +12,10 @@ from nucleo.fabricantes import condicion_fabricante
 from nucleo.filtros import FiltroBase, contiene, oculto, si_no
 
 from .campos import VLAN_MAXIMA, VLAN_MINIMA
-from .models import Enlace, MacVista, PuertoRed
+from .models import Enlace, MacVista, ModoPuerto, PuertoRed
+
+
+NO_SE_SABE = 'no_se_sabe'           # el valor del filtro de los puertos sin modo
 
 
 def es_vlan(valor):
@@ -33,6 +36,9 @@ class PuertoRedFiltro(FiltroBase):
 
     maquina = oculto('maquina', 'Máquina')
     es_enlace = si_no('Es enlace', method='filtra_es_enlace')
+    # el modo, y los que no lo tienen (el equipo no lo dice, o da un PVID que no es una VLAN): «No se sabe»
+    modo = df.ChoiceFilter(label='Modo', choices=[*ModoPuerto.choices, (NO_SE_SABE, 'No se sabe')],
+                           method='filtra_modo')
     vlan = campo_vlan()
 
     class Meta:
@@ -41,6 +47,11 @@ class PuertoRedFiltro(FiltroBase):
 
     def filtra_es_enlace(self, queryset, nombre, valor):
         return queryset if valor is None else queryset.enlaces(valor)
+
+    def filtra_modo(self, queryset, nombre, valor):
+        if not valor:
+            return queryset
+        return queryset.filter(modo='' if valor == NO_SE_SABE else valor)
 
     def filtra_vlan(self, queryset, nombre, valor):
         """Los puertos por los que va esa VLAN: la de acceso o una de las permitidas del troncal."""

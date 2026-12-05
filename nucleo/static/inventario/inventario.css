@@ -204,6 +204,9 @@
 .inv-cambio { line-height: 1.5; }
 /* en el móvil, el detalle del historial no se queda en una columna de cuatro letras: la tabla se desplaza */
 .inv-cambios td:last-child { min-width: 15rem; }
+/* Lecturas SNMP: el estado (el error, qué corregir y lo que no ha cambiado por él) no se queda en una columna de una
+   palabra al desplazarse la tabla de lado (el error se parte donde haga falta); a 1280 px se ve entero sin desplazarla */
+.inv-estado-lectura { min-width: 24rem; }
 .inv-libres { display: flex; flex-wrap: wrap; gap: .35rem; }
 .inv-libres .badge { font-weight: 500; font-variant-numeric: tabular-nums; text-decoration: none; }
 

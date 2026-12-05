@@ -53,6 +53,9 @@ REPETIR_AVISO = timedelta(days=7)       # como el escáner (escaner/motor.py)
 MARGEN_A_LA_VEZ = timedelta(hours=1)    # el menor entre una hora y los minutos entre consultas SNMP
 MACS_POR_PUERTO = 5                     # el de siempre (si el de Ajustes no vale)
 MAQUINAS_EN_EL_MOTIVO = 5
+# Mb/s (10 Tb/s): una velocidad leída de más no es la de un puerto (como escaner/snmp/lectura.VELOCIDAD_MAXIMA), y no
+# cabe en el campo
+VELOCIDAD_MAXIMA = 10_000_000
 
 # los nombres largos de los puertos de Cisco y los cortos con que los da ifName (CDP los anuncia largos)
 CORTOS = {'gigabitethernet': 'gi', 'tengigabitethernet': 'te', 'fastethernet': 'fa', 'ethernet': 'et',
@@ -106,6 +109,15 @@ def clave_puerto(nombre):
     return nombre
 
 
+def nombre_de_puerto(nombre):
+    """El nombre de un puerto leído como se guarda y como se busca: sin espacios de más (entre palabras, uno) y cortado
+    a lo que cabe en el campo. El mismo al crearlo (aplica_interfaces, Puertos.del_switch) y al buscarlo
+    (Puertos.busca): si no, el de un nombre que no cabe (los hay de más de 100 caracteres) no se encontraba, y al
+    crearlo otra vez chocaba con el que ya estaba (el nombre es único en su máquina)."""
+    largo = PuertoRed._meta.get_field('puerto').max_length
+    return ' '.join(str(nombre or '').split())[:largo].strip()
+
+
 def _lado(maquina, puerto):
     return f'{maquina} · {puerto.puerto}' if puerto is not None else str(maquina)
 
@@ -154,7 +166,7 @@ def _avisa(tipo, texto, ahora, ip=None, mac=None, clave=None):
 
 class Puertos:
     """Los puertos de red de una máquina por su nombre, leídos una vez: sin mayúsculas y, si así no está, con el nombre
-    corto de Cisco (si eso da uno solo)."""
+    corto de Cisco (si eso da uno solo). Lo que se busca, como se guarda (nombre_de_puerto)."""
 
     def __init__(self, maquina):
         self.maquina = maquina
@@ -167,7 +179,7 @@ class Puertos:
         self.cortos[clave_puerto(puerto.puerto)].append(puerto)
 
     def busca(self, *nombres):
-        nombres = [str(n or '').strip() for n in nombres if str(n or '').strip()]
+        nombres = [n for n in map(nombre_de_puerto, nombres) if n]
         for n in nombres:
             if n.lower() in self.exactos:
                 return self.exactos[n.lower()]
@@ -180,11 +192,11 @@ class Puertos:
     def del_switch(self, nombre, es_puerto, ahora, resultado):
         """El puerto de la interfaz que ha leído el SNMP: el apuntado o, si es un puerto de verdad y no está, uno nuevo
         (solo con su nombre). None si no se sabe cuál es o si no es un puerto (una VLAN, la CPU)."""
+        nombre = nombre_de_puerto(nombre)
         puerto = self.busca(nombre) if nombre else None
         if puerto is not None or not nombre or not es_puerto:
             return puerto
-        puerto = PuertoRed(maquina=self.maquina, puerto=nombre[:PuertoRed._meta.get_field('puerto').max_length],
-                           visto_por_ultima_vez=ahora)
+        puerto = PuertoRed(maquina=self.maquina, puerto=nombre, visto_por_ultima_vez=ahora)
         with pghistory.context(usuario=AUTOR, motivo=f'Lo ha leído el SNMP en «{self.maquina}»'):
             puerto.save()
         resultado.puertos += 1
@@ -205,13 +217,15 @@ def _vlan(valor):
 def datos_del_puerto(interfaz):
     """Lo que el SNMP pone en el puerto de una Interfaz leída: {campo: valor}. La descripción es el ifAlias (cortada a
     lo que cabe; si la Interfaz la trae a None, como la API del cortafuegos, no se toca); la velocidad, en Mb/s (None
-    si el equipo da 0: desconectado o no lo sabe). El modo y las VLANs solo si el equipo los dice (si no, se queda lo
-    que había): de acceso, su VLAN y sin permitidas; troncal, sus VLANs ordenadas y sin VLAN de acceso."""
+    si el equipo da 0, desconectado o no lo sabe, o una que no puede ser). El modo y las VLANs solo si el equipo los
+    dice (si no, se queda lo que había): de acceso, su VLAN y sin permitidas; troncal, sus VLANs ordenadas y sin VLAN
+    de acceso."""
     largo = PuertoRed._meta.get_field('descripcion').max_length
     velocidad = getattr(interfaz, 'velocidad', 0)
     estado = getattr(interfaz, 'estado', '')
     datos = {'estado': estado if estado in EstadoPuertoRed.values else '',
-             'velocidad': velocidad if isinstance(velocidad, int) and velocidad > 0 else None}
+             'velocidad': velocidad if isinstance(velocidad, int) and not isinstance(velocidad, bool)
+             and 0 < velocidad <= VELOCIDAD_MAXIMA else None}
     descripcion = getattr(interfaz, 'descripcion', '')
     if descripcion is not None:         # None: lo leído no la dice (la API del cortafuegos), se queda la que hay
         datos['descripcion'] = ' '.join(str(descripcion or '').split())[:largo].strip()
@@ -234,7 +248,9 @@ def aplica_interfaces(switch, interfaces, ahora=None, autor=AUTOR, por='por SNMP
     todos va en bloque, fuera del historial.
 
     Nunca toca «Es enlace (a mano)» ni los comentarios. Un puerto que no sale en la lectura se queda como estaba (lo
-    quita la limpieza de los 30 días). Unas pocas consultas por switch, no una por puerto. Devuelve un Resultado:
+    quita la limpieza de los 30 días). Uno cuyo modo no se sabe (el equipo no lo dice) se queda con el que tenía, salvo
+    «de acceso» sin VLAN si el equipo dice que no tiene VLAN (Interfaz.sin_vlan: un PVID 0 o 4095), que pasa a no
+    saberse. Unas pocas consultas por switch, no una por puerto. Devuelve un Resultado:
     puertos = los nuevos, cambiados = los que tenían algún dato distinto.
     """
     ahora = ahora or timezone.now()
@@ -253,10 +269,9 @@ def aplica_interfaces(switch, interfaces, ahora=None, autor=AUTOR, por='por SNMP
 def _aplica_interfaces(switch, interfaces, ahora, autor, por):
     r = Resultado()
     puertos = Puertos(switch)
-    largo = PuertoRed._meta.get_field('puerto').max_length
     nuevos, cambiados, vistos = [], [], set()
     for i in sorted(interfaces, key=lambda i: getattr(i, 'indice', 0) or 0):
-        nombre = ' '.join(str(getattr(i, 'nombre', '') or '').split())[:largo]
+        nombre = nombre_de_puerto(getattr(i, 'nombre', ''))
         if not nombre or not getattr(i, 'es_puerto', False):
             continue
         datos = datos_del_puerto(i)
@@ -269,6 +284,10 @@ def _aplica_interfaces(switch, interfaces, ahora, autor, por):
         if puerto.pk is None or puerto.pk in vistos:
             continue            # dos interfaces que dan el mismo puerto: vale la primera
         vistos.add(puerto.pk)
+        if getattr(i, 'sin_vlan', False) and puerto.modo == ModoPuerto.ACCESO and puerto.vlan_acceso is None:
+            # el equipo dice que no tiene VLAN (PVID 0 o 4095): «de acceso» sin VLAN es lo que dejaba una lectura que
+            # tomaba ese PVID por una VLAN, y vuelve a «no se sabe». Con una VLAN (a mano, de plantilla), se queda
+            datos = {**datos, 'modo': ''}
         cambia = [campo for campo, valor in datos.items() if getattr(puerto, campo) != valor]
         if cambia:
             for campo in cambia:
@@ -370,12 +389,14 @@ def aplica_tabla_arp(router, entradas, ahora=None, interfaces=None, propias=(), 
     La tabla ARP leída de un router, un switch de capa 3 o un cortafuegos, en las MACs vistas de sus puertos (origen
     «Tabla ARP»): a qué puerto del cortafuegos está conectado cada equipo. entradas = Lectura.arp (cada una con ip, mac,
     interfaz = el ifIndex de la interfaz por la que la ve y, si el equipo lo dice, puerto = el nombre de su puerto
-    físico, como la API de un PAN-OS); interfaces = Lectura.interfaces; propias = las IPs del propio equipo.
+    físico, como la API de un PAN-OS o, por SNMP, el de debajo de una VLAN según ifStackTable, y su vlan);
+    interfaces = Lectura.interfaces; propias = las IPs del propio equipo.
 
-    - El puerto: el que dice la entrada o, si no, el de su interfaz (Puertos.busca: el apuntado con ese nombre) o, si
-      es una subinterfaz (ethernet1/2.20, Gi0/0.100), el de su interfaz física, con la VLAN de la subinterfaz si se
-      sabe. No se crean puertos (los ha puesto ya aplica_interfaces con lo leído): lo visto en una interfaz que no es
-      un puerto ni de uno (una VLAN, un túnel) no se apunta.
+    - El puerto: el que dice la entrada (con la VLAN de la entrada, si la dice: la de la VLAN de un FortiGate) o, si
+      no, el de su interfaz (Puertos.busca: el apuntado con ese nombre) o, si es una subinterfaz (ethernet1/2.20,
+      Gi0/0.100), el de su interfaz física, con la VLAN de la subinterfaz si se sabe. No se crean puertos (los ha
+      puesto ya aplica_interfaces con lo leído): lo visto en una interfaz que no es un puerto ni de uno (un túnel, una
+      VLAN sin un solo puerto debajo) no se apunta.
     - Las nuevas (otro router, puerto, MAC o VLAN), con su historial («SNMP» o, por la API, «API», con el motivo
       «Tabla ARP de «<router>»»). Las que ya estaban de la tabla ARP solo cambian su última vez (sin historial). Si
       esa MAC ya está en ese puerto y esa VLAN por la tabla de MACs (o a mano, o por plantilla), no se toca: la tabla
@@ -403,6 +424,8 @@ def _de_la_entrada(puertos, interfaces, entrada):
     vlan = None
     if i is not None and not isinstance(i, str) and getattr(i, 'modo', '') == ModoPuerto.ACCESO:
         vlan = _vlan(getattr(i, 'vlan_acceso', None))
+    if vlan is None:            # la de la VLAN por la que la ve, si su nombre la dice (lectura.Lector.arp)
+        vlan = _vlan(getattr(entrada, 'vlan', None))
     nombre, es_puerto = _interfaz(interfaces, entrada.interfaz)
     fisico = str(getattr(entrada, 'puerto', '') or '').strip()
     puerto = puertos.busca(fisico) if fisico else None

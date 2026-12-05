@@ -17,6 +17,8 @@ ronda entera de la lectura periódica (escaner/snmp/ronda.py), con las direccion
   los que tienen dentro una de sus IPs del inventario (red.DireccionIP de su máquina) o de las direcciones de su
   última lectura buena (escaner.LecturaSNMP.direcciones), o tienen una de ellas de puerta de enlace. Los demás
   segmentos, sí. El resultado dice cuáles no y por qué equipo. Solo se dicen los segmentos en los que algo cambiaría.
+  Lo que no se ha cambiado por cada equipo (Resultado.por_maquina: el segmento, lo leído que no se ha puesto, lo
+  que tiene y por qué) lo guarda la ronda en su LecturaSNMP (puertas_sin_cambiar), para Lecturas SNMP y su ficha.
 - LecturaSNMP.direcciones empieza vacía en las lecturas que ya había (la migración que la añade no tiene de dónde
   sacarlas): de un equipo con una lectura buena de antes, pero ninguna después, no se saben. Si falla y su última
   lectura buena es de hace menos de PLAZO_SIN_DIRECCIONES (recien_leidos: justo después de actualizar, con un router
@@ -47,6 +49,9 @@ AUTOR = 'SNMP'          # como conexiones/snmp.py
 # un equipo sin leer con una lectura buena de hace menos que esto, pero sin sus direcciones guardadas (recien_leidos),
 # no deja cambiar por otra ninguna puerta de enlace ya puesta
 PLAZO_SIN_DIRECCIONES = timedelta(days=7)
+# por qué no se ha cambiado un segmento por un equipo sin leer (Resultado.por_maquina): puede ser su router
+# (saltados) o aún no se saben sus direcciones y su puerta de enlace cambiaría por otra (sin_reemplazar)
+PUEDE_SER_SU_ROUTER, SIN_SUS_DIRECCIONES = 'puede_ser_su_router', 'sin_sus_direcciones'
 
 
 def _y(cosas):
@@ -73,6 +78,9 @@ class Resultado:
     recien_leidos: list = field(default_factory=list)   # de sin_leer, leídos bien hace poco sin guardar sus direcciones
     solo_inventario: list = field(default_factory=list)     # de sin_leer, solo con sus IPs del inventario
     sin_direcciones: list = field(default_factory=list)     # de sin_leer, sin ninguna dirección conocida: no frenan
+    # {pk del segmento: (la puerta de enlace leída, su VLAN o None)} de los de saltados y sin_reemplazar: lo que se
+    # habría puesto
+    leidas: dict = field(default_factory=dict)
 
     @staticmethod
     def _por_equipos(pares):
@@ -128,6 +136,22 @@ class Resultado:
         """El resumen para la ronda ('' si no hay nada que decir)."""
         return ' '.join(self.lineas())
 
+    def por_maquina(self):
+        """{pk de la máquina: [lo que no se ha cambiado por ella]}, de saltados y sin_reemplazar, para su LecturaSNMP
+        (puertas_sin_cambiar): por cada segmento, su pk y su red, la puerta de enlace y la VLAN leídas que no se han
+        puesto, lo que tiene, por qué (PUEDE_SER_SU_ROUTER o SIN_SUS_DIRECCIONES) y las otras máquinas que también lo
+        han frenado."""
+        salida = {}
+        for porque, pares in ((PUEDE_SER_SU_ROUTER, self.saltados), (SIN_SUS_DIRECCIONES, self.sin_reemplazar)):
+            for s, maquinas in pares:
+                puerta, vlan = self.leidas.get(s.pk, (None, None))
+                for m in maquinas:
+                    salida.setdefault(m.pk, []).append({
+                        'segmento': s.pk, 'red': str(s.red), 'leida': str(puerta.ip) if puerta else '', 'vlan': vlan,
+                        'tiene': _antes(s), 'porque': porque,
+                        'con': [n for n in _nombres(maquinas) if n != f'«{m}»']})
+        return salida
+
 
 def _vlan(direccion, lectura):
     """La VLAN de la interfaz de esa dirección: por su nombre o, si es un puerto de acceso, su VLAN de acceso."""
@@ -138,7 +162,7 @@ def _vlan(direccion, lectura):
     vlan = vlan_de_la_interfaz(interfaz.nombre)
     if vlan is None and interfaz.modo == 'acceso':
         vlan = interfaz.vlan_acceso
-    return vlan if vlan and 1 <= vlan <= 4094 else None
+    return vlan if isinstance(vlan, int) and not isinstance(vlan, bool) and 1 <= vlan <= 4094 else None
 
 
 def _candidatas(lecturas):
@@ -195,6 +219,34 @@ def direcciones_conocidas(maquinas):
     cualquier VRF: el equipo no dice de cuál es cada dirección) y las direcciones de su última lectura buena
     (escaner.LecturaSNMP.direcciones, que una lectura con error no cambia)."""
     return _lo_que_se_sabe(maquinas)[0]
+
+
+def segmentos_de(textos):
+    """{texto: Segmento} de direcciones guardadas como texto (LecturaSNMP.direcciones: «10.0.10.1/24», o la IP sola):
+    el segmento más pequeño de la tabla global en el que cae cada una (el equipo no dice de qué VRF es cada una), con
+    una consulta para todas. Las que no caen en ninguno (o no se entienden) no salen."""
+    from .models import Segmento
+
+    ips = {}
+    for texto in textos:
+        try:
+            ips[texto] = ipaddress.ip_interface(str(texto).strip()).ip
+        except ValueError:
+            continue
+    if not ips:
+        return {}
+    por_red = {}        # {(versión, prefijo): {número de la red: segmento}}
+    for s in Segmento.objects.filter(vrf__isnull=True, red__contiene_alguna=sorted(set(ips.values()), key=str)):
+        por_red.setdefault((s.red.version, s.red.prefixlen), {})[int(s.red.network_address)] = s
+    salida = {}
+    for texto, ip in ips.items():
+        n, bits = int(ip), ip.max_prefixlen
+        # del prefijo más largo al más corto: el primero en el que cae es el más pequeño
+        for version, largo in sorted(por_red, key=lambda k: -k[1]):
+            if version == ip.version and (s := por_red[version, largo].get(n >> (bits - largo) << (bits - largo))):
+                salida[texto] = s
+                break
+    return salida
 
 
 def pueden_ser_su_router(segmento, maquinas, conocidas):
@@ -261,9 +313,11 @@ def puertas_de_enlace(lecturas, ahora=None, sin_leer=()):
         # solo lo que cambiaría: un segmento que ya está como lo leído no sale
         if frenan := pueden_ser_su_router(s, r.sin_leer, conocidas):
             r.saltados.append((s, frenan))
+            r.leidas[s.pk] = (puerta, vlan)
             continue
         if nueva_puerta and s.puerta_enlace and r.recien_leidos:
             r.sin_reemplazar.append((s, list(r.recien_leidos)))
+            r.leidas[s.pk] = (puerta, vlan)
             continue
         routers = ', '.join(f'«{m}»' for m in sorted({str(m) for _, m, _ in lista}))
         motivo = f'Leída en {routers} (antes {_antes(s)}).'

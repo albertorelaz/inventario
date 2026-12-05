@@ -227,6 +227,16 @@ class ContieneEstricto(_OperadorRed):
     plantilla = '{lhs} >> CAST({rhs} AS inet)'
 
 
+@CidrField.register_lookup
+class ContieneAlguna(_OperadorRed):
+    """contiene con una lista de IPs: las redes que contienen alguna (en una consulta, sin un OR por cada una)."""
+    lookup_name = 'contiene_alguna'
+    plantilla = '{lhs} >>= ANY(CAST({rhs} AS inet[]))'
+
+    def get_db_prep_lookup(self, value, connection):
+        return '%s', [[str(ip) for ip in value]]
+
+
 @InetField.register_lookup
 class EnRed(_OperadorRed):
     lookup_name = 'en_red'

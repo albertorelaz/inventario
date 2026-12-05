@@ -115,6 +115,20 @@ class LaRonda(ConEquipos):
         self.assertEqual(lector.pedidos['sw-planta1'], {'macs': True, 'vecinos': True, 'arp': True,
                                                         'direcciones': True, 'software': False})
 
+    def test_una_parte_que_no_se_entiende_no_tira_el_equipo(self):
+        # un valor raro hace fallar la tabla ARP (snmp/lectura.Lector._parte): sale vacía, con su aviso en la línea de
+        # la orden, y lo demás se guarda como siempre
+        async def de_planta(**partes):
+            with mock.patch.object(L.Lector, 'arp', mock.AsyncMock(side_effect=TypeError('valor raro'))):
+                return await L.lee(planta(), **partes)
+        _, equipos = self.ronda({'sw-planta1': de_planta}, maquinas=[self.planta])
+        buena = LecturaSNMP.objects.get(maquina=self.planta)
+        self.assertEqual((buena.error, buena.ultima_buena, buena.puertos, buena.macs, buena.arp),
+                         ('', self.ahora, 5, 5, 0))
+        self.assertIn('5 puertos', equipos['sw-planta1'].texto())
+        self.assertIn('No se ha podido leer la tabla ARP: el equipo da un valor que no se entiende (TypeError).',
+                      equipos['sw-planta1'].texto())
+
     def test_un_error_despues_no_borra_lo_ultimo_bueno(self):
         self.ronda({'srv-ficheros': una_lectura()}, maquinas=[self.srv], ahora=self.ahora - timedelta(hours=1))
         self.ronda({'srv-ficheros': ErrorSNMP(NO_RESPONDE)}, maquinas=[self.srv])
@@ -625,8 +639,9 @@ class LaPagina(PruebaWeb):
     def test_la_descarga(self):
         r = self.abre(reverse('escaner:lecturas_snmp_exportar') + '?formato=csv&error=1')
         texto = r.content.decode('utf-8-sig').splitlines()
-        self.assertEqual(texto[0], 'Equipo;Perfil de acceso;Última lectura;Última buena;Error;Segundos;Puertos;MACs;'
-                                   'Vecinos;ARP;Software;Cómo')
+        self.assertEqual(texto[0], 'Equipo;Perfil de acceso;Última lectura;Última buena;Estado;Error;Qué corregir;'
+                                   'Segundos;Puertos;MACs;Vecinos;ARP;Software;Cómo;Direcciones;'
+                                   'Puerta de enlace sin cambiar')
         self.assertEqual(len(texto), 2)
         self.assertTrue(texto[1].startswith(f'{self.d.pc};;'))
         r = self.abre(reverse('escaner:lecturas_snmp_exportar') + '?formato=xlsx')

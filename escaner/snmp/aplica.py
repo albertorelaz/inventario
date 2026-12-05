@@ -44,6 +44,8 @@ from django.utils import timezone
 
 from nucleo.campos import normaliza_mac
 
+from .lectura import MEMORIA_MAXIMA, entero
+
 FUENTE_ARP = 'snmp_arp'                 # descubrimiento.models.FuenteDescubierto
 AUTOR = 'SNMP'                          # así firma en el historial los datos [auto] de la máquina
 REPETIR_AVISO = timedelta(days=7)       # como el escáner (escaner/motor.py)
@@ -313,8 +315,9 @@ def _leidos(sistema, de_red, catalogos, altas):
     serie = serie_util(sistema.num_serie)[:100].strip()
     if serie:
         datos['num_serie'] = (serie, serie)
-    if not de_red and sistema.memoria_kb and sistema.memoria_kb // 1024:
-        datos['memoria_mb'] = (sistema.memoria_kb // 1024, f'{sistema.memoria_kb // 1024} MB')
+    memoria = entero(sistema.memoria_kb, 1024, MEMORIA_MAXIMA)        # lo que no es un número, nada
+    if not de_red and memoria:
+        datos['memoria_mb'] = (memoria // 1024, f'{memoria // 1024} MB')
     return datos
 
 
@@ -409,7 +412,7 @@ def _entradas(entradas, propias, r):
         try:
             ip = ipaddress.IPv4Address(str(e.ip).strip())
             mac = normaliza_mac(e.mac)
-        except ValueError:
+        except (ValueError, TypeError):
             r.no_cuentan += 1
             continue
         if str(ip) in propias:

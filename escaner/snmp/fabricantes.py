@@ -55,6 +55,10 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .cliente import ErrorSNMP
+from .lectura import entero as _entero
+from .lectura import texto
+
+MEMORIA_MAXIMA = 2 ** 40            # KB (1 PB), como lectura.MEMORIA_MAXIMA: más no es la memoria de un equipo
 
 # ---------------------------------------------------------------------------------------------------- OIDs
 FN_SERIE = '1.3.6.1.4.1.12356.100.1.1.1.0'          # FORTINET-CORE-MIB::fnSysSerial (todos los Fortinet)
@@ -325,11 +329,9 @@ def familia_del_sistema(sistema):
 
 # ---------------------------------------------------------------------------------------------------- textos
 def _texto(valor):
-    if valor is None:
-        return ''
-    if isinstance(valor, bytes):
-        valor = valor.replace(b'\x00', b'').decode('utf-8', errors='replace')
-    return ' '.join(str(valor).split())
+    """El texto de un valor del equipo (lectura.texto: en UTF-8 o, si no lo es, en cp1252 o Latin-1, sin caracteres de
+    control), con los espacios de dentro juntos."""
+    return ' '.join(texto(valor).split())
 
 
 # «v7.2.5,build1517,230606 (GA.F)», «FortiGate-60F v7.4.13,build2933,...», «FortiWeb-400E 7.0.2,build0067,...»
@@ -416,8 +418,8 @@ def _modelo(familia, sistema, leido):
     objeto = sistema.objeto.strip().lstrip('.')
     if familia.registro and objeto.startswith(familia.registro):
         numero = objeto[len(familia.registro):]
-        if numero.isdigit() and int(numero) in familia.modelos:
-            return familia.modelos[int(numero)]
+        if _entero(numero) in familia.modelos:
+            return familia.modelos[_entero(numero)]
     if familia.fabricante != FORTINET:
         return ''
     if familia.modelo_en_la_version:
@@ -466,8 +468,8 @@ async def completa(fuente, sistema, avisos):
         sistema.num_serie = _primero(leido, familia.serie)
     if not sistema.version and familia.version:
         sistema.version = limpia_version(_primero(leido, familia.version), familia)
-    memoria = leido.get(familia.memoria) if familia.memoria else None
-    if not sistema.memoria_kb and isinstance(memoria, int) and memoria > 0:
+    memoria = _entero(leido.get(familia.memoria), 1, MEMORIA_MAXIMA // familia.kb_por) if familia.memoria else None
+    if not sistema.memoria_kb and memoria:
         sistema.memoria_kb = memoria * familia.kb_por
     if not sistema.modelo:
         sistema.modelo = _modelo(familia, sistema, leido)

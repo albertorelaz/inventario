@@ -50,11 +50,18 @@ def clave_valida(clave):
 
 class ErrorAPI(Exception):
     """El cortafuegos no responde, no deja entrar o devuelve un error (el texto dice por qué, sin la clave). huella = la
-    del certificado que ha presentado, si no se ha aceptado (para enseñarla y que se pueda copiar)."""
+    del certificado que ha presentado, si no se ha aceptado (para enseñarla y que se pueda copiar); certificado, si no
+    se ha aceptado: CERTIFICADO_OTRO (el perfil tiene huella y no es esa) o CERTIFICADO_SIN_COMPROBAR (sin huella en el
+    perfil, la cadena del sistema no lo da por bueno). Los dos son de la configuración (snmp/ronda.que_corregir)."""
 
-    def __init__(self, texto, huella=''):
+    def __init__(self, texto, huella='', certificado=''):
         super().__init__(texto)
         self.huella = huella
+        self.certificado = certificado
+
+
+CERTIFICADO_OTRO = 'otro'
+CERTIFICADO_SIN_COMPROBAR = 'sin_comprobar'
 
 
 CLAVE_NO_VALE = ('rechaza la clave de API: no vale, ha caducado o su cuenta no tiene permiso para las peticiones '
@@ -157,7 +164,10 @@ def _pide(destino, campos, cabeceras=None, rechazo=CLAVE_NO_VALE, secretos=()):
     try:
         estado, datos = api_https.post(destino, RUTA, cuerpo, cabeceras)
     except api_https.ErrorHTTPS as e:
-        raise ErrorAPI(_sin(str(e), secretos), huella=getattr(e, 'huella', '')) from None
+        certificado = ''
+        if isinstance(e, api_https.CertificadoNoValido):
+            certificado = CERTIFICADO_OTRO if e.otro else CERTIFICADO_SIN_COMPROBAR
+        raise ErrorAPI(_sin(str(e), secretos), huella=getattr(e, 'huella', ''), certificado=certificado) from None
     return respuesta(estado, datos, rechazo=rechazo, secretos=secretos)
 
 
@@ -261,7 +271,8 @@ def _tipo(nombre):
 
 
 def _velocidad(texto):
-    return int(texto) if texto.isdigit() else 0
+    """La velocidad en Mb/s que dice el cortafuegos («1000»); 0 si no es un número («auto», «ukn») o no puede ser."""
+    return L.entero(texto, 1, L.VELOCIDAD_MAXIMA) or 0
 
 
 def lee_interfaces(resultado):
@@ -300,8 +311,8 @@ def lee_interfaces(resultado):
         i = interfaz(nombre)
         i.zona = _texto(e, 'zone') or i.zona
         etiqueta = _texto(e, 'tag')
-        if not i.es_puerto and etiqueta.isdigit() and 1 <= int(etiqueta) <= 4094:
-            i.modo, i.vlan_acceso = 'acceso', int(etiqueta)
+        if not i.es_puerto and L.vlan_valida(etiqueta):
+            i.modo, i.vlan_acceso = 'acceso', L.vlan_valida(etiqueta)
         textos = [_texto(e, 'ip')] + [' '.join((m.text or '').split()) for m in e.findall('addr/member')]
         textos += [' '.join((m.text or '').split()) for m in e.findall('dyn-addr/member')]
         for texto in textos:
@@ -329,6 +340,6 @@ def lee_arp(resultado, interfaces=None):
     total = _texto(resultado, 'total')
     dadas = len(resultado.findall('entries/entry'))
     aviso = ''
-    if total.isdigit() and int(total) > dadas:
+    if (L.entero(total) or 0) > dadas:
         aviso = f'El cortafuegos dice que su tabla ARP tiene {total} entradas y ha dado {dadas}.'
     return salida, aviso

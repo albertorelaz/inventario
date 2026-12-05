@@ -9,7 +9,8 @@ De cada switch se lee:
 
 - **El equipo**: su nombre, su modelo, su nº de serie y la versión de su sistema.
 - **Los puertos**: nombre, descripción, estado y velocidad, si son de acceso (con su VLAN) o troncales (con sus
-  VLANs), también los agregados (ae0, lag1, Trk1, Po1).
+  VLANs), también los agregados (ae0, lag1, Trk1, Po1). Un puerto con el PVID 0 o 4095 que no va en ninguna VLAN
+  sale sin modo, no de acceso ([Lo que guarda](snmp.md#lo-que-guarda-de-cada-equipo-de-red)).
 - **La tabla de MACs**: qué MAC se ve en qué puerto y en qué VLAN, la que dice en qué boca está cada equipo.
 - **Los vecinos LLDP**: qué switch, firewall o punto de acceso hay al otro lado de cada cable (Enlaces y el mapa).
 - **La tabla ARP**, si el switch enruta (hace de puerta de enlace de alguna VLAN).

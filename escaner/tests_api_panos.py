@@ -36,6 +36,7 @@ from django.test import SimpleTestCase
 from . import api_https, api_panos
 from .snmp import fabricantes
 from .snmp import lectura as L
+from .snmp import ronda
 
 CLAVE = 'LUFRPT-clave-de-api-de-pruebas-0123456789abcdef=='
 CONTRASENA = 'contrasena-de-pruebas-9'
@@ -455,6 +456,10 @@ class Certificado(ConCertificados):
         self.assertIn('No se le ha mandado nada', texto)
         self.assertEqual(e.exception.huella, self.huella)
         self.assertEqual(servidor.peticiones, [])           # ni la petición ni la clave
+        # es de la configuración: un aviso en la ronda, con lo que hay que corregir
+        self.assertEqual(e.exception.certificado, api_panos.CERTIFICADO_OTRO)
+        self.assertEqual(ronda.que_corregir(e.exception), 'compara la huella que presenta con la de su consola y, solo '
+                                                           'si es la suya, cámbiala o añádela en el perfil (Editar)')
 
     def test_sin_huella_uno_autofirmado_dice_su_huella(self):
         with servidor_tls(self.autofirmado, self.autofirmado_clave) as (servidor, puerto):
@@ -466,6 +471,9 @@ class Certificado(ConCertificados):
         self.assertIn('«Huella SHA-256 del certificado» del perfil', texto)
         self.assertEqual(e.exception.huella, self.huella)
         self.assertEqual(servidor.peticiones, [])
+        self.assertEqual(e.exception.certificado, api_panos.CERTIFICADO_SIN_COMPROBAR)
+        self.assertEqual(ronda.que_corregir(e.exception), 'compara la huella que presenta con la de su consola y, solo '
+                                                           'si es la suya, cópiala en el perfil (Editar)')
 
     def test_sin_huella_uno_de_una_autoridad_de_confianza_se_lee(self):
         with tempfile.NamedTemporaryFile(suffix='.pem') as ca:

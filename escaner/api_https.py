@@ -40,11 +40,13 @@ class ErrorHTTPS(Exception):
 
 class CertificadoNoValido(ErrorHTTPS):
     """El certificado del equipo no se puede comprobar o no es el de la huella del perfil. huella = la del que ha
-    presentado ('' si no se ha podido leer)."""
+    presentado ('' si no se ha podido leer); otro = el perfil tiene huella y no es esa (no es que no se pueda
+    comprobar)."""
 
-    def __init__(self, texto, huella=''):
+    def __init__(self, texto, huella='', otro=False):
         super().__init__(texto)
         self.huella = huella
+        self.otro = otro
 
 
 def huella_de(der):
@@ -198,7 +200,7 @@ class _Conexion(http.client.HTTPSConnection):
                     f'el certificado que presenta no es el de {cual} (presenta {vista}). No se le ha mandado nada. Si '
                     'el equipo ha cambiado de certificado (compruébalo en su consola), cambia su huella en el perfil '
                     '(Editar); si es otro cortafuegos del perfil, añade la suya (una por línea) o dale su propio '
-                    'perfil; si no, alguien puede estar haciéndose pasar por él', vista)
+                    'perfil; si no, alguien puede estar haciéndose pasar por él', vista, otro=True)
 
 
 def huella_presentada(destino):

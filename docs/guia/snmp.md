@@ -115,6 +115,35 @@ tablas, esa parte sale vacía. Si no se ha podido leer la tabla de MACs de algun
 Para leer todo eso solo hacen falta consultas (GET y GETBULK): el equipo no cambia, y la vista de SNMP de solo lectura
 que se le dé al servidor basta.
 
+### Un valor que no se entiende
+
+Hay equipos que dan algún valor que no es lo que dice su MIB: la velocidad o un número de puerto como texto, una MAC
+corta, un número negativo o imposible (un puerto de 100 Tb/s, una memoria de varios PB), un nombre o una descripción
+que no está en UTF-8 (en Latin-1, por ejemplo «Almacén» escrito por un equipo antiguo), un mapa de VLANs que no es un
+mapa. Un valor así **nunca tira la lectura del equipo**:
+
+- Se salta ese valor, o esa fila de su tabla, y lo demás se lee. Nunca se queda un valor equivocado: lo que no se
+  entiende sale vacío. Un puerto con una velocidad imposible sale sin velocidad (como uno desconectado); una MAC que no
+  tiene 6 bytes, sin MAC; una fila de la tabla de MACs con el puerto o la MAC rotos, fuera; una VLAN que no está entre
+  1 y 4094, sin VLAN.
+- Lo que no se puede saltar sin cambiar lo que dicen los demás no se salta: los puertos de una VLAN (con o sin
+  etiqueta) que no son un mapa, si un puerto etiqueta (los Extreme VOSS y BOSS) o si es troncal (los Cisco), o el
+  número de una VLAN con puertos (los EXOS), cuando no se entienden. Saltándolos, un troncal parecería de acceso, o uno
+  de acceso troncal: las VLANs de ese equipo salen vacías, con el aviso de abajo.
+- Un número que llega como texto de cifras («1000000000») vale como el número. Un texto que no es UTF-8 se lee como
+  lo escriben los equipos de Windows o en Latin-1, sin los caracteres de control. Una interfaz con el número 0 (los
+  números de interfaz empiezan en el 1, pero algún equipo numera así un puerto de verdad) se lee como las demás.
+- La velocidad sale de ifHighSpeed y, si no la da o da algo que no puede ser, de ifSpeed. El ifSpeed 4294967295 quiere
+  decir «más de lo que cabe»: no se toma como velocidad.
+- Si aun así algo que da el equipo hace fallar una parte entera (la tabla de MACs, los vecinos, la tabla ARP, sus
+  direcciones, sus VLANs), esa parte sale vacía con un aviso, «No se ha podido leer la tabla ARP: el equipo da un valor
+  que no se entiende», y las demás se leen y se guardan. Las VLANs, ni a medias: si fallan, ningún puerto cambia de
+  modo ni de VLANs. El aviso sale en Probar, al final de `manage.py snmp` y en la línea del equipo de
+  `manage.py lee_snmp`.
+
+Lo mismo con lo que da la API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)): una velocidad, una
+etiqueta de VLAN o un total que no son números no tiran la lectura.
+
 ## Los Fortinet y otros fabricantes
 
 Muchos Fortinet (los FortiGate, en modo NAT/ruta o transparente, y los FortiWeb) no dan ENTITY-MIB, o la dan a medias
@@ -156,7 +185,9 @@ catálogo (escrito como sea: «FortiOS v7.2.5», «FortiOS 7.2.5 build1517», «
 7.2» de su rama. Si
 no están, se dan de alta («Fortinet», «FortiOS 7.2.5», «FortiGate 200F»: [Lo que no está en el
 catálogo](#lo-que-no-está-en-el-catálogo)). La memoria de un FortiGate sale en **Probar** y en `manage.py snmp`, pero
-no cambia su máquina: es un equipo de red.
+no cambia su máquina: es un equipo de red. Su tabla ARP sí la da por SNMP, casi toda vista por sus VLANs, que no son
+puertos: cada entrada va al puerto que el FortiGate dice que tiene debajo esa VLAN (punto 6 de [Lo que guarda de cada
+equipo de red](#lo-que-guarda-de-cada-equipo-de-red)).
 
 De los demás Fortinet (FortiSwitch, FortiAP...) se lee su nº de serie (fnSysSerial). De los Palo Alto, que ya los dan
 por ENTITY-MIB, solo si no: panSysSerialNumber, panSysSwVersion (tal cual, `10.2.4-h4`) y panChassisType
@@ -177,12 +208,19 @@ cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. 
 
 1. **Los puertos.** Cada interfaz que es un puerto de verdad (no las de VLAN ni la CPU) es su puerto en
    [Conexiones → Puertos](categorias-y-menu.md): el apuntado con ese nombre (sin mirar mayúsculas, y con el nombre
-   corto de Cisco: GigabitEthernet1/0/1 = Gi1/0/1) o, si no está, uno nuevo. El SNMP pone sus datos [auto]:
+   corto de Cisco: GigabitEthernet1/0/1 = Gi1/0/1) o, si no está, uno nuevo. El nombre va con un espacio entre
+   palabras y, si no cabe (hay equipos con nombres de más de 100 caracteres), cortado; sus MACs, su vecino y lo de su
+   tabla ARP van a ese mismo puerto. El SNMP pone sus datos [auto]:
    - la **descripción**, la configurada en el equipo (ifAlias);
    - el **estado**: Conectado, Desconectado o Deshabilitado;
    - la **velocidad**, en Mb/s (vacía si el equipo da 0, por ejemplo en uno desconectado);
    - el **modo** y las **VLANs**: de acceso, con su VLAN; troncal, con sus VLANs permitidas. Si el equipo no dice
-     sus VLANs, se quedan las que había.
+     sus VLANs, se quedan las que había. Una VLAN que no está entre 1 y 4094 no es una VLAN: un puerto con el PVID
+     0 o 4095 (lo dan algunos equipos en los puertos que no van en ninguna VLAN, o en los de VLAN dinámica que aún no
+     la tienen) no es «de acceso»; su modo no se sabe, salvo que otra cosa lo diga (si va con etiqueta en alguna
+     VLAN, es troncal; si va sin ella en una, es de acceso en esa). Un puerto que se quedó «de acceso» sin VLAN por
+     una lectura de antes que tomaba ese PVID por una VLAN vuelve a no tener modo; uno con su VLAN (a mano o de
+     plantilla) se queda como está. En Puertos, el filtro Modo tiene «No se sabe» para los que no lo tienen.
 
    Un puerto solo sale en el historial si cambia alguno de esos datos (en el historial, «Leído por SNMP en
    «sw-planta1»»). Su «Visto por última vez» se pone en cada lectura, sin historial. Lo escrito a mano no se toca:
@@ -221,10 +259,20 @@ cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. 
    pasa a «MACs vistas» con el origen **Tabla ARP**, en el puerto del equipo por el que la ve: así se sabe a qué
    puerto del cortafuegos está conectado cada equipo. El puerto es el de la interfaz de la entrada (por su ifIndex) o,
    si es una subinterfaz (`ethernet1/2.20`, `Gi0/0.100`), el de su interfaz física, con la VLAN de la subinterfaz si
-   se sabe. Lo que se ve por una interfaz que no es un puerto (una VLAN, un túnel) no se apunta, y no se crean
-   puertos. Ni las direcciones del propio equipo ni las MACs de multidifusión. La que ya estaba solo cambia cuándo se
-   vio por última vez, sin historial. Es **menos precisa que la tabla de MACs de un switch** (detrás de ese puerto
-   puede haber un switch sin gestión o que no se lee):
+   se sabe. Si la interfaz **es una VLAN** (las de un FortiGate: `vlan20`, `lan-voz`...), el puerto que el equipo dice
+   que tiene debajo (IF-MIB, la tabla `ifStackTable`: solo sus filas activas), si es **uno solo** y no hay nada más
+   debajo: el físico o el agregado (de una VLAN sobre un agregado, el agregado, no sus miembros). Con la VLAN si su
+   nombre la dice (`vlan20`, `Vlan20`; `lan-voz`, sin VLAN) y nada de lo que dice el equipo la contradice: el nombre
+   lo escribe quien lo configura, así que, si el equipo dice las VLANs de ese puerto, tiene que ir en ella, y, si su
+   tabla de MACs ve esa MAC en ese puerto, tiene que ser en ella. Un FortiGate no da ninguna de las dos (ni la tabla
+   de MACs ni las VLANs de sus puertos): la VLAN es la de su nombre (pon a sus VLANs un nombre con su número,
+   `vlan20`, o ninguno que lo parezca). Esa tabla se lee solo si alguna entrada es de una interfaz así: un recorrido
+   más. Lo que se ve por una interfaz que no es un puerto y no tiene uno solo debajo (un túnel, una VLAN sin la
+   tabla, un switch por software sobre varios puertos, un bridge con un puerto de un lado y del otro algo que no es
+   un puerto, como el lado del cable de un CMTS) no se apunta, y no se crean puertos. Ni las direcciones del propio
+   equipo ni las MACs de multidifusión. La que ya estaba solo cambia cuándo se vio por última vez, sin historial. Es
+   **menos precisa que la tabla de MACs de un switch** (detrás de ese puerto puede haber un switch sin gestión o que
+   no se lee):
    - «Conectada a», en la ficha de la máquina, y «MAC vista … en el puerto X de Y», en la de una IP, solo la usan si
      ningún switch ve esa MAC en un puerto suyo (aunque lo del switch sea más antiguo), y lo dicen: «por su tabla
      ARP». Una virtual, antes en el puerto de su anfitrión si un switch lo ve.
@@ -428,15 +476,50 @@ arranca `lecturas`), la siguiente lectura pone el resultado de verdad.
 **La página Lecturas SNMP** (desde **Escáner y avisos**, abajo a la derecha, o desde la ficha de un perfil de acceso,
 que enseña los equipos que se leen con él, cada uno con lo que dijo su última lectura: «leído hace…» o su error, con
 de cuándo es esa lectura y la última buena; un «Falta la clave de cifrado del servidor» de una lectura sin la clave,
-con el servidor ya con ella, dice que es de antes y que la siguiente dirá cómo va). La ven quienes ven los perfiles de acceso (los dos grupos). Por cada
-equipo: su perfil, la última lectura, la última buena, el error si lo hubo, lo que tardó y cuánto se leyó (puertos,
-MACs, vecinos, entradas ARP y programas del catálogo) en la última buena. El filtro **Con error** deja solo los que
-fallan, y **Exportar** la descarga en Excel o CSV. Es una tabla interna: no se importa ni va en el Excel de todo el
-inventario, y al sobrescribir el inventario se vacía con las máquinas.
+con el servidor ya con ella, dice que es de antes y que la siguiente dirá cómo va, y en qué corregir, que se espere a
+ella). La ven quienes ven los perfiles de acceso (los dos grupos). Por cada equipo: su perfil, la última lectura, la
+última buena, su estado, lo que tardó y cuánto se leyó (puertos, MACs, vecinos, entradas ARP y programas del catálogo)
+en la última buena. El estado es uno de tres:
+
+- **Bien**: la última lectura fue bien.
+- **Error** (en rojo): no responde, no acaba a tiempo, no se llega... Puede arreglarse solo en la ronda siguiente.
+- **Aviso de configuración** (en naranja): el error es de la configuración (el perfil, sus claves, el certificado del
+  cortafuegos), no de la red, y no se arregla solo: dice **qué corregir** («revisa la clave de cifrado del perfil»,
+  «compara la huella que presenta con la de su consola y, solo si es la suya, cópiala en el perfil (Editar)»...), con
+  el error debajo. Qué hacer con cada uno: abajo, en «Qué hacer con cada error» y [Si falla](#si-falla) (los de la
+  API, en [La API de los cortafuegos](cortafuegos.md)).
+
+Si en la última ronda entera **no se ha cambiado la puerta de enlace de algún segmento por ese equipo**, bajo su
+estado, en naranja, sale el segmento con el porqué en corto: «Puerta de enlace sin cambiar por él en 10.0.10.0/24: no
+se ha podido leer y puede ser su router.» (una de sus direcciones está en el segmento o es su puerta de enlace) o «…:
+no se ha podido leer y aún no se saben sus direcciones.» (su última lectura buena no las guardó, como las de antes de
+actualizar; ver [Puerta de enlace y VLAN de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)). Cada segmento
+lleva un enlace y, al pasar por encima, lo leído que no se ha puesto y con lo que se queda. Se arregla consiguiendo
+que ese equipo se lea (su estado dice por qué no): en la siguiente ronda entera en la que se lea bien, el segmento se
+pone como los demás. Solo sale mientras su última lectura falla: si después se lee bien suelto (`--equipo`), la fila
+ya no lo dice (la ficha de la máquina, sí, como de la última ronda entera).
+
+La columna **Direcciones** da las del propio equipo en su última lectura buena (las que mira la ronda para la
+[puerta de enlace de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)), en corto: las tres primeras, cada
+una con un enlace a su segmento (el más pequeño de la tabla global en el que cae; el equipo no dice de qué VRF es
+cada una), y «y N más», que lleva a la ficha de la máquina, con todas. Una que no cae en ningún segmento sale sin
+enlace.
+
+Los filtros **Con error** y **Aviso de configuración** dejan solo los de cada uno (con cuántos hay), y **Exportar**
+descarga lo que se ve en Excel o CSV, con las columnas Estado, Error, Qué corregir, Direcciones (todas) y Puerta de
+enlace sin cambiar (los segmentos y el porqué, como en la lista: solo de los que fallan). Es una tabla interna: no se
+importa ni va en el Excel de todo el inventario, y al sobrescribir el inventario se vacía con las máquinas. Al
+actualizar, un error de la configuración que ya estaba sale como error hasta la ronda siguiente, que lo pone como
+aviso; las puertas de enlace sin cambiar salen desde la primera ronda entera.
 
 **En la ficha de cada máquina** que se lee, la tarjeta **Lectura periódica** dice lo mismo de ella: por SNMP o por la
 API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)), cuándo se leyó, con qué perfil, su error si lo
-hubo (con la última buena) y cuánto se leyó en la última buena. La ven quienes ven los perfiles de acceso.
+hubo (con la última buena; si es un aviso de configuración, como tal y con qué corregir), cuánto se leyó en la última
+buena y **todas sus direcciones**, cada una con un enlace a su segmento. Si en la última ronda entera no se ha
+cambiado por ella la puerta de enlace de algún segmento, lo dice entero: cada segmento con lo leído que no se ha
+puesto y con lo que se queda («10.0.10.0/24: leída 10.0.10.2, VLAN 10; se queda como está (10.0.10.254, VLAN 10);
+también por «rt-sede-3».») y el porqué. La ven quienes ven los perfiles de acceso. En la ficha del perfil, cada equipo
+dice su estado.
 
 **A mano**, en el servidor, en `/srv/inventario`, desde el contenedor `lecturas` (o desde el de la web: los dos
 llevan la clave de cifrado; el del descubrimiento, no):
@@ -456,21 +539,25 @@ Dice lo leído de cada equipo y sus errores (en la periódica, en el registro de
 lecturas`; y en Lecturas SNMP), y acaba con un resumen: «12 equipos leídos, 1 con error y 2 con un aviso de
 configuración.». Los **avisos** («AVISO: …») son los errores de la configuración, que no se arreglan solos en la ronda
 siguiente: sin perfil de acceso, un perfil al que le falta algo o con un tipo que todavía no se puede usar, claves del
-perfil que no se pueden descifrar, y credenciales de SNMP v3 o una clave de API que el equipo rechaza. Los demás (no
-responde, no acaba a tiempo, no se llega) son **errores**. Ni unos ni otros hacen fallar la orden: acaba bien (código
-0) aunque fallen equipos, y solo acaba con error si falla la propia ronda (sin base de datos, un fallo de la
-aplicación), que en la periódica sale como «La pasada de snmp ha fallado (código 1)», con la traza justo encima. Nunca
-van dos lecturas que guardan a la vez: si ya hay una en marcha (la periódica, o otra a mano), dice «Ya hay una lectura
-SNMP en marcha en otro proceso: no se lanza otra.» y sale sin leer nada (`--simular` no guarda, así que va siempre).
+perfil que no se pueden descifrar, credenciales de SNMP v3 o una clave de API que el equipo rechaza, y un certificado
+del cortafuegos que no es el de la huella del perfil o que no se puede comprobar. Su línea acaba con «Qué corregir:
+…», lo mismo que dice Lecturas SNMP. Los demás (no responde, no acaba a tiempo, no se llega) son **errores**. Ni unos
+ni otros hacen fallar la orden: acaba bien (código 0) aunque fallen equipos, y solo acaba con error si falla la propia
+ronda (sin base de datos, un fallo de la aplicación), que en la periódica sale como «La pasada de snmp ha fallado
+(código 1)», con la traza justo encima. Nunca van dos lecturas que guardan a la vez: si ya hay una en marcha (la
+periódica, o otra a mano), dice «Ya hay una lectura SNMP en marcha en otro proceso: no se lanza otra.» y sale sin leer
+nada (`--simular` no guarda, así que va siempre).
 
-**Qué hacer con cada error** (sale en la columna Error y en la orden; los de la configuración, como avisos):
+**Qué hacer con cada error** (sale en la columna Estado y en la orden; los de la configuración, como avisos de
+configuración, con qué corregir):
 
 - **Falta la clave de cifrado del servidor** o **no se puede leer la comunidad / la clave con ella**: no se ha
   mandado nada al equipo. Pon la clave en el `.env` (y `actualizar.sh`, que vuelve a crear los contenedores con ella)
   o vuelve a escribir las claves del perfil (ver [Perfiles de acceso](#perfiles-de-acceso)). Si la web ya tiene la
   clave (la lista de perfiles no avisa) y aún sale este error, es de una lectura de antes: la ficha del perfil y
-  Lecturas SNMP dicen de cuándo es, y la siguiente lectura lo cambia. Si sigue, mira que el contenedor `lecturas`
-  esté en marcha (`sudo docker compose ps lecturas`).
+  Lecturas SNMP dicen de cuándo es, y la siguiente lectura lo cambia. Entonces «Qué corregir» ya no dice que pongas la
+  clave, sino que esperes a la siguiente lectura: **no pongas otra**, que lo cifrado con la de ahora dejaría de poderse
+  leer. Si sigue, mira que el contenedor `lecturas` esté en marcha (`sudo docker compose ps lecturas`).
 - **El perfil no vale para leer**: le falta la comunidad, el usuario o una clave. Corrígelo en el perfil.
 - **No responde** y los demás de [Si falla](#si-falla): los mismos que en `manage.py snmp`. Pruébalo con **Probar** en
   el perfil o con `manage.py snmp`.
@@ -501,14 +588,19 @@ IPv4 y que no agrupa a otros, las candidatas son las direcciones que caen dentro
   buena** (cada lectura buena las guarda) o tienen una de ellas de **puerta de enlace**. Los demás segmentos se ponen
   como siempre. La orden dice al final cuáles no se han cambiado y por qué equipo («No se cambia la puerta de enlace
   de 10.0.10.0/24 y 10.0.20.0/24: no se ha podido leer «rt-sede-2», que puede ser su router.»); solo los segmentos en
-  los que algo cambiaría, no los que ya están como lo leído.
+  los que algo cambiaría, no los que ya están como lo leído. Lo mismo queda en ese equipo, en **Lecturas SNMP** (bajo
+  su estado, mientras su última lectura falle) y en la tarjeta **Lectura periódica** de su ficha (cada segmento, con
+  lo leído que no se ha puesto y por qué), hasta la siguiente ronda entera en la que ya no frene ninguno: un
+  `--equipo` suelto no lo cambia.
 - **Al actualizar**, las lecturas que ya había no tienen guardadas sus direcciones (se guardan desde entonces, en
   cada lectura buena). De un equipo sin leer cuya última lectura buena es de hace **menos de 7 días** y no las
   guardó, no se sabe en qué otros segmentos está: además de los de sus IPs del inventario, esa ronda no se cambia por
   otra **ninguna puerta de enlace ya puesta** (las vacías sí se ponen), y la orden lo dice («De «rt-sede-2» no se
-  saben aún sus direcciones…» y «No se cambia por otra la puerta de enlace de …»). Así la IP virtual de HSRP o VRRP
-  escrita a mano no pasa a la IP propia del otro router por haberse parado un rato justo después de actualizar. En
-  cuanto se lea bien una vez, cuenta como los demás.
+  saben aún sus direcciones…» y «No se cambia por otra la puerta de enlace de …»). Lo mismo sale en **Lecturas SNMP**
+  («…: no se ha podido leer y aún no se saben sus direcciones.», bajo su estado) y en la ficha de la máquina. Así la IP
+  virtual de HSRP o VRRP escrita a mano no pasa a la IP propia del otro router por haberse parado un rato justo
+  después de actualizar. En cuanto se lea bien una vez, cuenta como los demás: lo que lo quita es conseguir que ese
+  equipo se lea (su estado dice por qué no).
 - De un equipo sin leer del que **solo se saben sus IPs del inventario** (nunca se ha leído bien, o su última lectura
   buena, sin sus direcciones, es de hace más de 7 días) solo se dejan sin cambiar los segmentos de esas IPs, y la
   orden lo dice («De «rt-sede-2» (sin leer) solo se saben sus IPs del inventario…»). Si es un router que comparte

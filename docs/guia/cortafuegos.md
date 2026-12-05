@@ -5,6 +5,12 @@ de IPs y MACs (ipNetToPhysical, ipNetToMedia, ipAddr). Pero su API XML sí conte
 la lee por esa API, con una cuenta de solo lectura, y así ve las IPs y las MACs de lo que hay detrás del cortafuegos,
 igual que en la tabla ARP de un router leído por SNMP ([SNMP](snmp.md#lo-que-guarda-de-cada-equipo-de-red)).
 
+Un cortafuegos que sí la da por SNMP (un FortiGate, por ejemplo) se lee por SNMP como un router. La que ve por sus
+VLANs (`vlan20`, `lan-voz`: interfaces que no son puertos) va al puerto que dice que tiene debajo cada VLAN (IF-MIB,
+`ifStackTable`), si es uno solo, con la VLAN si su nombre la dice: de un FortiGate no se lee el número de cada VLAN,
+así que la de una VLAN llamada `vlan20` es la 20 aunque no lo sea; ponles un nombre con su número o ninguno que lo
+parezca ([La tabla ARP en sus puertos](snmp.md#lo-que-guarda-de-cada-equipo-de-red)).
+
 Hoy, los cortafuegos **PAN-OS** (el tipo de perfil «API XML del cortafuegos (PAN-OS)»). La misma forma de leer
 (un tipo de perfil por fabricante, con su lista cerrada de órdenes de lectura, el mismo HTTPS comprobado y la clave
 cifrada) está pensada para los cortafuegos de otros fabricantes más adelante.
@@ -166,6 +172,10 @@ El error sale en Lecturas SNMP, en la ficha del perfil y en Probar:
 | Falta la clave de API | Obtenla o escríbela (Editar) |
 | No se puede leer la clave de API con la clave de cifrado del servidor | La clave del servidor (`INVENTARIO_CLAVE_CIFRADO`) cambió: vuelve a obtenerla o escribirla, como dice [SNMP](snmp.md#perfiles-de-acceso) |
 
-En la lectura periódica, «Rechaza la clave de API», «Falta la clave de API» y «No se puede leer la clave de API…» son
-de la configuración, no de la red: `lee_snmp` los da como avisos («AVISO: …»), y ni estos ni los demás errores la
-hacen acabar con error ([La lectura periódica](snmp.md#la-lectura-periódica)).
+En la lectura periódica, «Rechaza la clave de API», «Falta la clave de API», «No se puede leer la clave de API…» y
+los dos del certificado (el que no es el de la huella del perfil y el que no se puede comprobar, con «Qué corregir:
+compara la huella que presenta con la de su consola y, solo si es la suya, cámbiala o añádela en el perfil (Editar)»
+o «…cópiala en el perfil (Editar)») son de la configuración, no de la red: en Lecturas SNMP, en la ficha del perfil y
+en la de la máquina salen como **Aviso de configuración**, con lo que hay que corregir, y `lee_snmp` los da como
+avisos («AVISO: …»). Ni estos ni los demás errores la hacen acabar con error ([La lectura
+periódica](snmp.md#la-lectura-periódica)).

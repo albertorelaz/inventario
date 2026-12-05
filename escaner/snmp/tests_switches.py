@@ -359,6 +359,27 @@ class Extreme(SimpleTestCase):
         self.assertEqual(macs(r)[1:], [('02:40:00:00:00:04', None, 10), ('02:40:00:00:00:05', None, 10)])
         self.assertNotIn(L.RC_MLT_INDICE, fuente.pedidos)
 
+    def test_voss_mlt_con_sus_puertos_que_no_son_un_mapa_de_bits(self):
+        # rcMltPortMembers que no son bytes: sus puertos no se saben (sus MACs, sin puerto y lo dice), pero el resto de
+        # la tabla de MACs se lee (bits() da ValueError con lo que no es un mapa de bits)
+        fuente = self.voss(conectados={192, 196, 200})
+        fuente.datos[tuple(map(int, f'{L.RC_MLT_PUERTOS}.1'.split('.')))] = 5
+        r = lee(fuente)
+        self.assertEqual(macs(r), [('02:40:00:00:00:01', '1/3', 10), ('02:40:00:00:00:04', None, 10),
+                                   ('02:40:00:00:00:05', None, 10)])
+        self.assertEqual(r.avisos, ['MLT 1 (ifIndex 6144): no es un puerto del switch y no dice sus puertos '
+                                    '(rcMltPortMembers): sus 2 MACs van sin puerto.'])
+
+    def test_voss_mlt_con_una_interfaz_que_no_se_sabe(self):
+        # si dot1dBasePortIfIndex da para ese número algo que no es una interfaz (-1), su interfaz no se sabe: ni se
+        # toma el número por ella ni se busca entre los MLT (sin puerto, como cualquier otro puerto así)
+        fuente = self.voss(conectados={192, 196, 200})
+        fuente.datos[tuple(map(int, f'{L.PUERTO_A_IF}.6144'.split('.')))] = -1
+        r = lee(fuente)
+        self.assertEqual(macs(r), [('02:40:00:00:00:01', '1/3', 10), ('02:40:00:00:00:04', None, 10),
+                                   ('02:40:00:00:00:05', None, 10)])
+        self.assertNotIn(L.RC_MLT_INDICE, fuente.pedidos)
+
     def test_el_aviso_del_mlt_en_la_linea_de_la_lectura_periodica(self):
         # el aviso no se queda en manage.py snmp: va también en la línea de cada equipo de lee_snmp (la lectura
         # periódica, docker compose logs lecturas), como los de la API

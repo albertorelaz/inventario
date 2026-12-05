@@ -78,10 +78,10 @@
             {% with l=m.lectura_snmp %}
               {% if l %}
                 {% if l.error %}
-                  <div class="small text-danger">{{ l.error }}</div>
+                  <div class="small">{% include 'escaner/inc/estado_lectura.html' %}</div>
                   <div class="small text-secondary">
                     <span title="{{ l.ultima|date:'d/m/Y H:i' }}">Lectura de {{ l.ultima|hace }}</span>{% if l.ultima_buena %}; la última buena, <span title="{{ l.ultima_buena|date:'d/m/Y H:i' }}">{{ l.ultima_buena|hace }}</span>{% endif %}.
-                    {% if m.sin_clave_de_antes %}El servidor ya tiene la clave: este error es de una lectura sin ella, y la siguiente (cada {{ minutos_snmp }} min) dirá cómo va.{% endif %}
+                    {% if l.sin_clave_de_antes %}El servidor ya tiene la clave: este error es de una lectura sin ella, y la siguiente (cada {{ minutos_snmp }} min) dirá cómo va.{% endif %}
                   </div>
                 {% else %}
                   <div class="small text-secondary">leído {{ l.ultima_buena|hace }}</div>

@@ -14,7 +14,7 @@ from datetime import timedelta
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
-from django.db.models import F, Q
+from django.db.models import Count, F, Q
 from django.http import HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
@@ -41,8 +41,15 @@ AYUDA_AVISOS = {'clave': 'avisos', 'titulo': 'Avisos del escáner y estados de l
 AYUDA_CONFLICTOS = {'clave': 'conflictos', 'titulo': 'Conflictos de IP', 'plantilla': 'escaner/inc/leyenda_conflictos.html'}
 AYUDA_CAMBIOS = {'clave': 'cambios', 'titulo': 'Cambios del escáner', 'plantilla': 'escaner/inc/leyenda_cambios.html'}
 LECTURAS_EN_LA_PAGINA = 1000
-LECTURAS = ['Equipo', 'Perfil de acceso', 'Última lectura', 'Última buena', 'Error', 'Segundos', 'Puertos', 'MACs',
-            'Vecinos', 'ARP', 'Software', 'Cómo']
+LECTURAS = ['Equipo', 'Perfil de acceso', 'Última lectura', 'Última buena', 'Estado', 'Error', 'Qué corregir',
+            'Segundos', 'Puertos', 'MACs', 'Vecinos', 'ARP', 'Software', 'Cómo', 'Direcciones',
+            'Puerta de enlace sin cambiar']
+# cuántas direcciones propias de cada equipo enseña su fila de Lecturas SNMP (todas, en su ficha)
+DIRECCIONES_EN_LA_FILA = 3
+# los filtros de Lecturas SNMP por su estado (?error=1 y ?aviso=1): los errores (de la red, del equipo) y los avisos de
+# configuración, aparte (los que hay que corregir)
+CON_ERROR = Q(configuracion=False) & ~Q(error='')
+CON_AVISO = Q(configuracion=True) & ~Q(error='')
 
 
 def _volver(request, defecto):
@@ -142,10 +149,13 @@ def conflictos(request):
 
 
 def _lecturas(request):
-    """Las LecturaSNMP del filtro de la página: ?error=1 (solo las que dan error) y ?perfil=<pk>."""
+    """Las LecturaSNMP del filtro de la página: ?error=1 (las que dan un error, sin los avisos de configuración),
+    ?aviso=1 (las de un aviso de configuración) y ?perfil=<pk>."""
     qs = LecturaSNMP.objects.select_related('maquina', 'perfil').order_by('maquina__nombre', 'pk')
     if request.GET.get('error') == '1':
-        qs = qs.exclude(error='')
+        qs = qs.filter(CON_ERROR)
+    elif request.GET.get('aviso') == '1':
+        qs = qs.filter(CON_AVISO)
     perfil = request.GET.get('perfil', '')
     if perfil.isdigit():
         qs = qs.filter(perfil_id=perfil)
@@ -159,14 +169,20 @@ def lecturas_snmp(request):
     qs = _lecturas(request)
     n = qs.count()
     perfil = request.GET.get('perfil', '')
-    parametros = {'error': request.GET.get('error') == '1' and '1', 'perfil': perfil.isdigit() and perfil}
+    con_error = request.GET.get('error') == '1'
+    con_aviso = not con_error and request.GET.get('aviso') == '1'
+    parametros = {'error': con_error and '1', 'aviso': con_aviso and '1', 'perfil': perfil.isdigit() and perfil}
+    # las que dan error y las de un aviso de configuración, con el perfil elegido (sin mirar ?error ni ?aviso): una
+    # consulta para las dos
+    cuantas = LecturaSNMP.objects.filter(**({'perfil_id': perfil} if perfil.isdigit() else {})).aggregate(
+        errores=Count('pk', filter=CON_ERROR), avisos=Count('pk', filter=CON_AVISO))
     return render(request, 'escaner/lecturas_snmp.html', {
-        'titulo': 'Lecturas SNMP', 'menu_clave': 'escaner.escaner', 'lecturas': list(qs[:LECTURAS_EN_LA_PAGINA]),
+        'titulo': 'Lecturas SNMP', 'menu_clave': 'escaner.escaner',
+        # con sus primeras direcciones, cada una con su segmento (una consulta para todas)
+        'lecturas': LecturaSNMP.pon_segmentos(qs[:LECTURAS_EN_LA_PAGINA], tope=DIRECCIONES_EN_LA_FILA),
         'n': n, 'cortada': n > LECTURAS_EN_LA_PAGINA, 'tope': LECTURAS_EN_LA_PAGINA,
-        'con_error': parametros['error'],
-        # las que dan error, con el perfil elegido (sin mirar ?error)
-        'n_con_error': LecturaSNMP.objects.filter(**({'perfil_id': perfil} if perfil.isdigit() else {}))
-                                          .exclude(error='').count(),
+        'con_error': con_error, 'con_aviso': con_aviso,
+        'n_con_error': cuantas['errores'], 'n_con_aviso': cuantas['avisos'],
         'perfil': PerfilAcceso.objects.filter(pk=perfil).first() if perfil.isdigit() else None,
         'exportaciones': [exportar.ofrece('Lecturas SNMP', reverse('escaner:lecturas_snmp_exportar'),
                                           descargas.hay_mas(n), **parametros)],
@@ -176,8 +192,13 @@ def lecturas_snmp(request):
 @login_required
 @permission_required('descubrimiento.view_perfilacceso', raise_exception=True)
 def lecturas_snmp_exportar(request):
-    filas = ([str(lec.maquina), str(lec.perfil or ''), lec.ultima, lec.ultima_buena, lec.error, lec.segundos,
-              lec.puertos, lec.macs, lec.vecinos, lec.arp, lec.software, lec.get_metodo_display()]
+    # qué corregir, como es ahora (LecturaSNMP.que_corregir); lo que no ha cambiado por él en la última ronda entera,
+    # como en la lista: solo si su última lectura ha fallado (de uno leído bien después, suelto, junto a «Bien»
+    # parecería de esa lectura)
+    filas = ([str(lec.maquina), str(lec.perfil or ''), lec.ultima, lec.ultima_buena, lec.texto_estado(), lec.error,
+              lec.que_corregir, lec.segundos, lec.puertos, lec.macs, lec.vecinos, lec.arp, lec.software,
+              lec.get_metodo_display(), ', '.join(lec.lista_direcciones()),
+              lec.texto_sin_cambiar() if lec.error else '']
              for lec in _lecturas(request).iterator())
     return descargas.descarga('lecturas SNMP', LECTURAS, filas, request.GET.get('formato', 'xlsx'))
 

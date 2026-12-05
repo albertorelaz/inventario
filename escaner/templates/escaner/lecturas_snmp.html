@@ -18,18 +18,20 @@
   </div>
   <div class="card-body py-2 border-bottom">
     <div class="btn-list">
-      <a href="?{% if perfil %}perfil={{ perfil.pk }}{% endif %}" class="btn btn-sm{% if not con_error %} btn-primary{% endif %}">Todos</a>
+      <a href="?{% if perfil %}perfil={{ perfil.pk }}{% endif %}" class="btn btn-sm{% if not con_error and not con_aviso %} btn-primary{% endif %}">Todos</a>
       <a href="?error=1{% if perfil %}&amp;perfil={{ perfil.pk }}{% endif %}" class="btn btn-sm{% if con_error %} btn-primary{% endif %}">Con error <b class="ms-1">{{ n_con_error }}</b></a>
-      {% if perfil %}<a href="?{% if con_error %}error=1{% endif %}" class="btn btn-sm">Todos los perfiles</a>{% endif %}
+      <a href="?aviso=1{% if perfil %}&amp;perfil={{ perfil.pk }}{% endif %}" class="btn btn-sm{% if con_aviso %} btn-primary{% endif %}" title="Errores de la configuración (el perfil, sus claves, el certificado): no se arreglan solos">Aviso de configuración <b class="ms-1">{{ n_con_aviso }}</b></a>
+      {% if perfil %}<a href="?{% if con_error %}error=1{% elif con_aviso %}aviso=1{% endif %}" class="btn btn-sm">Todos los perfiles</a>{% endif %}
     </div>
   </div>
   <div class="table-responsive">
     <table class="table table-vcenter card-table">
       <thead>
         <tr>
-          <th>Equipo</th><th>Perfil de acceso</th><th>Cómo</th><th>Última lectura</th><th>Última buena</th><th>Error</th>
+          <th>Equipo</th><th>Perfil de acceso</th><th>Cómo</th><th>Última lectura</th><th>Última buena</th><th>Estado</th>
           <th class="text-end">Segundos</th><th class="text-end">Puertos</th><th class="text-end">MACs</th>
           <th class="text-end">Vecinos</th><th class="text-end">ARP</th><th class="text-end">Software</th>
+          <th>Direcciones</th>
         </tr>
       </thead>
       <tbody>
@@ -40,21 +42,22 @@
             <td class="small">{{ l.get_metodo_display }}</td>
             <td class="small" title="{{ l.ultima|date:'d/m/Y H:i' }}">{{ l.ultima|hace }}</td>
             <td class="small">{% if l.ultima_buena %}<span title="{{ l.ultima_buena|date:'d/m/Y H:i' }}">{{ l.ultima_buena|hace }}</span>{% else %}<span class="text-secondary">nunca</span>{% endif %}</td>
-            <td class="small">{% if l.error %}<span class="text-danger">{{ l.error }}</span>{% else %}<span class="badge bg-green-lt">Bien</span>{% endif %}</td>
+            <td class="small inv-estado-lectura">{% include 'escaner/inc/estado_lectura.html' %}{% if l.error %}{% include 'escaner/inc/sin_cambiar.html' with grupos=l.sin_cambiar entero=False %}{% endif %}</td>
             <td class="text-end">{{ l.segundos|floatformat:1 }}</td>
             <td class="text-end">{{ l.puertos }}</td>
             <td class="text-end">{{ l.macs }}</td>
             <td class="text-end">{{ l.vecinos }}</td>
             <td class="text-end">{{ l.arp }}</td>
             <td class="text-end">{{ l.software }}</td>
+            <td class="small">{% include 'escaner/inc/direcciones_lectura.html' %}{% if not l.con_segmento %}<span class="text-secondary">—</span>{% endif %}</td>
           </tr>
         {% empty %}
-          <tr><td colspan="12" class="text-secondary">{% if con_error %}Ningún equipo da error.{% else %}Todavía no se ha leído ningún equipo. Se leen los que tienen un perfil de acceso de SNMP o de la API de un cortafuegos, sin «Excluir del descubrimiento» y no retirados.{% endif %}</td></tr>
+          <tr><td colspan="13" class="text-secondary">{% if con_error %}Ningún equipo da error.{% elif con_aviso %}Ningún equipo tiene un aviso de configuración.{% else %}Todavía no se ha leído ningún equipo. Se leen los que tienen un perfil de acceso de SNMP o de la API de un cortafuegos, sin «Excluir del descubrimiento» y no retirados.{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
   {% if cortada %}<div class="card-footer text-secondary small">Solo los {{ tope }} primeros: el resto, en Exportar.</div>{% endif %}
-  <div class="card-footer text-secondary small">Los números son lo leído en la última lectura buena. Qué hacer con cada error: en la guía, «SNMP» (y, los de la API, «La API de los cortafuegos»).</div>
+  <div class="card-footer text-secondary small">Los números y las direcciones (cada una, con su segmento) son lo leído en la última lectura buena. Un aviso de configuración no se arregla solo: dice qué hay que corregir. Qué hacer con cada error: en la guía, «SNMP» (y, los de la API, «La API de los cortafuegos»).</div>
 </div>
 {% endblock %}
