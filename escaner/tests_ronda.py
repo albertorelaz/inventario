@@ -639,8 +639,8 @@ class LaPagina(PruebaWeb):
     def test_la_descarga(self):
         r = self.abre(reverse('escaner:lecturas_snmp_exportar') + '?formato=csv&error=1')
         texto = r.content.decode('utf-8-sig').splitlines()
-        self.assertEqual(texto[0], 'Equipo;Perfil de acceso;Última lectura;Última buena;Error;Segundos;Puertos;MACs;'
-                                   'Vecinos;ARP;Software;Cómo')
+        self.assertEqual(texto[0], 'Equipo;Perfil de acceso;Última lectura;Última buena;Estado;Error;Qué corregir;'
+                                   'Segundos;Puertos;MACs;Vecinos;ARP;Software;Cómo')
         self.assertEqual(len(texto), 2)
         self.assertTrue(texto[1].startswith(f'{self.d.pc};;'))
         r = self.abre(reverse('escaner:lecturas_snmp_exportar') + '?formato=xlsx')

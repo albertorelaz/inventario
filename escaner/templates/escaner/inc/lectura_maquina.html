@@ -8,7 +8,7 @@
     <div class="card-actions"><a href="{% url 'escaner:lecturas_snmp' %}{% if l.perfil_id %}?perfil={{ l.perfil_id }}{% endif %}" class="btn btn-sm"><i class="ti ti-list-details" aria-hidden="true"></i> Lecturas SNMP</a></div>
   </div>
   <div class="card-body small">
-    {% if l.error %}<div class="text-danger mb-2">{{ l.error }}</div>{% endif %}
+    {% if l.error %}<div class="mb-2">{% include 'escaner/inc/estado_lectura.html' %}</div>{% endif %}
     <div>
       Leída <span title="{{ l.ultima|date:'d/m/Y H:i' }}">{{ l.ultima|hace }}</span>{% if l.error %}; la última buena, {% if l.ultima_buena %}<span title="{{ l.ultima_buena|date:'d/m/Y H:i' }}">{{ l.ultima_buena|hace }}</span>{% else %}nunca{% endif %}{% endif %}{% if l.perfil %}, con el perfil <a href="{{ l.perfil.get_absolute_url }}">{{ l.perfil }}</a>{% endif %}.
     </div>

@@ -34,9 +34,15 @@ ERRORES = {
 }
 # los de unas credenciales de SNMP v3 que el equipo no acepta: de la configuración (del perfil o del equipo), no de la
 # red; hasta que se corrijan, cada ronda da lo mismo (ronda.de_configuracion). En v2c, una comunidad que no vale no da
-# error: el equipo no responde
-DE_CREDENCIALES = frozenset(ERRORES[str(e)] for e in (errind.wrongDigest, errind.unknownUserName,
-                                                      errind.unsupportedSecurityLevel, errind.decryptionError))
+# error, el equipo no responde. Con lo que hay que corregir de cada uno (ronda.que_corregir, en Lecturas SNMP)
+CORREGIR = {
+    ERRORES[str(errind.wrongDigest)]: 'revisa la clave de autenticación del perfil',
+    ERRORES[str(errind.unknownUserName)]: 'revisa el usuario de SNMP v3 del perfil (y que el equipo lo tenga)',
+    ERRORES[str(errind.unsupportedSecurityLevel)]: ('revisa el nivel de seguridad del perfil (autenticación y '
+                                                    'cifrado) y el del usuario en el equipo'),
+    ERRORES[str(errind.decryptionError)]: 'revisa la clave de cifrado del perfil',
+}
+DE_CREDENCIALES = frozenset(CORREGIR)
 NO_ACEPTA = 'pysnmp no acepta estas credenciales o esta consulta (sin más detalle: el suyo puede llevar la clave)'
 
 

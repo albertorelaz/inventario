@@ -458,14 +458,26 @@ arranca `lecturas`), la siguiente lectura pone el resultado de verdad.
 que enseña los equipos que se leen con él, cada uno con lo que dijo su última lectura: «leído hace…» o su error, con
 de cuándo es esa lectura y la última buena; un «Falta la clave de cifrado del servidor» de una lectura sin la clave,
 con el servidor ya con ella, dice que es de antes y que la siguiente dirá cómo va). La ven quienes ven los perfiles de acceso (los dos grupos). Por cada
-equipo: su perfil, la última lectura, la última buena, el error si lo hubo, lo que tardó y cuánto se leyó (puertos,
-MACs, vecinos, entradas ARP y programas del catálogo) en la última buena. El filtro **Con error** deja solo los que
-fallan, y **Exportar** la descarga en Excel o CSV. Es una tabla interna: no se importa ni va en el Excel de todo el
-inventario, y al sobrescribir el inventario se vacía con las máquinas.
+equipo: su perfil, la última lectura, la última buena, su estado, lo que tardó y cuánto se leyó (puertos, MACs,
+vecinos, entradas ARP y programas del catálogo) en la última buena. El estado es uno de tres:
+
+- **Bien**: la última lectura fue bien.
+- **Error** (en rojo): no responde, no acaba a tiempo, no se llega... Puede arreglarse solo en la ronda siguiente.
+- **Aviso de configuración** (en naranja): el error es de la configuración (el perfil, sus claves, el certificado del
+  cortafuegos), no de la red, y no se arregla solo: dice **qué corregir** («revisa la clave de cifrado del perfil», «la
+  huella del certificado no es la del perfil»...), con el error debajo. Están todos abajo, en «Qué hacer con cada
+  error».
+
+Los filtros **Con error** y **Aviso de configuración** dejan solo los de cada uno (con cuántos hay), y **Exportar**
+descarga lo que se ve en Excel o CSV, con las columnas Estado, Error y Qué corregir. Es una tabla interna: no se
+importa ni va en el Excel de todo el inventario, y al sobrescribir el inventario se vacía con las máquinas. Al
+actualizar, un error de la configuración que ya estaba sale como error hasta la ronda siguiente, que lo pone como
+aviso.
 
 **En la ficha de cada máquina** que se lee, la tarjeta **Lectura periódica** dice lo mismo de ella: por SNMP o por la
 API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)), cuándo se leyó, con qué perfil, su error si lo
-hubo (con la última buena) y cuánto se leyó en la última buena. La ven quienes ven los perfiles de acceso.
+hubo (con la última buena; si es un aviso de configuración, como tal y con qué corregir) y cuánto se leyó en la última
+buena. La ven quienes ven los perfiles de acceso. En la ficha del perfil, cada equipo dice lo mismo.
 
 **A mano**, en el servidor, en `/srv/inventario`, desde el contenedor `lecturas` (o desde el de la web: los dos
 llevan la clave de cifrado; el del descubrimiento, no):
@@ -485,14 +497,17 @@ Dice lo leído de cada equipo y sus errores (en la periódica, en el registro de
 lecturas`; y en Lecturas SNMP), y acaba con un resumen: «12 equipos leídos, 1 con error y 2 con un aviso de
 configuración.». Los **avisos** («AVISO: …») son los errores de la configuración, que no se arreglan solos en la ronda
 siguiente: sin perfil de acceso, un perfil al que le falta algo o con un tipo que todavía no se puede usar, claves del
-perfil que no se pueden descifrar, y credenciales de SNMP v3 o una clave de API que el equipo rechaza. Los demás (no
-responde, no acaba a tiempo, no se llega) son **errores**. Ni unos ni otros hacen fallar la orden: acaba bien (código
-0) aunque fallen equipos, y solo acaba con error si falla la propia ronda (sin base de datos, un fallo de la
-aplicación), que en la periódica sale como «La pasada de snmp ha fallado (código 1)», con la traza justo encima. Nunca
-van dos lecturas que guardan a la vez: si ya hay una en marcha (la periódica, o otra a mano), dice «Ya hay una lectura
-SNMP en marcha en otro proceso: no se lanza otra.» y sale sin leer nada (`--simular` no guarda, así que va siempre).
+perfil que no se pueden descifrar, credenciales de SNMP v3 o una clave de API que el equipo rechaza, y un certificado
+del cortafuegos que no es el de la huella del perfil o que no se puede comprobar. Su línea acaba con «Qué corregir:
+…», lo mismo que dice Lecturas SNMP. Los demás (no responde, no acaba a tiempo, no se llega) son **errores**. Ni unos
+ni otros hacen fallar la orden: acaba bien (código 0) aunque fallen equipos, y solo acaba con error si falla la propia
+ronda (sin base de datos, un fallo de la aplicación), que en la periódica sale como «La pasada de snmp ha fallado
+(código 1)», con la traza justo encima. Nunca van dos lecturas que guardan a la vez: si ya hay una en marcha (la
+periódica, o otra a mano), dice «Ya hay una lectura SNMP en marcha en otro proceso: no se lanza otra.» y sale sin leer
+nada (`--simular` no guarda, así que va siempre).
 
-**Qué hacer con cada error** (sale en la columna Error y en la orden; los de la configuración, como avisos):
+**Qué hacer con cada error** (sale en la columna Estado y en la orden; los de la configuración, como avisos de
+configuración, con qué corregir):
 
 - **Falta la clave de cifrado del servidor** o **no se puede leer la comunidad / la clave con ella**: no se ha
   mandado nada al equipo. Pon la clave en el `.env` (y `actualizar.sh`, que vuelve a crear los contenedores con ella)

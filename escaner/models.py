@@ -152,6 +152,12 @@ class LecturaSNMP(models.Model):
     ultima = models.DateTimeField('última lectura', help_text='El último intento, haya ido bien o no.')
     ultima_buena = models.DateTimeField('última buena', null=True, blank=True)
     error = models.TextField('error', blank=True, help_text='Vacío si la última lectura fue bien.')
+    # el error es de la configuración (el perfil, sus claves, el certificado del cortafuegos), no de la red: no se
+    # arregla solo en la ronda siguiente (snmp/ronda.que_corregir)
+    configuracion = models.BooleanField('aviso de configuración', default=False,
+                                        help_text='El error es de la configuración, no de la red: hay que corregirla.')
+    corregir = models.CharField('qué corregir', max_length=200, blank=True,
+                                help_text='En un aviso de configuración, lo que hay que corregir.')
     segundos = models.FloatField('segundos', default=0, help_text='Lo que tardó la última lectura.')
     puertos = models.PositiveIntegerField('puertos', default=0)
     macs = models.PositiveIntegerField('MACs', default=0)
@@ -173,5 +179,19 @@ class LecturaSNMP(models.Model):
         verbose_name = 'lectura SNMP'
         verbose_name_plural = 'lecturas SNMP'
 
+    # su estado: bien, error (de la red o del equipo: puede arreglarse solo) o aviso de configuración (hay que
+    # corregirla)
+    BIEN, ERROR, AVISO = 'bien', 'error', 'aviso'
+    ESTADOS = {BIEN: 'Bien', ERROR: 'Error', AVISO: 'Aviso de configuración'}
+
     def __str__(self):
-        return f'{self.maquina}: {"error" if self.error else "bien"} {self.ultima:%d/%m/%Y %H:%M}'
+        return f'{self.maquina}: {self.texto_estado().lower()} {self.ultima:%d/%m/%Y %H:%M}'
+
+    @property
+    def estado(self):
+        if not self.error:
+            return self.BIEN
+        return self.AVISO if self.configuracion else self.ERROR
+
+    def texto_estado(self):
+        return self.ESTADOS[self.estado]

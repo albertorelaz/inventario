@@ -23,8 +23,11 @@ y guarda lo leído.
 - Cada equipo deja su LecturaSNMP: la última lectura, el error o, si fue bien, la última buena, cuánto se leyó (del
   software, cuántos programas casan con el catálogo: snmp/software.py) y sus propias direcciones.
 - Los errores de configuración (sin perfil, un perfil con un tipo que no se puede usar o al que le falta algo, claves
-  del perfil que no se pueden descifrar, credenciales de SNMP v3 o clave de API que el equipo no acepta:
-  de_configuracion) no se arreglan solos en la ronda siguiente: Equipo.configuracion, y la orden los da como avisos.
+  del perfil que no se pueden descifrar, credenciales de SNMP v3 o clave de API que el equipo no acepta, un
+  certificado del cortafuegos que no es el de la huella del perfil o no se puede comprobar: que_corregir) no se
+  arreglan solos en la ronda siguiente: Equipo.configuracion, con lo que hay que corregir (Equipo.corregir). La orden
+  los da como avisos, y su LecturaSNMP los guarda así (configuracion y corregir): «Aviso de configuración» en Lecturas
+  SNMP, en la ficha de la máquina y en la del perfil, distinto de los errores.
 - Al acabar una ronda entera (sin un equipo suelto ni --simular), se ponen la puerta de enlace y la VLAN de los
   segmentos con las direcciones de todos los equipos leídos, también de los que no se ha podido guardar lo leído
   (red/snmp.puertas_de_enlace: con un equipo suelto no se sabría si hay otro router en el mismo segmento; por lo mismo,
@@ -91,6 +94,7 @@ class Equipo:
     lectura: object = None          # lectura.Lectura, si se ha leído
     error: str = ''
     configuracion: bool = False     # el error es de su configuración, no de la red: un aviso (de_configuracion)
+    corregir: str = ''              # en un aviso de configuración, lo que hay que corregir (que_corregir)
     segundos: float = 0
     resumen: object = None          # aplica.Resumen, si se ha guardado
     prevision: str = ''             # simulando: lo que cambiaría en su máquina y en los catálogos (aplica.simula_sistema)
@@ -111,7 +115,8 @@ class Equipo:
     def texto(self):
         """La línea de la orden."""
         if self.error:
-            return f'{self.maquina.nombre} ({self.donde}): {self.error}'
+            corregir = f' Qué corregir: {self.corregir}.' if self.configuracion and self.corregir else ''
+            return f'{self.maquina.nombre} ({self.donde}): {self.error}{corregir}'
         n, lec = self.numeros(), self.lectura
         if self.metodo == 'api':
             linea = (f'{self.maquina.nombre} ({self.donde}), {self.segundos:.1f} s, por la API: {n["puertos"]} '
@@ -139,11 +144,34 @@ def _frase(texto):
     return texto if texto.endswith(('.', '?', '!')) else f'{texto}.'
 
 
+# lo que hay que corregir en un aviso de configuración (Lecturas SNMP, la ficha de la máquina y la del perfil)
+SIN_PERFIL = 'ponle a la máquina un perfil de acceso'
+CLAVE_DEL_SERVIDOR = 'pon la clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO, en el .env)'
+CLAVES_DEL_PERFIL = 'vuelve a escribir las claves del perfil (Editar)'
+PERFIL = 'revisa el perfil de acceso (Editar)'
+CORREGIR_API = {
+    api_panos.CLAVE_NO_VALE: 'obtén otra clave de API para el perfil o escríbela otra vez',
+    api_panos.CUENTA_NO_VALE: 'revisa el usuario y la contraseña del perfil en el cortafuegos',
+}
+CORREGIR_CERTIFICADO = {
+    api_panos.CERTIFICADO_OTRO: 'la huella del certificado no es la del perfil',
+    api_panos.CERTIFICADO_SIN_COMPROBAR: 'el certificado no se puede comprobar: pon su huella en el perfil',
+}
+
+
+def que_corregir(error):
+    """Lo que hay que corregir si el error al leer un equipo es de su configuración y no de la red ('' si no lo es):
+    unas credenciales de SNMP v3 que no acepta (cliente.CORREGIR), una clave de API o una cuenta que el cortafuegos
+    rechaza, o un certificado del cortafuegos que no es el de la huella del perfil o no se puede comprobar. Hasta que se
+    corrija, cada ronda da lo mismo. Los de prepara() lo son todos (y ella dice qué corregir)."""
+    texto = str(error)
+    return (cliente.CORREGIR.get(texto) or CORREGIR_API.get(texto)
+            or CORREGIR_CERTIFICADO.get(getattr(error, 'certificado', ''), ''))
+
+
 def de_configuracion(error):
-    """Si el error al leer un equipo es de su configuración y no de la red: unas credenciales de SNMP v3 que no acepta
-    (cliente.DE_CREDENCIALES) o una clave de API, o una cuenta, que el cortafuegos rechaza. Los de prepara() lo son
-    todos."""
-    return str(error) in cliente.DE_CREDENCIALES or str(error) in (api_panos.CLAVE_NO_VALE, api_panos.CUENTA_NO_VALE)
+    """Si el error al leer un equipo es de su configuración y no de la red (que_corregir)."""
+    return bool(que_corregir(error))
 
 
 def prepara(maquina):
@@ -160,21 +188,22 @@ def prepara(maquina):
         equipo = Equipo(maquina, perfil, donde=donde(maquina), de_red=es_para_apuntar(maquina))
     equipo.configuracion = True     # hasta tener sus credenciales: lo que falle aquí es de la configuración
     if perfil is None:
-        equipo.error = 'No tiene perfil de acceso.'
+        equipo.error, equipo.corregir = 'No tiene perfil de acceso.', SIN_PERFIL
         return equipo
     try:
         credenciales = perfil.acceso_api() if equipo.metodo == 'api' else perfil.credenciales()
     except (cifrado.SinClave, cifrado.NoSeDescifra):
         equipo.error = (cifrado.problema() or perfil.aviso_claves()
                         or 'No se pueden leer las claves del perfil: hay que volver a escribirlas.')
+        equipo.corregir = CLAVE_DEL_SERVIDOR if cifrado.problema() else CLAVES_DEL_PERFIL
         return equipo
     except (cliente.ErrorSNMP, api_panos.ErrorAPI) as e:
-        equipo.error = _frase(e)
+        equipo.error, equipo.corregir = _frase(e), PERFIL
         return equipo
     try:
         credenciales.comprueba()
     except (cliente.ErrorSNMP, api_panos.ErrorAPI) as e:
-        equipo.error = f'El perfil «{perfil}» no vale para leer: {_frase(e)}'
+        equipo.error, equipo.corregir = f'El perfil «{perfil}» no vale para leer: {_frase(e)}', PERFIL
         return equipo
     equipo.configuracion = False
     if equipo.metodo == 'api':
@@ -216,7 +245,8 @@ class Ronda:
                 equipo.lectura = await asyncio.wait_for(lee, LIMITE)
             except (cliente.ErrorSNMP, api_panos.ErrorAPI) as e:
                 equipo.error = _frase(e)
-                equipo.configuracion = de_configuracion(e)
+                equipo.corregir = que_corregir(e)
+                equipo.configuracion = bool(equipo.corregir)
             except (asyncio.TimeoutError, TimeoutError):
                 equipo.error = f'No ha acabado de leerse en {LIMITE} s: se deja para la ronda siguiente.'
             except OSError as e:            # la red del servidor no llega (sin ruta, sin red...)
@@ -245,8 +275,9 @@ class Ronda:
                                                     catalogos=self._catalogos)
             except Exception as e:  # noqa: BLE001  uno que falla no para los demás
                 equipo.error = f'Se ha leído, pero no se ha podido guardar lo leído ({e.__class__.__name__}: {e}).'
+        aviso = bool(equipo.error) and equipo.configuracion      # un aviso de configuración, no un error de la red
         datos = {'perfil': equipo.perfil, 'ultima': ahora, 'error': equipo.error, 'segundos': equipo.segundos,
-                 'metodo': equipo.metodo}
+                 'metodo': equipo.metodo, 'configuracion': aviso, 'corregir': equipo.corregir if aviso else ''}
         if not equipo.error:
             # con un error se quedan las de la última buena: para la puerta de enlace de los segmentos
             datos.update(ultima_buena=ahora, direcciones=direcciones_propias(equipo.lectura), **equipo.numeros())

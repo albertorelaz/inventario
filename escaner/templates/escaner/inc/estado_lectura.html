@@ -1,0 +1,10 @@
+{# El estado de una LecturaSNMP (l): bien, su error o su aviso de configuración, con lo que hay que corregir #}
+{% if l.error and l.configuracion %}
+  <span class="badge bg-orange-lt">Aviso de configuración</span>
+  {% if l.corregir %}<div class="mt-1">Qué corregir: <b>{{ l.corregir }}</b>.</div>{% endif %}
+  <div class="text-secondary">{{ l.error }}</div>
+{% elif l.error %}
+  <span class="text-danger">{{ l.error }}</span>
+{% else %}
+  <span class="badge bg-green-lt">Bien</span>
+{% endif %}
