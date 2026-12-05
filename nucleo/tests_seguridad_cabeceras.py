@@ -35,6 +35,12 @@ class PoliticaDeContenido(SimpleTestCase):
         self.assertEqual(directivas['script-src'], "'self'")
         self.assertNotIn('unsafe-eval', POLITICA)
 
+    def test_imagenes_de_la_aplicacion_y_de_sus_scripts(self):
+        """blob: (los iconos del mapa, que hace su script en el navegador), solo en las imágenes."""
+        directivas = dict(d.split(' ', 1) for d in POLITICA.split('; '))
+        self.assertEqual(directivas['img-src'], "'self' data: blob:")
+        self.assertEqual([nombre for nombre, valor in directivas.items() if 'blob:' in valor], ['img-src'])
+
     def test_ninguna_plantilla_lleva_codigo_en_la_pagina(self):
         """Con script-src 'self' no se ejecutarían: tienen que ir en un .js de static (inventario.js, tema.js)."""
         self.assertGreater(len(plantillas()), 50)

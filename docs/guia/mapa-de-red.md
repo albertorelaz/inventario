@@ -99,7 +99,8 @@ suya (si se puede ver). Las líneas de lo pulsado se marcan más.
 
 Para moverse: arrastrar el fondo; la rueda o el pellizco para acercar y alejar; los botones de encima (ver todo,
 acercar, alejar); con el mapa seleccionado, las teclas + , - y 0 (ver todo) y Esc (cerrar el panel; con el panel
-cerrado, quitar la búsqueda). **Descargar PNG** guarda el mapa entero como imagen, tal como se ve en ese nivel.
+cerrado, quitar la búsqueda). **Descargar PNG** guarda el mapa entero como imagen, tal como se ve en ese nivel, de
+hasta 8000 píxeles de lado (si el navegador no puede con tanto, como el de un teléfono, más pequeña).
 
 ## Buscar en el mapa
 
@@ -115,12 +116,15 @@ modelo, su fabricante, su número de serie o su categoría. Al pulsar **Intro**:
    hipervisor; una de un grupo («NAS ×7»), suelta; las demás, en su ubicación, las de cada ubicación juntas y por
    nombre. También un hipervisor o una pasarela cuyo símbolo de lejos es tan pequeño que su nombre no se lee (en un
    mapa con muchas ubicaciones), pegado a su símbolo. De lejos, cada ubicación con algo hallado lleva un marco
-   amarillo. **Todas caben en la pantalla**: si no caben en su sitio, van al lado, con una línea fina hasta su
-   hipervisor o su ubicación; si son muchas, solo con su nombre (sin la IP); y si son tantas que ni así caben
-   (cientos), solo su icono, y la nota lo dice: «Son muchas para ver sus nombres: acércate o afina la búsqueda» (al
-   acercarse, las que se ven vuelven a salir con su nombre). Solo salen las halladas: lo demás se ve como siempre,
-   menos el texto atenuado que queda debajo de una de ellas (el resumen de una ubicación, el nombre de un grupo), que
-   no se ve mientras dura la búsqueda.
+   amarillo. **Se colocan en lo que se ve**, sin pisarse, sin tapar lo hallado y nunca debajo de la nota ni del
+   panel: si no caben en su sitio, van al lado, con una línea fina hasta su hipervisor o su ubicación; si son muchas,
+   solo con su nombre (sin la IP); y si son tantas que ni así caben (cientos), solo su icono, y la nota lo dice: «Son
+   muchas para ver sus nombres: acércate o afina la búsqueda» (al acercarse, las que se ven vuelven a salir con su
+   nombre). Si ni así caben (en un teléfono, o con muchos cientos), con un icono más pequeño; y si tampoco, las que
+   no caben no salen, y la nota dice cuántas: «Son muchas para verlas todas: 40 no caben en la pantalla; acércate o
+   afina la búsqueda» (al acercarse, salen). Al cambiar el tamaño del mapa (la ventana, o al girar el teléfono), se
+   vuelven a colocar. Solo salen las halladas: lo demás se ve como siempre, menos el texto atenuado que queda debajo
+   de una de ellas (el resumen de una ubicación, el nombre de un grupo), que no se ve mientras dura la búsqueda.
 4. **Pulsar una** acerca el mapa a ella, en el nivel en el que se ve (una virtual, de cerca, dentro de su hipervisor;
    un hipervisor, en el medio), y abre su panel.
 5. Abajo a la izquierda, cuántas hay en el mapa y, si coinciden otras que **no salen en el mapa**, cuántas y cuáles
@@ -147,9 +151,11 @@ Cómo busca:
   serie, para ver las máquinas), aquí y en el panel.
 
 Busca en los datos del mapa que ya tiene el navegador, sin preguntar al servidor; solo lo que no sale en el mapa se
-pregunta aparte (llega un instante después). En un mapa de unas 600 máquinas, encontrarlas y colocarlas tarda unas
-centésimas de segundo, y el mapa ya resaltado se ve en una o dos décimas (lo que más tarda es volver a pintar el mapa
-atenuado; la primera búsqueda, algo más); con cientos de halladas, hasta medio segundo.
+pregunta aparte (llega un instante después). En un mapa de unas 575 máquinas (medido con Chromium), el mapa ya resaltado
+se ve en una o dos décimas de segundo, también con cientos de halladas (con 180 a 256, entre 0,1 y 0,15 s), y la
+primera búsqueda tras abrir el mapa, en unas dos décimas: lo que más tarda es volver a pintar el mapa atenuado. Con una
+búsqueda puesta, al acercarse o alejarse lo sacado se mueve y cambia de tamaño sin volver a ponerse: cada vez que el
+zoom se para, el mapa se vuelve a pintar en unas cinco centésimas (de 0,045 a 0,09 s; sin búsqueda, unas tres).
 
 **Con «Redes»**: no se mezclan los dos resaltados. Buscar quita la red resaltada (y `?red=` de la dirección), y elegir
 una red en **Redes** (o en el panel de una máquina) quita la búsqueda.

@@ -3,8 +3,8 @@ Pruebas del buscador del mapa de red (conexiones/mapa_buscar.py y static/conexio
 máquina en los datos del mapa para buscarla (sus MACs y su número de serie, escapados y solo a quien puede verlos), las
 reglas de búsqueda (sin tildes ni separadores, varias palabras, una IP entera o su principio, MACs de cualquier
 forma), lo que coincide y no sale en el mapa (cuántas y por qué, con los filtros), que las consultas no crecen, la
-página (la caja, la nota y el script, sin nada en línea) y la guía. Con el mapa de tests_mapa.ConMapa. Todo
-inventado: nombres, redes privadas y MACs 02:...
+página (la caja, la nota y el script, sin nada en línea), dónde va lo sacado (y al cambiar el tamaño del mapa), la
+imagen del mapa y la guía. Con el mapa de tests_mapa.ConMapa. Todo inventado: nombres, redes privadas y MACs 02:...
 """
 import json
 import re
@@ -310,6 +310,111 @@ class LaPagina(ConBuscador):
         # en el panel, el número de serie y las MACs (como texto)
         self.assertIn("fila(dl, 'Nº de serie', info.serie);", base)
 
+    def test_al_parar_el_zoom_solo_cambia_lo_que_cambia(self):
+        """Con cientos de sacadas, lo que tarda es lo que Cytoscape vuelve a calcular: al parar el zoom, lo sacado se
+        mueve y cambia de tamaño sin quitarlo y volverlo a poner, las clases no se vuelven a poner y los iconos van en
+        blob: (en data:, calcular el estilo de un nodo tarda unas seis veces más)."""
+        js = codigo('conexiones/mapa-buscar.js')
+        base = codigo('conexiones/mapa.js')
+        # lo sacado solo se quita entero al quitar la búsqueda y al ir a una (mientras se acerca)
+        self.assertEqual(js.count('cy.remove(PROPIOS)'), 2)
+        self.assertIn('Propios.prototype.quita', js)
+        # las clases, con la búsqueda, los datos, el nivel y «Ver redes», no con el zoom
+        self.assertIn("var conClases = [version, nivel, mapa.verRedes()].join('|');", js)
+        self.assertIn('verRedes: function () { return verRedes; },', base)
+        # el tamaño de las sacadas, en sus datos, con una llamada para todas las de una forma
+        self.assertIn('eles.data(g.valores)', js)
+        self.assertIn("width: 'data(lado)'", js)
+        # lo de lejos, solo si cambia el zoom; su halo (un dato), solo si cambia
+        self.assertIn("if ((lejos ? 'l' + z : nivel) === letraPuesta) { return; }", base)
+        self.assertIn("if (n.data('halo') !== halo) { n.data('halo', halo); }", base)
+        # los iconos, en blob: (la Content-Security-Policy los deja: nucleo.tests_seguridad_cabeceras)
+        self.assertIn('URL.createObjectURL(new Blob([bytes], {type: \'image/png\'}))', base)
+        self.assertIn("imagenes[clave] = enBlob(lienzo.toDataURL('image/png'));", base)
+        # buscar un hueco mira miles de casillas: cada una, por un número (sin componer un texto con cada una)
+        self.assertIn('if (f(i * 1048576 + j) === false) { return false; }', js)
+
+
+class LoSacado(SimpleTestCase):
+    """Dónde va lo sacado, qué tapa a qué, el tamaño del mapa y la imagen (mapa-buscar.js y mapa.js), con su código:
+    lo que hacen se ha mirado en Chromium, a 390, 768, 1024 y 1280 px de ancho."""
+
+    def test_tapa_lo_mismo_sea_cual_sea_lo_buscado_antes(self):
+        """A igual z-index, Cytoscape pinta encima lo que entró después, y lo sacado que ya estaba se queda
+        (Propios): sin más, qué tapa a qué dependería de lo buscado antes. Cada una lleva el suyo en sus datos
+        (data.capa), en el orden en que se coloca, y los fondos, debajo de todas."""
+        js = codigo('conexiones/mapa-buscar.js')
+        self.assertEqual(js.count("'z-index': 'data(capa)'"), 2)
+        self.assertNotRegex(js, r"'z-index': (99|100)\b")
+        self.assertIn('var capaFondo = 0, capaSacada = CAPA_SACADAS;', js)
+        self.assertIn('capa: capaFondo++', js)
+        self.assertIn('capa: capaSacada++', js)
+        # más que fondos puede haber en un mapa (uno por bloque de varias)
+        self.assertGreaterEqual(int(re.search(r'var CAPA_SACADAS = (\d+);', js).group(1)), 100000)
+
+    def test_nunca_debajo_de_la_nota_ni_encima_de_lo_hallado(self):
+        """Sin sitio para todas (cientos, o en un teléfono), ninguna se lleva a la fuerza a lo que se ve encima de
+        otra, de lo hallado, de la nota o del panel: más pequeñas, y las que ni así caben no salen y la nota dice
+        cuántas."""
+        js = codigo('conexiones/mapa-buscar.js')
+        reparte = js[js.index('function reparte('):js.index('function tapadas(')]
+        # lo que nunca se pisa (duro): lo hallado que se ve, la nota y el panel, y los bloques ya colocados
+        self.assertIn('vistas.forEach(function (n) { rejilla.ocupa(n.renderedBoundingBox(MEDIDA), true); });', reparte)
+        self.assertIn('if (r) { rejilla.ocupa(r, true); }', reparte)
+        self.assertIn('rejilla.ocupa(r, true);\n      b.sitio = r;', reparte)
+        # sin hueco, más pequeña (hasta el punto); si ni así, encima de lo que no es duro; si tampoco, una que se ve
+        # no sale (y se cuenta)
+        self.assertIn('while (!r && b.forma < PUNTO) {', reparte)
+        self.assertIn('if (!r) { r = hueco(b, rejilla, limites, true); }', reparte)
+        self.assertIn('sinSitio += b.tarjetas.length;', reparte)
+        self.assertNotIn('limites.x2 - b.ancho', reparte)
+        situa = js[js.index('function situa('):js.index('function reparte(')]
+        # si alguna no cabe, todas más pequeñas mientras así quepan más; y otra vez si la nota cambia de alto
+        self.assertIn('while (faltan && forma < PUNTO) {', situa)
+        self.assertIn('for (var vez = 0; vez < 3 && aviso && aviso.offsetHeight !== alto; vez++) {', situa)
+        # lo que no sale no se pone (ni su fondo ni su línea)
+        self.assertIn('if (!r) { return; }', situa)
+        # la nota: cuántas (y si son todas, como siempre)
+        self.assertIn("'Son muchas para verlas todas: ' + (sinSitio === 1 ? '1 no cabe' : sinSitio + ' no caben') +\n"
+                      "      ' en la pantalla; acércate o afina la búsqueda.'", js)
+
+    def test_al_cambiar_de_tamano_se_vuelve_a_colocar(self):
+        """La ventana, un teléfono girado: Cytoscape lo ve solo (resize) y lo sacado se vuelve a colocar dentro de lo
+        que se ve ahora, como al pararse el zoom."""
+        base = codigo('conexiones/mapa.js')
+        js = codigo('conexiones/mapa-buscar.js')
+        self.assertIn("cy.on('resize', function () { avisa('tamano'); });", base)
+        self.assertIn('tamano: function () { coloca(false); },', js)
+        # coloca solo hace algo si ha cambiado algo, el tamaño también
+        self.assertIn("var clave = [version, nivel, z.toFixed(6), Math.round(pan.x), Math.round(pan.y), ancho, alto]"
+                      ".join('|');", js)
+
+    def test_la_imagen_cabe_en_el_navegador(self):
+        """Con la escala dada, Cytoscape no mira maxWidth ni maxHeight: con una búsqueda en un teléfono (lo sacado,
+        de un tamaño fijo en la pantalla, es enorme en el mapa), el lienzo pasaba de lo que aguanta el navegador y
+        la imagen salía vacía (0 bytes). La escala, de aquí; y si no sale, más pequeña, y si tampoco, se dice."""
+        base = codigo('conexiones/mapa.js')
+        self.assertEqual(base.count('cy.png('), 1)
+        png = base[base.index('function enPng('):base.index('// ------', base.index('function enPng('))]
+        self.assertNotIn('scale: 2', png)
+        self.assertIn('var escala = Math.min(2, LADO_PNG / ancho, LADO_PNG / alto);', png)
+        self.assertIn('enPng(escala, c) || enPng(Math.min(escala, Math.sqrt(AREA_PNG / (ancho * alto))), c)', png)
+        self.assertIn('return blob && blob.size ? blob : null;', png)
+        self.assertIn("'No se ha podido hacer la imagen del mapa en este navegador.'", png)
+        lado, area = re.search(r'var LADO_PNG = (\d+), AREA_PNG = (\d+e\d+);', base).groups()
+        # lo que aguanta Safari en un teléfono: 4096 × 4096
+        self.assertLessEqual(float(area), 4096 * 4096)
+        self.assertLessEqual(float(area), int(lado) ** 2)
+
+    def test_cada_funcion_una_vez(self):
+        """Dos funciones con el mismo nombre en un script: la de abajo sustituye a la de arriba en todo él, sin
+        aviso."""
+        for ruta in ('conexiones/mapa.js', 'conexiones/mapa-buscar.js'):
+            nombres = re.findall(r'\bfunction ([A-Za-z_$][\w$]*)\s*\(', codigo(ruta))
+            with self.subTest(ruta):
+                self.assertGreater(len(nombres), 20)
+                self.assertEqual(sorted({n for n in nombres if nombres.count(n) > 1}), [])
+
 
 class Consultas(ConsultasFijas):
     """Los datos del mapa y lo que no sale, con el mismo número de consultas sean cuantas sean las máquinas y las
@@ -343,15 +448,25 @@ class LaGuia(SimpleTestCase):
         guia = (GUIA / 'mapa-de-red.md').read_text(encoding='utf-8')
         self.assertIn('## Buscar en el mapa', guia)
         self.assertIn('](#buscar-en-el-mapa)', guia)
+        # el texto, sin los saltos de línea del párrafo
+        guia = ' '.join(guia.split())
         for texto in ('«forti gate», «fortigate» y «Forti-Gate»', '**varias palabras, todas**', '**IP entera**',
                       '**IPs, por su principio**', '**MACs, escritas de cualquier forma**', 'desde 4 cifras', 'desde 6',
-                      '**Todas caben en la pantalla**',
-                      '«Son muchas para ver sus nombres: acércate o afina la búsqueda»',
+                      '**Se colocan en lo que se ve**, sin pisarse, sin tapar lo hallado y nunca debajo de la nota ni '
+                      'del panel', '«Son muchas para ver sus nombres: acércate o afina la búsqueda»',
+                      'con un icono más pequeño', 'Al cambiar el tamaño del mapa',
                       '**no salen en el mapa**',
                       f'las {mapa_buscar.LIMITE_FUERA} primeras', '«fuera de los filtros»', '«sin ubicación»',
                       '«retirada»', '«ubicación retirada»', '«sede retirada»', 'la de su anfitrión', '**Esc**',
                       'quita la búsqueda', 'Buscar quita la red resaltada'):
             with self.subTest(texto):
                 self.assertIn(texto, guia)
+        # la nota cuando no caben todas, como la escribe mapa-buscar.js (con un número de ejemplo)
+        self.assertRegex(guia, r'«Son muchas para verlas todas: \d+ no caben en la pantalla; acércate o afina la '
+                               r'búsqueda»')
+        # la imagen, del lado de mapa.js
+        lado = re.search(r'var LADO_PNG = (\d+),', codigo('conexiones/mapa.js')).group(1)
+        self.assertIn(f'**Descargar PNG** guarda el mapa entero como imagen, tal como se ve en ese nivel, de hasta '
+                      f'{lado} píxeles de lado', guia)
         indice = (GUIA / 'README.md').read_text(encoding='utf-8')
         self.assertIn('cómo buscar máquinas en él', indice)
