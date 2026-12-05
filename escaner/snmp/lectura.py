@@ -518,6 +518,9 @@ class Lector:
         if arp:
             lectura.arp = await self._parte('la tabla ARP', self.arp(interfaces, lectura.macs), [])
         if direcciones:
+            # vacías querrían decir «ninguna» (la ronda las guardaría como las de la última buena y, para la puerta de
+            # enlace de los segmentos, no lo contaría como sin leer): direcciones() salta lo que no entiende fila a
+            # fila y no falla por un valor del equipo (tests_valores.SusDireccionesNoFallan)
             lectura.direcciones = await self._parte('las direcciones del equipo', self.direcciones(), [])
         if software:
             lectura.software = await self._parte('el software instalado', self.software(), [])

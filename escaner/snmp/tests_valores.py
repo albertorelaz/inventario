@@ -410,6 +410,45 @@ class UnaParteQueFalla(SimpleTestCase):
                 lee(grabacion_rara())
 
 
+class SusDireccionesNoFallan(SimpleTestCase):
+    """Las direcciones del propio equipo no pueden salir vacías por un valor que no se entiende: vacías querrían decir
+    «ninguna» (la ronda las guardaría como las de su última lectura buena y, para la puerta de enlace de los segmentos,
+    no lo contaría como sin leer). Lo que no se entiende se salta fila a fila (Lector.direcciones): la parte entera no
+    falla con nada que dé el equipo en ninguna columna de sus dos tablas."""
+    RAROS = [None, 0, -1, 2 ** 64, 3.5, float('nan'), '', 'x', '24', '0.0', b'', b'\xff\xff\xff', b'\xff' * 5,
+             bytearray(b'\xff\xff\xff\x00'), [1, 2], {'a': 1}, True, '\x00ñ', f'{L.IP_ADDRESS_PREFIJO}5.2.1.4.9.99']
+
+    def lee(self, datos):
+        lectura = lee(FuenteFija({L.SYS_NAME: b'rt-raro', **datos}))
+        self.assertEqual(lectura.avisos, [])
+        return lectura.direcciones
+
+    def test_ipaddrtable(self):
+        for raro in self.RAROS:
+            with self.subTest(raro=raro):
+                direcciones = self.lee({
+                    f'{L.IP_ADDR}.1.192.0.2.9': '192.0.2.9', f'{L.IP_ADDR}.2.192.0.2.9': 3,
+                    f'{L.IP_ADDR}.3.192.0.2.9': '255.255.255.0',
+                    f'{L.IP_ADDR}.1.198.51.100.9': raro, f'{L.IP_ADDR}.2.198.51.100.9': raro,
+                    f'{L.IP_ADDR}.3.198.51.100.9': raro,
+                    # índices que no son de una IPv4
+                    f'{L.IP_ADDR}.2.300.0.2': raro, f'{L.IP_ADDR}.1.10.0': raro})
+                self.assertEqual(direcciones[0], L.DireccionPropia('192.0.2.9', 24, 3))
+                self.assertEqual([d.ip for d in direcciones], ['192.0.2.9', '198.51.100.9'])
+
+    def test_ipaddresstable(self):
+        for raro in self.RAROS:
+            with self.subTest(raro=raro):
+                direcciones = self.lee({
+                    f'{L.IP_ADDRESS}.3.1.4.192.0.2.9': 3, f'{L.IP_ADDRESS}.4.1.4.192.0.2.9': 1,
+                    f'{L.IP_ADDRESS}.5.1.4.192.0.2.9': f'{L.IP_ADDRESS_PREFIJO}5.2.1.4.192.0.2.0.24',
+                    f'{L.IP_ADDRESS}.3.1.4.198.51.100.9': raro, f'{L.IP_ADDRESS}.5.1.4.198.51.100.9': raro,
+                    # índices que no son de una IPv4 (otra longitud, más cortos)
+                    f'{L.IP_ADDRESS}.4.1.9.1.2.3.4': raro, f'{L.IP_ADDRESS}.4.7': raro})
+                self.assertEqual(direcciones[0], L.DireccionPropia('192.0.2.9', 24, 3))
+                self.assertEqual([d.ip for d in direcciones], ['192.0.2.9', '198.51.100.9'])
+
+
 class LoDeCadaFabricante(SimpleTestCase):
     def test_la_memoria_de_un_fortigate(self):
         # en texto, la de verdad; negativa, en texto que no es un número o imposible (más de 1 PB), ninguna
