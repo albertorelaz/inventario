@@ -1,8 +1,9 @@
 """
 Los filtros Modelo y Sistema operativo / firmware de la lista de máquinas (en «Búsqueda avanzada», junto al
 Fabricante; también en la de cada categoría):
-- en sus desplegables, los modelos y los sistemas que tiene alguna máquina (y el elegido), el modelo con su fabricante
-  delante y el sistema con su versión; cada opción dice de qué fabricantes son sus máquinas (data-de: con un
+- en sus desplegables, los modelos y los sistemas que tiene alguna máquina (y el elegido; en la lista de una categoría,
+  alguna suya, y el Fabricante también), el modelo con su fabricante delante y el sistema con su versión (en orden por
+  ella, como la columna); cada opción dice de qué fabricantes son sus máquinas (data-de: con un
   Fabricante elegido, la página enseña solo los suyos); «Sin modelo» y «Sin sistema operativo» («Sin firmware» en las
   listas de red);
 - se combinan con el Fabricante, «Buscar», los demás filtros y lo que repinta htmx; cuentan en «Búsqueda avanzada»;
@@ -42,6 +43,11 @@ def opciones(r, campo):
     """{texto: atributos} de las opciones de un desplegable de los filtros."""
     html = str(r.context['filter'].form[campo])
     return {texto.strip(): atributos for atributos, texto in re.findall(r'<option([^>]*)>([^<]*)</option>', html)}
+
+
+def de(atributos):
+    """Los fabricantes (sus pk) de data-de, en los atributos de una opción."""
+    return {int(pk) for pk in re.search(r'data-de="([^"]*)"', atributos).group(1).split()}
 
 
 class ConFirewalls(PruebaWeb):
@@ -107,6 +113,63 @@ class Desplegables(ConFirewalls):
             self.assertIn('data-inv-depende-todas', select)
         # en las de red, el firmware
         self.assertEqual(list(opciones(self.abre(FIREWALL), 'sistema_operativo'))[:2], ['Todos', 'Sin firmware'])
+
+    def test_en_la_de_una_categoria_lo_de_sus_maquinas(self):
+        """En la de firewalls, solo los fabricantes, modelos y sistemas de sus firewalls (no los de los sobremesas ni
+        los del switch), cada sistema con los fabricantes de sus firewalls; el elegido de otra, también (un enlace)."""
+        d = self.d
+        # un sobremesa de Otra Marca con el firmware de los firewalls
+        Maquina.objects.create(nombre='pc-otro-os', categoria=CategoriaMaquina.objects.get(nombre='Sobremesa'),
+                               modelo=self.om10, sistema_operativo=self.os_viejo)
+        formulario = self.abre(FIREWALL).context['filter'].form
+        self.assertEqual(set(formulario.fields['fabricante'].queryset), {self.redes})
+        self.assertEqual(set(formulario.fields['modelo'].queryset), {self.fw200, self.fw400, self.fw900})
+        self.assertEqual(set(formulario.fields['sistema_operativo'].queryset), {self.os_nuevo, self.os_viejo})
+        self.assertEqual(de(opciones(self.abre(FIREWALL), 'sistema_operativo')['EjemploOS 7.2.8']), {self.redes.pk})
+        switch = f'{LISTA}?categoria_nombre=Switch'
+        formulario = self.abre(switch).context['filter'].form
+        self.assertEqual(set(formulario.fields['fabricante'].queryset), {self.otra})
+        self.assertEqual(set(formulario.fields['modelo'].queryset), {self.om10})
+        self.assertEqual(set(formulario.fields['sistema_operativo'].queryset), {self.os_otro})
+        # en la de todas (también con el filtro Categoría), todos; el sistema, con los fabricantes de todas
+        formulario = self.abre(f'{LISTA}?categoria={d.categorias["Firewall"].pk}').context['filter'].form
+        self.assertEqual(set(formulario.fields['modelo'].queryset), {self.fw200, self.fw400, self.fw900, self.om10,
+                                                                     d.modelo_pc})
+        self.assertIn(self.otra, set(formulario.fields['fabricante'].queryset))
+        self.assertEqual(de(opciones(self.abre(LISTA), 'sistema_operativo')['EjemploOS 7.2.8']),
+                         {self.redes.pk, self.otra.pk})
+        # el elegido de otra categoría (o de otro fabricante): sale elegido, vale y no hay ninguna
+        for filtro, objeto in (('modelo', self.om10), ('sistema_operativo', self.os_otro), ('fabricante', d.dell)):
+            with self.subTest(filtro=filtro):
+                r = self.abre(f'{FIREWALL}&{filtro}={objeto.pk}')
+                self.assertTrue(r.context['filter'].is_valid())
+                self.assertEqual(nombres(r), set())
+                self.assertRegex(r.content.decode(), rf'<option value="{objeto.pk}"[^>]*\bselected\b')
+
+    def test_el_firmware_en_orden_por_su_version(self):
+        """7.4.8 antes que 7.4.11 (y 7.10.1 detrás), en el desplegable y al ordenar la tabla por esa columna; las que no
+        tienen, al final (también al revés)."""
+        fw = self.d.categorias['Firewall']
+        for version in ('7.4.11', '7.10.1', '7.4.8', '7.2.10'):
+            Maquina.objects.create(nombre=f'fw-orden-{version}', categoria=fw, sistema_operativo=(
+                SistemaOperativo.objects.create(nombre=f'OrdenOS {version}', familia='firmware', version=version)))
+        Maquina.objects.create(nombre='fw-orden-sin', categoria=fw)
+        orden = ['7.2.10', '7.4.8', '7.4.11', '7.10.1']
+        r = self.abre(f'{FIREWALL}&q=fw-orden')
+        self.assertEqual([t for t in opciones(r, 'sistema_operativo') if t.startswith('OrdenOS')],
+                         [f'OrdenOS {v}' for v in orden])
+        self.guarda_columnas('sistema_operativo')
+        filas = csv_de(self.abre(f'{FIREWALL}&q=fw-orden&sort=sistema_operativo&exportar=csv'))
+        self.assertEqual([f[0] for f in filas[1:]], [*(f'fw-orden-{v}' for v in orden), 'fw-orden-sin'])
+        filas = csv_de(self.abre(f'{FIREWALL}&q=fw-orden&sort=-sistema_operativo&exportar=csv'))
+        self.assertEqual([f[0] for f in filas[1:]], [*(f'fw-orden-{v}' for v in reversed(orden)), 'fw-orden-sin'])
+        tabla = self.abre(f'{FIREWALL}&q=fw-orden&sort=-sistema_operativo').context['table']
+        self.assertEqual([fila.record.nombre for fila in tabla.paginated_rows],
+                         [*(f'fw-orden-{v}' for v in reversed(orden)), 'fw-orden-sin'])
+
+    def guarda_columnas(self, *marcadas):
+        self.client.post(GUARDAR, {'columnas_tabla': 'maquinas.maquina', 'columnas_volver': LISTA,
+                                   'filtros': 'categoria_nombre=Firewall', 'columna': list(marcadas)})
 
     def test_el_de_un_enlace_sin_maquinas(self):
         """El «Relacionado» de la ficha de un modelo o de un sistema sin máquinas (?modelo=…&estado=todas): vale,

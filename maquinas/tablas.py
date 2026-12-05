@@ -1,6 +1,6 @@
 import django_tables2 as tables
 from django.db.models import F
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, Collate
 from django.utils.functional import cached_property
 from django.utils.html import format_html
 
@@ -73,7 +73,7 @@ class MaquinaTabla(TablaBase):
     modelo = tables.Column(linkify=True, order_by=('modelo__fabricante__nombre', 'modelo__nombre'))
     num_serie = tables.Column(verbose_name='Nº de serie')
     num_inventario = tables.Column(verbose_name='Nº de inventario')
-    # el del catálogo con su versión: «FortiOS 7.4.11»
+    # el del catálogo con su versión: «FortiOS 7.4.11» (en orden por ella: order_sistema_operativo)
     sistema_operativo = tables.Column(verbose_name='Sistema operativo / firmware',
                                       order_by=('sistema_operativo__nombre',))
     # en GB, como en el formulario y el Excel (se guarda en MB)
@@ -182,6 +182,14 @@ class MaquinaTabla(TablaBase):
         nombre = Coalesce(*(f'{c}__nombre' for c in SEDE_CALCULADA))
         orden = nombre.desc(nulls_last=True) if descendente else nombre.asc(nulls_last=True)
         return queryset.order_by(orden, 'nombre'), True
+
+    def order_sistema_operativo(self, queryset, descendente):
+        """Por el nombre del sistema y su versión, con los números por su valor (FortiOS 7.4.8 antes que 7.4.11:
+        ORDEN_NATURAL, como su desplegable de los filtros); las que no tienen ninguno, al final."""
+        from conexiones.models import ORDEN_NATURAL
+        claves = (Collate(f'sistema_operativo__{c}', ORDEN_NATURAL) for c in ('nombre', 'version'))
+        orden = [c.desc(nulls_last=True) if descendente else c.asc(nulls_last=True) for c in claves]
+        return queryset.order_by(*orden, 'nombre'), True
 
     def render_sede_calculada(self, record):
         sede, origen = record.sede_y_origen()

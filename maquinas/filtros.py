@@ -5,7 +5,7 @@ from django import forms
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.http import QueryDict
 from django.db.models import CharField, Exists, F, Func, OuterRef, Q, Value
-from django.db.models.functions import Cast, Replace
+from django.db.models.functions import Cast, Collate, Replace
 
 from aplicaciones.models import Software
 from descubrimiento.models import PerfilAcceso
@@ -128,14 +128,15 @@ class MaquinaFiltro(FiltroBase):
     # de uso compartido: el grupo de personas (con su ruta; también el «Relacionado» de la ficha de un grupo)
     departamento = df.ModelChoiceFilter(label='Departamento', queryset=GrupoContactos.objects.all(),
                                         empty_label='Todos')
-    # el de su modelo (en el desplegable, los fabricantes que tienen algún modelo)
+    # el de su modelo (en el desplegable, los fabricantes que tienen algún modelo; en la lista de una categoría, los
+    # de sus máquinas: _modelos_y_sistemas)
     fabricante = df.ModelChoiceFilter(field_name='modelo__fabricante', label='Fabricante', empty_label='Todos',
                                       queryset=Fabricante.objects.filter(
                                           Exists(Modelo.objects.filter(fabricante=OuterRef('pk')))))
     # el modelo y el sistema operativo (o el firmware: «FortiOS 7.4.11»), del catálogo: en el desplegable, los que
-    # tiene alguna máquina y, con un Fabricante elegido, solo los de las suyas (_modelos_y_sistemas); «Sin modelo» y
-    # «Sin sistema operativo» (en las listas de red, «Sin firmware»: SIN_NINGUNO), las que no tienen. También el
-    # «Relacionado» de sus fichas
+    # tiene alguna máquina (en la lista de una categoría, alguna suya) y, con un Fabricante elegido, solo los de las
+    # suyas (_modelos_y_sistemas); «Sin modelo» y «Sin sistema operativo» (en las listas de red, «Sin firmware»:
+    # SIN_NINGUNO), las que no tienen. También el «Relacionado» de sus fichas
     modelo = df.ModelChoiceFilter(label='Modelo', empty_label='Todos', null_label='Sin modelo',
                                   queryset=Modelo.objects.all())
     sistema_operativo = df.ModelChoiceFilter(label='Sistema operativo / firmware', empty_label='Todos',
@@ -166,28 +167,40 @@ class MaquinaFiltro(FiltroBase):
         self._modelos_y_sistemas()
 
     def _modelos_y_sistemas(self):
-        """Los desplegables Modelo y Sistema operativo / firmware: los que tiene alguna máquina (también retirada,
+        """Los desplegables Fabricante, Modelo y Sistema operativo / firmware de la lista de una categoría (la del
+        menú), solo con lo de sus máquinas, y los dos últimos en todas: los que tiene alguna máquina (también retirada,
         como cuenta su «Relacionado») y el elegido, cada uno con los fabricantes de los modelos de sus máquinas
         (data-de): con un Fabricante elegido, la página enseña solo los suyos (SelectQueDepende). El modelo, con su
-        fabricante delante («Fortinet FortiGate 60F»); el sistema, con su versión («FortiOS 7.4.11»). Cada uno se lee
-        en una consulta al pintar el panel (no al repintar la tabla con htmx ni al exportar)."""
+        fabricante delante («Fortinet FortiGate 60F»); el sistema, con su versión («FortiOS 7.4.11») y en orden por
+        ella (7.4.8 antes que 7.4.11: ORDEN_NATURAL). Cada uno se lee en una consulta al pintar el panel (no al
+        repintar la tabla con htmx ni al exportar). La categoría de la lista no cambia sin volver a pintarlo (es la de
+        la opción del menú); con los filtros Categoría y Física o virtual, que repintan solo la tabla, sí: esos no los
+        acotan."""
+        from conexiones.models import ORDEN_NATURAL
+
         from .tablas import de_la_lista, texto_sistema
+        categoria, _ = de_la_lista(self.data)
+        suyas = Maquina.objects.filter(categoria=categoria) if categoria is not None else Maquina.objects.all()
+        if categoria is not None:
+            fabricante = self.filters['fabricante'].field
+            fabricante.queryset = Fabricante.objects.filter(Q(Exists(suyas.filter(modelo__fabricante=OuterRef('pk'))))
+                                                            | Q(pk=un_id(self.data.get('fabricante')) or 0))
         modelo = self.filters['modelo'].field
         modelo.widget = SelectQueDepende('fabricante', de=lambda m: [m.fabricante_id], todas=True)
         modelo.queryset = (Modelo.objects.select_related('fabricante')
-                           .filter(Q(Exists(Maquina.objects.filter(modelo=OuterRef('pk'))))
+                           .filter(Q(Exists(suyas.filter(modelo=OuterRef('pk'))))
                                    | Q(pk=un_id(self.data.get('modelo')) or 0)))
         sistema = self.filters['sistema_operativo'].field
         sistema.widget = SelectQueDepende('fabricante', de=lambda so: so.fabricantes or (), todas=True)
+        de_la_categoria = Q(maquinas__categoria=categoria) if categoria is not None else Q()
         sistema.queryset = (SistemaOperativo.objects
-                            .filter(Q(Exists(Maquina.objects.filter(sistema_operativo=OuterRef('pk'))))
+                            .filter(Q(Exists(suyas.filter(sistema_operativo=OuterRef('pk'))))
                                     | Q(pk=un_id(self.data.get('sistema_operativo')) or 0))
                             .annotate(fabricantes=ArrayAgg('maquinas__modelo__fabricante', distinct=True,
-                                                           filter=Q(maquinas__modelo__isnull=False)))
-                            .order_by('nombre', 'version'))
+                                                           filter=Q(maquinas__modelo__isnull=False) & de_la_categoria))
+                            .order_by(Collate('nombre', ORDEN_NATURAL), Collate('version', ORDEN_NATURAL), 'pk'))
         sistema.label_from_instance = texto_sistema
         # en la de una categoría de red, su firmware
-        categoria, _ = de_la_lista(self.data)
         if categoria is not None and categoria.tipo == TipoCategoria.RED:
             sistema.null_label = 'Sin firmware'
 

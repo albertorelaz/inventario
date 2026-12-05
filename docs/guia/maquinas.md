@@ -109,11 +109,13 @@ Sus filtros:
 - **Tipo** (el de su categoría), **Física o virtual**, **Estado** (vacío: sin las retiradas; «Todas»: también ellas)
   y **Categoría**.
 - **Fabricante** (el de su modelo: en el desplegable, los fabricantes que tienen algún modelo), **Modelo** y
-  **Sistema operativo / firmware** (con su versión: «FortiOS 7.4.11»). En estos dos salen los que tiene alguna
-  máquina, el modelo con su fabricante delante, y con un Fabricante elegido, solo los de sus máquinas: al cambiar de
-  fabricante, el modelo o el sistema elegido que no es suyo se quita. **Sin modelo** y **Sin sistema operativo** (en
-  las listas de Comunicaciones y seguridad, **Sin firmware**) dan las que no lo tienen: con un Fabricante, las suyas a
-  las que les falta el firmware.
+  **Sistema operativo / firmware** (con su versión: «FortiOS 7.4.11»; en orden por ella, la 7.4.8 antes que la
+  7.4.11, como al ordenar la lista por esa columna). En estos dos salen los que tiene alguna máquina, el modelo con su
+  fabricante delante, y con un Fabricante elegido, solo los de sus máquinas: al cambiar de fabricante, el modelo o el
+  sistema elegido que no es suyo se quita. En la lista de una categoría, los tres solo con lo de sus máquinas (en la de
+  firewalls, los fabricantes, los modelos y el firmware de los firewalls). **Sin modelo** y **Sin sistema operativo**
+  (en las listas de Comunicaciones y seguridad, **Sin firmware**) dan las que no lo tienen: con un Fabricante, las
+  suyas a las que les falta el firmware.
 - **Sede**: la suya o, si está vacía, la de su ubicación o la de su anfitrión (ver [Virtuales, clústeres y
   sede](#virtuales-clústeres-y-sede)). **Sede del usuario**: donde trabaja su responsable, aunque la máquina esté en
   otra.
