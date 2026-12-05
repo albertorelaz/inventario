@@ -137,7 +137,10 @@ class MaquinaTabla(TablaBase):
     @classmethod
     def no_aplican(cls, datos):
         """Las columnas que tienen sentido para físicas o virtuales; la fecha de baja, solo cuando salen las retiradas
-        (el filtro Estado en Retirada o en Todas)."""
+        (el filtro Estado en Retirada o en Todas). En la lista de una categoría (la del menú), las de los campos
+        personalizados de las demás categorías (las máquinas de la lista no los llevan, como los de los demás tipos en
+        la de un tipo de periférico): los generales y los suyos, sí."""
+        from nucleo.peticion import campos_personalizados
         tipo, fuera = datos.get('tipo'), []
         if tipo in TipoMaquina.values:
             fuera.append('tipo')
@@ -147,6 +150,10 @@ class MaquinaTabla(TablaBase):
             fuera += ['ubicacion', *DE_EQUIPO_FISICO]
         if datos.get('estado') not in (EstadoMaquina.RETIRADA, 'todas'):
             fuera.append('fecha_baja')
+        categoria = categoria_de_la_lista(datos)
+        if categoria is not None:
+            fuera += [c.nombre_campo for c in campos_personalizados(Maquina._meta.label)
+                      if c.en_lista and c.categoria_id and c.categoria_id != categoria.pk]
         return fuera
 
     def columnas_por_defecto(self, datos, disponibles):

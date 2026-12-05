@@ -56,8 +56,8 @@ En las máquinas, además de las de siempre, se pueden elegir **Nº de serie**, 
 si tiene más: todas al dejar el ratón encima), **Memoria**, **Disco**, **Visto por última vez**, **Perfil de acceso**
 (su nombre), **Proveedor**, **Fecha de compra**, **Criticidad**, **Descripción**, **Origen del alta** y los campos
 personalizados marcados «Columna en la lista». Las que no tienen sentido en una lista no se ofrecen (el anfitrión en
-los equipos físicos, el modelo o la garantía en las virtuales, la fecha de baja si no salen las retiradas). Por
-defecto:
+los equipos físicos, el modelo o la garantía en las virtuales, la fecha de baja si no salen las retiradas, los campos
+personalizados de otra categoría en la de una categoría). Por defecto:
 
 - todas las máquinas: las de siempre y la MAC;
 - equipos físicos: también el modelo y el sistema operativo; máquinas virtuales: también el usuario admin y el
@@ -65,10 +65,10 @@ defecto:
 - las categorías de **Comunicaciones y seguridad** (switches, routers, firewalls, wifi...): el inventario de
   firmware. El nombre, la IP principal, la MAC, el **fabricante**, el **modelo** (sin repetir el fabricante:
   «FortiGate 60F»), el **nº de serie**, el **firmware** con su versión exacta («FortiOS 7.4.11»), la **ubicación** y
-  **Visto por última vez**, en ese orden (y detrás, los campos personalizados marcados «Columna en la lista»). Sin
-  lo que no suele tener un equipo de red (responsable, departamento, clúster, anfitrión, CPU, memoria), la sede (va
-  delante de su ubicación), la categoría (es la de la lista), el estado (sin filtros no salen los retirados) ni la
-  garantía: el estado y la garantía se marcan en Columnas si hacen falta.
+  **Visto por última vez**, en ese orden (y detrás, los campos personalizados marcados «Columna en la lista»: los
+  generales y los de esa categoría). Sin lo que no suele tener un equipo de red (responsable, departamento, clúster,
+  anfitrión, CPU, memoria), la sede (va delante de su ubicación), la categoría (es la de la lista), el estado (sin
+  filtros no salen los retirados) ni la garantía: el estado y la garantía se marcan en Columnas si hacen falta.
   Así, **Exportar → Lo que ves** en la lista de firewalls (o de switches...) es el inventario de firmware en un clic
   (ver [Exportar](importar-y-exportar.md#exportar)).
 

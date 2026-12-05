@@ -465,6 +465,34 @@ class InventarioDeFirmware(PruebaWeb):
         self.client.post(GUARDAR, {'columnas_tabla': 'maquinas.maquina', 'columnas_volver': LISTA,
                                    'filtros': 'categoria_nombre=Firewall', 'columna': list(marcadas)})
 
+    def test_sin_los_campos_de_otras_categorias(self):
+        """Los campos personalizados con «Columna en la lista» de otra categoría (uno de los sobremesas) no salen en
+        la de firewalls, ni en «Lo que ves», ni se ofrecen en «Columnas»: los generales y los suyos, sí (detrás)."""
+        from nucleo.models import CampoPersonalizado
+        campos = {nombre: CampoPersonalizado.objects.create(
+            tabla='maquinas.Maquina', nombre=nombre, en_lista=True,
+            categoria=CategoriaMaquina.objects.get(nombre=categoria) if categoria else None).nombre_campo
+            for nombre, categoria in (('Puesto (prueba)', 'Sobremesa'), ('Rack (prueba)', None),
+                                      ('Consola (prueba)', 'Firewall'))}
+        sobremesa, rack, consola = campos.values()
+        r = self.abre(FIREWALL)
+        self.assertEqual(columnas(r), [*self.COLUMNAS, rack, consola])
+        self.assertNotIn(sobremesa, r.context['table'].disponibles)
+        self.assertNotContains(r, 'Puesto (prueba)')
+        self.assertEqual(csv_de(self.abre(f'{FIREWALL}&exportar=csv'))[0],
+                         [*self.CABECERAS, 'Rack (prueba)', 'Consola (prueba)'])
+        # en la de sobremesas, el suyo y el general; en la de un switch, solo el general
+        url = f'{LISTA}?{urlencode({"categoria_nombre": "Sobremesa"})}'
+        self.assertEqual([c for c in columnas(self.abre(url)) if c.startswith('extra_')], [sobremesa, rack])
+        url = f'{LISTA}?{urlencode({"categoria_nombre": "switch"})}'
+        self.assertEqual(columnas(self.abre(url)), [*self.COLUMNAS, rack])
+        # en la de todas las máquinas (también con el filtro Categoría o Tipo), todos
+        for url in (LISTA, f'{LISTA}?categoria={CategoriaMaquina.objects.get(nombre="Firewall").pk}',
+                    f'{LISTA}?tipo_categoria=red'):
+            with self.subTest(url=url):
+                self.assertEqual([c for c in columnas(self.abre(url)) if c.startswith('extra_')],
+                                 [sobremesa, rack, consola])
+
 
 class Usuarios(PruebaWeb):
     def test_lo_de_una_cuenta_se_va_con_ella(self):

@@ -33,7 +33,8 @@ categoría de máquina o de un tipo de periférico enlaza con la lista de los su
   propio formulario, guárdala y vuelve a Editar para rellenarlos. Los de un tipo de periférico, igual, en los
   periféricos de ese tipo (desde su opción del menú «Periféricos», ya salen).
 - **En la ficha**, con los demás datos.
-- **En la lista**, si tiene marcado «Columna en la lista».
+- **En la lista**, si tiene marcado «Columna en la lista». Los de una categoría o un tipo de periférico, en la lista
+  de todas las máquinas (o de todos los periféricos) y en la suya, no en la de otra categoría u otro tipo.
 - **En los filtros**, si tiene marcado «Se puede filtrar».
 - **En las plantillas de importación**, como una columna más al final, con su lista desplegable si es de tipo lista o
   Sí/no. Si se llama igual que otra columna de la plantilla, la suya lleva «(personalizado)» detrás.
