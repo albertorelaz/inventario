@@ -7,13 +7,13 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from nucleo.peticion import tipos_de_periferico
 from nucleo.templatetags.inventario import campo
 from nucleo.vistas import Ficha, Lista
 
 from .filtros import PerifericoFiltro
 from .formularios import PerifericoFormulario
 from .models import Periferico, TipoPeriferico
+from .tablas import tipo_de_la_lista
 
 
 def del_tipo(texto):
@@ -56,8 +56,7 @@ class PerifericoLista(Lista):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        tipo = self.request.GET.get('tipo', '')
-        suyo = next((t for t in tipos_de_periferico() if str(t.pk) == tipo), None) if tipo.isdigit() else None
+        suyo = tipo_de_la_lista(self.request.GET)
         if suyo is not None:
             ctx['titulo'] = suyo.plural()
         ctx['puede_verificar'] = self.request.user.has_perm('perifericos.change_periferico')

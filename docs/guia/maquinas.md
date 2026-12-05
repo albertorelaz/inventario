@@ -43,9 +43,9 @@ lado dentro de su tarjeta. Lo mismo en todas las listas y en las de las pestaña
 **Columnas** abre un panel con una casilla por cada columna de la lista, en su orden: se marca o se desmarca y la
 tabla cambia en el momento, sin perder la búsqueda, los filtros, el orden ni la página. La que lleva a su ficha (el
 nombre, con su enlace; en las listas sin nombre, «Ver») sale siempre. **Restablecer** vuelve a las de la lista. Lo
-elegido se guarda en el servidor para tu cuenta y para esa lista (en las máquinas, cada opción del menú es una lista:
-cada categoría, los equipos físicos, las virtuales y todas): lo ves igual en otro navegador y no cambia lo que ven los
-demás. La pestaña de una ficha con la lista de otra
+elegido se guarda en el servidor para tu cuenta y para esa lista (en las máquinas y en los periféricos, cada opción
+del menú es una lista: cada categoría, los equipos físicos, las virtuales y todas las máquinas; cada tipo de
+periférico y todos los periféricos): lo ves igual en otro navegador y no cambia lo que ven los demás. La pestaña de una ficha con la lista de otra
 tabla (las IPs de una máquina o de un segmento) usa lo elegido en esa lista. Lo mismo en todas las listas.
 
 La tabla solo pinta y lee lo que se ve: con pocas columnas, la página pide menos a la base de datos.
@@ -76,7 +76,8 @@ en Columnas dice qué columnas se ven, no en qué orden: salen siempre en el de 
 cuentas, y en ese orden van también en «Lo que ves» al exportar.
 
 En los periféricos se pueden elegir también el modelo, su fabricante, el nº de inventario, el proveedor y la fecha de
-compra; en las IPs, la MAC vista sale por defecto.
+compra, y cada tipo tiene lo suyo: en los monitores puedes ver el modelo y en las cámaras no, y elegir el tipo en
+los filtros es ir a su lista (con sus columnas). En las IPs, la MAC vista sale por defecto.
 
 «Buscar» mira el nombre, la descripción, los números de serie y de inventario, los IMEI, el usuario admin, el sistema
 operativo (y su versión), el responsable, el modelo (y su part number), el fabricante del modelo, la categoría, el

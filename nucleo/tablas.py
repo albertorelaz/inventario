@@ -109,7 +109,8 @@ class TablaBase(tables.Table):
     @classmethod
     def lista(cls, datos):
         """La lista cuyas columnas se guardan juntas (PreferenciaLista.lista): la de su tabla (maquinas.maquina). Una
-        tabla cuya lista cambia con la opción del menú (las categorías de máquina) dice cuál."""
+        tabla cuya lista cambia con la opción del menú (las categorías de máquina, los tipos de periférico) dice
+        cuál."""
         return cls._meta.model._meta.label_lower
 
     @classmethod

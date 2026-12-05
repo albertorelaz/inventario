@@ -1,0 +1,132 @@
+"""
+«Columnas» en los periféricos (nucleo/columnas.py, PerifericoTabla.lista): cada tipo del catálogo (su opción del menú,
+?tipo=N) es una lista con lo suyo, como cada categoría de máquina; la de todos los periféricos, otra. Solo con un tipo
+que existe: un ?tipo= inventado es la de todos (no se guardan listas inventadas). Todo inventado.
+"""
+import io
+
+from django.test import Client
+from django.urls import reverse
+
+from nucleo.models import PreferenciaLista
+from nucleo.pruebas import ConsultasFijas, PruebaWeb
+
+from .models import Periferico, TipoPeriferico
+
+GUARDAR = reverse('nucleo:columnas')
+LISTA = reverse('perifericos:periferico_lista')
+TODOS = 'perifericos.periferico'
+
+
+def columnas(r):
+    return [c.name for c in r.context['table'].columns]
+
+
+class CadaTipo(PruebaWeb):
+    def setUp(self):
+        super().setUp()
+        self.monitores = f'{LISTA}?tipo={self.d.tipo_monitor.pk}'
+        self.camaras = f'{LISTA}?tipo={self.d.tipo_camara.pk}'
+
+    def guarda(self, filtros, *marcadas, cabeceras=None, **extra):
+        datos = {'columnas_tabla': TODOS, 'columnas_volver': LISTA, 'filtros': filtros, 'columna': list(marcadas),
+                 **extra}
+        return self.client.post(GUARDAR, datos, **(cabeceras or {}))
+
+    def test_cada_tipo_lo_suyo(self):
+        monitor = self.d.tipo_monitor
+        r = self.guarda(f'tipo={monitor.pk}&q=mon', 'modelo', 'num_serie')
+        self.assertRedirects(r, f'{self.monitores}&q=mon', fetch_redirect_response=False)
+        self.assertEqual(PreferenciaLista.objects.get().lista, f'perifericos.periferico:tipo:{monitor.pk}')
+        self.assertEqual(columnas(self.abre(self.monitores)), ['periferico', 'modelo', 'num_serie'])
+        # con otros filtros, el orden y la página, la misma lista
+        self.assertEqual(columnas(self.abre(f'{self.monitores}&estado=en_uso&sort=-num_serie&page=1')),
+                         ['periferico', 'modelo', 'num_serie'])
+        # las cámaras y todos los periféricos, como estaban
+        por_defecto = columnas(self.abre(LISTA))
+        self.assertIn('responsable', por_defecto)
+        self.assertNotIn('modelo', por_defecto)
+        self.assertIn('responsable', columnas(self.abre(self.camaras)))
+        # cada una con lo suyo, sin tocar las demás
+        self.guarda(f'tipo={self.d.tipo_camara.pk}', 'estado')
+        self.guarda('', 'fabricante')
+        self.assertEqual(columnas(self.abre(self.camaras)), ['periferico', 'estado'])
+        self.assertEqual(columnas(self.abre(LISTA)), ['periferico', 'fabricante'])
+        self.assertEqual(columnas(self.abre(self.monitores)), ['periferico', 'modelo', 'num_serie'])
+        self.assertEqual(PreferenciaLista.objects.count(), 3)
+        # «Restablecer» en los monitores: las de su lista otra vez; las demás se quedan
+        self.guarda(f'tipo={monitor.pk}', columnas_restablecer='1')
+        self.assertIn('responsable', columnas(self.abre(self.monitores)))
+        self.assertEqual(sorted(PreferenciaLista.objects.values_list('lista', flat=True)),
+                         [TODOS, f'perifericos.periferico:tipo:{self.d.tipo_camara.pk}'])
+        # y cada cuenta, lo suyo
+        otra = self.usuario_con_grupo('Solo lectura')
+        self.client.force_login(otra)
+        self.assertIn('responsable', columnas(self.abre(self.camaras)))
+
+    def test_solo_tipos_que_existen(self):
+        """Un tipo que no existe (o no es un número) no es otra lista: lo elegido va a la de todos."""
+        self.guarda(f'tipo={self.d.tipo_monitor.pk}', 'num_serie')
+        for inventado in ('987654321', 'monitor', '-1', ' ', '1e3', '٣'):
+            with self.subTest(tipo=inventado):
+                self.guarda(f'tipo={inventado}', 'estado')
+        self.assertEqual(sorted(PreferenciaLista.objects.values_list('lista', flat=True)),
+                         [TODOS, f'perifericos.periferico:tipo:{self.d.tipo_monitor.pk}'])
+        self.assertEqual(columnas(self.abre(f'{LISTA}?tipo=987654321')), ['periferico', 'estado'])
+        # un tipo nuevo del catálogo empieza con las de la lista
+        nuevo = TipoPeriferico.objects.create(nombre='Lector de tarjetas', orden=99)
+        self.assertIn('responsable', columnas(self.abre(f'{LISTA}?tipo={nuevo.pk}')))
+        self.guarda(f'tipo={nuevo.pk}', 'estado')
+        self.assertTrue(PreferenciaLista.objects.filter(lista=f'perifericos.periferico:tipo:{nuevo.pk}').exists())
+
+    def test_con_htmx(self):
+        monitor = self.d.tipo_monitor
+        # al marcar una casilla: la lista es la de la dirección de la página (la de ahora, con su tipo)
+        r = self.guarda('', 'num_serie', cabeceras={'HTTP_HX_REQUEST': 'true',
+                                                    'HTTP_HX_CURRENT_URL': f'http://testserver{self.monitores}&q=x'})
+        self.assertRedirects(r, f'{self.monitores}&q=x', fetch_redirect_response=False)
+        self.assertEqual(PreferenciaLista.objects.get().lista, f'perifericos.periferico:tipo:{monitor.pk}')
+        # al elegir el tipo en los filtros (htmx repinta la tabla): las columnas y las casillas de ese tipo
+        r = self.abre(self.monitores, HTTP_HX_REQUEST='true')
+        self.assertTemplateUsed(r, 'nucleo/inc/tabla.html')
+        self.assertEqual(columnas(r), ['periferico', 'num_serie'])
+        self.assertContains(r, 'id="inv-columnas-opciones" hx-swap-oob="innerHTML"')
+        self.assertTrue(r.context['columnas']['elegidas'])
+        r = self.abre(self.camaras, HTTP_HX_REQUEST='true')
+        self.assertIn('responsable', columnas(r))
+        self.assertFalse(r.context['columnas']['elegidas'])
+        self.assertEqual(r.context['columnas']['filtros'], f'tipo={self.d.tipo_camara.pk}')
+
+    def test_lo_que_ves_y_las_pestanas(self):
+        from openpyxl import load_workbook
+        self.guarda(f'tipo={self.d.tipo_monitor.pk}', 'num_serie', 'modelo')
+        hoja = load_workbook(io.BytesIO(self.abre(f'{self.monitores}&exportar=xlsx').content)).active
+        self.assertEqual([c.value for c in hoja[1]], ['Periférico', 'Modelo', 'Nº de serie'])
+        self.assertEqual(hoja.max_row, 1 + Periferico.objects.filter(tipo=self.d.tipo_monitor).count())
+        # la de todos no cambia
+        hoja = load_workbook(io.BytesIO(self.abre(f'{LISTA}?exportar=xlsx').content)).active
+        self.assertIn('Responsable', [c.value for c in hoja[1]])
+
+    def test_sin_entrar_nada(self):
+        r = Client().post(GUARDAR, {'columnas_tabla': TODOS, 'filtros': f'tipo={self.d.tipo_monitor.pk}',
+                                    'columna': ['estado']})
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(PreferenciaLista.objects.exists())
+
+
+class ConsultasPorTipo(ConsultasFijas):
+    """Con lo elegido en la lista de un tipo, las mismas consultas con N filas que con 3N (el tipo de la lista sale de
+    los tipos de la petición, que ya lee el menú)."""
+    def crea(self, desde, cuantas):
+        d = self.d
+        for i in range(desde, desde + cuantas):
+            Periferico.objects.create(tipo=(d.tipo_monitor, d.tipo_camara)[i % 2], modelo=d.modelo_monitor,
+                                      num_serie=f'S-{i}', responsable=d.lucia)
+
+    def test_listas(self):
+        for tipo in (self.d.tipo_monitor, self.d.tipo_camara):
+            PreferenciaLista.objects.create(usuario=self.admin, lista=f'perifericos.periferico:tipo:{tipo.pk}',
+                                            columnas={'periferico': True, 'modelo': True, 'fabricante': True,
+                                                      'responsable': False})
+        self.no_crecen([f'{LISTA}?tipo={self.d.tipo_monitor.pk}', f'{LISTA}?tipo={self.d.tipo_camara.pk}&sort=modelo',
+                        f'{LISTA}?tipo={self.d.tipo_monitor.pk}&exportar=csv'], self.crea)

@@ -54,6 +54,13 @@ class PerifericoTabla(TablaBase):
                   'fin_garantia')
 
     @classmethod
+    def lista(cls, datos):
+        """Cada tipo, su lista (la de su opción del menú, ?tipo=N; solo un tipo que existe: no se guardan listas
+        inventadas), y la de todos los periféricos (sin tipo, o uno que no existe)."""
+        tipo = tipo_de_la_lista(datos)
+        return f'perifericos.periferico:tipo:{tipo.pk}' if tipo is not None else 'perifericos.periferico'
+
+    @classmethod
     def no_aplican(cls, datos):
         """Con un tipo elegido, las columnas de los campos personalizados de los demás tipos."""
         from nucleo.peticion import campos_personalizados
@@ -98,3 +105,11 @@ class PerifericoTabla(TablaBase):
     def value_fin_garantia(self, value):
         """Al exportar lo que se ve, la fecha (sin «vencida»)."""
         return value
+
+
+def tipo_de_la_lista(datos):
+    """El tipo de la lista (?tipo=, el pk de uno del catálogo: el de la opción del menú o el del filtro Tipo), o None:
+    de los tipos de la petición, sin consultas."""
+    from nucleo.peticion import tipos_de_periferico
+    tipo = str((datos or {}).get('tipo') or '').strip()
+    return next((t for t in tipos_de_periferico() if str(t.pk) == tipo), None) if tipo.isdigit() else None

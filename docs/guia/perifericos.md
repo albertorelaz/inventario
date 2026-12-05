@@ -71,7 +71,9 @@ Detrás, los campos personalizados de Periféricos y los de su tipo.
 Columnas: el periférico (con el icono de su tipo), su estado, el responsable, el departamento, la máquina a la que está
 conectado, el nº de serie, la ubicación (con su sede delante), la última verificación (marcada si no se ha verificado
 nunca o hace más de un año) y el fin de la garantía. Con un tipo elegido (una opción del menú), las columnas de los
-campos personalizados de los demás tipos no salen (las Pulgadas, en la lista de cámaras).
+campos personalizados de los demás tipos no salen (las Pulgadas, en la lista de cámaras). Lo que elijas en
+[Columnas](maquinas.md#las-columnas) vale para la lista de ese tipo: cada tipo (y la de todos los periféricos) tiene
+lo suyo.
 
 | Filtro | Qué enseña |
 |---|---|

@@ -2,8 +2,8 @@
 «Columnas» en cada lista (nucleo/inc/lista_tarjeta.html): qué columnas de su tabla se ven, por cuenta y por lista.
 
 - Cada tabla (nucleo.tablas.TablaBase) dice qué columnas ofrece en la lista que se ve y cuáles salen por defecto; la
-  primera (el nombre, con su enlace) sale siempre. Una lista es su tabla y, en las máquinas, la opción del menú (su
-  categoría, o físicas o virtuales): TablaBase.lista().
+  primera (el nombre, con su enlace) sale siempre. Una lista es su tabla y, en las máquinas y los periféricos, la
+  opción del menú (su categoría, o físicas o virtuales; su tipo): TablaBase.lista().
 - Lo elegido se guarda en el servidor (PreferenciaLista): de cada columna ofrecida, si se ve o no; la que llegue
   después (un campo personalizado nuevo) sale como diga su lista. «Restablecer» lo borra. Cada cuenta ve y cambia
   solo lo suyo: la página lo lee y lo guarda siempre de la cuenta que ha entrado.
