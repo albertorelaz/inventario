@@ -33,7 +33,10 @@ aplica.datos_de_la_maquina, para enlazar la máquina con lo dado de alta en vez 
   se reconoce («10.2.4-h3.1»: fabricantes.version_sin_reconocer), como antes: uno por rama («FortiOS 7.4», con su
   versión «7.4»), nunca el de otra versión.
 - El modelo, con el fabricante que casa con lo leído o, si no casa ninguno, el dado de alta (el fabricante solo se da
-  de alta para el modelo o el sistema operativo que lo necesita, nunca suelto).
+  de alta para el modelo o el sistema operativo que lo necesita, nunca suelto). Antes, aplica.modelo_de lo busca
+  también entre los modelos de todos los fabricantes, por su nombre o su part number enteros (el J9775A de un
+  ArubaOS-Switch, que dice «HP», es el modelo de «Hewlett Packard Enterprise» que lo lleva): si es uno, ese; si son
+  varios, no se sabe cuál es: no se da de alta otro, y se dice (dudas_de_fabricantes).
 - Cada alta sale en su historial firmada como la lectura («SNMP» o «API»), con el motivo «Creado por la lectura de
   «fw-sede»». Si otro lo ha dado de alta a la vez (la restricción única), se usa ese.
 - Lo dado de alta (o el que había dado de alta otro a la vez) entra en los catálogos de la ronda (aplica.Catalogos):
@@ -111,13 +114,15 @@ class Altas:
     han dado de alta: ('fabricante', <Fabricante Fortinet>, ''), ('sistema operativo', <SistemaOperativo FortiOS
     7.4.11>, 'con el fin de soporte de «FortiOS 7.4», 31/03/2028')...; dudas = {nombre leído: [los fabricantes del
     catálogo a los que se parece]} y dudas_de_modelo = {nombre leído: [los modelos de su fabricante que llevan su
-    código]}, lo que no se da de alta por eso."""
+    código]} y dudas_de_fabricantes = {nombre leído: [los modelos de varios fabricantes con ese nombre o part
+    number]}, lo que no se da de alta por eso."""
 
     def __init__(self, maquina, origen, catalogos):
         self.maquina, self.origen, self.catalogos = maquina, origen, catalogos
         self.creados = []
         self.dudas = {}
         self.dudas_de_modelo = {}
+        self.dudas_de_fabricantes = {}
 
     def texto(self, simulado=False):
         """'Nuevo en los catálogos: el fabricante «Fortinet» y el sistema operativo «FortiOS 7.4».', con lo que no se
@@ -136,6 +141,10 @@ class Altas:
             frases.append(f'No se {"daría" if simulado else "da"} de alta el modelo «{nombre}» ni cambia el de la '
                           f'máquina: su código está en {_y([f"«{m}»" for m in parecidos])}; pon «{nombre}» de part '
                           f'number del que es.')
+        for nombre, parecidos in self.dudas_de_fabricantes.items():
+            frases.append(f'No se {"daría" if simulado else "da"} de alta el modelo «{nombre}» ni cambia el de la '
+                          f'máquina: es el nombre o el part number de {_y([f"«{m}»" for m in parecidos])}, de '
+                          f'fabricantes distintos; déjalo solo en el que es.')
         return ' '.join(frases)
 
     def duda_de_modelo(self, sistema, parecidos):
@@ -143,6 +152,12 @@ class Altas:
         es, y no se da de alta otro."""
         nombre = F.modelo_nuevo(sistema) or _limpio(sistema.modelo)
         self.dudas_de_modelo[nombre] = parecidos
+
+    def duda_de_fabricantes(self, sistema, parecidos):
+        """El nombre o el part number leído es el de modelos de varios fabricantes (aplica.Catalogos.de_cualquiera), y
+        ninguno es el del fabricante leído: no se sabe cuál es, y no se da de alta otro."""
+        nombre = F.modelo_nuevo(sistema) or _limpio(sistema.modelo)
+        self.dudas_de_fabricantes[nombre] = parecidos
 
     def _crea(self, que, modelo, busca, nota='', **datos):
         """(el objeto, nuevo): el dado de alta, firmado como la lectura; si otro lo ha dado de alta a la vez, el que
@@ -156,11 +171,11 @@ class Altas:
         self.creados.append((que, objeto, nota))
         return objeto, True
 
-    def busca_fabricante(self, nombre):
+    def busca_fabricante(self, nombre, apunta=True):
         """El Fabricante del catálogo que es ese nombre, sin dar de alta nada: el que casa con él como siempre
         (maquinas.catalogo: igual, o el más largo por el que empieza) o, si no, el único que se le parece
         (Fabricantes.parecidos: «Cisco Systems» para «Cisco», «Forti net» para «Fortinet»). None si no hay ninguno o
-        si se parece a varios (entonces lo apunta en dudas: no se sabe cuál es)."""
+        si se parece a varios (entonces, con apunta, lo apunta en dudas: no se sabe cuál es)."""
         nombre = _limpio(nombre)
         if not nombre:
             return None
@@ -170,7 +185,8 @@ class Altas:
             return encontrado
         parecidos = catalogo.parecidos(nombre)
         if len(parecidos) > 1:
-            self.dudas[nombre] = parecidos
+            if apunta:
+                self.dudas[nombre] = parecidos
             return None
         return parecidos[0] if parecidos else None
 
@@ -279,5 +295,5 @@ class Altas:
         modelo, _ = self._crea('modelo', Modelo, {'fabricante': fabricante, 'nombre__iexact': nombre},
                                fabricante=fabricante, nombre=nombre)
         if modelo is not None:
-            modelos[_clave_modelo(nombre)] = modelo
+            self.catalogos.anade_modelo(fabricante, modelo)
         return modelo

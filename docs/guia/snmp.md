@@ -296,7 +296,7 @@ que es: si no, no cambia lo que hay.
 | Dato | De dónde sale | Cuándo se pone |
 |---|---|---|
 | Sistema operativo | En los Fortinet y Palo Alto, su sistema y su versión exacta («FortiOS 7.4.11», «PAN-OS 10.2.4-h3»). En los demás, la descripción del equipo (sysDescr) o, si con ella no casa, su versión (ENTITY-MIB o la del fabricante), sola, detrás del fabricante o, en los switches de Juniper, HPE Aruba y Extreme, detrás de su sistema («Junos 18.4R4») | En los Fortinet y Palo Alto, el de esa versión, escrita como sea («FortiOS v7.4.11»), por su nombre o sus «Textos que lo identifican»; si no está, dado de alta (abajo). En los demás, si casa con uno del catálogo por su nombre o sus «Textos que lo identifican», como en el descubrimiento; si no, no cambia: de ellos no se da de alta ninguno (abajo) |
-| Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F); si no, en los Fortinet y Palo Alto, el único de ese fabricante que lleva su código como palabra entera («61F», «FortiGate 61F (FG-61F)», «Palo Alto PA-3220»); si no, dado de alta (abajo) |
+| Modelo | El fabricante (ENTITY-MIB o el número de empresa) y el modelo del chasis (ENTITY-MIB o, si no lo da, el del fabricante: [Los Fortinet y otros fabricantes](#los-fortinet-y-otros-fabricantes)) | Si el fabricante casa con uno del catálogo (por sus «Textos que lo identifican») y ese fabricante tiene un modelo con ese nombre o ese part number, sin mirar mayúsculas, signos ni espacios (en los Fortinet, con cualquiera de sus nombres: FortiGate 200F, FG-200F, FGT_200F); si no, en los Fortinet y Palo Alto, el único de ese fabricante que lleva su código como palabra entera («61F», «FortiGate 61F (FG-61F)», «Palo Alto PA-3220»); si no, el único modelo del catálogo, de cualquier fabricante, con ese nombre o ese part number (abajo); si no, dado de alta (abajo) |
 | Nº de serie | El del chasis (ENTITY-MIB) o, si no lo da, el de la MIB del fabricante (Fortinet, Palo Alto, [switches](switches.md#lo-que-lee-de-cada-uno)) | Si sirve: no los de relleno («To be filled by O.E.M.», «0000000») ni los de menos de 4 letras o cifras |
 | Memoria | hrMemorySize (HOST-RESOURCES-MIB) o, si no la da, la de la MIB del fabricante, en MB | Solo en las que no son equipos de red (los servidores) |
 
@@ -365,6 +365,14 @@ queda enlazada, en vez de quedarse vacía:
   varios («61F» y «FGT 61F (sede)»), no se sabe cuál es: la máquina se queda con el suyo, no se da de alta otro y la
   orden lo dice («No se da de alta el modelo «FortiGate 61F» ni cambia el de la máquina: su código está en …»); pon el
   nombre leído de part number del que es. De los demás fabricantes, solo el nombre o el part number enteros.
+
+  Si el fabricante leído no lo tiene, o no se sabe cuál es, antes de darlo de alta se busca entre los modelos de
+  **todos los fabricantes**, por su nombre o su part number enteros: si lo lleva uno, ese. Así un ArubaOS-Switch, que
+  dice «HP» (su número de empresa, que en un catálogo con «HP Inc.» es ese), va con el «Aruba 2530-48G» de «Hewlett
+  Packard Enterprise» que tiene `J9775A` de part number, y no se da de alta «HP Inc. J9775A». Si lo llevan varios, no
+  se sabe cuál es: la máquina se queda con el suyo, no se da de alta otro y la orden lo dice («No se da de alta el
+  modelo «J9775A» ni cambia el de la máquina: es el nombre o el part number de …, de fabricantes distintos»); déjalo
+  solo en el que es.
 - **El fabricante**, solo para el modelo o el sistema operativo que lo necesita: el de Fortinet o Palo Alto
   («Fortinet», «Palo Alto Networks»), o el que dice el equipo (ENTITY-MIB o su número de empresa), si no es de relleno,
   un número, una IP, solo una forma jurídica («Inc.»), el nombre del equipo o el del agente SNMP (Net-SNMP). Antes de
@@ -391,7 +399,8 @@ alta en los catálogos: el sistema operativo «FortiOS 7.4.11» (con el fin de s
 sin guardar nada. Lo leído pisa lo escrito a mano: si no es lo que quieres, pon en el catálogo, antes, los «Textos que
 lo identifican» de tus fabricantes y sistemas operativos (los nombres que da el número de empresa: «Cisco», «HP»,
 «Juniper»...; una versión exacta que tienes con otro nombre: «FortiOS 7.4.11» en «FortiOS 7.4.11 (sede)»), los part
-numbers de tus modelos y el fin de soporte de las ramas («FortiOS 7.4»).
+numbers de tus modelos (con él, el modelo casa aunque el fabricante leído sea otro: «HP» no puede ir en los textos de
+«Hewlett Packard Enterprise» si tienes «HP Inc.») y el fin de soporte de las ramas («FortiOS 7.4»).
 
 ## La lectura periódica
 

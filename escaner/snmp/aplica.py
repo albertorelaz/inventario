@@ -188,10 +188,11 @@ def aplica_lectura(maquina, lectura, ahora=None, catalogo=None, catalogos=None, 
 # ---------------------------------------------------------------------------------------------------- la máquina
 class Catalogos:
     """Los catálogos con los que se casa lo leído del sistema (maquinas.catalogo): cada uno se lee la primera vez que
-    hace falta y vale para toda la ronda (los modelos, una consulta por fabricante)."""
+    hace falta y vale para toda la ronda (los modelos, una consulta por fabricante y, si hace falta buscar en los de
+    todos, una más)."""
 
     def __init__(self):
-        self._fabricantes = self._sistemas = None
+        self._fabricantes = self._sistemas = self._todos = None
         self._modelos = {}
 
     def sistemas(self):
@@ -217,6 +218,31 @@ class Catalogos:
                         por_texto[_clave_modelo(texto)] = m
             self._modelos[fabricante.pk] = por_texto
         return self._modelos[fabricante.pk]
+
+    def de_cualquiera(self, claves):
+        """Los modelos de cualquier fabricante con uno de esos nombres o part numbers (claves: como las de modelos()),
+        del más antiguo al más nuevo y sin repetir: para lo leído con un fabricante que no es el del modelo en el
+        catálogo («HP», el número de empresa de un ArubaOS-Switch, que puede ser «HP Inc.», para el J9775A de un modelo
+        de «Hewlett Packard Enterprise»). Todos los modelos, en una consulta la primera vez."""
+        if self._todos is None:
+            from maquinas.models import Modelo
+            self._todos = {}
+            for m in Modelo.objects.select_related('fabricante').order_by('pk'):
+                for texto in (m.part_number, m.nombre):
+                    if _clave_modelo(texto):
+                        self._todos.setdefault(_clave_modelo(texto), {})[m.pk] = m
+        vistos = {}
+        for clave in claves:
+            vistos.update(self._todos.get(clave, {}))
+        return sorted(vistos.values(), key=lambda m: m.pk)
+
+    def anade_modelo(self, fabricante, modelo):
+        """Uno recién dado de alta (catalogo.Altas.modelo), sin volver a leer el catálogo: con su nombre, entre los de
+        su fabricante y, si ya se han leído, entre los de todos."""
+        clave = _clave_modelo(modelo.nombre)
+        self.modelos(fabricante)[clave] = modelo
+        if self._todos is not None:
+            self._todos.setdefault(clave, {})[modelo.pk] = modelo
 
 
 def _clave_modelo(texto):
@@ -270,21 +296,26 @@ def modelo_de(sistema, catalogos, altas=None):
     del mismo modelo (fabricantes.otros_nombres: «FGT_200F» también es «FortiGate 200F» y «FG-200F»); si no, en un
     Fortinet o un Palo Alto, el único de ese fabricante que lleva su código como palabra entera
     (catalogo.del_mismo_codigo: «61F», «FortiGate 61F (FG-61F)», «Palo Alto PA-3220»; si son varios, no se sabe cuál
-    es: ninguno, y con altas se dice). Si no hay ninguno, con altas (catalogo.Altas): el fabricante, también el único
-    que se le parece («Cisco Systems» para lo leído «Cisco»: Altas.busca_fabricante), con sus modelos; si no lo tiene,
-    el dado de alta con ese fabricante (o con el suyo, dado de alta también), si lo leído tiene la forma de un modelo;
-    si no, None."""
+    es: ninguno, y con altas se dice). Con altas (catalogo.Altas), el fabricante es también el único que se le parece
+    («Cisco Systems» para lo leído «Cisco»: Altas.busca_fabricante). Si ese fabricante no lo tiene (o no se sabe cuál
+    es), el único modelo del catálogo de cualquier fabricante con ese nombre o part number, si lo leído tiene la forma
+    de un modelo (Catalogos.de_cualquiera: el J9775A de un ArubaOS-Switch, que dice «HP», es el «Aruba 2530-48G» de
+    «Hewlett Packard Enterprise» con ese part number, aunque «HP» sea «HP Inc.»; si son varios, no se sabe cuál es:
+    ninguno, y con altas se dice). Si no hay ninguno, con altas, el dado de alta con ese fabricante (o con el suyo,
+    dado de alta también), si lo leído tiene la forma de un modelo; si no, None."""
     from maquinas.catalogo import fabricante
 
     from .catalogo import del_mismo_codigo
-    from .fabricantes import fabricante_nuevo, otros_nombres
+    from .fabricantes import fabricante_nuevo, modelo_nuevo, otros_nombres
     claves = [c for c in dict.fromkeys(_clave_modelo(t) for t in (sistema.modelo, *otros_nombres(sistema))) if c]
     if not claves:
         return None
     suyo = (fabricante(sistema.fabricante, catalogo=catalogos.fabricantes()) if (sistema.fabricante or '').strip()
             else None)
     if suyo is None and altas is not None:
-        suyo = altas.busca_fabricante(fabricante_nuevo(sistema))
+        # sin apuntar la duda si se parece a varios: si el modelo está en el catálogo, no hace falta (Altas.modelo la
+        # apunta si hay que darlo de alta)
+        suyo = altas.busca_fabricante(fabricante_nuevo(sistema), apunta=False)
     if suyo is not None:
         modelos = catalogos.modelos(suyo)
         encontrado = next((modelos[c] for c in claves if c in modelos), None)
@@ -297,6 +328,13 @@ def modelo_de(sistema, catalogos, altas=None):
             if altas is not None:
                 altas.duda_de_modelo(sistema, parecidos)
             return None
+    de_otros = catalogos.de_cualquiera(claves) if modelo_nuevo(sistema) else []
+    if len(de_otros) == 1:
+        return de_otros[0]
+    if de_otros:
+        if altas is not None:
+            altas.duda_de_fabricantes(sistema, de_otros)
+        return None
     return altas.modelo(sistema, suyo, claves) if altas is not None else None
 
 
