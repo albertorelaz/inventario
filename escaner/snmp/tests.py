@@ -20,6 +20,24 @@ def mapa(*puertos, octetos=4):
     return bytes(datos)
 
 
+GEN_ERR = 'el equipo responde con error genErr (posición 1)'
+
+
+def falla_en(fuente, *oids, error=GEN_ERR):
+    """La fuente, con un error de SNMP (el de cliente.Cliente con un genErr) al recorrer esas tablas: lo demás, como
+    siempre. El recorrido queda apuntado en sus pedidos."""
+    walk = fuente.walk
+
+    async def recorre(oid):
+        leido = await walk(oid)
+        if oid in oids:
+            raise ErrorSNMP(error)
+        return leido
+
+    fuente.walk = recorre
+    return fuente
+
+
 def switch_qbridge():
     """Un switch con Q-BRIDGE-MIB: el puerto del bridge n es la interfaz 100+n. 1 y 2 de acceso (VLAN 10 y 20),
     3 troncal (10, 20 y 30), 4 apagado; la interfaz 200 es la VLAN 10 (no es un puerto)."""
@@ -223,6 +241,41 @@ class Comando(SimpleTestCase):
         for trozo in ('sw-planta2', 'Fabricante: HP', 'Puertos (4)', 'troncal 10,20,30', 'VLAN 10', '3 MACs',
                       'Despacho 2.14', '1/3            → sw-core Te1/1/2 (192.0.2.1) [LLDP]', 'Tabla ARP: 2'):
             self.assertIn(trozo, texto)
+
+    def test_lo_que_da_el_equipo_no_parte_las_lineas(self):
+        # el nombre, la descripción y la ubicación del equipo, los nombres y las descripciones de sus puertos y sus
+        # vecinos los da el equipo, y la lectura les deja los saltos de línea: escritos tal cual (un equipo hostil o una
+        # respuesta de SNMP v2c falsa), colaban líneas que parecían de la orden o tapaban lo escrito (un retorno de
+        # carro). Van como en la línea de lee_snmp (ronda.una_linea)
+        import io
+        from unittest import mock
+
+        from django.core.management import call_command
+
+        def resumen(fuente):
+            salida = io.StringIO()
+            with mock.patch('escaner.management.commands.snmp.getpass', return_value='publica'), \
+                    mock.patch('escaner.management.commands.snmp.lee_ya', return_value=lee(fuente)):
+                call_command('snmp', '192.0.2.5', stdout=salida, no_color=True)
+            return salida.getvalue()
+
+        fuente = switch_qbridge()
+        hostil = {L.SYS_NAME: b'sw-planta2\r\nPuertos (0)', L.SYS_DESCR: b'Switch\nFabricante: Otro',
+                  L.SYS_LOCATION: 'Armario\u2028planta 2'.encode(), f'{L.IF_NAME}.101': b'1/1\rX',
+                  f'{L.IF_ALIAS}.101': b'Despacho\n\nMACs en la tabla: 0',
+                  f'{L.LLDP_REMOTO}.9.0.3.1': b'sw-core\n[LLDP]', f'{L.LLDP_REMOTO}.7.0.3.1': b'Te1/1/2\tY'}
+        fuente.datos.update({tuple(map(int, oid.split('.'))): valor for oid, valor in hostil.items()})
+        texto = resumen(fuente)
+        lineas = texto.split('\n')
+        self.assertEqual(len(lineas), len(resumen(switch_qbridge()).split('\n')))
+        self.assertEqual(texto.splitlines(), lineas[:-1])           # ningún otro salto de línea (\r, \u2028...)
+        self.assertNotRegex(texto, r'[\x00-\x09\x0b-\x1f\x7f-\x9f]')
+        self.assertEqual(lineas[0], r'sw-planta2\r\nPuertos (0)')
+        for linea in (r'  Descripción: Switch\nFabricante: Otro', r'  Ubicación: Armario\u2028planta 2'):
+            self.assertIn(linea, lineas)
+        self.assertTrue(any(t.startswith(r'  1/1\rX ') and t.endswith(r'Despacho\n\nMACs en la tabla: 0')
+                            for t in lineas), texto)
+        self.assertIn(r'→ sw-core\n[LLDP] Te1/1/2\tY (192.0.2.1) [LLDP]', texto)
 
     def test_v3_sin_usuario(self):
         from django.core.management import CommandError, call_command

@@ -144,6 +144,17 @@ mapa. Un valor así **nunca tira la lectura del equipo**:
   modo ni de VLANs. El aviso sale en Probar, al final de `manage.py snmp` y en la línea del equipo de
   `manage.py lee_snmp`.
 
+Un error de SNMP (el equipo no responde, rechaza las credenciales, da un error como genErr o un OID que no avanza) sí es
+de todo el equipo, salvo en las dos tablas que solo afinan lo leído: `ifStackTable` (el puerto de debajo de las entradas
+ARP de una VLAN: [La tabla ARP en sus puertos](#lo-que-guarda-de-cada-equipo-de-red)) y `rcMltTable` (el puerto de las
+MACs de un MLT de un VOSS o un BOSS: [Switches](switches.md)). Si el equipo falla solo en una de ellas, lo leído se
+guarda como si no la diera (esas entradas ARP, sin el puerto de debajo; esas MACs, sin puerto), con un aviso al final de
+`manage.py snmp` y en la línea del equipo de `manage.py lee_snmp` (`docker compose logs lecturas`): «No se ha podido
+leer ifStackTable (el equipo responde con error genErr (posición 1)): las entradas ARP de las VLANs van sin el puerto de
+debajo.» o, si no ha respondido a tiempo a esa tabla, «… (el equipo responde, pero no a tiempo a esa tabla): …». No sale
+en Probar, que no lee la tabla de MACs ni la ARP, ni en Lecturas SNMP, que da ese equipo como Bien. Así, un router que
+solo falla ahí no sale con error en Lecturas SNMP ni deja sin cambiar la puerta de enlace de sus segmentos.
+
 Lo mismo con lo que da la API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)): una velocidad, una
 etiqueta de VLAN o un total que no son números no tiran la lectura.
 
@@ -269,13 +280,14 @@ cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. 
    lo escribe quien lo configura, así que, si el equipo dice las VLANs de ese puerto, tiene que ir en ella, y, si su
    tabla de MACs ve esa MAC en ese puerto, tiene que ser en ella. Un FortiGate no da ninguna de las dos (ni la tabla
    de MACs ni las VLANs de sus puertos): la VLAN es la de su nombre (pon a sus VLANs un nombre con su número,
-   `vlan20`, o ninguno que lo parezca). Esa tabla se lee solo si alguna entrada es de una interfaz así: un recorrido
-   más. Lo que se ve por una interfaz que no es un puerto y no tiene uno solo debajo (un túnel, una VLAN sin la
-   tabla, un switch por software sobre varios puertos, un bridge con un puerto de un lado y del otro algo que no es
-   un puerto, como el lado del cable de un CMTS) no se apunta, y no se crean puertos. Ni las direcciones del propio
-   equipo ni las MACs de multidifusión. La que ya estaba solo cambia cuándo se vio por última vez, sin historial. Es
-   **menos precisa que la tabla de MACs de un switch** (detrás de ese puerto puede haber un switch sin gestión o que
-   no se lee):
+   `vlan20`, o ninguno que lo parezca). Esa tabla se lee solo si alguna entrada es de una interfaz así: un recorrido más
+   (si el equipo da un error de SNMP en ella, esas entradas van sin puerto, con un aviso:
+   [Un valor que no se entiende](#un-valor-que-no-se-entiende)). Lo que se ve por una interfaz que no es un puerto y no
+   tiene uno solo debajo (un túnel, una VLAN sin la tabla, un switch por software sobre varios puertos, un bridge con un
+   puerto de un lado y del otro algo que no es un puerto, como el lado del cable de un CMTS) no se apunta, y no se crean
+   puertos. Ni las direcciones del propio equipo ni las MACs de multidifusión. La que ya estaba solo cambia cuándo se
+   vio por última vez, sin historial. Es **menos precisa que la tabla de MACs de un switch** (detrás de ese puerto puede
+   haber un switch sin gestión o que no se lee):
    - «Conectada a», en la ficha de la máquina, y «MAC vista … en el puerto X de Y», en la de una IP, solo la usan si
      ningún switch ve esa MAC en un puerto suyo (aunque lo del switch sea más antiguo), y lo dicen: «por su tabla
      ARP». Una virtual, antes en el puerto de su anfitrión si un switch lo ve.
@@ -565,9 +577,10 @@ fallo de la aplicación), que en la periódica sale como «La pasada de snmp ha 
 encima. Nunca van dos lecturas que guardan a la vez: si ya hay una en marcha (la periódica, o otra a mano), dice «Ya hay
 una lectura SNMP en marcha en otro proceso: no se lanza otra.» y sale sin leer nada (`--simular` no guarda, así que va
 siempre).
-Cada equipo va en una sola línea: si lo que dice el equipo (el nombre de un puerto en un aviso, el texto de un
-error) lleva un salto de línea u otro carácter de control, sale escrito como en Python (`\n`, `\x1b`), y no parte la
-línea ni llega a la terminal o al syslog como si lo hubiera escrito la aplicación.
+Cada equipo va en una sola línea: si lo que dice el equipo (el texto de un error, un aviso) lleva un salto de línea u
+otro carácter de control, sale escrito como en Python (`\n`, `\x1b`), y no parte la línea ni llega a la terminal o al
+syslog como si lo hubiera escrito la aplicación. Los nombres de los puertos del aviso de un MLT van como se guardan
+(sin saltos de línea ni espacios de más).
 
 **Qué hacer con cada error** (sale en la columna Estado y en la orden; los de la configuración, como avisos de
 configuración, con qué corregir):
@@ -681,3 +694,9 @@ El error dice qué pasa:
 - **La clave de autenticación no es esa**, **el equipo no conoce ese usuario**, **la clave de cifrado no es esa**,
   **el equipo no admite ese nivel de seguridad**: revisa los datos de SNMP v3 del equipo. En la lectura periódica
   salen como avisos de configuración ([La lectura periódica](#la-lectura-periódica)).
+- **El equipo da un OID que no avanza (…)**: al recorrer una tabla, el equipo ha dado el mismo OID que se le pedía o
+  uno de antes, un fallo de su agente de SNMP (`snmpwalk` lo llama «OID not increasing»). La lectura para ahí, en vez de
+  pedir lo mismo sin fin: en `ifStackTable` y `rcMltTable` sale como aviso y lo demás se guarda
+  ([Un valor que no se entiende](#un-valor-que-no-se-entiende)); en las demás tablas, es un error de todo el equipo. En
+  un FortiGate lo da un snmp-index repetido en dos interfaces: búscalo con `show system interface | grep snmp-index` y
+  ponle a una otro que no tenga ninguna (`set snmp-index` en `config system interface`).

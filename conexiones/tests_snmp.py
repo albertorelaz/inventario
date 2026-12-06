@@ -408,6 +408,16 @@ class UnNombreQueNoCabe(ConSnmp):
                          [('02:00:00:00:13:05', cortado.pk)])
         self.assertEqual(PuertoRed.objects.filter(maquina=self.core).count(), 6)     # ninguno más
 
+    def test_la_lectura_lo_corta_igual(self):
+        # el aviso del MLT de un VOSS (escaner/snmp/lectura.py, sin Django) da sus puertos como se guardan, para que se
+        # puedan buscar tal cual en Puertos: lectura.como_se_guarda tiene que dar lo mismo que snmp.nombre_de_puerto
+        from escaner.snmp import lectura
+        self.assertEqual(lectura.LARGO_PUERTO, PuertoRed._meta.get_field('puerto').max_length)
+        for nombre in ('eth-0' + '.' * 115, ' Puerto   de  subida ', 'a' * 99 + ' b', '1/1\n\tx\u2028y\r',
+                       'Gi1/0/1', '', None):
+            with self.subTest(nombre=nombre):
+                self.assertEqual(lectura.como_se_guarda(nombre), snmp.nombre_de_puerto(nombre))
+
 
 class Desconocidos(ConSnmp):
     """MACs sin máquina en un puerto que no es enlace con «MACs por puerto sin avisar» o menos a la vez."""

@@ -293,10 +293,33 @@ De cada fabricante, lo que no dan las MIBs estándar:
   primero), y la lectura lo dice en un aviso con los puertos del MLT: al final de `manage.py snmp`
   ([Comprobarlo](#comprobarlo), paso 3) y en la línea del switch de la lectura periódica (`docker compose logs
   lecturas`). No es uno de los «Avisos del escáner». El MLT y sus puertos salen de RC-MLT-MIB (rcMltIfIndex y
-  rcMltPortMembers), que solo se lee si hay MACs en un ifIndex que no es un puerto; si el switch no la da o el MLT no
-  dice sus puertos en rcMltPortMembers (los de un MLT con LACP pueden estar solo en rcMltConfiguredMembers, que no se
-  lee), esas MACs van sin puerto. Probado con la tabla de MACs de grabaciones de VOSS de verdad y una tabla de los MLT
-  inventada: no hemos podido probarlo con la de un switch de verdad.
+  rcMltPortMembers), que solo se lee si hay MACs en un ifIndex que no es un puerto; si el switch no la da, da un error
+  de SNMP al leerla (con un aviso; el switch no sale con error) o el MLT no dice sus puertos en rcMltPortMembers (los
+  de un MLT con LACP pueden estar solo en rcMltConfiguredMembers, que no se lee), esas MACs van sin puerto. Probado con
+  la tabla de MACs de grabaciones de VOSS de verdad y una tabla de los MLT inventada: no hemos podido probarlo con la
+  de un switch de verdad.
+
+  **Si el MLT va a otro switch** (un uplink, o el que une dos cores), por él se ven las MACs de todo lo que hay detrás
+  del otro, y la lectura las deja en el primero de sus puertos, como si esos equipos estuvieran enchufados ahí:
+  «Conectada a» de sus máquinas puede salir en ese puerto del VOSS en vez de en el del switch donde están, y las MACs
+  que no son de nadie pueden dar avisos de equipo desconocido (U) en él. Dos arreglos:
+
+  - Enciende **LLDP** en los puertos del MLT de los dos switches (y que el otro esté en el inventario: se reconoce por
+    su nombre, [SNMP](snmp.md#lo-que-guarda-de-cada-equipo-de-red), paso 2). Desde la siguiente lectura, cada puerto del
+    MLT queda en un enlace con el otro switch y cuenta como enlace.
+  - O marca en Puertos los puertos del MLT (los del aviso, «sus puertos: «1/1», «1/2»»; todos: si el primero se cae, sus
+    MACs van al siguiente) como **Es enlace (a mano)**, que la lectura no toca. «Es enlace» se calcula al mirarlo:
+    «Conectada a» cambia en cuanto lo guardas, sin esperar a otra ronda, y desde la siguiente esos puertos ya no dan
+    avisos U (los que ya hubiera dado siguen en Avisos del escáner hasta que los revises).
+
+  Lo mejor es hacerlo antes de la primera ronda del VOSS, la que crea sus puertos en Puertos: en cuanto tiene perfil,
+  entra en la siguiente ([La lectura periódica](snmp.md#la-lectura-periódica)), y `lee_snmp --simular` solo lee las
+  máquinas que ya lo tienen. Así que, antes de ponerle el perfil, mira si sale el aviso del MLT con `manage.py snmp`
+  ([Comprobarlo](#comprobarlo), paso 3), que no lo necesita. Si sale y ese MLT va a otro switch, enciende LLDP o crea
+  tú en Puertos, en la máquina del VOSS, cada puerto del MLT con el nombre exacto del aviso y marcado
+  **Es enlace (a mano)**: la lectura busca los puertos por su nombre, usa esos y no les quita la marca. Después, ponle
+  el perfil. Si ya lo tiene, marca los puertos en cuanto la primera ronda los cree y revisa los avisos U que haya dado
+  en ellos.
 - **BOSS (ERS).** El modelo y la versión de la descripción si no los da ENTITY-MIB; los troncales, de RAPID-CITY.
 - **Enterasys.** El modelo y la versión de la descripción (`Enterasys Networks, Inc. B5G124-48P2 Rev 06.81.05.0003`);
   el nº de serie, el de ENTITY-MIB si lo da.
