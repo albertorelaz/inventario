@@ -1,6 +1,7 @@
 """
-El acceso SNMP a un equipo: solo GET y GETBULK (la aplicación nunca escribe en los equipos). Devuelve valores de
-Python sin tipos de pysnmp: textos y MACs como bytes (los traduce lectura.py), números como int, OIDs como texto.
+El acceso SNMP a un equipo: solo GET, GETNEXT y GETBULK (la aplicación nunca escribe en los equipos). Devuelve
+valores de Python sin tipos de pysnmp: textos y MACs como bytes (los traduce lectura.py), números como int, OIDs
+como texto.
 
 Una Fuente es cualquier cosa con get() y walk(): el Cliente de verdad o, en las pruebas, una tabla fija.
 """
@@ -199,7 +200,9 @@ class Cliente:
         LIMITE de la ronda (ni nunca, en manage.py snmp). Una fila repetida en una respuesta que avanza (un FortiGate
         con un snmp-index repetido), no. Un noSuchName (en SNMP v1, «no hay nada detrás») acaba la tabla, como en
         pysnmp, que lo esconde dando otra vez la respuesta anterior (la misma lista) o, en la primera petición, la
-        propia petición (el OID de la tabla, sin valor: ninguna fila)."""
+        propia petición (el OID de la tabla, sin valor: ninguna fila). A media tabla, un GETNEXT desde la última fila
+        dice si de verdad no hay más: si sigue en la tabla, el equipo la ha cortado (en v2c y v3 un GETBULK no da
+        noSuchName), y es un ErrorSNMP, no media tabla sin avisar (en ifStackTable, un puerto de debajo que no es)."""
         import pysnmp.hlapi.v3arch.asyncio as h
         motor, destino = await self._preparado()
         base = _oid(oid)
@@ -210,6 +213,9 @@ class Cliente:
                     h.ObjectType(h.ObjectIdentity(oid)), lexicographicMode=False, lookupMib=False):
                 self._comprueba(error, estado, indice)
                 if filas is anterior:           # el noSuchName a media tabla: la respuesta anterior, otra vez
+                    if await self._sigue_en(base, hasta):
+                        raise ErrorSNMP('el equipo corta la tabla con un error noSuchName (sigue detrás de '
+                                        f'{".".join(map(str, hasta))})')
                     break
                 for nombre, valor in filas:
                     numeros = tuple(nombre)
@@ -226,6 +232,21 @@ class Cliente:
                     raise ErrorSNMP(f'el equipo da un OID que no avanza ({".".join(map(str, ultimo))})')
                 hasta, anterior = ultimo, filas
         return salida
+
+    async def _sigue_en(self, base, desde):
+        """Si lo que va detrás de desde (un GETNEXT) es aún de la tabla base. Si el equipo no responde a eso o da un
+        error (otro noSuchName: de verdad no hay más), no: la tabla acaba ahí."""
+        import pysnmp.hlapi.v3arch.asyncio as h
+        motor, destino = await self._preparado()
+        with _sin_detalle(NO_ACEPTA):
+            error, estado, _, filas = await h.next_cmd(
+                motor, self._autenticacion(), destino, self._contexto(),
+                h.ObjectType(h.ObjectIdentity('.'.join(map(str, desde)))), lookupMib=False)
+        if error or (estado and int(estado)) or not filas:
+            return False
+        nombre, valor = filas[0]
+        numeros = tuple(nombre)
+        return numeros > desde and numeros[:len(base)] == base and _valor(valor) is not None
 
     def cierra(self):
         """Suelta el socket (dentro del bucle de asyncio en el que se ha leído)."""

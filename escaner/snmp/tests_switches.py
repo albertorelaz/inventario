@@ -15,7 +15,7 @@ from maquinas.models import CategoriaMaquina, Fabricante, Maquina, Modelo, Siste
 
 from . import fabricantes as F
 from . import lectura as L
-from . import ronda, snmprec
+from . import aplica, ronda, snmprec
 from .aplica import aplica_lectura, simula_sistema
 from .cliente import FuenteFija
 from .tests import GEN_ERR, falla_en, mac_indice, mapa
@@ -391,6 +391,31 @@ class Extreme(SimpleTestCase):
         equipo = ronda.Equipo(SimpleNamespace(nombre='sw-core'), None, donde='192.0.2.20', de_red=True, lectura=r)
         self.assertIn(' 3 MACs, 0 vecinos, 0 entradas ARP y 0 programas leídos. MLT 1 (ifIndex 6144) no es un puerto '
                       'del switch: sus 2 MACs van en «1/1», el primero de sus puertos conectados', equipo.texto())
+
+    def test_con_muchos_mlt_la_linea_cabe_en_el_syslog(self):
+        """Un VOSS da un aviso por cada MLT con MACs en cada ronda: con unas decenas, la línea pasaba de los 8096
+        bytes que el rsyslog del servidor manda al syslog interno y se cortaba a medio aviso, sin lo guardado. Lo
+        guardado va antes que los avisos; los avisos, hasta TOPE_AVISOS bytes, los de los MLT al final, y de los que
+        no caben, cuántos son."""
+        r = lee(self.voss(conectados={192, 196, 200}))
+        mlt = r.avisos[0]
+        self.assertTrue(mlt.startswith(L.AVISO_MLT))
+        otro = 'No se ha podido leer lldpRemTable (genErr): los vecinos de LLDP no salen.'
+        r.avisos = [mlt.replace('MLT 1 (ifIndex 6144)', f'MLT {n} (ifIndex {6143 + n})') for n in range(1, 61)]
+        r.avisos.append(otro)
+        resumen = aplica.Resumen(de_red=True, puertos_nuevos=3)
+        equipo = ronda.Equipo(SimpleNamespace(nombre='sw-core'), None, donde='192.0.2.20', de_red=True, lectura=r,
+                              resumen=resumen)
+        texto = equipo.texto()
+        self.assertLess(len(texto.encode()), 4500)
+        self.assertIn(f'0 programas leídos. {resumen.texto()} {otro} MLT 1 (ifIndex 6144) no es un puerto', texto)
+        puestos = texto.count('no es un puerto del switch')
+        self.assertTrue(10 < puestos < 60, puestos)
+        self.assertTrue(texto.endswith(f' Y {60 - puestos} avisos más (todos, al final de manage.py snmp).'), texto)
+        # con pocos, todos (como antes)
+        r.avisos = r.avisos[:3]
+        self.assertNotIn('avisos más', equipo.texto())
+        self.assertEqual(equipo.texto().count('no es un puerto del switch'), 3)
 
     def test_la_linea_de_la_lectura_periodica_es_una_sola(self):
         # el aviso lleva el nombre del puerto que da el equipo (ifName): con un salto de línea o una secuencia de

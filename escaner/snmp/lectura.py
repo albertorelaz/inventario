@@ -19,8 +19,8 @@ Lo que se lee de un equipo de red por SNMP, en datos de Python (sin tocar la bas
 - software: lo instalado según HOST-RESOURCES-MIB (servidores y algunos equipos), sin el sistema operativo ni los
   controladores; y en el sistema, la memoria (hrMemorySize).
 
-Todo con OIDs numéricos (sin cargar MIBs). Si un equipo no tiene una tabla, esa parte sale vacía. Solo se lee: GET y
-GETBULK (cliente.py), nunca se escribe nada en el equipo.
+Todo con OIDs numéricos (sin cargar MIBs). Si un equipo no tiene una tabla, esa parte sale vacía. Solo se lee: GET,
+GETNEXT y GETBULK (cliente.py), nunca se escribe nada en el equipo.
 
 Un valor que no es lo que dice su MIB (un número que llega como texto o con un tamaño imposible, una MAC corta, una
 VLAN 0, un texto que no es UTF-8) nunca tira la lectura del equipo: se salta ese valor, o esa fila, y el resto se lee
@@ -73,6 +73,9 @@ RC_PUERTO_VLAN = '1.3.6.1.4.1.2272.1.3.3.1.7'             # rcVlanPortDefaultVla
 # y RC-MLT-MIB (rcMltTable, índice rcMltId): de cada MLT, su ifIndex «lógico» y sus puertos
 RC_MLT_INDICE = '1.3.6.1.4.1.2272.1.17.10.1.11'           # rcMltIfIndex (InterfaceIndexOrZero: 0, sin ifIndex)
 RC_MLT_PUERTOS = '1.3.6.1.4.1.2272.1.17.10.1.3'           # rcMltPortMembers (PortSet: el bit n es el ifIndex n)
+# los avisos de un MLT que no es un puerto empiezan así: en la línea de la lectura periódica van detrás de los demás
+# (ronda.Equipo._avisos)
+AVISO_MLT = 'MLT '
 # Extreme EXOS hasta la 15, EXTREME-VLAN-MIB: el número de cada VLAN y sus puertos, ranura a ranura
 EXTREME_VLAN_NUMERO = '1.3.6.1.4.1.1916.1.2.1.2.1.10'     # extremeVlanIfVlanId
 EXTREME_ETIQUETADOS = '1.3.6.1.4.1.1916.1.2.6.1.1.1'      # extremeVlanOpaqueTaggedPorts (índice: VLAN, ranura)
@@ -949,8 +952,8 @@ class Lector:
             except ValueError:      # no es un mapa de bits: sus puertos no se saben (no tira la tabla de MACs)
                 suyos = []
             if not suyos:
-                self.avisos.append(f'MLT {mlt} (ifIndex {indice}): no es un puerto del switch y no dice sus puertos '
-                                   f'(rcMltPortMembers): {suyas} sin puerto.')
+                self.avisos.append(f'{AVISO_MLT}{mlt} (ifIndex {indice}): no es un puerto del switch y no dice sus '
+                                   f'puertos (rcMltPortMembers): {suyas} sin puerto.')
                 continue
             # rcMltPortMembers es lo configurado: también los puertos caídos (un MLT tiene varios para seguir si cae
             # alguno). El primero de los conectados y, si no hay ninguno, el primero
@@ -967,7 +970,7 @@ class Lector:
             nombres = ', '.join(f'«{nombre[i]}»' for i in suyos)
             cual = (f'el primero de sus puertos conectados (sus puertos: {nombres})' if conectados else
                     f'el primero de sus puertos (ninguno conectado; sus puertos: {nombres})')
-            self.avisos.append(f'MLT {mlt} (ifIndex {indice}) no es un puerto del switch: {suyas} en '
+            self.avisos.append(f'{AVISO_MLT}{mlt} (ifIndex {indice}) no es un puerto del switch: {suyas} en '
                                f'«{nombre[destino]}», {cual}.')
         return salida
 

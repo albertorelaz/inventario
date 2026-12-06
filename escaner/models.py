@@ -248,15 +248,19 @@ class LecturaSNMP(models.Model):
 
     @staticmethod
     def pon_segmentos(lecturas, tope=None):
-        """Deja en cada lectura sus direcciones con su segmento (con_segmento: [(dirección, Segmento o None)]; con
-        tope, solo las primeras, y cuántas más hay en mas_direcciones), para la página Lecturas SNMP y la ficha de la
-        máquina: una consulta para todas (ninguna si no hay direcciones)."""
+        """Deja en cada lectura sus direcciones con su segmento (con_segmento: [(dirección, Segmento o None)], cada
+        segmento con el enlace a él en url; con tope, solo las primeras, y cuántas más hay en mas_direcciones), para la
+        página Lecturas SNMP y la ficha de la máquina: una consulta para todas (ninguna si no hay direcciones)."""
         from red.snmp import segmentos_de
         lecturas = list(lecturas)
         todas = {lec.pk: lec.lista_direcciones() for lec in lecturas}
         en_la_pagina = {pk: lista[:tope] if tope else lista for pk, lista in todas.items()}
         textos = {t for lista in en_la_pagina.values() for t in lista}
         segmentos = segmentos_de(textos) if textos else {}
+        # el enlace, una vez por segmento (segmentos_de da el mismo objeto a las suyas): en la página hay muchas más
+        # direcciones que segmentos, y cada enlace cuesta lo suyo
+        for s in set(segmentos.values()):
+            s.url = s.get_absolute_url()
         for lec in lecturas:
             lec.con_segmento = [(t, segmentos.get(t)) for t in en_la_pagina[lec.pk]]
             lec.mas_direcciones = len(todas[lec.pk]) - len(en_la_pagina[lec.pk])

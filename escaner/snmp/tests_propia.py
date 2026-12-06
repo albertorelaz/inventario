@@ -284,23 +284,42 @@ class Agente:
     FuenteFija que siguen a la que se pide, como un agente de verdad (también las de la tabla siguiente). En las tablas
     de `falla` ({oid: cómo}): 'no_avanza' da el mismo OID que se pide y 'atras' vuelve a las primeras filas de la
     tabla (las dos, como mucho TOPE veces: sin el arreglo, el recorrido acababa y la prueba no se colgaba);
-    'nosuchname' da ese error (con 'nosuchname_luego', desde la segunda petición) y 'calla' no responde."""
+    'nosuchname' da ese error (con 'nosuchname_luego', desde la segunda petición) y 'calla' no responde. Con
+    'fin_de_la_vista', la tabla es lo último que deja ver: da noSuchName (como en v1) donde no hay nada detrás.
+    A un GETNEXT (next_cmd), la fila que sigue, salvo en 'fin_de_la_vista' detrás de la tabla."""
     TOPE = 300
 
     def __init__(self, fuente, falla=None):
         self.filas = sorted((k, tipo_de_pysnmp(v)) for k, v in fuente.datos.items())
         self.falla = {_oid(k): v for k, v in (falla or {}).items()}
         self.en_la_tabla = 0            # las peticiones dentro de las tablas de falla
+        self.getnext = 0
+
+    def _falla(self, desde):
+        return next(((o, c) for o, c in self.falla.items() if desde[:len(o)] == o), (None, None))
+
+    async def next_cmd(self, motor, autenticacion, destino, contexto, *pedido, **op):
+        self.getnext += 1
+        pedido = cmdgen.VB_PROCESSOR.make_varbinds(motor.cache, pedido)       # como el next_cmd de pysnmp
+        desde = tuple(pedido[0][0])
+        tabla, como = self._falla(desde)
+        siguiente = next(((k, v) for k, v in self.filas if k > desde), None)
+        if siguiente is None or (como == 'fin_de_la_vista' and siguiente[0][:len(tabla)] != tabla):
+            return None, 2, 1, tuple(pedido)
+        return None, 0, 0, ((rfc1902.ObjectName(siguiente[0]), siguiente[1]),)
 
     async def bulk_cmd(self, motor, autenticacion, destino, contexto, no_repetidores, repeticiones, *pedido, **op):
         desde = tuple(pedido[0][0])
-        tabla, como = next(((o, c) for o, c in self.falla.items() if desde[:len(o)] == o), (None, None))
+        tabla, como = self._falla(desde)
         if como is not None:
             self.en_la_tabla += 1
         if como == 'calla':
             return errind.requestTimedOut, 0, 0, []
         if como == 'nosuchname' or (como == 'nosuchname_luego' and self.en_la_tabla > 1):
             return None, 2, 1, []
+        if como == 'fin_de_la_vista':
+            filas = [(rfc1902.ObjectName(k), v) for k, v in self.filas if k > desde and k[:len(tabla)] == tabla]
+            return (None, 0, 0, filas[:repeticiones]) if filas else (None, 2, 1, [])
         if como == 'no_avanza' and self.en_la_tabla <= self.TOPE:
             return None, 0, 0, [(rfc1902.ObjectName(desde), rfc1902.Integer32(1))] * repeticiones
         if como == 'atras' and self.en_la_tabla <= self.TOPE:
@@ -318,6 +337,7 @@ def con_el_agente(agente, corrutina, repeticiones=Cliente.REPETICIONES):
             return await corrutina(cliente)
     with mock.patch.object(h.UdpTransportTarget, 'create', new=mock.AsyncMock()), \
             mock.patch.object(cmdgen, 'bulk_cmd', new=agente.bulk_cmd), \
+            mock.patch.object(h, 'next_cmd', new=agente.next_cmd), \
             mock.patch.object(Cliente, 'REPETICIONES', repeticiones):
         return asyncio.run(pide())
 
@@ -333,11 +353,22 @@ class WalkConPysnmp(SimpleTestCase):
 
     def test_un_nosuchname_acaba_la_tabla(self):
         # pysnmp lo esconde: da otra vez la respuesta anterior (la misma lista) y acaba; en la primera petición, la
-        # propia petición (el OID de la tabla, sin valor). No es un OID que no avanza: la tabla acaba ahí
-        self.assertEqual(sorted(self.walk('nosuchname_luego')), [(0, 1), (1, 0), (5, 3), (5, 4)])
-        self.assertEqual(self.agente.en_la_tabla, 2)
+        # propia petición (el OID de la tabla, sin valor). No es un OID que no avanza: si de verdad no hay más (un
+        # GETNEXT desde la última fila también da noSuchName), la tabla acaba ahí, entera
+        self.assertEqual(self.walk('fin_de_la_vista'), asyncio.run(grabacion().walk(L.IF_STACK)))
+        self.assertGreater(self.agente.en_la_tabla, 2)
+        self.assertEqual(self.agente.getnext, 1)
+        # en la primera petición, sin fila de la que seguir: ninguna (sin GETNEXT)
         self.assertEqual(self.walk('nosuchname'), {})
-        self.assertEqual(self.agente.en_la_tabla, 1)
+        self.assertEqual((self.agente.en_la_tabla, self.agente.getnext), (1, 0))
+
+    def test_un_nosuchname_a_media_tabla_es_un_error(self):
+        # y si el GETNEXT da otra fila de la tabla, el equipo la ha cortado: ni media tabla sin avisar (en ifStackTable,
+        # un puerto de debajo que no es) ni pedirla otra vez
+        with self.assertRaisesMessage(ErrorSNMP, 'el equipo corta la tabla con un error noSuchName (sigue detrás de '
+                                                 f'{L.IF_STACK}.5.4)'):
+            self.walk('nosuchname_luego')
+        self.assertEqual((self.agente.en_la_tabla, self.agente.getnext), (2, 1))
 
     def test_una_respuesta_que_no_avanza_acaba_enseguida(self):
         for como, ultimo in (('no_avanza', L.IF_STACK), ('atras', f'{L.IF_STACK}.5.4')):
@@ -353,14 +384,14 @@ class LecturaConPysnmp(SimpleTestCase):
     es un aviso y no un error del equipo (Lector._opcional); en una tabla de las que sale una parte, de todo el
     equipo. Así se prueba lo que da el cliente de verdad, no un error puesto a mano (tests.falla_en)."""
 
-    def lee(self, falla):
+    def lee(self, falla, **op):
         fuente = grabacion()
         self.agente = Agente(fuente, falla)
 
         async def lectura(cliente):
             cliente.get = fuente.get            # lo que se prueba son los walks
             return await L.lee(cliente)
-        return con_el_agente(self.agente, lectura)
+        return con_el_agente(self.agente, lectura, **op)
 
     def test_un_oid_que_no_avanza_en_ifstacktable(self):
         lectura = self.lee({L.IF_STACK: 'no_avanza'})
@@ -381,6 +412,14 @@ class LecturaConPysnmp(SimpleTestCase):
         lectura = self.lee({L.IF_STACK: 'calla'})
         self.assertEqual(lectura.avisos, ['No se ha podido leer ifStackTable (el equipo responde, pero no a tiempo a '
                                           'esa tabla): las entradas ARP de las VLANs van sin el puerto de debajo.'])
+        self.assertEqual(por_ip(lectura), por_ip(lee(falla_en(grabacion(), L.IF_STACK))))
+
+    def test_un_nosuchname_a_media_ifstacktable(self):
+        # el equipo corta la tabla (detrás, un GETNEXT da otra fila de ella): como si no la diera, con el aviso
+        lectura = self.lee({L.IF_STACK: 'nosuchname_luego'}, repeticiones=4)
+        self.assertEqual(lectura.avisos, ['No se ha podido leer ifStackTable (el equipo corta la tabla con un error '
+                                          f'noSuchName (sigue detrás de {L.IF_STACK}.5.4)): las entradas ARP de las '
+                                          'VLANs van sin el puerto de debajo.'])
         self.assertEqual(por_ip(lectura), por_ip(lee(falla_en(grabacion(), L.IF_STACK))))
 
     def test_un_oid_que_no_avanza_en_la_tabla_arp_es_de_todo_el_equipo(self):

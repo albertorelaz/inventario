@@ -11,6 +11,8 @@ import ipaddress
 import re
 from unittest import mock
 
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -215,6 +217,47 @@ class LasPaginas(ConsultasFijas):
                                'VLAN 30; se queda como está (sin puerta de enlace, sin VLAN); también por '
                                '«rt-sur-2».</li>', html=True)
         self.assertContains(r, 'Por qué: no se ha podido leer este equipo y puede ser su router')
+
+    def test_sin_permiso_para_ver_los_segmentos_ni_las_maquinas(self):
+        """Quien ve los perfiles de acceso (y con ellos Lecturas SNMP y la tarjeta de la ficha) pero no los segmentos:
+        las direcciones y las redes de lo que no ha cambiado, sin enlace a su segmento y sin su descripción en el
+        título, como en el mapa. Antes, un enlace que daba 403 y la descripción de un segmento que no puede ver. Sin
+        ver las máquinas, igual: su nombre y «y 2 más», sin enlace a su ficha."""
+        def permiso(app, codigo):
+            return Permission.objects.get(content_type__app_label=app, codename=codigo)
+
+        LecturaSNMP.objects.filter(pk=self.lec.pk).update(error='No responde.')
+        usuario = get_user_model().objects.create_user('solo.perfiles', '', None)
+        usuario.user_permissions.add(permiso('descubrimiento', 'view_perfilacceso'))
+        self.client.force_login(usuario)
+        r = self.abre(reverse('escaner:lecturas_snmp'))
+        html = r.content.decode()
+        self.assertIn('<span class="text-nowrap">192.0.2.1/24</span>', celda(r, '192.0.2.65/26'))
+        self.assertNotIn('Oficina sur', html)
+        for s in (self.s1, self.s2, self.s3):
+            self.assertNotIn(s.get_absolute_url(), html)
+        self.assertContains(r, 'Puerta de enlace sin cambiar por él en 203.0.113.0/24: no se ha podido leer')
+        self.assertNotIn(self.rt.get_absolute_url(), html)
+        self.assertContains(r, '<span class="text-secondary text-nowrap">y 2 más</span>', html=True)
+        # con las máquinas, su ficha: la tarjeta, igual, sin los segmentos
+        usuario.user_permissions.add(permiso('maquinas', 'view_maquina'))
+        r = self.abre(reverse('escaner:lecturas_snmp'))
+        self.assertContains(r, f'<a href="{self.rt.get_absolute_url()}">rt-sur</a>', html=True)
+        r = self.abre(self.rt.get_absolute_url())
+        html = r.content.decode()
+        self.assertContains(r, 'id="lectura-periodica"')
+        self.assertContains(r, '203.0.113.1/24')
+        self.assertNotIn('Oficina sur', html)
+        for s in (self.s1, self.s2, self.s3):
+            self.assertNotIn(s.get_absolute_url(), html)
+        self.assertContains(r, '<li>203.0.113.0/24: leída 203.0.113.2, VLAN 30; se queda como está (sin puerta de '
+                               'enlace, sin VLAN); también por «rt-sur-2».</li>', html=True)
+        # y con los segmentos, sus enlaces (como el administrador)
+        usuario.user_permissions.add(permiso('red', 'view_segmento'))
+        r = self.abre(self.rt.get_absolute_url())
+        self.assertContains(r, f'<a href="{self.s1.get_absolute_url()}" title="Segmento 192.0.2.0/24: Oficina sur">'
+                               f'192.0.2.65/26</a>', html=True)
+        self.assertContains(r, f'<li><a href="{self.s3.get_absolute_url()}">203.0.113.0/24</a>:')
 
     def test_si_no_enruta(self):
         """Si su última lectura buena dice que no enruta, «(no enruta)» tras sus direcciones, en la lista y en la ficha:

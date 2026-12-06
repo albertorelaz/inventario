@@ -57,6 +57,7 @@ from django.utils import timezone
 from .. import api_panos
 from . import aplica, cliente
 from .aplica import Catalogos, aplica_lectura, es_para_apuntar
+from .lectura import AVISO_MLT
 
 CONCURRENTES = 8            # equipos que se leen a la vez
 # pg_advisory_lock de sesión: una lectura que guarda cada vez (manage.py lee_snmp; la periódica o una lanzada a mano).
@@ -71,6 +72,10 @@ PLAZO_API = LIMITE - 10
 # un puerto en un aviso, el texto de un error) no parte la línea en varias, que en docker compose logs y en el syslog
 # parecerían escritas por la aplicación, ni manda secuencias de escape a la terminal
 CONTROL = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]')
+# los avisos de la lectura en la línea de un equipo: como mucho, estos bytes (los demás, contados). Un VOSS da uno por
+# cada MLT con MACs en cada ronda, y con unas decenas la línea pasaba de los 8096 bytes que el rsyslog del servidor
+# manda al syslog interno (rsyslog-bastionado.conf): se cortaba a medio aviso, sin lo guardado
+TOPE_AVISOS = 3000
 
 
 def una_linea(texto):
@@ -137,27 +142,43 @@ class Equipo:
         if self.error:
             corregir = f' Qué corregir: {self.corregir}.' if self.configuracion and self.corregir else ''
             return f'{self.maquina.nombre} ({self.donde}): {self.error}{corregir}'
-        n, lec = self.numeros(), self.lectura
+        n, lec, r = self.numeros(), self.lectura, self.resumen
         if self.metodo == 'api':
-            linea = (f'{self.maquina.nombre} ({self.donde}), {self.segundos:.1f} s, por la API: {n["puertos"]} '
-                     f'puertos, {len(lec.direcciones)} direcciones propias y {n["arp"]} entradas ARP leídas.')
-            for aviso in lec.avisos:
-                linea += f' {aviso}'
-            linea += f' {self.resumen.texto()}' if self.resumen is not None else ''
-            return linea + (f' {self.prevision}' if self.prevision else '')
-        linea = (f'{self.maquina.nombre} ({self.donde}), {self.segundos:.1f} s: {n["puertos"]} puertos, {n["macs"]} '
-                 f'MACs, {n["vecinos"]} vecinos, {n["arp"]} entradas ARP y {len(lec.software)} programas leídos.')
+            partes = [f'{self.maquina.nombre} ({self.donde}), {self.segundos:.1f} s, por la API: {n["puertos"]} '
+                      f'puertos, {len(lec.direcciones)} direcciones propias y {n["arp"]} entradas ARP leídas.']
+            partes += [r.texto()] if r is not None else []
+        else:
+            partes = [f'{self.maquina.nombre} ({self.donde}), {self.segundos:.1f} s: {n["puertos"]} puertos, '
+                      f'{n["macs"]} MACs, {n["vecinos"]} vecinos, {n["arp"]} entradas ARP y {len(lec.software)} '
+                      f'programas leídos.']
+            if r is not None and r.de_red:
+                partes.append(r.texto())
+            elif r is not None and r.software is not None and r.software.texto():
+                partes.append(r.software.texto())
+            if r is not None and not r.de_red and r.datos:
+                partes.append(r.texto_datos())
         # lo que la lectura ha tenido que decir (lo que no se ha podido leer: una VLAN, una parte con un valor raro;
-        # las MACs de un MLT de un VOSS en uno de sus puertos...): en la línea de la lectura periódica, como por la API
-        for aviso in lec.avisos:
-            linea += f' {_frase(aviso)}'
-        if self.resumen is not None and self.resumen.de_red:
-            linea += f' {self.resumen.texto()}'
-        elif self.resumen is not None and self.resumen.software is not None and self.resumen.software.texto():
-            linea += f' {self.resumen.software.texto()}'
-        if self.resumen is not None and not self.resumen.de_red and self.resumen.datos:
-            linea += f' {self.resumen.texto_datos()}'
-        return linea + (f' {self.prevision}' if self.prevision else '')
+        # las MACs de un MLT de un VOSS en uno de sus puertos...), detrás de lo guardado: en la línea de la lectura
+        # periódica, como por la API
+        partes += self._avisos(lec.avisos)
+        return ' '.join(partes + ([self.prevision] if self.prevision else []))
+
+    @staticmethod
+    def _avisos(avisos):
+        """Los avisos de la lectura que caben en TOPE_AVISOS bytes (como van en la línea: una_linea), con los de los
+        MLT al final (son del día a día de un VOSS, no algo que no se ha podido leer); de los que no caben, cuántos son
+        (todos, al final de manage.py snmp)."""
+        lista = sorted(avisos, key=lambda a: str(a).startswith(AVISO_MLT))
+        salida, usados = [], 0
+        for i, aviso in enumerate(lista):
+            frase = _frase(aviso)
+            usados += len(una_linea(frase).encode()) + 1
+            if usados > TOPE_AVISOS:
+                resto = len(lista) - i
+                salida.append(f'Y {resto} aviso{"s" if resto != 1 else ""} más (todos, al final de manage.py snmp).')
+                break
+            salida.append(frase)
+        return salida
 
 
 def _frase(texto):

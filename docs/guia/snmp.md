@@ -112,8 +112,8 @@ IP tiene cada equipo, también en las redes que el escáner no ve por ARP), cada
 el número de su interfaz, y, con `--software`, el nombre de cada programa. Si un equipo no tiene alguna de esas
 tablas, esa parte sale vacía. Si no se ha podido leer la tabla de MACs de alguna VLAN, sale un aviso al final.
 
-Para leer todo eso solo hacen falta consultas (GET y GETBULK): el equipo no cambia, y la vista de SNMP de solo lectura
-que se le dé al servidor basta.
+Para leer todo eso solo hacen falta consultas (GET, GETNEXT y GETBULK): el equipo no cambia, y la vista de SNMP de solo
+lectura que se le dé al servidor basta.
 
 ### Un valor que no se entiende
 
@@ -141,19 +141,21 @@ mapa. Un valor así **nunca tira la lectura del equipo**:
 - Si aun así algo que da el equipo hace fallar una parte entera (la tabla de MACs, los vecinos, la tabla ARP, sus
   direcciones, sus VLANs), esa parte sale vacía con un aviso, «No se ha podido leer la tabla ARP: el equipo da un valor
   que no se entiende», y las demás se leen y se guardan. Las VLANs, ni a medias: si fallan, ningún puerto cambia de
-  modo ni de VLANs. El aviso sale en Probar, al final de `manage.py snmp` y en la línea del equipo de
-  `manage.py lee_snmp`.
+  modo ni de VLANs. El aviso sale al final de `manage.py snmp` y en la línea del equipo de `manage.py lee_snmp`; en
+  Probar, solo el de sus direcciones o sus VLANs (no lee la tabla de MACs, los vecinos ni la tabla ARP), y en
+  Lecturas SNMP, ninguno: da ese equipo como Bien.
 
-Un error de SNMP (el equipo no responde, rechaza las credenciales, da un error como genErr o un OID que no avanza) sí es
-de todo el equipo, salvo en las dos tablas que solo afinan lo leído: `ifStackTable` (el puerto de debajo de las entradas
-ARP de una VLAN: [La tabla ARP en sus puertos](#lo-que-guarda-de-cada-equipo-de-red)) y `rcMltTable` (el puerto de las
-MACs de un MLT de un VOSS o un BOSS: [Switches](switches.md)). Si el equipo falla solo en una de ellas, lo leído se
-guarda como si no la diera (esas entradas ARP, sin el puerto de debajo; esas MACs, sin puerto), con un aviso al final de
-`manage.py snmp` y en la línea del equipo de `manage.py lee_snmp` (`docker compose logs lecturas`): «No se ha podido
-leer ifStackTable (el equipo responde con error genErr (posición 1)): las entradas ARP de las VLANs van sin el puerto de
-debajo.» o, si no ha respondido a tiempo a esa tabla, «… (el equipo responde, pero no a tiempo a esa tabla): …». No sale
-en Probar, que no lee la tabla de MACs ni la ARP, ni en Lecturas SNMP, que da ese equipo como Bien. Así, un router que
-solo falla ahí no sale con error en Lecturas SNMP ni deja sin cambiar la puerta de enlace de sus segmentos.
+Un error de SNMP (el equipo no responde, rechaza las credenciales, da un error como genErr, un OID que no avanza o corta
+una tabla) sí es de todo el equipo, salvo en las dos tablas que solo afinan lo leído: `ifStackTable` (el puerto de
+debajo de las entradas ARP de una VLAN: [La tabla ARP en sus puertos](#lo-que-guarda-de-cada-equipo-de-red)) y
+`rcMltTable` (el puerto de las MACs de un MLT de un VOSS o un BOSS: [Switches](switches.md)). Si el equipo falla solo en
+una de ellas, lo leído se guarda como si no la diera (esas entradas ARP, sin el puerto de debajo; esas MACs, sin
+puerto), con un aviso al final de `manage.py snmp` y en la línea del equipo de `manage.py lee_snmp`
+(`docker compose logs lecturas`): «No se ha podido leer ifStackTable (el equipo responde con error genErr (posición 1)):
+las entradas ARP de las VLANs van sin el puerto de debajo.» o, si no ha respondido a tiempo a esa tabla, «… (el equipo
+responde, pero no a tiempo a esa tabla): …». No sale en Probar, que no lee la tabla de MACs ni la ARP, ni en Lecturas
+SNMP, que da ese equipo como Bien. Así, un router que solo falla ahí no sale con error en Lecturas SNMP ni deja sin
+cambiar la puerta de enlace de sus segmentos.
 
 Lo mismo con lo que da la API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)): una velocidad, una
 etiqueta de VLAN o un total que no son números no tiran la lectura.
@@ -534,7 +536,9 @@ La columna **Direcciones** da las del propio equipo en su última lectura buena 
 [puerta de enlace de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)), en corto: las tres primeras, cada
 una con un enlace a su segmento (el más pequeño de la tabla global en el que cae; el equipo no dice de qué VRF es
 cada una), y «y N más», que lleva a la ficha de la máquina, con todas. Una que no cae en ningún segmento sale sin
-enlace.
+enlace. Quien no puede ver los segmentos (un grupo hecho a mano con los perfiles de acceso y sin ellos) ve las
+direcciones y las redes sin enlace y sin la descripción del segmento, como en el mapa; quien no puede ver las
+máquinas, su nombre y «y N más» sin enlace a la ficha. Aquí y en la ficha.
 
 Los filtros **Con error** y **Aviso de configuración** dejan solo los de cada uno (con cuántos hay), y **Exportar**
 descarga lo que se ve en Excel o CSV, con las columnas Estado, Error, Qué corregir, Direcciones (todas) y Puerta de
@@ -568,21 +572,23 @@ sudo docker compose exec lecturas python manage.py lee_snmp --simular
 
 Dice lo leído de cada equipo y sus errores (en la periódica, en el registro de `lecturas`: `sudo docker compose logs
 lecturas`; y en Lecturas SNMP), y acaba con un resumen: «12 equipos leídos, 1 con error y 2 con un aviso de
-configuración.». Los **avisos** («AVISO: …») son los errores de la configuración, que no se arreglan solos en la ronda
-siguiente: sin perfil de acceso, un perfil al que le falta algo o con un tipo que todavía no se puede usar, claves del
-perfil que no se pueden descifrar, un cortafuegos con el perfil sin huella que no tiene una IP principal de la red de
-dentro, credenciales de SNMP v3 o una clave de API que el equipo rechaza, y un certificado del cortafuegos que no es el
-de la huella del perfil o que no se puede comprobar. Su línea acaba con «Qué corregir: …», lo mismo que dice Lecturas
-SNMP. Los demás (no responde, no acaba a tiempo, no se llega) son **errores**. Ni unos ni otros hacen fallar la orden:
-acaba bien (código 0) aunque fallen equipos, y solo acaba con error si falla la propia ronda (sin base de datos, un
-fallo de la aplicación), que en la periódica sale como «La pasada de snmp ha fallado (código 1)», con la traza justo
-encima. Nunca van dos lecturas que guardan a la vez: si ya hay una en marcha (la periódica, o otra a mano), dice «Ya hay
-una lectura SNMP en marcha en otro proceso: no se lanza otra.» y sale sin leer nada (`--simular` no guarda, así que va
-siempre).
-Cada equipo va en una sola línea: si lo que dice el equipo (el texto de un error, un aviso) lleva un salto de línea u
-otro carácter de control, sale escrito como en Python (`\n`, `\x1b`), y no parte la línea ni llega a la terminal o al
-syslog como si lo hubiera escrito la aplicación. Los nombres de los puertos del aviso de un MLT van como se guardan
-(sin saltos de línea ni espacios de más).
+configuración.». Cada equipo va en una línea: lo leído, lo guardado y, al final, lo que la lectura ha tenido que decir
+(una parte que no se ha podido leer, las MACs de un MLT de un VOSS...), como mucho unos 3.000 bytes de eso: si hay más
+(un VOSS con decenas de MLT), los que no caben se cuentan, «Y 25 avisos más (todos, al final de manage.py snmp).», y la
+línea llega entera al syslog interno (que corta las de más de 8 KB). Los **avisos** («AVISO: …») son los errores de la
+configuración, que no se arreglan solos en la ronda siguiente: sin perfil de acceso, un perfil al que le falta algo o
+con un tipo que todavía no se puede usar, claves del perfil que no se pueden descifrar, un cortafuegos con el perfil sin
+huella que no tiene una IP principal de la red de dentro, credenciales de SNMP v3 o una clave de API que el equipo
+rechaza, y un certificado del cortafuegos que no es el de la huella del perfil o que no se puede comprobar. Su línea
+acaba con «Qué corregir: …», lo mismo que dice Lecturas SNMP. Los demás (no responde, no acaba a tiempo, no se llega)
+son **errores**. Ni unos ni otros hacen fallar la orden: acaba bien (código 0) aunque fallen equipos, y solo acaba con
+error si falla la propia ronda (sin base de datos, un fallo de la aplicación), que en la periódica sale como «La pasada
+de snmp ha fallado (código 1)», con la traza justo encima. Nunca van dos lecturas que guardan a la vez: si ya hay una en
+marcha (la periódica, o otra a mano), dice «Ya hay una lectura SNMP en marcha en otro proceso: no se lanza otra.» y sale
+sin leer nada (`--simular` no guarda, así que va siempre). Cada equipo va en una sola línea: si lo que dice el equipo
+(el texto de un error, un aviso) lleva un salto de línea u otro carácter de control, sale escrito como en Python (`\n`,
+`\x1b`), y no parte la línea ni llega a la terminal o al syslog como si lo hubiera escrito la aplicación. Los nombres de
+los puertos del aviso de un MLT van como se guardan (sin saltos de línea ni espacios de más).
 
 **Qué hacer con cada error** (sale en la columna Estado y en la orden; los de la configuración, como avisos de
 configuración, con qué corregir):
@@ -720,3 +726,10 @@ El error dice qué pasa:
   ([Un valor que no se entiende](#un-valor-que-no-se-entiende)); en las demás tablas, es un error de todo el equipo. En
   un FortiGate lo da un snmp-index repetido en dos interfaces: búscalo con `show system interface | grep snmp-index` y
   ponle a una otro que no tenga ninguna (`set snmp-index` en `config system interface`).
+- **El equipo corta la tabla con un error noSuchName (sigue detrás de …)**: al recorrer una tabla, el equipo ha
+  respondido noSuchName, pero detrás de la última fila leída hay otra de la misma tabla (se mira con un GETNEXT): un
+  fallo de su agente de SNMP, que la deja a medias (en v1, ese error quería decir «no hay nada más»; en v2c y v3, a lo
+  que pide la aplicación, GETBULK, no se da). Como el anterior: en `ifStackTable` y `rcMltTable` sale como aviso y lo
+  demás se guarda; en las demás tablas, es un error de todo el equipo, no media tabla sin avisar. Si `snmpwalk` da la
+  tabla entera y `snmpbulkwalk` no, es su GETBULK: mira si hay un firmware más reciente. Si de verdad no hay nada detrás
+  (un agente que responde así al final de lo que deja ver), la tabla acaba ahí, sin error.

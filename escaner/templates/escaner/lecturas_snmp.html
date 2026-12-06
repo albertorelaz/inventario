@@ -35,9 +35,10 @@
         </tr>
       </thead>
       <tbody>
+        {# el enlace a la ficha de cada máquina, una vez por fila: también va en «y N más», en sus direcciones #}
         {% for l in lecturas %}
-          <tr>
-            <td><a href="{{ l.maquina.get_absolute_url }}">{{ l.maquina }}</a></td>
+          {% with url_maquina=l.maquina.get_absolute_url %}<tr>
+            <td>{% if perms.maquinas.view_maquina %}<a href="{{ url_maquina }}">{{ l.maquina }}</a>{% else %}{{ l.maquina }}{% endif %}</td>
             <td>{% if l.perfil %}<a href="{{ l.perfil.get_absolute_url }}">{{ l.perfil }}</a>{% else %}—{% endif %}</td>
             <td class="small">{{ l.get_metodo_display }}</td>
             <td class="small" title="{{ l.ultima|date:'d/m/Y H:i' }}">{{ l.ultima|hace }}</td>
@@ -50,7 +51,7 @@
             <td class="text-end">{{ l.arp }}</td>
             <td class="text-end">{{ l.software }}</td>
             <td class="small">{% include 'escaner/inc/direcciones_lectura.html' %}{% if not l.con_segmento %}<span class="text-secondary">—</span>{% endif %}</td>
-          </tr>
+          </tr>{% endwith %}
         {% empty %}
           <tr><td colspan="13" class="text-secondary">{% if con_error %}Ningún equipo da error.{% elif con_aviso %}Ningún equipo tiene un aviso de configuración.{% else %}Todavía no se ha leído ningún equipo. Se leen los que tienen un perfil de acceso de SNMP o de la API de un cortafuegos, sin «Excluir del descubrimiento» y no retirados.{% endif %}</td></tr>
         {% endfor %}

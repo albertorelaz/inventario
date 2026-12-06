@@ -1,14 +1,18 @@
-{# Los segmentos cuya puerta de enlace no ha cambiado la última ronda entera por este equipo (LecturaSNMP.sin_cambiar, de red/snmp.puertas_de_enlace): en la fila de Lecturas SNMP, en corto y bajo su estado si la última lectura ha fallado (cada segmento con lo leído en su título; de uno leído bien después, suelto, no: lo dice la ficha); con entero, en la ficha, con lo leído de cada uno y el porqué #}
+{% comment %}Los segmentos cuya puerta de enlace no ha cambiado la última ronda entera por este equipo
+(LecturaSNMP.sin_cambiar, de red/snmp.puertas_de_enlace): en la fila de Lecturas SNMP, en corto y bajo su estado si la
+última lectura ha fallado (cada segmento con lo leído en su título; de uno leído bien después, suelto, no: lo dice la
+ficha); con entero, en la ficha, con lo leído de cada uno y el porqué. Cada segmento, con un enlace a él para quien
+puede ver los segmentos (si no, su red sola).{% endcomment %}
 {% for g in grupos %}
   {% if entero %}
     <div class="mt-2">
       <div class="text-warning"><i class="ti ti-alert-triangle" aria-hidden="true"></i> En la última ronda entera no se ha cambiado por este equipo la puerta de enlace de:</div>
       <ul class="mb-1">
-        {% for p in g.segmentos %}<li>{% if p.url %}<a href="{{ p.url }}">{{ p.red }}</a>{% else %}{{ p.red }}{% endif %}: {% if p.leida %}leída {{ p.leida }}; {% endif %}se queda como está ({{ p.tiene }}){% if p.con %}; también por {{ p.con }}{% endif %}.</li>{% endfor %}
+        {% for p in g.segmentos %}<li>{% if p.url and perms.red.view_segmento %}<a href="{{ p.url }}">{{ p.red }}</a>{% else %}{{ p.red }}{% endif %}: {% if p.leida %}leída {{ p.leida }}; {% endif %}se queda como está ({{ p.tiene }}){% if p.con %}; también por {{ p.con }}{% endif %}.</li>{% endfor %}
       </ul>
       <div class="text-secondary">Por qué: {{ g.largo }}. En la primera ronda entera en la que se lea bien, cuenta como los demás (en la guía, «SNMP»).</div>
     </div>
   {% else %}
-    <div class="text-warning mt-1" title="{{ g.largo|capfirst }}."><i class="ti ti-alert-triangle" aria-hidden="true"></i> Puerta de enlace sin cambiar por él en {% for p in g.segmentos %}{% if p.url %}<a href="{{ p.url }}" title="{% if p.leida %}Leída {{ p.leida }}; {% endif %}se queda como está ({{ p.tiene }})">{{ p.red }}</a>{% else %}{{ p.red }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}: {{ g.corto }}.</div>
+    <div class="text-warning mt-1" title="{{ g.largo|capfirst }}."><i class="ti ti-alert-triangle" aria-hidden="true"></i> Puerta de enlace sin cambiar por él en {% for p in g.segmentos %}{% if p.url and perms.red.view_segmento %}<a href="{{ p.url }}" title="{% if p.leida %}Leída {{ p.leida }}; {% endif %}se queda como está ({{ p.tiene }})">{{ p.red }}</a>{% else %}{{ p.red }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}: {{ g.corto }}.</div>
   {% endif %}
 {% endfor %}

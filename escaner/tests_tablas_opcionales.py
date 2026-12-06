@@ -8,6 +8,7 @@ equipo en la tabla ARP).
 """
 import io
 import ipaddress
+import re
 from unittest import mock
 
 from django.core.management import call_command
@@ -73,7 +74,9 @@ class UnaTablaQueSoloAfina(TestCase):
         # acaba sin errores
         lineas = [t for t in texto.splitlines() if t.startswith('fw-norte (fw-norte)')]
         self.assertEqual(len(lineas), 1, texto)
-        self.assertIn(f', 1 entradas ARP y 0 programas leídos. {AVISO} ', lineas[0])
+        self.assertIn(', 1 entradas ARP y 0 programas leídos. ', lineas[0])
+        # detrás de lo guardado (si la línea es larga, lo que importa va antes: ronda.TOPE_AVISOS)
+        self.assertRegex(lineas[0], r' 0 programas leídos\. \d+ puertos nuevos .*\. ' + re.escape(AVISO) + '$')
         self.assertIn('1 equipo leído, sin errores.', texto)
         # su tabla ARP, guardada: la IP, a la cola de equipos descubiertos, vista por fw-norte; sin el puerto de
         # debajo, no va en las MACs vistas de ningún puerto (como antes de leer ifStackTable)

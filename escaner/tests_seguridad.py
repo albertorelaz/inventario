@@ -123,4 +123,4 @@ class SoloLectura(SimpleTestCase):
     def test_el_cliente_solo_lee(self):
         usados = set(re.findall(r'\b(\w+_cmd)\b', Path(cliente.__file__).read_text()))
         self.assertIn('get_cmd', usados)
-        self.assertLessEqual(usados, self.LEEN)         # get_cmd y bulk_walk_cmd: nada que escriba
+        self.assertLessEqual(usados, self.LEEN)         # get_cmd, bulk_walk_cmd y next_cmd: nada que escriba
