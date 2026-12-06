@@ -388,6 +388,19 @@ class Extreme(SimpleTestCase):
         self.assertIn(' 3 MACs, 0 vecinos, 0 entradas ARP y 0 programas leídos. MLT 1 (ifIndex 6144) no es un puerto '
                       'del switch: sus 2 MACs van en «1/1», el primero de sus puertos conectados', equipo.texto())
 
+    def test_el_aviso_del_mlt_con_saltos_de_linea_en_los_nombres_no_parte_la_linea(self):
+        # el nombre de un puerto lo da el equipo: con saltos de línea (un equipo hostil o una respuesta de SNMP v2c
+        # falsa), en el aviso va como se guarda (conexiones.snmp.nombre_de_puerto: sin espacios de más), y la línea
+        # de lee_snmp sigue siendo una: no se le pueden colar líneas que parezcan de la orden o de otro equipo
+        falsa = 'La pasada de snmp ha fallado (código 1)'
+        r = lee(self.voss(conectados={192, 196, 200}, nombres=(f'1/1\n{falsa}\nX', '1/2\r\u2028Y\t', '1/3')))
+        self.assertEqual(r.avisos, [f'MLT 1 (ifIndex 6144) no es un puerto del switch: sus 2 MACs van en «1/1 {falsa} '
+                                    f'X», el primero de sus puertos conectados (sus puertos: «1/1 {falsa} X», «1/2 '
+                                    f'Y»).'])
+        equipo = ronda.Equipo(SimpleNamespace(nombre='sw-core'), None, donde='192.0.2.20', de_red=True, lectura=r)
+        self.assertEqual(equipo.texto().splitlines(), [equipo.texto()])
+        self.assertNotIn('\r', equipo.texto())
+
     def test_la_tabla_de_los_mlt_solo_si_hace_falta(self):
         # un VOSS con todas las MACs en sus puertos no la lee; otro fabricante, nunca (aunque una MAC no tenga puerto)
         fdb = tuple(map(int, L.QFDB_PUERTO.split('.')))

@@ -10,11 +10,12 @@ la clave de cifrado de las credenciales de los perfiles; el descubrimiento, no):
 
 Dice lo leído de cada equipo y sus errores: los de la configuración (sin perfil, credenciales o clave de API que no
 valen, un tipo de perfil que no se puede usar: ronda.de_configuracion), como avisos («AVISO: ...»); los demás (no
-responde, no acaba a tiempo...), como errores. Los equipos que fallan no hacen fallar la orden (acaba con el código
-0, con ellos en la salida y en la página «Lecturas SNMP»): solo un fallo de la propia ronda (sin base, un error de la
-aplicación) acaba con error. Una lectura que guarda cada vez: antes de empezar toma el candado ronda.CANDADO de la base
-(pg_try_advisory_lock) y, si otra ya lo tiene (la periódica, o una a mano), lo dice y sale sin error (código 0), sin
-leer nada. Con --simular no guarda nada: no lo toma. Simulando, de cada equipo dice lo que cambiaría en su máquina
+responde, no acaba a tiempo...), como errores. Cada equipo, en una sola línea, aunque lo que da (el nombre de un puerto
+en un aviso) traiga saltos de línea (ronda.Equipo.texto). Los equipos que fallan no hacen fallar la orden (acaba con el
+código 0, con ellos en la salida y en la página «Lecturas SNMP»): solo un fallo de la propia ronda (sin base, un error
+de la aplicación) acaba con error. Una lectura que guarda cada vez: antes de empezar toma el candado ronda.CANDADO de la
+base (pg_try_advisory_lock) y, si otra ya lo tiene (la periódica, o una a mano), lo dice y sale sin error (código 0),
+sin leer nada. Con --simular no guarda nada: no lo toma. Simulando, de cada equipo dice lo que cambiaría en su máquina
 (sistema operativo, modelo, nº de serie y memoria, con lo de antes y lo de después) y lo que se daría de alta en los
 catálogos: para verlo antes de la primera ronda.
 """

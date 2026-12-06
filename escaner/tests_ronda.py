@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest import mock
 
 from django.core.management import call_command
@@ -428,6 +429,40 @@ class LaOrden(ConEquipos):
             texto, error = self.orden({})
         self.assertIn('Ninguna máquina tiene un perfil de acceso de SNMP', texto)
         self.assertFalse(LecturaSNMP.objects.exists())
+
+
+class LaLineaDeCadaEquipo(SimpleTestCase):
+    """La línea de cada equipo de lee_snmp (docker compose logs lecturas) es siempre una, aunque lleve texto del equipo
+    con saltos de línea (en un aviso de la lectura o en el mensaje de un error): si no, un equipo hostil o una
+    respuesta de SNMP v2c falsa colaría en la salida líneas que parecerían de la orden o de otro equipo."""
+    FALSA = '\nfw-borde (192.0.2.254), 0.3 s, por la API: 12 puertos.\r\u2028\x85\tLa pasada de snmp ha fallado'
+
+    def una(self, equipo):
+        texto = equipo.texto()
+        self.assertEqual(texto.splitlines(), [texto])
+        return texto
+
+    def equipo(self, **datos):
+        return ronda.Equipo(SimpleNamespace(nombre='sw-core'), None, donde='192.0.2.20', de_red=True, **datos)
+
+    def test_por_snmp(self):
+        lectura = L.Lectura(L.Sistema(nombre='sw-core'), avisos=[f'un aviso{self.FALSA}'])
+        self.assertIn('leídos. Un aviso fw-borde (192.0.2.254), 0.3 s, por la API: 12 puertos. La pasada de snmp ha '
+                      'fallado.', self.una(self.equipo(lectura=lectura)))
+
+    def test_por_la_api(self):
+        lectura = L.Lectura(L.Sistema(nombre='fw'), avisos=[f'Un aviso{self.FALSA}'])
+        self.assertIn('entradas ARP leídas. Un aviso fw-borde (192.0.2.254), 0.3 s, por la API: 12 puertos. La pasada '
+                      'de snmp ha fallado', self.una(self.equipo(lectura=lectura, metodo='api')))
+
+    def test_con_un_error(self):
+        # el de una excepción al guardar lo leído (las de PostgreSQL traen su DETAIL en otra línea)
+        error = ('Se ha leído, pero no se ha podido guardar lo leído (IntegrityError: duplicate key value\nDETAIL:  '
+                 f'Key (puerto)=(1/1{self.FALSA}) already exists.).')
+        self.assertEqual(self.una(self.equipo(error=error)),
+                         'sw-core (192.0.2.20): Se ha leído, pero no se ha podido guardar lo leído (IntegrityError: '
+                         'duplicate key value DETAIL: Key (puerto)=(1/1 fw-borde (192.0.2.254), 0.3 s, por la API: 12 '
+                         'puertos. La pasada de snmp ha fallado) already exists.).')
 
 
 class EnTareas(SimpleTestCase):

@@ -114,7 +114,13 @@ class Equipo:
                 'arp': len(lec.arp), 'software': self.resumen.casan if self.resumen is not None else 0}
 
     def texto(self):
-        """La línea de la orden."""
+        """La línea de la orden: siempre una, con los espacios de más quitados. Lleva texto del equipo (el nombre de
+        un puerto en un aviso de la lectura, el mensaje de un error) y un salto de línea en él (o un retorno de carro,
+        un U+2028...) la partiría: en la salida de lee_snmp (docker compose logs lecturas) colaría líneas que
+        parecerían de la orden («La pasada de snmp ha fallado») o de otro equipo."""
+        return ' '.join(self._texto().split())
+
+    def _texto(self):
         if self.error:
             corregir = f' Qué corregir: {self.corregir}.' if self.configuracion and self.corregir else ''
             return f'{self.maquina.nombre} ({self.donde}): {self.error}{corregir}'
