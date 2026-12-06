@@ -391,15 +391,16 @@ class Extreme(SimpleTestCase):
     def test_la_linea_de_la_lectura_periodica_es_una_sola(self):
         # el aviso lleva el nombre del puerto que da el equipo (ifName): con un salto de línea o una secuencia de
         # escape, la línea de lee_snmp (docker compose logs lecturas, el syslog) salía partida y las de después las
-        # escribía el equipo. Van escritos como en Python; la lectura guarda el nombre tal cual
+        # escribía el equipo. Van escritos como en Python; la lectura guarda el nombre como lo lee (lectura.texto: sin
+        # el ESC, que no es de un nombre, pero con los saltos de línea)
         nombre = '1/1\nbastionado-salida: IN= OUT=eth0 SRC=192.0.2.10 DST=203.0.113.66 \x1b[2K\u2028x'
         r = lee(self.voss(conectados={192, 196, 200}, nombres=(nombre, '1/2', '1/3')))
-        self.assertIn(f'«{nombre}»', r.avisos[0])
+        self.assertIn(f'«{nombre.replace(chr(0x1b), "")}»', r.avisos[0])
         equipo = ronda.Equipo(SimpleNamespace(nombre='sw-core'), None, donde='192.0.2.20', de_red=True, lectura=r)
         linea = equipo.texto()
         self.assertEqual(linea.splitlines(), [linea])
         self.assertNotIn('\x1b', linea)
-        self.assertIn(r'en «1/1\nbastionado-salida: IN= OUT=eth0 SRC=192.0.2.10 DST=203.0.113.66 \x1b[2K\u2028x», el '
+        self.assertIn(r'en «1/1\nbastionado-salida: IN= OUT=eth0 SRC=192.0.2.10 DST=203.0.113.66 [2K\u2028x», el '
                       'primero de sus puertos conectados', linea)
         # también el error (el de lo que no se ha podido guardar lleva lo que dijo la base, con el nombre)
         equipo = ronda.Equipo(SimpleNamespace(nombre='sw-core'), None, donde='192.0.2.20',
