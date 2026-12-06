@@ -118,6 +118,17 @@ class ElCortafuegos(ConCortafuegos):
                 self.assertEqual((lec.configuracion, lec.corregir), (bool(corregir), corregir))
                 self.assertEqual(equipos['fw-sede'].configuracion, bool(corregir))
 
+    def test_sin_huella_fuera_de_su_ip_de_dentro(self):
+        # el perfil sin huella y la máquina sin IP principal (probar.donde_api): no se le manda nada, y se dice qué
+        # corregir, como los demás de antes de leer
+        PerfilAcceso.objects.filter(pk=self.perfil.pk).update(huella_tls='')
+        _, lector_api, equipos = self.ronda(maquinas=[Maquina.objects.get(pk=self.fw.pk)])
+        self.assertEqual(lector_api.llamadas, [])
+        lec = LecturaSNMP.objects.get(maquina=self.fw)
+        self.assertEqual((lec.configuracion, lec.corregir, lec.estado), (True, ronda.DONDE_API, 'aviso'))
+        self.assertTrue(lec.error.startswith('No tiene IP principal y el perfil no tiene la huella de su certificado'))
+        self.assertTrue(equipos['fw-sede'].texto().endswith(f' Qué corregir: {ronda.DONDE_API}.'))
+
 
 class LasPaginas(ConsultasFijas):
     def setUp(self):

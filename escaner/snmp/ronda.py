@@ -9,9 +9,10 @@ y guarda lo leído.
   los demás (cada uno en un hilo: su cliente no es asíncrono): su sistema, sus interfaces, sus direcciones y su tabla
   ARP, que se guardan como los de un router leído por SNMP (aplica.aplica_lectura con aplica.API: su tabla ARP, a la
   cola con la fuente «API: tabla ARP», con sus propias direcciones fuera, y en las MACs vistas de sus puertos).
-- Dónde: en su IP principal o, si no tiene, por su nombre (descubrimiento/probar.donde). Con las credenciales del
-  perfil: si no se pueden leer (falta la clave de cifrado del servidor, o se guardaron con otra), el equipo se queda
-  con ese error y no se le manda nada.
+- Dónde: en su IP principal o, si no tiene, por su nombre (descubrimiento/probar.donde); un cortafuegos de la API con
+  el perfil sin la huella de su certificado, solo en su IP principal de la red de dentro (probar.donde_api: si no,
+  no se le manda nada). Con las credenciales del perfil: si no se pueden leer (falta la clave de cifrado del servidor,
+  o se guardaron con otra), el equipo se queda con ese error y no se le manda nada.
 - Cómo: los equipos se leen a la vez (CONCURRENTES como mucho), y cada uno tiene LIMITE segundos para acabar (los de
   la API, en su hilo, con su propio plazo un poco antes, PLAZO_API: su hilo acaba, no se queda colgado). A los
   equipos de red (los que snmp.aplica.es_para_apuntar da por buenos) se les leen la tabla de MACs, los vecinos, la
@@ -23,11 +24,12 @@ y guarda lo leído.
 - Cada equipo deja su LecturaSNMP: la última lectura, el error o, si fue bien, la última buena, cuánto se leyó (del
   software, cuántos programas casan con el catálogo: snmp/software.py) y sus propias direcciones.
 - Los errores de configuración (sin perfil, un perfil con un tipo que no se puede usar o al que le falta algo, claves
-  del perfil que no se pueden descifrar, credenciales de SNMP v3 o clave de API que el equipo no acepta, un
-  certificado del cortafuegos que no es el de la huella del perfil o no se puede comprobar: que_corregir) no se
-  arreglan solos en la ronda siguiente: Equipo.configuracion, con lo que hay que corregir (Equipo.corregir). La orden
-  los da como avisos, y su LecturaSNMP los guarda así (configuracion y corregir): «Aviso de configuración» en Lecturas
-  SNMP, en la ficha de la máquina y en la del perfil, distinto de los errores.
+  del perfil que no se pueden descifrar, un cortafuegos con el perfil sin huella fuera de su IP principal de la red
+  de dentro, credenciales de SNMP v3 o clave de API que el equipo no acepta, un certificado del cortafuegos que no es
+  el de la huella del perfil o no se puede comprobar: que_corregir) no se arreglan solos en la ronda siguiente:
+  Equipo.configuracion, con lo que hay que corregir (Equipo.corregir). La orden los da como avisos, y su LecturaSNMP
+  los guarda así (configuracion y corregir): «Aviso de configuración» en Lecturas SNMP, en la ficha de la máquina y en
+  la del perfil, distinto de los errores.
 - Al acabar una ronda entera (sin un equipo suelto ni --simular), se ponen la puerta de enlace y la VLAN de los
   segmentos con las direcciones de todos los equipos leídos, también de los que no se ha podido guardar lo leído
   (red/snmp.puertas_de_enlace: con un equipo suelto no se sabría si hay otro router en el mismo segmento; por lo mismo,
@@ -161,6 +163,9 @@ SIN_PERFIL = 'ponle a la máquina un perfil de acceso'
 CLAVE_DEL_SERVIDOR = 'pon la clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO, en el .env)'
 CLAVES_DEL_PERFIL = 'vuelve a escribir las claves del perfil (Editar)'
 PERFIL = 'revisa el perfil de acceso (Editar)'
+# un cortafuegos de la API con el perfil sin huella, fuera de su IP principal de la red de dentro (probar.donde_api)
+DONDE_API = ('ponle su IP principal (la de su gestión, en la red de dentro) o copia en el perfil la huella de su '
+             'certificado, la de su consola (Editar)')
 CORREGIR_API = {
     api_panos.CLAVE_NO_VALE: 'obtén otra clave de API para el perfil o escríbela otra vez',
     api_panos.CUENTA_NO_VALE: 'revisa el usuario y la contraseña del perfil en el cortafuegos',
@@ -210,7 +215,7 @@ def prepara(maquina):
         try:
             equipo.donde = donde_api(maquina, perfil)       # sin huella, solo en su IP principal de la red de dentro
         except DestinoNoValido as e:
-            equipo.error = _frase(e)
+            equipo.error, equipo.corregir = _frase(e), DONDE_API
             return equipo
     try:
         credenciales = perfil.acceso_api() if equipo.metodo == 'api' else perfil.credenciales()

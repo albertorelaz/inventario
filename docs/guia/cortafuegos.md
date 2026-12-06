@@ -177,10 +177,13 @@ El error sale en Lecturas SNMP, en la ficha del perfil y en Probar:
 | Falta la clave de API | Obtenla o escríbela (Editar) |
 | No se puede leer la clave de API con la clave de cifrado del servidor | La clave del servidor (`INVENTARIO_CLAVE_CIFRADO`) cambió: vuelve a obtenerla o escribirla, como dice [SNMP](snmp.md#perfiles-de-acceso) |
 
-En la lectura periódica, «Rechaza la clave de API», «Falta la clave de API», «No se puede leer la clave de API…» y
-los dos del certificado (el que no es el de la huella del perfil y el que no se puede comprobar, con «Qué corregir:
+En la lectura periódica, «Rechaza la clave de API», «Falta la clave de API», «No se puede leer la clave de API…», los
+dos del certificado (el que no es el de la huella del perfil y el que no se puede comprobar, con «Qué corregir:
 compara la huella que presenta con la de su consola y, solo si es la suya, cámbiala o añádela en el perfil (Editar)»
-o «…cópiala en el perfil (Editar)») son de la configuración, no de la red: en Lecturas SNMP, en la ficha del perfil y
-en la de la máquina salen como **Aviso de configuración**, con lo que hay que corregir, y `lee_snmp` los da como
-avisos («AVISO: …»). Ni estos ni los demás errores la hacen acabar con error ([La lectura
+o «…cópiala en el perfil (Editar)») y el de sin huella fuera de su IP principal de dentro («No tiene IP principal y
+el perfil no tiene la huella de su certificado…», o que es pública o del propio servidor, con «Qué corregir: ponle su
+IP principal (la de su gestión, en la red de dentro) o copia en el perfil la huella de su certificado, la de su
+consola (Editar)») son de la configuración, no de la red: en Lecturas SNMP, en la ficha del perfil y en la de la
+máquina salen como **Aviso de configuración**, con lo que hay que corregir, y `lee_snmp` los da como avisos
+(«AVISO: …»). Ni estos ni los demás errores la hacen acabar con error ([La lectura
 periódica](snmp.md#la-lectura-periódica)).

@@ -556,14 +556,15 @@ Dice lo leído de cada equipo y sus errores (en la periódica, en el registro de
 lecturas`; y en Lecturas SNMP), y acaba con un resumen: «12 equipos leídos, 1 con error y 2 con un aviso de
 configuración.». Los **avisos** («AVISO: …») son los errores de la configuración, que no se arreglan solos en la ronda
 siguiente: sin perfil de acceso, un perfil al que le falta algo o con un tipo que todavía no se puede usar, claves del
-perfil que no se pueden descifrar, credenciales de SNMP v3 o una clave de API que el equipo rechaza, y un certificado
-del cortafuegos que no es el de la huella del perfil o que no se puede comprobar. Su línea acaba con «Qué corregir:
-…», lo mismo que dice Lecturas SNMP. Los demás (no responde, no acaba a tiempo, no se llega) son **errores**. Ni unos
-ni otros hacen fallar la orden: acaba bien (código 0) aunque fallen equipos, y solo acaba con error si falla la propia
-ronda (sin base de datos, un fallo de la aplicación), que en la periódica sale como «La pasada de snmp ha fallado
-(código 1)», con la traza justo encima. Nunca van dos lecturas que guardan a la vez: si ya hay una en marcha (la
-periódica, o otra a mano), dice «Ya hay una lectura SNMP en marcha en otro proceso: no se lanza otra.» y sale sin leer
-nada (`--simular` no guarda, así que va siempre).
+perfil que no se pueden descifrar, un cortafuegos con el perfil sin huella que no tiene una IP principal de la red de
+dentro, credenciales de SNMP v3 o una clave de API que el equipo rechaza, y un certificado del cortafuegos que no es el
+de la huella del perfil o que no se puede comprobar. Su línea acaba con «Qué corregir: …», lo mismo que dice Lecturas
+SNMP. Los demás (no responde, no acaba a tiempo, no se llega) son **errores**. Ni unos ni otros hacen fallar la orden:
+acaba bien (código 0) aunque fallen equipos, y solo acaba con error si falla la propia ronda (sin base de datos, un
+fallo de la aplicación), que en la periódica sale como «La pasada de snmp ha fallado (código 1)», con la traza justo
+encima. Nunca van dos lecturas que guardan a la vez: si ya hay una en marcha (la periódica, o otra a mano), dice «Ya hay
+una lectura SNMP en marcha en otro proceso: no se lanza otra.» y sale sin leer nada (`--simular` no guarda, así que va
+siempre).
 Cada equipo va en una sola línea: si lo que dice el equipo (el nombre de un puerto en un aviso, el texto de un
 error) lleva un salto de línea u otro carácter de control, sale escrito como en Python (`\n`, `\x1b`), y no parte la
 línea ni llega a la terminal o al syslog como si lo hubiera escrito la aplicación.

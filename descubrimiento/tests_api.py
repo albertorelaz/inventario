@@ -331,7 +331,8 @@ class SinHuellaSoloEnSuIP(ConUnCortafuegos):
         from escaner.snmp import ronda
         equipo = ronda.prepara(Maquina.objects.select_related('ip_principal').get(pk=self.fw.pk))
         self.assertIn(motivo.lower(), equipo.error.lower())
-        self.assertTrue(equipo.configuracion)
+        # un aviso de configuración, con lo que hay que corregir (como todos los de prepara)
+        self.assertEqual((equipo.configuracion, equipo.corregir), (True, ronda.DONDE_API))
         self.assertIsNone(equipo.credenciales)
         with mock.patch('descubrimiento.probar.lee_api') as lee_api:
             r = self.client.post(self.url('probar'), {'maquina': self.fw.pk})
