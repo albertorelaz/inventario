@@ -298,6 +298,24 @@ De cada fabricante, lo que no dan las MIBs estándar:
   de un MLT con LACP pueden estar solo en rcMltConfiguredMembers, que no se lee), esas MACs van sin puerto. Probado con
   la tabla de MACs de grabaciones de VOSS de verdad y una tabla de los MLT inventada: no hemos podido probarlo con la
   de un switch de verdad.
+
+  **Si el MLT va a otro switch** (un uplink, o el que une dos cores), por él se ven las MACs de todo lo que hay detrás
+  del otro, y la lectura las deja en el primero de sus puertos, como si esos equipos estuvieran enchufados ahí:
+  «Conectada a» de sus máquinas puede salir en ese puerto del VOSS en vez de en el del switch donde están, y las MACs
+  que no son de nadie pueden dar avisos de equipo desconocido (U) en él. Dos arreglos:
+
+  - Enciende **LLDP** en los puertos del MLT de los dos switches (y que el otro esté en el inventario: se reconoce por
+    su nombre, [SNMP](snmp.md#lo-que-guarda-de-cada-equipo-de-red), paso 2). Desde la siguiente lectura, cada puerto del
+    MLT queda en un enlace con el otro switch y cuenta como enlace.
+  - O marca en Puertos los puertos del MLT (los del aviso, «sus puertos: «1/1», «1/2»»; todos: si el primero se cae, sus
+    MACs van al siguiente) como **Es enlace (a mano)**, que la lectura no toca. «Es enlace» se calcula al mirarlo:
+    «Conectada a» cambia en cuanto lo guardas, sin esperar a otra ronda, y desde la siguiente esos puertos ya no dan
+    avisos U (los que ya hubiera dado siguen en Avisos del escáner hasta que los revises).
+
+  Antes de la primera ronda de verdad de un VOSS, mira si sale el aviso del MLT: con `manage.py snmp`
+  ([Comprobarlo](#comprobarlo), paso 3) o, ya con su perfil, con `lee_snmp --equipo <su nombre> --simular`
+  ([La lectura periódica](snmp.md#la-lectura-periódica)), que no guarda nada. Si sale y ese MLT va a otro switch, haz
+  una de las dos cosas antes.
 - **BOSS (ERS).** El modelo y la versión de la descripción si no los da ENTITY-MIB; los troncales, de RAPID-CITY.
 - **Enterasys.** El modelo y la versión de la descripción (`Enterasys Networks, Inc. B5G124-48P2 Rev 06.81.05.0003`);
   el nº de serie, el de ENTITY-MIB si lo da.
