@@ -909,12 +909,15 @@ class Lector:
             for p, i in sueltos.items():
                 if i == indice:
                     salida[p] = destino
+            # cada nombre, como se guarda (conexiones.snmp.nombre_de_puerto: sin espacios de más): lo da el equipo, y el
+            # aviso va en la línea de la lectura periódica (un salto de línea en un nombre la partiría en varias); y
             # entre comillas: hay nombres con comas («Slot 6, Port 1» en los VSP 9000)
-            nombres = ', '.join(f'«{self._interfaces[i].nombre}»' for i in suyos)
+            nombre = {i: ' '.join(self._interfaces[i].nombre.split()) for i in suyos}
+            nombres = ', '.join(f'«{nombre[i]}»' for i in suyos)
             cual = (f'el primero de sus puertos conectados (sus puertos: {nombres})' if conectados else
                     f'el primero de sus puertos (ninguno conectado; sus puertos: {nombres})')
             self.avisos.append(f'MLT {mlt} (ifIndex {indice}) no es un puerto del switch: {suyas} en '
-                               f'«{self._interfaces[destino].nombre}», {cual}.')
+                               f'«{nombre[destino]}», {cual}.')
         return salida
 
     async def _fdb_juniper(self):

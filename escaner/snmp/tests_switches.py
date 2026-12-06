@@ -391,23 +391,42 @@ class Extreme(SimpleTestCase):
     def test_la_linea_de_la_lectura_periodica_es_una_sola(self):
         # el aviso lleva el nombre del puerto que da el equipo (ifName): con un salto de línea o una secuencia de
         # escape, la línea de lee_snmp (docker compose logs lecturas, el syslog) salía partida y las de después las
-        # escribía el equipo. Van escritos como en Python; la lectura guarda el nombre como lo lee (lectura.texto: sin
-        # el ESC, que no es de un nombre, pero con los saltos de línea)
+        # escribía el equipo. La lectura guarda el nombre como lo lee (lectura.texto: sin el ESC, que no es de un
+        # nombre, pero con los saltos de línea); el aviso lo lleva como se guarda (sin espacios de más)
         nombre = '1/1\nbastionado-salida: IN= OUT=eth0 SRC=192.0.2.10 DST=203.0.113.66 \x1b[2K\u2028x'
         r = lee(self.voss(conectados={192, 196, 200}, nombres=(nombre, '1/2', '1/3')))
-        self.assertIn(f'«{nombre.replace(chr(0x1b), "")}»', r.avisos[0])
+        self.assertEqual(r.interfaces[192].nombre, nombre.replace('\x1b', ''))
+        guardado = '1/1 bastionado-salida: IN= OUT=eth0 SRC=192.0.2.10 DST=203.0.113.66 [2K x'
+        self.assertIn(f'«{guardado}»', r.avisos[0])
         equipo = ronda.Equipo(SimpleNamespace(nombre='sw-core'), None, donde='192.0.2.20', de_red=True, lectura=r)
         linea = equipo.texto()
         self.assertEqual(linea.splitlines(), [linea])
         self.assertNotIn('\x1b', linea)
-        self.assertIn(r'en «1/1\nbastionado-salida: IN= OUT=eth0 SRC=192.0.2.10 DST=203.0.113.66 [2K\u2028x», el '
-                      'primero de sus puertos conectados', linea)
-        # también el error (el de lo que no se ha podido guardar lleva lo que dijo la base, con el nombre)
+        self.assertIn(f'en «{guardado}», el primero de sus puertos conectados', linea)
+        # el error lleva lo que dijo la base (el de lo que no se ha podido guardar, con el nombre tal cual): sus
+        # caracteres de control, escritos como en Python (ronda.Equipo.texto)
         equipo = ronda.Equipo(SimpleNamespace(nombre='sw-core'), None, donde='192.0.2.20',
                               error=f'Se ha leído, pero no se ha podido guardar lo leído ({nombre}\r\x00\x85\t).')
         self.assertEqual(equipo.texto(), r'sw-core (192.0.2.20): Se ha leído, pero no se ha podido guardar lo leído '
                          r'(1/1\nbastionado-salida: IN= OUT=eth0 SRC=192.0.2.10 DST=203.0.113.66 \x1b[2K\u2028x'
                          r'\r\x00\x85\t).')
+
+    def test_el_aviso_del_mlt_con_saltos_de_linea_en_los_nombres_no_parte_la_linea(self):
+        # el nombre de un puerto lo da el equipo: con saltos de línea (un equipo hostil o una respuesta de SNMP v2c
+        # falsa), en el aviso va como se guarda (conexiones.snmp.nombre_de_puerto: sin espacios de más), y la línea
+        # de lee_snmp sigue siendo una: no se le pueden colar líneas que parezcan de la orden o de otro equipo. El
+        # aviso ya es una línea también en manage.py snmp, que lo escribe tal cual
+        falsa = 'La pasada de snmp ha fallado (código 1)'
+        r = lee(self.voss(conectados={192, 196, 200}, nombres=(f'1/1\n{falsa}\nX', '1/2\r\u2028Y\t', '1/3')))
+        self.assertEqual(r.avisos, [f'MLT 1 (ifIndex 6144) no es un puerto del switch: sus 2 MACs van en «1/1 {falsa} '
+                                    f'X», el primero de sus puertos conectados (sus puertos: «1/1 {falsa} X», «1/2 '
+                                    f'Y»).'])
+        # en la línea de lee_snmp va tal cual: no le queda nada que escribir como en Python (ronda.Equipo.texto)
+        equipo = ronda.Equipo(SimpleNamespace(nombre='sw-core'), None, donde='192.0.2.20', de_red=True, lectura=r)
+        linea = equipo.texto()
+        self.assertEqual(linea.splitlines(), [linea])
+        self.assertTrue(linea.endswith(f' {r.avisos[0]}'), linea)
+        self.assertNotIn('\\', linea)
 
     def test_la_tabla_de_los_mlt_solo_si_hace_falta(self):
         # un VOSS con todas las MACs en sus puertos no la lee; otro fabricante, nunca (aunque una MAC no tenga puerto)

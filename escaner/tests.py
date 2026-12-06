@@ -25,6 +25,7 @@ from django.utils import timezone
 from maquinas.models import MAC, Maquina
 from nucleo.historial import modelo_eventos
 from nucleo.pruebas import PruebaWeb, inet, red
+from nucleo.tests_id_en_la_direccion import RAROS
 from red.models import DireccionIP, Rango, Segmento
 
 from . import conflictos, periodicas, sondas
@@ -760,6 +761,14 @@ class Paginas(PruebaWeb):
         self.assertRedirects(r, reverse('escaner:escaner'))
         self.assertEqual(list(Aviso.objects.filter(revisado__isnull=True)), [fuera])
         self.assertEqual(self.client.post(reverse('escaner:avisos_revisar'), {'segmento': 'x'}).status_code, 400)
+        # ni con cifras que no son del 0 al 9 («²», «①», «١»), muy largo o con signo (nucleo.filtros.un_id): ni un
+        # error 500 ni otro segmento
+        Aviso.objects.create(tipo='E', red=self.d.segmento.red, texto='Otra vez')
+        for valor in RAROS:
+            with self.subTest(valor=valor):
+                r = self.client.post(reverse('escaner:avisos_revisar'), {'segmento': valor})
+                self.assertEqual(r.status_code, 400)
+        self.assertEqual(Aviso.objects.filter(revisado__isnull=True).count(), 2)
         self.client.post(reverse('escaner:avisos_revisar'))           # sin segmento: todos
         self.assertFalse(Aviso.objects.filter(revisado__isnull=True).exists())
 

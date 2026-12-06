@@ -17,6 +17,10 @@ aplicación) acaba con error. Una lectura que guarda cada vez: antes de empezar 
 leer nada. Con --simular no guarda nada: no lo toma. Simulando, de cada equipo dice lo que cambiaría en su máquina
 (sistema operativo, modelo, nº de serie y memoria, con lo de antes y lo de después) y lo que se daría de alta en los
 catálogos: para verlo antes de la primera ronda.
+
+Cada equipo va en una sola línea: un salto de línea u otro carácter de control en lo que dice el equipo (en un aviso,
+en el texto de un error) sale escrito como en Python («\\n», «\\x1b»: ronda.Equipo.texto), y no parte la línea ni
+llega a la terminal o al syslog como si lo hubiera escrito la aplicación.
 """
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection

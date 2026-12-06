@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest import mock
 
 from django.core.management import call_command
@@ -31,6 +32,7 @@ from importacion import sobrescribir
 from maquinas.models import CategoriaMaquina, Fabricante, Maquina, Modelo
 from nucleo.models import Ajustes
 from nucleo.pruebas import PruebaWeb
+from nucleo.tests_id_en_la_direccion import RAROS
 
 from . import parametros, periodicas
 from .management.commands import descubrimiento, lecturas_snmp
@@ -430,6 +432,42 @@ class LaOrden(ConEquipos):
         self.assertFalse(LecturaSNMP.objects.exists())
 
 
+class LaLineaDeCadaEquipo(SimpleTestCase):
+    """La línea de cada equipo de lee_snmp (docker compose logs lecturas) es siempre una, aunque lleve texto del equipo
+    con saltos de línea u otros caracteres de control (en un aviso de la lectura o en el mensaje de un error): van
+    escritos como en Python (ronda.Equipo.texto). Si no, un equipo hostil o una respuesta de SNMP v2c falsa colaría en
+    la salida líneas que parecerían de la orden o de otro equipo."""
+    FALSA = '\nfw-borde (192.0.2.254), 0.3 s, por la API: 12 puertos.\r\u2028\x85\x00\tLa pasada de snmp ha fallado'
+    # como sale en la línea
+    ESCRITA = r'\nfw-borde (192.0.2.254), 0.3 s, por la API: 12 puertos.\r\u2028\x85\x00\tLa pasada de snmp ha fallado'
+
+    def una(self, equipo):
+        texto = equipo.texto()
+        self.assertEqual(texto.splitlines(), [texto])
+        self.assertIsNone(ronda.CONTROL.search(texto))
+        return texto
+
+    def equipo(self, **datos):
+        return ronda.Equipo(SimpleNamespace(nombre='sw-core'), None, donde='192.0.2.20', de_red=True, **datos)
+
+    def test_por_snmp(self):
+        lectura = L.Lectura(L.Sistema(nombre='sw-core'), avisos=[f'un aviso{self.FALSA}'])
+        self.assertIn(f'leídos. Un aviso{self.ESCRITA}.', self.una(self.equipo(lectura=lectura)))
+
+    def test_por_la_api(self):
+        lectura = L.Lectura(L.Sistema(nombre='fw'), avisos=[f'Un aviso{self.FALSA}'])
+        self.assertIn(f'entradas ARP leídas. Un aviso{self.ESCRITA}',
+                      self.una(self.equipo(lectura=lectura, metodo='api')))
+
+    def test_con_un_error(self):
+        # el de una excepción al guardar lo leído (las de PostgreSQL traen su DETAIL en otra línea)
+        error = ('Se ha leído, pero no se ha podido guardar lo leído (IntegrityError: duplicate key value\nDETAIL:  '
+                 f'Key (puerto)=(1/1{self.FALSA}) already exists.).')
+        self.assertEqual(self.una(self.equipo(error=error)),
+                         'sw-core (192.0.2.20): Se ha leído, pero no se ha podido guardar lo leído (IntegrityError: '
+                         rf'duplicate key value\nDETAIL:  Key (puerto)=(1/1{self.ESCRITA}) already exists.).')
+
+
 class EnTareas(SimpleTestCase):
     """La lanza el contenedor lecturas (manage.py lecturas_snmp), que lleva la clave de cifrado de los perfiles; ya no
     el descubrimiento, que no la lleva (compose.yaml: INVENTARIO_CLAVE_CIFRADO vacía): desde él, cada lectura fallaba
@@ -635,6 +673,24 @@ class LaPagina(PruebaWeb):
         self.assertEqual(r.context['n_con_error'], 0)      # las que dan error, solo las de ese perfil
         r = self.abre(reverse('escaner:lecturas_snmp') + '?perfil=x')          # lo que no vale, sin filtro
         self.assertEqual(r.context['n'], 2)
+
+    def test_un_perfil_que_no_es_un_id(self):
+        # escrito a mano con cifras que no son del 0 al 9 («²», «①», «١»), muy largo o con signo: no es de ningún
+        # perfil (nucleo.filtros.un_id), y la lista y su descarga salen sin ese filtro, como con «x»: nunca un error 500
+        for valor in RAROS:
+            with self.subTest(valor=valor):
+                r = self.abre(reverse('escaner:lecturas_snmp'), data={'perfil': valor})
+                self.assertEqual((r.context['n'], r.context['perfil'], r.context['n_con_error']), (2, None, 1))
+                self.assertContains(r, reverse('escaner:lecturas_snmp_exportar') + '?formato=csv')
+                r = self.abre(reverse('escaner:lecturas_snmp_exportar'), data={'perfil': valor, 'formato': 'csv'})
+                self.assertEqual(len(r.content.decode('utf-8-sig').splitlines()), 3)
+        # con un id, el suyo, también el de un perfil que no existe (ninguna)
+        r = self.abre(reverse('escaner:lecturas_snmp'), data={'perfil': f'0{self.d.perfil.pk}'})
+        self.assertEqual(([lec.maquina for lec in r.context['lecturas']], r.context['perfil']),
+                         ([self.d.esxi], self.d.perfil))
+        r = self.abre(reverse('escaner:lecturas_snmp'), data={'perfil': '0'})
+        self.assertEqual((r.context['n'], r.context['perfil']), (0, None))
+        self.assertContains(r, reverse('escaner:lecturas_snmp_exportar') + '?perfil=0&amp;formato=csv')
 
     def test_la_descarga(self):
         r = self.abre(reverse('escaner:lecturas_snmp_exportar') + '?formato=csv&error=1')

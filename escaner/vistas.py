@@ -23,6 +23,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from nucleo import descargas
+from nucleo.filtros import un_id
 from nucleo.historial import modelo_eventos
 from nucleo.vistas import Ficha
 from red import ocupacion
@@ -150,14 +151,15 @@ def conflictos(request):
 
 def _lecturas(request):
     """Las LecturaSNMP del filtro de la página: ?error=1 (las que dan un error, sin los avisos de configuración),
-    ?aviso=1 (las de un aviso de configuración) y ?perfil=<pk>."""
+    ?aviso=1 (las de un aviso de configuración) y ?perfil=<pk> (lo que no es un id, como «x» o «²», sin ese filtro:
+    nucleo.filtros.un_id)."""
     qs = LecturaSNMP.objects.select_related('maquina', 'perfil').order_by('maquina__nombre', 'pk')
     if request.GET.get('error') == '1':
         qs = qs.filter(CON_ERROR)
     elif request.GET.get('aviso') == '1':
         qs = qs.filter(CON_AVISO)
-    perfil = request.GET.get('perfil', '')
-    if perfil.isdigit():
+    perfil = un_id(request.GET.get('perfil'))
+    if perfil is not None:
         qs = qs.filter(perfil_id=perfil)
     return qs
 
@@ -168,13 +170,14 @@ def lecturas_snmp(request):
     from descubrimiento.models import PerfilAcceso
     qs = _lecturas(request)
     n = qs.count()
-    perfil = request.GET.get('perfil', '')
+    perfil = un_id(request.GET.get('perfil'))
     con_error = request.GET.get('error') == '1'
     con_aviso = not con_error and request.GET.get('aviso') == '1'
-    parametros = {'error': con_error and '1', 'aviso': con_aviso and '1', 'perfil': perfil.isdigit() and perfil}
+    parametros = {'error': con_error and '1', 'aviso': con_aviso and '1',
+                  'perfil': '' if perfil is None else str(perfil)}
     # las que dan error y las de un aviso de configuración, con el perfil elegido (sin mirar ?error ni ?aviso): una
     # consulta para las dos
-    cuantas = LecturaSNMP.objects.filter(**({'perfil_id': perfil} if perfil.isdigit() else {})).aggregate(
+    cuantas = LecturaSNMP.objects.filter(**({'perfil_id': perfil} if perfil is not None else {})).aggregate(
         errores=Count('pk', filter=CON_ERROR), avisos=Count('pk', filter=CON_AVISO))
     return render(request, 'escaner/lecturas_snmp.html', {
         'titulo': 'Lecturas SNMP', 'menu_clave': 'escaner.escaner',
@@ -183,7 +186,7 @@ def lecturas_snmp(request):
         'n': n, 'cortada': n > LECTURAS_EN_LA_PAGINA, 'tope': LECTURAS_EN_LA_PAGINA,
         'con_error': con_error, 'con_aviso': con_aviso,
         'n_con_error': cuantas['errores'], 'n_con_aviso': cuantas['avisos'],
-        'perfil': PerfilAcceso.objects.filter(pk=perfil).first() if perfil.isdigit() else None,
+        'perfil': PerfilAcceso.objects.filter(pk=perfil).first() if perfil is not None else None,
         'exportaciones': [exportar.ofrece('Lecturas SNMP', reverse('escaner:lecturas_snmp_exportar'),
                                           descargas.hay_mas(n), **parametros)],
     })
@@ -221,9 +224,10 @@ def revisar_avisos(request):
     """Marca como revisados todos los avisos abiertos de un segmento (o todos, si no se indica)."""
     abiertos = Aviso.objects.filter(revisado__isnull=True)
     if request.POST.get('segmento'):
-        if not request.POST['segmento'].isdigit():
+        segmento = un_id(request.POST['segmento'])     # «²» no es un id (nucleo.filtros.un_id)
+        if segmento is None:
             return HttpResponseBadRequest('Segmento no válido.')
-        s = get_object_or_404(Segmento, pk=request.POST['segmento'])
+        s = get_object_or_404(Segmento, pk=segmento)
         # con VRF no tiene (los de sus direcciones son de la global)
         ids = [a.pk for a in avisos_abiertos(red=s.red)] if s.vrf_id is None else []
         abiertos = abiertos.filter(pk__in=ids)
