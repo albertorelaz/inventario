@@ -50,9 +50,28 @@
   }
 
   // ---------------------------------------------------------------------------------------------- colores
+  // el color de una variable de Tabler, en rgb(): Tabler las da en oklch() y en light-dark() (el de claro o el de
+  // oscuro), y Cytoscape no los entiende (pinta de gris lo de colores y de negro el fondo de los nombres), ni mezcla.
+  // El navegador lo resuelve en un elemento de la página (con su tema) y lo pasa a rgb al pintarlo en un canvas. Sin
+  // la variable, o si el canvas no lo entiende, defecto
+  var muestra = null, pixel = null;
   function variable(nombre, defecto) {
-    var valor = getComputedStyle(document.body).getPropertyValue(nombre).trim();
-    return valor || defecto;
+    if (!getComputedStyle(document.body).getPropertyValue(nombre).trim()) { return defecto; }
+    if (!muestra) {
+      muestra = document.createElement('span');
+      muestra.setAttribute('aria-hidden', 'true');
+      pixel = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+    }
+    if (!muestra.isConnected) { document.body.appendChild(muestra); }
+    muestra.style.color = 'var(' + nombre + ')';
+    pixel.fillStyle = '#010203';
+    pixel.fillStyle = getComputedStyle(muestra).color;
+    if (pixel.fillStyle === '#010203') { return defecto; }
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillRect(0, 0, 1, 1);
+    var p = pixel.getImageData(0, 0, 1, 1).data;
+    return p[3] === 255 ? 'rgb(' + p[0] + ', ' + p[1] + ', ' + p[2] + ')'
+      : 'rgba(' + p[0] + ', ' + p[1] + ', ' + p[2] + ', ' + (p[3] / 255).toFixed(3) + ')';
   }
 
   function colores() {
@@ -403,19 +422,24 @@
     });
   }
 
-  // las píldoras de las redes (si se ven): su letra, la de LETRA_LEJOS px en la pantalla (de cerca, como poco la
-  // suya: data.letra), sin pasar de la que cabe en su hueco (data.tope); y con ella su tamaño (data.forma: ancho y
-  // alto en veces su letra; de lejos, con una línea)
+  // la píldora de una red con ese zoom, de lejos (clave l) o no (n): su letra, la de LETRA_LEJOS px en la pantalla
+  // (de cerca, como poco la suya: data.letra), sin pasar de la que cabe en su hueco (data.tope); y con ella su tamaño
+  // (data.forma: ancho y alto en veces su letra; de lejos, con una línea)
+  function talla(n, z, clave) {
+    var forma = (n.data('forma') || {})[clave] || [12, 2.2];
+    var tope = (n.data('tope') || {})[clave] || 40;
+    var letra = Math.min(tope, Math.max(clave === 'l' ? 0 : n.data('letra') || 15, LETRA_LEJOS / z));
+    return {letra: letra, ancho: letra * forma[0], alto: letra * forma[1]};
+  }
+
+  // las píldoras de las redes (si se ven), con el zoom de ahora
   function tallaRedes() {
     if (!cy || !verRedes) { return; }
     var clave = nivel === 'l' ? 'l' : 'n', z = cy.zoom();
     cy.batch(function () {
       cy.nodes('.segmento').forEach(function (n) {
-        var forma = (n.data('forma') || {})[clave] || [12, 2.2];
-        var tope = (n.data('tope') || {})[clave] || 40;
-        var letra = Math.min(tope, Math.max(clave === 'l' ? 0 : n.data('letra') || 15, LETRA_LEJOS / z));
-        var alto = letra * forma[1];
-        n.style({'font-size': letra, width: letra * forma[0], height: alto, 'corner-radius': alto / 2});
+        var t = talla(n, z, clave);
+        n.style({'font-size': t.letra, width: t.ancho, height: t.alto, 'corner-radius': t.alto / 2});
       });
     });
   }
@@ -432,12 +456,72 @@
     }
   }
 
-  // ver todo el mapa: lo de lejos (las sedes y, con «Ver redes», las redes si se ven de lejos), sin lo que solo sale
-  // más cerca ni las redes que de lejos no caben (si no, quedaría un hueco encima)
+  // el zoom y el desplazamiento ({zoom, pan}) para ver todo el mapa, con ALREDEDOR px alrededor, sin mirar el zoom de
+  // ahora: así, «ver todo» o buscar dos veces lo mismo deja el mapa igual. Lo que se dibuja de lejos, desde el nivel
+  // que sea: las sedes, por sus esquinas (dos nodos fijos, Salida.esquinas en mapa.py) y no por su recuadro ni su
+  // nombre, que cambian con el zoom; y con «Ver redes», las redes que se ven de lejos (sin las que de lejos no caben,
+  // aunque se vean en el medio o de cerca: de lejos quedaría un hueco encima). Cada red, del tamaño que tendrá con ese
+  // zoom (talla), que depende de él: primero, del más grande, y otra vez con el zoom que sale, hasta que no cambia (si
+  // sale el medio, lo mismo con su tamaño allí). Arriba, sitio para el nombre de las sedes (de lejos, de un tamaño fijo
+  // en la pantalla; si no, el suyo)
+  var ALREDEDOR = 30, NOMBRE_SEDE = 20;
+  function todoElMapa() {
+    var sedes = {x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity}, letra = 0, pildoras = [];
+    function junta(c, x1, y1, x2, y2) {
+      return {x1: Math.min(c.x1, x1), y1: Math.min(c.y1, y1), x2: Math.max(c.x2, x2), y2: Math.max(c.y2, y2)};
+    }
+    cy.nodes('.sede').forEach(function (n) {
+      var a = cy.getElementById(n.id() + '-a'), b = cy.getElementById(n.id() + '-b');
+      if (a.empty() || b.empty()) { return; }
+      var p = a.position(), q = b.position();
+      sedes = junta(sedes, Math.min(p.x, q.x), Math.min(p.y, q.y), Math.max(p.x, q.x), Math.max(p.y, q.y));
+      letra = Math.max(letra, n.data('letra') || 0);
+    });
+    if (verRedes) {
+      cy.nodes('.segmento').forEach(function (n) {
+        if ((n.data('niveles') || '').indexOf('l') >= 0) { pildoras.push(n); }
+      });
+    }
+    var ancho = cy.width(), alto = cy.height();
+    function ve(c, arriba, y1) {
+      var z = Math.min((ancho - 2 * ALREDEDOR) / Math.max(1, c.x2 - c.x1),
+                       (alto - ALREDEDOR - arriba) / Math.max(1, c.y2 - y1));
+      z = Math.max(cy.minZoom(), Math.min(cy.maxZoom(), z));
+      return {zoom: z, pan: {x: (ancho - (c.x2 - c.x1) * z) / 2 - c.x1 * z,
+                             y: arriba + (alto - ALREDEDOR - arriba - (c.y2 - y1) * z) / 2 - y1 * z}};
+    }
+    // con las redes del tamaño que tienen con el zoom z
+    function conZoom(z, clave) {
+      var c = sedes;
+      pildoras.forEach(function (n) {
+        var t = talla(n, z, clave), p = n.position();
+        c = junta(c, p.x - t.ancho / 2, p.y - t.alto / 2, p.x + t.ancho / 2, p.y + t.alto / 2);
+      });
+      if (!isFinite(c.x1)) { return null; }
+      var vista = ve(c, ALREDEDOR + NOMBRE_SEDE, c.y1);
+      // si no es de lejos, el nombre de las sedes es de su tamaño en el mapa (el de data.letra)
+      if (vista.zoom >= umbrales.medio && letra) { vista = ve(c, ALREDEDOR, c.y1 - letra * 1.3 - 8); }
+      return vista;
+    }
+    // desde el zoom más pequeño del nivel (las redes, de su tamaño más grande) el zoom solo crece: hasta que se para
+    function desde(z, clave) {
+      var vista = conZoom(z, clave);
+      for (var i = 0; vista && i < 20; i++) {
+        var otra = conZoom(vista.zoom, clave);
+        if (otra.zoom - vista.zoom <= vista.zoom * 1e-9) { return otra; }
+        vista = otra;
+      }
+      return vista;
+    }
+    var vista = desde(0, 'l');
+    if (vista && vista.zoom >= umbrales.medio) { vista = desde(umbrales.medio, 'n'); }
+    return vista;
+  }
+
+  // ver todo el mapa (todoElMapa)
   function ajusta() {
-    var todo = cy.nodes('.sede');
-    if (verRedes) { todo = todo.union(porNivel.l ? porNivel.l.nodes('.segmento') : cy.collection()); }
-    cy.fit(todo.nonempty() ? todo : undefined, 30);
+    var vista = todoElMapa();
+    if (vista) { cy.viewport(vista); }
   }
 
   function alZoom() {
@@ -1015,7 +1099,10 @@
     verRedes: function () { return verRedes; },
     resalta: resalta,
     colores: colores,
+    variable: variable,
     pinta: pinta,
+    // el zoom y el desplazamiento para ver todo el mapa (como «ver todo»)
+    todo: function () { return cy ? todoElMapa() : null; },
     // el mapa con ese zoom y ese desplazamiento ({zoom, pan}), ya con su nivel y con lo de lejos de su tamaño (sin
     // esperar a que se pare el zoom)
     mira: function (vista) {

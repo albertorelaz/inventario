@@ -340,8 +340,8 @@ class LaPagina(ConBuscador):
         for aviso in ("avisa('datos')", "avisa('zoom')", "avisa('red')", "avisa('escape')", "avisa('arranca')"):
             with self.subTest(aviso):
                 self.assertIn(aviso, base)
-        # todo el mapa, por sus esquinas y no por cy.fit (que mide las etiquetas, de un tamaño que cambia con el
-        # zoom): buscar dos veces lo mismo deja el mapa igual
+        # todo el mapa, sin mirar el zoom de ahora (test_todo_el_mapa_sin_mirar_el_zoom_de_ahora): buscar dos veces lo
+        # mismo deja el mapa igual
         self.assertIn('mira: function (vista)', base)
         self.assertIn('mapa.mira(vista)', js)
         self.assertNotIn('.fit(', js)
@@ -396,14 +396,53 @@ class LaPagina(ConBuscador):
         self.assertIn("mapa.cy().on('zoom', function () { window.clearTimeout(espera); });", js)
 
     def test_todo_el_mapa_es_lo_de_lejos_desde_el_nivel_que_sea(self):
-        # lo que se dibuja de lejos (como «ver todo» de lejos: ajusta en mapa.js), sin las redes que de lejos no caben
-        # (data.niveles sin la l) aunque se vean en el medio o de cerca con «Ver redes», que de lejos dejarían un hueco
-        # encima; y no lo oculto en el nivel en el que se busca: buscar desde el medio o desde lejos, lo mismo
-        cuerpo = funcion(codigo('conexiones/mapa-buscar.js'), 'function todoElMapa(cy)')
-        self.assertIn("(n.data('niveles') || 'l').indexOf('l') < 0", cuerpo)
-        self.assertIn("n.hasClass('sin-redes')", cuerpo)
-        self.assertIn("PROPIO.test(n.data('tipo'))", cuerpo)
+        # lo que se dibuja de lejos, lo mismo al buscar y en «ver todo» (ajusta; los dos, con todoElMapa en mapa.js):
+        # las sedes y, con «Ver redes», las redes, sin las que de lejos no caben (data.niveles sin la l) aunque se vean
+        # en el medio o de cerca, que de lejos dejarían un hueco encima; y no lo oculto en el nivel en el que se busca:
+        # buscar desde el medio o desde lejos, lo mismo
+        base = codigo('conexiones/mapa.js')
+        cuerpo = funcion(base, 'function todoElMapa()')
+        self.assertIn("cy.nodes('.sede').forEach", cuerpo)
+        self.assertIn("if (verRedes) {\n      cy.nodes('.segmento').forEach", cuerpo)
+        self.assertIn("if ((n.data('niveles') || '').indexOf('l') >= 0) { pildoras.push(n); }", cuerpo)
         self.assertNotIn("hasClass('oculto')", cuerpo)
+        self.assertIn('var vista = todoElMapa();\n    if (vista) { cy.viewport(vista); }',
+                      funcion(base, 'function ajusta()'))
+        self.assertIn('todo: function () { return cy ? todoElMapa() : null; },', base)
+        self.assertIn('var vista = mapa.todo(), pan = cy.pan();', codigo('conexiones/mapa-buscar.js'))
+
+    def test_todo_el_mapa_sin_mirar_el_zoom_de_ahora(self):
+        """Ni cy.fit ni el tamaño de los nodos en el mapa (boundingBox), que cambian con el zoom: sin eso, «ver todo»
+        dejaba el mapa distinto según desde dónde se pulsara, y buscar dos veces lo mismo también. Las sedes, por sus
+        esquinas; cada red, del tamaño que tendrá con el zoom que sale (talla, la de tallaRedes), que depende de él:
+        desde el más grande, otra vez con el zoom que sale hasta que no cambia."""
+        base = codigo('conexiones/mapa.js')
+        cuerpo = funcion(base, 'function todoElMapa()')
+        self.assertNotIn('.fit(', base)
+        self.assertNotIn('boundingBox', cuerpo)
+        self.assertNotIn('cy.zoom()', cuerpo)
+        self.assertIn("var a = cy.getElementById(n.id() + '-a'), b = cy.getElementById(n.id() + '-b');", cuerpo)
+        self.assertIn('var t = talla(n, z, clave), p = n.position();', cuerpo)
+        self.assertIn('var t = talla(n, z, clave);', funcion(base, 'function tallaRedes()'))
+        self.assertIn("var vista = desde(0, 'l');\n    if (vista && vista.zoom >= umbrales.medio) { vista = "
+                      "desde(umbrales.medio, 'n'); }", cuerpo)
+        self.assertIn('if (otra.zoom - vista.zoom <= vista.zoom * 1e-9) { return otra; }', cuerpo)
+
+    def test_los_colores_de_tabler_en_rgb(self):
+        """Tabler da sus colores en oklch() y en light-dark(), que Cytoscape no entiende (el mapa salía en gris y el
+        fondo de los nombres, negro): mapa.js los pasa a rgb() (resueltos en un elemento de la página, con su tema, y
+        pintados en un canvas), y el buscador usa lo mismo. Lo que sale, mirado en Chromium con el tema claro y con el
+        oscuro."""
+        base = codigo('conexiones/mapa.js')
+        cuerpo = funcion(base, 'function variable(nombre, defecto)')
+        self.assertIn("muestra.style.color = 'var(' + nombre + ')';", cuerpo)
+        self.assertIn('pixel.fillStyle = getComputedStyle(muestra).color;', cuerpo)
+        self.assertIn("if (pixel.fillStyle === '#010203') { return defecto; }", cuerpo)
+        self.assertIn('var p = pixel.getImageData(0, 0, 1, 1).data;', cuerpo)
+        self.assertIn('\n    variable: variable,\n', base)
+        js = codigo('conexiones/mapa-buscar.js')
+        self.assertNotIn('getPropertyValue', js)
+        self.assertIn("var marca = mapa.variable('--tblr-yellow', '#f59f00');", js)
 
     def test_la_nota_de_la_busqueda_debajo_del_aviso_de_las_redes(self):
         # en el montón de abajo a la izquierda (.inv-mapa-abajo), debajo del aviso de las redes que de lejos no caben:

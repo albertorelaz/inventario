@@ -157,17 +157,13 @@
   }
 
   // ---------------------------------------------------------------------------------------------- el estilo
-  function variable(nombre, defecto) {
-    return getComputedStyle(document.body).getPropertyValue(nombre).trim() || defecto;
-  }
-
   // lo hallado, con un halo amarillo (como un rotulador); lo demás que se ve, atenuado (las ubicaciones y las sedes no
   // se tocan: ver ATENUABLE), y el texto atenuado que tapa una sacada, sin él (no asoma a medias); el símbolo del
   // hipervisor de unas virtuales sacadas, a medias. Las sacadas, como una máquina de lejos pero con su nombre a la
   // derecha, de un tamaño fijo en la pantalla (lo pone coloca), y encima unas de otras (los halos de dos seguidas se
   // tocan) en el orden en que se colocan: CAPA_SACADAS
   function estilo(c) {
-    var marca = variable('--tblr-yellow', '#f59f00');
+    var marca = mapa.variable('--tblr-yellow', '#f59f00');        // en rgb (mapa.js)
     return [
       {selector: '.no-hallada', style: {opacity: 0.16}},
       {selector: 'node.tapada', style: {'text-opacity': 0}},
@@ -205,46 +201,6 @@
                                                 'background-opacity': 0.05, 'border-color': marca, 'z-index': 1,
                                                 'z-compound-depth': 'bottom', events: 'no'}}
     ];
-  }
-
-  // ---------------------------------------------------------------------------------------------- todo el mapa
-  // el zoom y el desplazamiento para ver todo el mapa, como «ver todo» (con 30 px alrededor), pero por las esquinas
-  // de lo de arriba (las sedes y los recuadros sueltos: dos nodos fijos, Salida.esquinas en mapa.py) y no por sus
-  // etiquetas, cuyo tamaño cambia con el zoom: así, buscar dos veces lo mismo deja el mapa igual. Lo que se dibuja de
-  // lejos, desde el nivel que sea (como ajusta en mapa.js): sin las redes que de lejos no caben (data.niveles sin
-  // la l), aunque se vean en el medio o de cerca con «Ver redes» (si no, de lejos quedaría un hueco encima), ni las
-  // redes sin «Ver redes», ni lo del buscador. Arriba, sitio para el nombre de las sedes (de lejos, de un tamaño fijo
-  // en la pantalla; si no, el suyo)
-  var ALREDEDOR = 30, NOMBRE_SEDE = 20;
-  function todoElMapa(cy) {
-    var c = {x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity}, letra = 0;
-    cy.nodes().orphans().forEach(function (n) {
-      if (n.hasClass('sin-redes') || (n.data('niveles') || 'l').indexOf('l') < 0 || PROPIO.test(n.data('tipo'))) {
-        return;
-      }
-      var a = cy.getElementById(n.id() + '-a'), b = cy.getElementById(n.id() + '-b'), r;
-      if (a.nonempty() && b.nonempty()) {
-        var p = a.position(), q = b.position();
-        r = {x1: Math.min(p.x, q.x), y1: Math.min(p.y, q.y), x2: Math.max(p.x, q.x), y2: Math.max(p.y, q.y)};
-      } else {
-        r = n.boundingBox({includeLabels: false, includeOverlays: false, includeUnderlays: false});
-      }
-      if (n.hasClass('sede')) { letra = Math.max(letra, n.data('letra') || 0); }
-      c = {x1: Math.min(c.x1, r.x1), y1: Math.min(c.y1, r.y1), x2: Math.max(c.x2, r.x2), y2: Math.max(c.y2, r.y2)};
-    });
-    if (!isFinite(c.x1)) { return null; }
-    var ancho = cy.width(), alto = cy.height();
-    function ve(arriba, y1) {
-      var z = Math.min((ancho - 2 * ALREDEDOR) / Math.max(1, c.x2 - c.x1),
-                       (alto - ALREDEDOR - arriba) / Math.max(1, c.y2 - y1));
-      z = Math.max(cy.minZoom(), Math.min(cy.maxZoom(), z));
-      return {zoom: z, pan: {x: (ancho - (c.x2 - c.x1) * z) / 2 - c.x1 * z,
-                             y: arriba + (alto - ALREDEDOR - arriba - (c.y2 - y1) * z) / 2 - y1 * z}};
-    }
-    var vista = ve(ALREDEDOR + NOMBRE_SEDE, c.y1);
-    // si no es de lejos, el nombre de las sedes es de su tamaño en el mapa (el de data.letra)
-    if (vista.zoom >= mapa.umbrales().medio && letra) { vista = ve(ALREDEDOR, c.y1 - letra * 1.3 - 8); }
-    return vista;
   }
 
   // ---------------------------------------------------------------------------------------------- dónde va cada una
@@ -863,7 +819,7 @@
       // todo el mapa (si ya se ve así, como al buscar otra vez, nada: no se vuelve a pintar lo de lejos). Lo sacado de
       // antes no cuenta, y coloca lo pone a este zoom antes de pintarse; ni las que no cabían
       faltan = 0;
-      var vista = todoElMapa(cy), pan = cy.pan();
+      var vista = mapa.todo(), pan = cy.pan();
       if (vista && (Math.abs(vista.zoom / cy.zoom() - 1) > 1e-6 || Math.abs(vista.pan.x - pan.x) > 0.5 ||
                     Math.abs(vista.pan.y - pan.y) > 0.5)) {
         mapa.mira(vista);
