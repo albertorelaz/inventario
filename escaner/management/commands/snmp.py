@@ -6,7 +6,9 @@ instalado. Sirve para comprobar un switch antes de dar de alta su perfil.
     docker compose exec descubrimiento python manage.py snmp 192.0.2.1
     docker compose exec descubrimiento python manage.py snmp 192.0.2.1 --v3 --usuario lector --auth SHA --priv AES
 
-La comunidad y las claves se preguntan sin que se vean (así no quedan en el historial de la consola).
+La comunidad y las claves se preguntan sin que se vean (así no quedan en el historial de la consola). Lo que da el
+equipo (su nombre, los de sus puertos, sus vecinos...) va en sus líneas: sus saltos de línea y demás caracteres de
+control, escritos como en Python, como en la línea de lee_snmp (ronda.una_linea).
 """
 import json
 from collections import Counter
@@ -16,6 +18,7 @@ from getpass import getpass
 from django.core.management.base import BaseCommand, CommandError
 
 from escaner.snmp.cliente import AUTH, PRIV, Credenciales, ErrorSNMP, lee_ya
+from escaner.snmp.ronda import una_linea
 
 
 class Command(BaseCommand):
@@ -65,13 +68,13 @@ class Command(BaseCommand):
     def resumen(self, r, software=False):
         s = r.sistema
         escribe = self.stdout.write
-        escribe(self.style.MIGRATE_HEADING(s.nombre or '(sin nombre)'))
+        escribe(self.style.MIGRATE_HEADING(una_linea(s.nombre) or '(sin nombre)'))
         for etiqueta, valor in (('Descripción', s.descripcion), ('Fabricante', s.fabricante), ('Modelo', s.modelo),
                                 ('Nº de serie', s.num_serie), ('Versión', s.version), ('Ubicación', s.ubicacion),
                                 ('Encendido hace', _dias(s.activo_desde)),
                                 ('Memoria', f'{s.memoria_kb // 1024} MB' if s.memoria_kb else '')):
             if valor:
-                escribe(f'  {etiqueta}: {valor}')
+                escribe(una_linea(f'  {etiqueta}: {valor}'))
         puertos = r.puertos()
         macs = Counter(m.interfaz for m in r.macs)
         escribe(self.style.MIGRATE_HEADING(f'\nPuertos ({len(puertos)})'))
@@ -79,16 +82,16 @@ class Command(BaseCommand):
             vlans = (f'troncal {_rangos(p.vlans)}' if p.modo == 'troncal'
                      else f'VLAN {p.vlan_acceso}' if p.vlan_acceso else '')
             velocidad = f'{p.velocidad} Mb/s' if p.velocidad else ''
-            escribe(f'  {p.nombre:<14} {p.estado:<13} {velocidad:>11}  {vlans:<22} {macs.get(p.indice, 0):>4} MACs'
-                    f'  {p.descripcion}')
+            escribe(una_linea(f'  {p.nombre:<14} {p.estado:<13} {velocidad:>11}  {vlans:<22} '
+                              f'{macs.get(p.indice, 0):>4} MACs  {p.descripcion}'))
         sin_puerto = sum(n for i, n in macs.items() if i not in r.interfaces)
         escribe(f'\nMACs en la tabla: {len(r.macs)}' + (f' ({sin_puerto} sin puerto conocido)' if sin_puerto else ''))
         if r.vecinos:
             nombres = {i.indice: i.nombre for i in r.interfaces.values()}
             escribe(self.style.MIGRATE_HEADING(f'\nVecinos ({len(r.vecinos)})'))
             for v in r.vecinos:
-                escribe(f'  {nombres.get(v.interfaz, "?"):<14} → {v.nombre or v.chasis} {v.puerto}'
-                        f'{f" ({v.ip})" if v.ip else ""} [{v.protocolo}]')
+                escribe(una_linea(f'  {nombres.get(v.interfaz, "?"):<14} → {v.nombre or v.chasis} {v.puerto}'
+                                  f'{f" ({v.ip})" if v.ip else ""} [{v.protocolo}]'))
         escribe(f'\nTabla ARP: {len(r.arp)} entradas')
         if r.direcciones:
             nombres = {i.indice: i.nombre for i in r.interfaces.values()}
@@ -96,11 +99,11 @@ class Command(BaseCommand):
             for d in r.direcciones:
                 ip = f'{d.ip}/{d.prefijo}' if d.prefijo is not None else d.ip
                 interfaz = nombres.get(d.interfaz) or (f'interfaz {d.interfaz}' if d.interfaz else '')
-                escribe(f'  {ip:<19} {interfaz}'.rstrip())
+                escribe(una_linea(f'  {ip:<19} {interfaz}'.rstrip()))
         if software:
             escribe(f'\nSoftware instalado: {len(r.software)}')
         for aviso in r.avisos:
-            escribe(self.style.WARNING(aviso))
+            escribe(self.style.WARNING(una_linea(aviso)))
 
 
 def _dias(centesimas):

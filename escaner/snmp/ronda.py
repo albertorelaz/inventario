@@ -69,6 +69,12 @@ PLAZO_API = LIMITE - 10
 CONTROL = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]')
 
 
+def una_linea(texto):
+    """El texto en una sola línea: sus caracteres de control (CONTROL), escritos como en Python. Para la línea de cada
+    equipo de lee_snmp (Equipo.texto) y para lo que da el equipo en manage.py snmp."""
+    return CONTROL.sub(lambda m: m.group().encode('unicode_escape').decode('ascii'), str(texto))
+
+
 def leibles(maquinas):
     """De esas máquinas, las que el descubrimiento puede leer: sin «Excluir del descubrimiento» y no retiradas."""
     from maquinas.models import Maquina
@@ -121,7 +127,7 @@ class Equipo:
 
     def texto(self):
         """La línea de la orden: una sola, sin caracteres de control (CONTROL)."""
-        return CONTROL.sub(lambda m: m.group().encode('unicode_escape').decode('ascii'), self._linea())
+        return una_linea(self._linea())
 
     def _linea(self):
         if self.error:
