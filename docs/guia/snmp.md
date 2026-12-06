@@ -396,11 +396,13 @@ dice de cada equipo lo que cambiaría en su máquina, con lo de antes y lo de de
 máquina: modelo («Cisco Systems Catalyst 2960X» → «Cisco Systems WS-C2960X-48FPD-L»)», o, en un FortiGate que
 estaba con su rama, «sistema operativo («FortiOS 7.4» → «FortiOS 7.4.11»)»), y lo que se daría de alta («Se daría de
 alta en los catálogos: el sistema operativo «FortiOS 7.4.11» (con el fin de soporte de «FortiOS 7.4», 31/03/2028)»),
-sin guardar nada. Lo leído pisa lo escrito a mano: si no es lo que quieres, pon en el catálogo, antes, los «Textos que
-lo identifican» de tus fabricantes y sistemas operativos (los nombres que da el número de empresa: «Cisco», «HP»,
-«Juniper»...; una versión exacta que tienes con otro nombre: «FortiOS 7.4.11» en «FortiOS 7.4.11 (sede)»), los part
-numbers de tus modelos (con él, el modelo casa aunque el fabricante leído sea otro: «HP» no puede ir en los textos de
-«Hewlett Packard Enterprise» si tienes «HP Inc.») y el fin de soporte de las ramas («FortiOS 7.4»).
+sin guardar nada. Al actualizar, `actualizar.sh` vuelve a arrancar `lecturas` y la primera ronda va sola: para mirarlo
+antes, actualiza con `--lecturas-en-pausa` ([Actualizar](instalar.md#actualizar)). Lo leído pisa lo escrito a mano:
+si no es lo que quieres, pon en el catálogo, antes, los «Textos que lo identifican» de tus fabricantes y sistemas
+operativos (los nombres que da el número de empresa: «Cisco», «HP», «Juniper»...; una versión exacta que tienes con
+otro nombre: «FortiOS 7.4.11» en «FortiOS 7.4.11 (sede)»), los part numbers de tus modelos (con él, el modelo casa
+aunque el fabricante leído sea otro: «HP» no puede ir en los textos de «Hewlett Packard Enterprise» si tienes «HP
+Inc.») y el fin de soporte de las ramas («FortiOS 7.4»).
 
 ## La lectura periódica
 

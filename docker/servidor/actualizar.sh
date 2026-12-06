@@ -6,9 +6,22 @@
 # Trabaja en la carpeta en la que está: en una segunda instalación del mismo servidor, la suya (con su
 # COMPOSE_PROJECT_NAME en el .env: ver env.ejemplo). Va con los demás ficheros de docker/servidor de su misma
 # versión: al actualizar, se copian todos antes (docs/guia/instalar.md, «Actualizar»).
-# Uso, en el servidor: sudo bash /srv/inventario/actualizar.sh
+# Uso, en el servidor: sudo bash /srv/inventario/actualizar.sh [--lecturas-en-pausa]
+#   --lecturas-en-pausa  lecturas (la lectura SNMP periódica) no vuelve a arrancar: para mirar antes lo que hará la
+#                        primera ronda (lee_snmp --simular) o dejarla parada hasta que se diga. Al acabar dice cómo
+#                        arrancarla. Sin la opción, la arranca (también si se había parado a mano)
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
+# lo que no sea la opción (una errata), antes de tocar nada: sin ella, lecturas volvería a arrancar
+EN_PAUSA=
+for opcion in "$@"; do
+  case "$opcion" in
+    --lecturas-en-pausa) EN_PAUSA=si ;;
+    *) echo "Uso: sudo bash $PWD/$(basename "$0") [--lecturas-en-pausa]"
+       echo "«$opcion» no es una opción de actualizar.sh. No se ha cambiado nada."
+       exit 1 ;;
+  esac
+done
 # la copia de antes de actualizar va aquí, con el nombre de la carpeta: inventario_antes_actualizar_<fecha>.dump.gpg
 # en /srv/inventario (las diarias, aparte: INVENTARIO_COPIAS_DIR de copia_bd.sh)
 COPIAS=${COPIAS:-/root/backups}
@@ -173,7 +186,21 @@ docker compose run --rm --no-deps web python manage.py migrate --noinput
 docker compose run --rm --no-deps web python manage.py prepara_grupos
 
 echo "== 6. Arranque"
-docker compose up -d --remove-orphans
+# con --lecturas-en-pausa, todos menos lecturas. Su contenedor (parado en el paso 5, con la imagen de antes) se quita:
+# un docker compose start lo arrancaría con el código de antes y la base de después; docker compose up -d lecturas lo
+# crea con la de ahora
+SIN_LECTURAS=()
+if [ -n "$EN_PAUSA" ]; then
+  SERVICIOS=$(docker compose config --services)
+  if grep -qx lecturas <<<"$SERVICIOS"; then
+    docker compose rm -sf lecturas
+    mapfile -t SIN_LECTURAS < <(grep -vx lecturas <<<"$SERVICIOS")
+  else
+    EN_PAUSA=
+    echo "   (--lecturas-en-pausa: lecturas no va en COMPOSE_PROFILES, así que no hay lectura SNMP periódica que parar)"
+  fi
+fi
+docker compose up -d --remove-orphans "${SIN_LECTURAS[@]}"
 # up no para el contenedor de un perfil que se ha quitado de COMPOSE_PROFILES (y --remove-orphans tampoco: el
 # servicio sigue en compose.yaml); config --services solo lista los activos, y rm -sf lo quita por su nombre
 ACTIVOS=$(docker compose config --services)
@@ -211,4 +238,13 @@ fi
 if [ -n "$CLAVE_NUEVA" ]; then
   echo
   echo "La clave de cifrado de las credenciales SNMP es nueva. $AVISO."
+fi
+if [ -n "$EN_PAUSA" ]; then
+  echo
+  echo "lecturas, en pausa (--lecturas-en-pausa): la lectura SNMP periódica no lee nada hasta que la arranques (o hasta"
+  echo "otro docker compose up -d, como el de actualizar.sh sin la opción). Lo que hará la primera ronda, sin guardar"
+  echo "nada (docs/guia/snmp.md, «Lo que no está en el catálogo»):"
+  echo "   sudo bash -c 'cd $PWD && docker compose exec web python manage.py lee_snmp --simular'"
+  echo "Para que vuelva a leer:"
+  echo "   sudo bash -c 'cd $PWD && docker compose up -d lecturas'"
 fi
