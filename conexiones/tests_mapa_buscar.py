@@ -8,6 +8,7 @@ imagen del mapa y la guía. Con el mapa de tests_mapa.ConMapa. Todo inventado: n
 """
 import json
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock, skipUnless
 
@@ -41,6 +42,39 @@ def funcion(js, cabecera):
     """El cuerpo de una función de primer nivel del script (sangrada dos espacios), desde su cabecera hasta su }."""
     inicio = js.index(f'  {cabecera} {{\n')
     return js[inicio:js.index('\n  }\n', inicio) + 4]
+
+
+def regla(css, selector):
+    """Lo de dentro de las llaves de la regla de ese selector."""
+    return re.search(re.escape(selector) + r'\s*\{([^}]*)\}', css).group(1)
+
+
+class _Dentro(HTMLParser):
+    """Los elementos que hay alrededor del de un id: sus clases y sus ids, del más de fuera al más de dentro."""
+    VACIOS = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'}
+
+    def __init__(self, buscado):
+        super().__init__()
+        self.buscado, self.pila, self.alrededor = buscado, [], None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if attrs.get('id') == self.buscado and self.alrededor is None:
+            self.alrededor = list(self.pila)
+        if tag not in self.VACIOS:
+            self.pila.append((tag, attrs.get('class') or '', attrs.get('id') or ''))
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.pila) - 1, -1, -1):
+            if self.pila[i][0] == tag:
+                del self.pila[i:]
+                break
+
+
+def alrededor(html, buscado):
+    p = _Dentro(buscado)
+    p.feed(html)
+    return p.alrededor
 
 
 class ConBuscador(ConMapa):
@@ -350,6 +384,21 @@ class LaPagina(ConBuscador):
         self.assertIn("PROPIO.test(n.data('tipo'))", cuerpo)
         self.assertNotIn("hasClass('oculto')", cuerpo)
 
+    def test_la_nota_de_la_busqueda_debajo_del_aviso_de_las_redes(self):
+        # en el montón de abajo a la izquierda (.inv-mapa-abajo), debajo del aviso de las redes que de lejos no caben:
+        # no lo pisa ni va suelta encima del mapa
+        html = self.abre(MAPA).content.decode()
+        fuera = alrededor(html, 'mapa-busqueda')
+        self.assertIn('inv-mapa-abajo', ' '.join(clases for _, clases, _ in fuera).split())
+        self.assertEqual(alrededor(html, 'mapa-redes-aviso'), fuera)
+        self.assertLess(html.index('id="mapa-redes-aviso"'), html.index('id="mapa-busqueda"'))
+        self.assertNotIn('position', regla(codigo('conexiones/mapa-buscar.css'), '.inv-mapa-busqueda:not([hidden])'))
+        # y al colocar lo sacado, el aviso es un obstáculo (duro), como la nota (aviso) y el panel
+        reparte = funcion(codigo('conexiones/mapa-buscar.js'),
+                          'function reparte(cy, lista, vistas, nivel, forma, familia, limites, vista)')
+        self.assertRegex(reparte, r"\[aviso, document\.getElementById\('mapa-redes-aviso'\), "
+                                  r"document\.getElementById\('mapa-panel'\)\]\.forEach")
+
 
 class LoSacado(SimpleTestCase):
     """Dónde va lo sacado, qué tapa a qué, el tamaño del mapa y la imagen (mapa-buscar.js y mapa.js), con su código:
@@ -474,7 +523,8 @@ class LaGuia(SimpleTestCase):
                       '**no salen en el mapa**',
                       f'las {mapa_buscar.LIMITE_FUERA} primeras', '«fuera de los filtros»', '«sin ubicación»',
                       '«retirada»', '«ubicación retirada»', '«sede retirada»', 'la de su anfitrión', '**Esc**',
-                      'quita la búsqueda', 'Buscar quita la red resaltada', 'desde el nivel en el que se esté'):
+                      'quita la búsqueda', 'Buscar quita la red resaltada', 'desde el nivel en el que se esté',
+                      'debajo del aviso de las redes'):
             with self.subTest(texto):
                 self.assertIn(texto, guia)
         # la nota cuando no caben todas, como la escribe mapa-buscar.js (con un número de ejemplo)

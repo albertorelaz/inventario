@@ -1,6 +1,7 @@
 /* El buscador del mapa de red (static/conexiones/mapa-buscar.js): su caja, en la barra del mapa, y la nota de lo
-   hallado, abajo a la izquierda del mapa (donde va la de la red resaltada: no salen a la vez). Con las variables de
-   Tabler, para el tema oscuro; lo de dentro del lienzo lo pinta el script. */
+   hallado, abajo a la izquierda del mapa, en el montón de notas de allí (.inv-mapa-abajo, mapa.css: debajo de la de
+   las redes que de lejos no caben; la de la red resaltada no sale a la vez). Con las variables de Tabler, para el tema
+   oscuro; lo de dentro del lienzo lo pinta el script. */
 
 .inv-mapa-buscar { flex: 0 1 15rem; min-width: 11rem; margin: 0; }
 .inv-mapa-buscar .form-control { padding-right: 2rem; }
@@ -13,10 +14,10 @@
   color: var(--tblr-body-color); }
 .inv-mapa-buscar-quitar[hidden] { display: none; }
 
-/* la nota: cuántas en el mapa y las que no salen (con su ficha y por qué); la lista, con su propia barra */
-.inv-mapa-busqueda:not([hidden]) { position: absolute; bottom: .75rem; left: .75rem; z-index: 4; display: flex;
-  flex-direction: row; align-items: flex-start; max-width: min(36rem, calc(100% - 1.5rem)); max-height: 45%;
-  padding: .45rem .5rem .45rem .75rem; box-shadow: var(--tblr-box-shadow-dropdown); }
+/* la nota: cuántas en el mapa y las que no salen (con su ficha y por qué); la lista, con su propia barra (de su
+   sitio y de su sombra se encarga .inv-mapa-abajo) */
+.inv-mapa-busqueda:not([hidden]) { display: flex; flex-direction: row; align-items: flex-start;
+  max-width: min(36rem, 100%); padding: .45rem .5rem .45rem .75rem; }
 .inv-mapa-busqueda > .ti { margin-top: .15rem; }
 .inv-mapa-busqueda-cuerpo { min-width: 0; display: flex; flex-direction: column; max-height: 100%; }
 .inv-mapa-busqueda-cuerpo > div:not([hidden]) { display: flex; flex-direction: column; min-height: 0; }

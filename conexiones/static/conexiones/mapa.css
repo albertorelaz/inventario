@@ -48,7 +48,7 @@
 .inv-mapa-redes-menu { max-height: min(60vh, 28rem); overflow-y: auto; min-width: 18rem; }
 .inv-mapa-redes-menu .dropdown-item { display: flex; align-items: center; white-space: nowrap; }
 /* encima del mapa abajo a la izquierda (el panel va arriba a la derecha), uno encima de otro: lo de «Ver redes» si de
-   lejos no caben, y la red resaltada */
+   lejos no caben y, debajo, la red resaltada o la búsqueda (mapa-buscar.css; no salen a la vez) */
 .inv-mapa-abajo { position: absolute; bottom: .75rem; left: .75rem; z-index: 4; display: flex; flex-direction: column;
   align-items: flex-start; gap: .5rem; max-width: calc(100% - 1.5rem); pointer-events: none; }
 .inv-mapa-abajo > * { pointer-events: auto; box-shadow: var(--tblr-box-shadow-dropdown); }

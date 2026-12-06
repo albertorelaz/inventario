@@ -8,7 +8,7 @@
      «NAS ×7») se «sacan»: un nodo aparte (data.tipo 'sacada') con su icono (el de máquina virtual, una virtual), su
      nombre y su IP, de un tamaño fijo en la pantalla como lo demás de lejos, cerca de donde está (una virtual, junto a
      su hipervisor) y sin pisarse unas con otras, con lo hallado que se ve ni con los símbolos de lejos; todas dentro
-     de lo que se ve y nunca debajo de la nota ni del panel. Si no caben, con el nombre solo, y si tampoco, solo su
+     de lo que se ve y nunca debajo de las notas ni del panel. Si no caben, con el nombre solo, y si tampoco, solo su
      icono; si ni así (en una pantalla pequeña), con un icono más pequeño, y si tampoco, encima de los demás símbolos
      de lejos y de los nombres de las sedes. Las que aun así no caben no se sacan: la nota dice cuántas (salen al
      acercarse). Lo mismo un hipervisor o una pasarela cuyo símbolo de lejos es tan pequeño que su nombre no se lee.
@@ -335,8 +335,8 @@
   }
 
   // lo ocupado, en casillas (para no mirar todos los rectángulos con cada uno); lo que nunca se pisa (los bloques ya
-  // colocados, lo hallado que se ve, y la nota y el panel: lo de debajo no se ve), marcado como duro. Cada casilla,
-  // por un número (columna × 2^20 + fila) y no por un texto: buscar un hueco mira miles
+  // colocados, lo hallado que se ve, y las notas de abajo a la izquierda y el panel: lo de debajo no se ve), marcado
+  // como duro. Cada casilla, por un número (columna × 2^20 + fila) y no por un texto: buscar un hueco mira miles
   function Rejilla(celda) {
     this.celda = celda;
     this.casillas = new Map();
@@ -491,7 +491,8 @@
     return lista;
   }
 
-  // lo que tapa el mapa (la nota de la búsqueda, el panel), en la pantalla
+  // lo que tapa el mapa (la nota de la búsqueda y, encima, el aviso de las redes que de lejos no caben; el panel), en
+  // la pantalla
   function tapado(cy, elemento, margen) {
     if (!elemento || elemento.hidden) { return null; }
     var caja = cy.container().getBoundingClientRect(), r = elemento.getBoundingClientRect();
@@ -781,7 +782,7 @@
   function reparte(cy, lista, vistas, nivel, forma, familia, limites, vista) {
     var rejilla = new Rejilla(64), sinSitio = 0;
     vistas.forEach(function (n) { rejilla.ocupa(n.renderedBoundingBox(MEDIDA), true); });
-    [aviso, document.getElementById('mapa-panel')].forEach(function (el) {
+    [aviso, document.getElementById('mapa-redes-aviso'), document.getElementById('mapa-panel')].forEach(function (el) {
       var r = tapado(cy, el, 6);
       if (r) { rejilla.ocupa(r, true); }
     });

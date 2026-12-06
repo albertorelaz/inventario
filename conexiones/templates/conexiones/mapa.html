@@ -94,7 +94,7 @@
          role="application" aria-label="Mapa de la red: rueda o pellizco para acercar, arrastrar para moverse, pulsar un elemento para ver sus datos">
       <noscript><p class="p-3 text-secondary">El mapa necesita JavaScript. Sin él, la <a href="{% url 'conexiones:diagrama' %}">vista de cables</a> enseña los equipos y sus enlaces.</p></noscript>
     </div>
-    {# abajo a la izquierda, uno encima de otro: lo escribe el script #}
+    {# abajo a la izquierda, uno encima de otro (la red resaltada y la búsqueda no salen a la vez): lo escribe el script #}
     <div class="inv-mapa-abajo">
       {# con «Ver redes», si de lejos no caben #}
       <div class="inv-mapa-redes-aviso card text-secondary small" id="mapa-redes-aviso" role="status" hidden></div>
@@ -104,19 +104,19 @@
         <span><b id="mapa-resalte-texto"></b> <span class="text-secondary" id="mapa-resalte-detalle"></span></span>
         <button type="button" class="btn-close ms-2" data-mapa-red="" aria-label="Quitar el resaltado" title="Quitar el resaltado"></button>
       </div>
-    </div>
-    {# la búsqueda: cuántas hay en el mapa, si son tantas que solo se ve su icono, y las que no salen en él, con su ficha y por qué (la escribe mapa-buscar.js, como texto); la × la quita #}
-    <div class="inv-mapa-busqueda card" id="mapa-busqueda" role="status" hidden>
-      <i class="ti ti-search text-secondary me-2" aria-hidden="true"></i>
-      <div class="inv-mapa-busqueda-cuerpo">
-        <b id="mapa-busqueda-texto"></b>
-        <span class="small text-secondary" id="mapa-busqueda-muchas" hidden>Son muchas para ver sus nombres: acércate o afina la búsqueda.</span>
-        <div class="small mt-1" id="mapa-busqueda-fuera" hidden>
-          <span id="mapa-busqueda-fuera-texto"></span>
-          <ul class="list-unstyled mb-0 inv-mapa-busqueda-lista" id="mapa-busqueda-fuera-lista"></ul>
+      {# la búsqueda: cuántas hay en el mapa, si son tantas que solo se ve su icono, y las que no salen en él, con su ficha y por qué (la escribe mapa-buscar.js, como texto); la × la quita #}
+      <div class="inv-mapa-busqueda card" id="mapa-busqueda" role="status" hidden>
+        <i class="ti ti-search text-secondary me-2" aria-hidden="true"></i>
+        <div class="inv-mapa-busqueda-cuerpo">
+          <b id="mapa-busqueda-texto"></b>
+          <span class="small text-secondary" id="mapa-busqueda-muchas" hidden>Son muchas para ver sus nombres: acércate o afina la búsqueda.</span>
+          <div class="small mt-1" id="mapa-busqueda-fuera" hidden>
+            <span id="mapa-busqueda-fuera-texto"></span>
+            <ul class="list-unstyled mb-0 inv-mapa-busqueda-lista" id="mapa-busqueda-fuera-lista"></ul>
+          </div>
         </div>
+        <button type="button" class="btn-close ms-2" data-mapa-buscar-quitar aria-label="Quitar la búsqueda" title="Quitar la búsqueda"></button>
       </div>
-      <button type="button" class="btn-close ms-2" data-mapa-buscar-quitar aria-label="Quitar la búsqueda" title="Quitar la búsqueda"></button>
     </div>
     <p class="inv-mapa-vacio text-secondary" id="mapa-vacio" hidden>Nada que enseñar con estos filtros: ninguna ubicación marcada «Mostrar en el mapa» con máquinas, o todas fuera de lo pedido.</p>
     {# el panel de lo pulsado: lo escribe el script, siempre como texto #}

@@ -127,11 +127,11 @@ modelo, su fabricante, su número de serie o su categoría. Al pulsar **Intro**:
    de una de ellas (el resumen de una ubicación, el nombre de un grupo), que no se ve mientras dura la búsqueda.
 4. **Pulsar una** acerca el mapa a ella, en el nivel en el que se ve (una virtual, de cerca, dentro de su hipervisor;
    un hipervisor, en el medio), y abre su panel.
-5. Abajo a la izquierda, cuántas hay en el mapa y, si coinciden otras que **no salen en el mapa**, cuántas y cuáles
-   (las 30 primeras por nombre), cada una con el enlace a su ficha y por qué: «ubicación oculta «Almacén»» (sin
-   «Mostrar en el mapa» ella o una de arriba; una virtual va con su anfitrión: «…, la de su anfitrión»),
-   «fuera de los filtros», «sin ubicación» (sin la casilla que las pide), «retirada», «ubicación retirada» o
-   «sede retirada».
+5. Abajo a la izquierda (debajo del aviso de las redes que de lejos no caben, si lo hay), cuántas hay en el mapa y,
+   si coinciden otras que **no salen en el mapa**, cuántas y cuáles (las 30 primeras por nombre), cada una con el
+   enlace a su ficha y por qué: «ubicación oculta «Almacén»» (sin «Mostrar en el mapa» ella o una de arriba; una
+   virtual va con su anfitrión: «…, la de su anfitrión»), «fuera de los filtros», «sin ubicación» (sin la casilla
+   que las pide), «retirada», «ubicación retirada» o «sede retirada».
 
 **Esc** (en la caja, o en el mapa con el panel cerrado) o la **×** la quitan, y el mapa vuelve a ser el de siempre,
 sin moverse. Al volver a leerse el mapa (cada pocos minutos o al cambiar un filtro), la búsqueda sigue: se vuelve a
