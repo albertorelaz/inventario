@@ -154,10 +154,12 @@ class LecturaSNMP(models.Model):
     ultima_buena = models.DateTimeField('última buena', null=True, blank=True)
     error = models.TextField('error', blank=True, help_text='Vacío si la última lectura fue bien.')
     # el error es de la configuración (el perfil, sus claves, el certificado del cortafuegos), no de la red: no se
-    # arregla solo en la ronda siguiente (snmp/ronda.que_corregir)
-    configuracion = models.BooleanField('aviso de configuración', default=False,
+    # arregla solo en la ronda siguiente (snmp/ronda.que_corregir). Con db_default (también puertas_sin_cambiar), el
+    # código de antes, que no los conoce, guarda la lectura de un equipo nuevo con la base de después (actualizar.sh
+    # migra con los contenedores de antes en marcha): la base les pone su valor en vez de tirar la ronda
+    configuracion = models.BooleanField('aviso de configuración', default=False, db_default=False,
                                         help_text='El error es de la configuración, no de la red: hay que corregirla.')
-    corregir = models.CharField('qué corregir', max_length=200, blank=True,
+    corregir = models.CharField('qué corregir', max_length=200, blank=True, default='', db_default='',
                                 help_text='En un aviso de configuración, lo que hay que corregir.')
     segundos = models.FloatField('segundos', default=0, help_text='Lo que tardó la última lectura.')
     puertos = models.PositiveIntegerField('puertos', default=0)
@@ -175,7 +177,7 @@ class LecturaSNMP(models.Model):
     # lo que la última ronda entera no ha cambiado por este equipo (sin leer, puede ser su router):
     # red/snmp.Resultado.por_maquina, un dict por segmento
     puertas_sin_cambiar = models.JSONField(
-        'puertas de enlace sin cambiar', default=list, blank=True,
+        'puertas de enlace sin cambiar', default=list, db_default=[], blank=True,
         help_text='Los segmentos cuya puerta de enlace no ha cambiado la última ronda entera por este equipo.')
 
     NO_SE_IMPORTA = True        # la rellena la lectura SNMP: no va en el Excel de todo el inventario

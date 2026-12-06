@@ -117,10 +117,30 @@ class Utilidades(SimpleTestCase):
         # UTF-8, si lo es; si no, la página de códigos de Windows o Latin-1; sin caracteres de control
         self.assertEqual(L.texto('Almacén'.encode()), 'Almacén')
         self.assertEqual(L.texto(b'Almac\xe9n'), 'Almacén')
+        self.assertEqual(L.texto(b'Direcci\xf3n, Caf\xe9'), 'Dirección, Café')
         self.assertEqual(L.texto(b'sw\x00-1\x07 '), 'sw-1')
         self.assertEqual(L.texto(b'\x81\x8d'), '')            # ni cp1252: Latin-1, y son de control
         self.assertEqual(L.texto(bytearray(b'abc')), 'abc')
         self.assertEqual((L.texto(None), L.texto(5)), ('', '5'))
+
+    def test_texto_en_utf8_con_un_byte_que_no_lo_es(self):
+        # solo ese byte en cp1252: las tildes de lo demás no cambian («Ã©» por «é»)
+        self.assertEqual(L.texto('Almacén planta 2'.encode() + b' n\xba 3'), 'Almacén planta 2 nº 3')
+        self.assertEqual(L.texto('Teléfono recepción'.encode() + b'\xff'), 'Teléfono recepciónÿ')
+        self.assertEqual(L.texto('Sótano'.encode() + b' \x96 ' + 'pasillo'.encode()), 'Sótano – pasillo')
+
+    def test_texto_cortado_a_medias_de_una_letra(self):
+        # el equipo corta el texto por bytes (ifAlias: 64) y deja media letra al final: fuera, sin cambiar lo demás
+        cortado = 'Enlace a la sala de comunicaciones del edificio de Administración'.encode()[:64]
+        self.assertEqual(L.texto(cortado), 'Enlace a la sala de comunicaciones del edificio de Administraci')
+        cortado = 'Teléfono de recepción, sala de espera planta 1 - Administración'.encode()[:64]
+        self.assertEqual(L.texto(cortado), 'Teléfono de recepción, sala de espera planta 1 - Administraci')
+        self.assertEqual(L.texto('Despacho de Dirección'.encode()[:-2]), 'Despacho de Direcci')
+        self.assertEqual(L.texto('Sala de reuniones “Azul”'.encode()[:-1]), 'Sala de reuniones “Azul')
+        self.assertEqual(L.texto('Planta 2ª'.encode()[:-1] + b'\x00'), 'Planta 2')       # con el NUL de detrás
+        # una letra de Latin-1 al final no es media letra de UTF-8, aunque el texto llegue a los 64 bytes
+        self.assertEqual(L.texto(b'Caf\xe9'), 'Café')
+        self.assertEqual(L.texto(b'x' * 60 + b'Pap\xe1'), 'x' * 60 + 'Papá')
 
     def test_velocidad(self):
         self.assertEqual(L.velocidad(1000, None), 1000)
