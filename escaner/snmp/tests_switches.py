@@ -428,6 +428,18 @@ class Extreme(SimpleTestCase):
         self.assertTrue(linea.endswith(f' {r.avisos[0]}'), linea)
         self.assertNotIn('\\', linea)
 
+    def test_el_aviso_del_mlt_con_un_nombre_que_no_cabe(self):
+        # un nombre de más de lo que cabe en el inventario va en el aviso cortado, como se guarda
+        # (lectura.como_se_guarda, lo mismo que conexiones.snmp.nombre_de_puerto): con el nombre entero no se
+        # encontraba en Puertos para marcarlo como enlace. Y la línea de lee_snmp no crece con él (va dos veces)
+        largo = 'Slot 6, Port 1 ' + 'x' * 20000 + ' fin'
+        guardado = 'Slot 6, Port 1 ' + 'x' * 85
+        self.assertEqual(len(guardado), L.LARGO_PUERTO)
+        r = lee(self.voss(conectados={192, 196, 200}, nombres=(largo, '1/2', '1/3')))
+        self.assertEqual(r.avisos, [f'MLT 1 (ifIndex 6144) no es un puerto del switch: sus 2 MACs van en '
+                                    f'«{guardado}», el primero de sus puertos conectados (sus puertos: «{guardado}», '
+                                    f'«1/2»).'])
+
     def test_la_tabla_de_los_mlt_solo_si_hace_falta(self):
         # un VOSS con todas las MACs en sus puertos no la lee; otro fabricante, nunca (aunque una MAC no tenga puerto)
         fdb = tuple(map(int, L.QFDB_PUERTO.split('.')))

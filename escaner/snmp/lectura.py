@@ -128,6 +128,9 @@ TOPE_IF_SPEED = 2 ** 32 - 1         # ifSpeed con este valor quiere decir «más
 VELOCIDAD_MAXIMA = 10_000_000       # Mb/s (10 Tb/s): ifHighSpeed de más no es la de un puerto de verdad
 TIEMPO_MAXIMO = 2 ** 32 - 1         # sysUpTime (TimeTicks)
 MEMORIA_MAXIMA = 2 ** 40            # KB (1 PB)
+# lo que cabe del nombre de un puerto en el inventario: el max_length de PuertoRed.puerto (como_se_guarda; lo
+# comprueba conexiones.tests_snmp)
+LARGO_PUERTO = 100
 # lo que hace fallar una parte de la lectura por un valor del equipo que no se esperaba (Lector._parte): no los de la
 # red ni los del cliente (ErrorSNMP, OSError), que siguen siendo un error del equipo entero (salvo en una tabla que solo
 # afina lo leído: Lector._opcional)
@@ -272,6 +275,13 @@ def texto(valor):
     if isinstance(valor, (bytes, bytearray)):
         return decodifica(bytes(valor)).strip()
     return CONTROL.sub('', str(valor)).strip()
+
+
+def como_se_guarda(nombre):
+    """El nombre de un puerto como lo guarda el inventario y como se busca en Puertos: sin espacios de más (entre
+    palabras, uno; un salto de línea o un tabulador también es un espacio) y cortado a LARGO_PUERTO. Lo mismo que
+    conexiones.snmp.nombre_de_puerto, que no se puede usar aquí (es de Django): lo comprueba conexiones.tests_snmp."""
+    return ' '.join(str(nombre or '').split())[:LARGO_PUERTO].strip()
 
 
 def entero(valor, minimo=None, maximo=None):
@@ -938,10 +948,11 @@ class Lector:
             for p, i in sueltos.items():
                 if i == indice:
                     salida[p] = destino
-            # cada nombre, como se guarda (conexiones.snmp.nombre_de_puerto: sin espacios de más): lo da el equipo, y el
-            # aviso va en la línea de la lectura periódica (un salto de línea en un nombre la partiría en varias); y
-            # entre comillas: hay nombres con comas («Slot 6, Port 1» en los VSP 9000)
-            nombre = {i: ' '.join(self._interfaces[i].nombre.split()) for i in suyos}
+            # cada nombre como se guarda (como_se_guarda: sin espacios de más y cortado a lo que cabe), para que se
+            # pueda buscar tal cual en Puertos y marcarlo como enlace; los caracteres de control que queden en la línea
+            # los escribe ronda.Equipo.texto como en Python. Y entre comillas: hay nombres con comas («Slot 6, Port 1»
+            # en los VSP 9000)
+            nombre = {i: como_se_guarda(self._interfaces[i].nombre) for i in suyos}
             nombres = ', '.join(f'«{nombre[i]}»' for i in suyos)
             cual = (f'el primero de sus puertos conectados (sus puertos: {nombres})' if conectados else
                     f'el primero de sus puertos (ninguno conectado; sus puertos: {nombres})')
