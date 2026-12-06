@@ -592,7 +592,8 @@ USA_DHCP="no"
   cuya red no está en `RANGOS_ESCANEO`, de una ruta de `RUTAS` que no está puesta, de un `IP_SERVICIO` distinto de
   `IP_PRINCIPAL`, de la principal, una secundaria o una ruta que no están en la configuración de la red (al reiniciar no
   vuelven: la principal, antes de seguir) y de quien entra (`RED_ADMIN`, `REDES_USUARIOS`...) desde la red de una
-  secundaria (abajo).
+  secundaria (abajo). Estos avisos salen al principio («== la red del servidor»), antes de cambiar nada, siempre que
+  vayan el SSH o el cortafuegos, también con `--solo ssh`.
 - Una secundaria que se pone después de aplicarlo: volver a aplicar el cortafuegos (`--solo cortafuegos --aplicar`),
   que la guarda de capa 2 solo deja salir las IPs que tiene la tarjeta al aplicarlo. Una de `IPS_SECUNDARIAS` que no
   está en la tarjeta no la deja salir (con una errata sería la de otro equipo, que el descubrimiento podría suplantar).

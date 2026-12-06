@@ -886,7 +886,6 @@ parte_cortafuegos() {
   nft -c -f "$nuevo" || falla "nft no acepta el cortafuegos generado"
   nft -c -f "$l2" ||
     falla "nft no acepta la guarda de capa 2 generada (necesita núcleo 5.16 y nftables 1.0.1 o más nuevos; sin ella: GUARDA_L2=\"no\")"
-  avisos_red
   if ! comprueba_origen; then
     [ "$FORZAR" = 1 ] || { aviso "el cortafuegos no se aplica (o --forzar si sabes lo que haces)"; return 0; }
   fi
@@ -1186,6 +1185,16 @@ else
   echo "Solo se enseña lo que cambiaría (= igual, ~ cambia, + nuevo, - se quita). Para hacerlo: --aplicar"
 fi
 [ "${ID:-}" = debian ] || aviso "no es Debian: está pensado para Debian 12 o 13"
+
+# la red del servidor frente a bastionado.conf, antes de cambiar nada, si va el SSH o el cortafuegos (también con
+# --solo ssh): con IP_PRINCIPAL, el SSH (ListenAddress) y el cortafuegos solo dejan entrar por ella, y si no está en la
+# configuración de la red, al reiniciar no vuelve y habría que ir a la consola
+if [ -z "$SOLO" ] || [[ ",$SOLO," == *",ssh,"* ]] || [[ ",$SOLO," == *",cortafuegos,"* ]]; then
+  titulo "la red del servidor"
+  avisos_antes=$AVISOS
+  avisos_red
+  [ "$AVISOS" != "$avisos_antes" ] || echo "   Sin avisos."
+fi
 
 for parte in $PARTES; do
   if [ -n "$SOLO" ] && [[ ",$SOLO," != *",$parte,"* ]]; then continue; fi
