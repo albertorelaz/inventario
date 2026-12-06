@@ -334,7 +334,8 @@ genera() {
     escucha="# solo en la IP principal del servidor (IP_PRINCIPAL); en las demás no escucha"$'\n'"ListenAddress $IP_PRINCIPAL"$'\n'
   plantilla sshd-bastionado.conf PUERTO "$puerto" ESCUCHA "$escucha" GRUPOS_SSH "$grupos" |
     pon ssh /etc/ssh/sshd_config.d/01-bastionado.conf 644
-  # que sshd se reintente al arrancar si la IP principal aún no está (si no, se queda parado: nadie entra)
+  # que sshd se reintente al arrancar si la IP principal aún no está (si no, se queda parado: nadie entra). En todos,
+  # también sin IP_PRINCIPAL: espera a network-online.target y se reintenta cada 10 segundos, falle por lo que falle
   plantilla ssh-bastionado.conf | pon ssh /etc/systemd/system/ssh.service.d/bastionado.conf 644
   plantilla bastionado-aviso.txt | pon ssh /etc/ssh/bastionado-aviso.txt 644
   plantilla inactividad.sh | pon ssh /etc/profile.d/bastionado-inactividad.sh 644

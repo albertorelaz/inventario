@@ -356,8 +356,11 @@ resto: en sshd manda el primer valor que se lee):
   ve). Si al arrancar la IP aún no está, sshd no puede escuchar y termina con el código 255, que el `ssh.service` de
   Debian no reintenta: nadie entraría hasta ir a la consola. Por eso
   [`ssh.service.d/bastionado.conf`](../docker/servidor/bastionado/plantillas/ssh-bastionado.conf) lo arranca después de
-  `network-online.target` y lo reintenta cada 10 segundos, sin límite. Con `ssh.socket` activo (no es lo de serie en
-  Debian), sshd no lee `ListenAddress`: los dos scripts avisan, y el cortafuegos lo limita igual.
+  `network-online.target` y lo reintenta cada 10 segundos, sin límite. Va en todos los servidores, también sin
+  `IP_PRINCIPAL`: sshd arranca después de la red y, si falla por otra cosa (una configuración que `sshd -t` no acepta,
+  que también termina con 255), se reintenta igual cada 10 segundos, con el error en el registro cada vez, en vez de
+  quedarse parado. Con `ssh.socket` activo (no es lo de serie en Debian), sshd no lee `ListenAddress`: los dos scripts
+  avisan, y el cortafuegos lo limita igual.
 
 Antes de cambiarlo, `aplica_bastionado.sh` comprueba que alguien del grupo de administración tiene clave (y que quien
 lo lanza está en el grupo y tiene clave) y, con `IP_PRINCIPAL`, que es una IP del servidor y que la sesión desde la que
