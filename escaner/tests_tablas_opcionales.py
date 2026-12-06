@@ -25,9 +25,10 @@ from .snmp.tests import GEN_ERR, falla_en
 from .snmp.tests_arp_vlan import grabacion
 from .tests_ronda import CLAVE
 
-# ipAddrTable: 198.51.100.1/24 en vlan20 (ifIndex 10)
+# ipAddrTable: 198.51.100.1/24 en vlan20 (ifIndex 10); y enruta (ipForwarding 1): solo cuentan para la puerta de
+# enlace de los segmentos las direcciones de los que enrutan (red/snmp.py)
 SU_DIRECCION = [f'{L.IP_ADDR}.1.198.51.100.1|64|198.51.100.1', f'{L.IP_ADDR}.2.198.51.100.1|2|10',
-                f'{L.IP_ADDR}.3.198.51.100.1|64|255.255.255.0']
+                f'{L.IP_ADDR}.3.198.51.100.1|64|255.255.255.0', f'{L.IP_FORWARDING}|2|1']
 MAC = '00:00:5e:00:53:20'
 AVISO = (f'No se ha podido leer ifStackTable ({GEN_ERR}): las entradas ARP de las VLANs van sin el puerto de '
          'debajo.')
