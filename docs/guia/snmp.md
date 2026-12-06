@@ -520,7 +520,8 @@ IPv4 y que no agrupa a otros, las candidatas son las direcciones que caen dentro
   otra **ninguna puerta de enlace ya puesta** (las vacías sí se ponen), y la orden lo dice («De «rt-sede-2» no se
   saben aún sus direcciones…» y «No se cambia por otra la puerta de enlace de …»). Así la IP virtual de HSRP o VRRP
   escrita a mano no pasa a la IP propia del otro router por haberse parado un rato justo después de actualizar. En
-  cuanto se lea bien una vez, cuenta como los demás.
+  cuanto se lea bien una vez, cuenta como los demás, aunque no tenga ninguna dirección (un switch solo de nivel 2: se
+  sabe que no es el router de nadie).
 - De un equipo sin leer del que **solo se saben sus IPs del inventario** (nunca se ha leído bien, o su última lectura
   buena, sin sus direcciones, es de hace más de 7 días) solo se dejan sin cambiar los segmentos de esas IPs, y la
   orden lo dice («De «rt-sede-2» (sin leer) solo se saben sus IPs del inventario…»). Si es un router que comparte

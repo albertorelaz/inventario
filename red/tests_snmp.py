@@ -8,7 +8,7 @@ import ipaddress
 from datetime import timedelta
 from unittest import mock
 
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from escaner.models import LecturaSNMP
@@ -201,6 +201,21 @@ class PuertasDeEnlace(TestCase):
             'las vacías sí se ponen.',
             'Puerta de enlace o VLAN leída en 1 segmento.'])
 
+    def test_uno_leido_bien_sin_ninguna_direccion_cuenta_como_los_demas(self):
+        """rt-sede-2 se leyó bien ayer y no tenía ninguna dirección ([]: un switch solo de nivel 2, o uno cuya lectura
+        no las dice): se sabe que no es el router de nadie. Sin leer, frena solo el segmento de su IP del inventario,
+        como los demás: ni sale como «no se saben aún sus direcciones» (no hay nada que esperar), ni deja sin cambiar
+        las puertas de enlace ya puestas de los demás segmentos."""
+        gestion, s10 = red('10.99.0.0/24'), red('10.99.10.0/24', puerta_enlace=ip('10.99.10.1/24'))
+        DireccionIP.objects.create(direccion=ip('10.99.0.3/24'), maquina=self.rt2)
+        LecturaSNMP.objects.create(maquina=self.rt2, ultima=self.ahora, error='No responde.',
+                                   ultima_buena=self.ahora - timedelta(days=1), direcciones=[])
+        leido = lectura(('10.99.0.2', 24, None), ('10.99.10.2', 24, None))
+        r = puertas_de_enlace([(self.rt1, leido)], self.ahora, sin_leer=[self.rt2])
+        self.assertEqual(str(Segmento.objects.get(pk=s10.pk).puerta_enlace), '10.99.10.2/24')
+        self.assertEqual((r.saltados, r.sin_reemplazar, r.recien_leidos), ([(gestion, [self.rt2])], [], []))
+        self.assertNotIn('no se saben aún', r.texto())
+
     def test_pasado_el_plazo_solo_sus_ips_del_inventario(self):
         """Con su última lectura buena de hace más de una semana (o ninguna), rt-sede-2 frena solo el segmento de su IP
         del inventario: no frena para siempre las puertas de enlace de todos. El resultado dice qué hacer."""
@@ -332,6 +347,23 @@ class EnLaRonda(TestCase):
         self.assertIn('Se ha leído, pero no se ha podido guardar', LecturaSNMP.objects.get(maquina=rt2).error)
         self.assertNotIn('no se ha podido leer', la_ronda.puertas.texto())
 
+    def test_leido_bien_sin_direcciones_y_luego_sin_leer(self):
+        """rt-sede-2 se lee bien y no tiene ninguna dirección: la ronda guarda que no tiene ([]), no que no se saben.
+        Si en la siguiente no responde, no frena la puerta de enlace del 10.0.10.0/24 (no es su router) ni dice que
+        espera a leerlo bien una vez."""
+        rt2 = Maquina.objects.create(nombre='rt-sede-2', categoria=self.rt.categoria)
+        Segmento.objects.filter(pk=self.s.pk).update(puerta_enlace=ip('10.0.10.254/24'))
+        leidas = {'rt-sede': lectura(('10.0.10.2', 24, 10), interfaces=[L.Interfaz(10, 'Vlan10', tipo=53)]),
+                  'rt-sede-2': lectura()}
+        self.con_dos(rt2, leidas)
+        self.assertEqual(LecturaSNMP.objects.get(maquina=rt2).direcciones, [])
+        Segmento.objects.filter(pk=self.s.pk).update(puerta_enlace=ip('10.0.10.254/24'))
+        la_ronda = self.con_dos(rt2, {'rt-sede': leidas['rt-sede']})
+        self.assertEqual(str(self.s.puerta_enlace), '10.0.10.2/24')
+        self.assertEqual((la_ronda.puertas.recien_leidos, la_ronda.puertas.sin_reemplazar), ([], []))
+        self.assertNotIn('no se saben aún', la_ronda.puertas.texto())
+        self.assertEqual(LecturaSNMP.objects.get(maquina=rt2).direcciones, [])      # el error no las cambia
+
     def test_por_las_direcciones_de_su_ultima_lectura_buena(self):
         """Sin su IP en el inventario, las direcciones de la última lectura buena de rt-sede-2 (LecturaSNMP) dicen de
         qué segmentos puede ser el router. Sin ellas, no se sabe y no frena nada."""
@@ -344,11 +376,48 @@ class EnLaRonda(TestCase):
         self.assertIsNone(self.s.puerta_enlace)
         self.assertEqual(la_ronda.puertas.saltados, [(self.s, [rt2])])
         self.assertEqual(LecturaSNMP.objects.get(maquina=rt2).direcciones, ['10.0.10.3/24'])    # el error las deja
-        # sin ninguna dirección suya conocida y con su última lectura buena de hace más de una semana, no frena: el
-        # que sí se ha leído pasa por el único
-        LecturaSNMP.objects.filter(maquina=rt2).update(direcciones=[],
+        # sin ninguna dirección suya conocida (su última lectura buena, de hace más de una semana, no las guardó), no
+        # frena: el que sí se ha leído pasa por el único
+        LecturaSNMP.objects.filter(maquina=rt2).update(direcciones=None,
                                                        ultima_buena=timezone.now() - timedelta(days=8))
         la_ronda = self.con_dos(rt2, {'rt-sede': leidas['rt-sede']})
         self.assertEqual(str(self.s.puerta_enlace), '10.0.10.2/24')
         self.assertEqual((la_ronda.puertas.sin_direcciones, la_ronda.puertas.recien_leidos), ([rt2], []))
         self.assertIn('no se sabe ninguna de sus direcciones', la_ronda.puertas.texto())
+
+
+class LaMigracion(TransactionTestCase):
+    """escaner 0007 sobre las lecturas que había: las que se quedaron con [] al añadir sus direcciones (0006) sin
+    haberlas leído pasan a sin guardar (None); las que las tienen siguen igual. Y de vuelta, como estaban."""
+    serialized_rollback = True
+    ANTES = [('escaner', '0006_direcciones_de_la_lectura')]
+
+    def crea(self):
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+        ejecutor = MigrationExecutor(connection)
+        ejecutor.migrate(self.ANTES)
+        viejas = ejecutor.loader.project_state([*self.ANTES, *ejecutor.loader.graph.leaf_nodes('maquinas')]).apps
+        Lectura, MaquinaAntes = viejas.get_model('escaner', 'LecturaSNMP'), viejas.get_model('maquinas', 'Maquina')
+        ahora = timezone.now()
+        Lectura.objects.create(maquina_id=MaquinaAntes.objects.create(nombre='sw-de-antes').pk, ultima=ahora,
+                               ultima_buena=ahora)
+        Lectura.objects.create(maquina_id=MaquinaAntes.objects.create(nombre='rt-de-antes').pk, ultima=ahora,
+                               ultima_buena=ahora, direcciones=['10.0.10.3/24'])
+
+    def migra(self, destino=None):
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+        ejecutor = MigrationExecutor(connection)
+        ejecutor.migrate(destino or ejecutor.loader.graph.leaf_nodes())
+        return ejecutor
+
+    def test_las_de_antes_quedan_sin_guardar(self):
+        self.crea()
+        self.migra()
+        self.assertEqual(dict(LecturaSNMP.objects.values_list('maquina__nombre', 'direcciones')),
+                         {'sw-de-antes': None, 'rt-de-antes': ['10.0.10.3/24']})
+        ejecutor = self.migra(self.ANTES)
+        Lectura = ejecutor.loader.project_state(self.ANTES).apps.get_model('escaner', 'LecturaSNMP')
+        self.assertEqual(sorted(Lectura.objects.values_list('direcciones', flat=True)), [[], ['10.0.10.3/24']])
+        self.migra()

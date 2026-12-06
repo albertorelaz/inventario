@@ -17,8 +17,10 @@ ronda entera de la lectura periódica (escaner/snmp/ronda.py), con las direccion
   los que tienen dentro una de sus IPs del inventario (red.DireccionIP de su máquina) o de las direcciones de su
   última lectura buena (escaner.LecturaSNMP.direcciones), o tienen una de ellas de puerta de enlace. Los demás
   segmentos, sí. El resultado dice cuáles no y por qué equipo. Solo se dicen los segmentos en los que algo cambiaría.
-- LecturaSNMP.direcciones empieza vacía en las lecturas que ya había (la migración que la añade no tiene de dónde
-  sacarlas): de un equipo con una lectura buena de antes, pero ninguna después, no se saben. Si falla y su última
+- LecturaSNMP.direcciones empieza sin guardar (None) en las lecturas que ya había (la migración que la añade no tiene
+  de dónde sacarlas): de un equipo con una lectura buena de antes, pero ninguna después, no se saben. Cada lectura
+  buena las guarda, aunque no tenga ninguna ([]: un switch solo de nivel 2 no es el router de nadie, y cuenta como
+  los demás, con sus IPs del inventario). Si falla y su última
   lectura buena es de hace menos de PLAZO_SIN_DIRECCIONES (recien_leidos: justo después de actualizar, con un router
   parado un rato),
   además de frenar los segmentos de sus IPs del inventario no deja cambiar por otra ninguna puerta de enlace ya
@@ -166,7 +168,7 @@ def _ipv4(texto):
 
 def _lo_que_se_sabe(maquinas):
     """(direcciones_conocidas(maquinas), {pk: (su última lectura buena, si guardó sus direcciones)} de las que tienen
-    LecturaSNMP), con una consulta de cada."""
+    LecturaSNMP), con una consulta de cada. Guardadas, aunque sean ninguna ([]); sin guardar, None."""
     from escaner.models import LecturaSNMP
     from maquinas.models import Maquina
 
@@ -181,9 +183,9 @@ def _lo_que_se_sabe(maquinas):
                .values_list('pk', 'ip_principal__direccion'))
     for pk, lista, buena in (LecturaSNMP.objects.filter(maquina_id__in=pks)
                              .values_list('maquina_id', 'direcciones', 'ultima_buena')):
-        lista = lista if isinstance(lista, list) else []
-        textos += [(pk, t) for t in lista]
-        lecturas[pk] = (buena, bool(lista))
+        guardadas = isinstance(lista, list)
+        textos += [(pk, t) for t in (lista if guardadas else ())]
+        lecturas[pk] = (buena, guardadas)
     for pk, texto in textos:
         if (ip := _ipv4(texto)) is not None:
             salida[pk].add(ip)
