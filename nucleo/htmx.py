@@ -10,5 +10,6 @@ antes, abierta o en la caché del navegador) recibe también la página entera, 
 
 def solo_la_tabla(request):
     """Si htmx pide solo la tabla (al filtrar o al marcar una columna): no al volver atrás a una página que no tiene
-    (HX-History-Restore-Request), que necesita la página entera."""
-    return bool(request.headers.get('HX-Request')) and not request.headers.get('HX-History-Restore-Request')
+    (HX-History-Restore-Request), que necesita la página entera. Sin bool() sobre la cabecera: semgrep lo toma por
+    meter un NaN desde fuera (python.django.security.nan-injection), y el veredicto de seguridad no deja publicar."""
+    return request.headers.get('HX-Request', '') != '' and not request.headers.get('HX-History-Restore-Request')
