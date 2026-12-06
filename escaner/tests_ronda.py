@@ -32,6 +32,7 @@ from importacion import sobrescribir
 from maquinas.models import CategoriaMaquina, Fabricante, Maquina, Modelo
 from nucleo.models import Ajustes
 from nucleo.pruebas import PruebaWeb
+from nucleo.tests_id_en_la_direccion import RAROS
 
 from . import parametros, periodicas
 from .management.commands import descubrimiento, lecturas_snmp
@@ -670,6 +671,24 @@ class LaPagina(PruebaWeb):
         self.assertEqual(r.context['n_con_error'], 0)      # las que dan error, solo las de ese perfil
         r = self.abre(reverse('escaner:lecturas_snmp') + '?perfil=x')          # lo que no vale, sin filtro
         self.assertEqual(r.context['n'], 2)
+
+    def test_un_perfil_que_no_es_un_id(self):
+        # escrito a mano con cifras que no son del 0 al 9 («²», «①», «١»), muy largo o con signo: no es de ningún
+        # perfil (nucleo.filtros.un_id), y la lista y su descarga salen sin ese filtro, como con «x»: nunca un error 500
+        for valor in RAROS:
+            with self.subTest(valor=valor):
+                r = self.abre(reverse('escaner:lecturas_snmp'), data={'perfil': valor})
+                self.assertEqual((r.context['n'], r.context['perfil'], r.context['n_con_error']), (2, None, 1))
+                self.assertContains(r, reverse('escaner:lecturas_snmp_exportar') + '?formato=csv')
+                r = self.abre(reverse('escaner:lecturas_snmp_exportar'), data={'perfil': valor, 'formato': 'csv'})
+                self.assertEqual(len(r.content.decode('utf-8-sig').splitlines()), 3)
+        # con un id, el suyo, también el de un perfil que no existe (ninguna)
+        r = self.abre(reverse('escaner:lecturas_snmp'), data={'perfil': f'0{self.d.perfil.pk}'})
+        self.assertEqual(([lec.maquina for lec in r.context['lecturas']], r.context['perfil']),
+                         ([self.d.esxi], self.d.perfil))
+        r = self.abre(reverse('escaner:lecturas_snmp'), data={'perfil': '0'})
+        self.assertEqual((r.context['n'], r.context['perfil']), (0, None))
+        self.assertContains(r, reverse('escaner:lecturas_snmp_exportar') + '?perfil=0&amp;formato=csv')
 
     def test_la_descarga(self):
         r = self.abre(reverse('escaner:lecturas_snmp_exportar') + '?formato=csv&error=1')
