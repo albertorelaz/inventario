@@ -463,15 +463,22 @@ def libro(hojas, no_caben=None):
     return salida.getvalue()
 
 
+def sin_formula(texto):
+    """El texto de una celda de un CSV con un apóstrofo delante si Excel lo tomaría por una fórmula (empieza por
+    PELIGROSOS): la importación se lo quita (lectura._sin_apostrofo)."""
+    return "'" + texto if texto.startswith(PELIGROSOS) else texto
+
+
 def a_csv(plantilla, objetos):
     """El CSV («;», UTF-8 con BOM, como lo abre Excel en español). Lo que empieza por = + - @ va con un apóstrofo
-    delante para que Excel no lo tome por una fórmula (la importación se lo quita). Los decimales, con el separador
+    delante para que Excel no lo tome por una fórmula (la importación se lo quita), también en la cabecera (el título
+    de un campo personalizado es su nombre). Los decimales, con el separador
     decimal de Ajustes, y los importes del modelo (IMPORTES), como en la ficha: «1.250,50 €» (la
     importación los lee igual)."""
     from nucleo.formato import importe, importes, numero
     salida = io.StringIO(newline='')
     escritor = csv.writer(salida, delimiter=';', lineterminator='\r\n')
-    escritor.writerow([titulo + (' *' if obligatoria else '')
+    escritor.writerow([sin_formula(titulo + (' *' if obligatoria else ''))
                        for titulo, obligatoria, _ in cabeceras(plantilla, objetos.model)])
     suyos = importes(objetos.model)
     es_importe = ([c.campo in suyos for c in plantilla.en_fichero]
@@ -479,7 +486,7 @@ def a_csv(plantilla, objetos):
 
     def celda(valor, de_importe):
         if isinstance(valor, str):
-            return "'" + valor if valor.startswith(PELIGROSOS) else valor
+            return sin_formula(valor)
         if isinstance(valor, (int, float, Decimal)) and not isinstance(valor, bool):
             if de_importe:
                 return importe(valor)

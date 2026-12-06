@@ -303,10 +303,19 @@ De cada fabricante, lo que no dan las MIBs estándar:
 
 **Con los catálogos.** El fabricante es el de ENTITY-MIB o el del número de empresa de su sysObjectID: Juniper; HP
 para ArubaOS-Switch y Aruba para AOS-CX; Extreme Networks para EXOS, VOSS, BOSS y Enterasys (que hoy son de Extreme).
-Pon en los «Textos que lo identifican» del fabricante de tu catálogo los otros nombres con los que salen (Hewlett
-Packard Enterprise, HPE, Aruba, Hewlett-Packard; Enterasys, Avaya, Nortel), o el modelo no casará. El sistema
-operativo casa también con su nombre delante de la versión: «Junos 18.4R4», «ArubaOS-Switch YA.16.11.0014» o
-«ArubaOS-Switch 16.11.0014», «AOS-CX 10.10.0002», «EXOS 15.6.1.4», «VOSS 6.2.0.2».
+El modelo es el de ese fabricante en tu catálogo con el nombre o el part number leído (J9775A, JL679A, EX4300-48MP,
+X460-48p) o, si ese fabricante no lo tiene, el único modelo de cualquier fabricante que lo lleva. Si no casa con
+ninguno, se da de alta como el de cualquier equipo ([Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo)):
+el modelo leído («HP J9775A») y, si el fabricante no está en el catálogo ni se le parece, también él («HP», «Aruba»),
+y la máquina va con ellos aunque tuviera otro puesto a mano. **Antes de la primera ronda**: pon el part number en los
+modelos de tus switches (con él casan aunque el fabricante leído sea otro: «HP» puede ser tu «HP Inc.»); pon en los
+«Textos que lo identifican» de cada fabricante los nombres con los que salen (HP, HPE, Aruba, Hewlett-Packard;
+Juniper; Extreme, Enterasys, Avaya, Nortel), salvo el que ya identifica a otro («HP», si tienes «HP Inc.»), y mira con
+`manage.py lee_snmp --simular` lo que cambiaría en cada máquina y lo que se daría de alta, sin guardar nada. El
+sistema operativo casa también con su nombre delante de la versión: «Junos 18.4R4», «ArubaOS-Switch YA.16.11.0014» o
+«ArubaOS-Switch 16.11.0014», «AOS-CX 10.10.0002», «EXOS 15.6.1.4», «VOSS 6.2.0.2». Si no casa con ninguno del catálogo,
+no se da de alta ninguno (tampoco su rama, «Junos 18.4») y la máquina se queda con el que tiene; para que case uno
+escrito de otra forma («Junos OS 18.4R4»), pon lo leído en sus «Textos que lo identifican».
 
 ## Lo que todavía no se lee
 

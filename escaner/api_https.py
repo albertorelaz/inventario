@@ -181,10 +181,13 @@ class _Conexion(http.client.HTTPSConnection):
     falla no sale nada)."""
 
     def __init__(self, destino):
-        contexto = contexto_para_la_huella() if destino.huella else contexto_con_cadena()
+        # el contexto, por las huellas que se van a comparar: una huella que solo son espacios o saltos de línea no es
+        # ninguna, y sin comparar nada no se puede dejar de comprobar la cadena
+        huellas = huellas_de(destino.huella)
+        contexto = contexto_para_la_huella() if huellas else contexto_con_cadena()
         super().__init__(destino.host, destino.puerto, timeout=destino.espera_ahora(), context=contexto)
         self._destino = destino
-        self._huellas = huellas_de(destino.huella)
+        self._huellas = huellas
 
     def connect(self):
         super().connect()

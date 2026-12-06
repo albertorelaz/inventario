@@ -8,11 +8,15 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
+
+from maquinas.models import CategoriaMaquina, Fabricante, Maquina, Modelo, SistemaOperativo
 
 from . import fabricantes as F
 from . import lectura as L
 from . import ronda, snmprec
+from .aplica import aplica_lectura, simula_sistema
 from .cliente import FuenteFija
 from .tests import mac_indice, mapa
 
@@ -521,3 +525,107 @@ class Generales(SimpleTestCase):
         del d[f'{L.FDB_PUERTO}.{m}']
         r = lee(FuenteFija(d, vlans={1: {}, 10: {}}))
         self.assertEqual((r.macs, r.avisos), ([], []))
+
+
+class SuSistemaConElCatalogo(TestCase):
+    """El sistema operativo de un switch casa con el catálogo por sus textos («Junos 18.4R4»: aplica.sistema_de), como
+    antes de las altas: si no casa con ninguno, la máquina se queda con el suyo y no se da de alta ninguno (ni su rama,
+    «Junos 18.4», que es solo de los Fortinet y Palo Alto: fabricantes.CON_VERSION_EXACTA)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.switch = CategoriaMaquina.objects.get(nombre='Switch')
+
+    def lee_en(self, maquina, grabado):
+        resumen = aplica_lectura(Maquina.objects.get(pk=maquina.pk), L.Lectura(sistema=lee(grabacion(grabado)).sistema),
+                                 timezone.now())
+        return Maquina.objects.get(pk=maquina.pk).sistema_operativo, resumen
+
+    def test_el_escrito_a_mano_de_otra_forma_se_queda(self):
+        for grabado, a_mano in (('juniper_ex', 'Junos OS 18.4R4'), ('extreme_exos', 'ExtremeXOS 15.6.1.4'),
+                                ('extreme_voss', 'VSP Operating System 6.2.0.2')):
+            with self.subTest(grabado=grabado):
+                suyo = SistemaOperativo.objects.create(nombre=a_mano, familia='firmware')
+                maquina = Maquina.objects.create(nombre=f'sw-{grabado}', categoria=self.switch,
+                                                 sistema_operativo=suyo)
+                antes = set(SistemaOperativo.objects.values_list('pk', flat=True))
+                sistema, resumen = self.lee_en(maquina, grabado)
+                self.assertEqual(sistema, suyo)
+                self.assertEqual(set(SistemaOperativo.objects.values_list('pk', flat=True)), antes)
+                self.assertNotIn('sistema operativo', resumen.altas)
+
+    def test_sin_sistema_se_queda_sin_el(self):
+        maquina = Maquina.objects.create(nombre='sw-core', categoria=self.switch)
+        sistema, resumen = self.lee_en(maquina, 'juniper_ex')
+        self.assertIsNone(sistema)
+        self.assertFalse(SistemaOperativo.objects.filter(nombre__istartswith='Junos').exists())
+        self.assertNotIn('sistema operativo', resumen.altas)
+
+    def test_con_sus_textos_casa(self):
+        # el que lleva lo leído en sus «Textos que lo identifican», aunque se llame de otra forma
+        suyo = SistemaOperativo.objects.create(nombre='Junos OS 18.4R4', familia='firmware', textos='Junos 18.4R4')
+        maquina = Maquina.objects.create(nombre='sw-core', categoria=self.switch)
+        self.assertEqual(self.lee_en(maquina, 'juniper_ex')[0], suyo)
+
+
+class SuModeloConElCatalogo(TestCase):
+    """Un ArubaOS-Switch dice «HP» (el número de empresa 11), que en un catálogo con «HP Inc.» (PCs, impresoras) es ese,
+    y no «Hewlett Packard Enterprise», que no puede llevar «HP» en sus textos (ya identifica a «HP Inc.»). Su part
+    number leído (J9775A) es el del único modelo del catálogo que lo lleva, de cualquier fabricante (aplica.modelo_de):
+    no se da de alta «HP Inc. J9775A» ni cambia el modelo de la máquina."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.switch = CategoriaMaquina.objects.get(nombre='Switch')
+        cls.hp_inc = Fabricante.objects.create(nombre='HP Inc.')
+        Modelo.objects.create(fabricante=cls.hp_inc, nombre='LaserJet Pro M404dn', part_number='W1A53A')
+        cls.hpe = Fabricante.objects.create(nombre='Hewlett Packard Enterprise', textos='HPE, Aruba')
+        cls.aruba_2530 = Modelo.objects.create(fabricante=cls.hpe, nombre='Aruba 2530-48G', part_number='J9775A')
+        cls.sw = Maquina.objects.create(nombre='sw-planta2', categoria=cls.switch, modelo=cls.aruba_2530)
+
+    @staticmethod
+    def leido():
+        return lee(grabacion('aruba_switch')).sistema
+
+    def lee_en(self, maquina):
+        resumen = aplica_lectura(Maquina.objects.get(pk=maquina.pk), L.Lectura(sistema=self.leido()), timezone.now())
+        return Maquina.objects.get(pk=maquina.pk).modelo, resumen
+
+    @staticmethod
+    def cuantos():
+        return Fabricante.objects.count(), Modelo.objects.count()
+
+    def test_el_part_number_es_del_modelo_de_otro_fabricante(self):
+        self.assertEqual(self.leido().fabricante, 'HP')
+        self.assertEqual(simula_sistema(Maquina.objects.get(pk=self.sw.pk), self.leido(), de_red=True),
+                         'Si se guardara, cambiaría en la máquina: nº de serie (vacío → «CN00EJ0001»).')
+        modelo, resumen = self.lee_en(self.sw)
+        self.assertEqual((modelo, self.cuantos(), resumen.altas), (self.aruba_2530, (2, 2), ''))
+        self.assertNotIn('modelo', resumen.datos)
+        # una sin modelo va con ese
+        otra = Maquina.objects.create(nombre='sw-planta3', categoria=self.switch)
+        self.assertEqual(self.lee_en(otra)[0], self.aruba_2530)
+        self.assertEqual(self.cuantos(), (2, 2))
+
+    def test_sin_hp_en_el_catalogo_tampoco_se_da_de_alta_el_fabricante(self):
+        Modelo.objects.filter(fabricante=self.hp_inc).delete()
+        self.hp_inc.delete()
+        Fabricante.objects.filter(pk=self.hpe.pk).update(textos='')
+        modelo, resumen = self.lee_en(self.sw)
+        self.assertEqual((modelo, self.cuantos(), resumen.altas), (self.aruba_2530, (1, 1), ''))
+
+    def test_si_lo_llevan_varios_no_se_sabe_cual(self):
+        """Con ese nombre o part number en modelos de varios fabricantes, no se sabe cuál es: la máquina se queda con el
+        suyo, no se da de alta otro y la orden lo dice."""
+        aruba = Fabricante.objects.create(nombre='Aruba Networks')
+        Modelo.objects.create(fabricante=aruba, nombre='J9775A')
+        a_mano = Modelo.objects.create(fabricante=self.hpe, nombre='Switch de planta')
+        Maquina.objects.filter(pk=self.sw.pk).update(modelo=a_mano)
+        modelo, resumen = self.lee_en(self.sw)
+        self.assertEqual((modelo, self.cuantos()), (a_mano, (3, 4)))
+        self.assertIn('No se da de alta el modelo «J9775A» ni cambia el de la máquina: es el nombre o el part number '
+                      'de «Hewlett Packard Enterprise Aruba 2530-48G» y «Aruba Networks J9775A», de fabricantes '
+                      'distintos; déjalo solo en el que es.', resumen.texto())
+        # con el del fabricante leído, ese
+        suyo = Modelo.objects.create(fabricante=self.hp_inc, nombre='Conmutador', part_number='J9775A')
+        self.assertEqual(self.lee_en(self.sw)[0], suyo)

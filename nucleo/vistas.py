@@ -22,6 +22,7 @@ from django_tables2 import SingleTableMixin
 from . import columnas, descargas, tarjetas
 from .ficha import campos_ficha, pestanas, permiso, relacionados, url_de
 from .historial import eventos, modelo_eventos
+from .htmx import solo_la_tabla
 
 
 class Comun(LoginRequiredMixin, PermissionRequiredMixin):
@@ -72,8 +73,8 @@ class Lista(Comun, SingleTableMixin, FilterView):
     table_pagination = {'per_page': 50}
 
     def get_template_names(self):
-        # al filtrar, htmx pide solo la tabla
-        if self.request.headers.get('HX-Request'):
+        # al filtrar, htmx pide solo la tabla (al volver atrás, la página entera: nucleo/htmx.py)
+        if solo_la_tabla(self.request):
             return ['nucleo/inc/tabla.html']
         return [self.template_name]
 
@@ -236,8 +237,8 @@ class PestanaLista(Ficha):
         return [*super().get_permission_required(), permiso(self.lista[0], 'view')]
 
     def get_template_names(self):
-        # al filtrar, ordenar o pasar de página, htmx pide solo la tabla (como en la lista)
-        if self.request.headers.get('HX-Request'):
+        # al filtrar, htmx pide solo la tabla (como en la lista; al volver atrás, la página entera)
+        if solo_la_tabla(self.request):
             return ['nucleo/inc/tabla.html']
         return super().get_template_names()
 

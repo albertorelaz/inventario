@@ -4,10 +4,12 @@ historial...): descarga(nombre, columnas, filas, formato). Las de las listas del
 importacion.exportar, con las columnas de su plantilla, para poder volver a importarlas.
 
 - Como mucho TOPE_DESCARGAS filas: las filas llegan con lo más reciente primero y, si hay más, el fichero lo dice en
-  su primera fila (AVISO_TOPE); la página que lo ofrece lo dice también (hay_mas()).
+  su primera fila (AVISO_TOPE; el de una lista, que va en su orden, AVISO_TOPE_LISTA); la página que lo ofrece lo dice
+  también (hay_mas()).
 - El CSV, como el de las listas: «;», UTF-8 con BOM, los decimales con el separador de Ajustes y un apóstrofo delante
-  de lo que Excel tomaría por una fórmula. El Excel, con el texto siempre como texto, los números como números y las
-  fechas como fechas, y cada columna tan ancha como lo que lleva (ANCHO_MAX como mucho).
+  de lo que Excel tomaría por una fórmula (también en las cabeceras: la de un campo personalizado es su nombre). El
+  Excel, con el texto siempre como texto, los números como números y las fechas como fechas, y cada columna tan
+  ancha como lo que lleva (ANCHO_MAX como mucho).
 - Las fechas con hora, en la hora local.
 - Lo que no cabe en un Excel (los caracteres de control: para_excel), fuera de sus celdas; en el CSV, tal cual.
 """
@@ -25,6 +27,8 @@ from django.utils.text import capfirst, slugify
 
 TOPE_DESCARGAS = 100_000
 AVISO_TOPE = 'Solo las 100.000 filas más recientes: filtra para descargar el resto.'
+# el de una lista («Exportar» → «Lo que ves»: nucleo/columnas.py), que va en el orden de la lista
+AVISO_TOPE_LISTA = 'Solo las 100.000 primeras filas, en el orden de la lista: filtra para descargar el resto.'
 # lo que Excel tomaría por una fórmula al abrir un CSV (como importacion.exportar.PELIGROSOS)
 PELIGROSOS = ('=', '+', '-', '@', '\t', '\r')
 TIPO_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -78,8 +82,8 @@ def _csv(columnas, filas, aviso):
     salida = io.StringIO(newline='')
     escritor = csv.writer(salida, delimiter=';', lineterminator='\r\n')
     if aviso:
-        escritor.writerow([AVISO_TOPE])
-    escritor.writerow(columnas)
+        escritor.writerow([aviso])
+    escritor.writerow([_texto(c) for c in columnas])       # el nombre de un campo personalizado, como una celda
     for fila in filas:
         escritor.writerow([_texto(v) for v in fila])
     return ('﻿' + salida.getvalue()).encode('utf-8')
@@ -97,7 +101,7 @@ def _xlsx(titulo, columnas, filas, aviso):
         largo = max([len(columna) + 4, *(_largo(fila[n]) + 2 for fila in muestra if n < len(fila))])
         hoja.column_dimensions[get_column_letter(n + 1)].width = max(ANCHO_MIN, min(ANCHO_MAX, largo))
     if aviso:
-        hoja.append([_celda(hoja, AVISO_TOPE, Font(bold=True, color='D63939'))])
+        hoja.append([_celda(hoja, aviso, Font(bold=True, color='D63939'))])
     hoja.append([_celda(hoja, c, Font(bold=True), PatternFill('solid', fgColor='DCE7F7')) for c in columnas])
     for fila in filas:
         hoja.append([_celda(hoja, v) for v in fila])
@@ -141,12 +145,12 @@ def _celda(hoja, valor, fuente=None, relleno=None):
     return celda
 
 
-def descarga(nombre, columnas, filas, formato='xlsx'):
+def descarga(nombre, columnas, filas, formato='xlsx', aviso_tope=AVISO_TOPE):
     """La descarga (HttpResponse) de una tabla: nombre (el de la hoja y, con la fecha, el del fichero: «importaciones»
     → importaciones_20261122.xlsx), columnas (sus títulos), filas (listas de valores, lo más reciente primero: se leen
-    como mucho TOPE_DESCARGAS) y formato ('csv' o 'xlsx')."""
+    como mucho TOPE_DESCARGAS) y formato ('csv' o 'xlsx'). aviso_tope: lo que dice su primera fila si hay más."""
     filas = list(islice(filas, TOPE_DESCARGAS + 1))
-    aviso = len(filas) > TOPE_DESCARGAS
+    aviso = aviso_tope if len(filas) > TOPE_DESCARGAS else ''
     filas = filas[:TOPE_DESCARGAS]
     fichero = f'{slugify(nombre) or "descarga"}_{timezone.localdate():%Y%m%d}'
     if formato == 'csv':

@@ -171,8 +171,9 @@ class LecturaSNMP(models.Model):
                               help_text='Por SNMP o por la API del cortafuegos (la del tipo de su perfil).')
     # las del propio equipo en la última lectura buena («10.0.10.1/24», o la IP sola si no dice su prefijo): si en una
     # ronda no se puede leer, los segmentos de los que puede ser el router no cambian de puerta de enlace
-    # (red/snmp.puertas_de_enlace)
-    direcciones = models.JSONField('direcciones propias', default=list, blank=True,
+    # (red/snmp.puertas_de_enlace). Cada lectura buena las guarda, aunque no tenga ninguna ([]: no es el router de
+    # nadie); None = aún no se han guardado (las lecturas de antes de guardarlas, y las que aún no han ido bien)
+    direcciones = models.JSONField('direcciones propias', null=True, default=None, blank=True,
                                    help_text='Las del equipo en la última lectura buena, con su prefijo.')
     # lo que la última ronda entera no ha cambiado por este equipo (sin leer, puede ser su router):
     # red/snmp.Resultado.por_maquina, un dict por segmento

@@ -11,10 +11,12 @@ La lista de máquinas con «Columnas» (el filtro Fabricante, en tests_filtro_fa
 Todo inventado.
 """
 import csv
+import inspect
 import io
 import ipaddress
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from unittest import mock
 from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
@@ -22,8 +24,10 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from nucleo import descargas
 from nucleo.models import PreferenciaLista
-from nucleo.pruebas import ConsultasFijas, PruebaWeb
+from nucleo.pruebas import ConsultasFijas, PruebaWeb, filas_leidas
+from nucleo.rutas import TABLAS
 from red.models import DireccionIP, Segmento
 
 from .models import MAC, CategoriaMaquina, Fabricante, Maquina, Modelo, SistemaOperativo
@@ -274,6 +278,30 @@ class Elegir(ConUnFirewall):
         self.assertContains(r, 'id="inv-columna-usuario_admin"')
         self.assertNotContains(r, 'id="inv-columna-modelo"')
 
+    def test_al_filtrar_las_casillas_solo_si_cambian(self):
+        """Al filtrar (el formulario, sin HX-Trigger), las casillas van con la tabla solo si con los filtros nuevos el
+        panel ofrece otra cosa que en la página desde la que se pide (HX-Current-URL): si no, una casilla marcada
+        mientras llega la tabla se desmarcaría y su cambio, que sale detrás (hx-sync), se perdería."""
+        def repinta(pagina, pedida, **cabeceras):
+            r = self.abre(pedida, HTTP_HX_REQUEST='true', HTTP_HX_CURRENT_URL=f'http://testserver{pagina}',
+                          **cabeceras)
+            self.assertTemplateUsed(r, 'nucleo/inc/tabla.html')
+            return 'hx-swap-oob' in r.content.decode()
+        # «Buscar» o un filtro que no cambia la lista ni lo que se ofrece: sin las casillas
+        self.assertFalse(repinta(FIREWALL, f'{FIREWALL}&q=fw-col'))
+        self.assertFalse(repinta(f'{LISTA}?tipo=virtual', f'{LISTA}?tipo=virtual&q=vm'))
+        self.assertFalse(repinta(f'{LISTA}?q=a', f'{LISTA}?q=ab&sede={self.d.sede.pk}'))
+        # otra lista (físicas → virtuales, otra categoría) u otras columnas que se ofrecen (la fecha de baja, al pedir
+        # las retiradas): con ellas
+        self.assertTrue(repinta(f'{LISTA}?tipo=fisica', f'{LISTA}?tipo=virtual'))
+        self.assertTrue(repinta(FIREWALL, f'{LISTA}?categoria_nombre=Switch'))
+        self.assertTrue(repinta(LISTA, f'{LISTA}?estado=retirada'))
+        # sin la página de la que viene (u otra), con ellas, como siempre; «Restablecer», con ellas; el panel, sin ellas
+        self.assertTrue(self.abre(f'{FIREWALL}&q=fw', HTTP_HX_REQUEST='true').context['columnas']['oob'])
+        self.assertTrue(repinta(reverse('maquinas:maquina_exportar'), f'{FIREWALL}&q=fw'))
+        self.assertTrue(repinta(FIREWALL, FIREWALL, HTTP_HX_TRIGGER='inv-columnas-restablecer'))
+        self.assertFalse(repinta(FIREWALL, FIREWALL, HTTP_HX_TRIGGER='inv-columnas'))
+
     def test_otra_web_no(self):
         r = self.guarda('categoria_nombre=Firewall', 'estado', cabeceras={
             'HTTP_HX_REQUEST': 'true', 'HTTP_HX_CURRENT_URL': 'https://otra-web.example.com/maquinas/?tipo=virtual'})
@@ -392,6 +420,53 @@ class Exportar(ConUnFirewall):
         r = self.abre(FIREWALL)
         self.assertContains(r, 'data-inv-exportar-como="exportar"')
         self.assertEqual(r.context['url_exportar_vistas'], f'{LISTA}?categoria_nombre=Firewall&')
+
+    def test_sin_formulas_en_la_cabecera(self):
+        # la cabecera de un campo personalizado es su nombre: con un apóstrofo delante si Excel lo tomaría por una
+        # fórmula, como las celdas
+        from nucleo.models import CampoPersonalizado
+        CampoPersonalizado.objects.create(tabla='maquinas.Maquina', nombre='=HYPERLINK("http://ejemplo.example")',
+                                          en_lista=True)
+        filas = csv_de(self.abre(f'{FIREWALL}&exportar=csv'))
+        self.assertEqual(filas[0][-1], '\'=HYPERLINK("http://ejemplo.example")')
+
+    def test_como_mucho_las_primeras_del_tope(self):
+        # con más filas de las que caben, se leen las del tope y una más (para saber que hay más), no todas: las
+        # primeras en el orden de la lista, y el fichero lo dice en su primera fila
+        for i in range(4):
+            Maquina.objects.create(nombre=f'fw-tope-{i}', categoria=self.d.categorias['Firewall'])
+        from openpyxl import load_workbook
+        with mock.patch.object(descargas, 'TOPE_DESCARGAS', 2):
+            with filas_leidas('maquinas_maquina') as leidas:
+                filas = csv_de(self.abre(f'{FIREWALL}&sort=-nombre&exportar=csv'))
+            self.assertLessEqual(leidas['maquinas_maquina'], 3)
+            self.assertEqual(filas[0], [descargas.AVISO_TOPE_LISTA])
+            self.assertEqual(filas[1][0], 'Nombre')
+            self.assertEqual([f[0] for f in filas[2:]], ['fw-tope-3', 'fw-tope-2'])
+            hoja = load_workbook(io.BytesIO(self.abre(f'{FIREWALL}&sort=nombre&exportar=xlsx').content)).active
+            self.assertEqual([[c.value for c in fila][0] for fila in hoja.iter_rows()],
+                             [descargas.AVISO_TOPE_LISTA, 'Nombre', 'fw-columnas', 'fw-tope-0'])
+        # si caben todas, todas y sin aviso
+        with mock.patch.object(descargas, 'TOPE_DESCARGAS', 5):
+            filas = csv_de(self.abre(f'{FIREWALL}&sort=nombre&exportar=csv'))
+        self.assertEqual([f[0] for f in filas], ['Nombre', 'fw-columnas', *(f'fw-tope-{i}' for i in range(4))])
+
+    def test_lo_que_pide_cada_funcion_no_se_mira_en_cada_celda(self):
+        # cada celda sale de una función (render_…, value_…, las de las columnas): lo que pide cada una se mira una
+        # vez (nucleo/tablas.py), no en cada celda; con todas las columnas, las veces no crecen con las filas
+        self.guarda('estado=todas', *TABLAS['maquinas.maquina'].base_columns)
+        url = f'{LISTA}?estado=todas&exportar=csv'
+
+        def miradas():
+            with mock.patch.object(inspect, 'signature', wraps=inspect.signature) as mirada:
+                filas = csv_de(self.abre(url))
+            return mirada.call_count, len(filas)
+        crea_maquinas(self.d, 0, 3)
+        antes, filas_antes = miradas()
+        crea_maquinas(self.d, 3, 6)
+        despues, filas_despues = miradas()
+        self.assertEqual(filas_despues, filas_antes + 12)
+        self.assertLessEqual(despues, antes)
 
 
 class InventarioDeFirmware(PruebaWeb):

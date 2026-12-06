@@ -126,6 +126,12 @@ class PerfilAccesoProbar(ConAvisoDeClave, vistas.Comun, generic.FormView):
 
     def form_valid(self, form):
         equipo, corta, ip = form.donde()
+        if form.con_maquinas and self.perfil.es_api:
+            try:            # sin la huella de su certificado, solo en su IP principal de la red de dentro
+                probar.donde_api(form.cleaned_data['maquina'], self.perfil)
+            except probar.DestinoNoValido as e:
+                form.add_error('maquina', probar.frase(f'{equipo}: {e}'))
+                return self.form_invalid(form)
         resultado = probar.prueba(self.perfil, equipo, corta=corta, ip=ip)
         probar.apunta(self.request.user.get_username(), self.perfil, equipo, ip or equipo, resultado)
         return self.render_to_response(self.get_context_data(form=form, resultado=resultado))
@@ -178,8 +184,13 @@ class PerfilAccesoClaveAPI(ConAvisoDeClave, vistas.Comun, generic.FormView):
         if motivo:              # sin la clave del servidor no se podría guardar: no se le pide nada al cortafuegos
             form.add_error(None, motivo)
             return self.form_invalid(form)
-        # en su IP principal (o por su nombre), con el puerto y la huella del perfil y la espera corta de «Probar»
-        equipo = probar.donde(maquina)
+        # en su IP principal (o, con huella, por su nombre), con el puerto y la huella del perfil y la espera corta de
+        # «Probar»
+        try:
+            equipo = probar.donde_api(maquina, p)
+        except probar.DestinoNoValido as e:
+            form.add_error('maquina', probar.frase(f'{maquina}: {e}'))
+            return self.form_invalid(form)
         destino = Destino(host=equipo, puerto=p.puerto, huella=p.huella_tls, espera=float(probar.ESPERA_API),
                           reintentos=probar.REINTENTOS_API).con_plazo(probar.PLAZO_API)
         try:

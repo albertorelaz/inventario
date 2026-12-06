@@ -354,6 +354,16 @@ class FormaDeLoNuevo(SimpleTestCase):
             (L.Sistema(objeto=PALO_ALTO, version='255.255.255'), None),
             (L.Sistema(objeto=PALO_ALTO, version='10.100.1'), None),
             (L.Sistema(objeto=PALO_ALTO, version='99.0.1'), ('PAN-OS 99.0', '99.0')),
+            # los switches (Junos, EXOS, VOSS, BOSS, AOS-CX, ArubaOS-Switch) casan por sus textos: ni su rama ni nada
+            (L.Sistema(objeto='1.3.6.1.4.1.2636.1.1.1.2.31', fabricante='Juniper', version='18.4R4'), None),
+            (L.Sistema(objeto='1.3.6.1.4.1.1916.2.156', version='15.6.1.4',
+                       descripcion='ExtremeXOS (X460-48p) version 15.6.1.4'), None),
+            (L.Sistema(objeto='1.3.6.1.4.1.2272.212', version='6.2.0.2', descripcion='VSP-8608 (6.2.0.2)'), None),
+            (L.Sistema(objeto='1.3.6.1.4.1.45.3.82.4', version='v7.6.1.033'), None),
+            (L.Sistema(objeto='1.3.6.1.4.1.47196.4.1.1.1.1', version='PL.10.10.0002'), None),
+            (L.Sistema(objeto='1.3.6.1.4.1.11.2.3.7.11.181', version='YA.16.11.0014'), None),
+            # un 1820 (del árbol de ArubaOS-Switch, pero sin él) con una versión que sí empieza por dos números
+            (L.Sistema(objeto='1.3.6.1.4.1.11.2.3.7.11.167', version='1.0.5.0'), None),
         ]
         for leido, nuevo in casos:
             with self.subTest(objeto=leido.objeto, version=leido.version):

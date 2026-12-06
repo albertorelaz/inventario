@@ -475,6 +475,20 @@ class Certificado(ConCertificados):
         self.assertEqual(ronda.que_corregir(e.exception), 'compara la huella que presenta con la de su consola y, solo '
                                                            'si es la suya, cópiala en el perfil (Editar)')
 
+    def test_una_huella_en_blanco_es_sin_huella(self):
+        # solo espacios o saltos de línea (escrita en la base o desde la consola, sin pasar por el formulario): no es
+        # ninguna huella, así que se comprueba la cadena, como sin huella, y a uno autofirmado no se le manda nada
+        for blanco in (' ', '\n', ' \n ', '\t\r\n'):
+            with self.subTest(huella=repr(blanco)):
+                with servidor_tls(self.autofirmado, self.autofirmado_clave) as (servidor, puerto):
+                    with self.assertRaises(api_panos.ErrorAPI) as e:
+                        api_panos.lee_equipo('127.0.0.1', self.acceso(puerto, huella=blanco))
+                    with self.assertRaises(api_panos.ErrorAPI):
+                        api_panos.pide_clave(api_https.Destino('127.0.0.1', puerto, blanco, 5.0, 0), 'lector-api',
+                                             CONTRASENA)
+                self.assertRegex(str(e.exception), r'no se puede comprobar su certificado \(self.signed certificate\)')
+                self.assertEqual(servidor.peticiones, [])
+
     def test_sin_huella_uno_de_una_autoridad_de_confianza_se_lee(self):
         with tempfile.NamedTemporaryFile(suffix='.pem') as ca:
             ca.write(self.ca_pem)

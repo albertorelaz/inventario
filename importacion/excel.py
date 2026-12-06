@@ -329,9 +329,11 @@ def csv(p):
     """La plantilla en CSV: solo la fila de cabeceras (las obligatorias con *), separada por «;» y en UTF-8 con BOM,
     como la abre y la guarda Excel en español. Las explicaciones de cada columna están en la plantilla Excel."""
     import csv as modulo_csv
+
+    from .exportar import sin_formula        # el título de un campo personalizado es su nombre: sin fórmulas
     salida = io.StringIO(newline='')
     modulo_csv.writer(salida, delimiter=';', lineterminator='\r\n').writerow(
-        [c.titulo + (' *' if c.obligatoria else '') for c in p.en_fichero])
+        [sin_formula(c.titulo + (' *' if c.obligatoria else '')) for c in p.en_fichero])
     return ('\ufeff' + salida.getvalue()).encode('utf-8')
 
 

@@ -15,13 +15,15 @@
 """
 import html
 import re
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponseBadRequest, HttpResponseForbidden, HttpResponseRedirect, QueryDict
 from django.utils.html import strip_tags
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
+
+from .htmx import solo_la_tabla
 
 # el id del panel (nucleo/inc/lista_tarjeta.html): lo que repinta htmx al marcar una casilla no vuelve a pintar el
 # panel (pisaría la casilla que se acaba de marcar mientras llega la respuesta)
@@ -62,9 +64,31 @@ def panel(request, tabla, filtros, fijos=''):
         'elegidas': tabla.elegidas is not None,
         'filtros': copia.urlencode(),
         'fijos': fijos,
-        # repintar el panel con la tabla (htmx), salvo cuando lo pide el propio panel
-        'oob': bool(request.headers.get('HX-Request')) and request.headers.get('HX-Trigger') != PANEL,
+        'oob': _repinta(request, type(tabla), filtros, fijos),
     }
+
+
+def _repinta(request, tabla_class, filtros, fijos):
+    """Si la tabla que pide htmx lleva también las casillas de «Columnas» (fuera de banda: nucleo/inc/tabla.html).
+    Lo que pide el propio panel, no (pisaría la casilla recién marcada); «Restablecer», sí (vuelven las de la lista).
+    Al filtrar (el formulario, sin id), solo si con los filtros nuevos el panel ofrece otra cosa que en la página
+    desde la que se pide (HX-Current-URL: otra lista u otras columnas que no aplican): si no, una casilla marcada
+    mientras llega la tabla se desmarcaría, y su cambio, que sale detrás (hx-sync), se perdería."""
+    if not solo_la_tabla(request):
+        return False
+    disparo = request.headers.get('HX-Trigger', '')
+    if disparo:
+        return disparo != PANEL
+    actual = urlsplit(request.headers.get('HX-Current-URL', ''))
+    if unquote(actual.path) != request.path:
+        return True
+    pagina = QueryDict(actual.query, mutable=True)
+    for clave, valores in QueryDict(fijos).lists():
+        pagina.setlist(clave, valores)
+
+    def ofrece(datos):
+        return tabla_class.lista(datos), set(tabla_class.no_aplican(datos))
+    return ofrece(pagina) != ofrece(filtros)
 
 
 def _ruta_de_esta_web(url, request):
@@ -132,9 +156,26 @@ def texto(valor):
 
 def exporta(tabla, nombre, formato):
     """«Exportar» → «Lo que ves»: todas las filas de la tabla (ya con sus filtros y su orden, sin páginas) con las
-    columnas que se ven, en CSV o Excel (nucleo.descargas)."""
+    columnas que se ven, en CSV o Excel (nucleo.descargas). Como mucho las TOPE_DESCARGAS primeras, en el orden de la
+    lista: se lee una más (para saber si hay más) y no el resto. Cada celda, con lo de django-tables2 (el valor de
+    exportar de la columna); que mire una vez qué argumentos pide cada función, y no en cada celda, lo arregla
+    nucleo/tablas.py (_firma_una_vez)."""
+    from django.db.models import QuerySet
+
     from . import descargas
     columnas = list(tabla.columns)
+    if isinstance(getattr(tabla.data, 'data', None), QuerySet):
+        tabla.data.data = tabla.data.data[:descargas.TOPE_DESCARGAS + 1]
     tabla.precarga(list(tabla.data))       # lo que las columnas leen de otras tablas, para todas las filas a la vez
-    filas = ([texto(fila.get_cell_value(c.name)) for c in columnas] for fila in tabla.rows)
-    return descargas.descarga(nombre, [str(c.header) for c in columnas], filas, formato)
+    filas = ([texto(_valor(fila, c)) for c in columnas] for fila in tabla.rows)
+    return descargas.descarga(nombre, [str(c.header) for c in columnas], filas, formato,
+                              aviso_tope=descargas.AVISO_TOPE_LISTA)
+
+
+def _valor(fila, columna):
+    """fila.get_cell_value(columna.name) (el valor de exportar de la celda) con la columna que ya se tiene: por su
+    nombre, django-tables2 la busca recorriendo todas las columnas en cada celda."""
+    obtiene = getattr(fila, '_get_and_render_with', None)
+    if obtiene is None:
+        return fila.get_cell_value(columna.name)
+    return obtiene(columna, render_func=fila._call_value, default=None)

@@ -185,12 +185,16 @@ class LasPaginas(ConsultasFijas):
         self.assertContains(r, 'title="No se ha podido leer este equipo y puede ser su router (una de sus direcciones')
         self.assertIn('Puerta de enlace sin cambiar por él', celda(r, 'No responde.'))
         self.assertNotIn('Puerta de enlace', celda(r, '192.0.2.65/26'))
-        # uno sin direcciones (nunca leído bien), con su raya y sin consultar los segmentos
-        LecturaSNMP.objects.filter(pk=self.lec.pk).update(direcciones=[], puertas_sin_cambiar=[])
-        r = self.abre(reverse('escaner:lecturas_snmp'))
-        self.assertEqual([(lec.con_segmento, lec.mas_direcciones) for lec in r.context['lecturas']], [([], 0)])
-        self.assertContains(r, '<td class="small"><span class="text-secondary">—</span></td>', html=True)
-        self.assertNotContains(r, 'Puerta de enlace sin cambiar')
+        # uno sin direcciones (nunca leído bien: None; o leído bien sin ninguna, []), con su raya y sin consultar los
+        # segmentos
+        for direcciones in (None, []):
+            with self.subTest(direcciones=direcciones):
+                LecturaSNMP.objects.filter(pk=self.lec.pk).update(direcciones=direcciones, puertas_sin_cambiar=[])
+                r = self.abre(reverse('escaner:lecturas_snmp'))
+                self.assertEqual([(lec.con_segmento, lec.mas_direcciones) for lec in r.context['lecturas']],
+                                 [([], 0)])
+                self.assertContains(r, '<td class="small"><span class="text-secondary">—</span></td>', html=True)
+                self.assertNotContains(r, 'Puerta de enlace sin cambiar')
 
     def test_la_ficha(self):
         r = self.abre(self.rt.get_absolute_url())

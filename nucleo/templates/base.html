@@ -8,7 +8,8 @@
   con los estáticos de la caché; sin él, htmx recarga la página). Con su copia, la página volvía con los filtros de
   antes en el formulario y con los scripts del final ejecutados otra vez («Exportar», «Columnas» y el tema dejaban de
   ir, y los desplegables que dependen de otro, de seguirlo); y lo que ve quien ha entrado no se queda en el navegador
-  (ver nucleo/cabeceras.py).{% endcomment %}
+  (ver nucleo/cabeceras.py). Un htmx de una página de antes que aún la pida con HX-History-Restore-Request recibe la
+  página entera, no solo la tabla (nucleo/htmx.py).{% endcomment %}
   <meta name="htmx-config" content='{"historyCacheSize": 0, "refreshOnHistoryMiss": true}'>
   <title>{% block titulo_pagina %}{{ titulo|default:"Inventario" }}{% endblock %} · {{ ajustes.nombre_visible }}</title>
   <script src="{% static 'inventario/tema.js' %}"></script>

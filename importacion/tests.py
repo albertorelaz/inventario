@@ -1060,6 +1060,27 @@ class Exportar(PruebaWeb):
         self.assertEqual(lectura._sin_apostrofo("'=SUMA(1)"), '=SUMA(1)')           # y la importación se lo quita
         self.assertEqual(lectura._sin_apostrofo("'normal"), "'normal")
 
+    def test_sin_formulas_tampoco_en_la_cabecera(self):
+        """El título de un campo personalizado es su nombre (lo pone la administración): en la cabecera del CSV, con
+        el apóstrofo delante como en las celdas, y la importación lo reconoce igual."""
+        import csv
+
+        from nucleo.models import CampoPersonalizado
+
+        from .exportar import PELIGROSOS
+        CampoPersonalizado.objects.create(tabla='ubicaciones.Sede', nombre='=HYPERLINK("http://ejemplo.example")')
+        plantilla = self.abre(reverse('importacion:plantilla_csv', args=['sedes'])).content.decode('utf-8-sig')
+        self.assertIn('\'=HYPERLINK("http://ejemplo.example")', next(csv.reader(io.StringIO(plantilla), delimiter=';')))
+        texto = self.abre(reverse('ubicaciones:sede_exportar') + '?formato=csv').content.decode('utf-8-sig')
+        cabecera = next(csv.reader(io.StringIO(texto), delimiter=';'))
+        self.assertIn('\'=HYPERLINK("http://ejemplo.example")', cabecera)
+        self.assertFalse([c for c in cabecera if c.startswith(PELIGROSOS)])
+        subida = self.client.post(reverse('importacion:subir'), {
+            'fichero': SimpleUploadedFile('sedes.csv', texto.encode('utf-8-sig')), 'plantilla': 'sedes'})
+        hoja = self.abre(subida['Location']).context['analisis'].hojas[0]
+        self.assertEqual((hoja.hoja.sobran, hoja.bloquean), ([], []))
+        self.assertEqual({f.estado for f in hoja.filas}, {'existe'})
+
     def test_lo_pegado_de_word_cabe_en_el_excel(self):
         """Un salto de línea pegado de Word (\\x0b) u otro carácter de control, que un Excel no admite (con ellos,
         openpyxl no escribe la celda y la descarga daba error): en el Excel, el salto como un salto de línea y los

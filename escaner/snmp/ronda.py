@@ -194,7 +194,7 @@ def prepara(maquina):
     """El Equipo de una máquina, con sus credenciales (o, por la API, su acceso) o con el error que impide leerla: de su
     configuración (Equipo.configuracion), que la ronda siguiente dará igual hasta que se corrija."""
     from descubrimiento import cifrado
-    from descubrimiento.probar import donde
+    from descubrimiento.probar import DestinoNoValido, donde, donde_api
 
     perfil = perfil_de(maquina)
     if perfil is not None and perfil.es_api:
@@ -206,6 +206,12 @@ def prepara(maquina):
     if perfil is None:
         equipo.error, equipo.corregir = 'No tiene perfil de acceso.', SIN_PERFIL
         return equipo
+    if equipo.metodo == 'api':
+        try:
+            equipo.donde = donde_api(maquina, perfil)       # sin huella, solo en su IP principal de la red de dentro
+        except DestinoNoValido as e:
+            equipo.error = _frase(e)
+            return equipo
     try:
         credenciales = perfil.acceso_api() if equipo.metodo == 'api' else perfil.credenciales()
     except (cifrado.SinClave, cifrado.NoSeDescifra):

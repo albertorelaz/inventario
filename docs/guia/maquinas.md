@@ -40,13 +40,15 @@ lado dentro de su tarjeta. Lo mismo en todas las listas y en las de las pestaña
 
 ### Las columnas
 
-**Columnas** abre un panel con una casilla por cada columna de la lista, en su orden: se marca o se desmarca y la
-tabla cambia en el momento, sin perder la búsqueda, los filtros, el orden ni la página. La que lleva a su ficha (el
-nombre, con su enlace; en las listas sin nombre, «Ver») sale siempre. **Restablecer** vuelve a las de la lista. Lo
-elegido se guarda en el servidor para tu cuenta y para esa lista (en las máquinas y en los periféricos, cada opción
-del menú es una lista: cada categoría, los equipos físicos, las virtuales y todas las máquinas; cada tipo de
-periférico y todos los periféricos): lo ves igual en otro navegador y no cambia lo que ven los demás. La pestaña de una ficha con la lista de otra
-tabla (las IPs de una máquina o de un segmento) usa lo elegido en esa lista. Lo mismo en todas las listas.
+**Columnas** abre un panel con una casilla por cada columna de la lista, en su orden: se marca o se desmarca y la tabla
+cambia en el momento, sin perder la búsqueda, los filtros, el orden ni la página. La que lleva a su ficha (el nombre,
+con su enlace; en las listas sin nombre, «Ver») sale siempre. **Restablecer** vuelve a las de la lista. Lo elegido se
+guarda en el servidor para tu cuenta y para esa lista (en las máquinas y en los periféricos, cada opción del menú es una
+lista: cada categoría, los equipos físicos, las virtuales y todas las máquinas; cada tipo de periférico y todos los
+periféricos): lo ves igual en otro navegador y no cambia lo que ven los demás. La pestaña de una ficha con la lista de
+otra tabla (las IPs de una máquina o de un segmento) usa lo elegido en esa lista. Lo mismo en todas las listas. Al
+volver atrás con el navegador, la lista se vuelve a pedir entera: sale con las columnas que tienes guardadas, no con las
+de antes.
 
 La tabla solo pinta y lee lo que se ve: con pocas columnas, la página pide menos a la base de datos.
 

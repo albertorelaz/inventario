@@ -308,6 +308,76 @@ class ProbarPorLaAPI(ConUnCortafuegos):
         self.assertContains(r, 'sin mandarle nada')
 
 
+class SinHuellaSoloEnSuIP(ConUnCortafuegos):
+    """Sin la huella de su certificado en el perfil (la cadena del sistema), un cortafuegos solo se lee en su IP
+    principal de la red de dentro: su nombre o una IP pública los pone quien edita la máquina (también «Uso diario»), y
+    con ellos decidiría adónde van la clave de API o la contraseña. Ni la lectura periódica, ni «Probar», ni «Obtener la
+    clave de API»."""
+
+    def setUp(self):
+        super().setUp()
+        PerfilAcceso.objects.filter(pk=self.perfil.pk).update(huella_tls='')
+        self.perfil.refresh_from_db()
+
+    def con_ip(self, texto):
+        import ipaddress
+
+        from red.models import DireccionIP
+        ip = DireccionIP.objects.create(direccion=ipaddress.ip_interface(texto), maquina=self.fw)
+        Maquina.objects.filter(pk=self.fw.pk).update(ip_principal=ip)
+        self.fw.refresh_from_db()
+
+    def no_se_manda_nada(self, motivo):
+        from escaner.snmp import ronda
+        equipo = ronda.prepara(Maquina.objects.select_related('ip_principal').get(pk=self.fw.pk))
+        self.assertIn(motivo.lower(), equipo.error.lower())
+        self.assertTrue(equipo.configuracion)
+        self.assertIsNone(equipo.credenciales)
+        with mock.patch('descubrimiento.probar.lee_api') as lee_api:
+            r = self.client.post(self.url('probar'), {'maquina': self.fw.pk})
+        lee_api.assert_not_called()
+        self.assertIn(motivo.lower(), ' '.join(r.context['form'].errors['maquina']).lower())
+        with mock.patch('escaner.api_panos.pide_clave') as pide_clave:
+            r = self.client.post(self.url('clave_api'), {'maquina': self.fw.pk, 'usuario': 'lector-api',
+                                                         'contrasena': CONTRASENA})
+        pide_clave.assert_not_called()
+        self.assertIn(motivo.lower(), ' '.join(r.context['form'].errors['maquina']).lower())
+        self.assertNotContains(r, CONTRASENA)
+
+    def test_por_su_nombre_no(self):
+        # la de «Uso diario»: el nombre de un equipo suyo (o «localhost»), sin IP, con el perfil del cortafuegos
+        Maquina.objects.filter(pk=self.fw.pk).update(nombre='localhost')
+        self.no_se_manda_nada('no tiene IP principal y el perfil no tiene la huella de su certificado')
+
+    def test_en_una_ip_publica_o_del_propio_servidor_no(self):
+        import ipaddress
+        self.con_ip('127.0.0.1/8')
+        self.no_se_manda_nada('es una dirección de bucle local (el propio servidor)')
+        self.con_ip('203.0.113.10/24')      # (de documentación: aquí, como si fuera pública)
+        with mock.patch.object(ipaddress.IPv4Address, 'is_global', new=property(lambda ip: True)):
+            self.no_se_manda_nada('es pública y el perfil no tiene la huella de su certificado')
+
+    def test_en_su_ip_principal_de_dentro_si(self):
+        from escaner.snmp import ronda
+        self.con_ip('10.30.0.1/24')
+        self.assertEqual(ronda.prepara(self.fw).donde, '10.30.0.1')
+        with mock.patch('descubrimiento.probar.lee_api', side_effect=lectura_de_mentira) as lee_api:
+            r = self.client.post(self.url('probar'), {'maquina': self.fw.pk})
+        self.assertEqual(r.context['resultado'].error, '')
+        self.assertEqual(lee_api.call_args.args[0], '10.30.0.1')
+        with mock.patch('escaner.api_panos.pide_clave', return_value=NUEVA) as pide_clave:
+            self.client.post(self.url('clave_api'), {'maquina': self.fw.pk, 'usuario': 'lector-api',
+                                                     'contrasena': CONTRASENA})
+        self.assertEqual(pide_clave.call_args.args[0].host, '10.30.0.1')
+
+    def test_con_huella_por_su_nombre_si(self):
+        Maquina.objects.filter(pk=self.fw.pk).update(nombre='fw-sede-b')
+        PerfilAcceso.objects.filter(pk=self.perfil.pk).update(huella_tls=HUELLA)
+        from escaner.snmp import ronda
+        equipo = ronda.prepara(Maquina.objects.get(pk=self.fw.pk))
+        self.assertEqual((equipo.error, equipo.donde), ('', 'fw-sede-b'))
+
+
 class ObtenerLaClave(ConUnCortafuegos):
     def pide(self, datos=None, cliente=None, **pide):
         pide.setdefault('return_value', NUEVA)

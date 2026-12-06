@@ -55,6 +55,7 @@ from django_filters.views import FilterView
 from django_tables2 import SingleTableMixin
 
 from nucleo import descargas
+from nucleo.htmx import solo_la_tabla
 
 from . import copia, excel, guardada, lectura, proceso, segundo_plano
 from .lista import COLUMNAS, FiltroImportaciones, TablaImportaciones, filas, ligeras
@@ -716,8 +717,8 @@ class Lista(SingleTableMixin, FilterView):
         return ligeras(visibles(self.request.user).select_related('usuario'))
 
     def get_template_names(self):
-        # al filtrar, htmx pide solo la tabla
-        return ['nucleo/inc/tabla.html'] if self.request.headers.get('HX-Request') else [self.template_name]
+        # al filtrar, htmx pide solo la tabla (al volver atrás, la página entera: nucleo/htmx.py)
+        return ['nucleo/inc/tabla.html'] if solo_la_tabla(self.request) else [self.template_name]
 
     def get_context_data(self, **kwargs):
         Importacion.descarta_antiguas()

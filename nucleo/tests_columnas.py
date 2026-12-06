@@ -5,16 +5,20 @@
 - solo POST, de quien ha entrado, con el token CSRF y si puede ver esa lista; se guarda siempre para la cuenta que ha
   entrado y vuelve solo a una página de esta web;
 - sin código en la página (Content-Security-Policy);
-- lo elegido no es del inventario: no se borra al sobrescribirlo.
+- lo elegido no es del inventario: no se borra al sobrescribirlo;
+- «Lo que ves»: lo que pide cada función que da una celda se mira una vez, no en cada celda (nucleo/tablas.py).
 Todo inventado.
 """
+import inspect
 import io
+import json
 import re
 from datetime import date, datetime
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles import finders
-from django.test import Client
+from django.test import Client, SimpleTestCase
 from django.urls import reverse
 
 from perifericos.models import Periferico
@@ -141,6 +145,81 @@ class EnTodasLasListas(PruebaWeb):
         self.assertEqual(MANEJADOR.findall(panel), [])
         self.assertNotIn('style=', panel)
         self.assertNotIn('hx-on', panel)
+
+
+class ConHtmx(PruebaWeb):
+    """Volver atrás y marcar una columna mientras se filtra: htmx sin copias de las páginas, la página entera cuando
+    vuelve atrás a una que no tiene y lo de la tarjeta de uno en uno (nucleo/htmx.py, columnas._repinta)."""
+
+    def test_sin_copias_de_las_paginas_en_el_navegador(self):
+        # al volver atrás, la página entera como está ahora: ni la tabla ni las casillas de antes (con una casilla
+        # marcada en la copia vieja, la siguiente desharía lo guardado después)
+        html = self.abre(IPS).content.decode()
+        meta = re.search(r'<meta name="htmx-config" content=\'([^\']*)\'>', html)
+        self.assertEqual(json.loads(meta.group(1)), {'historyCacheSize': 0, 'refreshOnHistoryMiss': True})
+        self.assertLess(meta.start(), html.index('</head>'))
+
+    def test_al_volver_atras_la_pagina_entera(self):
+        # htmx que aún la pide (HX-History-Restore-Request): la página, con el menú y los filtros, y las casillas una vez
+        pestana = reverse('maquinas:maquina_ips', args=[self.d.pc.pk])
+        for url in (f'{IPS}?q=10', f'{pestana}?q=10', f'{reverse("importacion:lista")}?q=a'):
+            with self.subTest(url=url):
+                r = self.abre(url, HTTP_HX_REQUEST='true', HTTP_HX_HISTORY_RESTORE_REQUEST='true',
+                              HTTP_HX_CURRENT_URL=f'http://testserver{url}')
+                html = r.content.decode()
+                self.assertIn('<html', html)
+                self.assertIn('class="inv-lista-filtros"', html)
+                self.assertNotIn('hx-swap-oob', html)
+                self.assertLessEqual(html.count('id="inv-columnas-opciones"'), 1)
+                # al filtrar, solo la tabla, como siempre
+                r = self.abre(url, HTTP_HX_REQUEST='true')
+                self.assertNotIn('<html', r.content.decode())
+
+    def test_lo_de_la_tarjeta_de_uno_en_uno(self):
+        html = self.abre(IPS).content.decode()
+        filtros = re.search(r'<form [^>]*class="inv-lista-filtros"[^>]*>', html).group(0)
+        panel = re.search(r'<div [^>]*id="inv-columnas"[^>]*>', html).group(0)
+        # filtrar y marcar una columna van por la misma cola (la tarjeta): lo de después sale cuando llega lo de antes
+        for elemento in (filtros, panel):
+            self.assertIn('hx-sync="closest .inv-lista:queue last"', elemento)
+        self.assertIn('<div class="card inv-lista">', html)
+        # marcar una columna no deja otra entrada en el historial (la misma dirección)
+        self.assertIn('hx-push-url="true"', filtros)
+        self.assertIn('hx-push-url="false"', panel)
+
+
+class LoQuePideCadaFuncion(SimpleTestCase):
+    """django-tables2 mira qué argumentos pide la función de cada celda (utils.signature): se mira una vez por
+    función, con lo mismo que miraría él cada vez (nucleo/tablas.py)."""
+
+    def test_una_vez_por_funcion(self):
+        from django_tables2 import utils
+
+        from . import tablas  # noqa: F401 (lo deja puesto)
+
+        def valor(record, value, *posicionales, **resto):
+            return value
+
+        class Tabla:
+            def render_estado(self, value, record):
+                return value
+
+        class Llamable:
+            def __call__(self, value):
+                return value
+        with mock.patch.object(inspect, 'signature', wraps=inspect.signature) as mirada:
+            for _ in range(3):
+                self.assertEqual(utils.signature(valor), (('record', 'value'), 'resto'))
+                # la de un método, sin el self y la misma para todos los objetos de su clase
+                self.assertEqual(utils.signature(Tabla().render_estado), (('value', 'record'), None))
+            self.assertEqual(mirada.call_count, 2)
+            # la función sola (sin objeto), con el self
+            self.assertEqual(utils.signature(Tabla.render_estado), (('self', 'value', 'record'), None))
+            self.assertEqual(mirada.call_count, 3)
+            # lo demás (un objeto que se llama), cada vez, como siempre
+            for _ in range(2):
+                self.assertEqual(utils.signature(Llamable()), (('value',), None))
+            self.assertEqual(mirada.call_count, 5)
 
 
 class Seguridad(PruebaWeb):

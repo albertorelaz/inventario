@@ -193,6 +193,19 @@ comprueba su huella (si no es la del `.env`, para sin arrancar nada y todo sigue
 pone al día los grupos de permisos y arranca. Esa copia se queda en `/root/backups` y no se borra sola (ver
 [Copias de seguridad](copias.md)).
 
+También arranca `lecturas`, la lectura SNMP periódica, aunque se hubiera parado a mano: su primera ronda va sola la
+siguiente vez que toque («Minutos entre consultas SNMP»; con 60, a la siguiente en punto). Para mirar antes lo que
+hará (`lee_snmp --simular`: [Lo que no está en el catálogo](snmp.md#lo-que-no-está-en-el-catálogo)) o dejarla parada
+hasta que se diga:
+
+```
+sudo bash /srv/inventario/actualizar.sh --lecturas-en-pausa
+```
+
+Arranca todo menos `lecturas`, que no lee nada hasta que la arranques, y al acabar dice las dos órdenes: la de
+simular (en el contenedor `web`) y la de arrancarla, `docker compose up -d lecturas` (con `start` no: su contenedor,
+el de la imagen de antes, se ha quitado).
+
 ### Volver atrás
 
 Para volver a como estaba antes de actualizar, todo lo de antes a la vez: los ficheros de `docker/servidor` del commit

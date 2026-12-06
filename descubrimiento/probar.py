@@ -13,7 +13,10 @@ corte. Si su certificado no se acepta, lo dice con la huella que presenta.
   IP o su nombre) y se lee con la espera y los reintentos del perfil; si con ellos la página se cortaría antes de saber
   que un equipo no responde, se dice antes de probar.
 - Cuando lo tengan, solo se eligen máquinas de ese perfil y se leen con una espera corta propia (ESPERA, REINTENTOS):
-  nadie manda las credenciales a un equipo cualquiera, y el «no responde» llega siempre antes de que se corte.
+  nadie manda las credenciales a un equipo cualquiera, y el «no responde» llega siempre antes de que se corte. Un
+  cortafuegos de un perfil de la API sin la huella de su certificado, solo en su IP principal de la red de dentro
+  (donde_api(), como la lectura periódica y «Obtener la clave de API»): su nombre o una IP pública los puede poner
+  quien edita la máquina, y con ellos decidiría adónde va la clave.
 
 Mientras se escribe, las credenciales solo van a un equipo del inventario (ip_del_destino): una IP de alguno de sus
 segmentos o una IP registrada, nunca una del propio servidor (bucle local), de enlace local, de multidifusión, sin
@@ -61,6 +64,38 @@ def maquinas_del_perfil(perfil):
 def donde(maquina):
     """Dónde se lee una máquina: en su IP principal o, si no tiene, por su nombre."""
     return str(maquina.ip_principal) if maquina.ip_principal_id else maquina.nombre
+
+
+def donde_api(maquina, perfil):
+    """Dónde se lee un cortafuegos por la API (donde()), o DestinoNoValido. Con la huella de su certificado en el
+    perfil, donde diga la máquina: solo se le manda algo si presenta ese certificado. Sin ella, la confianza es la cadena
+    del sistema y el nombre o la IP, que cambia quien puede editar la máquina (no solo la administración): solo en su IP
+    principal, nunca una del propio servidor, de enlace local... (PROHIBIDAS) ni una pública, para la que cualquiera
+    puede tener un certificado de una autoridad de confianza. Por su nombre, el DNS (o quien cambie el nombre de la
+    máquina) decidiría adónde van la clave de API o la contraseña de «Obtener la clave de API»."""
+    if perfil.huellas:
+        return donde(maquina)
+    try:
+        ip = ipaddress.ip_address(donde(maquina)) if maquina.ip_principal_id else None
+    except ValueError:
+        ip = None
+    if ip is None:
+        raise DestinoNoValido(
+            'no tiene IP principal y el perfil no tiene la huella de su certificado: sin huella, un cortafuegos solo se '
+            'lee en su IP principal (por su nombre, el DNS, o quien cambie el nombre de la máquina, decidiría adónde '
+            'van la clave y la contraseña). Ponle su IP principal (la de su gestión) o pon en el perfil la huella de su '
+            'certificado. No se le ha mandado nada.')
+    for atributo, que in PROHIBIDAS:
+        if getattr(ip, atributo):
+            raise DestinoNoValido(f'su IP principal, {ip}, es una dirección {que}: ahí no se mandan las credenciales '
+                                  'del perfil. No se le ha mandado nada.')
+    if ip.is_global:
+        raise DestinoNoValido(
+            f'su IP principal, {ip}, es pública y el perfil no tiene la huella de su certificado: sin huella, un '
+            'cortafuegos solo se lee en una IP de la red de dentro (para una pública, cualquiera puede tener un '
+            'certificado de una autoridad de confianza). Pon en el perfil la huella de su certificado. No se le ha '
+            'mandado nada.')
+    return str(ip)
 
 
 def es_equipo(texto):

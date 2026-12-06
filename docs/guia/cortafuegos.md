@@ -69,7 +69,10 @@ y se saca otra con **Obtener la clave de API**.
 2. **La huella del certificado.** El cortafuegos suele tener un certificado autofirmado, que no se puede comprobar
    con las autoridades del sistema. La aplicación **nunca deja de comprobarlo**:
    - sin huella en el perfil, comprueba la cadena y el nombre (o la IP) con las autoridades del sistema: vale para un
-     certificado de una autoridad en la que confía el servidor;
+     certificado de una autoridad en la que confía el servidor. Así, solo se lee **en su IP principal, si es de la red
+     de dentro**: ni por su nombre ni en una IP pública, porque los puede cambiar quien edita la máquina y con ellos
+     decidiría adónde va la clave (para un nombre suyo o una IP pública, cualquiera puede tener un certificado de una
+     autoridad de confianza);
    - con la **Huella SHA-256 del certificado** en el perfil, solo acepta el certificado con esa huella (la cadena y las
      fechas no se miran: la huella es la confianza).
 
@@ -91,7 +94,8 @@ y se saca otra con **Obtener la clave de API**.
    el que no tenga la suya falla en cada ronda con «no es el de la huella del perfil». Para que cada cortafuegos solo
    acepte su certificado, dale a cada uno su propio perfil.
 3. **La máquina del cortafuegos**: en su formulario (Administración), **Perfil de acceso** = ese perfil. Se lee en su
-   IP principal (la de la gestión a la que llega el servidor) o, si no tiene, por su nombre.
+   IP principal (la de la gestión a la que llega el servidor) o, si no tiene y el perfil lleva la huella, por su
+   nombre.
 4. **La clave de API**: en la ficha del perfil, **Obtener la clave de API** (solo la administración): se elige el
    cortafuegos, se escriben una vez el usuario y la contraseña de la cuenta de arriba, y la aplicación se los manda
    por POST (en el cuerpo, nunca en la URL) y por el HTTPS ya comprobado, y guarda solo la clave que devuelve, cifrada.
@@ -162,6 +166,7 @@ El error sale en Lecturas SNMP, en la ficha del perfil y en Probar:
 |---|---|
 | No se puede comprobar su certificado (…). La huella SHA-256 del certificado que presenta es … | Un certificado autofirmado (o de una autoridad que el servidor no conoce) y el perfil sin huella. No se le ha mandado nada. Compara la huella y cópiala en el perfil (arriba) |
 | El certificado que presenta no es el de la huella del perfil (presenta …) | El cortafuegos ha cambiado de certificado (se renovó), es otro cortafuegos del perfil sin su huella, o alguien se hace pasar por él. No se le ha mandado nada. Compárala en su consola y, si es la suya, cámbiala o añádela en el perfil (una por línea) |
+| No tiene IP principal y el perfil no tiene la huella de su certificado (o su IP principal es pública, o del propio servidor) | Sin huella, un cortafuegos solo se lee en su IP principal de la red de dentro. No se le ha mandado nada. Ponle su IP principal (la de su gestión) o pon la huella de su certificado en el perfil (arriba) |
 | Rechaza la clave de API | La clave no vale, ha caducado o la cuenta ya no tiene «Operational Requests» en la API XML. **Obtener la clave de API** |
 | Rechaza el usuario o la contraseña | Al obtener la clave: la cuenta, su contraseña, o que su perfil no deje usar la API XML |
 | No responde en 10 s | La IP o el puerto, que esa interfaz no deje entrar HTTPS desde el servidor (Permitted IP Addresses), la regla del perimetral o `RANGOS_API` del bastionado |

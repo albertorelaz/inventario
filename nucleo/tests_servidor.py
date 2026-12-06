@@ -725,10 +725,10 @@ class Actualizar(SimpleTestCase):
         self.env.write_text(texto)
         self.env.chmod(0o600)
 
-    def lanza(self, **entorno):
+    def lanza(self, *opciones, **entorno):
         self.registro.unlink(missing_ok=True)
-        r = subprocess.run([shutil.which('bash'), str(self.aqui / 'actualizar.sh')], capture_output=True, text=True,
-                           env={**self.entorno, **entorno}, cwd=self.carpeta)
+        r = subprocess.run([shutil.which('bash'), str(self.aqui / 'actualizar.sh'), *opciones], capture_output=True,
+                           text=True, env={**self.entorno, **entorno}, cwd=self.carpeta)
         self.assertFalse((self.aqui / '.env.nuevo').exists())
         return r
 
@@ -869,6 +869,47 @@ class Actualizar(SimpleTestCase):
         llamadas = self.llamadas()
         self.assertNotIn('copia_bd.sh', ' '.join(llamadas))      # la base no estaba en marcha
         self.assertEqual([c for c in llamadas if ' rm ' in c], ['docker compose rm -sf redireccion'])
+
+    def test_con_las_lecturas_en_pausa(self):
+        """--lecturas-en-pausa: arranca todo menos lecturas, que no lee nada hasta que se arranque (para mirar antes lo
+        que hará la primera ronda, con lee_snmp --simular, o dejarla parada hasta que se diga). Su contenedor, parado
+        en el paso 5 con la imagen de antes, se quita: un docker compose start lo arrancaría con el código de antes y la
+        base de después. Al acabar dice las dos órdenes. Sin lecturas en COMPOSE_PROFILES, todo como siempre."""
+        self.con_clave()
+        r = self.lanza('--lecturas-en-pausa', ACTIVOS='db web descubrimiento lecturas proxy')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        llamadas = self.llamadas()
+        migrar = llamadas.index('docker compose run --rm --no-deps web python manage.py prepara_grupos')
+        self.assertEqual(llamadas[migrar + 1:], [
+            'docker compose config --services', 'docker compose rm -sf lecturas',
+            'docker compose up -d --remove-orphans db web descubrimiento proxy', 'docker compose config --services',
+            'docker compose rm -sf redireccion', 'docker image prune -f', 'docker compose ps'])
+        self.assertIn(f"sudo bash -c 'cd {self.aqui} && docker compose exec web python manage.py lee_snmp --simular'",
+                      r.stdout)
+        self.assertIn(f"sudo bash -c 'cd {self.aqui} && docker compose up -d lecturas'", r.stdout)
+        # lo último que dice
+        self.assertTrue(r.stdout.rstrip().endswith('docker compose up -d lecturas\''), r.stdout[-300:])
+        # sin lecturas en COMPOSE_PROFILES no hay lectura periódica: arranca lo de siempre
+        r = self.lanza('--lecturas-en-pausa', ACTIVOS='db web proxy')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        llamadas = self.llamadas()
+        arranque = llamadas.index('docker compose up -d --remove-orphans')
+        self.assertEqual(llamadas[arranque - 1], 'docker compose config --services')
+        self.assertNotIn('lee_snmp --simular', r.stdout)
+        self.assertIn('lecturas no va en COMPOSE_PROFILES', r.stdout)
+
+    def test_otra_opcion_no_toca_nada(self):
+        """Lo que no sea --lecturas-en-pausa (una errata), antes de tocar nada: no se actualiza sin lo que se quería."""
+        self.con_clave()
+        antes = self.env.read_text()
+        for opciones in (('--lecturas-en-pasa',), ('--lecturas-en-pausa', 'si')):
+            with self.subTest(opciones):
+                r = self.lanza(*opciones)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(f'Uso: sudo bash {self.aqui}/actualizar.sh [--lecturas-en-pausa]', r.stdout)
+                self.assertIn('No se ha cambiado nada.', r.stdout)
+                self.assertEqual(self.llamadas(), [])
+                self.assertEqual(self.env.read_text(), antes)
 
     def test_avisa_si_el_override_del_bastionado_es_de_antes(self):
         """Con el compose.override.yaml de un bastionado anterior a lecturas, ese servicio arrancaría sin topes y en la

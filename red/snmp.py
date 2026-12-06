@@ -19,10 +19,11 @@ ronda entera de la lectura periódica (escaner/snmp/ronda.py), con las direccion
   segmentos, sí. El resultado dice cuáles no y por qué equipo. Solo se dicen los segmentos en los que algo cambiaría.
   Lo que no se ha cambiado por cada equipo (Resultado.por_maquina: el segmento, lo leído que no se ha puesto, lo
   que tiene y por qué) lo guarda la ronda en su LecturaSNMP (puertas_sin_cambiar), para Lecturas SNMP y su ficha.
-- LecturaSNMP.direcciones empieza vacía en las lecturas que ya había (la migración que la añade no tiene de dónde
-  sacarlas): de un equipo con una lectura buena de antes, pero ninguna después, no se saben. Si falla y su última
-  lectura buena es de hace menos de PLAZO_SIN_DIRECCIONES (recien_leidos: justo después de actualizar, con un router
-  parado un rato),
+- LecturaSNMP.direcciones empieza sin guardar (None) en las lecturas que ya había (la migración que la añade no tiene
+  de dónde sacarlas): de un equipo con una lectura buena de antes, pero ninguna después, no se saben. Cada lectura
+  buena las guarda, aunque no tenga ninguna ([]: un switch solo de nivel 2 no es el router de nadie, y cuenta como
+  los demás, con sus IPs del inventario). Si falla y su última lectura buena es de hace menos de
+  PLAZO_SIN_DIRECCIONES (recien_leidos: justo después de actualizar, con un router parado un rato),
   además de frenar los segmentos de sus IPs del inventario no deja cambiar por otra ninguna puerta de enlace ya
   puesta: con HSRP o VRRP, la IP virtual escrita a mano pasaría a la IP propia del otro router (y, con los dos leídos,
   ya no se cambiaría: dos candidatas). Las vacías sí se ponen. Pasado ese plazo sin leerse bien, cuenta como los
@@ -190,7 +191,7 @@ def _ipv4(texto):
 
 def _lo_que_se_sabe(maquinas):
     """(direcciones_conocidas(maquinas), {pk: (su última lectura buena, si guardó sus direcciones)} de las que tienen
-    LecturaSNMP), con una consulta de cada."""
+    LecturaSNMP), con una consulta de cada. Guardadas, aunque sean ninguna ([]); sin guardar, None."""
     from escaner.models import LecturaSNMP
     from maquinas.models import Maquina
 
@@ -205,9 +206,9 @@ def _lo_que_se_sabe(maquinas):
                .values_list('pk', 'ip_principal__direccion'))
     for pk, lista, buena in (LecturaSNMP.objects.filter(maquina_id__in=pks)
                              .values_list('maquina_id', 'direcciones', 'ultima_buena')):
-        lista = lista if isinstance(lista, list) else []
-        textos += [(pk, t) for t in lista]
-        lecturas[pk] = (buena, bool(lista))
+        guardadas = isinstance(lista, list)
+        textos += [(pk, t) for t in (lista if guardadas else ())]
+        lecturas[pk] = (buena, guardadas)
     for pk, texto in textos:
         if (ip := _ipv4(texto)) is not None:
             salida[pk].add(ip)
