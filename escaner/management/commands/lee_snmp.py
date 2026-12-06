@@ -20,7 +20,8 @@ catálogos: para verlo antes de la primera ronda.
 
 Cada equipo va en una sola línea: un salto de línea u otro carácter de control en lo que dice el equipo (en un aviso,
 en el texto de un error) sale escrito como en Python («\\n», «\\x1b»: ronda.Equipo.texto), y no parte la línea ni
-llega a la terminal o al syslog como si lo hubiera escrito la aplicación.
+llega a la terminal o al syslog como si lo hubiera escrito la aplicación. Los nombres de los puertos del aviso de un
+MLT ya llegan como se guardan, sin saltos de línea ni espacios de más (lectura.como_se_guarda).
 """
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
