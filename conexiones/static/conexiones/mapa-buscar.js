@@ -15,12 +15,12 @@
      Solo ellas: lo demás, como siempre;
    - al pulsar una, el mapa se acerca a ella en el nivel en el que se ve (una virtual, de cerca, dentro de su
      hipervisor) y el panel dice sus datos;
-   - abajo a la izquierda, cuántas hay en el mapa y las que coinciden pero no salen en él (en una ubicación oculta,
-     fuera de los filtros, retiradas...), con su ficha y por qué: eso lo dice el servidor (data-buscar), con los
-     filtros de la página;
+   - abajo a la izquierda (debajo del aviso de las redes que de lejos no caben), cuántas hay en el mapa y las que
+     coinciden pero no salen en él (en una ubicación oculta, fuera de los filtros, retiradas...), con su ficha y por
+     qué: eso lo dice el servidor (data-buscar), con los filtros de la página;
    - Esc (en la caja, o en el mapa sin el panel abierto) o la × la quitan; al volver a leer el mapa (cada pocos
      minutos, o con otros filtros) se vuelve a aplicar, y al cambiar el tamaño del mapa (la ventana, un teléfono
-     girado), lo sacado se vuelve a colocar.
+     girado) o «Ver redes», lo sacado se vuelve a colocar (con «Ver redes», las redes y sus líneas, atenuadas).
    Busca en los datos del mapa ya leídos, con las reglas de mapa_buscar.Busqueda: sin tildes, mayúsculas ni
    separadores; varias palabras, todas; una IP entera, esa, y un principio de IP, las que empiezan así; MACs de
    cualquier forma. Con «Redes»: buscar quita la red resaltada, y elegir una red quita la búsqueda. Todo lo que
@@ -1001,6 +1001,9 @@
     zoom: function () { coloca(false); },
     // otro tamaño del mapa (la ventana, un teléfono girado): lo sacado, dentro de lo que se ve ahora
     tamano: function () { coloca(false); },
+    // «Ver redes»: las redes y sus líneas que aparecen, atenuadas; y el aviso de las que de lejos no caben, que sale o
+    // se va, es un obstáculo
+    redes: function () { if (buscada) { coloca(true); } },
     red: function () { if (buscada) { quita(); } },
     escape: function () {
       if (!buscada) { return false; }

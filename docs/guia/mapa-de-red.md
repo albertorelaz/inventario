@@ -158,7 +158,8 @@ búsqueda puesta, al acercarse o alejarse lo sacado se mueve y cambia de tamaño
 zoom se para, el mapa se vuelve a pintar en unas cinco centésimas (de 0,045 a 0,09 s; sin búsqueda, unas tres).
 
 **Con «Redes»**: no se mezclan los dos resaltados. Buscar quita la red resaltada (y `?red=` de la dirección), y elegir
-una red en **Redes** (o en el panel de una máquina) quita la búsqueda.
+una red en **Redes** (o en el panel de una máquina) quita la búsqueda. Marcar **Ver redes** con una búsqueda no la
+quita: las redes y sus líneas salen atenuadas, como lo demás que no coincide.
 
 ## Los filtros
 

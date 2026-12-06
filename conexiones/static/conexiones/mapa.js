@@ -18,7 +18,7 @@
      los nodos son los de Tabler Icons, pintados una vez en un canvas.
    - Otros scripts del mapa (el buscador: mapa-buscar.js) se enganchan con window.inventarioMapa.extiende: ponen sus
      reglas de estilo y se les avisa al llegar los datos, al pararse el zoom, al cambiar de tamaño el mapa, al elegir
-     una red y con Esc. */
+     una red, al cambiar «Ver redes» y con Esc. */
 (function () {
   'use strict';
 
@@ -990,12 +990,14 @@
       var pulsado = cy.elements(':selected');
       if (pulsado.nonempty() && pulsado.hasClass('sin-redes')) { pulsado.unselect(); oculta(); }
       if (nivel === 'l') { ajusta(); }
+      // las extensiones (el buscador: lo que aparece, atenuado como lo demás)
+      avisa('redes');
     });
   }
 
   // lo que ven las extensiones (mapa-buscar.js, cargado detrás): x.estilo(c) da sus reglas; x.datos, x.zoom,
-  // x.tamano, x.red y x.escape, lo que hacen en cada aviso (escape: true si lo ha atendido). Lo demás, para leer el
-  // mapa y moverse
+  // x.tamano, x.red, x.redes («Ver redes») y x.escape, lo que hacen en cada aviso (escape: true si lo ha atendido).
+  // Lo demás, para leer el mapa y moverse
   window.inventarioMapa = {
     extiende: function (x) {
       extensiones.push(x);

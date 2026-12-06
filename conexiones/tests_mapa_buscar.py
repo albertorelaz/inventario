@@ -399,6 +399,14 @@ class LaPagina(ConBuscador):
         self.assertRegex(reparte, r"\[aviso, document\.getElementById\('mapa-redes-aviso'\), "
                                   r"document\.getElementById\('mapa-panel'\)\]\.forEach")
 
+    def test_ver_redes_con_una_busqueda(self):
+        # las redes y sus líneas que aparecen salen atenuadas como lo demás: mapa.js avisa a las extensiones al
+        # cambiar «Ver redes» y el buscador vuelve a colocar la búsqueda (con las clases de nuevo: conClases)
+        base = codigo('conexiones/mapa.js')
+        inicio = base.index("casillaRedes.addEventListener('change'")
+        self.assertIn("avisa('redes');", base[inicio:base.index('\n    });\n', inicio)])
+        self.assertIn('\n    redes: function () { if (buscada) { coloca(true); } },\n', codigo('conexiones/mapa-buscar.js'))
+
 
 class LoSacado(SimpleTestCase):
     """Dónde va lo sacado, qué tapa a qué, el tamaño del mapa y la imagen (mapa-buscar.js y mapa.js), con su código:
@@ -524,7 +532,7 @@ class LaGuia(SimpleTestCase):
                       f'las {mapa_buscar.LIMITE_FUERA} primeras', '«fuera de los filtros»', '«sin ubicación»',
                       '«retirada»', '«ubicación retirada»', '«sede retirada»', 'la de su anfitrión', '**Esc**',
                       'quita la búsqueda', 'Buscar quita la red resaltada', 'desde el nivel en el que se esté',
-                      'debajo del aviso de las redes'):
+                      'debajo del aviso de las redes', 'las redes y sus líneas salen atenuadas'):
             with self.subTest(texto):
                 self.assertIn(texto, guia)
         # la nota cuando no caben todas, como la escribe mapa-buscar.js (con un número de ejemplo)
