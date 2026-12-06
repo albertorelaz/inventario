@@ -3,7 +3,8 @@ Cabeceras y caché del navegador:
 - la Content-Security-Policy no deja ejecutar scripts escritos en la página ('unsafe-inline' fuera de script-src), y
   ninguna plantilla lleva un <script> sin src ni un atributo onclick/onchange/onsubmit...;
 - lo que ve quien ha entrado no se queda en la caché del navegador (no-store) ni en su almacenamiento (htmx no guarda
-  copias de las páginas: «Atrás» las vuelve a pedir), y los estáticos no se dan a otras webs;
+  copias de las páginas: «Atrás» las vuelve a pedir; tema.js borra las que guardaba antes), y los estáticos no se dan a
+  otras webs;
 - HSTS solo si se pide (INVENTARIO_HSTS_SEGUNDOS, con un certificado de confianza), y entonces check --deploy ya no
   calla su aviso.
 """
@@ -101,6 +102,18 @@ class Paginas(PruebaWeb):
         self.assertLess(inicio, js.index("document.addEventListener('DOMContentLoaded'"))
         cuerpo = self.abre('/maquinas/?categoria_nombre=Firewall').content.decode().split('</head>', 1)[1]
         self.assertIn('<script src="/static/inventario/inventario.js"></script>', cuerpo)
+
+    def test_se_borran_las_copias_que_guardaba_htmx(self):
+        """Las copias de las páginas que htmx guardaba en el navegador antes de historyCacheSize 0 (hasta 10 listas
+        enteras, con sus nombres, IPs y nºs de serie) se quedaban: htmx solo las borra cuando guarda una entrada del
+        historial (al filtrar una lista), no al entrar ni al salir. tema.js, en la cabeza de cada página (también la de
+        entrar, a la que lleva «Salir»), las borra."""
+        js = (RAIZ / 'nucleo/static/inventario/tema.js').read_text(encoding='utf-8')
+        self.assertIn("try { localStorage.removeItem('htmx-history-cache'); } catch (e) {", js)
+        self.assertIn('/static/inventario/tema.js', self.abre('/').content.decode().split('</head>', 1)[0])
+        self.client.logout()
+        cabeza = self.client.get('/cuentas/login/').content.decode().split('</head>', 1)[0]
+        self.assertIn('<script src="/static/inventario/tema.js"></script>', cabeza)
 
     def test_los_estaticos_no_se_dan_a_otras_webs(self):
         self.assertFalse(settings.WHITENOISE_ALLOW_ALL_ORIGINS)

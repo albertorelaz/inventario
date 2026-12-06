@@ -10,7 +10,8 @@ estilo no ejecuta nada). Una respuesta que ya trae la suya (el logo) se queda co
 
 Lo que ve quien ha entrado (las listas, las fichas, las exportaciones) no se guarda en la caché del navegador
 (Cache-Control: no-store): en un puesto compartido, el siguiente no lo ve con «Atrás» ni en la caché del disco. Ni en
-su almacenamiento: htmx no guarda copias de las páginas (htmx-config en base.html) y «Atrás» las vuelve a pedir.
+su almacenamiento: htmx no guarda copias de las páginas (htmx-config en base.html) y «Atrás» las vuelve a pedir, y
+tema.js, en cada página (también en la de entrar, a la que lleva «Salir»), borra las que guardaba antes.
 """
 from django.utils.cache import add_never_cache_headers
 
