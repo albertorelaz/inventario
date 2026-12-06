@@ -144,14 +144,14 @@ mapa. Un valor así **nunca tira la lectura del equipo**:
   modo ni de VLANs. El aviso sale en Probar, al final de `manage.py snmp` y en la línea del equipo de
   `manage.py lee_snmp`.
 
-Un error de SNMP (el equipo no responde, rechaza las credenciales o da un error como genErr) sí es de todo el equipo,
-salvo en las dos tablas que solo afinan lo leído: `ifStackTable` (el puerto de debajo de las entradas ARP de una VLAN:
-[La tabla ARP en sus puertos](#lo-que-guarda-de-cada-equipo-de-red)) y `rcMltTable` (el puerto de las MACs de un MLT
-de un VOSS o un BOSS: [Switches](switches.md)). Si el equipo falla solo en una de ellas, lo leído se guarda como si no
-la diera (esas entradas ARP, sin el puerto de debajo; esas MACs, sin puerto), con un aviso en los mismos sitios: «No se
-ha podido leer ifStackTable (el equipo responde con error genErr (posición 1)): las entradas ARP de las VLANs van sin
-el puerto de debajo.». Así, un router que solo falla ahí no sale con error en Lecturas SNMP ni deja sin cambiar la
-puerta de enlace de sus segmentos.
+Un error de SNMP (el equipo no responde, rechaza las credenciales, da un error como genErr o un OID que no avanza) sí es
+de todo el equipo, salvo en las dos tablas que solo afinan lo leído: `ifStackTable` (el puerto de debajo de las entradas
+ARP de una VLAN: [La tabla ARP en sus puertos](#lo-que-guarda-de-cada-equipo-de-red)) y `rcMltTable` (el puerto de las
+MACs de un MLT de un VOSS o un BOSS: [Switches](switches.md)). Si el equipo falla solo en una de ellas, lo leído se
+guarda como si no la diera (esas entradas ARP, sin el puerto de debajo; esas MACs, sin puerto), con un aviso en los
+mismos sitios: «No se ha podido leer ifStackTable (el equipo responde con error genErr (posición 1)): las entradas ARP
+de las VLANs van sin el puerto de debajo.». Así, un router que solo falla ahí no sale con error en Lecturas SNMP ni deja
+sin cambiar la puerta de enlace de sus segmentos.
 
 Lo mismo con lo que da la API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)): una velocidad, una
 etiqueta de VLAN o un total que no son números no tiran la lectura.
@@ -676,3 +676,9 @@ El error dice qué pasa:
 - **La clave de autenticación no es esa**, **el equipo no conoce ese usuario**, **la clave de cifrado no es esa**,
   **el equipo no admite ese nivel de seguridad**: revisa los datos de SNMP v3 del equipo. En la lectura periódica
   salen como avisos de configuración ([La lectura periódica](#la-lectura-periódica)).
+- **El equipo da un OID que no avanza (…)**: al recorrer una tabla, el equipo ha dado el mismo OID que se le pedía o
+  uno de antes, un fallo de su agente de SNMP (`snmpwalk` lo llama «OID not increasing»). La lectura para ahí, en vez de
+  pedir lo mismo sin fin: en `ifStackTable` y `rcMltTable` sale como aviso y lo demás se guarda
+  ([Un valor que no se entiende](#un-valor-que-no-se-entiende)); en las demás tablas, es un error de todo el equipo. En
+  un FortiGate lo da un snmp-index repetido en dos interfaces: búscalo con `show system interface | grep snmp-index` y
+  ponle a una otro que no tenga ninguna (`set snmp-index` en `config system interface`).

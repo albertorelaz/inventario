@@ -1,7 +1,8 @@
 """
 Lectura por SNMP: la tabla de MACs de los Cisco VLAN a VLAN, las credenciales que no valen (sin que salga la clave)
 y el cliente de pysnmp sin un agente (sus tipos, la autenticación, el contexto de cada VLAN y lo que hacen get y walk
-con lo que responde pysnmp). Todo inventado.
+con lo que responde pysnmp; y, con el bulk_walk_cmd de verdad sobre un agente de mentira, un noSuchName y un OID que no
+avanza, también en la lectura entera). Todo inventado.
 """
 import asyncio
 import io
@@ -14,11 +15,13 @@ from django.test import SimpleTestCase
 from pyasn1.type import univ
 from pyasn1.type.error import ValueConstraintError
 from pysnmp.error import PySnmpError
+from pysnmp.hlapi.v3arch.asyncio import cmdgen
 from pysnmp.proto import errind, rfc1902, rfc1905
 
 from . import lectura as L
 from .cliente import AUTH, PRIV, Cliente, Credenciales, ErrorSNMP, FuenteFija, _oid, _valor
-from .tests import lee, mac_indice, switch_cisco
+from .tests import falla_en, lee, mac_indice, switch_cisco
+from .tests_arp_vlan import grabacion, por_ip
 
 V3 = dict(version='3', usuario='lector', auth='SHA', auth_clave='secreta-auth-1', priv='AES',
           priv_clave='secreta-priv-1')
@@ -238,6 +241,144 @@ class GetYWalkSinAgente(SimpleTestCase):
             self.pide('get', L.SYS_NAME, get=(errind.requestTimedOut, 0, 0, []))
         with self.assertRaisesMessage(ErrorSNMP, 'el equipo responde con error authorizationError (posición 1)'):
             self.pide('walk', L.IF_NAME, walk=[(None, rfc1905.errorStatus.clone(16), 1, [])])
+
+    def test_walk_con_un_oid_que_no_avanza(self):
+        # pysnmp 7 no da OidNotIncreasing en bulk_walk_cmd: una respuesta que no acaba más allá de la anterior (el mismo
+        # OID, uno de antes, la misma respuesta otra vez) hacía pedir lo mismo sin fin. En la ronda, el equipo entero
+        # acababa en error al LIMITE (300 s), y manage.py snmp no acababa nunca
+        for siguiente, ultimo in ((['11.2'], '11.2'), (['10.2'], '10.2'), (['10.2', '11.2'], '11.2'),
+                                  (['12.5', '10.2'], '10.2')):
+            with self.subTest(siguiente=siguiente), \
+                    self.assertRaisesMessage(ErrorSNMP, f'el equipo da un OID que no avanza ({L.IF_STACK}.{ultimo})'):
+                self.pide('walk', L.IF_STACK, walk=[pila('10.2', '11.2'), pila(*siguiente), pila('12.5')])
+        # el de la primera respuesta, el propio OID de la tabla (con un valor: no es la petición que devuelve pysnmp)
+        with self.assertRaisesMessage(ErrorSNMP, f'el equipo da un OID que no avanza ({L.IF_STACK})'):
+            self.pide('walk', L.IF_STACK, walk=[(None, rfc1905.errorStatus.clone(0), 0,
+                                                 [fila(L.IF_STACK, rfc1902.Integer32(1))])])
+
+    def test_walk_con_una_fila_repetida_en_una_respuesta_que_avanza(self):
+        # un FortiGate con un snmp-index repetido da una fila dos veces, pero cada respuesta acaba más allá: se lee
+        r = self.pide('walk', L.IF_STACK, walk=[pila('10.2', '11.2', '11.2'), pila('11.2', '12.5')])
+        self.assertEqual(r, {(10, 2): 1, (11, 2): 1, (12, 5): 1})
+
+
+def pila(*filas):
+    """Una respuesta de bulk_walk_cmd con esas filas de ifStackTable («arriba.abajo»), todas activas."""
+    return None, rfc1905.errorStatus.clone(0), 0, [fila(f'{L.IF_STACK}.{f}', rfc1902.Integer32(1)) for f in filas]
+
+
+def tipo_de_pysnmp(valor):
+    """El valor de una FuenteFija como lo daría el agente (los tipos de pysnmp)."""
+    if isinstance(valor, bytes):
+        return rfc1902.OctetString(valor)
+    if isinstance(valor, int):
+        return rfc1902.Integer32(valor) if -2 ** 31 <= valor < 2 ** 31 else rfc1902.Counter64(valor)
+    partes = valor.split('.')
+    if len(partes) == 4 and all(p.isdigit() and int(p) < 256 for p in partes):
+        return rfc1902.IpAddress(valor)
+    return rfc1902.ObjectIdentifier(valor)
+
+
+class Agente:
+    """Un agente de mentira por debajo de pysnmp: cada GETBULK de bulk_walk_cmd (cmdgen.bulk_cmd) da las filas de una
+    FuenteFija que siguen a la que se pide, como un agente de verdad (también las de la tabla siguiente). En las tablas
+    de `falla` ({oid: cómo}): 'no_avanza' da el mismo OID que se pide y 'atras' vuelve a las primeras filas de la
+    tabla (las dos, como mucho TOPE veces: sin el arreglo, el recorrido acababa y la prueba no se colgaba);
+    'nosuchname' da ese error (con 'nosuchname_luego', desde la segunda petición) y 'calla' no responde."""
+    TOPE = 300
+
+    def __init__(self, fuente, falla=None):
+        self.filas = sorted((k, tipo_de_pysnmp(v)) for k, v in fuente.datos.items())
+        self.falla = {_oid(k): v for k, v in (falla or {}).items()}
+        self.en_la_tabla = 0            # las peticiones dentro de las tablas de falla
+
+    async def bulk_cmd(self, motor, autenticacion, destino, contexto, no_repetidores, repeticiones, *pedido, **op):
+        desde = tuple(pedido[0][0])
+        tabla, como = next(((o, c) for o, c in self.falla.items() if desde[:len(o)] == o), (None, None))
+        if como is not None:
+            self.en_la_tabla += 1
+        if como == 'calla':
+            return errind.requestTimedOut, 0, 0, []
+        if como == 'nosuchname' or (como == 'nosuchname_luego' and self.en_la_tabla > 1):
+            return None, 2, 1, []
+        if como == 'no_avanza' and self.en_la_tabla <= self.TOPE:
+            return None, 0, 0, [(rfc1902.ObjectName(desde), rfc1902.Integer32(1))] * repeticiones
+        if como == 'atras' and self.en_la_tabla <= self.TOPE:
+            desde = tabla
+        filas = [(rfc1902.ObjectName(k), v) for k, v in self.filas if k > desde][:repeticiones]
+        if len(filas) < repeticiones:
+            filas.append((rfc1902.ObjectName(filas[-1][0] if filas else desde), rfc1905.endOfMibView))
+        return None, 0, 0, filas
+
+
+def con_el_agente(agente, corrutina, repeticiones=Cliente.REPETICIONES):
+    """corrutina(cliente) con un cliente.Cliente de verdad (su walk, con el bulk_walk_cmd de pysnmp) sobre el agente."""
+    async def pide():
+        async with Cliente('192.0.2.5', Credenciales(comunidad='publica')) as cliente:
+            return await corrutina(cliente)
+    with mock.patch.object(h.UdpTransportTarget, 'create', new=mock.AsyncMock()), \
+            mock.patch.object(cmdgen, 'bulk_cmd', new=agente.bulk_cmd), \
+            mock.patch.object(Cliente, 'REPETICIONES', repeticiones):
+        return asyncio.run(pide())
+
+
+class WalkConPysnmp(SimpleTestCase):
+    """walk() con el bulk_walk_cmd de verdad de pysnmp (en el pipeline no hay snmpd), sobre un agente de mentira: lo
+    que hace pysnmp con un noSuchName, que walk() da como el final de la tabla (en SNMP v1, «no hay nada detrás»), y
+    una respuesta que no avanza."""
+
+    def walk(self, falla):
+        self.agente = Agente(grabacion(), {L.IF_STACK: falla})
+        return con_el_agente(self.agente, lambda cliente: cliente.walk(L.IF_STACK), repeticiones=4)
+
+    def test_un_nosuchname_acaba_la_tabla(self):
+        # pysnmp lo esconde: da otra vez la respuesta anterior (la misma lista) y acaba; en la primera petición, la
+        # propia petición (el OID de la tabla, sin valor). No es un OID que no avanza: la tabla acaba ahí
+        self.assertEqual(sorted(self.walk('nosuchname_luego')), [(0, 1), (1, 0), (5, 3), (5, 4)])
+        self.assertEqual(self.agente.en_la_tabla, 2)
+        self.assertEqual(self.walk('nosuchname'), {})
+        self.assertEqual(self.agente.en_la_tabla, 1)
+
+    def test_una_respuesta_que_no_avanza_acaba_enseguida(self):
+        for como, ultimo in (('no_avanza', L.IF_STACK), ('atras', f'{L.IF_STACK}.5.4')):
+            with self.subTest(como):
+                with self.assertRaisesMessage(ErrorSNMP, f'el equipo da un OID que no avanza ({ultimo})'):
+                    self.walk(como)
+                self.assertLessEqual(self.agente.en_la_tabla, 2)       # sin pedir lo mismo otra vez
+
+
+class LecturaConPysnmp(SimpleTestCase):
+    """La lectura entera (lectura.lee) con el walk de verdad (cliente.Cliente y bulk_walk_cmd de pysnmp) sobre un
+    agente de mentira con el FortiGate de tests_arp_vlan: un error de SNMP en ifStackTable, que solo afina lo leído,
+    es un aviso y no un error del equipo (Lector._opcional); en una tabla de las que sale una parte, de todo el
+    equipo. Así se prueba lo que da el cliente de verdad, no un error puesto a mano (tests.falla_en)."""
+
+    def lee(self, falla):
+        fuente = grabacion()
+        self.agente = Agente(fuente, falla)
+
+        async def lectura(cliente):
+            cliente.get = fuente.get            # lo que se prueba son los walks
+            return await L.lee(cliente)
+        return con_el_agente(self.agente, lectura)
+
+    def test_un_oid_que_no_avanza_en_ifstacktable(self):
+        lectura = self.lee({L.IF_STACK: 'no_avanza'})
+        self.assertEqual(lectura.avisos, [f'No se ha podido leer ifStackTable (el equipo da un OID que no avanza '
+                                          f'({L.IF_STACK})): las entradas ARP de las VLANs van sin el puerto de '
+                                          'debajo.'])
+        self.assertEqual(self.agente.en_la_tabla, 1)
+        # lo demás, como sin la pila: la tabla ARP, sin el puerto de debajo
+        sin_pila = lee(falla_en(grabacion(), L.IF_STACK))
+        self.assertEqual(por_ip(lectura), por_ip(sin_pila))
+        self.assertEqual((lectura.sistema, lectura.interfaces), (sin_pila.sistema, sin_pila.interfaces))
+        # y sin el fallo, con el puerto de debajo (el agente da lo mismo que la FuenteFija)
+        self.assertEqual(por_ip(self.lee({})), por_ip(lee(grabacion())))
+
+    def test_un_oid_que_no_avanza_en_la_tabla_arp_es_de_todo_el_equipo(self):
+        with self.assertRaisesMessage(ErrorSNMP, f'el equipo da un OID que no avanza ({L.ARP_NUEVA})'):
+            self.lee({L.ARP_NUEVA: 'no_avanza'})
+        self.assertEqual(self.agente.en_la_tabla, 1)
 
 
 class ComandoConCredencialesQueNoValen(SimpleTestCase):

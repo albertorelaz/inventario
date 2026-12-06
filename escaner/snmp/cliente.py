@@ -190,16 +190,26 @@ class Cliente:
         return salida
 
     async def walk(self, oid):
-        """{índice (tupla de enteros, lo que va detrás de oid): valor} de toda la columna o tabla."""
+        """{índice (tupla de enteros, lo que va detrás de oid): valor} de toda la columna o tabla.
+
+        Cada petición empieza en el último OID de la respuesta anterior: una respuesta que no acaba más allá (el mismo
+        OID que se pide, o uno de antes) haría pedir lo mismo sin fin, y pysnmp no lo mira (bulk_walk_cmd nunca da
+        OidNotIncreasing). Es un ErrorSNMP, «el equipo da un OID que no avanza»: la lectura acaba enseguida, no al
+        LIMITE de la ronda (ni nunca, en manage.py snmp). Una fila repetida en una respuesta que avanza (un FortiGate
+        con un snmp-index repetido), no. Un noSuchName (en SNMP v1, «no hay nada detrás») acaba la tabla, como en
+        pysnmp, que lo esconde dando otra vez la respuesta anterior (la misma lista) o, en la primera petición, la
+        propia petición (el OID de la tabla, sin valor: ninguna fila)."""
         import pysnmp.hlapi.v3arch.asyncio as h
         motor, destino = await self._preparado()
         base = _oid(oid)
-        salida = {}
+        salida, hasta, anterior = {}, base, None
         with _sin_detalle(NO_ACEPTA):
             async for error, estado, indice, filas in h.bulk_walk_cmd(
                     motor, self._autenticacion(), destino, self._contexto(), 0, self.REPETICIONES,
                     h.ObjectType(h.ObjectIdentity(oid)), lexicographicMode=False, lookupMib=False):
                 self._comprueba(error, estado, indice)
+                if filas is anterior:           # el noSuchName a media tabla: la respuesta anterior, otra vez
+                    break
                 for nombre, valor in filas:
                     numeros = tuple(nombre)
                     if numeros[:len(base)] != base:
@@ -207,6 +217,13 @@ class Cliente:
                     v = _valor(valor)
                     if v is not None:
                         salida[numeros[len(base):]] = v
+                if not filas:
+                    continue
+                ultimo = tuple(filas[-1][0])
+                # sin avanzar; salvo la petición que devuelve pysnmp con el noSuchName de la primera (sin ninguna fila)
+                if ultimo <= hasta and (ultimo != base or salida):
+                    raise ErrorSNMP(f'el equipo da un OID que no avanza ({".".join(map(str, ultimo))})')
+                hasta, anterior = ultimo, filas
         return salida
 
     def cierra(self):
