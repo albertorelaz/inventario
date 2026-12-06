@@ -1035,10 +1035,10 @@ done''')
         self.assertIn('if ! comprueba_origen; then', self.funcion('parte_cortafuegos'))
 
     def test_los_avisos_de_la_red_antes_de_aplicar(self):
-        """avisos_red (aplica_bastionado.sh, antes de cambiar el cortafuegos): lo que no está en la configuración de la
-        red no vuelve al reiniciar (la principal, sobre todo: el SSH y la web solo contestan en ella), también una ruta
-        a un solo equipo (sin máscara), y quien entra a la principal desde la red de una secundaria. Los avisos se
-        cuentan también dentro de «... | while» (lastpipe)."""
+        """avisos_red (aplica_bastionado.sh, antes de cambiar nada si va el SSH o el cortafuegos): lo que no está en la
+        configuración de la red no vuelve al reiniciar (la principal, sobre todo: el SSH y la web solo contestan en
+        ella), también una ruta a un solo equipo (sin máscara), y quien entra a la principal desde la red de una
+        secundaria. Los avisos se cuentan también dentro de «... | while» (lastpipe)."""
         with tempfile.TemporaryDirectory() as d:
             Path(d, 'interfaces').write_text(
                 'auto eth0\niface eth0 inet static\n    address 192.0.2.10/24\n    gateway 192.0.2.1\n'
@@ -1083,6 +1083,31 @@ echo "== sin ella"; avisos_red; echo "avisos: $AVISOS"'''
         self.assertIn('IP_PRINCIPAL (192.0.2.10) no está en la configuración de la red (no hay ficheros de ifupdown, '
                       'systemd-networkd, netplan ni NetworkManager): al reiniciar no vuelve', sin)
         self.assertIn('avisos: 3', sin)
+
+    def test_los_avisos_de_la_red_antes_de_cambiar_el_ssh(self):
+        """avisos_red va una sola vez, antes de la primera parte, si va el SSH o el cortafuegos (también con --solo
+        ssh): el SSH ya pone ListenAddress IP_PRINCIPAL. Iba dentro del cortafuegos, que va detrás del SSH: con «--solo
+        ssh,cortafuegos --aplicar», el aviso de una principal que no está en la configuración de la red salía con el
+        SSH ya cambiado, y con --solo ssh, nunca (al reiniciar, sshd no tiene dónde escuchar: a la consola)."""
+        aplica = (BASTIONADO / 'aplica_bastionado.sh').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'(?m)^ *avisos_red$', aplica), ['  avisos_red'])
+        for parte in ('parte_ssh', 'parte_cortafuegos'):
+            self.assertNotIn('avisos_red', self.funcion(parte))
+        antes_de_las_partes = aplica.split('\nfor parte in $PARTES; do\n', 1)[0]
+        bloque = antes_de_las_partes[antes_de_las_partes.rindex('\nif [ -z "$SOLO" ]'):]
+        self.assertIn('  avisos_red\n', bloque)
+
+        def salida(solo, con_avisos=True):
+            return self.bash('avisos_red() { [ -z "$CON" ] || aviso "IP_PRINCIPAL no está en la configuración"; }\n'
+                             f'CON="{"si" if con_avisos else ""}" SOLO="{solo}"\n{bloque}\necho "avisos: $AVISOS"')
+        con = '\n== la red del servidor\n   AVISO: IP_PRINCIPAL no está en la configuración\navisos: 1\n'
+        for solo in ('', 'ssh', 'cortafuegos', 'apt,ssh', 'ssh,cortafuegos'):
+            with self.subTest(solo=solo):
+                self.assertEqual(salida(solo), con)
+        self.assertEqual(salida('ssh', con_avisos=False), '\n== la red del servidor\n   Sin avisos.\navisos: 0\n')
+        for solo in ('apt', 'sudo,aide', 'sshd'):
+            with self.subTest(solo=solo):
+                self.assertEqual(salida(solo), 'avisos: 0\n')
 
     def test_las_instrucciones_de_la_prueba_a_la_ip_principal(self):
         """La sesión nueva para confirmar, a la IP principal (el SSH solo contesta en ella: un nombre que lleve a una

@@ -550,6 +550,9 @@ ronda (sin base de datos, un fallo de la aplicación), que en la periódica sale
 (código 1)», con la traza justo encima. Nunca van dos lecturas que guardan a la vez: si ya hay una en marcha (la
 periódica, o otra a mano), dice «Ya hay una lectura SNMP en marcha en otro proceso: no se lanza otra.» y sale sin leer
 nada (`--simular` no guarda, así que va siempre).
+Cada equipo va en una sola línea: si lo que dice el equipo (el nombre de un puerto en un aviso, el texto de un
+error) lleva un salto de línea u otro carácter de control, sale escrito como en Python (`\n`, `\x1b`), y no parte la
+línea ni llega a la terminal o al syslog como si lo hubiera escrito la aplicación.
 
 **Qué hacer con cada error** (sale en la columna Estado y en la orden; los de la configuración, como avisos de
 configuración, con qué corregir):

@@ -44,6 +44,7 @@ y guarda lo leído.
 La aplicación solo lee los equipos (cliente.py: GET, GETNEXT y GETBULK; api_panos.py: tres órdenes «show»).
 """
 import asyncio
+import re
 import time
 from dataclasses import dataclass, replace
 
@@ -61,6 +62,11 @@ LIMITE = 300                # segundos que tiene cada equipo para acabar de leer
 # el plazo de un cortafuegos de la API (api_panos.Acceso.plazo): el hilo en el que se lee acaba antes del LIMITE, con
 # las esperas y los reintentos que tenga su perfil
 PLAZO_API = LIMITE - 10
+# los caracteres de control (un salto de línea, el ESC de una secuencia de escape...) y los separadores de línea de
+# Unicode: en la línea de un equipo van escritos como en Python («\n», «\x1b»). Lo que dice el equipo (el nombre de
+# un puerto en un aviso, el texto de un error) no parte la línea en varias, que en docker compose logs y en el syslog
+# parecerían escritas por la aplicación, ni manda secuencias de escape a la terminal
+CONTROL = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]')
 
 
 def leibles(maquinas):
@@ -114,7 +120,10 @@ class Equipo:
                 'arp': len(lec.arp), 'software': self.resumen.casan if self.resumen is not None else 0}
 
     def texto(self):
-        """La línea de la orden."""
+        """La línea de la orden: una sola, sin caracteres de control (CONTROL)."""
+        return CONTROL.sub(lambda m: m.group().encode('unicode_escape').decode('ascii'), self._linea())
+
+    def _linea(self):
         if self.error:
             corregir = f' Qué corregir: {self.corregir}.' if self.configuracion and self.corregir else ''
             return f'{self.maquina.nombre} ({self.donde}): {self.error}{corregir}'

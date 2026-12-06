@@ -40,7 +40,9 @@ salen como chips encima de la tabla (nucleo/inc/tabla.html).{% endcomment %}
         {% if columnas %}
           {% comment %}«Columnas»: las casillas van en el panel, pero son del formulario de abajo (form=): no cambian los filtros ni
           van en «Exportar». Al marcar una, htmx la guarda y repinta la tabla («consume»: el cambio no llega a los filtros); sin JS,
-          «Aplicar».{% endcomment %}
+          «Aplicar». La dirección no cambia: sin otra entrada en el historial (hx-push-url="false", también
+          «Restablecer»; si no, heredaría la del formulario y cada casilla sería un «Atrás» más a la misma
+          página).{% endcomment %}
           <div class="dropdown inv-columnas">
             <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside"
                     aria-expanded="false" aria-label="Columnas" title="Elegir las columnas que se ven">
@@ -48,7 +50,7 @@ salen como chips encima de la tabla (nucleo/inc/tabla.html).{% endcomment %}
             </button>
             <div class="dropdown-menu dropdown-menu-end inv-panel-columnas" id="inv-columnas" data-inv-columnas
                  hx-post="{% url 'nucleo:columnas' %}" hx-trigger="change consume" hx-include="#inv-form-columnas"
-                 hx-target="#tabla" hx-swap="outerHTML">
+                 hx-target="#tabla" hx-swap="outerHTML" hx-push-url="false">
               <div id="inv-columnas-opciones">{% include 'nucleo/inc/columnas.html' %}</div>
             </div>
           </div>
