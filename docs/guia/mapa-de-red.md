@@ -123,8 +123,10 @@ modelo, su fabricante, su número de serie o su categoría. Al pulsar **Intro**:
    nombre). Si ni así caben (en un teléfono, o con muchos cientos), con un icono más pequeño; y si tampoco, las que
    no caben no salen, y la nota dice cuántas: «Son muchas para verlas todas: 40 no caben en la pantalla; acércate o
    afina la búsqueda» (al acercarse, salen). Al cambiar el tamaño del mapa (la ventana, o al girar el teléfono), se
-   vuelven a colocar. Solo salen las halladas: lo demás se ve como siempre, menos el texto atenuado que queda debajo
-   de una de ellas (el resumen de una ubicación, el nombre de un grupo), que no se ve mientras dura la búsqueda.
+   vuelven a colocar. **Al acercarse o alejarse**, mientras se mueve el zoom crecen o menguan con el mapa, y se
+   vuelven a colocar para ese zoom cuando se para un momento (si cambia de nivel, en seguida). Solo salen las
+   halladas: lo demás se ve como siempre, menos el texto atenuado que queda debajo de una de ellas (el resumen de
+   una ubicación, el nombre de un grupo), que no se ve mientras dura la búsqueda.
 4. **Pulsar una** acerca el mapa a ella, en el nivel en el que se ve (una virtual, de cerca, dentro de su hipervisor;
    un hipervisor, en el medio), y abre su panel.
 5. Abajo a la izquierda (debajo del aviso de las redes que de lejos no caben, si lo hay), cuántas hay en el mapa y,
@@ -154,8 +156,9 @@ Busca en los datos del mapa que ya tiene el navegador, sin preguntar al servidor
 pregunta aparte (llega un instante después). En un mapa de unas 575 máquinas (medido con Chromium), el mapa ya resaltado
 se ve en una o dos décimas de segundo, también con cientos de halladas (con 180 a 256, entre 0,1 y 0,15 s), y la
 primera búsqueda tras abrir el mapa, en unas dos décimas: lo que más tarda es volver a pintar el mapa atenuado. Con una
-búsqueda puesta, al acercarse o alejarse lo sacado se mueve y cambia de tamaño sin volver a ponerse: cada vez que el
-zoom se para, el mapa se vuelve a pintar en unas cinco centésimas (de 0,045 a 0,09 s; sin búsqueda, unas tres).
+búsqueda puesta, al acercarse o alejarse lo sacado se mueve y cambia de tamaño sin volver a ponerse: cuando el zoom
+se para, el mapa se vuelve a pintar en unas cinco centésimas (de 0,045 a 0,09 s; sin búsqueda, unas tres). Con la
+rueda, eso se hace una vez, cuando el zoom lleva un momento parado, y no a cada paso.
 
 **Con «Redes»**: no se mezclan los dos resaltados. Buscar quita la red resaltada (y `?red=` de la dirección), y elegir
 una red en **Redes** (o en el panel de una máquina) quita la búsqueda. Marcar **Ver redes** con una búsqueda no la

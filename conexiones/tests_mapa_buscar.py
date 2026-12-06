@@ -374,6 +374,27 @@ class LaPagina(ConBuscador):
         # buscar un hueco mira miles de casillas: cada una, por un número (sin componer un texto con cada una)
         self.assertIn('if (f(i * 1048576 + j) === false) { return false; }', js)
 
+    def test_el_zoom_coloca_una_vez_al_pararse(self):
+        """Con cientos de halladas, colocarlas cuesta décimas de segundo cada vez: no a cada paso de la rueda (mapa.js
+        avisa del zoom a los ESPERA ms de cada uno, y van cada 100 o 150 ms), sino cuando el zoom lleva QUIETO ms más
+        parado (en seguida si ha cambiado de nivel). Mientras, lo sacado se queda: al colocarlo, se mueve y cambia de
+        tamaño (test_al_parar_el_zoom_solo_cambia_lo_que_cambia)."""
+        js = codigo('conexiones/mapa-buscar.js')
+        self.assertNotIn('zoom: function () { coloca(false); }', js)
+        self.assertIn('\n    zoom: alPararse,\n', js)
+        parar = funcion(js, 'function alPararse()')
+        self.assertIn('if (mapa.nivel() !== nivelColocado) {\n      coloca(false);', parar)
+        self.assertIn('espera = window.setTimeout(function () { coloca(false); }, QUIETO);', parar)
+        self.assertNotIn('cy.remove(', parar)
+        self.assertRegex(js, r'\n  var QUIETO = \d{3};\n')
+        # al colocar (por lo que sea) o al quitar la búsqueda, nada pendiente; y el nivel en el que se ha colocado
+        coloca = funcion(js, 'function coloca(forzar)')
+        self.assertTrue(coloca.startswith('  function coloca(forzar) {\n    window.clearTimeout(espera);\n'))
+        self.assertIn('\n    colocado = clave;\n    nivelColocado = nivel;\n', coloca)
+        self.assertIn('window.clearTimeout(espera);', funcion(js, 'function quita()'))
+        # ni mientras se mueve el zoom: colocaría a medio gesto, o a medio camino al ir a una sacada
+        self.assertIn("mapa.cy().on('zoom', function () { window.clearTimeout(espera); });", js)
+
     def test_todo_el_mapa_es_lo_de_lejos_desde_el_nivel_que_sea(self):
         # lo que se dibuja de lejos (como «ver todo» de lejos: ajusta en mapa.js), sin las redes que de lejos no caben
         # (data.niveles sin la l) aunque se vean en el medio o de cerca con «Ver redes», que de lejos dejarían un hueco
@@ -532,7 +553,9 @@ class LaGuia(SimpleTestCase):
                       f'las {mapa_buscar.LIMITE_FUERA} primeras', '«fuera de los filtros»', '«sin ubicación»',
                       '«retirada»', '«ubicación retirada»', '«sede retirada»', 'la de su anfitrión', '**Esc**',
                       'quita la búsqueda', 'Buscar quita la red resaltada', 'desde el nivel en el que se esté',
-                      'debajo del aviso de las redes', 'las redes y sus líneas salen atenuadas'):
+                      'debajo del aviso de las redes', 'las redes y sus líneas salen atenuadas',
+                      '**Al acercarse o alejarse**', 'cuando se para un momento (si cambia de nivel, en seguida)',
+                      'Con la rueda, eso se hace una vez, cuando el zoom lleva un momento parado, y no a cada paso'):
             with self.subTest(texto):
                 self.assertIn(texto, guia)
         # la nota cuando no caben todas, como la escribe mapa-buscar.js (con un número de ejemplo)

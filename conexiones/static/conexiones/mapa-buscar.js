@@ -15,6 +15,9 @@
      Solo ellas: lo demás, como siempre;
    - al pulsar una, el mapa se acerca a ella en el nivel en el que se ve (una virtual, de cerca, dentro de su
      hipervisor) y el panel dice sus datos;
+   - al acercarse o alejarse, lo sacado crece o mengua con el mapa mientras se mueve el zoom y se vuelve a colocar
+     cuando se para un momento (una vez, no a cada paso de la rueda: con cientos, colocarlo todo cuesta unas décimas
+     de segundo; si cambia de nivel, en seguida);
    - abajo a la izquierda (debajo del aviso de las redes que de lejos no caben), cuántas hay en el mapa y las que
      coinciden pero no salen en él (en una ubicación oculta, fuera de los filtros, retiradas...), con su ficha y por
      qué: eso lo dice el servidor (data-buscar), con los filtros de la página;
@@ -58,6 +61,9 @@
   var halladas = [];          // las del índice que coinciden (por nombre)
   var fuera = null;           // lo que dice el servidor de las que no salen: {q, total, lista}
   var pedido = 0, version = 0, colocado = '';
+  // el nivel en el que se colocó la última vez y la colocación que espera a que el zoom lleve un rato parado
+  // (alPararse)
+  var nivelColocado = null, espera = 0;
   // las clases de lo hallado y de lo atenuado no cambian con el zoom, sino con la búsqueda, los datos, el nivel y «Ver
   // redes»: con qué se pusieron, y lo atenuado (para tapadas)
   var marcado = '', atenuadas = null;
@@ -527,14 +533,17 @@
 
   // lo hallado en el nivel en el que se está: resalta lo que se ve, saca lo que no y atenúa lo demás. Solo si algo ha
   // cambiado (la búsqueda o los datos, el nivel, el zoom, lo que se mira, el tamaño del mapa); al parar el zoom en el
-  // mismo nivel, las clases ya están y lo sacado se mueve y cambia de tamaño (sin quitarlo y volverlo a poner)
+  // mismo nivel, las clases ya están y lo sacado se mueve y cambia de tamaño (sin quitarlo y volverlo a poner). Lo
+  // que esperaba a que se parase el zoom (alPararse) ya no hace falta
   function coloca(forzar) {
+    window.clearTimeout(espera);
     var cy = mapa.cy();
     if (!cy || !buscada) { return; }
     var nivel = mapa.nivel(), z = cy.zoom(), pan = cy.pan(), ancho = cy.width(), alto = cy.height();
     var clave = [version, nivel, z.toFixed(6), Math.round(pan.x), Math.round(pan.y), ancho, alto].join('|');
     if (!forzar && clave === colocado) { return; }
     colocado = clave;
+    nivelColocado = nivel;
     var c = mapa.colores();
     var pantalla = {
       ancho: ancho, alto: alto,
@@ -873,7 +882,22 @@
     pideFuera();
   }
 
+  // el zoom se ha parado (mapa.js avisa a los ESPERA ms sin moverse: con la rueda, tras cada paso): si ha cambiado el
+  // nivel (lo que se ve), se coloca en seguida; si no, cuando lleve QUIETO ms más parado (si se sigue moviendo, nada:
+  // ver arranca). Mientras, lo sacado crece o mengua con el mapa; al colocarlo, se mueve y cambia de tamaño
+  var QUIETO = 250;
+  function alPararse() {
+    window.clearTimeout(espera);
+    if (!buscada) { return; }
+    if (mapa.nivel() !== nivelColocado) {
+      coloca(false);
+    } else {
+      espera = window.setTimeout(function () { coloca(false); }, QUIETO);
+    }
+  }
+
   function quita() {
+    window.clearTimeout(espera);
     buscada = null;
     halladas = [];
     fuera = null;
@@ -989,6 +1013,8 @@
     arranca: function () {
       formulario.hidden = false;
       mapa.cy().on('tap', 'node.sacada, node.lejano.hallada', function (ev) { va(ev.target); });
+      // mientras se mueve el zoom (la rueda, el pellizco, al ir a una sacada), nada que espere a que se pare
+      mapa.cy().on('zoom', function () { window.clearTimeout(espera); });
     },
     // datos nuevos (al volver a leer, o con otros filtros): la misma búsqueda, sin mover el mapa
     datos: function () {
@@ -998,7 +1024,8 @@
         pideFuera();
       }
     },
-    zoom: function () { coloca(false); },
+    // el zoom parado (mapa.js avisa a los ESPERA ms): lo sacado, para ese zoom, cuando lleve un rato parado
+    zoom: alPararse,
     // otro tamaño del mapa (la ventana, un teléfono girado): lo sacado, dentro de lo que se ve ahora
     tamano: function () { coloca(false); },
     // «Ver redes»: las redes y sus líneas que aparecen, atenuadas; y el aviso de las que de lejos no caben, que sale o
