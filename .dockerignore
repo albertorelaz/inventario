@@ -6,6 +6,8 @@ Dockerfile
 docker/
 # menos la clave del repositorio de PostgreSQL (apt.postgresql.org), con la que la imagen instala el pg_dump 19
 !docker/pgdg/apt.postgresql.org.asc
+# y las huellas de los trozos de la fuente de los iconos (Dockerfile, etapa vendor)
+!docker/vendor/fuentes-iconos.sha256
 **/__pycache__
 **/*.pyc
 estaticos/

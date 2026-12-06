@@ -14,26 +14,31 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /vendor
+# La fuente de los iconos va en trozos, uno por grupo de iconos (core, arrows-1...): su hoja de estilos pide cada trozo
+# solo para los suyos (unicode-range), y el navegador baja los que usa la página. Se bajan los de
+# docker/vendor/fuentes-iconos.sha256 (con su huella; fuera de /vendor, que se sirve), y la construcción falla si la
+# hoja de estilos pide otros (diff)
+COPY docker/vendor/fuentes-iconos.sha256 /fuentes-iconos.sha256
 RUN set -eux; \
     cdn=https://cdn.jsdelivr.net/npm; \
     mkdir -p tabler tabler-icons/fonts htmx cytoscape; \
     curl -fsSL -o tabler/tabler.min.css "$cdn/@tabler/core@1.8.1/dist/css/tabler.min.css"; \
     curl -fsSL -o tabler/tabler.min.js "$cdn/@tabler/core@1.8.1/dist/js/tabler.min.js"; \
     curl -fsSL -o tabler-icons/tabler-icons.min.css "$cdn/@tabler/icons-webfont@3.55.0/dist/tabler-icons.min.css"; \
-    for ext in woff2 woff ttf; do \
-      curl -fsSL -o "tabler-icons/fonts/tabler-icons.$ext" "$cdn/@tabler/icons-webfont@3.55.0/dist/fonts/tabler-icons.$ext"; \
-    done; \
+    while read -r _ fichero; do \
+      curl -fsSL -o "$fichero" "$cdn/@tabler/icons-webfont@3.55.0/dist/fonts/${fichero##*/}"; \
+    done < /fuentes-iconos.sha256; \
+    diff <(grep -o 'fonts/tabler-icons\.[a-z0-9-]*\.woff2' tabler-icons/tabler-icons.min.css | sort -u) \
+         <(grep -o 'fonts/[^ ]*$' /fuentes-iconos.sha256 | sort -u); \
     curl -fsSL -o htmx/htmx.min.js "$cdn/htmx.org@2.0.11/dist/htmx.min.js"; \
     curl -fsSL -o cytoscape/cytoscape.min.js "$cdn/cytoscape@3.35.0/dist/cytoscape.min.js"; \
-    printf '%s\n' \
+    { printf '%s\n' \
       '0234dbdc09581f1f2622ea770eee04dce4afdb3cf2ea228429081998e1cb9aee  tabler/tabler.min.css' \
       '8fd15a187ffa605a700bb9549725f5de4411ab0c5b6500c48526a2ad7bc10cb6  tabler/tabler.min.js' \
       'c82580efcce178cc780a9e97d18076f619bbfa5d55c4858b399a28808bf01df4  tabler-icons/tabler-icons.min.css' \
-      'fe9845f8b0daf5055945dae754764c0f81abf4361470f9742b9a387596a592fe  tabler-icons/fonts/tabler-icons.woff2' \
-      'caa2edb0119c6a121cbdd51545b2b500ce7f0d2e3a9ce6d867927e69e04fba34  tabler-icons/fonts/tabler-icons.woff' \
-      '12a15a4e4eb567c55b8be0699b89b388725d6345c0e9e1b0aaf70d4e6b22e445  tabler-icons/fonts/tabler-icons.ttf' \
       'd6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717  htmx/htmx.min.js' \
-      '71fa9ebec21a7ca2c40cff6aacc30d1f6464e363662ad4b2c197e1adc770cd94  cytoscape/cytoscape.min.js' \
+      '71fa9ebec21a7ca2c40cff6aacc30d1f6464e363662ad4b2c197e1adc770cd94  cytoscape/cytoscape.min.js'; \
+      cat /fuentes-iconos.sha256; } \
       | sha256sum -c -
 
 # --- python-ldap (llega con django-auth-ldap, para entrar con las cuentas de la red): no publica ruedas para Linux y

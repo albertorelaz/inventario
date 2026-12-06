@@ -89,11 +89,30 @@ class Dependencias(SimpleTestCase):
         sha256sum: uno sin ella entraría sin comprobar."""
         vendor = (RAIZ / 'Dockerfile').read_text(encoding='utf-8').split('\nFROM ')[1]
         bajados = re.findall(r'curl -fsSL -o (\S+) ', vendor)
-        bajados += [f'tabler-icons/fonts/tabler-icons.{ext}' for ext in ('woff2', 'woff', 'ttf')]
-        bajados.remove('"tabler-icons/fonts/tabler-icons.$ext"')
+        # (los trozos de la fuente de los iconos, en su fichero: test_las_fuentes_de_los_iconos_con_su_huella)
+        bajados.remove('"$fichero"')
         huellas = re.findall(r"'[0-9a-f]{64}  (\S+)'", vendor)
         self.assertEqual(sorted(bajados), sorted(huellas))
         self.assertIn('cytoscape/cytoscape.min.js', huellas)
+
+    def test_las_fuentes_de_los_iconos_con_su_huella(self):
+        """La fuente de los iconos va en trozos, uno por grupo de iconos (su hoja de estilos pide cada uno solo para
+        los suyos): el Dockerfile baja los de docker/vendor/fuentes-iconos.sha256, comprueba su huella y falla si la
+        hoja de estilos pide otros. Con la versión 3.55 dejó de pedir la fuente entera: se bajaba solo esa y no salía
+        ningún icono."""
+        vendor = (RAIZ / 'Dockerfile').read_text(encoding='utf-8').split('\nFROM ')[1]
+        lineas = (DOCKER / 'vendor' / 'fuentes-iconos.sha256').read_text(encoding='utf-8').splitlines()
+        self.assertGreater(len(lineas), 10)
+        self.assertEqual(len(set(lineas)), len(lineas))
+        for linea in lineas:
+            self.assertRegex(linea, r'^[0-9a-f]{64}  tabler-icons/fonts/tabler-icons\.[a-z0-9-]+\.woff2$')
+        self.assertIn('core.woff2', '\n'.join(lineas))
+        self.assertIn('COPY docker/vendor/fuentes-iconos.sha256 /fuentes-iconos.sha256', vendor)
+        self.assertIn('done < /fuentes-iconos.sha256', vendor)
+        self.assertIn("diff <(grep -o 'fonts/tabler-icons", vendor)
+        self.assertRegex(vendor, r'cat /fuentes-iconos\.sha256; \} \\\n\s+\| sha256sum -c -')
+        # entra en la construcción: .dockerignore deja fuera docker/ salvo lo que nombra
+        self.assertIn('\n!docker/vendor/fuentes-iconos.sha256\n', (RAIZ / '.dockerignore').read_text(encoding='utf-8'))
 
     def test_dependabot_lo_vigila_todo(self):
         texto = (RAIZ / '.github' / 'dependabot.yml').read_text(encoding='utf-8')

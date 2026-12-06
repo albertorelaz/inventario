@@ -93,7 +93,16 @@ imágenes, y ejecutar el propio `.github/workflows/pipeline.yml`:
 push a `main`). En las de Dependabot, además:
 
 - las librerías web (`docker/vendor`): la pull request no basta; hay que cambiar también la versión y la huella en el
-  `Dockerfile` (la batería falla mientras no coincidan) y probar la interfaz;
+  `Dockerfile` (la batería falla mientras no coincidan) y probar la interfaz. En los iconos, también las huellas de
+  los trozos de su fuente, `docker/vendor/fuentes-iconos.sha256` (uno por grupo de iconos: la construcción falla si
+  su hoja de estilos pide otros). Se rehace así (en `v`, el número de la que propone Dependabot):
+
+  ```bash
+  v=3.55.0; cdn=https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@$v/dist
+  curl -fsSL $cdn/tabler-icons.min.css | grep -o 'fonts/tabler-icons\.[a-z0-9-]*\.woff2' | sort -u |
+    while read -r f; do curl -fsSL $cdn/$f | sha256sum | sed "s|-\$|tabler-icons/$f|"; done \
+    > docker/vendor/fuentes-iconos.sha256
+  ```
 - las acciones del pipeline (`.github/workflows`): `pipeline.sh` no las ejecuta; mirar su nota de versión y, al
   fusionar, que el push a `main` salga en verde;
 - las imágenes base y las herramientas de los exámenes: la etapa `imagenes` construye y examina las nuevas.
