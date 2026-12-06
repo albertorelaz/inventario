@@ -42,7 +42,7 @@ salen como chips encima de la tabla (nucleo/inc/tabla.html).{% endcomment %}
         {% if columnas %}
           {% comment %}«Columnas»: las casillas van en el panel, pero son del formulario de abajo (form=): no cambian los filtros ni
           van en «Exportar». Al marcar una, htmx la guarda y repinta la tabla («consume»: el cambio no llega a los filtros); sin JS,
-          «Aplicar». La dirección no cambia: sin otra entrada en el historial (hx-push-url="false", también
+          «Aplicar». La dirección no cambia: sin otra entrada en el historial (hx-push-url a «false», también
           «Restablecer»; si no, heredaría la del formulario y cada casilla sería un «Atrás» más a la misma
           página). Sale detrás de lo que pida el formulario (hx-sync, como él).{% endcomment %}
           <div class="dropdown inv-columnas">
