@@ -2,6 +2,19 @@
 (function () {
   'use strict';
 
+  // «Atrás» y «Adelante» entre las direcciones que pone htmx al filtrar (una lista, el diagrama): htmx no guarda
+  // copias de las páginas (base.html), así que se pide la página de esa dirección como al abrirla, desde arriba y con
+  // los estilos y los scripts de la caché del navegador. Se registra aquí, antes de que htmx ponga su
+  // window.onpopstate (al cargar la página), y no le deja actuar: su location.reload(true) volvía a la altura de la
+  // página de la que se salía (Chrome, Edge: a media tabla, sin los filtros a la vista) y Firefox, con ese true, se
+  // saltaba la caché y volvía a bajar todos los estilos, los scripts y la fuente de los iconos en cada paso. Con un #
+  // en la dirección, replace() solo iría a ese ancla, sin pedir la página: entonces, reload() (sin el true)
+  window.addEventListener('popstate', function (ev) {
+    if (!ev.state || !ev.state.htmx) { return; }
+    ev.stopImmediatePropagation();
+    if (location.hash) { location.reload(); } else { location.replace(location.href); }
+  });
+
   // Tema claro / oscuro (se recuerda en este navegador)
   document.addEventListener('click', function (ev) {
     var boton = ev.target.closest('[data-inv-tema]');

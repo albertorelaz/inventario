@@ -85,6 +85,23 @@ class Paginas(PruebaWeb):
                 self.assertEqual([json.loads(m) for m in meta], [{'historyCacheSize': 0, 'refreshOnHistoryMiss': True}])
                 self.assertIn('/static/vendor/htmx/htmx.min.js', cuerpo)
 
+    def test_atras_pide_la_pagina_desde_arriba_y_con_la_cache(self):
+        """«Atrás» y «Adelante» a una dirección de htmx: inventario.js pide la página con location.replace() y no deja
+        actuar a htmx, cuyo location.reload(true) volvía a la altura de la página de la que se salía (Chrome: a media
+        tabla) y, en Firefox, se saltaba la caché (todos los estilos, los scripts y la fuente otra vez). Se registra al
+        ejecutarse el script (no en DOMContentLoaded), antes de que htmx ponga window.onpopstate al cargar la página;
+        con un # en la dirección, replace() solo iría al ancla: reload(), sin el true."""
+        js = (RAIZ / 'nucleo/static/inventario/inventario.js').read_text(encoding='utf-8')
+        inicio = js.index("window.addEventListener('popstate', function (ev) {")
+        manejador = js[inicio:js.index('\n  });\n', inicio)]
+        self.assertIn('if (!ev.state || !ev.state.htmx) { return; }', manejador)
+        self.assertIn('ev.stopImmediatePropagation();', manejador)
+        self.assertIn('if (location.hash) { location.reload(); } else { location.replace(location.href); }', manejador)
+        self.assertNotIn('reload(true)', manejador)
+        self.assertLess(inicio, js.index("document.addEventListener('DOMContentLoaded'"))
+        cuerpo = self.abre('/maquinas/?categoria_nombre=Firewall').content.decode().split('</head>', 1)[1]
+        self.assertIn('<script src="/static/inventario/inventario.js"></script>', cuerpo)
+
     def test_los_estaticos_no_se_dan_a_otras_webs(self):
         self.assertFalse(settings.WHITENOISE_ALLOW_ALL_ORIGINS)
 
