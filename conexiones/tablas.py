@@ -2,8 +2,7 @@ import django_tables2 as tables
 from django.utils.html import format_html
 
 from nucleo import iconos
-from nucleo.ficha import html_mac
-from nucleo.tablas import ColumnaHace, ColumnaSiNo, TablaBase
+from nucleo.tablas import ColumnaHace, ColumnaMAC, ColumnaSiNo, TablaBase
 
 from .campos import rangos
 from .models import Enlace, MacVista, PuertoRed
@@ -57,7 +56,8 @@ def de_puerto(puerto):
 class MacVistaTabla(TablaBase):
     switch = tables.Column(order_by=('switch__nombre', 'puerto__puerto'))
     puerto = tables.Column(order_by=('puerto__puerto',))
-    mac = tables.Column(linkify=True, verbose_name='MAC')
+    # con su fabricante debajo; al exportar «Lo que ves», la MAC sola, como en las demás listas (no pegada a él)
+    mac = ColumnaMAC(linkify=True, verbose_name='MAC')
     vlan = tables.Column(verbose_name='VLAN')
     # calculada: la dueña de la MAC (precarga, una consulta para la página; se ordena por MacsVistas.con_maquina)
     maquina = tables.Column(accessor='pk', empty_values=(), order_by=('maquina_nombre',), verbose_name='Máquina')
@@ -79,9 +79,6 @@ class MacVistaTabla(TablaBase):
 
     def render_puerto(self, value):
         return de_puerto(value)
-
-    def render_mac(self, value):
-        return html_mac(value, copiar=False)
 
     def render_maquina(self, record):
         return con_icono(getattr(self, 'maquinas', {}).get(record.mac))

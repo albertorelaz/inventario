@@ -125,6 +125,8 @@ class EnTodasLasListas(PruebaWeb):
         panel = re.search(r'<div [^>]*id="inv-columnas"[^>]*>', html).group()
         self.assertIn('hx-push-url="true"', formulario)
         self.assertIn('hx-push-url="false"', panel)
+        # Intro en «Buscar» también por htmx (submit): sin él, el navegador cargaba la página entera, con otra entrada
+        self.assertIn('hx-trigger="input delay:400ms, change, submit"', formulario)
         self.assertIn('id="inv-columnas-restablecer"', html[html.index(panel):html.index('id="inv-form-columnas"')])
         # y si un filtro deja la dirección que ya se ve («Buscar» al salir del campo, tras filtrar al escribir), htmx
         # la pone en la misma entrada (inventario.js), no en otra igual

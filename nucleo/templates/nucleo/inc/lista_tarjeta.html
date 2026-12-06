@@ -13,12 +13,13 @@ salen como chips encima de la tabla (nucleo/inc/tabla.html).{% endcomment %}
     </div>
   {% endif %}
   <div class="card-body border-bottom py-2">
-    {% comment %}Al cambiar un filtro, htmx pide solo la tabla y actualiza la dirección de la página. Lo que pide la
-    tarjeta (filtrar, marcar una columna) sale de uno en uno (hx-sync, también en «Columnas»): lo de después espera a que
-    llegue lo de antes y ve ya lo que cambió.{% endcomment %}
+    {% comment %}Al cambiar un filtro, htmx pide solo la tabla y actualiza la dirección de la página. Intro en «Buscar»
+    también va por htmx («submit»): sin él, el navegador volvía a cargar la página entera y añadía otra entrada al
+    historial en cada Intro. Lo que pide la tarjeta (filtrar, marcar una columna) sale de uno en uno (hx-sync, también
+    en «Columnas»): lo de después espera a que llegue lo de antes y ve ya lo que cambió.{% endcomment %}
     <form method="get" action="{{ request.path }}" class="inv-lista-filtros" role="search" aria-label="Filtros de la lista"
           hx-get="{{ request.path }}" hx-target="#tabla" hx-swap="outerHTML" hx-push-url="true"
-          hx-trigger="input delay:400ms, change" hx-sync="closest .inv-lista:queue last">
+          hx-trigger="input delay:400ms, change, submit" hx-sync="closest .inv-lista:queue last">
       {% for campo in barra.ocultos %}{{ campo }}{% endfor %}
       <div class="inv-barra-filtros">
         {% if barra.q %}

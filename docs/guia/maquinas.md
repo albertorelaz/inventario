@@ -128,7 +128,9 @@ Todos se combinan entre sí y con «Buscar», cuentan en el número de «Búsque
 formas). Desde otras fichas se llega a la lista con un filtro ya puesto: las máquinas de una persona, de un perfil de
 acceso o alojadas en un anfitrión salen con una etiqueta arriba, con una X para quitarlo; las de un grupo, un
 proveedor, un modelo o un sistema operativo, con él elegido en su desplegable. Con uno de esos filtros puestos,
-«Añadir» abre el alta con ese dato ya rellenado (con «Sin modelo» o «Sin firmware», no).
+«Añadir» abre el alta con ese dato ya rellenado (con «Sin modelo» o «Sin firmware», no). Un enlace guardado a algo
+que ya se borró no enseña ninguna, y lo dice arriba, con su X para quitarlo: «Modelo: 74 (no existe)» (en cualquier
+lista, igual).
 
 ## La ficha
 

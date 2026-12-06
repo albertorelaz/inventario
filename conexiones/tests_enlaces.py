@@ -4,6 +4,8 @@ enlace; un puerto en un solo enlace), «Es enlace» calculado (switch–switch s
 no), borrar un puerto sin perder su enlace ni sus MACs vistas y no pasarlo a otra máquina, los permisos de los
 dos grupos, sus páginas y que sus listas no hacen una consulta por fila. Sus plantillas, en tests_plantillas.py.
 """
+import csv
+import io
 from datetime import timedelta
 
 import pghistory
@@ -355,6 +357,15 @@ class Paginas(ConRed):
         for texto in ('02:AA:BB:CC:DD:01', 'OFICINAPC042', 'Gi1/0/5', 'SNMP', 'Plantilla'):
             self.assertIn(texto, html)
         self.assertEqual(r.context['filter'].chips()[0]['texto'], 'Switch: sw-planta1')
+
+    def test_lo_que_se_ve_lleva_la_mac_sola(self):
+        """En la página, la MAC con su fabricante debajo; en «Exportar → Lo que ves», la MAC sola (no pegada a él)."""
+        html = self.abre(f'{VISTAS}?switch={self.planta.pk}').content.decode()
+        self.assertIn('inv-fabricante', html)
+        texto = self.abre(f'{VISTAS}?switch={self.planta.pk}&exportar=csv').content.decode('utf-8-sig')
+        filas = list(csv.reader(io.StringIO(texto), delimiter=';'))
+        columna = filas[0].index('MAC')
+        self.assertEqual(sorted(f[columna] for f in filas[1:]), ['02:00:00:00:12:12', '02:AA:BB:CC:DD:01'])
 
     def test_filtros_de_las_macs_vistas(self):
         self.assertEqual(self.filtra(VISTAS, f'puerto={self.planta_5.pk}'), {self.del_pc, self.del_telefono})

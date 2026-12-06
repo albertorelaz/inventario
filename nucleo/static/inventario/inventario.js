@@ -116,6 +116,15 @@
     contador.hidden = !puestos;
   });
 
+  // Listas: un filtro que no vale (el de un enlace a algo que ya se borró) sale en rojo al abrir la página, y encima
+  // de la tabla («Modelo: 74 (no existe)»). Al filtrar, el formulario manda lo que se ve (su desplegable, «Todos») y
+  // htmx no lo repinta: se le quita el rojo. Lo que siga sin valer lo dice la tabla nueva
+  document.addEventListener('htmx:beforeRequest', function (ev) {
+    var formulario = ev.detail.elt;
+    if (!formulario.matches || !formulario.matches('form.inv-lista-filtros')) { return; }
+    formulario.querySelectorAll('.is-invalid').forEach(function (campo) { campo.classList.remove('is-invalid'); });
+  });
+
   // Formulario de máquina: los bloques "Equipo físico" / "Máquina virtual" según el tipo elegido
   function bloquesPorTipo() {
     var bloques = document.querySelectorAll('[data-inv-tipo]');

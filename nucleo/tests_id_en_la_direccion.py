@@ -71,9 +71,11 @@ class EnLasListas(PruebaWeb):
         pc = self.d.pc
         r = self.abre(maquinas, data={'host': f'{pc.pk}²'})
         self.assertEqual(len(r.context['table'].data), 0)
-        self.assertEqual([c['texto'] for c in r.context['filter'].chips()], [f'Alojada en: {pc.pk}²'])
+        self.assertEqual([c['texto'] for c in r.context['filter'].chips()], [f'Alojada en: {pc.pk}² (no existe)'])
         r = self.abre(maquinas, data={'modelo': f'{pc.modelo_id}²'})
         self.assertFalse(r.context['filter'].is_valid())
         self.assertEqual(len(r.context['table'].data), 0)
+        self.assertEqual([c['texto'] for c in r.context['filter'].chips()],
+                         [f'Modelo: {pc.modelo_id}² (no existe)'])
         self.assertEqual(self.abre(maquinas, data={'host': pc.pk}).context['filter'].chips()[0]['texto'],
                          f'Alojada en: {pc.nombre}')

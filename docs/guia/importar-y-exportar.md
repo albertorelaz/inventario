@@ -706,10 +706,10 @@ en «Buscar» y los filtros puestos (todas las páginas, no solo la primera). Of
 - **Con los filtros, todas las columnas**: las de su plantilla, para retocarlo y volver a importarlo (lo de abajo). No
   cambia con las columnas elegidas en la lista.
 - **Lo que ves: solo estas columnas**: las columnas que se ven en la lista ([Columnas](maquinas.md#las-columnas)),
-  en su orden y con su texto, como en la página (todas las MACs de una máquina), y en el orden de la lista. Van como
-  fechas «Visto por última vez» y, en las máquinas y los periféricos, la fecha de compra, la garantía y la última
-  verificación (sin «vencida» ni «caduca pronto»); la CPU, como número. Es para leerlo o mandarlo: no se vuelve a
-  importar.
+  en su orden y con su texto, como en la página (todas las MACs de una máquina; las MACs, sin su fabricante), y en
+  el orden de la lista. Van como fechas «Visto por última vez» y, en las máquinas y los periféricos,
+  la fecha de compra, la garantía y la última verificación (sin «vencida» ni «caduca pronto»); la CPU, como número.
+  Es para leerlo o mandarlo: no se vuelve a importar.
 
 **El inventario de firmware, en un clic**: en la lista de una categoría de Comunicaciones y seguridad (Firewall,
 Switch, Router, WAF, Punto de acceso wifi...), con sus columnas por defecto, **Exportar → Lo que ves** baja una fila

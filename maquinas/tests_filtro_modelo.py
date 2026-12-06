@@ -187,6 +187,51 @@ class Desplegables(ConFirewalls):
                 self.assertFalse(r.context['filter'].is_valid())
                 self.assertEqual(nombres(r), set())
 
+    def test_el_de_un_enlace_a_uno_que_ya_no_existe(self):
+        """Un enlace guardado al «Relacionado» de un modelo, un sistema o un fabricante que ya se borró: ninguna
+        máquina, pero se dice por qué. Encima de la tabla, «Modelo: <su id> (no existe)», con su X, que lo quita y deja
+        los demás filtros; también al repintar la tabla con htmx. Antes, la lista vacía con el desplegable en rojo y
+        «Todos» en él, sin decir nada."""
+        borrados = {}
+        for filtro, objeto in (('modelo', Modelo.objects.create(fabricante=self.otra, nombre='OM-BORRADO')),
+                               ('sistema_operativo', SistemaOperativo.objects.create(nombre='BorradoOS',
+                                                                                     familia='firmware', version='1')),
+                               ('fabricante', Fabricante.objects.create(nombre='Marca Borrada'))):
+            borrados[filtro] = objeto.pk
+            objeto.delete()
+        etiquetas = {'modelo': 'Modelo', 'sistema_operativo': 'Sistema operativo / firmware',
+                     'fabricante': 'Fabricante'}
+        for filtro, pk in borrados.items():
+            with self.subTest(filtro=filtro):
+                r = self.abre(f'{FIREWALL}&{filtro}={pk}&q=fw')
+                self.assertFalse(r.context['filter'].is_valid())
+                self.assertEqual(nombres(r), set())
+                chips = r.context['filter'].chips()
+                self.assertEqual([c['texto'] for c in chips],
+                                 ['Categoría: Firewall', f'{etiquetas[filtro]}: {pk} (no existe)'])
+                self.assertEqual(parse_qs(urlparse(chips[1]['url']).query),
+                                 {'categoria_nombre': ['Firewall'], 'q': ['fw']})
+                self.assertIn(f'{etiquetas[filtro]}: {pk} (no existe)', r.content.decode())
+                r = self.abre(f'{LISTA}?{filtro}={pk}', HTTP_HX_REQUEST='true')
+                self.assertTemplateUsed(r, 'nucleo/inc/tabla.html')
+                self.assertIn(f'{etiquetas[filtro]}: {pk} (no existe)', r.content.decode())
+        # uno que no es un id, igual; los que valen, sin chip (van elegidos en su desplegable)
+        self.assertEqual([c['texto'] for c in self.abre(f'{LISTA}?modelo=x').context['filter'].chips()],
+                         ['Modelo: x (no existe)'])
+        self.assertEqual(self.abre(f'{LISTA}?modelo={self.fw200.pk}&sistema_operativo=null').context['filter'].chips(),
+                         [])
+
+    def test_un_id_con_ceros_delante(self):
+        """Escrito a mano con ceros delante (?modelo=0012): es el 12, y sale elegido en su desplegable. Si no, este
+        leía «Todos» (no tiene una opción «0012») y al cambiar otro filtro se perdía."""
+        for filtro, objeto, esperadas in (('modelo', self.fw200, {'fw-modelo-a', 'fw-modelo-c'}),
+                                          ('sistema_operativo', self.os_viejo, {'fw-modelo-b', 'fw-modelo-d'}),
+                                          ('fabricante', self.otra, {'om-modelo'})):
+            with self.subTest(filtro=filtro):
+                r = self.abre(f'{LISTA}?{filtro}=000{objeto.pk}')
+                self.assertEqual(nombres(r), esperadas)
+                self.assertRegex(r.content.decode(), rf'<option value="{objeto.pk}"[^>]*\bselected\b')
+
 
 class Filtrar(ConFirewalls):
     def test_por_modelo_y_por_firmware(self):

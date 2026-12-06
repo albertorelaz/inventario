@@ -7,6 +7,7 @@ from django import forms
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 from django.db.models import F, Func, Q, Value
+from django.http import QueryDict
 from django.utils.text import capfirst
 from django_filters.conf import settings as ajustes_de_filtros
 
@@ -147,6 +148,7 @@ class FiltroBase(df.FilterSet):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._ids_sin_ceros()
         self._filtros_personalizados()
         self._solo_sus_etiquetas()
         self._textos_completos()
@@ -155,6 +157,24 @@ class FiltroBase(df.FilterSet):
             from .ajustes import usa_vrf
             if not usa_vrf():
                 del self.filters['vrf']
+
+    def _ids_sin_ceros(self):
+        """Un id de un desplegable escrito a mano con ceros delante (?modelo=0012) filtra por el 12: se queda como
+        «12», como lo escribe la página. Si no, el desplegable no lo enseñaba elegido (no tiene una opción «0012»: leía
+        «Todos») y al cambiar otro filtro se perdía."""
+        if not isinstance(self.data, QueryDict):
+            return
+        cambiados = {}
+        for nombre, filtro in self.filters.items():
+            if isinstance(filtro, (df.ModelChoiceFilter, df.ModelMultipleChoiceFilter)) and nombre in self.data:
+                valores = self.data.getlist(nombre)
+                limpios = [v if (pk := un_id(v)) is None else str(pk) for v in valores]
+                if limpios != valores:
+                    cambiados[nombre] = limpios
+        if cambiados:
+            self.data = self.data.copy()
+            for nombre, limpios in cambiados.items():
+                self.data.setlist(nombre, limpios)
 
     def _solo_sus_etiquetas(self):
         """El desplegable de etiquetas, con las de su tabla (Etiqueta.de_la_tabla) y las que lleva alguna de sus
@@ -383,6 +403,9 @@ class FiltroBase(df.FilterSet):
     fijos = frozenset()
 
     def chips(self):
+        """Encima de la tabla, con su X (la dirección sin él): los filtros de OCULTOS y OCULTOS_TEXTO puestos
+        («Alojada en: srv-01») y los demás que no valen, como uno de un enlace guardado a algo que ya se borró
+        («Modelo: 74 (no existe)»: sin él, la lista salía vacía y su desplegable decía «Todos»)."""
         salida = []
         for nombre in (*self.OCULTOS, *self.OCULTOS_TEXTO):
             valor = self.data.get(nombre)
@@ -391,13 +414,25 @@ class FiltroBase(df.FilterSet):
             modelo, pk = self.OCULTOS.get(nombre), un_id(valor)
             obj = (modelo.objects.select_related(*getattr(modelo, 'LEE_TEXTO_COMPLETO', ())).filter(pk=pk).first()
                    if modelo and pk is not None else None)
-            resto = self.data.copy()
-            for quitar in (nombre, 'page', *self.fijos):
-                resto.pop(quitar, None)
             # lo que no se entiende sin lo que lo rodea (una ubicación, con su sede), con su texto completo
-            texto = valor if obj is None else obj.texto_completo() if hasattr(obj, 'texto_completo') else obj
-            salida.append({'texto': f'{capfirst(self.filters[nombre].label)}: {texto}', 'url': '?' + resto.urlencode()})
+            if obj is None:
+                texto = f'{valor} (no existe)' if modelo else valor
+            else:
+                texto = obj.texto_completo() if hasattr(obj, 'texto_completo') else obj
+            salida.append(self._chip(nombre, texto))
+        if self.is_bound:
+            for nombre, errores in self.form.errors.as_data().items():
+                if nombre not in self.filters or nombre in (*self.OCULTOS, *self.OCULTOS_TEXTO, *self.fijos):
+                    continue
+                que = 'no existe' if any(e.code == 'invalid_choice' for e in errores) else 'no vale'
+                salida.append(self._chip(nombre, f'{", ".join(self.data.getlist(nombre))} ({que})'))
         return salida
+
+    def _chip(self, nombre, texto):
+        resto = self.data.copy()
+        for quitar in (nombre, 'page', *self.fijos):
+            resto.pop(quitar, None)
+        return {'texto': f'{capfirst(self.filters[nombre].label)}: {texto}', 'url': '?' + resto.urlencode()}
 
 
 @functools.cache
