@@ -15,6 +15,16 @@
     if (location.hash) { location.reload(); } else { location.replace(location.href); }
   });
 
+  // Al filtrar, htmx añade la dirección nueva al historial. Si es la que ya se ve («Buscar»: lo escrito filtra al
+  // pararse y otra vez, igual, al salir del campo), la pone en la misma entrada en vez de añadir otra igual: si no,
+  // un «Atrás» más volvía a pedir la misma página
+  document.addEventListener('htmx:beforeHistoryUpdate', function (ev) {
+    var cambio = ev.detail.history;
+    if (cambio && cambio.type === 'push' && cambio.path === location.pathname + location.search + location.hash) {
+      cambio.type = 'replace';
+    }
+  });
+
   // Tema claro / oscuro (se recuerda en este navegador)
   document.addEventListener('click', function (ev) {
     var boton = ev.target.closest('[data-inv-tema]');

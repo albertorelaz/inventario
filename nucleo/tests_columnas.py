@@ -9,9 +9,11 @@
 Todo inventado.
 """
 import io
+import re
 from datetime import date, datetime
 
 from django.contrib.auth import get_user_model
+from django.contrib.staticfiles import finders
 from django.test import Client
 from django.urls import reverse
 
@@ -110,6 +112,25 @@ class EnTodasLasListas(PruebaWeb):
                          (datetime(2020, 1, 1), datetime(2021, 1, 1), datetime(2019, 1, 1)))
         camara = next(f for f in filas if f['Periférico'] == str(d.camara))
         self.assertEqual(camara['Última verificación'], 'Nunca')
+
+    def test_sin_entradas_repetidas_en_el_historial(self):
+        # al marcar una casilla o «Restablecer», la dirección no cambia: el panel no hereda el hx-push-url del
+        # formulario de los filtros (cada casilla era otro «Atrás» a la misma página, que se pedía otra vez)
+        html = self.abre(IPS).content.decode()
+        formulario = re.search(r'<form [^>]*class="inv-lista-filtros"[^>]*>', html).group()
+        panel = re.search(r'<div [^>]*id="inv-columnas"[^>]*>', html).group()
+        self.assertIn('hx-push-url="true"', formulario)
+        self.assertIn('hx-push-url="false"', panel)
+        self.assertIn('id="inv-columnas-restablecer"', html[html.index(panel):html.index('id="inv-form-columnas"')])
+        # y si un filtro deja la dirección que ya se ve («Buscar» al salir del campo, tras filtrar al escribir), htmx
+        # la pone en la misma entrada (inventario.js), no en otra igual
+        with open(finders.find('inventario/inventario.js'), encoding='utf-8') as f:
+            js = f.read()
+        inicio = js.index("document.addEventListener('htmx:beforeHistoryUpdate', function (ev) {")
+        manejador = js[inicio:js.index('\n  });\n', inicio)]
+        self.assertIn("cambio.type === 'push' && cambio.path === location.pathname + location.search + location.hash",
+                      manejador)
+        self.assertIn("cambio.type = 'replace';", manejador)
 
     def test_sin_codigo_en_la_pagina(self):
         r = self.abre(IPS)
