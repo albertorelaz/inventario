@@ -440,3 +440,23 @@ class LaMigracion(TransactionTestCase):
         Lectura = ejecutor.loader.project_state(self.ANTES).apps.get_model('escaner', 'LecturaSNMP')
         self.assertEqual(sorted(Lectura.objects.values_list('direcciones', flat=True)), [[], ['10.0.10.3/24']])
         self.migra()
+
+    def test_una_base_que_ya_la_paso_con_su_nombre_de_sprint_integracion(self):
+        """En sprint-integracion era escaner 0007_direcciones_sin_guardar, detrás de la 0006. Una base que ya la pasó
+        con ese nombre (de desarrollo o de pruebas) tiene sus [] de lecturas buenas sin ninguna: se quedan, y la fila
+        de aquel nombre se va (la de esta la sustituye). De vuelta y otra vez hacia delante, como cualquier otra."""
+        from django.db import connection
+        from django.db.migrations.recorder import MigrationRecorder
+        de_sprint_integracion = MigrationRecorder(connection).migration_qs.filter(
+            app='escaner', name='0007_direcciones_sin_guardar')
+        self.addCleanup(de_sprint_integracion.delete)
+        self.crea()
+        MigrationRecorder(connection).record_applied('escaner', '0007_direcciones_sin_guardar')
+        self.migra()
+        self.assertEqual(dict(LecturaSNMP.objects.values_list('maquina__nombre', 'direcciones')),
+                         {'sw-de-antes': [], 'rt-de-antes': ['10.0.10.3/24']})
+        self.assertFalse(de_sprint_integracion.exists())
+        self.migra(self.ANTES)
+        self.migra()
+        self.assertEqual(dict(LecturaSNMP.objects.values_list('maquina__nombre', 'direcciones')),
+                         {'sw-de-antes': None, 'rt-de-antes': ['10.0.10.3/24']})
