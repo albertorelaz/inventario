@@ -312,10 +312,14 @@ De cada fabricante, lo que no dan las MIBs estándar:
     «Conectada a» cambia en cuanto lo guardas, sin esperar a otra ronda, y desde la siguiente esos puertos ya no dan
     avisos U (los que ya hubiera dado siguen en Avisos del escáner hasta que los revises).
 
-  Antes de la primera ronda de verdad de un VOSS, mira si sale el aviso del MLT: con `manage.py snmp`
-  ([Comprobarlo](#comprobarlo), paso 3) o, ya con su perfil, con `lee_snmp --equipo <su nombre> --simular`
-  ([La lectura periódica](snmp.md#la-lectura-periódica)), que no guarda nada. Si sale y ese MLT va a otro switch, haz
-  una de las dos cosas antes.
+  Lo mejor es hacerlo antes de la primera ronda del VOSS, la que crea sus puertos en Puertos: en cuanto tiene perfil,
+  entra en la siguiente ([La lectura periódica](snmp.md#la-lectura-periódica)), y `lee_snmp --simular` solo lee las
+  máquinas que ya lo tienen. Así que, antes de ponerle el perfil, mira si sale el aviso del MLT con `manage.py snmp`
+  ([Comprobarlo](#comprobarlo), paso 3), que no lo necesita. Si sale y ese MLT va a otro switch, enciende LLDP o crea
+  tú en Puertos, en la máquina del VOSS, cada puerto del MLT con el nombre exacto del aviso y marcado
+  **Es enlace (a mano)**: la lectura busca los puertos por su nombre, usa esos y no les quita la marca. Después, ponle
+  el perfil. Si ya lo tiene, marca los puertos en cuanto la primera ronda los cree y revisa los avisos U que haya dado
+  en ellos.
 - **BOSS (ERS).** El modelo y la versión de la descripción si no los da ENTITY-MIB; los troncales, de RAPID-CITY.
 - **Enterasys.** El modelo y la versión de la descripción (`Enterasys Networks, Inc. B5G124-48P2 Rev 06.81.05.0003`);
   el nº de serie, el de ENTITY-MIB si lo da.
