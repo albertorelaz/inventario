@@ -204,13 +204,18 @@
   // ---------------------------------------------------------------------------------------------- todo el mapa
   // el zoom y el desplazamiento para ver todo el mapa, como «ver todo» (con 30 px alrededor), pero por las esquinas
   // de lo de arriba (las sedes y los recuadros sueltos: dos nodos fijos, Salida.esquinas en mapa.py) y no por sus
-  // etiquetas, cuyo tamaño cambia con el zoom: así, buscar dos veces lo mismo deja el mapa igual. Arriba, sitio para
-  // el nombre de las sedes (de lejos, de un tamaño fijo en la pantalla; si no, el suyo)
+  // etiquetas, cuyo tamaño cambia con el zoom: así, buscar dos veces lo mismo deja el mapa igual. Lo que se dibuja de
+  // lejos, desde el nivel que sea (como ajusta en mapa.js): sin las redes que de lejos no caben (data.niveles sin
+  // la l), aunque se vean en el medio o de cerca con «Ver redes» (si no, de lejos quedaría un hueco encima), ni las
+  // redes sin «Ver redes», ni lo del buscador. Arriba, sitio para el nombre de las sedes (de lejos, de un tamaño fijo
+  // en la pantalla; si no, el suyo)
   var ALREDEDOR = 30, NOMBRE_SEDE = 20;
   function todoElMapa(cy) {
     var c = {x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity}, letra = 0;
     cy.nodes().orphans().forEach(function (n) {
-      if (n.hasClass('oculto') || n.hasClass('sin-redes') || PROPIO.test(n.data('tipo'))) { return; }
+      if (n.hasClass('sin-redes') || (n.data('niveles') || 'l').indexOf('l') < 0 || PROPIO.test(n.data('tipo'))) {
+        return;
+      }
       var a = cy.getElementById(n.id() + '-a'), b = cy.getElementById(n.id() + '-b'), r;
       if (a.nonempty() && b.nonempty()) {
         var p = a.position(), q = b.position();

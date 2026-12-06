@@ -107,8 +107,8 @@ hasta 8000 píxeles de lado (si el navegador no puede con tanto, como el de un t
 La caja **Buscar en el mapa** (debajo de los botones del mapa) busca máquinas por su nombre, una IP, una MAC, su
 modelo, su fabricante, su número de serie o su categoría. Al pulsar **Intro**:
 
-1. El mapa se aleja hasta verse entero (de lejos, si es grande). Siempre igual: buscar otra vez lo mismo deja el mapa
-   como estaba.
+1. El mapa se aleja hasta verse entero (de lejos, si es grande). Siempre igual, desde el nivel en el que se esté:
+   buscar otra vez lo mismo deja el mapa como estaba.
 2. **Todas las que coinciden se ven a la vez**, con un halo amarillo, y lo demás se atenúa: no hay que ir de una en
    una.
 3. Las que en ese nivel no se dibujan **salen aparte**, con su icono, su nombre y su IP, del mismo tamaño en la

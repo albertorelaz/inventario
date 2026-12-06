@@ -37,6 +37,12 @@ def codigo(ruta):
         return f.read()
 
 
+def funcion(js, cabecera):
+    """El cuerpo de una función de primer nivel del script (sangrada dos espacios), desde su cabecera hasta su }."""
+    inicio = js.index(f'  {cabecera} {{\n')
+    return js[inicio:js.index('\n  }\n', inicio) + 4]
+
+
 class ConBuscador(ConMapa):
     """El mapa de ConMapa con MACs (del switch, de una virtual y de la que está en la ubicación oculta), números de
     serie (uno que parece HTML), un cortafuegos de modelo «Nube-Guard 60» y otra sede, sin nada del mapa."""
@@ -334,6 +340,16 @@ class LaPagina(ConBuscador):
         # buscar un hueco mira miles de casillas: cada una, por un número (sin componer un texto con cada una)
         self.assertIn('if (f(i * 1048576 + j) === false) { return false; }', js)
 
+    def test_todo_el_mapa_es_lo_de_lejos_desde_el_nivel_que_sea(self):
+        # lo que se dibuja de lejos (como «ver todo» de lejos: ajusta en mapa.js), sin las redes que de lejos no caben
+        # (data.niveles sin la l) aunque se vean en el medio o de cerca con «Ver redes», que de lejos dejarían un hueco
+        # encima; y no lo oculto en el nivel en el que se busca: buscar desde el medio o desde lejos, lo mismo
+        cuerpo = funcion(codigo('conexiones/mapa-buscar.js'), 'function todoElMapa(cy)')
+        self.assertIn("(n.data('niveles') || 'l').indexOf('l') < 0", cuerpo)
+        self.assertIn("n.hasClass('sin-redes')", cuerpo)
+        self.assertIn("PROPIO.test(n.data('tipo'))", cuerpo)
+        self.assertNotIn("hasClass('oculto')", cuerpo)
+
 
 class LoSacado(SimpleTestCase):
     """Dónde va lo sacado, qué tapa a qué, el tamaño del mapa y la imagen (mapa-buscar.js y mapa.js), con su código:
@@ -458,7 +474,7 @@ class LaGuia(SimpleTestCase):
                       '**no salen en el mapa**',
                       f'las {mapa_buscar.LIMITE_FUERA} primeras', '«fuera de los filtros»', '«sin ubicación»',
                       '«retirada»', '«ubicación retirada»', '«sede retirada»', 'la de su anfitrión', '**Esc**',
-                      'quita la búsqueda', 'Buscar quita la red resaltada'):
+                      'quita la búsqueda', 'Buscar quita la red resaltada', 'desde el nivel en el que se esté'):
             with self.subTest(texto):
                 self.assertIn(texto, guia)
         # la nota cuando no caben todas, como la escribe mapa-buscar.js (con un número de ejemplo)
