@@ -20,8 +20,8 @@ from maquinas.models import CategoriaMaquina, Maquina
 from . import lectura as L
 from . import snmprec
 from .aplica import aplica_lectura
-from .cliente import FuenteFija
-from .tests import mac_indice, mapa
+from .cliente import ErrorSNMP, FuenteFija
+from .tests import GEN_ERR, falla_en, mac_indice, mapa
 from .tests_fabricantes_snmp import FORTIGATE_200F
 
 # las interfaces: (ifIndex, nombre, ifType); 6 = Ethernet, 161 = agregado, 135 = VLAN (l2vlan), 131 = túnel,
@@ -146,6 +146,21 @@ class LaLectura(SimpleTestCase):
         lectura = lee(grabacion(pila=[(10, 2, 1)], mas=raras))
         self.assertEqual({ip: v for ip, v in por_ip(lectura).items() if v[1]}, {'192.0.2.20': (10, 'port2', 20)})
         self.assertEqual(lectura.avisos, [])
+
+    def test_un_error_de_snmp_en_la_pila_no_es_de_todo_el_equipo(self):
+        # ifStackTable solo afina la ARP: si el equipo da un error de SNMP en ella (un genErr, un OID que no avanza),
+        # la ARP va como antes de leerla (sin el puerto de debajo) y con un aviso; el equipo no sale entero en error
+        fuente = falla_en(grabacion(), L.IF_STACK)
+        lectura = lee(fuente)
+        self.assertEqual(por_ip(lectura), {ip: (interfaz, '', None) for ip, (interfaz, _, _) in
+                                           por_ip(lee(grabacion())).items()})
+        self.assertEqual(lectura.avisos, [f'No se ha podido leer ifStackTable ({GEN_ERR}): las entradas ARP de las '
+                                          'VLANs van sin el puerto de debajo.'])
+        self.assertEqual(len(lectura.interfaces), len(INTERFACES))
+        self.assertIn(L.IF_STACK, fuente.pedidos)
+        # la tabla ARP no es de las que solo afinan: su error sigue siendo de todo el equipo
+        with self.assertRaisesMessage(ErrorSNMP, GEN_ERR):
+            lee(falla_en(grabacion(), L.ARP_NUEVA))
 
 
 class EnLosPuertos(TestCase):

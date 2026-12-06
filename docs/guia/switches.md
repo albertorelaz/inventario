@@ -293,10 +293,11 @@ De cada fabricante, lo que no dan las MIBs estándar:
   primero), y la lectura lo dice en un aviso con los puertos del MLT: al final de `manage.py snmp`
   ([Comprobarlo](#comprobarlo), paso 3) y en la línea del switch de la lectura periódica (`docker compose logs
   lecturas`). No es uno de los «Avisos del escáner». El MLT y sus puertos salen de RC-MLT-MIB (rcMltIfIndex y
-  rcMltPortMembers), que solo se lee si hay MACs en un ifIndex que no es un puerto; si el switch no la da o el MLT no
-  dice sus puertos en rcMltPortMembers (los de un MLT con LACP pueden estar solo en rcMltConfiguredMembers, que no se
-  lee), esas MACs van sin puerto. Probado con la tabla de MACs de grabaciones de VOSS de verdad y una tabla de los MLT
-  inventada: no hemos podido probarlo con la de un switch de verdad.
+  rcMltPortMembers), que solo se lee si hay MACs en un ifIndex que no es un puerto; si el switch no la da, da un error
+  de SNMP al leerla (con un aviso; el switch no sale con error) o el MLT no dice sus puertos en rcMltPortMembers (los
+  de un MLT con LACP pueden estar solo en rcMltConfiguredMembers, que no se lee), esas MACs van sin puerto. Probado con
+  la tabla de MACs de grabaciones de VOSS de verdad y una tabla de los MLT inventada: no hemos podido probarlo con la
+  de un switch de verdad.
 - **BOSS (ERS).** El modelo y la versión de la descripción si no los da ENTITY-MIB; los troncales, de RAPID-CITY.
 - **Enterasys.** El modelo y la versión de la descripción (`Enterasys Networks, Inc. B5G124-48P2 Rev 06.81.05.0003`);
   el nº de serie, el de ENTITY-MIB si lo da.

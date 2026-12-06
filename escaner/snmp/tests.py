@@ -20,6 +20,24 @@ def mapa(*puertos, octetos=4):
     return bytes(datos)
 
 
+GEN_ERR = 'el equipo responde con error genErr (posición 1)'
+
+
+def falla_en(fuente, *oids, error=GEN_ERR):
+    """La fuente, con un error de SNMP (el de cliente.Cliente con un genErr) al recorrer esas tablas: lo demás, como
+    siempre. El recorrido queda apuntado en sus pedidos."""
+    walk = fuente.walk
+
+    async def recorre(oid):
+        leido = await walk(oid)
+        if oid in oids:
+            raise ErrorSNMP(error)
+        return leido
+
+    fuente.walk = recorre
+    return fuente
+
+
 def switch_qbridge():
     """Un switch con Q-BRIDGE-MIB: el puerto del bridge n es la interfaz 100+n. 1 y 2 de acceso (VLAN 10 y 20),
     3 troncal (10, 20 y 30), 4 apagado; la interfaz 200 es la VLAN 10 (no es un puerto)."""

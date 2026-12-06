@@ -14,7 +14,7 @@ from . import fabricantes as F
 from . import lectura as L
 from . import ronda, snmprec
 from .cliente import FuenteFija
-from .tests import mac_indice, mapa
+from .tests import GEN_ERR, falla_en, mac_indice, mapa
 
 GRABACIONES = Path(__file__).resolve().parent / 'grabaciones'
 
@@ -441,6 +441,27 @@ class Extreme(SimpleTestCase):
         self.assertNotIn(L.RC_MLT_INDICE, fuente.pedidos)
         self.assertIn(('02:40:00:00:00:04', None, 10), macs(r))
 
+    def test_un_error_de_snmp_en_la_tabla_de_los_mlt_no_es_de_todo_el_equipo(self):
+        # rcMltTable solo afina la tabla de MACs: si el equipo da un error de SNMP (un genErr, un OID que no avanza) en
+        # cualquiera de sus dos columnas, las MACs de los MLT van sin puerto, como sin la tabla, con un aviso; el resto
+        # del equipo se lee (Lector._opcional)
+        aviso = f'No se ha podido leer rcMltTable ({GEN_ERR}): las MACs de los MLT van sin puerto.'
+        for oid in (L.RC_MLT_INDICE, L.RC_MLT_PUERTOS):
+            with self.subTest(oid=oid):
+                fuente = falla_en(self.voss(conectados={192, 196, 200}), oid)
+                r = lee(fuente)
+                self.assertEqual(macs(r), [('02:40:00:00:00:01', '1/3', 10), ('02:40:00:00:00:04', None, 10),
+                                           ('02:40:00:00:00:05', None, 10)])
+                self.assertEqual(r.avisos, [aviso])
+                self.assertIn(oid, fuente.pedidos)
+                # la grabación del VSP 8608: lo demás, como sin el error
+                bien, mal = lee(grabacion('extreme_voss')), lee(falla_en(grabacion('extreme_voss'), oid))
+                self.assertEqual(macs(mal), [('02:40:00:00:00:01', '1/3', 10), ('02:40:00:00:00:02', '1/4', 20),
+                                             ('02:40:00:00:00:03', '1/1', 10), ('02:40:00:00:00:04', None, 10)])
+                self.assertEqual(mal.avisos, [aviso])
+                for parte in ('sistema', 'interfaces', 'vecinos', 'arp', 'direcciones'):
+                    self.assertEqual(getattr(mal, parte), getattr(bien, parte), parte)
+
     def test_boss(self):
         # un ERS 4950 sin ENTITY-MIB: el modelo y la versión, de sysDescr; los troncales, de RAPID-CITY (Q-BRIDGE-MIB
         # solo da la VLAN de cada puerto)
@@ -480,6 +501,21 @@ class Extreme(SimpleTestCase):
 
 
 class Generales(SimpleTestCase):
+    def test_un_error_de_snmp_en_la_pila_no_es_de_todo_el_equipo(self):
+        # el EX4300 y el AOS-CX tienen la ARP en la interfaz de una VLAN (irb.30, vlan99): se mira ifStackTable, que
+        # solo afina la ARP; con un error de SNMP en ella, el equipo se lee igual que sin él, con un aviso
+        # (Lector._opcional)
+        for nombre in ('juniper_ex', 'aruba_cx'):
+            with self.subTest(grabacion=nombre):
+                fuente = falla_en(grabacion(nombre), L.IF_STACK)
+                bien, mal = lee(grabacion(nombre)), lee(fuente)
+                self.assertIn(L.IF_STACK, fuente.pedidos)
+                self.assertEqual(mal.avisos, bien.avisos + [f'No se ha podido leer ifStackTable ({GEN_ERR}): las '
+                                                            'entradas ARP de las VLANs van sin el puerto de debajo.'])
+                self.assertTrue(mal.arp)
+                for parte in ('sistema', 'interfaces', 'macs', 'vecinos', 'arp', 'direcciones'):
+                    self.assertEqual(getattr(mal, parte), getattr(bien, parte), parte)
+
     def test_los_agregados(self):
         for tipo, nombre, es in ((53, 'Po1', True), (53, 'Port-channel12', True), (54, 'Trk1', True),
                                  (161, 'ae0', True), (53, 'Vlan10', False), (53, 'Tunnel1', False),

@@ -27,12 +27,18 @@ VLAN, sin MAC). Lo que no se puede saltar sin cambiar lo que dicen los demás (l
 que no son bytes: un puerto que no estuviera en ella parecería de acceso en otra; si un puerto etiqueta o es troncal)
 hace fallar su parte (bits(), Lector.vlans()). Y si algo que da el equipo hace fallar una parte (las VLANs, la tabla de
 MACs, los vecinos, la tabla ARP...), esa parte sale vacía con un aviso y las demás se leen (Lector._parte).
+
+Un error de SNMP (no responde, rechaza las credenciales, un genErr: cliente.ErrorSNMP) es de todo el equipo, salvo en
+las tablas que solo afinan lo leído (ifStackTable, el puerto de debajo de la ARP de una VLAN; rcMltTable, el de las
+MACs de un MLT): sin ellas, lo leído va como si el equipo no las diera, con un aviso (Lector._opcional).
 """
 import codecs
 import ipaddress
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+
+from .cliente import ErrorSNMP
 
 # ---------------------------------------------------------------------------------------------------- OIDs
 SYS_DESCR, SYS_OBJECT, SYS_UPTIME = '1.3.6.1.2.1.1.1.0', '1.3.6.1.2.1.1.2.0', '1.3.6.1.2.1.1.3.0'
@@ -123,7 +129,8 @@ VELOCIDAD_MAXIMA = 10_000_000       # Mb/s (10 Tb/s): ifHighSpeed de más no es 
 TIEMPO_MAXIMO = 2 ** 32 - 1         # sysUpTime (TimeTicks)
 MEMORIA_MAXIMA = 2 ** 40            # KB (1 PB)
 # lo que hace fallar una parte de la lectura por un valor del equipo que no se esperaba (Lector._parte): no los de la
-# red ni los del cliente (ErrorSNMP, OSError), que siguen siendo un error del equipo entero
+# red ni los del cliente (ErrorSNMP, OSError), que siguen siendo un error del equipo entero (salvo en una tabla que solo
+# afina lo leído: Lector._opcional)
 VALOR_RARO = (TypeError, ValueError, ArithmeticError, AttributeError, KeyError, IndexError)
 
 
@@ -560,6 +567,18 @@ class Lector:
                                f'({e.__class__.__name__}). Sale vacío; lo demás se ha leído.')
             return vacio
 
+    async def _opcional(self, oid, tabla, sin_ella):
+        """El walk de una tabla que solo afina lo leído (ifStackTable, rcMltTable) o, si el equipo da un error de SNMP
+        en ella (un genErr, un OID que no avanza, no responde a esa tabla: ErrorSNMP), None y un aviso con lo que pasa
+        sin ella: lo leído va como si el equipo no la diera, como antes de leerla, y el equipo no sale entero en error
+        (si era un router, tampoco frena la puerta de enlace de sus segmentos). Solo esas: las tablas de las que sale
+        una parte (las interfaces, la tabla de MACs, la ARP...) siguen dando el error de todo el equipo."""
+        try:
+            return await self.f.walk(oid)
+        except ErrorSNMP as e:
+            self.avisos.append(f'No se ha podido leer {tabla} ({e}): {sin_ella}.')
+            return None
+
     # ------------------------------------------------------------------ sistema
     async def sistema(self):
         v = await self.f.get(SYS_DESCR, SYS_OBJECT, SYS_UPTIME, SYS_CONTACT, SYS_NAME, SYS_LOCATION, HR_MEMORIA)
@@ -869,7 +888,8 @@ class Lector:
         interfaz_del_puerto); si no, en el primero de sus puertos conectados (el de ifIndex más bajo; si no hay
         ninguno conectado, el primero de todos), y la lectura lo dice en un aviso. {número de la tabla de MACs:
         ifIndex}, solo de los que van a un MLT; vacío si no es un VOSS o un BOSS, si todas tienen ya su puerto o si el
-        equipo no da rcMltTable (entonces van sin puerto). Solo se recorre si hace falta."""
+        equipo no da rcMltTable (entonces van sin puerto; con un error de SNMP en ella, también, y un aviso:
+        _opcional). Solo se recorre si hace falta."""
         if not (self.empresa in (AVAYA, BOSS) or (self.empresa == EXTREME and not self.es_exos)):
             return {}
         # el ifIndex de cada número que no es un puerto (sin interfaz en dot1dBasePortIfIndex: el propio número)
@@ -882,11 +902,17 @@ class Lector:
                 sueltos[p] = p if indice is None else indice
         if not sueltos:
             return {}
-        indices = {indice_valido(v): k[0] for k, v in (await self.f.walk(RC_MLT_INDICE)).items()
-                   if len(k) == 1 and indice_valido(v)}
+        sin_ella = 'las MACs de los MLT van sin puerto'
+        tabla = await self._opcional(RC_MLT_INDICE, 'rcMltTable', sin_ella)
+        if tabla is None:
+            return {}
+        indices = {indice_valido(v): k[0] for k, v in tabla.items() if len(k) == 1 and indice_valido(v)}
         if not set(sueltos.values()) & set(indices):
             return {}
-        miembros = {k[0]: v for k, v in (await self.f.walk(RC_MLT_PUERTOS)).items() if len(k) == 1}
+        tabla = await self._opcional(RC_MLT_PUERTOS, 'rcMltTable', sin_ella)
+        if tabla is None:
+            return {}
+        miembros = {k[0]: v for k, v in tabla.items() if len(k) == 1}
         cuantas, macs, salida = Counter(numeros), Counter(), {}
         for p, indice in sueltos.items():
             if indice in indices:
@@ -1065,9 +1091,13 @@ class Lector:
         solo y no hay nada más debajo (_puertos_debajo): su nombre en EntradaArp.puerto y, si el nombre de la VLAN la
         dice (vlan20) y el puerto no dice otra cosa (_vlan_sobre), su número en EntradaArp.vlan. Con varios debajo
         (una VLAN sobre dos puertos sueltos), ninguno: no se sabe por cuál. Un recorrido más, solo si alguna entrada es
-        de una interfaz así."""
+        de una interfaz así; si el equipo da un error de SNMP en él, ninguna, con un aviso (_opcional)."""
+        pila = await self._opcional(IF_STACK, 'ifStackTable',
+                                    'las entradas ARP de las VLANs van sin el puerto de debajo')
+        if pila is None:
+            return
         abajo = {}
-        for k, estado in (await self.f.walk(IF_STACK)).items():
+        for k, estado in pila.items():
             if len(k) != 2 or entero(estado) != 1:
                 continue
             arriba, debajo = indice_valido(k[0]), indice_valido(k[1])

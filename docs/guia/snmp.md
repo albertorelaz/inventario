@@ -144,6 +144,15 @@ mapa. Un valor así **nunca tira la lectura del equipo**:
   modo ni de VLANs. El aviso sale en Probar, al final de `manage.py snmp` y en la línea del equipo de
   `manage.py lee_snmp`.
 
+Un error de SNMP (el equipo no responde, rechaza las credenciales o da un error como genErr) sí es de todo el equipo,
+salvo en las dos tablas que solo afinan lo leído: `ifStackTable` (el puerto de debajo de las entradas ARP de una VLAN:
+[La tabla ARP en sus puertos](#lo-que-guarda-de-cada-equipo-de-red)) y `rcMltTable` (el puerto de las MACs de un MLT
+de un VOSS o un BOSS: [Switches](switches.md)). Si el equipo falla solo en una de ellas, lo leído se guarda como si no
+la diera (esas entradas ARP, sin el puerto de debajo; esas MACs, sin puerto), con un aviso en los mismos sitios: «No se
+ha podido leer ifStackTable (el equipo responde con error genErr (posición 1)): las entradas ARP de las VLANs van sin
+el puerto de debajo.». Así, un router que solo falla ahí no sale con error en Lecturas SNMP ni deja sin cambiar la
+puerta de enlace de sus segmentos.
+
 Lo mismo con lo que da la API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)): una velocidad, una
 etiqueta de VLAN o un total que no son números no tiran la lectura.
 
@@ -269,13 +278,14 @@ cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. 
    lo escribe quien lo configura, así que, si el equipo dice las VLANs de ese puerto, tiene que ir en ella, y, si su
    tabla de MACs ve esa MAC en ese puerto, tiene que ser en ella. Un FortiGate no da ninguna de las dos (ni la tabla
    de MACs ni las VLANs de sus puertos): la VLAN es la de su nombre (pon a sus VLANs un nombre con su número,
-   `vlan20`, o ninguno que lo parezca). Esa tabla se lee solo si alguna entrada es de una interfaz así: un recorrido
-   más. Lo que se ve por una interfaz que no es un puerto y no tiene uno solo debajo (un túnel, una VLAN sin la
-   tabla, un switch por software sobre varios puertos, un bridge con un puerto de un lado y del otro algo que no es
-   un puerto, como el lado del cable de un CMTS) no se apunta, y no se crean puertos. Ni las direcciones del propio
-   equipo ni las MACs de multidifusión. La que ya estaba solo cambia cuándo se vio por última vez, sin historial. Es
-   **menos precisa que la tabla de MACs de un switch** (detrás de ese puerto puede haber un switch sin gestión o que
-   no se lee):
+   `vlan20`, o ninguno que lo parezca). Esa tabla se lee solo si alguna entrada es de una interfaz así: un recorrido más
+   (si el equipo da un error de SNMP en ella, esas entradas van sin puerto, con un aviso:
+   [Un valor que no se entiende](#un-valor-que-no-se-entiende)). Lo que se ve por una interfaz que no es un puerto y no
+   tiene uno solo debajo (un túnel, una VLAN sin la tabla, un switch por software sobre varios puertos, un bridge con un
+   puerto de un lado y del otro algo que no es un puerto, como el lado del cable de un CMTS) no se apunta, y no se crean
+   puertos. Ni las direcciones del propio equipo ni las MACs de multidifusión. La que ya estaba solo cambia cuándo se
+   vio por última vez, sin historial. Es **menos precisa que la tabla de MACs de un switch** (detrás de ese puerto puede
+   haber un switch sin gestión o que no se lee):
    - «Conectada a», en la ficha de la máquina, y «MAC vista … en el puerto X de Y», en la de una IP, solo la usan si
      ningún switch ve esa MAC en un puerto suyo (aunque lo del switch sea más antiguo), y lo dicen: «por su tabla
      ARP». Una virtual, antes en el puerto de su anfitrión si un switch lo ve.
