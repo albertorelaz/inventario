@@ -38,7 +38,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from .cliente import ErrorSNMP
+from .cliente import NO_RESPONDE, ErrorSNMP
 
 # ---------------------------------------------------------------------------------------------------- OIDs
 SYS_DESCR, SYS_OBJECT, SYS_UPTIME = '1.3.6.1.2.1.1.1.0', '1.3.6.1.2.1.1.2.0', '1.3.6.1.2.1.1.3.0'
@@ -572,11 +572,14 @@ class Lector:
         en ella (un genErr, un OID que no avanza, no responde a esa tabla: ErrorSNMP), None y un aviso con lo que pasa
         sin ella: lo leído va como si el equipo no la diera, como antes de leerla, y el equipo no sale entero en error
         (si era un router, tampoco frena la puerta de enlace de sus segmentos). Solo esas: las tablas de las que sale
-        una parte (las interfaces, la tabla de MACs, la ARP...) siguen dando el error de todo el equipo."""
+        una parte (las interfaces, la tabla de MACs, la ARP...) siguen dando el error de todo el equipo. Si no ha
+        respondido a tiempo, el aviso no manda a mirar la IP, el puerto, la comunidad o un firewall (el NO_RESPONDE del
+        cliente): ha respondido a todo lo de antes."""
         try:
             return await self.f.walk(oid)
         except ErrorSNMP as e:
-            self.avisos.append(f'No se ha podido leer {tabla} ({e}): {sin_ella}.')
+            que = 'el equipo responde, pero no a tiempo a esa tabla' if str(e) == NO_RESPONDE else e
+            self.avisos.append(f'No se ha podido leer {tabla} ({que}): {sin_ella}.')
             return None
 
     # ------------------------------------------------------------------ sistema

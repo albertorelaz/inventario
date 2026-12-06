@@ -24,8 +24,9 @@ class ErrorSNMP(Exception):
 
 # los errores de pysnmp, en cristiano: por el texto de cada uno, el de sus propios objetos (pysnmp.proto.errind), que
 # es lo que llega (los informes del equipo, como usmStatsDecryptionErrors, también llegan así)
+NO_RESPONDE = 'no responde: ¿la IP, el puerto, la comunidad o un firewall?'
 ERRORES = {
-    str(errind.requestTimedOut): 'no responde: ¿la IP, el puerto, la comunidad o un firewall?',
+    str(errind.requestTimedOut): NO_RESPONDE,
     str(errind.wrongDigest): 'la clave de autenticación no es esa',
     str(errind.unknownUserName): 'el equipo no conoce ese usuario',
     str(errind.unsupportedSecurityLevel): 'el equipo no admite ese nivel de seguridad (autenticación y cifrado)',

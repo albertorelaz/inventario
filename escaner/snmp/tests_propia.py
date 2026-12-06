@@ -375,6 +375,14 @@ class LecturaConPysnmp(SimpleTestCase):
         # y sin el fallo, con el puerto de debajo (el agente da lo mismo que la FuenteFija)
         self.assertEqual(por_ip(self.lee({})), por_ip(lee(grabacion())))
 
+    def test_si_no_responde_a_tiempo_a_ifstacktable(self):
+        # el requestTimedOut de pysnmp solo en esa tabla: lo demás ha respondido, así que el aviso no manda a mirar la
+        # IP, el puerto, la comunidad o un firewall
+        lectura = self.lee({L.IF_STACK: 'calla'})
+        self.assertEqual(lectura.avisos, ['No se ha podido leer ifStackTable (el equipo responde, pero no a tiempo a '
+                                          'esa tabla): las entradas ARP de las VLANs van sin el puerto de debajo.'])
+        self.assertEqual(por_ip(lectura), por_ip(lee(falla_en(grabacion(), L.IF_STACK))))
+
     def test_un_oid_que_no_avanza_en_la_tabla_arp_es_de_todo_el_equipo(self):
         with self.assertRaisesMessage(ErrorSNMP, f'el equipo da un OID que no avanza ({L.ARP_NUEVA})'):
             self.lee({L.ARP_NUEVA: 'no_avanza'})

@@ -20,7 +20,7 @@ from maquinas.models import CategoriaMaquina, Maquina
 from . import lectura as L
 from . import snmprec
 from .aplica import aplica_lectura
-from .cliente import ErrorSNMP, FuenteFija
+from .cliente import NO_RESPONDE, ErrorSNMP, FuenteFija
 from .tests import GEN_ERR, falla_en, mac_indice, mapa
 from .tests_fabricantes_snmp import FORTIGATE_200F
 
@@ -161,6 +161,13 @@ class LaLectura(SimpleTestCase):
         # la tabla ARP no es de las que solo afinan: su error sigue siendo de todo el equipo
         with self.assertRaisesMessage(ErrorSNMP, GEN_ERR):
             lee(falla_en(grabacion(), L.ARP_NUEVA))
+
+    def test_si_no_responde_a_tiempo_a_la_pila(self):
+        # ha respondido a todo lo de antes: el aviso no manda a mirar la IP, el puerto, la comunidad o un firewall (el
+        # cliente.NO_RESPONDE de un equipo que no responde), que están bien
+        lectura = lee(falla_en(grabacion(), L.IF_STACK, error=NO_RESPONDE))
+        self.assertEqual(lectura.avisos, ['No se ha podido leer ifStackTable (el equipo responde, pero no a tiempo a '
+                                          'esa tabla): las entradas ARP de las VLANs van sin el puerto de debajo.'])
 
 
 class EnLosPuertos(TestCase):
