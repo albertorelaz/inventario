@@ -1,7 +1,8 @@
 """
 Prueba la lectura por SNMP de un equipo y enseña lo que se ha leído, sin guardar nada: sistema, puertos con sus
-VLANs y MACs, vecinos (LLDP/CDP), tabla ARP, las direcciones del propio equipo y, con --software, su software
-instalado. Sirve para comprobar un switch antes de dar de alta su perfil.
+VLANs y MACs, vecinos (LLDP/CDP), tabla ARP, las direcciones del propio equipo, si enruta (las direcciones de los que
+enrutan cuentan para la puerta de enlace de los segmentos) y, con --software, su software instalado. Sirve para
+comprobar un switch antes de dar de alta su perfil.
 
     docker compose exec descubrimiento python manage.py snmp 192.0.2.1
     docker compose exec descubrimiento python manage.py snmp 192.0.2.1 --v3 --usuario lector --auth SHA --priv AES
@@ -19,6 +20,14 @@ from django.core.management.base import BaseCommand, CommandError
 
 from escaner.snmp.cliente import AUTH, PRIV, Credenciales, ErrorSNMP, lee_ya
 from escaner.snmp.ronda import una_linea
+
+# si enruta (lectura.Lectura.enruta, de su ipForwarding): solo las direcciones de los que enrutan cuentan para la
+# puerta de enlace de los segmentos (red/snmp.py)
+ENRUTA = {
+    True: 'sí (ipForwarding): sus direcciones cuentan para la puerta de enlace de sus segmentos.',
+    False: 'no (ipForwarding): sus direcciones no cuentan para la puerta de enlace de los segmentos.',
+    None: 'no lo dice (no da ipForwarding): sus direcciones no cuentan para la puerta de enlace de los segmentos.',
+}
 
 
 class Command(BaseCommand):
@@ -100,6 +109,7 @@ class Command(BaseCommand):
                 ip = f'{d.ip}/{d.prefijo}' if d.prefijo is not None else d.ip
                 interfaz = nombres.get(d.interfaz) or (f'interfaz {d.interfaz}' if d.interfaz else '')
                 escribe(una_linea(f'  {ip:<19} {interfaz}'.rstrip()))
+        escribe(f'\nEnruta: {ENRUTA[r.enruta]}')
         if software:
             escribe(f'\nSoftware instalado: {len(r.software)}')
         for aviso in r.avisos:

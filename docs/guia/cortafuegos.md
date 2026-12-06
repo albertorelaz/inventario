@@ -152,7 +152,7 @@ entre consultas SNMP», con el mismo candado: nunca dos a la vez), cada uno con 
   ningún switch ve dice que está «conectada a fw-sede, ethernet1/2 por su tabla ARP», y la de una IP, «en el puerto
   ethernet1/2 de fw-sede». Si un switch leído por SNMP la ve en uno de sus puertos, gana el switch, que es más preciso;
 - al acabar la ronda entera, sus direcciones cuentan para la puerta de enlace y la VLAN de los segmentos (la de una
-  subinterfaz, su etiqueta de VLAN);
+  subinterfaz, su etiqueta de VLAN): un cortafuegos leído por su API siempre cuenta como un equipo que enruta;
 - deja su estado en **Lecturas SNMP** (columna **Cómo**: «API»), en la ficha del perfil («leído hace…» o su error) y
   en la ficha de la máquina del cortafuegos (la tarjeta **Lectura periódica**: «por la API», cuándo y su error).
 

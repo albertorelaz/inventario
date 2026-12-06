@@ -16,7 +16,8 @@ aplicación) acaba con error. Una lectura que guarda cada vez: antes de empezar 
 (pg_try_advisory_lock) y, si otra ya lo tiene (la periódica, o una a mano), lo dice y sale sin error (código 0), sin
 leer nada. Con --simular no guarda nada: no lo toma. Simulando, de cada equipo dice lo que cambiaría en su máquina
 (sistema operativo, modelo, nº de serie y memoria, con lo de antes y lo de después) y lo que se daría de alta en los
-catálogos: para verlo antes de la primera ronda.
+catálogos; y, sin --equipo, la puerta de enlace y la VLAN que cambiarían en cada segmento y qué equipos cuentan para
+ellas (los que enrutan: red/snmp.py): para verlo antes de la primera ronda.
 
 Cada equipo va en una sola línea: un salto de línea u otro carácter de control en lo que dice el equipo (en un aviso,
 en el texto de un error) sale escrito como en Python («\\n», «\\x1b»: ronda.Equipo.texto), y no parte la línea ni
@@ -29,6 +30,9 @@ from django.db import connection
 from escaner.snmp import ronda
 
 YA_EN_MARCHA = 'Ya hay una lectura SNMP en marcha en otro proceso: no se lanza otra.'
+# un equipo suelto no dice si hay otro router en el mismo segmento: las puertas de enlace son de la ronda entera
+SIN_PUERTAS = ('Puertas de enlace: con --equipo no se simulan (son de la ronda entera, con todos los equipos); para '
+               'verlas, sin --equipo.')
 
 
 class Command(BaseCommand):
@@ -81,6 +85,8 @@ class Command(BaseCommand):
         if la_ronda.puertas is not None:
             for linea in la_ronda.puertas.lineas():
                 self.stdout.write(linea)
+        elif simular:
+            self.stdout.write(SIN_PUERTAS)
         if la_ronda.vivas is not None and la_ronda.vivas.texto():
             self.stdout.write(la_ronda.vivas.texto())
             for linea in la_ronda.vivas.lineas():

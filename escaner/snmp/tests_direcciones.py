@@ -161,5 +161,40 @@ class Comando(SimpleTestCase):
         self.assertEqual([s['nombre'] for s in datos['software']],
                          ['editor-de-textos-ejemplo 2.4', 'servidor-web-ejemplo 1.25', 'paquete-sin-tipo 0.9'])
         self.assertEqual(datos['sistema']['memoria_kb'], 16_384_000)
-        self.assertEqual({'sistema', 'interfaces', 'macs', 'vecinos', 'arp', 'direcciones', 'software', 'avisos'},
-                         set(datos))
+        self.assertEqual({'sistema', 'interfaces', 'macs', 'vecinos', 'arp', 'direcciones', 'software', 'avisos',
+                          'enruta'}, set(datos))
+        self.assertIsNone(datos['enruta'])          # no da ipForwarding
+
+    def test_si_enruta(self):
+        for valor, trozo in ((1, 'Enruta: sí (ipForwarding): sus direcciones cuentan para la puerta de enlace'),
+                             (2, 'Enruta: no (ipForwarding): sus direcciones no cuentan'),
+                             (None, 'Enruta: no lo dice (no da ipForwarding): sus direcciones no cuentan')):
+            with self.subTest(valor=valor):
+                texto, _ = self.lanza(lee(router(**({L.IP_FORWARDING: valor} if valor else {}))))
+                self.assertIn(trozo, texto)
+
+
+class Enruta(SimpleTestCase):
+    """Si el equipo enruta, de su ipForwarding (IP-MIB), en la misma consulta que el sistema: 1, sí; 2, no. Sin él, o
+    con otro valor, no se sabe (None): sus direcciones no cuentan para la puerta de enlace de los segmentos."""
+
+    def test_de_su_ipforwarding(self):
+        for valor, enruta in ((1, True), (2, False), (b'1', True), (0, None), (3, None), (b'no', None), (True, None)):
+            with self.subTest(valor=valor):
+                self.assertIs(lee(router(**{L.IP_FORWARDING: valor})).enruta, enruta)
+        self.assertIsNone(lee(router()).enruta)
+
+    def test_va_en_la_consulta_del_sistema(self):
+        """En el mismo GET que el sistema (no es una consulta más); uno que no lo da (como hrMemorySize) no pierde el
+        sistema: lo que no tiene sale sin valor."""
+        fuente, consultas = router(), []
+        get = fuente.get
+
+        async def apunta(*oids):
+            consultas.append(oids)
+            return await get(*oids)
+
+        fuente.get = apunta
+        lectura = lee(fuente)
+        self.assertTrue(any(L.SYS_NAME in oids and L.IP_FORWARDING in oids for oids in consultas))
+        self.assertEqual((lectura.sistema.nombre, lectura.enruta), ('rt-ejemplo', None))

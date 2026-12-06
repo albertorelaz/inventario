@@ -397,9 +397,12 @@ class LaOrden(ConEquipos):
             self.orden({})
 
     def test_un_equipo_suelto_y_simular(self):
+        from .management.commands.lee_snmp import SIN_PUERTAS
         texto, error = self.orden({'srv-ficheros': una_lectura()}, '--equipo', 'SRV-FICHEROS', '--simular')
         self.assertIsNone(error)
         self.assertIn('1 equipo leído, sin errores (simulado: no se ha guardado nada).', texto)
+        # las puertas de enlace son de la ronda entera: con un equipo suelto, se dice cómo verlas
+        self.assertIn(SIN_PUERTAS, texto)
         self.assertFalse(LecturaSNMP.objects.exists())
         _, error = self.orden({}, '--equipo', 'sw-planta1')
         self.assertIn('«sw-planta1» no se lee por SNMP', str(error))
@@ -421,6 +424,9 @@ class LaOrden(ConEquipos):
         self.assertIn('Si se guardara, cambiaría en la máquina: sistema operativo («FortiOS 7.4» → «FortiOS '
                       '7.4.11»). Se daría de alta en los catálogos: el sistema operativo «FortiOS 7.4.11» (con el fin '
                       'de soporte de «FortiOS 7.4», 31/03/2028).', texto)
+        # de la ronda entera, también las puertas de enlace que cambiarían (aquí, ninguna: nadie enruta)
+        self.assertIn('Puertas de enlace (simulado, no se guarda nada): no cambiaría la puerta de enlace ni la VLAN '
+                      'de ningún segmento.', texto)
         self.assertEqual((SistemaOperativo.objects.count(), Maquina.objects.get(pk=self.core.pk).sistema_operativo),
                          (1, rama))
 

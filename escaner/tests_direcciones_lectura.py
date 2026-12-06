@@ -32,11 +32,12 @@ def red(texto, **datos):
     return Segmento.objects.create(red=ipaddress.ip_network(texto), **datos)
 
 
-def lectura(*direcciones):
-    """Un router con una SVI por dirección: direcciones = (ip, prefijo, VLAN)."""
+def lectura(*direcciones, enruta=True):
+    """Un router (enruta, salvo que se diga otra cosa) con una SVI por dirección: direcciones = (ip, prefijo, VLAN)."""
     return L.Lectura(L.Sistema(nombre='rt'),
                      interfaces={vlan: L.Interfaz(vlan, f'Vlan{vlan}', tipo=53) for _, _, vlan in direcciones},
-                     direcciones=[L.DireccionPropia(ip, prefijo, vlan) for ip, prefijo, vlan in direcciones])
+                     direcciones=[L.DireccionPropia(ip, prefijo, vlan) for ip, prefijo, vlan in direcciones],
+                     enruta=enruta)
 
 
 def celda(respuesta, con):
@@ -214,6 +215,25 @@ class LasPaginas(ConsultasFijas):
                                'VLAN 30; se queda como está (sin puerta de enlace, sin VLAN); también por '
                                '«rt-sur-2».</li>', html=True)
         self.assertContains(r, 'Por qué: no se ha podido leer este equipo y puede ser su router')
+
+    def test_si_no_enruta(self):
+        """Si su última lectura buena dice que no enruta, «(no enruta)» tras sus direcciones, en la lista y en la ficha:
+        no cuentan para la puerta de enlace de los segmentos. Si enruta o no se sabe, nada."""
+        nota = ('<span class="text-secondary text-nowrap" title="Su última lectura buena dice que no enruta '
+                '(ipForwarding): sus direcciones no cuentan para la puerta de enlace de los segmentos">(no enruta)'
+                '</span>')
+        for enruta in (False, True, None):
+            LecturaSNMP.objects.filter(pk=self.lec.pk).update(enruta=enruta)
+            for url in (reverse('escaner:lecturas_snmp'), self.rt.get_absolute_url()):
+                with self.subTest(enruta=enruta, url=url):
+                    r = self.abre(url)
+                    if enruta is False:
+                        self.assertContains(r, nota, count=1, html=True)
+                    else:
+                        self.assertNotContains(r, 'no enruta')
+        # sin direcciones, tampoco
+        LecturaSNMP.objects.filter(pk=self.lec.pk).update(enruta=False, direcciones=[])
+        self.assertNotContains(self.abre(reverse('escaner:lecturas_snmp')), 'no enruta')
 
     def test_la_descarga(self):
         url = reverse('escaner:lecturas_snmp_exportar') + '?formato=csv'

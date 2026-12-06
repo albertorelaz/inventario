@@ -30,18 +30,20 @@ y guarda lo leído.
   Equipo.configuracion, con lo que hay que corregir (Equipo.corregir). La orden los da como avisos, y su LecturaSNMP
   los guarda así (configuracion y corregir): «Aviso de configuración» en Lecturas SNMP, en la ficha de la máquina y en
   la del perfil, distinto de los errores.
-- Al acabar una ronda entera (sin un equipo suelto ni --simular), se ponen la puerta de enlace y la VLAN de los
-  segmentos con las direcciones de todos los equipos leídos, también de los que no se ha podido guardar lo leído
+- Al acabar una ronda entera (sin un equipo suelto), se ponen la puerta de enlace y la VLAN de los segmentos con las
+  direcciones de los equipos leídos que enrutan, también de los que no se ha podido guardar lo leído
   (red/snmp.puertas_de_enlace: con un equipo suelto no se sabría si hay otro router en el mismo segmento; por lo mismo,
   un equipo de red que no se ha podido leer deja sin cambiar los segmentos de los que puede ser el router, por sus IPs
-  del inventario y las direcciones de su última lectura buena; lo que no se ha cambiado por cada uno se guarda en su
-  LecturaSNMP, puertas_sin_cambiar, y lo de la ronda anterior se quita), y se borran las LecturaSNMP de las máquinas
-  que ya no se leen: la página «Lecturas SNMP» no enseña estados viejos.
+  del inventario y las direcciones de su última lectura buena, salvo si esa lectura dijo que no enruta; lo que no se
+  ha cambiado por cada uno se guarda en su LecturaSNMP, puertas_sin_cambiar, y lo de la ronda anterior se quita), y se
+  borran las LecturaSNMP de las máquinas que ya no se leen: la página «Lecturas SNMP» no enseña estados viejos.
+  Simulando, solo se dice lo que cambiaría, segmento a segmento (self.puertas, sin guardar nada).
 - Al final de cada ronda (también la de un equipo suelto), el Visto por última vez de las máquinas y su paso entre
   Activa y Apagada (escaner/vivas.al_dia).
 - simular: lee y no guarda nada. De cada equipo leído dice lo que cambiaría en su máquina (sistema operativo, modelo,
   nº de serie y memoria, con lo de antes y lo de después) y lo que se daría de alta en los catálogos
-  (aplica.simula_sistema, en una transacción que se deshace): para verlo antes de la primera ronda.
+  (aplica.simula_sistema, en una transacción que se deshace); de una ronda entera, también la puerta de enlace y la
+  VLAN que cambiarían en cada segmento (red/snmp.puertas_de_enlace sin guardar): para verlo antes de la primera ronda.
 
 La aplicación solo lee los equipos (cliente.py: GET, GETNEXT y GETBULK; api_panos.py: tres órdenes «show»).
 """
@@ -261,7 +263,7 @@ class Ronda:
         self.lector = lector or cliente.lee_equipo
         self.lector_api = lector_api or api_panos.lee_equipo
         self.simular = simular
-        self.puertas = None         # red.snmp.Resultado, tras una ronda entera
+        self.puertas = None         # red.snmp.Resultado, tras una ronda entera (simulando, lo que cambiaría)
         self.vivas = None           # escaner.vivas.Resultado, tras guardar
         self._catalogo = None       # el del software (software.preparado), leído una vez por ronda si hace falta
         self._catalogos = None      # los de fabricantes, modelos y sistemas operativos (aplica.Catalogos), por ronda
@@ -312,8 +314,9 @@ class Ronda:
         datos = {'perfil': equipo.perfil, 'ultima': ahora, 'error': equipo.error, 'segundos': equipo.segundos,
                  'metodo': equipo.metodo, 'configuracion': aviso, 'corregir': equipo.corregir if aviso else ''}
         if not equipo.error:
-            # con un error se quedan las de la última buena: para la puerta de enlace de los segmentos
-            datos.update(ultima_buena=ahora, direcciones=direcciones_propias(equipo.lectura), **equipo.numeros())
+            # con un error se quedan las de la última buena (y si enruta): para la puerta de enlace de los segmentos
+            datos.update(ultima_buena=ahora, direcciones=direcciones_propias(equipo.lectura),
+                         enruta=equipo.lectura.enruta, **equipo.numeros())
         LecturaSNMP.objects.update_or_create(maquina=equipo.maquina, defaults=datos)
 
     def _guarda_sin_cambiar(self, maquinas):
@@ -338,11 +341,23 @@ class Ronda:
         except Exception as e:  # noqa: BLE001  uno que falla no para los demás
             equipo.prevision = f'No se ha podido simular lo que cambiaría ({e.__class__.__name__}: {e}).'
 
+    @staticmethod
+    def _puertas(equipos, ahora, guardar=True):
+        """Las puertas de enlace de los segmentos con lo leído en la ronda entera (red/snmp.puertas_de_enlace; sin
+        guardar, lo que cambiaría): un red.snmp.Resultado."""
+        from red.snmp import puertas_de_enlace
+        # con un equipo de red sin leer no se sabe si es el otro router de un segmento (HSRP o VRRP): esta ronda no
+        # cambian los segmentos de los que puede serlo (los de sus IPs; red/snmp.py). Uno leído que no se ha podido
+        # guardar sí se ha leído: sus direcciones cuentan como las de los demás (si enruta)
+        return puertas_de_enlace(
+            [(e.maquina, e.lectura) for e in equipos if e.lectura is not None], ahora,
+            sin_leer=[e.maquina for e in equipos if e.de_red and e.error and e.lectura is None], guardar=guardar)
+
     # ------------------------------------------------------------------ la ronda
     def ejecuta(self, ahora=None, maquinas=None):
         """Lee y guarda las máquinas (las de que_leer(), si no se dicen). Devuelve [Equipo], por nombre. Con las de
         que_leer() enteras, al acabar pone las puertas de enlace (self.puertas) y borra las LecturaSNMP de las que ya
-        no se leen."""
+        no se leen. Simulando, no guarda nada: con las de que_leer() enteras, self.puertas dice lo que cambiaría."""
         from ..models import LecturaSNMP
         ahora = ahora or timezone.now()
         entera = maquinas is None
@@ -355,17 +370,13 @@ class Ronda:
         if self.simular:
             for equipo in equipos:
                 self._simula(equipo)
+            if entera:
+                self.puertas = self._puertas(equipos, ahora, guardar=False)
             return equipos
         for equipo in equipos:
             self._guarda(equipo, ahora)
         if entera:
-            from red.snmp import puertas_de_enlace
-            # con un equipo de red sin leer no se sabe si es el otro router de un segmento (HSRP o VRRP): esta ronda
-            # no cambian los segmentos de los que puede serlo (los de sus IPs; red/snmp.py). Uno leído que no se ha
-            # podido guardar sí se ha leído: sus direcciones cuentan como las de los demás
-            self.puertas = puertas_de_enlace(
-                [(e.maquina, e.lectura) for e in equipos if e.lectura is not None], ahora,
-                sin_leer=[e.maquina for e in equipos if e.de_red and e.error and e.lectura is None])
+            self.puertas = self._puertas(equipos, ahora)
             self._guarda_sin_cambiar(maquinas)
             LecturaSNMP.objects.exclude(maquina__in=[m.pk for m in maquinas]).delete()
         # con las lecturas buenas ya guardadas: Visto por última vez y Apagada automática de las máquinas

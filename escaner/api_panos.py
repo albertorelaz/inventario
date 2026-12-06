@@ -195,7 +195,9 @@ class Cliente:
         if gestion and gestion not in {d.ip for d in direcciones}:
             # la de gestión es suya (no cuenta en su tabla ARP), pero no es la puerta de enlace de nadie: sin prefijo
             direcciones.append(L.DireccionPropia(gestion))
-        lectura = L.Lectura(sistema, interfaces, direcciones=direcciones)
+        # un cortafuegos enruta: las direcciones con prefijo que da su API son las de sus interfaces de capa 3 (las de
+        # capa 2, virtual-wire o tap no tienen), y cuentan para la puerta de enlace de los segmentos (red/snmp.py)
+        lectura = L.Lectura(sistema, interfaces, direcciones=direcciones, enruta=True)
         if arp:
             lectura.arp, aviso = lee_arp(self.orden('arp'), interfaces)
             if aviso:

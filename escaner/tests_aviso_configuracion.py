@@ -85,17 +85,18 @@ class EnLaRonda(ConEquipos):
 class ConElCodigoDeAntes(ConEquipos):
     """El código de antes con la base de después (actualizar.sh pasa las migraciones con los contenedores de antes en
     marcha; o se vuelve a las imágenes de antes sin la copia) guarda la lectura de un equipo nuevo sin los campos que no
-    conoce: configuracion y corregir (migración 0007) y puertas_sin_cambiar (0008). La base les pone su valor
-    (db_default); sin él, no la deja guardar y la ronda entera se cae en ese equipo, en cada ronda."""
-    NUEVOS = ('configuracion', 'corregir', 'puertas_sin_cambiar')
+    conoce: configuracion y corregir (migración 0007), puertas_sin_cambiar (0008) y enruta (0010). La base les pone su
+    valor (db_default; a enruta, que puede ser nulo, ninguno: no se sabe); sin él, no la deja guardar y la ronda entera
+    se cae en ese equipo, en cada ronda."""
+    NUEVOS = ('configuracion', 'corregir', 'puertas_sin_cambiar', 'enruta')
 
     def test_guarda_una_lectura_sin_los_campos_que_no_conoce(self):
         campos = [f for f in LecturaSNMP._meta.concrete_fields if not f.primary_key and f.name not in self.NUEVOS]
         # como la guarda Model.save() del código de antes: un INSERT con sus campos, sin los nuevos
         LecturaSNMP.objects._insert([LecturaSNMP(maquina=self.core, ultima=self.ahora)], fields=campos)
         lec = LecturaSNMP.objects.get(maquina=self.core)
-        self.assertEqual((lec.configuracion, lec.corregir, lec.puertas_sin_cambiar, lec.estado),
-                         (False, '', [], 'bien'))
+        self.assertEqual((lec.configuracion, lec.corregir, lec.puertas_sin_cambiar, lec.enruta, lec.estado),
+                         (False, '', [], None, 'bien'))
 
 
 class ElCortafuegos(ConCortafuegos):

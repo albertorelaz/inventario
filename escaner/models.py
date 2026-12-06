@@ -175,6 +175,12 @@ class LecturaSNMP(models.Model):
     # nadie); None = aún no se han guardado (las lecturas de antes de guardarlas, y las que aún no han ido bien)
     direcciones = models.JSONField('direcciones propias', null=True, default=None, blank=True,
                                    help_text='Las del equipo en la última lectura buena, con su prefijo.')
+    # si enruta, según su última lectura buena (lectura.Lectura.enruta): solo las direcciones de los que enrutan son
+    # candidatas a puerta de enlace, y uno sin leer que no enruta no es el otro router de ningún segmento (no frena
+    # nada: red/snmp.puertas_de_enlace). None = no lo dice o aún no se ha guardado (las lecturas de antes)
+    enruta = models.BooleanField('enruta', null=True, default=None, blank=True,
+                                 help_text='Si el equipo enruta, en la última lectura buena (ipForwarding de IP-MIB; '
+                                           'por la API de un cortafuegos, sí). Vacío si no lo dice.')
     # lo que la última ronda entera no ha cambiado por este equipo (sin leer, puede ser su router):
     # red/snmp.Resultado.por_maquina, un dict por segmento
     puertas_sin_cambiar = models.JSONField(

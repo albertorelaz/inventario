@@ -8,6 +8,7 @@ import ipaddress
 from datetime import timedelta
 from unittest import mock
 
+from django.core.exceptions import ValidationError
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
@@ -29,10 +30,12 @@ def ip(texto):
     return ipaddress.ip_interface(texto)
 
 
-def lectura(*direcciones, interfaces=()):
-    """direcciones = (ip, prefijo, ifIndex); interfaces = Interfaz."""
+def lectura(*direcciones, interfaces=(), enruta=True):
+    """direcciones = (ip, prefijo, ifIndex); interfaces = Interfaz. Un router: enruta (solo cuentan los que enrutan),
+    salvo que se diga otra cosa."""
     return L.Lectura(L.Sistema(), interfaces={i.indice: i for i in interfaces},
-                     direcciones=[L.DireccionPropia(ip, prefijo, indice) for ip, prefijo, indice in direcciones])
+                     direcciones=[L.DireccionPropia(ip, prefijo, indice) for ip, prefijo, indice in direcciones],
+                     enruta=enruta)
 
 
 class PuertasDeEnlace(TestCase):
@@ -269,6 +272,82 @@ class PuertasDeEnlace(TestCase):
             self.assertIsNone(s.puerta_enlace)
             self.assertIsNone(s.vlan)
 
+    def switch(self):
+        return Maquina.objects.create(nombre='sw-planta1', categoria=CategoriaMaquina.objects.get(nombre='Switch'))
+
+    def test_solo_cuentan_los_que_enrutan(self):
+        """La IP de gestión de un switch que no enruta (ipForwarding 2) no es la puerta de enlace de su segmento, aunque
+        sea la única leída en él, ni otra candidata junto a la del router. Las de uno que no dice si enruta, tampoco:
+        su segmento se queda como esté, y el resultado lo dice."""
+        sw, rt3 = self.switch(), Maquina.objects.create(nombre='rt-sede-3', categoria=self.rt1.categoria)
+        red('10.0.10.0/24')
+        red('10.0.40.0/24', puerta_enlace=ip('10.0.40.254/24'))
+        red('10.0.50.0/24')
+        r = puertas_de_enlace([(self.rt1, lectura(('10.0.10.1', 24, None))),
+                               (sw, lectura(('10.0.10.5', 24, None), ('10.0.50.5', 24, None), enruta=False)),
+                               (rt3, lectura(('10.0.40.1', 24, None), enruta=None))], self.ahora)
+        datos = {str(s.red): s.puerta_enlace and str(s.puerta_enlace) for s in Segmento.objects.all()}
+        self.assertEqual(datos, {'10.0.10.0/24': '10.0.10.1/24', '10.0.40.0/24': '10.0.40.254/24',
+                                 '10.0.50.0/24': None})
+        self.assertEqual((r.varias, r.enrutan, r.no_enrutan, r.sin_saber_si_enrutan), ([], [self.rt1], [sw], [rt3]))
+        self.assertEqual(r.lineas(), [
+            'Puerta de enlace o VLAN leída en 1 segmento.',
+            'No se sabe si enruta «rt-sede-3» (no lo dice por SNMP: ipForwarding de IP-MIB): sus direcciones no '
+            'cuentan para las puertas de enlace.'])
+        # sin ninguno que enrute, nada (y lo mismo se dice)
+        r = puertas_de_enlace([(rt3, lectura(('10.0.40.1', 24, None), enruta=None))], self.ahora)
+        self.assertEqual((r.cambiados, r.sin_saber_si_enrutan), ([], [rt3]))
+        self.assertIn('No se sabe si enruta «rt-sede-3»', r.texto())
+
+    def test_uno_sin_leer_que_no_enrutaba_no_frena(self):
+        """rt-sede-2 no se ha podido leer, pero su última lectura buena dijo que no enruta: no es el router de nadie y
+        no frena nada, aunque tenga una IP en el segmento. Si no lo dijo (o es de antes de guardarlo), frena como
+        los demás."""
+        s10 = red('10.0.10.0/24')
+        DireccionIP.objects.create(direccion=ip('10.0.10.2/24'), maquina=self.rt2)
+        lec = LecturaSNMP.objects.create(maquina=self.rt2, ultima=self.ahora, error='No responde.', enruta=False,
+                                         ultima_buena=self.ahora - timedelta(days=1), direcciones=['10.0.10.2/24'])
+        for enruta, saltados in ((False, []), (None, [(s10, [self.rt2])]), (True, [(s10, [self.rt2])])):
+            with self.subTest(enruta=enruta):
+                LecturaSNMP.objects.filter(pk=lec.pk).update(enruta=enruta)
+                r = puertas_de_enlace([(self.rt1, self.tres_svi())], self.ahora, sin_leer=[self.rt2], guardar=False)
+                self.assertEqual((r.saltados, r.no_enrutan_sin_leer), (saltados, [] if saltados else [self.rt2]))
+                self.assertEqual(len(r.cambiados), 0 if saltados else 1)
+        # y de verdad, sin decir nada de él
+        LecturaSNMP.objects.filter(pk=lec.pk).update(enruta=False)
+        r = puertas_de_enlace([(self.rt1, self.tres_svi())], self.ahora, sin_leer=[self.rt2])
+        self.assertEqual(str(Segmento.objects.get(pk=s10.pk).puerta_enlace), '10.0.10.1/24')
+        self.assertNotIn('rt-sede-2', r.texto())
+
+    def test_simulado_dice_lo_que_cambiaria_sin_tocar_nada(self):
+        """guardar=False (lee_snmp --simular): lo mismo, sin guardar nada ni dejar historial. El resultado dice,
+        segmento a segmento, lo que cambiaría, y al final qué equipos cuentan."""
+        s10 = red('10.0.10.0/24', vlan=99)
+        red('10.0.20.0/24', puerta_enlace=ip('10.0.20.254/24'))
+        red('10.0.30.0/24', puerta_enlace=ip('10.0.30.254/24'), vlan=30)        # ya como lo leído: no sale
+        antes = {s.pk: (s.puerta_enlace, s.vlan) for s in Segmento.objects.all()}
+        r = puertas_de_enlace([(self.rt1, self.tres_svi()),
+                               (self.switch(), lectura(('10.0.10.5', 24, None), enruta=False))],
+                              self.ahora, guardar=False)
+        self.assertEqual({s.pk: (s.puerta_enlace, s.vlan) for s in Segmento.objects.all()}, antes)
+        self.assertEqual(len(eventos(Segmento.objects.get(pk=s10.pk))), 1)       # solo el alta
+        self.assertTrue(r.simulado)
+        self.assertEqual(r.lineas(), [
+            'Puertas de enlace (simulado, no se guarda nada): cambiaría la puerta de enlace o la VLAN de 2 segmentos.',
+            '10.0.10.0/24: pasaría a 10.0.10.1, VLAN 10. Leída en «rt-sede» (antes sin puerta de enlace, VLAN 99).',
+            '10.0.20.0/24: pasaría a 10.0.20.1, VLAN 20. Leída en «rt-sede» (antes 10.0.20.254, sin VLAN).',
+            'Cuentan las direcciones de «rt-sede», que enruta; no cuentan las de 1 equipo que no enruta.'])
+        # lo que no se podría guardar, también (sin tocar la base)
+        with mock.patch.object(Segmento, 'full_clean', side_effect=ValidationError('no vale')):
+            r = puertas_de_enlace([(self.rt1, self.tres_svi())], self.ahora, guardar=False)
+        self.assertEqual(r.cambiados, [])
+        self.assertIn('10.0.10.0/24: no se podría guardar su puerta de enlace (no vale).', r.lineas())
+        # sin nada que cambiar ni nadie que enrute, también lo dice
+        self.assertEqual(puertas_de_enlace([], self.ahora, guardar=False).lineas(), [
+            'Puertas de enlace (simulado, no se guarda nada): no cambiaría la puerta de enlace ni la VLAN de ningún '
+            'segmento.',
+            'Ningún equipo leído con direcciones dice que enruta: no cuenta ninguno.'])
+
 
 @override_settings(INVENTARIO_CLAVE_CIFRADO='clave-del-servidor-para-las-pruebas-1')
 class EnLaRonda(TestCase):
@@ -284,7 +363,7 @@ class EnLaRonda(TestCase):
             cls.perfil.save()
         cls.s = red('10.0.10.0/24')
 
-    def ejecuta(self, **opciones):
+    def ejecuta(self, simular=False, **opciones):
         lec = lectura(('10.0.10.1', 24, 10), interfaces=[L.Interfaz(10, 'Vlan10', tipo=53)])
 
         async def lector(host, credenciales, **partes):
@@ -292,7 +371,7 @@ class EnLaRonda(TestCase):
 
         with mock.patch.object(ronda, 'perfil_de', lambda m: self.perfil), \
                 mock.patch.object(ronda, 'que_leer', lambda: Maquina.objects.filter(pk=self.rt.pk)):
-            la_ronda = ronda.Ronda(lector=lector)
+            la_ronda = ronda.Ronda(lector=lector, simular=simular)
             la_ronda.ejecuta(**opciones)
         self.s.refresh_from_db()
         return la_ronda
@@ -306,6 +385,20 @@ class EnLaRonda(TestCase):
         la_ronda = self.ejecuta()
         self.assertEqual((str(self.s.puerta_enlace), self.s.vlan), ('10.0.10.1/24', 10))
         self.assertEqual(len(la_ronda.puertas.cambiados), 1)
+        self.assertIs(LecturaSNMP.objects.get(maquina=self.rt).enruta, True)
+
+    def test_simulando_dice_lo_que_cambiaria(self):
+        """lee_snmp --simular de la ronda entera: lo que cambiaría, sin guardar nada; de un equipo suelto, nada (como
+        sin simular)."""
+        la_ronda = self.ejecuta(simular=True)
+        self.assertIsNone(self.s.puerta_enlace)
+        self.assertFalse(LecturaSNMP.objects.exists())
+        self.assertEqual(la_ronda.puertas.lineas(), [
+            'Puertas de enlace (simulado, no se guarda nada): cambiaría la puerta de enlace o la VLAN de 1 segmento.',
+            '10.0.10.0/24: pasaría a 10.0.10.1, VLAN 10. Leída en «rt-sede» (antes sin puerta de enlace, sin VLAN).',
+            'Cuentan las direcciones de «rt-sede», que enruta.'])
+        self.assertEqual(len(eventos(self.s)), 1)        # solo el alta
+        self.assertIsNone(self.ejecuta(simular=True, maquinas=[self.rt]).puertas)
 
     def con_dos(self, rt2, leidas):
         """La ronda entera de rt-sede y rt2: leidas = {host: Lectura}; el que no está, no responde."""
@@ -402,6 +495,27 @@ class EnLaRonda(TestCase):
         self.assertEqual(str(self.s.puerta_enlace), '10.0.10.2/24')
         self.assertEqual((la_ronda.puertas.sin_direcciones, la_ronda.puertas.recien_leidos), ([rt2], []))
         self.assertIn('no se sabe ninguna de sus direcciones', la_ronda.puertas.texto())
+
+    def test_un_switch_que_no_enruta(self):
+        """sw-planta1 tiene su IP de gestión en el 10.0.10.0/24 y no enruta: leído, su IP no es otra candidata (se pone
+        la del router, en vez de quedarse sin cambiar por tener dos); la ronda guarda que no enruta y, si en la
+        siguiente no responde, no frena ese segmento."""
+        sw = Maquina.objects.create(nombre='sw-planta1', categoria=CategoriaMaquina.objects.get(nombre='Switch'))
+        Segmento.objects.filter(pk=self.s.pk).update(puerta_enlace=ip('10.0.10.254/24'))
+        leidas = {'rt-sede': lectura(('10.0.10.2', 24, 10), interfaces=[L.Interfaz(10, 'Vlan10', tipo=53)]),
+                  'sw-planta1': lectura(('10.0.10.5', 24, None), enruta=False)}
+        la_ronda = self.con_dos(sw, leidas)
+        self.assertEqual(str(self.s.puerta_enlace), '10.0.10.2/24')
+        self.assertEqual((la_ronda.puertas.varias, la_ronda.puertas.no_enrutan), ([], [sw]))
+        lec = LecturaSNMP.objects.get(maquina=sw)
+        self.assertEqual((lec.enruta, lec.direcciones), (False, ['10.0.10.5/24']))
+        # sin leer, no frena; y el error no cambia lo guardado
+        Segmento.objects.filter(pk=self.s.pk).update(puerta_enlace=ip('10.0.10.254/24'))
+        la_ronda = self.con_dos(sw, {'rt-sede': leidas['rt-sede']})
+        self.assertEqual(str(self.s.puerta_enlace), '10.0.10.2/24')
+        self.assertEqual((la_ronda.puertas.sin_leer, la_ronda.puertas.saltados, la_ronda.puertas.no_enrutan_sin_leer),
+                         ([sw], [], [sw]))
+        self.assertIs(LecturaSNMP.objects.get(maquina=sw).enruta, False)
 
 
 class LaMigracion(TransactionTestCase):

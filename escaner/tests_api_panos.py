@@ -181,6 +181,8 @@ class LoQueSeLee(SimpleTestCase):
         # la de gestión es suya, sin prefijo: no es la puerta de enlace de ningún segmento
         self.assertEqual((lectura.direcciones[-1].ip, lectura.direcciones[-1].prefijo), ('192.0.2.10', None))
         self.assertEqual((lectura.macs, lectura.vecinos, lectura.software), ([], [], []))
+        # un cortafuegos enruta: sus direcciones cuentan para la puerta de enlace de los segmentos (red/snmp.py)
+        self.assertIs(lectura.enruta, True)
 
 
 class Errores(SimpleTestCase):

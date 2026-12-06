@@ -459,8 +459,10 @@ dice de cada equipo lo que cambiaría en su máquina, con lo de antes y lo de de
 máquina: modelo («Cisco Systems Catalyst 2960X» → «Cisco Systems WS-C2960X-48FPD-L»)», o, en un FortiGate que
 estaba con su rama, «sistema operativo («FortiOS 7.4» → «FortiOS 7.4.11»)»), y lo que se daría de alta («Se daría de
 alta en los catálogos: el sistema operativo «FortiOS 7.4.11» (con el fin de soporte de «FortiOS 7.4», 31/03/2028)»),
-sin guardar nada. Al actualizar, `actualizar.sh` vuelve a arrancar `lecturas` y la primera ronda va sola: para mirarlo
-antes, actualiza con `--lecturas-en-pausa` ([Actualizar](instalar.md#actualizar)). Lo leído pisa lo escrito a mano:
+sin guardar nada; sin `--equipo`, también la puerta de enlace y la VLAN que cambiarían en cada segmento ([Puerta de
+enlace y VLAN de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)). Al actualizar, `actualizar.sh` vuelve a
+arrancar `lecturas` y la primera ronda va sola: para mirarlo antes, actualiza con `--lecturas-en-pausa`
+([Actualizar](instalar.md#actualizar)). Lo leído pisa lo escrito a mano:
 si no es lo que quieres, pon en el catálogo, antes, los «Textos que lo identifican» de tus fabricantes y sistemas
 operativos (los nombres que da el número de empresa: «Cisco», «HP», «Juniper»...; una versión exacta que tienes con
 otro nombre: «FortiOS 7.4.11» en «FortiOS 7.4.11 (sede)»), los part numbers de tus modelos (con él, el modelo casa
@@ -496,8 +498,8 @@ arranca `lecturas`), la siguiente lectura pone el resultado de verdad.
   que se apunta como dice [El software instalado de los servidores](#el-software-instalado-de-los-servidores).
 - En todos, pone al día los datos de la propia máquina (ver [Los datos de la máquina](#los-datos-de-la-máquina)).
 - Guarda cada equipo por su lado: si uno falla, se queda con su error y los demás se guardan igual.
-- Al acabar, pone la puerta de enlace y la VLAN de los segmentos con las direcciones de todos los equipos leídos (ver
-  [Puerta de enlace y VLAN de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)), y se olvida el estado de
+- Al acabar, pone la puerta de enlace y la VLAN de los segmentos con las direcciones de los equipos leídos que enrutan
+  (ver [Puerta de enlace y VLAN de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)), y se olvida el estado de
   las máquinas que ya no se leen (sin perfil, excluidas o retiradas).
 - Por último, pone al día el Visto por última vez de las máquinas y las pasa entre Activa y Apagada (ver [Activa y
   Apagada, solas](escaner.md#activa-y-apagada-solas)).
@@ -562,7 +564,7 @@ sudo docker compose exec lecturas python manage.py lee_snmp --simular
 | Opción | Para qué |
 |---|---|
 | `--equipo NOMBRE` | Solo esa máquina. No borra el estado de las demás |
-| `--simular` | Lee y dice lo leído, sin guardar nada: también lo que cambiaría en cada máquina y lo que se daría de alta en los catálogos ([Lo que no está en el catálogo](#lo-que-no-está-en-el-catálogo)) |
+| `--simular` | Lee y dice lo leído, sin guardar nada: también lo que cambiaría en cada máquina y lo que se daría de alta en los catálogos ([Lo que no está en el catálogo](#lo-que-no-está-en-el-catálogo)) y, sin `--equipo`, la puerta de enlace y la VLAN que cambiarían en cada segmento ([Puerta de enlace y VLAN de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)) |
 
 Dice lo leído de cada equipo y sus errores (en la periódica, en el registro de `lecturas`: `sudo docker compose logs
 lecturas`; y en Lecturas SNMP), y acaba con un resumen: «12 equipos leídos, 1 con error y 2 con un aviso de
@@ -604,12 +606,19 @@ configuración, con qué corregir):
 
 ### Puerta de enlace y VLAN de los segmentos
 
-Al acabar cada ronda entera (no con `--equipo` ni con `--simular`: con un equipo suelto no se sabría si hay otro
-router en el mismo segmento), la aplicación mira las direcciones de todos los equipos leídos (también de uno leído
-cuyo resultado no se ha podido guardar: se ha leído, y sus direcciones cuentan). En cada segmento de la tabla global,
-IPv4 y que no agrupa a otros, las candidatas son las direcciones que caen dentro **con su mismo prefijo** (la
-10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo distinto, no):
+Al acabar cada ronda entera (no con `--equipo`: con un equipo suelto no se sabría si hay otro router en el mismo
+segmento; con `--simular`, solo dice lo que cambiaría, abajo), la aplicación mira las direcciones de los equipos
+leídos **que enrutan** (también de uno leído cuyo resultado no se ha podido guardar: se ha leído, y sus direcciones
+cuentan). En cada segmento de la tabla global, IPv4 y que no agrupa a otros, las candidatas son las direcciones que
+caen dentro **con su mismo prefijo** (la 10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo distinto,
+no):
 
+- **Solo cuentan los equipos que enrutan.** Cada equipo lo dice por SNMP (ipForwarding, de IP-MIB: sí o no); un
+  cortafuegos leído por su API enruta siempre. Así, la IP de gestión de un switch que no enruta no pasa a ser la
+  puerta de enlace de su segmento, aunque sea la única leída en él. Si un equipo no lo dice, sus direcciones tampoco
+  cuentan (sus segmentos se quedan como estén) y la orden lo dice al final («No se sabe si enruta «sw-planta1» (no lo
+  dice por SNMP: ipForwarding de IP-MIB)…»). En **Lecturas SNMP** y en la ficha de la máquina, las direcciones de un
+  equipo que no enruta llevan detrás «(no enruta)»; `manage.py snmp` lo dice en la línea «Enruta:».
 - **Una sola IP candidata** (aunque la tengan varios equipos): es su **puerta de enlace** y, si se sabe, su **VLAN**:
   la del nombre de su interfaz (Vlan10, Vl10, Vlanif30, irb.20...) o, si es un puerto de acceso, su VLAN de acceso.
   Son datos [auto]: lo escrito a mano se pisa. Sale en el historial del segmento firmado «SNMP», con el motivo «Leída
@@ -625,7 +634,8 @@ IPv4 y que no agrupa a otros, las candidatas son las direcciones que caen dentro
   los que algo cambiaría, no los que ya están como lo leído. Lo mismo queda en ese equipo, en **Lecturas SNMP** (bajo
   su estado, mientras su última lectura falle) y en la tarjeta **Lectura periódica** de su ficha (cada segmento, con
   lo leído que no se ha puesto y por qué), hasta la siguiente ronda entera en la que ya no frene ninguno: un
-  `--equipo` suelto no lo cambia.
+  `--equipo` suelto no lo cambia. Uno cuya última lectura buena dijo que **no enruta** no es el router de nadie: sin
+  leer, no deja ningún segmento sin cambiar.
 - **Al actualizar**, las lecturas que ya había no tienen guardadas sus direcciones (se guardan desde entonces, en
   cada lectura buena). De un equipo sin leer cuya última lectura buena es de hace **menos de 7 días** y no las
   guardó, no se sabe en qué otros segmentos está: además de los de sus IPs del inventario, esa ronda no se cambia por
@@ -649,6 +659,16 @@ IPv4 y que no agrupa a otros, las candidatas son las direcciones que caen dentro
   registres su IP en su máquina o se lea bien una vez. Registra la IP de los routers nuevos al darlos de alta.
 - Los **segmentos con VRF** no se tocan: la misma red puede estar en varias VRF y el equipo no dice de cuál es cada
   dirección.
+
+**Para verlo antes** (antes de la primera ronda, o de dar un perfil de acceso a más equipos), `lee_snmp --simular`
+sin `--equipo` lee todos y dice, sin guardar nada, la puerta de enlace y la VLAN que cambiarían en cada segmento, con
+lo que tiene ahora («10.0.10.0/24: pasaría a 10.0.10.1, VLAN 10. Leída en «rt-sede» (antes 10.0.10.254, VLAN
+110).»), los que no se cambiarían y por qué, y al final qué equipos cuentan («Cuentan las direcciones de «rt-sede» y
+«fw-sede», que enrutan; no cuentan las de 12 equipos que no enrutan.»). Si un segmento pasaría a una IP que no es su
+puerta de enlace, es de un equipo que enruta y tiene ahí una dirección (un switch de nivel 3 con su IP de gestión en
+ese segmento, cuando la puerta de enlace es otro equipo que no se lee): dale un perfil de acceso también al equipo
+que hace de puerta de enlace (con dos candidatas, el segmento no se cambia) o, hasta entonces, no le des perfil a ese
+switch. Las puertas de enlace de los segmentos son de la ronda entera: con `--equipo`, la orden solo dice cómo verlas.
 
 **Las MACs vistas** que lee el SNMP (de la tabla de MACs o de la tabla ARP) y dejan de verse se borran a los 365 días,
 en la [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria); las escritas a mano o importadas, nunca.

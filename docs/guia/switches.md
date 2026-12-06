@@ -246,7 +246,9 @@ sudo docker compose exec descubrimiento python manage.py snmp 192.0.2.20 --v3 --
 ```
 
 pide las dos claves sin que se vean (no quedan en el historial de la consola). Con `--json`, cada MAC con su puerto
-y su VLAN.
+y su VLAN. La línea «Enruta:» dice si el switch enruta: solo las direcciones de los que enrutan cuentan para la
+[puerta de enlace de los segmentos](snmp.md#puerta-de-enlace-y-vlan-de-los-segmentos). En uno solo de nivel 2 tiene
+que salir «no» (o «no lo dice»); si sale «sí», mira antes lo que cambiaría con `lee_snmp --simular`.
 
 Si salen el sistema y los puertos pero no las VLANs, las MACs o los vecinos, casi siempre es la vista: el usuario no
 puede leer esa rama.
@@ -264,7 +266,7 @@ usuario, si la vista no es el árbol entero (`1`):
 | `1.3.6.1.2.1.17` (BRIDGE-MIB y Q-BRIDGE-MIB) | Las VLANs de cada puerto y la tabla de MACs |
 | `1.3.111.2.802.1.1.4` (IEEE8021-Q-BRIDGE-MIB) | Las VLANs de los AOS-CX que no las dan en Q-BRIDGE-MIB |
 | `1.0.8802.1.1.2` (LLDP-MIB) | Los vecinos |
-| `1.3.6.1.2.1.4` (IP-MIB) | La tabla ARP y las IPs del propio switch |
+| `1.3.6.1.2.1.4` (IP-MIB) | La tabla ARP, las IPs del propio switch y si enruta (ipForwarding) |
 | `1.3.6.1.2.1.25` (HOST-RESOURCES-MIB) | La memoria y, en los Juniper, la versión si no la dice otra |
 | `1.3.6.1.4.1.2636` (Juniper), `1.3.6.1.4.1.11` (HP), `1.3.6.1.4.1.1916` (Extreme), `1.3.6.1.4.1.2272` (VOSS y BOSS) | Lo del fabricante (abajo) |
 
@@ -334,7 +336,9 @@ y la máquina va con ellos aunque tuviera otro puesto a mano. **Antes de la prim
 modelos de tus switches (con él casan aunque el fabricante leído sea otro: «HP» puede ser tu «HP Inc.»); pon en los
 «Textos que lo identifican» de cada fabricante los nombres con los que salen (HP, HPE, Aruba, Hewlett-Packard;
 Juniper; Extreme, Enterasys, Avaya, Nortel), salvo el que ya identifica a otro («HP», si tienes «HP Inc.»), y mira con
-`manage.py lee_snmp --simular` lo que cambiaría en cada máquina y lo que se daría de alta, sin guardar nada. El
+`manage.py lee_snmp --simular` lo que cambiaría en cada máquina y lo que se daría de alta, sin guardar nada; sin
+`--equipo`, también la puerta de enlace de los segmentos que cambiaría: que ninguna pase a la IP de gestión de un
+switch ([Para verlo antes](snmp.md#puerta-de-enlace-y-vlan-de-los-segmentos)). El
 sistema operativo casa también con su nombre delante de la versión: «Junos 18.4R4», «ArubaOS-Switch YA.16.11.0014» o
 «ArubaOS-Switch 16.11.0014», «AOS-CX 10.10.0002», «EXOS 15.6.1.4», «VOSS 6.2.0.2». Si no casa con ninguno del catálogo,
 no se da de alta ninguno (tampoco su rama, «Junos 18.4») y la máquina se queda con el que tiene; para que case uno

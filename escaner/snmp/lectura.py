@@ -14,6 +14,8 @@ Lo que se lee de un equipo de red por SNMP, en datos de Python (sin tocar la bas
   la de una interfaz que no es un puerto (la VLAN de un FortiGate), con el puerto que el equipo dice que tiene debajo
   (IF-MIB, ifStackTable) si es uno solo y no hay nada más, y la VLAN si su nombre la dice y nada la contradice;
 - direcciones: las IPs del propio equipo con su prefijo y su interfaz (IP-MIB), solo IPv4;
+- enruta: si el equipo enruta (IP-MIB, ipForwarding: 1 sí, 2 no; None si no lo dice), con el sistema: solo las
+  direcciones de los que enrutan cuentan para la puerta de enlace de los segmentos (red/snmp.py);
 - software: lo instalado según HOST-RESOURCES-MIB (servidores y algunos equipos), sin el sistema operativo ni los
   controladores; y en el sistema, la memoria (hrMemorySize).
 
@@ -93,6 +95,8 @@ ARP_VIEJA = '1.3.6.1.2.1.4.22.1'                          # ipNetToMediaTable
 # IF-MIB, ifStackStatus: índice = la interfaz de arriba y la de abajo (una VLAN y su puerto); 1 = active
 IF_STACK = '1.3.6.1.2.1.31.1.2.1.3'
 
+IP_FORWARDING = '1.3.6.1.2.1.4.1.0'                       # ipForwarding: 1 = enruta, 2 = no (IP-MIB)
+ENRUTA = {1: True, 2: False}
 IP_ADDR = '1.3.6.1.2.1.4.20.1'                            # ipAddrTable: .1 dirección, .2 ifIndex, .3 máscara
 IP_ADDRESS = '1.3.6.1.2.1.4.34.1'                         # ipAddressTable: .3 ifIndex, .4 tipo, .5 prefijo
 IP_ADDRESS_PREFIJO = '1.3.6.1.2.1.4.32.1.'                # ipAddressPrefixTable (la longitud va al final del OID)
@@ -228,6 +232,8 @@ class Lectura:
     direcciones: list = field(default_factory=list)
     software: list = field(default_factory=list)
     avisos: list = field(default_factory=list)
+    # si el equipo enruta (ipForwarding; por la API de un cortafuegos, sí): None si no lo dice
+    enruta: bool | None = None
 
     def puertos(self):
         return [i for i in self.interfaces.values() if i.es_puerto]
@@ -538,6 +544,7 @@ class Lector:
         self._puerto_a_if = None
         self.empresa = None             # el número de empresa de su sysObjectID (lo pone sistema())
         self.descripcion = ''           # su sysDescr (también)
+        self.enruta = None              # si enruta, de su ipForwarding (también; None si no lo dice)
         self._interfaces = {}           # las leídas (lo pone interfaces())
         self._puertos_por_nombre = None
         self._bordes_de = None          # la tabla de puertos del bridge de la que son los bordes (_bordes())
@@ -545,7 +552,7 @@ class Lector:
     async def lee(self, macs=True, vecinos=True, arp=True, direcciones=True, software=False):
         sistema = await self.sistema()
         interfaces = await self.interfaces()
-        lectura = Lectura(sistema, interfaces)
+        lectura = Lectura(sistema, interfaces, enruta=self.enruta)
         es_cisco = sistema.objeto.startswith('1.3.6.1.4.1.9.')
         if await self._parte('las VLANs de los puertos', self.vlans(interfaces, es_cisco), False) is False:
             for i in interfaces.values():       # ni a medias: sin modo ni VLANs, como un equipo que no las da
@@ -594,7 +601,11 @@ class Lector:
 
     # ------------------------------------------------------------------ sistema
     async def sistema(self):
-        v = await self.f.get(SYS_DESCR, SYS_OBJECT, SYS_UPTIME, SYS_CONTACT, SYS_NAME, SYS_LOCATION, HR_MEMORIA)
+        # ipForwarding va en la misma consulta (como hrMemorySize, que muchos no tienen): lo que no tiene un equipo no
+        # da error, sale sin valor
+        v = await self.f.get(SYS_DESCR, SYS_OBJECT, SYS_UPTIME, SYS_CONTACT, SYS_NAME, SYS_LOCATION, HR_MEMORIA,
+                             IP_FORWARDING)
+        self.enruta = ENRUTA.get(entero(v.get(IP_FORWARDING)))
         s = Sistema(nombre=texto(v.get(SYS_NAME)), descripcion=texto(v.get(SYS_DESCR)), objeto=texto(v.get(SYS_OBJECT)),
                     ubicacion=texto(v.get(SYS_LOCATION)), contacto=texto(v.get(SYS_CONTACT)),
                     activo_desde=entero(v.get(SYS_UPTIME), 0, TIEMPO_MAXIMO) or 0,
