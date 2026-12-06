@@ -148,10 +148,12 @@ Un error de SNMP (el equipo no responde, rechaza las credenciales, da un error c
 de todo el equipo, salvo en las dos tablas que solo afinan lo leído: `ifStackTable` (el puerto de debajo de las entradas
 ARP de una VLAN: [La tabla ARP en sus puertos](#lo-que-guarda-de-cada-equipo-de-red)) y `rcMltTable` (el puerto de las
 MACs de un MLT de un VOSS o un BOSS: [Switches](switches.md)). Si el equipo falla solo en una de ellas, lo leído se
-guarda como si no la diera (esas entradas ARP, sin el puerto de debajo; esas MACs, sin puerto), con un aviso en los
-mismos sitios: «No se ha podido leer ifStackTable (el equipo responde con error genErr (posición 1)): las entradas ARP
-de las VLANs van sin el puerto de debajo.». Así, un router que solo falla ahí no sale con error en Lecturas SNMP ni deja
-sin cambiar la puerta de enlace de sus segmentos.
+guarda como si no la diera (esas entradas ARP, sin el puerto de debajo; esas MACs, sin puerto), con un aviso al final de
+`manage.py snmp` y en la línea del equipo de `manage.py lee_snmp` (`docker compose logs lecturas`): «No se ha podido
+leer ifStackTable (el equipo responde con error genErr (posición 1)): las entradas ARP de las VLANs van sin el puerto de
+debajo.» o, si no ha respondido a tiempo a esa tabla, «… (el equipo responde, pero no a tiempo a esa tabla): …». No sale
+en Probar, que no lee la tabla de MACs ni la ARP, ni en Lecturas SNMP, que da ese equipo como Bien. Así, un router que
+solo falla ahí no sale con error en Lecturas SNMP ni deja sin cambiar la puerta de enlace de sus segmentos.
 
 Lo mismo con lo que da la API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)): una velocidad, una
 etiqueta de VLAN o un total que no son números no tiran la lectura.
