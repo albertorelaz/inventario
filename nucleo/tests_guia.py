@@ -220,7 +220,7 @@ class LoQueCuentaLaGuia(SimpleTestCase):
 
     def test_entrar_con_ldap(self):
         """ldap.md: la cuenta de búsqueda de solo lectura, cada variable que se lee, el aviso de la página de entrar y
-        los textos de Django 5.2 en español para pasar una cuenta local a la red."""
+        los textos de Django en español para pasar una cuenta local a la red."""
         from django.utils import translation
         guia = re.sub(r'\s+', ' ', texto('ldap.md').replace('*', ''))
         self.assertIn('sin permisos de escritura en el directorio', guia)

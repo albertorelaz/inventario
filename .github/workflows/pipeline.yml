@@ -79,7 +79,7 @@ jobs:
     timeout-minutes: 60
     services:
       postgres:
-        image: postgres:17@sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf
+        image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
         env:
           POSTGRES_DB: inventario
           POSTGRES_USER: inventario
@@ -106,7 +106,7 @@ jobs:
       # sin caché de pip: instalar desde PyPI tarda 6-7 s, y la caché solo se guarda cuando el trabajo acaba en verde
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: '3.13'
+          python-version: '3.15'
       - name: Lo que necesitan python-ldap y sus pruebas
         # python-ldap (llega con django-auth-ldap) se compila: sus -dev. slapd y ldap-utils, para las pruebas de LDAP
         # (arrancan su propio slapd en 127.0.0.1; sin él se saltan). El perfil de AppArmor de slapd no le deja usar las
@@ -130,14 +130,14 @@ jobs:
           python manage.py makemigrations --check --dry-run
       - name: pg_dump de la versión del PostgreSQL de las pruebas
         # las pruebas de la copia de antes de sobrescribir (importacion/copia.py) hacen un pg_dump de la base de
-        # pruebas, y el de ubuntu-latest (el 16) no copia una de una versión más nueva: el cliente 17, como el
-        # postgres:17 de arriba, de apt.postgresql.org y delante en el PATH (el pg_dump de siempre elegiría el 16)
+        # pruebas, y el de ubuntu-latest (el 16) no copia una de una versión más nueva: el cliente 19, como el
+        # postgres:19 de arriba, de apt.postgresql.org y delante en el PATH (el pg_dump de siempre elegiría el 16)
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y -q --no-install-recommends postgresql-client-17
-          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+          sudo apt-get install -y -q --no-install-recommends postgresql-client-19
+          echo /usr/lib/postgresql/19/bin >> "$GITHUB_PATH"
       - name: Pruebas
         env:
           # las pruebas de importación dejan aquí las plantillas de Excel, para revisarlas (paso siguiente)
@@ -172,7 +172,7 @@ jobs:
         # resumen de la ejecución, pero no para la publicación. Lo que para son las pruebas (arriba) y el veredicto de
         # los 14 exámenes de seguridad (trabajo «seguridad»)
         continue-on-error: true
-        uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       - name: Aviso de Sonar (no frena)
@@ -410,7 +410,7 @@ jobs:
       huella_proxy: ${{ steps.huellas.outputs.proxy }}
       huella_db: ${{ steps.huellas.outputs.db }}
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: imagenes
           path: ${{ runner.temp }}

@@ -12,7 +12,7 @@ las plantillas de cada lista.
   vigilar (ver el escáner, más abajo). `gnupg` cifra las copias de la base en el propio servidor y `actualizar.sh`
   no empieza sin él; `openssl` hace la clave secreta del `.env` y un certificado de prueba (README). Si no están:
   `apt-get install gnupg openssl` (sin internet, desde la réplica de paquetes interna).
-- **Las imágenes** de la aplicación, del proxy y de la base (la oficial de PostgreSQL 17 con los parches de
+- **Las imágenes** de la aplicación, del proxy y de la base (la oficial de PostgreSQL 19 con los parches de
   Debian). Las tres las construye y las examina el pipeline de GitHub Actions y las sube a ghcr.io (ver
   [Pipeline](../../README.md#pipeline-github-actions)). Sus nombres, con la versión, y su huella van en el `.env`: las
   líneas `INVENTARIO_*` del `imagenes.sha256` de esa versión (`INVENTARIO_IMAGEN`, `INVENTARIO_IMAGEN_ID` y las dos
@@ -189,9 +189,29 @@ Antes, por este orden:
    Guarda también el fichero en `/srv/inventario/imagenes.sha256`.
 
 `actualizar.sh` hace una copia de la base antes de tocar nada, descarga las imágenes nuevas (si no están ya),
-comprueba su huella (si no es la del `.env`, para sin arrancar nada y todo sigue como estaba), pasa las migraciones,
-pone al día los grupos de permisos y arranca. Esa copia se queda en `/root/backups` y no se borra sola (ver
-[Copias de seguridad](copias.md)).
+comprueba su huella (si no es la del `.env`, para sin arrancar nada y todo sigue como estaba), pasa la base a la
+versión de PostgreSQL de su imagen si es otra (abajo), pasa las migraciones, pone al día los grupos de permisos y
+arranca. Esa copia se queda en `/root/backups` y no se borra sola (ver [Copias de seguridad](copias.md)).
+
+### Si cambia la versión de PostgreSQL
+
+Cuando la imagen de la base es de otra versión de PostgreSQL (de la 17 a la 19, por ejemplo), `actualizar.sh` pasa los
+datos a la de la imagen él solo (`cambia_postgres.sh`, en su paso 5):
+
+- Para la web, la cola de las importaciones, la lectura SNMP periódica y el descubrimiento (el proxy sigue) y arranca
+  la base nueva aparte, sin red, al lado de la de antes, que sigue en marcha.
+- Le pasa la de antes (`pg_dump | pg_restore`, en una sola transacción: entera o nada, sin nada en el disco) y
+  comprueba que cada tabla tiene las mismas filas. Con una base como la de ahora, tarda unos segundos.
+- La de antes **no se toca**: se queda en su volumen (el volumen `datos`, el de la 17; desde la 19, su carpeta del
+  volumen `postgres`), para volver atrás. Al acabar, `actualizar.sh` dice cómo borrarla cuando ya no haga falta.
+  Hace falta sitio en el disco para las dos.
+- Si algo falla, quita lo que haya empezado de la base nueva, vuelve a arrancar lo que había parado y no sigue: todo
+  queda como estaba, con la base de antes.
+
+Si la base no tiene contenedor (por ejemplo, después de un `docker compose down`), sus datos no se pueden leer: si no
+son ya de la versión de la imagen, `actualizar.sh` no sigue y dice qué hacer (con la configuración nueva arrancaría una
+base vacía). Lo mismo si el volumen nuevo ya tiene la carpeta de esa versión, de un intento anterior o de antes de
+volver atrás: dice cómo quitar solo esa carpeta.
 
 También arranca `lecturas`, la lectura SNMP periódica, aunque se hubiera parado a mano: su primera ronda va sola la
 siguiente vez que toque («Minutos entre consultas SNMP»; con 60, a la siguiente en punto). Para mirar antes lo que
@@ -213,6 +233,13 @@ de antes (como en el paso 1), las líneas `INVENTARIO_*` de su `imagenes.sha256`
 `actualizar.sh` antes de tocar nada (`/root/backups/inventario_antes_actualizar_<fecha>.dump.gpg`), cargada como dice
 [Restaurar una copia](copias.md#restaurar-una-copia): su `migrate`, ya con el código de antes, no cambia nada. Se
 pierde lo que se haya hecho después de actualizar.
+
+Si la actualización cambió la versión de PostgreSQL, es más sencillo: la base de antes sigue como estaba en su
+volumen. Con los ficheros de `docker/servidor` y las líneas `INVENTARIO_*` de antes, `actualizar.sh` (el de antes)
+arranca la base de antes sobre él, sin cargar ninguna copia. También se pierde lo que se haya hecho después de
+actualizar (está en la base nueva). Para volver a actualizar después, quita antes del volumen `postgres` la carpeta de
+la versión a la que se pasó (la `19/`, por ejemplo), con lo que hubiera de antes de volver atrás (si no,
+`actualizar.sh` no sigue y dice la orden).
 
 No vuelvas solo a las imágenes de antes con la base ya migrada (tampoco con `actualizar.sh`: su `migrate` no deshace
 nada), ni deshagas migraciones con `manage.py migrate <aplicación> <número>`: el código de antes no conoce lo que la

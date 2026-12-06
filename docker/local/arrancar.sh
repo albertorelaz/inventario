@@ -8,7 +8,10 @@ set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 LOCAL=${INVENTARIO_LOCAL:-/root/inventario-local}     # otra carpeta, solo en las pruebas (nucleo/tests_servidor.py)
 mkdir -p "$LOCAL/certs"
-cp "$REPO/docker/servidor/compose.yaml" "$LOCAL/compose.yaml"
+# con los dos scripts que pasan la base a la versión de PostgreSQL de su imagen (paso 3)
+for fichero in compose.yaml comprueba_imagen.sh cambia_postgres.sh; do
+  cp "$REPO/docker/servidor/$fichero" "$LOCAL/$fichero"
+done
 cd "$LOCAL"
 
 echo "== 1. Ajustes del PC"
@@ -66,6 +69,9 @@ docker build -q -t inventario-proxy:local "$REPO/docker/proxy" >/dev/null
 echo "   hechas"
 
 echo "== 3. Base de datos al día"
+# con otra versión de PostgreSQL en la imagen (o los datos en el volumen de antes), se pasan a la nueva y la de antes
+# se queda (docker/servidor/cambia_postgres.sh)
+bash cambia_postgres.sh
 # la cola de las importaciones, parada antes de migrar: no atiende nada con el código de antes y la base de después. Lo
 # que estuviera en marcha queda «Interrumpida», sin nada guardado (una revisión vuelve sola a la cola al arrancar)
 docker compose stop tareas

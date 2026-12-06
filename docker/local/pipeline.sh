@@ -44,8 +44,10 @@ done
 imagen() { sed -n "s/^FROM \(\S*\) AS $1\$/\1/p" "$HERRAMIENTAS"; }
 POSTGRES=$(imagen postgres)
 PYTHON=$(imagen python)
-if [ -z "$POSTGRES" ] || [ -z "$PYTHON" ]; then
-  echo "No encuentro en $HERRAMIENTAS las imágenes de PostgreSQL y de Python" >&2
+# la versión de PostgreSQL (postgres:19@sha256:… → 19): la del pg_dump de las pruebas
+VERSION_PG=$(sed -nE 's/^postgres:([0-9]+)[@:.-].*/\1/p' <<<"$POSTGRES")
+if [ -z "$POSTGRES" ] || [ -z "$PYTHON" ] || [ -z "$VERSION_PG" ]; then
+  echo "No encuentro en $HERRAMIENTAS las imágenes de PostgreSQL (postgres:<versión>) y de Python" >&2
   exit 1
 fi
 
@@ -99,6 +101,7 @@ pruebas() {
     -e INVENTARIO_BD_PUERTO="$puerto" \
     -e INVENTARIO_BD_CLAVE=solo-para-pruebas \
     -e INVENTARIO_GUARDAR_PLANTILLAS=/salida/plantillas \
+    -e VERSION_PG="$VERSION_PG" \
     "$PYTHON" bash -c "$(cat <<'EOF'
 set -euo pipefail
 mkdir -p /trabajo/inventario
@@ -107,11 +110,16 @@ tar -C /repo --exclude=./.git --exclude=__pycache__ --exclude=./informes \
   --exclude=./.coverage --exclude='./.coverage.*' -cf - . | tar -C /trabajo/inventario -xf -
 cd /trabajo/inventario
 # gpg, pg_dump y jq, que la imagen no trae y ubuntu-latest sí: sin gpg se saltan las pruebas de las copias cifradas,
-# y las de la copia de antes de sobrescribir (importacion/copia.py) necesitan los dos. El pg_dump de trixie es el 17,
-# como el postgres:17 de pipeline.yml (no copia una base de una versión más nueva que la suya). jq, para las pruebas
-# que lanzan los pasos de publicar de pipeline.yml (nucleo/tests_servidor.py)
+# y las de la copia de antes de sobrescribir (importacion/copia.py) necesitan los dos. El pg_dump, el de la versión
+# del PostgreSQL de las pruebas (no copia una base de una versión más nueva que la suya): el de trixie es el 17, así
+# que viene de apt.postgresql.org, con su clave (docker/pgdg), como en la imagen. jq, para las pruebas que lanzan los
+# pasos de publicar de pipeline.yml (nucleo/tests_servidor.py)
+. /etc/os-release
+printf 'Types: deb\nURIs: %s\nSuites: %s-pgdg\nComponents: main\nSigned-By: %s\n' \
+  https://apt.postgresql.org/pub/repos/apt "$VERSION_CODENAME" /repo/docker/pgdg/apt.postgresql.org.asc \
+  > /etc/apt/sources.list.d/pgdg.sources
 apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnupg jq \
-  postgresql-client >/dev/null
+  "postgresql-client-$VERSION_PG" >/dev/null
 # python-ldap (llega con django-auth-ldap) se compila: la imagen de Python no trae compilador. slapd y ldap-utils, para
 # las pruebas de LDAP, que arrancan su propio slapd (el del paquete no arranca: el /usr/sbin/policy-rc.d de la imagen
 # sale con 101)

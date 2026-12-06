@@ -1,12 +1,13 @@
 # Los exámenes de seguridad que son programas de Python (docker/seguridad/examenes.sh), con su versión fija. Se
 # instalan aparte de la aplicación, cada grupo en su propio entorno (checkov y guarddog piden versiones distintas de
 # las mismas librerías), con todas las librerías fijadas y su huella: requirements*.txt, que salen de estos .in
-# (Dependabot los pone al día). Para regenerar uno (con Python 3.13, el de la imagen):
-#   pip install pip-tools && pip-compile --generate-hashes --allow-unsafe docker/seguridad/requirements.in
+# (Dependabot los pone al día). Para regenerar uno (con Python 3.15, el de la imagen):
+#   pip install pip-tools && pip-compile --strip-extras --generate-hashes --allow-unsafe \
+#     docker/seguridad/requirements.in
 # bandit: fallos de seguridad típicos en el código Python
 bandit==1.9.4
 # semgrep: reglas de seguridad de Python, Django, OWASP Top 10 y secretos
-semgrep==1.186.0
+semgrep==1.188.0
 # pip-audit: librerías de Python con fallos de seguridad publicados
 pip-audit==2.10.1
 # shellcheck: errores en los scripts de bash

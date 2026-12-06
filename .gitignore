@@ -34,6 +34,8 @@ certs/
 *.gpg
 *.asc
 *.kbx
+# menos la clave pública del repositorio de PostgreSQL, con la que la imagen comprueba el cliente que instala
+!docker/pgdg/apt.postgresql.org.asc
 copias/
 clave-copias/
 *.xlsx

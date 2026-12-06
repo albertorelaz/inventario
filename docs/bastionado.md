@@ -43,7 +43,7 @@ El inventario son siete contenedores ([`compose.yaml`](../docker/servidor/compos
 | `redireccion` | Dos puertos más (8443 y 8444 si no se dicen otros) que solo mandan al 443; solo con el perfil `redireccion` | «frontal» | Como el proxy |
 | `web` | La aplicación (Django con gunicorn) | «frontal» y «datos» | 10001 (sin root), sin ningún permiso, solo lectura |
 | `tareas` | La cola de las importaciones (lo grande, «Sobrescribir» y «Fusionar» el Excel entero) y la limpieza diaria; la misma imagen que la web | «datos» | Como la web |
-| `db` | PostgreSQL 17; sus datos en el volumen `datos` | «datos»; publicada solo en 127.0.0.1:5433 | Con el bastionado: 999 (sin root), sin ningún permiso, solo lectura salvo sus datos |
+| `db` | PostgreSQL 19; sus datos en el volumen `postgres` | «datos»; publicada solo en 127.0.0.1:5433 | Con el bastionado: 999 (sin root), sin ningún permiso, solo lectura salvo sus datos |
 | `descubrimiento` | El escáner y la escucha de ARP | **La del servidor** (`network_mode: host`) | root con un solo permiso, NET_RAW (para ARP y ping); solo lectura. **No tiene la clave de cifrado de las credenciales SNMP** |
 | `lecturas` | La lectura SNMP periódica de los equipos con perfil de acceso (`lee_snmp` cada «Minutos entre consultas SNMP»), también la de los cortafuegos por su API; la misma imagen que la web, con el descubrimiento | «datos» | Como la web. Tiene la clave de cifrado de las credenciales SNMP y de las claves de API (por eso no va en el descubrimiento) |
 
@@ -729,7 +729,7 @@ por ejemplo 9080 y 9443). El bastionado se pensó para una: el cortafuegos lee l
 
 | Datos | Dónde | Cómo se protegen |
 |---|---|---|
-| Inventario de red (segmentos, IPs, MACs, puertos, enlaces, puertos abiertos), máquinas, aplicaciones, licencias, certificados (sin sus claves privadas) | PostgreSQL, en el volumen `datos` | La base solo escucha en la red «datos» y en 127.0.0.1; solo la ven la web, tareas, lecturas y el descubrimiento. Control de acceso por grupos en la aplicación; historial de cada cambio con quién lo hizo |
+| Inventario de red (segmentos, IPs, MACs, puertos, enlaces, puertos abiertos), máquinas, aplicaciones, licencias, certificados (sin sus claves privadas) | PostgreSQL, en el volumen `postgres` | La base solo escucha en la red «datos» y en 127.0.0.1; solo la ven la web, tareas, lecturas y el descubrimiento. Control de acceso por grupos en la aplicación; historial de cada cambio con quién lo hizo |
 | Personas: nombre, login, correo, teléfono, cargo, departamento, qué tienen asignado (datos personales) | PostgreSQL | Lo mismo; solo lo que hace falta para el inventario (minimización). Entran en el registro de actividades de tratamiento de la organización |
 | Cuentas de la aplicación | PostgreSQL | Contraseñas con Argon2, 10 caracteres o más; sesiones de 12 horas, cookies solo por HTTPS; 10 intentos por minuto |
 | Credenciales SNMP y claves de API de los perfiles de acceso | PostgreSQL, cifradas | Cifradas con `INVENTARIO_CLAVE_CIFRADO` (que no va en las copias; solo la tienen la web, tareas y lecturas, no el descubrimiento); solo se escriben, no se enseñan nunca; de solo lectura en los equipos (la de API, de una cuenta del cortafuegos con solo las peticiones operativas de la API XML; la contraseña de esa cuenta no se guarda) |
@@ -862,6 +862,9 @@ Y además:
   la web y el escáner siguen bien.
 - `actualizar.sh` después del bastionado, sin internet: las imágenes salen «Skipped» (`pull_policy: never`), y hace la
   copia, las migraciones y el arranque.
+- Más tarde, **el paso a PostgreSQL 19** (de la 17, con `cambia_postgres.sh`) con la base bastionada (999, solo
+  lectura, sin permisos, con su IP fija en «datos») y el Docker Compose de Debian (2.26): la base nueva arranca sin red
+  al lado de la de antes (con la misma IP fija chocarían) y los datos llegan enteros.
 - **SSH**: con clave entra; con contraseña y como root, no; el reenvío (`ssh -W`) se rechaza; sale el aviso.
 - **La recogida de copias**: el servidor de copias se lleva solo las cifradas (no un `.dump` en claro que había al
   lado), no puede lanzar ninguna orden ni subir nada, y con la misma clave desde otra IP no entra.

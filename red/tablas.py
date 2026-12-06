@@ -26,7 +26,7 @@ class SegmentoTabla(TablaBase):
 
     def render_ocupacion(self, record):
         if record.es_contenedor:
-            return format_html('<span class="text-secondary small">Contenedor</span>')
+            return format_html('<span class="text-secondary small">{}</span>', 'Contenedor')
         r = self.resumenes[record.pk]
         barras = format_html_join(
             '', '<div class="progress-bar" style="width:{}%;background:{}" title="{}: {}"></div>',

@@ -29,7 +29,7 @@
 
 ## Lo que necesita el PC
 
-Python 3.13 y un PostgreSQL local (los pasos, en «Desarrollar» del README). python-ldap (llega con django-auth-ldap,
+Python 3.15 y un PostgreSQL local (los pasos, en «Desarrollar» del README). python-ldap (llega con django-auth-ldap,
 para entrar con las cuentas de la red) no publica ruedas para Linux y se compila al instalarla: en Debian o Ubuntu,
 `sudo apt-get install libldap-dev libsasl2-dev` antes del `pip install`. Las pruebas de LDAP arrancan su propio slapd
 en 127.0.0.1 con datos inventados: necesitan `sudo apt-get install slapd ldap-utils`, y sin ellos se saltan.

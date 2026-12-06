@@ -11,6 +11,7 @@ from django.db.models.functions import Lower
 from django.db.models.query import ModelIterable
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
+from django.utils.safestring import SafeString
 from django.utils.text import capfirst
 
 from escaner.snmp.cliente import AUTH, PRIV
@@ -255,7 +256,7 @@ class PerfilAcceso(Base):
     # ------------------------------------------------------------------ la ficha (nucleo/ficha.valor_html)
     def _html_secreto(self, secreto):
         if secreto in self.ilegibles():
-            return format_html('<span class="text-danger">No se puede leer: hay que volver a escribirla</span>')
+            return format_html('<span class="text-danger">{}</span>', 'No se puede leer: hay que volver a escribirla')
         cuando = getattr(self, escrita(secreto))
         el = f' el {timezone.localtime(cuando):%d/%m/%Y %H:%M}' if cuando else ''
         return format_html('Guardada{} <span class="text-secondary">· solo se escribe: no se enseña</span>', el)
@@ -273,8 +274,8 @@ class PerfilAcceso(Base):
         return self._html_secreto('clave_api')
 
     def html_huella_tls(self):
-        return format_html_join(format_html('<br>'), '<code class="text-break">{}</code>',
-                                ((h,) for h in self.huellas))
+        # una por línea
+        return format_html_join(SafeString('<br>'), '<code class="text-break">{}</code>', ((h,) for h in self.huellas))
 
 
 # ---------------------------------------------------------------------------------------------- equipos descubiertos

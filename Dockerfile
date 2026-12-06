@@ -8,7 +8,7 @@
 
 # --- Tabler, sus iconos, htmx y Cytoscape.js (el mapa de la red): las mismas versiones y huellas que ../vendor para
 # desarrollar fuera de Docker (README)
-FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS vendor
+FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS vendor
 # con pipefail: si curl o printf fallan, la comprobación de las huellas (sha256sum, al final de una tubería) también
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
@@ -17,22 +17,22 @@ WORKDIR /vendor
 RUN set -eux; \
     cdn=https://cdn.jsdelivr.net/npm; \
     mkdir -p tabler tabler-icons/fonts htmx cytoscape; \
-    curl -fsSL -o tabler/tabler.min.css "$cdn/@tabler/core@1.4.0/dist/css/tabler.min.css"; \
-    curl -fsSL -o tabler/tabler.min.js "$cdn/@tabler/core@1.4.0/dist/js/tabler.min.js"; \
-    curl -fsSL -o tabler-icons/tabler-icons.min.css "$cdn/@tabler/icons-webfont@3.34.0/dist/tabler-icons.min.css"; \
+    curl -fsSL -o tabler/tabler.min.css "$cdn/@tabler/core@1.8.1/dist/css/tabler.min.css"; \
+    curl -fsSL -o tabler/tabler.min.js "$cdn/@tabler/core@1.8.1/dist/js/tabler.min.js"; \
+    curl -fsSL -o tabler-icons/tabler-icons.min.css "$cdn/@tabler/icons-webfont@3.55.0/dist/tabler-icons.min.css"; \
     for ext in woff2 woff ttf; do \
-      curl -fsSL -o "tabler-icons/fonts/tabler-icons.$ext" "$cdn/@tabler/icons-webfont@3.34.0/dist/fonts/tabler-icons.$ext"; \
+      curl -fsSL -o "tabler-icons/fonts/tabler-icons.$ext" "$cdn/@tabler/icons-webfont@3.55.0/dist/fonts/tabler-icons.$ext"; \
     done; \
-    curl -fsSL -o htmx/htmx.min.js "$cdn/htmx.org@2.0.4/dist/htmx.min.js"; \
+    curl -fsSL -o htmx/htmx.min.js "$cdn/htmx.org@2.0.11/dist/htmx.min.js"; \
     curl -fsSL -o cytoscape/cytoscape.min.js "$cdn/cytoscape@3.35.0/dist/cytoscape.min.js"; \
     printf '%s\n' \
-      '7ef750bd10546a695d0b12767ad8048bd8f3ec5de7daefb1067f9d0daa3d1c9a  tabler/tabler.min.css' \
-      'b60c76160e97624574dbb8cf10abe6aee9a6493b60096fdfc15dd1dd2bd99eb9  tabler/tabler.min.js' \
-      '7933818535697dced6aef2b819192ffe6c0d68adb1999a8c6bb50ce893a98307  tabler-icons/tabler-icons.min.css' \
-      '23ef229d040d5397850cf984c80206b536e343439c9a8405df79a7bdf05c6632  tabler-icons/fonts/tabler-icons.woff2' \
-      '9cf8d3a6a772ded41af78594bddbfa755bee50802d4b184779af964e2085d26a  tabler-icons/fonts/tabler-icons.woff' \
-      '08c31d847ad9d37effe9603f2f5a11edca9ca5314e672ca9d6c6eeb9ffe6f1eb  tabler-icons/fonts/tabler-icons.ttf' \
-      'e209dda5c8235479f3166defc7750e1dbcd5a5c1808b7792fc2e6733768fb447  htmx/htmx.min.js' \
+      '0234dbdc09581f1f2622ea770eee04dce4afdb3cf2ea228429081998e1cb9aee  tabler/tabler.min.css' \
+      '8fd15a187ffa605a700bb9549725f5de4411ab0c5b6500c48526a2ad7bc10cb6  tabler/tabler.min.js' \
+      'c82580efcce178cc780a9e97d18076f619bbfa5d55c4858b399a28808bf01df4  tabler-icons/tabler-icons.min.css' \
+      'fe9845f8b0daf5055945dae754764c0f81abf4361470f9742b9a387596a592fe  tabler-icons/fonts/tabler-icons.woff2' \
+      'caa2edb0119c6a121cbdd51545b2b500ce7f0d2e3a9ce6d867927e69e04fba34  tabler-icons/fonts/tabler-icons.woff' \
+      '12a15a4e4eb567c55b8be0699b89b388725d6345c0e9e1b0aaf70d4e6b22e445  tabler-icons/fonts/tabler-icons.ttf' \
+      'd6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717  htmx/htmx.min.js' \
       '71fa9ebec21a7ca2c40cff6aacc30d1f6464e363662ad4b2c197e1adc770cd94  cytoscape/cytoscape.min.js' \
       | sha256sum -c -
 
@@ -40,7 +40,7 @@ RUN set -eux; \
 # se compila aquí. Su código fuente se descarga comprobando la huella de requirements.txt (su entrada, la única que se
 # copia a ldap.txt) y la rueda se hace con él; resto.txt es requirements.txt sin esa entrada, lo que la imagen final
 # instala comprobando las huellas. La imagen final solo lleva la rueda y las librerías de LDAP
-FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS ldap
+FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS ldap
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libldap-dev libsasl2-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /ldap
@@ -51,7 +51,7 @@ RUN python -c "import re; t = open('requirements.txt').read(); e = re.search(r'(
     && cp resto.txt /ruedas/
 
 # --- la aplicación
-FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
+FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -62,16 +62,24 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # herramientas del descubrimiento: arp-scan (barrido ARP), fping (ping) e iproute2 (interfaz y ruta del servidor). El
 # SNMP lo lee pysnmp: sin el paquete snmp de Debian, que traería las herramientas de net-snmp (y Perl y sus fallos),
 # también la que escribe en los equipos (solo lectura hacia los demás equipos, escaner/tests_seguridad.py). gnupg y
-# postgresql-client: la copia cifrada que hace la web antes de sobrescribir el inventario con un Excel
-# (importacion/copia.py, pg_dump | gpg); el pg_dump de trixie es el 17, el mismo PostgreSQL que el de compose.yaml
-# (no copia una base de una versión más nueva que la suya). libldap2 y libsasl2-2: lo que python-ldap necesita al
-# funcionar (sin compilador ni -dev: la rueda viene de la etapa ldap). Antes, las actualizaciones de seguridad de
-# Debian: la imagen de Python tarda unos días en rehacerse cuando sale un arreglo (zlib en noviembre de 2026) y Trivy
-# pararía el pipeline. PARCHES (el día, lo pone el pipeline) hace que esta capa se rehaga cada día aunque la caché de la
-# construcción la tenga: así entran los arreglos de Debian aunque no cambie nada más
+# postgresql-client-19: la copia cifrada que hace la web antes de sobrescribir el inventario con un Excel
+# (importacion/copia.py, pg_dump | gpg). Su pg_dump tiene que ser el del PostgreSQL de compose.yaml, el 19 (no copia
+# una base de una versión más nueva que la suya), y el de Debian trixie es el 17: viene del repositorio de PostgreSQL
+# (apt.postgresql.org), firmado con su clave, que va en docker/pgdg (nucleo/tests_servidor.py comprueba su huella).
+# libldap2 y libsasl2-2: lo que python-ldap necesita al funcionar (sin compilador ni -dev: la rueda viene de la etapa
+# ldap). Antes, las actualizaciones de seguridad de Debian: la imagen de Python tarda unos días en rehacerse cuando
+# sale un arreglo (zlib en noviembre de 2026) y Trivy pararía el pipeline. PARCHES (el día, lo pone el pipeline) hace
+# que esta capa se rehaga cada día aunque la caché de la construcción la tenga: así entran los arreglos de Debian
+# aunque no cambie nada más
+COPY docker/pgdg/apt.postgresql.org.asc /etc/apt/keyrings/apt.postgresql.org.asc
 ARG PARCHES=
-RUN apt-get update && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends arp-scan fping gnupg iproute2 libldap2 libsasl2-2 postgresql-client tzdata \
+RUN . /etc/os-release \
+    && printf 'Types: deb\nURIs: %s\nSuites: %s-pgdg\nComponents: main\nSigned-By: %s\n' \
+        https://apt.postgresql.org/pub/repos/apt "$VERSION_CODENAME" /etc/apt/keyrings/apt.postgresql.org.asc \
+        > /etc/apt/sources.list.d/pgdg.sources \
+    && apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends arp-scan fping gnupg iproute2 libldap2 libsasl2-2 \
+        postgresql-client-19 tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin inventario
 WORKDIR /app

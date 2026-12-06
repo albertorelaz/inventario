@@ -4,6 +4,8 @@
 .dockerignore
 Dockerfile
 docker/
+# menos la clave del repositorio de PostgreSQL (apt.postgresql.org), con la que la imagen instala el pg_dump 19
+!docker/pgdg/apt.postgresql.org.asc
 **/__pycache__
 **/*.pyc
 estaticos/

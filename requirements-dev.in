@@ -4,7 +4,7 @@
 # versiones de la aplicación que requirements.txt (-c)
 -c requirements.txt
 -r requirements.in
-coverage>=7.17.0,<8
+coverage>=7.18.0,<8
 # para manage.py test --parallel (el pipeline y docker/local/pipeline.sh): sin él, una prueba que falla en otro proceso
 # no se puede contar (su traceback no se puede pasar al proceso principal) y para toda la batería
-tblib>=3.1,<4
+tblib>=3.2.2,<4

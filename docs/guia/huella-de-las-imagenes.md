@@ -1,7 +1,7 @@
 # La huella de las imágenes
 
 El servidor arranca tres imágenes, las tres construidas por el pipeline de GitHub Actions: la de la aplicación, la
-del proxy y la de la base (`…/db`: la oficial de PostgreSQL 17 con los parches de Debian). Antes de publicarlas en
+del proxy y la de la base (`…/db`: la oficial de PostgreSQL 19 con los parches de Debian). Antes de publicarlas en
 ghcr.io, el pipeline pasa las pruebas y los exámenes de seguridad (Trivy en cada imagen, entre ellos), y publica las
 mismas que ha examinado. Con su **huella** (un SHA-256) se comprueba que lo que arranca el servidor es exactamente
 eso, byte a byte: ni otra imagen con el mismo nombre ni una cambiada por el camino. `actualizar.sh` no arranca una
@@ -91,7 +91,7 @@ Con ellas, `sudo bash /srv/inventario/actualizar.sh`:
 
 Un `.env` sin huella sigue funcionando: `actualizar.sh` avisa de que no puede comprobar las que no la
 tienen y sigue sin comprobarlas (a menos que ponga `INVENTARIO_HUELLA_OBLIGATORIA=si`). Sin las líneas de la base, la
-base es la oficial, `postgres:17`, sin comprobar.
+base es la oficial, `postgres:19`, sin comprobar.
 
 ## Comprobarla desde un puesto con internet
 

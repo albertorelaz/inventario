@@ -60,7 +60,7 @@ class Dependencias(SimpleTestCase):
         entrada = (RAIZ / 'requirements.in').read_text(encoding='utf-8')
         # sin techo, cualquier versión futura cabría
         self.assertIn('argon2-cffi>=25.1.0,<26', entrada)
-        self.assertIn('cryptography>=46.0.0,<51', entrada)
+        self.assertIn('cryptography>=51.0.1,<52', entrada)
 
     def test_imagenes_base_por_su_huella(self):
         for fichero in ('Dockerfile', 'docker/proxy/Dockerfile', 'docker/db/Dockerfile', 'docker/seguridad/Dockerfile'):
@@ -158,9 +158,14 @@ class Despliegue(SimpleTestCase):
         for linea in ('security_opt: ["no-new-privileges:true"]', 'cap_drop: [ALL]',
                       'cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]', 'pids_limit: 512',
                       'command: ["postgres", "-c", "log_connections=on", "-c", "log_disconnections=on"]',
-                      'image: ${INVENTARIO_BD_IMAGEN:-postgres:17}'):
+                      'image: ${INVENTARIO_BD_IMAGEN:-postgres:19}'):
             with self.subTest(linea):
                 self.assertIn(linea, db)
+        # los datos, en el volumen «postgres» montado donde los guardan las imágenes desde la 18 (en <versión>/docker)
+        self.assertIn('- postgres:/var/lib/postgresql', db)
+        self.assertRegex(self.compose, r'(?m)^volumes:\n  postgres:\n')
+        # y nada en el sitio de antes (/var/lib/postgresql/data): ahí, los datos se quedarían en un volumen anónimo
+        self.assertNotIn('/var/lib/postgresql/data', re.sub(r'(?m)#.*$', '', self.compose))
 
     def test_topes_de_procesos_y_de_tmp(self):
         for servicio in ('web', 'descubrimiento', 'proxy', 'redireccion'):

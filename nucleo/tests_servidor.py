@@ -105,7 +105,7 @@ class Proxy(SimpleTestCase):
     def test_nginx_sale_de_nginx_org_y_de_la_rama_de_la_base(self):
         dockerfile = (PROXY / 'Dockerfile').read_text(encoding='utf-8')
         self.assertRegex(dockerfile, r'(?m)^FROM nginxinc/nginx-unprivileged:\d+\.\d+-alpine-slim@sha256:[0-9a-f]{64}$')
-        self.assertIn('@nginx https://nginx.org/packages/alpine/v', dockerfile)
+        self.assertIn('@nginx https://nginx.org/packages/mainline/alpine/v', dockerfile)
         self.assertIn('apk upgrade --no-cache', dockerfile)
         self.assertIn('apk add --no-cache --upgrade "nginx@nginx~${NGINX_VERSION%.*}"', dockerfile)
         self.assertEqual(len(re.findall(r'(?m)^RUN ', dockerfile)), 1)
@@ -169,8 +169,8 @@ class Compose(SimpleTestCase):
                     self.assertFalse([linea for linea in self.servicios[servicio] if linea.startswith('image:')])
         # la base: la de INVENTARIO_BD_IMAGEN o, sin ella, la que también da por buena comprueba_imagen.sh
         self.assertEqual([linea for linea in self.servicios['db'] if linea.startswith('image:')],
-                         ['image: ${INVENTARIO_BD_IMAGEN:-postgres:17}'])
-        self.assertIn('\nBASE_DE_COMPOSE=postgres:17 ', comprueba)
+                         ['image: ${INVENTARIO_BD_IMAGEN:-postgres:19}'])
+        self.assertIn('\nBASE_DE_COMPOSE=postgres:19 ', comprueba)
 
     def test_el_puerto_de_la_base_se_puede_cambiar(self):
         """Una segunda instalación en el mismo servidor no puede publicar la base en el mismo puerto."""
@@ -452,19 +452,48 @@ class ComposeLdap(SimpleTestCase):
 class Imagen(SimpleTestCase):
     def test_la_web_lleva_pg_dump_y_gpg(self):
         """La copia de antes de sobrescribir (importacion/copia.py) se hace en el contenedor web: pg_dump de la versión
-        del PostgreSQL de compose.yaml (el cliente de trixie es el 17) y gpg, en la imagen final."""
+        del PostgreSQL de compose.yaml y gpg, en la imagen final. El cliente de trixie es el 17: el 19 viene de
+        apt.postgresql.org, con su clave (la de docker/pgdg, que .dockerignore deja pasar)."""
         dockerfile = (RAIZ / 'Dockerfile').read_text(encoding='utf-8')
         final = dockerfile.rsplit('\nFROM ', 1)[1]
         self.assertRegex(final.splitlines()[0], r'^python:[\d.]+-slim-trixie(@sha256:[0-9a-f]{64})?$')
-        paquetes = re.search(r'apt-get install -y --no-install-recommends ([^\\&\n]+)', final).group(1).split()
-        for paquete in ('gnupg', 'postgresql-client'):
+        paquetes = apt_get_install(final)[0]
+        version = re.search(r'(?m)^    image: \$\{INVENTARIO_BD_IMAGEN:-postgres:(\d+)\}$',
+                            COMPOSE.read_text(encoding='utf-8')).group(1)
+        self.assertEqual(version, '19')
+        for paquete in ('gnupg', f'postgresql-client-{version}'):
             self.assertIn(paquete, paquetes)
-        self.assertRegex(COMPOSE.read_text(encoding='utf-8'), r'(?m)^    image: \$\{INVENTARIO_BD_IMAGEN:-postgres:17\}$')
+        self.assertIn('\nCOPY docker/pgdg/apt.postgresql.org.asc /etc/apt/keyrings/apt.postgresql.org.asc\n', final)
+        for trozo in ('https://apt.postgresql.org/pub/repos/apt "$VERSION_CODENAME"', 'Suites: %s-pgdg',
+                      'Signed-By: %s', '> /etc/apt/sources.list.d/pgdg.sources'):
+            self.assertIn(trozo, final)
+        # la base de la versión de la imagen de la base y la de las pruebas
+        for fichero in (DOCKER / 'db' / 'Dockerfile', DOCKER / 'seguridad' / 'Dockerfile'):
+            with self.subTest(fichero.parent.name):
+                self.assertRegex(fichero.read_text(encoding='utf-8'),
+                                 rf'(?m)^FROM postgres:{version}@sha256:[0-9a-f]{{64}}( AS postgres)?$')
+        self.assertIn('\n!docker/pgdg/apt.postgresql.org.asc\n', (RAIZ / '.dockerignore').read_text(encoding='utf-8'))
         # la carpeta de las copias es del usuario de la imagen
         uid = re.search(r'useradd --system --uid (\d+) ', final).group(1)
         for script in (SERVIDOR / 'actualizar.sh', DOCKER / 'local' / 'arrancar.sh'):
             with self.subTest(script.name):
                 self.assertIn(f'\nchown {uid} copias\nchmod 700 copias\n', script.read_text(encoding='utf-8'))
+
+    @unittest.skipUnless(shutil.which('gpg'), 'sin gpg')
+    def test_la_clave_de_apt_postgresql_org(self):
+        """La clave con la que se comprueba lo que viene de apt.postgresql.org (el pg_dump 19 de la imagen y el de las
+        pruebas en el PC) es la del repositorio de PostgreSQL: la huella que publica postgresql.org. Y solo la
+        pública."""
+        clave = DOCKER / 'pgdg' / 'apt.postgresql.org.asc'
+        with tempfile.TemporaryDirectory() as llavero:
+            r = subprocess.run(['gpg', '--homedir', llavero, '--batch', '--show-keys', '--with-colons', str(clave)],
+                               capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(re.findall(r'(?m)^fpr:+([0-9A-F]{40}):', r.stdout)[0],
+                         'B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8')
+        texto = clave.read_text(encoding='ascii')
+        self.assertTrue(texto.startswith('-----BEGIN PGP PUBLIC KEY BLOCK-----\n'))
+        self.assertNotIn('PRIVATE', texto)
 
 
 def apt_get_install(texto):
@@ -536,8 +565,8 @@ class ImagenLdap(SimpleTestCase):
         for paquete in sum(ordenes, []):
             with self.subTest(paquete):
                 self.assertNotRegex(paquete, r'^(gcc|g\+\+|cpp|make|build-essential)$|-dev$')
-        # libldap2 y libsasl2-2, en el apt-get de gnupg y postgresql-client (el que lee Imagen), en orden alfabético
-        for paquete in ('gnupg', 'libldap2', 'libsasl2-2', 'postgresql-client'):
+        # libldap2 y libsasl2-2, en el apt-get de gnupg y postgresql-client-19 (el que lee Imagen), en orden alfabético
+        for paquete in ('gnupg', 'libldap2', 'libsasl2-2', 'postgresql-client-19'):
             self.assertIn(paquete, ordenes[0])
         self.assertEqual(ordenes[0], sorted(ordenes[0]))
         # python-ldap, solo de la rueda de la etapa ldap, que no se queda en la imagen; lo demás, con su huella
@@ -605,8 +634,12 @@ class Scripts(SimpleTestCase):
         # ubuntu-latest trae gpg y la imagen de Python no: sin él se saltan las pruebas de las copias cifradas
         self.assertIn('--no-install-recommends gnupg', sh)
         # y la copia de antes de sobrescribir (importacion/copia.py) necesita un pg_dump de la versión del PostgreSQL
-        # de las pruebas: en el PC, el de trixie (el 17); en GitHub, el de esa versión, delante en el PATH
-        self.assertIn('gnupg jq \\\n  postgresql-client >/dev/null', sh)
+        # de las pruebas: en el PC, el de apt.postgresql.org con la clave de docker/pgdg (el de trixie es el 17); en
+        # GitHub, el de esa versión, delante en el PATH
+        self.assertIn('gnupg jq \\\n  "postgresql-client-$VERSION_PG" >/dev/null', sh)
+        self.assertIn("VERSION_PG=$(sed -nE 's/^postgres:([0-9]+)[@:.-].*/\\1/p' <<<\"$POSTGRES\")", sh)
+        self.assertIn('-e VERSION_PG="$VERSION_PG"', sh)
+        self.assertIn('/repo/docker/pgdg/apt.postgresql.org.asc', sh)
         # jq, para los pasos de publicar de pipeline.yml que se lanzan en las pruebas (Pipeline): ubuntu-latest lo
         # trae y la imagen de Python no
         self.assertIn('jq -r', yml)
@@ -614,7 +647,6 @@ class Scripts(SimpleTestCase):
         postgres = re.search(r'(?m)^FROM (postgres:\S+) AS postgres$', herramientas).group(1)
         self.assertIn(f'        image: {postgres}\n', yml)
         version = re.match(r'postgres:(\d+)@sha256:', postgres).group(1)
-        self.assertEqual(version, '17', 'el pg_dump de trixie (pipeline.sh) es el 17')
         self.assertIn(f'--no-install-recommends postgresql-client-{version}\n', yml)
         self.assertIn(f'echo /usr/lib/postgresql/{version}/bin >> "$GITHUB_PATH"', yml)
         variables = re.findall(r'(?m)^ +((?:INVENTARIO|POSTGRES)_\w+): (.+)$', yml)
@@ -666,14 +698,17 @@ class Scripts(SimpleTestCase):
         # el día 1 de cada mes, aunque no haya commits: solo los exámenes de las imágenes publicadas (Disparadores)
         self.assertIn("  schedule:\n    - cron: '17 3 1 * *'", yml)
 
-# docker, chgrp y systemctl (en el PATH) y clave_copias.sh, copia_bd.sh y comprueba_imagen.sh (junto a actualizar.sh)
-# de mentira: apuntan desde dónde y con qué se les llama, y hacen lo justo. La llamada que sea FALLA, falla
+# docker, chgrp y systemctl (en el PATH) y clave_copias.sh, copia_bd.sh, comprueba_imagen.sh y cambia_postgres.sh
+# (junto a actualizar.sh) de mentira: apuntan desde dónde y con qué se les llama, y hacen lo justo. La llamada que sea
+# FALLA, falla
 FALSO = r"""#!/bin/sh
 printf '%s | %s %s\n' "$(pwd)" "$(basename "$0")" "$*" >> "$REGISTRO"
 [ "$(basename "$0") $*" != "$FALLA" ] || exit 1
 case "$(basename "$0") $*" in
   "docker compose config --services") printf '%s\n' $ACTIVOS ;;
-  "docker compose ps --status running db") [ -z "$EN_MARCHA" ] || echo "inventario-prueba-db-1  postgres:17  Up  db" ;;
+  "docker compose config") echo "name: inventario-prueba" ;;
+  "docker compose ps --status running db") [ -z "$EN_MARCHA" ] || echo "inventario-prueba-db-1  postgres:19  Up  db" ;;
+  "docker run --rm --entrypoint postgres "*" --version") echo "postgres (PostgreSQL) 19.0 (Debian 19.0-1.pgdg13+1)" ;;
   "systemctl is-active --quiet inventario-copia.timer") [ -n "$TIMER_ACTIVO" ] ;;
   "docker image inspect --format {{.Id}} "*) [ -z "$ID_ANTES" ] || echo "$ID_ANTES" ;;
   "comprueba_imagen.sh --imagen db") echo "$IMAGEN_DB" ;;
@@ -692,7 +727,7 @@ class Actualizar(SimpleTestCase):
     """actualizar.sh copiado a una carpeta que no es /srv/inventario, lanzado desde otra."""
     ENV = ('INVENTARIO_IMAGEN=ghcr.io/ejemplo/inventario:latest\n# las de verdad, en el servidor\n'
            'INVENTARIO_HOSTS=192.0.2.20,inventario.example.org\nCOMPOSE_PROFILES=\n')
-    BD, APP, PROXY = 'postgres:17', 'ghcr.io/ejemplo/inventario:v1', 'ghcr.io/ejemplo/inventario/proxy:v1'
+    BD, APP, PROXY = 'postgres:19', 'ghcr.io/ejemplo/inventario:v1', 'ghcr.io/ejemplo/inventario/proxy:v1'
     # las imágenes: la de la base, la aplicación y el proxy, descargadas y comprobadas con su huella
     IMAGENES = [*(llamada for servicio, imagen in (('db', BD), ('web', APP), ('proxy', PROXY)) for llamada in (
                     f'comprueba_imagen.sh --ya-esta {servicio}', f'comprueba_imagen.sh --imagen {servicio}',
@@ -710,7 +745,7 @@ class Actualizar(SimpleTestCase):
         (self.carpeta / 'bin').mkdir()
         for falso in (self.carpeta / 'bin' / 'docker', self.carpeta / 'bin' / 'chgrp', self.carpeta / 'bin' / 'chown',
                       self.carpeta / 'bin' / 'systemctl', self.aqui / 'clave_copias.sh', self.aqui / 'copia_bd.sh',
-                      self.aqui / 'comprueba_imagen.sh'):
+                      self.aqui / 'comprueba_imagen.sh', self.aqui / 'cambia_postgres.sh'):
             falso.write_text(FALSO)
             falso.chmod(0o755)
         self.env, self.copias, self.registro = self.aqui / '.env', self.carpeta / 'copias', self.carpeta / 'registro'
@@ -826,7 +861,7 @@ class Actualizar(SimpleTestCase):
         self.assertEqual(sorted(con_perfil), ['descubrimiento', 'lecturas', 'redireccion'])
         self.assertEqual(llamadas, [
             'clave_copias.sh', 'docker compose ps --status running db', copia[0], 'chgrp 101 certs certs/inventario.key',
-            'chown 10001 copias', *self.IMAGENES, 'docker compose stop tareas lecturas',
+            'chown 10001 copias', *self.IMAGENES, 'cambia_postgres.sh', 'docker compose stop tareas lecturas',
             'docker compose up -d --wait db',
             'docker compose run --rm --no-deps web python manage.py migrate --noinput',
             'docker compose run --rm --no-deps web python manage.py prepara_grupos',
@@ -930,6 +965,16 @@ class Actualizar(SimpleTestCase):
                     self.assertIn(f'sudo bash {self.aqui}/bastionado/aplica_bastionado.sh\n'
                                   '   --solo compose,cortafuegos', r.stdout)
 
+    def test_si_no_puede_pasar_la_base_a_su_version_no_sigue(self):
+        """cambia_postgres.sh, si no puede, deja la base de antes y lo demás como estaba y sale con 1: ni migraciones ni
+        arranque con la configuración nueva."""
+        self.con_clave()
+        r = self.lanza(FALLA='cambia_postgres.sh ')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        llamadas = self.llamadas()
+        self.assertEqual(llamadas[-1], 'cambia_postgres.sh')
+        self.assertEqual(llamadas[-2], 'comprueba_imagen.sh --para-arrancar')
+
     def test_sin_env_no_hace_nada(self):
         r = self.lanza()
         self.assertEqual(r.returncode, 1)
@@ -941,7 +986,7 @@ class Actualizar(SimpleTestCase):
         """Un actualizar.sh nuevo copiado solo (sin el comprueba_imagen.sh de su versión, por ejemplo): para antes de
         tocar nada y dice qué copiar."""
         self.escribe_env(self.ENV)
-        for falta in ('comprueba_imagen.sh', 'compose.yaml', 'clave_copias.sh', 'copia_bd.sh'):
+        for falta in ('comprueba_imagen.sh', 'compose.yaml', 'clave_copias.sh', 'copia_bd.sh', 'cambia_postgres.sh'):
             with self.subTest(falta):
                 guardado = (self.aqui / falta).read_bytes()
                 (self.aqui / falta).unlink()
@@ -966,7 +1011,7 @@ class Actualizar(SimpleTestCase):
         hasta = llamadas.index('docker compose up -d --wait db')
         self.assertEqual(llamadas[desde:hasta], ['comprueba_imagen.sh --ya-esta db', 'comprueba_imagen.sh --ya-esta web',
                                                  'comprueba_imagen.sh --ya-esta proxy',
-                                                 'comprueba_imagen.sh --para-arrancar',
+                                                 'comprueba_imagen.sh --para-arrancar', 'cambia_postgres.sh',
                                                  'docker compose stop tareas lecturas'])
         self.assertEqual(r.stdout.count('ya está la imagen de su huella'), 3)
 
@@ -1015,12 +1060,12 @@ class Actualizar(SimpleTestCase):
         antes = 'sha256:' + 'a' * 64
         r = self.lanza(FALLA='docker compose pull db', ID_ANTES=antes)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('AVISO: no se ha podido descargar la imagen de la base (postgres:17): se queda la que ya está',
+        self.assertIn(f'AVISO: no se ha podido descargar la imagen de la base ({self.BD}): se queda la que ya está',
                       r.stdout)
         self.assertIn('comprueba_imagen.sh --para-arrancar', self.llamadas())
         r = self.lanza(FALLA='docker compose pull db', ID_ANTES='')
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn('No se ha podido descargar postgres:17. Sin internet, cárgala con docker load', r.stdout)
+        self.assertIn(f'No se ha podido descargar {self.BD}. Sin internet, cárgala con docker load', r.stdout)
         for servicio, imagen in (('web', self.APP), ('proxy', self.PROXY)):
             with self.subTest(servicio):
                 r = self.lanza(FALLA=f'docker compose pull {servicio}', ID_ANTES=antes)
@@ -1098,6 +1143,332 @@ class Arrancar(SimpleTestCase):
         self.assertEqual(self.env.read_text(), con_clave)
 
 
+# docker de mentira para cambia_postgres.sh: los contenedores, los volúmenes y lo que contestan, en el JSON de $ESTADO,
+# que cambia como cambiaría Docker (docker compose run crea el volumen y la carpeta de la versión de la imagen, stop
+# para, volume rm lo quita...); apunta cada llamada en $REGISTRO. La llamada que sea «falla» en el estado, falla
+DOCKER_DE_LA_BASE = r'''#!{python}
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ['REGISTRO'], 'a', encoding='utf-8') as f:
+    f.write(' '.join(args) + '\n')
+RUTA = os.environ['ESTADO']
+e = json.load(open(RUTA, encoding='utf-8'))
+ANTES = json.dumps(e, sort_keys=True)
+
+
+def sale(codigo=0, texto=None):
+    # solo si ha cambiado, y de una vez: en pg_dump | pg_restore van dos a la vez
+    if json.dumps(e, sort_keys=True) != ANTES:
+        json.dump(e, open(f'{RUTA}.{os.getpid()}', 'w', encoding='utf-8'))
+        os.replace(f'{RUTA}.{os.getpid()}', RUTA)
+    if texto:
+        print(texto)
+    sys.exit(codigo)
+
+
+if ' '.join(args) == e.get('falla'):
+    sale(1)
+if args[:4] == ['run', '--rm', '--entrypoint', 'postgres']:
+    sale(0, f"postgres (PostgreSQL) {e['nueva']}.0 (Debian {e['nueva']}.0-1.pgdg13+1)")
+if args[:2] == ['compose', 'config']:
+    sale(0, f"name: {e['proyecto']}\nservices:\n  db:\n    image: postgres")
+if args[0] == 'ps':
+    # solo el contenedor del servicio db de esta instalación (no uno de docker compose run)
+    if not {f"label=com.docker.compose.project={e['proyecto']}", 'label=com.docker.compose.service=db',
+            'label=com.docker.compose.oneoff=False'} <= set(args):
+        sale(0, '')
+    sale(0, e['antes'] if args[1] == '-aq' or e['antes_en_marcha'] else '')
+if args[:2] == ['compose', 'ps'] and '--services' in args:
+    sale(0, '\n'.join(e['servicios']))
+if args[:2] == ['compose', 'stop']:
+    e['servicios'] = [s for s in e['servicios'] if s not in args[2:]]
+    sale()
+if args[:2] == ['compose', 'start']:
+    e['servicios'] += [s for s in args[2:] if s not in e['servicios']]
+    sale()
+if args[:2] == ['compose', 'run']:
+    e['compose_file'] = os.environ.get('COMPOSE_FILE', '')
+    e['ultimo_fichero'] = open(e['compose_file'].split(':')[-1], encoding='utf-8').read()
+    e['copia'] = args[args.index('--name') + 1]
+    e['copia_en_marcha'] = True
+    e['volumen_existe'] = True
+    e['carpetas'].append(str(e['nueva']))
+    sale()
+if args[0] == 'start':
+    e['antes_en_marcha'] = True
+    sale()
+if args[0] == 'inspect':
+    formato, quien = args[2], args[3]
+    if 'com.docker.compose.project' in formato:
+        sale(0, e['proyecto'])
+    if '.State.Running' in formato:
+        sale(0, 'true' if e.get('copia_en_marcha') else 'false')
+    if '"/var/lib/postgresql/data"' in formato:
+        sale(0, e['datos'] if quien == e['antes'] else '')
+    if '"/var/lib/postgresql"' in formato:
+        sale(0, e['volumen'] if quien == e.get('copia') or not e['datos'] else '')
+if args[:2] == ['volume', 'ls']:
+    if f"label=com.docker.compose.project={e['proyecto']}" not in args:
+        sale(0, '')
+    if 'label=com.docker.compose.volume=datos' in args:
+        sale(0, e['datos'])
+    sale(0, e['volumen'] if e['volumen_existe'] else '')
+if args[:2] == ['volume', 'rm']:
+    e['volumen_existe'], e['carpetas'] = False, []
+    sale()
+if args[:2] == ['run', '--rm'] and '--entrypoint' in args:
+    programa, ruta = args[args.index('--entrypoint') + 1], args[-1]
+    volumen, carpeta = args[args.index('-v') + 1].split(':')[0], (ruta.split('/') + [''])[2]
+    if programa == 'ls' and ruta == '/v':
+        sale(0, '\n'.join(e['carpetas']))
+    if programa == 'ls':
+        sale(0 if carpeta in e['carpetas'] else 2)
+    if programa == 'stat':
+        # cuándo se usó por última vez (su pg_control): la del volumen de antes o la de una carpeta del nuevo
+        usada = e.get('usada', {}).get('datos' if volumen == e['datos'] else carpeta)
+        sale(1) if usada is None else sale(0, str(usada))
+    if programa == 'rm':
+        e['carpetas'].remove(carpeta)
+        sale()
+if args[0] == 'exec':
+    quien, programa = args[2:4] if args[1] == '-i' else args[1:3]
+    nueva = quien == e.get('copia')
+    if programa == 'pg_isready':
+        sale(0 if e['copia_en_marcha' if nueva else 'antes_en_marcha'] else 2)
+    if programa == 'pg_dump':
+        sale(0, 'VOLCADO DE PRUEBA')
+    if programa == 'pg_restore':
+        e['restaurado'] = sys.stdin.read()
+        sale(1 if e.get('restore_falla') else 0)
+    consulta = args[-1]
+    if consulta == 'show server_version_num':
+        sale(0, str(e['vieja'] * 10000 + 5))
+    if 'query_to_xml' in consulta:
+        sale(0, e.get('cuenta_nueva', e['cuenta']) if nueva else e['cuenta'])
+    if 'count(*) from pg_class' in consulta:
+        sale(0, str(e.get('tablas_nueva', 0)))
+if args[0] == 'stop':
+    e['copia_en_marcha'] = False
+    sale()
+if args[0] == 'rm':
+    e['copia_en_marcha'] = False
+    e['copia_quitada'] = True
+    sale()
+if args[0] == 'logs':
+    sale(0, 'registro de la base nueva')
+print('docker de mentira: no sé qué hacer con', args, file=sys.stderr)
+sale(3)
+'''
+
+
+@unittest.skipUnless(shutil.which('bash'), 'sin bash')
+class CambiaPostgres(SimpleTestCase):
+    """cambia_postgres.sh, copiado a una carpeta de instalación con un comprueba_imagen.sh de mentira (la imagen de la
+    base, la del .env) y un docker de mentira que lleva el estado de los contenedores y los volúmenes."""
+    IMAGEN = 'ghcr.io/ejemplo/inventario/db:v2'
+    TODOS = ['db', 'web', 'tareas', 'lecturas', 'descubrimiento', 'proxy']
+
+    def setUp(self):
+        self.carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.carpeta, ignore_errors=True)
+        self.aqui = self.carpeta / 'inventario-prueba'
+        self.aqui.mkdir()
+        shutil.copy(SERVIDOR / 'cambia_postgres.sh', self.aqui)
+        (self.aqui / 'comprueba_imagen.sh').write_text(f'[ "$*" = "--imagen db" ] && echo {self.IMAGEN}\n')
+        (self.carpeta / 'bin').mkdir()
+        docker = self.carpeta / 'bin' / 'docker'
+        docker.write_text(DOCKER_DE_LA_BASE.replace('{python}', sys.executable))
+        docker.chmod(0o755)
+        self.registro, self.estado = self.carpeta / 'registro', self.carpeta / 'estado.json'
+
+    def lanza(self, entorno=None, **estado):
+        """Con la base de antes en marcha (la 17, en el volumen «datos» de antes), web, tareas, lecturas,
+        descubrimiento y el proxy, sin el volumen nuevo; o lo que se diga."""
+        e = {'nueva': 19, 'vieja': 17, 'antes': 'c0ffee', 'antes_en_marcha': True, 'proyecto': 'inventario-prueba',
+             'datos': 'inventario-prueba_datos', 'volumen': 'inventario-prueba_postgres', 'volumen_existe': False,
+             'carpetas': [], 'servicios': list(self.TODOS), 'cuenta': 'maquinas 3\nsegmentos 5', **estado}
+        self.estado.write_text(json.dumps(e))
+        self.registro.unlink(missing_ok=True)
+        r = subprocess.run(['bash', str(self.aqui / 'cambia_postgres.sh')], capture_output=True, text=True,
+                           env={**{k: v for k, v in os.environ.items() if k != 'COMPOSE_FILE'},
+                                'PATH': f'{self.carpeta / "bin"}:{os.environ["PATH"]}', 'REGISTRO': str(self.registro),
+                                'ESTADO': str(self.estado), **(entorno or {})}, cwd=self.carpeta)
+        self.assertNotIn('docker de mentira', r.stderr)
+        return r, json.loads(self.estado.read_text())
+
+    def llamadas(self):
+        return self.registro.read_text().splitlines() if self.registro.exists() else []
+
+    def cambian(self):
+        """Las llamadas que paran, arrancan, crean o quitan algo."""
+        return [c for c in self.llamadas()
+                if c.startswith(('compose stop', 'compose start', 'compose run', 'start ', 'stop ', 'rm ', 'volume rm'))
+                or '--entrypoint rm' in c]
+
+    def test_de_la_17_a_la_19(self):
+        """Para lo que escribe en la base (no el proxy ni la base de antes) y arranca la nueva aparte, con la imagen y
+        el volumen de la configuración nueva; le pasa la de antes (pg_dump | pg_restore, en una transacción), comprueba
+        las filas de cada tabla y la para y la quita. La de antes se queda en marcha y sin tocar, y dice cómo borrarla.
+        Lo parado lo arranca actualizar.sh."""
+        r, e = self.lanza()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        copia = e['copia']
+        self.assertRegex(copia, r'^inventario-prueba-postgres-19-\d+$')
+        self.assertEqual(self.cambian(), ['compose stop web tareas lecturas descubrimiento',
+                                          f'compose run -d --no-deps --name {copia} db', f'stop -t 120 {copia}',
+                                          f'rm -v {copia}'])
+        llamadas = self.llamadas()
+        self.assertLess(llamadas.index(f'exec {copia} pg_isready -q -h 127.0.0.1 -U inventario -d inventario'),
+                        llamadas.index('exec c0ffee pg_dump -U inventario -Fc inventario'))
+        self.assertIn(f'exec -i {copia} pg_restore -U inventario -d inventario --exit-on-error --single-transaction',
+                      llamadas)
+        self.assertEqual(e['restaurado'], 'VOLCADO DE PRUEBA\n')
+        self.assertTrue(e['antes_en_marcha'])
+        self.assertEqual(e['servicios'], ['db', 'proxy'])
+        # sin red (no choca con la IP fija del bastionado) y con la configuración de aquí; el fichero de más, quitado
+        compose, sin_red = e['compose_file'].rsplit(':', 1)
+        self.assertEqual(compose, 'compose.yaml')
+        self.assertEqual(e['ultimo_fichero'], 'services:\n  db:\n    network_mode: none\n    networks: !reset {}\n'
+                                              '    ports: !reset []\n')
+        self.assertFalse(Path(sin_red).exists())
+        self.assertTrue(e['volumen_existe'])
+        self.assertIn('PostgreSQL 17 → 19: se pasan los datos a la base nueva', r.stdout)
+        self.assertIn('Hecho: 2 tablas, todas con las mismas filas, en PostgreSQL 19 '
+                      '(volumen inventario-prueba_postgres).', r.stdout)
+        self.assertIn('La de antes sigue en el volumen inventario-prueba_datos, sin tocar (para volver atrás).',
+                      r.stdout)
+        self.assertIn('      docker volume rm inventario-prueba_datos\n', r.stdout)
+
+    def test_si_no_hace_falta_no_hace_nada(self):
+        """Ya en la versión de la imagen y en el volumen nuevo, o sin base todavía (primera instalación): ni para ni
+        arranca nada."""
+        for estado, dice in (({'vieja': 19, 'datos': ''}, 'ya es PostgreSQL 19: nada que pasar'),
+                             ({'antes': '', 'antes_en_marcha': False, 'datos': ''},
+                              'no hay base todavía (primera instalación): será PostgreSQL 19'),
+                             # sin el contenedor (docker compose down), ya pasada; la de antes sigue, para volver atrás
+                             ({'antes': '', 'antes_en_marcha': False, 'volumen_existe': True, 'carpetas': ['19'],
+                               'usada': {'datos': 100, '19': 200}}, 'ya es PostgreSQL 19: nada que pasar')):
+            with self.subTest(dice):
+                r, e = self.lanza(**estado)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(dice, r.stdout)
+                self.assertEqual(self.cambian(), [])
+                self.assertEqual(e['servicios'], self.TODOS)
+
+    def test_la_base_nueva_con_los_ficheros_de_docker_compose_de_aqui(self):
+        """Los que lee docker compose (compose.yaml y el compose.override.yaml del bastionado, o los de COMPOSE_FILE,
+        del entorno o del .env) y el que le quita la red."""
+        (self.aqui / 'compose.override.yaml').write_text('services: {}\n')
+        r, e = self.lanza()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(e['compose_file'].rsplit(':', 1)[0], 'compose.yaml:compose.override.yaml')
+        (self.aqui / '.env').write_text('INVENTARIO_BD_CLAVE=x\nCOMPOSE_FILE="compose.yaml:otro.yaml"\n')
+        r, e = self.lanza()
+        self.assertEqual(e['compose_file'].rsplit(':', 1)[0], 'compose.yaml:otro.yaml')
+        r, e = self.lanza(entorno={'COMPOSE_FILE': 'a.yaml:b.yaml'})
+        self.assertEqual(e['compose_file'].rsplit(':', 1)[0], 'a.yaml:b.yaml')
+
+    def test_sin_el_contenedor_de_la_base_no_arranca_una_vacia(self):
+        """Con los datos de antes en su volumen y sin su contenedor (docker compose down), la base nueva no los
+        puede leer: no sigue, sin parar ni crear nada."""
+        for estado, volumen in (({}, 'inventario-prueba_datos'),
+                                ({'nueva': 20, 'datos': '', 'volumen_existe': True, 'carpetas': ['19']},
+                                 'inventario-prueba_postgres')):
+            with self.subTest(volumen):
+                r, e = self.lanza(antes='', antes_en_marcha=False, **estado)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(f'Hay datos de una base de antes (volumen {volumen}) y no su contenedor', r.stdout)
+                self.assertIn('No se ha cambiado nada.', r.stdout)
+                self.assertEqual(self.cambian(), [])
+                self.assertEqual(e['servicios'], self.TODOS)
+
+    def test_sin_el_contenedor_y_con_la_de_antes_usada_despues_no_sigue(self):
+        """Se volvió atrás, se siguió con la de antes y docker compose down: la de la 19 no tiene lo de después. No
+        sigue, y dice qué hacer."""
+        for estado, volumen in (({'usada': {'datos': 300, '19': 200}}, 'inventario-prueba_datos'),
+                                ({'nueva': 20, 'datos': '', 'carpetas': ['19', '20'], 'usada': {'19': 300, '20': 200}},
+                                 'inventario-prueba_postgres')):
+            with self.subTest(volumen):
+                r, e = self.lanza(**{'antes': '', 'antes_en_marcha': False, 'volumen_existe': True,
+                                     'carpetas': ['19'], **estado})
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                nueva = e['nueva']
+                self.assertIn(f'La base de antes (volumen {volumen}) se ha usado después de pasarla a PostgreSQL '
+                              f'{nueva}', r.stdout)
+                self.assertIn(f'(docker run --rm -v inventario-prueba_postgres:/v --entrypoint rm {self.IMAGEN} -rf '
+                              f'/v/{nueva})', r.stdout)
+                self.assertEqual(self.cambian(), [])
+                self.assertIn(str(nueva), e['carpetas'])
+
+    def test_con_la_base_parada_la_arranca_para_leerla(self):
+        r, e = self.lanza(antes_en_marcha=False, servicios=['proxy'])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cambian = self.cambian()
+        self.assertEqual(cambian[0], 'start c0ffee')
+        self.assertEqual(cambian[1], f'compose run -d --no-deps --name {e["copia"]} db')
+        self.assertEqual(e['restaurado'], 'VOLCADO DE PRUEBA\n')
+
+    def test_una_imagen_de_antes_de_la_18_no(self):
+        """Con una imagen de antes de la 18, el volumen en /var/lib/postgresql no recogería los datos: no sigue."""
+        r, e = self.lanza(nueva=17)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f'La imagen de la base ({self.IMAGEN}) es PostgreSQL 17, y este compose.yaml necesita la 18',
+                      r.stdout)
+        self.assertEqual(self.cambian(), [])
+
+    def test_si_algo_falla_todo_sigue_como_estaba(self):
+        """Si no se pasan los datos, si la base nueva no estaba vacía o si no tiene las mismas filas: quita lo que
+        ha creado (el contenedor y el volumen nuevo), vuelve a arrancar lo que había parado y sale con 1. La de antes,
+        en marcha y sin tocar."""
+        for estado, dice in (({'restore_falla': True}, 'No se han podido pasar los datos.'),
+                             ({'tablas_nueva': 7}, 'La base nueva no está vacía'),
+                             ({'cuenta_nueva': 'maquinas 3\nsegmentos 4'},
+                              'La base nueva no tiene las mismas filas que la de antes.')):
+            with self.subTest(dice):
+                r, e = self.lanza(**estado)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(dice, r.stdout)
+                self.assertIn('La base sigue como estaba (PostgreSQL 17)', r.stdout)
+                self.assertIn('No se ha cambiado nada.', r.stdout)
+                self.assertEqual(self.cambian()[-3:], [f'rm -fv {e["copia"]}', 'volume rm inventario-prueba_postgres',
+                                                       'compose start web tareas lecturas descubrimiento'])
+                self.assertFalse(e['volumen_existe'])
+                self.assertTrue(e['antes_en_marcha'])
+                self.assertEqual(sorted(e['servicios']), sorted(self.TODOS))
+        self.assertIn('< segmentos 5\n---\n> segmentos 4', r.stdout)
+
+    def test_en_el_volumen_que_ya_esta_solo_quita_su_carpeta(self):
+        """La versión siguiente (de la 19 a la 20) va en el mismo volumen, junto a la de antes, que está en marcha: si
+        algo falla, solo se quita la carpeta de la nueva, nunca el volumen. Si sale bien, la de antes sigue en su
+        carpeta, y dice cómo borrar solo esa."""
+        antes = {'vieja': 19, 'nueva': 20, 'datos': '', 'volumen_existe': True, 'carpetas': ['19']}
+        r, e = self.lanza(**antes, cuenta_nueva='maquinas 2')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f'run --rm -v inventario-prueba_postgres:/v --entrypoint rm {self.IMAGEN} -rf /v/20',
+                      self.cambian())
+        self.assertNotIn('volume rm', ' '.join(self.cambian()))
+        self.assertEqual(e['carpetas'], ['19'])
+        r, e = self.lanza(**antes)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(e['carpetas'], ['19', '20'])
+        self.assertIn('La de antes sigue en 19/ del volumen inventario-prueba_postgres, sin tocar', r.stdout)
+        self.assertIn(f'docker run --rm -v inventario-prueba_postgres:/v --entrypoint rm {self.IMAGEN} -rf /v/19',
+                      r.stdout)
+
+    def test_si_el_volumen_ya_tiene_esa_version_no_le_pasa_nada_encima(self):
+        """De un intento anterior que no acabó: no para nada, no arranca nada ni borra nada; dice cómo quitar solo esa
+        carpeta."""
+        r, e = self.lanza(volumen_existe=True, carpetas=['19'])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('El volumen inventario-prueba_postgres ya tiene una carpeta 19/', r.stdout)
+        self.assertIn('La base sigue como estaba (PostgreSQL 17). No se ha cambiado nada.', r.stdout)
+        self.assertIn(f'docker run --rm -v inventario-prueba_postgres:/v --entrypoint rm {self.IMAGEN} -rf /v/19',
+                      r.stdout)
+        self.assertEqual(self.cambian(), [])
+        self.assertEqual(e['carpetas'], ['19'])
+        self.assertEqual(e['servicios'], self.TODOS)
+
+
 # docker de mentira para comprueba_imagen.sh (y para el paso del pipeline que saca las huellas): lo que sabe, en el JSON
 # de $IMAGENES, y apunta cada llamada en $REGISTRO
 DOCKER_DE_IMAGENES = r'''#!{python}
@@ -1147,14 +1518,14 @@ elif args[:4] == ['compose', 'config', '--format', 'json']:
         print('error while interpolating services.db: falta INVENTARIO_BD_CLAVE en .env', file=sys.stderr)
         sys.exit(1)
     env = lee_env()
-    servicios = {'db': env.get('INVENTARIO_BD_IMAGEN') or 'postgres:17', 'web': env.get('INVENTARIO_IMAGEN'),
+    servicios = {'db': env.get('INVENTARIO_BD_IMAGEN') or 'postgres:19', 'web': env.get('INVENTARIO_IMAGEN'),
                  'proxy': env.get('INVENTARIO_PROXY_IMAGEN'), **datos.get('servicios', {})}
     print(json.dumps({'name': 'inventario', 'networks': {'default': {'name': 'inventario_default'}},
                       'services': {nombre: {'command': None, 'depends_on': {'db': {'condition': 'service_healthy'}},
                                             'environment': {'TZ': 'Europe/Madrid'}, 'image': imagen_,
                                             'networks': {'default': None}}
                                    for nombre, imagen_ in sorted(servicios.items()) if imagen_},
-                      'volumes': {'datos': {'name': 'inventario_datos'}},
+                      'volumes': {'postgres': {'name': 'inventario_postgres'}},
                       'x-app': {'image': env.get('INVENTARIO_IMAGEN')}}, indent=2))
 elif args[:3] == ['compose', 'config', '--quiet']:
     if datos.get('compose_falla'):
@@ -1208,7 +1579,7 @@ def huella(letra):
 class CompruebaImagen(SimpleTestCase):
     """comprueba_imagen.sh con un docker de mentira: lo que sabe Docker de cada imagen, del almacén clásico (su id es
     el de su configuración) o del de containerd (el de su manifiesto: el de la configuración sale de docker save)."""
-    APP, PROXY, BD = 'ghcr.io/ejemplo/inventario:v1', 'ghcr.io/ejemplo/inventario/proxy:v1', 'postgres:17'
+    APP, PROXY, BD = 'ghcr.io/ejemplo/inventario:v1', 'ghcr.io/ejemplo/inventario/proxy:v1', 'postgres:19'
     # id (configuración) y huella del registro (manifiesto) de cada una
     ID_APP, HUELLA_APP, ID_PROXY, HUELLA_PROXY = huella('1'), huella('2'), huella('3'), huella('4')
     ID_BD, HUELLA_BD = huella('b'), huella('c')
@@ -1796,17 +2167,17 @@ class Pipeline(SimpleTestCase):
 
     def test_la_base_es_la_del_pipeline(self):
         """La imagen de la base la construye (docker/db), la examina y la publica el pipeline, como las otras dos: va a
-        imagenes.sha256 con su huella del registro y su id. Las pruebas pasan con la postgres:17 de la que parte."""
+        imagenes.sha256 con su huella del registro y su id. Las pruebas pasan con la postgres:19 de la que parte."""
         trabajos = self.trabajos()
         self.assertNotIn('outputs:', trabajos['sonar-check'])
         self.assertIn('          context: docker/db\n', trabajos['seguridad'])
         self.assertIn('examenes.sh trivy-imagen db "$IMAGEN"', trabajos['seguridad'])
         self.assertIn('for par in "IMAGEN $APP app" "PROXY_IMAGEN $PROXY proxy" "BD_IMAGEN $DB db"; do',
                       bloque_run(self.yml, self.PASO))
-        base = re.search(r'(?m)^FROM (postgres:17@sha256:[0-9a-f]{64})$',
+        base = re.search(r'(?m)^FROM (postgres:19@sha256:[0-9a-f]{64})$',
                          (DOCKER / 'db' / 'Dockerfile').read_text(encoding='utf-8')).group(1)
         self.assertIn(f'        image: {base}\n', trabajos['sonar-check'])
-        self.assertIn('image: ${INVENTARIO_BD_IMAGEN:-postgres:17}', COMPOSE.read_text(encoding='utf-8'))
+        self.assertIn('image: ${INVENTARIO_BD_IMAGEN:-postgres:19}', COMPOSE.read_text(encoding='utf-8'))
 
     @unittest.skipUnless(shutil.which('bash') and shutil.which('jq'), 'sin bash o sin jq')
     def test_imagenes_sha256_es_lo_que_lee_comprueba_imagen(self):

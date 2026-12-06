@@ -25,7 +25,7 @@ def html_fabricante(c):
     """El fabricante calculado (catalogo.Calculado): el del catálogo, con de dónde sale; si no está, lo que dice la
     lista de la MAC, en gris."""
     if c.fabricante is not None:
-        por = format_html(' <span class="text-secondary small">· por la MAC</span>') if c.por == 'MAC' else ''
+        por = format_html(' <span class="text-secondary small">{}</span>', '· por la MAC') if c.por == 'MAC' else ''
         return format_html('<a href="{}">{}</a>{}', c.fabricante.get_absolute_url(), c.fabricante, por)
     if c.de_la_mac:
         return format_html('<span class="text-secondary" title="No está en el catálogo de fabricantes">{} (por la '

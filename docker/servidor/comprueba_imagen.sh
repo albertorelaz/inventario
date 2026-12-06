@@ -54,7 +54,7 @@ cd "$(dirname "$(realpath "$0")")"
 GRUPOS=("IMAGEN|web|la aplicación|web descubrimiento tareas lecturas|la imagen que publicó el pipeline"
         "PROXY_IMAGEN|proxy|el proxy|proxy redireccion|la imagen que publicó el pipeline"
         "BD_IMAGEN|db|la base|db|la imagen que publicó el pipeline")
-BASE_DE_COMPOSE=postgres:17     # la de la base si no se dice INVENTARIO_BD_IMAGEN (compose.yaml)
+BASE_DE_COMPOSE=postgres:19     # la de la base si no se dice INVENTARIO_BD_IMAGEN (compose.yaml)
 
 # el valor de una variable en un fichero con la forma del .env: el de la última línea que la pone, sin espacios ni
 # comillas a los lados ni el comentario de detrás

@@ -95,6 +95,10 @@ No uses `pg_restore --clean` sobre la base que hay: solo borra lo que está en l
 hubo una actualización (como con las `inventario_antes_actualizar_*.dump.gpg`), sus tablas nuevas impiden borrar las
 de antes y la copia no se carga.
 
+Una copia de una base con PostgreSQL 17 se carga igual en la 19. Al revés no siempre: después de
+[volver atrás](instalar.md#volver-atrás) a la 17, una copia hecha con la 19 puede no cargarse (PostgreSQL no lo
+asegura).
+
 Luego, la base al día con el código (si la copia es de antes de una actualización, le faltan sus migraciones; si no,
 no cambia nada) y todo en marcha otra vez:
 

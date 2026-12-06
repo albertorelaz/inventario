@@ -1,7 +1,8 @@
 # Los exámenes de seguridad que son programas de Python (docker/seguridad/examenes.sh), con su versión fija. Se
 # instalan aparte de la aplicación, cada grupo en su propio entorno (checkov y guarddog piden versiones distintas de
 # las mismas librerías), con todas las librerías fijadas y su huella: requirements*.txt, que salen de estos .in
-# (Dependabot los pone al día). Para regenerar uno (con Python 3.13, el de la imagen):
-#   pip install pip-tools && pip-compile --generate-hashes --allow-unsafe docker/seguridad/requirements-guarddog.in
+# (Dependabot los pone al día). Para regenerar uno (con Python 3.15, el de la imagen):
+#   pip install pip-tools && pip-compile --strip-extras --generate-hashes --allow-unsafe \
+#     docker/seguridad/requirements-guarddog.in
 # guarddog: librerías de Python con señales de código malicioso
 guarddog==3.2.0

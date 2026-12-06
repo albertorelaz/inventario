@@ -25,12 +25,12 @@ updates:
       librerias-python:
         patterns: ["*"]
     ignore:
-      # cambiar de versión de Django (5.2 → 6.x) se decide a mano: solo llegan los parches de la 5.2, que tiene
-      # arreglos de seguridad hasta abril de 2028. Va por número de versión y no con update-types porque
-      # requirements.txt lleva rangos (>=5.2,<5.3), no versiones fijas: con rangos, Dependabot no sabe si un
-      # cambio es mayor o menor y no aplica las reglas de update-types.
+      # cambiar de versión de Django (6.1 → 6.2) se decide a mano: solo llegan los parches de la 6.1, que tiene
+      # arreglos de seguridad hasta diciembre de 2027 (la 6.2, de abril de 2027, es LTS: hasta abril de 2030). Va por
+      # número de versión y no con update-types porque requirements.txt lleva rangos (>=6.1.4,<6.2), no versiones
+      # fijas: con rangos, Dependabot no sabe si un cambio es mayor o menor y no aplica las reglas de update-types.
       - dependency-name: django
-        versions: [">=5.3"]
+        versions: [">=6.2"]
 
   # acciones del pipeline (checkout, setup-python, Sonar, docker...)
   - package-ecosystem: github-actions
@@ -62,10 +62,11 @@ updates:
       imagenes:
         patterns: ["*"]
     ignore:
-      # cambiar de Python (3.13 → 3.14) se decide a mano: puede pedir cambios en el código
+      # cambiar de Python (3.15 → 3.16) se decide a mano: puede pedir cambios en el código
       - dependency-name: python
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
-      # cambiar de PostgreSQL (17 → 18) pide pasar los datos con pg_upgrade: se decide a mano
+      # cambiar de PostgreSQL (19 → 20) se decide a mano: actualizar.sh pasa los datos (cambia_postgres.sh), y el
+      # cliente de la imagen de la aplicación (postgresql-client-19, en el Dockerfile) tiene que ir con la base
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
 

@@ -3,12 +3,13 @@
 # LDAP es de la organización; si no existe, Docker la crea vacía). Arrancar o actualizar:
 # sudo bash /srv/inventario/actualizar.sh
 #
-#   db              PostgreSQL 17, datos en el volumen "datos". Publicado solo en 127.0.0.1:5433 (PUERTO_BD; para el
-#                   descubrimiento, que usa la red del servidor). Una segunda instalación en el mismo servidor usa
-#                   otro, como los demás puertos y COMPOSE_PROJECT_NAME (env.ejemplo). Su imagen, la de
-#                   INVENTARIO_BD_IMAGEN: la del pipeline (docker/db: la oficial con los parches de Debian, revisada con
-#                   Trivy), con su id (imagenes.sha256); si no se dice, la oficial, postgres:17. Apunta cada conexión y
-#                   desconexión en su registro.
+#   db              PostgreSQL 19, datos en el volumen "postgres" (en 19/docker; el volumen "datos" es el de la 17, que
+#                   cambia_postgres.sh deja como estaba para volver atrás). Publicado solo en 127.0.0.1:5433
+#                   (PUERTO_BD; para el descubrimiento, que usa la red del servidor). Una segunda instalación en el
+#                   mismo servidor usa otro, como los demás puertos y COMPOSE_PROJECT_NAME (env.ejemplo). Su imagen,
+#                   la de INVENTARIO_BD_IMAGEN: la del pipeline (docker/db: la oficial con los parches de Debian,
+#                   revisada con Trivy), con su id (imagenes.sha256); si no se dice, la oficial, postgres:19. Apunta
+#                   cada conexión y desconexión en su registro.
 #   web             la aplicación (gunicorn). Se publica por el proxy; su puerto 8000 no se publica, pero también lo
 #                   alcanzan el propio servidor y los otros contenedores: la aplicación solo se fía de la IP y del
 #                   HTTPS que dice el proxy (nucleo/proxy.py). Antes de sobrescribir el inventario con un Excel, hace
@@ -69,7 +70,7 @@ x-proxy: &proxy
 
 services:
   db:
-    image: ${INVENTARIO_BD_IMAGEN:-postgres:17}
+    image: ${INVENTARIO_BD_IMAGEN:-postgres:19}
     restart: unless-stopped
     # cada conexión y desconexión, en su registro (docker compose logs db): quién entra en la base y desde dónde
     command: ["postgres", "-c", "log_connections=on", "-c", "log_disconnections=on"]
@@ -87,8 +88,10 @@ services:
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
       # la de sus registros (log_connections), la del .env, como en los demás
       TZ: ${TZ:-Europe/Madrid}
+    # desde la 18, las imágenes guardan los datos en /var/lib/postgresql/<versión>/docker: el volumen va encima de
+    # todas (con /var/lib/postgresql/data, el sitio de las de antes, se quedarían en un volumen anónimo)
     volumes:
-      - datos:/var/lib/postgresql/data
+      - postgres:/var/lib/postgresql
     ports:
       - "127.0.0.1:${PUERTO_BD:-5433}:5432"
     shm_size: 256mb
@@ -198,4 +201,4 @@ services:
       - "${IP_SERVICIO:+${IP_SERVICIO}:}${PUERTO_REDIRECCION_2:-8444}:8444"
 
 volumes:
-  datos:
+  postgres:

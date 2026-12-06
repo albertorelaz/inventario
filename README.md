@@ -4,7 +4,7 @@ Inventario de red y de equipos para cualquier organización: IPs y segmentos, m�
 personas, aplicaciones, licencias, certificados y periféricos, con un escáner que mantiene al día el estado de las
 IPs. Cada organización lo instala en su servidor y carga sus datos desde Excel.
 
-**Django 5.2 (plantillas de servidor + htmx + Tabler) · gunicorn detrás de nginx · PostgreSQL 17**, todo en Docker.
+**Django 6.1 (plantillas de servidor + htmx + Tabler) · gunicorn detrás de nginx · PostgreSQL 19**, todo en Docker.
 
 **[Guía de uso](docs/guia/README.md)**, para quien lo instala y lo usa: la primera hora, primeros pasos, categorías,
 importar y exportar, el escáner, permisos, copias de seguridad...
@@ -116,7 +116,7 @@ Entrar con las cuentas de la red (LDAP o Directorio Activo) es opcional: se acti
 
 | Contenedor | Qué hace |
 |---|---|
-| `db` | PostgreSQL 17 (volumen `datos`); publicado solo en 127.0.0.1:5433 (`PUERTO_BD`) |
+| `db` | PostgreSQL 19 (volumen `postgres`); publicado solo en 127.0.0.1:5433 (`PUERTO_BD`) |
 | `web` | La aplicación (gunicorn); solo la ve el proxy. Lleva `pg_dump` y `gpg` para la copia cifrada de antes de sobrescribir con un Excel: lee la clave pública de las copias en `clave-copias/` y solo escribe en `copias/` |
 | `tareas` | La cola de las importaciones (`manage.py atiende_tareas`): revisa e importa en segundo plano lo grande, «Sobrescribir» (y hace antes su copia cifrada, en las mismas carpetas que `web`) y «Fusionar» el Excel entero, una cada vez; y lanza la limpieza diaria a las 00:00 UTC (con el candado: si ya la hace `descubrimiento`, no la repite). La imagen de `web`, sin puertos ni permisos especiales; siempre en marcha |
 | `descubrimiento` | Escucha de ARP + escáner cada 5 min (o los de Ajustes) + escaneo de puertos (cuando toca) + limpieza diaria (a las 00:00 UTC, con candado). Red del servidor y solo el permiso NET_RAW. Solo arranca con `COMPOSE_PROFILES=descubrimiento` |
@@ -147,7 +147,7 @@ y en `docker/servidor/bastionado/`.
 | `INVENTARIO_PRIMER_ACCESO` | IPs desde las que se puede crear la primera cuenta por la web |
 | `INVENTARIO_TIME_ZONE`, `TZ` | Zona horaria de la aplicación y de los contenedores (por defecto, Europe/Madrid) |
 | `INVENTARIO_COOKIE_PREFIJO` | Prefijo de las cookies: distinto en cada instalación de un mismo servidor |
-| `INVENTARIO_IMAGEN`, `INVENTARIO_PROXY_IMAGEN`, `INVENTARIO_BD_IMAGEN` | Las imágenes que arranca `compose.yaml`, las tres del pipeline: la aplicación, el proxy y la base (`…/db`, la oficial con los parches de Debian y revisada con Trivy; sin ella, la oficial `postgres:17`). Por la etiqueta de su versión o por su huella del registro (`…@sha256:…`) |
+| `INVENTARIO_IMAGEN`, `INVENTARIO_PROXY_IMAGEN`, `INVENTARIO_BD_IMAGEN` | Las imágenes que arranca `compose.yaml`, las tres del pipeline: la aplicación, el proxy y la base (`…/db`, la oficial con los parches de Debian y revisada con Trivy; sin ella, la oficial `postgres:19`). Por la etiqueta de su versión o por su huella del registro (`…@sha256:…`) |
 | `INVENTARIO_IMAGEN_ID`, `INVENTARIO_PROXY_IMAGEN_ID`, `INVENTARIO_BD_IMAGEN_ID` | El id de cada una (`sha256:…`, el de `imagenes.sha256`): `actualizar.sh` no arranca otra ([La huella de las imágenes](docs/guia/huella-de-las-imagenes.md)) |
 | `INVENTARIO_HUELLA_OBLIGATORIA` | `si` (la de `env.ejemplo`; también `sí`, `yes`, `true` o `1`): sin huella ni id, `actualizar.sh` no arranca; `no` (o nada): avisa y sigue; otra cosa es un error |
 | `COMPOSE_PROFILES` | Los contenedores que no arrancan siempre: `descubrimiento` (el escáner y, con él, `lecturas`, la lectura SNMP periódica) y `redireccion` (los dos puertos que mandan al 443). Si se quita uno, `actualizar.sh` lo para |
@@ -204,9 +204,9 @@ fallo. Lanzado a mano en otra rama, no lanza ningún trabajo (no gasta minutos: 
 
 ## Desarrollar
 
-Con Python 3.13 y un PostgreSQL local (16 o 17). python-ldap (llega con django-auth-ldap, para entrar con las cuentas
-de la red) se compila al instalarla: en Debian o Ubuntu necesita `libldap-dev libsasl2-dev`; y las pruebas de LDAP,
-`slapd ldap-utils` (arrancan su propio slapd en 127.0.0.1; sin ellos, esas pruebas se saltan):
+Con Python 3.15 y un PostgreSQL local (del 15 en adelante). python-ldap (llega con django-auth-ldap, para entrar con
+las cuentas de la red) se compila al instalarla: en Debian o Ubuntu necesita `libldap-dev libsasl2-dev`; y las pruebas
+de LDAP, `slapd ldap-utils` (arrancan su propio slapd en 127.0.0.1; sin ellos, esas pruebas se saltan):
 
 ```
 sudo apt-get install libldap-dev libsasl2-dev slapd ldap-utils

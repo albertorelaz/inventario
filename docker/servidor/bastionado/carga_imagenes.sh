@@ -112,7 +112,7 @@ if [ -f "$INVENTARIO_DIR/.env" ]; then
   for v in INVENTARIO_IMAGEN INVENTARIO_PROXY_IMAGEN INVENTARIO_BD_IMAGEN; do
     imagen=$(sed -n "s/^$v=//p" "$INVENTARIO_DIR/.env" | tail -1)
     # sin la de la base, la de compose.yaml
-    [ -n "$imagen" ] || [ "$v" != INVENTARIO_BD_IMAGEN ] || imagen=postgres:17
+    [ -n "$imagen" ] || [ "$v" != INVENTARIO_BD_IMAGEN ] || imagen=postgres:19
     if docker image inspect "$imagen" >/dev/null 2>&1; then echo "   $v=$imagen: cargada"
     else echo "   AVISO: $v=$imagen no está cargada (¿otro nombre en el puesto?)"; fi
   done

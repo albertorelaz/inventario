@@ -10,7 +10,7 @@ y en el web, donde se lanza importa_global --sobrescribir y la página avisa de 
 - INVENTARIO_COPIAS_CLAVE_PUBLICA: el fichero con la clave pública de las copias (`gpg --armor --export 'Copias del
   inventario'`), que pueda leer. Con la pública solo se cifra: la privada no hace falta (ni debe estar) ahí;
 - INVENTARIO_COPIAS_CARPETA: la carpeta donde deja la copia, en la que pueda escribir.
-En Docker ya está todo: la imagen lleva pg_dump (el 17, como la base) y gpg, y docker/servidor/compose.yaml pone las
+En Docker ya está todo: la imagen lleva pg_dump (el 19, como la base) y gpg, y docker/servidor/compose.yaml pone las
 dos variables y monta sus carpetas en los dos, clave-copias/ (solo para leer: la pública la deja ahí clave_copias.sh)
 y copias/ (la única en la que escriben), que prepara actualizar.sh.
 
