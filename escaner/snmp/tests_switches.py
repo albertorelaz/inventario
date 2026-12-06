@@ -367,6 +367,26 @@ class Extreme(SimpleTestCase):
         self.assertIn(' 3 MACs, 0 vecinos, 0 entradas ARP y 0 programas leídos. MLT 1 (ifIndex 6144) no es un puerto '
                       'del switch: sus 2 MACs van en «1/1», el primero de sus puertos conectados', equipo.texto())
 
+    def test_la_linea_de_la_lectura_periodica_es_una_sola(self):
+        # el aviso lleva el nombre del puerto que da el equipo (ifName): con un salto de línea o una secuencia de
+        # escape, la línea de lee_snmp (docker compose logs lecturas, el syslog) salía partida y las de después las
+        # escribía el equipo. Van escritos como en Python; la lectura guarda el nombre tal cual
+        nombre = '1/1\nbastionado-salida: IN= OUT=eth0 SRC=192.0.2.10 DST=203.0.113.66 \x1b[2K\u2028x'
+        r = lee(self.voss(conectados={192, 196, 200}, nombres=(nombre, '1/2', '1/3')))
+        self.assertIn(f'«{nombre}»', r.avisos[0])
+        equipo = ronda.Equipo(SimpleNamespace(nombre='sw-core'), None, donde='192.0.2.20', de_red=True, lectura=r)
+        linea = equipo.texto()
+        self.assertEqual(linea.splitlines(), [linea])
+        self.assertNotIn('\x1b', linea)
+        self.assertIn(r'en «1/1\nbastionado-salida: IN= OUT=eth0 SRC=192.0.2.10 DST=203.0.113.66 \x1b[2K\u2028x», el '
+                      'primero de sus puertos conectados', linea)
+        # también el error (el de lo que no se ha podido guardar lleva lo que dijo la base, con el nombre)
+        equipo = ronda.Equipo(SimpleNamespace(nombre='sw-core'), None, donde='192.0.2.20',
+                              error=f'Se ha leído, pero no se ha podido guardar lo leído ({nombre}\r\x00\x85\t).')
+        self.assertEqual(equipo.texto(), r'sw-core (192.0.2.20): Se ha leído, pero no se ha podido guardar lo leído '
+                         r'(1/1\nbastionado-salida: IN= OUT=eth0 SRC=192.0.2.10 DST=203.0.113.66 \x1b[2K\u2028x'
+                         r'\r\x00\x85\t).')
+
     def test_la_tabla_de_los_mlt_solo_si_hace_falta(self):
         # un VOSS con todas las MACs en sus puertos no la lee; otro fabricante, nunca (aunque una MAC no tenga puerto)
         fdb = tuple(map(int, L.QFDB_PUERTO.split('.')))
