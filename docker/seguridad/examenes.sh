@@ -28,6 +28,9 @@ imagen() { sed -n "s/^FROM \(\S*\) AS $1\$/\1/p" "$SEGURIDAD/Dockerfile"; }
 # su versión, la de la etiqueta (ghcr.io/x/y:v1.2.3@sha256:... → v1.2.3)
 version_de() { local i=${1%@*}; echo "${i##*:}"; }
 PYTHON=$(imagen python)
+# el Python de cada grupo de herramientas (entorno y py): el de la aplicación, menos guarddog y checkov, que van con el
+# suyo (docker/seguridad/Dockerfile: algunas de sus librerías aún no tienen ruedas para el de la aplicación)
+python_de() { case "$1" in guarddog|checkov) imagen python-guarddog-checkov ;; *) echo "$PYTHON" ;; esac; }
 
 # el repositorio, solo para leer; en un worktree, .git es un fichero que apunta a la carpeta común: también, en su ruta
 MONTAJES=(-v "$REPO:/repo:ro")
@@ -51,9 +54,9 @@ entorno() {
   ENTORNO=/cache/python-${1:-base}-$huella
   if [ ! -f "$CACHE/${ENTORNO#/cache/}/listo" ]; then
     rm -rf "${CACHE:?}/${ENTORNO#/cache/}"
-    docker run --rm --user "$USUARIO" -e HOME=/tmp -v "$SEGURIDAD:/seguridad:ro" -v "$CACHE:/cache" "$PYTHON" \
-      sh -c "python -m venv $ENTORNO && $ENTORNO/bin/pip install -q --disable-pip-version-check --no-cache-dir \
-             --require-hashes -r /seguridad/$fichero && touch $ENTORNO/listo" >&2 || return 1
+    docker run --rm --user "$USUARIO" -e HOME=/tmp -v "$SEGURIDAD:/seguridad:ro" -v "$CACHE:/cache" \
+      "$(python_de "$1")" sh -c "python -m venv $ENTORNO && $ENTORNO/bin/pip install -q --disable-pip-version-check \
+             --no-cache-dir --require-hashes -r /seguridad/$fichero && touch $ENTORNO/listo" >&2 || return 1
   fi
 }
 # py <grupo> <red: none|bridge> <orden...>: una orden de ese entorno, en /repo, con /informes
@@ -62,7 +65,7 @@ py() {
   shift 3
   entorno "$grupo" || return 1
   docker run --rm --user "$USUARIO" -e HOME=/tmp --network "$red" -w /repo "${MONTAJES[@]}" \
-    -v "$INFORMES:/informes" -v "$CACHE:/cache" "$PYTHON" "$ENTORNO/bin/$orden" "$@"
+    -v "$INFORMES:/informes" -v "$CACHE:/cache" "$(python_de "$grupo")" "$ENTORNO/bin/$orden" "$@"
 }
 version_py() {  # la versión fijada en requirements*.txt
   sed -n "s/^$1==\([^ ]*\).*/$1 \1/p" "$SEGURIDAD"/requirements*.txt | head -1

@@ -122,7 +122,9 @@ mes, aunque no haya cambios, GitHub vuelve a pasar los de las imágenes (Trivy) 
 porque los fallos que se publican cambian cada día (abajo, «El examen de cada mes»). Cada uno lo lanza
 `docker/seguridad/examenes.sh` en su contenedor, con la versión y la huella de su herramienta
 (`docker/seguridad/Dockerfile` y `docker/seguridad/requirements*.txt`, que Dependabot pone al día), y deja su informe
-crudo en `informes/seguridad/`. Ninguno impide que corran los demás.
+crudo en `informes/seguridad/`. Ninguno impide que corran los demás. Las herramientas de Python van con el Python de
+la aplicación, menos guarddog y checkov, que van con el 3.13 (`python-guarddog-checkov`): algunas de las librerías que
+piden aún no tienen ruedas para el de la aplicación, y la imagen de Python no trae compilador.
 
 | Examen | Herramienta | Qué mira | Para el pipeline si… |
 |---|---|---|---|
