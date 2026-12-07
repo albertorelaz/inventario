@@ -1,10 +1,3 @@
-# osv-scanner (docker/seguridad/examenes.sh osv-scanner): lo que no se mira, con su motivo.
-#
-# @tabler/icons-webfont declara sharp como dependencia, pero solo hace falta para generar las
-# fuentes de los iconos en su proyecto: la imagen lleva únicamente sus ficheros .css y de fuentes (Dockerfile, etapa
-# vendor), nunca sharp. Sus fallos no afectan al inventario.
-[[PackageOverrides]]
-name = "sharp"
-ecosystem = "npm"
-ignore = true
-reason = "Dependencia de construcción de @tabler/icons-webfont: no va en la imagen (solo sus .css y fuentes)."
+# osv-scanner (docker/seguridad/examenes.sh osv-scanner): lo que no se mira, con su motivo, en [[PackageOverrides]]
+# (name, ecosystem, ignore = true y reason). Ahora, nada: el único que había, sharp, lo pedía @tabler/icons-webfont
+# para generar sus fuentes, y con la 3.55 ya no lo pide (no está en docker/vendor/package-lock.json).

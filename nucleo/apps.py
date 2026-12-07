@@ -6,7 +6,13 @@ class NucleoConfig(AppConfig):
     verbose_name = 'Núcleo'
 
     def ready(self):
+        from django.db.models import fields
         from django.db.models.signals import post_delete, post_save
+
+        # la opción vacía de los desplegables: Django 6 pone «- Select an option -», que su catálogo en castellano aún
+        # no traduce; la de siempre, como en los campos personalizados (models.py). Va aquí, como dice Django, antes de
+        # crear ningún formulario (cada campo lee la etiqueta al crearse)
+        fields.BLANK_CHOICE_LABEL = '---------'
 
         from maquinas.models import CategoriaMaquina
         from red.models import Segmento

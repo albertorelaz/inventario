@@ -166,6 +166,18 @@ donde = "Cliente.walk"
 que = "pysnmp.hlapi.v3arch.asyncio.bulk_walk_cmd()"
 motivo = "SNMP GETBULK/WALK: solo lee tablas (interfaces, MACs, vecinos)."
 
+[[punto]]
+fichero = "escaner/snmp/cliente.py"
+donde = "Cliente._sigue_en"
+que = "import pysnmp.hlapi.v3arch.asyncio"
+motivo = "La comprobación (GETNEXT) de una tabla que el equipo corta con un noSuchName, para Cliente.walk."
+
+[[punto]]
+fichero = "escaner/snmp/cliente.py"
+donde = "Cliente._sigue_en"
+que = "pysnmp.hlapi.v3arch.asyncio.next_cmd()"
+motivo = "SNMP GETNEXT: solo lee. Una petición, al mismo equipo y con las mismas credenciales que el recorrido, cuando este acaba con un noSuchName a media tabla: si lo que va detrás sigue en la tabla, el equipo la ha cortado y walk lo da como error."
+
 # --- la API XML de los cortafuegos, de solo lectura (escaner/api_panos.py): la lectura periódica (contenedor lecturas)
 #     y, en la web, «Probar» y «Obtener la clave de API». Todo lo que sale pasa por escaner/api_https.py
 

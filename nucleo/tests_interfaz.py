@@ -63,6 +63,23 @@ class Formularios(PruebaWeb):
                 for campo in r.context['form'].visible_fields():
                     self.assertIn(f'name="{campo.html_name}"', html)
 
+    def test_la_opcion_vacia_de_los_desplegables(self):
+        # Django 6 la pone en inglés («- Select an option -»: su catálogo en castellano no la traduce): la de siempre
+        # (nucleo/apps.py), en los desplegables de las claves ajenas y en los de opciones
+        Ajustes.objects.update_or_create(pk=1, defaults={'usa_vrf': True})
+        get_resolver().url_patterns
+        vacias = set()
+        for modelo in PAGINAS:
+            if not url_de(modelo, 'nuevo'):
+                continue
+            with self.subTest(modelo=modelo.__name__):
+                html = self.abre(url_de(modelo, 'nuevo')).content.decode()
+                self.assertNotIn('Select an option', html)
+                vacias.update(re.findall(r'<option value=""[^>]*>([^<]*)</option>', html))
+        self.assertIn('---------', vacias)
+        formulario = self.abre(url_de(Maquina, 'nuevo')).context['form']
+        self.assertEqual(formulario.fields['ip_principal'].empty_label, '---------')
+
     def test_cada_desplegable_se_ve_como_desplegable(self):
         # todos los <select> de los formularios de alta llevan form-select (Tabler: su caja y su flecha) y los campos
         # de texto, form-control (su caja)
