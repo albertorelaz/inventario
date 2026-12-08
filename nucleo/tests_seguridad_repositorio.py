@@ -68,6 +68,15 @@ class Dependencias(SimpleTestCase):
                 entrada = (DOCKER / 'seguridad' / f'requirements{grupo}.in').read_text(encoding='utf-8')
                 self.assertIn(f'con Python {python[imagen]}, el de ', entrada)
 
+    def test_las_herramientas_de_python_con_tope_de_pila(self):
+        """Con Python 3.15, «sin tope» de pila (resource.RLIM_INFINITY) es un número enorme y no -1: semgrep le pone a
+        semgrep-core un tercio de él y semgrep-core se cae (-11), y el examen saldría «no se ejecutó». Con un tope de
+        1 GiB, le pone 1.000.000.000 bytes, lo mismo que con Python 3.13."""
+        examenes = (DOCKER / 'seguridad' / 'examenes.sh').read_text(encoding='utf-8')
+        py = re.search(r'(?ms)^py\(\) \{\n(.*?)^\}', examenes).group(1)
+        self.assertIn('--ulimit stack=8388608:1073741824', py)
+        self.assertIn('py "" bridge semgrep scan', examenes)
+
     def test_la_aplicacion_y_las_pruebas_con_las_mismas_versiones(self):
         app, dev = requisitos('requirements.txt'), requisitos('requirements-dev.txt')
         self.assertEqual({p: v for p, (v, _) in app.items()}, {p: dev[p][0] for p in app})

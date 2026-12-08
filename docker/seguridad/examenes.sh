@@ -59,13 +59,15 @@ entorno() {
              --no-cache-dir --require-hashes -r /seguridad/$fichero && touch $ENTORNO/listo" >&2 || return 1
   fi
 }
-# py <grupo> <red: none|bridge> <orden...>: una orden de ese entorno, en /repo, con /informes
+# py <grupo> <red: none|bridge> <orden...>: una orden de ese entorno, en /repo, con /informes. Con tope de pila (8 MiB,
+# hasta 1 GiB) por semgrep: con Python 3.15, «sin tope» ya no es -1 sino un número enorme, semgrep le pone a
+# semgrep-core un tercio de él y semgrep-core se cae (-11). Con el tope, le pone 1.000.000.000 bytes, como con el 3.13
 py() {
   local grupo=$1 red=$2 orden=$3
   shift 3
   entorno "$grupo" || return 1
-  docker run --rm --user "$USUARIO" -e HOME=/tmp --network "$red" -w /repo "${MONTAJES[@]}" \
-    -v "$INFORMES:/informes" -v "$CACHE:/cache" "$(python_de "$grupo")" "$ENTORNO/bin/$orden" "$@"
+  docker run --rm --user "$USUARIO" -e HOME=/tmp --network "$red" --ulimit stack=8388608:1073741824 -w /repo \
+    "${MONTAJES[@]}" -v "$INFORMES:/informes" -v "$CACHE:/cache" "$(python_de "$grupo")" "$ENTORNO/bin/$orden" "$@"
 }
 version_py() {  # la versión fijada en requirements*.txt
   sed -n "s/^$1==\([^ ]*\).*/$1 \1/p" "$SEGURIDAD"/requirements*.txt | head -1
