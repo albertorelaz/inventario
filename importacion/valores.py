@@ -99,6 +99,8 @@ def decimal(valor, separador=None):
             numero = Decimal(t)
         except InvalidOperation:
             raise Invalido(f'«{valor}» no es un número') from None
+        except ValueError:      # más de 4300 cifras con el decimal de Python puro (un Python sin libmpdec): lo lee
+            raise Invalido('es un número demasiado grande') from None   # con int(), que no pasa de ahí
     if not numero.is_finite() or numero < 0:
         raise Invalido(f'«{valor}» no es un número válido')
     return numero
