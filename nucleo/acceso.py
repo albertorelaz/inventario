@@ -155,7 +155,9 @@ def primer_acceso(request):
             usuario = get_user_model().objects.create_superuser(
                 username=datos['usuario'].strip(), email='', password=datos['clave1'],
                 first_name=datos.get('nombre', '').strip())
-        login(request, usuario)
+        # con dos maneras de entrar (las cuentas locales y el dominio), login() pide cuál: la de las locales, la de
+        # esta cuenta (si no, ValueError y la página daba un error)
+        login(request, usuario, backend='accesos.backend.ConBloqueo')
         messages.success(request, f'Cuenta «{usuario.username}» creada. Ya estás dentro; los demás usuarios se crean '
                                   f'en Administración → Usuarios y permisos.')
         return redirect('inicio')

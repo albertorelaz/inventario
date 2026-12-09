@@ -76,6 +76,8 @@ OTRAS = {
     'importacion:resultado_descargar': 'importar',
     'escaner:aviso_revisar': 'post', 'escaner:avisos_revisar': 'post', 'escaner:conflicto_revisar': 'post',
     'nucleo:nota_nueva': 'post', 'nucleo:ocultar_primeros_pasos': 'post', 'nucleo:ajustes': 'admin',
+    # Ajustes → Dominio: la página, «Probar conexión» y el permiso de las cuentas del dominio (nucleo/tests_ldap.py)
+    'nucleo:dominio': 'admin', 'nucleo:dominio_probar': 'post', 'nucleo:dominio_cuentas': 'post',
     # «Columnas» de una lista: quien puede ver esa lista, solo para su cuenta (nucleo/tests_columnas.py)
     'nucleo:columnas': 'post',
     'nucleo:descargar_configuracion': 'admin', 'nucleo:cargar_configuracion': 'post', 'nucleo:comprobacion': 'admin',
@@ -119,12 +121,13 @@ class ConGrupos(PruebaWeb):
         Prestamo.objects.create(maquina=d.pc, persona=d.lucia)
         LineaMovil.objects.create(numero='+447700900123', persona=d.lucia, dispositivo=d.pc)
         call_command('prepara_grupos', stdout=io.StringIO())
+        # cuentas locales, con su contraseña (sin ella, serían cuentas del dominio: nucleo.acceso.entra_con_ldap)
         usuarios = get_user_model().objects
-        cls.lectura = usuarios.create_user('lectura', '', None)
+        cls.lectura = usuarios.create_user('lectura', '', 'una-clave-de-prueba-larga')
         cls.lectura.groups.add(Group.objects.get(name='Solo lectura'))
-        cls.diario = usuarios.create_user('diario', '', None)
+        cls.diario = usuarios.create_user('diario', '', 'una-clave-de-prueba-larga')
         cls.diario.groups.add(Group.objects.get(name='Uso diario'))
-        cls.nadie = usuarios.create_user('nadie', '', None)
+        cls.nadie = usuarios.create_user('nadie', '', 'una-clave-de-prueba-larga')
 
     def como(self, usuario):
         self.client.logout()
@@ -232,6 +235,8 @@ class PermisosDeCadaPagina(ConGrupos):
                                 (reverse('nucleo:nota_nueva'), {'tipo_objeto': 1, 'id_objeto': d.pc.pk, 'texto': 'x'}, 403),
                                 (reverse('nucleo:ocultar_primeros_pasos'), {}, 405),
                                 (reverse('nucleo:cargar_configuracion'), {}, 405),
+                                (reverse('nucleo:dominio_probar'), {}, 405),
+                                (reverse('nucleo:dominio_cuentas'), {'usuario': 'ana.gil', 'edicion': 'si'}, 405),
                                 (reverse('importacion:subir'), {}, 403),
                                 (reverse('importacion:ignorar', args=[1]), {'hoja': 'VDI'}, 403),
                                 (reverse('importacion:modo', args=[1]), {'modo': 'sobrescribir'}, 403),
