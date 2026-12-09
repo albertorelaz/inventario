@@ -1,4 +1,4 @@
-# 1. Resumen para dirección
+# 1. Resumen
 
 **En una frase**: un único sitio, instalado en un servidor propio y sin depender de internet, donde está todo lo
 que tiene una IP o una MAC (y lo que lo rodea: personas, lugares, software, licencias, certificados), que se mantiene
