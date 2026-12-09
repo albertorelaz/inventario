@@ -9,9 +9,9 @@ Entrar: quien prueba contraseñas queda bloqueado un rato (accesos/bloqueo.py) y
 (accesos/senales.py). Al entrar, cada uno ve cuándo fue su último acceso y cuántos intentos fallidos ha habido con su
 usuario desde entonces (ENS op.acc.6).
 
-Con INVENTARIO_LDAP=1 también se entra con las cuentas de la red (nucleo/entrada_ldap.py), detrás de las locales. Esas
-cuentas no tienen contraseña del inventario: la página de entrar lo dice, avisa si el directorio no responde, y la de
-cambiar mi contraseña las manda a Inicio (CambiarContrasena), porque la suya se cambia en la red.
+Con el dominio activo (Ajustes → Dominio) también se entra con las cuentas del dominio (nucleo/entrada_ldap.py), detrás
+de las locales. Esas cuentas no tienen contraseña del inventario: la página de entrar lo dice, avisa si el directorio no
+responde, y la de cambiar mi contraseña las manda a Inicio (CambiarContrasena), porque la suya se cambia en el dominio.
 """
 from django import forms
 from django.conf import settings
@@ -52,10 +52,9 @@ def solo_local(cuenta):
 
 
 def entra_con_ldap(cuenta):
-    """True si la cuenta entra con la contraseña de la red: con LDAP activo (INVENTARIO_LDAP=1), las que no tienen
-    contraseña del inventario y no son superusuario. No importa python-ldap."""
-    return (bool(getattr(settings, 'INVENTARIO_LDAP', False)) and getattr(cuenta, 'is_authenticated', False)
-            and not solo_local(cuenta))
+    """True si la cuenta entra con la contraseña del dominio: las que no tienen contraseña del inventario y no son
+    superusuario (sin contraseña del inventario no hay nada que cambiar aquí). Sin consultar la base ni el directorio."""
+    return getattr(cuenta, 'is_authenticated', False) and not solo_local(cuenta)
 
 
 class EntrarFormulario(AuthenticationForm):
@@ -84,11 +83,12 @@ class Entrar(LoginView):
         ctx = super().get_context_data(**kwargs)
         ctx['sin_cuentas'] = not get_user_model().objects.exists()
         ctx['primer_acceso'] = primer_acceso_posible(self.request)
-        # con LDAP: el aviso de que se entra con la cuenta de la red y, si el directorio no ha respondido al entrar, el
-        # de que las cuentas locales sí pueden (la marca la pone nucleo.entrada_ldap.directorio_caido en la petición,
-        # que AuthenticationForm pasa a authenticate; con una cuenta local y la contraseña mal también se busca en el
-        # directorio, así que el aviso no depende del usuario). Nunca si el usuario existe ni en qué grupos está
-        ctx['ldap'] = bool(getattr(settings, 'INVENTARIO_LDAP', False))
+        # con el dominio: el aviso de que se entra con la cuenta del dominio y, si el directorio no ha respondido al
+        # entrar, el de que las cuentas locales sí pueden (la marca la pone nucleo.entrada_ldap.directorio_caido en la
+        # petición, que AuthenticationForm pasa a authenticate; con una cuenta local y la contraseña mal también se busca
+        # en el directorio, así que el aviso no depende del usuario). Nunca si el usuario existe ni en qué grupos está
+        from .dominio import activo
+        ctx['ldap'] = activo()
         ctx['ldap_caido'] = getattr(self.request, 'ldap_caido', False)
         return ctx
 
@@ -107,13 +107,13 @@ class Entrar(LoginView):
 
 
 class CambiarContrasena(PasswordChangeView):
-    """Cambiar mi contraseña. Las cuentas de la red (entra_con_ldap) no tienen contraseña del inventario: la suya se
-    cambia en la red, así que van a Inicio con un aviso. Sin LDAP, como la de Django."""
+    """Cambiar mi contraseña. Las cuentas del dominio (entra_con_ldap) no tienen contraseña del inventario: la suya se
+    cambia en el dominio, así que van a Inicio con un aviso. Las demás, como la de Django."""
 
     def dispatch(self, request, *args, **kwargs):
         # primero is_authenticated: AnonymousUser no tiene has_usable_password (y va a la página de entrar)
         if request.user.is_authenticated and entra_con_ldap(request.user):
-            messages.info(request, 'Tu cuenta entra con tu usuario de la red: la contraseña se cambia en la red, '
+            messages.info(request, 'Tu cuenta entra con tu usuario del dominio: la contraseña se cambia en el dominio, '
                                    'no aquí.')
             return redirect('inicio')
         return super().dispatch(request, *args, **kwargs)

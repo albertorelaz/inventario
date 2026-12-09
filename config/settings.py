@@ -148,17 +148,11 @@ PASSWORD_HASHERS = [
 ]
 # IPs desde las que se puede crear la primera cuenta por la web (solo mientras no exista ninguna); sin ellas, nadie
 INVENTARIO_PRIMER_ACCESO = _lista('INVENTARIO_PRIMER_ACCESO', '')
-# La entrada con las cuentas de la red (LDAP o Directorio Activo), solo con INVENTARIO_LDAP=1 y configurada con las
-# INVENTARIO_LDAP_* del .env (config/ajustes_ldap.py, docs/guia/ldap.md). Primero las cuentas locales, para que entren
-# aunque el servidor LDAP no responda; los permisos salen siempre de ConBloqueo (el ModelBackend de Django), sin hablar
-# con el directorio, y quien está bloqueado (accesos/bloqueo.py) no llega a probar con el directorio. Los cuatro
-# contenedores que cargan estos ajustes (web, tareas, descubrimiento y lecturas) pasan por aquí y lee() comprueba la CA:
-# por eso la carpeta ldap/ va montada en los cuatro. Sin LDAP no se importa python-ldap
-INVENTARIO_LDAP = os.environ.get('INVENTARIO_LDAP', '0').strip() == '1'
-if INVENTARIO_LDAP:
-    from config.ajustes_ldap import lee as _lee_ldap
-    globals().update(_lee_ldap(os.environ))
-    AUTHENTICATION_BACKENDS.append('nucleo.entrada_ldap.EntradaLDAP')
+# La entrada con las cuentas del dominio (LDAP o Directorio Activo; docs/guia/ldap.md): se activa y se configura en
+# Ajustes → Dominio (nucleo.Dominio), sin tocar el .env; desactivada, EntradaLDAP no hace nada. Va detrás de las cuentas
+# locales, para que entren aunque el directorio no responda. Los permisos salen siempre de ConBloqueo (el ModelBackend
+# de Django), sin hablar con el directorio, y quien está bloqueado (accesos/bloqueo.py) no llega a probar con él
+AUTHENTICATION_BACKENDS.append('nucleo.entrada_ldap.EntradaLDAP')
 # la copia cifrada que hace la aplicación antes de sobrescribir el inventario con un Excel (importacion/copia.py): el
 # fichero de la clave pública de las copias y la carpeta donde la deja. Sin ellos no se puede sobrescribir
 INVENTARIO_COPIAS_CLAVE_PUBLICA = os.environ.get('INVENTARIO_COPIAS_CLAVE_PUBLICA', '')

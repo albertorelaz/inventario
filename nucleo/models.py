@@ -381,6 +381,96 @@ class Ajustes(models.Model):
         return bool(self.logo)
 
 
+class TipoDirectorio(models.TextChoices):
+    DIRECTORIO_ACTIVO = 'active-directory', 'Directorio Activo'
+    OPENLDAP = 'openldap', 'OpenLDAP u otro LDAP'
+
+
+# la contraseña de la cuenta de búsqueda no entra en el historial, ni cifrada; cuándo se escribió (clave_escrita), sí
+@seguir('clave')
+class Dominio(models.Model):
+    """
+    Entrar con las cuentas del dominio (un Directorio Activo o un OpenLDAP): lo configura la administración en Ajustes
+    → Dominio (nucleo/ajustes_dominio.py) y lo usa la entrada con LDAP (nucleo/entrada_ldap.py). Hay una sola fila
+    (pk=1): Dominio.actual() la crea, desactivada, si falta.
+
+    Quien entra por primera vez con su cuenta del dominio tiene «Solo lectura». El permiso de edición («Uso diario») se
+    lo da la administración, y el dominio no lo toca después.
+
+    La contraseña de la cuenta de búsqueda se guarda cifrada con la clave del servidor (INVENTARIO_CLAVE_CIFRADO,
+    descubrimiento/cifrado.py), no se vuelve a enseñar y no entra en el historial (sí cuándo se escribió). Lo que se
+    escribe aquí lo comprueba nucleo/dominio.py.
+    """
+    activo = models.BooleanField(
+        'entrar con las cuentas del dominio', default=False,
+        help_text='Cada persona entra con su usuario y su contraseña del dominio. La primera vez se crea su cuenta, '
+                  'en «Solo lectura». Las cuentas locales siguen entrando igual.')
+    tipo = models.CharField(
+        'tipo de directorio', max_length=20, choices=TipoDirectorio.choices, default=TipoDirectorio.DIRECTORIO_ACTIVO,
+        help_text='Para buscar a cada persona por su usuario: sAMAccountName en el Directorio Activo y uid en los '
+                  'demás.')
+    servidores = models.CharField(
+        'servidores', max_length=500, blank=True,
+        help_text='ldaps://dc1.example.org (cifrado desde el principio, puerto 636) o ldap://dc1.example.org (cifrado '
+                  'con StartTLS, puerto 389). Varios, separados por espacios: si uno no responde, se prueba el '
+                  'siguiente. El nombre, el que lleva su certificado.')
+    base = models.CharField(
+        'dónde se buscan las personas', max_length=500, blank=True,
+        help_text='El DN de la carpeta del directorio, con sus subcarpetas: dc=example,dc=org para todo el dominio, u '
+                  'ou=Personas,dc=example,dc=org.')
+    cuenta = models.CharField(
+        'cuenta de búsqueda', max_length=500, blank=True,
+        help_text='Una cuenta de solo lectura, sin permisos para cambiar nada en el directorio (nunca la de un '
+                  'administrador): lector@example.org o su DN. Vacía: se busca sin entrar, si el servidor lo deja.')
+    clave = models.TextField('contraseña de la cuenta de búsqueda', blank=True, editable=False)    # cifrada
+    clave_escrita = models.DateTimeField('contraseña de la cuenta de búsqueda escrita', null=True, blank=True,
+                                         editable=False)
+    ca = models.TextField(
+        'certificado de la CA', blank=True,
+        help_text='En PEM (empieza por -----BEGIN CERTIFICATE-----), si el certificado de los servidores lo firma una CA '
+                  'de la organización. Vacío: las CA públicas del sistema.')
+    filtro = models.CharField(
+        'filtro de búsqueda', max_length=500, blank=True,
+        help_text='Opcional: cómo se busca a cada persona; %(user)s es el usuario que se escribe al entrar. Vacío: '
+                  '(sAMAccountName=%(user)s) en el Directorio Activo y (uid=%(user)s) en los demás.')
+    modificado = models.DateTimeField('modificado', auto_now=True)
+
+    class Meta:
+        verbose_name = 'dominio'
+        verbose_name_plural = 'dominio'
+
+    def __str__(self):
+        return 'Dominio'
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def actual(cls):
+        """La fila del dominio (si falta, se crea desactivada)."""
+        return cls.objects.get_or_create(pk=1)[0]
+
+    def pon_clave(self, texto):
+        """Guarda cifrada la contraseña de la cuenta de búsqueda ('' la quita) y apunta cuándo se escribió.
+        cifrado.SinClave si falta la clave del servidor."""
+        from descubrimiento import cifrado
+        self.clave = cifrado.cifra(texto)
+        self.clave_escrita = timezone.now() if texto else None
+
+    def lee_clave(self):
+        """La contraseña de la cuenta de búsqueda, en claro. cifrado.SinClave o cifrado.NoSeDescifra si no se puede
+        leer."""
+        from descubrimiento import cifrado
+        return cifrado.descifra(self.clave)
+
+    @property
+    def clave_legible(self):
+        """Hay contraseña guardada y se puede leer con la clave del servidor de ahora."""
+        from descubrimiento import cifrado
+        return bool(self.clave) and cifrado.se_lee(self.clave)
+
+
 class TipoDato(models.TextChoices):
     TEXTO = 'texto', 'Texto'
     TEXTO_LARGO = 'texto_largo', 'Texto largo'
