@@ -27,7 +27,7 @@ bastionado está preparado y probado, pero todavía no está aplicado en el serv
 | Un fallo en el proxy | El proxy no tiene los secretos ni la contraseña de la base; con el bastionado, además, no llega a la base ni sale a internet |
 | Un fallo en la aplicación o en una librería | Contenedor sin root, de solo lectura y sin permisos; las librerías se examinan en cada publicación; con el bastionado, sin salida a internet |
 | Una librería o una imagen cambiadas (cadena de suministro) | Todo va fijado por su huella y se comprueba al construir y al instalar |
-| El robo de una copia | Va cifrada; sin la clave privada, que se guarda fuera del servidor, no se abre |
+| El robo de una copia | Va cifrada; sin la clave privada, que solo lee root, y su contraseña, que no se guarda en el servidor, no se abre |
 
 El análisis completo, contenedor a contenedor y con lo que no se puede evitar, en el
 [modelo de amenazas](../bastionado.md#modelo-de-amenazas).
@@ -142,7 +142,7 @@ flowchart LR
 | Lo que viaja entre el navegador y el servidor | HTTPS con TLS 1.2 o 1.3, solo con intercambio de claves efímero y cifrado autenticado; HSTS, que se enciende en el `.env` cuando el certificado es de una CA en la que confían los navegadores |
 | Las contraseñas de las cuentas locales | Argon2: no se guardan, se guarda una huella que no se puede deshacer |
 | Las credenciales de los perfiles de acceso y la de la cuenta de búsqueda del dominio | Cifradas en la base (Fernet: AES con su firma), con una clave derivada de la del `.env`. La copia de la base no lleva esa clave |
-| Las copias de la base | Cifradas con GPG con una clave pública; la privada, para abrirlas, está fuera del servidor |
+| Las copias de la base | Cifradas con GPG con una clave pública; la privada, para abrirlas, solo la lee root y pide una contraseña que no se guarda en el servidor |
 | La conexión con el directorio | Siempre cifrada (LDAPS o StartTLS), con TLS 1.2 o más y comprobando el certificado del servidor |
 | La API de los cortafuegos | HTTPS, comprobando su certificado o, si es autofirmado, su huella SHA-256; la clave va en una cabecera, nunca en la dirección |
 | SNMP | v3 con autenticación y cifrado (authPriv), lo recomendado; v2c también se puede usar, pero su comunidad viaja sin cifrar |
@@ -272,7 +272,7 @@ cubre la propia aplicación:
 | op.acc.2 y op.acc.4 Acceso y mínimo privilegio | Grupos «Solo lectura» y «Uso diario»; cada página pide su permiso; contenedores sin root; SNMP y LDAP de solo lectura |
 | op.acc.6 Autenticación | Argon2, contraseñas de 10 caracteres o más, bloqueo por intentos, tope de sesión y aviso del último acceso. Doble factor: [falta](#lo-que-falta) |
 | op.exp.8 Registro de la actividad | El historial de cada cambio, escrito por la propia base, y el registro de entradas |
-| op.exp.10 Protección de claves | Credenciales cifradas, el `.env` solo para root, la clave privada de las copias fuera del servidor |
+| op.exp.10 Protección de claves | Credenciales cifradas, el `.env` solo para root, la clave privada de las copias con contraseña y una copia fuera del servidor |
 | mp.com.2 Confidencialidad | HTTPS, LDAPS y SNMP v3 con cifrado |
 | mp.info.1 Datos personales | Solo los necesarios ([los datos de personas](04-modelo-de-datos.md#los-datos-de-personas)), con control de acceso |
 | mp.info.6 Copias de seguridad | Diarias y cifradas ([las copias](03-despliegue.md#las-copias-de-seguridad)) |

@@ -296,7 +296,7 @@ flowchart LR
         d3["/srv/inventario/copias"]
     end
     fuera["Recogida desde fuera<br/>del servidor<br/>(con el bastionado)"]
-    privada["Clave PRIVADA<br/>con contraseña, fuera<br/>del servidor: la única<br/>que las abre"]
+    privada["Clave PRIVADA, con<br/>contraseña: la única<br/>que las abre. Solo<br/>root, y una copia fuera"]
     diaria --> dump
     antes --> dump
     sobrescribir --> dump
@@ -317,8 +317,9 @@ flowchart LR
     class privada clave
 ```
 
-- **Cifradas con clave pública**: el servidor (y la web) solo pueden cifrar. Abrir una copia necesita la clave
-  privada y su contraseña, que no están en el servidor. Si alguien se lleva las copias, no puede leerlas.
+- **Cifradas con clave pública**: la copia de cada noche y la web solo pueden cifrar. Abrir una copia necesita la
+  clave privada, que solo puede leer root, y su contraseña, que no se guarda en el servidor. Quien se lleve las
+  copias no puede leerlas.
 - **Comprobadas al hacerse**: una copia vacía o que no empieza como un volcado de PostgreSQL da error y no se guarda.
 - **Restaurar**: en una base vacía, con `pg_restore` y luego las migraciones
   ([Restaurar una copia](../guia/copias.md#restaurar-una-copia)).
