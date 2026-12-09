@@ -170,7 +170,7 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.sonar.outputs.hay == 'si'
         # Sonar informa, no frena: su «quality gate» (Sonar way; en el plan gratuito no se puede ajustar) avisa en el
         # resumen de la ejecución, pero no para la publicación. Lo que para son las pruebas (arriba) y el veredicto de
-        # los 14 exámenes de seguridad (trabajo «seguridad»)
+        # los 15 exámenes de seguridad (trabajo «seguridad»)
         continue-on-error: true
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
         env:
@@ -178,11 +178,13 @@ jobs:
       - name: Aviso de Sonar (no frena)
         if: steps.analisis.outcome == 'failure'
         run: |
-          echo "::warning::Sonar no da el visto bueno (quality gate) o no ha podido acabar: revisa https://sonarcloud.io/dashboard?id=albertorelaz_inventario&branch=main. No para la publicación: la paran las pruebas y los exámenes de seguridad."
+          echo "::warning::Sonar no da el visto bueno (quality gate) o no ha podido acabar (por ejemplo, por el tope de líneas de su plan): revisa https://sonarcloud.io/dashboard?id=albertorelaz_inventario&branch=main. No para la publicación: la paran las pruebas y los exámenes de seguridad."
           {
             echo '### Sonar: sin visto bueno (avisa, no frena)'
             echo
-            echo 'La puerta de calidad de SonarQube Cloud no ha pasado o el análisis no ha podido acabar. Revisa los avisos en'
+            echo 'La puerta de calidad de SonarQube Cloud no ha pasado o el análisis no ha podido acabar. Si allí pone'
+            echo '«Number of lines exceeded», la organización pasa del tope de líneas de su plan (el gratuito: 50.000 entre'
+            echo 'todos sus proyectos privados). Revisa los avisos en'
             echo '[SonarQube Cloud](https://sonarcloud.io/dashboard?id=albertorelaz_inventario&branch=main).'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Sin Sonar no hay imágenes
