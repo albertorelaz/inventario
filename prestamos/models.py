@@ -66,22 +66,35 @@ def _fecha(dia):
     return f'{dia:%d/%m/%Y}'
 
 
+# el estado calculado (Prestamo.estado) en la base: lo usan las consultas de abajo y el filtro Estado de la lista, que
+# junta los de las opciones marcadas
+SIN_DEVOLVER = Q(devuelto_el__isnull=True)
+CONDICION_ESTADO = {
+    # en curso o vencidos
+    'por_devolver': SIN_DEVOLVER,
+    # sin devolución prevista, o prevista para hoy o más adelante
+    'en_curso': SIN_DEVOLVER & (Q(devolucion_prevista__isnull=True) | Q(devolucion_prevista__gte=HOY)),
+    # con la devolución prevista antes de hoy
+    'vencido': SIN_DEVOLVER & Q(devolucion_prevista__lt=HOY),
+    'devuelto': Q(devuelto_el__isnull=False),
+}
+
+
 class PrestamoQuerySet(models.QuerySet):
     def por_devolver(self):
         """Los que no tienen Devuelto el: en curso o vencidos."""
-        return self.filter(devuelto_el__isnull=True)
+        return self.filter(CONDICION_ESTADO['por_devolver'])
 
     def vencidos(self):
         """Sin devolver y con la devolución prevista antes de hoy."""
-        return self.filter(devuelto_el__isnull=True, devolucion_prevista__lt=HOY)
+        return self.filter(CONDICION_ESTADO['vencido'])
 
     def en_curso(self):
         """Sin devolver y sin devolución prevista, o prevista para hoy o más adelante."""
-        return self.filter(Q(devolucion_prevista__isnull=True) | Q(devolucion_prevista__gte=HOY),
-                           devuelto_el__isnull=True)
+        return self.filter(CONDICION_ESTADO['en_curso'])
 
     def devueltos(self):
-        return self.filter(devuelto_el__isnull=False)
+        return self.filter(CONDICION_ESTADO['devuelto'])
 
     def con_estado(self):
         """Con el estado calculado por la base (estado_calculado), la misma regla que Prestamo.estado: para ordenar

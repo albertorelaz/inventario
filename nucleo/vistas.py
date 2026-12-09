@@ -101,9 +101,9 @@ class Lista(Comun, SingleTableMixin, FilterView):
 
     def clave_menu(self):
         # una lista filtrada por algo que tiene su sitio en el menú (las IPs de un segmento) marca ese sitio
-        from .filtros import un_id
+        from .filtros import un_id, un_valor
         for filtro, modelo in getattr(self.filterset_class, 'MENU_DE', {}).items():
-            pk = un_id(self.request.GET.get(filtro))
+            pk = un_id(un_valor(self.request.GET, filtro))      # con varios marcados, ninguno
             if pk is not None:
                 return modelo(pk=pk).clave_menu()
         return super().clave_menu()
@@ -122,15 +122,19 @@ def contexto_de_lista(request, modelo, filterset_class, filtros, tabla, ocultos=
     `ocultos` = esos que fija, que no cuentan como filtros puestos; `ruta` = la dirección de la lista, si no es la de
     la petición (la plantilla de importación de la página es la de esa lista)."""
     from importacion.permisos import puede_importar
+    from .filtros import SIN_NINGUNO, un_valor, valores
     u = request.user
     ctx = {'url_nuevo': url_de(modelo, 'nuevo') if u.has_perm(permiso(modelo, 'add')) else None}
-    ctx['hay_filtros'] = any(v for k, v in filtros.items() if k not in ('page', 'sort', 'per_page', *ocultos))
+    ctx['hay_filtros'] = any(valores(filtros, k) for k in filtros if k not in ('page', 'sort', 'per_page', *ocultos))
     if not ctx['hay_filtros']:
         tabla.empty_text = 'Todavía no hay nada aquí.'      # «con estos filtros» confunde si no hay ninguno
-    # el botón "Añadir" lleva los filtros que sirven de valor inicial (p. ej. la máquina en sus MACs; «Sin modelo» no)
-    from .filtros import SIN_NINGUNO
-    iniciales = {k: v for k, v in filtros.items()
-                 if v and v != SIN_NINGUNO and k in getattr(filterset_class, 'INICIALES', ())}
+    # el botón "Añadir" lleva los filtros que sirven de valor inicial (p. ej. la máquina en sus MACs; «Sin modelo» no,
+    # ni un filtro con varias opciones marcadas: no hay una que poner)
+    iniciales = {}
+    for k in filtros:
+        valor = un_valor(filtros, k) if k in getattr(filterset_class, 'INICIALES', ()) else None
+        if valor is not None and valor != SIN_NINGUNO:
+            iniciales[k] = valor
     if ctx['url_nuevo'] and iniciales:
         ctx['url_nuevo'] += '?' + urlencode(iniciales)
     # exportar lo que se ve (con los filtros puestos), en CSV o Excel

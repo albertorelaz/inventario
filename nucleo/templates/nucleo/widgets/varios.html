@@ -1,0 +1,21 @@
+{% comment %}Un filtro de lista en el que se marcan varias opciones a la vez (nucleo.filtros.DesplegableVarios): el botón dice lo marcado
+y abre las casillas (sin cerrarse al marcar). Detrás de lo marcado, invisible, el texto más largo: el botón es tan ancho
+como el desplegable de siempre y no cambia al marcar. La caja de buscar (con muchas opciones) no es del formulario
+(form= de uno que no hay, sin nombre): ni filtra ni llega a htmx (inventario.js).{% endcomment %}
+<div class="dropdown inv-varios" data-inv-varios{% if widget.depende %} data-inv-depende="{{ widget.depende }}"{% if widget.todas %} data-inv-depende-todas{% endif %}{% endif %}>
+  <button type="button"{% include "django/forms/widgets/attrs.html" %} data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" data-inv-vacio="{{ widget.vacio }}">
+    <span class="inv-varios-texto"{% if widget.id_resumen %} id="{{ widget.id_resumen }}"{% endif %}>{{ widget.resumen }}</span>
+    <span class="inv-varios-ancho" aria-hidden="true">{{ widget.ancho }}</span>
+  </button>
+  <div class="dropdown-menu inv-varios-menu">
+    {% if widget.buscar %}
+      <div class="inv-varios-buscar">
+        <input type="search" class="form-control form-control-sm" form="inv-sin-formulario" placeholder="Buscar…"
+               aria-label="Buscar entre las opciones" autocomplete="off" data-inv-varios-buscar>
+      </div>
+    {% endif %}
+    <div class="inv-varios-opciones">
+      {% for grupo, opciones, indice in widget.optgroups %}{% for opcion in opciones %}{% include opcion.template_name with widget=opcion %}{% endfor %}{% endfor %}
+    </div>
+  </div>
+</div>

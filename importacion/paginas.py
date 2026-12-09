@@ -17,6 +17,7 @@ def de_la_pagina(modelo, request, ruta=None):
     si no hay una sola que encaje.
     ruta = la dirección de la lista, si no es la de la petición (al exportar)."""
     ruta = ruta or request.path
+    from nucleo.filtros import un_valor
     from nucleo.menu import secciones
     suyas = [p for p in todas() if p.modelo == modelo._meta.label]
     mejor, encaje = None, -1
@@ -25,7 +26,8 @@ def de_la_pagina(modelo, request, ruta=None):
             if reverse(nombre) != ruta:
                 continue
             pares = dict(parse_qsl(filtros))
-            if any(request.GET.get(k) != valor for k, valor in pares.items()):
+            # con varias opciones marcadas en uno de sus filtros, la lista ya no es la de esa opción del menú
+            if any(un_valor(request.GET, k) != valor for k, valor in pares.items()):
                 continue
             p = next((p for p in suyas if (p.seccion, p.menu) == (seccion, texto)), None)
             if p is not None and len(pares) > encaje:
@@ -49,12 +51,15 @@ def filtros_fijos(plantilla, filtros):
     # pone el menú)
     de_texto = getattr(clase, 'FIJOS_DE_TEXTO', {})
     # los que filtran por algo calculado (la sede de una máquina, que puede ser la de su anfitrión) no fijan su columna,
-    # ni «Sin modelo» (las que no tienen: SIN_NINGUNO)
-    from nucleo.filtros import SIN_NINGUNO
+    # ni «Sin modelo» (las que no tienen: SIN_NINGUNO), ni un filtro con varias opciones marcadas (no hay una que poner)
+    from nucleo.filtros import SIN_NINGUNO, un_valor
     no_fijan = getattr(clase, 'NO_FIJAN', ())
-    return {k: filtros.get(k) for k in (*getattr(clase, 'INICIALES', ()), *de_texto)
-            if filtros.get(k) and filtros.get(k) != SIN_NINGUNO and k not in no_fijan
-            and (de_texto.get(k) or k) in columnas}
+    fijos = {}
+    for k in (*getattr(clase, 'INICIALES', ()), *de_texto):
+        valor = un_valor(filtros, k)
+        if valor is not None and valor != SIN_NINGUNO and k not in no_fijan and (de_texto.get(k) or k) in columnas:
+            fijos[k] = valor
+    return fijos
 
 
 def fijos_de_la_lista(plantilla, filtros):

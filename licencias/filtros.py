@@ -34,8 +34,8 @@ class LicenciaFiltro(FiltroBase):
         fields = ['q', 'situacion', 'tipo', 'periodicidad', 'se_renueva_sola', 'fabricante', 'etiquetas',
                   'responsable', 'proveedor', 'departamento', 'para_la_aplicacion']
 
-    def por_situacion(self, queryset, nombre, valor):
-        return filtra_situacion(queryset, valor, Licencia.CAMPO_BAJA)
+    def por_situacion(self, queryset, nombre, valores):
+        return filtra_situacion(queryset, valores, Licencia.CAMPO_BAJA)
 
 
 class AsignacionLicenciaFiltro(FiltroBase):

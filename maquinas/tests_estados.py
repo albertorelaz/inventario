@@ -145,10 +145,11 @@ class Retiradas(PruebaWeb):
         exportar = url_de(Maquina, 'exportar') + '?categoria_nombre=Sobremesa&formato=csv'
         self.assertNotIn('OFICINAPC042', self.abre(exportar).content.decode('utf-8-sig'))
         self.assertIn('OFICINAPC042', self.abre(exportar + '&estado=todas').content.decode('utf-8-sig'))
-        # el filtro dice qué es vacío
-        filtro = self.abre(lista).context['filter']
-        self.assertEqual(list(filtro.form.fields['estado'].choices),
-                         [('', 'Sin las retiradas'), *EstadoMaquina.choices, ('todas', 'Todas')])
+        # el filtro dice qué es sin ninguno marcado
+        r = self.abre(lista)
+        self.assertEqual(list(r.context['filter'].form.fields['estado'].choices),
+                         [*EstadoMaquina.choices, ('todas', 'Todas')])
+        self.assertContains(r, '<span class="inv-varios-texto" id="id_estado-marcadas">Sin las retiradas</span>')
 
     def test_relacionado_las_cuenta_todas(self):
         retira(self.d.pc)

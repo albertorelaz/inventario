@@ -38,6 +38,13 @@ y dice cuántos), **Columnas** (las que se ven, abajo) y **Exportar** lo que se 
 columna acaba en «…» y se lee entero dejando el ratón encima; si no caben todas las columnas, la tabla se desplaza de
 lado dentro de su tarjeta. Lo mismo en todas las listas y en las de las pestañas de las fichas.
 
+Los filtros de opciones (Estado, Categoría, Modelo, Sede, Etiquetas...) dejan **marcar varias a la vez**: su
+desplegable tiene una casilla por opción y no se cierra al marcar, y su botón dice lo marcado («Todos» sin ninguna, la
+opción si es una, «Activa y 2 más» si son más). Salen las que tienen cualquiera de las marcadas, y «Sin modelo» (como
+los demás «Sin …») se puede marcar junto con otras. Con muchas opciones, arriba hay una caja para buscar entre ellas:
+solo enseña las que llevan lo escrito, no filtra la lista. Los de dos opciones («Física o virtual») y los de sí o no
+siguen siendo de una: marcar las dos sería lo mismo que no marcar ninguna. Igual en todas las listas.
+
 ### Las columnas
 
 **Columnas** abre un panel con una casilla por cada columna de la lista, en su orden: se marca o se desmarca y la tabla
@@ -113,11 +120,11 @@ Sus filtros:
 - **Fabricante** (el de su modelo: en el desplegable, los fabricantes que tienen algún modelo), **Modelo** y
   **Sistema operativo / firmware** (con su versión: «FortiOS 7.4.11»; en orden por ella, la 7.4.8 antes que la
   7.4.11, como al ordenar la lista por esa columna). En estos dos salen los que tiene alguna máquina, el modelo con su
-  fabricante delante, y con un Fabricante elegido, solo los de sus máquinas: al cambiar de fabricante, el modelo o el
-  sistema elegido que no es suyo se quita. En la lista de una categoría, los tres solo con lo de sus máquinas (en la de
-  firewalls, los fabricantes, los modelos y el firmware de los firewalls). **Sin modelo** y **Sin sistema operativo**
-  (en las listas de Comunicaciones y seguridad, **Sin firmware**) dan las que no lo tienen: con un Fabricante, las
-  suyas a las que les falta el firmware.
+  fabricante delante, y con fabricantes marcados, solo los de sus máquinas: al desmarcar un fabricante, los modelos y
+  los sistemas marcados que no son de ninguno de los que quedan se desmarcan. En la lista de una categoría, los tres
+  solo con lo de sus máquinas (en la de firewalls, los fabricantes, los modelos y el firmware de los firewalls). **Sin
+  modelo** y **Sin sistema operativo** (en las listas de Comunicaciones y seguridad, **Sin firmware**) dan las que no
+  lo tienen: con un Fabricante, las suyas a las que les falta el firmware.
 - **Sede**: la suya o, si está vacía, la de su ubicación o la de su anfitrión (ver [Virtuales, clústeres y
   sede](#virtuales-clústeres-y-sede)). **Sede del usuario**: donde trabaja su responsable, aunque la máquina esté en
   otra.
@@ -127,10 +134,10 @@ Sus filtros:
 Todos se combinan entre sí y con «Buscar», cuentan en el número de «Búsqueda avanzada» y van en «Exportar» (las dos
 formas). Desde otras fichas se llega a la lista con un filtro ya puesto: las máquinas de una persona, de un perfil de
 acceso o alojadas en un anfitrión salen con una etiqueta arriba, con una X para quitarlo; las de un grupo, un
-proveedor, un modelo o un sistema operativo, con él elegido en su desplegable. Con uno de esos filtros puestos,
-«Añadir» abre el alta con ese dato ya rellenado (con «Sin modelo» o «Sin firmware», no). Un enlace guardado a algo
-que ya se borró no enseña ninguna, y lo dice arriba, con su X para quitarlo: «Modelo: 74 (no existe)» (en cualquier
-lista, igual).
+proveedor, un modelo o un sistema operativo, con él marcado en su desplegable. Con uno de esos filtros puestos,
+«Añadir» abre el alta con ese dato ya rellenado (con «Sin modelo» o «Sin firmware», no, ni con varias opciones
+marcadas en ese filtro: no hay una que poner). Un enlace guardado a algo que ya se borró no enseña ninguna, y lo dice
+arriba, con su X para quitarlo: «Modelo: 74 (no existe)» (en cualquier lista, igual).
 
 ## La ficha
 
@@ -361,9 +368,10 @@ marcado «Excluir del descubrimiento»; las averiadas y las retiradas se quedan 
 Una máquina que ya no está en servicio no se borra: se pasa a **Retirada**, y su historial, sus notas y lo que la
 nombra (sus licencias, sus despliegues...) se quedan.
 
-- **No sale en la lista** de máquinas, ni en las de cada categoría del menú, salvo con el filtro **Estado**: en
-  «Retirada» salen solo ellas, y en «Todas», todas. La tarjeta «Relacionado» de otra ficha (una sede, un modelo, un
-  clúster...) las cuenta todas, y su enlace abre la lista con «Todas».
+- **No sale en la lista** de máquinas, ni en las de cada categoría del menú, salvo con el filtro **Estado**: con
+  «Retirada» marcada salen ellas (y las de los demás estados marcados), y con «Todas», todas. La tarjeta
+  «Relacionado» de otra ficha (una sede, un modelo, un clúster...) las cuenta todas, y su enlace abre la lista con
+  «Todas».
 - **No se ofrece en los desplegables de lo nuevo**: «Alojada en», la máquina de una MAC, de un acceso, de una IP o de
   un despliegue, el servidor DHCP de un rango, los equipos de un puerto o de un enlace... Tampoco sale en las listas
   de las plantillas de importar. Lo que ya apunta a una retirada la sigue teniendo: su formulario la ofrece, con un
@@ -376,8 +384,8 @@ nombra (sus licencias, sus despliegues...) se quedan.
   se respeta.
 - Al salir de Retirada se vacía: el historial guarda la de antes.
 - Lo que se da de alta ya retirado (a mano o al importar) entra con la fecha que traiga, o sin ella.
-- Está en el formulario, en la ficha y en las plantillas («Fecha de baja»), y en la lista sale como columna cuando el
-  filtro Estado está en «Retirada» o en «Todas».
+- Está en el formulario, en la ficha y en las plantillas («Fecha de baja»), y en la lista sale como columna cuando en
+  el filtro Estado está marcada «Retirada» o «Todas».
 
 ## Visto por última vez
 

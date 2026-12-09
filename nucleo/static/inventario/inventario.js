@@ -96,25 +96,121 @@
     celda.setAttribute('title', trozos.join(' '));
   });
 
-  // Listas: el botón «Búsqueda avanzada» dice cuántos hay puestos en su panel (al cambiarlos, htmx no lo repinta)
+  // Listas: el botón «Búsqueda avanzada» dice cuántos hay puestos en su panel (al cambiarlos, htmx no lo repinta). Un
+  // filtro de varias opciones cuenta una vez, con las que tenga marcadas (sus casillas se llaman como él)
   document.addEventListener('change', function (ev) {
     var panel = ev.target.closest('#inv-mas-filtros');
     var contador = panel && document.querySelector('[data-inv-filtros-activos]');
     if (!contador) { return; }
-    var puestos = 0;
+    var puestos = {};
     panel.querySelectorAll('input, select, textarea').forEach(function (campo) {
-      if (campo.type === 'hidden' || campo.disabled) { return; }
-      if (campo.multiple) {
-        if (campo.selectedOptions.length) { puestos += 1; }
-      } else if (campo.type === 'checkbox' || campo.type === 'radio') {
-        if (campo.checked) { puestos += 1; }
-      } else if (campo.value.trim() !== '') {
-        puestos += 1;
+      if (!campo.name || campo.type === 'hidden' || campo.disabled) { return; }
+      var puesto = campo.multiple ? campo.selectedOptions.length > 0
+        : (campo.type === 'checkbox' || campo.type === 'radio') ? campo.checked
+          : campo.value.trim() !== '';
+      if (puesto) { puestos[campo.name] = true; }
+    });
+    var cuantos = Object.keys(puestos).length;
+    contador.textContent = cuantos;
+    contador.hidden = !cuantos;
+  });
+
+  // Listas: los filtros en los que se marcan varias opciones (nucleo.filtros.DesplegableVarios). Su botón dice lo
+  // marcado: nada («Todos»), la opción o la primera «y 2 más» (lo mismo que nucleo.filtros.resumen al pintarlo)
+  function resumenVarios(caja) {
+    var boton = caja.querySelector('[data-inv-vacio]'), texto = caja.querySelector('.inv-varios-texto');
+    if (!boton || !texto) { return; }
+    var marcadas = [];
+    caja.querySelectorAll('.inv-varios-opcion input').forEach(function (c) {
+      if (c.checked) { marcadas.push(c.parentNode.textContent.trim()); }
+    });
+    texto.textContent = !marcadas.length ? boton.getAttribute('data-inv-vacio')
+      : marcadas.length === 1 ? marcadas[0] : marcadas[0] + ' y ' + (marcadas.length - 1) + ' más';
+  }
+
+  // lo elegido en un campo de un formulario: lo de sus casillas marcadas o lo de su desplegable
+  function elegidosEn(formulario, nombre) {
+    var elegidos = [];
+    Array.prototype.forEach.call(formulario.elements, function (c) {
+      if (c.name !== nombre || c.disabled) { return; }
+      if (c.type === 'checkbox' || c.type === 'radio') {
+        if (c.checked) { elegidos.push(c.value); }
+      } else if (c.tagName === 'SELECT') {
+        Array.prototype.forEach.call(c.selectedOptions, function (o) { if (o.value) { elegidos.push(o.value); } });
+      } else if (c.value) {
+        elegidos.push(c.value);
       }
     });
-    contador.textContent = puestos;
-    contador.hidden = !puestos;
+    return elegidos;
+  }
+
+  // Sus opciones que dependen de otro filtro (data-inv-depende: los modelos y los sistemas de los fabricantes
+  // marcados): las que van con alguno de los marcados en él (data-de) o, sin ninguno, todas (data-inv-depende-todas).
+  // Al abrir la página se queda marcada la que no va (es lo que filtra la tabla); al cambiar el otro, se desmarca
+  function variosQueDependen(formulario, alCambiar) {
+    formulario.querySelectorAll('[data-inv-varios][data-inv-depende]').forEach(function (caja) {
+      var delOtro = elegidosEn(formulario, caja.getAttribute('data-inv-depende'));
+      var todas = caja.hasAttribute('data-inv-depende-todas');
+      var desmarcada = false;
+      caja.querySelectorAll('input[data-de]').forEach(function (c) {
+        var de = c.getAttribute('data-de').split(' ');
+        var vale = (todas && !delOtro.length) || delOtro.some(function (v) { return de.indexOf(v) !== -1; });
+        if (!vale && c.checked) {
+          if (alCambiar || !todas) { c.checked = false; desmarcada = true; } else { vale = true; }
+        }
+        c.closest('.inv-varios-opcion').hidden = !vale;
+        c.disabled = !vale;
+      });
+      if (desmarcada) { resumenVarios(caja); }
+    });
+  }
+
+  // Al marcar una casilla: lo que dice su botón y, si de él dependen las opciones de otro, esas (antes de que htmx
+  // pida la tabla: en la fase de captura, que llega antes que al formulario)
+  document.addEventListener('change', function (ev) {
+    var campo = ev.target, formulario = campo.form;
+    var caja = campo.closest && campo.closest('[data-inv-varios]');
+    if (caja) { resumenVarios(caja); }
+    if (formulario && campo.name &&
+        formulario.querySelector('[data-inv-varios][data-inv-depende="' + campo.name.replace(/"/g, '') + '"]')) {
+      variosQueDependen(formulario, true);
+    }
+  }, true);
+
+  // La caja para buscar entre sus opciones: no es un filtro (ni filtra ni llega a htmx). Enseña las que llevan lo
+  // escrito, sin mirar tildes ni mayúsculas, y al cerrar el desplegable se vacía
+  function sinTildes(texto) {
+    return texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  }
+
+  function buscaEnVarios(entrada) {
+    var buscado = sinTildes(entrada.value.trim());
+    entrada.closest('[data-inv-varios]').querySelectorAll('.inv-varios-opcion').forEach(function (o) {
+      o.classList.toggle('inv-varios-fuera', buscado !== '' && sinTildes(o.textContent).indexOf(buscado) === -1);
+    });
+  }
+
+  ['input', 'change'].forEach(function (tipo) {
+    document.addEventListener(tipo, function (ev) {
+      if (!ev.target.matches || !ev.target.matches('[data-inv-varios-buscar]')) { return; }
+      ev.stopPropagation();
+      if (tipo === 'input') { buscaEnVarios(ev.target); }
+    }, true);
   });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && ev.target.matches && ev.target.matches('[data-inv-varios-buscar]')) { ev.preventDefault(); }
+  });
+  document.addEventListener('hidden.bs.dropdown', function (ev) {
+    var caja = ev.target.closest && ev.target.closest('[data-inv-varios]');
+    var entrada = caja && caja.querySelector('[data-inv-varios-buscar]');
+    if (entrada && entrada.value) { entrada.value = ''; buscaEnVarios(entrada); }
+  });
+
+  function filtrosDeVarios() {
+    document.querySelectorAll('form').forEach(function (formulario) {
+      if (formulario.querySelector('[data-inv-varios][data-inv-depende]')) { variosQueDependen(formulario, false); }
+    });
+  }
 
   // Listas: un filtro que no vale (el de un enlace a algo que ya se borró) sale en rojo al abrir la página, y encima
   // de la tabla («Modelo: 74 (no existe)»). Al filtrar, el formulario manda lo que se ve (su desplegable, «Todos») y
@@ -439,6 +535,7 @@
   document.addEventListener('DOMContentLoaded', function () {
     bloquesPorTipo();
     opcionesQueDependen();
+    filtrosDeVarios();
     leyendaDelMapa();
     resaltaAncla();
     ayuda();

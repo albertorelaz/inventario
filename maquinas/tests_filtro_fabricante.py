@@ -46,7 +46,7 @@ class FiltroFabricante(PruebaWeb):
         # puesto, abre «Búsqueda avanzada» y cuenta como filtro
         r = self.abre(f'{LISTA}?fabricante={self.redes.pk}')
         self.assertTrue(r.context['hay_filtros'])
-        self.assertContains(r, f'<option value="{self.redes.pk}" selected>Ejemplo Redes</option>')
+        self.assertContains(r, f'name="fabricante" value="{self.redes.pk}" checked><span>Ejemplo Redes</span>')
 
     def test_al_exportar(self):
         r = self.abre(f'{EXPORTAR}?fabricante={self.redes.pk}&formato=csv')

@@ -5,7 +5,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from maquinas.models import Maquina, Modelo
-from nucleo.filtros import FiltroBase, oculto, si_no
+from nucleo.filtros import FiltroBase, alguna, oculto, si_no
 from nucleo.models import Proveedor
 from personas.models import Contacto, GrupoContactos
 from ubicaciones.models import Sede, Ubicacion
@@ -38,8 +38,9 @@ def sin_verificar():
     return Q(ultima_verificacion__isnull=True) | Q(ultima_verificacion__lt=limite)
 
 
-def por_garantia(queryset, valor, campo='fin_garantia'):
-    """pronto | vencida | vigente | sin_fecha (cualquier otro valor: todos)."""
+def por_garantia(queryset, valores, campo='fin_garantia'):
+    """pronto | vencida | vigente | sin_fecha: uno o varios, en una lista (los que estén en alguno; otro valor no
+    cuenta: sin ninguno que lo sea, todos)."""
     from nucleo.caducidad import dias_aviso
     hoy = timezone.localdate()
     limite = hoy + timedelta(days=dias_aviso())
@@ -47,7 +48,8 @@ def por_garantia(queryset, valor, campo='fin_garantia'):
                    'vencida': Q(**{f'{campo}__lt': hoy}),
                    'vigente': Q(**{f'{campo}__gt': limite}),
                    'sin_fecha': Q(**{f'{campo}__isnull': True})}
-    return queryset.filter(condiciones[valor]) if valor in condiciones else queryset
+    valores = [valores] if isinstance(valores, str) else valores
+    return alguna(queryset, (condiciones[v] for v in dict.fromkeys(valores) if v in condiciones))
 
 
 class PerifericoFiltro(FiltroBase):
@@ -88,5 +90,5 @@ class PerifericoFiltro(FiltroBase):
             return queryset
         return queryset.filter(sin_verificar()) if valor else queryset.exclude(sin_verificar())
 
-    def filtra_garantia(self, queryset, nombre, valor):
-        return por_garantia(queryset, valor)
+    def filtra_garantia(self, queryset, nombre, valores):
+        return por_garantia(queryset, valores)

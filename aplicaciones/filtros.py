@@ -53,13 +53,13 @@ class DespliegueFiltro(FiltroBase):
         model = Despliegue
         fields = ['q', 'entorno', 'funcion', 'responde', 'aplicacion', 'maquina', 'sobre']
 
-    def filtra_responde(self, queryset, nombre, valor):
-        """Sí / No / Sin datos, como la columna: en la misma consulta."""
-        if not valor:
+    def filtra_responde(self, queryset, nombre, valores):
+        """Sí / No / Sin datos (uno o varios), como la columna: en la misma consulta."""
+        if not valores:
             return queryset
         if 'responde' not in queryset.query.annotations:
             queryset = queryset.con_responde()
-        return queryset.filter(responde=valor)
+        return queryset.filter(responde__in=valores)
 
 
 def instalado():

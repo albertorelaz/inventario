@@ -3,7 +3,8 @@
 En **Descubrimiento → Equipos descubiertos** está la cola de lo que la red enseña y no está en el inventario: IPs que
 responden sin estar registradas, MACs que nadie conoce en los puertos de los switches, equipos de las tablas ARP de
 los routers y vecinos LLDP/CDP que no son ninguna máquina. Nada entra solo en el inventario: una persona revisa cada
-uno. La página se abre con los pendientes; con **Estado: Todos** salen también los revisados y los ignorados.
+uno. La página se abre con los pendientes («Pendiente» marcado en el filtro **Estado**); al desmarcarlo (el botón
+dice «Todos») salen también los revisados y los ignorados, y se pueden marcar varios estados a la vez.
 
 ## De dónde llega
 

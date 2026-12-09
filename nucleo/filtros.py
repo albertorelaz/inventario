@@ -1,4 +1,5 @@
 import functools
+import operator
 import re
 import unicodedata
 
@@ -10,6 +11,7 @@ from django.db.models import F, Func, Q, Value
 from django.http import QueryDict
 from django.utils.text import capfirst
 from django_filters.conf import settings as ajustes_de_filtros
+from django_filters.fields import ModelMultipleChoiceField as CampoDeVariosObjetos
 
 # lo que no cuenta al buscar el texto «junto»: espacios (también el que no parte la línea, el de lo pegado de una hoja
 # de cálculo, y el tabulador), guiones, guiones bajos, puntos y barras. «zentro gate», «zentro-gate», «Zentro_Gate» y
@@ -45,6 +47,32 @@ SIN_NINGUNO = ajustes_de_filtros.NULL_CHOICE_VALUE
 SIN_TOPE = 10 ** 9
 # un id escrito en la dirección, como mucho de tantas cifras (uno escrito a mano más largo no es de ninguno)
 MAX_CIFRAS_ID = 9
+# un desplegable de un filtro con más opciones que estas lleva una caja para buscar entre ellas (DesplegableVarios)
+MIN_OPCIONES_BUSCAR = 10
+
+
+def valores(datos, nombre):
+    """Los valores de un filtro en los de la petición, sin los vacíos: ?modelo=3&modelo=5 -> ['3', '5'] (un filtro de
+    varias opciones a la vez manda una por cada una marcada). `datos`: un QueryDict (la dirección) o un dict."""
+    if hasattr(datos, 'getlist'):
+        lista = datos.getlist(nombre)
+    else:
+        lista = datos.get(nombre)
+        lista = lista if isinstance(lista, (list, tuple)) else [lista]
+    return [str(v) for v in lista if v not in (None, '')]
+
+
+def un_valor(datos, nombre):
+    """El valor de un filtro si es uno solo, o None: con varias opciones marcadas no hay uno que pasar a «Añadir», que
+    fijar al importar desde la lista ni que marcar en el menú."""
+    distintos = list(dict.fromkeys(valores(datos, nombre)))
+    return distintos[0] if len(distintos) == 1 else None
+
+
+def alguna(queryset, condiciones):
+    """Las filas que cumplen alguna de las condiciones (las de las opciones marcadas en un filtro); sin ninguna, todas."""
+    condiciones = list(condiciones)
+    return queryset.filter(functools.reduce(operator.or_, condiciones)) if condiciones else queryset
 
 
 def un_id(valor):
@@ -53,6 +81,11 @@ def un_id(valor):
     no lee: una dirección así no es de ningún objeto (y no un error 500)."""
     valor = '' if valor is None else str(valor)
     return int(valor) if valor.isascii() and valor.isdigit() and len(valor) <= MAX_CIFRAS_ID else None
+
+
+def ids_de(datos, nombre):
+    """Los ids que dice un filtro en la petición (?modelo=3&modelo=5: [3, 5]), sin los que no son un id."""
+    return [pk for v in valores(datos, nombre) if (pk := un_id(v)) is not None]
 
 
 def junto(texto):
@@ -130,7 +163,9 @@ class FiltroBase(df.FilterSet):
     Filtros de una lista. Todos llevan "Buscar" (texto sin tildes ni mayúsculas en los campos de BUSCAR_EN).
     OCULTOS = {filtro: modelo}: filtros por un objeto concreto (la máquina de unas MACs...) que no se pintan
       como desplegable (serían cientos de opciones) sino como una etiqueta con su nombre y una X para quitarlo.
-    INICIALES = filtros que, si están puestos, pasan como valor inicial al botón "Añadir".
+    INICIALES = filtros que, si están puestos (con una sola opción), pasan como valor inicial al botón "Añadir".
+    Los desplegables de opciones (un catálogo, un estado...) dejan marcar varias a la vez (a_varios): salen las filas
+    con cualquiera de ellas. UNA_SOLA = los que no (además de los de sí/no y los de dos opciones fijas).
     """
     BUSCAR_EN = ('nombre',)
     # Claves ajenas a una tabla grande (las máquinas) cuyos campos de BUSCAR_EN se buscan aparte, en su tabla (una
@@ -142,9 +177,22 @@ class FiltroBase(df.FilterSet):
     OCULTOS = {}
     OCULTOS_TEXTO = ()    # filtros ocultos por texto (categoria_nombre=VDI): su chip enseña el texto tal cual
     INICIALES = ()
+    UNA_SOLA = ()
 
     q = df.CharFilter(method='buscar', label='Buscar',
                       widget=forms.TextInput(attrs={'type': 'search', 'placeholder': 'Buscar…', 'autocomplete': 'off'}))
+
+    @classmethod
+    def get_filters(cls):
+        """Los filtros de la clase (los declarados y los de Meta.fields, como en django-filter), con los desplegables
+        de opciones de varias a la vez (a_varios) salvo los de UNA_SOLA. Una vez, al crear la clase."""
+        filtros = super().get_filters()
+        if not cls._meta.model:         # esta misma clase (solo «Buscar»)
+            return filtros
+        for nombre, filtro in filtros.items():
+            if nombre not in cls.UNA_SOLA:
+                filtros[nombre] = a_varios(filtro, cls._meta.model)
+        return filtros
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -203,8 +251,8 @@ class FiltroBase(df.FilterSet):
                 filtro.field.label_from_instance = consulta.model.texto_completo
 
     def _filtros_personalizados(self):
-        """Los campos personalizados marcados «Se puede filtrar»: texto (contiene), lista (uno de sus valores) o
-        sí/no."""
+        """Los campos personalizados marcados «Se puede filtrar»: texto (contiene), lista (uno o varios de sus valores)
+        o sí/no."""
         modelo = getattr(self._meta, 'model', None)
         if modelo is None or not hasattr(modelo, 'campos_extra'):
             return
@@ -215,7 +263,8 @@ class FiltroBase(df.FilterSet):
             if c.tipo == TipoDato.SI_NO:
                 filtro = si_no(c.nombre, field_name=campo)
             elif c.tipo == TipoDato.LISTA:
-                filtro = df.ChoiceFilter(field_name=campo, label=c.nombre, choices=[(v, v) for v in c.lista_valores])
+                filtro = df.MultipleChoiceFilter(field_name=campo, label=c.nombre, distinct=False,
+                                                 choices=[(v, v) for v in c.lista_valores], widget=DesplegableVarios())
             else:
                 filtro = df.CharFilter(field_name=campo, lookup_expr='icontains', label=c.nombre)
             filtro.model = modelo
@@ -424,8 +473,10 @@ class FiltroBase(df.FilterSet):
             for nombre, errores in self.form.errors.as_data().items():
                 if nombre not in self.filters or nombre in (*self.OCULTOS, *self.OCULTOS_TEXTO, *self.fijos):
                     continue
-                que = 'no existe' if any(e.code == 'invalid_choice' for e in errores) else 'no vale'
-                salida.append(self._chip(nombre, f'{", ".join(self.data.getlist(nombre))} ({que})'))
+                # en uno de varias opciones, un id que no es un número también es una opción que no hay
+                que = ('no existe' if any(e.code in ('invalid_choice', 'invalid_pk_value') for e in errores)
+                       else 'no vale')
+                salida.append(self._chip(nombre, f'{", ".join(valores(self.data, nombre))} ({que})'))
         return salida
 
     def _chip(self, nombre, texto):
@@ -468,6 +519,142 @@ class SelectQueDepende(forms.Select):
         if instancia is not None:
             opcion['attrs']['data-de'] = ' '.join(str(v) for v in self.de(instancia) if v is not None)
         return opcion
+
+
+# el texto del botón de un filtro de varias opciones con ninguna marcada en los que no tienen opción vacía (los de una
+# relación de muchos a muchos, que ya eran de varias); en los demás, su opción vacía («Todos», «Sin las retiradas»)
+VACIO_DE = {'etiquetas': 'Todas', 'depende_de': 'Todas'}
+
+
+def resumen(marcadas, vacio):
+    """Lo que dice el botón de un filtro de varias opciones: `vacio` sin ninguna marcada, la marcada si es una y, si
+    son más, la primera y cuántas más («FortiOS 7.4.11 y 2 más»). Lo mismo escribe inventario.js al marcarlas."""
+    if not marcadas:
+        return vacio
+    return marcadas[0] if len(marcadas) == 1 else f'{marcadas[0]} y {len(marcadas) - 1} más'
+
+
+class DesplegableVarios(forms.SelectMultiple):
+    """
+    El desplegable de un filtro de lista en el que se marcan varias opciones a la vez (nucleo/widgets/varios.html): un
+    botón que dice lo marcado (resumen) y abre sus opciones, cada una con su casilla (un desplegable de Bootstrap que
+    no se cierra al marcar). Cada casilla marcada manda su valor (?modelo=3&modelo=5), como un <select multiple>. Con
+    más de MIN_OPCIONES_BUSCAR, una caja para buscar entre ellas (no es un filtro: inventario.js). `vacio`: lo que dice
+    el botón sin ninguna marcada. Como SelectQueDepende, sus opciones pueden ir con lo marcado en otro filtro
+    (depende_de: los modelos de los fabricantes marcados).
+    """
+    template_name = 'nucleo/widgets/varios.html'
+    option_template_name = 'nucleo/widgets/varios_opcion.html'
+    checked_attribute = {'checked': True}
+
+    def __init__(self, vacio=None, attrs=None):
+        # el campo|campo de las plantillas le añade form-select: un botón con la pinta de un desplegable
+        super().__init__({'class': 'inv-varios-boton', **(attrs or {})})
+        self.vacio = vacio or ajustes_de_filtros.EMPTY_CHOICE_LABEL
+        self.depende, self.de, self.todas = None, None, False
+
+    def depende_de(self, otro, de, todas=False):
+        """Sus opciones, las que van con lo marcado en el filtro `otro` (cada una lleva en data-de los valores de él
+        con los que va: los que da `de` de su objeto). Con nada marcado en él, ninguna o, con `todas`, todas."""
+        self.depende, self.de, self.todas = otro, de, todas
+
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        opcion = super().create_option(name, value, label, selected, index, subindex, attrs)
+        instancia = getattr(value, 'instance', None)
+        if self.de is not None and instancia is not None:
+            opcion['attrs']['data-de'] = ' '.join(str(v) for v in self.de(instancia) if v is not None)
+        return opcion
+
+    def id_for_label(self, id_, index=None):
+        # la etiqueta del filtro es la del botón (al pulsarla se abre), no la de una casilla
+        return id_
+
+    def value_from_datadict(self, data, files, name):
+        # sin los vacíos: un enlace de antes, con «?estado=» (el desplegable de una opción mandaba así «Todos»), no es
+        # una opción que no existe; y un valor suelto (un dict, no la dirección), una lista de uno
+        return valores(data, name)
+
+    def get_context(self, name, value, attrs):
+        contexto = super().get_context(name, value, attrs)
+        w = contexto['widget']
+        w['attrs'].pop('multiple', None)        # es un botón: las casillas ya van cada una con su valor
+        opciones = [o for _, grupo, _ in w['optgroups'] for o in grupo]
+        textos = [str(o['label']) for o in opciones]
+        w['vacio'] = self.vacio
+        w['resumen'] = resumen([t for o, t in zip(opciones, textos) if o['selected']], self.vacio)
+        # el texto más largo, invisible dentro del botón: así es tan ancho como lo era el desplegable (como su opción
+        # más larga) y no cambia de ancho al marcar
+        w['ancho'] = max([self.vacio, *textos], key=len)
+        w['buscar'] = len(opciones) > MIN_OPCIONES_BUSCAR
+        w['depende'], w['todas'] = self.depende, self.todas
+        # lo marcado lo dice el botón, pero su nombre es la etiqueta del filtro: lo marcado, como su descripción
+        if w['attrs'].get('id'):
+            w['id_resumen'] = f'{w["attrs"]["id"]}-marcadas'
+            w['attrs']['aria-describedby'] = ' '.join(filter(None, (w['attrs'].get('aria-describedby'),
+                                                                    w['id_resumen'])))
+        return contexto
+
+
+class CampoVariosDeUnaTabla(CampoDeVariosObjetos):
+    """El de VariosDeUnaTabla: sin nada marcado, una lista vacía. El de Django da entonces queryset.none(), que
+    django-filter no tiene por vacío: llamaría al método del filtro con él (la Sede de las máquinas: ninguna fila)."""
+
+    def clean(self, value):
+        return super().clean(value) if value else []
+
+
+class VariosDeUnaTabla(df.ModelMultipleChoiceFilter):
+    """El filtro de varias opciones de una tabla en que a_varios convierte el de una sola (ModelChoiceFilter)."""
+    field_class = CampoVariosDeUnaTabla
+
+
+def _repite_filas(modelo, ruta):
+    """Si la ruta de un filtro pasa por una relación de muchos (las MACs de una máquina): con dos opciones marcadas, una
+    fila que tiene las dos saldría dos veces."""
+    opciones = modelo._meta
+    for parte in ruta.split('__'):
+        try:
+            campo = opciones.get_field(parte)
+        except FieldDoesNotExist:
+            return False
+        if not campo.is_relation:
+            return False
+        if campo.many_to_many or campo.one_to_many:
+            return True
+        opciones = campo.related_model._meta
+    return False
+
+
+def a_varios(filtro, modelo=None):
+    """
+    El filtro de un desplegable de opciones (ChoiceFilter, ModelChoiceFilter), de varias a la vez (DesplegableVarios):
+    las filas con cualquiera de las marcadas, también «Sin …» (la de su null_label) con las demás. Su método, si lo
+    tiene (method), las recibe todas en una lista. Los que ya eran de varias (los de una relación de muchos a muchos:
+    las etiquetas), con el mismo desplegable. Se quedan como están los que no son de opciones (texto, sí/no, los
+    ocultos...), los que llevan su propio widget, los que no tienen opción vacía (siempre hay una elegida: Activo, que
+    sin decir nada es «Sí») y los de una o dos opciones fijas (una u otra: marcar las dos es no filtrar). `modelo`: el
+    de la lista (por una relación de muchos, sin filas repetidas: _repite_filas).
+    """
+    if isinstance(filtro, (df.ModelMultipleChoiceFilter, df.MultipleChoiceFilter)):
+        filtro.extra.setdefault('widget', DesplegableVarios(VACIO_DE.get(filtro.field_name)))
+        return filtro
+    if isinstance(filtro, df.ModelChoiceFilter):
+        clase = VariosDeUnaTabla
+    elif isinstance(filtro, df.ChoiceFilter):
+        clase = df.MultipleChoiceFilter
+    else:
+        return filtro
+    extra = dict(filtro.extra)
+    opciones = extra.get('choices')
+    vacio = extra.pop('empty_label', ajustes_de_filtros.EMPTY_CHOICE_LABEL)
+    if 'widget' in extra or vacio is None or (isinstance(opciones, (list, tuple)) and 0 < len(opciones) <= 2):
+        return filtro
+    distinct = filtro.distinct or bool(modelo and filtro.field_name and _repite_filas(modelo, filtro.field_name))
+    nuevo = clase(field_name=filtro.field_name, lookup_expr=filtro.lookup_expr, label=filtro._label,
+                  method=filtro.method, distinct=distinct, exclude=filtro.exclude, widget=DesplegableVarios(vacio),
+                  **extra)
+    nuevo.creation_counter = filtro.creation_counter
+    return nuevo
 
 
 def oculto(campo, etiqueta):

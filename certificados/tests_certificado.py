@@ -162,8 +162,8 @@ class ProveedorDelCatalogo(PruebaWeb):
         self.assertEqual((fila['n'], fila['url']), (1, f'{LISTA}?proveedor={d.proveedor.pk}'))
         r = self.abre(fila['url'])
         self.assertEqual(list(r.context['table'].data), [d.certificado_pronto])
-        # el desplegable del filtro, con él elegido
-        self.assertEqual(r.context['filter'].form['proveedor'].value(), str(d.proveedor.pk))
+        # el desplegable del filtro, con él marcado
+        self.assertEqual(r.context['filter'].form['proveedor'].value(), [str(d.proveedor.pk)])
         self.assertContains(r, f'{url_de(Certificado, "nuevo")}?proveedor={d.proveedor.pk}')   # «Añadir» lo trae
         # el buscador de la lista y el de arriba lo encuentran por el nombre del proveedor (sin tildes ni mayúsculas)
         self.assertEqual(list(self.abre(LISTA, data={'q': 'soporte ejemplo'}).context['table'].data),

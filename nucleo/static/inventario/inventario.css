@@ -118,6 +118,20 @@
 .inv-filtro-acciones { min-width: 0; align-self: flex-end; }
 /* en el móvil, dos filtros por fila a todo lo ancho en vez de una escalera de anchos distintos */
 @media (max-width: 575.98px) { .inv-filtro { flex: 1 1 140px; min-width: 0; } }
+/* un filtro de varias opciones a la vez (nucleo/widgets/varios.html): un botón como los desplegables (form-select), tan
+   ancho como su opción más larga (inv-varios-ancho, invisible en la misma celda que lo marcado) y como mucho 20rem; lo
+   que no cabe acaba en «…». Debajo, las casillas, que se desplazan si son muchas */
+.inv-varios-boton { display: grid; justify-items: start; text-align: start; max-width: 20rem; }
+.inv-varios-boton > span { grid-area: 1 / 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inv-varios-ancho { visibility: hidden; }
+.inv-varios-menu { min-width: 100%; max-width: min(26rem, calc(100vw - 2rem)); padding: .25rem 0; }
+.inv-varios-buscar { padding: .25rem .5rem .4rem; }
+.inv-varios-opciones { max-height: min(50vh, 20rem); overflow-y: auto; }
+.inv-varios-opcion { display: flex; align-items: flex-start; gap: .5rem; margin: 0; padding: .3rem .75rem; cursor: pointer;
+  font-size: .875rem; line-height: 1.35; }
+.inv-varios-opcion:hover { background: var(--tblr-active-bg, rgba(var(--tblr-primary-rgb), .06)); }
+.inv-varios-opcion .form-check-input { flex: none; margin: .1rem 0 0; }
+.inv-varios-opcion[hidden], .inv-varios-opcion.inv-varios-fuera { display: none; }
 /* la línea de los filtros de una lista (nucleo/inc/lista_tarjeta.html): «Buscar» a lo ancho, «Búsqueda avanzada»
    (despliega el resto) y «Exportar» a la derecha. En el móvil, «Buscar» en su fila y los botones debajo */
 .inv-barra-filtros { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
