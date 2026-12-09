@@ -272,7 +272,9 @@ sequenceDiagram
 - **Si cambia la versión de PostgreSQL** (como de la 17 a la 19), `cambia_postgres.sh` pasa los datos a una base
   nueva en una sola transacción, comprueba que cada tabla tiene las mismas filas y deja la de antes como estaba.
 - **La cola de importaciones y la lectura SNMP se paran antes de migrar**: no escriben con el código de antes en la
-  base de después. Lo que estuviera en marcha queda «Interrumpido», sin nada guardado a medias.
+  base de después. Lo que estuviera en marcha en la cola queda «Interrumpida», sin nada guardado a medias (una revisión
+  vuelve sola a la cola); una lectura SNMP a medias se queda con lo que ya había guardado y la siguiente lee todo otra
+  vez.
 - **Volver atrás**: los ficheros y las líneas del `.env` de la versión de antes, y la copia de antes de actualizar.
   Si cambió la versión de PostgreSQL, ni eso: la base de antes sigue en su volumen
   ([Volver atrás](../guia/instalar.md#volver-atrás)).
