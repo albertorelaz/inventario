@@ -15,7 +15,7 @@ solos al abrir cada fichero.
 
 ```mermaid
 flowchart LR
-    resumen["1 · Resumen<br/>para dirección"]
+    resumen["1 · Resumen"]
     subgraph montaje["Cómo está montado"]
         arquitectura["2 · Arquitectura<br/>general"]
         despliegue["3 · Cómo está<br/>desplegado"]
@@ -59,7 +59,7 @@ Para una explicación de media hora basta con el [resumen](01-resumen.md), el es
 
 | Apartado | Qué cuenta |
 |---|---|
-| [1. Resumen para dirección](01-resumen.md) | Qué es, qué problema resuelve y qué no hace; por qué una aplicación propia; en qué punto está y qué cuesta mantenerla |
+| [1. Resumen](01-resumen.md) | Qué es, qué problema resuelve y qué no hace; por qué una aplicación propia; en qué punto está y qué cuesta mantenerla |
 | [2. Arquitectura general](02-arquitectura.md) | Las siete piezas (contenedores) y cómo se hablan; qué lleva el navegador; con qué se conecta fuera; por qué está separado así |
 | [3. Cómo está desplegado](03-despliegue.md) | El servidor y su carpeta; de dónde salen las imágenes y cómo se comprueban; puertos, secretos, actualización y copias |
 | [4. Modelo de datos](04-modelo-de-datos.md) | Las 50 tablas, por áreas y con sus relaciones; las reglas que pone la base de datos; el historial, los campos personalizados y los datos personales |
