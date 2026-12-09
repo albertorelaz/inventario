@@ -8,13 +8,13 @@ from django.utils.functional import lazy
 
 from maquinas.models import Maquina
 from nucleo.caducidad import dias_aviso
-from nucleo.filtros import FiltroBase, oculto
+from nucleo.filtros import FiltroBase, alguna, ids_de, oculto
 from nucleo.models import Proveedor
 from perifericos.models import Periferico
 from personas.models import Contacto
 
 from .lineas import cifras_buscadas, condicion_cifras
-from .models import EstadoLinea, LineaMovil, Prestamo
+from .models import CONDICION_ESTADO, EstadoLinea, LineaMovil, Prestamo
 
 ESTADOS = [('por_devolver', 'Por devolver (en curso o vencido)'), ('en_curso', 'En curso'), ('vencido', 'Vencido'),
            ('devuelto', 'Devuelto')]
@@ -40,11 +40,10 @@ class PrestamoFiltro(FiltroBase):
         model = Prestamo
         fields = ['q', 'estado', 'maquina', 'periferico', 'persona']
 
-    def por_estado(self, queryset, nombre, valor):
-        """El estado calculado (Prestamo.estado), filtrado en la base sin leer las filas."""
-        consultas = {'por_devolver': queryset.por_devolver, 'en_curso': queryset.en_curso,
-                     'vencido': queryset.vencidos, 'devuelto': queryset.devueltos}
-        return consultas[valor]() if valor in consultas else queryset
+    def por_estado(self, queryset, nombre, valores):
+        """El estado calculado (Prestamo.estado), filtrado en la base sin leer las filas: los que están en alguno de los
+        marcados."""
+        return alguna(queryset, (CONDICION_ESTADO[v] for v in dict.fromkeys(valores) if v in CONDICION_ESTADO))
 
 
 # el filtro Estado de las líneas: vacío, las que no están de baja
@@ -60,12 +59,12 @@ _por_renovar_al_pintar = lazy(_por_renovar, str)
 
 
 def _operadores(request):
-    """Los proveedores que operan alguna línea y, si la lista viene filtrada por otro (el enlace de su «Relacionado»,
-    aunque no tenga ninguna), también ese."""
-    elegido = request.GET.get('operador', '') if request is not None else ''
+    """Los proveedores que operan alguna línea y, si la lista viene filtrada por otros (el enlace de su «Relacionado»,
+    aunque no tengan ninguna), también esos."""
+    elegidos = ids_de(request.GET, 'operador') if request is not None else []
     condicion = Q(lineas_moviles__isnull=False)
-    if elegido.isdigit():
-        condicion |= Q(pk=elegido)
+    if elegidos:
+        condicion |= Q(pk__in=elegidos)
     return Proveedor.objects.filter(condicion).distinct()
 
 
@@ -78,6 +77,8 @@ class LineaMovilFiltro(FiltroBase):
     # «Añadir» ya trae lo suyo
     OCULTOS = {'persona': Contacto, 'dispositivo': Maquina}
     INICIALES = ('persona', 'dispositivo', 'operador')
+    # Permanencia tiene una sola opción («Por renovar»): un desplegable normal
+    UNA_SOLA = ('situacion',)
 
     # por defecto, sin las de baja: con los años, llenarían la lista
     estado = df.ChoiceFilter(label='Estado', choices=ESTADOS_LINEA, method='por_estado',
@@ -108,10 +109,10 @@ class LineaMovilFiltro(FiltroBase):
         delante), por sus cifras en el número y en el ICCID: se guardan sin espacios."""
         return condicion_cifras(palabra) | super().busca_palabra(palabra)
 
-    def por_estado(self, queryset, nombre, valor):
-        if valor == 'todas':
+    def por_estado(self, queryset, nombre, valores):
+        if 'todas' in valores:
             return queryset
-        return queryset.filter(estado=valor)
+        return queryset.filter(estado__in=valores)
 
     def filter_queryset(self, queryset):
         queryset = super().filter_queryset(queryset)

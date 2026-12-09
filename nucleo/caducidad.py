@@ -31,22 +31,20 @@ def situacion(caducidad, de_baja):
     return 'pronto' if caducidad <= hoy + timedelta(days=dias_aviso()) else 'vigente'
 
 
-def filtra_situacion(queryset, valor, campo_baja):
-    """Filtra por estado sin guardarlo. 'renovar' = caducadas o que caducan pronto: lo que hay que mirar."""
+def filtra_situacion(queryset, valores, campo_baja):
+    """Filtra por estado sin guardarlo: uno o varios (en una lista: los que estén en alguno). 'renovar' = caducadas o
+    que caducan pronto: lo que hay que mirar. Lo que no es un estado no cuenta."""
+    from .filtros import alguna
     hoy = timezone.localdate()
     limite = hoy + timedelta(days=dias_aviso())
-    if valor == 'retirada':
-        return queryset.filter(**{campo_baja: True})
-    activas = queryset.filter(**{campo_baja: False})
-    if valor == 'caducada':
-        return activas.filter(caducidad__lt=hoy)
-    if valor == 'pronto':
-        return activas.filter(caducidad__gte=hoy, caducidad__lte=limite)
-    if valor == 'renovar':
-        return activas.filter(caducidad__lte=limite)
-    if valor == 'vigente':
-        return activas.filter(Q(caducidad__isnull=True) | Q(caducidad__gt=limite))
-    return queryset
+    activas = Q(**{campo_baja: False})
+    condiciones = {'retirada': Q(**{campo_baja: True}),
+                   'caducada': activas & Q(caducidad__lt=hoy),
+                   'pronto': activas & Q(caducidad__gte=hoy, caducidad__lte=limite),
+                   'renovar': activas & Q(caducidad__lte=limite),
+                   'vigente': activas & (Q(caducidad__isnull=True) | Q(caducidad__gt=limite))}
+    valores = [valores] if isinstance(valores, str) else valores
+    return alguna(queryset, (condiciones[v] for v in dict.fromkeys(valores) if v in condiciones))
 
 
 def _por_renovar(caducada):

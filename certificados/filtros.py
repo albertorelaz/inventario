@@ -47,5 +47,5 @@ class CertificadoFiltro(FiltroBase):
         return queryset.annotate(sans=Func(F('otros_nombres'), Value(' '), function='array_to_string',
                                            output_field=CharField()))
 
-    def por_situacion(self, queryset, nombre, valor):
-        return filtra_situacion(queryset, valor, Certificado.CAMPO_BAJA)
+    def por_situacion(self, queryset, nombre, valores):
+        return filtra_situacion(queryset, valores, Certificado.CAMPO_BAJA)

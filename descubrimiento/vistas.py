@@ -214,8 +214,9 @@ NO_FILTRAN = ('page', 'sort', 'per_page')
 
 
 class EquipoDescubiertoLista(vistas.Lista):
-    """La cola: sin ningún filtro, abre los pendientes. Con «Estado: Todos» (o cualquier otro filtro, como los
-    de la tarjeta «Relacionado» de una máquina o una IP), los de todos los estados."""
+    """La cola: sin ningún filtro, abre los pendientes. Sin ningún estado marcado (el formulario manda los demás
+    filtros, aunque vayan vacíos), o con cualquier otro filtro (los de la tarjeta «Relacionado» de una máquina o una
+    IP), los de todos los estados."""
 
     def sin_filtros(self):
         return not any(k not in NO_FILTRAN for k in self.request.GET)

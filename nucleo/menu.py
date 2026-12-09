@@ -181,8 +181,9 @@ def _encaje(ruta, filtros, request):
     """Cuánto se parece la página a una opción: -1 si no es; más alto, más concreta."""
     if ruta != request.path:
         return -1
-    actuales = request.GET
-    if any(actuales.get(k) != v for k, v in filtros):
+    # con varias opciones marcadas en uno de sus filtros, la página no es la de esa opción
+    from .filtros import un_valor
+    if any(un_valor(request.GET, k) != v for k, v in filtros):
         return -1
     return len(filtros)
 

@@ -229,7 +229,8 @@ class Paginas(PruebaWeb):
         # los que no tienen modo (el equipo no lo dice, o da un PVID que no es una VLAN): «No se sabe»
         self.assertEqual(self.filtra(f'modo=no_se_sabe&maquina={self.switch.pk}'), {self.apagado})
         r = self.abre(f'{LISTA}?modo=no_se_sabe&maquina={self.switch.pk}')
-        self.assertInHTML('<option value="no_se_sabe" selected>No se sabe</option>', r.content.decode())
+        self.assertInHTML('<label class="inv-varios-opcion"><input type="checkbox" class="form-check-input" name="modo" '
+                          'value="no_se_sabe" checked><span>No se sabe</span></label>', r.content.decode())
         self.assertEqual([f.get_cell('modo') for f in r.context['table'].rows], ['—'])
         self.assertEqual(self.filtra('vlan=10'), {self.acceso, self.uplink, self.d.puerto_esxi})   # acceso o permitida
         self.assertEqual(self.filtra('vlan=3'), {self.uplink})

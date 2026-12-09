@@ -11,7 +11,7 @@ from escaner.parametros import Plazos
 from maquinas.filtros import trozo_de_mac_buscado
 from maquinas.models import Maquina
 from nucleo.fabricantes import condicion_fabricante
-from nucleo.filtros import FiltroBase, oculto, si_no
+from nucleo.filtros import FiltroBase, alguna, oculto, si_no
 
 from .models import VRF, DireccionIP, PuertoAbierto, Rango, Segmento, actividades
 
@@ -84,21 +84,18 @@ class DireccionIPFiltro(FiltroBase):
             texto_mac_vista=Replace(Cast('mac_vista', CharField()), Value(':'), Value('')),
             texto_reserva_mac=Replace(Cast('reserva_mac', CharField()), Value(':'), Value('')))
 
-    def filtra_segmento(self, queryset, nombre, segmento):
-        if not segmento:
-            return queryset
-        return queryset.filter(direccion__en_red=segmento.red, vrf_id=segmento.vrf_id)
+    def filtra_segmento(self, queryset, nombre, segmentos):
+        """Las de dentro de alguno de esos segmentos (en su VRF)."""
+        return alguna(queryset, (Q(direccion__en_red=s.red, vrf_id=s.vrf_id) for s in segmentos))
 
-    def filtra_actividad(self, queryset, nombre, valor):
+    def filtra_actividad(self, queryset, nombre, valores):
+        """Las que respondieron hace poco, hace bastante o nunca / hace mucho (una o varias)."""
         ahora = timezone.now()
         reciente, vieja = ahora - self.plazos.reciente, ahora - self.plazos.candidata
-        if valor == 'reciente':
-            return queryset.filter(ultima_respuesta__gte=reciente)
-        if valor == 'dudosa':
-            return queryset.filter(ultima_respuesta__lt=reciente, ultima_respuesta__gte=vieja)
-        if valor == 'inactiva':
-            return queryset.filter(Q(ultima_respuesta__isnull=True) | Q(ultima_respuesta__lt=vieja))
-        return queryset
+        condiciones = {'reciente': Q(ultima_respuesta__gte=reciente),
+                       'dudosa': Q(ultima_respuesta__lt=reciente, ultima_respuesta__gte=vieja),
+                       'inactiva': Q(ultima_respuesta__isnull=True) | Q(ultima_respuesta__lt=vieja)}
+        return alguna(queryset, (condiciones[v] for v in valores if v in condiciones))
 
 
 class RangoFiltro(FiltroBase):
@@ -135,7 +132,6 @@ class PuertoAbiertoFiltro(FiltroBase):
         model = PuertoAbierto
         fields = ['q', 'estado', 'segmento', 'puerto', 'ip', 'maquina', 'aplicacion']
 
-    def filtra_segmento(self, queryset, nombre, segmento):
-        if not segmento:
-            return queryset
-        return queryset.filter(ip__direccion__en_red=segmento.red, ip__vrf_id=segmento.vrf_id)
+    def filtra_segmento(self, queryset, nombre, segmentos):
+        """Los de una IP de dentro de alguno de esos segmentos (en su VRF)."""
+        return alguna(queryset, (Q(ip__direccion__en_red=s.red, ip__vrf_id=s.vrf_id) for s in segmentos))

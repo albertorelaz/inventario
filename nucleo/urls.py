@@ -3,6 +3,7 @@ import re
 import django_filters as df
 import django_tables2 as tables
 from django import forms
+from django.db.models import Q
 from django.urls import path
 from django.utils.html import format_html
 
@@ -11,7 +12,7 @@ from perifericos.models import TipoPeriferico
 
 from . import ajustes, ajustes_dominio, columnas, primeros_pasos, vistas
 from .ficha import es_web, permiso
-from .filtros import FiltroBase
+from .filtros import FiltroBase, alguna
 from .formularios import FormularioBase
 from .models import (COLOR_POR_DEFECTO, CampoPersonalizado, Etiqueta, Proveedor, TipoProveedor,
                      tablas_con_etiquetas)
@@ -40,9 +41,9 @@ class EtiquetaFiltro(FiltroBase):
         model = Etiqueta
         fields = ['q', 'se_usa_en']
 
-    def filtra_tabla(self, queryset, nombre, valor):
-        """Las que salen en los desplegables de esa tabla (las de todas también)."""
-        return queryset.filter(pk__in=Etiqueta.de_la_tabla(valor).values('pk')) if valor else queryset
+    def filtra_tabla(self, queryset, nombre, tablas):
+        """Las que salen en los desplegables de alguna de esas tablas (las de todas también)."""
+        return alguna(queryset, (Q(pk__in=Etiqueta.de_la_tabla(t).values('pk')) for t in tablas))
 
 
 class EtiquetaFormulario(FormularioBase):
@@ -104,9 +105,9 @@ class ProveedorFiltro(FiltroBase):
         model = Proveedor
         fields = ['q', 'tipo', 'etiquetas']
 
-    def filtra_tipo(self, queryset, nombre, valor):
-        """Los que son de ese tipo (entre otros: un distribuidor que además da soporte sale en los dos)."""
-        return queryset.filter(tipo__contains=[valor]) if valor else queryset
+    def filtra_tipo(self, queryset, nombre, tipos):
+        """Los que son de alguno de esos tipos (entre otros: un distribuidor que además da soporte sale en los dos)."""
+        return queryset.filter(tipo__overlap=list(tipos)) if tipos else queryset
 
 
 class ProveedorFormulario(FormularioBase):

@@ -441,22 +441,21 @@ class Garantia(models.TextChoices):
     SIN_FECHA = 'sin_fecha', 'Sin fecha de fin'
 
 
-def filtra_garantia(objetos, valor):
-    """Las máquinas (objetos) cuya garantía está así (Garantia), con la fecha de hoy y los días de aviso de Ajustes."""
+def filtra_garantia(objetos, valores):
+    """Las máquinas (objetos) cuya garantía está así (Garantia; uno o varios, en una lista: las que estén en alguno),
+    con la fecha de hoy y los días de aviso de Ajustes. Lo que no es un valor de Garantia no cuenta."""
     from datetime import timedelta
 
     from nucleo.caducidad import dias_aviso
+    from nucleo.filtros import alguna
     hoy = timezone.localdate()
     limite = hoy + timedelta(days=dias_aviso())
-    if valor == Garantia.PRONTO:
-        return objetos.filter(fin_garantia__gte=hoy, fin_garantia__lte=limite)
-    if valor == Garantia.VENCIDA:
-        return objetos.filter(fin_garantia__lt=hoy)
-    if valor == Garantia.VIGENTE:
-        return objetos.filter(fin_garantia__gt=limite)
-    if valor == Garantia.SIN_FECHA:
-        return objetos.filter(fin_garantia__isnull=True)
-    return objetos
+    condiciones = {Garantia.PRONTO: Q(fin_garantia__gte=hoy, fin_garantia__lte=limite),
+                   Garantia.VENCIDA: Q(fin_garantia__lt=hoy),
+                   Garantia.VIGENTE: Q(fin_garantia__gt=limite),
+                   Garantia.SIN_FECHA: Q(fin_garantia__isnull=True)}
+    valores = [valores] if isinstance(valores, str) else valores
+    return alguna(objetos, (condiciones[v] for v in dict.fromkeys(valores) if v in condiciones))
 
 
 def situacion_garantia(fin):

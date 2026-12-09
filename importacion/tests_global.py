@@ -1737,7 +1737,7 @@ class ListaDeImportaciones(PruebaWeb):
         self.assertEqual(self.lista(q='suya')[1], [self.suya])
         # las entidades del desplegable, las que hay (varias, al final)
         r, _ = self.lista()
-        self.assertEqual(list(r.context['filter'].form.fields['entidad'].choices)[1:],
+        self.assertEqual(list(r.context['filter'].form.fields['entidad'].choices),
                          [('maquinas', 'Máquinas'), ('varias', 'Varias')])
 
     def test_exportar(self):

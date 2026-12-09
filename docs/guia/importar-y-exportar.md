@@ -478,6 +478,8 @@ valores fijos» los quita):
   máquina pasa a esta: «Máquina: srv-web → OFICINAPC042»), igual que si se escribiera en su celda;
 - una celda que dice otra cosa es un error de esa fila.
 
+Un filtro con varias opciones marcadas no se pone: no hay una sola que poner.
+
 Desde una lista filtrada, **un CSV tiene que ser de su plantilla** (otro no se admite: súbelo desde la página de
 importar). En un Excel de varias hojas, lo de la lista solo va a la hoja de su plantilla; las demás se importan como
 siempre.
@@ -749,7 +751,7 @@ que ya está, retoca lo exportado y súbelo en **Altas y cambios**.
   plantilla al subirlo, o súbelo desde el botón Importar de la misma lista, que ya la trae elegida).
 - **Las máquinas, desde cualquier lista de máquinas** (la de una categoría, Equipos físicos, Máquinas virtuales...):
   salen en la hoja «Máquinas», con su categoría, y se vuelven a importar tal cual. La lista de máquinas no enseña las
-  retiradas salvo con el filtro Estado: para llevarlas también, elige «Todas».
+  retiradas salvo con el filtro Estado: para llevarlas también, marca «Todas».
 - **Los periféricos** salen siempre en la hoja de su plantilla, «Periféricos», con su tipo en una columna: desde
   Todos los periféricos o desde la opción de un tipo.
 

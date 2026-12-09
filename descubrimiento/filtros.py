@@ -7,7 +7,7 @@ from django.db.models.functions import Cast, Replace
 from maquinas.filtros import trozo_en_tabla_de_macs
 from maquinas.models import Maquina
 from nucleo.fabricantes import condicion_fabricante
-from nucleo.filtros import FiltroBase, oculto
+from nucleo.filtros import FiltroBase, alguna, oculto
 from red.models import DireccionIP, Segmento
 
 from .models import DETECTADOS, EquipoDescubierto, PerfilAcceso
@@ -66,7 +66,6 @@ class EquipoDescubiertoFiltro(FiltroBase):
         return queryset.annotate(texto_ip=Func(F('ip__direccion'), function='host', output_field=CharField()),
                                  texto_mac=Replace(Cast('mac', CharField()), Value(':'), Value('')))
 
-    def filtra_segmento(self, queryset, nombre, segmento):
-        if not segmento:
-            return queryset
-        return queryset.filter(ip__direccion__en_red=segmento.red, ip__vrf_id=segmento.vrf_id)
+    def filtra_segmento(self, queryset, nombre, segmentos):
+        """Los de una IP dentro de alguno de esos segmentos (en su VRF)."""
+        return alguna(queryset, (Q(ip__direccion__en_red=s.red, ip__vrf_id=s.vrf_id) for s in segmentos))

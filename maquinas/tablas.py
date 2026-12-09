@@ -137,9 +137,10 @@ class MaquinaTabla(ModeloSinRepetirFabricante, TablaBase):
     @classmethod
     def no_aplican(cls, datos):
         """Las columnas que tienen sentido para físicas o virtuales; la fecha de baja, solo cuando salen las retiradas
-        (el filtro Estado en Retirada o en Todas). En la lista de una categoría (la del menú), las de los campos
-        personalizados de las demás categorías (las máquinas de la lista no los llevan, como los de los demás tipos en
-        la de un tipo de periférico): los generales y los suyos, sí."""
+        (Retirada o Todas entre las marcadas en el filtro Estado). En la lista de una categoría (la del menú), las de
+        los campos personalizados de las demás categorías (las máquinas de la lista no los llevan, como los de los
+        demás tipos en la de un tipo de periférico): los generales y los suyos, sí."""
+        from nucleo.filtros import valores
         from nucleo.peticion import campos_personalizados
         tipo, fuera = datos.get('tipo'), []
         if tipo in TipoMaquina.values:
@@ -148,7 +149,7 @@ class MaquinaTabla(ModeloSinRepetirFabricante, TablaBase):
             fuera.append('host')
         elif tipo == TipoMaquina.VIRTUAL:
             fuera += ['ubicacion', *DE_EQUIPO_FISICO]
-        if datos.get('estado') not in (EstadoMaquina.RETIRADA, 'todas'):
+        if not any(e in (EstadoMaquina.RETIRADA, 'todas') for e in valores(datos, 'estado')):
             fuera.append('fecha_baja')
         categoria = categoria_de_la_lista(datos)
         if categoria is not None:

@@ -48,10 +48,10 @@ class PuertoRedFiltro(FiltroBase):
     def filtra_es_enlace(self, queryset, nombre, valor):
         return queryset if valor is None else queryset.enlaces(valor)
 
-    def filtra_modo(self, queryset, nombre, valor):
-        if not valor:
+    def filtra_modo(self, queryset, nombre, valores):
+        if not valores:
             return queryset
-        return queryset.filter(modo='' if valor == NO_SE_SABE else valor)
+        return queryset.filter(modo__in=['' if v == NO_SE_SABE else v for v in valores])
 
     def filtra_vlan(self, queryset, nombre, valor):
         """Los puertos por los que va esa VLAN: la de acceso o una de las permitidas del troncal."""

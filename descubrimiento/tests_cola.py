@@ -455,11 +455,14 @@ class Paginas(PruebaWeb):
         lista = url_de(EquipoDescubierto, 'lista')
         r = self.abre(lista)
         self.assertEqual({str(e) for e in r.context['table'].data}, {'pendiente-1'})
-        self.assertContains(r, '<option value="pendiente" selected>')
+        self.assertContains(r, 'name="estado" value="pendiente" checked><span>Pendiente</span>')
         self.assertEqual(r.context['url_exportar'], f'{lista}exportar/?estado=pendiente&')
         self.assertEqual(r.context['menu_url_activa'], lista)
-        # «Estado: Todos», o cualquier otro filtro: todos
-        self.assertEqual(self.nombres(f'{lista}?estado='), {'pendiente-1', 'visto-por-esxi', 'ignorado-1'})
+        # sin ningún estado marcado (el formulario manda los demás filtros, aunque estén vacíos: «?q=»), o un enlace
+        # con «?estado=» o cualquier otro filtro: todos
+        todos = {'pendiente-1', 'visto-por-esxi', 'ignorado-1'}
+        self.assertEqual(self.nombres(f'{lista}?q='), todos)
+        self.assertEqual(self.nombres(f'{lista}?estado='), todos)
         self.assertEqual(self.nombres(f'{lista}?estado=ignorado'), {'ignorado-1'})
 
     def test_filtros(self):

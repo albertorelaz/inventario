@@ -11,7 +11,7 @@ from aplicaciones.models import Software
 from descubrimiento.models import PerfilAcceso
 from nucleo.campos import RE_NO_HEX
 from nucleo.fabricantes import condicion_fabricante
-from nucleo.filtros import FiltroBase, SelectQueDepende, oculto, si_no, un_id
+from nucleo.filtros import FiltroBase, ids_de, oculto, si_no
 from nucleo.models import Proveedor
 from personas.models import Contacto, GrupoContactos
 from red.models import DireccionIP
@@ -134,9 +134,9 @@ class MaquinaFiltro(FiltroBase):
                                       queryset=Fabricante.objects.filter(
                                           Exists(Modelo.objects.filter(fabricante=OuterRef('pk')))))
     # el modelo y el sistema operativo (o el firmware: «FortiOS 7.4.11»), del catálogo: en el desplegable, los que
-    # tiene alguna máquina (en la lista de una categoría, alguna suya) y, con un Fabricante elegido, solo los de las
+    # tiene alguna máquina (en la lista de una categoría, alguna suya) y, con fabricantes marcados, solo los de las
     # suyas (_modelos_y_sistemas); «Sin modelo» y «Sin sistema operativo» (en las listas de red, «Sin firmware»:
-    # SIN_NINGUNO), las que no tienen. También el «Relacionado» de sus fichas
+    # SIN_NINGUNO), las que no tienen, también junto con otros. También el «Relacionado» de sus fichas
     modelo = df.ModelChoiceFilter(label='Modelo', empty_label='Todos', null_label='Sin modelo',
                                   queryset=Modelo.objects.all())
     sistema_operativo = df.ModelChoiceFilter(label='Sistema operativo / firmware', empty_label='Todos',
@@ -169,13 +169,13 @@ class MaquinaFiltro(FiltroBase):
     def _modelos_y_sistemas(self):
         """Los desplegables Fabricante, Modelo y Sistema operativo / firmware de la lista de una categoría (la del
         menú), solo con lo de sus máquinas, y los dos últimos en todas: los que tiene alguna máquina (también retirada,
-        como cuenta su «Relacionado») y el elegido, cada uno con los fabricantes de los modelos de sus máquinas
-        (data-de): con un Fabricante elegido, la página enseña solo los suyos (SelectQueDepende). El modelo, con su
-        fabricante delante («Fortinet FortiGate 60F»); el sistema, con su versión («FortiOS 7.4.11») y en orden por
-        ella (7.4.8 antes que 7.4.11: ORDEN_NATURAL). Cada uno se lee en una consulta al pintar el panel (no al
-        repintar la tabla con htmx ni al exportar). La categoría de la lista no cambia sin volver a pintarlo (es la de
-        la opción del menú); con los filtros Categoría y Física o virtual, que repintan solo la tabla, sí: esos no los
-        acotan."""
+        como cuenta su «Relacionado») y los marcados, cada uno con los fabricantes de los modelos de sus máquinas
+        (data-de): con fabricantes marcados, la página enseña solo los suyos (DesplegableVarios.depende_de). El
+        modelo, con su fabricante delante («Fortinet FortiGate 60F»); el sistema, con su versión («FortiOS 7.4.11») y
+        en orden por ella (7.4.8 antes que 7.4.11: ORDEN_NATURAL). Cada uno se lee en una consulta al pintar el panel
+        (no al repintar la tabla con htmx ni al exportar). La categoría de la lista no cambia sin volver a pintarlo (es
+        la de la opción del menú); con los filtros Categoría y Física o virtual, que repintan solo la tabla, sí: esos
+        no los acotan."""
         from conexiones.models import ORDEN_NATURAL
 
         from .tablas import de_la_lista, texto_sistema
@@ -184,18 +184,18 @@ class MaquinaFiltro(FiltroBase):
         if categoria is not None:
             fabricante = self.filters['fabricante'].field
             fabricante.queryset = Fabricante.objects.filter(Q(Exists(suyas.filter(modelo__fabricante=OuterRef('pk'))))
-                                                            | Q(pk=un_id(self.data.get('fabricante')) or 0))
+                                                            | Q(pk__in=ids_de(self.data, 'fabricante')))
         modelo = self.filters['modelo'].field
-        modelo.widget = SelectQueDepende('fabricante', de=lambda m: [m.fabricante_id], todas=True)
+        modelo.widget.depende_de('fabricante', de=lambda m: [m.fabricante_id], todas=True)
         modelo.queryset = (Modelo.objects.select_related('fabricante')
                            .filter(Q(Exists(suyas.filter(modelo=OuterRef('pk'))))
-                                   | Q(pk=un_id(self.data.get('modelo')) or 0)))
+                                   | Q(pk__in=ids_de(self.data, 'modelo'))))
         sistema = self.filters['sistema_operativo'].field
-        sistema.widget = SelectQueDepende('fabricante', de=lambda so: so.fabricantes or (), todas=True)
+        sistema.widget.depende_de('fabricante', de=lambda so: so.fabricantes or (), todas=True)
         de_la_categoria = Q(maquinas__categoria=categoria) if categoria is not None else Q()
         sistema.queryset = (SistemaOperativo.objects
                             .filter(Q(Exists(suyas.filter(sistema_operativo=OuterRef('pk'))))
-                                    | Q(pk=un_id(self.data.get('sistema_operativo')) or 0))
+                                    | Q(pk__in=ids_de(self.data, 'sistema_operativo')))
                             .annotate(fabricantes=ArrayAgg('maquinas__modelo__fabricante', distinct=True,
                                                            filter=Q(maquinas__modelo__isnull=False) & de_la_categoria))
                             .order_by(Collate('nombre', ORDEN_NATURAL), Collate('version', ORDEN_NATURAL), 'pk'))
@@ -231,14 +231,15 @@ class MaquinaFiltro(FiltroBase):
             condicion |= de_fabricante
         return condicion
 
-    def filtra_estado(self, queryset, nombre, valor):
-        return queryset if valor == 'todas' else queryset.filter(estado=valor)
+    def filtra_estado(self, queryset, nombre, estados):
+        # las de esos estados (también la retirada, si está marcada); con «Todas», todas
+        return queryset if 'todas' in estados else queryset.filter(estado__in=estados)
 
-    def filtra_garantia(self, queryset, nombre, valor):
-        return filtra_garantia(queryset, valor)
+    def filtra_garantia(self, queryset, nombre, valores):
+        return filtra_garantia(queryset, valores)
 
-    def filtra_sede(self, queryset, nombre, valor):
-        return queryset.con_sede().filter(sede_calculada=valor.pk)
+    def filtra_sede(self, queryset, nombre, sedes):
+        return queryset.con_sede().filter(sede_calculada__in=[s.pk for s in sedes])
 
 
 class MACFiltro(FiltroBase):

@@ -1,11 +1,11 @@
 """
 Los filtros Modelo y Sistema operativo / firmware de la lista de máquinas (en «Búsqueda avanzada», junto al
 Fabricante; también en la de cada categoría):
-- en sus desplegables, los modelos y los sistemas que tiene alguna máquina (y el elegido; en la lista de una categoría,
-  alguna suya, y el Fabricante también), el modelo con su fabricante delante y el sistema con su versión (en orden por
-  ella, como la columna); cada opción dice de qué fabricantes son sus máquinas (data-de: con un
-  Fabricante elegido, la página enseña solo los suyos); «Sin modelo» y «Sin sistema operativo» («Sin firmware» en las
-  listas de red);
+- en sus desplegables (de casillas: se marcan varios), los modelos y los sistemas que tiene alguna máquina (y los
+  marcados; en la lista de una categoría, alguna suya, y el Fabricante también), el modelo con su fabricante delante y
+  el sistema con su versión (en orden por ella, como la columna); cada opción dice de qué fabricantes son sus máquinas
+  (data-de: con fabricantes marcados, la página enseña solo los suyos); «Sin modelo» y «Sin sistema operativo» («Sin
+  firmware» en las listas de red);
 - se combinan con el Fabricante, «Buscar», los demás filtros y lo que repinta htmx; cuentan en «Búsqueda avanzada»;
   van en las dos exportaciones (la plantilla y «Lo que ves», con las columnas elegidas) y pasan a «Añadir» y a
   «Importar» (salvo «Sin …»);
@@ -40,9 +40,21 @@ def csv_de(r):
 
 
 def opciones(r, campo):
-    """{texto: atributos} de las opciones de un desplegable de los filtros."""
+    """{texto: atributos} de las casillas de un desplegable de los filtros (su value, su data-de, checked)."""
     html = str(r.context['filter'].form[campo])
-    return {texto.strip(): atributos for atributos, texto in re.findall(r'<option([^>]*)>([^<]*)</option>', html)}
+    patron = rf'<input type="checkbox" class="form-check-input" name="{campo}" (value="[^"]*"[^>]*)><span>([^<]*)</span>'
+    return {texto.strip(): atributos for atributos, texto in re.findall(patron, html)}
+
+
+def marcada(html, campo, valor, texto=None):
+    """Si en la página está marcada la casilla de ese valor (y con ese texto) en el desplegable de un filtro."""
+    patron = rf'<input type="checkbox" class="form-check-input" name="{campo}" value="{valor}"[^>]*\bchecked\b[^>]*>'
+    return re.search(patron + (f'<span>{re.escape(texto)}</span>' if texto else ''), html) is not None
+
+
+def lo_que_dice(html, campo):
+    """Lo que dice el botón del desplegable de un filtro: lo marcado o, sin nada marcado, «Todos»."""
+    return re.search(rf'<span class="inv-varios-texto" id="id_{campo}-marcadas">([^<]*)</span>', html).group(1)
 
 
 def de(atributos):
@@ -91,28 +103,31 @@ class Desplegables(ConFirewalls):
                          {self.fw200, self.fw400, self.fw900, self.om10, d.modelo_pc})
         self.assertEqual(set(formulario.fields['sistema_operativo'].queryset),
                          {self.os_nuevo, self.os_viejo, self.os_otro, d.debian})
-        # cada uno con su fabricante delante; el sistema, con su versión, y los dos «Sin …»
+        # cada uno con su fabricante delante; el sistema, con su versión, y los dos «Sin …» los primeros; sin nada
+        # marcado, el botón dice «Todos»
+        html = r.content.decode()
+        self.assertEqual((lo_que_dice(html, 'modelo'), lo_que_dice(html, 'sistema_operativo')), ('Todos', 'Todos'))
         modelos = opciones(r, 'modelo')
-        self.assertEqual(list(modelos)[:2], ['Todos', 'Sin modelo'])
+        self.assertEqual(list(modelos)[0], 'Sin modelo')
         self.assertIn(f'data-de="{self.redes.pk}"', modelos['Ejemplo Redes FW-200E'])
         self.assertIn(f'data-de="{self.otra.pk}"', modelos['Otra Marca OM-10'])
         self.assertNotIn('data-de', modelos['Sin modelo'])
         self.assertNotIn('Ejemplo Redes FW-SIN-MAQUINAS', modelos)
         sistemas = opciones(r, 'sistema_operativo')
-        self.assertEqual(list(sistemas)[:2], ['Todos', 'Sin sistema operativo'])
+        self.assertEqual(list(sistemas)[0], 'Sin sistema operativo')
         self.assertIn(f'data-de="{self.redes.pk}"', sistemas['EjemploOS 7.4.11'])
         self.assertIn(f'data-de="{self.redes.pk}"', sistemas['EjemploOS 7.2.8'])
         self.assertIn(f'data-de="{self.otra.pk}"', sistemas['OtroOS 1.0'])
         # el de una virtual (sin modelo): de ningún fabricante
         self.assertIn('data-de=""', sistemas['Debian 13'])
         # dependen del Fabricante (inventario.js), y sin él, todos
-        html = r.content.decode()
         for campo in ('modelo', 'sistema_operativo'):
-            select = re.search(rf'<select name="{campo}"[^>]*>', html).group(0)
-            self.assertIn('data-inv-depende="fabricante"', select)
-            self.assertIn('data-inv-depende-todas', select)
+            desplegable = re.search(rf'<div class="dropdown inv-varios"([^>]*)>\s*<button type="button"[^>]*\bid="id_{campo}"',
+                                    html).group(1)
+            self.assertIn('data-inv-depende="fabricante"', desplegable)
+            self.assertIn('data-inv-depende-todas', desplegable)
         # en las de red, el firmware
-        self.assertEqual(list(opciones(self.abre(FIREWALL), 'sistema_operativo'))[:2], ['Todos', 'Sin firmware'])
+        self.assertEqual(list(opciones(self.abre(FIREWALL), 'sistema_operativo'))[0], 'Sin firmware')
 
     def test_en_la_de_una_categoria_lo_de_sus_maquinas(self):
         """En la de firewalls, solo los fabricantes, modelos y sistemas de sus firewalls (no los de los sobremesas ni
@@ -138,13 +153,13 @@ class Desplegables(ConFirewalls):
         self.assertIn(self.otra, set(formulario.fields['fabricante'].queryset))
         self.assertEqual(de(opciones(self.abre(LISTA), 'sistema_operativo')['EjemploOS 7.2.8']),
                          {self.redes.pk, self.otra.pk})
-        # el elegido de otra categoría (o de otro fabricante): sale elegido, vale y no hay ninguna
+        # el marcado de otra categoría (o de otro fabricante): sale marcado, vale y no hay ninguna
         for filtro, objeto in (('modelo', self.om10), ('sistema_operativo', self.os_otro), ('fabricante', d.dell)):
             with self.subTest(filtro=filtro):
                 r = self.abre(f'{FIREWALL}&{filtro}={objeto.pk}')
                 self.assertTrue(r.context['filter'].is_valid())
                 self.assertEqual(nombres(r), set())
-                self.assertRegex(r.content.decode(), rf'<option value="{objeto.pk}"[^>]*\bselected\b')
+                self.assertTrue(marcada(r.content.decode(), filtro, objeto.pk))
 
     def test_el_firmware_en_orden_por_su_version(self):
         """7.4.8 antes que 7.4.11 (y 7.10.1 detrás), en el desplegable y al ordenar la tabla por esa columna; las que no
@@ -173,13 +188,13 @@ class Desplegables(ConFirewalls):
 
     def test_el_de_un_enlace_sin_maquinas(self):
         """El «Relacionado» de la ficha de un modelo o de un sistema sin máquinas (?modelo=…&estado=todas): vale,
-        sale elegido y no hay ninguna."""
+        sale marcado y no hay ninguna."""
         for filtro, objeto in (('modelo', self.sin_maquinas), ('sistema_operativo', self.os_sin_maquinas)):
             with self.subTest(filtro=filtro):
                 r = self.abre(f'{LISTA}?{filtro}={objeto.pk}&estado=todas')
                 self.assertTrue(r.context['filter'].is_valid())
                 self.assertEqual(nombres(r), set())
-                self.assertRegex(r.content.decode(), rf'<option value="{objeto.pk}"[^>]*\bselected\b')
+                self.assertTrue(marcada(r.content.decode(), filtro, objeto.pk))
         # uno que no existe no es ninguno (ni un número enorme)
         for valor in ('999999', '9' * 30, 'x'):
             with self.subTest(valor=valor):
@@ -222,15 +237,15 @@ class Desplegables(ConFirewalls):
                          [])
 
     def test_un_id_con_ceros_delante(self):
-        """Escrito a mano con ceros delante (?modelo=0012): es el 12, y sale elegido en su desplegable. Si no, este
-        leía «Todos» (no tiene una opción «0012») y al cambiar otro filtro se perdía."""
+        """Escrito a mano con ceros delante (?modelo=0012): es el 12, y sale marcado en su desplegable. Si no, este no
+        marcaba ninguna (no tiene una casilla «0012») y al cambiar otro filtro se perdía."""
         for filtro, objeto, esperadas in (('modelo', self.fw200, {'fw-modelo-a', 'fw-modelo-c'}),
                                           ('sistema_operativo', self.os_viejo, {'fw-modelo-b', 'fw-modelo-d'}),
                                           ('fabricante', self.otra, {'om-modelo'})):
             with self.subTest(filtro=filtro):
                 r = self.abre(f'{LISTA}?{filtro}=000{objeto.pk}')
                 self.assertEqual(nombres(r), esperadas)
-                self.assertRegex(r.content.decode(), rf'<option value="{objeto.pk}"[^>]*\bselected\b')
+                self.assertTrue(marcada(r.content.decode(), filtro, objeto.pk))
 
 
 class Filtrar(ConFirewalls):
@@ -272,19 +287,23 @@ class Filtrar(ConFirewalls):
         self.assertTrue(r.context['hay_filtros'])
         self.assertRegex(html, r'<span[^>]*data-inv-filtros-activos[^>]*>2</span>')
         self.assertIn('class="collapse show" id="inv-mas-filtros"', html)
-        self.assertRegex(html, rf'<option value="{self.fw200.pk}"[^>]*\bselected\b[^>]*>Ejemplo Redes FW-200E</option>')
-        self.assertIn('<option value="null" selected>Sin firmware</option>', html)
-        # van en su desplegable: sin chip (el de la categoría del menú, sí)
+        self.assertTrue(marcada(html, 'modelo', self.fw200.pk, 'Ejemplo Redes FW-200E'))
+        self.assertTrue(marcada(html, 'sistema_operativo', 'null', 'Sin firmware'))
+        self.assertEqual((lo_que_dice(html, 'modelo'), lo_que_dice(html, 'sistema_operativo')),
+                         ('Ejemplo Redes FW-200E', 'Sin firmware'))
+        # van marcados en su desplegable: sin chip (el de la categoría del menú, sí)
         self.assertEqual([c['texto'] for c in r.context['filter'].chips()], ['Categoría: Firewall'])
 
     def test_con_htmx(self):
         """Al filtrar, htmx pide solo la tabla: con lo filtrado y sin leer las opciones de los desplegables (no se
-        repintan; lo elegido se comprueba, como en todos, con un get() de esa fila: LIMIT 21)."""
+        repintan; lo marcado se comprueba, como en todos, leyendo solo esas filas: … AND id IN (…))."""
         def opciones_leidas(url, **cabeceras):
             with CaptureQueriesContext(connection) as capturadas:
                 r = self.abre(url, **cabeceras)
-            # las de sus opciones: de su tabla (antes del WHERE), con las que tiene alguna máquina (EXISTS)
-            return r, [q['sql'] for q in capturadas.captured_queries if 'EXISTS' in q['sql'] and 'LIMIT 21' not in q['sql']
+            # las de sus opciones: de su tabla (antes del WHERE), con las que tiene alguna máquina (EXISTS), sin
+            # quedarse solo con las marcadas
+            return r, [q['sql'] for q in capturadas.captured_queries if 'EXISTS' in q['sql']
+                       and not re.search(r'AND "maquinas_(modelo|sistemaoperativo)"\."id" IN \(', q['sql'])
                        and any(f'FROM "maquinas_{t}"' in q['sql'].split(' WHERE ')[0]
                                for t in ('modelo', 'sistemaoperativo'))]
         url = f'{FIREWALL}&modelo={self.fw200.pk}&sistema_operativo={self.os_nuevo.pk}'
