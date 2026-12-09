@@ -24,7 +24,8 @@ APPS = ('nucleo', 'ubicaciones', 'maquinas', 'red', 'personas', 'aplicaciones', 
         'perifericos', 'escaner', 'conexiones', 'descubrimiento',
         'prestamos')
 # modelos de nucleo (y sus tablas de historial) que solo ve la administración
-SOLO_ADMINISTRACION = ('ajustes', 'ajustesevent', 'campopersonalizado', 'campopersonalizadoevent')
+SOLO_ADMINISTRACION = ('ajustes', 'ajustesevent', 'campopersonalizado', 'campopersonalizadoevent', 'dominio',
+                       'dominioevent')
 INVENTARIO = ('maquinas.maquina', 'maquinas.mac', 'red.direccionip', 'personas.contacto',
               'personas.grupocontactos', 'aplicaciones.aplicacion', 'aplicaciones.despliegue',
               'aplicaciones.softwareinstalado', 'licencias.licencia', 'licencias.asignacionlicencia',

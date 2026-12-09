@@ -20,6 +20,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -37,6 +38,17 @@ from .models import Dominio
 registro = logging.getLogger('nucleo.auditoria')
 PERMISO = 'nucleo.change_dominio'
 PERMISO_CUENTAS = 'auth.change_user'
+
+
+def sin_clave_de_cifrado():
+    """Por qué no se puede guardar ahora la contraseña de la cuenta de búsqueda ('' si se puede): se guarda cifrada con
+    la clave del servidor (descubrimiento/cifrado.py), y falta o es muy corta."""
+    if not cifrado.problema():
+        return ''
+    return (f'La clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO, en el .env) falta o tiene menos de '
+            f'{cifrado.MINIMO} caracteres: sin ella no se puede guardar la contraseña de la cuenta de búsqueda, porque '
+            f'se guarda cifrada con ella. La pone actualizar.sh si falta: quien administra el servidor tiene que '
+            f'ejecutarlo.')
 
 
 class DominioFormulario(FormularioBase):
@@ -120,8 +132,8 @@ class DominioFormulario(FormularioBase):
                 self.add_error('nueva_clave', 'Sin cuenta de búsqueda no hace falta contraseña: escribe también la '
                                               'cuenta, o deja las dos vacías para buscar sin entrar.')
             return datos
-        if nueva and cifrado.problema():
-            self.add_error('nueva_clave', cifrado.problema().replace('perfiles de acceso', 'contraseñas'))
+        if nueva and sin_clave_de_cifrado():
+            self.add_error('nueva_clave', sin_clave_de_cifrado())
         elif not nueva:
             if not self.guardado.clave:
                 self.add_error('nueva_clave', 'Escribe la contraseña de la cuenta de búsqueda.')
@@ -181,7 +193,7 @@ def _contexto(request, formulario, resultado=None):
             'certificados': certificados, 'puede_cuentas': puede_cuentas,
             'puede_crear': request.user.has_perm('auth.add_user'), 'cuentas': cuentas,
             'nueva_cuenta': NuevaCuentaFormulario(), 'usuario_prueba': request.POST.get('usuario_prueba', '').strip(),
-            'sin_clave_servidor': cifrado.problema()}
+            'sin_clave_servidor': sin_clave_de_cifrado()}
 
 
 @login_required
@@ -216,7 +228,7 @@ def probar(request):
         registro.info('Dominio: %s prueba la conexión (servidores: %s%s): %s', request.user.get_username(),
                       formulario.instance.servidores, f', usuario {usuario}' if usuario else '',
                       'bien' if resultado.bien else 'con errores')
-    ctx = _contexto(request, formulario, resultado)
+    ctx = {**_contexto(request, formulario, resultado), 'probado': True}
     if solo_la_tabla(request):
         return render(request, 'nucleo/inc/dominio_prueba.html', ctx)
     return render(request, 'nucleo/dominio.html', ctx)
@@ -251,7 +263,10 @@ def cuentas(request):
         messages.success(request, f'Cuenta «{usuario}» creada, {"con permiso de edición" if edicion else "en «Solo lectura»"}: '
                                   'entra con su contraseña del dominio.')
         return redirect(volver)
-    cuenta = get_object_or_404(configuracion.cuentas_del_dominio(), pk=request.POST.get('cuenta') or 0)
+    numero = request.POST.get('cuenta', '')
+    if not (numero.isascii() and numero.isdigit()):
+        raise Http404
+    cuenta = get_object_or_404(configuracion.cuentas_del_dominio(), pk=numero)
     edicion = request.POST.get('edicion') == '1'
     try:
         configuracion.da_permiso(cuenta, edicion)

@@ -48,15 +48,16 @@ class EntradaLDAP(LDAPBackend):
 
     def configura(self, request):
         """Pone los ajustes de django-auth-ldap con lo que hay en Ajustes → Dominio. False si está desactivado o su
-        configuración no se puede usar (la contraseña de la cuenta de búsqueda no se lee con la clave del servidor):
-        entonces, como si el directorio no respondiera."""
-        dominio = Dominio.actual()
-        if not dominio.activo:
+        configuración no se puede usar (la contraseña de la cuenta de búsqueda no se lee con la clave del servidor, o
+        no se puede escribir el certificado de la CA en /tmp): entonces, como si el directorio no respondiera. Sin crear
+        la fila si falta (entrar no escribe en la base)."""
+        dominio = Dominio.objects.filter(pk=1, activo=True).first()
+        if dominio is None:
             return False
         try:
             clave = dominio.lee_clave()
             self.settings = LDAPSettings(self.settings_prefix, configuracion.ajustes_ldap(dominio, clave))
-        except (SinClave, NoSeDescifra, ValidationError) as error:
+        except (SinClave, NoSeDescifra, ValidationError, OSError) as error:
             logger.error('Dominio: no se puede usar su configuración (%s); revisa Ajustes → Dominio',
                          type(error).__name__)
             if request is not None:
