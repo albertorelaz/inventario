@@ -1,0 +1,306 @@
+# 6. Seguridad
+
+**El inventario guarda el mapa de la red: qué hay, dónde está, cómo se conecta y qué versiones lleva. Para un atacante
+es el plano para moverse por ella, y por eso la seguridad está pensada en capas: si una falla, la siguiente sigue
+parando.** Además, la aplicación nunca cambia nada en los equipos que lee, nada se publica sin pasar más de diez
+exámenes de seguridad, y la base de datos apunta quién cambia qué.
+
+Aquí está lo que hace la aplicación y cómo se construye. El servidor (su cortafuegos, SSH, la auditoría, las
+actualizaciones), con todo detalle y cómo comprobarlo, está en [Bastionado del servidor](../bastionado.md). **El
+bastionado está preparado y probado, pero todavía no está aplicado en el servidor**: es lo primero de
+[lo que falta](#lo-que-falta), y aquí se dice en cada sitio lo que depende de él.
+
+## Qué se protege y de qué
+
+| Qué se protege | Por qué importa |
+|---|---|
+| El mapa de la red | Segmentos, IPs, MACs, qué hay en cada puerto, puertos abiertos, versiones y certificados: lo más valioso para quien quiera moverse por la red |
+| Los datos de personas | Nombre, usuario, correo, teléfono, cargo y departamento, y qué tiene asignado cada una (RGPD) |
+| Los secretos del servidor | La clave que firma las sesiones, la de la base, la que cifra las credenciales y la clave privada del certificado HTTPS |
+| Las credenciales de los perfiles de acceso | Las de SNMP y la API de los cortafuegos: cifradas, nunca se enseñan, y de solo lectura |
+| Las copias de la base | Todo el inventario: van cifradas y la clave para abrirlas no está en el servidor |
+
+| Amenaza | Qué la para |
+|---|---|
+| Alguien de la red prueba contraseñas | La aplicación solo se publica en el 443 (el 80 solo redirige); 10 intentos por minuto en el proxy y bloqueo por usuario e IP en la aplicación |
+| Una cuenta robada | Puede lo que su grupo, nada más, y cada cambio queda en el historial con su nombre |
+| Un fallo en el proxy | El proxy no tiene los secretos ni la contraseña de la base; con el bastionado, además, no llega a la base ni sale a internet |
+| Un fallo en la aplicación o en una librería | Contenedor sin root, de solo lectura y sin permisos; las librerías se examinan en cada publicación; con el bastionado, sin salida a internet |
+| Una librería o una imagen cambiadas (cadena de suministro) | Todo va fijado por su huella y se comprueba al construir y al instalar |
+| El robo de una copia | Va cifrada; sin la clave privada, que solo lee root, y su contraseña, que no se guarda en el servidor, no se abre |
+
+El análisis completo, contenedor a contenedor y con lo que no se puede evitar, en el
+[modelo de amenazas](../bastionado.md#modelo-de-amenazas).
+
+## Las capas
+
+Lo que tiene que atravesar una petición hasta llegar a los datos:
+
+```mermaid
+flowchart LR
+    usuario(["Navegador<br/>en la red de usuarios"])
+    subgraph perimetro["1 · Cortafuegos perimetral"]
+        subgraph servidor["2 · Servidor: su cortafuegos, SSH solo con clave, auditoría"]
+            subgraph contenedores["3 · Docker: sin root, solo lectura, con topes"]
+                proxy["4 · Proxy<br/>HTTPS, cabeceras y<br/>10 intentos por minuto"]
+                web["5 · Aplicación<br/>sesión, bloqueo, permisos,<br/>CSRF y política de contenido"]
+                db[("6 · PostgreSQL<br/>reglas e historial")]
+            end
+        end
+    end
+    usuario -->|"solo el 443"| proxy
+    proxy --> web --> db
+
+    classDef persona fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
+    classDef borde fill:#F3E8FD,stroke:#7B3FC4,color:#2A0F4A
+    classDef app fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
+    classDef datos fill:#FFF4E5,stroke:#C77700,color:#3D2400
+    class usuario persona
+    class proxy borde
+    class web app
+    class db datos
+    style perimetro stroke-dasharray:6 4
+    style servidor stroke-dasharray:6 4
+```
+
+Con línea discontinua, las capas que pone el bastionado, todavía por aplicar.
+
+| Capa | Qué hace | Hoy | Dónde |
+|---|---|---|---|
+| 1 · Cortafuegos perimetral | Solo deja llegar al servidor la web desde la red de usuarios, SSH desde la de administración y, a los segmentos que se escanean, solo lo que usa el escáner | Las reglas están preparadas; las pone quien administra el cortafuegos | La red de la organización ([bastionado](../bastionado.md#1-cortafuegos-perimetral)) |
+| 2 · El servidor | Su propio cortafuegos (también para lo que sale: el servidor no sale a internet), SSH solo con clave, sudo con contraseña, auditoría, comprobación de ficheros del sistema y registros fuera del servidor | Preparado y probado, **por aplicar** | [Bastionado](../bastionado.md#las-capas) |
+| 3 · Los contenedores | Sin root (salvo el escáner, que necesita root y un permiso de red para el ARP, y el arranque de la base), con el disco de solo lectura, sin poder ganar privilegios, con tope de procesos y solo con los secretos que necesita | En marcha. El bastionado añade topes de memoria, la base sin root y dos redes: el proxy ya no llega a la base | [Arquitectura](02-arquitectura.md#qué-lleva-cada-contenedor) |
+| 4 · El proxy | HTTPS con TLS 1.2 o 1.3 y solo cifrados modernos, sin enseñar su versión; 10 intentos de entrar por minuto y por IP; ficheros de 20 MB como mucho | En marcha | `docker/proxy/nginx.conf` |
+| 5 · La aplicación | Cada página pide entrar y su permiso; bloqueo por intentos; sesión con tope; formularios con token CSRF; política de contenido que no deja ejecutar ningún script que no sea de la propia aplicación | En marcha | `nucleo/`, `accesos/` |
+| 6 · La base de datos | Las reglas que no se saltan ni la importación ni el escáner; el historial de cada cambio, escrito por la propia base; sin publicar fuera del servidor | En marcha | [Modelo de datos](04-modelo-de-datos.md#las-reglas-que-pone-la-propia-base-de-datos) |
+
+Lo que la aplicación hace en el navegador, en concreto:
+
+- **Política de contenido** (Content-Security-Policy) en todas las respuestas: el navegador solo carga scripts,
+  estilos, imágenes y fuentes de la propia aplicación, no deja meter las páginas en un marco de otra web ni mandar
+  formularios a otra web. No hay ningún script dentro del HTML: si algún día se colara HTML en una página, su script no
+  se ejecutaría.
+- **Nada en la caché**: lo que ve quien ha entrado (listas, fichas, descargas) no se guarda en el navegador. En un puesto
+  compartido, el siguiente no lo ve con «Atrás».
+- **Cookies** solo por HTTPS, la de la sesión sin acceso desde JavaScript, y la sesión caduca a los 60 minutos sin usarla,
+  al cerrar el navegador y, siempre, a las 12 horas.
+- **Ninguna redirección a otra web**: los enlaces de «volver» solo llevan a páginas de la propia aplicación.
+- **La IP de quien se conecta** solo se toma de la cabecera del proxy si la petición viene del proxy: quien llegara
+  directo a la aplicación no podría hacerse pasar por otra IP.
+
+## Las cuentas y los permisos
+
+Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos están en
+[Qué hace cada pieza](05-piezas.md#11-cuentas-y-entrada). Lo que importa para la seguridad:
+
+- **Una cuenta por persona** (también las del dominio, que se crean solas con «Solo lectura»), y los permisos por
+  grupo: «Solo lectura», «Uso diario» y la administración, que son pocos superusuarios. Una cuenta sin grupo no ve
+  nada.
+- **Cada página dice quién la ve**, y una prueba automática lo comprueba con cada grupo, página a página: una página
+  nueva sin clasificar hace fallar las pruebas.
+- **Contraseñas**: con Argon2, de 10 caracteres como mínimo, que no se parezcan al usuario, no sean de las más comunes
+  ni solo números. Las del dominio no las guarda el inventario: las comprueba el directorio.
+- **Lo que queda apuntado**: cada cambio, con su cuenta, en el historial; cada entrada, buena o mala, con la IP y el
+  navegador; y al entrar, cada uno ve cuándo fue su último acceso y los intentos fallidos desde entonces.
+- **Ninguna página enseña una credencial**: ni las de los perfiles de acceso ni la de la cuenta de búsqueda del
+  dominio, que solo se escriben.
+
+## El cifrado
+
+```mermaid
+flowchart LR
+    navegador(["Navegador"])
+    proxy["Proxy"]
+    web["Aplicación"]
+    db[("PostgreSQL")]
+    copia[("Copia diaria")]
+    directorio["Directorio<br/>del dominio"]
+    lecturas["Lectura SNMP"]
+    switches["Switches<br/>y routers"]
+    cortafuegos["Cortafuegos"]
+
+    navegador -->|"HTTPS: TLS 1.2 o 1.3"| proxy
+    proxy -->|"HTTP, sin salir<br/>del servidor"| web
+    web -->|"red interna de Docker"| db
+    web -->|"LDAPS o StartTLS,<br/>comprobando su certificado"| directorio
+    lecturas -->|"SNMP v3 con cifrado<br/>(o v2c, sin cifrar)"| switches
+    lecturas -->|"HTTPS, con su certificado<br/>o su huella"| cortafuegos
+    db -->|"cifrada con GPG"| copia
+
+    classDef persona fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
+    classDef app fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
+    classDef datos fill:#FFF4E5,stroke:#C77700,color:#3D2400
+    classDef externo fill:#F1F3F4,stroke:#5F6368,color:#202124
+    class navegador persona
+    class proxy,web,lecturas app
+    class db,copia datos
+    class directorio,switches,cortafuegos externo
+```
+
+| Qué | Cómo se protege |
+|---|---|
+| Lo que viaja entre el navegador y el servidor | HTTPS con TLS 1.2 o 1.3, solo con intercambio de claves efímero y cifrado autenticado; HSTS, que se enciende en el `.env` cuando el certificado es de una CA en la que confían los navegadores |
+| Las contraseñas de las cuentas locales | Argon2: no se guardan, se guarda una huella que no se puede deshacer |
+| Las credenciales de los perfiles de acceso y la de la cuenta de búsqueda del dominio | Cifradas en la base (Fernet: AES con su firma), con una clave derivada de la del `.env`. La copia de la base no lleva esa clave |
+| Las copias de la base | Cifradas con GPG con una clave pública; la privada, para abrirlas, solo la lee root y pide una contraseña que no se guarda en el servidor |
+| La conexión con el directorio | Siempre cifrada (LDAPS o StartTLS), con TLS 1.2 o más y comprobando el certificado del servidor |
+| La API de los cortafuegos | HTTPS, comprobando su certificado o, si es autofirmado, su huella SHA-256; la clave va en una cabecera, nunca en la dirección |
+| SNMP | v3 con autenticación y cifrado (authPriv), lo recomendado; v2c también se puede usar, pero su comunidad viaja sin cifrar |
+| Las claves de las licencias y las claves privadas de los certificados | No se guardan: el inventario solo apunta dónde están |
+
+Entre el proxy y la aplicación el tráfico va sin cifrar, pero no sale del servidor; cifrarlo también está entre
+[lo que falta](#lo-que-falta).
+
+## La red en solo lectura
+
+**La aplicación pregunta, nunca cambia nada.** Esto es lo que sale del servidor hacia la red, y lo que no sale nunca:
+
+```mermaid
+flowchart LR
+    subgraph inventario["El servidor del inventario"]
+        escaner["Escáner"]
+        lecturas["Lectura SNMP"]
+        web["Aplicación web"]
+    end
+    subgraph lared["La red"]
+        equipos["Los equipos de<br/>los segmentos"]
+        gestion["Switches, routers<br/>y cortafuegos"]
+        directorio["Directorio<br/>del dominio"]
+    end
+    escaner -->|"ARP, ping, DNS inverso,<br/>abrir y cerrar conexiones<br/>TCP, leer un certificado"| equipos
+    lecturas -->|"SNMP: solo GET,<br/>GETNEXT y GETBULK.<br/>API: tres<br/>consultas fijas"| gestion
+    web -->|"«Probar» un perfil:<br/>lo mismo"| gestion
+    web -->|"comprobar un usuario<br/>y su contraseña"| directorio
+    inventario --x|"nunca: SNMP SET, SSH,<br/>Telnet, cambios de<br/>configuración, escribir<br/>en el directorio"| lared
+
+    classDef app fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
+    classDef externo fill:#F1F3F4,stroke:#5F6368,color:#202124
+    class escaner,lecturas,web app
+    class equipos,gestion,directorio externo
+    linkStyle 4 stroke:#C5221F,stroke-width:2px,color:#C5221F
+```
+
+No es una promesa: está asegurado de cinco maneras, una encima de otra.
+
+1. **El código no sabe escribir.** El cliente SNMP de la aplicación solo tiene las tres operaciones de leer; la de
+   escribir (SET) no existe. A la API de los cortafuegos solo se le mandan tres consultas fijas (el sistema, las
+   interfaces y la tabla ARP).
+2. **Una prueba lo vigila.** Una prueba automática falla si cualquier fichero del repositorio manda un SET de SNMP o
+   llama a `snmpset`.
+3. **Las puertas traseras, inventariadas.** Otra prueba lee el código (sin ejecutarlo) y apunta cada sitio que puede
+   abrir una conexión de red, lanzar un proceso o ejecutar código que no está escrito en el propio fichero. Cada uno
+   está en una lista revisada, con su motivo; uno nuevo sin revisar hace fallar el pipeline.
+4. **Las credenciales son de solo lectura.** Las guías crean en cada equipo un usuario SNMP para el inventario de solo
+   lectura (una vista de lectura, v3 authPriv) que solo vale desde la IP del servidor, y en el dominio una cuenta de
+   búsqueda de solo lectura. Con ellas no se puede cambiar nada, aunque se usaran desde otro programa.
+5. **El cortafuegos del servidor** (con el bastionado) solo deja salir hacia la red lo que usan el escáner y la lectura
+   SNMP, y nada hacia internet.
+
+Un caso aparte es **la clave de API de un cortafuegos**: el cortafuegos no permite una clave «de solo lectura», y con
+ella se podría pedir cualquier operación. Por eso va en una cuenta propia con el mínimo de permisos
+([la guía](../guia/cortafuegos.md#en-el-cortafuegos-una-cuenta-solo-para-esto)), cifrada como las demás y solo en el
+contenedor que la necesita.
+
+## Los exámenes
+
+Nada llega al servidor sin pasar por el pipeline, que prueba, examina y solo entonces publica las imágenes:
+
+```mermaid
+flowchart LR
+    cambio(["Un cambio<br/>llega a main"])
+    pruebas["1 · Unas 3.600 pruebas,<br/>los ajustes de producción<br/>de Django y Sonar"]
+    codigo["2 · Exámenes del código:<br/>secretos, código inseguro,<br/>librerías con fallos o<br/>maliciosas, puertas<br/>traseras, configuración"]
+    imagenes["3 · Construye las tres<br/>imágenes y busca en<br/>ellas fallos conocidos"]
+    zap["4 · Arranca la aplicación<br/>y la ataca con OWASP ZAP"]
+    veredicto{"5 · ¿Algo crítico o alto<br/>sin aceptar, o un examen<br/>que no se ha podido hacer?"}
+    no["No se publica"]
+    publica["6 · Publica las imágenes<br/>con su huella y su lista<br/>de componentes (SBOM)"]
+    mes(["El día 1<br/>de cada mes"])
+    otra["Vuelve a examinar las<br/>imágenes publicadas con<br/>los fallos del día"]
+
+    cambio --> pruebas --> codigo --> imagenes --> zap --> veredicto
+    veredicto -->|"sí"| no
+    veredicto -->|"no"| publica
+    mes --> otra
+
+    classDef paso fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
+    classDef pregunta fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
+    classDef mal fill:#FDECEA,stroke:#C5221F,color:#3C0A08
+    classDef reloj fill:#FFF4E5,stroke:#C77700,color:#3D2400
+    class pruebas,codigo,imagenes,zap,publica,otra paso
+    class veredicto pregunta
+    class no mal
+    class cambio,mes reloj
+```
+
+| Examen | Qué busca |
+|---|---|
+| gitleaks | Contraseñas, claves o tokens escritos en el código o en su historia |
+| bandit y semgrep | Código Python inseguro y las reglas de seguridad de Django y del OWASP Top 10 |
+| pip-audit y osv-scanner | Librerías con fallos de seguridad conocidos |
+| guarddog | Librerías maliciosas (paquetes que roban datos o instalan algo al instalarse) |
+| Puertas traseras (prueba propia) | Cualquier sitio nuevo del código que abra conexiones, lance procesos o ejecute código escondido |
+| Trivy y checkov | La configuración de las imágenes, de `compose.yaml` y del pipeline; y los fallos conocidos de cada imagen construida |
+| hadolint y shellcheck | Malas prácticas en los Dockerfile y en los scripts del servidor |
+| OWASP ZAP | La aplicación arrancada como en producción, examinada desde fuera, como lo haría un atacante |
+| SonarQube Cloud | Calidad y seguridad del código, con su historia |
+
+- **El veredicto es automático.** Un último paso lee todos los informes y no deja publicar si hay algo crítico o alto
+  sin aceptar, o si un examen no se ha podido hacer. Lo aceptado está en una lista (`docker/seguridad/aceptados.toml`),
+  cada cosa con su motivo. El informe completo queda 90 días en cada ejecución.
+- **La cadena de suministro, fijada.** Las librerías de Python van con su versión exacta y la huella de cada fichero, y
+  la imagen no las instala si no coinciden; las imágenes base y las acciones del pipeline, por su huella. Dependabot
+  propone las nuevas una vez al mes, y pasan por los mismos exámenes.
+- **Lo instalado es lo examinado.** Se publican las mismas imágenes que se han examinado, con su huella, y el servidor
+  comprueba esa huella al instalarlas ([La huella de cada imagen](03-despliegue.md#la-huella-de-cada-imagen)).
+- **También en el PC.** Antes de unir una rama, se pasan las mismas pruebas y los mismos exámenes en local
+  (`docker/local/pipeline.sh`).
+
+Además de los exámenes, la propia batería de pruebas tiene pruebas de seguridad: que cada página pide su permiso con
+cada grupo, los tokens CSRF, las redirecciones, las cabeceras, la configuración TLS del proxy, que las credenciales SNMP
+no salen nunca en una respuesta ni en un error, y que las librerías e imágenes siguen fijadas por su huella.
+
+## El ENS
+
+El Esquema Nacional de Seguridad (RD 311/2022) pide medidas según la categoría del sistema. La tabla completa, medida a
+medida, está en el [bastionado](../bastionado.md#correspondencia-con-el-ens-rd-3112022-anexo-ii); estas son las que
+cubre la propia aplicación:
+
+| Medida | Cómo la cubre la aplicación |
+|---|---|
+| op.acc.1 Identificación | Una cuenta por persona, también con el dominio |
+| op.acc.2 y op.acc.4 Acceso y mínimo privilegio | Grupos «Solo lectura» y «Uso diario»; cada página pide su permiso; contenedores sin root; SNMP y LDAP de solo lectura |
+| op.acc.6 Autenticación | Argon2, contraseñas de 10 caracteres o más, bloqueo por intentos, tope de sesión y aviso del último acceso. Doble factor: [falta](#lo-que-falta) |
+| op.exp.8 Registro de la actividad | El historial de cada cambio, escrito por la propia base, y el registro de entradas |
+| op.exp.10 Protección de claves | Credenciales cifradas, el `.env` solo para root, la clave privada de las copias con contraseña y una copia fuera del servidor |
+| mp.com.2 Confidencialidad | HTTPS, LDAPS y SNMP v3 con cifrado |
+| mp.info.1 Datos personales | Solo los necesarios ([los datos de personas](04-modelo-de-datos.md#los-datos-de-personas)), con control de acceso |
+| mp.info.6 Copias de seguridad | Diarias y cifradas ([las copias](03-despliegue.md#las-copias-de-seguridad)) |
+| mp.s.2 Aplicaciones web | Proxy con TLS, cabeceras de seguridad, límite de intentos y los exámenes del pipeline |
+| mp.sw.2 Aceptación y puesta en servicio | Nada se publica sin pasar las pruebas y los exámenes |
+
+La categoría del sistema y la declaración de aplicabilidad las decide el responsable de seguridad: esta tabla es la
+base para hacerla.
+
+## Lo que falta
+
+Lo que más mejoraría la seguridad, por orden, y por qué no está hecho todavía:
+
+1. **Aplicar el bastionado en el servidor.** Está escrito, probado y con su guía paso a paso, y el cortafuegos del
+   servidor se deshace solo si un cambio corta la conexión. Falta aplicarlo con quien administra el servidor y, en el
+   cortafuegos perimetral, con quien lo administra. Es lo que pone las capas 1 y 2, los topes de memoria, las dos redes
+   de los contenedores y la base sin root.
+2. **Una cuenta de la base sin superusuario para la aplicación.** Hoy la aplicación entra en PostgreSQL con la cuenta
+   que crea la imagen oficial, que es superusuario. Cambiarlo toca la instalación, la actualización, las copias y la
+   restauración, y hay que probarlo entero antes. Mientras, cada conexión queda en el registro de la base y, con el
+   bastionado, también cada cambio de estructura, y fuera del servidor.
+3. **Cifrar el tráfico entre el proxy y la aplicación**, para que ni el contenedor del escáner, que ve la red del
+   servidor, pudiera verlo.
+4. **Doble factor** para entrar en el servidor (llaves físicas) y en la aplicación.
+5. **Comprobar la firma de las imágenes al instalarlas**: hoy se comprueba su huella; la atestación firmada solo la
+   publica el pipeline si el repositorio es público.
+6. **Separar los secretos del escáner**: ya no tiene la clave de las sesiones ni la que descifra las credenciales;
+   falta darle una cuenta de la base con solo lo que necesita.
+
+Con el detalle técnico, en el [bastionado](../bastionado.md#pendiente) y en
+[Limitaciones y próximos pasos](09-limitaciones.md).
