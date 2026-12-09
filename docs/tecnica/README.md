@@ -2,7 +2,7 @@
 
 Cómo está hecho el inventario por dentro: de qué piezas se compone, cómo está desplegado, cómo guarda los datos, qué
 hace cada parte y cómo lo hace, cómo se protege y cómo se mantiene. Es para quien tiene que entenderlo o decidir sobre
-él (dirección, responsables de sistemas y de seguridad) y para quien lo vaya a mantener.
+él (responsables de sistemas y de seguridad) y para quien lo vaya a mantener.
 
 Lo que se hace con el inventario día a día (dar de alta una máquina, importar un Excel, revisar un aviso) está en la
 [guía de uso](../guia/README.md), y el bastionado del servidor, con todo detalle, en
@@ -43,17 +43,13 @@ flowchart LR
     desarrollo --> limites
     limites -.-> glosario
 
-    classDef dir fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
+    classDef general fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
     classDef tec fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     classDef otro fill:#F1F3F4,stroke:#5F6368,color:#202124
-    class resumen,limites dir
+    class resumen,limites general
     class arquitectura,despliegue,modelo,piezas,seguridad,operacion,desarrollo tec
     class glosario otro
 ```
-
-Para una explicación de media hora basta con el [resumen](01-resumen.md), el esquema general de la
-[arquitectura](02-arquitectura.md#el-esquema-general), las [capas de seguridad](06-seguridad.md#las-capas) y las
-[limitaciones](09-limitaciones.md). Para entrar en detalle, el orden de la tabla.
 
 ## Los apartados
 
