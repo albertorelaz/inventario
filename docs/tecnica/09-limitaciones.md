@@ -106,7 +106,7 @@ flowchart LR
     subgraph equipos["Lo que dicen los equipos, si lo publican"]
         arp["La MAC de cada IP de<br/>otras redes: la tabla ARP<br/>del router o del cortafuegos"]
         boca["En qué puerto está cada<br/>equipo: la tabla de MACs<br/>del switch"]
-        cables["Los cables entre equipos<br/>de red: LLDP en los dos"]
+        cables["Los cables entre equipos<br/>de red: sus vecinos<br/>LLDP o CDP"]
     end
     servidor -->|"cada 5 minutos"| recorre
     servidor -.->|"no"| norecorre
@@ -127,7 +127,7 @@ flowchart LR
 |---|---|---|
 | **Solo IPv4** | Los segmentos y las IPs de IPv6 se pueden apuntar a mano, pero ni el escáner ni el escaneo de puertos los recorren, y los vecinos IPv6 de los equipos no se leen | Lo de IPv6 se mantiene a mano o importando |
 | **Solo la tabla global** | Un segmento de un VRF se puede marcar «Escanear», pero no se recorre: desde el servidor, una IP de un VRF no se distingue de la misma IP en la tabla global | Sus pestañas lo dicen («El escáner solo ve la tabla global») y sus datos se mantienen a mano o importando |
-| **Ve lo que publican los equipos** | Detrás de un router, el escáner sabe si una IP responde, pero su MAC solo llega si se lee la tabla ARP de ese router. En qué puerto del switch está cada equipo lo da la tabla de MACs del switch, y los cables entre equipos de red, LLDP en los dos extremos. Un PC normalmente no anuncia LLDP | Configurar SNMP de solo lectura en routers, cortafuegos y switches, y LLDP en los equipos de red ([la guía](../guia/snmp.md)). Lo que no se lee se puede importar |
+| **Ve lo que publican los equipos** | Detrás de un router, el escáner sabe si una IP responde, pero su MAC solo llega si se lee la tabla ARP de ese router. En qué puerto del switch está cada equipo lo da la tabla de MACs del switch. Un cable entre dos equipos de red sale si uno lo anuncia por LLDP o CDP y el otro lo da por SNMP. Un PC normalmente no anuncia ninguno de los dos | Configurar SNMP de solo lectura en routers, cortafuegos y switches, y LLDP en los equipos de red ([la guía](../guia/snmp.md)). Lo que no se lee se puede importar |
 | **API solo de un tipo de cortafuegos** | Hoy solo se lee por API un tipo de cortafuegos (PAN-OS). Los demás se leen por SNMP, con lo que publiquen | Si un cortafuegos no da por SNMP lo que hace falta, se puede añadir un lector de su API, como el de PAN-OS |
 | **Un solo servidor** | Si el servidor se para, no hay inventario hasta que vuelve. Si se pierde, se restaura la última copia: la diaria es a las 02:30, así que se pueden perder los cambios del día | Copia diaria y antes de cada actualización; la guía de restauración, con una prueba recomendada cada tres meses ([Operación](07-operacion.md)) |
 | **Sin doble factor** | Para entrar basta el usuario y la contraseña (de 10 caracteres o más, con bloqueo por intentos) | Está en [lo que falta de seguridad](06-seguridad.md#lo-que-falta) |

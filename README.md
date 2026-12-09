@@ -9,6 +9,10 @@ IPs. Cada organización lo instala en su servidor y carga sus datos desde Excel.
 **[Guía de uso](docs/guia/README.md)**, para quien lo instala y lo usa: la primera hora, primeros pasos, categorías,
 importar y exportar, el escáner, permisos, copias de seguridad...
 
+**[Documentación técnica](docs/tecnica/README.md)**, para quien tiene que entenderlo o decidir sobre él: cómo está
+montado y desplegado, el modelo de datos, qué hace cada pieza y cómo, la seguridad, la operación, el desarrollo y las
+limitaciones, con sus esquemas.
+
 ## Qué hace
 
 - **Red**: segmentos, rangos (DHCP o reservados), direcciones IP con su estado y su máquina, VRF si se activan en
