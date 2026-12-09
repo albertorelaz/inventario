@@ -61,8 +61,8 @@ MACs y dominios de mentira.
 - [Campos personalizados](campos-personalizados.md). Datos propios en cualquier tabla, sin programar.
 - [Permisos y cuentas](permisos-y-cuentas.md). La primera cuenta, los grupos «Solo lectura» y «Uso diario» y el
   superusuario.
-- [Entrar con LDAP](ldap.md). Las cuentas de la red (LDAP o Directorio Activo) y qué grupo de permisos da cada grupo
-  de la red.
+- [Entrar con el dominio](ldap.md). Las cuentas del dominio (Directorio Activo u otro LDAP), en Ajustes → Dominio:
+  «Probar conexión», «Solo lectura» al entrar y el permiso de edición que das tú.
 - [Copias de seguridad](copias.md). La copia diaria, dónde queda y cómo se restaura.
 - [La huella de las imágenes](huella-de-las-imagenes.md). Comprobar que el servidor arranca las imágenes que
   construyó y examinó el pipeline, y llevarlas a un servidor sin internet con docker save y docker load.

@@ -77,7 +77,7 @@ def ayuda_ips():
 
 @register.filter
 def entra_con_ldap(cuenta):
-    """{{ user|entra_con_ldap }}: si la cuenta entra con la contraseña de la red (LDAP), que no se cambia aquí
+    """{{ user|entra_con_ldap }}: si la cuenta entra con la contraseña del dominio, que no se cambia aquí
     (nucleo.acceso.entra_con_ldap)."""
     return _entra_con_ldap(cuenta)
 

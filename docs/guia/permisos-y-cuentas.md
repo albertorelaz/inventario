@@ -62,8 +62,8 @@ nombre.
 
 ## Crear una cuenta
 
-Con LDAP, las cuentas de la red no se crean a mano: se crean solas la primera vez que la persona entra, con los grupos
-que da la red (ver [Entrar con LDAP](#entrar-con-ldap)). Lo de abajo es para las cuentas locales.
+Con el dominio activado, sus cuentas no se crean a mano: se crean solas la primera vez que la persona entra, en
+«Solo lectura» (ver [Entrar con el dominio](#entrar-con-el-dominio)). Lo de abajo es para las cuentas locales.
 
 Administración → Usuarios y permisos → Usuarios → Añadir usuario:
 
@@ -78,7 +78,7 @@ Administración → Usuarios y permisos → Usuarios → Añadir usuario:
    - **Es superusuario**: puede hacerlo todo, también crear cuentas y cambiar los Ajustes. Dásela a pocas personas.
 
 Cada persona cambia su contraseña en el menú de su nombre, arriba a la derecha: **Cambiar mi contraseña**. Las cuentas
-de la red la cambian en la red. La sesión dura 12 horas.
+del dominio la cambian en el dominio. La sesión dura 12 horas.
 
 ### La cuenta de cada persona
 
@@ -89,14 +89,16 @@ enlaza ninguna. Solo la cambia a mano quien puede cambiar cuentas (los superusua
 formulario, pero la ven en la ficha. Si la quitas a mano, no se vuelve a enlazar sola mientras no cambien el login ni
 el usuario.
 
-Con LDAP es igual: la cuenta que se crea en la primera entrada lleva como usuario el de la red, y se enlaza con la
-persona que tiene ese login. En cada entrada, LDAP pone al día el nombre y el correo de la cuenta, no los de la persona.
+Con el dominio es igual: la cuenta que se crea en la primera entrada lleva como usuario el del dominio, y se enlaza
+con la persona que tiene ese login. En cada entrada, el dominio pone al día el nombre y el correo de la cuenta, no los
+de la persona.
 
-## Entrar con LDAP
+## Entrar con el dominio
 
 Si la organización tiene un Directorio Activo o un OpenLDAP, cada persona puede entrar con su usuario y su contraseña
-de la red, y sus grupos de permisos salen de los grupos de la red. Las cuentas locales siguen entrando, y los
-superusuarios son siempre locales. Cómo se activa y cómo conviven las dos: [Entrar con LDAP](ldap.md).
+del dominio. Se activa en Ajustes → Dominio. La primera vez entra en «Solo lectura», y el permiso de edición («Uso
+diario») se lo das en la misma página, en Cuentas del dominio. Las cuentas locales siguen entrando, y los superusuarios
+son siempre locales. Cómo se activa y cómo conviven las dos: [Entrar con el dominio](ldap.md).
 
 ## Quién ve qué en el menú
 

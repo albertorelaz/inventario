@@ -1,6 +1,8 @@
 """
 Grupos de permisos (se puede repetir sin problema). Los usuarios se crean en Administración → Usuarios y
-permisos y se meten en uno de estos grupos:
+permisos y se meten en uno de estos grupos. Con el dominio activado (Ajustes → Dominio), quien entra por primera vez
+con su cuenta del dominio tiene una nueva en "Solo lectura", y el permiso de edición ("Uso diario") se lo da la
+administración en Ajustes → Dominio:
 
 - "Uso diario": ver todo; crear, cambiar y borrar máquinas,
   MACs, IPs, personas y grupos de personas, aplicaciones con sus despliegues, el software instalado en cada máquina,
@@ -24,7 +26,8 @@ APPS = ('nucleo', 'ubicaciones', 'maquinas', 'red', 'personas', 'aplicaciones', 
         'perifericos', 'escaner', 'conexiones', 'descubrimiento',
         'prestamos')
 # modelos de nucleo (y sus tablas de historial) que solo ve la administración
-SOLO_ADMINISTRACION = ('ajustes', 'ajustesevent', 'campopersonalizado', 'campopersonalizadoevent')
+SOLO_ADMINISTRACION = ('ajustes', 'ajustesevent', 'campopersonalizado', 'campopersonalizadoevent', 'dominio',
+                       'dominioevent')
 INVENTARIO = ('maquinas.maquina', 'maquinas.mac', 'red.direccionip', 'personas.contacto',
               'personas.grupocontactos', 'aplicaciones.aplicacion', 'aplicaciones.despliegue',
               'aplicaciones.softwareinstalado', 'licencias.licencia', 'licencias.asignacionlicencia',

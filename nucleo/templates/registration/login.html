@@ -17,7 +17,7 @@
     <div class="card card-md">
       <div class="card-body">
         <h2 class="h2 text-center {% if ldap %}mb-1{% else %}mb-4{% endif %}">Entrar</h2>
-        {% if ldap %}<p class="small text-secondary text-center mb-4">Entra con tu usuario y tu contraseña de la red.</p>{% endif %}
+        {% if ldap %}<p class="small text-secondary text-center mb-4">Entra con tu usuario y tu contraseña del dominio.</p>{% endif %}
         {% if primer_acceso %}
           <div class="alert alert-info" role="alert">
             Todavía no hay ninguna cuenta.
@@ -27,7 +27,7 @@
           <div class="alert alert-warning" role="alert">Todavía no hay ninguna cuenta: la primera se crea desde el PC del administrador.</div>
         {% endif %}
         {% if form.errors and ldap_caido %}
-          <div class="alert alert-warning" role="alert">No se ha podido consultar el directorio de la red (LDAP). Las cuentas locales del inventario sí pueden entrar; si la tuya es de la red, inténtalo en unos minutos o avisa al administrador.</div>
+          <div class="alert alert-warning" role="alert">No se ha podido consultar el directorio del dominio. Las cuentas locales del inventario sí pueden entrar; si la tuya es del dominio, inténtalo en unos minutos o avisa al administrador.</div>
         {% elif form.errors %}
           {# bloqueado por intentos fallidos (accesos/bloqueo.py): lo dice; si no, lo de siempre #}
           <div class="alert alert-danger" role="alert">{% if form.bloqueado %}{{ form.non_field_errors.0 }}{% else %}Usuario o contraseña incorrectos.{% endif %}</div>

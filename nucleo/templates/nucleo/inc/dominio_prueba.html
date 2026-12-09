@@ -1,0 +1,32 @@
+{# El resultado de «Probar conexión» (nucleo/dominio.prueba): con htmx, solo esto; sin JavaScript, dentro de la página #}
+{% if resultado %}
+  <div class="alert {% if resultado.bien %}alert-success{% else %}alert-danger{% endif %} mb-3" role="status">
+    {% if resultado.bien %}
+      Todo bien: con esto se puede entrar con las cuentas del dominio{% if not form.cleaned_data.activo %} cuando lo actives y guardes{% endif %}.
+    {% else %}
+      Algo no va: mira lo que dice cada paso. No se ha guardado nada.
+    {% endif %}
+  </div>
+  <ul class="list-unstyled mb-0">
+    {% for paso in resultado.pasos %}
+      <li class="d-flex gap-2 mb-2">
+        {% if paso.estado == 'bien' %}
+          <i class="ti ti-circle-check text-success" aria-hidden="true"></i><span class="visually-hidden">Bien:</span>
+        {% elif paso.estado == 'mal' %}
+          <i class="ti ti-circle-x text-danger" aria-hidden="true"></i><span class="visually-hidden">Mal:</span>
+        {% else %}
+          <i class="ti ti-info-circle text-secondary" aria-hidden="true"></i><span class="visually-hidden">Dato:</span>
+        {% endif %}
+        <span class="text-break">{{ paso.texto }}</span>
+      </li>
+    {% endfor %}
+  </ul>
+{% elif probado and form.errors %}
+  <div class="alert alert-danger mb-0" role="status">
+    <div>No se ha probado: corrige lo escrito.</div>
+    <ul class="mb-0">
+      {% for campo in form %}{% for error in campo.errors %}<li>{{ campo.label|capfirst }}: {{ error }}</li>{% endfor %}{% endfor %}
+      {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  </div>
+{% endif %}

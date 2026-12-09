@@ -3,7 +3,6 @@ Primeros pasos: lo que conviene hacer al instalar el inventario, en Inicio. Lo v
 hasta que está todo hecho o lo oculta (se vuelve a sacar en Ajustes). Cada paso se da por hecho mirando los datos:
 no hay que marcar nada.
 """
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import permission_required
 from django.shortcuts import redirect
@@ -21,6 +20,7 @@ def pasos():
     from red.models import Segmento
     from ubicaciones.models import Sede
 
+    from .dominio import activo as dominio_activo
     from .ficha import url_de
     importar = reverse('importacion:inicio')
     return [
@@ -46,11 +46,12 @@ def pasos():
          'hecho': EstadoSegmento.objects.filter(ultimo_ok__isnull=False).exists(),
          'url': url_de(Segmento, 'lista'), 'boton': 'Segmentos'},
         {'titulo': 'Las cuentas de tus compañeros',
-         'texto': ('Con LDAP, cada compañero entra con su usuario de la red y su cuenta se crea sola, con los '
-                   'grupos de INVENTARIO_LDAP_GRUPOS.' if getattr(settings, 'INVENTARIO_LDAP', False) else
-                   'En Administración → Usuarios, cada una con su grupo de permisos: «Solo lectura» o «Uso diario».'),
-         'hecho': get_user_model().objects.count() > 1, 'url': reverse('admin:auth_user_changelist'),
-         'boton': 'Usuarios'},
+         'texto': ('Con el dominio activado, cada compañero entra con su usuario del dominio y su cuenta se crea '
+                   'sola, en «Solo lectura»: el permiso de edición se lo das en Ajustes → Dominio.' if dominio_activo()
+                   else 'Que entren con su usuario del dominio (Ajustes → Dominio) o, en Administración → Usuarios, '
+                        'cada una con su grupo de permisos: «Solo lectura» o «Uso diario».'),
+         'hecho': get_user_model().objects.count() > 1, 'url': reverse('nucleo:dominio'),
+         'boton': 'Dominio'},
     ]
 
 

@@ -1,58 +1,82 @@
 """
-La entrada con las cuentas de la red (LDAP o Directorio Activo), con django-auth-ldap. Solo con INVENTARIO_LDAP=1:
-entonces config/settings.py pone EntradaLDAP en AUTHENTICATION_BACKENDS, detrás de ModelBackend, con los ajustes de
-config/ajustes_ldap.py (docs/guia/ldap.md).
+La entrada con las cuentas del dominio (LDAP o Directorio Activo), con django-auth-ldap. No va en
+AUTHENTICATION_BACKENDS: la llama EntradaDominio (nucleo/entrada_dominio.py) solo con el dominio activado, para que
+python-ldap no se cargue sin él. Sus ajustes salen de lo que la administración escribe en Ajustes → Dominio
+(nucleo.Dominio, nucleo/dominio.py; docs/guia/ldap.md).
 
 Convive con las cuentas locales:
-- Van primero, así que entran aunque el servidor LDAP no responda.
+- Van primero, así que entran aunque el directorio no responda.
 - LDAP nunca entra en una cuenta con contraseña del inventario ni en un superusuario, y nunca recibe su contraseña
   (nucleo.acceso.solo_local). Sin esa regla, un «admin» del directorio entraría en el «admin» local con la contraseña
-  de la red (django-auth-ldap busca la cuenta por el usuario sin mirar mayúsculas) y una contraseña local mal escrita
-  viajaría al servidor LDAP. Con la contraseña mal, esas cuentas solo se buscan en el directorio, sin su contraseña
+  del dominio (django-auth-ldap busca la cuenta por el usuario sin mirar mayúsculas) y una contraseña local mal escrita
+  viajaría al directorio. Con la contraseña mal, esas cuentas solo se buscan en el directorio, sin su contraseña
   (busca_sin_entrar): así la página de entrar es la misma que con cualquier otro usuario, también si no responde.
 - Mientras no exista ninguna cuenta, LDAP no deja entrar a nadie: así el primer acceso (o createsuperuser) no
-  desaparece con la primera persona que entre por la red.
-- Los permisos salen solo de ModelBackend y de los grupos del inventario: has_perm nunca habla con el servidor LDAP
-  (lo que no ponen los ajustes, en config/ajustes_ldap.py, lo explica), ni en la web ni en el descubrimiento ni en el
-  proceso de tareas.
+  desaparece con la primera persona que entre con el dominio.
+- Los permisos salen solo de ConBloqueo y de los grupos del inventario (nucleo/entrada_dominio.py): nada de los grupos
+  del directorio.
 
-Quien entra por primera vez tiene una cuenta nueva sin contraseña del inventario, que se enlaza sola con su persona por
-el login (personas/cuentas.py). En cada entrada, la cuenta toma de la red el nombre, los apellidos y el correo, y
-los grupos del inventario que nombra INVENTARIO_LDAP_GRUPOS (sincroniza_grupos). Una cuenta desactivada en
-Administración no entra aunque la red diga que sí, y su sesión abierta se corta en la página siguiente.
+Quien entra por primera vez tiene una cuenta nueva sin contraseña del inventario, en «Solo lectura», que se enlaza sola
+con su persona por el login (personas/cuentas.py). El permiso de edición («Uso diario») se lo da la administración
+(Ajustes → Dominio → Cuentas del dominio) y el dominio no lo toca después. En cada entrada, la cuenta toma del
+directorio el nombre, los apellidos y el correo. Una cuenta desactivada en Administración no entra aunque el
+directorio diga que sí, y su sesión abierta se corta en la página siguiente; desactivar el dominio corta las de todas
+(EntradaDominio.get_user).
 """
 import logging
 
-import ldap
-from django.conf import settings
-from django.contrib.auth.models import Group
-from django.core.exceptions import MultipleObjectsReturned
+from django.core.exceptions import MultipleObjectsReturned, ValidationError
 from django_auth_ldap.backend import LDAPBackend, _LDAPUser, ldap_error
-from django_auth_ldap.config import LDAPGroupQuery
+from django_auth_ldap.config import LDAPSettings
 
+from descubrimiento.cifrado import NoSeDescifra, SinClave
+
+from . import dominio as configuracion
 from .acceso import solo_local
+from .models import Dominio
 
 logger = logging.getLogger(__name__)
 
 
 class EntradaLDAP(LDAPBackend):
+    # ningún ajuste de Django se llama así: todos los de django-auth-ldap salen de Ajustes → Dominio (configura)
+    settings_prefix = 'INVENTARIO_DOMINIO_NO_ESTA_EN_SETTINGS_'
 
     def __getstate__(self):
         estado = super().__getstate__()
         estado.pop('_peticion', None)
         return estado
 
+    def configura(self, request):
+        """Pone los ajustes de django-auth-ldap con lo que hay en Ajustes → Dominio. False si está desactivado o su
+        configuración no se puede usar (la contraseña de la cuenta de búsqueda no se lee con la clave del servidor, o
+        no se puede escribir el certificado de la CA en /tmp): entonces, como si el directorio no respondiera. Sin crear
+        la fila si falta (entrar no escribe en la base)."""
+        dominio = Dominio.objects.filter(pk=1, activo=True).first()
+        if dominio is None:
+            return False
+        try:
+            clave = dominio.lee_clave()
+            self.settings = LDAPSettings(self.settings_prefix, configuracion.ajustes_ldap(dominio, clave))
+        except (SinClave, NoSeDescifra, ValidationError, OSError) as error:
+            logger.error('Dominio: no se puede usar su configuración (%s); revisa Ajustes → Dominio',
+                         type(error).__name__)
+            if request is not None:
+                request.ldap_caido = True
+            return False
+        return True
+
     def authenticate(self, request, username=None, password=None, **kwargs):
         modelo = self.get_user_model()
         usuario = kwargs.get(modelo.USERNAME_FIELD, username)
-        if usuario is None:
+        # sin contraseña, nunca: el directorio daría por buena una entrada sin contraseña
+        if usuario is None or not password:
             return None
-        # sin hablar con el servidor: mientras no hay ninguna cuenta, o si la de ese usuario es solo local
-        if not modelo.objects.exists():
+        # sin hablar con el servidor: mientras no hay ninguna cuenta, o con el dominio desactivado
+        if not modelo.objects.exists() or not self.configura(request):
             return None
         if any(solo_local(cuenta) for cuenta in modelo.objects.filter(username__iexact=usuario.strip())):
-            if password:
-                self.busca_sin_entrar(request, usuario)
+            self.busca_sin_entrar(request, usuario)
             return None
         self._peticion = request
         return super().authenticate(request, username=username, password=password, **kwargs)
@@ -74,67 +98,24 @@ class EntradaLDAP(LDAPBackend):
             raise ldap_user.AuthenticationFailed('todavía no hay ninguna cuenta')
         if not nueva and solo_local(cuenta):
             raise ldap_user.AuthenticationFailed('la cuenta tiene contraseña del inventario o es superusuario')
+        ldap_user.cuenta_nueva = nueva
         return cuenta, nueva
 
     def authenticate_ldap_user(self, ldap_user, password):
         cuenta = super().authenticate_ldap_user(ldap_user, password)
         if cuenta is None or not cuenta.is_active:
             return None
-        try:
-            grupos = sincroniza_grupos(cuenta, ldap_user)
-        except ldap.LDAPError as error:
-            # sin saber sus grupos no entra (como hace django-auth-ldap cuando copia los grupos)
-            ldap_error.send(type(self), context='sincroniza_grupos', user=cuenta,
-                            request=getattr(self, '_peticion', None), exception=error)
-            return None
-        logger.info('Entrada con LDAP: %s (%s)', cuenta.get_username(), ', '.join(grupos) or 'sin grupos de la lista')
+        nueva = getattr(ldap_user, 'cuenta_nueva', False)
+        if nueva and not configuracion.da_solo_lectura(cuenta):
+            logger.warning('Dominio: no existe el grupo «%s» (lo crea manage.py prepara_grupos): la cuenta nueva %s '
+                           'entra sin permisos', configuracion.SOLO_LECTURA, cuenta.get_username())
+        logger.info('Entrada con el dominio: %s%s', cuenta.get_username(), ' (cuenta nueva)' if nueva else '')
         return cuenta
-
-    def get_user(self, user_id):
-        # LDAPBackend.get_user no lo mira: así una sesión abierta se corta al desactivar la cuenta, como con ModelBackend
-        cuenta = super().get_user(user_id)
-        return cuenta if cuenta is not None and cuenta.is_active else None
-
-    # has_perm, get_all_permissions y get_group_permissions son los de LDAPBackend: sin FIND_GROUP_PERMS ni
-    # AUTHORIZE_ALL_USERS dan vacío sin hablar con el servidor, y los permisos salen de ModelBackend
-
-
-def grupo_del_inventario(nombre):
-    """El grupo del inventario con ese nombre, sin mirar mayúsculas (si hay varios, el que se escribe igual); None si no
-    hay ninguno. También lo usa manage.py prueba_ldap."""
-    candidatos = list(Group.objects.filter(name__iexact=nombre))
-    return next((g for g in candidatos if g.name == nombre), candidatos[0] if len(candidatos) == 1 else None)
-
-
-def en_la_red(ldap_user, dns):
-    """Si la persona está en alguno de esos grupos de la red (con los anidados, según el tipo de grupos). Pregunta al
-    directorio, solo para leer. También lo usa manage.py prueba_ldap."""
-    return any(LDAPGroupQuery(dn).resolve(ldap_user) for dn in dns)
-
-
-def sincroniza_grupos(cuenta, ldap_user):
-    """Pone y quita a la cuenta los grupos del inventario que nombra INVENTARIO_LDAP_GRUPOS, según esté o no la persona
-    en alguno de sus grupos de la red (con los anidados, según el tipo de grupos). Los grupos que la lista no nombra no
-    se tocan, los que nombra y no existen en el inventario no se crean (aviso en el registro), y LDAP nunca toca «Es
-    staff» ni «Es superusuario». Devuelve los nombres de los grupos de la lista que tiene ahora."""
-    poner, quitar = [], []
-    for nombre, dns in getattr(settings, 'INVENTARIO_LDAP_GRUPOS', {}).items():
-        grupo = grupo_del_inventario(nombre)
-        if grupo is None:
-            logger.warning('LDAP: el grupo «%s» de INVENTARIO_LDAP_GRUPOS no existe en el inventario (o hay varios que '
-                           'solo cambian en mayúsculas); no se crea: se crea en Administración', nombre)
-            continue
-        (poner if en_la_red(ldap_user, dns) else quitar).append(grupo)
-    if poner:
-        cuenta.groups.add(*poner)
-    if quitar:
-        cuenta.groups.remove(*quitar)
-    return sorted(g.name for g in poner)
 
 
 def directorio_caido(sender, context=None, request=None, exception=None, **kwargs):
-    """La señal ldap_error de django-auth-ldap: el servidor no responde o dio un error. Al registro, el momento y el tipo
-    de error (nunca el usuario ni la contraseña), y la página de entrar lo avisa (request.ldap_caido)."""
+    """La señal ldap_error de django-auth-ldap: el servidor no responde o dio un error. Al registro, el momento y el
+    tipo de error (nunca el usuario ni la contraseña), y la página de entrar lo avisa (request.ldap_caido)."""
     logger.warning('LDAP: error del servidor del directorio (%s): %s', context, type(exception).__name__)
     if request is not None:
         request.ldap_caido = True

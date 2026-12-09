@@ -277,11 +277,9 @@ class Tareas(SimpleTestCase):
         self.assertEqual(gracia, 'stop_grace_period: 30s')
         self.assertLess(ESPERA_AL_PARAR, 30)
 
-    def test_la_base_y_ldap_como_en_la_web(self):
+    def test_la_base_como_en_la_web(self):
         self.assertIn('INVENTARIO_BD_SERVIDOR: db', self.tareas)
         self.assertIn('INVENTARIO_BD_PUERTO: "5432"', self.tareas)
-        # con LDAP activo, settings comprueba su CA al arrancar
-        self.assertIn('- ./ldap:/etc/inventario/ldap:ro', self.tareas)
 
     def test_la_cabecera_lo_cuenta(self):
         cabecera = self.compose.split('\nname:', 1)[0]
@@ -350,10 +348,9 @@ class Lecturas(SimpleTestCase):
                       'restart: unless-stopped'):
             with self.subTest(linea):
                 self.assertIn(linea, comun)
-        # la base por la red de los contenedores, como la web; y la CA de LDAP, como en todos los de la aplicación
+        # la base por la red de los contenedores, como la web
         self.assertIn('INVENTARIO_BD_SERVIDOR: db', self.lecturas)
         self.assertIn('INVENTARIO_BD_PUERTO: "5432"', self.lecturas)
-        self.assertIn('- ./ldap:/etc/inventario/ldap:ro', self.lecturas)
 
     def test_con_el_perfil_del_descubrimiento_y_se_para_bien(self):
         """Como antes, solo con el descubrimiento (una segunda instalación del mismo servidor no lee por SNMP). init
@@ -406,47 +403,25 @@ class Lecturas(SimpleTestCase):
         self.assertEqual(lecturas['command'], ['python', 'manage.py', 'lecturas_snmp'])
 
 
-class ComposeLdap(SimpleTestCase):
-    """La CA del servidor LDAP (INVENTARIO_LDAP_CA): con LDAP activo, config/ajustes_ldap.lee() la comprueba al cargar
-    settings, así que la carpeta ldap/ va en todo contenedor de la aplicación (web, descubrimiento y tareas), solo para
-    leer. En cada servicio y no en el ancla x-app: web y tareas tienen su propia lista de volúmenes, y YAML no junta
-    listas. Sin LDAP por defecto: en env.ejemplo, todas comentadas."""
-    MONTAJE = '- ./ldap:/etc/inventario/ldap:ro'
+class DominioFueraDelEnv(SimpleTestCase):
+    """Entrar con las cuentas del dominio se configura en la aplicación (Ajustes → Dominio, con la CA pegada en la
+    página), no en el .env ni con ficheros del servidor: ningún contenedor monta una carpeta ldap/, env.ejemplo no
+    trae variables INVENTARIO_LDAP y ningún código las lee (un .env que todavía las tenga no cambia nada)."""
 
-    def setUp(self):
-        self.compose = COMPOSE.read_text(encoding='utf-8')
-        self.servicios = servicios(self.compose)
-        self.ejemplo = (SERVIDOR / 'env.ejemplo').read_text(encoding='utf-8')
+    def test_ningun_contenedor_monta_una_carpeta_ldap(self):
+        compose = COMPOSE.read_text(encoding='utf-8')
+        self.assertFalse([linea for linea in compose.splitlines() if 'ldap' in linea.lower()])
 
-    def test_todo_servicio_de_la_aplicacion_monta_la_ca(self):
-        de_la_aplicacion = [nombre for nombre, lineas in self.servicios.items() if '<<: *app' in lineas]
-        for nombre in ('web', 'descubrimiento'):
-            self.assertIn(nombre, de_la_aplicacion)
-        for nombre in de_la_aplicacion:
-            with self.subTest(nombre):
-                self.assertEqual([linea for linea in self.servicios[nombre] if 'ldap' in linea], [self.MONTAJE])
-
-    def test_ni_el_ancla_ni_los_demas_la_montan(self):
-        self.assertFalse([linea for linea in ancla(self.compose, 'app') if 'ldap' in linea])
-        for nombre in ('proxy', 'redireccion', 'db'):
-            with self.subTest(nombre):
-                self.assertFalse([linea for linea in self.servicios[nombre] if 'ldap' in linea])
-
-    def test_env_ejemplo_las_trae_comentadas_y_son_las_que_se_leen(self):
-        def variables(texto):
-            return {v for v in re.findall(r'INVENTARIO_LDAP[A-Z_]*', texto) if not v.endswith('_')}
-
-        leidas = variables((RAIZ / 'config' / 'ajustes_ldap.py').read_text(encoding='utf-8'))
-        leidas |= variables((RAIZ / 'config' / 'settings.py').read_text(encoding='utf-8'))
-        self.assertIn('INVENTARIO_LDAP', leidas)
-        self.assertGreater(len(leidas), 10)
-        self.assertEqual(variables(self.ejemplo), leidas)
-        self.assertEqual(set(re.findall(r'(?m)^# (INVENTARIO_LDAP[A-Z_]*)=', self.ejemplo)), leidas)
-        self.assertFalse(re.findall(r'(?m)^\s*INVENTARIO_LDAP', self.ejemplo))
-
-    def test_env_ejemplo_pide_la_cuenta_de_solo_lectura(self):
-        self.assertIn('sin permisos de escritura en el directorio', ' '.join(
-            linea.lstrip('# ').strip() for linea in self.ejemplo.splitlines()))
+    def test_ni_el_env_ni_el_codigo(self):
+        ejemplo = (SERVIDOR / 'env.ejemplo').read_text(encoding='utf-8')
+        self.assertNotIn('INVENTARIO_LDAP', ejemplo)
+        self.assertIn('Ajustes → Dominio', ejemplo)
+        fuera = {'.git', '__pycache__', 'node_modules', 'venv', '.venv'}
+        leen = [str(ruta.relative_to(RAIZ)) for ruta in RAIZ.rglob('*.py')
+                if not fuera & set(ruta.parts) and not ruta.name.startswith('tests')
+                and 'INVENTARIO_LDAP' in ruta.read_text(encoding='utf-8')]
+        self.assertEqual(leen, [])
+        self.assertFalse((RAIZ / 'config' / 'ajustes_ldap.py').exists())
 
 
 class Imagen(SimpleTestCase):
@@ -512,8 +487,8 @@ def apt_get_install(texto):
 
 
 class ImagenLdap(SimpleTestCase):
-    """python-ldap (llega con django-auth-ldap, para entrar con las cuentas de la red) no publica ruedas para Linux: se
-    compila en la etapa ldap del Dockerfile, con el código fuente de la versión de requirements.txt, descargado
+    """python-ldap (llega con django-auth-ldap, para entrar con las cuentas del dominio) no publica ruedas para Linux:
+    se compila en la etapa ldap del Dockerfile, con el código fuente de la versión de requirements.txt, descargado
     comprobando su huella, y la imagen final solo lleva la rueda y las librerías con que funciona, sin compilador ni
     -dev. Lo demás se instala como siempre, comprobando la huella de cada fichero."""
 

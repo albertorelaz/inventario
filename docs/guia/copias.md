@@ -39,9 +39,9 @@ sudo systemctl start inventario-copia.service
 Las copias se quedan en el mismo servidor: si se pierde el disco, se pierden con él. Llévalas cada día a otro sitio
 (`/root/backups` y `/srv/inventario/copias`) con el sistema de copias de tu organización. Guarda también, aparte,
 `/srv/inventario/.env` y la carpeta `certs/`: no están en la base y sin ellos hay que volver a configurar el
-servidor. El `.env` lleva además la clave que cifra las credenciales SNMP de los perfiles de acceso
-(`INVENTARIO_CLAVE_CIFRADO`): sin ella, la copia de la base se carga entera, pero esas credenciales hay que volver a
-escribirlas.
+servidor. El `.env` lleva además la clave que cifra las credenciales SNMP de los perfiles de acceso y la
+contraseña de la cuenta de búsqueda del dominio (`INVENTARIO_CLAVE_CIFRADO`): sin ella, la copia de la base se carga
+entera, pero esas credenciales hay que volver a escribirlas.
 
 ## La clave
 
