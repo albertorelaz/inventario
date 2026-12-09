@@ -44,9 +44,9 @@ cuentas.
    [Ajustes](ajustes.md#escáner)) los segmentos marcados «Escanear». Con las máquinas ya cargadas, sabe qué MAC espera
    en cada IP.
 6. **Las cuentas** de tus compañeros, cada una con su grupo de permisos (ver
-   [Permisos y cuentas](permisos-y-cuentas.md)). Con LDAP, cada uno entra con su usuario de la red y su cuenta se
-   crea sola, con los grupos de `INVENTARIO_LDAP_GRUPOS`: el paso se da por hecho cuando entra el primero
-   ([Entrar con LDAP](ldap.md)).
+   [Permisos y cuentas](permisos-y-cuentas.md)). Con el dominio activado, cada uno entra con su usuario del dominio
+   y su cuenta se crea sola, en «Solo lectura»; el permiso de edición se lo das en Ajustes → Dominio. El paso se da
+   por hecho cuando entra el primero ([Entrar con el dominio](ldap.md)).
 
 Después vienen las aplicaciones, las licencias, los certificados y los periféricos, cada uno con su plantilla. Todo
 lo que se carga de una vez está en [Importar y exportar](importar-y-exportar.md).

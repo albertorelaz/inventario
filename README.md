@@ -37,7 +37,7 @@ importar y exportar, el escáner, permisos, copias de seguridad...
 
 | Carpeta | Qué hay |
 |---|---|
-| `config/` | Ajustes de Django (leen las variables `INVENTARIO_*`; los de la entrada con LDAP, `ajustes_ldap.py`), URLs y `gunicorn.conf.py` |
+| `config/` | Ajustes de Django (leen las variables `INVENTARIO_*`), URLs y `gunicorn.conf.py` |
 | `nucleo/` | Lo común: tipos de red de PostgreSQL (`campos.py`), historial con triggers (`historial.py`), vistas genéricas de lista/ficha/alta/edición/borrado/historial (`vistas.py`, `rutas.py`), registro de cambios, notas, etiquetas, proveedores, búsqueda global, menú, acceso, Ajustes (`ajustes.py`), iconos (`iconos.py`), plantillas base |
 | `ubicaciones/` | Sedes y ubicaciones |
 | `maquinas/` | Máquinas (físicas y virtuales en una tabla), con sus MACs y accesos; categorías, fabricantes, modelos, clústeres |
@@ -111,8 +111,9 @@ El inventario se instala vacío. Los datos se cargan con el Excel de inventario 
 `manage.py importa_global`: primero `--simular` y luego de verdad
 ([Cargar los datos](docs/guia/instalar.md#cargar-los-datos)).
 
-Entrar con las cuentas de la red (LDAP o Directorio Activo) es opcional: se activa en el `.env`
-([Entrar con LDAP](docs/guia/ldap.md)).
+Entrar con las cuentas del dominio (Directorio Activo u otro LDAP) es opcional: se activa y se prueba en la
+aplicación, en Ajustes → Dominio, y quien entra lo hace en «Solo lectura» hasta que le des edición
+([Entrar con el dominio](docs/guia/ldap.md)).
 
 | Contenedor | Qué hace |
 |---|---|
@@ -139,7 +140,7 @@ y en `docker/servidor/bastionado/`.
 | Variable | Para qué |
 |---|---|
 | `INVENTARIO_SECRET_KEY` | Clave secreta de Django (obligatoria) |
-| `INVENTARIO_CLAVE_CIFRADO` | Cifra las credenciales SNMP de los perfiles de acceso. La leen `web`, `tareas` y `lecturas` (no `descubrimiento`). La pone `actualizar.sh` si falta; la copia de la base no la lleva: guarda una copia del `.env` |
+| `INVENTARIO_CLAVE_CIFRADO` | Cifra las credenciales SNMP de los perfiles de acceso y la contraseña de la cuenta de búsqueda del dominio. La leen `web`, `tareas` y `lecturas` (no `descubrimiento`). La pone `actualizar.sh` si falta; la copia de la base no la lleva: guarda una copia del `.env` |
 | `INVENTARIO_COPIAS_CLAVE_PUBLICA`, `INVENTARIO_COPIAS_CARPETA` | La copia cifrada de antes de sobrescribir el inventario con un Excel: el fichero de la clave pública de las copias y la carpeta donde la deja. La usan `web` y `tareas`. En Docker no se ponen en el `.env`: las pone `compose.yaml` (`/clave-copias/clave-publica.asc` y `/copias`, que son `clave-copias/` y `copias/` de la carpeta de la instalación) |
 | `INVENTARIO_MAX_FILAS_IMPORTACION` | El máximo de filas con datos de una importación desde la página, también la del Excel entero (por defecto, 50000). `importa_global` (manage.py) no tiene máximo |
 | `INVENTARIO_BD_CLAVE`, `INVENTARIO_BD_SERVIDOR`, `INVENTARIO_BD_PUERTO`, `INVENTARIO_BD`, `INVENTARIO_BD_USUARIO` | La base de datos |
@@ -158,16 +159,6 @@ y en `docker/servidor/bastionado/`.
 | `INVENTARIO_HSTS_SEGUNDOS` | HSTS: `0` (apagado) mientras el certificado no sea de la CA de la organización; después `3600` y, comprobado, `31536000` ([Instalar](docs/guia/instalar.md)) |
 | `INVENTARIO_MINUTOS_SESION` | Minutos sin usar la aplicación tras los que hay que volver a entrar (60 si no se dice); aunque se use, a las 12 horas de entrar |
 | `INVENTARIO_PROXIES` | Quién es el proxy, el único del que valen las cabeceras X-Forwarded-For y X-Forwarded-Proto: `proxy` (el de `compose.yaml`) si no se dice |
-
-Entrar con las cuentas de la red (opcional; [Entrar con LDAP](docs/guia/ldap.md)). En `env.ejemplo` van comentadas:
-
-| Variable | Para qué |
-|---|---|
-| `INVENTARIO_LDAP` | `1` activa la entrada con LDAP; sin ella, solo las cuentas locales |
-| `INVENTARIO_LDAP_SERVIDOR`, `INVENTARIO_LDAP_STARTTLS`, `INVENTARIO_LDAP_CA` | El servidor (`ldaps://`, o `ldap://` con `INVENTARIO_LDAP_STARTTLS=1`) y la CA de su certificado (`/etc/inventario/ldap/ca.pem`, que es `ldap/ca.pem` de la carpeta de la instalación; vacía, las del sistema) |
-| `INVENTARIO_LDAP_CUENTA`, `INVENTARIO_LDAP_CLAVE` | La cuenta de búsqueda, de solo lectura (sin permisos de escritura en el directorio), y su contraseña |
-| `INVENTARIO_LDAP_BASE`, `INVENTARIO_LDAP_FILTRO` | Dónde se buscan las personas y con qué filtro (por defecto, `sAMAccountName` o `uid`) |
-| `INVENTARIO_LDAP_TIPO_GRUPOS`, `INVENTARIO_LDAP_BASE_GRUPOS`, `INVENTARIO_LDAP_GRUPOS` | Los grupos de la red: su tipo, dónde se buscan y cuál da cada grupo de permisos del inventario (solo entra quien está en alguno) |
 
 ## Pipeline (GitHub Actions)
 
@@ -205,7 +196,7 @@ fallo. Lanzado a mano en otra rama, no lanza ningún trabajo (no gasta minutos: 
 ## Desarrollar
 
 Con Python 3.15 y un PostgreSQL local (del 15 en adelante). python-ldap (llega con django-auth-ldap, para entrar con
-las cuentas de la red) se compila al instalarla: en Debian o Ubuntu necesita `libldap-dev libsasl2-dev`; y las pruebas
+las cuentas del dominio) se compila al instalarla: en Debian o Ubuntu necesita `libldap-dev libsasl2-dev`; y las pruebas
 de LDAP, `slapd ldap-utils` (arrancan su propio slapd en 127.0.0.1; sin ellos, esas pruebas se saltan):
 
 ```

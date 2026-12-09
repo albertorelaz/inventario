@@ -14,6 +14,23 @@
   </div>
 </div>
 {% endif %}
+{% if dominio %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Dominio</h3></div>
+  <div class="card-body d-flex flex-wrap align-items-center gap-3">
+    <p class="text-secondary mb-0 flex-fill">
+      {% if dominio.activo %}
+        <span class="badge bg-green-lt">Activado</span> Se entra con las cuentas del dominio{% if dominio.cuentas %}: {{ dominio.cuentas }} cuenta{{ dominio.cuentas|pluralize }} del dominio{% endif %}.
+      {% elif dominio.configurado %}
+        <span class="badge bg-secondary-lt">Desactivado</span> Configurado, pero no se entra con las cuentas del dominio.
+      {% else %}
+        <span class="badge bg-secondary-lt">Desactivado</span> Que tus compañeros entren con su usuario del dominio, en «Solo lectura» hasta que les des edición.
+      {% endif %}
+    </p>
+    <a href="{% url 'nucleo:dominio' %}" class="btn"><i class="ti ti-users-group" aria-hidden="true"></i> Dominio</a>
+  </div>
+</div>
+{% endif %}
 <form method="post" enctype="multipart/form-data" novalidate class="inv-formulario">
   {% csrf_token %}
   {% if form.non_field_errors %}

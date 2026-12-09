@@ -1,6 +1,8 @@
 """
 Grupos de permisos (se puede repetir sin problema). Los usuarios se crean en Administración → Usuarios y
-permisos y se meten en uno de estos grupos:
+permisos y se meten en uno de estos grupos. Con el dominio activado (Ajustes → Dominio), quien entra por primera vez
+con su cuenta del dominio tiene una nueva en "Solo lectura", y el permiso de edición ("Uso diario") se lo da la
+administración en Ajustes → Dominio:
 
 - "Uso diario": ver todo; crear, cambiar y borrar máquinas,
   MACs, IPs, personas y grupos de personas, aplicaciones con sus despliegues, el software instalado en cada máquina,

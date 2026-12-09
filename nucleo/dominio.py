@@ -194,6 +194,18 @@ def ajustes_ldap(dominio, clave):
     }
 
 
+def sin_clave_de_cifrado():
+    """Por qué no se puede guardar ni leer ahora la contraseña de la cuenta de búsqueda ('' si se puede): se guarda
+    cifrada con la clave del servidor (descubrimiento/cifrado.py), y falta o es muy corta."""
+    from descubrimiento import cifrado
+    if not cifrado.problema():
+        return ''
+    return (f'La clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO, en el .env) falta o tiene menos de '
+            f'{cifrado.MINIMO} caracteres: sin ella no se puede guardar la contraseña de la cuenta de búsqueda, porque '
+            f'se guarda cifrada con ella. La pone actualizar.sh si falta: quien administra el servidor tiene que '
+            f'ejecutarlo.')
+
+
 def activo():
     """Si se entra con las cuentas del dominio (sin crear la fila si falta)."""
     from .models import Dominio
@@ -266,8 +278,8 @@ _SIN_PERMISO = 'el servidor no deja buscar así: revisa la cuenta de búsqueda y
 QUE_REVISAR = {
     'SERVER_DOWN': 'No se puede conectar o el certificado no vale: revisa el nombre del servidor, que el cortafuegos '
                    'deje salir hacia él (puerto 636, o 389 con ldap://) y el certificado de la CA',
-    'CONNECT_ERROR': 'No se ha podido cifrar la conexión: revisa el certificado de la CA (el que firma el del servidor) '
-                     'y que el nombre del servidor sea el de su certificado',
+    'CONNECT_ERROR': 'No se ha podido cifrar la conexión: revisa el certificado de la CA (el que firma el del '
+                     'servidor) y que el nombre del servidor sea el de su certificado',
     'TIMEOUT': 'El servidor no ha contestado a tiempo',
     'INVALID_CREDENTIALS': 'La cuenta de búsqueda no entra: revisa la cuenta y su contraseña',
     'INAPPROPRIATE_AUTH': f'La cuenta de búsqueda no entra: {_SIN_PERMISO}',
@@ -425,6 +437,7 @@ def _su_cuenta(usuario):
     if cuentas and not cuentas[0].is_active:
         return 'Su cuenta del inventario está desactivada: no podría entrar.', 'mal'
     if cuentas:
-        return f'Puede entrar con su contraseña del dominio. Su cuenta del inventario tiene: {permiso(cuentas[0])}.', 'bien'
-    return ('Puede entrar con su contraseña del dominio. Todavía no tiene cuenta en el inventario: se creará la primera '
-            'vez que entre, en «Solo lectura».', 'bien')
+        return (f'Puede entrar con su contraseña del dominio. Su cuenta del inventario tiene: {permiso(cuentas[0])}.',
+                'bien')
+    return ('Puede entrar con su contraseña del dominio. Todavía no tiene cuenta en el inventario: se creará la '
+            'primera vez que entre, en «Solo lectura».', 'bien')

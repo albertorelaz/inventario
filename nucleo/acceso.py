@@ -53,7 +53,8 @@ def solo_local(cuenta):
 
 def entra_con_ldap(cuenta):
     """True si la cuenta entra con la contraseña del dominio: las que no tienen contraseña del inventario y no son
-    superusuario (sin contraseña del inventario no hay nada que cambiar aquí). Sin consultar la base ni el directorio."""
+    superusuario (sin contraseña del inventario no hay nada que cambiar aquí). Sin consultar la base ni el
+    directorio."""
     return getattr(cuenta, 'is_authenticated', False) and not solo_local(cuenta)
 
 
@@ -85,8 +86,9 @@ class Entrar(LoginView):
         ctx['primer_acceso'] = primer_acceso_posible(self.request)
         # con el dominio: el aviso de que se entra con la cuenta del dominio y, si el directorio no ha respondido al
         # entrar, el de que las cuentas locales sí pueden (la marca la pone nucleo.entrada_ldap.directorio_caido en la
-        # petición, que AuthenticationForm pasa a authenticate; con una cuenta local y la contraseña mal también se busca
-        # en el directorio, así que el aviso no depende del usuario). Nunca si el usuario existe ni en qué grupos está
+        # petición, que AuthenticationForm pasa a authenticate; con una cuenta local y la contraseña mal también se
+        # busca en el directorio, así que el aviso no depende del usuario). Nunca si el usuario existe ni en qué grupos
+        # está
         from .dominio import activo
         ctx['ldap'] = activo()
         ctx['ldap_caido'] = getattr(self.request, 'ldap_caido', False)

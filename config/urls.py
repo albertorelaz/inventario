@@ -16,8 +16,8 @@ urlpatterns = [
     path('cuentas/login/', Entrar.as_view(), name='login'),
     path('cuentas/primer-acceso/', primer_acceso, name='primer_acceso'),
     path('cuentas/salir/', auth.LogoutView.as_view(), name='logout'),
-    # con las plantillas del inventario: las de Django salen con la cabecera de su administración. Las cuentas de la red
-    # (LDAP) la cambian en la red: CambiarContrasena las manda a Inicio
+    # con las plantillas del inventario: las de Django salen con la cabecera de su administración. Las cuentas del
+    # dominio la cambian en el dominio: CambiarContrasena las manda a Inicio
     path('cuentas/contrasena/', CambiarContrasena.as_view(
         template_name='nucleo/contrasena.html', extra_context={'titulo': 'Cambiar mi contraseña'}), name='password_change'),
     path('cuentas/contrasena/hecho/', auth.PasswordChangeDoneView.as_view(

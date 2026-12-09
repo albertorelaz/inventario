@@ -16,6 +16,13 @@ máquina**, **Sistemas operativos**, **Tipos de periférico**, **Ubicaciones** y
 uno si la aplicación ya lo tiene como tabla y tu cuenta puede verlo; los mismos están también en el menú (Catálogos y
 Administración).
 
+## Dominio
+
+Debajo, la tarjeta **Dominio** dice si se entra con las cuentas del dominio (Directorio Activo u otro LDAP) y lleva a
+su página: los servidores, la cuenta de búsqueda de solo lectura, el certificado de la CA, **Probar conexión** y el
+permiso de cada cuenta del dominio. Quien entra la primera vez lo hace en «Solo lectura», y el permiso de edición se lo
+das tú. No va en el fichero de **Descargar la configuración**. Todo, en [Entrar con el dominio](ldap.md).
+
 ## Organización
 
 | Ajuste | Qué hace |

@@ -64,7 +64,7 @@ Todas las conexiones que necesita, y nada más (es lo que deja pasar el cortafue
 | Servidor | Syslog interno | TCP 514 (o UDP, o 6514 con TLS) | Copia de todos los registros |
 | Servidor | Réplica o proxy de paquetes | TCP 80/443 (o 3142) | Actualizaciones de Debian |
 | Servidor | Registro interno de imágenes | TCP 443 | Solo si las imágenes no llegan con `docker load` |
-| Web | LDAP | TCP 636 | Solo si algún día se usa (hoy la aplicación no usa LDAP) |
+| Web | LDAP | TCP 636 | Solo si se entra con el dominio (Ajustes → Dominio) |
 | Servidor y web | Relé de correo | TCP 25 | Solo si se usa (hoy la aplicación no manda correo) |
 
 Con varias IPs en el servidor, lo que llega de fuera (usuarios, administración, copias, monitorización) va a la
@@ -85,7 +85,8 @@ reglas del escáner valen solo para root, y ningún otro usuario del servidor la
 - **Datos personales** (RGPD): nombre y apellidos, login, correo, teléfono, cargo y departamento de las personas, y a
   quién está asignado cada equipo y cada licencia.
 - **Los secretos del `.env`**: la clave de Django (`INVENTARIO_SECRET_KEY`: con ella se fabrican sesiones), la de la
-  base y la que cifra las credenciales SNMP (`INVENTARIO_CLAVE_CIFRADO`). Y la clave privada del certificado HTTPS.
+  base y la que cifra las credenciales SNMP y la contraseña de la cuenta de búsqueda del dominio
+  (`INVENTARIO_CLAVE_CIFRADO`). Y la clave privada del certificado HTTPS.
 - **Las credenciales SNMP** de los perfiles de acceso: cifradas en la base, solo se escriben, nunca se enseñan. Son de
   solo lectura (ver [Lo que no se puede evitar](#lo-que-no-se-puede-evitar-y-cómo-se-limita)).
 - **La posición del escáner**: llega a todos los segmentos que escanea. Es lo que lo hace útil y lo que lo hace

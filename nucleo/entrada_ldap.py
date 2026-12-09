@@ -1,8 +1,8 @@
 """
-La entrada con las cuentas del dominio (LDAP o Directorio Activo), con django-auth-ldap. config/settings.py pone
-EntradaLDAP en AUTHENTICATION_BACKENDS, detrás de ConBloqueo (el ModelBackend de Django), y sus ajustes salen de lo
-que la administración escribe en Ajustes → Dominio (nucleo.Dominio, nucleo/dominio.py; docs/guia/ldap.md). Con el
-dominio desactivado no hace nada.
+La entrada con las cuentas del dominio (LDAP o Directorio Activo), con django-auth-ldap. No va en
+AUTHENTICATION_BACKENDS: la llama EntradaDominio (nucleo/entrada_dominio.py) solo con el dominio activado, para que
+python-ldap no se cargue sin él. Sus ajustes salen de lo que la administración escribe en Ajustes → Dominio
+(nucleo.Dominio, nucleo/dominio.py; docs/guia/ldap.md).
 
 Convive con las cuentas locales:
 - Van primero, así que entran aunque el directorio no responda.
@@ -13,14 +13,15 @@ Convive con las cuentas locales:
   (busca_sin_entrar): así la página de entrar es la misma que con cualquier otro usuario, también si no responde.
 - Mientras no exista ninguna cuenta, LDAP no deja entrar a nadie: así el primer acceso (o createsuperuser) no
   desaparece con la primera persona que entre con el dominio.
-- Los permisos salen solo de ConBloqueo y de los grupos del inventario: has_perm nunca habla con el directorio ni lee
-  los ajustes, ni en la web ni en el descubrimiento ni en el proceso de tareas.
+- Los permisos salen solo de ConBloqueo y de los grupos del inventario (nucleo/entrada_dominio.py): nada de los grupos
+  del directorio.
 
 Quien entra por primera vez tiene una cuenta nueva sin contraseña del inventario, en «Solo lectura», que se enlaza sola
 con su persona por el login (personas/cuentas.py). El permiso de edición («Uso diario») se lo da la administración
 (Ajustes → Dominio → Cuentas del dominio) y el dominio no lo toca después. En cada entrada, la cuenta toma del
 directorio el nombre, los apellidos y el correo. Una cuenta desactivada en Administración no entra aunque el
-directorio diga que sí, y su sesión abierta se corta en la página siguiente; desactivar el dominio corta las de todas.
+directorio diga que sí, y su sesión abierta se corta en la página siguiente; desactivar el dominio corta las de todas
+(EntradaDominio.get_user).
 """
 import logging
 
@@ -111,32 +112,10 @@ class EntradaLDAP(LDAPBackend):
         logger.info('Entrada con el dominio: %s%s', cuenta.get_username(), ' (cuenta nueva)' if nueva else '')
         return cuenta
 
-    def get_user(self, user_id):
-        # LDAPBackend.get_user no lo mira: así una sesión abierta se corta al desactivar la cuenta (como con
-        # ModelBackend) o el dominio
-        cuenta = super().get_user(user_id)
-        if cuenta is None or not cuenta.is_active or not configuracion.activo():
-            return None
-        return cuenta
-
-    # Los permisos salen solo de ConBloqueo (ModelBackend) y de los grupos del inventario: estos nunca hablan con el
-    # directorio ni leen los ajustes, tampoco en el descubrimiento o en el proceso de tareas
-    def has_perm(self, user, perm, obj=None):
-        return False
-
-    def has_module_perms(self, user, app_label):
-        return False
-
-    def get_all_permissions(self, user, obj=None):
-        return set()
-
-    def get_group_permissions(self, user, obj=None):
-        return set()
-
 
 def directorio_caido(sender, context=None, request=None, exception=None, **kwargs):
-    """La señal ldap_error de django-auth-ldap: el servidor no responde o dio un error. Al registro, el momento y el tipo
-    de error (nunca el usuario ni la contraseña), y la página de entrar lo avisa (request.ldap_caido)."""
+    """La señal ldap_error de django-auth-ldap: el servidor no responde o dio un error. Al registro, el momento y el
+    tipo de error (nunca el usuario ni la contraseña), y la página de entrar lo avisa (request.ldap_caido)."""
     logger.warning('LDAP: error del servidor del directorio (%s): %s', context, type(exception).__name__)
     if request is not None:
         request.ldap_caido = True

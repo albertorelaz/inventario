@@ -218,19 +218,30 @@ class LoQueCuentaLaGuia(SimpleTestCase):
         self.assertIn('02:30', temporizador)
         self.assertIn('02:30', guia)
 
-    def test_entrar_con_ldap(self):
-        """ldap.md: la cuenta de búsqueda de solo lectura, cada variable que se lee, el aviso de la página de entrar y
-        los textos de Django en español para pasar una cuenta local a la red."""
+    def test_entrar_con_el_dominio(self):
+        """ldap.md: la cuenta de búsqueda de solo lectura, cada campo de Ajustes → Dominio con el nombre que sale en la
+        página, «Probar conexión», los botones del permiso, el aviso de la página de entrar y los textos de Django en
+        español para pasar una cuenta local al dominio."""
         from django.utils import translation
+        from django.utils.text import capfirst
+
+        from nucleo.ajustes_dominio import DominioFormulario
         guia = re.sub(r'\s+', ' ', texto('ldap.md').replace('*', ''))
         self.assertIn('sin permisos de escritura en el directorio', guia)
-        ajustes = (RAIZ / 'config' / 'ajustes_ldap.py').read_text(encoding='utf-8')
-        for variable in {v for v in re.findall(r'INVENTARIO_LDAP[A-Z_]*', ajustes) if not v.endswith('_')}:
-            with self.subTest(variable):
-                self.assertIn(f'`{variable}`', guia)
+        self.assertIn('Ajustes → Dominio', guia)
+        for nombre, campo in DominioFormulario.base_fields.items():
+            with self.subTest(nombre):
+                self.assertIn(f'«{capfirst(campo.label)}»', guia)
+        pagina = (RAIZ / 'nucleo' / 'templates' / 'nucleo' / 'dominio.html').read_text(encoding='utf-8')
+        for boton in ('Probar conexión', 'Cuentas del dominio', 'Dar edición', 'Dejar en solo lectura',
+                      'Dar de alta una cuenta antes de que entre', 'Usuario del dominio para buscar'):
+            with self.subTest(boton):
+                self.assertIn(boton, pagina)
+                self.assertIn(boton, guia)
         entrar = (RAIZ / 'nucleo' / 'templates' / 'registration' / 'login.html').read_text(encoding='utf-8')
         self.assertIn('No se ha podido consultar el directorio', entrar)
         self.assertIn('No se ha podido consultar el directorio', guia)
+        self.assertNotIn('INVENTARIO_LDAP', guia)
         with translation.override('es'):
             for texto_django in ('Reset password', 'Password-based authentication', 'Disabled'):
                 with self.subTest(texto_django):

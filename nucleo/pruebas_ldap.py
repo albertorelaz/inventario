@@ -1,12 +1,14 @@
 """
-Ayudas para las pruebas de la entrada con LDAP (no es un módulo de pruebas): un directorio de pruebas de verdad, un
-slapd en 127.0.0.1 con StartTLS y LDAPS, con datos inventados (dc=example,dc=org).
+Ayudas para las pruebas de la entrada con el dominio (no es un módulo de pruebas): un directorio de pruebas de verdad,
+un slapd en 127.0.0.1 con StartTLS y LDAPS, con datos inventados (dc=example,dc=org).
 
 - Directorio: el slapd (slapdtest, que viene con python-ldap). Se arranca con start() y se para con stop(). Los
   certificados son los de prueba que trae slapdtest (su CA es directorio.cafile): ninguna clave en el repositorio.
 - hay_slapd(): para skipUnless; en el PC hacen falta los paquetes slapd y ldap-utils (docs/contribuir.md).
-- entorno(directorio, **cambios): las variables INVENTARIO_LDAP_* de un .env que entra en ese directorio con StartTLS.
-- con_ldap(entorno): override_settings con LDAP activo y los ajustes que da config.ajustes_ldap.lee(entorno).
+- con_ldap(): override_settings con una clave de cifrado del servidor de pruebas (la contraseña de la cuenta de
+  búsqueda se guarda cifrada con ella).
+- pon_dominio(directorio, **cambios): guarda en Ajustes → Dominio (nucleo.Dominio) la configuración que entra en ese
+  directorio con StartTLS, su CA y la cuenta de búsqueda de solo lectura.
 
 Las contraseñas de las personas del directorio son de prueba, obvias y de poca entropía (CLAVES).
 """
@@ -22,17 +24,17 @@ except ImportError:            # sin python-ldap: hay_slapd() da False y Directo
     SlapdObject = object
 
 MODELO = 'accesos.backend.ConBloqueo'        # ModelBackend, sin probar la clave de quien está bloqueado
-ENTRADA = 'nucleo.entrada_ldap.EntradaLDAP'
+ENTRADA = 'nucleo.entrada_dominio.EntradaDominio'   # la de las cuentas del dominio (llama a EntradaLDAP)
 
 SUFIJO = 'dc=example,dc=org'
 PERSONAS = f'ou=Personas,{SUFIJO}'
 GRUPOS = f'ou=Grupos,{SUFIJO}'
 CUENTAS = f'ou=Cuentas,{SUFIJO}'
 LECTOR = f'cn=lector,{CUENTAS}'
+# un grupo del directorio con nombre de grupo del inventario: no da nada (los permisos los da la administración)
 USO = f'cn=inventario-uso,{GRUPOS}'
-LECTURA = f'cn=inventario-lectura,{GRUPOS}'
-SOPORTE = f'cn=equipo-soporte,{GRUPOS}'
-POSIX = f'cn=inventario-posix,{GRUPOS}'
+# la clave de cifrado del servidor en estas pruebas (cifrado.MINIMO caracteres o más)
+CLAVE_CIFRADO = 'solo-para-las-pruebas-del-dominio-0123456789'
 
 CLAVES = {
     'lector': 'prueba-lector',
@@ -67,16 +69,8 @@ def _ldif():
         entradas.append(f'dn: uid={uid},{PERSONAS}\nobjectClass: inetOrgPerson\nuid: {uid}\ncn: {nombre} {apellidos}\n'
                         f'givenName: {nombre}\nsn: {apellidos}\nmail: {uid}@example.org\nuserPassword: {CLAVES[uid]}')
     persona = f'uid={{}},{PERSONAS}'.format
-    entradas += [
-        # Uso diario: el equipo de soporte (un grupo dentro del grupo) y algunas personas sueltas
-        f'dn: {SOPORTE}\nobjectClass: groupOfNames\ncn: equipo-soporte\nmember: {persona("ana.gil")}',
-        f'dn: {USO}\nobjectClass: groupOfNames\ncn: inventario-uso\nmember: {SOPORTE}\n'
-        f'member: {persona("marta.ruiz")}\nmember: {persona("admin")}\nmember: {persona("jefa")}',
-        f'dn: {LECTURA}\nobjectClass: groupOfNames\ncn: inventario-lectura\nmember: {persona("luis.ortega")}',
-        # un grupo que no da ningún grupo del inventario
-        f'dn: cn=contabilidad,{GRUPOS}\nobjectClass: groupOfNames\ncn: contabilidad\nmember: {persona("eva.sanz")}',
-        f'dn: {POSIX}\nobjectClass: posixGroup\ncn: inventario-posix\ngidNumber: 5000\nmemberUid: luis.ortega',
-    ]
+    entradas.append(f'dn: {USO}\nobjectClass: groupOfNames\ncn: inventario-uso\nmember: {persona("ana.gil")}\n'
+                    f'member: {persona("admin")}')
     return '\n\n'.join(entradas) + '\n'
 
 
@@ -116,27 +110,27 @@ class Directorio(SlapdObject):
             self.ldapadd(_ldif())
 
 
-def entorno(directorio, **cambios):
-    """Las variables INVENTARIO_LDAP_* para entrar en el directorio de pruebas con StartTLS, su CA y la cuenta de
-    búsqueda de solo lectura; los grupos de la red «inventario-uso» y «inventario-lectura» dan «Uso diario» y «Solo
-    lectura». `cambios` cambia o añade variables (con '' se queda vacía)."""
-    valores = {
-        'INVENTARIO_LDAP': '1',
-        'INVENTARIO_LDAP_SERVIDOR': directorio.ldap_uri,
-        'INVENTARIO_LDAP_STARTTLS': '1',
-        'INVENTARIO_LDAP_CA': directorio.cafile,
-        'INVENTARIO_LDAP_CUENTA': LECTOR,
-        'INVENTARIO_LDAP_CLAVE': CLAVES['lector'],
-        'INVENTARIO_LDAP_BASE': PERSONAS,
-        'INVENTARIO_LDAP_TIPO_GRUPOS': 'groupOfNames',
-        'INVENTARIO_LDAP_BASE_GRUPOS': GRUPOS,
-        'INVENTARIO_LDAP_GRUPOS': f'Uso diario: {USO} | Solo lectura: {LECTURA}',
-    }
-    valores.update(cambios)
-    return valores
+def con_ldap():
+    """override_settings con la clave de cifrado del servidor de estas pruebas. EntradaDominio ya está en
+    AUTHENTICATION_BACKENDS (config/settings.py): sin el dominio activado, no hace nada."""
+    return override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE_CIFRADO)
 
 
-def con_ldap(valores):
-    """override_settings con la entrada con LDAP activa y los ajustes de esas variables (como config/settings.py)."""
-    from config.ajustes_ldap import lee
-    return override_settings(INVENTARIO_LDAP=True, AUTHENTICATION_BACKENDS=[MODELO, ENTRADA], **lee(valores))
+def pon_dominio(directorio, **cambios):
+    """Guarda en Ajustes → Dominio la configuración que entra en el directorio de pruebas: activado, OpenLDAP, StartTLS
+    (directorio.ldap_uri), su CA y la cuenta de búsqueda de solo lectura con su contraseña. `cambios` cambia campos;
+    clave=, la contraseña de la cuenta de búsqueda. Hace falta con_ldap() (la contraseña se guarda cifrada)."""
+    from nucleo.dominio import servidores
+    from nucleo.models import Dominio, TipoDirectorio
+    with open(directorio.cafile, encoding='ascii') as fichero:
+        ca = fichero.read().strip()
+    clave = cambios.pop('clave', CLAVES['lector'])
+    valores = {'activo': True, 'tipo': TipoDirectorio.OPENLDAP, 'servidores': directorio.ldap_uri, 'base': PERSONAS,
+               'cuenta': LECTOR, 'ca': ca, 'filtro': '', **cambios}
+    valores['servidores'] = ' '.join(servidores(valores['servidores'])[0])
+    dominio = Dominio.actual()
+    for campo, valor in valores.items():
+        setattr(dominio, campo, valor)
+    dominio.pon_clave(clave if dominio.cuenta else '')
+    dominio.save()
+    return dominio

@@ -41,7 +41,7 @@ RUN set -eux; \
       cat /fuentes-iconos.sha256; } \
       | sha256sum -c -
 
-# --- python-ldap (llega con django-auth-ldap, para entrar con las cuentas de la red): no publica ruedas para Linux y
+# --- python-ldap (llega con django-auth-ldap, para entrar con las cuentas del dominio): no publica ruedas para Linux y
 # se compila aquí. Su código fuente se descarga comprobando la huella de requirements.txt (su entrada, la única que se
 # copia a ldap.txt) y la rueda se hace con él; resto.txt es requirements.txt sin esa entrada, lo que la imagen final
 # instala comprobando las huellas. La imagen final solo lleva la rueda y las librerías de LDAP

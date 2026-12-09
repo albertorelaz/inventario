@@ -176,7 +176,20 @@ def ajustes(request):
         messages.success(request, 'Ajustes guardados.')
         return redirect('nucleo:ajustes')
     return render(request, 'nucleo/ajustes.html', {'form': formulario, 'titulo': 'Ajustes',
-                                                   'catalogos': catalogos(request.user)})
+                                                   'catalogos': catalogos(request.user),
+                                                   'dominio': estado_del_dominio(request.user)})
+
+
+def estado_del_dominio(usuario):
+    """Para la tarjeta «Dominio» de Ajustes (None si no lo puede cambiar): si está activado y cuántas cuentas del
+    dominio hay. Sin crear la fila si falta."""
+    if not usuario.has_perm('nucleo.change_dominio'):
+        return None
+    from .dominio import cuentas_del_dominio
+    from .models import Dominio
+    guardado = Dominio.objects.filter(pk=1).first()
+    return {'activo': bool(guardado and guardado.activo), 'configurado': bool(guardado and guardado.servidores),
+            'cuentas': cuentas_del_dominio().count()}
 
 
 def configuracion(ajustes):

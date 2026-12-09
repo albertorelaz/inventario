@@ -1,6 +1,5 @@
 # Inventario de red en Docker. En el servidor va en /srv/inventario, junto a su .env (fuera de git, con las
-# claves), la carpeta certs/ (certificado HTTPS) y, con LDAP, la carpeta ldap/ (ca.pem, solo si la CA del servidor
-# LDAP es de la organización; si no existe, Docker la crea vacía). Arrancar o actualizar:
+# claves) y la carpeta certs/ (certificado HTTPS). Arrancar o actualizar:
 # sudo bash /srv/inventario/actualizar.sh
 #
 #   db              PostgreSQL 19, datos en el volumen "postgres" (en 19/docker; el volumen "datos" es el de la 17, que
@@ -115,8 +114,6 @@ services:
       # la única carpeta del servidor en la que escribe la web (usuario 10001): las copias diarias y las de antes de
       # actualizar no están a su alcance
       - ./copias:/copias
-      # la CA del servidor LDAP, si es de la organización (INVENTARIO_LDAP_CA; docs/guia/ldap.md)
-      - ./ldap:/etc/inventario/ldap:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import http.client as h; c = h.HTTPConnection('127.0.0.1', 8000, timeout=5); c.request('GET', '/cuentas/login/'); exit(c.getresponse().status >= 500)"]
       interval: 30s
@@ -140,8 +137,6 @@ services:
     volumes:
       - ./clave-copias:/clave-copias:ro
       - ./copias:/copias
-      # con LDAP activo, settings comprueba la CA al arrancar (como en web y descubrimiento)
-      - ./ldap:/etc/inventario/ldap:ro
 
   descubrimiento:
     <<: *app
@@ -155,14 +150,11 @@ services:
       INVENTARIO_BD_SERVIDOR: 127.0.0.1
       INVENTARIO_BD_PUERTO: "${PUERTO_BD:-5433}"
       # no firma nada que vea un usuario: una clave al azar en cada arranque (config/settings.py) y no la de la web, la
-      # que firma las sesiones. Tampoco lleva la que cifra las credenciales SNMP de los perfiles: no las lee («Probar»
-      # va por la web y la lectura SNMP periódica, por lecturas). Si cae este contenedor (root, red del servidor,
-      # NET_RAW), no caen con él
+      # que firma las sesiones. Tampoco lleva la que cifra las credenciales SNMP de los perfiles y la contraseña de la
+      # cuenta de búsqueda del dominio: no las lee («Probar» va por la web, la lectura SNMP periódica por lecturas y
+      # la entrada con el dominio por la web). Si cae este contenedor (root, red del servidor, NET_RAW), no caen con él
       INVENTARIO_SECRET_KEY: aleatoria
       INVENTARIO_CLAVE_CIFRADO: ""
-    volumes:
-      # la CA del servidor LDAP, si es de la organización (INVENTARIO_LDAP_CA; docs/guia/ldap.md)
-      - ./ldap:/etc/inventario/ldap:ro
 
   # la lectura SNMP periódica (escaner/management/commands/lecturas_snmp.py). Aparte del descubrimiento: necesita la
   # clave de cifrado de las credenciales de los perfiles (INVENTARIO_CLAVE_CIFRADO, del .env por env_file, como web y
@@ -180,9 +172,6 @@ services:
     environment:
       INVENTARIO_BD_SERVIDOR: db
       INVENTARIO_BD_PUERTO: "5432"
-    volumes:
-      # con LDAP activo, settings comprueba la CA al arrancar (como en web, tareas y descubrimiento)
-      - ./ldap:/etc/inventario/ldap:ro
 
   proxy:
     <<: *proxy

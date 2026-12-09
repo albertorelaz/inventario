@@ -19,7 +19,7 @@ defusedxml>=0.7.1,<0.8
 # SNMP (solo lectura) de switches y routers; cryptography, para el cifrado de SNMP v3
 pysnmp>=7.1.35,<8
 cryptography>=51.0.1,<52
-# entrar con las cuentas de la red (LDAP o Directorio Activo), opcional (INVENTARIO_LDAP, docs/guia/ldap.md).
+# entrar con las cuentas del dominio (LDAP o Directorio Activo), opcional (Ajustes → Dominio, docs/guia/ldap.md).
 # python-ldap llega con django-auth-ldap; va escrita para fijarla: no publica ruedas para Linux y el Dockerfile la
 # compila aparte (etapa ldap)
 django-auth-ldap>=5.4.0,<6

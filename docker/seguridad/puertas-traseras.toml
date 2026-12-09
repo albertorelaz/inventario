@@ -305,57 +305,83 @@ donde = "Trabajador.lanza"
 que = "subprocess.Popen()"
 motivo = "«manage.py limpieza_diaria» de la propia aplicación (el Python que corre y el manage.py de BASE_DIR), sin shell y sin nada que escriba un usuario: a las 00:00 UTC, como el contenedor descubrimiento."
 
-# --- la entrada con las cuentas de la red (LDAP), solo con INVENTARIO_LDAP=1
+# --- la entrada con las cuentas del dominio (Ajustes → Dominio): python-ldap solo se carga con el dominio activado,
+# al entrar, o al probarlo
 
 [[punto]]
-fichero = "config/ajustes_ldap.py"
-donde = "_dn"
+fichero = "nucleo/dominio.py"
+donde = "dn"
+que = "import ldap"
+motivo = "Comprueba un DN escrito en Ajustes → Dominio, sin conectar con nada."
+
+[[punto]]
+fichero = "nucleo/dominio.py"
+donde = "dn"
+que = "ldap.dn.str2dn()"
+motivo = "Lee un DN escrito en Ajustes → Dominio, sin conectar con nada: si no es un DN, el formulario lo dice."
+
+[[punto]]
+fichero = "nucleo/dominio.py"
+donde = "dn"
 que = "ldap.dn.dn2str()"
-motivo = "Pasa a texto un DN del .env (sin conectar con nada) para compararlo con los que devuelve el servidor."
+motivo = "Pasa a texto ese DN, como lo devuelve el servidor, sin conectar con nada."
 
 [[punto]]
-fichero = "config/ajustes_ldap.py"
-donde = "_dn"
-que = "ldap.dn.str2dn()"
-motivo = "Lee un DN del .env (sin conectar con nada): si no es un DN, la aplicación no arranca y lo dice."
-
-[[punto]]
-fichero = "config/ajustes_ldap.py"
-donde = "lee"
+fichero = "nucleo/dominio.py"
+donde = "opciones"
 que = "import ldap"
-motivo = "python-ldap, solo con INVENTARIO_LDAP=1: los ajustes de django-auth-ldap (servidor, CA, cuenta de búsqueda de solo lectura) desde el .env."
+motivo = "Las opciones de cada conexión con el directorio: siempre cifrada (TLS 1.2 o más) y con el certificado del servidor comprobado."
 
 [[punto]]
-fichero = "nucleo/entrada_ldap.py"
+fichero = "nucleo/dominio.py"
+donde = "ajustes_ldap"
 que = "import ldap"
-motivo = "La entrada con LDAP (EntradaLDAP, detrás de las cuentas locales): solo se carga con INVENTARIO_LDAP=1. Solo lee del directorio (busca la cuenta y sus grupos); nunca escribe."
+motivo = "Los ajustes de django-auth-ldap con lo guardado en Ajustes → Dominio: la búsqueda de cada persona con la cuenta de búsqueda de solo lectura."
 
 [[punto]]
-fichero = "nucleo/management/commands/prueba_ldap.py"
-donde = "_partes"
+fichero = "nucleo/dominio.py"
+donde = "_cifrado"
 que = "import ldap"
-motivo = "manage.py prueba_ldap (la administración, desde el servidor): compara DNs sin conectar con nada."
+motivo = "«Probar conexión»: con qué versión de TLS y qué cifrado ha conectado (lee opciones de la conexión ya abierta)."
 
 [[punto]]
-fichero = "nucleo/management/commands/prueba_ldap.py"
-donde = "_partes"
-que = "ldap.dn.str2dn()"
-motivo = "Parte un DN para compararlo sin mayúsculas; no conecta con nada."
-
-[[punto]]
-fichero = "nucleo/management/commands/prueba_ldap.py"
-donde = "Command.handle"
+fichero = "nucleo/dominio.py"
+donde = "_conecta"
 que = "import ldap"
-motivo = "manage.py prueba_ldap: comprueba la configuración de LDAP del .env contra el servidor que dice, con la cuenta de búsqueda de solo lectura."
+motivo = "«Probar conexión»: la conexión de prueba con cada servidor escrito en Ajustes → Dominio."
 
 [[punto]]
-fichero = "nucleo/management/commands/prueba_ldap.py"
-donde = "Command.servidor"
-que = "import ldap"
-motivo = "La conexión de prueba con el servidor LDAP del .env (y su certificado), para decir si responde."
+fichero = "nucleo/dominio.py"
+donde = "_conecta"
+que = "ldap.initialize()"
+motivo = "«Probar conexión» (solo quien puede cambiar el dominio, los superusuarios) y manage.py prueba_ldap: conecta con un servidor escrito en Ajustes → Dominio, siempre cifrado y con su certificado comprobado. La contraseña guardada de la cuenta de búsqueda solo va a los servidores, y con el certificado, con los que se guardó. Solo lee: la raíz del directorio, la base y la búsqueda de personas."
 
 [[punto]]
-fichero = "nucleo/management/commands/prueba_ldap.py"
-donde = "Command.grupos"
+fichero = "nucleo/dominio.py"
+donde = "_cierra"
 que = "import ldap"
-motivo = "Busca los grupos de INVENTARIO_LDAP_GRUPOS en el directorio (solo lectura) para decir si existen."
+motivo = "Cierra la conexión de prueba (unbind)."
+
+[[punto]]
+fichero = "nucleo/dominio.py"
+donde = "prueba"
+que = "import ldap"
+motivo = "«Probar conexión»: entra en cada servidor con la cuenta de búsqueda de solo lectura; los errores de python-ldap se explican sin la contraseña."
+
+[[punto]]
+fichero = "nucleo/dominio.py"
+donde = "_busca"
+que = "import ldap"
+motivo = "«Probar conexión»: busca la base y las personas con el filtro, en solo lectura."
+
+[[punto]]
+fichero = "nucleo/dominio.py"
+donde = "_busca"
+que = "from ldap.filter import escape_filter_chars"
+motivo = "Para escapar el usuario que se escribe para probar antes de meterlo en el filtro de búsqueda."
+
+[[punto]]
+fichero = "nucleo/dominio.py"
+donde = "_busca"
+que = "ldap.filter.escape_filter_chars()"
+motivo = "Escapa el usuario para probar en el filtro de búsqueda (nada de inyección en el filtro LDAP); no conecta con nada."

@@ -119,8 +119,8 @@ cuenta se crea desde el PC del administrador. También se puede crear por consol
 sudo docker compose exec web python manage.py createsuperuser
 ```
 
-Con esta cuenta ya creada se puede activar, si se quiere, la entrada con las cuentas de la red: [Entrar con
-LDAP](ldap.md).
+Con esta cuenta ya creada se puede activar, si se quiere, la entrada con las cuentas del dominio, en Ajustes →
+Dominio: [Entrar con el dominio](ldap.md).
 
 ### 2. El nombre de tu organización
 
@@ -153,7 +153,8 @@ minutos», mira `sudo docker compose logs descubrimiento`.
 ### 7. Las cuentas de tus compañeros
 
 Administración → Usuarios y permisos, cada una con su grupo. Ver [Permisos y cuentas](permisos-y-cuentas.md). Con
-LDAP, se crean solas la primera vez que cada uno entra ([Entrar con LDAP](ldap.md)).
+el dominio activado, se crean solas la primera vez que cada uno entra, en «Solo lectura» ([Entrar con el
+dominio](ldap.md)).
 
 Lo demás (personas, máquinas, aplicaciones...) lo va marcando la lista de [Primeros pasos](primeros-pasos.md), en
 Inicio.

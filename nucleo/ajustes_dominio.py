@@ -28,9 +28,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_POST
 
-from descubrimiento import cifrado
-
 from . import dominio as configuracion
+from .dominio import sin_clave_de_cifrado
 from .formularios import FormularioBase
 from .htmx import solo_la_tabla
 from .models import Dominio
@@ -38,17 +37,6 @@ from .models import Dominio
 registro = logging.getLogger('nucleo.auditoria')
 PERMISO = 'nucleo.change_dominio'
 PERMISO_CUENTAS = 'auth.change_user'
-
-
-def sin_clave_de_cifrado():
-    """Por qué no se puede guardar ahora la contraseña de la cuenta de búsqueda ('' si se puede): se guarda cifrada con
-    la clave del servidor (descubrimiento/cifrado.py), y falta o es muy corta."""
-    if not cifrado.problema():
-        return ''
-    return (f'La clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO, en el .env) falta o tiene menos de '
-            f'{cifrado.MINIMO} caracteres: sin ella no se puede guardar la contraseña de la cuenta de búsqueda, porque '
-            f'se guarda cifrada con ella. La pone actualizar.sh si falta: quien administra el servidor tiene que '
-            f'ejecutarlo.')
 
 
 class DominioFormulario(FormularioBase):
@@ -80,8 +68,8 @@ class DominioFormulario(FormularioBase):
             cuando = timezone.localtime(guardada.clave_escrita) if guardada.clave_escrita else None
             texto = f'Guardada{f" el {cuando:%d/%m/%Y a las %H:%M}" if cuando else ""}: vacía, se queda la que hay.'
             if not guardada.clave_legible:
-                texto = ('La guardada no se puede leer con la clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO): '
-                         'vuelve a escribirla.')
+                texto = ('La guardada no se puede leer con la clave de cifrado del servidor '
+                         '(INVENTARIO_CLAVE_CIFRADO): vuelve a escribirla.')
         else:
             texto = 'No hay ninguna guardada.'
         self.fields['nueva_clave'].help_text = (f'{texto} Se guarda cifrada y no se vuelve a enseñar. Si cambias los '
@@ -163,8 +151,9 @@ class DominioFormulario(FormularioBase):
 
 
 class NuevaCuentaFormulario(forms.Form):
-    usuario = forms.CharField(label='usuario del dominio', max_length=150,
-                              help_text='Solo el usuario, sin el dominio: nombre.apellido, no DOMINIO\\nombre.apellido.')
+    usuario = forms.CharField(
+        label='usuario del dominio', max_length=150,
+        help_text='Solo el usuario, sin el dominio: nombre.apellido, no DOMINIO\\nombre.apellido.')
     edicion = forms.BooleanField(label='con permiso de edición', required=False,
                                  help_text='Sin marcar, «Solo lectura».')
 
@@ -260,8 +249,8 @@ def cuentas(request):
             return redirect(volver)
         registro.info('Dominio: %s crea la cuenta del dominio %s (%s)', request.user.get_username(), usuario,
                       'edición' if edicion else 'solo lectura')
-        messages.success(request, f'Cuenta «{usuario}» creada, {"con permiso de edición" if edicion else "en «Solo lectura»"}: '
-                                  'entra con su contraseña del dominio.')
+        permiso = 'con permiso de edición' if edicion else 'en «Solo lectura»'
+        messages.success(request, f'Cuenta «{usuario}» creada, {permiso}: entra con su contraseña del dominio.')
         return redirect(volver)
     numero = request.POST.get('cuenta', '')
     if not (numero.isascii() and numero.isdigit()):
