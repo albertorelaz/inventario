@@ -15,8 +15,9 @@ FROM ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb3
 FROM ghcr.io/hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d AS hadolint
 # examen dinámico pasivo de la aplicación arrancada (OWASP ZAP, «baseline»)
 FROM zaproxy/zap-stable:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c AS zap
-# el Python de las pruebas, de la prueba de puertas traseras y de las herramientas de Python (el mismo que el de la
-# imagen de la aplicación), menos guarddog y checkov
+# el Python de las pruebas, de la prueba de puertas traseras y de las herramientas de Python (la misma versión que el
+# de la imagen de la aplicación, pero sobre Debian: apt trae lo que compilan y arrancan las pruebas), menos guarddog
+# y checkov
 FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS python
 # el de guarddog y checkov: algunas de las librerías que piden aún no tienen ruedas para el de arriba, y la imagen slim
 # no tiene compilador (guarddog 3.2 pide pygit2 <1.19 y yara-python 4, con ruedas hasta 3.13; checkov 3.4 pide

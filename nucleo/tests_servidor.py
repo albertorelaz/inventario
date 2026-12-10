@@ -427,37 +427,34 @@ class DominioFueraDelEnv(SimpleTestCase):
 class Imagen(SimpleTestCase):
     def test_la_web_lleva_pg_dump_y_gpg(self):
         """La copia de antes de sobrescribir (importacion/copia.py) se hace en el contenedor web: pg_dump de la versión
-        del PostgreSQL de compose.yaml y gpg, en la imagen final. El cliente de trixie es el 17: el 19 viene de
-        apt.postgresql.org, con su clave (la de docker/pgdg, que .dockerignore deja pasar)."""
+        del PostgreSQL de compose.yaml y gpg, en la imagen final. Alpine trae el cliente de cada versión en su
+        repositorio (postgresql19-client): sin otro repositorio ni su clave."""
         dockerfile = (RAIZ / 'Dockerfile').read_text(encoding='utf-8')
         final = dockerfile.rsplit('\nFROM ', 1)[1]
-        self.assertRegex(final.splitlines()[0], r'^python:[\d.]+-slim-trixie(@sha256:[0-9a-f]{64})?$')
-        paquetes = apt_get_install(final)[0]
+        self.assertRegex(final.splitlines()[0], r'^python:[\d.]+-alpine[\d.]+(@sha256:[0-9a-f]{64})?$')
+        paquetes = apk_add(final)[0]
         version = re.search(r'(?m)^    image: \$\{INVENTARIO_BD_IMAGEN:-postgres:(\d+)\}$',
                             COMPOSE.read_text(encoding='utf-8')).group(1)
         self.assertEqual(version, '19')
-        for paquete in ('gnupg', f'postgresql-client-{version}'):
+        for paquete in ('gpg', 'gpg-agent', f'postgresql{version}-client'):
             self.assertIn(paquete, paquetes)
-        self.assertIn('\nCOPY docker/pgdg/apt.postgresql.org.asc /etc/apt/keyrings/apt.postgresql.org.asc\n', final)
-        for trozo in ('https://apt.postgresql.org/pub/repos/apt "$VERSION_CODENAME"', 'Suites: %s-pgdg',
-                      'Signed-By: %s', '> /etc/apt/sources.list.d/pgdg.sources'):
-            self.assertIn(trozo, final)
+        self.assertNotIn('pgdg', dockerfile)
+        self.assertNotIn('pgdg', (RAIZ / '.dockerignore').read_text(encoding='utf-8'))
         # la base de la versión de la imagen de la base y la de las pruebas
         for fichero in (DOCKER / 'db' / 'Dockerfile', DOCKER / 'seguridad' / 'Dockerfile'):
             with self.subTest(fichero.parent.name):
                 self.assertRegex(fichero.read_text(encoding='utf-8'),
                                  rf'(?m)^FROM postgres:{version}@sha256:[0-9a-f]{{64}}( AS postgres)?$')
-        self.assertIn('\n!docker/pgdg/apt.postgresql.org.asc\n', (RAIZ / '.dockerignore').read_text(encoding='utf-8'))
         # la carpeta de las copias es del usuario de la imagen
-        uid = re.search(r'useradd --system --uid (\d+) ', final).group(1)
+        uid = re.search(r'adduser -S -D -H -u (\d+) ', final).group(1)
         for script in (SERVIDOR / 'actualizar.sh', DOCKER / 'local' / 'arrancar.sh'):
             with self.subTest(script.name):
                 self.assertIn(f'\nchown {uid} copias\nchmod 700 copias\n', script.read_text(encoding='utf-8'))
 
     @unittest.skipUnless(shutil.which('gpg'), 'sin gpg')
     def test_la_clave_de_apt_postgresql_org(self):
-        """La clave con la que se comprueba lo que viene de apt.postgresql.org (el pg_dump 19 de la imagen y el de las
-        pruebas en el PC) es la del repositorio de PostgreSQL: la huella que publica postgresql.org. Y solo la
+        """La clave con la que se comprueba lo que viene de apt.postgresql.org (el pg_dump 19 de las pruebas en el PC,
+        docker/local/pipeline.sh) es la del repositorio de PostgreSQL: la huella que publica postgresql.org. Y solo la
         pública."""
         clave = DOCKER / 'pgdg' / 'apt.postgresql.org.asc'
         with tempfile.TemporaryDirectory() as llavero:
@@ -484,6 +481,11 @@ def apt_get_install(texto):
                 paquetes.append(palabra)
         ordenes.append(paquetes)
     return ordenes
+
+
+def apk_add(texto):
+    """Lo mismo con cada apk add de una etapa del Dockerfile (Alpine)."""
+    return apt_get_install(texto.replace('apk add', 'apt-get install'))
 
 
 class ImagenLdap(SimpleTestCase):
@@ -517,7 +519,7 @@ class ImagenLdap(SimpleTestCase):
         self.assertEqual(list(self.etapas), ['vendor', 'ldap', ''])
         ldap = self.etapas['ldap']
         self.assertEqual(ldap.split()[0], self.etapas[''].split()[0])
-        self.assertEqual(apt_get_install(ldap), [['gcc', 'libc6-dev', 'libldap-dev', 'libsasl2-dev']])
+        self.assertEqual(apk_add(ldap), [['cyrus-sasl-dev', 'gcc', 'musl-dev', 'openldap-dev']])
         self.assertIn('\nCOPY requirements.txt .\n', ldap)
         self.assertIn('pip download --require-hashes --no-deps --no-binary python-ldap --dest /fuente -r ldap.txt',
                       ldap)
@@ -536,12 +538,12 @@ class ImagenLdap(SimpleTestCase):
 
     def test_la_final_lleva_la_rueda_y_las_librerias_sin_compilador(self):
         final = self.etapas['']
-        ordenes = apt_get_install(final)
+        ordenes = apk_add(final)
         for paquete in sum(ordenes, []):
             with self.subTest(paquete):
-                self.assertNotRegex(paquete, r'^(gcc|g\+\+|cpp|make|build-essential)$|-dev$')
-        # libldap2 y libsasl2-2, en el apt-get de gnupg y postgresql-client-19 (el que lee Imagen), en orden alfabético
-        for paquete in ('gnupg', 'libldap2', 'libsasl2-2', 'postgresql-client-19'):
+                self.assertNotRegex(paquete, r'^(gcc|g\+\+|cpp|make|build-base)$|-dev$')
+        # libldap y libsasl, en el apk add de gpg y postgresql19-client (el que lee Imagen), en orden alfabético
+        for paquete in ('gpg', 'libldap', 'libsasl', 'postgresql19-client'):
             self.assertIn(paquete, ordenes[0])
         self.assertEqual(ordenes[0], sorted(ordenes[0]))
         # python-ldap, solo de la rueda de la etapa ldap, que no se queda en la imagen; lo demás, con su huella

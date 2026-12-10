@@ -113,12 +113,12 @@ class SoloLectura(SimpleTestCase):
             self.assertNotRegex(lee, self.ESCRIBEN)
 
     def test_la_imagen_no_lleva_las_herramientas_de_net_snmp(self):
-        """El SNMP lo lee pysnmp: la imagen no instala el paquete snmp de Debian (ni libsnmp-base o snmp-mibs), que
-        traería snmpset ya listo junto a las comunidades que la aplicación sabe descifrar."""
+        """El SNMP lo lee pysnmp: la imagen no instala las herramientas de net-snmp de Alpine (net-snmp-tools, ni
+        net-snmp-libs), que traerían snmpset ya listo junto a las comunidades que la aplicación sabe descifrar."""
         dockerfile = (Path(settings.BASE_DIR) / 'Dockerfile').read_text()
-        instala = ' '.join(re.findall(r'apt-get install ([^&]*)', dockerfile.replace('\\\n', ' ')))
+        instala = ' '.join(re.findall(r'apk add ([^&]*)', dockerfile.replace('\\\n', ' ')))
         self.assertIn('arp-scan', instala)                  # lee de verdad lo que se instala
-        self.assertEqual([p for p in instala.split() if p == 'snmp' or p.startswith(('snmp-', 'libsnmp'))], [])
+        self.assertEqual([p for p in instala.split() if 'snmp' in p], [])
 
     def test_el_cliente_solo_lee(self):
         usados = set(re.findall(r'\b(\w+_cmd)\b', Path(cliente.__file__).read_text()))

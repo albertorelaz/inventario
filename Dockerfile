@@ -1,18 +1,19 @@
 # Inventario de red: una sola imagen para la web (gunicorn) y para el descubrimiento (escáner + escucha
 # de ARP). La construye GitHub Actions (.github/workflows/pipeline.yml) y se guarda en ghcr.io. Tres etapas: vendor
 # (Tabler, sus iconos, htmx y Cytoscape.js), ldap (compila python-ldap, con su compilador y sus -dev, que no pasan a
-# la imagen) y la aplicación, la final.
+# la imagen) y la aplicación, la final. Las tres sobre Alpine (musl y busybox en vez de glibc y las herramientas de
+# Debian): menos programas y librerías en la imagen, y menos fallos que vigilar.
 # La imagen base va fijada por su huella (@sha256): cada construcción parte de la misma, y Dependabot propone la nueva
 # cuando la reconstruyen (con sus parches) en una pull request, que se prueba en el PC (docker/local/pipeline.sh) antes
 # de fusionarla.
 
 # --- Tabler, sus iconos, htmx y Cytoscape.js (el mapa de la red): las mismas versiones y huellas que ../vendor para
 # desarrollar fuera de Docker (README)
-FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS vendor
+FROM python:3.15-alpine3.25@sha256:48c53a5a356e3f955049f568808a1497e3d2fed2db1f792b6525218e3bf7d8c7 AS vendor
+# bash (la comprobación de abajo compara dos listas con diff <(...)) y curl
+RUN apk add --no-cache bash curl
 # con pipefail: si curl o printf fallan, la comprobación de las huellas (sha256sum, al final de una tubería) también
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
 WORKDIR /vendor
 # La fuente de los iconos va en trozos, uno por grupo de iconos (core, arrows-1...): su hoja de estilos pide cada trozo
 # solo para los suyos (unicode-range), y el navegador baja los que usa la página. Se bajan los de
@@ -42,12 +43,12 @@ RUN set -eux; \
       | sha256sum -c -
 
 # --- python-ldap (llega con django-auth-ldap, para entrar con las cuentas del dominio): no publica ruedas para Linux y
-# se compila aquí. Su código fuente se descarga comprobando la huella de requirements.txt (su entrada, la única que se
-# copia a ldap.txt) y la rueda se hace con él; resto.txt es requirements.txt sin esa entrada, lo que la imagen final
-# instala comprobando las huellas. La imagen final solo lleva la rueda y las librerías de LDAP
-FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS ldap
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libldap-dev libsasl2-dev \
-    && rm -rf /var/lib/apt/lists/*
+# se compila aquí (gcc y musl-dev, el compilador; openldap-dev y cyrus-sasl-dev, las cabeceras de LDAP y SASL). Su
+# código fuente se descarga comprobando la huella de requirements.txt (su entrada, la única que se copia a ldap.txt) y
+# la rueda se hace con él; resto.txt es requirements.txt sin esa entrada, lo que la imagen final instala comprobando
+# las huellas. La imagen final solo lleva la rueda y las librerías de LDAP
+FROM python:3.15-alpine3.25@sha256:48c53a5a356e3f955049f568808a1497e3d2fed2db1f792b6525218e3bf7d8c7 AS ldap
+RUN apk add --no-cache cyrus-sasl-dev gcc musl-dev openldap-dev
 WORKDIR /ldap
 COPY requirements.txt .
 RUN python -c "import re; t = open('requirements.txt').read(); e = re.search(r'(?ms)^python-ldap==.*?(?=^\S|\Z)', t).group(0); open('ldap.txt', 'w').write(e); open('resto.txt', 'w').write(t.replace(e, ''))" \
@@ -56,7 +57,7 @@ RUN python -c "import re; t = open('requirements.txt').read(); e = re.search(r'(
     && cp resto.txt /ruedas/
 
 # --- la aplicación
-FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM python:3.15-alpine3.25@sha256:48c53a5a356e3f955049f568808a1497e3d2fed2db1f792b6525218e3bf7d8c7
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -64,29 +65,25 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     TZ=Europe/Madrid \
     INVENTARIO_VENDOR=/opt/vendor \
     INVENTARIO_ESTATICOS=/app/estaticos
-# herramientas del descubrimiento: arp-scan (barrido ARP), fping (ping) e iproute2 (interfaz y ruta del servidor). El
-# SNMP lo lee pysnmp: sin el paquete snmp de Debian, que traería las herramientas de net-snmp (y Perl y sus fallos),
-# también la que escribe en los equipos (solo lectura hacia los demás equipos, escaner/tests_seguridad.py). gnupg y
-# postgresql-client-19: la copia cifrada que hace la web antes de sobrescribir el inventario con un Excel
-# (importacion/copia.py, pg_dump | gpg). Su pg_dump tiene que ser el del PostgreSQL de compose.yaml, el 19 (no copia
-# una base de una versión más nueva que la suya), y el de Debian trixie es el 17: viene del repositorio de PostgreSQL
-# (apt.postgresql.org), firmado con su clave, que va en docker/pgdg (nucleo/tests_servidor.py comprueba su huella).
-# libldap2 y libsasl2-2: lo que python-ldap necesita al funcionar (sin compilador ni -dev: la rueda viene de la etapa
-# ldap). Antes, las actualizaciones de seguridad de Debian: la imagen de Python tarda unos días en rehacerse cuando
-# sale un arreglo (zlib en noviembre de 2026) y Trivy pararía el pipeline. PARCHES (el día, lo pone el pipeline) hace
-# que esta capa se rehaga cada día aunque la caché de la construcción la tenga: así entran los arreglos de Debian
-# aunque no cambie nada más
-COPY docker/pgdg/apt.postgresql.org.asc /etc/apt/keyrings/apt.postgresql.org.asc
+# herramientas del descubrimiento: arp-scan (barrido ARP), fping (ping) e iproute2-minimal (el ip de iproute2: la
+# interfaz y la ruta del servidor; el de busybox no escribe lo mismo). El SNMP lo lee pysnmp: sin net-snmp-tools, que
+# traería las herramientas de net-snmp (y Perl y sus fallos), también la que escribe en los equipos (solo lectura hacia
+# los demás equipos, escaner/tests_seguridad.py). gpg, gpg-agent y postgresql19-client: la copia cifrada que hace la
+# web antes de sobrescribir el inventario con un Excel (importacion/copia.py, pg_dump | gpg). Su pg_dump tiene que ser
+# el del PostgreSQL de compose.yaml, el 19 (no copia una base de una versión más nueva que la suya): Alpine trae el
+# cliente de cada versión en su repositorio, sin otro que añadir. libldap y libsasl: lo que python-ldap necesita al
+# funcionar (sin compilador ni -dev: la rueda viene de la etapa ldap). Antes, las actualizaciones de seguridad de
+# Alpine: la imagen de Python tarda unos días en rehacerse cuando sale un arreglo (zlib en noviembre de 2026) y Trivy
+# pararía el pipeline. PARCHES (el día, lo pone el pipeline) hace que esta capa se rehaga cada día aunque la caché de
+# la construcción la tenga: así entran los arreglos de Alpine aunque no cambie nada más.
+# El usuario, el mismo que en la imagen de Debian: inventario, uid 10001 y grupo 999, sin shell (en Alpine, el grupo
+# 999 es ping, que aquí no se usa: se quita)
 ARG PARCHES=
-RUN . /etc/os-release \
-    && printf 'Types: deb\nURIs: %s\nSuites: %s-pgdg\nComponents: main\nSigned-By: %s\n' \
-        https://apt.postgresql.org/pub/repos/apt "$VERSION_CODENAME" /etc/apt/keyrings/apt.postgresql.org.asc \
-        > /etc/apt/sources.list.d/pgdg.sources \
-    && apt-get update && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends arp-scan fping gnupg iproute2 libldap2 libsasl2-2 \
-        postgresql-client-19 tzdata \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin inventario
+RUN apk upgrade --no-cache \
+    && apk add --no-cache arp-scan fping gpg gpg-agent iproute2-minimal libldap libsasl postgresql19-client tzdata \
+    && delgroup ping \
+    && addgroup -S -g 999 inventario \
+    && adduser -S -D -H -u 10001 -G inventario -h /app -s /sbin/nologin inventario
 WORKDIR /app
 COPY --from=ldap /ruedas /tmp/ruedas
 # Las librerías, exactamente las de requirements.txt (versiones fijas, también las que traen las demás) y comprobando

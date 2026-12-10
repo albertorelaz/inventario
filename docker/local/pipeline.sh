@@ -112,7 +112,7 @@ cd /trabajo/inventario
 # gpg, pg_dump y jq, que la imagen no trae y ubuntu-latest sí: sin gpg se saltan las pruebas de las copias cifradas,
 # y las de la copia de antes de sobrescribir (importacion/copia.py) necesitan los dos. El pg_dump, el de la versión
 # del PostgreSQL de las pruebas (no copia una base de una versión más nueva que la suya): el de trixie es el 17, así
-# que viene de apt.postgresql.org, con su clave (docker/pgdg), como en la imagen. jq, para las pruebas que lanzan los
+# que viene de apt.postgresql.org, con su clave (docker/pgdg). jq, para las pruebas que lanzan los
 # pasos de publicar de pipeline.yml (nucleo/tests_servidor.py)
 . /etc/os-release
 printf 'Types: deb\nURIs: %s\nSuites: %s-pgdg\nComponents: main\nSigned-By: %s\n' \
