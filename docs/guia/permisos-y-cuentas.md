@@ -38,6 +38,7 @@ La instalación crea dos grupos (y los pone al día en cada actualización, con 
 | Fabricantes y modelos de equipo: añadirlos (los que crean de pasada la hoja de máquinas y «Dar de alta» un equipo descubierto) | — | Sí | Sí |
 | Catálogos: categorías de máquina, fabricantes y modelos (cambiarlos y borrarlos), sistemas operativos, proveedores, clústeres, sedes, ubicaciones, etiquetas y roles | — | — | Sí |
 | Campos personalizados y Ajustes | — | — | Sí |
+| Exportar a Nagios (la configuración con toda la red) | — | — | Sí |
 | Cuentas de usuario | — | — | Sí |
 
 «Liberar sus licencias» de una persona que se va (en su ficha) lo puede quien puede cambiar las asignaciones de

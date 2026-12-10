@@ -247,6 +247,25 @@ class LoQueCuentaLaGuia(SimpleTestCase):
                 with self.subTest(texto_django):
                     self.assertIn(str(translation.gettext(texto_django)), guia)
 
+    def test_exportar_a_nagios(self):
+        """nagios.md: todos los grupos que salen en la configuración (el de cada clase de equipo, los fijos y el
+        principio de los que llevan el nombre de una sede, una aplicación...) y los botones con su texto."""
+        from nucleo.nagios import tablas
+        guia = texto('nagios.md')
+        fijos = (tablas.GRUPO_DE_RED, tablas.GRUPO_VIRTUALES, tablas.GRUPO_WEBS, tablas.GRUPO_PUERTOS,
+                 tablas.GRUPO_URLS, tablas.GRUPO_CERTIFICADOS, tablas.GRUPO_SNMP)
+        prefijos = (tablas.GRUPO_SEDE, tablas.GRUPO_SO, tablas.GRUPO_CRITICIDAD, tablas.GRUPO_VRF,
+                    tablas.GRUPO_APLICACION)
+        for grupo in (*(c.grupo for c in tablas.CLASES.values()), *(nombre for nombre, _ in fijos), *prefijos):
+            with self.subTest(grupo):
+                self.assertRegex(guia, rf'(?<![\w-]){re.escape(grupo)}(?![\w])')
+        plantillas = RAIZ / 'nucleo' / 'templates' / 'nucleo'
+        botones = {'Exportar a Nagios': 'ajustes.html', 'Descargar la configuración de Nagios': 'nagios.html'}
+        for boton, pagina in botones.items():
+            with self.subTest(boton):
+                self.assertIn(boton, (plantillas / pagina).read_text(encoding='utf-8'))
+                self.assertIn(f'**{boton}**', guia)
+
 
 class LoQueCuentaLaGuiaConLaBase(TestCase):
     def test_los_primeros_pasos(self):

@@ -1,0 +1,239 @@
+# Exportar a Nagios
+
+Un .zip con la configuración de Nagios Core 4 (vale también para Naemon) hecha con lo que ya sabe el inventario: las
+máquinas en uso con su IP principal, las webs de las aplicaciones, los puertos abiertos, los certificados y SNMP, con
+sus grupos y sus padres. Al exportar no se prueba nada en la red: solo se lee el inventario. Por eso lo que sale es
+tan bueno como lo que hay en él: una máquina sin IP principal o un puerto que el escáner no ha visto no se vigilan.
+
+## Dónde está
+
+En **Administración → Ajustes**, la tarjeta **Nagios** lleva a **Exportar a Nagios**. La página cuenta qué se vigila y
+qué no va, y tiene un solo campo:
+
+- **Servidor de Nagios** (opcional): la máquina donde está Nagios, si está en el inventario. El desplegable lleva los
+  servidores que no están retirados. Con ella se sabe por dónde llega Nagios a cada switch, router y cortafuegos (ver
+  [Los padres](#los-padres)).
+
+**Descargar la configuración de Nagios** da `nagios_AAAAMMDD.zip`, con una carpeta `inventario`: seis ficheros `.cfg`
+y un `LEEME.txt` que dice cómo instalarlo, qué claves poner en `resource.cfg` y lo que se ha quedado fuera.
+
+| Fichero | Qué lleva |
+|---|---|
+| `00-plantillas.cfg` | Las plantillas, el periodo (`inv-24x7`) y el grupo de contactos (`inv-avisos`) |
+| `01-comandos.cfg` | Las órdenes de comprobación |
+| `02-grupos-de-equipos.cfg` | Los grupos de equipos (hostgroups) |
+| `03-equipos.cfg` | Los equipos (hosts): las máquinas y las webs |
+| `04-servicios.cfg` | Lo que se comprueba de cada equipo y de cada web |
+| `05-grupos-de-servicios.cfg` | Los grupos de servicios (servicegroups) |
+
+Todo lo que define empieza por `inv-`, para no chocar con lo que ya haya en el servidor de Nagios. Los ficheros no
+llevan fecha y salen siempre en el mismo orden: dos exportaciones se comparan con `diff -r`. Cada equipo lleva el
+enlace a su ficha del inventario (en `notes_url`).
+
+El .zip lleva el mapa de toda la red (equipos, IPs, puertos y webs): guárdalo solo donde lo vea quien administra
+Nagios. Las claves de SNMP no van en él (ver [Las claves de SNMP](#las-claves-de-snmp)). Cada descarga queda
+apuntada (ver [Quién puede](#quién-puede)).
+
+## Qué se vigila de cada cosa
+
+| Del inventario | En Nagios | Cómo |
+|---|---|---|
+| Cada máquina activa o apagada con IP principal | Un equipo `inv-<nombre>` con su IP principal, en los grupos de su clase, su sede, su sistema operativo, su criticidad y su VRF | Un ping cada 5 minutos; caída tras 3 fallos seguidos. La que el escáner solo ve por sus puertos TCP, con uno de sus puertos abiertos (el 22, 443, 80, 3389, 445 o 9100, por ese orden, o el más bajo) |
+| Los PCs, portátiles, tablets, móviles y teléfonos IP | Igual, con la plantilla de los puestos | Cada 15 minutos y sin avisos. Sin los puertos que ve el escáner: abren y cierran puertos sin parar |
+| Una IP principal dinámica (DHCP) | El equipo va con el nombre DNS de la IP o el de la máquina, si es un nombre completo (`pc-ejemplo-01.example.org`) | Sin nombre, con la IP, que puede cambiar: el LEEME.txt lo dice en «Revisa» |
+| La URL de cada aplicación que no está retirada | Una web `inv-web-<nombre>` por cada nombre de las URL (en el grupo inv-webs) y un servicio por URL | Que conteste: bien con 2xx y 3xx, aviso con 4xx y crítico con 5xx o si no contesta. Si es https, también cuándo caduca su certificado. Las de aplicaciones que no están en producción, sin avisos |
+| Los puertos abiertos que ha visto el escáner (Nuevo o Confirmado) y los puertos de los despliegues | Un servicio por puerto: «SSH 22», «NTP 123/udp», o «SSH 22 en 198.51.100.11» si no es la IP principal | Con el plugin de su protocolo (la tabla de abajo) o que acepte conexiones. Los que solo son de aplicaciones que no están en producción, sin avisos |
+| Los certificados de servidor que no están retirados | Un servicio «Certificado» | Cuándo caduca: aviso a 30 días y crítico a 15 (20 y 10 si se renueva solo), cada 12 horas. En la máquina donde está instalado (en el 443 o en el primer puerto con TLS que tiene abierto) o, si no está en ninguna, en una web con su nombre |
+| El perfil de acceso SNMP de una máquina (v2c o v3) | Un servicio «SNMP» | Que responda, cada 10 minutos, y aviso si el equipo se ha reiniciado en la última hora |
+
+Los avisos van al grupo de contactos inv-avisos. De cada URL solo se usa lo que va antes de «?»: el usuario y la
+contraseña que lleve no salen nunca del inventario.
+
+Los puertos más comunes y su comprobación (la lista entera, en el LEEME.txt):
+
+| Puerto | Comprobación |
+|---|---|
+| 21 (FTP) | `check_ftp` |
+| 22 (SSH) | `check_ssh` |
+| 25 y 587 (SMTP) | `check_smtp` |
+| 53 (DNS, por TCP o por UDP) | `check_dns`, que le pregunta por su propio nombre, si se sabe; si no, `check_tcp` |
+| 80 (HTTP) | `check_http` |
+| 443 (HTTPS) | `check_http` con TLS |
+| 110 y 995 (POP3 y POP3S) | `check_pop`; el 995, con TLS |
+| 143 y 993 (IMAP e IMAPS) | `check_imap`; el 993, con TLS |
+| 389 y 3268 (LDAP), 636 y 3269 (LDAPS) | `check_ldap`; los de LDAPS, con TLS |
+| 123/udp (NTP) | `check_ntp_time` |
+| 465, 2376, 4443, 5061, 5986, 6443, 7443, 8006, 8443, 9443 y 10443 | `check_tcp` con TLS |
+| Los demás, también el 8080, el 8000 y otros que suelen ser webs | `check_tcp`: que acepte conexiones |
+
+## Los grupos
+
+Solo van los que tienen algún equipo o algún servicio. Los nombres, sin tildes, en minúsculas y con guiones: la sede
+«Oficina norte» es `inv-sede-oficina-norte`.
+
+**Grupos de equipos (hostgroups).** Uno por clase de equipo. La clase sale del icono de la categoría de la máquina
+(ver [Categorías y menú](categorias-y-menu.md)) o, si es otro, del tipo de la categoría:
+
+| Grupo | Qué equipos |
+|---|---|
+| inv-switches | Switches |
+| inv-routers | Routers |
+| inv-cortafuegos | Cortafuegos (la categoría Firewall) |
+| inv-vpn | VPN |
+| inv-waf | WAF (cortafuegos de aplicaciones web) |
+| inv-otros-de-red | Otros equipos de red |
+| inv-puntos-de-acceso | Puntos de acceso wifi |
+| inv-servidores | Servidores |
+| inv-hipervisores | Hipervisores, y los servidores físicos con clúster o con máquinas virtuales |
+| inv-almacenamiento | Almacenamiento (NAS) |
+| inv-impresoras | Impresoras |
+| inv-sai | SAI |
+| inv-camaras | Cámaras IP |
+| inv-telefonos | Teléfonos IP |
+| inv-otros-dispositivos | Otros dispositivos |
+| inv-puestos | Puestos de usuario: Sobremesa, Portátil, Tablet, VDI, SharedPC, Surface y Móvil |
+| inv-sin-categoria | Las máquinas sin categoría |
+
+Y además:
+
+- **inv-equipos-de-red**: junta los grupos de los equipos de red (switches, routers, cortafuegos, VPN, WAF, otros de
+  red y puntos de acceso).
+- **inv-sede-** y la sede (su código o, si no tiene, su nombre): `inv-sede-cen`.
+- **inv-so-** y la familia del sistema operativo: `inv-so-linux`, `inv-so-windows`...
+- **inv-criticidad-** y la criticidad: `inv-criticidad-alta`.
+- **inv-vrf-** y la VRF de la IP principal, si la tiene.
+- **inv-virtuales**: las máquinas virtuales.
+- **inv-webs**: las webs de las aplicaciones y de los certificados.
+
+**Grupos de servicios (servicegroups):**
+
+- **inv-puertos**: los puertos abiertos y los de los despliegues.
+- **inv-urls**: las URL de las aplicaciones.
+- **inv-certificados**: la caducidad de los certificados.
+- **inv-snmp**: SNMP.
+- **inv-app-** y la aplicación: todo lo suyo (sus URL, su certificado y los puertos de sus despliegues).
+
+## Lo que no va
+
+- Las máquinas retiradas (no cuentan para nada), las averiadas y las marcadas como «Excluir del descubrimiento» (ver
+  [El escáner](escaner.md#excluir-del-descubrimiento)).
+- Las máquinas sin IP principal: las que tienen IPs, pero ninguna principal, salen con su nombre en el LEEME.txt
+  (ponle una en su ficha); de las que no tienen ninguna IP, solo cuántas son.
+- Las aplicaciones retiradas y, de cada URL, el usuario, la contraseña y lo que va detrás de «?» o de «#». Las URL
+  que no son http ni https (`ftp://...`), tampoco.
+- Los periféricos.
+- Los puertos cerrados y los UDP que no son DNS ni NTP (SNMP tiene su propio servicio).
+- Los certificados retirados, los de cliente, los de firma y los demás que no sirve ningún equipo, y los comodines sin
+  un nombre que comprobar.
+- Las claves: SNMP usa macros que pones tú ([abajo](#las-claves-de-snmp)).
+- Los contactos: los avisos van al grupo inv-avisos y tú pones en él a quien tenga que recibirlos.
+
+El LEEME.txt dice qué se ha quedado fuera de cada cosa («Lo que no va») y lo que conviene mirar en el inventario
+(«Revisa»): las máquinas que el escáner da por apagadas, las IPs dinámicas sin nombre, la misma IP en dos VRF, las IPs
+principales «Candidata a liberar» o «Conflicto de IP», las que solo responden a puertos TCP que no se conocen, las que
+fallaron en la última lectura SNMP y los padres quitados para no hacer un ciclo.
+
+## Los padres
+
+En Nagios, el padre de un equipo es el equipo por el que se llega a él. Si se cae un switch, lo que cuelga de él sale
+como inalcanzable (UNREACHABLE) y no como caído: Nagios avisa del switch, no de todo lo que hay detrás.
+
+Salen de lo que ya sabe el inventario:
+
+- **Los enlaces** entre equipos (Conexiones → Enlaces: escritos a mano, con la plantilla o leídos por LLDP/CDP).
+- **Dónde ve cada MAC un switch**: la tabla de MACs que lee el SNMP, en un puerto que no es un enlace con otro equipo
+  de red. La tabla ARP no cuenta: da el puerto de un router, no el switch.
+- **El anfitrión** de cada máquina virtual.
+
+Una máquina cuelga del equipo de red con el que tiene un enlace o, si no tiene, del switch que ve su MAC; una
+virtual, de su anfitrión. Los equipos de red (switches, routers, cortafuegos...) cuelgan del que los conecta con el
+servidor de Nagios, y por eso importa elegirlo al exportar:
+
+- **Con el servidor de Nagios**: desde él hacia fuera. Los equipos de red que tiene al lado van sin padres, y cada uno
+  de los demás cuelga del que lo conecta con él (de los dos, si hay dos caminos igual de cortos).
+- **Sin él**, o si el inventario no sabe a qué switch está conectado: los equipos de red van sin padres; lo demás, con
+  los suyos. El LEEME.txt lo dice.
+
+Nunca hay un padre que no se haya exportado (si uno no va, cuelga del padre de ese) ni un ciclo: si los datos lo
+hicieran (dos virtuales anfitrionas la una de la otra), se quita el padre que lo cierra y el LEEME.txt lo dice. Una web
+cuelga de la máquina que tiene su IP o su nombre, si es una sola.
+
+## Las claves de SNMP
+
+Las comunidades, los usuarios de SNMP v3 y sus claves no van en el .zip: el inventario ni los lee al exportar. Cada
+orden SNMP usa macros de Nagios (`$USER201$`, `$USER202$`...) que pones tú en `/etc/nagios4/resource.cfg`, y el
+LEEME.txt dice qué va en cada una:
+
+```
+  $USER201$  la comunidad del perfil «Perfil de ejemplo v2c» (SNMP v2c)
+  $USER204$  el usuario del perfil «Perfil de ejemplo v3» (SNMP v3)
+  $USER205$  la clave de autenticación del perfil «Perfil de ejemplo v3» (SNMP v3, SHA-256)
+  $USER206$  la clave de cifrado del perfil «Perfil de ejemplo v3» (SNMP v3, AES-256-C)
+```
+
+- En `resource.cfg`, una línea por macro (`$USER201$=…`), con lo que se puso en ese perfil de acceso (ver
+  [SNMP](snmp.md#perfiles-de-acceso)): sin comillas simples ni saltos de línea.
+- Que solo lo lea Nagios:
+  `sudo chown root:nagios /etc/nagios4/resource.cfg && sudo chmod 640 /etc/nagios4/resource.cfg`
+- Cada perfil SNMP tiene tres números seguidos, por el orden en que se crearon los perfiles: si se crea o se borra
+  uno, pueden cambiar. Compara la lista del LEEME.txt en cada actualización.
+- AES-192 y AES-256 van con la variante «-C» de net-snmp, la misma con la que lee el inventario: si el inventario lee
+  el equipo, Nagios también.
+- No se pueden usar (el LEEME.txt dice cuáles): los perfiles con cifrado 3DES, que `check_snmp` no admite; los que
+  tienen cifrado sin autenticación; y los que pasan de 18 perfiles SNMP.
+
+## Instalarlo
+
+En un Debian o un Ubuntu con el paquete `nagios4`:
+
+1. Los plugins y las herramientas de SNMP:
+   `sudo apt install monitoring-plugins-basic monitoring-plugins-standard snmp`
+2. Descomprímelo en `/etc/nagios4/` (crea la carpeta `/etc/nagios4/inventario`):
+   `sudo unzip nagios_AAAAMMDD.zip -d /etc/nagios4/`
+3. Añade la línea `cfg_dir=/etc/nagios4/inventario` a `/etc/nagios4/nagios.cfg`.
+4. Pon las claves en `/etc/nagios4/resource.cfg` (ver [Las claves de SNMP](#las-claves-de-snmp)).
+5. A cada contacto que tenga que recibir los avisos, ponle el grupo inv-avisos (detrás de una coma si ya tiene grupos):
+   `contactgroups inv-avisos`
+6. Compruébalo: tiene que acabar con «Total Warnings: 0» y «Total Errors: 0».
+   `sudo nagios4 -v /etc/nagios4/nagios.cfg`
+7. Recarga Nagios: `sudo systemctl reload nagios4`
+
+En otras instalaciones, `nagios` en vez de `nagios4` y `/usr/local/nagios/etc` en vez de `/etc/nagios4`. Con Naemon:
+descomprímelo en `/etc/naemon/conf.d/` (Naemon lee entera esa carpeta), pon las claves en `/etc/naemon/resource.cfg`,
+compruébalo con `sudo naemon -v /etc/naemon/naemon.cfg` y recárgalo con `sudo systemctl reload naemon`.
+
+## Actualizarlo
+
+Cada exportación sustituye la carpeta entera: no cambies sus ficheros a mano (lo tuyo, en tus propios ficheros).
+
+1. Descomprime el .zip aparte: `unzip nagios_AAAAMMDD.zip -d /tmp/nagios-nuevo`
+2. Mira qué cambia: `diff -r /etc/nagios4/inventario /tmp/nagios-nuevo/inventario`
+3. Si han cambiado las claves del LEEME.txt, cambia también `resource.cfg`.
+4. Pon la carpeta en lugar de la que había y compruébalo:
+   `sudo rm -r /etc/nagios4/inventario && sudo mv /tmp/nagios-nuevo/inventario /etc/nagios4/` y
+   `sudo nagios4 -v /etc/nagios4/nagios.cfg`
+5. Recarga Nagios: `sudo systemctl reload nagios4`
+
+## check_http y check_curl
+
+Las órdenes usan `check_http`, que está en todas las instalaciones de los monitoring-plugins. `check_curl` es el que
+lo sustituye y admite las mismas opciones. Para usarlo (y otra vez tras cada actualización):
+
+```
+sudo sed -i 's|/check_http |/check_curl |' /etc/nagios4/inventario/01-comandos.cfg
+```
+
+`check_icmp` hace lo mismo que `check_ping`, más rápido; su opción es `-n` en vez de `-p`.
+
+## Quién puede
+
+Quien puede cambiar los Ajustes y ver todo lo que el fichero cuenta de la red: las máquinas, las IPs, los puertos
+abiertos, las aplicaciones y sus despliegues, los certificados, los enlaces, las MACs vistas y los perfiles de acceso.
+Con los grupos de la instalación, los superusuarios: ni «Solo lectura» ni «Uso diario» (ver [Permisos y
+cuentas](permisos-y-cuentas.md)). A quien le falta alguno de esos permisos no le sale la tarjeta.
+
+Cada descarga queda en el registro de la aplicación (`nucleo.auditoria`, en `docker compose logs web`): quién, desde
+qué IP, con qué servidor de Nagios y cuántos equipos, webs y servicios lleva.
+
+Los puertos que se vigilan de cada máquina son los que ha visto el escáner (ver [El
+escáner](escaner.md#puertos-abiertos)) y los de los despliegues de sus aplicaciones.

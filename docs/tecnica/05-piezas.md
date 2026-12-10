@@ -591,6 +591,10 @@ flowchart TB
 - **Exportar** saca cada lista (con sus filtros) o el inventario entero con las mismas columnas que la plantilla, y
   cada fila con un identificador propio (`<tabla>-<número>@<instalación>`): al volver a subirlo, se reconoce cada fila
   aunque se le haya cambiado el nombre.
+- **Exportar a Nagios** (Ajustes → Nagios) escribe la configuración de Nagios Core 4 con lo que sabe el inventario:
+  un equipo por máquina en uso con IP principal y uno por web, sus servicios (puertos, URL, certificados y SNMP), los
+  grupos y los padres. Solo lee la base y escribe texto (no se conecta a nada); las claves de SNMP van como macros
+  `$USERn$` que se ponen en el `resource.cfg` de Nagios, y cada descarga queda en el registro `nucleo.auditoria`.
 - **Sobrescribir o fusionar** un Excel global en una instalación con datos. Fusionar añade lo nuevo y cambia lo que ya
   está, con la revisión de siempre. Sobrescribir borra el inventario y carga el Excel en la misma transacción: solo lo
   puede hacer un superusuario, pide escribir una confirmación y, antes de tocar nada, hace una **copia cifrada** de la
@@ -600,7 +604,9 @@ flowchart TB
 (las plantillas y su hoja «Léeme»), `proceso.py` (la revisión y la importación), `reglas.py` (lo que se comprueba en
 cada columna de cada plantilla), `orden.py` (el orden de las capas), `automaticas.py` (las plantillas que salen solas
 de los formularios), `exportar.py`, `segundo_plano.py` (la cola de tareas), `guardada.py` (la revisión guardada),
-`sobrescribir.py` y `copia.py`. La cola se atiende con `manage.py atiende_tareas`.
+`sobrescribir.py` y `copia.py`. La cola se atiende con `manage.py atiende_tareas`. La de Nagios, en `nucleo/nagios/`:
+`inventario.py` (qué se exporta), `padres.py`, `escapa.py`, `escribe.py` (los .cfg, el LEEME.txt y el .zip),
+`tablas.py` y `vistas.py`.
 
 ## 8. Software, licencias y certificados
 
