@@ -56,6 +56,7 @@ def puertos_de(formulario, campo, equipo):
 
 class MacVistaFormulario(FormularioBase):
     """Una MAC suelta leída en la consola de un switch sin SNMP (las demás llegan por plantilla o por SNMP)."""
+    CREAR_CON = {'puerto': {'maquina': 'switch'}}       # el puerto nuevo, del switch elegido
 
     class Meta:
         model = MacVista
@@ -77,6 +78,8 @@ class EnlaceFormulario(FormularioBase):
         ('Enlace', ['medio']),
         ('Comentarios', ['comentarios']),
     ]
+    # el puerto nuevo, del equipo de ese lado
+    CREAR_CON = {'puerto_a': {'maquina': 'equipo_a'}, 'puerto_b': {'maquina': 'equipo_b'}}
 
     class Meta:
         model = Enlace

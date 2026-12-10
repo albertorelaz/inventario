@@ -12,6 +12,7 @@ class ContactoFormulario(FormularioBase):
         ('Cuenta en el inventario', ['cuenta']),
         ('Grupos, etiquetas y comentarios', ['descripcion', 'grupos', 'etiquetas', 'comentarios']),
     ]
+    CREAR_CON = {'ubicacion': {'sede': 'sede'}}     # la ubicación nueva, en la sede elegida
 
     class Meta:
         model = Contacto

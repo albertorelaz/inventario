@@ -25,6 +25,7 @@ class PerifericoFormulario(FormularioBase):
         ('Compra y garantía', ['proveedor', 'fecha_compra', 'fin_garantia', 'ultima_verificacion', 'fecha_baja']),
         ('Etiquetas y comentarios', ['etiquetas', 'comentarios']),
     ]
+    CREAR_CON = {'ubicacion': {'sede': 'sede'}}     # la ubicación nueva, en la sede elegida
 
     # auxiliar de la ubicación: no se guarda; solo deja en el desplegable las ubicaciones de esa sede
     sede = forms.ModelChoiceField(Sede.objects.all(), required=False, label='Sede',

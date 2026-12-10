@@ -62,6 +62,11 @@ class MaquinaFormulario(FormularioBase):
         ('Administración', ['usuario_admin', 'entrada_gestor', 'perfil_de_acceso', 'excluir_descubrimiento']),
         ('Comentarios', ['comentarios']),
     ]
+    # crear al vuelo (nucleo/crear.py): la IP principal es una de las suyas (se añaden desde su ficha); la ubicación
+    # nueva, en la sede elegida; la categoría nueva, del tipo elegido; el anfitrión nuevo, un servidor físico
+    SIN_CREAR = ('ip_principal',)
+    CREAR_CON = {'ubicacion': {'sede': 'sede'}, 'categoria': {'tipo': 'tipo_categoria'}}
+    CREAR_FIJO = {'host': {'tipo': 'fisica', 'seccion': 'servidor'}}
 
     class Meta:
         model = Maquina
@@ -245,6 +250,8 @@ class ModeloFormulario(FormularioBase):
 
 
 class AccesoFormulario(FormularioBase):
+    CREAR_CON = {'ip': {'maquina': 'maquina'}}         # la IP nueva, de la máquina elegida
+
     class Meta:
         model = Acceso
         fields = ['maquina', 'tipo', 'direccion', 'ip', 'descripcion', 'comentarios']

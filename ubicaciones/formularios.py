@@ -20,6 +20,8 @@ class SedeFormulario(FormularioBase):
 
 
 class UbicacionFormulario(FormularioBase):
+    CREAR_CON = {'padre': {'sede': 'sede'}}         # el «Dentro de» nuevo, en la sede elegida
+
     class Meta:
         model = Ubicacion
         fields = ['sede', 'padre', 'nombre', 'tipo', 'estado', 'en_mapa', 'responsable', 'etiquetas', 'comentarios']

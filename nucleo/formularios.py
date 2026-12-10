@@ -11,8 +11,16 @@ class FormularioBase(forms.ModelForm):
 
     Lleva también los campos personalizados de su tabla (los generales y los de la categoría de la máquina o el tipo
     del periférico), en un bloque propio; sus valores se guardan en campos_extra de la fila.
+
+    Junto a cada desplegable de algo que tiene alta, el botón «+» para crearlo sin salir (crear al vuelo:
+    nucleo/crear.py). SIN_CREAR: los campos que no lo llevan. CREAR_CON: lo que su alta toma de otros campos de este
+    formulario al abrirse ({'ubicacion': {'sede': 'sede'}}: la ubicación nueva, en la sede elegida). CREAR_FIJO: lo que
+    su alta lleva siempre ({'host': {'tipo': 'fisica', 'seccion': 'servidor'}}).
     """
     GRUPOS = None
+    SIN_CREAR = ()
+    CREAR_CON = {}
+    CREAR_FIJO = {}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

@@ -206,6 +206,8 @@ class DarDeAltaFormulario(MaquinaFormulario):
                                              'guardar, con su fabricante.')
 
     GRUPOS = _con_el_modelo_nuevo(MaquinaFormulario.GRUPOS)
+    # el modelo que falta va con «Fabricante nuevo» y «Modelo nuevo»
+    SIN_CREAR = (*MaquinaFormulario.SIN_CREAR, 'modelo')
 
     def __init__(self, *args, usuario=None, **kwargs):
         super().__init__(*args, **kwargs)

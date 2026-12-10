@@ -19,6 +19,8 @@ class PrestamoFormulario(FormularioBase):
     ]
     # lo prestado: (campo, la condición de lo que se presta, cómo se dice que está retirado)
     SE_PRESTA = (('maquina', condicion_maquinas, 'retirada'), ('periferico', condicion_perifericos, 'retirado'))
+    # la máquina nueva, de las categorías de usuario (las que se prestan)
+    CREAR_FIJO = {'maquina': {'seccion': 'usuario'}}
     # «Entregado por» es la cuenta que registra el préstamo: en la web no se ve ni se cambia (el modelo la tiene
     # editable=False y __init__ la quita), pero es una columna de la plantilla «Préstamos» (importar.py), de texto y
     # sin lista desplegable: la plantilla no publica las cuentas

@@ -3,7 +3,7 @@ import ipaddress
 from django import forms, template
 from django.utils.html import format_html
 
-from .. import iconos
+from .. import crear, iconos
 from ..acceso import entra_con_ldap as _entra_con_ldap
 from ..fabricantes import fabricante as _fabricante
 from ..ficha import badge_estado, boton_copiar, es_web, html_mac
@@ -148,6 +148,16 @@ def campo(campo_formulario):
 @register.filter
 def es_casilla(campo_formulario):
     return isinstance(campo_formulario.field.widget, forms.CheckboxInput)
+
+
+@register.simple_tag(takes_context=True)
+def boton_crear(context, campo_formulario):
+    """El botón «+» de crear al vuelo de un campo (nucleo/crear.py) para quien ve la página; dentro de la ventana,
+    ninguno (una cosa cada vez)."""
+    peticion = context.get('request')
+    if context.get('ventana') or peticion is None:
+        return ''
+    return crear.boton(campo_formulario, peticion.user)
 
 
 @register.simple_tag
