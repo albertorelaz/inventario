@@ -503,14 +503,20 @@ class _Lector:
                 web.url_accion, web.url_notas = limpia, self._url('aplicaciones:aplicacion', a['id'])
             es_ip = como_ip(host) is not None
             clave = ('url', host, esquema, puerto, ruta)
+            comando = 'inv-web' if esquema == 'http' else ('inv-web-tls-ip' if es_ip else 'inv-web-tls')
+            if partes.username or partes.password:
+                # la web pide entrar y, sin el usuario (que no sale del inventario), contesta 401: también vale
+                comando += '-usuario'
             if clave not in self.por_clave:
                 con_puerto = '' if puerto == DE_SERIE[esquema] else f' {puerto}'
-                comando = 'inv-web' if esquema == 'http' else ('inv-web-tls-ip' if es_ip else 'inv-web-tls')
                 self.por_clave[clave] = self._pendiente(_Pendiente(
                     host=('web', host), descripcion=f'{esquema.upper()}{con_puerto} {ruta}',
                     plantilla=PLANTILLA_SERVICIO, orden=escapa.orden(comando, host, puerto, ruta), tipo='url',
                     clave_de_orden=(2, esquema, puerto, ruta), grupos={GRUPO_URLS[0]},
                     url_notas=self._url('aplicaciones:aplicacion', a['id'])))
+            elif comando.endswith('-usuario'):
+                # la misma URL en otra aplicación, con usuario: también pide entrar
+                self.por_clave[clave].orden = escapa.orden(comando, host, puerto, ruta)
             self.por_clave[clave].apps.add(a['id'])
             if esquema == 'https':
                 self.https.setdefault(host, set()).add(puerto)

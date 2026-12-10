@@ -455,11 +455,13 @@ class Tablas(SimpleTestCase):
         for orden in de_los_puertos - {'inv-ntp'}:
             self.assertEqual(argumentos[orden], 2, orden)
         self.assertEqual({o: argumentos[o] for o in ('inv-ntp', 'inv-ping', 'inv-vivo-tcp', 'inv-web', 'inv-web-tls',
-                                                      'inv-web-tls-ip', 'inv-certificado', 'inv-certificado-ip',
+                                                      'inv-web-tls-ip', 'inv-web-usuario', 'inv-web-tls-usuario',
+                                                      'inv-web-tls-ip-usuario', 'inv-certificado', 'inv-certificado-ip',
                                                       'inv-snmp-v2c', 'inv-snmp-v3', 'inv-snmp-v3-auth',
                                                       'inv-snmp-v3-priv')},
                          {'inv-ntp': 1, 'inv-ping': 0, 'inv-vivo-tcp': 0, 'inv-web': 3, 'inv-web-tls': 3,
-                          'inv-web-tls-ip': 3, 'inv-certificado': 3, 'inv-certificado-ip': 2, 'inv-snmp-v2c': 2,
+                          'inv-web-tls-ip': 3, 'inv-web-usuario': 3, 'inv-web-tls-usuario': 3,
+                          'inv-web-tls-ip-usuario': 3, 'inv-certificado': 3, 'inv-certificado-ip': 2, 'inv-snmp-v2c': 2,
                           'inv-snmp-v3': 2, 'inv-snmp-v3-auth': 4, 'inv-snmp-v3-priv': 6})
         # solo los plugins de serie (monitoring-plugins)
         de_serie = r'^\$USER1\$/check_(ping|tcp|ssh|ftp|smtp|pop|imap|dns|ldap|ntp_time|http|snmp) '
@@ -873,7 +875,7 @@ class LasWebs(ConLaRedDeEjemplo):
                                                                       args=[self.d['Wiki'].pk]))
         s = servicios(self.x, web.nombre)
         self.assertEqual({d: (v.orden, v.grupos, v.plantilla) for d, v in s.items()},
-                         {'HTTPS /wiki/': ('inv-web-tls!web-ejemplo.example.org!443!/wiki/',
+                         {'HTTPS /wiki/': ('inv-web-tls-usuario!web-ejemplo.example.org!443!/wiki/',
                                            ['inv-app-wiki', 'inv-urls'], 'inv-plantilla-servicio'),
                           'Certificado': ('inv-certificado!web-ejemplo.example.org!$HOSTADDRESS$!443',
                                           ['inv-app-wiki', 'inv-certificados'], 'inv-plantilla-certificado')})
@@ -934,6 +936,21 @@ class LasWebs(ConLaRedDeEjemplo):
         for no in ('fe80', 'x&y', 'x;y'):
             self.assertNotIn(no, cfg)
 
+    def test_la_que_pide_entrar(self):
+        """Una URL con usuario es de una web que pide entrar: sin él (no sale del inventario) contesta 401, que
+        también vale. La misma URL en otra aplicación, antes y sin usuario, igual."""
+        from aplicaciones.models import Aplicacion
+        for nombre, url in (('Panel', 'http://panel.example.org/'),
+                            ('Panel con usuario', 'http://usuario-de-prueba:clave-de-prueba@panel.example.org/'),
+                            ('Consola', 'https://usuario-de-prueba@203.0.113.20/')):
+            Aplicacion.objects.create(nombre=nombre, estado='produccion', url=url)
+        x = inventario.lee()
+        self.assertEqual(ordenes(x, 'inv-web-panel.example.org', 'url'),
+                         {'HTTP /': 'inv-web-usuario!panel.example.org!80!/'})
+        self.assertEqual(ordenes(x, 'inv-web-203.0.113.20', 'url'),
+                         {'HTTPS /': 'inv-web-tls-ip-usuario!203.0.113.20!443!/'})
+        self.assertNotIn('usuario-de-prueba', str(x))
+
     def test_la_misma_url_en_dos_aplicaciones(self):
         from aplicaciones.models import Aplicacion
         Aplicacion.objects.create(nombre='Wiki de pruebas', estado='pruebas',
@@ -943,6 +960,8 @@ class LasWebs(ConLaRedDeEjemplo):
         self.assertEqual(list(s), ['Certificado', 'HTTPS /wiki/'])
         self.assertEqual(s['HTTPS /wiki/'].grupos, ['inv-app-wiki', 'inv-app-wiki-de-pruebas', 'inv-urls'])
         self.assertTrue(s['HTTPS /wiki/'].avisa)
+        # la de Wiki lleva usuario: la web pide entrar, también para la otra
+        self.assertEqual(s['HTTPS /wiki/'].orden, 'inv-web-tls-usuario!web-ejemplo.example.org!443!/wiki/')
         self.assertEqual(equipo(x, 'inv-web-web-ejemplo.example.org').alias,
                          'web-ejemplo.example.org · web de Wiki, Wiki de pruebas')
 
@@ -1310,7 +1329,7 @@ class LaSalida(ConLaRedDeEjemplo):
     def test_nagios_lo_puede_leer(self):
         o = lee_cfg(self.cfg)
         self.assertEqual({tipo: len(lista) for tipo, lista in o.items()},
-                         {'timeperiod': 1, 'contactgroup': 1, 'host': 27, 'service': 33, 'command': 29,
+                         {'timeperiod': 1, 'contactgroup': 1, 'host': 27, 'service': 33, 'command': 32,
                           'hostgroup': 17, 'servicegroup': 9})
         self.assertEqual([c['command_name'] for c in o['command']], [n for n, _ in tablas.COMANDOS])
         raro = de_tipo(o, 'host', 'inv-servidor-ejemplo-n-raro-x-y-z-w')
@@ -1421,6 +1440,8 @@ define host {
                 '     sudo unzip nagios_20261210.zip -d /etc/nagios4/\n',
                 '  $USER201$  la comunidad del perfil «Perfil de ejemplo v2c» (SNMP v2c)\n',
                 '    22 SSH: check_ssh\n',
+                'Si la URL lleva usuario (la web pide entrar), bien\n  también con 401, y crítico con cualquier otra '
+                'respuesta.',
                 '  Avisan de caído y de recuperado, no de inalcanzable (lo que queda detrás de un equipo caído: ver '
                 '«Padres»).\n',
                 '    443 HTTPS: check_http con TLS\n',

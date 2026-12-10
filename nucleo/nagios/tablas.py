@@ -125,6 +125,9 @@ PLANTILLAS = [
 # el contador de tiempo encendido (sysUpTime, en centésimas de segundo): menos de una hora es que se ha reiniciado
 OID_ENCENDIDO = '1.3.6.1.2.1.1.3.0'
 _SNMP = f'-o {OID_ENCENDIDO} -w 360000: -l Encendido'
+# lo que vale en una web que pide entrar (su URL lleva usuario, que no sale del inventario): 2xx, 3xx y 401; con -e,
+# cualquier otra respuesta es crítico
+_PIDE_ENTRAR = '-e 200,201,202,203,204,205,206,300,301,302,303,304,307,308,401'
 
 # las órdenes de comprobación (01-comandos.cfg), en este orden: (nombre, línea). Las claves de SNMP llegan en los
 # argumentos como macros $USERn$ (las del resource.cfg de Nagios), entre comillas simples. Los certificados, con
@@ -153,6 +156,9 @@ COMANDOS = [
     ('inv-web', "$USER1$/check_http -H $ARG1$ -p $ARG2$ -u '$ARG3$'"),
     ('inv-web-tls', "$USER1$/check_http -H $ARG1$ -p $ARG2$ -u '$ARG3$' -S --sni"),
     ('inv-web-tls-ip', "$USER1$/check_http -H $ARG1$ -p $ARG2$ -u '$ARG3$' -S"),
+    ('inv-web-usuario', f"$USER1$/check_http -H $ARG1$ -p $ARG2$ -u '$ARG3$' {_PIDE_ENTRAR}"),
+    ('inv-web-tls-usuario', f"$USER1$/check_http -H $ARG1$ -p $ARG2$ -u '$ARG3$' -S --sni {_PIDE_ENTRAR}"),
+    ('inv-web-tls-ip-usuario', f"$USER1$/check_http -H $ARG1$ -p $ARG2$ -u '$ARG3$' -S {_PIDE_ENTRAR}"),
     ('inv-certificado', '$USER1$/check_tcp -H $ARG2$ -p $ARG3$ -S --sni=$ARG1$ '
                         '-D $_SERVICECERT_AVISO$,$_SERVICECERT_CRITICO$'),
     ('inv-certificado-ip', '$USER1$/check_tcp -H $ARG1$ -p $ARG2$ -S -D $_SERVICECERT_AVISO$,$_SERVICECERT_CRITICO$'),

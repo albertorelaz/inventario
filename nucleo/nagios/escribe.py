@@ -233,8 +233,9 @@ def _como_se_vigila():
         '  Avisan de caído y de recuperado, no de inalcanzable (lo que queda detrás de un equipo caído: ver «Padres»).',
         '- Los PCs, portátiles, tablets, móviles y teléfonos IP: cada 15 minutos y sin avisos.',
         '- Las webs: bien con 2xx y 3xx, aviso con 4xx y crítico con 5xx o si no contesta. De cada URL solo se usa lo',
-        '  que va antes de «?», nunca el usuario y la contraseña. Las de aplicaciones que no están en producción, sin',
-        '  avisos.',
+        '  que va antes de «?», nunca el usuario y la contraseña. Si la URL lleva usuario (la web pide entrar), bien',
+        '  también con 401, y crítico con cualquier otra respuesta. Las de aplicaciones que no están en producción,',
+        '  sin avisos.',
         f'- Los certificados: aviso a {aviso} días de caducar y crítico a {critico} ({aviso_auto} y {critico_auto} si '
         'se renuevan solos), cada 12 horas, con',
         '  check_tcp (solo la conexión TLS: vale en cualquier puerto). En cada máquina donde está instalado o, si no',
