@@ -44,7 +44,7 @@ done
 imagen() { sed -n "s/^FROM \(\S*\) AS $1\$/\1/p" "$HERRAMIENTAS"; }
 POSTGRES=$(imagen postgres)
 PYTHON=$(imagen python)
-# la versión de PostgreSQL (postgres:19@sha256:… → 19): la del pg_dump de las pruebas
+# la versión de PostgreSQL (postgres:19-alpine3.25@sha256:… → 19): la del pg_dump de las pruebas
 VERSION_PG=$(sed -nE 's/^postgres:([0-9]+)[@:.-].*/\1/p' <<<"$POSTGRES")
 if [ -z "$POSTGRES" ] || [ -z "$PYTHON" ] || [ -z "$VERSION_PG" ]; then
   echo "No encuentro en $HERRAMIENTAS las imágenes de PostgreSQL (postgres:<versión>) y de Python" >&2
@@ -172,7 +172,7 @@ imagenes() {
   local fallos=0
   echo "== imagenes: aplicación, proxy y base de datos"
   # con la red del PC, como Trivy: así llegan al proxy del PC aunque esté en localhost. PARCHES: el día, como en
-  # GitHub (la capa de los parches de Debian se rehace cada día)
+  # GitHub (la capa de los parches de Alpine se rehace cada día)
   construye inventario:pipeline "$REPO" --build-arg PARCHES="$(date -u +%F)" || fallos=$((fallos + 1))
   construye inventario-proxy:pipeline "$REPO/docker/proxy" || fallos=$((fallos + 1))
   construye inventario-db:pipeline "$REPO/docker/db" --build-arg PARCHES="$(date -u +%F)" || fallos=$((fallos + 1))

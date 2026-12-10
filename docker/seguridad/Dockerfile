@@ -24,5 +24,6 @@ FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3
 # aiodns <4, que pide pycares <5, con ruedas hasta 3.14). Cuando las tengan, vuelven al de arriba, regenerando sus
 # requirements*.txt con él
 FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS python-guarddog-checkov
-# la base de datos de usar y tirar de las pruebas y del examen dinámico (la misma versión que la de compose.yaml)
-FROM postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e AS postgres
+# la base de datos de usar y tirar de las pruebas y del examen dinámico: la versión de compose.yaml, la misma de la que
+# parte la imagen de la base (docker/db, sobre Alpine)
+FROM postgres:19-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54 AS postgres

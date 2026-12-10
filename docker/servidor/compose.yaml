@@ -6,9 +6,9 @@
 #                   cambia_postgres.sh deja como estaba para volver atrás). Publicado solo en 127.0.0.1:5433
 #                   (PUERTO_BD; para el descubrimiento, que usa la red del servidor). Una segunda instalación en el
 #                   mismo servidor usa otro, como los demás puertos y COMPOSE_PROJECT_NAME (env.ejemplo). Su imagen,
-#                   la de INVENTARIO_BD_IMAGEN: la del pipeline (docker/db: la oficial con los parches de Debian,
-#                   revisada con Trivy), con su id (imagenes.sha256); si no se dice, la oficial, postgres:19. Apunta
-#                   cada conexión y desconexión en su registro.
+#                   la de INVENTARIO_BD_IMAGEN: la del pipeline (docker/db: la oficial sobre Alpine, con sus
+#                   parches, revisada con Trivy), con su id (imagenes.sha256); si no se dice, la oficial, postgres:19.
+#                   Apunta cada conexión y desconexión en su registro.
 #   web             la aplicación (gunicorn). Se publica por el proxy; su puerto 8000 no se publica, pero también lo
 #                   alcanzan el propio servidor y los otros contenedores: la aplicación solo se fía de la IP y del
 #                   HTTPS que dice el proxy (nucleo/proxy.py). Antes de sobrescribir el inventario con un Excel, hace

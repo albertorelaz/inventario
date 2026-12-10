@@ -79,7 +79,7 @@ jobs:
     timeout-minutes: 60
     services:
       postgres:
-        image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+        image: postgres:19-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54
         env:
           POSTGRES_DB: inventario
           POSTGRES_USER: inventario
@@ -257,7 +257,7 @@ jobs:
       - name: Nombre y versión de las imágenes
         id: nombre
         run: |
-          # la capa de los parches de Debian se rehace cada día aunque esté en la caché (ARG PARCHES)
+          # la capa de los parches de Alpine se rehace cada día aunque esté en la caché (ARG PARCHES)
           parches=$(date -u +%F)
           # la versión, el commit; a mano (Run workflow), con el día y el número de la ejecución detrás, y al relanzarla
           # (Re-run), con el intento: el mismo commit reconstruido otro día o con otros parches no pisa en ghcr.io la
@@ -635,7 +635,7 @@ jobs:
 
   # el día 1 de cada mes: los fallos publicados desde entonces en lo que llevan las imágenes que descarga el servidor
   # (latest), sin construir nada. Las librerías de Python ya las vigila Dependabot (sus alertas llegan al momento, sin
-  # minutos de Actions); esto mira además el sistema de cada imagen (Debian y Alpine). Los exámenes del código no se
+  # minutos de Actions); esto mira además el sistema de cada imagen (Alpine, en las tres). Los exámenes del código no se
   # repiten: el código no ha cambiado
   imagenes-publicadas:
     name: Exámenes de las imágenes publicadas

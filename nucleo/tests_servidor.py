@@ -440,11 +440,11 @@ class Imagen(SimpleTestCase):
             self.assertIn(paquete, paquetes)
         self.assertNotIn('pgdg', dockerfile)
         self.assertNotIn('pgdg', (RAIZ / '.dockerignore').read_text(encoding='utf-8'))
-        # la base de la versión de la imagen de la base y la de las pruebas
+        # la base de la versión de la imagen de la base y la de las pruebas, sobre Alpine como la web
         for fichero in (DOCKER / 'db' / 'Dockerfile', DOCKER / 'seguridad' / 'Dockerfile'):
             with self.subTest(fichero.parent.name):
                 self.assertRegex(fichero.read_text(encoding='utf-8'),
-                                 rf'(?m)^FROM postgres:{version}@sha256:[0-9a-f]{{64}}( AS postgres)?$')
+                                 rf'(?m)^FROM postgres:{version}-alpine[\d.]+@sha256:[0-9a-f]{{64}}( AS postgres)?$')
         # la carpeta de las copias es del usuario de la imagen
         uid = re.search(r'adduser -S -D -H -u (\d+) ', final).group(1)
         for script in (SERVIDOR / 'actualizar.sh', DOCKER / 'local' / 'arrancar.sh'):
@@ -623,7 +623,7 @@ class Scripts(SimpleTestCase):
         herramientas = (DOCKER / 'seguridad' / 'Dockerfile').read_text(encoding='utf-8')
         postgres = re.search(r'(?m)^FROM (postgres:\S+) AS postgres$', herramientas).group(1)
         self.assertIn(f'        image: {postgres}\n', yml)
-        version = re.match(r'postgres:(\d+)@sha256:', postgres).group(1)
+        version = re.match(r'postgres:(\d+)-alpine[\d.]+@sha256:', postgres).group(1)
         self.assertIn(f'--no-install-recommends postgresql-client-{version}\n', yml)
         self.assertIn(f'echo /usr/lib/postgresql/{version}/bin >> "$GITHUB_PATH"', yml)
         variables = re.findall(r'(?m)^ +((?:INVENTARIO|POSTGRES)_\w+): (.+)$', yml)
@@ -2155,14 +2155,15 @@ class Pipeline(SimpleTestCase):
 
     def test_la_base_es_la_del_pipeline(self):
         """La imagen de la base la construye (docker/db), la examina y la publica el pipeline, como las otras dos: va a
-        imagenes.sha256 con su huella del registro y su id. Las pruebas pasan con la postgres:19 de la que parte."""
+        imagenes.sha256 con su huella del registro y su id. Las pruebas pasan con la postgres:19 (de Alpine) de la que
+        parte."""
         trabajos = self.trabajos()
         self.assertNotIn('outputs:', trabajos['sonar-check'])
         self.assertIn('          context: docker/db\n', trabajos['seguridad'])
         self.assertIn('examenes.sh trivy-imagen db "$IMAGEN"', trabajos['seguridad'])
         self.assertIn('for par in "IMAGEN $APP app" "PROXY_IMAGEN $PROXY proxy" "BD_IMAGEN $DB db"; do',
                       bloque_run(self.yml, self.PASO))
-        base = re.search(r'(?m)^FROM (postgres:19@sha256:[0-9a-f]{64})$',
+        base = re.search(r'(?m)^FROM (postgres:19-alpine[\d.]+@sha256:[0-9a-f]{64})$',
                          (DOCKER / 'db' / 'Dockerfile').read_text(encoding='utf-8')).group(1)
         self.assertIn(f'        image: {base}\n', trabajos['sonar-check'])
         self.assertIn('image: ${INVENTARIO_BD_IMAGEN:-postgres:19}', COMPOSE.read_text(encoding='utf-8'))
