@@ -40,6 +40,12 @@ La instalación crea dos grupos (y los pone al día en cada actualización, con 
 | Campos personalizados y Ajustes | — | — | Sí |
 | Cuentas de usuario | — | — | Sí |
 
+El botón **+** de los formularios, para crear lo que falta sin salir de ellos
+([Máquinas](maquinas.md#crear-lo-que-falta-sin-salir-del-formulario)), solo sale a quien puede añadir eso: con «Uso
+diario», el de lo que ese grupo puede añadir (una persona, una máquina, un modelo...), pero no el de una sede, una
+ubicación o los catálogos. Y aunque alguien llegara a la ventana sin el botón, al guardar se vuelve a comprobar el
+permiso.
+
 «Liberar sus licencias» de una persona que se va (en su ficha) lo puede quien puede cambiar las asignaciones de
 licencias y ver personas: «Uso diario» y los superusuarios.
 

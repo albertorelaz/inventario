@@ -27,7 +27,8 @@ MACs y dominios de mentira.
 - [Categorías y menú](categorias-y-menu.md). Cada organización define sus categorías de máquina (Portátil,
   Hipervisor, Switch...) y el menú sale de ellas.
 - [Máquinas](maquinas.md). Sus cuatro estados, las retiradas (fuera de la lista y de los desplegables de lo nuevo),
-  la fecha de baja y cuándo se vio cada una por última vez.
+  la fecha de baja, cuándo se vio cada una por última vez y cómo crear lo que falta en un desplegable (una persona,
+  una ubicación) sin salir del formulario.
 - [Importar y exportar](importar-y-exportar.md). Plantillas en Excel o CSV, la revisión de cada fila antes de
   guardar, lo exportado, que se puede volver a importar, y el Excel entero en una instalación con datos: fusionar o
   sobrescribir (con su copia cifrada).

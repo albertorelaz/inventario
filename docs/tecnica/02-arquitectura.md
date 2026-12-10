@@ -217,7 +217,8 @@ flowchart LR
 Lo común (los permisos, la paginación, la exportación, los campos personalizados, el historial, las notas) está una
 sola vez en `nucleo/` y vale para todos. Lo propio de cada área (la ocupación de un segmento, el mapa de la red, la
 revisión de un equipo descubierto) son páginas suyas. Las partes que cambian sin recargar (los filtros, las pestañas,
-una lista dentro de una ficha) las pide htmx al servidor, que devuelve solo ese trozo de HTML.
+una lista dentro de una ficha, la ventana para crear al vuelo desde un formulario) las pide htmx al servidor, que
+devuelve solo ese trozo de HTML.
 
 ### Los módulos
 
@@ -269,9 +270,9 @@ pruebas. El detalle de cada uno, en [Qué hace cada pieza](05-piezas.md).
 
 | Librería | Versión | Para qué |
 |---|---|---|
-| [Tabler](https://tabler.io) | 1.8.1 | El aspecto: estilos y componentes (menús, tarjetas, pestañas, tablas) |
+| [Tabler](https://tabler.io) | 1.8.1 | El aspecto: estilos y componentes (menús, tarjetas, pestañas, tablas, ventanas) |
 | Tabler Icons | 3.55.0 | Los iconos, como fuente: el navegador solo baja los trozos que usa la página |
-| [htmx](https://htmx.org) | 2.0.11 | Cambiar una parte de la página sin recargarla (filtros, pestañas, listas dentro de una ficha) |
+| [htmx](https://htmx.org) | 2.0.11 | Cambiar una parte de la página sin recargarla (filtros, pestañas, listas dentro de una ficha, la ventana de crear al vuelo) |
 | [Cytoscape.js](https://js.cytoscape.org) | 3.35.0 | Dibujar el mapa de la red |
 
 Se descargan **al construir la imagen**, con su versión exacta, y la construcción falla si la huella (SHA-256) de
