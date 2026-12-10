@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from django.db.models import Exists, OuterRef, Prefetch
 from django.urls import reverse
 
-from aplicaciones.models import NOMBRE_DE_MAQUINA, Aplicacion, Despliegue, EstadoAplicacion, nombre_de_la_url
+from aplicaciones.models import NOMBRE_DE_MAQUINA, Aplicacion, Despliegue, EstadoAplicacion
 from certificados.models import Certificado, como_ip, nombre_para_comparar
 from conexiones.conectada import donde_se_ven
 from conexiones.equipos import categoria_de_red
@@ -146,15 +146,35 @@ def _sin_repetir(bases, usados):
     return nombres
 
 
+def _en_ascii(nombre):
+    """Un nombre de máquina con tildes o eñes («compañía.example.org») como lo buscan el DNS y los plugins: en
+    punycode («xn--compaa-7va5a.example.org»). Tal cual si ya es ASCII; '' si no se puede pasar."""
+    if nombre.isascii():
+        return nombre
+    try:
+        return nombre.encode('idna').decode('ascii')
+    except UnicodeError:
+        return ''
+
+
 def _host(nombre):
-    """El nombre de una máquina de una URL o de un certificado, para comparar (o la IP, escrita como la escribe
-    Python), o '' si no es ni lo uno ni lo otro. Una IPv6 con zona («fe80::1%eth0»), tampoco: solo vale en la máquina
-    que la usa, y la zona puede llevar de todo."""
+    """El nombre de una máquina de una URL o de un certificado, para comparar y para las órdenes (en minúsculas y en
+    ASCII: _en_ascii), o la IP, escrita como la escribe Python; '' si no es ni lo uno ni lo otro. Una IPv6 con zona
+    («fe80::1%eth0»), tampoco: solo vale en la máquina que la usa, y la zona puede llevar de todo."""
     nombre = nombre_para_comparar(nombre)
     ip = como_ip(nombre)
     if ip is not None:
         return '' if getattr(ip, 'scope_id', None) else str(ip)
+    nombre = _en_ascii(nombre)
     return nombre if NOMBRE_DE_MAQUINA.fullmatch(nombre) else ''
+
+
+def _para_comparar(nombre):
+    """Un nombre de un certificado como _host, con el «*.» delante si es un comodín: '' si no vale."""
+    if nombre.startswith('*.'):
+        resto = _host(nombre[2:])
+        return f'*.{resto}' if resto and como_ip(resto) is None else ''
+    return _host(nombre)
 
 
 def _sin_nombre(c, donde):
@@ -240,7 +260,7 @@ class _Lector:
         """El nombre completo de una máquina (con algún punto): el DNS de su IP principal o su propio nombre. '' si no
         tiene ninguno que valga."""
         for candidato in (m.ip_principal.nombre_dns if m.ip_principal_id else '', m.nombre):
-            nombre = nombre_para_comparar(candidato)
+            nombre = _en_ascii(nombre_para_comparar(candidato))
             if '.' in nombre and NOMBRE_DE_MAQUINA.fullmatch(nombre) and como_ip(nombre) is None:
                 return nombre
         return ''
@@ -376,6 +396,8 @@ class _Lector:
                         .order_by('pk'))
         self.certificados = []
         self.instalado_en = {}
+        # cada certificado con sus nombres como los de las URL y las máquinas (_para_comparar), para cubre() y nombres()
+        self.en_ascii = {}
         self.por_nombre = defaultdict(list)
         for c in certificados:
             if c.tipo != 'servidor':
@@ -383,19 +405,20 @@ class _Lector:
                 continue
             self.certificados.append(c)
             self.instalado_en[c.pk] = {m.pk for m in c.maquinas.all()}
-            for n in c.nombres():
-                ip = como_ip(n)
-                self.por_nombre[str(ip) if ip is not None else n.removeprefix('*.')].append(c)
+            self.en_ascii[c.pk] = Certificado(otros_nombres=[n for n in map(_para_comparar, c.nombres()) if n])
+            for n in self.en_ascii[c.pk].nombres():
+                self.por_nombre[n.removeprefix('*.')].append(c)
 
     def el_que_cubre(self, nombre):
         """El certificado de servidor no retirado que cubre ese nombre y caduca más tarde, o None."""
-        nombre = nombre_para_comparar(nombre)
-        ip = como_ip(nombre)
-        if ip is not None:
-            candidatos = self.por_nombre.get(str(ip), [])
-        else:
-            candidatos = self.por_nombre.get(nombre, []) + self.por_nombre.get(nombre.partition('.')[2], [])
-        return max((c for c in candidatos if c.cubre(nombre)), key=lambda c: (c.caducidad, c.pk), default=None)
+        nombre = _host(nombre)
+        if not nombre:
+            return None
+        candidatos = self.por_nombre.get(nombre, [])
+        if como_ip(nombre) is None:
+            candidatos = candidatos + self.por_nombre.get(nombre.partition('.')[2], [])
+        return max((c for c in candidatos if self.en_ascii[c.pk].cubre(nombre)), key=lambda c: (c.caducidad, c.pk),
+                   default=None)
 
     # ------------------------------------------------------------------ las webs
     def _web(self, host, puerto):
@@ -419,7 +442,10 @@ class _Lector:
             if not texto:
                 continue
             if '://' not in texto:
-                nombre = nombre_de_la_url(texto)
+                try:
+                    nombre = urlsplit(f'//{texto}').hostname
+                except ValueError:
+                    nombre = ''
                 texto = f'{"https" if nombre and self.el_que_cubre(nombre) else "http"}://{texto}'
             try:
                 partes = urlsplit(texto)
@@ -457,7 +483,7 @@ class _Lector:
                     url_notas=self._url('aplicaciones:aplicacion', a['id'])))
             self.por_clave[clave].apps.add(a['id'])
             if esquema == 'https':
-                self.https.add(host)
+                self.https.setdefault(host, set()).add(puerto)
                 clave = ('certificado', host, host, puerto)
                 if clave not in self.por_clave:
                     self.por_clave[clave] = self._pendiente(self._de_certificado(
@@ -492,15 +518,18 @@ class _Lector:
     def _certificados(self):
         # primero el que caduca más tarde: el que está en uso si un nombre tiene más de uno sin retirar
         for c in sorted(self.certificados, key=lambda c: (c.caducidad, c.pk), reverse=True):
-            if any(c.cubre(host) for host in self.https):
-                continue
-            # el primero que no es un comodín (_host: sin los que no valen)
-            nombre_sni = next((h for h in map(_host, c.nombres()) if h), '')
+            nombre_sni = next((n for n in self.en_ascii[c.pk].nombres() if not n.startswith('*.')), '')
             instalado = sorted((pk for pk in self.instalado_en[c.pk] if pk in self.exportada),
                                key=lambda pk: self.nombre_de[pk])
             if instalado:
+                # en cada máquina donde está, aunque cubra la URL de una aplicación (_en_maquina no lo repite)
                 for pk in instalado:
                     self._en_maquina(c, self.exportada[pk], nombre_sni)
+            elif any(self.en_ascii[c.pk].cubre(host) for host in self.https):
+                continue            # ya lo mira la URL que lo usa
+            elif nombre_sni and self._padre_de_web(nombre_sni) is not None:
+                # su nombre es el de una máquina: en ella, en el puerto con TLS que tenga
+                self._en_maquina(c, self.exportada[self._padre_de_web(nombre_sni)], nombre_sni, instalado=False)
             elif nombre_sni:
                 host = nombre_sni
                 clave = ('certificado', host, host, 443)
@@ -514,10 +543,13 @@ class _Lector:
             else:
                 self.fuera['certificados'].append(_sin_nombre(c, 'ningún equipo ni web donde mirarlo'))
 
-    def _en_maquina(self, c, m, nombre):
+    def _en_maquina(self, c, m, nombre, instalado=True):
+        """El servicio que mira ese certificado en esa máquina con ese nombre (si no lo hay, con el de la máquina, si
+        lo cubre): en el 443 o, si no lo tiene, en el primero de sus puertos con TLS. Nada si ya lo mira ahí una URL
+        de producción que sirve esa máquina. instalado: si está instalado en ella (si no, lleva su nombre)."""
         if not nombre:
             fqdn = self._fqdn(m)
-            if not fqdn or not c.cubre(fqdn):
+            if not fqdn or not self.en_ascii[c.pk].cubre(fqdn):
                 self.fuera['certificados'].append(_sin_nombre(c, f'un nombre que comprobar en {m.nombre}'))
                 return
             nombre = fqdn
@@ -527,13 +559,26 @@ class _Lector:
         else:
             puerto = min(abiertos & PUERTOS_CON_TLS, default=None)
             if puerto is None:
+                como = 'instalado en' if instalado else 'es el nombre de'
                 self.fuera['certificados'].append(
-                    f'{c.nombre_comun}: instalado en {m.nombre}, pero no se le ve ningún puerto con TLS')
+                    f'{c.nombre_comun}: {como} {m.nombre}, pero no se le ve ningún puerto con TLS')
                 return
+        if self._lo_mira_una_url(c, m.pk, puerto):
+            return
         clave = ('certificado', m.pk, nombre, puerto)
         if clave not in self.por_clave:
             self.por_clave[clave] = self._pendiente(self._de_certificado(m.pk, nombre, puerto, c,
                                                                          ip_principal=str(m.ip_principal)))
+
+    def _lo_mira_una_url(self, c, pk, puerto):
+        """¿Ya mira ese certificado en ese puerto de esa máquina la URL https de una aplicación en producción (que
+        avisa) servida por ella?"""
+        for host, puertos in self.https.items():
+            if puerto in puertos and self.webs[host].padre == pk and self.en_ascii[c.pk].cubre(host):
+                apps = self.por_clave['certificado', host, host, puerto].apps
+                if any(self.apps[a]['estado'] == 'produccion' for a in apps):
+                    return True
+        return False
 
     # ------------------------------------------------------------------ SNMP
     def _snmp(self):
@@ -641,10 +686,11 @@ class _Lector:
         for m in self.exportadas:
             self.por_ip[str(m.ip_principal)].append(m.pk)
             for nombre in (m.ip_principal.nombre_dns, m.nombre):
-                nombre = nombre_para_comparar(nombre)
+                nombre = _en_ascii(nombre_para_comparar(nombre))
                 if nombre:
                     self.por_nombre_de_maquina[nombre].add(m.pk)
-        self.por_clave, self.https = {}, set()
+        # las URL https: {nombre o IP: sus puertos}
+        self.por_clave, self.https = {}, {}
         self._snmp()
         self._puertos()
         self._urls()

@@ -43,7 +43,7 @@ apuntada (ver [Quién puede](#quién-puede)).
 | Una IP principal dinámica (DHCP) | El equipo va con el nombre DNS de la IP o el de la máquina, si es un nombre completo (`pc-ejemplo-01.example.org`) | Sin nombre, con la IP, que puede cambiar: el LEEME.txt lo dice en «Revisa» |
 | La URL de cada aplicación que no está retirada | Una web `inv-web-<nombre>` por cada nombre de las URL (en el grupo inv-webs) y un servicio por URL | Que conteste: bien con 2xx y 3xx, aviso con 4xx y crítico con 5xx o si no contesta. Si es https, también cuándo caduca su certificado. Las de aplicaciones que no están en producción, sin avisos |
 | Los puertos abiertos que ha visto el escáner (Nuevo o Confirmado) y los puertos de los despliegues | Un servicio por puerto: «SSH 22», «NTP 123/udp», o «SSH 22 en 198.51.100.11» si no es la IP principal | Con el plugin de su protocolo (la tabla de abajo) o que acepte conexiones. Los que solo son de aplicaciones que no están en producción, sin avisos |
-| Los certificados de servidor que no están retirados | Un servicio «Certificado» | Cuándo caduca: aviso a 30 días y crítico a 15 (20 y 10 si se renueva solo), cada 12 horas. En la máquina donde está instalado (en el 443 o en el primer puerto con TLS que tiene abierto) o, si no está en ninguna, en una web con su nombre |
+| Los certificados de servidor que no están retirados | Un servicio «Certificado» | Cuándo caduca: aviso a 30 días y crítico a 15 (20 y 10 si se renueva solo), cada 12 horas, con `check_tcp` (solo la conexión TLS: vale en cualquier puerto). En cada máquina donde está instalado, aunque también lo mire la URL de una aplicación (en el 443 o en el primer puerto con TLS que tiene abierto) o, si no está en ninguna, en la máquina que lleva su nombre o en una web con su nombre |
 | El perfil de acceso SNMP de una máquina (v2c o v3) | Un servicio «SNMP» | Que responda, cada 10 minutos, y aviso si el equipo se ha reiniciado en la última hora |
 
 Los avisos van al grupo de contactos inv-avisos. De cada URL solo se usa lo que va antes de «?»: el usuario y la
@@ -120,11 +120,11 @@ Y además:
 - Las máquinas sin IP principal: las que tienen IPs, pero ninguna principal, salen con su nombre en el LEEME.txt
   (ponle una en su ficha); de las que no tienen ninguna IP, solo cuántas son.
 - Las aplicaciones retiradas y, de cada URL, el usuario, la contraseña y lo que va detrás de «?» o de «#». Las URL
-  que no son http ni https (`ftp://...`), tampoco.
+  que no son http ni https (`ftp://...`) y las de una IPv6 con zona (`https://[fe80::1%eth0]/`), tampoco.
 - Los periféricos.
 - Los puertos cerrados y los UDP que no son DNS ni NTP (SNMP tiene su propio servicio).
-- Los certificados retirados, los de cliente, los de firma y los demás que no sirve ningún equipo, y los comodines sin
-  un nombre que comprobar.
+- Los certificados retirados, los de cliente, los de firma y los demás que no sirve ningún equipo; los comodines sin
+  un nombre que comprobar, y los que no llevan ningún nombre de máquina ni IP que valga.
 - Las claves: SNMP usa macros que pones tú ([abajo](#las-claves-de-snmp)).
 - Los contactos: los avisos van al grupo inv-avisos y tú pones en él a quien tenga que recibirlos.
 
@@ -216,12 +216,14 @@ Cada exportación sustituye la carpeta entera: no cambies sus ficheros a mano (l
 
 ## check_http y check_curl
 
-Las órdenes usan `check_http`, que está en todas las instalaciones de los monitoring-plugins. `check_curl` es el que
-lo sustituye y admite las mismas opciones. Para usarlo (y otra vez tras cada actualización):
+Las webs y los puertos HTTP y HTTPS usan `check_http`, que está en todas las instalaciones de los monitoring-plugins.
+`check_curl` es el que lo sustituye y admite las mismas opciones. Para usarlo (y otra vez tras cada actualización):
 
 ```
 sudo sed -i 's|/check_http |/check_curl |' /etc/nagios4/inventario/01-comandos.cfg
 ```
+
+Los certificados van con `check_tcp`: el cambio no les afecta.
 
 `check_icmp` hace lo mismo que `check_ping`, más rápido; su opción es `-n` en vez de `-p`.
 

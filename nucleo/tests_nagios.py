@@ -454,6 +454,15 @@ class Tablas(SimpleTestCase):
                 if directiva == 'check_command':
                     self.assertIn(valor, comandos)
 
+    def test_los_certificados_con_check_tcp(self):
+        """Los certificados, con check_tcp (solo la conexión TLS: vale en cualquier puerto). El sed del LEEME.txt que
+        cambia check_http por check_curl no los toca."""
+        comandos = dict(tablas.COMANDOS)
+        for nombre in ('inv-certificado', 'inv-certificado-ip'):
+            self.assertRegex(comandos[nombre],
+                             r'^\$USER1\$/check_tcp .* -S .*-D \$_SERVICECERT_AVISO\$,\$_SERVICECERT_CRITICO\$$')
+        self.assertEqual([n for n, linea in comandos.items() if 'check_http' in linea and ' -C ' in linea], [])
+
     def test_las_claves_de_snmp(self):
         from descubrimiento.models import AUTENTICACIONES, CIFRADOS
         self.assertEqual(set(tablas.AUTENTICACION), {v for v, _ in AUTENTICACIONES if v})
@@ -918,6 +927,64 @@ class LosCertificados(ConLaRedDeEjemplo):
         self.assertEqual(c['inv-servidor-ejemplo', 'Certificado 198.51.100.11'].orden,
                          'inv-certificado-ip!198.51.100.11!443')
 
+    def test_el_de_una_url_y_el_de_sus_maquinas(self):
+        """El que cubre la URL de una aplicación se sigue mirando en las máquinas donde está instalado (la URL puede
+        ser de pruebas, sin avisos). Solo no se repite en la máquina que sirve una URL de producción que ya lo mira en
+        el mismo puerto."""
+        from aplicaciones.models import Aplicacion
+        lan = ('inv-servidor-ejemplo', 'Certificado servidor-ejemplo.lan.example.org')
+        Aplicacion.objects.create(nombre='Pruebas lan', estado='pruebas', url='https://pruebas.lan.example.org/')
+        c = self.certificados(inventario.lee())
+        self.assertTrue(c[lan].avisa)
+        self.assertFalse(c['inv-web-pruebas.lan.example.org', 'Certificado'].avisa)
+        Aplicacion.objects.create(nombre='Panel lan', estado='produccion',
+                                  url='https://servidor-ejemplo.lan.example.org/panel/')
+        c = self.certificados(inventario.lee())
+        self.assertNotIn(lan, c)
+        self.assertTrue(c['inv-web-servidor-ejemplo.lan.example.org', 'Certificado'].avisa)
+        # el otro que tiene instalado, con otro nombre, sigue
+        self.assertIn(('inv-servidor-ejemplo', 'Certificado intranet.example.org'), c)
+
+    def test_el_que_lleva_el_nombre_de_una_maquina(self):
+        """Uno que no está instalado en ninguna, con el nombre de una máquina que se exporta: en ella, en su puerto
+        con TLS (y no en una web en el 443, que no tiene)."""
+        from maquinas.models import CategoriaMaquina, Maquina
+        from red.models import DireccionIP, PuertoAbierto
+        m = Maquina.objects.create(nombre='correo-ejemplo', categoria=CategoriaMaquina.objects.get(nombre='Servidor'))
+        m.ip_principal = DireccionIP.objects.create(direccion=inet('192.0.2.25/24'), maquina=m,
+                                                    nombre_dns='correo.example.org')
+        m.save()
+        for puerto in (25, 993):
+            PuertoAbierto.objects.create(ip=m.ip_principal, puerto=puerto, estado='confirmado')
+        x = inventario.lee()
+        self.assertEqual(self.certificados(x)['inv-correo-ejemplo', 'Certificado correo.example.org 993'].orden,
+                         'inv-certificado!correo.example.org!$HOSTADDRESS$!993')
+        self.assertNotIn('inv-web-correo.example.org', {e.nombre for e in x.equipos})
+        # sin ningún puerto con TLS: en «Lo que no va»
+        PuertoAbierto.objects.filter(ip=m.ip_principal, puerto=993).delete()
+        self.assertIn('correo.example.org: es el nombre de correo-ejemplo, pero no se le ve ningún puerto con TLS',
+                      inventario.lee().fuera['certificados'])
+
+    def test_un_nombre_con_tildes(self):
+        """Los nombres con tildes o eñes van en punycode, como los buscan el DNS y los plugins: la URL, el
+        certificado que la cubre y uno que solo tiene un nombre así (que no es un comodín)."""
+        from aplicaciones.models import Aplicacion
+        from certificados.models import Certificado
+        caduca = date.today() + timedelta(days=100)
+        compania = Certificado.objects.create(nombre_comun='Compañía.example.org', caducidad=caduca)
+        Certificado.objects.create(nombre_comun='ñandú.example.org', caducidad=caduca)
+        Aplicacion.objects.create(nombre='Compañía', estado='produccion', url='https://compañía.example.org/intranet/')
+        x = inventario.lee(raiz='http://testserver')
+        web = {e.direccion: e for e in x.equipos}
+        s = servicios(x, web['xn--compaa-7va5a.example.org'].nombre)
+        self.assertEqual(s['HTTPS /intranet/'].orden, 'inv-web-tls!xn--compaa-7va5a.example.org!443!/intranet/')
+        self.assertEqual(s['Certificado'].url_notas,
+                         'http://testserver' + reverse('certificados:certificado', args=[compania.pk]))
+        self.assertEqual(ordenes(x, web['xn--and-6ma2c.example.org'].nombre),
+                         {'Certificado': 'inv-certificado!xn--and-6ma2c.example.org!$HOSTADDRESS$!443'})
+        self.assertNotIn('Compañía: no se entiende la URL', x.fuera['urls'])
+        self.assertEqual(x.fuera['certificados'], ['*.example.com: comodín sin ningún equipo ni web donde mirarlo'])
+
     def test_el_que_se_renueva_solo_y_el_que_lo_sustituye(self):
         from certificados.models import Certificado
         nuevo = Certificado.objects.create(nombre_comun='correo.example.org', renovacion='automatica',
@@ -1280,7 +1347,8 @@ define host {
                 'La misma IP en más de un equipo (1): en VRF distintas.\n'
                 '  - 192.0.2.10: gestion-ejemplo, servidor-ejemplo\n',
                 'La última lectura SNMP del inventario falló (1):\n  - sw-cpd-3\n',
-                '     unzip nagios_20261210.zip -d /tmp/nagios-nuevo\n'):
+                '     unzip nagios_20261210.zip -d /tmp/nagios-nuevo\n',
+                '- Los certificados van con check_tcp: el cambio no les afecta.\n'):
             with self.subTest(trozo):
                 self.assertIn(trozo, leeme)
 

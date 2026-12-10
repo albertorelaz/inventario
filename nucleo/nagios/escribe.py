@@ -231,7 +231,9 @@ def _como_se_vigila():
         '  que va antes de «?», nunca el usuario y la contraseña. Las de aplicaciones que no están en producción, sin',
         '  avisos.',
         f'- Los certificados: aviso a {aviso} días de caducar y crítico a {critico} ({aviso_auto} y {critico_auto} si '
-        'se renuevan solos), cada 12 horas.',
+        'se renuevan solos), cada 12 horas, con',
+        '  check_tcp (solo la conexión TLS: vale en cualquier puerto). En cada máquina donde está instalado o, si no',
+        '  está en ninguna, en la que lleva su nombre o en una web con su nombre: en el 443 o en el primero con TLS.',
         '- Los puertos, cada uno con su plugin:',
     ]
     con_tls = []
@@ -331,10 +333,12 @@ def leeme(exportacion, cuando):
          '5. Recarga Nagios:',
          '     sudo systemctl reload nagios4'],
         [*_titulo('check_http y check_curl'),
-         '- Las órdenes usan check_http, que está en todas las instalaciones de los monitoring-plugins.',
+         '- Las webs y los puertos HTTP y HTTPS usan check_http, que está en todas las instalaciones de los',
+         '  monitoring-plugins.',
          '- check_curl es el que lo sustituye y admite las mismas opciones. Para usarlo (y otra vez tras cada',
          '  actualización):',
          f"    sudo sed -i 's|/check_http |/check_curl |' /etc/nagios4/{CARPETA}/01-comandos.cfg",
+         '- Los certificados van con check_tcp: el cambio no les afecta.',
          '- check_icmp hace lo mismo que check_ping, más rápido; su opción es -n en vez de -p.'],
     ]
     return '\n\n\n'.join('\n'.join(a) for a in apartados) + '\n'

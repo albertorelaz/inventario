@@ -126,7 +126,8 @@ OID_ENCENDIDO = '1.3.6.1.2.1.1.3.0'
 _SNMP = f'-o {OID_ENCENDIDO} -w 360000: -l Encendido'
 
 # las órdenes de comprobación (01-comandos.cfg), en este orden: (nombre, línea). Las claves de SNMP llegan en los
-# argumentos como macros $USERn$ (las del resource.cfg de Nagios), entre comillas simples
+# argumentos como macros $USERn$ (las del resource.cfg de Nagios), entre comillas simples. Los certificados, con
+# check_tcp: solo la conexión TLS, que vale en cualquier puerto (check_http y check_curl piden además una web)
 COMANDOS = [
     ('inv-ping', '$USER1$/check_ping -H $HOSTADDRESS$ -w 3000.0,80% -c 5000.0,100% -p 5'),
     ('inv-vivo-tcp', '$USER1$/check_tcp -H $HOSTADDRESS$ -p $_HOSTPUERTO$'),
@@ -148,9 +149,9 @@ COMANDOS = [
     ('inv-web', "$USER1$/check_http -H $ARG1$ -p $ARG2$ -u '$ARG3$'"),
     ('inv-web-tls', "$USER1$/check_http -H $ARG1$ -p $ARG2$ -u '$ARG3$' -S --sni"),
     ('inv-web-tls-ip', "$USER1$/check_http -H $ARG1$ -p $ARG2$ -u '$ARG3$' -S"),
-    ('inv-certificado', '$USER1$/check_http -H $ARG1$ -I $ARG2$ -p $ARG3$ -S --sni '
-                        '-C $_SERVICECERT_AVISO$,$_SERVICECERT_CRITICO$'),
-    ('inv-certificado-ip', '$USER1$/check_http -I $ARG1$ -p $ARG2$ -S -C $_SERVICECERT_AVISO$,$_SERVICECERT_CRITICO$'),
+    ('inv-certificado', '$USER1$/check_tcp -H $ARG2$ -p $ARG3$ -S --sni=$ARG1$ '
+                        '-D $_SERVICECERT_AVISO$,$_SERVICECERT_CRITICO$'),
+    ('inv-certificado-ip', '$USER1$/check_tcp -H $ARG1$ -p $ARG2$ -S -D $_SERVICECERT_AVISO$,$_SERVICECERT_CRITICO$'),
     ('inv-snmp-v2c', f"$USER1$/check_snmp -H $HOSTADDRESS$ -p $ARG1$ -P 2c -C '$ARG2$' {_SNMP}"),
     ('inv-snmp-v3', f"$USER1$/check_snmp -H $HOSTADDRESS$ -p $ARG1$ -P 3 -L noAuthNoPriv -U '$ARG2$' {_SNMP}"),
     ('inv-snmp-v3-auth', f"$USER1$/check_snmp -H $HOSTADDRESS$ -p $ARG1$ -P 3 -L authNoPriv -U '$ARG2$' -a $ARG3$ "
