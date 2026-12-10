@@ -39,6 +39,14 @@ hay algún aviso, en naranja. Lo que ya estaba escrito en el formulario no se pi
 
 - La ventana llega rellena con lo que ya se sabe: la ubicación nueva, en la sede elegida; la categoría nueva, del tipo
   elegido; el anfitrión nuevo de «Alojada en», como equipo físico y de servidor.
+- Lo nuevo tiene que poderse elegir en ese desplegable. Si no (un anfitrión sin una categoría de tipo Servidor, la
+  máquina de un préstamo de una categoría que no se presta, la IP de un acceso sin máquina, algo retirado), la ventana
+  lo dice arriba y no lo guarda: se corrige ahí mismo o se cancela.
+- Si en la ventana se cambia lo que venía de la página (otra sede para la ubicación nueva, otro equipo para el puerto
+  nuevo), lo nuevo no se elige, porque no casaría, y debajo dice por qué. Si en la página aún no había nada elegido
+  (la sede), se pone lo de la ventana.
+- Lo nuevo también se añade, sin elegir, a los demás desplegables del formulario que crean lo mismo: la persona creada
+  desde «Responsable técnico» de una aplicación sale también en «Responsable funcional».
 - Es igual en todos los formularios: una máquina desde el de una IP, una persona desde el de una licencia, un modelo
   desde el de un periférico...
 - Solo sale a quien puede crear eso (ver [Los grupos](permisos-y-cuentas.md#los-grupos)): con «Uso diario», el de

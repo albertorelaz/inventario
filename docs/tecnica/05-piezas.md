@@ -93,7 +93,12 @@ una tabla nueva cuesta poco más que su modelo.
   en una ventana, sin salir de la página, y al guardar lo deja elegido. Es la misma vista de alta, con el mismo
   formulario, los mismos permisos y el mismo historial; solo cambian sus campos, que llevan delante «ventana-» para no
   confundirse con los de la página, y la respuesta: sin página (204), con lo creado en una cabecera que lee
-  `inventario.js`. El botón solo sale a quien puede crear eso, y la vista lo vuelve a comprobar.
+  `inventario.js`. El botón solo sale a quien puede crear eso, y la vista lo vuelve a comprobar. El alta sabe para
+  qué desplegable es (`?para=maquinas.maquina.host`): guarda dentro de una transacción y, si lo creado no saldría en
+  ese desplegable (un anfitrión que no es de servidor, una máquina que no se presta), la deshace, historial incluido, y
+  la ventana dice por qué. Lo que depende de otro campo de la página (la sede de la ubicación, el equipo del puerto)
+  lo mira `inventario.js`: si no casa, lo añade sin elegirlo. Si llegan dos ventanas (dos **+** seguidos con el
+  servidor lento), solo se pinta la del último.
 - **Las columnas** que elige cada uno se guardan por cuenta y por lista (PreferenciaLista).
 - **La descarga** de una lista («Exportar»), con sus filtros puestos, sale en CSV o en Excel de dos formas: «Lo que
   ves» (las columnas que se ven, hasta 100.000 filas) o con las columnas de la plantilla de importación de esa tabla,
@@ -144,6 +149,7 @@ sequenceDiagram
     P->>N: rellena y pulsa Guardar
     N->>W: manda el formulario (htmx)
     W->>B: lo guarda, con su historial, como en la página
+    W->>B: ¿sale en el desplegable de «Ubicación»? Si no, lo deshace y vuelve el formulario con el porqué
     W-->>N: 204 y en una cabecera el id y el texto de lo creado
     N->>P: cierra la ventana y deja la ubicación nueva elegida
 ```
