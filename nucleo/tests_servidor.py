@@ -635,8 +635,9 @@ class Scripts(SimpleTestCase):
             self.assertNotIn(imagen.split('@')[1], sh)
             if not imagen.startswith('postgres:'):
                 self.assertNotIn(imagen.split('@')[1], yml)
-        # python-ldap se compila (sus -dev) y las pruebas de LDAP arrancan su propio slapd: en los dos
-        for paquete in ('libldap-dev', 'libsasl2-dev', 'slapd', 'ldap-utils'):
+        # python-ldap se compila (sus -dev), las pruebas de LDAP arrancan su propio slapd y las de la configuración de
+        # Nagios la comprueban con nagios4 -v: en los dos
+        for paquete in ('libldap-dev', 'libsasl2-dev', 'slapd', 'ldap-utils', 'nagios4-core'):
             with self.subTest(paquete):
                 self.assertIn(paquete, sum(apt_get_install(yml), []))
                 self.assertIn(paquete, sum(apt_get_install(sh), []))
