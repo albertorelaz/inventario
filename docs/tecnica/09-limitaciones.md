@@ -133,6 +133,7 @@ flowchart LR
 | **Sin doble factor** | Para entrar basta el usuario y la contraseña (de 10 caracteres o más, con bloqueo por intentos) | Está en [lo que falta de seguridad](06-seguridad.md#lo-que-falta) |
 | **Sin API para otras herramientas** | Otra aplicación no puede leer ni escribir en el inventario directamente | Se exporta a Excel y se importa desde Excel |
 | **Importar desde la página: 20 MB y 50.000 filas** | Un fichero más grande no se sube por la web. Las 50.000 filas se pueden cambiar en el `.env` | Lo más grande se importa con una orden en el servidor (`importa_global`, hasta 50 MB y sin tope de filas) |
+| **SonarQube Cloud gratuito: hasta 50.000 líneas** | Su plan gratuito analiza como mucho 50.000 líneas de código entre todos los proyectos privados de la organización. Si se pasan, rechaza el análisis («Number of lines exceeded») y su web se queda con el último que hizo | Sonar mira solo la aplicación (lo de `docker/` lo revisan los exámenes de seguridad), y en la organización no se dejan proyectos que ya no se usan: también cuentan. Si la aplicación llega al tope, hace falta un plan de pago |
 | **Solo en español** | Las pantallas, los mensajes y la documentación | — |
 
 ## Los riesgos conocidos

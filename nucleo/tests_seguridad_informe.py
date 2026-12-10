@@ -261,6 +261,41 @@ class Informe(SimpleTestCase):
         self.assertEqual(informe.main(['--carpeta', str(self.carpeta), '--aceptados', str(self.aceptados)]), 0)
         self.assertIn('✅ se puede publicar', (self.carpeta / 'resumen.md').read_text(encoding='utf-8'))
 
+    def test_el_panel(self):
+        """Arriba del informe, antes de la tabla: las cifras, una tarjeta por examen (verde o roja, con su enlace al
+        detalle) agrupadas por lo que miran, y una barra por imagen con lo que no tiene arreglo."""
+        e = self.examenes()
+        lista = list(e.values())
+        html = informe.informe_html(lista, informe.datos_de_la_ejecucion(self.carpeta, 'abc', 'prueba'))
+        self.assertLess(html.index('<h2>De un vistazo</h2>'), html.index('<h2>Resumen</h2>'))
+        panel = informe.panel_html(lista)
+        self.assertIn(f'<b>{len(lista)} de {len(lista)}</b><span>exámenes en verde</span>', panel)
+        self.assertIn('<div class="cifra bien"><b>0</b><span>críticos o altos sin aceptar', panel)
+        for clave, *_ in informe.EXAMENES:
+            with self.subTest(clave):
+                self.assertEqual(panel.count(f'<a class="tarjeta bien" href="#{clave}">'), 1)
+        for titulo, _ in informe.GRUPOS:
+            self.assertIn(f'<h3>{titulo}</h3>', panel)
+        self.assertNotIn('<h3>Otros</h3>', panel)
+        # la imagen de la aplicación: el alto sin arreglo (aceptado, en la barra) y el bajo (sin aceptar, en su número)
+        app = panel.split('href="#trivy-app">', 1)[1].split('</a>', 1)[0]
+        self.assertIn('2 vulnerabilidades conocidas: 1 alta y 1 baja.', app)
+        self.assertIn('La crítica o alta no tiene arreglo publicado todavía: se vigila.', app)
+        self.assertEqual(app.count('<span class="alta" style="width:'), 1)
+        self.assertIn('<span class="chip baja" title="1 baja sin aceptar">1</span>', app)
+        self.assertIn('Ninguna vulnerabilidad conocida.', panel.split('href="#trivy-proxy">', 1)[1])
+        # un secreto: su tarjeta en rojo, y las cifras lo dicen; un examen que no corrió, también en rojo
+        self.pon('secretos', [{'RuleID': 'generic-api-key', 'Description': 'Clave', 'File': 'app/x.py',
+                               'StartLine': 3}])
+        (self.carpeta / 'zap.codigo').unlink()
+        panel = informe.panel_html(list(self.examenes().values()))
+        self.assertIn(f'<b>{len(lista) - 2} de {len(lista)}</b>', panel)
+        self.assertIn('<div class="cifra mal"><b>1</b><span>críticos o altos sin aceptar', panel)
+        self.assertIn('<a class="tarjeta mal" href="#secretos">', panel)
+        self.assertIn('<span class="chip critica" title="1 crítica sin aceptar">1</span>', panel)
+        zap = panel.split('<a class="tarjeta mal" href="#zap">', 1)[1].split('</a>', 1)[0]
+        self.assertIn('NO SE EJECUTÓ', zap)
+
     def test_solo_algunos_examenes(self):
         """--solo (el examen de cada mes de las imágenes publicadas): solo esos salen y cuentan; los demás, aunque no
         estén o estén mal, no paran. Uno de esos que no se ejecuta, sí. Un examen que no existe es un error."""

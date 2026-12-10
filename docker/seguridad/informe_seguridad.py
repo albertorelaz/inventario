@@ -7,8 +7,9 @@ Lee los informes crudos que deja docker/seguridad/examenes.sh en una carpeta (in
   lo aceptado con su motivo y lo que la herramienta no ha llegado a mirar: ficheros que no ha podido leer, paquetes
   que no mira, librerías que no ha podido revisar), con la fecha, el commit y la huella de las imágenes. En GitHub va
   al resumen de cada ejecución; en el PC, pipeline.sh la escribe al final.
-- informe.html: lo mismo arriba y debajo el detalle de cada hallazgo. Un solo fichero, sin nada de fuera y sin
-  JavaScript: se abre en cualquier navegador y se imprime.
+- informe.html: arriba, un panel para verlo de un vistazo (cuántos exámenes en verde, lo encontrado por severidad y una
+  tarjeta por examen, agrupados por lo que miran, con una barra por imagen); luego la misma tabla y el detalle de cada
+  hallazgo. Un solo fichero, sin nada de fuera y sin JavaScript: se abre en cualquier navegador y se imprime.
 - veredicto.json: lo mismo, para máquinas.
 Sale con 1 si hay algo que impide publicar: un hallazgo de severidad crítica o alta que no esté aceptado (en
 docker/seguridad/aceptados.toml, con su motivo), o un examen que no se ha ejecutado o ha fallado. Un examen que no
@@ -37,6 +38,7 @@ SEVERIDADES = ('critica', 'alta', 'media', 'baja', 'info')
 NOMBRE_SEVERIDAD = {'critica': 'crítica', 'alta': 'alta', 'media': 'media', 'baja': 'baja', 'info': 'informativa'}
 BLOQUEAN = ('critica', 'alta')
 MAXIMO_DETALLE = 80          # hallazgos por examen en el detalle del HTML (los demás, en el informe crudo)
+SIN_ARREGLO = 'Sin arreglo publicado todavía: no hay versión que lo corrija (se revisa en cada ejecución).'
 
 
 @dataclass
@@ -136,6 +138,15 @@ EXAMENES = [
      'lo haría un atacante, sin atacarla: cabeceras de seguridad, cookies, cifrado, errores e información de más.',
      (0, 1, 2)),
 ]
+# los exámenes por lo que miran, para el panel de informe.html (uno que no esté aquí sale en «Otros»)
+GRUPOS = [
+    ('El código', ('secretos', 'bandit', 'semgrep', 'puertas-traseras')),
+    ('Las librerías', ('pip-audit', 'osv-scanner', 'guarddog')),
+    ('La configuración', ('trivy-config', 'checkov', 'hadolint', 'shellcheck')),
+    ('Las imágenes', ('trivy-app', 'trivy-proxy', 'trivy-db')),
+    ('La web en marcha', ('zap',)),
+]
+IMAGENES = ('trivy-app', 'trivy-proxy', 'trivy-db')
 
 
 def _sev_numero(texto):
@@ -504,7 +515,7 @@ def lee_examen(carpeta, clave, nombre, herramienta, crudo, que_hace, buenos, lis
         if not h.aceptado and clave.startswith('trivy-') and clave != 'trivy-config' and h.severidad in BLOQUEAN \
                 and not h.arreglo:
             # en las imágenes, lo que aún no tiene arreglo no se puede arreglar: se cuenta y se vigila
-            h.aceptado = 'Sin arreglo publicado todavía: no hay versión que lo corrija (se revisa en cada ejecución).'
+            h.aceptado = SIN_ARREGLO
             sin_arreglo += 1
         h.bloquea = h.severidad in BLOQUEAN and not h.aceptado
     notas = []
@@ -603,7 +614,8 @@ def resumen_md(examenes, meta):
         lineas.append('| ' + ' | '.join(c.replace('|', '\\|').replace('\n', ' ') for c in celdas) + ' |')
     lineas += ['', 'Bloquea la publicación de las imágenes: un hallazgo de severidad crítica o alta sin aceptar, o un '
                'examen que no se ha ejecutado. Lo aceptado está en `docker/seguridad/aceptados.toml`, cada cosa con su '
-               'motivo. El detalle de cada hallazgo está en `informe.html` (artefacto «informe-seguridad»).', '']
+               'motivo. El panel para verlo de un vistazo y el detalle de cada hallazgo están en `informe.html` '
+               '(artefacto «informe-seguridad»).', '']
     return '\n'.join(lineas)
 
 
@@ -626,8 +638,127 @@ tr.mal td { background: #ffebe9; } .no { color: var(--rojo); font-weight: 600; }
 .baja { background: #57606a; } .info { background: #8c959f; }
 .aceptado { color: var(--gris); } small { color: var(--gris); }
 code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
-@media print { body { margin: 0; max-width: none; } h2 { break-after: avoid; } tr { break-inside: avoid; } }
+.cifras { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 12px 0 8px; }
+.cifra { border: 1px solid var(--borde); border-radius: 8px; padding: 12px 16px; background: var(--fondo); }
+.cifra b { display: block; font-size: 34px; line-height: 1.15; }
+.cifra.bien b { color: var(--verde); } .cifra.mal b { color: var(--rojo); } .cifra span { color: var(--gris); }
+.leyenda { color: var(--gris); font-size: 12px; margin: 14px 0 0; }
+.leyenda i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 10px; }
+.grupo h3 { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--gris); margin: 18px 0 8px; }
+.tarjetas { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.tarjeta { display: block; border: 1px solid var(--borde); border-left: 6px solid var(--verde); border-radius: 8px;
+           padding: 10px 12px; color: inherit; text-decoration: none; }
+.tarjeta:hover { background: var(--fondo); } .tarjeta.mal { border-left-color: var(--rojo); background: #ffebe9; }
+.tarjeta .herr, .tarjeta .pie { display: block; color: var(--gris); font-size: 12px; }
+.chips { display: flex; gap: 6px; margin: 8px 0 6px; }
+.chip { min-width: 36px; padding: 2px 6px; border-radius: 6px; text-align: center; font-weight: 600; color: #fff; }
+.chip.cero { background: #eaeef2; color: var(--gris); font-weight: 400; }
+.barra { display: flex; height: 14px; margin: 4px 0 6px; border-radius: 4px; overflow: hidden; background: #eaeef2; }
+.barra span { display: block; height: 100%; min-width: 2px; }
+@media print { body { margin: 0; max-width: none; } h2 { break-after: avoid; } tr, .tarjeta, .cifra { break-inside: avoid; } }
 """
+
+
+def _plural(n, uno, varios):
+    return f'{n} {uno if n == 1 else varios}'
+
+
+def _cifra(numero, texto, bien=None):
+    """Una de las cifras grandes del panel (bien: en verde; False: en rojo; None: sin color)."""
+    clase = '' if bien is None else (' bien' if bien else ' mal')
+    return f'<div class="cifra{clase}"><b>{html.escape(numero)}</b><span>{html.escape(texto)}</span></div>'
+
+
+def _chips(examen):
+    """Lo encontrado sin aceptar, un número por severidad (las informativas, solo si hay)."""
+    partes = []
+    for s in SEVERIDADES:
+        n = examen.cuenta(s)
+        if s == 'info' and not n:
+            continue
+        titulo = _plural(n, NOMBRE_SEVERIDAD[s], NOMBRE_SEVERIDAD[s] + 's') + ' sin aceptar'
+        partes.append(f'<span class="chip {s if n else "cero"}" title="{html.escape(titulo)}">{n}</span>')
+    return '<span class="chips">' + ''.join(partes) + '</span>'
+
+
+def _barra_imagen(examen, tope):
+    """Todo lo que tiene una imagen por severidad, lo aceptado también (en las imágenes, casi todo lo crítico y alto es
+    lo que aún no tiene arreglo), a la escala de la imagen que más tiene; y debajo, las cuentas."""
+    segmentos, cuentas = [], []
+    for s in SEVERIDADES:
+        n = examen.cuenta(s) + examen.cuenta(s, aceptados=True)
+        if n:
+            titulo = _plural(n, NOMBRE_SEVERIDAD[s], NOMBRE_SEVERIDAD[s] + 's')
+            segmentos.append(f'<span class="{s}" style="width:{100 * n / tope:.2f}%" title="{html.escape(titulo)}"></span>')
+            cuentas.append(titulo)
+    if not cuentas:
+        texto = 'Ninguna vulnerabilidad conocida.'
+    else:
+        lista = ', '.join(cuentas[:-1]) + ' y ' + cuentas[-1] if len(cuentas) > 1 else cuentas[0]
+        texto = f'{_plural(len(examen.hallazgos), "vulnerabilidad conocida", "vulnerabilidades conocidas")}: {lista}.'
+    sin_arreglo = sum(1 for h in examen.hallazgos if h.aceptado == SIN_ARREGLO)
+    graves = sum(examen.cuenta(s) + examen.cuenta(s, aceptados=True) for s in BLOQUEAN)
+    if sin_arreglo:
+        texto += (f' Las {sin_arreglo} críticas o altas' if sin_arreglo == graves > 1 else
+                  ' La crítica o alta' if sin_arreglo == graves == 1 else
+                  f' {sin_arreglo} de las críticas o altas')
+        texto += (' no tienen arreglo publicado todavía: se vigilan.' if sin_arreglo > 1 else
+                  ' no tiene arreglo publicado todavía: se vigila.')
+    return f'<div class="barra">{"".join(segmentos)}</div><span class="pie">{html.escape(texto)}</span>'
+
+
+def _tarjeta(examen, tope):
+    """Un examen en el panel: verde o rojo, su herramienta, lo que ha encontrado y un enlace a su detalle."""
+    e_ = html.escape
+    if not examen.ejecutado:
+        cuerpo = f'<span class="no">NO SE EJECUTÓ</span><span class="pie">{e_(_corta(examen.problema, 160))}</span>'
+    else:
+        cuerpo = _chips(examen)
+        if examen.clave in IMAGENES:
+            cuerpo += _barra_imagen(examen, tope)
+        elif not examen.hallazgos:
+            cuerpo += '<span class="pie">Sin hallazgos</span>'
+        otros = [h for h in examen.aceptados if h.aceptado != SIN_ARREGLO]
+        if otros:
+            cuerpo += f'<span class="pie">{_plural(len(otros), "aceptado", "aceptados")}, con su motivo</span>'
+    return (f'<a class="tarjeta {"bien" if examen.bien else "mal"}" href="#{e_(examen.clave)}">'
+            f'{"✅" if examen.bien else "❌"} <b>{e_(examen.nombre)}</b>'
+            f'<span class="herr">{e_(herramienta_texto(examen))}</span>{cuerpo}</a>')
+
+
+def panel_html(examenes):
+    """Lo de arriba del informe: cuatro cifras, la leyenda de colores y una tarjeta por examen, por lo que miran."""
+    verdes = sum(1 for e in examenes if e.bien)
+    paran = sum(len(e.bloqueantes) for e in examenes)
+    no_paran = sum(e.cuenta(s) for e in examenes for s in ('media', 'baja'))
+    en_imagenes = sum(e.cuenta(s) for e in examenes if e.clave in IMAGENES for s in ('media', 'baja'))
+    texto_no_paran = 'medios y bajos sin aceptar: no la paran'
+    if en_imagenes:
+        texto_no_paran += f' ({en_imagenes} de ellos, en las imágenes)'
+    aceptados = [h for e in examenes for h in e.aceptados]
+    sin_arreglo = sum(1 for h in aceptados if h.aceptado == SIN_ARREGLO)
+    texto_aceptados = 'aceptados, cada uno con su motivo'
+    if sin_arreglo:
+        texto_aceptados += f' (de ellos, {sin_arreglo} de las imágenes, sin arreglo publicado todavía)'
+    partes = ['<h2>De un vistazo</h2><div class="cifras">',
+              _cifra(f'{verdes} de {len(examenes)}', 'exámenes en verde', verdes == len(examenes)),
+              _cifra(str(paran), 'críticos o altos sin aceptar: paran la publicación', paran == 0),
+              _cifra(str(no_paran), texto_no_paran, None),
+              _cifra(str(len(aceptados)), texto_aceptados, None), '</div>',
+              '<p class="leyenda">Lo encontrado sin aceptar, por severidad:'
+              + ''.join(f'<i class="{s}"></i>{NOMBRE_SEVERIDAD[s]}' for s in SEVERIDADES)
+              + ' (lo que no es un fallo, solo se cuenta). Cada tarjeta lleva a su detalle.</p>']
+    totales = [len(e.hallazgos) for e in examenes if e.clave in IMAGENES]
+    tope = max(totales + [1])
+    por_clave = {e.clave: e for e in examenes}
+    agrupados = [(titulo, [por_clave[c] for c in claves if c in por_clave]) for titulo, claves in GRUPOS]
+    en_grupo = {c for _, claves in GRUPOS for c in claves}
+    agrupados.append(('Otros', [e for e in examenes if e.clave not in en_grupo]))
+    for titulo, grupo in agrupados:
+        if grupo:
+            partes.append(f'<div class="grupo"><h3>{html.escape(titulo)}</h3><div class="tarjetas">'
+                          + ''.join(_tarjeta(e, tope) for e in grupo) + '</div></div>')
+    return '\n'.join(partes)
 
 
 def informe_html(examenes, meta):
@@ -652,7 +783,9 @@ def informe_html(examenes, meta):
                       'pasado)</li>')
     for nombre, huella in meta['imagenes'].items():
         partes.append(f'<li>Imagen {e_(nombre)}: <code>{e_(huella)}</code></li>')
-    partes.append('</ul><h2>Resumen</h2><table><thead><tr><th></th><th>Examen</th><th>Herramienta</th>'
+    partes.append('</ul>')
+    partes.append(panel_html(examenes))
+    partes.append('<h2>Resumen</h2><table><thead><tr><th></th><th>Examen</th><th>Herramienta</th>'
                   '<th>Qué hace</th><th>Resultado (sin aceptar)</th><th>Aceptados (motivo)</th></tr></thead><tbody>')
     for e in examenes:
         icono, texto = resultado_texto(e)

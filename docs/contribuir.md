@@ -154,8 +154,9 @@ secreto `SONAR_TOKEN` no se publica), pero su «quality gate» solo avisa en el 
   herramienta y su versión, qué hace cada uno, lo encontrado por severidad (✅ o ❌), lo aceptado con su motivo, lo que
   la herramienta no ha llegado a mirar (ficheros que no ha podido leer, paquetes que no mira, librerías que no ha
   podido revisar), el commit y la huella de cada imagen;
-- en esa misma página, el artefacto **informe-seguridad** (se guarda 90 días): `informe.html` (la tabla y debajo el
-  detalle de cada hallazgo; se abre con cualquier navegador y se imprime), `resumen.md` y los informes crudos de cada
+- en esa misma página, el artefacto **informe-seguridad** (se guarda 90 días): `informe.html` (arriba un panel para
+  verlo de un vistazo, con una tarjeta por examen y una barra por imagen; luego la tabla y el detalle de cada hallazgo;
+  se abre con cualquier navegador y se imprime), `resumen.md` y los informes crudos de cada
   herramienta (JSON y SARIF);
 - en el PC, `informes/seguridad/` del repositorio, después de `docker/local/pipeline.sh`.
 
