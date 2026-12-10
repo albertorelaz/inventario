@@ -276,8 +276,8 @@ erDiagram
     }
 ```
 
-- Las **ubicaciones** van unas dentro de otras, sin límite: edificio, planta, sala, armario. Los tipos de serie son
-  Edificio, Planta, Aula, Despacho, CPD, Sala SAI, Armario o rack, Puesto y Otro, y se pueden añadir más.
+- Las **ubicaciones** van unas dentro de otras, hasta 10 niveles: edificio, planta, sala, armario. Los tipos de serie
+  son Edificio, Planta, Aula, Despacho, CPD, Sala SAI, Armario o rack, Puesto y Otro, y se pueden añadir más.
 - Los **grupos de personas** (departamentos, equipos) también van en árbol, y una persona puede estar en varios.
 - Una **persona** puede tener cuenta en la aplicación (`User` de Django), o no: el inventario apunta a las personas
   aunque nunca entren.

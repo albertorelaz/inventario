@@ -1,0 +1,115 @@
+@startuml
+!include ../estilo.iuml
+title Clases: las máquinas (módulo maquinas)
+hide circle
+hide empty methods
+
+package "de otras áreas" {
+  class "ubicaciones.Sede" as Sede
+  class "descubrimiento.PerfilAcceso" as Perfil
+  class "nucleo.Proveedor" as Proveedor
+  class "personas.GrupoContactos" as Grupo <<grupo de personas>>
+  class "personas.Contacto" as Contacto <<persona>>
+  class "ubicaciones.Ubicacion" as Ubicacion
+}
+class "red.DireccionIP" as DireccionIP
+hide Sede members
+hide Ubicacion members
+hide Contacto members
+hide Grupo members
+hide Proveedor members
+hide Perfil members
+hide DireccionIP members
+
+class Maquina {
+  {field} nombre : texto (único entre las no retiradas)
+  tipo : fisica | virtual
+  estado : activa | apagada | averiada | retirada
+  criticidad : baja | media | alta | critica
+  num_serie : texto
+  num_inventario : texto
+  fecha_compra : fecha
+  fin_garantia : fecha
+  cpu : número
+  memoria_mb : número
+  disco_mb : número
+  entrada_gestor : texto
+  origen_alta : manual | importacion | descubrimiento
+  excluir_descubrimiento : sí/no
+  visto_por_ultima_vez : fecha y hora
+}
+class CategoriaMaquina {
+  nombre : texto
+  tipo : usuario | servidor | red
+    | dispositivo
+  {field} se_presta : sí/no (vacío: el de su tipo)
+}
+class Modelo {
+  nombre : texto
+  part_number : texto
+}
+class Fabricante {
+  nombre : texto
+  textos : texto
+  web_soporte : URL
+}
+class SistemaOperativo {
+  nombre : texto
+  familia : windows | linux | macos | ...
+  version : texto
+  fin_soporte : fecha
+}
+class Cluster {
+  nombre : texto
+  plataforma : vmware | proxmox | ...
+  estado : activo | retirado
+}
+class MAC {
+  direccion : MAC
+  descripcion : texto
+}
+class Acceso {
+  tipo : web | ssh | rdp | gestion
+    | consola | api | otro
+  direccion : URL
+  descripcion : texto
+}
+
+' Arriba: a lo que apunta la máquina en otras áreas
+Sede "0..1" <-- "0..*" Maquina : sede
+Ubicacion "0..1" <-- "0..*" Maquina : ubicacion
+Contacto "0..1" <-- "0..*" Maquina : responsable
+Grupo "0..1" <-- "0..*" Maquina : departamento
+Proveedor "0..1" <-- "0..*" Maquina : proveedor
+Perfil "0..1" <-- "0..*" Maquina : perfil_de_acceso
+
+' Abajo: lo del propio módulo
+Maquina "0..*" --> "0..1" Cluster : cluster
+Maquina "0..*" --> "0..1" Modelo : modelo
+Maquina "0..*" --> "0..1" SistemaOperativo : sistema_operativo
+Maquina "0..*" --> "0..1" CategoriaMaquina : categoria
+Maquina "0..1" o-- "0..*" MAC : maquina
+Maquina "1" *-- "0..*" Acceso : maquina
+Maquina "0..1" --> "0..1" DireccionIP : ip_principal
+Maquina "0..*" --> "0..1" Maquina : host
+note on link
+  solo una virtual, alojada en un
+  equipo físico de una categoría de
+  tipo Servidor (y toma su clúster)
+end note
+Modelo "0..*" --> "1" Fabricante : fabricante
+SistemaOperativo "0..*" --> "0..1" Fabricante : fabricante
+Cluster "0..*" --> "0..1" Perfil : perfil_de_acceso
+Cluster "0..*" --> "0..1" Sede : sede
+DireccionIP "0..1" <-- "0..*" Acceso : ip
+
+note bottom of MAC
+  Una MAC sin máquina se queda
+  (al borrar la máquina, no se borra).
+end note
+note bottom of Acceso
+  Sin contraseñas: van en el gestor
+  de contraseñas, y entrada_gestor
+  solo dice dónde.
+end note
+@enduml

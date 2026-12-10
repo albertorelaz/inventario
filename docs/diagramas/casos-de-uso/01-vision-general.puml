@@ -1,0 +1,66 @@
+@startuml
+!include ../estilo.iuml
+title Casos de uso: visión general
+left to right direction
+
+actor "Solo lectura" as Lectura
+actor "Uso diario" as Diario
+actor "Administración" as Admin
+Lectura <|-- Diario
+Diario <|-- Admin
+
+actor "Reloj\n(lo que va solo)" as Reloj
+
+rectangle "Inventario" {
+  usecase "Entrar" as Entrar
+  usecase "Buscar y consultar listas,\nfichas e historial" as Consultar
+  usecase "Ver la ocupación de los segmentos\ny el mapa de la red" as Mapa
+  usecase "Descargar una lista\n(CSV o Excel)" as Descargar
+
+  usecase "Mantener el inventario: máquinas,\nIPs, personas, aplicaciones,\nlicencias y certificados" as Mantener
+  usecase "Prestar y devolver" as Prestar
+  usecase "Revisar avisos y conflictos" as Avisos
+  usecase "Revisar los equipos descubiertos" as Descubiertos
+  usecase "Importar una plantilla\no un Excel entero" as Importar
+
+  usecase "Mantener segmentos,\nrangos y catálogos" as Red
+  usecase "Gestionar los perfiles\nde acceso" as Perfiles
+  usecase "Ajustes, dominio y cuentas" as Ajustes
+  usecase "Sobrescribir el inventario\ncon un Excel entero" as Sobrescribir
+
+  usecase "Escanear los segmentos\n(cada 5 minutos)" as Escanear
+  usecase "Escanear los puertos\n(cada 3 horas)" as Puertos
+  usecase "Leer los equipos de red\n(cada hora)" as Leer
+  usecase "Limpieza diaria\n(00:00 UTC)" as Limpieza
+}
+
+actor "Directorio\ndel dominio" as Directorio
+actor "Equipos\nde la red" as Equipos
+actor "Switches, routers\ny cortafuegos" as Gestion
+
+Lectura --> Entrar
+Lectura --> Consultar
+Lectura --> Mapa
+Lectura --> Descargar
+Diario --> Mantener
+Diario --> Prestar
+Diario --> Avisos
+Diario --> Descubiertos
+Diario --> Importar
+Admin --> Red
+Admin --> Perfiles
+Admin --> Ajustes
+Admin --> Sobrescribir
+Reloj --> Escanear
+Reloj --> Puertos
+Reloj --> Leer
+Reloj --> Limpieza
+
+Entrar --> Directorio : si el dominio\nestá activado
+Escanear --> Equipos
+Puertos --> Equipos
+Leer --> Gestion
+
+note "Cada grupo puede todo lo del grupo\nde encima: Uso diario es Solo lectura\nmás los cambios del día a día, y\nAdministración puede todo." as N1
+N1 .. Admin
+@enduml

@@ -1,0 +1,124 @@
+@startuml
+!include ../estilo.iuml
+title Actividad: del código al servidor · 1 de 2: de una rama al servidor
+' De .github/workflows/pipeline.yml, docker/local/pipeline.sh, docker/servidor/actualizar.sh y comprueba_imagen.sh,
+' y docs/contribuir.md. En azul, lo que hace una persona; en verde, lo que hacen los scripts y el pipeline; en rojo
+' claro, donde el camino se para.
+
+|PC de desarrollo|
+start
+repeat
+  #E8F0FE:En una rama (una por cambio): el
+  código, sus pruebas y, si hace falta,
+  la guía;
+  :docker/local/pipeline.sh: las mismas
+  pruebas y los mismos exámenes que en
+  GitHub, sin Sonar y sin publicar nada;
+repeat while (¿Sale «== Bien»? (pruebas,\nmigraciones y veredicto en verde)) is (no)
+->sí;
+#E8F0FE:Se une a main, con el visto
+bueno del responsable;
+note right
+  Las ramas y las pull requests
+  no lanzan el pipeline de GitHub:
+  se prueban así, en el PC.
+end note
+
+|GitHub|
+:push a main
+(o «Run workflow» en main);
+:1 · Sonar check: check --deploy,
+migraciones al día y todas las
+pruebas, con un PostgreSQL de
+usar y tirar; y SonarQube Cloud;
+note right
+  Sonar avisa, no frena; pero
+  sin su secreto (SONAR_TOKEN)
+  Sonar check falla y no se
+  publica.
+end note
+if (¿Sonar check en verde?) then (no)
+  #FDECEA:No se publica;
+  stop
+else (sí)
+endif
+:2 · Construye las tres imágenes
+(aplicación, proxy y base) y pasa
+los 15 exámenes de seguridad: 11
+del código, Trivy de cada imagen
+y OWASP ZAP con la aplicación
+arrancada como en producción;
+if (Veredicto: ¿algo crítico o alto sin\naceptar, o un examen sin hacer?) then (sí)
+  #FDECEA:No se publica;
+  stop
+else (no)
+endif
+:3 · Publicar (con PUBLICAR_IMAGENES=si):
+sube a ghcr.io las mismas imágenes
+examinadas, con la etiqueta de su versión;
+:Su huella (la del registro y el id)
+en imagenes.sha256, con el SBOM de
+cada imagen; y latest pasa a ellas
+(si main sigue en ese commit);
+:4 · Atestación de procedencia firmada
+(solo si el repositorio es público);
+
+|Servidor|
+#E8F0FE:Quien lo administra copia los ficheros
+de docker/servidor de esa versión y pone
+en el .env las líneas INVENTARIO_* de
+imagenes.sha256: cada imagen, con la
+etiqueta de su versión y su id;
+:sudo bash actualizar.sh: copia cifrada
+de la base y descarga lo que falta (sin
+internet, las imágenes llegan antes,
+en un fichero, con docker load);
+if (¿Están las tres y cada una es\nla de su huella del .env?\n(comprueba_imagen.sh)) then (no)
+  #FDECEA:No arranca nada: los contenedores
+  siguen como estaban. Una imagen sin
+  huella en el .env, tampoco, con
+  INVENTARIO_HUELLA_OBLIGATORIA=si;
+  stop
+else (sí)
+endif
+:La base al día, las migraciones,
+docker compose up -d y la copia
+diaria de las 02:30;
+stop
+@enduml
+
+@startuml
+!include ../estilo.iuml
+title Actividad: del código al servidor · 2 de 2: el examen de cada mes
+' Del trabajo «imagenes-publicadas» de .github/workflows/pipeline.yml y de docs/contribuir.md («El examen de cada
+' mes»). Los mismos colores que en la 1 de 2.
+
+|GitHub|
+start
+:El día 1 de cada mes, de madrugada (solo
+con PUBLICAR_IMAGENES=si): descarga las
+tres «latest» (las que usa el servidor) y
+las revisa con Trivy con los fallos del día,
+sin pruebas, sin Sonar, sin construir nada
+y sin publicar;
+if (¿Algo crítico o alto con arreglo,\no una que no se ha podido examinar?) then (no)
+  :Siguen sin nada crítico
+  ni alto con arreglo;
+  stop
+else (sí)
+  #FDECEA:Falla, y GitHub
+  avisa por correo;
+endif
+#E8F0FE:«Run workflow» en main;
+:El pipeline entero (1 de 2) las rehace
+con los parches del día, las examina y,
+si sale bien, las publica con otra versión
+(el commit, el día y el número de la
+ejecución);
+
+|Servidor|
+#E8F0FE:Como en la 1 de 2: las líneas nuevas
+de imagenes.sha256 en el .env y
+sudo bash actualizar.sh;
+stop
+@enduml

@@ -1,0 +1,131 @@
+@startuml
+!include ../estilo.iuml
+title Arquitectura: el despliegue · 1 de 2: el servidor, sus puertos y de dónde llegan las imágenes
+skinparam componentStyle rectangle
+skinparam FolderBackgroundColor #FFF4E5
+skinparam FolderBorderColor #C77700
+skinparam LegendBackgroundColor #FFF4E5
+skinparam LegendBorderColor #C77700
+skinparam LegendFontSize 12
+' De docker/servidor (compose.yaml, env.ejemplo, actualizar.sh, comprueba_imagen.sh), docs/guia/huella-de-las-imagenes.md
+' («Llevar las imágenes con docker save y docker load») y docs/tecnica/03-despliegue.md. Las líneas de puntos: lo que va
+' a mano o lo opcional.
+
+actor "Personas con\nsu navegador" as Personas
+cloud "GitHub" as GitHub {
+  database "ghcr.io: las tres imágenes,\ncon la etiqueta de su versión" as Registro #F1F3F4
+  artifact "imagenes.sha256: la huella\nde cada una (artefacto\ndel pipeline)" as Huellas
+}
+node "Puesto de administración\n(con Docker e internet)" as Puesto {
+  artifact "Fichero con las tres imágenes\n(docker pull y docker save)" as FicheroImagenes
+}
+
+node "Servidor: Debian 13 con Docker" as Servidor {
+  node "Docker: el proyecto «inventario» (compose.yaml)" as Docker {
+    interface "80 y 443" as Https
+    interface "8443 y 8444" as Extra
+    component "**proxy** (101)" as Proxy
+    component "**redireccion** (101)\nperfil redireccion" as Redireccion
+    component "**web** (10001)\n8000, sin publicar" as Web
+    component "**tareas** (10001)" as Tareas
+    component "**lecturas** (10001)\nperfil descubrimiento" as Lecturas
+    component "**descubrimiento**\n(root, red del servidor)\nperfil descubrimiento" as Descubrimiento
+    interface "5433, solo en el\npropio servidor" as PuertoBd
+    component "**db** (postgres)" as Db
+    database "volumen\npostgres" as VolPostgres #FFF4E5
+    artifact "Las tres imágenes:\naplicación, proxy y base" as Imagenes
+  }
+  package "/srv/inventario (750, root)" as Carpeta {
+    folder "certs/: el certificado\ny su clave" as Certs
+    artifact ".env (600): las imágenes\ncon su huella, las claves\ny los puertos" as Env
+    artifact "actualizar.sh, con\ncomprueba_imagen.sh" as Actualizar
+  }
+}
+
+Personas --> Https : HTTPS\n(80 → 443)
+Personas ..> Extra : → 443
+Https -- Proxy
+Extra -- Redireccion
+Proxy --> Web : 8000
+Web --> Db
+Tareas --> Db
+Lecturas --> Db
+Descubrimiento --> PuertoBd
+PuertoBd - Db
+Db --> VolPostgres
+Certs --> Proxy : solo lectura
+Certs --> Redireccion
+
+Huellas ..> Env : sus líneas INVENTARIO_*,\na mano
+Registro <.. Actualizar : docker compose pull\n(con internet)
+FicheroImagenes ..> Imagenes : se lleva al servidor\ny docker load\n(sin internet)
+Actualizar --> Imagenes : ¿cada una es la de su\nhuella del .env? Si no,\nno arranca nada
+
+legend bottom
+  <b>Imágenes</b>: el .env dice cuál tiene que ser cada una (la etiqueta de su versión y su id, de imagenes.sha256);
+  actualizar.sh no arranca nada si la que hay no es la de su huella, llegue descargada o en un fichero.
+  <b>Puertos</b>: el 80 y el 443, en todas las IPs del servidor o solo en IP_SERVICIO; el 8443 y el 8444, solo con el
+  perfil redireccion; el 5433 de la base, solo en el propio servidor (lo usa el descubrimiento, que va en su red); el
+  8000 de la web no se publica. Sin el perfil descubrimiento no arrancan ni el descubrimiento ni lecturas.
+  <b>Datos</b>: la base, en el volumen postgres (si se pasó de PostgreSQL 17, su volumen «datos» se queda como estaba,
+  para volver atrás). clave-copias/ y copias/, también en /srv/inventario, en la 2 de 2.
+endlegend
+@enduml
+
+@startuml
+!include ../estilo.iuml
+title Arquitectura: el despliegue · 2 de 2: las copias de la base
+skinparam componentStyle rectangle
+skinparam FolderBackgroundColor #FFF4E5
+skinparam FolderBorderColor #C77700
+skinparam LegendBackgroundColor #FFF4E5
+skinparam LegendBorderColor #C77700
+skinparam LegendFontSize 12
+' De docker/servidor (copia_bd.sh, clave_copias.sh, inventario-copia.service y .timer, actualizar.sh, compose.yaml),
+' importacion/copia.py, docker/servidor/bastionado (plantillas/deja-copias.sh y recogida-copias.conf,
+' bastionado.conf.ejemplo, aplica_bastionado.sh) y docs/tecnica/03-despliegue.md. Las líneas de puntos: lo que pone el
+' bastionado.
+
+node "Servidor: Debian 13 con Docker" as Servidor2 {
+  component "systemd: inventario-copia.timer\ncada día a las 02:30 (si estaba\napagado, al arrancar)" as Timer #FFF4E5
+  package "/srv/inventario" as Carpeta2 {
+    artifact "actualizar.sh" as Actualizar2
+    artifact "copia_bd.sh" as CopiaBd
+    artifact "clave_copias.sh\n(lo lanza actualizar.sh)" as ClaveCopiasSh
+    folder "clave-copias/:\nla clave pública" as ClaveCopias2
+    folder "copias/ (700): la de\nantes de Sobrescribir" as Copias2
+  }
+  node "Docker" as Docker2 {
+    component "**web** y **tareas**\n(Sobrescribir el inventario\ncon un Excel)" as WebTareas
+    component "**db**" as Db2
+    database "volumen\npostgres" as VolPostgres2 #FFF4E5
+  }
+  folder "/root/.inventario-copias: el llavero\nde gpg: la pública, con la que cifra\ncopia_bd.sh, y la privada, protegida\ncon su contraseña" as Llavero
+  folder "/root/backups: la de\nantes de cada actualización" as Backups
+  folder "/root/backups/inventario_diarias:\nlas de cada día, 30 días" as Diarias
+  folder "/var/lib/inventario-recogida:\nlas de los últimos 7 días" as Recogida
+}
+node "Servidor de copias" as ServidorCopias
+
+ClaveCopiasSh --> Llavero : crea el par de\nclaves, una vez
+ClaveCopiasSh --> ClaveCopias2 : deja la pública
+Timer --> CopiaBd : 02:30
+Actualizar2 --> CopiaBd : antes de tocar nada
+CopiaBd --> Db2 : pg_dump
+Db2 --> VolPostgres2
+CopiaBd --> Diarias : cifrada con\nla pública
+CopiaBd --> Backups : cifrada con\nla pública
+ClaveCopias2 --> WebTareas : solo lectura
+WebTareas --> Db2 : pg_dump
+WebTareas --> Copias2 : cifrada con\nla pública
+Diarias ..> Recogida : deja-copias.sh, tras\ncada copia diaria
+ServidorCopias ..> Recogida : las recoge por SSH\n(solo lectura)
+
+legend bottom
+  Todas son un pg_dump de la base entera, cifrado según sale con la clave pública: en el disco no queda nada en claro,
+  y una copia vacía o que no es de PostgreSQL da error y no se guarda. Solo las abre la clave privada, con su contraseña
+  (guarda una copia de ella fuera del servidor). La carpeta de recogida y el acceso del servidor de copias (líneas de
+  puntos) los pone el bastionado si se le dice cuál es ese servidor; está preparado y aún sin aplicar. El servidor del
+  inventario no tiene credenciales para llevarlas fuera: las recoge el de copias.
+endlegend
+@enduml

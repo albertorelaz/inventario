@@ -1,0 +1,80 @@
+@startuml
+!include ../estilo.iuml
+title Clases: periféricos y líneas móviles
+hide circle
+hide empty methods
+skinparam nodesep 60
+' Sin paquetes, para que se lea mejor: TipoPeriferico y Periferico son del módulo perifericos y LineaMovil, del
+' módulo prestamos. Los préstamos (de una máquina o de un periférico) van en 06-personas-lugares-y-prestamos.puml.
+
+class TipoPeriferico {
+  nombre : texto
+  nombre_plural : texto
+  orden : número
+  en_menu : sí/no
+  se_presta : sí/no
+}
+class Periferico {
+  num_inventario : texto
+  num_serie : texto
+  estado : en_uso | almacen | averiado | retirado
+  fecha_baja : fecha
+  fecha_compra : fecha
+  fin_garantia : fecha
+  ultima_verificacion : fecha
+}
+class LineaMovil {
+  {field} numero : texto (E.164)
+  iccid : texto
+  tipo_sim : fisica | esim
+  estado : activa | suspendida | baja
+  fin_permanencia : fecha
+  coste_mensual : importe
+}
+class "maquinas.Modelo" as Modelo
+class "ubicaciones.Ubicacion" as Ubicacion
+class "personas.GrupoContactos" as GrupoContactos <<grupo de personas>>
+class "personas.Contacto" as Contacto <<persona>>
+class "maquinas.Maquina" as Maquina
+class "nucleo.Proveedor" as Proveedor
+hide Modelo members
+hide Ubicacion members
+hide GrupoContactos members
+hide Contacto members
+hide Maquina members
+hide Proveedor members
+
+' arriba, los catálogos
+TipoPeriferico "1" <-- "0..*" Periferico : tipo
+Modelo "0..1" <-- "0..*" Periferico : modelo
+Proveedor "0..1" <-- "0..*" Periferico : proveedor
+Proveedor "0..1" <-- "0..*" LineaMovil : operador
+' abajo, dónde está, de quién es y a qué va conectado
+Periferico "0..*" --> "0..1" Ubicacion : ubicacion
+Periferico "0..*" --> "0..1" GrupoContactos : departamento
+Periferico "0..*" --> "0..1" Contacto : responsable
+Periferico "0..*" --> "0..1" Maquina : conectado_a
+LineaMovil "0..*" --> "0..1" Contacto : persona
+LineaMovil "0..*" --> "0..1" Maquina : dispositivo
+
+note top of TipoPeriferico
+  El catálogo de tipos de cada organización:
+  el menú «Periféricos» tiene una opción por
+  cada tipo que va en el menú. El nombre no
+  se repite.
+end note
+note left of Periferico
+  El nº de inventario no se repite,
+  tampoco con el de una máquina.
+  Los retirados no se ofrecen para
+  lo nuevo; fecha_baja se pone sola
+  al pasarlo a Retirado.
+end note
+note top of LineaMovil
+  Del módulo prestamos. El número no va atado
+  al móvil: pasa de uno a otro. Un número, y una
+  SIM (ICCID), en una sola línea que no esté de
+  baja. Sin persona, se le pone la
+  responsable del dispositivo.
+end note
+@enduml

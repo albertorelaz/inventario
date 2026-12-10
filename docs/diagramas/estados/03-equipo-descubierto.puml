@@ -1,0 +1,44 @@
+@startuml
+!include ../estilo.iuml
+title Estados: un equipo descubierto (EquipoDescubierto.estado)
+hide empty description
+skinparam LegendBackgroundColor #FFF4E5
+skinparam LegendBorderColor #C77700
+skinparam LegendFontSize 12
+
+state "Pendiente" as Pendiente
+state "Ignorado" as Ignorado
+state "Dado de alta" as Alta
+state "Asociado" as Asociado
+
+[*] --> Pendiente : lo ve el descubrimiento\ny no está en el inventario
+Pendiente -[dashed]-> Ignorado : «Ignorar»,\ncon un motivo
+Ignorado -[dashed]-> Pendiente : «Volver a\npendientes»
+Pendiente -[dashed]-> Alta : «Dar de alta»:\nuna máquina nueva
+Pendiente -[dashed]-> Asociado : «Asociar» a una\nmáquina que ya existe
+Ignorado -[dashed]-> Alta : «Dar de alta»
+Ignorado -[dashed]-> Asociado : «Asociar»
+Alta --> Pendiente : se vuelve a ver y su\nmáquina ya no lo tiene
+Asociado --> Pendiente : se vuelve a ver y su\nmáquina ya no lo tiene
+Pendiente --> [*] : limpieza diaria:\n30 días sin verse
+Ignorado --> [*] : limpieza diaria:\n180 días sin verse
+
+note bottom of Alta
+  La limpieza diaria no borra nunca
+  los dados de alta ni los asociados:
+  dicen de dónde salió cada máquina.
+end note
+
+legend bottom
+  <b>Línea continua</b>: lo hace solo el descubrimiento (la pasada del escáner; las lecturas SNMP: tabla de MACs, tabla ARP
+  y vecinos; la tabla ARP de la API del cortafuegos; un «Resultado de escaneo» importado) o la limpieza diaria (00:00 UTC).
+  Lo que ya está en el inventario (su MAC es de una máquina o, sin MAC, su IP es de una) no entra en la cola.
+  <b>Su máquina ya no lo tiene</b>: se ha borrado, ya no tiene su MAC o, sin MAC, su IP ya no es de esa máquina.
+  <b>Línea discontinua</b>: una persona, con los botones de su ficha; cada uno, todo o nada. Dar de alta y Asociar le llevan
+  la MAC y la IP a la máquina (si la IP aún no era suya, pasa a Asignada; en conflicto, cuando acabe este). Dar de alta,
+  Asociar e Ignorar dan por revisados sus avisos del escáner; Volver a pendientes no los reabre. Quien tenga permiso
+  también lo puede borrar, en cualquier estado. El Excel entero (importa_global en una instalación vacía, o
+  «Sobrescribir»; no «Fusionar») lo trae tal cual, con su estado.
+endlegend
+
+@enduml

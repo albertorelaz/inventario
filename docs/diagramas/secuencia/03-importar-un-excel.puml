@@ -1,0 +1,114 @@
+@startuml
+!include ../estilo.iuml
+' Colores de los participantes: verde lo de la aplicación, naranja lo que va solo, azul las personas.
+skinparam participant {
+  BorderColor<<app>> #2E7D32
+  BackgroundColor<<app>> #E6F4EA
+  BorderColor<<solo>> #C77700
+  BackgroundColor<<solo>> #FFF4E5
+}
+hide stereotype
+title Secuencia: importar un Excel · 1 de 2: subir y revisar
+autonumber
+
+actor "Quien importa" as Persona
+participant "Páginas de importar\n(importacion/vistas.py)" as Web <<app>>
+participant "Revisar e importar\n(importacion/proceso.py)" as Proceso <<app>>
+participant "Proceso de tareas\n(contenedor tareas)" as Tareas <<solo>>
+database "PostgreSQL\n(Importacion, Tarea\ne inventario)" as Base
+database "Tablas de\nhistorial" as Hist
+
+== Subir ==
+Persona -> Web : sube el fichero (.xlsx o .csv, hasta 20 MB)\ny elige «Solo altas» o «Altas y cambios»
+Web -> Web : ¿cabe en la petición? Hasta 200 filas\ncon datos y 5 MB. Si no, a la cola
+note right of Web
+  También van siempre a la cola
+  «Sobrescribir» y «Fusionar»
+  (un Excel de varias hojas
+  en «Altas y cambios»).
+end note
+Web -> Base : Importacion: el fichero tal cual, «Sin importar»,\nel modo y quién la sube
+opt va a la cola
+  Web -> Base : Tarea «Revisar», «En cola»
+end
+Web --> Persona : a la página de la importación
+
+== Revisar ==
+alt al momento (cabe en la petición)
+  Persona -> Web : abre la página de la importación
+  Web -> Proceso : revisa cada fila con los permisos\nde quien importa (no guarda nada)
+  Proceso --> Web : la revisión y su huella
+  Web --> Persona : lo que se da de alta, lo que cambia y las filas\ncon errores (y su Excel); el botón Importar
+  note right of Web
+    Si hay otra importación en marcha,
+    no espera: la manda a la cola.
+  end note
+else en la cola
+  loop mira la cola cada 2 s (una Tarea cada vez, por orden de llegada)
+    Tareas -> Base : toma la Tarea más antigua «En cola»\ny la pone «En marcha»
+  end
+  Tareas -> Base : ¿sigue sin importar y con su fichero? ¿La cuenta\nque la pidió sigue activa y puede importar?
+  Tareas -> Tareas : cuenta las filas: con más del máximo\n(50.000 si el .env no pone otro), error
+  Tareas -> Proceso : revisa, sin los topes de la petición (con otra\nimportación en marcha, lo vuelve a intentar cada 5 s)
+  Proceso --> Tareas : la revisión
+  Tareas -> Base : guarda la revisión en la importación\n(y el Excel de las filas con errores)
+  Tareas -> Base : la Tarea, «Hecha» (o «Ha fallado»,\n«Parada» o «Interrumpida»)
+  note over Tareas, Base
+    Mientras tanto, cada 2 s apunta en la Tarea la fase,
+    las filas hechas y su latido, y mira si la han parado.
+  end note
+  loop cada 2 s, mientras la Tarea está activa
+    Persona -> Web : el panel de progreso
+    Web -> Base : la Tarea: su puesto en la cola o su %
+    Web --> Persona : por dónde va («no responde» con más de 60 s\nsin latido; avisa si no hay proceso de tareas);\nal acabar, recarga la página
+  end
+  Web --> Persona : la revisión guardada y el botón Importar
+end
+opt cambia el modo en la revisión
+  Persona -> Web : otro modo («Sobrescribir»: solo un administrador\ny con un Excel de varias hojas)
+  Web -> Base : guarda el modo y se vuelve a revisar\n(en la cola, si ya iba o si ahora le toca)
+end
+
+newpage Secuencia: importar un Excel · 2 de 2: importar y lo que queda en el historial
+
+Persona -> Web : Importar, con la huella de la revisión que ha visto
+alt al momento
+  Web -> Proceso : importa
+else en la cola (lo grande, «Sobrescribir», «Fusionar»\no si al momento hay otra importación en marcha)
+  Web -> Base : Tarea «Importar», con la huella
+  Web --> Persona : la página enseña su progreso
+  Tareas -> Base : la toma (la más antigua «En cola»)
+  Tareas -> Proceso : importa, a nombre de la cuenta que la pidió\ny con la página de importar en el contexto (con otra\nimportación en marcha, lo vuelve a intentar cada 5 s)
+end
+group importa: una sola transacción
+  Proceso -> Base : candado: una importación cada vez;\nla fila de la importación, bloqueada
+  Proceso -> Base : contexto del historial: motivo «Importación (fichero)»\n(o «Sobrescribir (fichero)») y la importación\n(la cuenta y la URL ya están)
+  Proceso -> Proceso : vuelve a revisar el fichero
+  alt la huella no es la misma (el inventario ha cambiado)
+    Proceso -> Proceso : Cambiada: no se importa nada
+    note right of Proceso
+      Al momento, la página pide revisar otra vez;
+      en la cola, se pide otra revisión sola y esta
+      Tarea queda «Ha fallado».
+    end note
+  else la misma
+    Proceso -> Base : crea las filas nuevas y guarda las que cambian,\ncada una en su punto de guardado
+    Base -> Hist : el trigger copia cada fila\ncon ese contexto
+    Proceso -> Base : la importación, «Importada»: el resultado y la fecha;\nse borran el fichero y la revisión
+  end
+end
+Web --> Persona : «Importado: N altas y C cambios…»\ny las filas con errores que no entraron\n(al sobrescribir, «Sobrescrito: …», con lo borrado\ny la copia cifrada)
+note over Persona, Web
+  Una fila que falla no para las demás,
+  salvo en un Excel de varias hojas:
+  todo o nada.
+end note
+note over Proceso, Base
+  «Sobrescribir» (solo un administrador, escribiendo la
+  confirmación) vacía el inventario e importa en la misma
+  transacción, con una copia cifrada de la base antes de guardar.
+  Si se para (botón Parar) o se corta a mitad, la transacción
+  lo deshace todo. Lo que no se importa se descarta solo
+  a los 30 días.
+end note
+@enduml

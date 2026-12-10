@@ -241,7 +241,7 @@ publicación el repositorio entero con toda su historia.
 
 ## Actualizar
 
-Un solo script hace todo, en este orden. Si algo falla, para y deja todo como estaba:
+Un solo script hace todo, en este orden:
 
 ```mermaid
 sequenceDiagram
@@ -275,6 +275,10 @@ sequenceDiagram
   base de después. Lo que estuviera en marcha en la cola queda «Interrumpida», sin nada guardado a medias (una revisión
   vuelve sola a la cola); una lectura SNMP a medias se queda con lo que ya había guardado y la siguiente lee todo otra
   vez.
+- **Si algo falla, para ahí.** Si falla antes de parar la cola y la lectura SNMP (en la copia, las imágenes, su huella
+  o el paso a otra versión de PostgreSQL), los contenedores y la base siguen como estaban. Si falla después, al migrar
+  por ejemplo, no deshace nada: esas dos se quedan paradas, y la base puede quedar con unas migraciones hechas y otras
+  no. Se vuelve atrás a mano, como dice el punto siguiente.
 - **Volver atrás**: los ficheros y las líneas del `.env` de la versión de antes, y la copia de antes de actualizar.
   Si cambió la versión de PostgreSQL, ni eso: la base de antes sigue en su volumen
   ([Volver atrás](../guia/instalar.md#volver-atrás)).

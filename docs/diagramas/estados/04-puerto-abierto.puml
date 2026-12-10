@@ -1,0 +1,42 @@
+@startuml
+!include ../estilo.iuml
+title Estados: un puerto abierto (PuertoAbierto.estado)
+hide empty description
+skinparam LegendBackgroundColor #FFF4E5
+skinparam LegendBorderColor #C77700
+skinparam LegendFontSize 12
+
+state "Nuevo" as Nuevo
+state "Confirmado" as Confirmado
+state "Cerrado" as Cerrado
+
+[*] -down-> Nuevo : lo ve abierto y no estaba\n(aviso P «nuevo»)
+Nuevo -right[dashed]-> Confirmado : una persona lo confirma\nal editarlo (su aviso P\nse da por visto)
+Nuevo -down-> Cerrado : ya no responde y la IP\nsigue viva (su aviso P\nse da por visto)
+Confirmado -down-> Cerrado : ya no responde y\nla IP sigue viva
+Cerrado -up-> Nuevo : vuelve a abrirse\n(aviso P «abierto otra vez»)
+
+note right of Cerrado
+  <b>La IP sigue viva</b>: tiene algún
+  puerto abierto en este escaneo o ha
+  respondido al escáner de IPs en las
+  últimas horas de la frecuencia (3 por
+  defecto). Si el equipo está apagado,
+  sus puertos no se cierran. Solo se
+  cierran los de la lista que se mira.
+end note
+
+legend bottom
+  <b>Línea continua</b>: el escaneo de puertos (el descubrimiento mira cada hora si toca: cada 3 horas por defecto, según
+  la frecuencia de Ajustes), con el historial firmado «Escáner» y el motivo «Escaneo de puertos». Solo TCP, en las IPs
+  registradas de la tabla global en los segmentos con «Escanear», sin las de máquinas con «Excluir del descubrimiento», y
+  solo los puertos de Ajustes (o los comunes).
+  <b>Al importar puertos</b>, como en el escaneo, lo nuevo entra siempre Nuevo, con su aviso P; un resultado de escaneo
+  importado (sin columna Estado), además, pasa a Nuevo uno Cerrado que vuelve a verse. La importación no cierra ninguno.
+  <b>Línea discontinua</b>: una persona, solo de Nuevo a Confirmado; Confirmado y Cerrado ya no cambian a mano, y no hay
+  alta a mano. El Excel entero (importa_global en una instalación vacía, o «Sobrescribir»; no «Fusionar») lo trae tal
+  cual, también Cerrado, y sin avisos.
+  Un puerto, en cualquier estado, se borra con su IP; quien tenga permiso también lo puede borrar.
+endlegend
+
+@enduml

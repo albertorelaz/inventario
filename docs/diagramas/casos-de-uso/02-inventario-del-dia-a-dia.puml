@@ -1,0 +1,69 @@
+@startuml
+!include ../estilo.iuml
+title Casos de uso: el inventario del día a día
+left to right direction
+
+actor "Solo lectura" as Lectura
+actor "Uso diario" as Diario
+Lectura <|-- Diario
+
+rectangle "Inventario" {
+  package "Máquinas y periféricos" {
+    usecase "Consultar la ficha de una máquina" as FichaMaquina
+    usecase "Ver «Si se para» y a qué\nswitch y puerto está conectada" as SiSePara
+    usecase "Dar de alta, cambiar o borrar\nuna máquina" as AltaMaquina
+    usecase "Apuntar sus MACs e IPs" as MacsIps
+    usecase "Dar de alta un periférico" as AltaPeriferico
+  }
+  package "Personas" {
+    usecase "Consultar la ficha\nde una persona" as FichaPersona
+    usecase "Ver lo que tiene y\nde qué es responsable" as LoSuyo
+    usecase "Dar de alta una persona\ny sus grupos" as AltaPersona
+    usecase "Recoger o pasar lo de\nuna persona que se va" as SeVa
+  }
+  package "Software, licencias y certificados" {
+    usecase "Consultar la ficha\nde una aplicación" as FichaAplicacion
+    usecase "Ver «Si falla»: a qué\naplicaciones y personas afecta" as SiFalla
+    usecase "Registrar una aplicación\ny dónde está desplegada" as AltaAplicacion
+    usecase "Asignar una licencia a\npersonas o máquinas" as Licencia
+    usecase "Apuntar un certificado\ny dónde está puesto" as Certificado
+    usecase "Ver lo que caduca pronto" as Caduca
+  }
+  package "Préstamos y líneas móviles" {
+    usecase "Prestar una máquina\no un periférico" as Prestar
+    usecase "Comprobar que no está\nya prestado" as NoPrestado
+    usecase "Devolver lo prestado" as Devolver
+    usecase "Asignar una línea móvil" as Linea
+  }
+  usecase "Añadir una nota\na cualquier ficha" as Nota
+}
+
+Lectura --> FichaMaquina
+Lectura --> FichaPersona
+Lectura --> FichaAplicacion
+Lectura --> Caduca
+Diario --> AltaMaquina
+Diario --> AltaPeriferico
+Diario --> AltaPersona
+Diario --> SeVa
+Diario --> AltaAplicacion
+Diario --> Licencia
+Diario --> Certificado
+Diario --> Prestar
+Diario --> Devolver
+Diario --> Linea
+Diario --> Nota
+
+SiSePara .> FichaMaquina : <<extend>>
+AltaMaquina ..> MacsIps : <<include>>
+LoSuyo .> FichaPersona : <<extend>>
+SeVa ..> LoSuyo : <<include>>
+SiFalla .> FichaAplicacion : <<extend>>
+Prestar ..> NoPrestado : <<include>>
+
+note bottom of NoPrestado
+  Lo impide la propia base de datos:
+  lo prestado y sin devolver no se
+  puede volver a prestar.
+end note
+@enduml

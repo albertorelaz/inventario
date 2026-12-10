@@ -1,0 +1,170 @@
+@startuml
+!include ../estilo.iuml
+title Clases: conexiones, escáner y descubrimiento
+hide circle
+hide empty methods
+
+class "maquinas.Maquina" as Maquina {
+  nombre : texto
+  estado : activa | apagada | averiada | retirada
+  origen_alta : manual | importacion | descubrimiento
+  excluir_descubrimiento : sí/no
+  visto_por_ultima_vez : fecha y hora
+}
+class "red.DireccionIP" as DireccionIP
+hide DireccionIP members
+
+package "conexiones" {
+  class PuertoRed {
+    puerto : texto
+    estado : conectado | desconectado | deshabilitado
+    velocidad : número
+    modo : acceso | troncal
+    vlan_acceso : número
+    vlans_permitidas : lista de VLAN
+    es_enlace_manual : sí/no
+    visto_por_ultima_vez : fecha y hora
+  }
+  class MacVista {
+    mac : MAC
+    vlan : número
+    origen : a_mano | plantilla | snmp | arp
+    primera_vez : fecha y hora
+    ultima_vez : fecha y hora
+  }
+  class Enlace {
+    medio : cobre | fibra | inalambrica | virtual
+    origen : a_mano | plantilla | lldp
+    ultima_vez : fecha y hora
+  }
+}
+package "descubrimiento" {
+  class EquipoDescubierto {
+    mac : MAC
+    nombre : texto
+    fuente : escaner | snmp_macs | snmp_arp
+      | snmp_vecino | api_arp | resultado
+    estado : pendiente | dado_de_alta
+      | asociado | ignorado
+    motivo : texto
+    primera_vez : fecha y hora
+    ultima_vez : fecha y hora
+    fabricante_detectado : texto
+    sistema_detectado : texto
+  }
+  class PerfilAcceso {
+    nombre : texto
+    tipo : snmp_v2c | snmp_v3
+      | API del cortafuegos
+      | vcenter | proxmox: más adelante
+    usuario : texto
+    comunidad : cifrada
+    clave_autenticacion : cifrada
+    clave_cifrado : cifrada
+    clave_api : cifrada
+    autenticacion : texto
+    cifrado : texto
+    huella_tls : texto
+    puerto : número
+  }
+}
+package "escaner" {
+  class LecturaSNMP {
+    ultima : fecha y hora
+    ultima_buena : fecha y hora
+    error : texto
+    metodo : snmp | api
+    puertos : número
+    macs : número
+    vecinos : número
+  }
+  class Aviso {
+    tipo : A | B | D | E | P | U | L
+    ip : IP
+    mac : MAC
+    {field} red : red (cidr)
+    texto : texto
+    creado : fecha y hora
+    revisado : fecha y hora
+    revisado_por : texto
+  }
+  class Avistamiento {
+    ip : IP
+    mac : MAC
+    fabricante : texto
+    fuente : escaner | escucha
+    metodo : texto
+    desde : fecha y hora
+    hasta : fecha y hora
+    veces : número
+  }
+  class IPEnConflicto {
+    ip : IP
+    estado_anterior : texto
+    motivo : texto
+    desde : fecha y hora
+  }
+  class ConflictoRevisado {
+    ip : IP
+    macs : texto
+    revisado : fecha y hora
+    revisado_por : texto
+  }
+}
+
+' La máquina va primero (arriba): todo lo demás cuelga de ella
+Maquina "1" *-- "0..*" PuertoRed : maquina
+Maquina "1" *-- "0..*" MacVista : switch
+Maquina "1" <-- "0..*" Enlace : equipo_a
+Maquina "1" <-- "0..*" Enlace : equipo_b
+Maquina "0..*" --> "0..1" PerfilAcceso : perfil_de_acceso
+Maquina "1" *-- "0..1" LecturaSNMP : maquina
+Maquina "0..1" <-- "0..*" EquipoDescubierto : maquina
+Maquina "0..1" <-- "0..*" EquipoDescubierto : visto_por
+DireccionIP "0..1" <-- "0..*" EquipoDescubierto : ip
+MacVista "0..*" --> "0..1" PuertoRed : puerto
+Enlace "0..1" --> "0..1" PuertoRed : puerto_a
+Enlace "0..1" --> "0..1" PuertoRed : puerto_b
+EquipoDescubierto "0..1" <-- "0..*" Aviso : equipo_descubierto
+PerfilAcceso "0..1" <-- "0..*" LecturaSNMP : perfil
+' las tres que no apuntan a nada, en una fila debajo
+LecturaSNMP -[hidden]- Avistamiento
+Aviso -[hidden]- IPEnConflicto
+Aviso -[hidden]- ConflictoRevisado
+
+note top of Maquina
+  El escáner solo pasa de Activa a Apagada (y de vuelta)
+  las que no se excluyen del descubrimiento; nunca toca
+  las Averiadas ni las Retiradas. visto_por_ultima_vez
+  solo lo escribe él, al final de cada pasada y de cada
+  ronda SNMP.
+end note
+note left of Enlace
+  Une dos equipos
+  distintos, y cada
+  puerto va en un
+  solo enlace.
+end note
+note bottom of PerfilAcceso
+  Solo lectura: la aplicación nunca
+  escribe en los equipos. Las credenciales
+  van cifradas (Fernet, con una clave
+  sacada de la del .env del servidor) y no
+  salen en la ficha, la lista, el historial
+  ni la exportación: solo se apunta cuándo
+  se escribió cada una.
+end note
+note as SinEnlaces
+  Estas tres guardan la IP tal cual, sin apuntar a ninguna
+  tabla: lo suyo se conserva aunque se borre la IP.
+  - Avistamiento: una fila por cada periodo seguido en que
+    una IP respondió con una MAC (no una por pasada).
+  - IPEnConflicto: la IP que el escáner ha puesto en
+    «Conflicto de IP», con el estado al que vuelve después.
+  - ConflictoRevisado: un conflicto de IP ya mirado; no
+    vuelve a salir mientras no aparezca otra MAC.
+end note
+ConflictoRevisado .. SinEnlaces
+IPEnConflicto .. SinEnlaces
+Avistamiento .. SinEnlaces
+@enduml

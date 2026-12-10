@@ -1,0 +1,110 @@
+@startuml
+!include ../estilo.iuml
+title Arquitectura: los contenedores y lo de fuera
+skinparam componentStyle rectangle
+skinparam LegendBackgroundColor #FFF4E5
+skinparam LegendBorderColor #C77700
+skinparam LegendFontSize 12
+' De docker/servidor/compose.yaml, los Dockerfile (Dockerfile, docker/proxy, docker/db), docker/proxy/nginx.conf,
+' .github/workflows/pipeline.yml y docs/tecnica/02-arquitectura.md. Las líneas de puntos: lo opcional o lo que va a mano.
+
+actor "Personas con\nsu navegador" as Personas
+
+cloud "GitHub" as GitHub {
+  component "Actions: el pipeline" as Pipeline #F1F3F4
+  database "ghcr.io: el registro\nde imágenes" as Registro #F1F3F4
+}
+cloud "SonarQube Cloud" as Sonar
+
+node "Servidor Debian con Docker: el proyecto «inventario» de compose.yaml" as Servidor {
+  artifact "actualizar.sh" as Actualizar
+  package "Red de los contenedores («default» de compose)" as RedContenedores {
+    component Proxy [
+      **proxy** · nginx sin root (101)
+      HTTPS en el 443; el 80 manda al 443
+      El certificado y su clave:
+      certs/ (solo lectura)
+    ]
+    component Redireccion [
+      **redireccion** · perfil redireccion
+      La imagen del proxy (101)
+      8443 y 8444: solo mandan al 443
+    ]
+    component Web [
+      **web** · gunicorn (10001)
+      La aplicación: 8000, sin publicar
+      Claves: sesiones, cifrado y base
+      Monta clave-copias/ y copias/
+    ]
+    component Tareas [
+      **tareas** · atiende_tareas (10001)
+      Importaciones grandes, «Sobrescribir»
+      y «Fusionar», una a una;
+      limpieza diaria, 00:00 UTC
+      Claves: sesiones, cifrado y base
+      Monta clave-copias/ y copias/
+    ]
+    component Lecturas [
+      **lecturas** · perfil descubrimiento
+      lecturas_snmp (10001), cada 60 min
+      Claves: sesiones, cifrado y base
+    ]
+    component Db [
+      **db** · PostgreSQL 19 (postgres)
+      Su clave: la de la base
+      5433: solo en el propio servidor
+    ]
+  }
+  package "Red del servidor (network_mode: host)" as RedServidor {
+    component Descubrimiento [
+      **descubrimiento** · perfil descubrimiento
+      **root**, NET_RAW y la red del servidor
+      Escucha de ARP; escáner cada 5 min;
+      puertos cada 3 horas
+      Solo la clave de la base
+    ]
+  }
+  database "volumen\npostgres" as VolPostgres #FFF4E5
+}
+
+cloud "Red de la organización" as RedOrganizacion {
+  node "Equipos de los segmentos\nmarcados «Escanear»" as Segmentos
+  node "Switches, routers y cortafuegos\ncon perfil de acceso" as EquiposRed
+  node "Directorio del dominio\n(si se activa)" as Directorio
+}
+
+Pipeline --> Registro : publica las tres\nimágenes con su huella
+Pipeline --> Sonar : análisis de main\n(con SONAR_TOKEN)
+Registro <.. Actualizar : descarga las que faltan\n(sin internet, se cargan\nantes con docker load)
+
+Personas --> Proxy : HTTPS 443\n(80 → 443)
+Personas ..> Redireccion : 8443 y 8444\n(→ 443)
+Proxy --> Web : HTTP :8000
+Web --> Db : 5432
+Tareas --> Db : 5432
+Lecturas --> Db : 5432
+Descubrimiento --> Db : 5433 del\npropio servidor
+Db --> VolPostgres
+
+VolPostgres -[hidden]-> Segmentos
+VolPostgres -[hidden]-> EquiposRed
+Descubrimiento --> Segmentos : ARP, ping, puertos TCP,\nDNS inverso y certificados
+Lecturas --> EquiposRed : SNMP (UDP 161) o API\ndel cortafuegos (HTTPS)
+Web ..> EquiposRed : el botón Probar\nde un perfil
+Web ..> Directorio : LDAPS (636) o\nStartTLS (389)
+
+legend bottom
+  <b>Claves</b>: la de las sesiones, la de cifrado (las credenciales de los perfiles de acceso, SNMP o de la API del
+  cortafuegos, y la contraseña de la cuenta de búsqueda del dominio) y la de la base, en el .env del servidor (permisos
+  600): compose.yaml lo pasa entero a los de la aplicación y la de la base a db.
+  <b>descubrimiento</b>, el único con root, NET_RAW y la red del servidor, es el que menos tiene que perder: su clave de
+  sesiones es una al azar en cada arranque y no lleva la de cifrado. Todos sin capacidades (salvo NET_RAW y las de
+  arranque de db) y con tope de procesos; los de la aplicación y los del proxy, con el disco de solo lectura.
+  <b>copias/</b>: la copia cifrada de la base antes de «Sobrescribir» el inventario con un Excel, cifrada con la clave
+  pública de clave-copias/. <b>Perfiles</b> (COMPOSE_PROFILES del .env): sin «descubrimiento», ni escáner ni lectura SNMP.
+  Los plazos (5 minutos, 3 horas, 60 minutos) son los de por defecto: se cambian en Ajustes. La limpieza diaria la lanzan
+  tareas y el descubrimiento, con un candado: nunca van dos a la vez.
+  <b>Con el bastionado</b> (preparado, aún sin aplicar), dos redes en lugar de una: «frontal» (proxy, redireccion y web)
+  y «datos» (web, tareas, lecturas y db): el proxy ya no llega a la base.
+endlegend
+@enduml

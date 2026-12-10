@@ -1,0 +1,70 @@
+' El aspecto común de todos los diagramas: fondo blanco (se lee igual con el tema oscuro de GitHub) y los mismos
+' colores que los diagramas de la documentación técnica: azul las personas, verde lo que hace la aplicación, naranja lo
+' que va solo, morado las decisiones y los estados, gris lo de fuera.
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam roundCorner 10
+skinparam defaultFontSize 13
+skinparam titleFontSize 18
+skinparam titleFontStyle bold
+skinparam titleFontColor #0F1B2D
+skinparam ArrowColor #4A5568
+skinparam ArrowFontColor #2D3748
+skinparam ArrowFontSize 12
+skinparam NoteBorderColor #C77700
+skinparam NoteBackgroundColor #FFF4E5
+skinparam NoteFontSize 12
+
+skinparam ActorBorderColor #3B6FD8
+skinparam ActorBackgroundColor #E8F0FE
+skinparam UsecaseBorderColor #2E7D32
+skinparam UsecaseBackgroundColor #E6F4EA
+skinparam RectangleBorderColor #5F6368
+skinparam RectangleFontColor #202124
+skinparam PackageBorderColor #5F6368
+skinparam PackageBackgroundColor #FAFAFA
+
+skinparam ClassBorderColor #3B6FD8
+skinparam ClassBackgroundColor #FFFFFF
+skinparam ClassHeaderBackgroundColor #E8F0FE
+skinparam ClassAttributeIconSize 0
+skinparam ClassFontStyle bold
+skinparam StereotypeCBackgroundColor #E6F4EA
+skinparam StereotypeEBackgroundColor #FFF4E5
+
+skinparam StateBorderColor #7B3FC4
+skinparam StateBackgroundColor #F3E8FD
+skinparam StateStartColor #202124
+skinparam StateEndColor #202124
+
+skinparam ActivityBorderColor #2E7D32
+skinparam ActivityBackgroundColor #E6F4EA
+skinparam ActivityDiamondBorderColor #7B3FC4
+skinparam ActivityDiamondBackgroundColor #F3E8FD
+skinparam ActivityStartColor #202124
+skinparam ActivityEndColor #202124
+skinparam SwimlaneBorderColor #A0AEC0
+skinparam SwimlaneTitleFontStyle bold
+
+skinparam SequenceLifeLineBorderColor #A0AEC0
+skinparam SequenceGroupBorderColor #7B3FC4
+skinparam SequenceGroupBackgroundColor #F3E8FD
+skinparam SequenceDividerBackgroundColor #F1F3F4
+skinparam ParticipantBorderColor #3B6FD8
+skinparam ParticipantBackgroundColor #E8F0FE
+skinparam DatabaseBorderColor #5F6368
+skinparam DatabaseBackgroundColor #F1F3F4
+skinparam EntityBorderColor #C77700
+skinparam EntityBackgroundColor #FFF4E5
+skinparam BoxPadding 8
+
+skinparam ComponentBorderColor #2E7D32
+skinparam ComponentBackgroundColor #E6F4EA
+skinparam NodeBorderColor #5F6368
+skinparam NodeBackgroundColor #FAFAFA
+skinparam CloudBorderColor #5F6368
+skinparam CloudBackgroundColor #F1F3F4
+skinparam ArtifactBorderColor #C77700
+skinparam ArtifactBackgroundColor #FFF4E5
+skinparam InterfaceBorderColor #3B6FD8
+skinparam InterfaceBackgroundColor #E8F0FE
