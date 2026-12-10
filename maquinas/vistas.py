@@ -82,8 +82,9 @@ class ConSeccion(ConAvisos):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs['seccion'] = self.seccion()
-        if kwargs['seccion'] != '':
-            # el enlace «Ver todas las categorías», que sale si hay un tipo elegido
+        if kwargs['seccion'] != '' and not self.ventana:
+            # el enlace «Ver todas las categorías», que sale si hay un tipo elegido; en la ventana de crear al vuelo, no
+            # (llevaría a otra página): ahí, el Tipo vacío las enseña todas
             todas = self.request.GET.copy()
             todas.pop('seccion', None)
             todas.pop('tipo_categoria', None)

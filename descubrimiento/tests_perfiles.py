@@ -224,6 +224,23 @@ class Paginas(ConPerfiles):
                 self.assertEqual(set(r.wsgi_request.sensitive_post_parameters), SIN_INFORME)
         self.assertFalse(PerfilAcceso.objects.filter(nombre='Routers').exists())
 
+    def test_en_la_ventana_tampoco(self):
+        # el alta en la ventana de crear al vuelo (nucleo/crear.py), con los campos con «ventana-» delante
+        datos = {'nombre': 'Routers', 'tipo': 'snmp_v3', 'puerto': '161', 'espera': '2', 'reintentos': '1',
+                 'usuario': 'lector', 'autenticacion': 'SHA', 'nueva_clave_autenticacion': DE_AUTENTICACION,
+                 'cifrado': 'AES', 'nueva_clave_cifrado': 'corta88'}
+        r = self.client.post(url_de(PerfilAcceso, 'nuevo') + '?ventana=1',
+                             {f'ventana-{k}': v for k, v in datos.items()}, HTTP_HX_REQUEST='true')
+        self.assertEqual(r.status_code, 200)
+        self.assertTemplateUsed(r, 'nucleo/ventana.html')
+        self.assertEqual(r.context['form'].errors['nueva_clave_cifrado'],
+                         ['La clave de cifrado tiene que tener al menos 8 caracteres.'])
+        html = r.content.decode()
+        for escrito in (DE_AUTENTICACION, 'corta88'):
+            self.assertNotIn(escrito, html)
+        self.assertEqual(set(r.wsgi_request.sensitive_post_parameters), SIN_INFORME)
+        self.assertFalse(PerfilAcceso.objects.filter(nombre='Routers').exists())
+
     def test_limites_y_nombre_unico(self):
         r = self.alta(nueva_comunidad=COMUNIDAD, espera='61', reintentos='11', puerto='70000')
         self.assertEqual(set(r.context['form'].errors), {'espera', 'reintentos', 'puerto'})
