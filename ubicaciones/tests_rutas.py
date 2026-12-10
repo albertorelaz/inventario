@@ -170,6 +170,17 @@ class DentroDeSoloLasDeSuSede(ConEdificios):
         self.client.force_login(self.usuario_con_grupo('Solo lectura'))
         self.abre(f'{vista}?sede={self.norte.pk}')
 
+    def test_con_el_prefijo_de_la_ventana(self):
+        # en la ventana de crear al vuelo (nucleo/crear.py) los campos llevan «ventana-» delante; el que vuelve, también
+        vista = reverse('ubicaciones:ubicacion_dentro_de')
+        r = self.abre(f'{vista}?prefijo=ventana&ventana-sede={self.norte.pk}&ventana-padre={self.norte_b.pk}')
+        self.assertContains(r, '<select name="ventana-padre"')
+        self.assertContains(r, 'id="id_ventana-padre"')
+        self.assertContains(r, f'<option value="{self.norte_b.pk}" selected>Edificio B</option>', html=True)
+        # otro prefijo no vale: sin prefijo, como siempre
+        r = self.abre(f'{vista}?prefijo=otro&sede={self.norte.pk}')
+        self.assertContains(r, '<select name="padre"')
+
     def test_lo_que_llega_lo_sigue_comprobando_el_modelo(self):
         r = self.client.post(url_de(Ubicacion, 'nuevo'), {'sede': self.norte.pk, 'padre': self.b1.pk,
                                                          'nombre': 'Sala', 'estado': 'activa'})

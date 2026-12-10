@@ -1,5 +1,3 @@
-import json
-
 from django import forms
 from django.db.models import Q
 from django.urls import reverse
@@ -82,7 +80,7 @@ class PerifericoFormulario(FormularioBase):
             'hx-get': reverse('perifericos:ubicaciones_de_la_sede'), 'hx-trigger': 'change',
             'hx-target': f'#{self["ubicacion"].auto_id}', 'hx-swap': 'outerHTML',
             'hx-include': f'[name="{self.add_prefix("ubicacion")}"]',
-            'hx-vals': json.dumps({'periferico': self.instance.pk} if self.instance.pk else {}),
+            'hx-vals': self.hx_vals(**({'periferico': self.instance.pk} if self.instance.pk else {})),
         })
 
     def clean(self):

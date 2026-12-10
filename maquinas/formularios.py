@@ -142,6 +142,8 @@ class MaquinaFormulario(FormularioBase):
             'hx-target': f'#{self["categoria"].auto_id}', 'hx-swap': 'outerHTML',
             'hx-include': f'[name="{self.add_prefix("categoria")}"]',
         })
+        if self.prefix:
+            self.fields['tipo_categoria'].widget.attrs['hx-vals'] = self.hx_vals()
 
     def avisos(self):
         """Lo que se guarda pero conviene mirar: el tipo (física o virtual) que no es el de todas las demás máquinas de
@@ -218,6 +220,8 @@ class CategoriaMaquinaFormulario(FormularioBase):
             'hx-get': reverse('maquinas:categoriamaquina_se_presta'), 'hx-trigger': 'change',
             'hx-target': f'#{self["se_presta"].auto_id}', 'hx-swap': 'outerHTML',
         })
+        if self.prefix:
+            self.fields['tipo'].widget.attrs['hx-vals'] = self.hx_vals()
 
 
 class FabricanteFormulario(FormularioBase):
@@ -267,3 +271,5 @@ class AccesoFormulario(FormularioBase):
             'hx-target': f'#{self["ip"].auto_id}', 'hx-swap': 'outerHTML',
             'hx-include': f'[name="{self.add_prefix("ip")}"]',
         })
+        if self.prefix:
+            self.fields['maquina'].widget.attrs['hx-vals'] = self.hx_vals()

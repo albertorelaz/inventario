@@ -9,6 +9,7 @@ from django.utils.html import format_html
 
 from escaner.fichas import avisos_de_maquina
 from nucleo.ficha import hace
+from nucleo.htmx import dato, prefijo_de
 from nucleo.templatetags.inventario import campo
 from nucleo.vistas import ConAvisos, Editar, Ficha, Lista, Nuevo, PestanaLista
 
@@ -125,9 +126,11 @@ def virtualizacion(request):
 @permission_required('maquinas.view_categoriamaquina', raise_exception=True)
 def se_presta(request):
     """La casilla «Se presta» del formulario de una categoría, con la de su tipo (?tipo=): la pide htmx al cambiar el
-    tipo (formularios.CategoriaMaquinaFormulario)."""
+    tipo (formularios.CategoriaMaquinaFormulario). En la ventana de crear al vuelo, los campos llegan con su prefijo
+    (?prefijo=ventana, nucleo/htmx.py)."""
     from .formularios import CategoriaMaquinaFormulario
-    formulario = CategoriaMaquinaFormulario(initial={'tipo': request.GET.get('tipo', ''), 'se_presta': None})
+    p = prefijo_de(request)
+    formulario = CategoriaMaquinaFormulario(initial={'tipo': dato(request, 'tipo', p), 'se_presta': None}, prefix=p)
     return HttpResponse(campo(formulario['se_presta']))
 
 
@@ -136,11 +139,13 @@ def se_presta(request):
 def categorias_del_tipo(request):
     """El desplegable Categoría del formulario de una máquina, con las del tipo elegido (?tipo_categoria=; vacío,
     todas) y lo que estaba elegido (?categoria=), si es de ese tipo: lo pide htmx al cambiar el tipo
-    (formularios.MaquinaFormulario)."""
+    (formularios.MaquinaFormulario). En la ventana de crear al vuelo, los campos llegan con su prefijo
+    (?prefijo=ventana, nucleo/htmx.py)."""
     from .formularios import MaquinaFormulario
-    categoria = request.GET.get('categoria') or ''
+    p = prefijo_de(request)
+    categoria = dato(request, 'categoria', p)
     formulario = MaquinaFormulario(initial={'categoria': int(categoria) if categoria.isdigit() else None},
-                                   seccion=request.GET.get('tipo_categoria', ''))
+                                   seccion=dato(request, 'tipo_categoria', p), prefix=p)
     return HttpResponse(campo(formulario['categoria']))
 
 
@@ -148,10 +153,12 @@ def categorias_del_tipo(request):
 @permission_required('maquinas.view_acceso', raise_exception=True)
 def ips_del_acceso(request):
     """El desplegable IP del formulario de un acceso, con las IPs de la máquina elegida (?maquina=) y lo que estaba
-    elegido (?ip=): lo pide htmx al cambiar la máquina (formularios.AccesoFormulario)."""
+    elegido (?ip=): lo pide htmx al cambiar la máquina (formularios.AccesoFormulario). En la ventana de crear al
+    vuelo, los campos llegan con su prefijo (?prefijo=ventana, nucleo/htmx.py)."""
     from .formularios import AccesoFormulario
-    formulario = AccesoFormulario(initial={'maquina': request.GET.get('maquina') or None,
-                                           'ip': request.GET.get('ip') or None})
+    p = prefijo_de(request)
+    formulario = AccesoFormulario(initial={'maquina': dato(request, 'maquina', p) or None,
+                                           'ip': dato(request, 'ip', p) or None}, prefix=p)
     return HttpResponse(campo(formulario['ip']))
 
 

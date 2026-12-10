@@ -1,3 +1,5 @@
+import json
+
 from django import forms
 
 
@@ -79,13 +81,23 @@ class FormularioBase(forms.ModelForm):
         return usa_vrf()
 
     def _valor_inicial(self, nombre):
-        """El valor de un campo del modelo: el enviado, el inicial o el de la fila."""
-        if self.is_bound and nombre in self.data:
-            return self.data.get(nombre)
+        """El valor de un campo del modelo: el enviado (con el prefijo del formulario, si lo lleva: el de la ventana de
+        crear al vuelo), el inicial o el de la fila."""
+        clave = self.add_prefix(nombre)
+        if self.is_bound and clave in self.data:
+            return self.data.get(clave)
         if nombre in self.initial:
             valor = self.initial[nombre]
             return getattr(valor, 'pk', valor)
         return getattr(self.instance, f'{nombre}_id', None) or getattr(self.instance, nombre, None)
+
+    def hx_vals(self, **valores):
+        """El hx-vals de un campo que hace que htmx vuelva a llenar otro (el «Dentro de» de una ubicación al cambiar la
+        sede): `valores` y, si el formulario lleva prefijo (el de la ventana de crear al vuelo), ese prefijo, para que
+        la vista lea los campos con él (nucleo/htmx.py prefijo_de)."""
+        if self.prefix:
+            valores['prefijo'] = self.prefix
+        return json.dumps(valores)
 
     def _campos_personalizados(self):
         from .models import Base, CampoPersonalizado

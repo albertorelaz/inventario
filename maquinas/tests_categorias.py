@@ -95,6 +95,12 @@ class SePresta(Cambios):
         self.client.force_login(self.usuario_con_grupo('Solo lectura'))
         self.abre(f'{vista}?tipo=usuario')
 
+    def test_con_el_prefijo_de_la_ventana(self):
+        # en la ventana de crear al vuelo (nucleo/crear.py) los campos llevan «ventana-» delante; el que vuelve, también
+        r = self.abre(reverse('maquinas:categoriamaquina_se_presta') + '?prefijo=ventana&ventana-tipo=usuario')
+        self.assertContains(r, 'id="id_ventana-se_presta"')
+        self.assertContains(r, 'checked')
+
     def test_al_importar(self):
         importacion, analisis = self.sube(csv_=CABECERA + 'Quiosco;De usuario;\r\nConsola;Dispositivo;\r\n'
                                           'Préstamo de servidores;Servidor;Sí\r\nTableta fija;De usuario;No\r\n',

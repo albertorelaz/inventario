@@ -30,6 +30,11 @@ OTRA = 'otra-clave-del-servidor-para-las-pruebas-2'
 COMUNIDAD = 'comunidad-de-prueba-1'
 DE_AUTENTICACION = 'secreta-autenticacion-1'
 DE_CIFRADO = 'secreta-cifrado-1'
+# lo que no va en el informe de un error: la comunidad y las claves escritas, también con el prefijo «ventana-» (el
+# alta en la ventana de crear al vuelo, nucleo/crear.py)
+SIN_INFORME = {'nueva_comunidad', 'nueva_clave_autenticacion', 'nueva_clave_cifrado', 'nueva_clave_api',
+               'ventana-nueva_comunidad', 'ventana-nueva_clave_autenticacion', 'ventana-nueva_clave_cifrado',
+               'ventana-nueva_clave_api'}
 
 
 @override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE)
@@ -216,9 +221,7 @@ class Paginas(ConPerfiles):
                 for escrito in (DE_AUTENTICACION, DE_CIFRADO, 'corta77', 'corta88'):
                     self.assertNotIn(escrito, html)
                 # ni en el informe de un error, si algo fallara al guardar
-                self.assertEqual(set(r.wsgi_request.sensitive_post_parameters),
-                                 {'nueva_comunidad', 'nueva_clave_autenticacion', 'nueva_clave_cifrado',
-                                  'nueva_clave_api'})
+                self.assertEqual(set(r.wsgi_request.sensitive_post_parameters), SIN_INFORME)
         self.assertFalse(PerfilAcceso.objects.filter(nombre='Routers').exists())
 
     def test_limites_y_nombre_unico(self):

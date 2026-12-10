@@ -7,6 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from nucleo.htmx import dato, prefijo_de
 from nucleo.templatetags.inventario import campo
 from nucleo.vistas import Ficha, Lista
 
@@ -94,11 +95,12 @@ def ubicaciones_de_la_sede(request):
     """El desplegable «Ubicación» del formulario de un periférico con solo las de la sede elegida, por su ruta:
     lo pide htmx al cambiar la sede (?sede=), con lo que estaba elegido (?ubicacion=) y, al editar, el periférico
     (?periferico=, para que su ubicación de ahora se siga ofreciendo aunque esté retirada). Sin sede, todas, «Sede ·
-    ruta»."""
+    ruta». En la ventana de crear al vuelo, los campos llegan con su prefijo (?prefijo=ventana, nucleo/htmx.py)."""
+    p = prefijo_de(request)
     pk = request.GET.get('periferico', '')
     periferico = (Periferico.objects.filter(pk=pk).first() if pk.isdigit() else None) or Periferico()
-    formulario = PerifericoFormulario(instance=periferico, initial={
-        'sede': request.GET.get('sede') or None, 'ubicacion': request.GET.get('ubicacion') or None})
+    formulario = PerifericoFormulario(instance=periferico, prefix=p, initial={
+        'sede': dato(request, 'sede', p) or None, 'ubicacion': dato(request, 'ubicacion', p) or None})
     return HttpResponse(campo(formulario['ubicacion']))
 
 
