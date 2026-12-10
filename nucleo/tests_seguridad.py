@@ -79,7 +79,7 @@ OTRAS = {
     # Ajustes → Dominio: la página, «Probar conexión» y el permiso de las cuentas del dominio (nucleo/tests_ldap.py)
     'nucleo:dominio': 'admin', 'nucleo:dominio_probar': 'post', 'nucleo:dominio_cuentas': 'post',
     # Ajustes → Exportar a Nagios: la página y el .zip (nucleo/tests_nagios_web.py)
-    'nucleo:nagios': 'admin', 'nucleo:nagios_descargar': 'admin',
+    'nucleo:nagios': 'admin', 'nucleo:nagios_descargar': 'post',
     # «Columnas» de una lista: quien puede ver esa lista, solo para su cuenta (nucleo/tests_columnas.py)
     'nucleo:columnas': 'post',
     'nucleo:descargar_configuracion': 'admin', 'nucleo:cargar_configuracion': 'post', 'nucleo:comprobacion': 'admin',
@@ -239,6 +239,7 @@ class PermisosDeCadaPagina(ConGrupos):
                                 (reverse('nucleo:cargar_configuracion'), {}, 405),
                                 (reverse('nucleo:dominio_probar'), {}, 405),
                                 (reverse('nucleo:dominio_cuentas'), {'usuario': 'ana.gil', 'edicion': 'si'}, 405),
+                                (reverse('nucleo:nagios_descargar'), {}, 405),
                                 (reverse('importacion:subir'), {}, 403),
                                 (reverse('importacion:ignorar', args=[1]), {'hoja': 'VDI'}, 403),
                                 (reverse('importacion:modo', args=[1]), {'modo': 'sobrescribir'}, 403),

@@ -15,7 +15,8 @@
   Lleva el mapa de toda la red (equipos, IPs, puertos y webs): guárdalo solo donde lo vea quien administra Nagios. Las
   claves de SNMP no van en el fichero.
 </div>
-<form method="get" action="{% url 'nucleo:nagios_descargar' %}" novalidate class="inv-formulario">
+<form method="post" action="{% url 'nucleo:nagios_descargar' %}" novalidate class="inv-formulario">
+  {% csrf_token %}
   <div class="card mb-3">
     <div class="card-header"><h3 class="card-title">Exportar</h3></div>
     <div class="card-body">

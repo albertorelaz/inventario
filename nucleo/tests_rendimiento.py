@@ -6,7 +6,9 @@ lee una vez por petición (peticion.py) se vuelve a leer si cambia y no se guard
 import ipaddress
 from datetime import timedelta
 
+from django.db import connection
 from django.test import RequestFactory, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -80,8 +82,18 @@ class Paginas(ConsultasFijas):
                 certificado.maquinas.add(srv)
                 sw.perfil_de_acceso = PerfilAcceso.objects.create(nombre=f'Perfil de ejemplo {i}', tipo='snmp_v2c')
                 sw.save()
+        def consultas():
+            # la descarga va por POST; la primera vez se leen cosas que luego quedan en memoria
+            self.client.post(reverse('nucleo:nagios_descargar'))
+            with CaptureQueriesContext(connection) as capturadas:
+                self.assertEqual(self.client.post(reverse('nucleo:nagios_descargar')).status_code, 200)
+            return len(capturadas.captured_queries)
+
         with self.assertLogs('nucleo.auditoria', 'INFO'):     # cada descarga, una línea
-            self.no_crecen([reverse('nucleo:nagios_descargar')], crea)
+            crea(0, self.N)
+            antes = consultas()
+            crea(self.N, 2 * self.N)
+            self.assertEqual(consultas(), antes, 'Exportar a Nagios: las consultas crecen con las filas')
 
 
 class UnaVezPorPeticion(TestCase):

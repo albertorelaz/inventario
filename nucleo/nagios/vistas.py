@@ -1,6 +1,7 @@
 """
 Ajustes → Exportar a Nagios: la página (qué se vigila y qué no va) y la descarga del .zip, con el servidor de Nagios
-si está en el inventario (para los padres). Cada descarga se apunta en el registro de la aplicación (logger
+si está en el inventario (para los padres). La descarga va por POST, con el token CSRF: otra web no puede hacer que
+el navegador de quien ha entrado la descargue. Cada descarga se apunta en el registro de la aplicación (logger
 «nucleo.auditoria»): quién, desde qué IP, con qué servidor y cuántos equipos, webs y servicios lleva.
 """
 import logging
@@ -11,7 +12,7 @@ from django.http import HttpResponse
 from django.shortcuts import render
 from django.utils import timezone
 from django.utils.http import content_disposition_header
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_POST
 
 from maquinas.models import Maquina
 from nucleo.acceso import ip_cliente
@@ -50,11 +51,11 @@ def nagios(request):
     return _pagina(request, NagiosFormulario())
 
 
-@require_GET
+@require_POST
 @login_required
 @permission_required(PERMISOS, raise_exception=True)
 def descargar(request):
-    formulario = NagiosFormulario(request.GET)
+    formulario = NagiosFormulario(request.POST)
     if not formulario.is_valid():
         return _pagina(request, formulario)
     servidor = formulario.cleaned_data['servidor']

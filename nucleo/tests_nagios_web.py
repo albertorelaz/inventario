@@ -1,7 +1,7 @@
 """
 Ajustes → Exportar a Nagios (nucleo/nagios/vistas.py): la tarjeta de Ajustes y la página, quién las ve, la descarga
-del .zip (su nombre, sus cabeceras y lo que lleva), la línea del registro de auditoría y un servidor que no vale. Lo
-que lleva cada fichero, en tests_nagios.py.
+del .zip (por POST: su nombre, sus cabeceras y lo que lleva), la línea del registro de auditoría y un servidor que no
+vale. Lo que lleva cada fichero, en tests_nagios.py.
 """
 import io
 import zipfile
@@ -43,7 +43,7 @@ class ExportarANagios(PruebaWeb):
 
     def descarga(self, **parametros):
         with self.assertLogs('nucleo.auditoria', 'INFO') as registro:
-            r = self.client.get(DESCARGA, parametros)
+            r = self.client.post(DESCARGA, parametros)
         self.assertEqual(r.status_code, 200)
         return r, registro.output
 
@@ -54,7 +54,8 @@ class ExportarANagios(PruebaWeb):
         r = self.abre(PAGINA)
         self.assertContains(r, 'Descargar la configuración de Nagios')
         self.assertContains(r, 'guárdalo solo donde lo vea quien administra Nagios')
-        self.assertContains(r, f'action="{DESCARGA}"')
+        self.assertContains(r, f'<form method="post" action="{DESCARGA}"')
+        self.assertContains(r, 'name="csrfmiddlewaretoken"')
         # para elegir, los servidores que no están retirados
         opciones = [(str(valor), texto) for valor, texto in r.context['form'].fields['servidor'].choices]
         self.assertIn((str(self.servidor.pk), 'srv-nagios · 192.0.2.5'), opciones)
@@ -69,9 +70,9 @@ class ExportarANagios(PruebaWeb):
     def test_sin_permiso(self):
         for grupo in ('Solo lectura', 'Uso diario'):
             self.client.force_login(self.usuario_con_grupo(grupo))
-            for url in (PAGINA, DESCARGA):
+            for url, pide in ((PAGINA, self.client.get), (DESCARGA, self.client.post)):
                 with self.subTest(grupo=grupo, url=url), self.assertLogs('django.request', 'WARNING'):
-                    self.assertEqual(self.client.get(url).status_code, 403)
+                    self.assertEqual(pide(url).status_code, 403)
 
     def test_le_falta_un_permiso(self):
         """Con todos menos ver los perfiles de acceso: ni la página ni la tarjeta de Ajustes."""
@@ -81,9 +82,9 @@ class ExportarANagios(PruebaWeb):
                 app, codigo = permiso.split('.')
                 usuario.user_permissions.add(Permission.objects.get(content_type__app_label=app, codename=codigo))
         self.client.force_login(usuario)
-        for url in (PAGINA, DESCARGA):
+        for url, pide in ((PAGINA, self.client.get), (DESCARGA, self.client.post)):
             with self.subTest(url=url), self.assertLogs('django.request', 'WARNING'):
-                self.assertEqual(self.client.get(url).status_code, 403)
+                self.assertEqual(pide(url).status_code, 403)
         r = self.abre(reverse('nucleo:ajustes'))
         self.assertNotContains(r, PAGINA)
         self.assertNotContains(r, 'Exportar a Nagios')
@@ -133,19 +134,25 @@ class ExportarANagios(PruebaWeb):
     def test_un_servidor_que_no_vale(self):
         for valor in (self.switch.pk, self.retirado.pk, 'uno'):
             with self.subTest(valor=valor), self.assertNoLogs('nucleo.auditoria'):
-                r = self.client.get(DESCARGA, {'servidor': valor})
+                r = self.client.post(DESCARGA, {'servidor': valor})
                 self.assertEqual(r.status_code, 200)
                 self.assertTrue(r['Content-Type'].startswith('text/html'))
                 self.assertContains(r, NO_VALE)
                 self.assertContains(r, 'Descargar la configuración de Nagios')
 
-    def test_solo_get(self):
-        for url in (PAGINA, DESCARGA):
-            with self.subTest(url=url), self.assertLogs('django.request', 'WARNING'):
-                self.assertEqual(self.client.post(url).status_code, 405)
+    def test_la_pagina_por_get_y_la_descarga_por_post(self):
+        """La descarga, solo por POST y con el token CSRF: otra web no puede hacer que se descargue (ni que se
+        apunte en el registro) con solo abrir un enlace."""
+        for url, pide in ((PAGINA, self.client.post), (DESCARGA, self.client.get)):
+            with self.subTest(url=url), self.assertLogs('django.request', 'WARNING'), \
+                    self.assertNoLogs('nucleo.auditoria'):
+                self.assertEqual(pide(url).status_code, 405)
+        sin_token = Client(enforce_csrf_checks=True)
+        sin_token.force_login(self.admin)
+        with self.assertLogs('django.security.csrf', 'WARNING'), self.assertNoLogs('nucleo.auditoria'):
+            self.assertEqual(sin_token.post(DESCARGA).status_code, 403)
 
     def test_sin_entrar(self):
-        for url in (PAGINA, DESCARGA):
+        for url, pide in ((PAGINA, Client().get), (DESCARGA, Client().post)):
             with self.subTest(url=url):
-                self.assertRedirects(Client().get(url), f"{reverse('login')}?next={url}",
-                                     fetch_redirect_response=False)
+                self.assertRedirects(pide(url), f"{reverse('login')}?next={url}", fetch_redirect_response=False)
