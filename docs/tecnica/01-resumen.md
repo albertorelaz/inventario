@@ -43,6 +43,7 @@ flowchart LR
         avisos["Avisos y cola de<br/>equipos descubiertos"]
         caduca["Lo que caduca:<br/>licencias, certificados,<br/>garantías"]
         exporta["Exportar a<br/>Excel o CSV"]
+        nagios["Configuración<br/>de Nagios"]
     end
     personas --> bd
     excel --> bd
@@ -54,13 +55,14 @@ flowchart LR
     bd --> avisos
     bd --> caduca
     bd --> exporta
+    bd --> nagios
 
     classDef fuente fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
     classDef datos fill:#FFF4E5,stroke:#C77700,color:#3D2400
     classDef salida fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     class personas,excel,escaner,snmp fuente
     class bd,historial datos
-    class fichas,mapa,avisos,caduca,exporta salida
+    class fichas,mapa,avisos,caduca,exporta,nagios salida
 ```
 
 ## Qué problema resuelve
@@ -145,6 +147,7 @@ flowchart LR
     subgraph curso["Hecho, a falta de llevarlo al servidor"]
         c1["Entrar con las cuentas<br/>del dominio"]
         c2["Filtros de las listas<br/>con varias opciones"]
+        c3["Exportar la configuración<br/>de Nagios"]
     end
     subgraph siguiente["Lo siguiente"]
         s1["Crear al vuelo desde<br/>cualquier formulario"]
@@ -157,7 +160,7 @@ flowchart LR
     classDef curso fill:#FFF4E5,stroke:#C77700,color:#3D2400
     classDef luego fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
     class h1,h2,h3,h4,h5,h6 ok
-    class c1,c2 curso
+    class c1,c2,c3 curso
     class s1,s2,s3 luego
 ```
 
