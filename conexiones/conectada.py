@@ -9,6 +9,9 @@ precisas que las de la tabla de MACs de un switch (detrás de ese puerto puede h
 lee): solo cuentan si ningún switch la ve en un puerto suyo, aunque la del switch sea más antigua (una virtual, en el
 puerto de su anfitrión si un switch lo ve). Lo mismo en la ficha de una IP («MAC vista …, en el puerto X de Y»:
 donde_se_ve).
+
+donde_se_ven() lo calcula de todas las máquinas a la vez, solo con la tabla de MACs de los switches: los padres de
+la exportación a Nagios (nucleo/nagios).
 """
 from dataclasses import dataclass
 from datetime import datetime
@@ -73,3 +76,20 @@ def donde_se_ve(mac):
         return None
     vista = _la_mejor(MacVista.objects.filter(mac=mac))
     return _conexion(vista) if vista is not None else None
+
+
+def donde_se_ven():
+    """{pk de máquina: pk del switch} de todas a la vez (los padres de Nagios): la vista más reciente de alguna de sus
+    MACs en la tabla de MACs de un switch, en un puerto que no es enlace, como vista_mas_reciente(). Sin las de la tabla
+    ARP: dicen el puerto de un router, no el switch. Tres consultas, haya las que haya."""
+    from maquinas.models import MAC
+    de_quien = dict(MAC.objects.filter(maquina__isnull=False).values_list('direccion', 'maquina_id'))
+    vistas = (MacVista.objects.de_tabla_de_macs().filter(puerto__isnull=False)
+              .filter(~PuertosRed.condicion_es_enlace('puerto__'))
+              .order_by('-ultima_vez', '-pk').values_list('mac', 'switch_id'))
+    donde = {}
+    for mac, switch in vistas:
+        maquina = de_quien.get(mac)
+        if maquina is not None and maquina != switch:
+            donde.setdefault(maquina, switch)
+    return donde
