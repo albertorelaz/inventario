@@ -89,6 +89,16 @@ class LaVentana(PruebaWeb):
         self.assertContains(r, f'hx-post="{self.nueva}?ventana=1&amp;sede={sede}"')
         self.assertEqual(r.context['form'].prefix, 'ventana')
 
+    def test_lo_de_htmx_del_formulario_no_lo_heredan_sus_campos(self):
+        # los desplegables de dentro que htmx vuelve a llenar llevan lo suyo: si heredaran el botón que se desactiva
+        # al guardar, htmx no lo encontraría dentro de ellos y lo diría en la consola del navegador
+        html = self.abre(f'{self.nueva}?ventana=1', **HX).content.decode()
+        formulario = re.search(r'<form\b[^>]*>', html).group(0)
+        propios = set(re.findall(r'\b(hx-[a-z-]+)=', formulario)) - {'hx-post', 'hx-disinherit'}
+        self.assertIn('hx-disabled-elt', propios)
+        no_heredados = re.search(r'\bhx-disinherit="([^"]*)"', formulario).group(1).split()
+        self.assertEqual(set(no_heredados), propios)
+
     def test_sin_htmx_la_pagina_de_siempre(self):
         for url, extra in ((f'{self.nueva}?ventana=1', {}), (f'{self.nueva}?ventana=0', HX)):
             with self.subTest(url):
