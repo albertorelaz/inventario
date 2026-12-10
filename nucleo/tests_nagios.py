@@ -426,6 +426,24 @@ class Tablas(SimpleTestCase):
         self.assertLessEqual({p for p, s in SERVICIOS.items() if s in SERVICIOS_TLS}, tablas.PUERTOS_CON_TLS)
         self.assertTrue({636, 993, 995, 465, 5986} <= tablas.PUERTOS_CON_TLS)
         self.assertFalse({80, 389, 22} & tablas.PUERTOS_CON_TLS)
+        # LDAPS, solo la conexión TLS: check_ldap -S no vale con el certificado de una CA interna
+        self.assertEqual((tablas.PUERTOS_TCP[636], tablas.PUERTOS_TCP[3269]), (('LDAPS', 'inv-tcp-tls'),) * 2)
+
+    def test_con_sni(self):
+        """Cada orden con TLS de los puertos tiene su variante con el nombre para la conexión TLS (SNI): el mismo
+        plugin, con --sni y un argumento más."""
+        comandos = dict(tablas.COMANDOS)
+        self.assertEqual(set(tablas.CON_SNI), tablas.ORDENES_CON_TLS)
+        for orden, con_sni in tablas.CON_SNI.items():
+            with self.subTest(orden):
+                self.assertEqual(comandos[con_sni].split()[0], comandos[orden].split()[0])
+                self.assertIn('--sni', comandos[con_sni])
+                self.assertEqual(max(map(int, re.findall(r'\$ARG(\d+)\$', comandos[con_sni]))), 3)
+
+    def test_los_que_suelen_ir_por_udp(self):
+        self.assertLessEqual(set(tablas.PUERTOS_UDP) - {53}, tablas.SUELEN_SER_UDP)
+        self.assertLessEqual(tablas.UDP_CON_OTRO_SERVICIO, tablas.SUELEN_SER_UDP)
+        self.assertFalse({22, 53, 80, 443} & tablas.SUELEN_SER_UDP)
 
     def test_cada_orden_existe_con_sus_argumentos(self):
         comandos = dict(tablas.COMANDOS)
@@ -709,11 +727,14 @@ class LosGrupos(ConLaRedDeEjemplo):
 class LosPuertos(ConLaRedDeEjemplo):
     def test_cada_uno_con_su_comprobacion(self):
         o = ordenes(self.x, 'inv-servidor-ejemplo')
+        # los que llevan TLS, con el nombre de su certificado (SNI): el comodín no vale
         self.assertEqual({d: o[d] for d in ('SSH 22', 'HTTPS 443', 'PostgreSQL 5432', 'TCP 12345')},
-                         {'SSH 22': 'inv-ssh!$HOSTADDRESS$!22', 'HTTPS 443': 'inv-https!$HOSTADDRESS$!443',
+                         {'SSH 22': 'inv-ssh!$HOSTADDRESS$!22',
+                          'HTTPS 443': 'inv-https-sni!$HOSTADDRESS$!443!intranet.example.org',
                           'PostgreSQL 5432': 'inv-tcp!$HOSTADDRESS$!5432', 'TCP 12345': 'inv-tcp!$HOSTADDRESS$!12345'})
-        self.assertEqual(ordenes(self.x, 'inv-ldap-ejemplo', 'puerto'), {'LDAP 389': 'inv-ldap!$HOSTADDRESS$!389',
-                                                                         'LDAPS 636': 'inv-ldap-tls!$HOSTADDRESS$!636'})
+        self.assertEqual(ordenes(self.x, 'inv-ldap-ejemplo', 'puerto'),
+                         {'LDAP 389': 'inv-ldap!$HOSTADDRESS$!389',
+                          'LDAPS 636': 'inv-tcp-tls-sni!$HOSTADDRESS$!636!ldaps.example.org'})
         self.assertEqual(ordenes(self.x, 'inv-impresora-ejemplo'), {'Impresora 9100': 'inv-tcp!$HOSTADDRESS$!9100',
                                                                     'SNMP': 'inv-snmp-v2c!161!$USER201$'})
         # los cerrados, no
@@ -738,14 +759,60 @@ class LosPuertos(ConLaRedDeEjemplo):
         self.assertEqual(self.x.cuentas['udp'], 1)
 
     def test_dns_sin_nombre(self):
+        """Sin un nombre que preguntarle, solo por UDP no se puede vigilar: se revisa (no es un UDP cualquiera)."""
         from red.models import PuertoAbierto
         ip = self.d['gestion-ejemplo'].ip_principal
         PuertoAbierto.objects.create(ip=ip, puerto=53, protocolo='udp', estado='confirmado')
         x = inventario.lee()
         self.assertNotIn('DNS 53', ordenes(x, 'inv-gestion-ejemplo'))
-        self.assertEqual(x.cuentas['udp'], 2)
+        self.assertEqual((x.revisa['dns_sin_nombre'], x.cuentas['udp']), (['gestion-ejemplo'], 1))
+        self.assertIn('Servidores DNS sin un nombre que preguntarles (1): su 53 va solo por UDP y no se vigila sin '
+                      'él.\n  - gestion-ejemplo\n', escribe.leeme(x, CUANDO))
         PuertoAbierto.objects.create(ip=ip, puerto=53, protocolo='tcp', estado='confirmado')
-        self.assertEqual(ordenes(inventario.lee(), 'inv-gestion-ejemplo')['DNS 53'], 'inv-tcp!$HOSTADDRESS$!53')
+        x = inventario.lee()
+        self.assertEqual(ordenes(x, 'inv-gestion-ejemplo')['DNS 53'], 'inv-tcp!$HOSTADDRESS$!53')
+        self.assertNotIn('dns_sin_nombre', x.revisa)
+
+    def test_los_despliegues_que_suelen_ir_por_udp(self):
+        """Un despliegue no dice el protocolo: en un puerto que suele ir por UDP, por TCP solo si el escáner lo ha
+        visto abierto por TCP en esa máquina; si no, el 123 con check_ntp_time, el 161 con el SNMP de la máquina (si lo
+        tiene) y los demás, en «Lo que no va»."""
+        from aplicaciones.models import Despliegue
+        from red.models import PuertoAbierto
+        for m, puerto in (('servidor-ejemplo', 1812), ('servidor-ejemplo', 123), ('servidor-ejemplo', 161),
+                          ('fw-ejemplo', 161)):
+            Despliegue.objects.create(aplicacion=self.d['Wiki'], maquina=self.d[m], entorno='produccion', puerto=puerto,
+                                      funcion=f'puerto {puerto}')
+        x = inventario.lee()
+        o = ordenes(x, 'inv-servidor-ejemplo', 'puerto')
+        self.assertEqual(o['NTP 123/udp'], 'inv-ntp!$HOSTADDRESS$')
+        self.assertFalse([d for d in o if d.endswith((' 1812', ' 161', ' 123'))])
+        self.assertEqual(ordenes(x, 'inv-fw-ejemplo', 'puerto'), {})
+        self.assertEqual(x.fuera['despliegues_udp'], ['servidor-ejemplo: 161 (Wiki)', 'servidor-ejemplo: 1812 (Wiki)'])
+        # el escáner lo ha visto abierto por TCP: por TCP
+        PuertoAbierto.objects.create(ip=self.d['servidor-ejemplo'].ip_principal, puerto=1812, estado='confirmado')
+        x = inventario.lee()
+        self.assertEqual(ordenes(x, 'inv-servidor-ejemplo')['TCP 1812'], 'inv-tcp!$HOSTADDRESS$!1812')
+        self.assertEqual(x.fuera['despliegues_udp'], ['servidor-ejemplo: 161 (Wiki)'])
+        self.assertIn('Puertos de despliegues que suelen ir por UDP (1): no se vigilan hasta que el escáner los vea '
+                      'abiertos por TCP.\n  - servidor-ejemplo: 161 (Wiki)\n', escribe.leeme(x, CUANDO))
+
+    def test_el_nombre_para_la_conexion_tls(self):
+        """El SNI: un nombre del certificado instalado en la máquina que caduca más tarde (sin comodines ni IPs) o, si
+        no tiene, su nombre DNS; sin ninguno de los dos, sin SNI."""
+        from certificados.models import Certificado
+        from red.models import DireccionIP
+        vm = self.d['vm-ejemplo']
+        self.assertEqual(ordenes(self.x, 'inv-vm-ejemplo')['HTTPS 8443'], 'inv-tcp-tls!$HOSTADDRESS$!8443')
+        DireccionIP.objects.filter(pk=vm.ip_principal_id).update(nombre_dns='vm-ejemplo.example.org')
+        self.assertEqual(ordenes(inventario.lee(), 'inv-vm-ejemplo')['HTTPS 8443'],
+                         'inv-tcp-tls-sni!$HOSTADDRESS$!8443!vm-ejemplo.example.org')
+        for nombre, dias in (('panel.example.org', 300), ('viejo.example.org', 100)):
+            c = Certificado.objects.create(nombre_comun='*.example.org', otros_nombres=['192.0.2.21', nombre],
+                                           caducidad=date.today() + timedelta(days=dias))
+            c.maquinas.set([vm])
+        self.assertEqual(ordenes(inventario.lee(), 'inv-vm-ejemplo')['HTTPS 8443'],
+                         'inv-tcp-tls-sni!$HOSTADDRESS$!8443!panel.example.org')
 
     def test_el_del_escaner_y_el_del_despliegue_son_uno(self):
         s = servicios(self.x, 'inv-servidor-ejemplo')
@@ -1221,7 +1288,7 @@ class LaSalida(ConLaRedDeEjemplo):
     def test_nagios_lo_puede_leer(self):
         o = lee_cfg(self.cfg)
         self.assertEqual({tipo: len(lista) for tipo, lista in o.items()},
-                         {'timeperiod': 1, 'contactgroup': 1, 'host': 27, 'service': 33, 'command': 26,
+                         {'timeperiod': 1, 'contactgroup': 1, 'host': 27, 'service': 33, 'command': 29,
                           'hostgroup': 17, 'servicegroup': 9})
         self.assertEqual([c['command_name'] for c in o['command']], [n for n, _ in tablas.COMANDOS])
         raro = de_tipo(o, 'host', 'inv-servidor-ejemplo-n-raro-x-y-z-w')
@@ -1333,6 +1400,10 @@ define host {
                 '  $USER201$  la comunidad del perfil «Perfil de ejemplo v2c» (SNMP v2c)\n',
                 '    22 SSH: check_ssh\n',
                 '    443 HTTPS: check_http con TLS\n',
+                '    53 DNS: check_dns (si se sabe el nombre del equipo; si no, check_tcp si está abierto por TCP)\n',
+                '    465, 636, 2376, 3269, 4443, 5061, 5986, 6443, 7443, 8006, 8443, 9443 y 10443: check_tcp con TLS\n',
+                '  Los que llevan TLS piden el nombre de la máquina (SNI) si se sabe: el de su certificado o su nombre '
+                'DNS.\n',
                 '    123/udp NTP: check_ntp_time\n',
                 'desde el servidor de Nagios\n(srv-nagios): ',
                 'Máquinas averiadas (1):\n  - averiada-ejemplo\n',
@@ -1341,7 +1412,7 @@ define host {
                 'URL que no se vigilan (2):\n'
                 '  - Ficheros: ftp://ficheros.example.org/ (solo se vigilan http y https)\n'
                 '  - Rara: no se entiende la URL\n',
-                '\nPuertos UDP que no se vigilan (solo DNS y NTP): 1.\n',
+                '\nPuertos UDP que no se vigilan (los que no son ni DNS ni NTP): 1.\n',
                 '\nCertificados de cliente, de firma y otros (no los sirve ningún equipo): 1.\n',
                 'Con IP dinámica y sin nombre (1): se usa la IP, que puede cambiar.\n  - pc-ejemplo-02: 192.0.2.101\n',
                 'La misma IP en más de un equipo (1): en VRF distintas.\n'

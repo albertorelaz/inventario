@@ -42,7 +42,7 @@ apuntada (ver [Quién puede](#quién-puede)).
 | Los PCs, portátiles, tablets, móviles y teléfonos IP | Igual, con la plantilla de los puestos | Cada 15 minutos y sin avisos. Sin los puertos que ve el escáner: abren y cierran puertos sin parar |
 | Una IP principal dinámica (DHCP) | El equipo va con el nombre DNS de la IP o el de la máquina, si es un nombre completo (`pc-ejemplo-01.example.org`) | Sin nombre, con la IP, que puede cambiar: el LEEME.txt lo dice en «Revisa» |
 | La URL de cada aplicación que no está retirada | Una web `inv-web-<nombre>` por cada nombre de las URL (en el grupo inv-webs) y un servicio por URL | Que conteste: bien con 2xx y 3xx, aviso con 4xx y crítico con 5xx o si no contesta. Si es https, también cuándo caduca su certificado. Las de aplicaciones que no están en producción, sin avisos |
-| Los puertos abiertos que ha visto el escáner (Nuevo o Confirmado) y los puertos de los despliegues | Un servicio por puerto: «SSH 22», «NTP 123/udp», o «SSH 22 en 198.51.100.11» si no es la IP principal | Con el plugin de su protocolo (la tabla de abajo) o que acepte conexiones. Los que solo son de aplicaciones que no están en producción, sin avisos |
+| Los puertos abiertos que ha visto el escáner (Nuevo o Confirmado) y los puertos de los despliegues | Un servicio por puerto: «SSH 22», «NTP 123/udp», o «SSH 22 en 198.51.100.11» si no es la IP principal | Con el plugin de su protocolo (la tabla de abajo) o que acepte conexiones; los que llevan TLS, con el nombre de la máquina (SNI) si se sabe: el de su certificado o su nombre DNS. Los de los despliegues, por TCP: los que suelen ir por UDP (RADIUS, syslog, IPsec...), solo si el escáner los ve abiertos por TCP, y el 123, con `check_ntp_time`. Los que solo son de aplicaciones que no están en producción, sin avisos |
 | Los certificados de servidor que no están retirados | Un servicio «Certificado» | Cuándo caduca: aviso a 30 días y crítico a 15 (20 y 10 si se renueva solo), cada 12 horas, con `check_tcp` (solo la conexión TLS: vale en cualquier puerto). En cada máquina donde está instalado, aunque también lo mire la URL de una aplicación (en el 443 o en el primer puerto con TLS que tiene abierto) o, si no está en ninguna, en la máquina que lleva su nombre o en una web con su nombre |
 | El perfil de acceso SNMP de una máquina (v2c o v3) | Un servicio «SNMP» | Que responda, cada 10 minutos, y aviso si el equipo se ha reiniciado en la última hora |
 
@@ -56,14 +56,14 @@ Los puertos más comunes y su comprobación (la lista entera, en el LEEME.txt):
 | 21 (FTP) | `check_ftp` |
 | 22 (SSH) | `check_ssh` |
 | 25 y 587 (SMTP) | `check_smtp` |
-| 53 (DNS, por TCP o por UDP) | `check_dns`, que le pregunta por su propio nombre, si se sabe; si no, `check_tcp` |
+| 53 (DNS, por TCP o por UDP) | `check_dns`, que le pregunta por su propio nombre, si se sabe; si no, `check_tcp` si está abierto por TCP |
 | 80 (HTTP) | `check_http` |
 | 443 (HTTPS) | `check_http` con TLS |
 | 110 y 995 (POP3 y POP3S) | `check_pop`; el 995, con TLS |
 | 143 y 993 (IMAP e IMAPS) | `check_imap`; el 993, con TLS |
-| 389 y 3268 (LDAP), 636 y 3269 (LDAPS) | `check_ldap`; los de LDAPS, con TLS |
+| 389 y 3268 (LDAP) | `check_ldap` |
 | 123/udp (NTP) | `check_ntp_time` |
-| 465, 2376, 4443, 5061, 5986, 6443, 7443, 8006, 8443, 9443 y 10443 | `check_tcp` con TLS |
+| 465, 636 y 3269 (LDAPS), 2376, 4443, 5061, 5986, 6443, 7443, 8006, 8443, 9443 y 10443 | `check_tcp` con TLS |
 | Los demás, también el 8080, el 8000 y otros que suelen ser webs | `check_tcp`: que acepte conexiones |
 
 ## Los grupos
@@ -122,7 +122,8 @@ Y además:
 - Las aplicaciones retiradas y, de cada URL, el usuario, la contraseña y lo que va detrás de «?» o de «#». Las URL
   que no son http ni https (`ftp://...`) y las de una IPv6 con zona (`https://[fe80::1%eth0]/`), tampoco.
 - Los periféricos.
-- Los puertos cerrados y los UDP que no son DNS ni NTP (SNMP tiene su propio servicio).
+- Los puertos cerrados y los UDP que no son DNS ni NTP (SNMP tiene su propio servicio). De los despliegues, los
+  puertos que suelen ir por UDP mientras el escáner no los vea abiertos por TCP.
 - Los certificados retirados, los de cliente, los de firma y los demás que no sirve ningún equipo; los comodines sin
   un nombre que comprobar, y los que no llevan ningún nombre de máquina ni IP que valga.
 - Las claves: SNMP usa macros que pones tú ([abajo](#las-claves-de-snmp)).
@@ -130,8 +131,9 @@ Y además:
 
 El LEEME.txt dice qué se ha quedado fuera de cada cosa («Lo que no va») y lo que conviene mirar en el inventario
 («Revisa»): las máquinas que el escáner da por apagadas, las IPs dinámicas sin nombre, la misma IP en dos VRF, las IPs
-principales «Candidata a liberar» o «Conflicto de IP», las que solo responden a puertos TCP que no se conocen, las que
-fallaron en la última lectura SNMP y los padres quitados para no hacer un ciclo.
+principales «Candidata a liberar» o «Conflicto de IP», las que solo responden a puertos TCP que no se conocen, los
+servidores DNS sin un nombre que preguntarles (su 53 va solo por UDP), las que fallaron en la última lectura SNMP y
+los padres quitados para no hacer un ciclo.
 
 ## Los padres
 

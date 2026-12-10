@@ -36,7 +36,9 @@ FUERA = (
     ('fuera', 'urls', 'URL que no se vigilan', ''),
     ('fuera', 'certificados', 'Certificados que no se pueden comprobar', ''),
     ('fuera', 'perfiles', 'Perfiles SNMP que no se pueden usar', ''),
-    ('cuentas', 'udp', 'Puertos UDP que no se vigilan', 'solo DNS y NTP'),
+    ('cuentas', 'udp', 'Puertos UDP que no se vigilan', 'los que no son ni DNS ni NTP'),
+    ('fuera', 'despliegues_udp', 'Puertos de despliegues que suelen ir por UDP',
+     'no se vigilan hasta que el escáner los vea abiertos por TCP'),
     ('cuentas', 'certificados_otros', 'Certificados de cliente, de firma y otros', 'no los sirve ningún equipo'),
 )
 # «Revisa»: (clave de Exportacion.revisa, título, aclaración)
@@ -46,6 +48,7 @@ REVISA = (
     ('ip_repetida', 'La misma IP en más de un equipo', 'en VRF distintas'),
     ('ip_principal_rara', f'IP principal «{EstadoIP.CANDIDATA.label}» o «{EstadoIP.CONFLICTO.label}»', ''),
     ('tcp_sin_puerto', 'Solo responden a puertos TCP, pero no se sabe a cuál', 'van con ping'),
+    ('dns_sin_nombre', 'Servidores DNS sin un nombre que preguntarles', 'su 53 va solo por UDP y no se vigila sin él'),
     ('snmp_falla', 'La última lectura SNMP del inventario falló', ''),
     ('ciclos', 'Padres quitados para no hacer un ciclo', ''),
 )
@@ -241,13 +244,17 @@ def _como_se_vigila():
         if comando == 'inv-tcp-tls':
             con_tls.append(str(puerto))
         elif comando != 'inv-tcp':
-            nota = ' (si se sabe el nombre del equipo; si no, check_tcp)' if puerto == 53 else ''
+            nota = (' (si se sabe el nombre del equipo; si no, check_tcp si está abierto por TCP)'
+                    if puerto == 53 else '')
             lineas.append(f'    {puerto} {etiqueta}: {_plugin(comando)}{nota}')
     lineas += [f'    {puerto}/udp {etiqueta}: {_plugin(comando)}'
                for puerto, (etiqueta, comando) in sorted(PUERTOS_UDP.items())]
     lineas += [
         f'    {", ".join(con_tls[:-1])} y {con_tls[-1]}: check_tcp con TLS',
         '    Los demás: check_tcp (que acepte conexiones)',
+        '  Los que llevan TLS piden el nombre de la máquina (SNI) si se sabe: el de su certificado o su nombre DNS.',
+        '- Los puertos de los despliegues, por TCP. Los que suelen ir por UDP (RADIUS, syslog, IPsec...), solo si el',
+        '  escáner los ha visto abiertos por TCP; el 123, con check_ntp_time.',
         '- SNMP: que responda, y aviso si el equipo se ha reiniciado en la última hora. El contador de tiempo',
         '  encendido vuelve a cero cada 497 días: ese día también avisa durante una hora.',
         f'- Los avisos van al grupo de contactos {CONTACTOS}.',

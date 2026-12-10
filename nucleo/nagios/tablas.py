@@ -133,19 +133,22 @@ COMANDOS = [
     ('inv-vivo-tcp', '$USER1$/check_tcp -H $HOSTADDRESS$ -p $_HOSTPUERTO$'),
     ('inv-tcp', '$USER1$/check_tcp -H $ARG1$ -p $ARG2$'),
     ('inv-tcp-tls', '$USER1$/check_tcp -H $ARG1$ -p $ARG2$ -S'),
+    ('inv-tcp-tls-sni', '$USER1$/check_tcp -H $ARG1$ -p $ARG2$ -S --sni=$ARG3$'),
     ('inv-ssh', '$USER1$/check_ssh -H $ARG1$ -p $ARG2$'),
     ('inv-ftp', '$USER1$/check_ftp -H $ARG1$ -p $ARG2$'),
     ('inv-smtp', '$USER1$/check_smtp -H $ARG1$ -p $ARG2$'),
     ('inv-pop', '$USER1$/check_pop -H $ARG1$ -p $ARG2$'),
     ('inv-pop-tls', '$USER1$/check_pop -H $ARG1$ -p $ARG2$ -S'),
+    ('inv-pop-tls-sni', '$USER1$/check_pop -H $ARG1$ -p $ARG2$ -S --sni=$ARG3$'),
     ('inv-imap', '$USER1$/check_imap -H $ARG1$ -p $ARG2$'),
     ('inv-imap-tls', '$USER1$/check_imap -H $ARG1$ -p $ARG2$ -S'),
+    ('inv-imap-tls-sni', '$USER1$/check_imap -H $ARG1$ -p $ARG2$ -S --sni=$ARG3$'),
     ('inv-dns', '$USER1$/check_dns -H $ARG2$ -s $ARG1$'),
     ('inv-ldap', "$USER1$/check_ldap -H $ARG1$ -p $ARG2$ -b '' -3"),
-    ('inv-ldap-tls', "$USER1$/check_ldap -H $ARG1$ -p $ARG2$ -b '' -3 -S"),
     ('inv-ntp', '$USER1$/check_ntp_time -H $ARG1$ -w 0.5 -c 1'),
     ('inv-http', '$USER1$/check_http -I $ARG1$ -p $ARG2$ -e HTTP/'),
     ('inv-https', '$USER1$/check_http -I $ARG1$ -p $ARG2$ -S -e HTTP/'),
+    ('inv-https-sni', '$USER1$/check_http -H $ARG3$ -I $ARG1$ -p $ARG2$ -S --sni -e HTTP/'),
     ('inv-web', "$USER1$/check_http -H $ARG1$ -p $ARG2$ -u '$ARG3$'"),
     ('inv-web-tls', "$USER1$/check_http -H $ARG1$ -p $ARG2$ -u '$ARG3$' -S --sni"),
     ('inv-web-tls-ip', "$USER1$/check_http -H $ARG1$ -p $ARG2$ -u '$ARG3$' -S"),
@@ -161,7 +164,9 @@ COMANDOS = [
 ]
 
 # puerto TCP -> (cómo se llama, la orden que lo comprueba). Los que no están, con el servicio que les puso el escáner
-# (o «TCP») y que acepten conexiones (inv-tcp). El 53, con inv-dns si se sabe el nombre de la máquina (si no, inv-tcp)
+# (o «TCP») y que acepten conexiones (inv-tcp). El 53, con inv-dns si se sabe el nombre de la máquina (si no, inv-tcp
+# si está abierto por TCP). LDAPS, como los demás con TLS: check_ldap -S pide un certificado de una CA en la que
+# confíe el servidor de Nagios y con la IP entre sus nombres, y daría crítico siempre con los de una CA interna
 _HTTP = ('HTTP', 'inv-tcp')
 _HTTPS = ('HTTPS', 'inv-tcp-tls')
 PUERTOS_TCP = {
@@ -171,12 +176,12 @@ PUERTOS_TCP = {
     143: ('IMAP', 'inv-imap'), 179: ('BGP', 'inv-tcp'), 389: ('LDAP', 'inv-ldap'), 443: ('HTTPS', 'inv-https'),
     445: ('SMB', 'inv-tcp'), 465: ('SMTPS', 'inv-tcp-tls'), 514: ('Syslog', 'inv-tcp'), 515: ('LPD', 'inv-tcp'),
     548: ('AFP', 'inv-tcp'), 554: ('RTSP', 'inv-tcp'), 587: ('SMTP', 'inv-smtp'), 631: ('IPP', 'inv-tcp'),
-    636: ('LDAPS', 'inv-ldap-tls'), 873: ('Rsync', 'inv-tcp'), 902: ('VMware', 'inv-tcp'),
+    636: ('LDAPS', 'inv-tcp-tls'), 873: ('Rsync', 'inv-tcp'), 902: ('VMware', 'inv-tcp'),
     993: ('IMAPS', 'inv-imap-tls'), 995: ('POP3S', 'inv-pop-tls'), 1080: ('SOCKS', 'inv-tcp'),
     1433: ('SQL Server', 'inv-tcp'), 1521: ('Oracle', 'inv-tcp'), 1723: ('PPTP', 'inv-tcp'), 1883: ('MQTT', 'inv-tcp'),
     2049: ('NFS', 'inv-tcp'), 2179: ('Hyper-V', 'inv-tcp'), 2375: ('Docker', 'inv-tcp'),
     2376: ('Docker', 'inv-tcp-tls'), 3000: _HTTP, 3128: ('Proxy', 'inv-tcp'), 3268: ('LDAP', 'inv-ldap'),
-    3269: ('LDAPS', 'inv-ldap-tls'), 3306: ('MySQL', 'inv-tcp'), 3389: ('RDP', 'inv-tcp'), 4443: _HTTPS, 5000: _HTTP,
+    3269: ('LDAPS', 'inv-tcp-tls'), 3306: ('MySQL', 'inv-tcp'), 3389: ('RDP', 'inv-tcp'), 4443: _HTTPS, 5000: _HTTP,
     5060: ('SIP', 'inv-tcp'), 5061: ('SIPS', 'inv-tcp-tls'), 5432: ('PostgreSQL', 'inv-tcp'),
     5601: ('Kibana', 'inv-tcp'), 5666: ('NRPE', 'inv-tcp'), 5900: ('VNC', 'inv-tcp'), 5985: ('WinRM', 'inv-tcp'),
     5986: ('WinRM', 'inv-tcp-tls'), 6379: ('Redis', 'inv-tcp'), 6443: ('Kubernetes', 'inv-tcp-tls'), 7443: _HTTPS,
@@ -190,8 +195,16 @@ PUERTOS_TCP = {
 PUERTOS_UDP = {53: ('DNS', 'inv-dns'), 123: ('NTP', 'inv-ntp')}
 # el de SNMP ya tiene su servicio (SNMP), con el perfil de acceso: no se cuenta como uno que no se vigila
 UDP_CON_OTRO_SERVICIO = frozenset({161})
+# los que suelen ir por UDP (DHCP, TFTP, NTP, SNMP, IPsec, syslog, RADIUS, OpenVPN, WireGuard...): un despliegue, que
+# no dice el protocolo, en uno de ellos solo se vigila por TCP si el escáner lo ha visto abierto por TCP en esa
+# máquina; si no, el 123 con inv-ntp y el resto, en «Lo que no va»
+SUELEN_SER_UDP = frozenset({67, 68, 69, 123, 137, 138, 161, 162, 500, 514, 520, 1194, 1812, 1813, 1900, 2055, 3478,
+                            4500, 4789, 5353, 6343, 51820})
 # los que llevan TLS: donde se mira el certificado instalado en una máquina si no tiene el 443
-ORDENES_CON_TLS = frozenset({'inv-https', 'inv-tcp-tls', 'inv-ldap-tls', 'inv-imap-tls', 'inv-pop-tls'})
+ORDENES_CON_TLS = frozenset({'inv-https', 'inv-tcp-tls', 'inv-imap-tls', 'inv-pop-tls'})
+# las mismas, con el nombre de la máquina para la conexión TLS (SNI), si se sabe: un argumento más
+CON_SNI = {'inv-https': 'inv-https-sni', 'inv-tcp-tls': 'inv-tcp-tls-sni', 'inv-imap-tls': 'inv-imap-tls-sni',
+           'inv-pop-tls': 'inv-pop-tls-sni'}
 PUERTOS_CON_TLS = frozenset(p for p, (_, orden) in PUERTOS_TCP.items() if orden in ORDENES_CON_TLS)
 # con qué puerto se sabe si responde una máquina que no responde al ping (si tiene varios abiertos)
 PREFERIDOS_PARA_VIVO = (22, 443, 80, 3389, 445, 9100)

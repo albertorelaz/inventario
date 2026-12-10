@@ -28,12 +28,13 @@ from nucleo import iconos
 from red.models import DireccionIP, PuertoAbierto
 
 from . import escapa, padres
-from .tablas import (AUTENTICACION, CIFRADO, CLASES, DE_RED, GRUPO_APLICACION, GRUPO_CERTIFICADOS, GRUPO_CRITICIDAD,
-                     GRUPO_DE_RED, GRUPO_PUERTOS, GRUPO_SEDE, GRUPO_SNMP, GRUPO_SO, GRUPO_URLS, GRUPO_VIRTUALES,
-                     GRUPO_VRF, GRUPO_WEBS, ICONO_A_CLASE, LARGO_DESCRIPCION, MACROS_POR_PERFIL, MAX_PERFILES,
-                     PLANTILLA_CERTIFICADO, PLANTILLA_CERTIFICADO_AUTO, PLANTILLA_PUESTO, PLANTILLA_SERVICIO,
-                     PLANTILLA_SNMP, PLANTILLA_WEB, PREFERIDOS_PARA_VIVO, PREFIJO, PRIMERA_MACRO, PUERTOS_CON_TLS,
-                     PUERTOS_TCP, PUERTOS_UDP, TIPO_A_CLASE, TRANSITO, UDP_CON_OTRO_SERVICIO)
+from .tablas import (AUTENTICACION, CIFRADO, CLASES, CON_SNI, DE_RED, GRUPO_APLICACION, GRUPO_CERTIFICADOS,
+                     GRUPO_CRITICIDAD, GRUPO_DE_RED, GRUPO_PUERTOS, GRUPO_SEDE, GRUPO_SNMP, GRUPO_SO, GRUPO_URLS,
+                     GRUPO_VIRTUALES, GRUPO_VRF, GRUPO_WEBS, ICONO_A_CLASE, LARGO_DESCRIPCION, MACROS_POR_PERFIL,
+                     MAX_PERFILES, PLANTILLA_CERTIFICADO, PLANTILLA_CERTIFICADO_AUTO, PLANTILLA_PUESTO,
+                     PLANTILLA_SERVICIO, PLANTILLA_SNMP, PLANTILLA_WEB, PREFERIDOS_PARA_VIVO, PREFIJO, PRIMERA_MACRO,
+                     PUERTOS_CON_TLS, PUERTOS_TCP, PUERTOS_UDP, SUELEN_SER_UDP, TIPO_A_CLASE, TRANSITO,
+                     UDP_CON_OTRO_SERVICIO)
 
 PREFIJO_WEB = f'{PREFIJO}web-'
 DE_SERIE = {'http': 80, 'https': 443}
@@ -91,8 +92,9 @@ class Exportacion:
     grupos_de_equipos: list
     grupos_de_servicios: list
     macros: list
-    fuera: dict             # lo que no va: averiadas, excluidas, sin_principal, urls, certificados, perfiles
-    # apagadas, dhcp_sin_nombre, ip_repetida, ip_principal_rara, tcp_sin_puerto, snmp_falla y ciclos
+    # lo que no va: averiadas, excluidas, sin_principal, urls, certificados, perfiles y despliegues_udp
+    fuera: dict
+    # apagadas, dhcp_sin_nombre, ip_repetida, ip_principal_rara, tcp_sin_puerto, dns_sin_nombre, snmp_falla y ciclos
     revisa: dict
     cuentas: dict           # sin_ip, udp, certificados_otros, red_sin_camino
     servidor: str           # el nombre del servidor de Nagios, si se eligió
@@ -317,10 +319,12 @@ class _Lector:
     def _lee_puertos(self):
         self.puertos = list(PuertoAbierto.objects.filter(estado__in=('nuevo', 'confirmado'), ip__maquina__isnull=False)
                             .select_related('ip').order_by('pk'))
-        self.tcp_de_ip = defaultdict(set)
+        # los TCP abiertos de cada IP y de cada máquina (en cualquiera de sus IPs)
+        self.tcp_de_ip, self.tcp_de_maquina = defaultdict(set), defaultdict(set)
         for p in self.puertos:
             if p.protocolo == 'tcp':
                 self.tcp_de_ip[p.ip_id].add(p.puerto)
+                self.tcp_de_maquina[p.ip.maquina_id].add(p.puerto)
         self.despliegues = list(Despliegue.objects.filter(puerto__isnull=False).exclude(aplicacion__estado='retirada')
                                 .values_list('maquina_id', 'puerto', 'entorno', 'aplicacion_id').order_by('pk'))
         self.desplegados = defaultdict(set)
@@ -357,6 +361,13 @@ class _Lector:
             if m is None or app not in self.apps:
                 continue
             avisa = entorno == 'produccion' and self.apps[app]['estado'] == 'produccion'
+            if puerto in SUELEN_SER_UDP and puerto not in self.tcp_de_maquina.get(m.pk, set()):
+                # un despliegue no dice el protocolo: uno que suele ir por UDP, solo si el escáner lo ve por TCP
+                if puerto in PUERTOS_UDP:
+                    apunta(m, str(m.ip_principal), 'udp', puerto, app, avisa)
+                elif puerto not in UDP_CON_OTRO_SERVICIO or m.pk not in self.con_snmp:
+                    self.fuera['despliegues_udp'].append(f'{m.nombre}: {puerto} ({self.apps[app]["nombre"]})')
+                continue
             apunta(m, str(m.ip_principal), 'tcp', puerto, app, avisa)
 
         for (pk, ip, protocolo, puerto), entrada in juntos.items():
@@ -370,7 +381,7 @@ class _Lector:
                 elif 'tcp' in entrada['protocolos']:
                     orden = escapa.orden('inv-tcp', donde, puerto)
                 else:
-                    self.cuentas['udp'] += 1
+                    self.revisa['dns_sin_nombre'].append(m.nombre if principal else f'{m.nombre}: {ip}')
                     continue
                 descripcion = 'DNS 53'
             elif protocolo == 'udp':
@@ -380,7 +391,11 @@ class _Lector:
             else:
                 etiqueta, comando = PUERTOS_TCP.get(puerto) or (escapa.descripcion(entrada['servicio'] or 'TCP'),
                                                                  'inv-tcp')
-                orden = escapa.orden(comando, donde, puerto)
+                nombre_tls = self._nombre_tls(m) if comando in CON_SNI else ''
+                if nombre_tls:
+                    orden = escapa.orden(CON_SNI[comando], donde, puerto, nombre_tls)
+                else:
+                    orden = escapa.orden(comando, donde, puerto)
                 descripcion = f'{etiqueta} {puerto}'
             if not principal:
                 descripcion += f' en {ip}'
@@ -389,13 +404,25 @@ class _Lector:
                 clave_de_orden=(1, not principal, ip, puerto, protocolo), grupos={GRUPO_PUERTOS[0]},
                 apps=entrada['apps'], avisa=entrada['avisa']))
 
+    def _nombre_tls(self, m):
+        """El nombre con el que se pide la conexión TLS a una máquina (SNI), para los servidores que no contestan
+        sin él: el primero que no es un comodín ni una IP del certificado instalado en ella que caduca más tarde o,
+        si no tiene, su nombre completo (_fqdn). '' si no se sabe."""
+        for c in sorted(self.de_maquina.get(m.pk, []), key=lambda c: (c.caducidad, c.pk), reverse=True):
+            nombre = next((n for n in self.en_ascii[c.pk].nombres() if not n.startswith('*.') and como_ip(n) is None),
+                          '')
+            if nombre:
+                return nombre
+        return self._fqdn(m)
+
     # ------------------------------------------------------------------ los certificados (el índice)
     def _lee_certificados(self):
         certificados = (Certificado.objects.filter(retirado=False)
                         .prefetch_related(Prefetch('maquinas', queryset=Maquina.objects.only('pk')))
                         .order_by('pk'))
         self.certificados = []
-        self.instalado_en = {}
+        # las máquinas de cada certificado y los certificados de cada máquina
+        self.instalado_en, self.de_maquina = {}, defaultdict(list)
         # cada certificado con sus nombres como los de las URL y las máquinas (_para_comparar), para cubre() y nombres()
         self.en_ascii = {}
         self.por_nombre = defaultdict(list)
@@ -405,6 +432,8 @@ class _Lector:
                 continue
             self.certificados.append(c)
             self.instalado_en[c.pk] = {m.pk for m in c.maquinas.all()}
+            for pk in self.instalado_en[c.pk]:
+                self.de_maquina[pk].append(c)
             self.en_ascii[c.pk] = Certificado(otros_nombres=[n for n in map(_para_comparar, c.nombres()) if n])
             for n in self.en_ascii[c.pk].nombres():
                 self.por_nombre[n.removeprefix('*.')].append(c)
@@ -585,6 +614,7 @@ class _Lector:
         perfiles = list(PerfilAcceso.objects.filter(tipo__in=('snmp_v2c', 'snmp_v3'))
                         .values('id', 'nombre', 'tipo', 'autenticacion', 'cifrado', 'puerto').order_by('pk'))
         usados = {m.perfil_de_acceso_id for m in self.exportadas if m.perfil_de_acceso_id}
+        self.con_snmp = set()       # las máquinas con su servicio SNMP
         de_perfil, macros = {}, {}
         for k, p in enumerate(perfiles):
             if p['id'] not in usados:
@@ -630,6 +660,7 @@ class _Lector:
                 continue
             orden, lista = de_perfil[m.perfil_de_acceso_id]
             macros.update(lista)
+            self.con_snmp.add(m.pk)
             self.pendientes.append(_Pendiente(host=m.pk, descripcion='SNMP', plantilla=PLANTILLA_SNMP, orden=orden,
                                               tipo='snmp', clave_de_orden=(0,), grupos={GRUPO_SNMP[0]}))
             if m.pk in fallan:
