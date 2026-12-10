@@ -152,7 +152,7 @@ y en `docker/servidor/bastionado/`.
 | `INVENTARIO_PRIMER_ACCESO` | IPs desde las que se puede crear la primera cuenta por la web |
 | `INVENTARIO_TIME_ZONE`, `TZ` | Zona horaria de la aplicación y de los contenedores (por defecto, Europe/Madrid) |
 | `INVENTARIO_COOKIE_PREFIJO` | Prefijo de las cookies: distinto en cada instalación de un mismo servidor |
-| `INVENTARIO_IMAGEN`, `INVENTARIO_PROXY_IMAGEN`, `INVENTARIO_BD_IMAGEN` | Las imágenes que arranca `compose.yaml`, las tres del pipeline: la aplicación, el proxy y la base (`…/db`, la oficial con los parches de Debian y revisada con Trivy; sin ella, la oficial `postgres:19`). Por la etiqueta de su versión o por su huella del registro (`…@sha256:…`) |
+| `INVENTARIO_IMAGEN`, `INVENTARIO_PROXY_IMAGEN`, `INVENTARIO_BD_IMAGEN` | Las imágenes que arranca `compose.yaml`, las tres del pipeline: la aplicación, el proxy y la base (`…/db`, la oficial sobre Alpine, con sus parches y revisada con Trivy; sin ella, la oficial `postgres:19`). Por la etiqueta de su versión o por su huella del registro (`…@sha256:…`) |
 | `INVENTARIO_IMAGEN_ID`, `INVENTARIO_PROXY_IMAGEN_ID`, `INVENTARIO_BD_IMAGEN_ID` | El id de cada una (`sha256:…`, el de `imagenes.sha256`): `actualizar.sh` no arranca otra ([La huella de las imágenes](docs/guia/huella-de-las-imagenes.md)) |
 | `INVENTARIO_HUELLA_OBLIGATORIA` | `si` (la de `env.ejemplo`; también `sí`, `yes`, `true` o `1`): sin huella ni id, `actualizar.sh` no arranca; `no` (o nada): avisa y sigue; otra cosa es un error |
 | `COMPOSE_PROFILES` | Los contenedores que no arrancan siempre: `descubrimiento` (el escáner y, con él, `lecturas`, la lectura SNMP periódica) y `redireccion` (los dos puertos que mandan al 443). Si se quita uno, `actualizar.sh` lo para |

@@ -139,7 +139,7 @@ piden aún no tienen ruedas para el de la aplicación, y la imagen de Python no 
 | Configuración de imágenes y pipeline | checkov | Los Dockerfile y `.github/workflows` con las buenas prácticas CIS | falla una comprobación |
 | Buenas prácticas de los Dockerfile | hadolint | Cómo se construyen las imágenes | hay un error |
 | Scripts del servidor | shellcheck | Los scripts de `docker/` | hay un error |
-| Imágenes de la aplicación, del proxy y de la base | Trivy (imagen) | Todo lo que lleva cada imagen (Debian, Alpine y las librerías) | hay algo alto o crítico que ya tiene arreglo |
+| Imágenes de la aplicación, del proxy y de la base | Trivy (imagen) | Todo lo que lleva cada imagen (los paquetes de Alpine y las librerías) | hay algo alto o crítico que ya tiene arreglo |
 | Examen dinámico de la web | OWASP ZAP (baseline) | La aplicación arrancada como en producción (sin DEBUG, detrás del proxy con HTTPS), sin atacarla: cabeceras, cookies, cifrado, errores | hay una alerta de riesgo alto |
 
 El paso **«Veredicto de seguridad»** (`docker/seguridad/informe_seguridad.py`, solo con la biblioteca estándar de
@@ -170,7 +170,7 @@ publicado se cuenta pero no para (no hay versión que lo corrija): se vuelve a m
 descarga las tres imágenes publicadas (`latest`, las que usa el servidor) y las revisa con Trivy con los fallos del
 día, sin pruebas, sin Sonar, sin construir nada y sin publicar (unos 3 minutos de Actions). Las librerías de Python ya
 las vigila Dependabot, cuyas alertas llegan al momento y no gastan minutos; esto mira además el sistema de cada imagen
-(Debian y Alpine). Si sale algo crítico o alto con arreglo, la ejecución falla y GitHub lo avisa por correo: entonces,
+(Alpine). Si sale algo crítico o alto con arreglo, la ejecución falla y GitHub lo avisa por correo: entonces,
 en Actions → Pipeline → «Run workflow» en `main`, el pipeline completo las rehace con los parches de ese día (la versión
 lleva el día y el número de la ejecución detrás, para no pisar la del commit), las examina y las publica; después, en el servidor, las líneas
 nuevas de `imagenes.sha256` y `actualizar.sh` ([La huella de las imágenes](guia/huella-de-las-imagenes.md)).

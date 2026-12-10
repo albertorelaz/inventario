@@ -145,11 +145,11 @@ flowchart LR
     subgraph curso["Hecho, a falta de llevarlo al servidor"]
         c1["Entrar con las cuentas<br/>del dominio"]
         c2["Filtros de las listas<br/>con varias opciones"]
+        c3["Imágenes más pequeñas<br/>(Alpine)"]
     end
     subgraph siguiente["Lo siguiente"]
         s1["Crear al vuelo desde<br/>cualquier formulario"]
-        s2["Imágenes más pequeñas<br/>(Alpine)"]
-        s3["Aplicar el bastionado<br/>en el servidor"]
+        s2["Aplicar el bastionado<br/>en el servidor"]
     end
     hecho --> curso --> siguiente
 
@@ -157,8 +157,8 @@ flowchart LR
     classDef curso fill:#FFF4E5,stroke:#C77700,color:#3D2400
     classDef luego fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
     class h1,h2,h3,h4,h5,h6 ok
-    class c1,c2 curso
-    class s1,s2,s3 luego
+    class c1,c2,c3 curso
+    class s1,s2 luego
 ```
 
 El detalle, en [Limitaciones y próximos pasos](09-limitaciones.md).

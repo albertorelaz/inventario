@@ -79,6 +79,7 @@ Lo importante de este camino:
 ├── actualizar.sh                    instala y actualiza
 ├── comprueba_imagen.sh              compara cada imagen con su huella
 ├── cambia_postgres.sh               pasa los datos si cambia la versión de PostgreSQL
+├── rehace_indices.sh                rehace y comprueba los índices si la imagen de la base cambia de libc
 ├── copia_bd.sh                      la copia cifrada de la base
 ├── clave_copias.sh                  crea la clave de las copias (una vez)
 ├── inventario-copia.service/.timer  la copia diaria (systemd)
@@ -130,13 +131,18 @@ flowchart LR
 
 | Imagen | Base | Qué lleva | Usuario |
 |---|---|---|---|
-| **Aplicación** (`web`, `tareas`, `descubrimiento`, `lecturas`) | `python:3.15-slim-trixie` (Debian 13), fijada por su huella | Python 3.15, Django 6.1 y las 24 librerías de `requirements.txt` (cada una con su huella), `arp-scan` y `fping` (el escáner), `pg_dump` 19 y `gpg` (la copia de antes de sobrescribir), las librerías de LDAP, y Tabler, htmx y Cytoscape.js | 10001, sin root |
+| **Aplicación** (`web`, `tareas`, `descubrimiento`, `lecturas`) | `python:3.15-alpine3.25` (Alpine 3.25), fijada por su huella | Python 3.15, Django 6.1 y las 24 librerías de `requirements.txt` (cada una con su huella), `arp-scan` y `fping` (el escáner), `pg_dump` 19 y `gpg` (la copia de antes de sobrescribir), las librerías de LDAP, y Tabler, htmx y Cytoscape.js | 10001, sin root |
 | **Proxy** (`proxy`, `redireccion`) | `nginx-unprivileged` en Alpine, con nginx mainline de los paquetes de nginx | nginx y su configuración | 101 |
-| **Base de datos** (`db`) | `postgres:19`, fijada por su huella | PostgreSQL 19 con los parches de Debian del día | `postgres` |
+| **Base de datos** (`db`) | `postgres:19-alpine3.25`, fijada por su huella | PostgreSQL 19 con los parches de Alpine del día, y amcheck para comprobar sus índices | `postgres` (999, como en la de Debian) |
 
-Las tres se construyen cada vez con los parches de seguridad del día (`apt-get upgrade`, `apk upgrade`), así que un
-arreglo del sistema entra aunque la imagen base aún no se haya rehecho. La de la aplicación se hace en tres etapas,
-para que lo que solo hace falta para construir no llegue a la imagen final:
+Las tres son de Alpine (musl y busybox en lugar de glibc y las herramientas de Debian): llevan menos programas y
+librerías, y menos fallos que vigilar. Al pasar a Alpine, en diciembre de 2026, la de la aplicación bajó de 488 a
+264 MB y la de la base, de 755 a 452 MB; Trivy no encontró ningún fallo en sus paquetes del sistema, y en las de
+Debian, más de 300 en cada una, ninguno con arreglo todavía.
+
+Se construyen cada vez con los parches de seguridad del día (`apk upgrade`), así que un arreglo del sistema entra
+aunque la imagen base aún no se haya rehecho. La de la aplicación se hace en tres etapas, para que lo que solo hace
+falta para construir no llegue a la imagen final:
 
 ```mermaid
 flowchart LR
@@ -261,6 +267,7 @@ sequenceDiagram
         S-->>A: no sigue, todo como estaba
     end
     S->>B: si cambia la versión de PostgreSQL, pasa los datos y comprueba cada tabla
+    S->>B: si su imagen cambia de libc o de ICU, rehace los índices y los comprueba
     S->>D: para tareas y lecturas
     S->>B: migraciones y grupos de permisos
     S->>D: arranca todo con las imágenes nuevas
@@ -271,13 +278,19 @@ sequenceDiagram
 - **La copia de antes** queda en `/root/backups/inventario_antes_actualizar_<fecha>.dump.gpg`.
 - **Si cambia la versión de PostgreSQL** (como de la 17 a la 19), `cambia_postgres.sh` pasa los datos a una base
   nueva en una sola transacción, comprueba que cada tabla tiene las mismas filas y deja la de antes como estaba.
+- **Si la imagen de la base cambia de libc o de ICU** (como de la de Debian a la de Alpine), los datos sirven tal
+  cual, pero no sus índices de textos: glibc y musl no pasan igual a minúsculas algunos caracteres raros (los del
+  español, igual), y cada ICU puede ordenar distinto. `rehace_indices.sh` para lo que escribe en la base, la arranca con
+  la imagen nueva sobre el mismo volumen, rehace sus índices (`REINDEX`) y los comprueba todos con amcheck, con cada
+  fila de su tabla. Si algo no está bien, vuelve a la imagen de antes, con sus índices rehechos, y no sigue.
 - **La cola de importaciones y la lectura SNMP se paran antes de migrar**: no escriben con el código de antes en la
   base de después. Lo que estuviera en marcha en la cola queda «Interrumpida», sin nada guardado a medias (una revisión
   vuelve sola a la cola); una lectura SNMP a medias se queda con lo que ya había guardado y la siguiente lee todo otra
   vez.
 - **Volver atrás**: los ficheros y las líneas del `.env` de la versión de antes, y la copia de antes de actualizar.
   Si cambió la versión de PostgreSQL, ni eso: la base de antes sigue en su volumen
-  ([Volver atrás](../guia/instalar.md#volver-atrás)).
+  ([Volver atrás](../guia/instalar.md#volver-atrás)). Si cambió la imagen de la base de libc, `actualizar.sh` vuelve a
+  rehacer y comprobar sus índices con la de antes.
 
 ## Las copias de seguridad
 
