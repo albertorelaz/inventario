@@ -73,7 +73,7 @@ dibujo, que GitHub enseña al abrirlo). Los largos van en dos páginas: la segun
 | [Un equipo descubierto](estados/03-equipo-descubierto.svg) | Pendiente, Ignorado, Dado de alta y Asociado, y lo que borra la limpieza diaria |
 | [Un puerto abierto](estados/04-puerto-abierto.svg) | Nuevo, Confirmado y Cerrado: el escaneo de puertos y la confirmación de una persona |
 | [Una importación y sus tareas](estados/05-tarea-de-importacion.svg) | Los estados de una importación y los de sus tareas en la cola |
-| [La caducidad](estados/06-caducidad.svg) | En vigor, Caduca pronto, Caducada y Retirada, de una licencia o de un certificado: se calcula con la fecha de hoy |
+| [La caducidad](estados/06-caducidad.svg) | En vigor, Caduca pronto, Caducada y Retirada de una licencia (Caducado y Retirado, si es un certificado): se calcula con la fecha de hoy |
 
 ### Actividad
 
