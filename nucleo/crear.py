@@ -8,9 +8,12 @@ no confundirse con los de la página), y al guardar, sin página: 204 y lo cread
 Lo que diría la página al guardar («Se ha guardado...» y los avisos) va ahí, no en los mensajes de la página siguiente.
 
 El botón (boton) solo sale en los desplegables de algo que tiene alta y que quien mira puede crear; la vista lo vuelve
-a comprobar (403). Cada formulario dice qué desplegables no lo llevan (SIN_CREAR) y qué toma el alta de otros campos
-(CREAR_CON) o lleva siempre (CREAR_FIJO): nucleo/formularios.py FormularioBase. Dentro de la ventana no hay botones:
-una cosa cada vez.
+a comprobar (403). Cada formulario dice qué desplegables no lo llevan (SIN_CREAR), qué toma el alta de otros campos
+(CREAR_CON) o lleva siempre (CREAR_FIJO) y qué es lo único que se puede elegir en uno que ofrece menos de lo que su alta
+deja crear (CREAR_SOLO): nucleo/formularios.py FormularioBase. Dentro de la ventana no hay botones: una cosa cada vez.
+
+El alta sabe para qué desplegable es (?para=, «maquinas.maquina.host»): lo que no se podría elegir en él (un anfitrión
+sin categoría de tipo Servidor) no se guarda, y la ventana dice por qué (no_vale).
 """
 import json
 from urllib.parse import urlencode
@@ -44,13 +47,42 @@ def boton(campo, usuario):
     url = url_de(modelo, 'nuevo') if modelo is not None else None
     if url is None or not usuario.has_perm(permiso(modelo, 'add')):
         return ''
-    fijo = urlencode({'ventana': '1', **formulario.CREAR_FIJO.get(campo.name, {})})
+    fijo = urlencode({'ventana': '1', **formulario.CREAR_FIJO.get(campo.name, {}),
+                      'para': f'{formulario._meta.model._meta.label_lower}.{campo.name}'})
     con = urlencode({param: formulario.add_prefix(otro)
                      for param, otro in formulario.CREAR_CON.get(campo.name, {}).items()})
     texto = f'Crear {nombre(modelo)}'
     return format_html('<button type="button" class="btn btn-icon inv-crear" data-inv-crear="{}?{}" '
                        'data-inv-crear-con="{}" aria-haspopup="dialog" title="{}" aria-label="{}">'
                        '<i class="ti ti-plus" aria-hidden="true"></i></button>', url, fijo, con, texto, texto)
+
+
+def no_vale(obj, para):
+    """Lo creado en la ventana, ¿se puede elegir en el desplegable para el que se abrió (para, del botón: «tabla.campo»
+    de su formulario)? '' si se puede o no se sabe (sin para, o uno que no es de un formulario de alta); si no, lo que
+    dice la ventana. Mira las opciones del formulario sin datos (PAGINAS): lo que depende de otro campo de la página (la
+    sede de una ubicación, el equipo de un puerto) lo mira inventario.js. Lo llama la vista ya guardado, para deshacerlo
+    si no vale."""
+    from django.apps import apps
+
+    from .rutas import PAGINAS
+    tabla, _, nombre_campo = para.rpartition('.')
+    try:
+        clase = PAGINAS.get(apps.get_model(tabla))
+    except (LookupError, ValueError):
+        return ''
+    campo = clase().fields.get(nombre_campo) if clase is not None else None
+    if not isinstance(campo, forms.ModelChoiceField) or campo.queryset.model is not type(obj):
+        return ''
+    if campo.queryset.filter(pk=obj.pk).exists():
+        return ''
+    # lo retirado no sale en ningún desplegable (FormularioBase._sin_retirados): se dice como allí
+    retirados = getattr(type(obj), 'RETIRADOS', None)
+    if retirados is not None and type(obj)._default_manager.filter(retirados, pk=obj.pk).exists():
+        return f'En «{campo.label}» esa opción no se puede elegir: {getattr(obj, "RETIRADO_COMO", "está retirada")}.'
+    solo = getattr(clase, 'CREAR_SOLO', {}).get(nombre_campo)
+    return (f'En «{campo.label}» solo se puede elegir {solo}.' if solo
+            else f'Así no se puede elegir en «{campo.label}».')
 
 
 def creado(obj, dicho):

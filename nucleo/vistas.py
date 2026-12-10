@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
+from django.db import transaction
 from django.db.models import ProtectedError
 from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
@@ -427,11 +428,24 @@ class Nuevo(Formulario, generic.CreateView):
         return iniciales
 
     def post(self, request, *args, **kwargs):
-        respuesta = super().post(request, *args, **kwargs)
-        # en la ventana, guardado: sin página y lo creado en la cabecera (crear.creado); con errores, el formulario
-        if self.ventana and isinstance(respuesta, HttpResponseRedirect) and getattr(self, 'object', None) is not None:
-            return crear.creado(self.object, self.dicho)
-        return respuesta
+        if not self.ventana:
+            return super().post(request, *args, **kwargs)
+        # en la ventana, guardado: sin página y lo creado en la cabecera (crear.creado); con errores, el formulario. Lo
+        # que no se podría elegir en el desplegable desde el que se abrió (crear.no_vale) se deshace, historial incluido
+        with transaction.atomic():
+            respuesta = super().post(request, *args, **kwargs)
+            if not isinstance(respuesta, HttpResponseRedirect) or getattr(self, 'object', None) is None:
+                return respuesta
+            error = crear.no_vale(self.object, request.GET.get('para', ''))
+            if not error:
+                return crear.creado(self.object, self.dicho)
+            transaction.set_rollback(True)
+        # el formulario otra vez, con lo enviado (sin nada guardado) y el porqué arriba
+        self.object = None
+        formulario = self.get_form()
+        formulario.is_valid()
+        formulario.add_error(None, error)
+        return self.form_invalid(formulario)
 
 
 class Editar(Formulario, generic.UpdateView):

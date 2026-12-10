@@ -6,24 +6,27 @@ la misma vista, los mismos permisos y el mismo historial, con los campos con el 
 import json
 import re
 from html import unescape
+from urllib.parse import parse_qs, urlparse
 
 from django import forms
 from django.contrib.staticfiles import finders
 from django.test import SimpleTestCase
 from django.urls import get_resolver, reverse
+from django.utils import timezone
 
 from certificados.models import Certificado
 from descubrimiento.formularios import DarDeAltaFormulario
 from maquinas.formularios import AccesoFormulario, CategoriaMaquinaFormulario, MaquinaFormulario
-from maquinas.models import CategoriaMaquina, Maquina
+from maquinas.models import Acceso, CategoriaMaquina, Maquina
 from perifericos.formularios import PerifericoFormulario
+from prestamos.models import Prestamo
 from red.models import DireccionIP
 from ubicaciones.formularios import UbicacionFormulario
 from ubicaciones.models import Ubicacion
 
-from .crear import boton
+from .crear import boton, no_vale
 from .ficha import url_de
-from .historial import eventos
+from .historial import eventos, modelo_eventos
 from .models import Ajustes
 from .pruebas import PruebaWeb
 from .rutas import PAGINAS
@@ -200,12 +203,13 @@ class ElBoton(PruebaWeb):
         r = self.abre(url_de(Maquina, 'nuevo'))
         ubicacion = url_de(Ubicacion, 'nuevo')
         self.assertContains(r, f'<button type="button" class="btn btn-icon inv-crear" '
-                               f'data-inv-crear="{ubicacion}?ventana=1" data-inv-crear-con="sede=sede" '
-                               f'aria-haspopup="dialog" title="Crear ubicación" aria-label="Crear ubicación">'
-                               f'<i class="ti ti-plus" aria-hidden="true"></i></button>')
+                               f'data-inv-crear="{ubicacion}?ventana=1&amp;para=maquinas.maquina.ubicacion" '
+                               f'data-inv-crear-con="sede=sede" aria-haspopup="dialog" title="Crear ubicación" '
+                               f'aria-label="Crear ubicación"><i class="ti ti-plus" aria-hidden="true"></i></button>')
         # el anfitrión nuevo, un servidor físico; la categoría nueva, del tipo elegido
         self.assertContains(r, f'data-inv-crear="{url_de(Maquina, "nuevo")}?ventana=1&amp;tipo=fisica&amp;'
-                               f'seccion=servidor" data-inv-crear-con="" aria-haspopup="dialog" title="Crear máquina"')
+                               f'seccion=servidor&amp;para=maquinas.maquina.host" data-inv-crear-con="" '
+                               f'aria-haspopup="dialog" title="Crear máquina"')
         self.assertContains(r, 'data-inv-crear-con="tipo=tipo_categoria" aria-haspopup="dialog" '
                                'title="Crear categoría de máquina"')
         con = set(re.findall(r'<div class="inv-con-crear" data-inv-con-crear><select name="([^"]+)"',
@@ -272,6 +276,8 @@ class ElBoton(PruebaWeb):
             with self.subTest(formulario.__name__):
                 for nombre in (*formulario.SIN_CREAR, *formulario.CREAR_CON, *formulario.CREAR_FIJO):
                     self.assertIn(nombre, campos)
+                for nombre in formulario.CREAR_SOLO:
+                    self.assertIsInstance(campos.get(nombre), forms.ModelChoiceField, nombre)
                 for nombre, con in formulario.CREAR_CON.items():
                     del_alta = PAGINAS[campos[nombre].queryset.model].base_fields
                     for param, otro in con.items():
@@ -300,6 +306,117 @@ class ElBoton(PruebaWeb):
         self.assertLess(html.rindex('</form>'), html.index('id="inv-ventana"'))
         self.assertIn('data-bs-backdrop="static"', html)
         self.assertIn('aria-labelledby="inv-ventana-titulo"', html)
+
+
+class LoQueValeEnLaPagina(PruebaWeb):
+    """Lo creado en la ventana tiene que poderse elegir en el desplegable desde el que se abrió (?para=, del «+»): si
+    no (un anfitrión sin categoría de servidor, una máquina que no se presta), no se guarda, ni en el historial, y la
+    ventana dice por qué. Lo que vale se guarda, y la página con ello también."""
+
+    def url_del_boton(self, pagina, nombre):
+        """Lo que pide el «+» del desplegable `nombre` del formulario de `pagina` (sin lo que toma de la página)."""
+        html = self.abre(pagina).content.decode()
+        hallado = re.search(rf'<select name="{nombre}"[^>]*>.*?</select><button [^>]*data-inv-crear="([^"]+)"', html,
+                            re.S)
+        self.assertIsNotNone(hallado, nombre)
+        return unescape(hallado.group(1))
+
+    def guarda(self, url, codigo, **datos):
+        r = self.client.post(url, {f'ventana-{k}': v for k, v in datos.items()}, **HX)
+        self.assertEqual(r.status_code, codigo)
+        return r
+
+    def no_se_guarda(self, r, texto):
+        self.assertTemplateUsed(r, 'nucleo/ventana.html')
+        self.assertNotIn('HX-Trigger', r)
+        self.assertEqual(r.context['form'].non_field_errors(), [texto])
+        self.assertContains(r, f'<div>{texto}</div>')
+
+    def test_un_anfitrion_que_no_es_de_servidor_no_se_guarda(self):
+        url = self.url_del_boton(url_de(Maquina, 'nuevo'), 'host')
+        self.assertIn('para=maquinas.maquina.host', url)
+        antes = Maquina.objects.count()
+        r = self.guarda(url, 200, nombre='host-pruebas-01', tipo='fisica', estado='activa')
+        self.no_se_guarda(r, 'En «Alojada en» solo se puede elegir un equipo físico de una categoría de tipo Servidor.')
+        self.assertContains(r, 'value="host-pruebas-01"')          # lo escrito sigue ahí
+        self.assertEqual(Maquina.objects.count(), antes)
+        self.assertFalse(modelo_eventos(Maquina).objects.filter(nombre='host-pruebas-01').exists())
+        # de servidor pero retirada: como lo dice la página
+        r = self.guarda(url, 200, tipo_categoria='servidor', categoria=self.d.categorias['Hipervisor'].pk,
+                        nombre='host-pruebas-01', tipo='fisica', estado='retirada')
+        self.no_se_guarda(r, 'En «Alojada en» esa opción no se puede elegir: retirada.')
+        self.assertEqual(Maquina.objects.count(), antes)
+
+    def test_un_anfitrion_de_servidor_se_guarda_y_la_virtual_con_el(self):
+        servidor = self.d.categorias['Servidor']
+        url = self.url_del_boton(url_de(Maquina, 'nuevo'), 'host')
+        self.guarda(url, 204, tipo_categoria='servidor', categoria=self.d.categorias['Hipervisor'].pk,
+                    nombre='host-pruebas-02', tipo='fisica', estado='activa')
+        host = Maquina.objects.get(nombre='host-pruebas-02')
+        r = self.client.post(url_de(Maquina, 'nuevo'), {'tipo_categoria': 'servidor', 'categoria': servidor.pk,
+                                                         'nombre': 'vm-pruebas-03', 'tipo': 'virtual',
+                                                         'estado': 'activa', 'host': host.pk})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(Maquina.objects.get(nombre='vm-pruebas-03').host, host)
+
+    def test_lo_prestado_tiene_que_ser_de_lo_que_se_presta(self):
+        pagina = url_de(Prestamo, 'nuevo')
+        url = self.url_del_boton(pagina, 'maquina')
+        no_se_presta = CategoriaMaquina.objects.create(nombre='Categoría de pruebas', tipo='usuario', se_presta=False)
+        for categoria in ({}, {'tipo_categoria': 'usuario', 'categoria': no_se_presta.pk}):
+            with self.subTest(categoria=bool(categoria)):
+                r = self.guarda(url, 200, nombre='portatil-pruebas-01', tipo='fisica', estado='activa', **categoria)
+                self.no_se_guarda(r, 'En «Máquina» solo se puede elegir una máquina de una categoría que se presta.')
+                self.assertFalse(Maquina.objects.filter(nombre='portatil-pruebas-01').exists())
+        self.guarda(url, 204, tipo_categoria='usuario', categoria=self.d.categorias['Portátil'].pk,
+                    nombre='portatil-pruebas-01', tipo='fisica', estado='activa')
+        maquina = Maquina.objects.get(nombre='portatil-pruebas-01')
+        r = self.client.post(pagina, {'maquina': maquina.pk, 'persona': self.d.inigo.pk,
+                                      'desde': f'{timezone.localdate():%Y-%m-%d}'})
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(Prestamo.objects.filter(maquina=maquina).exists())
+
+    def test_la_ip_de_un_acceso_tiene_que_ser_de_una_maquina(self):
+        url = self.url_del_boton(url_de(Acceso, 'nuevo'), 'ip')
+        antes = DireccionIP.objects.count()
+        r = self.guarda(url, 200, direccion='192.0.2.20/24', estado='asignada')
+        self.no_se_guarda(r, 'En «IP» solo se puede elegir una IP de una máquina (la del acceso).')
+        self.assertEqual(DireccionIP.objects.count(), antes)
+        # con la máquina elegida en la página (el «+» la pasa: data-inv-crear-con), sí
+        self.guarda(f'{url}&maquina={self.d.pc.pk}', 204, direccion='192.0.2.20/24', estado='asignada',
+                    maquina=self.d.pc.pk)
+        self.assertEqual(DireccionIP.objects.count(), antes + 1)
+
+    def test_sin_para_o_con_uno_que_no_es_no_se_mira(self):
+        url = url_de(Maquina, 'nuevo')
+        for n, para in enumerate(('', 'nada', 'maquinas.nada.host', 'maquinas.maquina.nombre', 'a.b.c.d',
+                                  'prestamos.prestamo.persona', 'maquinas.maquina.')):
+            with self.subTest(para=para):
+                self.guarda(f'{url}?ventana=1&para={para}', 204, nombre=f'host-pruebas-1{n}', tipo='fisica',
+                            estado='activa')
+
+    def test_lo_que_ya_se_puede_elegir_vale(self):
+        # cada «+» dice para qué desplegable es, y lo que ese desplegable ya ofrece vale (no_vale lo mira en el mismo)
+        Ajustes.objects.update_or_create(pk=1, defaults={'usa_vrf': True})
+        get_resolver().url_patterns
+        mirados = 0
+        for modelo in PAGINAS:
+            url = url_de(modelo, 'nuevo')
+            if not url:
+                continue
+            formulario = self.abre(url).context['form']
+            for c in formulario.visible_fields():
+                html = boton(c, self.admin)
+                if not html:
+                    continue
+                para = parse_qs(urlparse(unescape(re.search(r'data-inv-crear="([^"]+)"', html).group(1))).query)
+                with self.subTest(modelo=modelo.__name__, campo=c.name):
+                    self.assertEqual(para['para'], [f'{modelo._meta.label_lower}.{c.name}'])
+                    obj = c.field.queryset.first()
+                    if obj is not None:
+                        self.assertEqual(no_vale(obj, para['para'][0]), '')
+                        mirados += 1
+        self.assertGreater(mirados, 50)
 
 
 class ElJavaScript(SimpleTestCase):

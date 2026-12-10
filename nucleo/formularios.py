@@ -15,12 +15,15 @@ class FormularioBase(forms.ModelForm):
     Junto a cada desplegable de algo que tiene alta, el botón «+» para crearlo sin salir (crear al vuelo:
     nucleo/crear.py). SIN_CREAR: los campos que no lo llevan. CREAR_CON: lo que su alta toma de otros campos de este
     formulario al abrirse ({'ubicacion': {'sede': 'sede'}}: la ubicación nueva, en la sede elegida). CREAR_FIJO: lo que
-    su alta lleva siempre ({'host': {'tipo': 'fisica', 'seccion': 'servidor'}}).
+    su alta lleva siempre ({'host': {'tipo': 'fisica', 'seccion': 'servidor'}}). CREAR_SOLO: en un desplegable que
+    ofrece menos de lo que su alta deja crear, lo único que se puede elegir, para decirlo en la ventana si lo creado no
+    vale ({'host': 'un equipo físico de una categoría de tipo Servidor'}).
     """
     GRUPOS = None
     SIN_CREAR = ()
     CREAR_CON = {}
     CREAR_FIJO = {}
+    CREAR_SOLO = {}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
