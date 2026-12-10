@@ -1,0 +1,62 @@
+@startuml
+!include ../estilo.iuml
+title Casos de uso: importar y exportar
+left to right direction
+
+actor "Solo lectura" as Lectura
+actor "Uso diario" as Diario
+actor "Administración\n(superusuario)" as Admin
+Lectura <|-- Diario
+Diario <|-- Admin
+actor "Quien administra\nel servidor" as Consola
+
+rectangle "Inventario" {
+  package "Descargar" {
+    usecase "Descargar una lista con sus\nfiltros (CSV o Excel)" as Lista
+    usecase "Descargar la plantilla de una\ntabla o la plantilla global" as Plantilla
+    usecase "Sacar el Excel de todo el\ninventario (exporta_global)" as Global
+  }
+  package "Subir y revisar" {
+    usecase "Subir un Excel o un CSV\n(«Solo altas» o «Altas y cambios»)" as Subir
+    usecase "Revisar fila a fila: nueva, ya está,\ncambia o tiene errores" as Revisar
+    usecase "Revisar en la cola de tareas\n(más de 200 filas o 5 MB)" as SegundoPlano
+    usecase "Marcar como «ignorar» las\ncolumnas que no son de la plantilla" as Ignorar
+    usecase "Parar o descartar\nuna importación" as Parar
+  }
+  package "Importar" {
+    usecase "Importar lo revisado" as ImportarRevisado
+    usecase "Comprobar que sale lo\nmismo que se revisó" as Huella
+    usecase "Fusionar un Excel entero\ncon lo que hay" as Fusionar
+    usecase "Sobrescribir el inventario\ncon un Excel entero" as Sobrescribir
+    usecase "Hacer antes una copia\ncifrada de la base" as Copia
+  }
+}
+
+Lectura --> Lista
+Diario --> Plantilla
+Diario --> Subir
+Diario --> Parar
+Diario --> ImportarRevisado
+Diario --> Fusionar
+Admin --> Sobrescribir
+Consola --> Global
+
+Subir ..> Revisar : <<include>>
+SegundoPlano .> Revisar : <<extend>>
+Ignorar .> Revisar : <<extend>>
+ImportarRevisado ..> Huella : <<include>>
+Fusionar -up-|> ImportarRevisado
+Sobrescribir ..> Copia : <<include>>
+
+note right of Fusionar
+  Cada fila pide su permiso: dar de alta
+  lo nuevo y, en «Altas y cambios», cambiar
+  lo que ya está. Una plantilla guarda fila
+  a fila; un Excel entero, todo o nada.
+end note
+note right of Copia
+  Borra el inventario y carga el Excel en la
+  misma transacción. Pide escribir una
+  confirmación.
+end note
+@enduml

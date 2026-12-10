@@ -1,0 +1,62 @@
+@startuml
+!include ../estilo.iuml
+title Estados: una importación y sus tareas en segundo plano
+hide empty description
+skinparam LegendBackgroundColor #FFF4E5
+skinparam LegendBorderColor #C77700
+skinparam LegendFontSize 12
+
+state "Importación (Importacion.estado)" as Imp {
+  state "Sin importar" as SinImportar
+  state "Importada" as Importada
+  state "Descartada" as Descartada
+  [*] --> SinImportar : se sube el fichero
+  SinImportar --> Importada : se importa (al momento\no con su tarea «importar»)
+  SinImportar --> Descartada : una persona la descarta,\no lleva 30 días sin importar
+}
+
+state "Tarea de la cola (Tarea.estado)" as Tar {
+  state "En cola" as EnCola
+  state "En marcha" as EnMarcha
+  state "Terminada" as Terminada {
+    state "Parada" as Parada
+    state "Hecha" as Hecha
+    state "Ha fallado" as Fallida
+    state "Interrumpida" as Interrumpida
+    Parada -[hidden]right-> Hecha
+    Hecha -[hidden]right-> Fallida
+    Fallida -[hidden]right-> Interrumpida
+  }
+  [*] --> EnCola : se pide revisar\no importar
+  EnCola --> EnMarcha : la toma el contenedor\ntareas (un intento más)
+  EnMarcha --> Hecha : acaba bien
+  EnMarcha --> Fallida : un error; o, al importar,\nel inventario ha cambiado\ndesde la revisión
+  EnMarcha --> Parada : Parar, o se descarta\nla importación
+  EnMarcha --> EnCola : «revisar» cortada: al parar\nel contenedor (no cuenta como\nintento) o, si se cae o choca,\nhasta 2 intentos
+  EnMarcha --> Interrumpida : «importar» cortada (se para,\nse cae o choca); «revisar»\nque choca en el 2.º intento
+  EnMarcha --> Fallida : «revisar» que se cae\nen el 2.º intento
+  EnCola --> Parada : Parar, descartar\nu otra revisión
+  Terminada --> [*] : limpieza diaria:\n30 días después
+}
+
+note bottom of Imp
+  La importación no tiene estado «interrumpida»:
+  si su tarea «importar» se corta, la transacción
+  lo deshace todo y se queda «Sin importar»; se
+  vuelve a lanzar desde su página (otra tarea).
+end note
+
+legend bottom
+  <b>Importación</b>: lo pequeño se revisa e importa al momento, en la petición; lo grande, todo «Sobrescribir» y todo
+  «Fusionar» van por la cola (y lo que llega mientras otra importación está en marcha). Descartarla borra su fichero
+  y para lo suyo en la cola; la de 30 días la descartan la limpieza diaria (00:00 UTC) y la página de importar al abrirse,
+  salvo si tiene una tarea en marcha. Importada y Descartada ya no cambian.
+  <b>Tarea</b>: la atiende el contenedor tareas, una cada vez y por orden de llegada. Parar, en su página, para la que
+  espera y la que está en marcha (no se guarda nada); pedir otra revisión deja «Parada» la tarea «importar» que esperaba
+  en la cola. Si al importar el inventario ha cambiado desde la revisión, se pide otra revisión y la tarea «importar»
+  acaba en «Ha fallado». Una tarea «en marcha» de un proceso que ya no está se recoge al arrancar el siguiente: «importar»
+  queda «Interrumpida»; «revisar» vuelve a la cola si aún no ha empezado dos veces y, si no, «Ha fallado».
+  La limpieza diaria borra las tareas terminadas a los 30 días.
+endlegend
+
+@enduml

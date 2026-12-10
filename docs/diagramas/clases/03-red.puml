@@ -1,0 +1,89 @@
+@startuml
+!include ../estilo.iuml
+title Clases: la red (módulo red)
+hide circle
+hide empty methods
+
+class VRF {
+  nombre : texto
+  rd : texto
+  descripcion : texto
+}
+class Segmento {
+  {field} red : red (cidr)
+  estado : activo | reservado | obsoleto
+  puerta_enlace : IP
+  vlan : número
+  escanear : sí/no
+  en_menu : sí/no
+}
+class Rango {
+  inicio : IP
+  fin : IP
+  uso : dhcp | reservado
+}
+class DireccionIP {
+  {field} direccion : IP (inet)
+  estado : asignada | revisar | candidata
+    | reservada | dhcp | conflicto
+  nombre_dns : texto
+  reserva_nombre : texto
+  reserva_mac : MAC
+  ultima_respuesta : fecha y hora
+  visto_por : arp | escucha | ping | puertos
+  mac_vista : MAC
+}
+class PuertoAbierto {
+  puerto : número
+  protocolo : tcp | udp
+  servicio : texto
+  estado : nuevo | confirmado | cerrado
+  primera : fecha y hora
+  ultima : fecha y hora
+}
+class "escaner.EstadoSegmento" as EstadoSegmento {
+  metodo : arp | ping
+  cobertura_desde : fecha y hora
+  ultimo_ok : fecha y hora
+  ultimo_intento : fecha y hora
+  respuestas : número
+  media : número
+}
+
+class "maquinas.Maquina" as Maquina
+class "ubicaciones.Sede" as Sede
+class "aplicaciones.Aplicacion" as Aplicacion
+hide Maquina members
+hide Sede members
+hide Aplicacion members
+
+VRF "0..1" <-- "0..*" Segmento : vrf
+VRF "0..1" <-- "0..*" Rango : vrf
+VRF "0..1" <-- "0..*" DireccionIP : vrf
+Segmento "0..*" --> "0..1" Sede : sede
+Segmento "1" *-- "0..1" EstadoSegmento : segmento
+Segmento ..> Rango : contiene
+Segmento ..> DireccionIP : contiene
+Rango "0..*" --> "0..1" Maquina : servidor_dhcp
+DireccionIP "0..*" --> "0..1" Maquina : maquina
+DireccionIP "1" *-- "0..*" PuertoAbierto : ip
+PuertoAbierto "0..*" --> "0..1" Aplicacion : aplicacion
+
+note bottom of DireccionIP
+  Única en su VRF. No guarda a qué segmento
+  pertenece: lo calcula PostgreSQL (la IP
+  dentro de la red, con un índice GiST). Si
+  cambia la máscara de un segmento, sus IPs
+  se recolocan solas.
+end note
+note bottom of Rango
+  Dos rangos del mismo VRF
+  no se pueden solapar.
+end note
+note bottom of PuertoAbierto
+  Los rellena el escáner (o un CSV de
+  escaneo); una persona dice qué hay en
+  cada uno y confirma los nuevos, que
+  dan un aviso hasta entonces.
+end note
+@enduml

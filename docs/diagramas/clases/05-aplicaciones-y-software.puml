@@ -1,0 +1,79 @@
+@startuml
+!include ../estilo.iuml
+title Clases: aplicaciones y software (módulo aplicaciones)
+hide circle
+hide empty methods
+' Las licencias y los certificados, con sus campos, van en 10-licencias-y-certificados.puml.
+
+class "maquinas.Maquina" as Maquina
+hide Maquina members
+
+class Despliegue {
+  entorno : produccion | preproduccion | pruebas
+    | desarrollo | formacion
+  funcion : texto
+  puerto : número
+}
+class SoftwareInstalado {
+  origen : a_mano | importacion | automatico
+  desde : fecha
+  ultima_vez : fecha y hora
+}
+class Aplicacion {
+  nombre : texto
+  estado : produccion | pruebas | desarrollo | retirada
+  criticidad : alta | media | baja
+  alojamiento : propia | nube
+  url : texto
+}
+class Software {
+  nombre : texto
+  version : texto
+  fin_soporte : fecha
+}
+
+class "personas.Contacto" as Contacto <<persona>>
+class "personas.GrupoContactos" as Grupo <<grupo de personas>>
+class "nucleo.Proveedor" as Proveedor
+class "licencias.Licencia" as Licencia
+class "certificados.Certificado" as Certificado
+class "maquinas.Fabricante" as Fabricante
+hide Contacto members
+hide Grupo members
+hide Proveedor members
+hide Licencia members
+hide Certificado members
+hide Fabricante members
+
+' arriba, la máquina; debajo, lo que tiene
+Maquina "1" *-- "0..*" Despliegue : maquina
+Maquina "1" *-- "0..*" SoftwareInstalado : maquina
+' en medio, la aplicación y el software
+Despliegue "0..*" --* "1" Aplicacion : aplicacion
+Despliegue "0..*" --> "0..1" Software : sobre
+SoftwareInstalado "0..*" --> "1" Software : software
+Aplicacion "0..*" --> "0..*" Aplicacion : depende_de
+' abajo, de quién es y de dónde viene
+Aplicacion "0..*" --> "0..1" Contacto : responsable
+Aplicacion "0..*" --> "0..1" Contacto : responsable_funcional
+Aplicacion "0..*" --> "0..*" Grupo : usada_por
+Aplicacion "0..*" --> "0..1" Proveedor : proveedor
+Software "0..*" --> "0..1" Licencia : licencia
+Software "0..*" --> "0..1" Fabricante : fabricante
+Aplicacion "0..1" <-- "0..*" Licencia : para_la_aplicacion
+Aplicacion "0..*" -- "0..*" Certificado : aplicaciones
+
+note bottom of SoftwareInstalado
+  La lectura SNMP apunta (automatico) solo
+  lo que casa con el catálogo: nunca crea un
+  Software. Lo que deja de verse no se borra:
+  ultima_vez dice cuándo se vio.
+end note
+note top of Aplicacion
+  «Si falla»: se recorre depende_de al revés
+  (las que dependen de esta, y las que
+  dependen de esas...), con un tope de 150
+  y sin las retiradas; usada_por dice a qué
+  grupos y a cuántas personas afecta.
+end note
+@enduml

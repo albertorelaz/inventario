@@ -1,0 +1,123 @@
+@startuml
+!include ../estilo.iuml
+' Colores de los participantes: verde lo de la aplicación, gris lo de fuera, azul las personas.
+skinparam participant {
+  BorderColor<<app>> #2E7D32
+  BackgroundColor<<app>> #E6F4EA
+  BorderColor<<fuera>> #5F6368
+  BackgroundColor<<fuera>> #F1F3F4
+}
+hide stereotype
+title Secuencia: actualizar el servidor · 1 de 2: la copia y las imágenes, comprobadas con su huella
+autonumber
+
+actor "Quien administra\nel servidor" as Admin
+participant ".env del servidor" as Env <<fuera>>
+participant "actualizar.sh" as Act <<app>>
+participant "comprueba_imagen.sh" as Comp <<app>>
+participant "Docker\n(docker compose)" as Docker <<fuera>>
+participant "Registro de\nimágenes (ghcr.io)" as Reg <<fuera>>
+database "PostgreSQL" as Base
+
+== Antes, a mano ==
+Admin -> Admin : copia junto al .env los ficheros de docker/servidor\nde la versión que instala (van todos juntos)
+Admin -> Env : pone las líneas INVENTARIO_* de su imagenes.sha256:\nla imagen de la aplicación, la del proxy y la de la base,\ncada una con la etiqueta de su versión y su id (sha256)
+opt servidor sin internet
+  Admin -> Docker : carga las imágenes desde su fichero\n(docker load)
+end
+Admin -> Act : sudo bash actualizar.sh\n(o con --lecturas-en-pausa)
+Act -> Act : antes de tocar nada: ¿vale la opción?\n¿están el .env, compose.yaml,\ncomprueba_imagen.sh, clave_copias.sh,\ncopia_bd.sh, cambia_postgres.sh y gpg?\nSi falta algo, para sin haber cambiado nada
+
+== 1. La clave de cifrado de las credenciales ==
+Act -> Env : si INVENTARIO_CLAVE_CIFRADO está vacía, genera una\n(64 cifras hexadecimales al azar) y la escribe;\ncon menos de 32 caracteres, solo avisa
+
+== 2. Copia cifrada de la base, antes de tocar nada ==
+Act -> Act : clave_copias.sh (la primera vez, pide\nla contraseña de las copias)
+alt la base está en marcha
+  Act -> Base : copia_bd.sh: pg_dump en el contenedor de la base, cifrado con gpg\nsegún sale, a /root/backups/<carpeta>_antes_actualizar_<fecha>.dump.gpg\n(no se borra sola)
+else
+  Act -> Act : primera instalación: no hay base que copiar
+end
+
+== 3. Permisos ==
+Act -> Act : certs/ para el grupo del proxy y copias/\nsolo para el usuario de la aplicación
+
+== 4. Las imágenes, comprobadas con su huella ==
+loop la base, la aplicación y el proxy
+  Act -> Comp : ¿ya está la imagen de su huella? (--ya-esta)
+  alt ya está (descargada antes o cargada con docker load)
+    Comp --> Act : sí: no se descarga
+  else no está
+    Act -> Docker : apunta qué imagen lleva ahora ese nombre\n(para devolvérselo si no se sigue)
+    Act -> Reg : la descarga: docker compose pull\n(por su huella del registro si va con @sha256:…)
+    opt no se puede descargar
+      alt es la de la base y ya hay una (sin internet)
+        Act -> Act : AVISO: se queda la que ya está\n(se compara abajo, como las otras)
+      else
+        Act -> Docker : devuelve a cada nombre su imagen de antes\n(o quita la descargada, si no había otra)
+        Act --> Admin : «No se ha podido descargar…»: para;\nlos contenedores siguen como estaban
+      end
+    end
+  end
+end
+Act -> Comp : ¿las que arrancará docker compose son\nlas de la huella del .env? (--para-arrancar:\nel id de cada una y, si va con @sha256:…,\nsu huella del registro)
+alt alguna no es la de su huella, o no se puede comprobar
+  Comp --> Act : sale con 1
+  Act -> Docker : devuelve a cada nombre su imagen de antes
+  Act --> Admin : «No se arranca: las imágenes no son las de la huella del .env.\nLos contenedores siguen como estaban, con las de antes.»
+else alguna no tiene huella en el .env
+  Comp --> Act : sale con 3 (con INVENTARIO_HUELLA_OBLIGATORIA=si,\ncomo en el .env de ejemplo, es un error: 1)
+  Act -> Act : avisa y sigue
+else todas son las de su huella
+  Comp --> Act : sale con 0: «Bien: cada imagen es la de su huella.»
+end
+note over Act, Reg
+  Con una imagen que no es la de su huella no se arranca nada,
+  ni se pasan las migraciones, que van en la imagen.
+end note
+
+newpage Secuencia: actualizar el servidor · 2 de 2: la base, el arranque y la copia diaria
+
+== 5. La base de datos al día ==
+Act -> Base : cambia_postgres.sh: ¿la imagen de la base trae otra versión\nde PostgreSQL, o los datos siguen en el volumen de antes?\nSi no, no hace nada
+opt hay que pasar los datos
+  Act -> Docker : para lo que escribe en la base (web, tareas, lecturas\ny descubrimiento; el proxy sigue) y arranca aparte, sin red,\nla base de la imagen del .env, junto a la que está en marcha
+  Act -> Base : pg_dump | pg_restore en una sola transacción (entera o nada,\nsin nada en el disco) y compara las filas de cada tabla
+  alt algo falla
+    Act -> Docker : quita lo que ha empezado de la base nueva\ny vuelve a arrancar lo que había parado
+    Act --> Admin : «La base sigue como estaba… No se ha cambiado nada.»: para
+  else todo igual
+    Act -> Act : la base de antes se queda en su volumen,\nsin tocar, para volver atrás
+  end
+end
+Act -> Docker : para tareas y lecturas (lo que estaba en marcha en tareas\nqueda «Interrumpida», sin nada guardado a medias)
+Act -> Docker : arranca la base y espera a que esté sana\n(docker compose up -d --wait db; pg_isready)
+Act -> Base : las migraciones (manage.py migrate), en un contenedor\nde un momento con la imagen de la aplicación
+Act -> Base : los grupos de permisos (manage.py prepara_grupos)
+
+== 6. Arranque ==
+opt con --lecturas-en-pausa
+  Act -> Docker : quita el contenedor lecturas: no se arranca
+end
+Act -> Docker : docker compose up -d --remove-orphans: los contenedores,\ncon las imágenes comprobadas (los de la aplicación,\ncuando la base está sana)
+Act -> Docker : quita los de un perfil que ya no está en COMPOSE_PROFILES\ny las imágenes que se han quedado sin nombre
+Act -> Docker : docker compose ps
+Docker --> Admin : el estado de cada contenedor
+opt hay un compose.override.yaml (el del bastionado) sin algún servicio
+  Act --> Admin : AVISO: ese servicio, sin topes y sin llegar a la base:\nhay que volver a generar el override
+end
+
+== 7. Copia diaria ==
+opt en /srv/inventario, si inventario-copia.timer no está activo
+  Act -> Act : lo instala y lo activa (cada día a las 02:30)
+end
+Act --> Admin : si la clave de cifrado es nueva: «Guarda una copia del .env fuera\ndel servidor»; con --lecturas-en-pausa, cómo simular la primera\nronda y cómo arrancar lecturas
+note over Admin, Base
+  Si falla otra orden, actualizar.sh para ahí (set -e) y no deshace nada él solo.
+  Volver atrás es a mano (docs/guia/instalar.md, «Volver atrás»): los ficheros de docker/servidor
+  y las líneas INVENTARIO_* de antes, y la copia de antes de actualizar. Si cambió la versión de
+  PostgreSQL, no hace falta la copia: con los ficheros y las líneas de antes, su actualizar.sh
+  arranca la base de antes, que sigue en su volumen. Nunca solo las imágenes de antes con la base
+  ya migrada.
+end note
+@enduml

@@ -1,0 +1,120 @@
+@startuml
+!include ../estilo.iuml
+title Clases: ajustes, cuentas, entradas e importación
+hide circle
+hide empty methods
+
+package "nucleo" {
+  class Ajustes <<una sola fila (pk=1)>> {
+    nombre : texto
+    minutos_escaner : número
+    minutos_snmp : número
+    frecuencia_puertos : 1 | 3 | 6 | 24 | 168 horas
+    horas_apagada : número
+    dias_aviso : número
+    dias_candidata : número
+    usa_vrf : sí/no
+    separador_decimal : , | .
+    id_instalacion : UUID
+  }
+  class Dominio <<una sola fila (pk=1)>> {
+    activo : sí/no
+    tipo : active-directory | openldap
+    servidores : texto
+    base : texto
+    cuenta : texto
+    clave : cifrada
+    ca : texto
+    filtro : texto
+  }
+  class PreferenciaLista {
+    lista : texto
+    columnas : JSON
+    modificada : fecha y hora
+  }
+}
+class "auth.User" as User <<cuenta>> {
+  username : texto
+  is_superuser : sí/no
+  is_active : sí/no
+  last_login : fecha y hora
+}
+class "auth.Group" as Group <<grupo de permisos>> {
+  name : Solo lectura | Uso diario
+}
+package "accesos" {
+  class "Acceso" as Entrada <<registro de entradas>> {
+    usuario : texto
+    ip : IP
+    fecha : fecha y hora
+    correcto : sí/no
+    navegador : texto
+  }
+}
+package "importacion" {
+  class Importacion {
+    fichero : texto
+    plantilla : texto
+    es_global : sí/no
+    {field} contenido : el fichero subido (Excel o CSV)
+    estado : comprobada | hecha | descartada
+    modo : altas | cambios | sobrescribir
+    subida : fecha y hora
+    importada : fecha y hora
+    revision : JSON
+    resultado : JSON
+  }
+  class Tarea {
+    tipo : revisar | importar
+    estado : en_cola | en_marcha | hecha
+      | fallida | interrumpida | parada
+    fase : texto
+    hechas : número
+    total : número
+    parar : sí/no
+    intentos : número
+    error : texto
+  }
+}
+class "personas.Contacto" as Contacto <<persona>>
+hide Contacto members
+
+User "0..*" -- "0..*" Group : groups
+User "0..1" -- "0..1" Contacto : cuenta
+User "1" *-- "0..*" PreferenciaLista : usuario
+Importacion "0..*" --> "0..1" User : usuario
+Importacion "1" *-- "0..*" Tarea : importacion
+Tarea "0..*" --> "0..1" User : pedida_por
+
+note bottom of Group
+  «Administración» no es un grupo:
+  es el superusuario (is_superuser).
+end note
+note bottom of Dominio
+  Con el dominio activo, primero se prueba
+  la cuenta local y luego el directorio.
+  Quien entra por primera vez con el dominio
+  recibe una cuenta nueva en «Solo lectura»;
+  «Uso diario» se lo da la administración.
+end note
+note bottom of Entrada
+  Cada entrada, buena o fallida, con el
+  usuario tal como se escribió (exista o no).
+  Sirve para el bloqueo y para el «último
+  acceso». Se borra sola al año.
+end note
+note right of Importacion
+  El fichero lleva datos personales: se
+  borra al importarlo o descartarlo, y las
+  que nadie importa se descartan solas a
+  los 30 días. «Sobrescribir» (solo un
+  superusuario) borra el inventario y carga
+  el Excel en la misma transacción, con
+  una copia cifrada antes.
+end note
+note bottom of Tarea
+  Si el proceso se corta: «revisar» vuelve a
+  la cola (dos intentos como mucho); «importar»
+  se queda interrumpida.
+end note
+@enduml

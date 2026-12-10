@@ -1,0 +1,88 @@
+@startuml
+!include ../estilo.iuml
+title Casos de uso: la red, el escáner y el descubrimiento
+left to right direction
+
+actor "Solo lectura" as Lectura
+actor "Uso diario" as Diario
+actor "Administración" as Admin
+Lectura <|-- Diario
+Diario <|-- Admin
+actor "Reloj\n(lo que va solo)" as Reloj
+
+rectangle "Inventario" {
+  package "Segmentos e IPs" {
+    usecase "Consultar segmentos,\nrangos e IPs" as ConsultarRed
+    usecase "Ver la ocupación\nde un segmento" as Ocupacion
+    usecase "Registrar o reservar una IP" as RegistrarIp
+    usecase "Liberar una IP candidata" as Liberar
+    usecase "Mantener segmentos y rangos\ny marcar cuáles se escanean" as Segmentos
+  }
+  package "Avisos y equipos descubiertos" {
+    usecase "Revisar un aviso o\nun conflicto de IP" as Aviso
+    usecase "Confirmar un puerto\nabierto nuevo" as Puerto
+    usecase "Revisar un equipo descubierto" as Revisar
+    usecase "Dar de alta como\nmáquina nueva" as DarDeAlta
+    usecase "Asociar a una máquina\nque ya existe" as Asociar
+    usecase "Ignorar, con un motivo" as Ignorar
+  }
+  package "Conexiones" {
+    usecase "Ver el mapa de la red\ny la vista de cables" as Mapa
+    usecase "Apuntar puertos y\nenlaces a mano" as Enlaces
+  }
+  package "Perfiles de acceso" {
+    usecase "Gestionar los perfiles\nde acceso (SNMP y API)" as Perfiles
+    usecase "Probar un perfil\ncon un equipo" as Probar
+  }
+  package "Lo que va solo" {
+    usecase "Escanear los segmentos\n(cada 5 minutos)" as Escanear
+    usecase "Escuchar el ARP\nque circula (siempre)" as Escuchar
+    usecase "Escanear los puertos\n(cada 3 horas)" as EscanearPuertos
+    usecase "Leer los equipos de red\n(cada hora)" as Leer
+    usecase "Poner al día las IPs\ny crear avisos" as AlDia
+    usecase "Apuntar en la cola\nlo que no conoce" as ApuntaCola
+    usecase "Poner al día puertos,\nMACs vistas y enlaces" as PuertosMacs
+  }
+}
+
+actor "Equipos\nde la red" as Equipos
+actor "Switches, routers\ny cortafuegos" as Gestion
+
+Lectura --> ConsultarRed
+Lectura --> Ocupacion
+Lectura --> Mapa
+Diario --> RegistrarIp
+Diario --> Liberar
+Diario --> Aviso
+Diario --> Puerto
+Diario --> Revisar
+Diario --> Enlaces
+Admin --> Segmentos
+Admin --> Perfiles
+Reloj --> Escanear
+Reloj --> Escuchar
+Reloj --> EscanearPuertos
+Reloj --> Leer
+
+DarDeAlta -up-|> Revisar
+Asociar -up-|> Revisar
+Ignorar -up-|> Revisar
+Probar .> Perfiles : <<extend>>
+Escanear ..> AlDia : <<include>>
+Escanear ..> ApuntaCola : <<include>>
+Escuchar ..> AlDia : <<include>>
+Leer ..> PuertosMacs : <<include>>
+Leer ..> ApuntaCola : <<include>>
+
+Escanear --> Equipos
+Escuchar --> Equipos
+EscanearPuertos --> Equipos
+Leer --> Gestion
+Probar --> Gestion
+
+note top of Gestion
+  Solo se leen: el cliente SNMP
+  no sabe escribir (no hay SET
+  en el código).
+end note
+@enduml

@@ -1,0 +1,101 @@
+@startuml
+!include ../estilo.iuml
+title Actividad: una persona que se va
+skinparam LegendBackgroundColor #FFF4E5
+skinparam LegendBorderColor #C77700
+skinparam LegendFontSize 12
+' De personas/models.py, personas/lo_suyo.py, personas/fichas.py, personas/inicio.py, licencias/vistas.py y
+' prestamos/vistas.py, y docs/guia/fichas.md («Cuando alguien se va»). En azul, lo que hace una persona; en verde,
+' lo que hace la aplicación. La aplicación no recoge ni reparte nada sola: lo enseña, y quien tiene permiso lo hace.
+
+|Uso diario|
+start
+#E8F0FE:En la ficha de la persona («Editar»):
+quita Activo o le pone la Fecha de baja
+(hoy o el día en que se va);
+note left
+  Cambiar personas:
+  «Uso diario» y los
+  superusuarios
+end note
+
+|La aplicación|
+:Al guardar: si quita Activo y no
+hay Fecha de baja, pone la de hoy
+(con Activo otra vez, la vacía);
+:Sin Activo, ya no sale en la lista
+de personas (por defecto) ni en los
+desplegables de lo nuevo;
+:Inicio: «Personas que se van con cosas»,
+las que ya no están o su fecha de baja ya
+pasó o llega en los días de aviso (90 por
+defecto) y todavía tienen algo que recoger;
+:Su ficha, arriba: la tarjeta «Se va»
+(«Ya no está desde el…», «Se va el…»
+o «Su fecha de baja fue el…, pero
+sigue como activa») con lo que
+todavía tiene y hay que recoger
+y de lo que sigue siendo responsable;
+
+|Uso diario|
+repeat
+  if (¿Qué le queda?) then (préstamos\nsin devolver)
+    #E8F0FE:«Devolver» en
+    cada uno: Devuelto
+    el = hoy (o su Desde,
+    si empieza después);
+  elseif (licencias) then
+    #E8F0FE:«Liberar sus licencias
+    (N)»: la aplicación enseña
+    cada una con su Hasta y, al
+    confirmar, las termina
+    todas a la vez;
+  elseif (máquinas, periféricos\no líneas móviles) then
+    #E8F0FE:Otro responsable, o
+    retirarlas; la línea, a
+    Baja o a otra persona;
+  else (de lo que es\nresponsable)
+    #E8F0FE:Otro responsable en
+    cada una (las sedes y
+    las ubicaciones, solo
+    la administración);
+  endif
+repeat while (¿Le queda algo en «Se va»?) is (sí)
+->no;
+
+|La aplicación|
+:Ya no sale en «Personas que se van
+con cosas»; su ficha guarda «Lo que
+tuvo» (préstamos devueltos y
+licencias terminadas);
+stop
+
+|Administración|
+start
+note right
+  Aparte: su acceso.
+  La aplicación no lo quita
+  sola: que la persona pase a
+  Activo = No no toca su cuenta.
+end note
+#E8F0FE:Un superusuario quita Activo a su
+cuenta, si la tiene (no se borra: su
+nombre sigue en el historial);
+:Sin Activo, con esa cuenta no se entra,
+y la sesión que tenga abierta (también
+la del dominio) se corta en la página
+siguiente;
+stop
+
+legend bottom
+  <b>Lo que hay que recoger</b>: las máquinas y los periféricos sin retirar de los que es responsable, los préstamos sin
+  devolver (en curso o vencidos), las líneas móviles que no están de baja y las licencias que sigue teniendo después de
+  su fecha de baja. <b>De lo que es responsable</b>, para pasarlo a otra persona: aplicaciones (responsable técnico o
+  funcional), licencias, certificados, sedes, ubicaciones y grupos de personas. Cada número abre su lista filtrada.
+  <b>Liberar sus licencias</b>: solo sale a quien puede cambiar asignaciones de licencias, y si le queda alguna. Hasta es
+  su fecha de baja o, sin ella, hoy (nunca antes de su Desde); todas en una transacción, con el motivo «Liberar sus
+  licencias: se va …» en el historial. También se puede «Liberar» cada una.
+  <b>Con el dominio</b>: quien se quita del directorio (o se deshabilita en él) ya no puede entrar, pero la sesión que
+  tenía abierta dura hasta 12 horas, salvo que se le quite Activo a su cuenta.
+endlegend
+@enduml

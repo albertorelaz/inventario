@@ -1,0 +1,69 @@
+@startuml
+!include ../estilo.iuml
+title Casos de uso: cuentas, ajustes y mantenimiento
+left to right direction
+
+actor "Primera persona\n(instalación vacía)" as Primera
+actor "Solo lectura" as Lectura
+actor "Uso diario" as Diario
+actor "Administración" as Admin
+Lectura <|-- Diario
+Diario <|-- Admin
+actor "Reloj\n(lo que va solo)" as Reloj
+
+rectangle "Inventario" {
+  package "Entrar" {
+    usecase "Crear la cuenta del\nadministrador" as PrimerAcceso
+    usecase "Entrar con una\ncuenta local" as EntrarLocal
+    usecase "Entrar con la cuenta\ndel dominio" as EntrarDominio
+    usecase "Comprobar el bloqueo\npor intentos fallidos" as Bloqueo
+    usecase "Crear su cuenta la primera\nvez, en «Solo lectura»" as CuentaNueva
+    usecase "Ver el último acceso y los\nintentos fallidos desde entonces" as UltimoAcceso
+  }
+  package "Ajustes" {
+    usecase "Cambiar los ajustes: plazos,\ndías de aviso, formato y VRF" as CambiarAjustes
+    usecase "Configurar el dominio" as Dominio
+    usecase "Probar la conexión\ncon el directorio" as ProbarDominio
+    usecase "Categorías, menú y\ncampos personalizados" as Categorias
+  }
+  package "Cuentas y registros" {
+    usecase "Crear cuentas locales y\nmeterlas en un grupo" as Cuentas
+    usecase "Dar el permiso de edición a\nuna cuenta del dominio" as Edicion
+    usecase "Ver el registro de cambios" as Cambios
+    usecase "Ver el registro de entradas" as Entradas
+  }
+  package "Mantenimiento" {
+    usecase "Lanzar la comprobación de datos\n(solo enseña lo que no cuadra;\nno cambia nada)" as Comprobacion
+    usecase "Limpieza diaria\n(00:00 UTC)" as Limpieza
+  }
+}
+
+actor "Directorio\ndel dominio" as Directorio
+
+Primera --> PrimerAcceso
+Lectura --> EntrarLocal
+Lectura --> EntrarDominio
+Lectura --> UltimoAcceso
+Lectura --> Cambios
+Admin --> CambiarAjustes
+Admin --> Dominio
+Admin --> Categorias
+Admin --> Cuentas
+Admin --> Edicion
+Admin --> Entradas
+Admin --> Comprobacion
+Reloj --> Limpieza
+
+EntrarLocal ..> Bloqueo : <<include>>
+EntrarDominio ..> Bloqueo : <<include>>
+CuentaNueva .> EntrarDominio : <<extend>>
+ProbarDominio .> Dominio : <<extend>>
+EntrarDominio --> Directorio
+ProbarDominio --> Directorio
+
+note bottom of PrimerAcceso
+  Solo mientras no hay ninguna cuenta,
+  y solo desde las IPs que dice el .env
+  del servidor.
+end note
+@enduml

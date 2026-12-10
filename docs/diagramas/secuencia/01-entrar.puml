@@ -1,0 +1,92 @@
+@startuml
+!include ../estilo.iuml
+' Colores de los participantes: verde lo de la aplicación, gris lo de fuera, azul las personas.
+skinparam participant {
+  BorderColor<<app>> #2E7D32
+  BackgroundColor<<app>> #E6F4EA
+  BorderColor<<fuera>> #5F6368
+  BackgroundColor<<fuera>> #F1F3F4
+}
+skinparam SequenceBoxBorderColor #A0AEC0
+skinparam SequenceBoxBackgroundColor #FAFAFA
+hide stereotype
+title Secuencia: entrar (primero la cuenta local, luego el dominio)
+autonumber
+
+actor "Persona" as Persona
+participant "proxy\n(nginx)" as Proxy <<app>>
+box "web (Django)"
+participant "Página de entrar\n(nucleo.acceso.Entrar)" as Entrar <<app>>
+participant "authenticate()\nde Django" as Auth <<app>>
+participant "Cuenta local\n(accesos.backend.ConBloqueo)" as Local <<app>>
+participant "Dominio\n(EntradaDominio + EntradaLDAP)" as Dominio <<app>>
+end box
+participant "Directorio\ndel dominio" as Directorio <<fuera>>
+database "PostgreSQL" as Base
+
+Persona -> Proxy : usuario y contraseña\n(POST /cuentas/login/)
+alt más de 10 intentos por minuto\ndesde la misma IP (10 de margen)
+  Proxy --> Persona : 429: no llega\na la aplicación
+end
+Proxy -> Entrar : la petición, con la IP\nde quien se conecta
+Entrar -> Auth : entrar con usuario\ny contraseña
+
+== 1.º la cuenta local ==
+Auth -> Local : authenticate()
+Local -> Base : ¿bloqueado? Intentos fallidos de ese usuario en 15 minutos\n(desde su última entrada buena): 5 desde esa IP o 20 en total
+alt bloqueado
+  Local --> Auth : PermissionDenied: no se prueba\nla contraseña ni el dominio
+else no bloqueado
+  Local -> Base : la cuenta y su contraseña (Argon2)
+  Local --> Auth : la cuenta, o nada
+end
+
+== 2.º el dominio (si la cuenta local no ha valido y no está bloqueado) ==
+opt dominio activado en Ajustes → Dominio,\ncon contraseña y con alguna cuenta creada
+  Auth -> Dominio : authenticate()
+  Dominio -> Base : ¿es de una cuenta con contraseña del inventario\no de un superusuario?
+  alt sí: es una cuenta local
+    Dominio -> Directorio : solo la busca, sin\nsu contraseña (la página\nresponde igual)
+    Dominio --> Auth : nada: con el dominio nunca\nse entra en una cuenta local
+  else no
+    Dominio -> Directorio : busca el usuario con la\ncuenta de búsqueda (o sin\nentrar, si no hay; LDAPS\no StartTLS, TLS 1.2 o más,\ncertificado comprobado)
+    Directorio --> Dominio : lo encuentra, con su\nnombre, apellidos y correo
+    Dominio -> Directorio : entra con el usuario\ny la contraseña
+    Directorio --> Dominio : la contraseña vale
+    alt la primera vez que entra
+      Dominio -> Base : crea la cuenta sin contraseña del inventario,\ncon nombre, apellidos y correo, en «Solo lectura»
+      note right of Dominio
+        Se enlaza sola con la
+        persona de su login, si
+        la hay y no tiene cuenta.
+        «Uso diario» (editar) se
+        lo da la administración.
+      end note
+    else ya tenía cuenta
+      Dominio -> Base : pone al día nombre, apellidos y correo\n(los permisos no los toca)
+    end
+    Dominio --> Auth : la cuenta, si está activa
+  end
+end
+note over Dominio, Directorio
+  Si el directorio no responde (o lo que hay en
+  Ajustes → Dominio no se puede usar), la página
+  avisa de que las cuentas locales sí entran.
+end note
+
+== El resultado ==
+alt ninguna da la cuenta (o está bloqueado)
+  Auth -> Base : señal user_login_failed: apunta el intento fallido en Acceso\n(usuario, IP y navegador) y una línea en el registro
+  Auth --> Entrar : nada
+  Entrar --> Persona : usuario o contraseña incorrectos; si está bloqueado,\n«Demasiados intentos fallidos: espera 15 minutos…»
+else entra
+  Auth --> Entrar : la cuenta
+  Entrar -> Base : antes de entrar: su última entrada buena\ny los intentos fallidos desde entonces
+  Entrar -> Base : login(): sesión nueva; señal user_logged_in: la hora\nde entrada en la sesión y el acceso bueno en Acceso
+  Entrar --> Persona : a la página que pedía (o a Inicio); si ya había entrado,\n«Tu último acceso fue el…» y los intentos fallidos\ndesde entonces
+end
+note over Persona, Proxy
+  Acceso guarda cada intento
+  un año; luego se borra.
+end note
+@enduml

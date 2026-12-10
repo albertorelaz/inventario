@@ -1,0 +1,97 @@
+@startuml
+!include ../estilo.iuml
+title Clases: licencias y certificados
+hide circle
+hide empty methods
+' Las aplicaciones y el software van en 05-aplicaciones-y-software.puml.
+
+class "maquinas.Maquina" as Maquina
+class "aplicaciones.Aplicacion" as Aplicacion
+class "aplicaciones.Software" as Software
+hide Maquina members
+hide Aplicacion members
+hide Software members
+
+class AsignacionLicencia {
+  desde : fecha
+  hasta : fecha
+}
+class Licencia {
+  producto : texto
+  contrato : texto
+  tipo : suscripcion | perpetua | soporte
+  puestos : número
+  inicio : fecha
+  caducidad : fecha
+  se_renueva_sola : sí/no
+  importe_anual : importe de cada pago
+  periodicidad : mensual | trimestral | semestral
+    | anual | unico
+  donde_clave : texto
+  retirada : sí/no
+}
+class Certificado {
+  nombre_comun : texto
+  otros_nombres : lista de texto
+  tipo : servidor | cliente | firma | otro
+  emisor : texto
+  inicio : fecha
+  caducidad : fecha
+  renovacion : manual | automatica
+  num_serie : texto
+  huella : texto
+  donde_clave : texto
+  origen : a_mano | escaner
+  retirado : sí/no
+}
+
+class "personas.Contacto" as Contacto <<persona>>
+class "personas.GrupoContactos" as Grupo <<grupo de personas>>
+class "nucleo.Proveedor" as Proveedor
+class "maquinas.Fabricante" as Fabricante
+hide Contacto members
+hide Grupo members
+hide Proveedor members
+hide Fabricante members
+
+' arriba, la máquina, la aplicación y el software; debajo, lo que los nombra
+Maquina "0..1" <-- "0..*" AsignacionLicencia : maquina
+Maquina "0..*" -- "0..*" Certificado : maquinas
+Aplicacion "0..*" -- "0..*" Certificado : aplicaciones
+Aplicacion "0..1" <-- "0..*" Licencia : para_la_aplicacion
+Software "0..*" --> "0..1" Licencia : licencia
+' en medio, la licencia, sus asignaciones y el certificado
+AsignacionLicencia "0..*" --* "1" Licencia : licencia
+Certificado "0..*" --> "0..1" Certificado : sustituye_a
+' abajo, de quién es y de dónde viene
+AsignacionLicencia "0..*" --> "0..1" Contacto : contacto
+Licencia "0..*" --> "0..1" Contacto : responsable
+Licencia "0..*" --> "0..1" Grupo : departamento
+Licencia "0..*" --> "0..1" Proveedor : proveedor
+Licencia "0..*" --> "0..1" Fabricante : fabricante
+Certificado "0..*" --> "0..1" Contacto : responsable
+Certificado "0..*" --> "0..1" Proveedor : proveedor
+
+note left of AsignacionLicencia
+  A una persona o a una máquina, nunca
+  a las dos ni a ninguna. Sin hasta, la
+  misma licencia va una sola vez a cada
+  una. Terminarla es poner hasta, no
+  borrarla.
+end note
+note left of Licencia
+  No se repiten producto y contrato.
+  La caducidad no se guarda como estado:
+  se calcula con la fecha de hoy (en vigor,
+  caduca pronto, caducada o retirada).
+  La clave no se guarda: solo dónde está.
+end note
+note bottom of Certificado
+  Se reconoce por su huella (sin ella, por
+  nombre_comun, caducidad y num_serie).
+  Al guardar el que lo renueva (sustituye_a),
+  este pasa solo a retirado. Caduca como las
+  licencias, y la clave privada tampoco
+  se guarda.
+end note
+@enduml
