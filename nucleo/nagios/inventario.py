@@ -1,0 +1,747 @@
+"""
+Qué se exporta a Nagios (Exportacion). Lo lee todo de la base en un número fijo de consultas, sin las claves de los
+perfiles de acceso, y lo deja con los textos tal cual: escribe.py los escapa al escribirlos (los nombres de los
+objetos, las descripciones de los servicios y las órdenes ya van listos).
+
+- Los equipos: cada máquina activa o apagada con IP principal (sin las averiadas ni las marcadas como «Excluir del
+  descubrimiento»; las retiradas no cuentan para nada) y una web por cada nombre de las URL de las aplicaciones y de
+  los certificados que no están en ninguna máquina.
+- Los servicios: SNMP, los puertos abiertos y los de los despliegues, las URL de las aplicaciones y los certificados.
+- Los grupos: por clase de equipo, sede, sistema operativo, criticidad y VRF; y uno por aplicación con sus servicios.
+- Lo que se queda fuera y lo que conviene revisar, para el LEEME.txt.
+"""
+from collections import defaultdict
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+
+from django.db.models import Exists, OuterRef, Prefetch
+from django.urls import reverse
+
+from aplicaciones.models import NOMBRE_DE_MAQUINA, Aplicacion, Despliegue, EstadoAplicacion, nombre_de_la_url
+from certificados.models import Certificado, como_ip, nombre_para_comparar
+from conexiones.conectada import donde_se_ven
+from conexiones.equipos import categoria_de_red
+from conexiones.models import Enlace
+from descubrimiento.models import PerfilAcceso
+from maquinas.models import Criticidad, Familia, Maquina
+from nucleo import iconos
+from red.models import DireccionIP, PuertoAbierto
+
+from . import escapa, padres
+from .tablas import (AUTENTICACION, CIFRADO, CLASES, DE_RED, GRUPO_APLICACION, GRUPO_CERTIFICADOS, GRUPO_CRITICIDAD,
+                     GRUPO_DE_RED, GRUPO_PUERTOS, GRUPO_SEDE, GRUPO_SNMP, GRUPO_SO, GRUPO_URLS, GRUPO_VIRTUALES,
+                     GRUPO_VRF, GRUPO_WEBS, ICONO_A_CLASE, LARGO_DESCRIPCION, MACROS_POR_PERFIL, MAX_PERFILES,
+                     PLANTILLA_CERTIFICADO, PLANTILLA_CERTIFICADO_AUTO, PLANTILLA_PUESTO, PLANTILLA_SERVICIO,
+                     PLANTILLA_SNMP, PLANTILLA_WEB, PREFERIDOS_PARA_VIVO, PREFIJO, PRIMERA_MACRO, PUERTOS_CON_TLS,
+                     PUERTOS_TCP, PUERTOS_UDP, TIPO_A_CLASE, TRANSITO, UDP_CON_OTRO_SERVICIO)
+
+PREFIJO_WEB = f'{PREFIJO}web-'
+DE_SERIE = {'http': 80, 'https': 443}
+
+
+@dataclass
+class Equipo:
+    """Un host de Nagios: una máquina o una web."""
+    nombre: str
+    visible: str
+    alias: str
+    direccion: str          # una IP o un nombre de máquina (NOMBRE_DE_MAQUINA)
+    plantilla: str
+    grupos: list = field(default_factory=list)
+    padres: list = field(default_factory=list)
+    notas: str = ''
+    url_notas: str = ''
+    url_accion: str = ''
+    vivo_tcp: int | None = None     # el puerto con el que se sabe si responde (las webs y las que no responden al ping)
+    avisa: bool = True
+    maquina: int | None = None      # la pk de la máquina; None en las webs
+    clase: str = ''
+
+
+@dataclass
+class Servicio:
+    equipo: str
+    descripcion: str
+    plantilla: str
+    orden: str
+    grupos: list = field(default_factory=list)
+    avisa: bool = True
+    tipo: str = ''                  # puerto, url, certificado o snmp
+    url_notas: str = ''
+
+
+@dataclass
+class Grupo:
+    nombre: str
+    alias: str
+    miembros_grupos: list = field(default_factory=list)
+
+
+@dataclass
+class Macro:
+    """Una macro $USERn$ del resource.cfg de Nagios y lo que hay que poner en ella."""
+    numero: int
+    que: str
+
+
+@dataclass
+class Exportacion:
+    equipos: list
+    servicios: list
+    grupos_de_equipos: list
+    grupos_de_servicios: list
+    macros: list
+    fuera: dict             # lo que no va: averiadas, excluidas, sin_principal, urls, certificados, perfiles
+    # apagadas, dhcp_sin_nombre, ip_repetida, ip_principal_rara, tcp_sin_puerto, snmp_falla y ciclos
+    revisa: dict
+    cuentas: dict           # sin_ip, udp, certificados_otros, red_sin_camino
+    servidor: str           # el nombre del servidor de Nagios, si se eligió
+    padres_de_red: str      # con-servidor, sin-servidor o no-conectado (padres.calcula)
+    raiz: str               # https://inventario.example.org: los enlaces a las fichas ('' sin enlaces)
+
+    @property
+    def cuantas_maquinas(self):
+        return sum(1 for e in self.equipos if e.maquina is not None)
+
+    @property
+    def cuantas_webs(self):
+        return sum(1 for e in self.equipos if e.maquina is None)
+
+
+def clase_de(maquina, anfitriones):
+    """La clase de una máquina (tablas.CLASES): por el icono de su categoría o, si no se conoce, por su tipo. Una
+    categoría de red que no da una clase de red, «otros de red»; un servidor físico con clúster o con virtuales
+    (anfitriones: las pk de los anfitriones), hipervisor."""
+    c = maquina.categoria
+    icono = iconos.de_categoria(c, 'fisica')
+    clase = ICONO_A_CLASE.get(icono) or (TIPO_A_CLASE.get(c.tipo) if c is not None else None) or 'sin-categoria'
+    if c is not None and categoria_de_red(c) and clase not in DE_RED:
+        clase = 'otros-de-red'
+    if clase == 'servidor' and maquina.tipo == 'fisica' and (maquina.cluster_id or maquina.pk in anfitriones):
+        clase = 'hipervisor'
+    return clase
+
+
+def lee(servidor=None, raiz=''):
+    """Todo lo que va a Nagios. servidor: la máquina donde está Nagios (para los padres de los equipos de red), o
+    None; raiz: el principio de los enlaces a las fichas del inventario (sin la «/» del final), o ''."""
+    return _Lector(servidor, raiz).lee()
+
+
+def _sin_repetir(bases, usados):
+    """{pk: nombre}: el suyo (bases) o, si otro de pk más baja ya lo tiene, con «-pk» detrás (y «-2», «-3»... si aun
+    así se repite). Apunta los que da en usados."""
+    nombres = {}
+    for pk in sorted(bases):
+        if bases[pk] not in usados:
+            nombres[pk] = bases[pk]
+            usados.add(bases[pk])
+    for pk in sorted(bases):
+        if pk not in nombres:
+            nombre, n = f'{bases[pk]}-{pk}', 2
+            while nombre in usados:
+                nombre, n = f'{bases[pk]}-{pk}-{n}', n + 1
+            nombres[pk] = nombre
+            usados.add(nombre)
+    return nombres
+
+
+def _host(nombre):
+    """El nombre de una máquina de una URL o de un certificado, para comparar (o la IP, escrita como la escribe
+    Python), o '' si no es ni lo uno ni lo otro."""
+    nombre = nombre_para_comparar(nombre)
+    ip = como_ip(nombre)
+    if ip is not None:
+        return str(ip)
+    return nombre if NOMBRE_DE_MAQUINA.fullmatch(nombre) else ''
+
+
+def _en_url(host):
+    return f'[{host}]' if ':' in host else host
+
+
+@dataclass
+class _Web:
+    host: str
+    puerto: int
+    apps: set = field(default_factory=set)
+    url_accion: str = ''
+    url_notas: str = ''
+    certificado: object = None      # el de una web que sale solo de un certificado
+    padre: int | None = None
+
+
+@dataclass
+class _Pendiente:
+    """Un servicio antes de saber su nombre definitivo (el del equipo, en las webs) y de quitar los repetidos."""
+    host: object                    # la pk de la máquina o ('web', host)
+    descripcion: str
+    plantilla: str
+    orden: str
+    tipo: str
+    clave_de_orden: tuple
+    grupos: set = field(default_factory=set)
+    apps: set = field(default_factory=set)
+    avisa: bool = True
+    url_notas: str = ''
+
+
+class _Lector:
+    def __init__(self, servidor, raiz):
+        self.servidor = servidor
+        self.raiz = raiz or ''
+        self.fuera = defaultdict(list)
+        self.revisa = defaultdict(list)
+        self.cuentas = {'sin_ip': 0, 'udp': 0, 'certificados_otros': 0, 'red_sin_camino': 0}
+        self.pendientes = []
+        self.webs = {}
+
+    def _url(self, nombre, pk):
+        return f'{self.raiz}{reverse(nombre, args=[pk])}' if self.raiz else ''
+
+    # ------------------------------------------------------------------ las máquinas
+    def _maquinas(self):
+        maquinas = list(Maquina.objects.exclude(Maquina.RETIRADOS)
+                        .select_related('categoria', 'sistema_operativo', 'sede', 'ubicacion__sede', 'host__sede',
+                                        'host__ubicacion__sede', 'ip_principal__vrf')
+                        .annotate(tiene_ips=Exists(DireccionIP.objects.filter(maquina=OuterRef('pk'))))
+                        .order_by('pk'))
+        self.universo = {m.pk: m for m in maquinas}
+        anfitriones = {m.host_id for m in maquinas if m.tipo == 'virtual' and m.host_id}
+        self.clase = {m.pk: clase_de(m, anfitriones) for m in maquinas}
+        self.exportadas = []
+        for m in maquinas:
+            if m.estado == 'averiada':
+                self.fuera['averiadas'].append(m.nombre)
+            elif m.excluir_descubrimiento:
+                self.fuera['excluidas'].append(m.nombre)
+            elif not m.ip_principal_id:
+                if m.tiene_ips:
+                    self.fuera['sin_principal'].append(m.nombre)
+                else:
+                    self.cuentas['sin_ip'] += 1
+            elif m.estado in ('activa', 'apagada'):
+                self.exportadas.append(m)
+                if m.estado == 'apagada':
+                    self.revisa['apagadas'].append(m.nombre)
+        self.usados = set()
+        self.nombre_de = _sin_repetir({m.pk: PREFIJO + escapa.nombre(m.nombre) for m in self.exportadas}, self.usados)
+
+    @staticmethod
+    def _fqdn(m):
+        """El nombre completo de una máquina (con algún punto): el DNS de su IP principal o su propio nombre. '' si no
+        tiene ninguno que valga."""
+        for candidato in (m.ip_principal.nombre_dns if m.ip_principal_id else '', m.nombre):
+            nombre = nombre_para_comparar(candidato)
+            if '.' in nombre and NOMBRE_DE_MAQUINA.fullmatch(nombre) and como_ip(nombre) is None:
+                return nombre
+        return ''
+
+    def _equipo(self, m):
+        ip = m.ip_principal
+        la_ip = str(ip)
+        direccion = la_ip
+        dinamica = ip.estado == 'dhcp'
+        if dinamica:
+            direccion = self._fqdn(m) or la_ip
+            if direccion == la_ip:
+                self.revisa['dhcp_sin_nombre'].append(f'{m.nombre}: {la_ip}')
+        if ip.estado in ('candidata', 'conflicto'):
+            self.revisa['ip_principal_rara'].append(f'{m.nombre}: {la_ip} ({ip.get_estado_display()})')
+        clase = CLASES[self.clase[m.pk]]
+        sede = m.sede_y_origen()[0]
+        grupos = {clase.grupo}
+        if sede is not None:
+            grupos.add(self.grupo_de_sede[sede.pk])
+        so = m.sistema_operativo
+        if so is not None and so.familia:
+            grupos.add(GRUPO_SO + escapa.nombre(so.familia))
+        if m.criticidad:
+            grupos.add(GRUPO_CRITICIDAD + escapa.nombre(m.criticidad))
+        if ip.vrf_id:
+            grupos.add(self.grupo_de_vrf[ip.vrf_id])
+        if m.tipo == 'virtual':
+            grupos.add(GRUPO_VIRTUALES[0])
+        alias = [m.nombre, m.categoria.nombre if m.categoria_id else 'Sin categoría']
+        if sede is not None:
+            alias.append(sede.nombre)
+        if m.ubicacion_id:
+            alias.append(str(m.ubicacion))
+        notas = [so.nombre] if so is not None else []
+        if m.criticidad:
+            notas.append(f'criticidad {m.get_criticidad_display().lower()}')
+        if dinamica:
+            notas.append('IP dinámica')
+        if m.tipo == 'virtual':
+            notas.append('máquina virtual')
+        vivo_tcp = None
+        if ip.visto_por == 'puertos':
+            abiertos = self.tcp_de_ip.get(ip.pk, set())
+            vivo_tcp = next((p for p in PREFERIDOS_PARA_VIVO if p in abiertos), min(abiertos, default=None))
+            if vivo_tcp is None:
+                self.revisa['tcp_sin_puerto'].append(m.nombre)
+        return Equipo(nombre=self.nombre_de[m.pk], visible=m.nombre, alias=' · '.join(alias), direccion=direccion,
+                      plantilla=clase.plantilla, grupos=sorted(grupos), notas=' · '.join(notas),
+                      url_notas=self._url('maquinas:maquina', m.pk), vivo_tcp=vivo_tcp,
+                      avisa=clase.plantilla != PLANTILLA_PUESTO, maquina=m.pk, clase=self.clase[m.pk])
+
+    # ------------------------------------------------------------------ los puertos
+    def _lee_puertos(self):
+        self.puertos = list(PuertoAbierto.objects.filter(estado__in=('nuevo', 'confirmado'), ip__maquina__isnull=False)
+                            .select_related('ip').order_by('pk'))
+        self.tcp_de_ip = defaultdict(set)
+        for p in self.puertos:
+            if p.protocolo == 'tcp':
+                self.tcp_de_ip[p.ip_id].add(p.puerto)
+        self.despliegues = list(Despliegue.objects.filter(puerto__isnull=False).exclude(aplicacion__estado='retirada')
+                                .values_list('maquina_id', 'puerto', 'entorno', 'aplicacion_id').order_by('pk'))
+        self.desplegados = defaultdict(set)
+        for maquina, puerto, _, _ in self.despliegues:
+            self.desplegados[maquina].add(puerto)
+
+    def _puertos(self):
+        # (pk de la máquina, IP, protocolo o «dns», puerto) -> lo que se sabe de él
+        juntos = {}
+
+        def apunta(m, ip, protocolo, puerto, app, avisa, servicio=''):
+            clave = (m.pk, ip, 'dns' if puerto == 53 else protocolo, puerto)
+            entrada = juntos.setdefault(clave, {'protocolos': set(), 'apps': set(), 'avisa': False, 'servicio': ''})
+            entrada['protocolos'].add(protocolo)
+            entrada['avisa'] = entrada['avisa'] or avisa
+            entrada['servicio'] = entrada['servicio'] or servicio
+            if app in self.apps:
+                entrada['apps'].add(app)
+
+        for p in self.puertos:
+            m = self.exportada.get(p.ip.maquina_id)
+            if m is None or not CLASES[self.clase[m.pk]].puertos_del_escaner:
+                continue
+            if p.protocolo == 'udp' and p.puerto not in PUERTOS_UDP:
+                if p.puerto not in UDP_CON_OTRO_SERVICIO:
+                    self.cuentas['udp'] += 1
+                continue
+            app = self.apps.get(p.aplicacion_id)
+            # sin aplicación (o de una retirada) avisa; de una aplicación, si está en producción
+            avisa = app is None or app['estado'] == 'produccion'
+            apunta(m, str(p.ip), p.protocolo, p.puerto, p.aplicacion_id, avisa, p.servicio)
+        for maquina, puerto, entorno, app in self.despliegues:
+            m = self.exportada.get(maquina)
+            if m is None or app not in self.apps:
+                continue
+            avisa = entorno == 'produccion' and self.apps[app]['estado'] == 'produccion'
+            apunta(m, str(m.ip_principal), 'tcp', puerto, app, avisa)
+
+        for (pk, ip, protocolo, puerto), entrada in juntos.items():
+            m = self.exportada[pk]
+            principal = ip == str(m.ip_principal)
+            donde = escapa.macro('HOSTADDRESS') if principal else ip
+            if puerto == 53:
+                fqdn = self._fqdn(m)
+                if fqdn:
+                    orden = escapa.orden('inv-dns', donde, fqdn)
+                elif 'tcp' in entrada['protocolos']:
+                    orden = escapa.orden('inv-tcp', donde, puerto)
+                else:
+                    self.cuentas['udp'] += 1
+                    continue
+                descripcion = 'DNS 53'
+            elif protocolo == 'udp':
+                etiqueta, comando = PUERTOS_UDP[puerto]
+                orden = escapa.orden(comando, donde)
+                descripcion = f'{etiqueta} {puerto}/udp'
+            else:
+                etiqueta, comando = PUERTOS_TCP.get(puerto) or (escapa.descripcion(entrada['servicio'] or 'TCP'),
+                                                                 'inv-tcp')
+                orden = escapa.orden(comando, donde, puerto)
+                descripcion = f'{etiqueta} {puerto}'
+            if not principal:
+                descripcion += f' en {ip}'
+            self.pendientes.append(_Pendiente(
+                host=pk, descripcion=descripcion, plantilla=PLANTILLA_SERVICIO, orden=orden, tipo='puerto',
+                clave_de_orden=(1, not principal, ip, puerto, protocolo), grupos={GRUPO_PUERTOS[0]},
+                apps=entrada['apps'], avisa=entrada['avisa']))
+
+    # ------------------------------------------------------------------ los certificados (el índice)
+    def _lee_certificados(self):
+        certificados = (Certificado.objects.filter(retirado=False)
+                        .prefetch_related(Prefetch('maquinas', queryset=Maquina.objects.only('pk')))
+                        .order_by('pk'))
+        self.certificados = []
+        self.instalado_en = {}
+        self.por_nombre = defaultdict(list)
+        for c in certificados:
+            if c.tipo != 'servidor':
+                self.cuentas['certificados_otros'] += 1
+                continue
+            self.certificados.append(c)
+            self.instalado_en[c.pk] = {m.pk for m in c.maquinas.all()}
+            for n in c.nombres():
+                ip = como_ip(n)
+                self.por_nombre[str(ip) if ip is not None else n.removeprefix('*.')].append(c)
+
+    def el_que_cubre(self, nombre):
+        """El certificado de servidor no retirado que cubre ese nombre y caduca más tarde, o None."""
+        nombre = nombre_para_comparar(nombre)
+        ip = como_ip(nombre)
+        if ip is not None:
+            candidatos = self.por_nombre.get(str(ip), [])
+        else:
+            candidatos = self.por_nombre.get(nombre, []) + self.por_nombre.get(nombre.partition('.')[2], [])
+        return max((c for c in candidatos if c.cubre(nombre)), key=lambda c: (c.caducidad, c.pk), default=None)
+
+    # ------------------------------------------------------------------ las webs
+    def _web(self, host, puerto):
+        """La web de ese nombre (o IP); la crea, con ese puerto para saber si responde, si no la hay."""
+        if host not in self.webs:
+            self.webs[host] = _Web(host=host, puerto=puerto, padre=self._padre_de_web(host))
+        return self.webs[host]
+
+    def _padre_de_web(self, host):
+        """La máquina que sirve esa web, si se sabe sin dudas: la que tiene esa IP principal o, si no, la única cuyo
+        nombre (o el DNS de su IP principal) es ese."""
+        por_ip = self.por_ip.get(host, [])
+        if por_ip:
+            return por_ip[0] if len(por_ip) == 1 else None
+        por_nombre = self.por_nombre_de_maquina.get(host, set())
+        return next(iter(por_nombre)) if len(por_nombre) == 1 else None
+
+    def _urls(self):
+        for a in self.apps.values():
+            texto = (a['url'] or '').strip()
+            if not texto:
+                continue
+            if '://' not in texto:
+                nombre = nombre_de_la_url(texto)
+                texto = f'{"https" if nombre and self.el_que_cubre(nombre) else "http"}://{texto}'
+            try:
+                partes = urlsplit(texto)
+                esquema, host, puerto = partes.scheme.lower(), _host(partes.hostname), partes.port
+            except ValueError:
+                self.fuera['urls'].append(f'{a["nombre"]}: no se entiende la URL')
+                continue
+            if esquema not in DE_SERIE:
+                if host:
+                    puerto_texto = f':{puerto}' if puerto else ''
+                    self.fuera['urls'].append(f'{a["nombre"]}: {esquema}://{_en_url(host)}{puerto_texto}'
+                                              f'{escapa.ruta_de_url(partes.path)} (solo se vigilan http y https)')
+                else:
+                    self.fuera['urls'].append(f'{a["nombre"]}: {esquema} (solo se vigilan http y https)')
+                continue
+            if not host:
+                self.fuera['urls'].append(f'{a["nombre"]}: no se entiende la URL')
+                continue
+            puerto = puerto or DE_SERIE[esquema]
+            ruta = escapa.ruta_de_url(partes.path)
+            limpia = (f'{esquema}://{_en_url(host)}{"" if puerto == DE_SERIE[esquema] else f":{puerto}"}{ruta}')
+            web = self._web(host, puerto)
+            web.apps.add(a['id'])
+            if not web.url_accion:
+                web.url_accion, web.url_notas = limpia, self._url('aplicaciones:aplicacion', a['id'])
+            es_ip = como_ip(host) is not None
+            clave = ('url', host, esquema, puerto, ruta)
+            if clave not in self.por_clave:
+                con_puerto = '' if puerto == DE_SERIE[esquema] else f' {puerto}'
+                comando = 'inv-web' if esquema == 'http' else ('inv-web-tls-ip' if es_ip else 'inv-web-tls')
+                self.por_clave[clave] = self._pendiente(_Pendiente(
+                    host=('web', host), descripcion=f'{esquema.upper()}{con_puerto} {ruta}',
+                    plantilla=PLANTILLA_SERVICIO, orden=escapa.orden(comando, host, puerto, ruta), tipo='url',
+                    clave_de_orden=(2, esquema, puerto, ruta), grupos={GRUPO_URLS[0]},
+                    url_notas=self._url('aplicaciones:aplicacion', a['id'])))
+            self.por_clave[clave].apps.add(a['id'])
+            if esquema == 'https':
+                self.https.add(host)
+                clave = ('certificado', host, host, puerto)
+                if clave not in self.por_clave:
+                    self.por_clave[clave] = self._pendiente(self._de_certificado(
+                        ('web', host), host, puerto, self.el_que_cubre(host),
+                        url_app=self._url('aplicaciones:aplicacion', a['id'])))
+                self.por_clave[clave].apps.add(a['id'])
+
+    def _pendiente(self, pendiente):
+        self.pendientes.append(pendiente)
+        return pendiente
+
+    def _de_certificado(self, host, nombre, puerto, certificado, url_app='', ip_principal=None):
+        """El servicio que mira cuándo caduca el certificado que se sirve con ese nombre en ese puerto: en una web
+        (host: ('web', nombre); «Certificado») o en una máquina (host: su pk; «Certificado nombre»; ip_principal: la
+        suya, que en la orden va como $HOSTADDRESS$). Con la plantilla de los que se renuevan solos, si lo es el del
+        inventario (certificado; None si no hay ninguno que cubra ese nombre)."""
+        con_puerto = '' if puerto == 443 else f' {puerto}'
+        en_web = ip_principal is None
+        descripcion = f'Certificado{con_puerto}' if en_web else f'Certificado {nombre}{con_puerto}'
+        if como_ip(nombre) is not None:
+            donde = escapa.macro('HOSTADDRESS') if en_web or nombre == ip_principal else nombre
+            orden = escapa.orden('inv-certificado-ip', donde, puerto)
+        else:
+            orden = escapa.orden('inv-certificado', nombre, escapa.macro('HOSTADDRESS'), puerto)
+        auto = certificado is not None and certificado.renovacion == 'automatica'
+        return _Pendiente(
+            host=host, descripcion=descripcion, plantilla=PLANTILLA_CERTIFICADO_AUTO if auto else PLANTILLA_CERTIFICADO,
+            orden=orden, tipo='certificado', clave_de_orden=(3, nombre, puerto), grupos={GRUPO_CERTIFICADOS[0]},
+            url_notas=self._url('certificados:certificado', certificado.pk) if certificado is not None else url_app)
+
+    # ------------------------------------------------------------------ los certificados (los servicios)
+    def _certificados(self):
+        # primero el que caduca más tarde: el que está en uso si un nombre tiene más de uno sin retirar
+        for c in sorted(self.certificados, key=lambda c: (c.caducidad, c.pk), reverse=True):
+            if any(c.cubre(host) for host in self.https):
+                continue
+            nombre_sni = next((n for n in c.nombres() if not n.startswith('*.')
+                               and (como_ip(n) is not None or NOMBRE_DE_MAQUINA.fullmatch(n))), '')
+            instalado = sorted((pk for pk in self.instalado_en[c.pk] if pk in self.exportada),
+                               key=lambda pk: self.nombre_de[pk])
+            if instalado:
+                for pk in instalado:
+                    self._en_maquina(c, self.exportada[pk], nombre_sni)
+            elif nombre_sni:
+                host = str(como_ip(nombre_sni)) if como_ip(nombre_sni) is not None else nombre_sni
+                clave = ('certificado', host, host, 443)
+                if clave not in self.por_clave:
+                    web = self._web(host, 443)
+                    if not web.apps and web.certificado is None:
+                        web.certificado = c
+                        web.url_notas = self._url('certificados:certificado', c.pk)
+                        web.url_accion = f'https://{_en_url(host)}/'
+                    self.por_clave[clave] = self._pendiente(self._de_certificado(('web', host), host, 443, c))
+            else:
+                self.fuera['certificados'].append(f'{c.nombre_comun}: comodín sin ningún equipo ni web donde mirarlo')
+
+    def _en_maquina(self, c, m, nombre):
+        if not nombre:
+            fqdn = self._fqdn(m)
+            if not fqdn or not c.cubre(fqdn):
+                self.fuera['certificados'].append(
+                    f'{c.nombre_comun}: comodín sin un nombre que comprobar en {m.nombre}')
+                return
+            nombre = fqdn
+        abiertos = self.tcp_de_ip.get(m.ip_principal_id, set()) | self.desplegados.get(m.pk, set())
+        if not abiertos or 443 in abiertos:
+            puerto = 443
+        else:
+            puerto = min(abiertos & PUERTOS_CON_TLS, default=None)
+            if puerto is None:
+                self.fuera['certificados'].append(
+                    f'{c.nombre_comun}: instalado en {m.nombre}, pero no se le ve ningún puerto con TLS')
+                return
+        clave = ('certificado', m.pk, nombre, puerto)
+        if clave not in self.por_clave:
+            self.por_clave[clave] = self._pendiente(self._de_certificado(m.pk, nombre, puerto, c,
+                                                                         ip_principal=str(m.ip_principal)))
+
+    # ------------------------------------------------------------------ SNMP
+    def _snmp(self):
+        perfiles = list(PerfilAcceso.objects.filter(tipo__in=('snmp_v2c', 'snmp_v3'))
+                        .values('id', 'nombre', 'tipo', 'autenticacion', 'cifrado', 'puerto').order_by('pk'))
+        usados = {m.perfil_de_acceso_id for m in self.exportadas if m.perfil_de_acceso_id}
+        de_perfil, macros = {}, {}
+        for k, p in enumerate(perfiles):
+            if p['id'] not in usados:
+                continue
+            a = PRIMERA_MACRO + MACROS_POR_PERFIL * k
+            nombre, puerto = p['nombre'], p['puerto']
+            usuario = escapa.macro(f'USER{a}')
+            autenticacion, cifrado = AUTENTICACION.get(p['autenticacion']), CIFRADO.get(p['cifrado'])
+            if k >= MAX_PERFILES:
+                problema = f'no caben más de {MAX_PERFILES} perfiles SNMP'
+            elif p['tipo'] == 'snmp_v3' and p['cifrado'] and cifrado is None:
+                problema = f'cifrado {p["cifrado"]}, que check_snmp no admite'
+            elif p['tipo'] == 'snmp_v3' and p['cifrado'] and not p['autenticacion']:
+                problema = 'cifrado sin autenticación'
+            elif p['tipo'] == 'snmp_v3' and p['autenticacion'] and autenticacion is None:
+                problema = f'autenticación {p["autenticacion"]}, que check_snmp no admite'
+            else:
+                problema = ''
+            if problema:
+                self.fuera['perfiles'].append(f'{nombre}: {problema}')
+                continue
+            if p['tipo'] == 'snmp_v2c':
+                orden = escapa.orden('inv-snmp-v2c', puerto, usuario)
+                lista = [(a, f'la comunidad del perfil «{nombre}» (SNMP v2c)')]
+            else:
+                lista = [(a, f'el usuario del perfil «{nombre}» (SNMP v3)')]
+                if not autenticacion:
+                    orden = escapa.orden('inv-snmp-v3', puerto, usuario)
+                else:
+                    clave = escapa.macro(f'USER{a + 1}')
+                    lista.append((a + 1, f'la clave de autenticación del perfil «{nombre}» (SNMP v3, {autenticacion})'))
+                    if not cifrado:
+                        orden = escapa.orden('inv-snmp-v3-auth', puerto, usuario, autenticacion, clave)
+                    else:
+                        lista.append((a + 2, f'la clave de cifrado del perfil «{nombre}» (SNMP v3, {cifrado})'))
+                        orden = escapa.orden('inv-snmp-v3-priv', puerto, usuario, autenticacion, clave, cifrado,
+                                             escapa.macro(f'USER{a + 2}'))
+            de_perfil[p['id']] = (orden, lista)
+        fallan = set(Maquina.objects.filter(lectura_snmp__isnull=False).exclude(lectura_snmp__error='')
+                     .values_list('pk', flat=True))
+        for m in self.exportadas:
+            if m.perfil_de_acceso_id not in de_perfil:
+                continue
+            orden, lista = de_perfil[m.perfil_de_acceso_id]
+            macros.update(lista)
+            self.pendientes.append(_Pendiente(host=m.pk, descripcion='SNMP', plantilla=PLANTILLA_SNMP, orden=orden,
+                                              tipo='snmp', clave_de_orden=(0,), grupos={GRUPO_SNMP[0]}))
+            if m.pk in fallan:
+                self.revisa['snmp_falla'].append(m.nombre)
+        self.macros = [Macro(n, que) for n, que in sorted(macros.items())]
+
+    # ------------------------------------------------------------------ los padres
+    def _padres(self):
+        nodos = set(self.universo)
+        transito = {pk for pk, clase in self.clase.items() if clase in TRANSITO}
+        wifi = {pk for pk, clase in self.clase.items() if clase == 'wifi'}
+        anfitrion = {m.pk: m.host_id for m in self.universo.values()
+                     if m.tipo == 'virtual' and m.host_id in nodos and m.host_id != m.pk}
+        enlaces = [(a, b) for a, b in Enlace.objects.values_list('equipo_a_id', 'equipo_b_id').order_by('pk')
+                   if a in nodos and b in nodos and a != b]
+        visto_en = {m: s for m, s in donde_se_ven().items() if m in nodos and s in nodos}
+        red = padres.Red(nodos=nodos, transito=transito, wifi=wifi, anfitrion=anfitrion, enlaces=enlaces,
+                         visto_en=visto_en)
+        servidor = self.servidor.pk if self.servidor is not None else None
+        crudos, self.padres_de_red, sin_camino = padres.calcula(red, servidor)
+        exportados = set(self.nombre_de)
+        resueltos = padres.resuelve(crudos, exportados)
+        de_cada_uno, quitados = padres.sin_ciclos(
+            {self.nombre_de[m]: sorted(self.nombre_de[p] for p in ps) for m, ps in resueltos.items()})
+        for hijo, padre in quitados:
+            self.revisa['ciclos'].append(f'{hijo} ya no cuelga de {padre}')
+        self.cuentas['red_sin_camino'] = len(sin_camino & exportados)
+        return de_cada_uno
+
+    # ------------------------------------------------------------------ todo junto
+    def lee(self):
+        self._maquinas()
+        self.exportada = {m.pk: m for m in self.exportadas}
+        self._lee_puertos()
+        self.apps = {a['id']: a for a in Aplicacion.objects.exclude(estado='retirada')
+                     .values('id', 'nombre', 'estado', 'url').order_by('pk')}
+        self._lee_certificados()
+        # los grupos que salen del inventario (sedes y VRF de las que se exportan), sin repetir
+        sedes = {}
+        for m in self.exportadas:
+            sede = m.sede_y_origen()[0]
+            if sede is not None:
+                sedes[sede.pk] = sede
+        vrfs = {m.ip_principal.vrf_id: m.ip_principal.vrf for m in self.exportadas if m.ip_principal.vrf_id}
+        self.grupo_de_sede = _sin_repetir({pk: GRUPO_SEDE + escapa.nombre(s.codigo or s.nombre)
+                                           for pk, s in sedes.items()}, set())
+        self.grupo_de_vrf = _sin_repetir({pk: GRUPO_VRF + escapa.nombre(v.nombre) for pk, v in vrfs.items()}, set())
+        self.grupo_de_app = _sin_repetir({pk: GRUPO_APLICACION + escapa.nombre(a['nombre'])
+                                          for pk, a in self.apps.items()}, set())
+        equipos = {m.pk: self._equipo(m) for m in self.exportadas}
+        # las webs: por la IP principal o por el nombre de la máquina que las sirve
+        self.por_ip = defaultdict(list)
+        self.por_nombre_de_maquina = defaultdict(set)
+        for m in self.exportadas:
+            self.por_ip[str(m.ip_principal)].append(m.pk)
+            for nombre in (m.ip_principal.nombre_dns, m.nombre):
+                nombre = nombre_para_comparar(nombre)
+                if nombre:
+                    self.por_nombre_de_maquina[nombre].add(m.pk)
+        self.por_clave, self.https = {}, set()
+        self._snmp()
+        self._puertos()
+        self._urls()
+        self._certificados()
+        de_cada_uno = self._padres()
+        for e in equipos.values():
+            e.padres = de_cada_uno.get(e.nombre, [])
+        # la misma IP (o el mismo nombre) en dos máquinas: en VRF distintas
+        por_direccion = defaultdict(list)
+        for m in self.exportadas:
+            por_direccion[equipos[m.pk].direccion].append(m.nombre)
+        for direccion, nombres in por_direccion.items():
+            if len(nombres) > 1:
+                self.revisa['ip_repetida'].append(f'{direccion}: {", ".join(sorted(nombres, key=str.lower))}')
+        webs = self._equipos_web()
+        todos = {**{('maquina', pk): e for pk, e in equipos.items()}, **webs}
+        servicios = self._servicios(todos)
+        return Exportacion(
+            equipos=sorted(todos.values(), key=lambda e: e.nombre), servicios=servicios,
+            grupos_de_equipos=self._grupos_de_equipos(todos.values()),
+            grupos_de_servicios=self._grupos_de_servicios(servicios), macros=self.macros,
+            fuera={k: sorted(set(v), key=lambda t: (t.lower(), t)) for k, v in self.fuera.items()},
+            revisa={k: sorted(set(v), key=lambda t: (t.lower(), t)) for k, v in self.revisa.items()},
+            cuentas=self.cuentas, servidor=self.servidor.nombre if self.servidor is not None else '',
+            padres_de_red=self.padres_de_red, raiz=self.raiz)
+
+    def _equipos_web(self):
+        """Los equipos de las webs, con su nombre (detrás de los de las máquinas: si se repite, con «-2», «-3»...)."""
+        salida = {}
+        for host in sorted(self.webs):
+            web = self.webs[host]
+            nombre, n = PREFIJO_WEB + escapa.nombre(host), 2
+            while nombre in self.usados:
+                nombre, n = f'{PREFIJO_WEB}{escapa.nombre(host)}-{n}', n + 1
+            self.usados.add(nombre)
+            if web.apps:
+                apps = sorted((self.apps[a] for a in web.apps), key=lambda a: (a['nombre'].lower(), a['id']))
+                alias = f'{host} · web de {", ".join(a["nombre"] for a in apps)}'
+                notas = 'Aplicaciones: ' + ', '.join(
+                    f'{a["nombre"]} ({EstadoAplicacion(a["estado"]).label.lower()})' for a in apps)
+                avisa = any(a['estado'] == 'produccion' for a in apps)
+            else:
+                c = web.certificado
+                alias = f'{host} · certificado'
+                notas = f'Certificado {c.nombre_comun}, caduca el {c.caducidad:%d/%m/%Y}' if c is not None else ''
+                avisa = True
+            padre = self.nombre_de.get(web.padre) if web.padre is not None else None
+            salida[('web', host)] = Equipo(
+                nombre=nombre, visible=host, alias=alias, direccion=host, plantilla=PLANTILLA_WEB,
+                grupos=[GRUPO_WEBS[0]], padres=[padre] if padre else [], notas=notas, url_notas=web.url_notas,
+                url_accion=web.url_accion, vivo_tcp=web.puerto, avisa=avisa)
+        return salida
+
+    def _servicios(self, todos):
+        """Los servicios, con el nombre de su equipo, sin descripciones repetidas en un mismo equipo (« 2», « 3»...),
+        con sus grupos y si avisan; por equipo y descripción."""
+        por_equipo = defaultdict(list)
+        for p in self.pendientes:
+            por_equipo[('maquina', p.host) if not isinstance(p.host, tuple) else p.host].append(p)
+        salida = []
+        for clave, lista in por_equipo.items():
+            equipo = todos[clave]
+            vistas = set()
+            for p in sorted(lista, key=lambda p: p.clave_de_orden):
+                base = escapa.descripcion(p.descripcion)
+                descripcion, n = base, 2
+                while descripcion in vistas:
+                    sufijo = f' {n}'
+                    descripcion = base[:LARGO_DESCRIPCION - len(sufijo)].rstrip(' -') + sufijo
+                    n += 1
+                vistas.add(descripcion)
+                grupos = set(p.grupos) | {self.grupo_de_app[a] for a in p.apps}
+                if p.tipo in ('url', 'certificado') and p.apps:
+                    avisa = any(self.apps[a]['estado'] == 'produccion' for a in p.apps)
+                else:
+                    avisa = p.avisa
+                salida.append(Servicio(equipo=equipo.nombre, descripcion=descripcion, plantilla=p.plantilla,
+                                       orden=p.orden, grupos=sorted(grupos), avisa=avisa and equipo.avisa,
+                                       tipo=p.tipo, url_notas=p.url_notas))
+        return sorted(salida, key=lambda s: (s.equipo, s.descripcion))
+
+    def _grupos_de_equipos(self, equipos):
+        alias = {c.grupo: c.alias for c in CLASES.values()}
+        alias.update(dict([GRUPO_VIRTUALES, GRUPO_WEBS]))
+        for m in self.exportadas:
+            sede = m.sede_y_origen()[0]
+            if sede is not None:
+                alias[self.grupo_de_sede[sede.pk]] = sede.nombre
+            vrf = m.ip_principal.vrf
+            if vrf is not None:
+                alias[self.grupo_de_vrf[vrf.pk]] = f'VRF {vrf.nombre}'
+        for familia in Familia:
+            alias[GRUPO_SO + escapa.nombre(familia.value)] = f'Sistema operativo: {familia.label}'
+        for criticidad in Criticidad:
+            alias[GRUPO_CRITICIDAD + escapa.nombre(criticidad.value)] = f'Criticidad {criticidad.label.lower()}'
+        usados = {g for e in equipos for g in e.grupos}
+        grupos = [Grupo(nombre=g, alias=alias.get(g, g)) for g in sorted(usados)]
+        de_red = sorted(CLASES[c].grupo for c in DE_RED if CLASES[c].grupo in usados)
+        if de_red:
+            grupos.append(Grupo(nombre=GRUPO_DE_RED[0], alias=GRUPO_DE_RED[1], miembros_grupos=de_red))
+        return sorted(grupos, key=lambda g: g.nombre)
+
+    def _grupos_de_servicios(self, servicios):
+        alias = dict([GRUPO_PUERTOS, GRUPO_URLS, GRUPO_CERTIFICADOS, GRUPO_SNMP])
+        alias.update({self.grupo_de_app[pk]: f'Aplicación {a["nombre"]}' for pk, a in self.apps.items()})
+        usados = {g for s in servicios for g in s.grupos}
+        return [Grupo(nombre=g, alias=alias.get(g, g)) for g in sorted(usados)]

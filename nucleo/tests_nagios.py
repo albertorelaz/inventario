@@ -1,15 +1,211 @@
 """
-Pruebas de la exportación a Nagios (nucleo/nagios): el escapado de los nombres y los textos, y las tablas fijas.
+Pruebas de la exportación a Nagios (nucleo/nagios): el escapado de los nombres y los textos; las tablas fijas; qué se
+exporta de cada cosa (equipos, grupos, puertos, webs, certificados y SNMP) con una red de ejemplo; y los padres. La
+comprobación con el propio Nagios (nagios -v) está en tests_nagios_validar.py y la página, en tests_nagios_web.py.
 
-Todo es inventado: IPs de documentación (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 y 2001:db8::/32), MACs
-00:00:5e:00:53:xx y dominios example.org y example.com.
+crea_red_de_ejemplo() la usan también esas pruebas. Todo es inventado: IPs de documentación (192.0.2.0/24,
+198.51.100.0/24, 203.0.113.0/24 y 2001:db8::/32), MACs 00:00:5e:00:53:xx y dominios example.org y example.com. Las
+claves de SNMP son textos de prueba.
 """
+import ipaddress
 import re
+from datetime import date, timedelta
+from unittest import mock
 
 from django.apps import apps
-from django.test import SimpleTestCase
+from django.db import connection
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
 
-from nucleo.nagios import PERMISOS, escapa, tablas
+from nucleo.nagios import PERMISOS, escapa, inventario, padres, tablas
+
+CLAVE = 'clave-del-servidor-para-las-pruebas-1'
+COMUNIDAD = 'comunidad-de-prueba-1'
+USUARIO_V3 = 'usuario-de-prueba-1'
+DE_AUTENTICACION = 'secreta-autenticacion-1'
+DE_CIFRADO = 'secreta-cifrado-1'
+
+
+# un nombre con todo lo que no puede ir tal cual en la configuración de Nagios
+RARO = 'servidor-ejemplo ñ; {raro} # $(x) `y` "z" \\ <w>'
+
+
+def inet(texto):
+    return ipaddress.ip_interface(texto)
+
+
+def crea_red_de_ejemplo():
+    """La red de ejemplo de la exportación: dos sedes, un cortafuegos, cuatro switches, servidores, un hipervisor con
+    una virtual, una impresora, una cámara, un punto de acceso, PCs, aplicaciones con sus URL, certificados, perfiles
+    SNMP y lo que no se exporta. Un dict con lo creado, por su nombre."""
+    from aplicaciones.models import Aplicacion, Despliegue
+    from certificados.models import Certificado
+    from conexiones.models import Enlace, MacVista, PuertoRed
+    from descubrimiento.models import PerfilAcceso
+    from escaner.models import LecturaSNMP
+    from maquinas.models import MAC, CategoriaMaquina, Maquina, SistemaOperativo
+    from red.models import VRF, DireccionIP, PuertoAbierto
+    from ubicaciones.models import Sede, Ubicacion
+
+    categoria = {c.nombre: c for c in CategoriaMaquina.objects.all()}
+    d = {'linux': SistemaOperativo.objects.create(nombre='Linux de ejemplo', familia='linux'),
+         'windows': SistemaOperativo.objects.create(nombre='Windows de ejemplo', familia='windows'),
+         'central': Sede.objects.create(nombre='Sede central', codigo='CEN'),
+         'norte': Sede.objects.create(nombre='Oficina norte'),
+         'gestion': VRF.objects.create(nombre='gestion')}
+    d['cpd'] = Ubicacion.objects.create(sede=d['central'], nombre='CPD')
+
+    def maquina(nombre, de=None, ip=None, ip_extra=None, **campos):
+        m = Maquina.objects.create(nombre=nombre, categoria=categoria[de] if de else None, **campos)
+        if ip:
+            m.ip_principal = DireccionIP.objects.create(direccion=inet(ip), maquina=m, **(ip_extra or {}))
+            m.save()
+        d[nombre] = m
+        return m
+
+    def puertos(m, *lista, ip=None, estado='confirmado'):
+        for puerto in lista:
+            numero, _, protocolo = str(puerto).partition('/')
+            PuertoAbierto.objects.create(ip=ip or m.ip_principal, puerto=int(numero), protocolo=protocolo or 'tcp',
+                                         estado=estado)
+
+    cpd = {'ubicacion': d['cpd']}
+    norte = {'sede': d['norte']}
+    maquina('fw-ejemplo', 'Firewall', '192.0.2.1/24', criticidad='alta', **cpd)
+    for nombre, ip in (('sw-cpd-1', '192.0.2.2/24'), ('sw-cpd-2', '192.0.2.3/24'), ('sw-cpd-3', '192.0.2.6/24')):
+        maquina(nombre, 'Switch', ip, **cpd)
+    maquina('sw-planta-1', 'Switch', '192.0.2.4/24', **norte)
+    maquina('sw-sin-ip', 'Switch', **norte)
+    maquina('srv-nagios', 'Servidor', '192.0.2.5/24', sistema_operativo=d['linux'], **cpd)
+    servidor = maquina('servidor-ejemplo', 'Servidor', '192.0.2.10/24',
+                       ip_extra={'nombre_dns': 'servidor-ejemplo.lan.example.org'}, sistema_operativo=d['linux'],
+                       criticidad='alta', sede=d['central'], ubicacion=d['cpd'])
+    maquina('gestion-ejemplo', 'Servidor', '192.0.2.10/24', ip_extra={'vrf': d['gestion']})
+    hv = maquina('hv-ejemplo', 'Hipervisor', '192.0.2.20/24', tipo='fisica', **cpd)
+    maquina('vm-ejemplo', 'Servidor', '192.0.2.21/24', tipo='virtual', host=hv)
+    maquina('impresora-ejemplo', 'Impresora', '192.0.2.30/24', **norte)
+    maquina('camara-ejemplo', 'Cámara IP', '192.0.2.70/24', **norte)
+    maquina('ap-ejemplo', 'Punto de acceso wifi', '192.0.2.40/24', **norte)
+    maquina('pc-ejemplo-01', 'Sobremesa', '192.0.2.100/24', sistema_operativo=d['windows'],
+            ip_extra={'estado': 'dhcp', 'nombre_dns': 'pc-ejemplo-01.example.org'}, **norte)
+    maquina('PC Ejemplo 01', 'Sobremesa', '192.0.2.102/24')
+    maquina('pc-ejemplo-02', 'Sobremesa', '192.0.2.101/24', ip_extra={'estado': 'dhcp'})
+    maquina('dns-ejemplo', 'Servidor', '192.0.2.53/24', ip_extra={'nombre_dns': 'dns-ejemplo.example.org'})
+    maquina('ldap-ejemplo', 'Servidor', '192.0.2.89/24', ip_extra={'visto_por': 'puertos'})
+    maquina(RARO, 'Servidor', '192.0.2.11/24')
+    maquina('averiada-ejemplo', None, '192.0.2.50/24', estado='averiada')
+    maquina('retirada-ejemplo', None, estado='retirada')
+    maquina('excluida-ejemplo', None, '192.0.2.51/24', excluir_descubrimiento=True)
+    sin_principal = maquina('sin-principal-ejemplo')
+    DireccionIP.objects.create(direccion=inet('192.0.2.60/24'), maquina=sin_principal)
+    maquina('sin-ip-ejemplo')
+
+    # los puertos que ha visto el escáner (y dos cerrados, que no cuentan)
+    puertos(servidor, 22, 443, 5432, 12345)
+    for ip in ('198.51.100.11/24', '2001:db8::10/64'):
+        puertos(servidor, 22, ip=DireccionIP.objects.create(direccion=inet(ip), maquina=servidor))
+    puertos(servidor, 8080, estado='cerrado')
+    puertos(d['impresora-ejemplo'], 9100)
+    puertos(d['impresora-ejemplo'], 80, estado='cerrado')
+    puertos(d['pc-ejemplo-01'], 3389)
+    puertos(d['dns-ejemplo'], '53/tcp', '53/udp', '123/udp', '161/udp', '5353/udp')
+    puertos(d['ldap-ejemplo'], 389, 636)
+
+    # los cables y las MACs vistas
+    puerto = {(m, n): PuertoRed.objects.create(maquina=d[m], puerto=n) for m, n in (
+        ('sw-cpd-1', 'Gi1/0/48'), ('sw-cpd-2', 'Gi1/0/48'), ('sw-cpd-2', 'Gi1/0/5'), ('sw-planta-1', 'Gi1/0/7'),
+        ('sw-sin-ip', 'port3'), ('fw-ejemplo', 'port1'))}
+    for a, b in (('srv-nagios', 'sw-cpd-1'), ('fw-ejemplo', 'sw-cpd-1'), ('sw-cpd-1', 'sw-cpd-3'),
+                 ('sw-cpd-2', 'sw-planta-1'), ('sw-cpd-3', 'sw-planta-1'), ('sw-planta-1', 'sw-sin-ip'),
+                 ('sw-planta-1', 'ap-ejemplo'), ('hv-ejemplo', 'sw-cpd-3')):
+        Enlace.objects.create(equipo_a=d[a], equipo_b=d[b])
+    Enlace.objects.create(equipo_a=d['sw-cpd-1'], puerto_a=puerto['sw-cpd-1', 'Gi1/0/48'], equipo_b=d['sw-cpd-2'],
+                          puerto_b=puerto['sw-cpd-2', 'Gi1/0/48'])
+    ahora = timezone.now()
+    for m, mac, donde, minutos, origen in (
+            ('servidor-ejemplo', '00:00:5e:00:53:10', ('sw-cpd-2', 'Gi1/0/5'), 30, 'snmp'),
+            ('servidor-ejemplo', None, ('sw-cpd-1', 'Gi1/0/48'), 1, 'snmp'),       # en el uplink: no cuenta
+            ('impresora-ejemplo', '00:00:5e:00:53:30', ('sw-planta-1', 'Gi1/0/7'), 5, 'snmp'),
+            ('camara-ejemplo', '00:00:5e:00:53:70', ('sw-sin-ip', 'port3'), 5, 'snmp'),
+            ('pc-ejemplo-01', '00:00:5e:00:53:a0', ('fw-ejemplo', 'port1'), 5, 'arp')):     # solo la tabla ARP
+        if mac:
+            MAC.objects.create(direccion=mac, maquina=d[m])
+        mac = mac or MAC.objects.filter(maquina=d[m]).values_list('direccion', flat=True).first()
+        cuando = ahora - timedelta(minutes=minutos)
+        MacVista.objects.create(switch=d[donde[0]], puerto=puerto[donde], mac=mac, primera_vez=cuando,
+                                ultima_vez=cuando, origen=origen)
+
+    # las aplicaciones
+    for nombre, estado, url in (
+            ('Wiki', 'produccion',
+             'https://usuario-de-prueba:clave-de-prueba@web-ejemplo.example.org/wiki/?x=1#arriba'),
+            ('Intranet', 'produccion', 'http://servidor-ejemplo.lan.example.org:8080/intranet'),
+            ('Portal', 'pruebas', 'portal.example.org/'),
+            ('Por IP', 'produccion', 'https://203.0.113.10:8443/panel;a!b$c'),
+            ('Ficheros', 'produccion', 'ftp://ficheros.example.org/'),
+            ('Rara', 'produccion', 'https://web ejemplo/'),
+            ('Vieja', 'retirada', 'https://vieja.example.org/'),
+            ('Escritorio remoto', 'produccion', '')):
+        d[nombre] = Aplicacion.objects.create(nombre=nombre, estado=estado, url=url)
+    Despliegue.objects.create(aplicacion=d['Wiki'], maquina=servidor, entorno='produccion', puerto=443)
+    Despliegue.objects.create(aplicacion=d['Portal'], maquina=d['vm-ejemplo'], entorno='pruebas', puerto=8443)
+    Despliegue.objects.create(aplicacion=d['Escritorio remoto'], maquina=d['pc-ejemplo-01'], entorno='produccion',
+                              puerto=3389)
+
+    # los certificados
+    caduca = date.today() + timedelta(days=200)
+    for nombre, campos, en in (
+            ('web-ejemplo.example.org', {}, ()),
+            ('portal.example.org', {'renovacion': 'automatica'}, ()),
+            ('intranet.example.org', {}, ('servidor-ejemplo',)),
+            ('ldaps.example.org', {}, ('ldap-ejemplo',)),
+            ('*.lan.example.org', {}, ('servidor-ejemplo',)),
+            ('correo.example.org', {}, ()),
+            ('*.example.com', {}, ()),
+            ('firma.example.org', {'tipo': 'cliente'}, ()),
+            ('retirado.example.org', {'retirado': True}, ())):
+        d[nombre] = Certificado.objects.create(nombre_comun=nombre, caducidad=caduca, **campos)
+        d[nombre].maquinas.set([d[m] for m in en])
+
+    # los perfiles de acceso (con sus claves cifradas) y la última lectura SNMP de un switch, que falló
+    with override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE):
+        d['proxmox'] = PerfilAcceso.objects.create(nombre='Perfil de ejemplo de API', tipo='proxmox')
+        v2c = PerfilAcceso(nombre='Perfil de ejemplo v2c', tipo='snmp_v2c')
+        v2c.pon('comunidad', COMUNIDAD)
+        v2c.save()
+        v3 = PerfilAcceso(nombre='Perfil de ejemplo v3', tipo='snmp_v3', usuario=USUARIO_V3, autenticacion='SHA256',
+                          cifrado='AES256')
+        v3.pon('clave_autenticacion', DE_AUTENTICACION)
+        v3.pon('clave_cifrado', DE_CIFRADO)
+        v3.save()
+        triple = PerfilAcceso(nombre='Perfil de ejemplo 3DES', tipo='snmp_v3', usuario=USUARIO_V3,
+                              autenticacion='SHA', cifrado='3DES')
+        triple.pon('clave_autenticacion', DE_AUTENTICACION)
+        triple.pon('clave_cifrado', DE_CIFRADO)
+        triple.save()
+    d.update({'v2c': v2c, 'v3': v3, '3des': triple})
+    for nombre, perfil in (('fw-ejemplo', v2c), ('sw-cpd-1', v2c), ('sw-cpd-3', v2c), ('impresora-ejemplo', v2c),
+                           ('sw-cpd-2', v3), ('sw-planta-1', triple), ('hv-ejemplo', d['proxmox'])):
+        d[nombre].perfil_de_acceso = perfil
+        d[nombre].save()
+    LecturaSNMP.objects.create(maquina=d['sw-cpd-3'], perfil=v2c, ultima=ahora, error='Sin respuesta de prueba')
+    return d
+
+
+def equipo(exportacion, nombre):
+    return next(e for e in exportacion.equipos if e.nombre == nombre)
+
+
+def servicios(exportacion, nombre):
+    """{descripción: servicio} de un equipo."""
+    return {s.descripcion: s for s in exportacion.servicios if s.equipo == nombre}
+
+
+def ordenes(exportacion, nombre, tipo=None):
+    """{descripción: orden} de los servicios de un equipo (de un tipo: puerto, url, certificado o snmp)."""
+    return {s.descripcion: s.orden for s in exportacion.servicios if s.equipo == nombre and tipo in (None, s.tipo)}
 
 
 class Escapa(SimpleTestCase):
@@ -172,3 +368,582 @@ class Tablas(SimpleTestCase):
             accion, modelo = codigo.split('_', 1)
             with self.subTest(permiso):
                 self.assertIn(accion, apps.get_model(app, modelo)._meta.default_permissions)
+
+
+class ClaseDeCadaCategoria(TestCase):
+    """La clase de cada máquina sale del icono de su categoría (o de su tipo): de ella, su grupo y su plantilla."""
+
+    def clase(self, categoria=None, **campos):
+        from maquinas.models import Maquina
+        return inventario.clase_de(Maquina(nombre='maquina-ejemplo', categoria=categoria, **campos), set())
+
+    def test_las_categorias_de_la_instalacion(self):
+        from maquinas.models import CategoriaMaquina
+        esperado = {'Sobremesa': 'puesto', 'Portátil': 'puesto', 'Tablet': 'puesto', 'VDI': 'puesto',
+                    'SharedPC': 'puesto', 'Surface': 'puesto', 'Móvil': 'puesto', 'Servidor': 'servidor',
+                    'Hipervisor': 'hipervisor', 'Switch': 'switch', 'Router': 'router', 'Firewall': 'cortafuegos',
+                    'Punto de acceso wifi': 'wifi', 'WAF': 'waf', 'Impresora': 'impresora', 'NAS': 'almacenamiento',
+                    'SAI': 'sai', 'Cámara IP': 'camara', 'Teléfono IP': 'telefono'}
+        categorias = {c.nombre: c for c in CategoriaMaquina.objects.all()}
+        self.assertLessEqual(set(esperado), set(categorias))
+        for nombre, clase in esperado.items():
+            with self.subTest(nombre):
+                self.assertEqual(self.clase(categorias[nombre]), clase)
+
+    def test_hipervisor_por_su_cluster_o_sus_virtuales(self):
+        from maquinas.models import CategoriaMaquina, Cluster, Maquina
+        servidor = CategoriaMaquina.objects.get(nombre='Servidor')
+        cluster = Cluster.objects.create(nombre='Clúster de ejemplo')
+        self.assertEqual(self.clase(servidor, tipo='fisica', cluster=cluster), 'hipervisor')
+        anfitrion = Maquina.objects.create(nombre='servidor-ejemplo', categoria=servidor)
+        self.assertEqual(inventario.clase_de(anfitrion, set()), 'servidor')
+        self.assertEqual(inventario.clase_de(anfitrion, {anfitrion.pk}), 'hipervisor')
+        # una virtual no es hipervisor
+        self.assertEqual(self.clase(servidor, tipo='virtual', cluster=cluster), 'servidor')
+
+    def test_las_que_crea_el_administrador(self):
+        from maquinas.models import CategoriaMaquina
+        nube = CategoriaMaquina.objects.create(nombre='Enrutador en la nube', tipo='red', icono_propio='ti-cloud')
+        self.assertEqual(self.clase(nube), 'otros-de-red')
+        # una categoría de red con el icono de otra cosa: otros equipos de red
+        rara = CategoriaMaquina.objects.create(nombre='Impresora de red', tipo='red', icono_propio='ti-printer')
+        self.assertEqual(self.clase(rara), 'otros-de-red')
+        # el icono manda sobre el tipo
+        wifi = CategoriaMaquina.objects.create(nombre='Repetidor', tipo='dispositivo', icono_propio='ti-wifi')
+        self.assertEqual(self.clase(wifi), 'wifi')
+        sin_icono = CategoriaMaquina.objects.create(nombre='Sensor', tipo='dispositivo')
+        self.assertEqual(self.clase(sin_icono), 'otro-dispositivo')
+        self.assertEqual(self.clase(None), 'sin-categoria')
+
+    def test_una_virtual_la_de_su_categoria_y_virtuales(self):
+        from maquinas.models import CategoriaMaquina, Maquina
+        from red.models import DireccionIP
+        fw = Maquina.objects.create(nombre='fw-virtual-ejemplo', tipo='virtual',
+                                    categoria=CategoriaMaquina.objects.get(nombre='Firewall'))
+        fw.ip_principal = DireccionIP.objects.create(direccion=inet('192.0.2.1/24'), maquina=fw)
+        fw.save()
+        e = equipo(inventario.lee(), 'inv-fw-virtual-ejemplo')
+        self.assertEqual(e.clase, 'cortafuegos')
+        self.assertEqual(e.grupos, ['inv-cortafuegos', 'inv-virtuales'])
+
+
+class ConLaRedDeEjemplo(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.d = crea_red_de_ejemplo()
+        cls.x = inventario.lee(servidor=cls.d['srv-nagios'], raiz='http://testserver')
+
+    def de(self, nombre):
+        """El nombre del equipo de una máquina."""
+        return equipo(self.x, f'inv-{nombre}').nombre
+
+
+class QueSeExporta(ConLaRedDeEjemplo):
+    def test_las_activas_y_las_apagadas_con_ip_principal(self):
+        from maquinas.models import Maquina
+        maquinas = {e.maquina for e in self.x.equipos if e.maquina is not None}
+        self.assertEqual(maquinas, set(Maquina.objects.filter(Maquina.LOS_TOCA_EL_ESCANER, ip_principal__isnull=False)
+                                       .values_list('pk', flat=True)))
+        self.assertEqual(self.x.cuantas_maquinas, 19)
+        nombres = {e.visible for e in self.x.equipos}
+        self.assertFalse({'averiada-ejemplo', 'excluida-ejemplo', 'retirada-ejemplo', 'sin-principal-ejemplo',
+                          'sin-ip-ejemplo', 'sw-sin-ip'} & nombres)
+
+    def test_lo_que_no_va(self):
+        self.assertEqual(self.x.fuera['averiadas'], ['averiada-ejemplo'])
+        self.assertEqual(self.x.fuera['excluidas'], ['excluida-ejemplo'])
+        self.assertEqual(self.x.fuera['sin_principal'], ['sin-principal-ejemplo'])
+        # sin ninguna IP: solo se cuentan (sw-sin-ip y sin-ip-ejemplo); las retiradas, ni eso
+        self.assertEqual(self.x.cuentas['sin_ip'], 2)
+        self.assertNotIn('retirada-ejemplo', str(self.x))
+
+    def test_una_apagada_va_y_se_revisa(self):
+        from maquinas.models import Maquina
+        Maquina.objects.filter(pk=self.d['dns-ejemplo'].pk).update(estado='apagada')
+        x = inventario.lee()
+        self.assertIn('inv-dns-ejemplo', {e.nombre for e in x.equipos})
+        self.assertEqual(x.revisa['apagadas'], ['dns-ejemplo'])
+        self.assertNotIn('apagadas', self.x.revisa)
+
+
+class LosEquipos(ConLaRedDeEjemplo):
+    def test_el_nombre_repetido_lleva_su_pk(self):
+        self.assertEqual(equipo(self.x, 'inv-pc-ejemplo-01').visible, 'pc-ejemplo-01')
+        otro = equipo(self.x, f'inv-pc-ejemplo-01-{self.d["PC Ejemplo 01"].pk}')
+        self.assertEqual((otro.visible, otro.direccion), ('PC Ejemplo 01', '192.0.2.102'))
+
+    def test_un_nombre_raro(self):
+        e = equipo(self.x, 'inv-servidor-ejemplo-n-raro-x-y-z-w')
+        self.assertEqual(e.visible, RARO)
+        self.assertEqual(escapa.texto(e.visible, tablas.LARGO_VISIBLE), 'servidor-ejemplo ñ\\; {raro} # (x) y z w')
+
+    def test_alias_notas_y_enlace(self):
+        e = equipo(self.x, 'inv-servidor-ejemplo')
+        self.assertEqual((e.direccion, e.alias, e.notas),
+                         ('192.0.2.10', 'servidor-ejemplo · Servidor · Sede central · CPD',
+                          'Linux de ejemplo · criticidad alta'))
+        self.assertEqual(e.url_notas,
+                         'http://testserver' + reverse('maquinas:maquina', args=[self.d['servidor-ejemplo'].pk]))
+        self.assertEqual((e.plantilla, e.clase, e.avisa, e.vivo_tcp), ('inv-plantilla-equipo', 'servidor', True, None))
+        # la sede de su ubicación; la de la virtual, la de su anfitrión
+        self.assertEqual(equipo(self.x, 'inv-sw-cpd-1').alias, 'sw-cpd-1 · Switch · Sede central · CPD')
+        vm = equipo(self.x, 'inv-vm-ejemplo')
+        self.assertEqual((vm.alias, vm.notas), ('vm-ejemplo · Servidor · Sede central', 'máquina virtual'))
+        self.assertEqual(equipo(self.x, f'inv-pc-ejemplo-01-{self.d["PC Ejemplo 01"].pk}').alias,
+                         'PC Ejemplo 01 · Sobremesa')
+        # sin raíz, sin enlaces a las fichas
+        self.assertEqual({e.url_notas for e in inventario.lee().equipos if e.maquina}, {''})
+
+    def test_los_puestos_no_avisan(self):
+        pc = equipo(self.x, 'inv-pc-ejemplo-01')
+        self.assertEqual((pc.plantilla, pc.avisa, pc.clase), ('inv-plantilla-puesto', False, 'puesto'))
+
+    def test_ip_dinamica(self):
+        pc = equipo(self.x, 'inv-pc-ejemplo-01')
+        self.assertEqual((pc.direccion, pc.notas), ('pc-ejemplo-01.example.org', 'Windows de ejemplo · IP dinámica'))
+        self.assertEqual(equipo(self.x, 'inv-pc-ejemplo-02').direccion, '192.0.2.101')
+        self.assertEqual(self.x.revisa['dhcp_sin_nombre'], ['pc-ejemplo-02: 192.0.2.101'])
+
+    def test_la_que_solo_responde_a_puertos(self):
+        from red.models import PuertoAbierto
+        ldap = self.d['ldap-ejemplo']
+        self.assertEqual(equipo(self.x, 'inv-ldap-ejemplo').vivo_tcp, 389)
+        PuertoAbierto.objects.create(ip=ldap.ip_principal, puerto=443, estado='confirmado')
+        self.assertEqual(equipo(inventario.lee(), 'inv-ldap-ejemplo').vivo_tcp, 443)
+        # sin puertos abiertos: con ping, y se revisa
+        PuertoAbierto.objects.filter(ip=ldap.ip_principal).update(estado='cerrado')
+        x = inventario.lee()
+        self.assertIsNone(equipo(x, 'inv-ldap-ejemplo').vivo_tcp)
+        self.assertEqual(x.revisa['tcp_sin_puerto'], ['ldap-ejemplo'])
+
+    def test_vrf_e_ip_repetida(self):
+        self.assertIn('inv-vrf-gestion', equipo(self.x, 'inv-gestion-ejemplo').grupos)
+        self.assertNotIn('inv-vrf-gestion', equipo(self.x, 'inv-servidor-ejemplo').grupos)
+        self.assertEqual(self.x.revisa['ip_repetida'], ['192.0.2.10: gestion-ejemplo, servidor-ejemplo'])
+
+    def test_ip_principal_rara(self):
+        from red.models import DireccionIP
+        DireccionIP.objects.filter(pk=self.d['dns-ejemplo'].ip_principal_id).update(estado='conflicto')
+        self.assertEqual(inventario.lee().revisa['ip_principal_rara'], ['dns-ejemplo: 192.0.2.53 (Conflicto de IP)'])
+
+
+class LosGrupos(ConLaRedDeEjemplo):
+    def grupos(self):
+        return {g.nombre: g for g in self.x.grupos_de_equipos}
+
+    def test_los_de_cada_clase_y_los_de_red(self):
+        grupos = self.grupos()
+        self.assertEqual(grupos['inv-switches'].alias, 'Switches')
+        self.assertEqual({e.nombre for e in self.x.equipos if 'inv-switches' in e.grupos},
+                         {'inv-sw-cpd-1', 'inv-sw-cpd-2', 'inv-sw-cpd-3', 'inv-sw-planta-1'})
+        self.assertEqual(grupos['inv-equipos-de-red'].miembros_grupos,
+                         ['inv-cortafuegos', 'inv-puntos-de-acceso', 'inv-switches'])
+        self.assertFalse(any('inv-equipos-de-red' in e.grupos for e in self.x.equipos))
+        # solo los que tienen algo
+        self.assertFalse({'inv-routers', 'inv-sai', 'inv-telefonos', 'inv-sin-categoria'} & set(grupos))
+
+    def test_sede_sistema_criticidad_vrf_virtuales_y_webs(self):
+        grupos = self.grupos()
+        self.assertEqual({n: grupos[n].alias for n in ('inv-sede-cen', 'inv-sede-oficina-norte', 'inv-so-linux',
+                                                         'inv-so-windows', 'inv-criticidad-alta', 'inv-vrf-gestion',
+                                                         'inv-virtuales', 'inv-webs')},
+                         {'inv-sede-cen': 'Sede central', 'inv-sede-oficina-norte': 'Oficina norte',
+                          'inv-so-linux': 'Sistema operativo: Linux', 'inv-so-windows': 'Sistema operativo: Windows',
+                          'inv-criticidad-alta': 'Criticidad alta', 'inv-vrf-gestion': 'VRF gestion',
+                          'inv-virtuales': 'Máquinas virtuales', 'inv-webs': 'Webs de las aplicaciones y certificados'})
+        self.assertEqual(equipo(self.x, 'inv-servidor-ejemplo').grupos,
+                         ['inv-criticidad-alta', 'inv-sede-cen', 'inv-servidores', 'inv-so-linux'])
+        self.assertEqual(equipo(self.x, 'inv-vm-ejemplo').grupos, ['inv-sede-cen', 'inv-servidores', 'inv-virtuales'])
+        self.assertEqual(equipo(self.x, 'inv-web-web-ejemplo.example.org').grupos, ['inv-webs'])
+
+    def test_los_de_servicios(self):
+        self.assertEqual({g.nombre: g.alias for g in self.x.grupos_de_servicios},
+                         {'inv-puertos': 'Puertos abiertos y de los despliegues', 'inv-urls': 'URL de las aplicaciones',
+                          'inv-certificados': 'Caducidad de los certificados', 'inv-snmp': 'SNMP',
+                          'inv-app-wiki': 'Aplicación Wiki', 'inv-app-intranet': 'Aplicación Intranet',
+                          'inv-app-portal': 'Aplicación Portal', 'inv-app-por-ip': 'Aplicación Por IP',
+                          'inv-app-escritorio-remoto': 'Aplicación Escritorio remoto'})
+
+
+class LosPuertos(ConLaRedDeEjemplo):
+    def test_cada_uno_con_su_comprobacion(self):
+        o = ordenes(self.x, 'inv-servidor-ejemplo')
+        self.assertEqual({d: o[d] for d in ('SSH 22', 'HTTPS 443', 'PostgreSQL 5432', 'TCP 12345')},
+                         {'SSH 22': 'inv-ssh!$HOSTADDRESS$!22', 'HTTPS 443': 'inv-https!$HOSTADDRESS$!443',
+                          'PostgreSQL 5432': 'inv-tcp!$HOSTADDRESS$!5432', 'TCP 12345': 'inv-tcp!$HOSTADDRESS$!12345'})
+        self.assertEqual(ordenes(self.x, 'inv-ldap-ejemplo', 'puerto'), {'LDAP 389': 'inv-ldap!$HOSTADDRESS$!389',
+                                                                         'LDAPS 636': 'inv-ldap-tls!$HOSTADDRESS$!636'})
+        self.assertEqual(ordenes(self.x, 'inv-impresora-ejemplo'), {'Impresora 9100': 'inv-tcp!$HOSTADDRESS$!9100',
+                                                                    'SNMP': 'inv-snmp-v2c!161!$USER201$'})
+        # los cerrados, no
+        self.assertNotIn('HTTP 8080', o)
+
+    def test_en_las_otras_ips(self):
+        o = ordenes(self.x, 'inv-servidor-ejemplo')
+        self.assertEqual(o['SSH 22 en 198.51.100.11'], 'inv-ssh!198.51.100.11!22')
+        self.assertEqual(o['SSH 22 en 2001:db8::10'], 'inv-ssh!2001:db8::10!22')
+
+    def test_los_puestos_solo_los_de_sus_despliegues(self):
+        s = servicios(self.x, 'inv-pc-ejemplo-01')
+        self.assertEqual(list(s), ['RDP 3389'])
+        self.assertEqual((s['RDP 3389'].orden, s['RDP 3389'].grupos, s['RDP 3389'].avisa),
+                         ('inv-tcp!$HOSTADDRESS$!3389', ['inv-app-escritorio-remoto', 'inv-puertos'], False))
+
+    def test_dns_ntp_y_udp(self):
+        self.assertEqual(ordenes(self.x, 'inv-dns-ejemplo'),
+                         {'DNS 53': 'inv-dns!$HOSTADDRESS$!dns-ejemplo.example.org',
+                          'NTP 123/udp': 'inv-ntp!$HOSTADDRESS$'})
+        # el 161 tiene su SNMP; el 5353 no se puede vigilar: se cuenta
+        self.assertEqual(self.x.cuentas['udp'], 1)
+
+    def test_dns_sin_nombre(self):
+        from red.models import PuertoAbierto
+        ip = self.d['gestion-ejemplo'].ip_principal
+        PuertoAbierto.objects.create(ip=ip, puerto=53, protocolo='udp', estado='confirmado')
+        x = inventario.lee()
+        self.assertNotIn('DNS 53', ordenes(x, 'inv-gestion-ejemplo'))
+        self.assertEqual(x.cuentas['udp'], 2)
+        PuertoAbierto.objects.create(ip=ip, puerto=53, protocolo='tcp', estado='confirmado')
+        self.assertEqual(ordenes(inventario.lee(), 'inv-gestion-ejemplo')['DNS 53'], 'inv-tcp!$HOSTADDRESS$!53')
+
+    def test_el_del_escaner_y_el_del_despliegue_son_uno(self):
+        s = servicios(self.x, 'inv-servidor-ejemplo')
+        self.assertEqual([d for d in s if d.startswith('HTTPS')], ['HTTPS 443'])
+        self.assertEqual(s['HTTPS 443'].grupos, ['inv-app-wiki', 'inv-puertos'])
+
+    def test_cuando_avisan(self):
+        s = servicios(self.x, 'inv-servidor-ejemplo')
+        # del escáner y sin aplicación: avisa
+        self.assertTrue(s['SSH 22'].avisa)
+        # el de un despliegue de pruebas, no
+        vm = servicios(self.x, 'inv-vm-ejemplo')
+        self.assertEqual((vm['HTTPS 8443'].orden, vm['HTTPS 8443'].avisa, vm['HTTPS 8443'].grupos),
+                         ('inv-tcp-tls!$HOSTADDRESS$!8443', False, ['inv-app-portal', 'inv-puertos']))
+        # del escáner, de una aplicación que no está en producción: no; de una retirada: sí
+        from red.models import PuertoAbierto
+        PuertoAbierto.objects.filter(ip=self.d['servidor-ejemplo'].ip_principal, puerto=5432).update(
+            aplicacion=self.d['Portal'])
+        PuertoAbierto.objects.filter(ip=self.d['servidor-ejemplo'].ip_principal, puerto=12345).update(
+            aplicacion=self.d['Vieja'])
+        s = servicios(inventario.lee(), 'inv-servidor-ejemplo')
+        self.assertEqual((s['PostgreSQL 5432'].avisa, s['PostgreSQL 5432'].grupos), (False, ['inv-app-portal',
+                                                                                              'inv-puertos']))
+        self.assertEqual((s['TCP 12345'].avisa, s['TCP 12345'].grupos), (True, ['inv-puertos']))
+
+
+class LasWebs(ConLaRedDeEjemplo):
+    def test_una_web_https(self):
+        web = equipo(self.x, 'inv-web-web-ejemplo.example.org')
+        self.assertEqual((web.direccion, web.plantilla, web.vivo_tcp, web.padres, web.avisa),
+                         ('web-ejemplo.example.org', 'inv-plantilla-web', 443, [], True))
+        self.assertEqual((web.alias, web.notas, web.url_accion),
+                         ('web-ejemplo.example.org · web de Wiki', 'Aplicaciones: Wiki (producción)',
+                          'https://web-ejemplo.example.org/wiki/'))
+        self.assertEqual(web.url_notas, 'http://testserver' + reverse('aplicaciones:aplicacion',
+                                                                      args=[self.d['Wiki'].pk]))
+        s = servicios(self.x, web.nombre)
+        self.assertEqual({d: (v.orden, v.grupos, v.plantilla) for d, v in s.items()},
+                         {'HTTPS /wiki/': ('inv-web-tls!web-ejemplo.example.org!443!/wiki/',
+                                           ['inv-app-wiki', 'inv-urls'], 'inv-plantilla-servicio'),
+                          'Certificado': ('inv-certificado!web-ejemplo.example.org!$HOSTADDRESS$!443',
+                                          ['inv-app-wiki', 'inv-certificados'], 'inv-plantilla-certificado')})
+        self.assertEqual(s['Certificado'].url_notas, 'http://testserver' + reverse(
+            'certificados:certificado', args=[self.d['web-ejemplo.example.org'].pk]))
+
+    def test_sin_usuario_ni_consulta(self):
+        texto = str(self.x)
+        for no in ('usuario-de-prueba', 'clave-de-prueba', 'x=1', 'arriba'):
+            self.assertNotIn(no, texto)
+        for e in self.x.equipos:
+            self.assertNotRegex(e.url_accion, r'[?#@]')
+
+    def test_su_padre_es_la_maquina_que_la_sirve(self):
+        web = equipo(self.x, 'inv-web-servidor-ejemplo.lan.example.org')
+        self.assertEqual((web.padres, web.vivo_tcp), (['inv-servidor-ejemplo'], 8080))
+        self.assertEqual(ordenes(self.x, web.nombre),
+                         {'HTTP 8080 /intranet': 'inv-web!servidor-ejemplo.lan.example.org!8080!/intranet'})
+
+    def test_sin_esquema_con_su_certificado(self):
+        """Sin «https://», pero con un certificado que la cubre: https. Es de pruebas: sin avisos."""
+        web = equipo(self.x, 'inv-web-portal.example.org')
+        self.assertEqual((web.avisa, web.notas), (False, 'Aplicaciones: Portal (pruebas)'))
+        s = servicios(self.x, web.nombre)
+        self.assertEqual((s['HTTPS /'].orden, s['HTTPS /'].avisa), ('inv-web-tls!portal.example.org!443!/', False))
+        self.assertEqual((s['Certificado'].plantilla, s['Certificado'].avisa),
+                         ('inv-plantilla-certificado-auto', False))
+
+    def test_por_ip(self):
+        web = equipo(self.x, 'inv-web-203.0.113.10')
+        self.assertEqual((web.direccion, web.vivo_tcp, web.url_accion),
+                         ('203.0.113.10', 8443, 'https://203.0.113.10:8443/panel;a!b%24c'))
+        self.assertEqual(ordenes(self.x, web.nombre),
+                         {'HTTPS 8443 /panel-a-b-24c': 'inv-web-tls-ip!203.0.113.10!8443!/panel\\;a\\!b%24c',
+                          'Certificado 8443': 'inv-certificado-ip!$HOSTADDRESS$!8443'})
+
+    def test_las_que_no_van(self):
+        self.assertEqual(self.x.fuera['urls'], ['Ficheros: ftp://ficheros.example.org/ (solo se vigilan http y https)',
+                                                'Rara: no se entiende la URL'])
+        self.assertNotIn('vieja', str(self.x.equipos) + str(self.x.servicios))
+        self.assertEqual(self.x.cuantas_webs, 5)
+
+    def test_la_misma_url_en_dos_aplicaciones(self):
+        from aplicaciones.models import Aplicacion
+        Aplicacion.objects.create(nombre='Wiki de pruebas', estado='pruebas',
+                                  url='https://web-ejemplo.example.org/wiki/')
+        x = inventario.lee()
+        s = servicios(x, 'inv-web-web-ejemplo.example.org')
+        self.assertEqual(list(s), ['Certificado', 'HTTPS /wiki/'])
+        self.assertEqual(s['HTTPS /wiki/'].grupos, ['inv-app-wiki', 'inv-app-wiki-de-pruebas', 'inv-urls'])
+        self.assertTrue(s['HTTPS /wiki/'].avisa)
+        self.assertEqual(equipo(x, 'inv-web-web-ejemplo.example.org').alias,
+                         'web-ejemplo.example.org · web de Wiki, Wiki de pruebas')
+
+
+class LosCertificados(ConLaRedDeEjemplo):
+    def certificados(self, x=None):
+        return {(s.equipo, s.descripcion): s for s in (x or self.x).servicios if s.tipo == 'certificado'}
+
+    def test_los_de_cada_sitio(self):
+        c = self.certificados()
+        self.assertEqual({k: s.orden for k, s in c.items()}, {
+            # el de la web de la URL (y no otra vez el del inventario)
+            ('inv-web-web-ejemplo.example.org', 'Certificado'):
+                'inv-certificado!web-ejemplo.example.org!$HOSTADDRESS$!443',
+            ('inv-web-portal.example.org', 'Certificado'): 'inv-certificado!portal.example.org!$HOSTADDRESS$!443',
+            ('inv-web-203.0.113.10', 'Certificado 8443'): 'inv-certificado-ip!$HOSTADDRESS$!8443',
+            # instalados en una máquina: en el 443 o en el que tiene con TLS
+            ('inv-servidor-ejemplo', 'Certificado intranet.example.org'):
+                'inv-certificado!intranet.example.org!$HOSTADDRESS$!443',
+            ('inv-ldap-ejemplo', 'Certificado ldaps.example.org 636'):
+                'inv-certificado!ldaps.example.org!$HOSTADDRESS$!636',
+            # un comodín, con el nombre de la máquina
+            ('inv-servidor-ejemplo', 'Certificado servidor-ejemplo.lan.example.org'):
+                'inv-certificado!servidor-ejemplo.lan.example.org!$HOSTADDRESS$!443',
+            # en ninguna máquina ni URL: su propia web
+            ('inv-web-correo.example.org', 'Certificado'): 'inv-certificado!correo.example.org!$HOSTADDRESS$!443'})
+        for s in c.values():
+            self.assertIn('inv-certificados', s.grupos)
+
+    def test_la_web_de_un_certificado(self):
+        web = equipo(self.x, 'inv-web-correo.example.org')
+        caduca = self.d['correo.example.org'].caducidad
+        self.assertEqual((web.alias, web.notas, web.url_accion, web.vivo_tcp, web.avisa),
+                         ('correo.example.org · certificado',
+                          f'Certificado correo.example.org, caduca el {caduca:%d/%m/%Y}', 'https://correo.example.org/',
+                          443, True))
+
+    def test_los_que_no_van(self):
+        self.assertEqual(self.x.fuera['certificados'],
+                         ['*.example.com: comodín sin ningún equipo ni web donde mirarlo'])
+        self.assertEqual(self.x.cuentas['certificados_otros'], 1)
+        self.assertNotIn('retirado.example.org', str(self.x))
+        self.assertNotIn('firma.example.org', str(self.x))
+
+    def test_el_puerto_en_una_maquina(self):
+        from certificados.models import Certificado
+        caduca = date.today() + timedelta(days=100)
+        sin_puertos = Certificado.objects.create(nombre_comun='gestion.example.org', caducidad=caduca)
+        sin_puertos.maquinas.set([self.d['gestion-ejemplo']])
+        sin_tls = Certificado.objects.create(nombre_comun='impresora.example.org', caducidad=caduca)
+        sin_tls.maquinas.set([self.d['impresora-ejemplo']])
+        comodin = Certificado.objects.create(nombre_comun='*.otra.example.org', caducidad=caduca)
+        comodin.maquinas.set([self.d['dns-ejemplo']])
+        x = inventario.lee()
+        self.assertEqual(self.certificados(x)['inv-gestion-ejemplo', 'Certificado gestion.example.org'].orden,
+                         'inv-certificado!gestion.example.org!$HOSTADDRESS$!443')
+        self.assertEqual(x.fuera['certificados'], [
+            '*.example.com: comodín sin ningún equipo ni web donde mirarlo',
+            '*.otra.example.org: comodín sin un nombre que comprobar en dns-ejemplo',
+            'impresora.example.org: instalado en impresora-ejemplo, pero no se le ve ningún puerto con TLS'])
+
+    def test_por_ip_en_una_maquina(self):
+        from certificados.models import Certificado
+        caduca = date.today() + timedelta(days=100)
+        Certificado.objects.create(nombre_comun='192.0.2.89', caducidad=caduca).maquinas.set([self.d['ldap-ejemplo']])
+        Certificado.objects.create(nombre_comun='198.51.100.11', caducidad=caduca).maquinas.set(
+            [self.d['servidor-ejemplo']])
+        c = self.certificados(inventario.lee())
+        self.assertEqual(c['inv-ldap-ejemplo', 'Certificado 192.0.2.89 636'].orden,
+                         'inv-certificado-ip!$HOSTADDRESS$!636')
+        self.assertEqual(c['inv-servidor-ejemplo', 'Certificado 198.51.100.11'].orden,
+                         'inv-certificado-ip!198.51.100.11!443')
+
+    def test_el_que_se_renueva_solo_y_el_que_lo_sustituye(self):
+        from certificados.models import Certificado
+        nuevo = Certificado.objects.create(nombre_comun='correo.example.org', renovacion='automatica',
+                                           caducidad=date.today() + timedelta(days=300))
+        x = inventario.lee(raiz='http://testserver')
+        s = self.certificados(x)['inv-web-correo.example.org', 'Certificado']
+        self.assertEqual(s.plantilla, 'inv-plantilla-certificado-auto')
+        self.assertEqual(s.url_notas, 'http://testserver' + reverse('certificados:certificado', args=[nuevo.pk]))
+
+
+@override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE)
+class SNMP(ConLaRedDeEjemplo):
+    def test_las_ordenes_con_sus_macros(self):
+        self.assertEqual({s.equipo: s.orden for s in self.x.servicios if s.tipo == 'snmp'}, {
+            'inv-fw-ejemplo': 'inv-snmp-v2c!161!$USER201$', 'inv-sw-cpd-1': 'inv-snmp-v2c!161!$USER201$',
+            'inv-sw-cpd-3': 'inv-snmp-v2c!161!$USER201$', 'inv-impresora-ejemplo': 'inv-snmp-v2c!161!$USER201$',
+            'inv-sw-cpd-2': 'inv-snmp-v3-priv!161!$USER204$!SHA-256!$USER205$!AES-256-C!$USER206$'})
+        self.assertEqual([(m.numero, m.que) for m in self.x.macros], [
+            (201, 'la comunidad del perfil «Perfil de ejemplo v2c» (SNMP v2c)'),
+            (204, 'el usuario del perfil «Perfil de ejemplo v3» (SNMP v3)'),
+            (205, 'la clave de autenticación del perfil «Perfil de ejemplo v3» (SNMP v3, SHA-256)'),
+            (206, 'la clave de cifrado del perfil «Perfil de ejemplo v3» (SNMP v3, AES-256-C)')])
+        s = servicios(self.x, 'inv-sw-cpd-2')['SNMP']
+        self.assertEqual((s.plantilla, s.grupos), ('inv-plantilla-snmp', ['inv-snmp']))
+
+    def test_sin_autenticacion_y_sin_cifrado(self):
+        from descubrimiento.models import PerfilAcceso
+        sin_nada = PerfilAcceso.objects.create(nombre='Perfil sin autenticación', tipo='snmp_v3', usuario=USUARIO_V3,
+                                               puerto=1161)
+        solo_md5 = PerfilAcceso(nombre='Perfil solo con MD5', tipo='snmp_v3', usuario=USUARIO_V3, autenticacion='MD5')
+        solo_md5.pon('clave_autenticacion', DE_AUTENTICACION)
+        solo_md5.save()
+        for nombre, perfil in (('gestion-ejemplo', sin_nada), ('dns-ejemplo', solo_md5)):
+            self.d[nombre].perfil_de_acceso = perfil
+            self.d[nombre].save()
+        x = inventario.lee()
+        self.assertEqual(ordenes(x, 'inv-gestion-ejemplo')['SNMP'], 'inv-snmp-v3!1161!$USER210$')
+        self.assertEqual(ordenes(x, 'inv-dns-ejemplo')['SNMP'], 'inv-snmp-v3-auth!161!$USER213$!MD5!$USER214$')
+        self.assertEqual([m.numero for m in x.macros], [201, 204, 205, 206, 210, 213, 214])
+
+    def test_los_que_no_se_pueden_usar(self):
+        from descubrimiento.models import PerfilAcceso
+        sin_autenticacion = PerfilAcceso.objects.create(nombre='Perfil con cifrado y sin autenticación', tipo='snmp_v3',
+                                                        usuario=USUARIO_V3, cifrado='AES')
+        self.d['gestion-ejemplo'].perfil_de_acceso = sin_autenticacion
+        self.d['gestion-ejemplo'].save()
+        sobran = [PerfilAcceso.objects.create(nombre=f'Perfil de ejemplo {i}', tipo='snmp_v2c') for i in range(15)]
+        self.d['dns-ejemplo'].perfil_de_acceso = sobran[-1]         # el 19º
+        self.d['dns-ejemplo'].save()
+        x = inventario.lee()
+        self.assertEqual(x.fuera['perfiles'], ['Perfil con cifrado y sin autenticación: cifrado sin autenticación',
+                                               'Perfil de ejemplo 14: no caben más de 18 perfiles SNMP',
+                                               'Perfil de ejemplo 3DES: cifrado 3DES, que check_snmp no admite'])
+        self.assertFalse({'inv-sw-planta-1', 'inv-gestion-ejemplo', 'inv-dns-ejemplo'}
+                         & {s.equipo for s in x.servicios if s.tipo == 'snmp'})
+
+    def test_la_lectura_que_falla_se_revisa(self):
+        self.assertEqual(self.x.revisa['snmp_falla'], ['sw-cpd-3'])
+        self.assertNotIn('Sin respuesta de prueba', str(self.x))
+
+    def test_sin_leer_las_claves(self):
+        from descubrimiento.models import PerfilAcceso
+        with mock.patch.object(PerfilAcceso, 'lee', side_effect=AssertionError), \
+                CaptureQueriesContext(connection) as consultas:
+            x = inventario.lee(servidor=self.d['srv-nagios'])
+        sql = '\n'.join(c['sql'] for c in consultas.captured_queries)
+        for columna in ('comunidad', 'clave_autenticacion', 'clave_cifrado', 'clave_api', 'usuario'):
+            self.assertNotRegex(sql, rf'"descubrimiento_perfilacceso"\."{columna}"')
+        texto = str(x)
+        for secreto in (COMUNIDAD, USUARIO_V3, DE_AUTENTICACION, DE_CIFRADO):
+            self.assertNotIn(secreto, texto)
+
+
+def red(nodos, transito=(), wifi=(), anfitrion=None, enlaces=(), visto_en=None):
+    return padres.Red(nodos=set(nodos), transito=set(transito), wifi=set(wifi), anfitrion=anfitrion or {},
+                      enlaces=list(enlaces), visto_en=visto_en or {})
+
+
+class LosPadres(SimpleTestCase):
+    """padres.py, con pk inventadas: 1-9 de tránsito (switches, routers...), 20-29 puntos de acceso, el resto, otras."""
+
+    def test_de_quien_cuelga_cada_una(self):
+        r = red(range(1, 60), transito=range(1, 10), wifi=[20, 21], anfitrion={41: 40},
+                enlaces=[(40, 3), (40, 2), (20, 21), (21, 5), (42, 20)], visto_en={40: 7, 43: 8, 44: 50, 20: 6})
+        self.assertEqual(padres.candidatos(r, 41), [40])           # la virtual, de su anfitrión
+        self.assertEqual(padres.candidatos(r, 40), [2, 3])         # sus enlaces con equipos de red, antes que su MAC
+        self.assertEqual(padres.candidatos(r, 43), [8])            # el switch que ve su MAC
+        self.assertEqual(padres.candidatos(r, 44), [])             # su MAC la ve uno que no es de red
+        self.assertEqual(padres.candidatos(r, 42), [20])           # un punto de acceso sí es de red
+        # pero un punto de acceso solo cuelga de uno de tránsito
+        self.assertEqual(padres.candidatos(r, 20), [6])
+        self.assertEqual(padres.candidatos(r, 21), [5])
+
+    def test_desde_el_servidor(self):
+        # 50 (el servidor) -> 1 -> 2 y 3 -> 4 (por los dos) -> 5; 6 suelto
+        r = red(range(1, 60), transito=range(1, 7), enlaces=[(50, 1), (1, 2), (1, 3), (2, 4), (3, 4), (4, 5)],
+                visto_en={51: 4})
+        crudos, estado, sin_camino = padres.calcula(r, 50)
+        self.assertEqual(estado, 'con-servidor')
+        self.assertEqual({n: crudos[n] for n in range(1, 7)}, {1: [], 2: [1], 3: [1], 4: [2, 3], 5: [4], 6: []})
+        self.assertEqual((crudos[50], crudos[51], sin_camino), ([], [4], {6}))
+
+    def test_el_servidor_es_de_red_o_una_virtual(self):
+        r = red(range(1, 60), transito=range(1, 7), enlaces=[(1, 2), (2, 3), (3, 1)])
+        crudos, estado, _ = padres.calcula(r, 1)
+        self.assertEqual((estado, crudos[1], crudos[2], crudos[3]), ('con-servidor', [], [], []))
+        # una virtual en un anfitrión enchufado al 2: se sube hasta él
+        r = red(range(1, 60), transito=range(1, 7), anfitrion={51: 50}, enlaces=[(50, 2), (2, 3), (3, 4)])
+        crudos, estado, _ = padres.calcula(r, 51)
+        self.assertEqual((estado, crudos[2], crudos[3], crudos[4], crudos[51]), ('con-servidor', [], [2], [3], []))
+
+    def test_sin_servidor_o_sin_saber_donde_esta(self):
+        r = red(range(1, 60), transito=range(1, 7), enlaces=[(1, 2), (2, 3), (40, 2)])
+        crudos, estado, _ = padres.calcula(r, None)
+        self.assertEqual((estado, crudos[2], crudos[3], crudos[40]), ('sin-servidor', [], [], [2]))
+        crudos, estado, _ = padres.calcula(r, 55)
+        self.assertEqual((estado, crudos[2], crudos[3], crudos[40], crudos[55]), ('no-conectado', [], [], [2], []))
+
+    def test_los_que_no_se_exportan(self):
+        # 3 no se exporta: sus hijos cuelgan de sus padres; 7 y 8 se cuelgan el uno del otro
+        crudos = {1: [], 2: [1], 3: [2], 4: [3], 5: [3, 2], 6: [6], 7: [8], 8: [7], 9: [8]}
+        self.assertEqual(padres.resuelve(crudos, {1, 2, 4, 5, 6, 9}),
+                         {1: [], 2: [1], 4: [2], 5: [2], 6: [], 9: []})
+
+    def test_sin_ciclos(self):
+        de_cada_uno, quitados = padres.sin_ciclos({'inv-vm-a': ['inv-vm-b'], 'inv-vm-b': ['inv-vm-a'],
+                                                   'inv-sw-1': [], 'inv-pc': ['inv-sw-1', 'inv-vm-a']})
+        self.assertEqual(de_cada_uno, {'inv-vm-a': ['inv-vm-b'], 'inv-vm-b': [], 'inv-sw-1': [],
+                                       'inv-pc': ['inv-sw-1', 'inv-vm-a']})
+        self.assertEqual(quitados, [('inv-vm-b', 'inv-vm-a')])
+
+
+class LosPadresConLaBase(ConLaRedDeEjemplo):
+    def padres(self, x=None):
+        return {e.nombre: e.padres for e in (x or self.x).equipos}
+
+    def test_desde_el_servidor_de_nagios(self):
+        p = self.padres()
+        self.assertEqual(self.x.padres_de_red, 'con-servidor')
+        self.assertEqual({n: p[f'inv-{n}'] for n in (
+            'srv-nagios', 'sw-cpd-1', 'sw-cpd-2', 'sw-cpd-3', 'fw-ejemplo', 'sw-planta-1', 'servidor-ejemplo',
+            'vm-ejemplo', 'hv-ejemplo', 'camara-ejemplo', 'impresora-ejemplo', 'ap-ejemplo', 'pc-ejemplo-01')}, {
+            'srv-nagios': [], 'sw-cpd-1': [], 'sw-cpd-2': ['inv-sw-cpd-1'], 'sw-cpd-3': ['inv-sw-cpd-1'],
+            'fw-ejemplo': ['inv-sw-cpd-1'], 'sw-planta-1': ['inv-sw-cpd-2', 'inv-sw-cpd-3'],
+            # su MAC en un puerto del sw-cpd-2 (no en el uplink del sw-cpd-1, que es más reciente)
+            'servidor-ejemplo': ['inv-sw-cpd-2'],
+            'vm-ejemplo': ['inv-hv-ejemplo'], 'hv-ejemplo': ['inv-sw-cpd-3'],
+            # la ve sw-sin-ip, que no se exporta: cuelga del padre de este
+            'camara-ejemplo': ['inv-sw-planta-1'], 'impresora-ejemplo': ['inv-sw-planta-1'],
+            'ap-ejemplo': ['inv-sw-planta-1'],
+            # solo la tabla ARP del cortafuegos: no
+            'pc-ejemplo-01': []})
+        self.assertEqual(self.x.cuentas['red_sin_camino'], 0)
+
+    def test_sin_servidor(self):
+        x = inventario.lee()
+        p = self.padres(x)
+        self.assertEqual(x.padres_de_red, 'sin-servidor')
+        self.assertEqual({n: p[f'inv-{n}'] for n in ('sw-cpd-2', 'sw-planta-1', 'fw-ejemplo', 'servidor-ejemplo')},
+                         {'sw-cpd-2': [], 'sw-planta-1': [], 'fw-ejemplo': [], 'servidor-ejemplo': ['inv-sw-cpd-2']})
+
+    def test_un_servidor_que_no_esta_conectado(self):
+        x = inventario.lee(servidor=self.d['dns-ejemplo'])
+        self.assertEqual((x.padres_de_red, self.padres(x)['inv-sw-cpd-2']), ('no-conectado', []))
+
+    def test_dos_virtuales_que_se_alojan_la_una_a_la_otra(self):
+        from maquinas.models import Maquina
+        a, b = self.d['vm-ejemplo'], self.d['dns-ejemplo']
+        Maquina.objects.filter(pk=b.pk).update(tipo='virtual', host=a)
+        Maquina.objects.filter(pk=a.pk).update(host=b)
+        x = inventario.lee(servidor=self.d['srv-nagios'])
+        p = self.padres(x)
+        self.assertEqual((p['inv-dns-ejemplo'], p['inv-vm-ejemplo']), (['inv-vm-ejemplo'], []))
+        self.assertEqual(x.revisa['ciclos'], ['inv-vm-ejemplo ya no cuelga de inv-dns-ejemplo'])
+
+    def test_cada_padre_es_un_equipo_que_se_exporta(self):
+        maquinas = {e.nombre for e in self.x.equipos if e.maquina is not None}
+        for e in self.x.equipos:
+            self.assertLessEqual(set(e.padres), maquinas, e.nombre)
