@@ -1,12 +1,14 @@
 """
-Rendimiento de lo común: el menú (una opción por categoría y por segmento), la búsqueda, el registro de cambios y la
-página de importar hacen las mismas consultas con N filas que con 3N; y lo que se lee una vez por petición
-(peticion.py) se vuelve a leer si cambia y no se guarda fuera de una petición.
+Rendimiento de lo común: el menú (una opción por categoría y por segmento), la búsqueda, el registro de cambios, la
+página de importar y la descarga de Exportar a Nagios hacen las mismas consultas con N filas que con 3N; y lo que se
+lee una vez por petición (peticion.py) se vuelve a leer si cambia y no se guarda fuera de una petición.
 """
 import ipaddress
+from datetime import timedelta
 
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from maquinas.models import CategoriaMaquina, Maquina
 from red.models import DireccionIP, Segmento
@@ -42,6 +44,44 @@ class Paginas(ConsultasFijas):
                                                   filtrable=True)
                 Maquina.objects.create(nombre=f'equipo-{i}', campos_extra={f'campo_{i}': 'algo'})
         self.no_crecen([reverse('maquinas:maquina_lista'), reverse('maquinas:maquina_lista') + '?q=equipo'], crea)
+
+    def test_exportar_a_nagios(self):
+        """El .zip de Exportar a Nagios: las mismas consultas con N switches, servidores, webs y certificados que con
+        3N."""
+        from aplicaciones.models import Aplicacion, Despliegue
+        from certificados.models import Certificado
+        from conexiones.models import Enlace, MacVista, PuertoRed
+        from descubrimiento.models import PerfilAcceso
+        from maquinas.models import MAC
+        from red.models import PuertoAbierto
+        switch, servidor = (CategoriaMaquina.objects.get(nombre=n) for n in ('Switch', 'Servidor'))
+
+        def con_ip(nombre, categoria, ip):
+            m = Maquina.objects.create(nombre=nombre, categoria=categoria)
+            m.ip_principal = DireccionIP.objects.create(direccion=ipaddress.ip_interface(ip), maquina=m)
+            m.save()
+            return m
+
+        def crea(desde, cuantas):
+            for i in range(desde, desde + cuantas):
+                sw = con_ip(f'sw-planta-{i}', switch, f'192.0.2.{10 + i}/24')
+                srv = con_ip(f'servidor-ejemplo-{i}', servidor, f'198.51.100.{10 + i}/24')
+                for puerto in (22, 443):
+                    PuertoAbierto.objects.create(ip=srv.ip_principal, puerto=puerto, estado='confirmado')
+                mac = MAC.objects.create(direccion=f'00:00:5e:00:53:{i:02x}', maquina=srv)
+                MacVista.objects.create(switch=sw, puerto=PuertoRed.objects.create(maquina=sw, puerto='Gi1/0/1'),
+                                        mac=mac.direccion, origen='snmp')
+                Enlace.objects.create(equipo_a=sw, equipo_b=srv)
+                web = Aplicacion.objects.create(nombre=f'Web de ejemplo {i}',
+                                                url=f'https://web-ejemplo-{i}.example.org/')
+                Despliegue.objects.create(aplicacion=web, maquina=srv, puerto=8443)
+                certificado = Certificado.objects.create(nombre_comun=f'web-ejemplo-{i}.example.org',
+                                                         caducidad=timezone.localdate() + timedelta(days=200))
+                certificado.maquinas.add(srv)
+                sw.perfil_de_acceso = PerfilAcceso.objects.create(nombre=f'Perfil de ejemplo {i}', tipo='snmp_v2c')
+                sw.save()
+        with self.assertLogs('nucleo.auditoria', 'INFO'):     # cada descarga, una línea
+            self.no_crecen([reverse('nucleo:nagios_descargar')], crea)
 
 
 class UnaVezPorPeticion(TestCase):

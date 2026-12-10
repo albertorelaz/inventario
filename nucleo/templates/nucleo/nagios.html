@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{# Ajustes → Exportar a Nagios: lo que se vigila, lo que no va y la descarga del .zip (nucleo/nagios/vistas.py) #}
+
+{% block migas %}
+  <div class="page-pretitle"><a href="{% url 'nucleo:ajustes' %}" class="text-reset">Ajustes</a></div>
+{% endblock %}
+
+{% block contenido %}
+<p class="text-secondary">
+  Un .zip con la configuración de Nagios Core 4 (vale también para Naemon) hecha con lo que ya sabe el inventario: no
+  prueba nada en la red al exportar. El LEEME.txt de dentro dice cómo instalarlo, qué claves poner en resource.cfg y lo
+  que se ha quedado fuera.
+</p>
+<div class="alert alert-warning" role="alert">
+  Lleva el mapa de toda la red (equipos, IPs, puertos y webs): guárdalo solo donde lo vea quien administra Nagios. Las
+  claves de SNMP no van en el fichero.
+</div>
+<form method="get" action="{% url 'nucleo:nagios_descargar' %}" novalidate class="inv-formulario">
+  <div class="card mb-3">
+    <div class="card-header"><h3 class="card-title">Exportar</h3></div>
+    <div class="card-body">
+      <div class="row"><div class="col-md-6 mb-3">{% include 'nucleo/inc/campo.html' with campo=form.servidor %}</div></div>
+      <button type="submit" class="btn btn-primary"><i class="ti ti-download" aria-hidden="true"></i> Descargar la configuración de Nagios</button>
+    </div>
+  </div>
+</form>
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Qué se vigila</h3></div>
+  <div class="card-body"><ul class="mb-0">
+    <li>Cada máquina activa o apagada con IP principal: que responda al ping (o a un puerto TCP, si solo responde a puertos). Los PCs, portátiles, tablets, móviles y teléfonos IP, cada 15 minutos y sin avisos.</li>
+    <li>Cada URL de las aplicaciones que no están retiradas: que la web conteste y, si es https, cuándo caduca su certificado. Las de aplicaciones que no están en producción, sin avisos.</li>
+    <li>Los puertos abiertos que ha visto el escáner (menos en los puestos de usuario) y los de los despliegues, cada uno con su comprobación: SSH, HTTP, HTTPS, SMTP, DNS, LDAP... o que acepte conexiones.</li>
+    <li>Los certificados de servidor que no están retirados: cuándo caducan.</li>
+    <li>SNMP en los equipos con un perfil de acceso SNMP: que respondan y que no se hayan reiniciado en la última hora.</li>
+    <li>Los grupos por tipo de equipo, sede, sistema operativo, criticidad y VRF, uno por aplicación, y los padres: por dónde llega Nagios a cada equipo.</li>
+  </ul></div>
+</div>
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Qué no va</h3></div>
+  <div class="card-body"><ul class="mb-0">
+    <li>Las máquinas retiradas o averiadas, las marcadas como «Excluir del descubrimiento» y las que no tienen IP principal (el LEEME.txt dice cuáles).</li>
+    <li>Las aplicaciones retiradas y, de cada URL, el usuario y la contraseña y lo que va detrás de «?».</li>
+    <li>Las claves: SNMP usa macros $USERn$ que se ponen a mano en resource.cfg.</li>
+    <li>Los contactos: los avisos van al grupo inv-avisos y tú pones en él a quien tenga que recibirlos.</li>
+  </ul></div>
+</div>
+{% endblock %}

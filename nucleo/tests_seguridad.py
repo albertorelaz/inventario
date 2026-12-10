@@ -78,6 +78,8 @@ OTRAS = {
     'nucleo:nota_nueva': 'post', 'nucleo:ocultar_primeros_pasos': 'post', 'nucleo:ajustes': 'admin',
     # Ajustes → Dominio: la página, «Probar conexión» y el permiso de las cuentas del dominio (nucleo/tests_ldap.py)
     'nucleo:dominio': 'admin', 'nucleo:dominio_probar': 'post', 'nucleo:dominio_cuentas': 'post',
+    # Ajustes → Exportar a Nagios: la página y el .zip (nucleo/tests_nagios_web.py)
+    'nucleo:nagios': 'admin', 'nucleo:nagios_descargar': 'admin',
     # «Columnas» de una lista: quien puede ver esa lista, solo para su cuenta (nucleo/tests_columnas.py)
     'nucleo:columnas': 'post',
     'nucleo:descargar_configuracion': 'admin', 'nucleo:cargar_configuracion': 'post', 'nucleo:comprobacion': 'admin',
