@@ -1481,10 +1481,24 @@ define host {
                 'La misma IP en más de un equipo (1): en VRF distintas.\n'
                 '  - 192.0.2.10: gestion-ejemplo, servidor-ejemplo\n',
                 'La última lectura SNMP del inventario falló (1):\n  - sw-cpd-3\n',
-                '     unzip nagios_20261210.zip -d /tmp/nagios-nuevo\n',
+                '     d=$(sudo mktemp -d) && sudo unzip -q nagios_20261210.zip -d "$d"\n',
+                '     sudo diff -r -x LEEME.txt /etc/nagios4/inventario "$d/inventario"\n',
                 '- Los certificados van con check_tcp: el cambio no les afecta.\n'):
             with self.subTest(trozo):
                 self.assertIn(trozo, leeme)
+
+    def test_actualizarlo(self):
+        """Los pasos para actualizar: en una carpeta nueva solo de root (no en una fija de /tmp, que podría ser de
+        otro), sin el LEEME.txt en el diff (lleva la fecha) y comprobando la carpeta nueva antes de tirar la que
+        funciona."""
+        pasos = self.textos['LEEME.txt'].split('\nActualizarlo\n')[1].split('\n\n\n')[0]
+        self.assertNotIn('/tmp/', pasos)
+        self.assertIn('d=$(sudo mktemp -d) && sudo unzip ', pasos)
+        comprueba = pasos.index('sudo nagios4 -v')
+        self.assertLess(pasos.index('diff -r -x LEEME.txt '), comprueba)
+        self.assertLess(comprueba, pasos.index('sudo systemctl reload nagios4'))
+        self.assertLess(comprueba, pasos.index('sudo rm -r'))
+        self.assertIn('sudo mv "$d/la-que-funciona" /etc/nagios4/inventario', pasos)
 
     def test_el_leeme_sin_nada_que_decir(self):
         vacia = inventario.Exportacion(

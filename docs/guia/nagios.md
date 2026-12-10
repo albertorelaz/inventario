@@ -26,9 +26,9 @@ y un `LEEME.txt` que dice cómo instalarlo, qué claves poner en `resource.cfg` 
 | `04-servicios.cfg` | Lo que se comprueba de cada equipo y de cada web |
 | `05-grupos-de-servicios.cfg` | Los grupos de servicios (servicegroups) |
 
-Todo lo que define empieza por `inv-`, para no chocar con lo que ya haya en el servidor de Nagios. Los ficheros no
-llevan fecha y salen siempre en el mismo orden: dos exportaciones se comparan con `diff -r`. Cada equipo lleva el
-enlace a su ficha del inventario (en `notes_url`).
+Todo lo que define empieza por `inv-`, para no chocar con lo que ya haya en el servidor de Nagios. Los `.cfg` no
+llevan fecha (el LEEME.txt, sí) y salen siempre en el mismo orden: dos exportaciones se comparan con
+`diff -r -x LEEME.txt`. Cada equipo lleva el enlace a su ficha del inventario (en `notes_url`).
 
 El .zip lleva el mapa de toda la red (equipos, IPs, puertos y webs): guárdalo solo donde lo vea quien administra
 Nagios. Las claves de SNMP no van en él (ver [Las claves de SNMP](#las-claves-de-snmp)). Cada descarga queda
@@ -68,8 +68,9 @@ Los puertos más comunes y su comprobación (la lista entera, en el LEEME.txt):
 
 ## Los grupos
 
-Solo van los que tienen algún equipo o algún servicio. Los nombres, sin tildes, en minúsculas y con guiones: la sede
-«Oficina norte» es `inv-sede-oficina-norte`.
+Solo van los que tienen algún equipo o algún servicio: uno que se queda sin nada desaparece en la exportación
+siguiente, así que lo que pongas en tus propios ficheros no debe contar con ellos. Los nombres, sin tildes, en
+minúsculas y con guiones: la sede «Oficina norte» es `inv-sede-oficina-norte`.
 
 **Grupos de equipos (hostgroups).** Uno por clase de equipo. La clase sale del icono de la categoría de la máquina
 (ver [Categorías y menú](categorias-y-menu.md)) o, si es otro, del tipo de la categoría:
@@ -178,8 +179,10 @@ LEEME.txt dice qué va en cada una:
   [SNMP](snmp.md#perfiles-de-acceso)): sin comillas simples ni saltos de línea.
 - Que solo lo lea Nagios:
   `sudo chown root:nagios /etc/nagios4/resource.cfg && sudo chmod 640 /etc/nagios4/resource.cfg`
-- Cada perfil SNMP tiene tres números seguidos, por el orden en que se crearon los perfiles: si se crea o se borra
-  uno, pueden cambiar. Compara la lista del LEEME.txt en cada actualización.
+- Cada perfil SNMP tiene tres números seguidos, por el orden en que se crearon los perfiles: si se borra uno (o deja
+  de ser SNMP), los de detrás cambian de número y cada macro pasa a ser de otro perfil. En cada actualización, mira si
+  ha cambiado la lista (sale en la cabecera de `01-comandos.cfg`) y, si es así, cambia `resource.cfg` antes de
+  recargar Nagios.
 - AES-192 y AES-256 van con la variante «-C» de net-snmp, la misma con la que lee el inventario: si el inventario lee
   el equipo, Nagios también.
 - No se pueden usar (el LEEME.txt dice cuáles): los perfiles con cifrado 3DES, que `check_snmp` no admite; los que
@@ -207,15 +210,21 @@ compruébalo con `sudo naemon -v /etc/naemon/naemon.cfg` y recárgalo con `sudo 
 
 ## Actualizarlo
 
-Cada exportación sustituye la carpeta entera: no cambies sus ficheros a mano (lo tuyo, en tus propios ficheros).
+Cada exportación sustituye la carpeta entera: no cambies sus ficheros a mano. Lo tuyo, en tus propios ficheros y sin
+contar con los grupos `inv-` (ver [Los grupos](#los-grupos)). Todo en la misma terminal (la carpeta nueva queda en
+`$d`):
 
-1. Descomprime el .zip aparte: `unzip nagios_AAAAMMDD.zip -d /tmp/nagios-nuevo`
-2. Mira qué cambia: `diff -r /etc/nagios4/inventario /tmp/nagios-nuevo/inventario`
-3. Si han cambiado las claves del LEEME.txt, cambia también `resource.cfg`.
-4. Pon la carpeta en lugar de la que había y compruébalo:
-   `sudo rm -r /etc/nagios4/inventario && sudo mv /tmp/nagios-nuevo/inventario /etc/nagios4/` y
+1. Descomprime el .zip nuevo en una carpeta nueva, solo de root:
+   `d=$(sudo mktemp -d) && sudo unzip -q nagios_AAAAMMDD.zip -d "$d"`
+2. Mira qué cambia (el LEEME.txt cambia siempre: lleva la fecha):
+   `sudo diff -r -x LEEME.txt /etc/nagios4/inventario "$d/inventario"`
+3. Si han cambiado las claves del LEEME.txt (los números de las macros), cambia `resource.cfg` antes de seguir.
+4. Pon la carpeta nueva en lugar de la otra, que se queda en `$d` por si hay que volver a ella, y compruébalo:
+   `sudo mv /etc/nagios4/inventario "$d/la-que-funciona" && sudo mv "$d/inventario" /etc/nagios4/` y
    `sudo nagios4 -v /etc/nagios4/nagios.cfg`
-5. Recarga Nagios: `sudo systemctl reload nagios4`
+5. Sin errores, recarga Nagios y borra la otra: `sudo systemctl reload nagios4 && sudo rm -r "$d"`. Con errores,
+   vuelve a la que funcionaba (Nagios sigue con ella hasta que lo recargues):
+   `sudo rm -r /etc/nagios4/inventario && sudo mv "$d/la-que-funciona" /etc/nagios4/inventario`
 
 ## check_http y check_curl
 

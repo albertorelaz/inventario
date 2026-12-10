@@ -1,8 +1,8 @@
 """
 Los ficheros de la exportación a Nagios: los .cfg (de 00 a 05), el LEEME.txt y el .zip con todo en la carpeta
 «inventario». Los textos del inventario pasan por escapa al escribirlos; los nombres de los objetos y las órdenes ya
-vienen listos de inventario.py. Los .cfg no llevan fecha y salen siempre en el mismo orden: dos exportaciones se
-comparan con «diff -r».
+vienen listos de inventario.py. Los .cfg no llevan fecha (el LEEME.txt, sí) y salen siempre en el mismo orden: dos
+exportaciones se comparan con «diff -r -x LEEME.txt».
 """
 import io
 import zipfile
@@ -216,8 +216,10 @@ def _claves(x):
         '- Que solo lo lea Nagios:',
         '    sudo chown root:nagios /etc/nagios4/resource.cfg && sudo chmod 640 /etc/nagios4/resource.cfg',
         '- La $USER1$ (la carpeta de los plugins) ya está en el resource.cfg de serie.',
-        '- Los números siguen el orden de los perfiles SNMP del inventario: si se crea o se borra uno, pueden',
-        '  cambiar. Compara esta lista en cada actualización.',
+        '- Los números siguen el orden de los perfiles SNMP del inventario: si se borra uno (o deja de ser SNMP), los',
+        '  de detrás cambian de número y cada macro pasa a ser de otro perfil. En cada actualización, mira si ha',
+        '  cambiado esta lista (sale en la cabecera de 01-comandos.cfg) y, si es así, cambia resource.cfg antes de',
+        '  recargar Nagios.',
         '- AES-192 y AES-256 van con la variante «-C» de net-snmp, la misma con la que lee el inventario: si el',
         '  inventario lo lee, Nagios también.',
     ]
@@ -330,18 +332,21 @@ def leeme(exportacion, cuando):
         apartados.append([*_titulo('Revisa'), '\n\n'.join(revisa)])
     apartados += [
         [*_titulo('Actualizarlo'),
-         'Cada exportación sustituye la carpeta entera: no cambies estos ficheros a mano (lo tuyo, en tus propios',
-         'ficheros).',
-         '1. Descomprime el .zip nuevo aparte:',
-         f'     unzip {zip_} -d /tmp/nagios-nuevo',
-         '2. Mira qué cambia:',
-         f'     diff -r /etc/nagios4/{CARPETA} /tmp/nagios-nuevo/{CARPETA}',
-         '3. Si han cambiado «Las claves», cambia también resource.cfg.',
-         '4. Pon la carpeta nueva en lugar de la otra y compruébalo:',
-         f'     sudo rm -r /etc/nagios4/{CARPETA} && sudo mv /tmp/nagios-nuevo/{CARPETA} /etc/nagios4/',
+         'Cada exportación sustituye la carpeta entera: no cambies estos ficheros a mano. Lo tuyo, en tus propios',
+         'ficheros, sin contar con los grupos de esta carpeta: uno que se queda sin nada desaparece. Todo en la misma',
+         'terminal (la carpeta nueva queda en $d):',
+         '1. Descomprime el .zip nuevo en una carpeta nueva, solo de root:',
+         f'     d=$(sudo mktemp -d) && sudo unzip -q {zip_} -d "$d"',
+         '2. Mira qué cambia (el LEEME.txt cambia siempre: lleva la fecha):',
+         f'     sudo diff -r -x {LEEME} /etc/nagios4/{CARPETA} "$d/{CARPETA}"',
+         '3. Si han cambiado «Las claves» (los números de las macros), cambia resource.cfg antes de seguir.',
+         '4. Pon la carpeta nueva en lugar de la otra, que se queda en $d por si hay que volver a ella, y compruébalo:',
+         f'     sudo mv /etc/nagios4/{CARPETA} "$d/la-que-funciona" && sudo mv "$d/{CARPETA}" /etc/nagios4/',
          '     sudo nagios4 -v /etc/nagios4/nagios.cfg',
-         '5. Recarga Nagios:',
-         '     sudo systemctl reload nagios4'],
+         '5. Sin errores, recarga Nagios y borra la otra:',
+         '     sudo systemctl reload nagios4 && sudo rm -r "$d"',
+         '   Con errores, vuelve a la que funcionaba (Nagios sigue con ella hasta que lo recargues):',
+         f'     sudo rm -r /etc/nagios4/{CARPETA} && sudo mv "$d/la-que-funciona" /etc/nagios4/{CARPETA}'],
         [*_titulo('check_http y check_curl'),
          '- Las webs y los puertos HTTP y HTTPS usan check_http, que está en todas las instalaciones de los',
          '  monitoring-plugins.',
