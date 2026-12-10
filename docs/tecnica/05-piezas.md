@@ -295,9 +295,9 @@ Las decisiones que más importan:
   que se turnan (un cambio de equipo). Solo los que se repiten ponen la IP en «Conflicto de IP»; uno puntual solo se
   enseña. En un rango DHCP solo cuenta el primero, porque que una IP dinámica cambie de equipo es lo normal.
 - **Apagada, con cuidado.** Una máquina pasa sola a Apagada si lleva 24 horas sin verse (otro plazo de Ajustes), pero
-  solo si el escáner sigue mirando su segmento, o el switch donde se vio su MAC se sigue leyendo bien. Con el escáner
-  parado o un switch que no se lee, no se apaga nada. Si vuelve a verse, pasa a Activa. Las averiadas, las retiradas y
-  las excluidas del descubrimiento no se tocan nunca.
+  solo si el escáner sigue mirando su segmento, o el switch donde se vio su MAC se sigue leyendo bien. Si no se cumple
+  ninguna de las dos (el escáner no mira su segmento y ese switch no se lee), no se apaga. Si vuelve a verse, pasa a
+  Activa. Las averiadas, las retiradas y las excluidas del descubrimiento no se tocan nunca.
 - **Los plazos se cuentan en pasadas.** Los umbrales (cuándo una pasada va retrasada, cuántas respuestas hacen un
   conflicto real) se pensaron para pasadas de 5 minutos y se cuentan en pasadas: siguen valiendo si en Ajustes se
   espacian.

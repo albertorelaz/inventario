@@ -3495,7 +3495,9 @@ class ReglaResultadoEscaneo(Regla):
         apunte = apunta(fuente=FuenteDescubierto.RESULTADO, ip=d['direccion'], mac=d['mac_vista'], vrf=d['vrf'],
                         ahora=self.ahora, **{campo: getattr(o, campo) for campo in DETECTADOS})
         if apunte.equipo is None and apunte.ip is not None:
-            return apunte.ip            # su MAC ya es de una máquina: solo su IP, en Revisar
+            # su MAC ya es de una máquina: no entra en la cola, solo se da de alta su IP (Asignada a esa
+            # máquina o, si está excluida del descubrimiento, en Revisar)
+            return apunte.ip
         if apunte.equipo is None:
             raise ValidationError(apunte.texto or 'No se ha apuntado.')
         # lo que la fila pone además en uno nuevo: sus comentarios y sus campos personalizados (en uno que ya estaba

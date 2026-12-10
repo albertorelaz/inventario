@@ -13,7 +13,8 @@ SNMP).
 - Activa → Apagada: la que se ha visto alguna vez, lleva «Horas sin responder para Apagada» de Ajustes o más sin
   verse y está donde el descubrimiento sigue mirando: una IP suya en un segmento con una pasada buena del escáner hace
   poco (Plazos.parado) y que lo ve sin cortes desde antes del plazo, o el switch donde se vio su MAC por última vez
-  leído bien por SNMP después del plazo. Así, con el escáner parado o un switch que no se lee, no se apaga nada.
+  leído bien por SNMP después del plazo. Si no se cumple ninguna de las dos (el escáner no mira su segmento y ese
+  switch no se lee), no se apaga.
 - Apagada → Activa: la que se ha visto en esas horas y después de pasar a Apagada (_apagada_desde: el primer cambio a
   Apagada de su historial desde la última vez que tuvo otro estado; sin historial, su última modificación). No hay
   marca de «apagada por el escáner»: una que se apagó a mano y vuelve a responder también pasa a Activa (si responde,
