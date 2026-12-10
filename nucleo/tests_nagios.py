@@ -367,7 +367,8 @@ class Escapa(SimpleTestCase):
 
     def test_macro_y_orden(self):
         self.assertEqual(escapa.orden('inv-ssh', escapa.macro('HOSTADDRESS'), 22), 'inv-ssh!$HOSTADDRESS$!22')
-        self.assertEqual(escapa.orden('inv-snmp-v2c', 161, escapa.macro('USER201')), 'inv-snmp-v2c!161!$USER201$')
+        self.assertEqual(escapa.orden('inv-snmp-v2c', escapa.macro('HOSTADDRESS'), 161, escapa.macro('USER201')),
+                         'inv-snmp-v2c!$HOSTADDRESS$!161!$USER201$')
         # un texto que parece una macro no lo es: entre comillas, va escapado; sin ellas, no vale
         self.assertEqual(escapa.orden('inv-web', 'web-ejemplo.example.org', 80, '/$HOSTADDRESS$'),
                          'inv-web!web-ejemplo.example.org!80!/$$HOSTADDRESS$$')
@@ -461,8 +462,8 @@ class Tablas(SimpleTestCase):
                                                       'inv-snmp-v3-priv')},
                          {'inv-ntp': 1, 'inv-ping': 0, 'inv-vivo-tcp': 0, 'inv-web': 3, 'inv-web-tls': 3,
                           'inv-web-tls-ip': 3, 'inv-web-usuario': 3, 'inv-web-tls-usuario': 3,
-                          'inv-web-tls-ip-usuario': 3, 'inv-certificado': 3, 'inv-certificado-ip': 2, 'inv-snmp-v2c': 2,
-                          'inv-snmp-v3': 2, 'inv-snmp-v3-auth': 4, 'inv-snmp-v3-priv': 6})
+                          'inv-web-tls-ip-usuario': 3, 'inv-certificado': 3, 'inv-certificado-ip': 2, 'inv-snmp-v2c': 3,
+                          'inv-snmp-v3': 3, 'inv-snmp-v3-auth': 5, 'inv-snmp-v3-priv': 7})
         # solo los plugins de serie (monitoring-plugins)
         de_serie = r'^\$USER1\$/check_(ping|tcp|ssh|ftp|smtp|pop|imap|dns|ldap|ntp_time|http|snmp) '
         for nombre, linea in comandos.items():
@@ -760,7 +761,7 @@ class LosPuertos(ConLaRedDeEjemplo):
                          {'LDAP 389': 'inv-ldap!$HOSTADDRESS$!389',
                           'LDAPS 636': 'inv-tcp-tls-sni!$HOSTADDRESS$!636!ldaps.example.org'})
         self.assertEqual(ordenes(self.x, 'inv-impresora-ejemplo'), {'Impresora 9100': 'inv-tcp!$HOSTADDRESS$!9100',
-                                                                    'SNMP': 'inv-snmp-v2c!161!$USER201$'})
+                                                                    'SNMP': 'inv-snmp-v2c!$HOSTADDRESS$!161!$USER201$'})
         # los cerrados, no
         self.assertNotIn('HTTP 8080', o)
 
@@ -1107,9 +1108,11 @@ class LosCertificados(ConLaRedDeEjemplo):
 class SNMP(ConLaRedDeEjemplo):
     def test_las_ordenes_con_sus_macros(self):
         self.assertEqual({s.equipo: s.orden for s in self.x.servicios if s.tipo == 'snmp'}, {
-            'inv-fw-ejemplo': 'inv-snmp-v2c!161!$USER201$', 'inv-sw-cpd-1': 'inv-snmp-v2c!161!$USER201$',
-            'inv-sw-cpd-3': 'inv-snmp-v2c!161!$USER201$', 'inv-impresora-ejemplo': 'inv-snmp-v2c!161!$USER201$',
-            'inv-sw-cpd-2': 'inv-snmp-v3-priv!161!$USER204$!SHA-256!$USER205$!AES-256-C!$USER206$'})
+            'inv-fw-ejemplo': 'inv-snmp-v2c!$HOSTADDRESS$!161!$USER201$',
+            'inv-sw-cpd-1': 'inv-snmp-v2c!$HOSTADDRESS$!161!$USER201$',
+            'inv-sw-cpd-3': 'inv-snmp-v2c!$HOSTADDRESS$!161!$USER201$',
+            'inv-impresora-ejemplo': 'inv-snmp-v2c!$HOSTADDRESS$!161!$USER201$',
+            'inv-sw-cpd-2': 'inv-snmp-v3-priv!$HOSTADDRESS$!161!$USER204$!SHA-256!$USER205$!AES-256-C!$USER206$'})
         self.assertEqual([(m.numero, m.que) for m in self.x.macros], [
             (201, 'la comunidad del perfil «Perfil de ejemplo v2c» (SNMP v2c)'),
             (204, 'el usuario del perfil «Perfil de ejemplo v3» (SNMP v3)'),
@@ -1129,9 +1132,24 @@ class SNMP(ConLaRedDeEjemplo):
             self.d[nombre].perfil_de_acceso = perfil
             self.d[nombre].save()
         x = inventario.lee()
-        self.assertEqual(ordenes(x, 'inv-gestion-ejemplo')['SNMP'], 'inv-snmp-v3!1161!$USER210$')
-        self.assertEqual(ordenes(x, 'inv-dns-ejemplo')['SNMP'], 'inv-snmp-v3-auth!161!$USER213$!MD5!$USER214$')
+        self.assertEqual(ordenes(x, 'inv-gestion-ejemplo')['SNMP'], 'inv-snmp-v3!$HOSTADDRESS$!1161!$USER210$')
+        self.assertEqual(ordenes(x, 'inv-dns-ejemplo')['SNMP'],
+                         'inv-snmp-v3-auth!$HOSTADDRESS$!161!$USER213$!MD5!$USER214$')
         self.assertEqual([m.numero for m in x.macros], [201, 204, 205, 206, 210, 213, 214])
+
+    def test_una_ipv6(self):
+        """check_snmp le pone el puerto detrás de la IP: una IPv6, entre corchetes («[2001:db8::50]:161»; sin ellos,
+        «2001:db8::50:161» es otra IPv6)."""
+        from red.models import DireccionIP
+        m = self.d['gestion-ejemplo']
+        DireccionIP.objects.filter(pk=m.ip_principal_id).update(direccion=inet('2001:db8::50/64'))
+        m.perfil_de_acceso = self.d['v2c']
+        m.save()
+        x = inventario.lee()
+        self.assertEqual(equipo(x, 'inv-gestion-ejemplo').direccion, '2001:db8::50')
+        self.assertEqual(ordenes(x, 'inv-gestion-ejemplo')['SNMP'], 'inv-snmp-v2c![$HOSTADDRESS$]!161!$USER201$')
+        self.assertIn("/check_snmp -H '$ARG1$' -p $ARG2$ ", dict(tablas.COMANDOS)['inv-snmp-v2c'])
+        lee_cfg(escribe.ficheros(x))
 
     def test_los_que_no_se_pueden_usar(self):
         from descubrimiento.models import PerfilAcceso

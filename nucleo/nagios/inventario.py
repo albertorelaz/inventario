@@ -643,29 +643,35 @@ class _Lector:
             if problema:
                 self.fuera['perfiles'].append(f'{nombre}: {problema}')
                 continue
+            # la orden y sus argumentos detrás de la IP de cada máquina
             if p['tipo'] == 'snmp_v2c':
-                orden = escapa.orden('inv-snmp-v2c', puerto, usuario)
+                comando, args = 'inv-snmp-v2c', (puerto, usuario)
                 lista = [(a, f'la comunidad del perfil «{nombre}» (SNMP v2c)')]
             else:
                 lista = [(a, f'el usuario del perfil «{nombre}» (SNMP v3)')]
                 if not autenticacion:
-                    orden = escapa.orden('inv-snmp-v3', puerto, usuario)
+                    comando, args = 'inv-snmp-v3', (puerto, usuario)
                 else:
                     clave = escapa.macro(f'USER{a + 1}')
                     lista.append((a + 1, f'la clave de autenticación del perfil «{nombre}» (SNMP v3, {autenticacion})'))
                     if not cifrado:
-                        orden = escapa.orden('inv-snmp-v3-auth', puerto, usuario, autenticacion, clave)
+                        comando, args = 'inv-snmp-v3-auth', (puerto, usuario, autenticacion, clave)
                     else:
                         lista.append((a + 2, f'la clave de cifrado del perfil «{nombre}» (SNMP v3, {cifrado})'))
-                        orden = escapa.orden('inv-snmp-v3-priv', puerto, usuario, autenticacion, clave, cifrado,
-                                             escapa.macro(f'USER{a + 2}'))
-            de_perfil[p['id']] = (orden, lista)
+                        comando, args = 'inv-snmp-v3-priv', (puerto, usuario, autenticacion, clave, cifrado,
+                                                             escapa.macro(f'USER{a + 2}'))
+            de_perfil[p['id']] = (comando, args, lista)
         fallan = set(Maquina.objects.filter(lectura_snmp__isnull=False).exclude(lectura_snmp__error='')
                      .values_list('pk', flat=True))
         for m in self.exportadas:
             if m.perfil_de_acceso_id not in de_perfil:
                 continue
-            orden, lista = de_perfil[m.perfil_de_acceso_id]
+            comando, args, lista = de_perfil[m.perfil_de_acceso_id]
+            # check_snmp le pone el puerto detrás («IP:161»): una IPv6, entre corchetes («[IPv6]:161»)
+            donde = escapa.macro('HOSTADDRESS')
+            if ':' in self.equipos[m.pk].direccion:
+                donde = escapa.Macro(f'[{donde}]')
+            orden = escapa.orden(comando, donde, *args)
             macros.update(lista)
             self.con_snmp.add(m.pk)
             self.pendientes.append(_Pendiente(host=m.pk, descripcion='SNMP', plantilla=PLANTILLA_SNMP, orden=orden,
@@ -717,7 +723,7 @@ class _Lector:
         self.grupo_de_vrf = _sin_repetir({pk: GRUPO_VRF + escapa.nombre(v.nombre) for pk, v in vrfs.items()}, set())
         self.grupo_de_app = _sin_repetir({pk: GRUPO_APLICACION + escapa.nombre(a['nombre'])
                                           for pk, a in self.apps.items()}, set())
-        equipos = {m.pk: self._equipo(m) for m in self.exportadas}
+        self.equipos = equipos = {m.pk: self._equipo(m) for m in self.exportadas}
         # las webs: por la IP principal o por el nombre de la máquina que las sirve
         self.por_ip = defaultdict(list)
         self.por_nombre_de_maquina = defaultdict(set)

@@ -130,8 +130,10 @@ _SNMP = f'-o {OID_ENCENDIDO} -w 360000: -l Encendido'
 _PIDE_ENTRAR = '-e 200,201,202,203,204,205,206,300,301,302,303,304,307,308,401'
 
 # las órdenes de comprobación (01-comandos.cfg), en este orden: (nombre, línea). Las claves de SNMP llegan en los
-# argumentos como macros $USERn$ (las del resource.cfg de Nagios), entre comillas simples. Los certificados, con
-# check_tcp: solo la conexión TLS, que vale en cualquier puerto (check_http y check_curl piden además una web)
+# argumentos como macros $USERn$ (las del resource.cfg de Nagios), entre comillas simples; la IP, también como
+# argumento: check_snmp le pone el puerto detrás («IP:161») y una IPv6 tiene que ir entre corchetes. Los
+# certificados, con check_tcp: solo la conexión TLS, que vale en cualquier puerto (check_http y check_curl piden
+# además una web)
 COMANDOS = [
     ('inv-ping', '$USER1$/check_ping -H $HOSTADDRESS$ -w 3000.0,80% -c 5000.0,100% -p 5'),
     ('inv-vivo-tcp', '$USER1$/check_tcp -H $HOSTADDRESS$ -p $_HOSTPUERTO$'),
@@ -162,12 +164,12 @@ COMANDOS = [
     ('inv-certificado', '$USER1$/check_tcp -H $ARG2$ -p $ARG3$ -S --sni=$ARG1$ '
                         '-D $_SERVICECERT_AVISO$,$_SERVICECERT_CRITICO$'),
     ('inv-certificado-ip', '$USER1$/check_tcp -H $ARG1$ -p $ARG2$ -S -D $_SERVICECERT_AVISO$,$_SERVICECERT_CRITICO$'),
-    ('inv-snmp-v2c', f"$USER1$/check_snmp -H $HOSTADDRESS$ -p $ARG1$ -P 2c -C '$ARG2$' {_SNMP}"),
-    ('inv-snmp-v3', f"$USER1$/check_snmp -H $HOSTADDRESS$ -p $ARG1$ -P 3 -L noAuthNoPriv -U '$ARG2$' {_SNMP}"),
-    ('inv-snmp-v3-auth', f"$USER1$/check_snmp -H $HOSTADDRESS$ -p $ARG1$ -P 3 -L authNoPriv -U '$ARG2$' -a $ARG3$ "
-                         f"-A '$ARG4$' {_SNMP}"),
-    ('inv-snmp-v3-priv', f"$USER1$/check_snmp -H $HOSTADDRESS$ -p $ARG1$ -P 3 -L authPriv -U '$ARG2$' -a $ARG3$ "
-                         f"-A '$ARG4$' -x $ARG5$ -X '$ARG6$' {_SNMP}"),
+    ('inv-snmp-v2c', f"$USER1$/check_snmp -H '$ARG1$' -p $ARG2$ -P 2c -C '$ARG3$' {_SNMP}"),
+    ('inv-snmp-v3', f"$USER1$/check_snmp -H '$ARG1$' -p $ARG2$ -P 3 -L noAuthNoPriv -U '$ARG3$' {_SNMP}"),
+    ('inv-snmp-v3-auth', f"$USER1$/check_snmp -H '$ARG1$' -p $ARG2$ -P 3 -L authNoPriv -U '$ARG3$' -a $ARG4$ "
+                         f"-A '$ARG5$' {_SNMP}"),
+    ('inv-snmp-v3-priv', f"$USER1$/check_snmp -H '$ARG1$' -p $ARG2$ -P 3 -L authPriv -U '$ARG3$' -a $ARG4$ "
+                         f"-A '$ARG5$' -x $ARG6$ -X '$ARG7$' {_SNMP}"),
 ]
 
 # puerto TCP -> (cómo se llama, la orden que lo comprueba). Los que no están, con el servicio que les puso el escáner
