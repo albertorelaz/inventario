@@ -233,9 +233,11 @@ el de la imagen de antes, se ha quitado).
 La imagen de la base sobre Alpine sirve el mismo volumen, sin pasar los datos, pero no sus índices de textos: glibc
 (Debian) y musl (Alpine) no pasan igual a minúsculas algunos caracteres raros (Ⓐ, por ejemplo; los del español,
 igual), y cada una trae su versión de ICU (`orden_natural`, el orden de los puertos). Con uno de esos índices mal, un
-nombre repetido podría entrar. Así que, si la libc o el ICU de la imagen nueva no son los de la base en marcha,
+nombre repetido podría entrar. Así que, si los índices de la base no son de la libc y el ICU de la imagen nueva,
 `actualizar.sh` (en su paso 5, con `rehace_indices.sh`):
 
+- Hace otra copia cifrada de la base (`/root/backups/inventario_antes_rehacer_indices_<fecha>.dump.gpg`): también
+  cuando la de antes de actualizar no se ha podido hacer porque la base estaba parada.
 - Para la web, la cola de las importaciones, la lectura SNMP periódica y el descubrimiento (el proxy sigue) y arranca
   la base con la imagen nueva, sobre el mismo volumen.
 - Rehace todos sus índices (`REINDEX DATABASE`) y pone al día la versión de `orden_natural`. Mientras, la base avisa
@@ -243,13 +245,21 @@ nombre repetido podría entrar. Así que, si la libc o el ICU de la imagen nueva
   arregla en ese paso.
 - Comprueba cada índice con amcheck, con todas las filas de su tabla, y dice cuántos («amcheck: … índices btree,
   todos bien»). Con una base como la de ahora, todo tarda unos segundos.
+- Apunta en la base (en su comentario) con qué libc e ICU los ha rehecho y comprobado: «índices: musl 1.2.6 ICU 78».
+  Mientras tanto, «índices: a medio rehacer»: si se corta a medias (Ctrl-C, la sesión SSH), vuelve a lanzar
+  `actualizar.sh` y los rehace.
 - Si la base no arranca con la imagen nueva o algo no está bien, vuelve a la imagen de antes (rehace y comprueba sus
   índices igual), vuelve a arrancar lo que había parado y no sigue: la base sigue con la imagen de antes. El `.env`
-  aún dice la nueva: hasta saber qué ha pasado, no lances `docker compose up`.
+  aún dice la nueva: hasta saber qué ha pasado, no lances `docker compose up` ni el [bastionado](../bastionado.md),
+  que la arrancarían con ella sin rehacer sus índices. Después, `actualizar.sh` lo intenta otra vez (o vuelve a poner
+  en el `.env` las dos líneas `INVENTARIO_BD_IMAGEN` de antes).
+
+Si la base no tiene contenedor (después de un `docker compose down`), no se sabe con qué imagen estaba: la arranca con
+la nueva y, si no tiene nada apuntado, rehace sus índices igual.
 
 Las siguientes actualizaciones, con otra imagen de Alpine (con los parches del día), no rehacen nada: solo cuando
-cambia la versión de la libc o de ICU. Para comprobar los índices cuando se quiera (los rehace y los comprueba, con
-una copia antes y lo que escribe en la base parado unos segundos):
+cambia la versión de la libc o de ICU. Para comprobar los índices cuando se quiera, con la base en marcha con la imagen
+del `.env` (los rehace y los comprueba, con una copia antes y lo que escribe en la base parado unos segundos):
 
 ```
 sudo bash /srv/inventario/rehace_indices.sh

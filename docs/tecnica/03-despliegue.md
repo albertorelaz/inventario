@@ -280,17 +280,20 @@ sequenceDiagram
   nueva en una sola transacción, comprueba que cada tabla tiene las mismas filas y deja la de antes como estaba.
 - **Si la imagen de la base cambia de libc o de ICU** (como de la de Debian a la de Alpine), los datos sirven tal
   cual, pero no sus índices de textos: glibc y musl no pasan igual a minúsculas algunos caracteres raros (los del
-  español, igual), y cada ICU puede ordenar distinto. `rehace_indices.sh` para lo que escribe en la base, la arranca con
-  la imagen nueva sobre el mismo volumen, rehace sus índices (`REINDEX`) y los comprueba todos con amcheck, con cada
-  fila de su tabla. Si algo no está bien, vuelve a la imagen de antes, con sus índices rehechos, y no sigue.
+  español, igual), y cada ICU puede ordenar distinto. `rehace_indices.sh` hace una copia cifrada, deja parado lo que
+  escribe en la base, la arranca con la imagen nueva sobre el mismo volumen, rehace sus índices (`REINDEX`), los
+  comprueba todos con amcheck, con cada fila de su tabla, y apunta en la base con qué libc e ICU (así sabe si una vuelta
+  se cortó a medias, o cómo estaba una base sin contenedor). Si algo no está bien, vuelve a la imagen de antes, con sus
+  índices rehechos, y no sigue.
 - **La cola de importaciones y la lectura SNMP se paran antes de migrar**: no escriben con el código de antes en la
   base de después. Lo que estuviera en marcha en la cola queda «Interrumpida», sin nada guardado a medias (una revisión
   vuelve sola a la cola); una lectura SNMP a medias se queda con lo que ya había guardado y la siguiente lee todo otra
   vez.
 - **Volver atrás**: los ficheros y las líneas del `.env` de la versión de antes, y la copia de antes de actualizar.
   Si cambió la versión de PostgreSQL, ni eso: la base de antes sigue en su volumen
-  ([Volver atrás](../guia/instalar.md#volver-atrás)). Si cambió la imagen de la base de libc, `actualizar.sh` vuelve a
-  rehacer y comprobar sus índices con la de antes.
+  ([Volver atrás](../guia/instalar.md#volver-atrás)). Si cambió la libc de la imagen de la base, primero vuelve la base
+  sola: las dos líneas `INVENTARIO_BD_IMAGEN` de antes en el `.env` y el `actualizar.sh` de esta versión (el de antes
+  no sabe), que rehace y comprueba sus índices con ella; después, lo demás.
 
 ## Las copias de seguridad
 
