@@ -87,7 +87,7 @@ def _equipo(e):
         ('host_name', e.nombre),
         ('display_name', escapa.texto(e.visible, LARGO_VISIBLE)),
         ('alias', escapa.texto(e.alias, LARGO_ALIAS)),
-        ('address', e.direccion),
+        ('address', escapa.direccion(e.direccion)),
         ('parents', ','.join(e.padres)),
         ('hostgroups', ','.join(e.grupos)),
         ('check_command', 'inv-vivo-tcp' if por_tcp else ''),

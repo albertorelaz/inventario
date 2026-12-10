@@ -148,12 +148,20 @@ def _sin_repetir(bases, usados):
 
 def _host(nombre):
     """El nombre de una máquina de una URL o de un certificado, para comparar (o la IP, escrita como la escribe
-    Python), o '' si no es ni lo uno ni lo otro."""
+    Python), o '' si no es ni lo uno ni lo otro. Una IPv6 con zona («fe80::1%eth0»), tampoco: solo vale en la máquina
+    que la usa, y la zona puede llevar de todo."""
     nombre = nombre_para_comparar(nombre)
     ip = como_ip(nombre)
     if ip is not None:
-        return str(ip)
+        return '' if getattr(ip, 'scope_id', None) else str(ip)
     return nombre if NOMBRE_DE_MAQUINA.fullmatch(nombre) else ''
+
+
+def _sin_nombre(c, donde):
+    """Por qué no se puede comprobar un certificado sin un nombre de máquina ni una IP que valga."""
+    if any(n.startswith('*.') for n in c.nombres()):
+        return f'{c.nombre_comun}: comodín sin {donde}'
+    return f'{c.nombre_comun}: sin un nombre de máquina ni una IP que se puedan comprobar'
 
 
 def _en_url(host):
@@ -486,15 +494,15 @@ class _Lector:
         for c in sorted(self.certificados, key=lambda c: (c.caducidad, c.pk), reverse=True):
             if any(c.cubre(host) for host in self.https):
                 continue
-            nombre_sni = next((n for n in c.nombres() if not n.startswith('*.')
-                               and (como_ip(n) is not None or NOMBRE_DE_MAQUINA.fullmatch(n))), '')
+            # el primero que no es un comodín (_host: sin los que no valen)
+            nombre_sni = next((h for h in map(_host, c.nombres()) if h), '')
             instalado = sorted((pk for pk in self.instalado_en[c.pk] if pk in self.exportada),
                                key=lambda pk: self.nombre_de[pk])
             if instalado:
                 for pk in instalado:
                     self._en_maquina(c, self.exportada[pk], nombre_sni)
             elif nombre_sni:
-                host = str(como_ip(nombre_sni)) if como_ip(nombre_sni) is not None else nombre_sni
+                host = nombre_sni
                 clave = ('certificado', host, host, 443)
                 if clave not in self.por_clave:
                     web = self._web(host, 443)
@@ -504,14 +512,13 @@ class _Lector:
                         web.url_accion = f'https://{_en_url(host)}/'
                     self.por_clave[clave] = self._pendiente(self._de_certificado(('web', host), host, 443, c))
             else:
-                self.fuera['certificados'].append(f'{c.nombre_comun}: comodín sin ningún equipo ni web donde mirarlo')
+                self.fuera['certificados'].append(_sin_nombre(c, 'ningún equipo ni web donde mirarlo'))
 
     def _en_maquina(self, c, m, nombre):
         if not nombre:
             fqdn = self._fqdn(m)
             if not fqdn or not c.cubre(fqdn):
-                self.fuera['certificados'].append(
-                    f'{c.nombre_comun}: comodín sin un nombre que comprobar en {m.nombre}')
+                self.fuera['certificados'].append(_sin_nombre(c, f'un nombre que comprobar en {m.nombre}'))
                 return
             nombre = fqdn
         abiertos = self.tcp_de_ip.get(m.ip_principal_id, set()) | self.desplegados.get(m.pk, set())

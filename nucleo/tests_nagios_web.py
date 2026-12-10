@@ -12,6 +12,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from aplicaciones.models import Aplicacion
 from maquinas.models import CategoriaMaquina, Maquina
 from red.models import DireccionIP
 
@@ -116,6 +117,18 @@ class ExportarANagios(PruebaWeb):
         with zipfile.ZipFile(io.BytesIO(r.content)) as zip_:
             leeme = zip_.read(f'{escribe.CARPETA}/{escribe.LEEME}').decode()
         self.assertIn('No se sabe a qué equipo de red está conectado el servidor de Nagios (srv-nagios)', leeme)
+
+    def test_una_url_que_no_puede_ir(self):
+        """Una URL con una IPv6 con zona que lleva espacios y lo que interpreta la shell: la descarga sale igual, sin
+        ella, y el LEEME.txt dice que no va."""
+        Aplicacion.objects.create(nombre='Con zona', estado='produccion', url="https://[fe80::1%x y&'z]/")
+        r, _ = self.descarga()
+        with zipfile.ZipFile(io.BytesIO(r.content)) as zip_:
+            textos = {n: zip_.read(n).decode() for n in zip_.namelist()}
+        self.assertIn('  - Con zona: no se entiende la URL\n', textos[f'{escribe.CARPETA}/{escribe.LEEME}'])
+        for nombre, texto in textos.items():
+            if nombre.endswith('.cfg'):
+                self.assertNotIn('fe80', texto, nombre)
 
     def test_un_servidor_que_no_vale(self):
         for valor in (self.switch.pk, self.retirado.pk, 'uno'):

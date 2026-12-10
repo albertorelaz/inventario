@@ -7,8 +7,10 @@ Los nombres y los textos de la configuración de Nagios, tal y como los lee Nagi
   tildes, cifras, «.», «_» y «-». Los de los servicios (service_description), también con mayúsculas, espacios, «:» y
   «/».
 - En una orden, los argumentos van separados por «!» y Nagios cambia las macros ($...$) que lleven: dentro de un
-  argumento, «!» va como «\\!» y «$» como «$$». Las comillas, la «\\» y los espacios no van en un argumento: la orden
-  se lanza con la shell.
+  argumento, «!» va como «\\!» y «$» como «$$». La orden se lanza con la shell: un argumento que va entre comillas
+  simples en la orden (las rutas de las URL) no lleva comillas, «\\» ni espacios; uno que va sin ellas (IPs, nombres
+  de máquina, puertos...), solo letras sin tildes, cifras, «.», «_», «:» y «-». Lo mismo, la IP o el nombre de cada
+  equipo (address), que llega a las órdenes como $HOSTADDRESS$.
 - Los textos libres (display_name, alias, notes...) acaban tal cual en las órdenes de los avisos (las macros
   $HOSTALIAS$, $HOSTNOTES$...): van sin los caracteres que la shell o Nagios interpretan (` $ " ' \\ < >).
 """
@@ -16,12 +18,14 @@ import re
 import unicodedata
 from urllib.parse import quote
 
-from .tablas import LARGO_DESCRIPCION, LARGO_NOMBRE
+from .tablas import COMANDOS, LARGO_DESCRIPCION, LARGO_NOMBRE
 
 # los de control, los de formato y los saltos de línea y de párrafo de Unicode: como un espacio
 _CONTROL = frozenset({'Cc', 'Cf', 'Zl', 'Zp'})
 _FUERA_DEL_TEXTO = str.maketrans('', '', '`$"\'\\<>')
 _NO_VA_EN_UN_ARGUMENTO = frozenset('\'"\\`')
+# lo único que va en un argumento sin comillas y en la address de un equipo: nada que la shell interprete
+_SIN_COMILLAS = re.compile(r'[A-Za-z0-9._:-]+')
 _NO_VA_EN_UNA_URL = frozenset('$\'"\\`')
 _PORCENTAJE_SUELTO = re.compile(r'%(?![0-9A-Fa-f]{2})')
 _MACRO = re.compile(r'[A-Z][A-Z0-9_]*')
@@ -92,18 +96,34 @@ def macro(nombre_de_la_macro):
     return Macro(f'${nombre_de_la_macro}$')
 
 
-def argumento(valor):
-    """Un argumento de una orden: «$» como «$$», «!» como «\\!» y «;» como «\\;». ValueError si lleva espacios,
-    saltos, comillas o «\\»."""
+def argumento(valor, entre_comillas=False):
+    """Un argumento de una orden. Sin comillas en la orden, tal cual: ValueError si lleva algo que no sea una letra
+    sin tilde, una cifra, «.», «_», «:» o «-». Entre comillas simples, con «$» como «$$», «!» como «\\!» y «;» como
+    «\\;»: ValueError si lleva espacios, saltos, comillas o «\\»."""
     valor = str(valor)
+    if not entre_comillas:
+        if not _SIN_COMILLAS.fullmatch(valor):
+            raise ValueError(f'Eso no puede ir en un argumento de una orden de Nagios: {valor!r}')
+        return valor
     if not valor or any(_raro(c) or c in _NO_VA_EN_UN_ARGUMENTO for c in valor):
         raise ValueError(f'Eso no puede ir en un argumento de una orden de Nagios: {valor!r}')
     return valor.replace('$', '$$').replace('!', '\\!').replace(';', '\\;')
 
 
 def orden(comando, *args):
-    """La check_command: la orden y sus argumentos («inv-ssh!$HOSTADDRESS$!22»)."""
-    return '!'.join([comando, *(a if isinstance(a, Macro) else argumento(a) for a in args)])
+    """La check_command: la orden y sus argumentos («inv-ssh!$HOSTADDRESS$!22»). Cada uno, entre comillas o no según
+    vaya en la línea de la orden (tablas.COMANDOS)."""
+    linea_de_la_orden = dict(COMANDOS)[comando]
+    return '!'.join([comando, *(a if isinstance(a, Macro) else argumento(a, f"'$ARG{n}$'" in linea_de_la_orden)
+                                for n, a in enumerate(args, 1))])
+
+
+def direccion(valor):
+    """La address de un equipo: una IP o un nombre de máquina. ValueError si lleva algo que no sea una letra sin
+    tilde, una cifra, «.», «_», «:» o «-» (no debería: la arma la exportación)."""
+    if not _SIN_COMILLAS.fullmatch(valor or ''):
+        raise ValueError(f'Esa IP o ese nombre no puede ir en la configuración de Nagios: {valor!r}')
+    return valor
 
 
 def linea(directiva, valor):

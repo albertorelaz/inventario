@@ -352,18 +352,27 @@ class Escapa(SimpleTestCase):
         self.assertEqual(escapa.plano('abcdef ghij', 7), 'abcdef')
 
     def test_argumento(self):
-        self.assertEqual(escapa.argumento('/panel;a!b$c'), '/panel\\;a\\!b$$c')
+        # sin comillas en la orden: solo letras sin tildes, cifras, «.», «_», «:» y «-»
+        for bueno in ('22', '2001:db8::10', 'servidor-ejemplo.lan.example.org', 'SHA-256'):
+            self.assertEqual(escapa.argumento(bueno), bueno)
         self.assertEqual(escapa.argumento(22), '22')
-        self.assertEqual(escapa.argumento('2001:db8::10'), '2001:db8::10')
-        for malo in ("a'b", 'a"b', 'a\\b', 'a`b', 'a b', 'a\nb', 'a\tb', ''):
+        for malo in ('fe80::1%x&y', 'a;b', 'a|b', 'a&b', 'a$b', 'a!b', '$(x)', '/a', 'ñ', "a'b", 'a b', 'a\nb', ''):
             with self.subTest(malo), self.assertRaises(ValueError):
                 escapa.argumento(malo)
+        # entre comillas: con «;», «!» y «$» escapados, y sin comillas, «\\», espacios ni saltos
+        self.assertEqual(escapa.argumento('/panel;a!b$c&d', entre_comillas=True), '/panel\\;a\\!b$$c&d')
+        for malo in ("a'b", 'a"b', 'a\\b', 'a`b', 'a b', 'a\nb', 'a\tb', ''):
+            with self.subTest(malo), self.assertRaises(ValueError):
+                escapa.argumento(malo, entre_comillas=True)
 
     def test_macro_y_orden(self):
         self.assertEqual(escapa.orden('inv-ssh', escapa.macro('HOSTADDRESS'), 22), 'inv-ssh!$HOSTADDRESS$!22')
         self.assertEqual(escapa.orden('inv-snmp-v2c', 161, escapa.macro('USER201')), 'inv-snmp-v2c!161!$USER201$')
-        # un texto que parece una macro no lo es: va escapado
-        self.assertEqual(escapa.orden('inv-tcp', '$HOSTADDRESS$', 22), 'inv-tcp!$$HOSTADDRESS$$!22')
+        # un texto que parece una macro no lo es: entre comillas, va escapado; sin ellas, no vale
+        self.assertEqual(escapa.orden('inv-web', 'web-ejemplo.example.org', 80, '/$HOSTADDRESS$'),
+                         'inv-web!web-ejemplo.example.org!80!/$$HOSTADDRESS$$')
+        with self.assertRaises(ValueError):
+            escapa.orden('inv-tcp', '$HOSTADDRESS$', 22)
         self.assertEqual(escapa.orden('inv-ping'), 'inv-ping')
         for malo in ('hostaddress', 'HOST ADDRESS', '1A', 'A$', ''):
             with self.subTest(malo), self.assertRaises(ValueError):
@@ -389,6 +398,13 @@ class Escapa(SimpleTestCase):
                      'https://web-ejemplo.example.org/ a', 'https://web-ejemplo.example.org/\\', 'https://a\n'):
             with self.subTest(malo), self.assertRaises(ValueError):
                 escapa.url_de_nota(malo)
+
+    def test_direccion(self):
+        for buena in ('192.0.2.10', '2001:db8::10', 'pc-ejemplo-01.example.org'):
+            self.assertEqual(escapa.direccion(buena), buena)
+        for mala in ('fe80::1%x&y', 'a b', 'a;b', '$(x)', '', None):
+            with self.subTest(mala), self.assertRaises(ValueError):
+                escapa.direccion(mala)
 
     def test_linea(self):
         self.assertEqual(escapa.linea('host_name', 'inv-sw-planta-1'), '    host_name' + ' ' * 15 + 'inv-sw-planta-1')
@@ -802,6 +818,24 @@ class LasWebs(ConLaRedDeEjemplo):
         self.assertNotIn('vieja', str(self.x.equipos) + str(self.x.servicios))
         self.assertEqual(self.x.cuantas_webs, 5)
 
+    def test_una_ipv6_con_zona(self):
+        """Una IPv6 con zona («%…») solo vale en la máquina que la usa, y la zona puede llevar lo que la shell
+        interpreta: ni en una URL ni en un certificado (aunque esté instalado en una máquina)."""
+        from aplicaciones.models import Aplicacion
+        from certificados.models import Certificado
+        Aplicacion.objects.create(nombre='Con zona', estado='produccion', url='https://[fe80::1%x&y]/')
+        caduca = date.today() + timedelta(days=100)
+        Certificado.objects.create(nombre_comun='fe80::2%x&y', caducidad=caduca).maquinas.set([self.d['dns-ejemplo']])
+        Certificado.objects.create(nombre_comun='fe80::3%x;y', otros_nombres=['*.zona.example.org'], caducidad=caduca)
+        x = inventario.lee()
+        self.assertIn('Con zona: no se entiende la URL', x.fuera['urls'])
+        self.assertLessEqual({'fe80::2%x&y: sin un nombre de máquina ni una IP que se puedan comprobar',
+                              'fe80::3%x;y: comodín sin ningún equipo ni web donde mirarlo'},
+                             set(x.fuera['certificados']))
+        cfg = '\n'.join(escribe.ficheros(x).values())
+        for no in ('fe80', 'x&y', 'x;y'):
+            self.assertNotIn(no, cfg)
+
     def test_la_misma_url_en_dos_aplicaciones(self):
         from aplicaciones.models import Aplicacion
         Aplicacion.objects.create(nombre='Wiki de pruebas', estado='pruebas',
@@ -1192,6 +1226,23 @@ define host {
     register                0
 }
 ''', self.textos['00-plantillas.cfg'])
+
+    def test_los_argumentos_sin_comillas(self):
+        """Lo que va sin comillas en la línea de una orden (y la address de cada equipo) no lleva nada que la shell
+        interprete: solo letras sin tildes, cifras, «.», «_», «:» y «-», o $HOSTADDRESS$."""
+        o = lee_cfg(self.cfg)
+        comandos = {c['command_name']: c['command_line'] for c in o['command']}
+        for s in o['service']:
+            if s.get('register') == '0':
+                continue
+            comando, *args = re.split(r'(?<!\\)!', s['check_command'])
+            for n, a in enumerate(args, 1):
+                if f"'$ARG{n}$'" not in comandos[comando]:
+                    with self.subTest(orden=s['check_command'], argumento=n):
+                        self.assertRegex(a, r'^([A-Za-z0-9._:-]+|\$HOSTADDRESS\$)$')
+        for h in o['host']:
+            if h.get('register') != '0':
+                self.assertRegex(h['address'], r'^[A-Za-z0-9._:-]+$')
 
     def test_sin_usuario_ni_consulta(self):
         for nombre, texto in self.textos.items():
