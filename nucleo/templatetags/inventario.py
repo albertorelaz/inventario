@@ -132,7 +132,9 @@ def alerta(etiquetas):
 
 @register.filter
 def campo(campo_formulario):
-    """Pinta un campo de formulario con las clases de Tabler (y en rojo si tiene errores)."""
+    """Pinta un campo de formulario con las clases de Tabler (y en rojo si tiene errores). Un desplegable que enseña lo
+    suyo con el texto corto (el «Dentro de» de una ubicación, sin la sede delante) lo dice (data-inv-corto): lo creado
+    al vuelo se añade con ese (nucleo/crear.py con_texto_corto)."""
     widget = campo_formulario.field.widget
     if isinstance(widget, forms.CheckboxInput):
         clase = 'form-check-input'
@@ -142,7 +144,10 @@ def campo(campo_formulario):
         clase = 'form-control'
     if campo_formulario.errors:
         clase += ' is-invalid'
-    return campo_formulario.as_widget(attrs={'class': f'{widget.attrs.get("class", "")} {clase}'.strip()})
+    attrs = {'class': f'{widget.attrs.get("class", "")} {clase}'.strip()}
+    if crear.con_texto_corto(campo_formulario):
+        attrs['data-inv-corto'] = True
+    return campo_formulario.as_widget(attrs=attrs)
 
 
 @register.filter

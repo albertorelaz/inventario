@@ -85,11 +85,24 @@ def no_vale(obj, para):
             else f'Así no se puede elegir en «{campo.label}».')
 
 
+def con_texto_corto(campo):
+    """El desplegable (un BoundField) enseña lo suyo con el texto corto (su str), no con el completo de su tabla
+    (texto_completo: la ubicación con su sede delante), que es el que lleva lo creado: el «Dentro de» de una ubicación,
+    con la sede ya elegida al lado. nucleo/templatetags/inventario.py campo lo marca (data-inv-corto) e inventario.js
+    pone a lo creado el corto."""
+    f = campo.field
+    completo = getattr(getattr(getattr(f, 'queryset', None), 'model', None), 'texto_completo', None)
+    return (completo is not None and isinstance(campo.form, FormularioBase) and isinstance(f, forms.ModelChoiceField)
+            and f.label_from_instance is not completo)
+
+
 def creado(obj, dicho):
     """La respuesta al guardar en la ventana: sin página (204) y, en la cabecera HX-Trigger, el evento inv-creado con su
-    id, su texto (el de los desplegables: el completo, si lo tiene) y lo que diría la página al guardar
-    ([{'nivel': 'success' o 'warning', 'texto': ...}]). json.dumps escapa las tildes: la cabecera va en ASCII."""
+    id, su texto (el de los desplegables: el completo, si lo tiene), el corto (su str, para los que lo enseñan así:
+    con_texto_corto) y lo que diría la página al guardar ([{'nivel': 'success' o 'warning', 'texto': ...}]). json.dumps
+    escapa las tildes: la cabecera va en ASCII."""
     texto = obj.texto_completo() if hasattr(obj, 'texto_completo') else str(obj)
     respuesta = HttpResponse(status=204)
-    respuesta['HX-Trigger'] = json.dumps({'inv-creado': {'id': str(obj.pk), 'texto': texto, 'avisos': dicho}})
+    respuesta['HX-Trigger'] = json.dumps({'inv-creado': {'id': str(obj.pk), 'texto': texto, 'corto': str(obj),
+                                                         'avisos': dicho}})
     return respuesta

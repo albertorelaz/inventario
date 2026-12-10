@@ -30,6 +30,7 @@ from .historial import eventos, modelo_eventos
 from .models import Ajustes
 from .pruebas import PruebaWeb
 from .rutas import PAGINAS
+from .templatetags.inventario import campo
 
 # lo que manda htmx: sin esta cabecera, el alta es la página de siempre
 HX = {'HTTP_HX_REQUEST': 'true'}
@@ -117,7 +118,7 @@ class LaVentana(PruebaWeb):
         u = Ubicacion.objects.get(nombre='Almacén de pruebas')
         self.assertTrue(r['HX-Trigger'].isascii())
         self.assertEqual(json.loads(r['HX-Trigger']), {'inv-creado': {
-            'id': str(u.pk), 'texto': u.texto_completo(),
+            'id': str(u.pk), 'texto': u.texto_completo(), 'corto': str(u),
             'avisos': [{'nivel': 'success', 'texto': f'Se ha guardado «{u}».'}]}})
         # lo que dice va en la respuesta, no en los mensajes de la página siguiente
         self.assertNotContains(self.abre('/'), 'Se ha guardado')
@@ -418,13 +419,27 @@ class LoQueValeEnLaPagina(PruebaWeb):
                         mirados += 1
         self.assertGreater(mirados, 50)
 
+    def test_el_texto_corto_donde_el_desplegable_lo_ensena_asi(self):
+        sede = self.d.sede.pk
+        # «Dentro de» (con la sede al lado) y la ubicación de un periférico con su sede elegida: la ruta sola
+        self.assertIn('data-inv-corto', campo(UbicacionFormulario(initial={'sede': sede})['padre']))
+        self.assertIn('data-inv-corto', campo(PerifericoFormulario(initial={'sede': sede})['ubicacion']))
+        self.assertContains(self.abre(f'{reverse("perifericos:ubicaciones_de_la_sede")}?sede={sede}'),
+                            'data-inv-corto')
+        # sin sede, o la de una máquina: «Sede · ruta», como lo creado
+        self.assertNotIn('data-inv-corto', campo(PerifericoFormulario()['ubicacion']))
+        self.assertNotIn('data-inv-corto', campo(MaquinaFormulario()['ubicacion']))
+        self.assertNotIn('data-inv-corto', campo(MaquinaFormulario()['responsable']))
+
 
 class ElJavaScript(SimpleTestCase):
     def test_sin_html_ni_codigo_que_llega(self):
         with open(finders.find('inventario/inventario.js'), encoding='utf-8') as f:
             js = f.read()
         for texto in ("'[data-inv-crear]'", "'inv-creado'", "'hidden.bs.modal'", 'data-inv-ventana-formulario',
-                      "document.body.classList.contains('modal-open')", "ev.key !== 'Escape'", 'form.inv-formulario'):
+                      "document.body.classList.contains('modal-open')", "ev.key !== 'Escape'", 'form.inv-formulario',
+                      # no se pinta lo que llega para un «+» que ya no es el último; lo nuevo, con el texto corto
+                      'detalle.requestConfig.elt === crear.boton', "'data-inv-corto'"):
             self.assertIn(texto, js)
         # lo que llega del servidor se pone como texto: solo htmx pinta HTML (el del formulario)
         for prohibido in (r'\.innerHTML\b', r'\.outerHTML\b', r'insertAdjacentHTML', r'\beval\(', r'new Function',
