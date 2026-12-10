@@ -673,9 +673,9 @@ class Scripts(SimpleTestCase):
         # el día 1 de cada mes, aunque no haya commits: solo los exámenes de las imágenes publicadas (Disparadores)
         self.assertIn("  schedule:\n    - cron: '17 3 1 * *'", yml)
 
-# docker, chgrp y systemctl (en el PATH) y clave_copias.sh, copia_bd.sh, comprueba_imagen.sh y cambia_postgres.sh
-# (junto a actualizar.sh) de mentira: apuntan desde dónde y con qué se les llama, y hacen lo justo. La llamada que sea
-# FALLA, falla
+# docker, chgrp y systemctl (en el PATH) y clave_copias.sh, copia_bd.sh, comprueba_imagen.sh, cambia_postgres.sh y
+# rehace_indices.sh (junto a actualizar.sh) de mentira: apuntan desde dónde y con qué se les llama, y hacen lo justo.
+# La llamada que sea FALLA, falla
 FALSO = r"""#!/bin/sh
 printf '%s | %s %s\n' "$(pwd)" "$(basename "$0")" "$*" >> "$REGISTRO"
 [ "$(basename "$0") $*" != "$FALLA" ] || exit 1
@@ -720,7 +720,8 @@ class Actualizar(SimpleTestCase):
         (self.carpeta / 'bin').mkdir()
         for falso in (self.carpeta / 'bin' / 'docker', self.carpeta / 'bin' / 'chgrp', self.carpeta / 'bin' / 'chown',
                       self.carpeta / 'bin' / 'systemctl', self.aqui / 'clave_copias.sh', self.aqui / 'copia_bd.sh',
-                      self.aqui / 'comprueba_imagen.sh', self.aqui / 'cambia_postgres.sh'):
+                      self.aqui / 'comprueba_imagen.sh', self.aqui / 'cambia_postgres.sh',
+                      self.aqui / 'rehace_indices.sh'):
             falso.write_text(FALSO)
             falso.chmod(0o755)
         self.env, self.copias, self.registro = self.aqui / '.env', self.carpeta / 'copias', self.carpeta / 'registro'
@@ -836,8 +837,8 @@ class Actualizar(SimpleTestCase):
         self.assertEqual(sorted(con_perfil), ['descubrimiento', 'lecturas', 'redireccion'])
         self.assertEqual(llamadas, [
             'clave_copias.sh', 'docker compose ps --status running db', copia[0], 'chgrp 101 certs certs/inventario.key',
-            'chown 10001 copias', *self.IMAGENES, 'cambia_postgres.sh', 'docker compose stop tareas lecturas',
-            'docker compose up -d --wait db',
+            'chown 10001 copias', *self.IMAGENES, 'cambia_postgres.sh', 'rehace_indices.sh --si-cambia',
+            'docker compose stop tareas lecturas', 'docker compose up -d --wait db',
             'docker compose run --rm --no-deps web python manage.py migrate --noinput',
             'docker compose run --rm --no-deps web python manage.py prepara_grupos',
             'docker compose up -d --remove-orphans', 'docker compose config --services',
@@ -950,6 +951,14 @@ class Actualizar(SimpleTestCase):
         self.assertEqual(llamadas[-1], 'cambia_postgres.sh')
         self.assertEqual(llamadas[-2], 'comprueba_imagen.sh --para-arrancar')
 
+    def test_si_no_puede_rehacer_los_indices_no_sigue(self):
+        """rehace_indices.sh, si con la imagen nueva de la base sus índices no quedan bien, vuelve a la de antes y sale
+        con 1: tampoco sigue."""
+        self.con_clave()
+        r = self.lanza(FALLA='rehace_indices.sh --si-cambia')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.llamadas()[-2:], ['cambia_postgres.sh', 'rehace_indices.sh --si-cambia'])
+
     def test_sin_env_no_hace_nada(self):
         r = self.lanza()
         self.assertEqual(r.returncode, 1)
@@ -961,7 +970,8 @@ class Actualizar(SimpleTestCase):
         """Un actualizar.sh nuevo copiado solo (sin el comprueba_imagen.sh de su versión, por ejemplo): para antes de
         tocar nada y dice qué copiar."""
         self.escribe_env(self.ENV)
-        for falta in ('comprueba_imagen.sh', 'compose.yaml', 'clave_copias.sh', 'copia_bd.sh', 'cambia_postgres.sh'):
+        for falta in ('comprueba_imagen.sh', 'compose.yaml', 'clave_copias.sh', 'copia_bd.sh', 'cambia_postgres.sh',
+                      'rehace_indices.sh'):
             with self.subTest(falta):
                 guardado = (self.aqui / falta).read_bytes()
                 (self.aqui / falta).unlink()
@@ -987,6 +997,7 @@ class Actualizar(SimpleTestCase):
         self.assertEqual(llamadas[desde:hasta], ['comprueba_imagen.sh --ya-esta db', 'comprueba_imagen.sh --ya-esta web',
                                                  'comprueba_imagen.sh --ya-esta proxy',
                                                  'comprueba_imagen.sh --para-arrancar', 'cambia_postgres.sh',
+                                                 'rehace_indices.sh --si-cambia',
                                                  'docker compose stop tareas lecturas'])
         self.assertEqual(r.stdout.count('ya está la imagen de su huella'), 3)
 

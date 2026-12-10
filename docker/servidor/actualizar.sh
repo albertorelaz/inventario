@@ -2,8 +2,9 @@
 # Pone el inventario en las imágenes del .env: la clave de cifrado del .env (si falta), copia cifrada de la base, lo
 # que necesita la copia que hace la web antes de sobrescribir (clave-copias/ y copias/), descarga (o las que ya
 # están, cargadas con docker load), comprobación de su huella (comprueba_imagen.sh: si no es la del .env, no
-# arranca), la base a la versión de PostgreSQL de su imagen si es otra (cambia_postgres.sh), migraciones, arranque y
-# copia diaria. La primera vez pide la contraseña de las copias (clave_copias.sh).
+# arranca), la base a la versión de PostgreSQL de su imagen si es otra (cambia_postgres.sh), sus índices rehechos y
+# comprobados si su imagen cambia de libc o de ICU (rehace_indices.sh: de Debian a Alpine, por ejemplo), migraciones,
+# arranque y copia diaria. La primera vez pide la contraseña de las copias (clave_copias.sh).
 # Trabaja en la carpeta en la que está: en una segunda instalación del mismo servidor, la suya (con su
 # COMPOSE_PROJECT_NAME en el .env: ver env.ejemplo). Va con los demás ficheros de docker/servidor de su misma
 # versión: al actualizar, se copian todos antes (docs/guia/instalar.md, «Actualizar»).
@@ -31,7 +32,7 @@ CARPETA=$(basename "$PWD")
 # lo que usa, de su misma versión: sin comprueba_imagen.sh no se sabría si las imágenes son las de su huella. Antes de
 # tocar nada
 FALTAN=''
-for fichero in compose.yaml comprueba_imagen.sh clave_copias.sh copia_bd.sh cambia_postgres.sh; do
+for fichero in compose.yaml comprueba_imagen.sh clave_copias.sh copia_bd.sh cambia_postgres.sh rehace_indices.sh; do
   [ -f "$fichero" ] || FALTAN="$FALTAN $fichero"
 done
 if [ -n "$FALTAN" ]; then
@@ -181,6 +182,10 @@ echo "== 5. Base de datos al día"
 # nueva, comprobando cada tabla, y la de antes se queda como estaba (para volver atrás). Si no puede, no sigue: todo
 # sigue como estaba, con la base de antes
 bash cambia_postgres.sh
+# si la imagen de la base cambia de libc o de ICU (de la de Debian a la de Alpine, o al volver), los datos sirven pero
+# sus índices no: los rehace con ella y los comprueba con amcheck, con lo que escribe en la base parado. Si no puede,
+# vuelve a la imagen de antes y no sigue
+bash rehace_indices.sh --si-cambia
 # la cola de las importaciones y la lectura SNMP periódica, paradas antes de migrar: no escriben nada con el código de
 # antes y la base de después. Lo que estuviera en marcha en tareas queda «Interrumpida», sin nada guardado (una revisión
 # vuelve sola a la cola al arrancar); una lectura SNMP a medias se queda con lo que ya había guardado de cada equipo y
