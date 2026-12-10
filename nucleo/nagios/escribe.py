@@ -1,0 +1,353 @@
+"""
+Los ficheros de la exportación a Nagios: los .cfg (de 00 a 05), el LEEME.txt y el .zip con todo en la carpeta
+«inventario». Los textos del inventario pasan por escapa al escribirlos; los nombres de los objetos y las órdenes ya
+vienen listos de inventario.py. Los .cfg no llevan fecha y salen siempre en el mismo orden: dos exportaciones se
+comparan con «diff -r».
+"""
+import io
+import zipfile
+
+from red.models import EstadoIP
+
+from . import escapa
+from .tablas import (AVISO_CERTIFICADO, AVISO_CERTIFICADO_AUTO, COMANDOS, CONTACTOS, LARGO_ALIAS, LARGO_NOTAS,
+                     LARGO_VISIBLE, MAX_LINEAS, ORDENES_CON_TLS, PLANTILLA_PUESTO, PLANTILLAS, PREFIJO, PUERTOS_TCP,
+                     PUERTOS_UDP)
+
+CARPETA = 'inventario'
+LEEME = 'LEEME.txt'
+# los .cfg, en su orden, y qué lleva cada uno (la cabecera del fichero y el LEEME.txt)
+FICHEROS = (
+    ('00-plantillas.cfg', 'las plantillas, el periodo y el grupo de contactos'),
+    ('01-comandos.cfg', 'las órdenes de comprobación'),
+    ('02-grupos-de-equipos.cfg', 'los grupos de equipos (hostgroups)'),
+    ('03-equipos.cfg', 'los equipos (hosts): las máquinas y las webs'),
+    ('04-servicios.cfg', 'lo que se comprueba de cada equipo y de cada web'),
+    ('05-grupos-de-servicios.cfg', 'los grupos de servicios (servicegroups)'),
+)
+
+# «Lo que no va» del LEEME.txt, en su orden: (de dónde, clave, título, aclaración). Las de Exportacion.fuera, con su
+# lista; las de Exportacion.cuentas, solo el número
+FUERA = (
+    ('fuera', 'averiadas', 'Máquinas averiadas', ''),
+    ('fuera', 'excluidas', 'Máquinas marcadas como «Excluir del descubrimiento»', ''),
+    ('fuera', 'sin_principal', 'Máquinas con IPs pero sin IP principal', 'ponle una en su ficha'),
+    ('cuentas', 'sin_ip', 'Máquinas sin ninguna IP', ''),
+    ('fuera', 'urls', 'URL que no se vigilan', ''),
+    ('fuera', 'certificados', 'Certificados que no se pueden comprobar', ''),
+    ('fuera', 'perfiles', 'Perfiles SNMP que no se pueden usar', ''),
+    ('cuentas', 'udp', 'Puertos UDP que no se vigilan', 'solo DNS y NTP'),
+    ('cuentas', 'certificados_otros', 'Certificados de cliente, de firma y otros', 'no los sirve ningún equipo'),
+)
+# «Revisa»: (clave de Exportacion.revisa, título, aclaración)
+REVISA = (
+    ('apagadas', 'Máquinas que el escáner da por apagadas', 'saldrán caídas hasta que respondan'),
+    ('dhcp_sin_nombre', 'Con IP dinámica y sin nombre', 'se usa la IP, que puede cambiar'),
+    ('ip_repetida', 'La misma IP en más de un equipo', 'en VRF distintas'),
+    ('ip_principal_rara', f'IP principal «{EstadoIP.CANDIDATA.label}» o «{EstadoIP.CONFLICTO.label}»', ''),
+    ('tcp_sin_puerto', 'Solo responden a puertos TCP, pero no se sabe a cuál', 'van con ping'),
+    ('snmp_falla', 'La última lectura SNMP del inventario falló', ''),
+    ('ciclos', 'Padres quitados para no hacer un ciclo', ''),
+)
+
+
+def define(tipo, directivas):
+    """Un objeto de Nagios: «define tipo {», una línea por directiva ((directiva, valor); sin las que no tienen valor)
+    y «}»."""
+    lineas = [escapa.linea(directiva, valor) for directiva, valor in directivas if valor not in (None, '')]
+    return '\n'.join([f'define {tipo} {{', *lineas, '}'])
+
+
+def _fichero(que, partes):
+    """Un .cfg: la cabecera y, detrás, cada parte (comentarios u objetos) separada por una línea en blanco."""
+    cabecera = f'# Generado por el inventario: {que}.\n# No lo cambies a mano: cada exportación lo sustituye entero.'
+    return '\n\n'.join([cabecera, *partes]) + '\n'
+
+
+def _comandos(exportacion):
+    if exportacion.macros:
+        claves = ['# Las claves de SNMP no van aquí: son estas macros de resource.cfg (ver LEEME.txt).']
+        claves += [f'#   $USER{m.numero}$: {escapa.texto(m.que, LARGO_ALIAS)}' for m in exportacion.macros]
+    else:
+        claves = ['# No hace falta ninguna clave: ningún equipo tiene un perfil SNMP.']
+    return ['\n'.join(claves), *(define('command', [('command_name', nombre), ('command_line', linea)])
+                                 for nombre, linea in COMANDOS)]
+
+
+def _grupo_de_equipos(g):
+    return define('hostgroup', [('hostgroup_name', g.nombre), ('alias', escapa.texto(g.alias, LARGO_ALIAS)),
+                                ('hostgroup_members', ','.join(g.miembros_grupos))])
+
+
+def _equipo(e):
+    # la comprobación de una máquina que solo responde a puertos TCP (las webs ya la llevan en su plantilla)
+    por_tcp = e.maquina is not None and e.vivo_tcp is not None
+    return define('host', [
+        ('use', e.plantilla),
+        ('host_name', e.nombre),
+        ('display_name', escapa.texto(e.visible, LARGO_VISIBLE)),
+        ('alias', escapa.texto(e.alias, LARGO_ALIAS)),
+        ('address', e.direccion),
+        ('parents', ','.join(e.padres)),
+        ('hostgroups', ','.join(e.grupos)),
+        ('check_command', 'inv-vivo-tcp' if por_tcp else ''),
+        # los puestos ya los tienen apagados en su plantilla
+        ('notifications_enabled', '0' if not e.avisa and e.plantilla != PLANTILLA_PUESTO else ''),
+        ('notes', escapa.texto(e.notas, LARGO_NOTAS)),
+        ('notes_url', escapa.url_de_nota(e.url_notas)),
+        ('action_url', escapa.url_de_nota(e.url_accion)),
+        ('_PUERTO', '' if e.vivo_tcp is None else str(e.vivo_tcp)),
+    ])
+
+
+def _servicio(s):
+    return define('service', [
+        ('use', s.plantilla),
+        ('host_name', s.equipo),
+        ('service_description', s.descripcion),
+        ('check_command', s.orden),
+        ('servicegroups', ','.join(s.grupos)),
+        ('notifications_enabled', '' if s.avisa else '0'),
+        ('notes_url', escapa.url_de_nota(s.url_notas)),
+    ])
+
+
+def _grupo_de_servicios(g):
+    return define('servicegroup', [('servicegroup_name', g.nombre), ('alias', escapa.texto(g.alias, LARGO_ALIAS))])
+
+
+def ficheros(exportacion):
+    """{nombre del .cfg: su texto}, en el orden de FICHEROS."""
+    x = exportacion
+    partes = (
+        [define(tipo, directivas) for tipo, directivas in PLANTILLAS],
+        _comandos(x),
+        [_grupo_de_equipos(g) for g in sorted(x.grupos_de_equipos, key=lambda g: g.nombre)],
+        [_equipo(e) for e in sorted(x.equipos, key=lambda e: e.nombre)],
+        [_servicio(s) for s in sorted(x.servicios, key=lambda s: (s.equipo, s.descripcion))],
+        [_grupo_de_servicios(g) for g in sorted(x.grupos_de_servicios, key=lambda g: g.nombre)],
+    )
+    return {nombre: _fichero(que, objetos) for (nombre, que), objetos in zip(FICHEROS, partes, strict=True)}
+
+
+# ---------------------------------------------------------------------- el LEEME.txt
+def _cuantos(n, uno, varios):
+    return f'{n} {uno if n == 1 else varios}'
+
+
+def _titulo(texto, raya='-'):
+    return [texto, raya * len(texto)]
+
+
+def _lista(titulo, aclaracion, lineas):
+    """«Título (N): aclaración.» (o «Título (N):», sin aclaración) y una línea «  - …» por cada una, hasta MAX_LINEAS
+    y «… y N más»."""
+    n = len(lineas)
+    salida = [f'{titulo} ({n}): {aclaracion}.' if aclaracion else f'{titulo} ({n}):',
+              *(f'  - {escapa.plano(linea)}' for linea in lineas[:MAX_LINEAS])]
+    if n > MAX_LINEAS:
+        salida.append(f'  … y {n - MAX_LINEAS} más')
+    return '\n'.join(salida)
+
+
+def _plugin(comando):
+    """El plugin de una orden (check_ssh...), con «con TLS» si lo lleva."""
+    plugin = dict(COMANDOS)[comando].split()[0].rpartition('/')[2]
+    return f'{plugin} con TLS' if comando in ORDENES_CON_TLS else plugin
+
+
+def _que_lleva(x):
+    de = {tipo: sum(1 for s in x.servicios if s.tipo == tipo) for tipo in ('puerto', 'url', 'certificado', 'snmp')}
+    return [
+        *_titulo('Qué lleva'),
+        f'- {_cuantos(len(x.equipos), "equipo", "equipos")}: {_cuantos(x.cuantas_maquinas, "máquina", "máquinas")} y '
+        f'{_cuantos(x.cuantas_webs, "web", "webs")}.',
+        f'- {_cuantos(len(x.servicios), "servicio", "servicios")}: {_cuantos(de["puerto"], "puerto", "puertos")}, '
+        f'{de["url"]} URL, {_cuantos(de["certificado"], "certificado", "certificados")} y {de["snmp"]} SNMP.',
+        f'- {_cuantos(len(x.grupos_de_equipos), "grupo", "grupos")} de equipos y '
+        f'{_cuantos(len(x.grupos_de_servicios), "grupo", "grupos")} de servicios.',
+    ]
+
+
+def _instalarlo(zip_):
+    return [
+        *_titulo('Instalarlo'),
+        '1. Los plugins y las herramientas de SNMP:',
+        '     sudo apt install monitoring-plugins-basic monitoring-plugins-standard snmp',
+        f'2. Descomprímelo en /etc/nagios4/ (crea la carpeta /etc/nagios4/{CARPETA}):',
+        f'     sudo unzip {zip_} -d /etc/nagios4/',
+        '3. Añade esta línea a /etc/nagios4/nagios.cfg:',
+        f'     cfg_dir=/etc/nagios4/{CARPETA}',
+        '4. Pon las claves en /etc/nagios4/resource.cfg (ver «Las claves», más abajo).',
+        f'5. A cada contacto que tenga que recibir los avisos, ponle el grupo {CONTACTOS} (detrás de una coma si ya',
+        '   tiene grupos):',
+        f'     contactgroups           {CONTACTOS}',
+        '6. Compruébalo: tiene que acabar con «Total Warnings: 0» y «Total Errors: 0».',
+        '     sudo nagios4 -v /etc/nagios4/nagios.cfg',
+        '7. Recarga Nagios:',
+        '     sudo systemctl reload nagios4',
+        '',
+        'En otras instalaciones, nagios en vez de nagios4 y /usr/local/nagios/etc en vez de /etc/nagios4.',
+        '',
+        'Con Naemon: descomprímelo en /etc/naemon/conf.d/ (Naemon lee entera esa carpeta), pon las claves en',
+        '/etc/naemon/resource.cfg, compruébalo con «sudo naemon -v /etc/naemon/naemon.cfg» y recárgalo con',
+        '«sudo systemctl reload naemon».',
+    ]
+
+
+def _claves(x):
+    if not x.macros:
+        return [*_titulo('Las claves (resource.cfg)'),
+                'No hay ningún equipo con un perfil SNMP: no hace falta ninguna clave.']
+    return [
+        *_titulo('Las claves (resource.cfg)'),
+        'Las claves de SNMP (y los usuarios de SNMP v3) no van en estos ficheros: las órdenes usan estas macros de',
+        'resource.cfg, que pones tú.',
+        '',
+        *(f'  $USER{m.numero}$  {escapa.plano(m.que)}' for m in x.macros),
+        '',
+        f'- Una línea por macro, así: $USER{x.macros[0].numero}$=…',
+        '- Lo que va en cada una es lo que se puso en ese perfil de acceso del inventario (el inventario nunca lo',
+        '  enseña). Sin comillas simples y sin saltos de línea.',
+        '- Que solo lo lea Nagios:',
+        '    sudo chown root:nagios /etc/nagios4/resource.cfg && sudo chmod 640 /etc/nagios4/resource.cfg',
+        '- La $USER1$ (la carpeta de los plugins) ya está en el resource.cfg de serie.',
+        '- Los números siguen el orden de los perfiles SNMP del inventario: si se crea o se borra uno, pueden',
+        '  cambiar. Compara esta lista en cada actualización.',
+        '- AES-192 y AES-256 van con la variante «-C» de net-snmp, la misma con la que lee el inventario: si el',
+        '  inventario lo lee, Nagios también.',
+    ]
+
+
+def _como_se_vigila():
+    aviso, critico = AVISO_CERTIFICADO
+    aviso_auto, critico_auto = AVISO_CERTIFICADO_AUTO
+    lineas = [
+        *_titulo('Cómo se vigila cada cosa'),
+        '- Los equipos: un ping cada 5 minutos; caído tras 3 fallos seguidos. Las máquinas que solo responden a',
+        '  puertos TCP, con uno de sus puertos abiertos.',
+        '- Los PCs, portátiles, tablets, móviles y teléfonos IP: cada 15 minutos y sin avisos.',
+        '- Las webs: bien con 2xx y 3xx, aviso con 4xx y crítico con 5xx o si no contesta. De cada URL solo se usa lo',
+        '  que va antes de «?», nunca el usuario y la contraseña. Las de aplicaciones que no están en producción, sin',
+        '  avisos.',
+        f'- Los certificados: aviso a {aviso} días de caducar y crítico a {critico} ({aviso_auto} y {critico_auto} si '
+        'se renuevan solos), cada 12 horas.',
+        '- Los puertos, cada uno con su plugin:',
+    ]
+    con_tls = []
+    for puerto, (etiqueta, comando) in sorted(PUERTOS_TCP.items()):
+        if comando == 'inv-tcp-tls':
+            con_tls.append(str(puerto))
+        elif comando != 'inv-tcp':
+            nota = ' (si se sabe el nombre del equipo; si no, check_tcp)' if puerto == 53 else ''
+            lineas.append(f'    {puerto} {etiqueta}: {_plugin(comando)}{nota}')
+    lineas += [f'    {puerto}/udp {etiqueta}: {_plugin(comando)}'
+               for puerto, (etiqueta, comando) in sorted(PUERTOS_UDP.items())]
+    lineas += [
+        f'    {", ".join(con_tls[:-1])} y {con_tls[-1]}: check_tcp con TLS',
+        '    Los demás: check_tcp (que acepte conexiones)',
+        '- SNMP: que responda, y aviso si el equipo se ha reiniciado en la última hora. El contador de tiempo',
+        '  encendido vuelve a cero cada 497 días: ese día también avisa durante una hora.',
+        f'- Los avisos van al grupo de contactos {CONTACTOS}.',
+    ]
+    return lineas
+
+
+def _padres(x):
+    servidor = escapa.plano(x.servidor)
+    if x.padres_de_red == 'con-servidor':
+        texto = ['Salen de los enlaces entre equipos y de dónde ve cada MAC un switch, desde el servidor de Nagios',
+                 f'({servidor}): los equipos de red que tiene al lado van sin padres y cada uno de los demás cuelga',
+                 'del que lo conecta con él (de los dos, si hay dos caminos). Las máquinas virtuales cuelgan de su',
+                 'anfitrión.']
+    elif x.padres_de_red == 'no-conectado':
+        texto = [f'No se sabe a qué equipo de red está conectado el servidor de Nagios ({servidor}): los equipos de',
+                 'red van sin padres. Pon en el inventario el enlace con su switch.']
+    else:
+        texto = ['No se eligió el servidor de Nagios al exportar: los switches, routers y cortafuegos van sin',
+                 'padres; los demás equipos cuelgan del equipo de red con el que tienen un enlace o del switch que ve',
+                 'su MAC, y las máquinas virtuales, de su anfitrión. Para que los equipos de red también los tengan,',
+                 'vuelve a exportar eligiéndolo.']
+    sin_camino = x.cuentas.get('red_sin_camino')
+    if sin_camino:
+        texto += ['', f'{_cuantos(sin_camino, "equipo", "equipos")} de red sin un camino conocido hasta el servidor '
+                      f'de Nagios: {"va" if sin_camino == 1 else "van"} sin padres.']
+    return [*_titulo('Padres'), *texto]
+
+
+def _lo_que_no_va(x):
+    bloques = []
+    for de, clave, titulo, aclaracion in FUERA:
+        if de == 'cuentas' and x.cuentas.get(clave):
+            que = f'{titulo} ({aclaracion})' if aclaracion else titulo
+            bloques.append(f'{que}: {x.cuentas[clave]}.')
+        elif de == 'fuera' and x.fuera.get(clave):
+            bloques.append(_lista(titulo, aclaracion, x.fuera[clave]))
+    return bloques
+
+
+def nombre_del_zip(cuando):
+    return f'nagios_{cuando:%Y%m%d}.zip'
+
+
+def leeme(exportacion, cuando):
+    """El LEEME.txt: qué lleva, cómo instalarlo y actualizarlo, las claves que hay que poner, cómo se vigila cada cosa,
+    los padres, lo que no va y lo que conviene revisar. Los apartados sin nada que decir no salen. Sin claves, sin
+    errores de SNMP y sin URL con usuario o consulta."""
+    x = exportacion
+    zip_ = nombre_del_zip(cuando)
+    desde = f' desde {escapa.plano(x.raiz)}' if x.raiz else ''
+    apartados = [
+        [*_titulo('Configuración de Nagios del inventario', '='),
+         f'Exportada el {cuando:%d/%m/%Y} a las {cuando:%H:%M}{desde}.',
+         f'Para Nagios Core 4 (vale también para Naemon). Todo lo que define empieza por «{PREFIJO}», para no chocar',
+         'con lo que ya tengas en el servidor.'],
+        _que_lleva(x),
+        [*_titulo('Ficheros'), *(f'- {nombre}: {que}.' for nombre, que in FICHEROS)],
+        _instalarlo(zip_),
+        _claves(x),
+        _como_se_vigila(),
+        _padres(x),
+    ]
+    fuera = _lo_que_no_va(x)
+    if fuera:
+        apartados.append([*_titulo('Lo que no va'), '\n\n'.join(fuera)])
+    revisa = [_lista(titulo, aclaracion, x.revisa[clave]) for clave, titulo, aclaracion in REVISA
+              if x.revisa.get(clave)]
+    if revisa:
+        apartados.append([*_titulo('Revisa'), '\n\n'.join(revisa)])
+    apartados += [
+        [*_titulo('Actualizarlo'),
+         'Cada exportación sustituye la carpeta entera: no cambies estos ficheros a mano (lo tuyo, en tus propios',
+         'ficheros).',
+         '1. Descomprime el .zip nuevo aparte:',
+         f'     unzip {zip_} -d /tmp/nagios-nuevo',
+         '2. Mira qué cambia:',
+         f'     diff -r /etc/nagios4/{CARPETA} /tmp/nagios-nuevo/{CARPETA}',
+         '3. Si han cambiado «Las claves», cambia también resource.cfg.',
+         '4. Pon la carpeta nueva en lugar de la otra y compruébalo:',
+         f'     sudo rm -r /etc/nagios4/{CARPETA} && sudo mv /tmp/nagios-nuevo/{CARPETA} /etc/nagios4/',
+         '     sudo nagios4 -v /etc/nagios4/nagios.cfg',
+         '5. Recarga Nagios:',
+         '     sudo systemctl reload nagios4'],
+        [*_titulo('check_http y check_curl'),
+         '- Las órdenes usan check_http, que está en todas las instalaciones de los monitoring-plugins.',
+         '- check_curl es el que lo sustituye y admite las mismas opciones. Para usarlo (y otra vez tras cada',
+         '  actualización):',
+         f"    sudo sed -i 's|/check_http |/check_curl |' /etc/nagios4/{CARPETA}/01-comandos.cfg",
+         '- check_icmp hace lo mismo que check_ping, más rápido; su opción es -n en vez de -p.'],
+    ]
+    return '\n\n\n'.join('\n'.join(a) for a in apartados) + '\n'
+
+
+def comprimido(exportacion, cuando):
+    """El .zip: la carpeta «inventario» con el LEEME.txt y los .cfg, con la fecha y la hora de cuando."""
+    salida = io.BytesIO()
+    textos = [(LEEME, leeme(exportacion, cuando)), *ficheros(exportacion).items()]
+    with zipfile.ZipFile(salida, 'w', zipfile.ZIP_DEFLATED) as z:
+        for nombre, texto in textos:
+            info = zipfile.ZipInfo(f'{CARPETA}/{nombre}', date_time=cuando.timetuple()[:6])
+            info.external_attr = 0o644 << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, texto.encode('utf-8'))
+    return salida.getvalue()

@@ -1,25 +1,30 @@
 """
 Pruebas de la exportación a Nagios (nucleo/nagios): el escapado de los nombres y los textos; las tablas fijas; qué se
-exporta de cada cosa (equipos, grupos, puertos, webs, certificados y SNMP) con una red de ejemplo; y los padres. La
-comprobación con el propio Nagios (nagios -v) está en tests_nagios_validar.py y la página, en tests_nagios_web.py.
+exporta de cada cosa (equipos, grupos, puertos, webs, certificados y SNMP) con una red de ejemplo; los padres; y los
+ficheros que salen, que lee_cfg() lee como Nagios, pero más estricto. La comprobación con el propio Nagios (nagios -v)
+está en tests_nagios_validar.py y la página, en tests_nagios_web.py.
 
-crea_red_de_ejemplo() la usan también esas pruebas. Todo es inventado: IPs de documentación (192.0.2.0/24,
-198.51.100.0/24, 203.0.113.0/24 y 2001:db8::/32), MACs 00:00:5e:00:53:xx y dominios example.org y example.com. Las
-claves de SNMP son textos de prueba.
+crea_red_de_ejemplo(), lee_cfg() y descomprime() las usan también esas pruebas. Todo es inventado: IPs de
+documentación (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 y 2001:db8::/32), MACs 00:00:5e:00:53:xx y dominios
+example.org y example.com. Las claves de SNMP son textos de prueba.
 """
+import io
 import ipaddress
 import re
-from datetime import date, timedelta
+import zipfile
+from collections import defaultdict
+from datetime import date, datetime, timedelta
 from unittest import mock
 
 from django.apps import apps
+from django.core.management import call_command
 from django.db import connection
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from nucleo.nagios import PERMISOS, escapa, inventario, padres, tablas
+from nucleo.nagios import PERMISOS, escapa, escribe, inventario, padres, tablas
 
 CLAVE = 'clave-del-servidor-para-las-pruebas-1'
 COMUNIDAD = 'comunidad-de-prueba-1'
@@ -27,6 +32,9 @@ USUARIO_V3 = 'usuario-de-prueba-1'
 DE_AUTENTICACION = 'secreta-autenticacion-1'
 DE_CIFRADO = 'secreta-cifrado-1'
 
+
+# la fecha de las exportaciones de las pruebas (en un .zip, los segundos van de dos en dos)
+CUANDO = timezone.make_aware(datetime(2026, 12, 10, 9, 30, 14))
 
 # un nombre con todo lo que no puede ir tal cual en la configuración de Nagios
 RARO = 'servidor-ejemplo ñ; {raro} # $(x) `y` "z" \\ <w>'
@@ -192,6 +200,107 @@ def crea_red_de_ejemplo():
         d[nombre].save()
     LecturaSNMP.objects.create(maquina=d['sw-cpd-3'], perfil=v2c, ultima=ahora, error='Sin respuesta de prueba')
     return d
+
+
+# lo que Nagios no admite en los nombres de los objetos (illegal_object_name_chars de su nagios.cfg de serie); en los
+# nombres, tampoco espacios
+NO_EN_UN_NOMBRE = "`~!$%^&*|'\"<>?,()="
+DIRECTIVA = re.compile(r'    (\S+)\s+(.+)')
+# el nombre de cada tipo de objeto y las directivas que nombran a otro objeto (de qué tipo)
+NOMBRE_DE = {'host': 'host_name', 'hostgroup': 'hostgroup_name', 'servicegroup': 'servicegroup_name',
+             'command': 'command_name', 'timeperiod': 'timeperiod_name', 'contactgroup': 'contactgroup_name'}
+REFERENCIAS = {'parents': 'host', 'hostgroups': 'hostgroup', 'hostgroup_members': 'hostgroup',
+               'servicegroups': 'servicegroup', 'contact_groups': 'contactgroup', 'check_period': 'timeperiod',
+               'notification_period': 'timeperiod'}
+
+
+def lee_cfg(textos):
+    """Lee los .cfg de la exportación ({nombre: texto}) como Nagios, pero más estricto: falla (AssertionError, con el
+    fichero y la línea) con una línea de un define que no es «    directiva valor», un «;» sin escapar (Nagios lo
+    toma por un comentario), un valor que acaba en «\\» (se junta con la línea siguiente), un nombre sin «inv-» o con
+    lo que Nagios no admite, una descripción de servicio con eso mismo, un equipo o un servicio repetido, un objeto
+    que no está (en use, host_name, parents, los grupos, check_command, contact_groups y los periodos), una orden con
+    más o menos argumentos de los que usa y un ciclo en los padres. Los objetos, {tipo: [{directiva: valor}]}."""
+    objetos = defaultdict(list)
+    for fichero, texto in textos.items():
+        tipo, objeto = None, None
+        for n, linea in enumerate(texto.split('\n'), 1):
+            donde = f'{fichero}, línea {n}: {linea}'
+            if objeto is None:
+                if linea and not linea.startswith('#'):
+                    m = re.fullmatch(r'define (\w+) \{', linea)
+                    assert m, donde
+                    tipo, objeto = m.group(1), {}
+            elif linea == '}':
+                objetos[tipo].append(objeto)
+                objeto = None
+            else:
+                m = DIRECTIVA.fullmatch(linea)
+                assert m, donde
+                directiva, valor = m.groups()
+                assert not re.search(r'(?<!\\);', valor), donde
+                assert not valor.endswith('\\'), donde
+                assert directiva not in objeto, donde
+                objeto[directiva] = valor
+        assert objeto is None, f'{fichero}: un define sin cerrar'
+
+    nombres, plantillas = defaultdict(set), defaultdict(set)
+    for tipo, lista in objetos.items():
+        for o in lista:
+            if o.get('register') == '0':
+                nombre = o['name']
+                assert nombre not in plantillas[tipo], f'{tipo} repetido: {nombre}'
+                plantillas[tipo].add(nombre)
+            elif tipo == 'service':
+                nombre = o['service_description']
+                assert not set(nombre) & set(NO_EN_UN_NOMBRE + ';\\'), nombre
+                assert (o['host_name'], nombre) not in nombres[tipo], f'servicio repetido: {o["host_name"]}, {nombre}'
+                nombres[tipo].add((o['host_name'], nombre))
+                continue
+            else:
+                nombre = o[NOMBRE_DE[tipo]]
+                assert nombre not in nombres[tipo], f'{tipo} repetido: {nombre}'
+                nombres[tipo].add(nombre)
+            assert nombre.startswith(tablas.PREFIJO), nombre
+            assert not set(nombre) & set(NO_EN_UN_NOMBRE) and not re.search(r'\s', nombre), nombre
+
+    comandos = {o['command_name']: o['command_line'] for o in objetos['command']}
+    for tipo, lista in objetos.items():
+        for o in lista:
+            donde = f'{tipo} {o.get("name") or o.get(NOMBRE_DE.get(tipo, "host_name"))}'
+            assert 'use' not in o or o['use'] in plantillas[tipo], f'{donde}: use {o["use"]}'
+            referencias = {**REFERENCIAS, **({'host_name': 'host'} if tipo == 'service' else {})}
+            for directiva, de in referencias.items():
+                for nombre in o[directiva].split(',') if directiva in o else ():
+                    assert nombre in nombres[de], f'{donde}: {directiva} {nombre}'
+            if 'check_command' in o:
+                partes = re.split(r'(?<!\\)!', o['check_command'])
+                assert partes[0] in comandos, f'{donde}: {o["check_command"]}'
+                usa = max(map(int, re.findall(r'\$ARG(\d+)\$', comandos[partes[0]])), default=0)
+                assert len(partes) - 1 == usa, f'{donde}: {o["check_command"]}'
+
+    # sin ciclos en los padres: se van quitando los equipos cuyos padres ya están quitados; si quedan, hay un ciclo
+    quedan = {o['host_name']: set(o['parents'].split(',')) if 'parents' in o else set()
+              for o in objetos['host'] if o.get('register') != '0'}
+    while True:
+        sueltos = [h for h, ps in quedan.items() if not ps & set(quedan)]
+        if not sueltos:
+            break
+        for h in sueltos:
+            del quedan[h]
+    assert not quedan, f'padres en un ciclo: {sorted(quedan)}'
+    return objetos
+
+
+def descomprime(datos):
+    """{nombre del fichero: texto} de un .zip de la exportación (todos van en la carpeta «inventario»)."""
+    with zipfile.ZipFile(io.BytesIO(datos)) as z:
+        return {i.filename.removeprefix(f'{escribe.CARPETA}/'): z.read(i).decode('utf-8') for i in z.infolist()}
+
+
+def de_tipo(objetos, tipo, nombre):
+    """El objeto de ese tipo con ese nombre, de lo que devuelve lee_cfg()."""
+    return next(o for o in objetos[tipo] if o.get(NOMBRE_DE[tipo]) == nombre)
 
 
 def equipo(exportacion, nombre):
@@ -456,6 +565,13 @@ class QueSeExporta(ConLaRedDeEjemplo):
         # sin ninguna IP: solo se cuentan (sw-sin-ip y sin-ip-ejemplo); las retiradas, ni eso
         self.assertEqual(self.x.cuentas['sin_ip'], 2)
         self.assertNotIn('retirada-ejemplo', str(self.x))
+
+    def test_una_lista_larga_se_corta(self):
+        from maquinas.models import Maquina
+        Maquina.objects.bulk_create(Maquina(nombre=f'averiada-{i:03}', estado='averiada') for i in range(204))
+        leeme = escribe.leeme(inventario.lee(), CUANDO)
+        lista = leeme.split('Máquinas averiadas (205):\n')[1].split('\n\n')[0].splitlines()
+        self.assertEqual((len(lista), lista[0], lista[-1]), (201, '  - averiada-000', '  … y 5 más'))
 
     def test_una_apagada_va_y_se_revisa(self):
         from maquinas.models import Maquina
@@ -833,12 +949,27 @@ class SNMP(ConLaRedDeEjemplo):
         with mock.patch.object(PerfilAcceso, 'lee', side_effect=AssertionError), \
                 CaptureQueriesContext(connection) as consultas:
             x = inventario.lee(servidor=self.d['srv-nagios'])
+            datos = escribe.comprimido(x, CUANDO)
         sql = '\n'.join(c['sql'] for c in consultas.captured_queries)
         for columna in ('comunidad', 'clave_autenticacion', 'clave_cifrado', 'clave_api', 'usuario'):
             self.assertNotRegex(sql, rf'"descubrimiento_perfilacceso"\."{columna}"')
-        texto = str(x)
-        for secreto in (COMUNIDAD, USUARIO_V3, DE_AUTENTICACION, DE_CIFRADO):
-            self.assertNotIn(secreto, texto)
+        # ni las claves ni como están guardadas (cifradas)
+        cifradas = [c for fila in PerfilAcceso.objects.values_list('comunidad', 'clave_autenticacion', 'clave_cifrado')
+                    for c in fila if c]
+        self.assertEqual(len(cifradas), 5)
+        todo = str(x) + '\n'.join(descomprime(datos).values())
+        for secreto in (COMUNIDAD, USUARIO_V3, DE_AUTENTICACION, DE_CIFRADO, *cifradas):
+            self.assertNotIn(secreto, todo)
+
+    def test_las_macros_en_el_leeme_y_en_las_ordenes(self):
+        textos = escribe.ficheros(self.x)
+        leeme = escribe.leeme(self.x, CUANDO)
+        for n, que in ((201, 'la comunidad del perfil «Perfil de ejemplo v2c» (SNMP v2c)'),
+                       (206, 'la clave de cifrado del perfil «Perfil de ejemplo v3» (SNMP v3, AES-256-C)')):
+            self.assertIn(f'\n#   $USER{n}$: {que}\n', textos['01-comandos.cfg'])
+            self.assertIn(f'\n  $USER{n}$  {que}\n', leeme)
+        self.assertIn('Perfiles SNMP que no se pueden usar (1):\n'
+                      '  - Perfil de ejemplo 3DES: cifrado 3DES, que check_snmp no admite\n', leeme)
 
 
 def red(nodos, transito=(), wifi=(), anfitrion=None, enlaces=(), visto_en=None):
@@ -947,3 +1078,210 @@ class LosPadresConLaBase(ConLaRedDeEjemplo):
         maquinas = {e.nombre for e in self.x.equipos if e.maquina is not None}
         for e in self.x.equipos:
             self.assertLessEqual(set(e.padres), maquinas, e.nombre)
+
+
+class LaSalida(ConLaRedDeEjemplo):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.datos = escribe.comprimido(cls.x, CUANDO)
+        cls.textos = descomprime(cls.datos)
+        cls.cfg = {n: t for n, t in cls.textos.items() if n.endswith('.cfg')}
+
+    def test_el_zip(self):
+        with zipfile.ZipFile(io.BytesIO(self.datos)) as z:
+            ficheros = z.infolist()
+        self.assertEqual([f.filename for f in ficheros],
+                         ['inventario/LEEME.txt', 'inventario/00-plantillas.cfg', 'inventario/01-comandos.cfg',
+                          'inventario/02-grupos-de-equipos.cfg', 'inventario/03-equipos.cfg',
+                          'inventario/04-servicios.cfg', 'inventario/05-grupos-de-servicios.cfg'])
+        for f in ficheros:
+            self.assertEqual((f.date_time, f.external_attr >> 16, f.compress_type),
+                             ((2026, 12, 10, 9, 30, 14), 0o644, zipfile.ZIP_DEFLATED))
+        self.assertEqual(escribe.nombre_del_zip(CUANDO), 'nagios_20261210.zip')
+
+    def test_texto_de_unix(self):
+        for nombre, texto in self.textos.items():
+            with self.subTest(nombre):
+                self.assertNotIn('\r', texto)
+                self.assertTrue(texto.endswith('\n') and not texto.endswith('\n\n'))
+                self.assertNotRegex(texto, re.compile(r' $', re.M))
+
+    def test_las_cabeceras(self):
+        for nombre, que in escribe.FICHEROS:
+            self.assertTrue(self.textos[nombre].startswith(
+                f'# Generado por el inventario: {que}.\n'
+                '# No lo cambies a mano: cada exportación lo sustituye entero.\n\n'), nombre)
+
+    def test_dos_exportaciones_dan_lo_mismo(self):
+        otra = inventario.lee(servidor=self.d['srv-nagios'], raiz='http://testserver')
+        self.assertEqual(escribe.comprimido(otra, CUANDO), self.datos)
+
+    def test_nagios_lo_puede_leer(self):
+        o = lee_cfg(self.cfg)
+        self.assertEqual({tipo: len(lista) for tipo, lista in o.items()},
+                         {'timeperiod': 1, 'contactgroup': 1, 'host': 27, 'service': 33, 'command': 26,
+                          'hostgroup': 17, 'servicegroup': 9})
+        self.assertEqual([c['command_name'] for c in o['command']], [n for n, _ in tablas.COMANDOS])
+        raro = de_tipo(o, 'host', 'inv-servidor-ejemplo-n-raro-x-y-z-w')
+        self.assertEqual(raro['display_name'], 'servidor-ejemplo ñ\\; {raro} # (x) y z w')
+        ldap = de_tipo(o, 'host', 'inv-ldap-ejemplo')
+        self.assertEqual((ldap['check_command'], ldap['_PUERTO']), ('inv-vivo-tcp', '389'))
+        # un puesto: sin avisos por su plantilla, sin nada más
+        pc = de_tipo(o, 'host', 'inv-pc-ejemplo-01')
+        self.assertEqual((pc['use'], 'notifications_enabled' in pc), ('inv-plantilla-puesto', False))
+        self.assertEqual(de_tipo(o, 'hostgroup', 'inv-equipos-de-red'),
+                         {'hostgroup_name': 'inv-equipos-de-red', 'alias': 'Equipos de red',
+                          'hostgroup_members': 'inv-cortafuegos,inv-puntos-de-acceso,inv-switches'})
+        self.assertEqual(de_tipo(o, 'host', 'inv-web-203.0.113.10')['action_url'],
+                         'https://203.0.113.10:8443/panel\\;a!b%24c')
+
+    def test_cada_objeto_como_va(self):
+        maquina = reverse('maquinas:maquina', args=[self.d['sw-planta-1'].pk])
+        self.assertIn(f'''
+define host {{
+    use                     inv-plantilla-equipo
+    host_name               inv-sw-planta-1
+    display_name            sw-planta-1
+    alias                   sw-planta-1 · Switch · Oficina norte
+    address                 192.0.2.4
+    parents                 inv-sw-cpd-2,inv-sw-cpd-3
+    hostgroups              inv-sede-oficina-norte,inv-switches
+    notes_url               http://testserver{maquina}
+}}
+''', self.textos['03-equipos.cfg'])
+        aplicacion = reverse('aplicaciones:aplicacion', args=[self.d['Portal'].pk])
+        self.assertIn(f'''
+define host {{
+    use                     inv-plantilla-web
+    host_name               inv-web-portal.example.org
+    display_name            portal.example.org
+    alias                   portal.example.org · web de Portal
+    address                 portal.example.org
+    hostgroups              inv-webs
+    notifications_enabled   0
+    notes                   Aplicaciones: Portal (pruebas)
+    notes_url               http://testserver{aplicacion}
+    action_url              https://portal.example.org/
+    _PUERTO                 443
+}}
+''', self.textos['03-equipos.cfg'])
+        self.assertIn(f'''
+define service {{
+    use                     inv-plantilla-servicio
+    host_name               inv-web-portal.example.org
+    service_description     HTTPS /
+    check_command           inv-web-tls!portal.example.org!443!/
+    servicegroups           inv-app-portal,inv-urls
+    notifications_enabled   0
+    notes_url               http://testserver{aplicacion}
+}}
+''', self.textos['04-servicios.cfg'])
+        self.assertIn('''
+define servicegroup {
+    servicegroup_name       inv-app-portal
+    alias                   Aplicación Portal
+}
+''', self.textos['05-grupos-de-servicios.cfg'])
+        self.assertIn('''
+define host {
+    name                    inv-plantilla-puesto
+    use                     inv-plantilla-equipo
+    check_interval          15
+    notifications_enabled   0
+    register                0
+}
+''', self.textos['00-plantillas.cfg'])
+
+    def test_sin_usuario_ni_consulta(self):
+        for nombre, texto in self.textos.items():
+            for no in ('usuario-de-prueba', 'clave-de-prueba', 'x=1', 'arriba'):
+                self.assertNotIn(no, texto, nombre)
+        for nombre, texto in self.cfg.items():
+            self.assertNotIn('?', texto, nombre)
+
+    def test_el_leeme(self):
+        leeme = self.textos['LEEME.txt']
+        self.assertEqual(re.findall(r'^(.+)\n[-=]+$', leeme, re.M),
+                         ['Configuración de Nagios del inventario', 'Qué lleva', 'Ficheros', 'Instalarlo',
+                          'Las claves (resource.cfg)', 'Cómo se vigila cada cosa', 'Padres', 'Lo que no va', 'Revisa',
+                          'Actualizarlo', 'check_http y check_curl'])
+        for trozo in (
+                'Exportada el 10/12/2026 a las 09:30 desde http://testserver.\n',
+                '- 24 equipos: 19 máquinas y 5 webs.\n- 29 servicios: 13 puertos, 4 URL, 7 certificados y 5 SNMP.\n'
+                '- 17 grupos de equipos y 9 grupos de servicios.\n',
+                '- 03-equipos.cfg: los equipos (hosts): las máquinas y las webs.\n',
+                '     sudo unzip nagios_20261210.zip -d /etc/nagios4/\n',
+                '  $USER201$  la comunidad del perfil «Perfil de ejemplo v2c» (SNMP v2c)\n',
+                '    22 SSH: check_ssh\n',
+                '    443 HTTPS: check_http con TLS\n',
+                '    123/udp NTP: check_ntp_time\n',
+                'desde el servidor de Nagios\n(srv-nagios): ',
+                'Máquinas averiadas (1):\n  - averiada-ejemplo\n',
+                'Máquinas con IPs pero sin IP principal (1): ponle una en su ficha.\n  - sin-principal-ejemplo\n',
+                '\nMáquinas sin ninguna IP: 2.\n',
+                'URL que no se vigilan (2):\n'
+                '  - Ficheros: ftp://ficheros.example.org/ (solo se vigilan http y https)\n'
+                '  - Rara: no se entiende la URL\n',
+                '\nPuertos UDP que no se vigilan (solo DNS y NTP): 1.\n',
+                '\nCertificados de cliente, de firma y otros (no los sirve ningún equipo): 1.\n',
+                'Con IP dinámica y sin nombre (1): se usa la IP, que puede cambiar.\n  - pc-ejemplo-02: 192.0.2.101\n',
+                'La misma IP en más de un equipo (1): en VRF distintas.\n'
+                '  - 192.0.2.10: gestion-ejemplo, servidor-ejemplo\n',
+                'La última lectura SNMP del inventario falló (1):\n  - sw-cpd-3\n',
+                '     unzip nagios_20261210.zip -d /tmp/nagios-nuevo\n'):
+            with self.subTest(trozo):
+                self.assertIn(trozo, leeme)
+
+    def test_el_leeme_sin_nada_que_decir(self):
+        vacia = inventario.Exportacion(
+            equipos=[], servicios=[], grupos_de_equipos=[], grupos_de_servicios=[], macros=[], fuera={}, revisa={},
+            cuentas={'sin_ip': 0, 'udp': 0, 'certificados_otros': 0, 'red_sin_camino': 0}, servidor='',
+            padres_de_red='sin-servidor', raiz='')
+        leeme = escribe.leeme(vacia, CUANDO)
+        titulos = re.findall(r'^(.+)\n[-=]+$', leeme, re.M)
+        self.assertNotIn('Lo que no va', titulos)
+        self.assertNotIn('Revisa', titulos)
+        self.assertIn('Exportada el 10/12/2026 a las 09:30.\n', leeme)
+        self.assertIn('No hay ningún equipo con un perfil SNMP: no hace falta ninguna clave.', leeme)
+        self.assertIn('No se eligió el servidor de Nagios al exportar', leeme)
+        self.assertIn('\n# No hace falta ninguna clave: ningún equipo tiene un perfil SNMP.\n',
+                      escribe.ficheros(vacia)['01-comandos.cfg'])
+
+    def test_los_padres_en_el_leeme(self):
+        from maquinas.models import CategoriaMaquina, Maquina
+        from red.models import DireccionIP
+        suelto = Maquina.objects.create(nombre='sw-suelto', categoria=CategoriaMaquina.objects.get(nombre='Switch'))
+        suelto.ip_principal = DireccionIP.objects.create(direccion=inet('192.0.2.7/24'), maquina=suelto)
+        suelto.save()
+        leeme = escribe.leeme(inventario.lee(servidor=self.d['srv-nagios']), CUANDO)
+        self.assertIn('1 equipo de red sin un camino conocido hasta el servidor de Nagios: va sin padres.', leeme)
+        leeme = escribe.leeme(inventario.lee(servidor=self.d['dns-ejemplo']), CUANDO)
+        self.assertIn('No se sabe a qué equipo de red está conectado el servidor de Nagios (dns-ejemplo)', leeme)
+
+    def test_consultas(self):
+        with self.assertNumQueries(12):
+            inventario.lee()
+        with self.assertNumQueries(12):
+            inventario.lee(servidor=self.d['srv-nagios'], raiz='http://testserver')
+
+
+class ConLosDatosDeEjemplo(TestCase):
+    """Con los datos de ejemplo de la instalación (manage.py datos_de_ejemplo)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command('datos_de_ejemplo', stdout=io.StringIO())
+
+    def test_nagios_lo_puede_leer(self):
+        from maquinas.models import Maquina
+        servidor = Maquina.objects.filter(categoria__tipo='servidor').order_by('pk').first()
+        x = inventario.lee(servidor=servidor, raiz='http://testserver')
+        o = lee_cfg(escribe.ficheros(x))
+        en = defaultdict(int)
+        for h in o['host']:
+            for grupo in h.get('hostgroups', '').split(','):
+                en[grupo] += 1
+        for grupo in ('inv-switches', 'inv-servidores', 'inv-puestos'):
+            self.assertTrue(en[grupo], grupo)
+        self.assertTrue(any(s.tipo == 'url' for s in x.servicios))
