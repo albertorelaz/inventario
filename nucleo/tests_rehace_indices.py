@@ -26,19 +26,23 @@ LIBC = {'debian': 'ldd (Debian GLIBC 2.41-12) 2.41\nCopyright (C) 2025 Free Soft
                   '/usr/lib/x86_64-linux-gnu/libicuuc.so.76\n/usr/lib/x86_64-linux-gnu/libicuuc.so.76.1\n',
         'alpine': 'musl libc (x86_64)\nVersion 1.2.6\n/usr/lib/libicuuc.so.78\n/usr/lib/libicuuc.so.78.1\n'}
 
-# docker de mentira: el contenedor de la base (su imagen, si está en marcha), las imágenes que hay (nombre → id) y lo
-# que tiene cada una, los servicios en marcha y con qué imagen falla cada paso, en el JSON de $ESTADO; apunta cada
-# llamada en $REGISTRO (las de psql, con lo que hacen: REINDEX, intercalaciones o amcheck)
+# docker de mentira: el contenedor de la base (su imagen, si está en marcha), su volumen, lo apuntado en ella (su
+# comentario) y cuántas intercalaciones tiene de otra versión de ICU, las imágenes que hay (nombre → id) y lo que tiene
+# cada una (su libc y su versión de PostgreSQL), los servicios en marcha y con qué imagen falla cada paso, en el JSON
+# de $DOCKER_ESTADO; apunta cada llamada en $REGISTRO (las de psql, con lo que hacen: estado, apunta, REINDEX,
+# intercalaciones o amcheck)
 DOCKER = r'''#!{python}
-import json, os, sys
+import json, os, re, sys
 args = sys.argv[1:]
-RUTA = os.environ['ESTADO']
+RUTA = os.environ['DOCKER_ESTADO']
 e = json.load(open(RUTA, encoding='utf-8'))
 linea = ' '.join(args)
 if args[:3] == ['compose', 'exec', '-T']:
     sql = ' '.join(args[args.index('-c') + 1:]) if '-c' in args else sys.stdin.read()
+    apunta = re.fullmatch(r"COMMENT ON DATABASE inventario IS (?:'índices: (.*)'|NULL)", sql)
     linea = 'psql ' + ('amcheck' if 'bt_index_check' in sql else 'intercalaciones' if 'REFRESH VERSION' in sql
-                       else sql)
+                       else 'estado' if 'shobj_description' in sql
+                       else f'apunta {apunta.group(1) or ""}'.strip() if apunta else sql)
 if args[:3] == ['compose', 'up', '-d'] and os.environ.get('INVENTARIO_BD_IMAGEN'):
     linea = f"INVENTARIO_BD_IMAGEN={os.environ['INVENTARIO_BD_IMAGEN']} {linea}"
 with open(os.environ['REGISTRO'], 'a', encoding='utf-8') as f:
@@ -60,6 +64,9 @@ if args[:2] == ['ps', '-aq']:
     filtros = {f"label=com.docker.compose.project={e['proyecto']}", 'label=com.docker.compose.service=db',
                'label=com.docker.compose.oneoff=False'}
     sale(0, e['contenedor'] if filtros <= set(args) else '')
+if args[:2] == ['volume', 'ls']:
+    filtros = {f"label=com.docker.compose.project={e['proyecto']}", 'label=com.docker.compose.volume=postgres'}
+    sale(0, e['volumen'] if filtros <= set(args) else '')
 if args[:3] == ['inspect', '--format', '{{.Image}}'] and args[3] == e['contenedor']:
     sale(0, e['en_marcha_con'])
 if args[:2] == ['image', 'inspect']:
@@ -68,7 +75,10 @@ if args[:2] == ['image', 'inspect']:
         sale(1)
     sale(0, e['ids'][imagen] if '--format' in args else '[{}]')
 if args[:2] == ['run', '--rm'] and '--entrypoint' in args:
-    sale(0, e['libc'].get(args[args.index('--entrypoint') + 2], ''))
+    programa, imagen = args[args.index('--entrypoint') + 1:args.index('--entrypoint') + 3]
+    if programa == 'postgres':
+        sale(0, f"postgres (PostgreSQL) {e['version'].get(imagen, 19)}.1")
+    sale(0, e['libc'].get(imagen, ''))
 if args[:2] == ['compose', 'ps'] and '--services' in args:
     sale(0, '\n'.join(e['servicios']))
 if args[:2] == ['compose', 'ps']:
@@ -80,14 +90,23 @@ if args[:2] == ['compose', 'start']:
     e['servicios'] += [s for s in args[2:] if s not in e['servicios']]
     sale()
 if args[:3] == ['compose', 'up', '-d']:
-    # la base, con la imagen del .env (o la de INVENTARIO_BD_IMAGEN, un id): docker compose rehace su contenedor
+    # la base, con la imagen del .env (o la de INVENTARIO_BD_IMAGEN, un id): docker compose rehace su contenedor, o lo
+    # crea si no estaba
+    e['contenedor'] = e['contenedor'] or 'c0ffee'
     e['en_marcha_con'] = os.environ.get('INVENTARIO_BD_IMAGEN') or e['ids'][e['imagen']]
+    e['servicios'] += [] if 'db' in e['servicios'] else ['db']
     sale(1 if e['en_marcha_con'] in e.get('no_arranca_con', []) else 0)
 if linea.startswith('psql '):
-    que = 'amcheck' if linea == 'psql amcheck' else 'reindex' if 'REINDEX' in linea else 'intercalaciones'
+    que = linea.split()[1].replace('REINDEX', 'reindex')
     if e['en_marcha_con'] in e.get(f'{que}_falla_con', []):
         print(f'ERROR:  {que} falla con {e["en_marcha_con"]}', file=sys.stderr)
         sale(3)
+    if que == 'estado':
+        sale(0, f"{e['marca']}|{e['desfasadas']}")
+    if que == 'apunta':
+        e['marca'] = f"índices: {linea[len('psql apunta '):]}" if linea != 'psql apunta' else ''
+    if que == 'intercalaciones':
+        e['desfasadas'] = 0
     sale()
 print('docker de mentira: no sé qué hacer con', args, file=sys.stderr)
 sale(3)
@@ -97,10 +116,12 @@ sale(3)
 @unittest.skipUnless(shutil.which('bash'), 'sin bash')
 class RehaceIndices(SimpleTestCase):
     """rehace_indices.sh copiado a una carpeta de instalación, con comprueba_imagen.sh y copia_bd.sh de mentira y el
-    docker de arriba. La base, en marcha con la imagen de Debian; la del .env, la de Alpine."""
+    docker de arriba. La base, en marcha con la imagen de Debian y sin nada apuntado; la del .env, la de Alpine."""
     IMAGEN = 'ghcr.io/ejemplo/inventario/db:v2'
     TODOS = ['db', 'web', 'tareas', 'lecturas', 'descubrimiento', 'proxy', 'redireccion']
     ESCRIBEN = 'web tareas lecturas descubrimiento'
+    MUSL = 'musl 1.2.6 ICU 78'
+    GLIBC = 'glibc 2.41 ICU 76'
 
     def setUp(self):
         self.carpeta = Path(tempfile.mkdtemp()).resolve()
@@ -119,52 +140,71 @@ class RehaceIndices(SimpleTestCase):
 
     def lanza(self, *opciones, **estado):
         e = {'proyecto': 'inventario-prueba', 'contenedor': 'c0ffee', 'en_marcha_con': 'sha256:debian',
+             'volumen': 'inventario-prueba_postgres', 'marca': '', 'desfasadas': 0,
              'imagen': self.IMAGEN, 'ids': {self.IMAGEN: 'sha256:alpine'},
              'libc': {'sha256:debian': LIBC['debian'], self.IMAGEN: LIBC['alpine'], 'sha256:alpine': LIBC['alpine']},
-             'servicios': list(self.TODOS), **estado}
+             'version': {}, 'servicios': list(self.TODOS), **estado}
         self.estado.write_text(json.dumps(e))
         self.registro.unlink(missing_ok=True)
         r = subprocess.run(['bash', str(self.aqui / 'rehace_indices.sh'), *opciones], capture_output=True, text=True,
                            env={**os.environ, 'PATH': f'{self.carpeta / "bin"}:{os.environ["PATH"]}',
-                                'REGISTRO': str(self.registro), 'ESTADO': str(self.estado),
+                                'REGISTRO': str(self.registro), 'DOCKER_ESTADO': str(self.estado),
                                 'COPIAS': str(self.copias)}, cwd=self.carpeta)
         self.assertNotIn('docker de mentira', r.stderr)
         return r, json.loads(self.estado.read_text())
 
     def cambian(self):
-        """Las llamadas que paran, arrancan o tocan la base, en orden."""
+        """Las llamadas que paran, arrancan o tocan la base, en orden (no las que solo la leen)."""
         lineas = self.registro.read_text().splitlines() if self.registro.exists() else []
-        return [c for c in lineas if re.match(r'(INVENTARIO_BD_IMAGEN=\S+ )?compose (stop|start|up)|psql |copia_bd', c)]
+        return [c for c in lineas
+                if re.match(r'(INVENTARIO_BD_IMAGEN=\S+ )?compose (stop|start|up)|psql (?!estado$)|copia_bd', c)]
 
-    def rehace(self, antes=''):
-        return [f'{antes}compose up -d --wait db', 'psql REINDEX DATABASE inventario', 'psql intercalaciones',
-                'psql amcheck']
+    def sin_la_copia(self, cambian):
+        """La copia cifrada, la primera (en COPIAS, con el nombre de la carpeta): las demás llamadas, después."""
+        copia, *resto = cambian
+        self.assertRegex(copia, rf'^copia_bd\.sh {re.escape(str(self.copias))}/inventario-prueba_antes_rehacer_indices_'
+                                r'\d{8}_\d{6}\.dump\.gpg$')
+        self.assertEqual(self.copias.stat().st_mode & 0o777, 0o700)
+        return resto
+
+    def rehace(self, antes='', libc=MUSL, arranca=True):
+        return [*([f'{antes}compose up -d --wait db'] if arranca else []), 'psql REINDEX DATABASE inventario',
+                'psql intercalaciones', 'psql amcheck', f'psql apunta {libc}'.strip()]
 
     def test_de_debian_a_alpine_desde_actualizar(self):
-        """--si-cambia (actualizar.sh, paso 5): la libc y el ICU de las dos imágenes no son los mismos. Para lo que
-        escribe en la base (no la base, el proxy ni la redirección), arranca la base con la imagen del .env sobre el
-        mismo volumen, REINDEX, intercalaciones al día y amcheck. Lo parado lo arranca actualizar.sh, y la copia ya la
-        ha hecho él."""
+        """--si-cambia (actualizar.sh, paso 5): la libc y el ICU de las dos imágenes no son los mismos. La copia, para
+        lo que escribe en la base (no la base, el proxy ni la redirección), apunta que los índices están a medio
+        rehacer, arranca la base con la imagen del .env sobre el mismo volumen, REINDEX, intercalaciones al día, amcheck
+        y apunta con qué están hechos. Lo parado lo arranca actualizar.sh."""
         r, e = self.lanza('--si-cambia')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('la base pasa de glibc 2.41 ICU 76 a musl 1.2.6 ICU 78: se rehacen sus índices', r.stdout)
-        self.assertEqual(self.cambian(), [f'compose stop {self.ESCRIBEN}', *self.rehace()])
+        self.assertIn(f'la base pasa de {self.GLIBC} a {self.MUSL}: se rehacen sus índices', r.stdout)
+        self.assertEqual(self.sin_la_copia(self.cambian()), [f'compose stop {self.ESCRIBEN}',
+                                                             'psql apunta a medio rehacer', *self.rehace()])
         self.assertEqual(e['servicios'], ['db', 'proxy', 'redireccion'])
         self.assertEqual(e['en_marcha_con'], 'sha256:alpine')
+        self.assertEqual(e['marca'], f'índices: {self.MUSL}')
         self.assertIn('Hecho: índices rehechos y comprobados con amcheck, todos bien.', r.stdout)
-        # y al volver, igual
-        r, e = self.lanza('--si-cambia', en_marcha_con='sha256:alpine', ids={self.IMAGEN: 'sha256:debian'},
+        # y al volver, igual: lo apuntado (Alpine) no es lo de la imagen del .env (Debian)
+        r, e = self.lanza('--si-cambia', en_marcha_con='sha256:alpine', marca=f'índices: {self.MUSL}',
+                          ids={self.IMAGEN: 'sha256:debian'},
                           libc={'sha256:alpine': LIBC['alpine'], self.IMAGEN: LIBC['debian']})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('la base pasa de musl 1.2.6 ICU 78 a glibc 2.41 ICU 76: se rehacen sus índices', r.stdout)
+        self.assertIn(f'la base pasa de {self.MUSL} a {self.GLIBC}: se rehacen sus índices', r.stdout)
+        self.assertEqual(e['marca'], f'índices: {self.GLIBC}')
 
     def test_si_no_cambia_no_hace_nada(self):
-        """Sin base todavía (primera instalación), con la misma imagen o con otra de la misma libc y el mismo ICU (una
-        con los parches del día): ni para ni toca nada."""
-        for estado, dice in (({'contenedor': ''}, 'no hay base todavía (primera instalación)'),
+        """Sin base todavía (primera instalación), con lo apuntado igual a lo de la imagen del .env, sin nada apuntado y
+        la misma imagen o con otra de la misma libc y el mismo ICU (una con los parches del día), o recién pasada a otra
+        versión de PostgreSQL (cambia_postgres.sh, que la carga con la imagen nueva): ni para ni toca nada."""
+        for estado, dice in (({'contenedor': '', 'volumen': ''}, 'no hay base todavía (primera instalación)'),
+                             ({'marca': f'índices: {self.MUSL}'},
+                              f'sus índices ya están rehechos y comprobados con {self.MUSL}'),
                              ({'en_marcha_con': 'sha256:alpine'}, 'la imagen de la base no cambia'),
                              ({'libc': {'sha256:debian': LIBC['debian'], self.IMAGEN: LIBC['debian']}},
-                              'la imagen nueva de la base tiene la misma libc y el mismo ICU (glibc 2.41 ICU 76)')):
+                              f'la imagen nueva de la base tiene la misma libc y el mismo ICU ({self.GLIBC})'),
+                             ({'version': {'sha256:debian': 17}},
+                              'la base acaba de pasar de PostgreSQL 17 a 19 (cambia_postgres.sh)')):
             with self.subTest(dice):
                 r, e = self.lanza('--si-cambia', **estado)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -173,33 +213,69 @@ class RehaceIndices(SimpleTestCase):
                 self.assertEqual(e['servicios'], self.TODOS)
 
     def test_si_no_sabe_cuales_son_los_rehace(self):
-        """Si no puede leer la libc de las imágenes, mejor rehacerlos: no se pierde nada."""
-        r, _ = self.lanza('--si-cambia', libc={})
+        """Si no puede leer la libc de las imágenes, mejor rehacerlos: no se pierde nada. Lo apuntado, nada."""
+        r, e = self.lanza('--si-cambia', libc={})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('la base pasa de ? a ?: se rehacen sus índices', r.stdout)
-        self.assertEqual(self.cambian()[1:], self.rehace())
+        self.assertEqual(self.cambian()[-5:], self.rehace(libc=''))
+        self.assertEqual(e['marca'], '')
+
+    def test_sin_contenedor_la_arranca_con_la_del_env(self):
+        """Sin el contenedor de la base (docker compose down) y con su volumen, no se sabe con qué imagen estaba: la
+        arranca con la del .env y, si no tiene nada apuntado, los rehace (antes, la copia, que actualizar.sh no ha
+        podido hacer). Si ya tiene apuntados los de esa imagen, nada más."""
+        r, e = self.lanza('--si-cambia', contenedor='', servicios=[])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('no está el contenedor de la base (¿docker compose down?)', r.stdout)
+        self.assertIn(f'no se sabe con qué libc se hicieron sus índices: se rehacen con {self.MUSL}', r.stdout)
+        arranca, *resto = self.cambian()
+        self.assertEqual(arranca, 'compose up -d --wait db')
+        self.assertEqual(self.sin_la_copia(resto), ['psql apunta a medio rehacer', *self.rehace()])
+        self.assertEqual(e['marca'], f'índices: {self.MUSL}')
+        r, e = self.lanza('--si-cambia', contenedor='', servicios=[], marca=f'índices: {self.MUSL}')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f'sus índices ya están rehechos y comprobados con {self.MUSL}', r.stdout)
+        self.assertEqual(self.cambian(), ['compose up -d --wait db'])
+
+    def test_si_no_se_acabaron_de_rehacer_los_rehace(self):
+        """Con la base ya en la imagen del .env, pero con los índices a medio rehacer (una vuelta cortada), apuntados
+        con otra libc (vuelta a la de antes y después un docker compose up) o, sin nada apuntado, con intercalaciones de
+        otra versión de ICU: los rehace."""
+        for estado, dice in (({'marca': 'índices: a medio rehacer'},
+                              f'sus índices se quedaron a medio rehacer (una vuelta anterior no acabó): se rehacen con '
+                              f'{self.MUSL}'),
+                             ({'marca': f'índices: {self.GLIBC}'},
+                              f'la base pasa de {self.GLIBC} a {self.MUSL}: se rehacen sus índices'),
+                             ({'desfasadas': 872},
+                              f'PostgreSQL ve 872 intercalaciones de otra versión de ICU: se rehacen sus índices con '
+                              f'{self.MUSL}')):
+            with self.subTest(dice):
+                r, e = self.lanza('--si-cambia', en_marcha_con='sha256:alpine', servicios=['db', 'proxy'], **estado)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(dice, r.stdout)
+                self.assertEqual(self.sin_la_copia(self.cambian()), ['psql apunta a medio rehacer', *self.rehace()])
+                self.assertEqual(e['marca'], f'índices: {self.MUSL}')
 
     def test_a_mano(self):
-        """Sin opciones, siempre: primero la copia cifrada (en COPIAS, con el nombre de la carpeta), y al acabar vuelve
-        a arrancar lo que ha parado."""
-        r, e = self.lanza()
+        """Sin opciones, siempre, con la base en marcha con la imagen del .env (no la cambia): primero la copia cifrada
+        y al acabar vuelve a arrancar lo que ha parado."""
+        r, e = self.lanza(en_marcha_con='sha256:alpine', marca=f'índices: {self.MUSL}')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        copia, *resto = self.cambian()
-        self.assertRegex(copia, rf'^copia_bd\.sh {re.escape(str(self.copias))}/inventario-prueba_antes_rehacer_indices_'
-                                r'\d{8}_\d{6}\.dump\.gpg$')
-        self.assertEqual(self.copias.stat().st_mode & 0o777, 0o700)
-        self.assertEqual(resto, [f'compose stop {self.ESCRIBEN}', *self.rehace(), f'compose start {self.ESCRIBEN}'])
+        self.assertEqual(self.sin_la_copia(self.cambian()),
+                         [f'compose stop {self.ESCRIBEN}', 'psql apunta a medio rehacer', *self.rehace(arranca=False),
+                          f'compose start {self.ESCRIBEN}'])
         self.assertEqual(sorted(e['servicios']), sorted(self.TODOS))
-        # también con la misma imagen: sirve para comprobar la base cuando se quiera
-        r, _ = self.lanza(en_marcha_con='sha256:alpine')
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.cambian()[1:], resto)
+        self.assertEqual(e['en_marcha_con'], 'sha256:alpine')
+        self.assertEqual(e['marca'], f'índices: {self.MUSL}')
 
     def test_a_mano_sin_lo_que_hace_falta_no_toca_nada(self):
-        """Sin la base en marcha no hay copia, y sin la imagen del .env, docker compose la descargaría sin comprobar
-        su huella: lo dice y no sigue. Una opción que no es (una errata), tampoco."""
-        for opciones, estado, dice in (((), {'servicios': ['web', 'proxy']}, 'La base no está en marcha'),
-                                       ((), {'ids': {}}, f'No está la imagen de la base del .env ({self.IMAGEN})'),
+        """Sin la base en marcha no hay copia; con otra imagen que la del .env (la de una actualización a medias, o sin
+        ella), cambiarla es cosa de actualizar.sh, que comprueba su huella y le pasa los datos: lo dice y no sigue. Una
+        opción que no es (una errata), tampoco."""
+        otra = f'La base no está en marcha con la imagen del .env ({self.IMAGEN}): para cambiarla, actualizar.sh'
+        for opciones, estado, dice in (((), {'servicios': ['web', 'proxy']}, 'La base no está en marcha:'),
+                                       ((), {}, otra),
+                                       ((), {'en_marcha_con': 'sha256:alpine', 'ids': {}}, otra),
                                        (('--si-cambio',), {}, '«--si-cambio» no es una opción de rehace_indices.sh')):
             with self.subTest(dice):
                 r, e = self.lanza(*opciones, **estado)
@@ -210,8 +286,8 @@ class RehaceIndices(SimpleTestCase):
 
     def test_si_falla_vuelve_a_la_imagen_de_antes(self):
         """Si la base no arranca con la imagen nueva, o REINDEX o amcheck fallan con ella (dos nombres que con su libc
-        son el mismo, por ejemplo), vuelve a la de antes (por su id), rehace y comprueba igual, arranca lo parado y
-        sale con 1: actualizar.sh no sigue."""
+        son el mismo, por ejemplo), vuelve a la de antes (por su id), rehace y comprueba igual, apunta su libc, arranca
+        lo parado y sale con 1: actualizar.sh no sigue, y la vez siguiente lo intenta otra vez."""
         for estado in ({'no_arranca_con': ['sha256:alpine']}, {'reindex_falla_con': ['sha256:alpine']},
                        {'amcheck_falla_con': ['sha256:alpine']}):
             with self.subTest(estado):
@@ -219,9 +295,10 @@ class RehaceIndices(SimpleTestCase):
                 self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
                 cambian = self.cambian()
                 vuelta = cambian.index('INVENTARIO_BD_IMAGEN=sha256:debian compose up -d --wait db')
-                self.assertEqual(cambian[vuelta:], [*self.rehace('INVENTARIO_BD_IMAGEN=sha256:debian '),
+                self.assertEqual(cambian[vuelta:], [*self.rehace('INVENTARIO_BD_IMAGEN=sha256:debian ', self.GLIBC),
                                                     f'compose start {self.ESCRIBEN}'])
                 self.assertEqual(e['en_marcha_con'], 'sha256:debian')
+                self.assertEqual(e['marca'], f'índices: {self.GLIBC}')
                 self.assertEqual(sorted(e['servicios']), sorted(self.TODOS))
                 self.assertIn('Vuelta a la imagen de antes (sha256:debian)', r.stdout)
                 self.assertIn('La base sigue con la imagen de antes, bien, y lo que estaba en marcha, otra vez en '
@@ -229,17 +306,36 @@ class RehaceIndices(SimpleTestCase):
                 self.assertIn('«could not create unique index … is duplicated»', r.stdout)
 
     def test_si_tampoco_con_la_de_antes_no_arranca_nada(self):
-        """Si con la imagen de antes tampoco queda bien, o era la misma (a mano), lo que escribe en la base se queda
-        parado: hay que cargar la copia."""
+        """Si con la imagen de antes tampoco queda bien, si no hay imagen de antes a la que volver (sin contenedor) o si
+        amcheck falla con la misma imagen (a mano), lo que escribe en la base se queda parado y los índices, a medio
+        rehacer: hay que cargar la copia."""
         for opciones, estado in ((('--si-cambia',), {'reindex_falla_con': ['sha256:alpine', 'sha256:debian']}),
+                                 (('--si-cambia',), {'contenedor': '', 'amcheck_falla_con': ['sha256:alpine']}),
                                  ((), {'en_marcha_con': 'sha256:alpine', 'amcheck_falla_con': ['sha256:alpine']})):
-            with self.subTest(opciones=opciones):
+            with self.subTest(opciones=opciones, estado=estado):
                 r, e = self.lanza(*opciones, **estado)
                 self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
                 self.assertIn('La base no ha quedado bien y lo que escribe en ella sigue parado: carga la copia de '
                               'antes de tocar nada', r.stdout)
                 self.assertEqual(e['servicios'], ['db', 'proxy', 'redireccion'])
+                self.assertEqual(e['marca'], 'índices: a medio rehacer')
                 self.assertFalse([c for c in self.cambian() if c.startswith('compose start')])
+
+    def test_si_reindex_falla_con_la_misma_imagen_vuelve_a_arrancar(self):
+        """Si falla REINDEX sin haber cambiado de imagen (a mano, o sin contenedor), los datos siguen como estaban (y el
+        índice que no ha podido rehacer, también): vuelve a arrancar lo que había parado y dice qué hacer si son dos
+        nombres repetidos. Lo apuntado se queda a medio rehacer: la vez siguiente los rehace."""
+        for opciones, estado in (((), {'en_marcha_con': 'sha256:alpine'}), (('--si-cambia',), {'contenedor': ''})):
+            with self.subTest(opciones=opciones, estado=estado):
+                r, e = self.lanza(*opciones, reindex_falla_con=['sha256:alpine'], **estado)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('La base sigue como estaba (REINDEX no cambia los datos', r.stdout)
+                self.assertIn('Si arriba dice «could not create unique index … is duplicated», con la libc de esta '
+                              'imagen dos nombres', r.stdout)
+                self.assertNotIn('Vuelta a la imagen de antes', r.stdout)
+                self.assertEqual(self.cambian()[-1], f'compose start {self.ESCRIBEN}')
+                self.assertEqual(sorted(e['servicios']), sorted(self.TODOS))
+                self.assertEqual(e['marca'], 'índices: a medio rehacer')
 
     def test_lo_que_comprueba_amcheck(self):
         """Cada índice btree válido (no los de las tablas temporales), con todas las filas de su tabla y, en los

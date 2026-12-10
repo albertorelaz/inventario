@@ -182,9 +182,9 @@ echo "== 5. Base de datos al día"
 # nueva, comprobando cada tabla, y la de antes se queda como estaba (para volver atrás). Si no puede, no sigue: todo
 # sigue como estaba, con la base de antes
 bash cambia_postgres.sh
-# si la imagen de la base cambia de libc o de ICU (de la de Debian a la de Alpine, o al volver), los datos sirven pero
-# sus índices no: los rehace con ella y los comprueba con amcheck, con lo que escribe en la base parado. Si no puede,
-# vuelve a la imagen de antes y no sigue
+# si los índices de la base no son de la libc y el ICU de su imagen (de la de Debian a la de Alpine, o al volver; o
+# una vuelta anterior que no acabó), los datos sirven pero sus índices no: con una copia antes, los rehace con ella y
+# los comprueba con amcheck, con lo que escribe en la base parado. Si no puede, vuelve a la imagen de antes y no sigue
 bash rehace_indices.sh --si-cambia
 # la cola de las importaciones y la lectura SNMP periódica, paradas antes de migrar: no escriben nada con el código de
 # antes y la base de después. Lo que estuviera en marcha en tareas queda «Interrumpida», sin nada guardado (una revisión
