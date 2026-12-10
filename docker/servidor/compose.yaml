@@ -73,8 +73,9 @@ services:
     restart: unless-stopped
     # cada conexión y desconexión, en su registro (docker compose logs db): quién entra en la base y desde dónde
     command: ["postgres", "-c", "log_connections=on", "-c", "log_disconnections=on"]
-    # como los demás: sin ganar permisos y sin más capacidades que las que necesita su arranque (dejar la carpeta de
-    # los datos a nombre de postgres y pasar a ese usuario con gosu)
+    # como los demás: sin ganar permisos y sin más capacidades que las que necesita el arranque de la imagen oficial,
+    # la de si no hay INVENTARIO_BD_IMAGEN (como root: dejar la carpeta de los datos a nombre de postgres y pasar a ese
+    # usuario con gosu). La del inventario arranca ya como postgres y no las usa
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]

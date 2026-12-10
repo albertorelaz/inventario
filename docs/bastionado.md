@@ -43,7 +43,7 @@ El inventario son siete contenedores ([`compose.yaml`](../docker/servidor/compos
 | `redireccion` | Dos puertos más (8443 y 8444 si no se dicen otros) que solo mandan al 443; solo con el perfil `redireccion` | «frontal» | Como el proxy |
 | `web` | La aplicación (Django con gunicorn) | «frontal» y «datos» | 10001 (sin root), sin ningún permiso, solo lectura |
 | `tareas` | La cola de las importaciones (lo grande, «Sobrescribir» y «Fusionar» el Excel entero) y la limpieza diaria; la misma imagen que la web | «datos» | Como la web |
-| `db` | PostgreSQL 19; sus datos en el volumen `postgres` | «datos»; publicada solo en 127.0.0.1:5433 | Con el bastionado: 999 (sin root), sin ningún permiso, solo lectura salvo sus datos |
+| `db` | PostgreSQL 19; sus datos en el volumen `postgres` | «datos»; publicada solo en 127.0.0.1:5433 | 999 (sin root); con el bastionado, sin ningún permiso y solo lectura salvo sus datos |
 | `descubrimiento` | El escáner y la escucha de ARP | **La del servidor** (`network_mode: host`) | root con un solo permiso, NET_RAW (para ARP y ping); solo lectura. **No tiene la clave de cifrado de las credenciales SNMP** |
 | `lecturas` | La lectura SNMP periódica de los equipos con perfil de acceso (`lee_snmp` cada «Minutos entre consultas SNMP»), también la de los cortafuegos por su API; la misma imagen que la web, con el descubrimiento | «datos» | Como la web. Tiene la clave de cifrado de las credenciales SNMP y de las claves de API (por eso no va en el descubrimiento) |
 
@@ -305,8 +305,8 @@ junto a `compose.yaml` (no se toca `compose.yaml`):
 
 | | db | web | tareas | lecturas | proxy | redireccion | descubrimiento |
 |---|---|---|---|---|---|---|---|
-| Usuario | 999 (antes root al arrancar) | 10001 | 10001 | 10001 | 101 | 101 | root |
-| Permisos añadidos | ninguno (sin el bastionado, los de su arranque como root: CHOWN, DAC_OVERRIDE, FOWNER, SETGID y SETUID) | ninguno | ninguno | ninguno | ninguno | ninguno | NET_RAW |
+| Usuario | 999 (la imagen ya arranca así) | 10001 | 10001 | 10001 | 101 | 101 | root |
+| Permisos añadidos | ninguno (sin el bastionado, los que pide el arranque como root de la imagen oficial: CHOWN, DAC_OVERRIDE, FOWNER, SETGID y SETUID; la del inventario, que arranca como postgres, no los usa) | ninguno | ninguno | ninguno | ninguno | ninguno | NET_RAW |
 | Solo lectura | sí (antes no) | sí | sí | sí | sí | sí | sí |
 | Memoria máxima | 2 GB | 2 GB | 2 GB | 512 MB (`MEMORIA_LECTURAS`) | 256 MB | 128 MB | 1 GB |
 | Procesos máximos | 512 | 256 | 256 | 128 | 128 | 64 | 256 |
