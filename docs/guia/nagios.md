@@ -38,7 +38,7 @@ apuntada (ver [Quién puede](#quién-puede)).
 
 | Del inventario | En Nagios | Cómo |
 |---|---|---|
-| Cada máquina activa o apagada con IP principal | Un equipo `inv-<nombre>` con su IP principal, en los grupos de su clase, su sede, su sistema operativo, su criticidad y su VRF | Un ping cada 5 minutos; caída tras 3 fallos seguidos. La que el escáner solo ve por sus puertos TCP, con uno de sus puertos abiertos (el 22, 443, 80, 3389, 445 o 9100, por ese orden, o el más bajo) |
+| Cada máquina activa o apagada con IP principal | Un equipo `inv-<nombre>` con su IP principal, en los grupos de su clase, su sede, su sistema operativo, su criticidad y su VRF | Un ping cada 5 minutos; caída tras 3 fallos seguidos. La que el escáner no ha visto por ping (solo por ARP o por sus puertos TCP), con uno de sus puertos abiertos, si se sabe alguno (el 22, 443, 80, 3389, 445 o 9100, por ese orden, o el más bajo). Avisa de caída y de recuperada, no de inalcanzable (ver [Los padres](#los-padres)) |
 | Los PCs, portátiles, tablets, móviles y teléfonos IP | Igual, con la plantilla de los puestos | Cada 15 minutos y sin avisos. Sin los puertos que ve el escáner: abren y cierran puertos sin parar |
 | Una IP principal dinámica (DHCP) | El equipo va con el nombre DNS de la IP o el de la máquina, si es un nombre completo (`pc-ejemplo-01.example.org`) | Sin nombre, con la IP, que puede cambiar: el LEEME.txt lo dice en «Revisa» |
 | La URL de cada aplicación que no está retirada | Una web `inv-web-<nombre>` por cada nombre de las URL (en el grupo inv-webs) y un servicio por URL | Que conteste: bien con 2xx y 3xx, aviso con 4xx y crítico con 5xx o si no contesta. Si es https, también cuándo caduca su certificado. Las de aplicaciones que no están en producción, sin avisos |
@@ -138,7 +138,8 @@ los padres quitados para no hacer un ciclo.
 ## Los padres
 
 En Nagios, el padre de un equipo es el equipo por el que se llega a él. Si se cae un switch, lo que cuelga de él sale
-como inalcanzable (UNREACHABLE) y no como caído: Nagios avisa del switch, no de todo lo que hay detrás.
+como inalcanzable (UNREACHABLE) y no como caído: Nagios avisa del switch, no de todo lo que hay detrás (los equipos no
+avisan de inalcanzable).
 
 Salen de lo que ya sabe el inventario:
 

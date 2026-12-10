@@ -92,7 +92,8 @@ GRUPO_CRITICIDAD = 'inv-criticidad-'
 GRUPO_VRF = 'inv-vrf-'
 GRUPO_APLICACION = 'inv-app-'
 
-# las plantillas, el periodo y el grupo de contactos (00-plantillas.cfg): (tipo, [(directiva, valor)])
+# las plantillas, el periodo y el grupo de contactos (00-plantillas.cfg): (tipo, [(directiva, valor)]). Los equipos
+# avisan de caído y de recuperado, no de inalcanzable: de lo que queda detrás de un padre caído avisa el padre
 PLANTILLAS = [
     ('timeperiod', [('timeperiod_name', PERIODO), ('alias', 'Siempre (inventario)'),
                     *((dia, '00:00-24:00') for dia in ('sunday', 'monday', 'tuesday', 'wednesday', 'thursday',
@@ -100,7 +101,7 @@ PLANTILLAS = [
     ('contactgroup', [('contactgroup_name', CONTACTOS), ('alias', 'Avisos del inventario')]),
     ('host', [('name', PLANTILLA_EQUIPO), ('check_command', 'inv-ping'), ('max_check_attempts', '3'),
               ('check_interval', '5'), ('retry_interval', '1'), ('check_period', PERIODO),
-              ('notification_interval', '60'), ('notification_period', PERIODO), ('notification_options', 'd,u,r'),
+              ('notification_interval', '60'), ('notification_period', PERIODO), ('notification_options', 'd,r'),
               ('contact_groups', CONTACTOS), ('register', '0')]),
     ('host', [('name', PLANTILLA_PUESTO), ('use', PLANTILLA_EQUIPO), ('check_interval', '15'),
               ('notifications_enabled', '0'), ('register', '0')]),

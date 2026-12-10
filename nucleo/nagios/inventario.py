@@ -53,7 +53,7 @@ class Equipo:
     notas: str = ''
     url_notas: str = ''
     url_accion: str = ''
-    vivo_tcp: int | None = None     # el puerto con el que se sabe si responde (las webs y las que no responden al ping)
+    vivo_tcp: int | None = None     # el puerto con el que se sabe si responde (las webs y las no vistas por ping)
     avisa: bool = True
     maquina: int | None = None      # la pk de la máquina; None en las webs
     clase: str = ''
@@ -304,11 +304,12 @@ class _Lector:
             notas.append('IP dinámica')
         if m.tipo == 'virtual':
             notas.append('máquina virtual')
+        # la que el escáner no ha visto por ping (por ARP no se le hace ping), con uno de sus puertos TCP, si se sabe
         vivo_tcp = None
-        if ip.visto_por == 'puertos':
+        if ip.visto_por in ('arp', 'escucha', 'puertos'):
             abiertos = self.tcp_de_ip.get(ip.pk, set())
             vivo_tcp = next((p for p in PREFERIDOS_PARA_VIVO if p in abiertos), min(abiertos, default=None))
-            if vivo_tcp is None:
+            if vivo_tcp is None and ip.visto_por == 'puertos':
                 self.revisa['tcp_sin_puerto'].append(m.nombre)
         return Equipo(nombre=self.nombre_de[m.pk], visible=m.nombre, alias=' · '.join(alias), direccion=direccion,
                       plantilla=clase.plantilla, grupos=sorted(grupos), notas=' · '.join(notas),

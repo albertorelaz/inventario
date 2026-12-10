@@ -481,6 +481,13 @@ class Tablas(SimpleTestCase):
                              r'^\$USER1\$/check_tcp .* -S .*-D \$_SERVICECERT_AVISO\$,\$_SERVICECERT_CRITICO\$$')
         self.assertEqual([n for n, linea in comandos.items() if 'check_http' in linea and ' -C ' in linea], [])
 
+    def test_los_equipos_no_avisan_de_inalcanzable(self):
+        """De lo que queda detrás de un padre caído avisa el padre: los equipos, solo de caído y de recuperado."""
+        plantillas = {dict(d).get('name'): dict(d) for t, d in tablas.PLANTILLAS if t == 'host'}
+        self.assertEqual(plantillas[tablas.PLANTILLA_EQUIPO]['notification_options'], 'd,r')
+        otras = [p for n, p in plantillas.items() if n != tablas.PLANTILLA_EQUIPO]
+        self.assertFalse(any('notification_options' in p for p in otras))
+
     def test_las_claves_de_snmp(self):
         from descubrimiento.models import AUTENTICACIONES, CIFRADOS
         self.assertEqual(set(tablas.AUTENTICACION), {v for v, _ in AUTENTICACIONES if v})
@@ -674,6 +681,21 @@ class LosEquipos(ConLaRedDeEjemplo):
         x = inventario.lee()
         self.assertIsNone(equipo(x, 'inv-ldap-ejemplo').vivo_tcp)
         self.assertEqual(x.revisa['tcp_sin_puerto'], ['ldap-ejemplo'])
+
+    def test_la_que_no_se_ha_visto_por_ping(self):
+        """Por ARP (o por la escucha ARP) no se le hace ping: con uno de sus puertos TCP, si se sabe alguno; si no, con
+        ping, sin revisarla. La vista por ping, con ping."""
+        from red.models import DireccionIP
+        vistas = {'servidor-ejemplo': 'arp', 'dns-ejemplo': 'escucha', 'camara-ejemplo': 'arp',
+                  'impresora-ejemplo': 'ping'}
+        for nombre, visto_por in vistas.items():
+            DireccionIP.objects.filter(pk=self.d[nombre].ip_principal_id).update(visto_por=visto_por)
+        x = inventario.lee()
+        self.assertEqual({n: equipo(x, f'inv-{n}').vivo_tcp for n in vistas},
+                         {'servidor-ejemplo': 22, 'dns-ejemplo': 53, 'camara-ejemplo': None, 'impresora-ejemplo': None})
+        self.assertNotIn('tcp_sin_puerto', x.revisa)
+        servidor = de_tipo(lee_cfg(escribe.ficheros(x)), 'host', 'inv-servidor-ejemplo')
+        self.assertEqual((servidor['check_command'], servidor['_PUERTO']), ('inv-vivo-tcp', '22'))
 
     def test_vrf_e_ip_repetida(self):
         self.assertIn('inv-vrf-gestion', equipo(self.x, 'inv-gestion-ejemplo').grupos)
@@ -1399,6 +1421,8 @@ define host {
                 '     sudo unzip nagios_20261210.zip -d /etc/nagios4/\n',
                 '  $USER201$  la comunidad del perfil «Perfil de ejemplo v2c» (SNMP v2c)\n',
                 '    22 SSH: check_ssh\n',
+                '  Avisan de caído y de recuperado, no de inalcanzable (lo que queda detrás de un equipo caído: ver '
+                '«Padres»).\n',
                 '    443 HTTPS: check_http con TLS\n',
                 '    53 DNS: check_dns (si se sabe el nombre del equipo; si no, check_tcp si está abierto por TCP)\n',
                 '    465, 636, 2376, 3269, 4443, 5061, 5986, 6443, 7443, 8006, 8443, 9443 y 10443: check_tcp con TLS\n',

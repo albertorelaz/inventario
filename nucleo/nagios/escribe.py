@@ -83,7 +83,8 @@ def _grupo_de_equipos(g):
 
 
 def _equipo(e):
-    # la comprobación de una máquina que solo responde a puertos TCP (las webs ya la llevan en su plantilla)
+    # la comprobación de una máquina que no se ha visto por ping, con un puerto TCP (las webs ya la llevan en su
+    # plantilla)
     por_tcp = e.maquina is not None and e.vivo_tcp is not None
     return define('host', [
         ('use', e.plantilla),
@@ -227,8 +228,9 @@ def _como_se_vigila():
     aviso_auto, critico_auto = AVISO_CERTIFICADO_AUTO
     lineas = [
         *_titulo('Cómo se vigila cada cosa'),
-        '- Los equipos: un ping cada 5 minutos; caído tras 3 fallos seguidos. Las máquinas que solo responden a',
-        '  puertos TCP, con uno de sus puertos abiertos.',
+        '- Los equipos: un ping cada 5 minutos; caído tras 3 fallos seguidos. Las máquinas que el escáner no ha',
+        '  visto por ping (solo por ARP o por sus puertos), con uno de sus puertos TCP abiertos, si se sabe alguno.',
+        '  Avisan de caído y de recuperado, no de inalcanzable (lo que queda detrás de un equipo caído: ver «Padres»).',
         '- Los PCs, portátiles, tablets, móviles y teléfonos IP: cada 15 minutos y sin avisos.',
         '- Las webs: bien con 2xx y 3xx, aviso con 4xx y crítico con 5xx o si no contesta. De cada URL solo se usa lo',
         '  que va antes de «?», nunca el usuario y la contraseña. Las de aplicaciones que no están en producción, sin',
