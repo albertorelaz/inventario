@@ -82,7 +82,8 @@ en el historial de la consola.
 | `--priv` | Cifrado de v3: DES, 3DES, AES, AES192 o AES256 |
 | `--puerto` | Si no es el 161 |
 | `--sin-macs` | Sin la tabla de MACs, que en equipos grandes tarda |
-| `--software` | También el software instalado (en los servidores que lo dan por SNMP) |
+| `--software` | También el software instalado, comparado con el catálogo y con su máquina del inventario (sin guardar nada) |
+| `--maquina NOMBRE` | Con `--software`: la máquina del inventario con la que se compara (sin ella, la que tiene esa IP principal o ese nombre) |
 | `--json` | Todo lo leído, en JSON |
 
 El equipo tiene que dejar consultar por SNMP desde la IP del servidor (UDP, puerto 161).
@@ -105,7 +106,11 @@ El equipo tiene que dejar consultar por SNMP desde la IP del servidor (UDP, puer
   (ipAddressTable), y en esa sin las de difusión. Si el equipo no dice el prefijo de una, sale sin él.
 - **El software instalado**, solo con `--software`: cuántos programas da la tabla de software de HOST-RESOURCES-MIB
   (hrSWInstalledTable), sin el sistema operativo ni los controladores. La dan sobre todo los servidores con un agente
-  SNMP (Linux con net-snmp, Windows con su servicio SNMP); los switches casi nunca.
+  SNMP (Linux con net-snmp, Windows con su servicio SNMP); los switches casi nunca. Y, comparado con el inventario sin
+  guardar nada, lo que se daría de alta en el catálogo (con el texto leído, si se parte), lo que casa con uno escrito a
+  mano, lo que ya está en el catálogo tal cual y lo que no se apunta por Ajustes y, en su máquina, cuántos se
+  apuntarían y se pondrían al día y lo que se quitaría, con el porqué ([El software instalado de los
+  servidores](#el-software-instalado-de-los-servidores)).
 
 Con `--json` sale todo lo leído, también cada MAC con su puerto y su VLAN, cada entrada ARP con su IP y su MAC (qué
 IP tiene cada equipo, también en las redes que el escáner no ve por ARP), cada dirección del equipo con su prefijo y
@@ -318,13 +323,22 @@ cambia sale en el historial firmado por «SNMP», con el motivo de cada cambio. 
 
 De las máquinas que no son equipos de red (los servidores con un agente SNMP: Linux con net-snmp, Windows con su
 servicio SNMP) se lee la tabla de software instalado (HOST-RESOURCES-MIB), sin el sistema operativo ni los
-controladores, y se apunta en su software instalado **solo lo que está en el catálogo** de
-[Aplicaciones → Software](README.md#dónde-está-cada-cosa). Es una propuesta: nunca se crea software en el catálogo.
-Si falta uno, añádelo al catálogo y saldrá en la siguiente lectura.
+controladores, y cada programa se apunta en su software instalado con el del catálogo de [Aplicaciones →
+Software](README.md#dónde-está-cada-cosa) que le toca, en este orden:
 
-**Cómo se reconoce.** Sin mirar mayúsculas, tildes ni signos, y con los puntos como separadores. Un software del
-catálogo casa con un programa leído si las palabras de su nombre empiezan el nombre del programa y, si tiene versión,
-las palabras de su versión vienen después, seguidas:
+1. uno escrito a mano que case con lo leído (ver [Cómo se reconoce](#cómo-se-reconoce));
+2. si no, el que tiene su mismo nombre y su misma versión, sin mirar mayúsculas;
+3. si no está, **se da de alta en el catálogo** con ese nombre y esa versión, marcado **Alta automática**.
+
+Así, un Tomcat 7.0.11 que aparece en un servidor está en el inventario sin hacer nada: en el catálogo y en el
+software instalado de esa máquina. Lo que se escribe en el catálogo gana: para juntar varios paquetes en uno
+(«PostgreSQL 17» para todo lo de PostgreSQL 17), escríbelo, y desde la siguiente lectura entera se apuntan con él.
+
+### Cómo se reconoce
+
+Sin mirar mayúsculas, tildes ni signos, y con los puntos como separadores. Un software del catálogo escrito a mano
+casa con un programa leído si las palabras de su nombre empiezan el nombre del programa y, si tiene versión, las
+palabras de su versión vienen después, seguidas:
 
 | Catálogo | Programa leído | ¿Casa? |
 |---|---|---|
@@ -338,18 +352,92 @@ Si casan varios, gana el de nombre más largo y, con el mismo nombre, el de vers
 «PostgreSQL» sin versión en el catálogo, `PostgreSQL 17.2` es «PostgreSQL 17»). Si empatan (dos que solo se
 distinguen por las tildes), no se apunta ninguno.
 
-**Qué se apunta.**
+Lo que dio de alta la lectura no casa así: solo con el mismo nombre y la misma versión.
+
+### Cómo se parte lo leído
+
+Lo que se da de alta lleva el nombre y la versión que salen del texto leído:
+
+| Leído | Nombre | Versión |
+|---|---|---|
+| `openssh-server_1:9.2p1-2+deb12u3_amd64` (Debian) | openssh-server | 1:9.2p1-2+deb12u3 |
+| `kernel-core-5.14.0-362.8.1.el9_3.x86_64` (RPM) | kernel-core | 5.14.0-362.8.1.el9_3 |
+| `Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.38.33130` (Windows) | Microsoft Visual C++ 2015-2022 Redistributable (x64) | 14.38.33130 |
+| `Apache Tomcat 7.0.11` | Apache Tomcat | 7.0.11 |
+| `xserver-xorg-video-0-1_1:2.99.917+git20210115-1_am` (cortado por el agente) | El texto entero | Vacía |
+
+- La arquitectura no cuenta: `libc6_2.36-9+deb12u4_amd64` y `libc6_2.36-9+deb12u4_i386` son un solo programa.
+- La versión es lo que va al final con algún punto («7.0.11», «v2.4», «- 14.38.33130»). «PostgreSQL 16» o «7-Zip
+  23.01 (x64)» se quedan enteros como nombre, sin versión.
+- Los espacios de más y los caracteres de control se limpian. El nombre tiene como mucho 100 caracteres y la versión,
+  50: si no caben, el texto va entero como nombre, cortado a 100.
+- Un texto que el agente ha cortado no se entiende como paquete: va entero como nombre.
+
+### Qué se apunta
 
 - Lo que no estaba en la máquina, con origen **Automático**, «Desde» el día de la lectura y su **Última vez visto**.
-  Sale en el historial firmado «SNMP», con el motivo «Leído por SNMP en «srv-datos»».
+  Sale en el historial firmado «SNMP», con el motivo «Leído por SNMP en «srv-ejemplo»»; lo que se da de alta en el
+  catálogo, con «Leído por SNMP en «srv-ejemplo»: no estaba en el catálogo».
 - Lo automático que ya estaba solo cambia su Última vez visto, sin historial.
 - Lo apuntado a mano o importado no se toca: sigue con su origen, aunque el SNMP también lo vea.
-- Lo que deja de verse no se borra: su Última vez visto dice cuándo se vio por última vez. Si se ha desinstalado,
-  bórralo a mano.
+- Lo de «Programas que no se apuntan» de [Ajustes](ajustes.md#software-instalado) no se apunta, aunque esté en el
+  catálogo (`fonts-*` y `*-doc` dejan fuera las fuentes y la documentación).
+- Como mucho, 5.000 programas por lectura: con más, se apuntan los 5.000 primeros, no se quita ninguno y la línea de
+  la máquina lo dice.
 
-La columna Software de **Lecturas SNMP** cuenta los programas que casan con el catálogo, y la orden dice cuántos se
-han leído, cuántos casan, cuántos se han apuntado y cuántos se han puesto al día. A los equipos de red no se les lee
-el software.
+### Qué se quita
+
+Solo lo de origen **Automático**, y solo en una lectura que lee entera la tabla de software de la máquina. Nunca si la
+máquina no responde, da un error, da la tabla vacía o da más de 5.000 programas.
+
+- Lo que no se ve desde hace más de «Días sin ver un programa para quitarlo» de [Ajustes](ajustes.md#software-instalado)
+  (7 si no se cambia): se ha desinstalado o es la versión que había antes de actualizarlo (la otra versión es otro
+  software del catálogo, que se apunta en cuanto se ve). Motivo: «El SNMP no lo ve en «srv-ejemplo» desde hace más de 7
+  días».
+- Lo que está en «Programas que no se apuntan» y lo que ahora casa con uno del catálogo escrito a mano (se apunta con
+  ese), en la primera lectura entera.
+- Sale en el historial firmado «SNMP», con su motivo. Sus comentarios se quedan en el historial y sus notas se van con
+  él.
+- Lo apuntado a mano o importado no se quita nunca, aunque ya no se vea.
+- Una máquina retirada, excluida del descubrimiento o sin perfil de acceso no se lee: su software se queda como está.
+- La [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria) no toca el software: lo quita la propia lectura.
+
+La línea de cada máquina en `lee_snmp` dice lo hecho: «Software: 3 apuntados y 840 puestos al día; 1 dados de alta en el
+catálogo. Quitados de la máquina: 2 que no se ven desde hace más de 7 días.».
+
+### El catálogo de software
+
+- Al acabar cada ronda, se quita del catálogo lo que dio de alta la lectura y ya no está en ninguna máquina, firmado
+  «SNMP» («Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP)»). No se quita si alguien le ha
+  puesto algo: licencia, fabricante, fin de soporte, comentarios, campos personalizados, etiquetas o notas, o si lo
+  usa un despliegue.
+- Su nombre y su versión no se cambian en el formulario: son los que lee, y así lo reconoce. Para llamarlo de otra
+  forma, escribe en el catálogo uno que case con lo leído: en la siguiente lectura entera las máquinas pasan a ese y
+  el de la lectura se va del catálogo al acabar la ronda.
+- El filtro **Alta automática** de la lista del catálogo separa lo que dio de alta la lectura (Sí) de lo escrito a
+  mano o importado (No).
+
+### Lo que no se ve por SNMP
+
+- Solo sale lo que conoce el gestor de paquetes (dpkg, rpm) o la lista de programas de Windows. Un Tomcat
+  descomprimido a mano en `/opt` no sale: apúntalo a mano o con la hoja «Software instalado».
+- Un software del catálogo sin versión se lleva todos los paquetes que empiezan por su nombre, de cualquier versión.
+- Algunos programas de Windows llevan la versión en el nombre («… 2015-2022 …»): cada una es otro software del
+  catálogo.
+- Los equipos de red no dan software: no se les lee.
+
+### Qué tiene un servidor y cuántos tienen un programa
+
+- En la ficha de la máquina, la tarjeta **Software** dice cuántos tiene y enseña como mucho 20; con más, solo los del
+  catálogo escritos a mano, y **Ver la lista** abre la de su software instalado, con la búsqueda y la columna Última
+  vez visto.
+- En **Aplicaciones → Software**, la búsqueda encuentra un programa y su ficha dice en cuántas máquinas está
+  («Instalado en»), con las 20 primeras y el enlace a todas.
+- En **Lecturas SNMP**, la columna Software cuenta los programas apuntados en la última lectura buena y lleva a la
+  lista de esa máquina; al pasar por encima, dice cuándo se leyó entera su tabla por última vez.
+- Antes de que se apunte nada, `manage.py snmp IP --software` dice lo que se daría de alta y lo que se apuntaría y se
+  quitaría en su máquina ([Probar un switch o un router](#probar-un-switch-o-un-router)), y `lee_snmp --simular`, lo
+  mismo de todos ([La lectura periódica](#la-lectura-periódica)).
 
 ## Los datos de la máquina
 
@@ -511,7 +599,7 @@ que enseña los equipos que se leen con él, cada uno con lo que dijo su última
 de cuándo es esa lectura y la última buena; un «Falta la clave de cifrado del servidor» de una lectura sin la clave,
 con el servidor ya con ella, dice que es de antes y que la siguiente dirá cómo va, y en qué corregir, que se espere a
 ella). La ven quienes ven los perfiles de acceso (los dos grupos). Por cada equipo: su perfil, la última lectura, la
-última buena, su estado, lo que tardó y cuánto se leyó (puertos, MACs, vecinos, entradas ARP y programas del catálogo)
+última buena, su estado, lo que tardó y cuánto se leyó (puertos, MACs, vecinos, entradas ARP y programas apuntados)
 en la última buena. El estado es uno de tres:
 
 - **Bien**: la última lectura fue bien.
@@ -568,11 +656,13 @@ sudo docker compose exec lecturas python manage.py lee_snmp --simular
 | Opción | Para qué |
 |---|---|
 | `--equipo NOMBRE` | Solo esa máquina. No borra el estado de las demás |
-| `--simular` | Lee y dice lo leído, sin guardar nada: también lo que cambiaría en cada máquina y lo que se daría de alta en los catálogos ([Lo que no está en el catálogo](#lo-que-no-está-en-el-catálogo)) y, sin `--equipo`, la puerta de enlace y la VLAN que cambiarían en cada segmento ([Puerta de enlace y VLAN de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)) |
+| `--simular` | Lee y dice lo leído, sin guardar nada: también lo que cambiaría en cada máquina (también su software) y lo que se daría de alta en los catálogos ([Lo que no está en el catálogo](#lo-que-no-está-en-el-catálogo)) y, sin `--equipo`, la puerta de enlace y la VLAN que cambiarían en cada segmento ([Puerta de enlace y VLAN de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)). Antes del resumen, lo que se daría de alta en el catálogo de software y lo que se quitaría de él («Catálogo de software: se darían de alta 12 programas distintos y se quitarían 3 que ya no estarían en ninguna máquina.») |
 
 Dice lo leído de cada equipo y sus errores (en la periódica, en el registro de `lecturas`: `sudo docker compose logs
 lecturas`; y en Lecturas SNMP), y acaba con un resumen: «12 equipos leídos, 1 con error y 2 con un aviso de
-configuración.». Cada equipo va en una línea: lo leído, lo guardado y, al final, lo que la lectura ha tenido que decir
+configuración.». Antes, si la ronda ha dado de alta o ha quitado software del catálogo, una línea lo dice: «Catálogo
+de software: 12 dados de alta y 3 quitados que ya no estaban en ninguna máquina.». Cada equipo va en una línea: lo
+leído, lo guardado y, al final, lo que la lectura ha tenido que decir
 (una parte que no se ha podido leer, las MACs de un MLT de un VOSS...), como mucho unos 3.000 bytes de eso: si hay más
 (un VOSS con decenas de MLT), los que no caben se cuentan, «Y 25 avisos más (todos, al final de manage.py snmp).», y la
 línea llega entera al syslog interno (que corta las de más de 8 KB). Los **avisos** («AVISO: …») son los errores de la
