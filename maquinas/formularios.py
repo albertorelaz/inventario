@@ -5,7 +5,7 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils.html import format_html
 
-from aplicaciones.models import Software
+from aplicaciones.models import OrigenSoftware, Software, SoftwareInstalado
 from nucleo.formularios import FormularioBase
 from nucleo.selector_icono import SelectorIcono
 from red.models import DireccionIP
@@ -92,9 +92,7 @@ class MaquinaFormulario(FormularioBase):
         self._cluster_del_anfitrion()
         self._categorias_de_su_tipo(seccion, url_todas)
         self.fields['modelo'].queryset = Modelo.objects.select_related('fabricante')
-        # el software, del catálogo («Nombre versión»): lo que se marca se añade a su software instalado (A mano, desde
-        # hoy: lo que pone SoftwareInstalado por defecto) y lo que se desmarca se quita, cada uno con su historial
-        self.fields['software'].queryset = Software.objects.order_by('nombre', 'version')
+        self._software_a_mano()
         for gb, mb in self.EN_MB.items():
             if gb not in self.initial:
                 self.initial[gb] = recursos.en_gb(getattr(self.instance, mb))
@@ -104,6 +102,45 @@ class MaquinaFormulario(FormularioBase):
         else:
             self.fields['ip_principal'].queryset = DireccionIP.objects.none()
             self.fields['ip_principal'].help_text = 'Se elige después de añadirle IPs.'
+
+    def _software_a_mano(self):
+        """El software, del catálogo escrito a mano («Nombre versión»), y marcado lo que apuntó una persona (a mano o
+        importado). Lo que apuntó la lectura SNMP ni sale marcado ni se toca al guardar (_guarda_software): en un
+        servidor son cientos y pasarían del tope de campos de un formulario."""
+        suyos = []
+        if self.instance.pk:
+            suyos = list(SoftwareInstalado.objects.filter(maquina=self.instance)
+                         .exclude(origen=OrigenSoftware.AUTOMATICO).values_list('software_id', flat=True))
+            if not self.is_bound:
+                self.initial['software'] = suyos
+        campo = self.fields['software']
+        campo.queryset = Software.objects.filter(Q(automatico=False) | Q(pk__in=suyos)).order_by('nombre', 'version')
+        campo.help_text = ('Del catálogo escrito a mano (Aplicaciones → Software), lo que apunta una persona: lo que '
+                           'se marca queda «A mano», desde hoy, y lo que se desmarca se quita de su software '
+                           'instalado. Lo que apunta la lectura SNMP no sale marcado ni se quita al guardar: está en '
+                           'su software instalado (la lista a la que lleva la tarjeta «Software» de la ficha).')
+
+    def _save_m2m(self):
+        # el software, aparte (_guarda_software): sin él en cleaned_data, Django no lo toca
+        elegidos = self.cleaned_data.pop('software', None)
+        try:
+            super()._save_m2m()
+        finally:
+            if elegidos is not None:
+                self.cleaned_data['software'] = elegidos
+        if elegidos is not None:
+            self._guarda_software({s.pk for s in elegidos})
+
+    def _guarda_software(self, ids):
+        """Lo marcado (ids): se quita lo que apuntó una persona y ya no está marcado, y se añade lo que no tenía («A
+        mano», desde hoy: lo que pone SoftwareInstalado por defecto), cada uno con su historial. Lo que ya tenía se
+        queda como estaba, y lo que apuntó la lectura SNMP no se toca."""
+        m = self.instance
+        (SoftwareInstalado.objects.filter(maquina=m).exclude(origen=OrigenSoftware.AUTOMATICO)
+         .exclude(software_id__in=ids).delete())
+        ya = set(SoftwareInstalado.objects.filter(maquina=m, software_id__in=ids).values_list('software_id', flat=True))
+        SoftwareInstalado.objects.bulk_create([SoftwareInstalado(maquina=m, software_id=pk) for pk in sorted(ids - ya)],
+                                              ignore_conflicts=True)
 
     def tipo_elegido(self, seccion=None):
         """El tipo de categoría del formulario: el enviado; si no, el de desde dónde se abre (seccion, de la vista: ''

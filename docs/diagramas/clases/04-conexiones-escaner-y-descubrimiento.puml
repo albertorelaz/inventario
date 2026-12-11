@@ -77,6 +77,8 @@ package "escaner" {
     puertos : número
     macs : número
     vecinos : número
+    software : número
+    software_leido : fecha y hora
   }
   class Aviso {
     tipo : A | B | D | E | P | U | L

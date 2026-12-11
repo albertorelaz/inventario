@@ -77,10 +77,12 @@ class SoftwareFiltro(FiltroBase):
     licencia = oculto('licencia', 'Licencia')
     sin_soporte = si_no('Sin soporte', method='filtra_sin_soporte')
     instalado = si_no('Instalado', method='filtra_instalado')
+    # lo que dio de alta la lectura SNMP (Sí) o una persona (No)
+    automatico = si_no('Alta automática')
 
     class Meta:
         model = Software
-        fields = ['q', 'fabricante', 'sin_soporte', 'instalado', 'etiquetas', 'licencia']
+        fields = ['q', 'fabricante', 'sin_soporte', 'instalado', 'automatico', 'etiquetas', 'licencia']
 
     def filtra_sin_soporte(self, queryset, nombre, valor):
         """Sí: su fin de soporte ya pasó; No: lo tiene (o no se sabe cuándo acaba)."""

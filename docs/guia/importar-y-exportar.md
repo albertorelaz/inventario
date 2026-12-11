@@ -831,6 +831,13 @@ sudo docker compose exec -T web sh -c 'python manage.py exporta_global /tmp/inve
 - **Lo que no vuelve igual**:
   - cuándo se dio de alta y se cambió cada fila (el Origen del alta de las máquinas sí vuelve: `importa_global` lo
     lee de su columna; en la página de importar, lo que se da de alta queda con origen «Importación»);
+  - el origen del software de cada máquina, la última vez que lo vio la lectura SNMP y si un software del catálogo lo
+    dio de alta ella (sí vuelven: `importa_global` lee el «Origen» y la «Última vez visto», al minuto, de la hoja
+    «Software instalado» y el «Alta automática» de la hoja «Software», y lo apuntado por la lectura se sigue quitando
+    cuando deja de verse; en la página de importar, lo que se da de alta queda con origen «Importación», sin última
+    vez y en el catálogo como escrito a mano). Un servidor tiene cientos de programas: 300 servidores con 800 cada uno
+    son unas 240.000 filas en «Software instalado», que caben en una hoja de Excel (1.048.575 filas) pero no en la
+    página de importar (50.000 filas con datos): ese Excel se carga con `importa_global`;
   - lo que vio el escáner en las IPs (cómo la vio y la MAC que respondió: su Última respuesta sí vuelve, al minuto) y
     los puertos abiertos, cuándo se vio por última vez cada máquina (su «Visto por última vez» sale en la exportación,
     pero no se lee), cuándo vio el SNMP cada puerto de red y cada enlace, la
@@ -838,7 +845,7 @@ sudo docker compose exec -T web sh -c 'python manage.py exporta_global /tmp/inve
     mano, por plantilla, por SNMP o por LLDP/CDP) las MACs vistas y los enlaces (llegan como «Plantilla»; las MACs
     vistas por la tabla ARP de un router o un cortafuegos vuelven como «Tabla ARP»: `importa_global` lee su columna
     Origen, en una instalación vacía o al sobrescribir), el origen
-    del software de cada máquina y el de los certificados (vuelven «A mano»: los da de alta quien importa); una IP en
+    de los certificados (vuelven «A mano»: los da de alta quien importa); una IP en
     «Conflicto de IP» entra igual, y el escáner la pasa a Revisar si no ve el conflicto (ver [Conflictos de
     IP](escaner.md#conflictos-de-ip));
   - de un equipo descubierto, los segundos de cuándo se vio y se revisó (van al minuto) y, si su cuenta no está en la

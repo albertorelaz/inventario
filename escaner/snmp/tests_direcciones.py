@@ -1,13 +1,14 @@
 """Lo que el lector SNMP lee del propio equipo: sus direcciones IP (IP-MIB), su software instalado y su memoria
 (HOST-RESOURCES-MIB), y el número de VLAN de una interfaz de VLAN. Con tablas de mentira (IPs de documentación y
-privadas, nombres inventados): no toca la base ni la red."""
+privadas, nombres inventados): no toca la red, y la base solo en manage.py snmp --software (que compara lo leído con el
+inventario)."""
 import asyncio
 import io
 import json
 from unittest import mock
 
 from django.core.management import call_command
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 
 from . import lectura as L
 from .cliente import FuenteFija
@@ -129,7 +130,7 @@ class VlanDeLaInterfaz(SimpleTestCase):
                 self.assertIsNone(L.vlan_de_la_interfaz(nombre))
 
 
-class Comando(SimpleTestCase):
+class Comando(TestCase):
     def lanza(self, lectura, *argumentos):
         salida = io.StringIO()
         with mock.patch('escaner.management.commands.snmp.getpass', return_value='publica'), \
@@ -141,7 +142,7 @@ class Comando(SimpleTestCase):
         texto, lee_ya = self.lanza(lee_todo(servidor(), software=True), '--software')
         self.assertTrue(lee_ya.call_args.kwargs['software'])
         for trozo in ('Memoria: 16000 MB', 'Direcciones del equipo (2)', '10.40.0.15/22       eth0',
-                      '172.16.5.9          eth1', 'Software instalado: 3'):
+                      '172.16.5.9          eth1', 'Software instalado: 3', 'Se darían de alta en el catálogo (3):'):
             self.assertIn(trozo, texto)
 
     def test_sin_software_no_lo_pide_ni_lo_cuenta(self):

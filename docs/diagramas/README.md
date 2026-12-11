@@ -5,10 +5,12 @@ quién paso a paso (secuencia), qué hace cambiar de estado a lo que lo tiene (e
 fin (actividad) y cómo está montado (arquitectura). Completan la [documentación técnica](../tecnica/README.md), que
 cuenta lo mismo con texto y esquemas Mermaid: aquí está el detalle, en UML.
 
-Reflejan `main` en el commit `7025927e` (9 de diciembre de 2026). Todo lo que dibujan (mensajes, estados, condiciones,
-componentes, puertos, horarios y nombres) sale del código, de los compose, de los scripts o de la documentación técnica
-de ese commit. Si después cambia el código, el diagrama no se pone al día solo: hay que repasarlo y volver a sacar su
-SVG.
+Reflejan `main` en el commit `7025927e` (9 de diciembre de 2026), salvo los que tocan el software instalado (clases
+04, 05 y 08, secuencia 06 y casos de uso 03), puestos al día el 11 de diciembre de 2026 con el alta y la baja
+automáticas del software. Todo lo que dibujan (mensajes, estados, condiciones, componentes, puertos, horarios y
+nombres) sale del código, de los compose, de los scripts o de la documentación técnica de ese commit (o, en los
+puestos al día, del de ese día). Si después cambia el código, el diagrama no se pone al día solo: hay que repasarlo
+y volver a sacar su SVG.
 
 Cada diagrama es un `.puml` (el texto de PlantUML: lo que se cambia) y, al lado y con el mismo nombre, su `.svg` (el
 dibujo, que GitHub enseña al abrirlo). Los largos van en dos páginas: la segunda es el `_001.svg`.
@@ -33,7 +35,7 @@ dibujo, que GitHub enseña al abrirlo). Los largos van en dos páginas: la segun
 |---|---|
 | [Visión general](casos-de-uso/01-vision-general.svg) | Los tres grupos (Solo lectura, Uso diario y Administración), el reloj y lo de fuera, con lo principal de cada uno |
 | [El inventario del día a día](casos-de-uso/02-inventario-del-dia-a-dia.svg) | Máquinas, periféricos, personas, aplicaciones, licencias, certificados, préstamos y líneas móviles: qué consulta Solo lectura y qué cambia Uso diario |
-| [La red, el escáner y el descubrimiento](casos-de-uso/03-red-escaner-y-descubrimiento.svg) | Segmentos e IPs, avisos, equipos descubiertos, conexiones y perfiles de acceso, y lo que hacen solos el escáner, la escucha de ARP y las lecturas de los equipos de red |
+| [La red, el escáner y el descubrimiento](casos-de-uso/03-red-escaner-y-descubrimiento.svg) | Segmentos e IPs, avisos, equipos descubiertos, conexiones y perfiles de acceso, y lo que hacen solos el escáner, la escucha de ARP y las lecturas de los equipos de red y del software de los servidores |
 | [Importar y exportar](casos-de-uso/04-importar-y-exportar.svg) | Descargar listas, plantillas y el Excel de todo el inventario; subir, revisar e importar un Excel o un CSV; «Fusionar» y «Sobrescribir» |
 | [Cuentas, ajustes y mantenimiento](casos-de-uso/05-administracion-y-cuentas.svg) | Entrar (con la cuenta local o la del dominio, y el bloqueo), la primera cuenta, los ajustes, las cuentas, los registros, la comprobación de datos y la limpieza diaria |
 

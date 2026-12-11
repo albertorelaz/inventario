@@ -229,8 +229,9 @@ ENTRADA_GESTOR = Columna('Entrada en el gestor de contraseñas', 'entrada_gestor
 SOFTWARE_DE_MAQUINA = Columna('Software', 'software', 'El software del catálogo que tiene instalado, como se ve en '
                               'la web (nombre y versión), separados por comas. Tiene que estar en el catálogo '
                               '(Aplicaciones → Software). Solo añade: en una que ya está, se le añade el que no tiene '
-                              '(nunca quita ninguno; se quita en su ficha).', 'Nombres separados por comas',
-                              'Tomcat 9.0.85, PostgreSQL 17', ancho=28, solo_anade=True)
+                              '(nunca quita ninguno; se quita en su ficha). Al exportar sale sin el que dio de alta la '
+                              'lectura SNMP (está entero en la hoja «Software instalado»).',
+                              'Nombres separados por comas', 'Tomcat 9.0.85, PostgreSQL 17', ancho=28, solo_anade=True)
 ACCESO = Columna('Acceso', 'acceso', 'Una dirección para entrar en ella (su página de gestión, la de la aplicación): se '
                  'guarda como un acceso de la máquina, web si empieza por http:// o https://. Solo añade: en una que ya '
                  'está, si no lo tiene, se le añade (sus accesos se cambian en su ficha o en la lista de accesos).',

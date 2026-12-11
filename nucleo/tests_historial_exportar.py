@@ -457,6 +457,28 @@ class ExportarLasNotas(Ayudas):
                                         'Acme (ya no existe)'])
 
 
+class DeLaLecturaSNMP(Ayudas):
+    """Lo que apunta y quita la lectura SNMP (escaner/snmp/software.py) va firmado «SNMP»: el Registro lo ofrece en
+    «Quién» y filtra por él, en la página y en su descarga."""
+
+    def test_quien_snmp(self):
+        srv = Maquina.objects.create(nombre='srv-ejemplo')
+        with pghistory.context(usuario='SNMP', motivo='Leído por SNMP en «srv-ejemplo»: no estaba en el catálogo'):
+            libc = Software.objects.create(nombre='libc6', version='2.36-9', automatico=True)
+        with pghistory.context(usuario='SNMP', motivo='El SNMP no lo ve en «srv-ejemplo» desde hace más de 7 días'):
+            SoftwareInstalado.objects.create(maquina=srv, software=libc).delete()
+        respuesta = self.abre(reverse('nucleo:registro'))
+        self.assertIn(('SNMP', 'SNMP'), respuesta.context['autores'])
+        self.assertContains(respuesta, '<option value="SNMP">SNMP</option>', html=True)
+        respuesta = self.abre(reverse('nucleo:registro') + '?autor=SNMP')
+        self.assertEqual(sorted((f['tipo'], f['accion'], f['quien']) for f in respuesta.context['filas']),
+                         [('Software', 'insert', 'SNMP'), ('Software instalado', 'delete', 'SNMP'),
+                          ('Software instalado', 'insert', 'SNMP')])
+        filas = csv_de(self.abre(reverse('nucleo:registro_exportar') + '?autor=SNMP&formato=csv'))
+        self.assertEqual({(f[2], f[8]) for f in filas[1:]}, {('Software', 'SNMP'), ('Software instalado', 'SNMP')})
+        self.assertIn('El SNMP no lo ve en «srv-ejemplo» desde hace más de 7 días', [f[9] for f in filas[1:]])
+
+
 class NombresYEnlacesEnElRegistro(Ayudas):
     def setUp(self):
         super().setUp()

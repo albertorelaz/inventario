@@ -41,7 +41,13 @@ APP = 'perifericos'
 @contextmanager
 def modulos_de_prueba(comprobaciones=None, limpiezas=None):
     """Durante el bloque, <APP>.comprobaciones y <APP>.limpiezas son unos módulos de prueba con esas listas, y los
-    decoradores apuntan en un registro vacío (lo de fuera no cambia)."""
+    decoradores apuntan en un registro vacío (lo de fuera no cambia).
+
+    Antes se importan los de verdad de todas las apps: uno que se importara por primera vez dentro del bloque se
+    quitaría de sys.modules al salir, y la siguiente importación daría otras funciones que las que ya tiene quien lo
+    importó antes (las pruebas que las buscan en el registro con «is» fallarían, según el orden en que se pasen)."""
+    registros.comprobaciones()
+    registros.limpiezas()
     modulos = {}
     for nombre, lista, funciones in (('comprobaciones', 'COMPROBACIONES', comprobaciones),
                                      ('limpiezas', 'LIMPIEZAS', limpiezas)):

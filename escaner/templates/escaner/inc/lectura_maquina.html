@@ -14,8 +14,16 @@
     </div>
     {% if l.ultima_buena %}
       <div class="text-secondary mt-1">
-        {% if l.metodo == 'api' %}{{ l.puertos }} puerto{{ l.puertos|pluralize }} y {{ l.arp }} entrada{{ l.arp|pluralize }} ARP{% else %}{{ l.puertos }} puerto{{ l.puertos|pluralize }}, {{ l.macs }} MAC{{ l.macs|pluralize }}, {{ l.vecinos }} vecino{{ l.vecinos|pluralize }}, {{ l.arp }} entrada{{ l.arp|pluralize }} ARP y {{ l.software }} programa{{ l.software|pluralize }}{% endif %}, en la última buena.
+        {% if l.metodo == 'api' %}{{ l.puertos }} puerto{{ l.puertos|pluralize }} y {{ l.arp }} entrada{{ l.arp|pluralize }} ARP{% else %}{{ l.puertos }} puerto{{ l.puertos|pluralize }}, {{ l.macs }} MAC{{ l.macs|pluralize }}, {{ l.vecinos }} vecino{{ l.vecinos|pluralize }}, {{ l.arp }} entrada{{ l.arp|pluralize }} ARP y {{ l.software }} programa{{ l.software|pluralize }} apuntado{{ l.software|pluralize }}{% endif %}, en la última buena.
       </div>
+      {# del software, si se ha leído entera su tabla: solo entonces se quita lo que dejó de verse (snmp/software.py) #}
+      {% if l.metodo == 'snmp' %}
+        {% if l.software_leido %}
+          <div class="text-secondary mt-1">Su software se leyó entero por última vez <span title="{{ l.software_leido|date:'d/m/Y H:i' }}">{{ l.software_leido|hace }}</span>.</div>
+        {% elif l.software %}
+          <div class="text-secondary mt-1">Su software aún no se ha leído entero: no se quita nada de lo que apuntó la lectura.</div>
+        {% endif %}
+      {% endif %}
     {% endif %}
     {% if l.con_segmento %}
       <div class="mt-2"><span class="text-secondary">Sus direcciones, en la última buena:</span> {% include 'escaner/inc/direcciones_lectura.html' %}</div>

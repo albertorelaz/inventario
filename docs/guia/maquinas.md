@@ -319,14 +319,18 @@ Al actualizar el inventario, el sistema operativo que cada máquina tenía escri
 ## El software
 
 El software de una máquina es el del catálogo de Aplicaciones → Software («Tomcat 9.0.85»: su nombre y su versión). En
-el formulario se marcan los que tiene: lo que se marca queda «A mano», desde hoy, y lo que se desmarca se quita de su
-software instalado; lo que ya tenía se queda como estaba (lo que dio de alta el descubrimiento sigue siendo
-«Automático», con su fecha). Cada alta y cada baja salen en el historial de su software instalado.
+el formulario se marca lo que apunta una persona, entre lo del catálogo escrito a mano: lo que se marca queda «A
+mano», desde hoy, y lo que se desmarca se quita de su software instalado; lo que ya tenía se queda como estaba. Lo que
+apuntó la [lectura SNMP](snmp.md#el-software-instalado-de-los-servidores) («Automático») ni sale marcado ni se quita
+al guardar: en un servidor son cientos. Para apuntar a mano uno que dio de alta la lectura, ábrelo en el catálogo y
+usa **+ Máquina** en «Instalado en». Cada alta y cada baja salen en el historial de su software instalado.
 
-La ficha lleva la tarjeta **Software**, con el origen de cada uno y desde cuándo está, primero lo que ya no tiene
-soporte del fabricante (lo que lleva más tiempo sin él). Quien puede ver el catálogo de software ve además, dentro de
-la tarjeta, el aviso «Software sin soporte del fabricante» y los enlaces a su ficha. La ficha de cada software dice en
-«Relacionado» cuántas máquinas lo tienen, con el enlace a la lista.
+La ficha lleva la tarjeta **Software**, con cuántos tiene, el origen de cada uno y desde cuándo está, primero lo que ya
+no tiene soporte del fabricante (lo que lleva más tiempo sin él). Enseña como mucho 20: con más, solo los del catálogo
+escritos a mano, el pie dice cuáles salen y **Ver la lista** abre la de su software instalado, con todos. Quien puede
+ver el catálogo de software ve además, dentro de la tarjeta, el aviso «Software sin soporte del fabricante» y los
+enlaces a su ficha. La ficha de cada software dice en «Relacionado» cuántas máquinas lo tienen, con el enlace a la
+lista.
 
 - **Al importar**, la columna «Software» de la hoja «Máquinas» lleva los suyos separados por comas, escritos como se
   ven en la web («Tomcat 9.0.85, PostgreSQL 17»), o solo por su nombre si no hay dos versiones de él. Tienen que
@@ -334,8 +338,9 @@ la tarjeta, el aviso «Software sin soporte del fabricante» y los enlaces a su 
   **Solo añade**: en una máquina que ya está, se le añade lo que no tiene (con origen «Importación») y nunca se quita
   nada («(borrar)» no vale: se quita en su ficha o en Software instalado). Para dar de alta software que aún no está
   en el catálogo, la hoja «Software instalado» (Máquina, Software y Versión) lo crea.
-- **Al exportar** sale igual, y vuelve como «Ya está». En el Excel global va vacía: el software de cada máquina viaja
-  en la hoja «Software instalado», con su origen y desde cuándo.
+- **Al exportar** sale igual, sin lo que dio de alta la lectura SNMP (está entero en la hoja «Software instalado»), y
+  vuelve como «Ya está». En el Excel global va vacía: el software de cada máquina viaja en la hoja «Software
+  instalado», con su origen y desde cuándo.
 
 Al actualizar el inventario, el software que cada máquina tenía apuntado como texto no se puede partir con seguridad
 en entradas del catálogo: va entero a sus Comentarios («Software apuntado como texto, que ya no existe (pásalo al

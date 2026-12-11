@@ -4,7 +4,7 @@ from django.urls import reverse
 from django.utils.html import format_html, format_html_join
 
 from nucleo.ficha import es_web
-from nucleo.tablas import ColumnaEstado, TablaBase
+from nucleo.tablas import ColumnaEstado, ColumnaHace, TablaBase
 
 from .models import Aplicacion, Despliegue, Software, SoftwareInstalado
 
@@ -95,10 +95,12 @@ class SoftwareTabla(TablaBase):
 
 
 class SoftwareInstaladoTabla(TablaBase):
-    software = tables.Column(linkify=True)
+    software = tables.Column(linkify=True, order_by=('software__nombre', 'software__version'))
     maquina = tables.Column(linkify=True)
+    # lo que apuntó la lectura SNMP: cuándo lo vio por última vez (se quita pasados los días de Ajustes sin verlo)
+    ultima_vez = ColumnaHace('Última vez visto')
     ver = tables.TemplateColumn('<a href="{{ record.get_absolute_url }}">ver</a>', orderable=False, verbose_name='')
 
     class Meta(TablaBase.Meta):
         model = SoftwareInstalado
-        fields = ('software', 'maquina', 'origen', 'desde', 'ver')
+        fields = ('software', 'maquina', 'origen', 'desde', 'ultima_vez', 'ver')

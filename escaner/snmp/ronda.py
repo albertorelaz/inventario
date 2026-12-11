@@ -22,7 +22,8 @@ y guarda lo leído.
   datos [auto] de la propia máquina (sistema operativo, modelo, nº de serie y memoria), con los catálogos leídos una
   vez por ronda.
 - Cada equipo deja su LecturaSNMP: la última lectura, el error o, si fue bien, la última buena, cuánto se leyó (del
-  software, cuántos programas casan con el catálogo: snmp/software.py) y sus propias direcciones.
+  software, cuántos programas se han apuntado en la máquina y, si leyó entera su tabla, cuándo: software_leido;
+  snmp/software.py) y sus propias direcciones.
 - Los errores de configuración (sin perfil, un perfil con un tipo que no se puede usar o al que le falta algo, claves
   del perfil que no se pueden descifrar, un cortafuegos con el perfil sin huella fuera de su IP principal de la red
   de dentro, credenciales de SNMP v3 o clave de API que el equipo no acepta, un certificado del cortafuegos que no es
@@ -38,12 +39,16 @@ y guarda lo leído.
   ha cambiado por cada uno se guarda en su LecturaSNMP, puertas_sin_cambiar, y lo de la ronda anterior se quita), y se
   borran las LecturaSNMP de las máquinas que ya no se leen: la página «Lecturas SNMP» no enseña estados viejos.
   Simulando, solo se dice lo que cambiaría, segmento a segmento (self.puertas, sin guardar nada).
+- Al final de cada ronda que guarda (también la de un equipo suelto), se quitan del catálogo los programas que dio de
+  alta la lectura y ya no están en ninguna máquina (software.quita_huerfanos), con el candado de la ronda. Simulando,
+  cuántos se darían de alta y cuántos se quitarían (software.huerfanos_previstos).
 - Al final de cada ronda (también la de un equipo suelto), el Visto por última vez de las máquinas y su paso entre
   Activa y Apagada (escaner/vivas.al_dia).
 - simular: lee y no guarda nada. De cada equipo leído dice lo que cambiaría en su máquina (sistema operativo, modelo,
   nº de serie y memoria, con lo de antes y lo de después) y lo que se daría de alta en los catálogos
-  (aplica.simula_sistema, en una transacción que se deshace); de una ronda entera, también la puerta de enlace y la
-  VLAN que cambiarían en cada segmento (red/snmp.puertas_de_enlace sin guardar): para verlo antes de la primera ronda.
+  (aplica.simula_sistema, en una transacción que se deshace; en los servidores, también su software:
+  software.planifica); de una ronda entera, también la puerta de enlace y la VLAN que cambiarían en cada segmento
+  (red/snmp.puertas_de_enlace sin guardar): para verlo antes de la primera ronda.
 
 La aplicación solo lee los equipos (cliente.py: GET, GETNEXT y GETBULK; api_panos.py: tres órdenes «show»).
 """
@@ -120,6 +125,7 @@ class Equipo:
     segundos: float = 0
     resumen: object = None          # aplica.Resumen, si se ha guardado
     prevision: str = ''             # simulando: lo que cambiaría en su máquina y en los catálogos (aplica.simula_sistema)
+    plan: object = None             # simulando: lo que se haría con su software (software.Plan)
 
     @property
     def partes(self):
@@ -129,10 +135,10 @@ class Equipo:
         return {'macs': False, 'vecinos': False, 'arp': False, 'direcciones': False, 'software': True}
 
     def numeros(self):
-        """Cuánto se ha leído: {campo de LecturaSNMP: n}. Del software, los programas que casan con el catálogo."""
+        """Cuánto se ha leído: {campo de LecturaSNMP: n}. Del software, los programas apuntados en la máquina."""
         lec = self.lectura
         return {'puertos': len(lec.puertos()), 'macs': len(lec.macs), 'vecinos': len(lec.vecinos),
-                'arp': len(lec.arp), 'software': self.resumen.casan if self.resumen is not None else 0}
+                'arp': len(lec.arp), 'software': self.resumen.programas if self.resumen is not None else 0}
 
     def texto(self):
         """La línea de la orden: una sola, sin caracteres de control (CONTROL)."""
@@ -286,7 +292,9 @@ class Ronda:
         self.simular = simular
         self.puertas = None         # red.snmp.Resultado, tras una ronda entera (simulando, lo que cambiaría)
         self.vivas = None           # escaner.vivas.Resultado, tras guardar
-        self._catalogo = None       # el del software (software.preparado), leído una vez por ronda si hace falta
+        self._reglas = None         # con qué se apunta el software (software.Reglas), una vez por ronda si hace falta
+        self._altas = 0             # lo dado de alta en el catálogo de software en la ronda
+        self.catalogo = None        # software.ResultadoCatalogo, al acabar (simulando, lo que se haría)
         self._catalogos = None      # los de fabricantes, modelos y sistemas operativos (aplica.Catalogos), por ronda
 
     # ------------------------------------------------------------------ leer
@@ -320,15 +328,17 @@ class Ronda:
         from ..models import LecturaSNMP
         if not equipo.error:
             try:
-                if equipo.lectura.software and not equipo.de_red and self._catalogo is None:
-                    from .software import preparado
-                    self._catalogo = preparado()
+                if equipo.lectura.software and not equipo.de_red and self._reglas is None:
+                    from .software import Reglas
+                    self._reglas = Reglas.actuales()
                 if equipo.metodo == 'api':
                     equipo.resumen = aplica_lectura(equipo.maquina, equipo.lectura, ahora, catalogos=self._catalogos,
                                                     origen=aplica.API, de_red=True)
                 else:
-                    equipo.resumen = aplica_lectura(equipo.maquina, equipo.lectura, ahora, catalogo=self._catalogo,
+                    equipo.resumen = aplica_lectura(equipo.maquina, equipo.lectura, ahora, reglas=self._reglas,
                                                     catalogos=self._catalogos)
+                    if equipo.resumen.software is not None:
+                        self._altas += equipo.resumen.software.altas
             except Exception as e:  # noqa: BLE001  uno que falla no para los demás
                 equipo.error = f'Se ha leído, pero no se ha podido guardar lo leído ({e.__class__.__name__}: {e}).'
         aviso = bool(equipo.error) and equipo.configuracion      # un aviso de configuración, no un error de la red
@@ -338,6 +348,9 @@ class Ronda:
             # con un error se quedan las de la última buena (y si enruta): para la puerta de enlace de los segmentos
             datos.update(ultima_buena=ahora, direcciones=direcciones_propias(equipo.lectura),
                          enruta=equipo.lectura.enruta, **equipo.numeros())
+            # solo con su tabla de software leída entera (si no, se queda la de la última que la leyó)
+            if equipo.resumen.software is not None and equipo.resumen.software.buena:
+                datos['software_leido'] = ahora
         LecturaSNMP.objects.update_or_create(maquina=equipo.maquina, defaults=datos)
 
     def _guarda_sin_cambiar(self, maquinas):
@@ -351,8 +364,9 @@ class Ronda:
         for pk, segmentos in por_maquina.items():
             LecturaSNMP.objects.filter(maquina_id=pk).update(puertas_sin_cambiar=segmentos)
 
-    def _simula(self, equipo):
-        """Simulando: lo que cambiaría en su máquina y lo que se daría de alta en los catálogos (equipo.prevision)."""
+    def _simula(self, equipo, ahora):
+        """Simulando: lo que cambiaría en su máquina y lo que se daría de alta en los catálogos (equipo.prevision) y,
+        en un servidor, lo que se haría con su software (equipo.plan, sin guardar nada: software.planifica)."""
         if equipo.error or equipo.lectura is None:
             return
         try:
@@ -361,6 +375,17 @@ class Ronda:
                 origen=aplica.API if equipo.metodo == 'api' else aplica.SNMP, catalogos=self._catalogos)
         except Exception as e:  # noqa: BLE001  uno que falla no para los demás
             equipo.prevision = f'No se ha podido simular lo que cambiaría ({e.__class__.__name__}: {e}).'
+        if equipo.metodo != 'snmp' or equipo.de_red or not equipo.lectura.software:
+            return
+        from .software import Reglas, planifica
+        try:
+            if self._reglas is None:
+                self._reglas = Reglas.actuales()
+            equipo.plan = planifica(equipo.maquina, equipo.lectura.software, ahora, self._reglas)
+            texto = equipo.plan.prevision()
+        except Exception as e:  # noqa: BLE001  uno que falla no para los demás
+            texto = f'No se ha podido simular el software ({e.__class__.__name__}: {e}).'
+        equipo.prevision = ' '.join(t for t in (equipo.prevision, texto) if t)
 
     @staticmethod
     def _puertas(equipos, ahora, guardar=True):
@@ -378,7 +403,9 @@ class Ronda:
     def ejecuta(self, ahora=None, maquinas=None):
         """Lee y guarda las máquinas (las de que_leer(), si no se dicen). Devuelve [Equipo], por nombre. Con las de
         que_leer() enteras, al acabar pone las puertas de enlace (self.puertas) y borra las LecturaSNMP de las que ya
-        no se leen. Simulando, no guarda nada: con las de que_leer() enteras, self.puertas dice lo que cambiaría."""
+        no se leen; siempre, quita del catálogo el software que se ha quedado sin máquina (self.catalogo). Simulando,
+        no guarda nada: con las de que_leer() enteras, self.puertas dice lo que cambiaría, y self.catalogo, lo que se
+        haría en el catálogo de software."""
         from ..models import LecturaSNMP
         ahora = ahora or timezone.now()
         entera = maquinas is None
@@ -388,11 +415,13 @@ class Ronda:
         if por_leer:
             asyncio.run(self._lee_todos(por_leer))
         self._catalogos = Catalogos()
+        from .software import huerfanos_previstos, quita_huerfanos
         if self.simular:
             for equipo in equipos:
-                self._simula(equipo)
+                self._simula(equipo, ahora)
             if entera:
                 self.puertas = self._puertas(equipos, ahora, guardar=False)
+            self.catalogo = huerfanos_previstos([e.plan for e in equipos if e.plan is not None])
             return equipos
         for equipo in equipos:
             self._guarda(equipo, ahora)
@@ -400,6 +429,8 @@ class Ronda:
             self.puertas = self._puertas(equipos, ahora)
             self._guarda_sin_cambiar(maquinas)
             LecturaSNMP.objects.exclude(maquina__in=[m.pk for m in maquinas]).delete()
+        # con todo lo de las máquinas ya guardado (y el candado de la ronda): lo del catálogo que ya no está en ninguna
+        self.catalogo = quita_huerfanos(self._altas)
         # con las lecturas buenas ya guardadas: Visto por última vez y Apagada automática de las máquinas
         from ..vivas import al_dia
         self.vivas = al_dia(ahora)

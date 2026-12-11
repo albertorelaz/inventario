@@ -42,6 +42,7 @@ rectangle "Inventario" {
     usecase "Poner al día las IPs\ny crear avisos" as AlDia
     usecase "Apuntar en la cola\nlo que no conoce" as ApuntaCola
     usecase "Poner al día puertos,\nMACs vistas y enlaces" as PuertosMacs
+    usecase "Apuntar el software\nde los servidores" as SoftwareServidores
   }
 }
 
@@ -73,6 +74,7 @@ Escanear ..> ApuntaCola : <<include>>
 Escuchar ..> AlDia : <<include>>
 Leer ..> PuertosMacs : <<include>>
 Leer ..> ApuntaCola : <<include>>
+Leer ..> SoftwareServidores : <<include>>
 
 Escanear --> Equipos
 Escuchar --> Equipos

@@ -42,12 +42,21 @@ class DespliegueLista(Lista):
 
 
 class SoftwareFicha(Ficha):
-    """La ficha del software con las máquinas donde está instalado («¿dónde tenemos Tomcat 8?»)."""
+    """La ficha del software con las máquinas donde está instalado («¿dónde tenemos Tomcat 8?»): las primeras
+    INSTALACIONES_EN_LA_FICHA por su nombre, cuántas son y el enlace a todas (un paquete de la lectura SNMP puede estar
+    en cientos de servidores)."""
+    INSTALACIONES_EN_LA_FICHA = 20
 
     def precarga(self):
-        from .models import SoftwareInstalado
-        return (Prefetch('instalaciones', SoftwareInstalado.objects.select_related('maquina').order_by('maquina__nombre')),
-                'etiquetas')
+        return ('etiquetas',)
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        instalaciones = self.object.instalaciones
+        ctx['instalaciones'] = list(instalaciones.select_related('maquina')
+                                    .order_by('maquina__nombre')[:self.INSTALACIONES_EN_LA_FICHA])
+        ctx['n_instalaciones'] = instalaciones.count()
+        return ctx
 
 
 @login_required

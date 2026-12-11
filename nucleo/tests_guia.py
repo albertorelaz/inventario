@@ -171,6 +171,36 @@ class LoQueCuentaLaGuia(SimpleTestCase):
         self.assertIn(f'{lectura.en_mb(lectura.MAX_BYTES)} MB', importar)
         self.assertIn(f'a los {Importacion.DIAS_SIN_IMPORTAR} días', importar)
 
+    def test_el_software_instalado(self):
+        """ajustes.md: los dos ajustes del software con el nombre que sale en la página, su valor por defecto y sus
+        límites; snmp.md: el tope de programas por lectura, los motivos del historial y las anclas a las que llevan
+        Ajustes, la limpieza diaria y la guía de Máquinas."""
+        from django.core.validators import MaxValueValidator, MinValueValidator
+        from django.utils.text import capfirst
+
+        from escaner.snmp import software
+        from nucleo.models import Ajustes
+        ajustes = texto('ajustes.md')
+        for campo in ('dias_software_sin_ver', 'software_que_no_se_apunta'):
+            with self.subTest(campo):
+                self.assertIn(f'**{capfirst(Ajustes._meta.get_field(campo).verbose_name)}**', ajustes)
+        dias = Ajustes._meta.get_field('dias_software_sin_ver')
+        minimo, maximo = ([v.limit_value for v in dias.validators if isinstance(v, tipo)][0]
+                          for tipo in (MinValueValidator, MaxValueValidator))
+        self.assertEqual(dias.default, software.DIAS_SIN_VER)
+        self.assertIn(f'Por defecto, {dias.default}; de {minimo} a {maximo}', ajustes)
+        snmp = re.sub(r'\s+', ' ', texto('snmp.md'))
+        self.assertIn(f'Como mucho, {software.TOPE_SOFTWARE:_} programas por lectura'.replace('_', '.'), snmp)
+        for motivo in ('Leído por SNMP en «srv-ejemplo»: no estaba en el catálogo',
+                       f'El SNMP no lo ve en «srv-ejemplo» desde hace más de {dias.default} días',
+                       'Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP)'):
+            with self.subTest(motivo):
+                self.assertIn(motivo, snmp)
+        self.assertIn('Alta automática', snmp)
+        self.assertTrue({'el-software-instalado-de-los-servidores', 'cómo-se-reconoce', 'cómo-se-parte-lo-leído',
+                         'qué-se-apunta', 'qué-se-quita', 'el-catálogo-de-software'} <= anclas(texto('snmp.md')))
+        self.assertIn('software-instalado', anclas(ajustes))
+
     def test_la_carpeta_del_servidor_se_copia_igual_al_instalar_y_al_actualizar(self):
         # el README dice cómo se crea /srv/inventario la primera vez (con el certificado de prueba) y la guía, cómo se
         # pone al día: la misma orden de git archive

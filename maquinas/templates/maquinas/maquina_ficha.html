@@ -50,7 +50,7 @@
 <div class="card mb-3">
   <div class="card-header">
     <h3 class="card-title">Software</h3>
-    <span class="badge bg-secondary-lt ms-2">{{ software_instalado|length }}</span>
+    <span class="badge bg-secondary-lt ms-2">{{ n_software }}</span>
     {% if perms.aplicaciones.add_softwareinstalado %}
       <div class="card-actions"><a href="{{ url_nuevo_software }}" class="btn btn-sm"><i class="ti ti-plus" aria-hidden="true"></i> Software</a></div>
     {% endif %}
@@ -65,9 +65,16 @@
         {% if perms.aplicaciones.delete_softwareinstalado %}<a href="{% url 'aplicaciones:softwareinstalado_borrar' i.pk %}?volver={{ volver }}" class="btn btn-sm btn-icon btn-ghost-danger" title="Quitarlo de esta máquina" aria-label="Quitarlo de esta máquina"><i class="ti ti-unlink" aria-hidden="true"></i></a>{% endif %}
       </div>
     {% empty %}
-      <div class="list-group-item text-secondary small">Sin software del catálogo (Aplicaciones → Software).</div>
+      {% if not software_pie %}<div class="list-group-item text-secondary small">Sin software del catálogo (Aplicaciones → Software).</div>{% endif %}
     {% endfor %}
   </div>
+  {# con muchos (un servidor que lee la lectura SNMP), como mucho 20 y solo los del catálogo escritos a mano: el pie dice cuáles salen, y todos, en la lista #}
+  {% if software_pie %}
+    <div class="{% if software_instalado %}card-footer{% else %}card-body{% endif %} small text-secondary">
+      {{ software_pie }}
+      {% if perms.aplicaciones.view_softwareinstalado %}<a href="{{ url_software_de_la_maquina }}">Ver la lista</a>{% endif %}
+    </div>
+  {% endif %}
 </div>
 {% endblock %}
 
