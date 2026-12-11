@@ -342,6 +342,16 @@ class Ajustes(models.Model):
         help_text='Cada cuánto se leen por SNMP los switches (sus puertos, las MACs que ven y sus vecinos). Para el '
                   'aviso de equipo desconocido, «a la vez» es lo visto con un margen de estos minutos (una hora como '
                   'mucho).')
+    # el software instalado que apunta la lectura SNMP (escaner/snmp/software.py)
+    dias_software_sin_ver = models.PositiveIntegerField(
+        'días sin ver un programa para quitarlo', default=7, validators=[MinValueValidator(1), MaxValueValidator(3650)],
+        help_text='Lo que la lectura SNMP apuntó sola en un servidor y ya no ve se quita de él pasados estos días, en una '
+                  'lectura que lee entera su tabla de software. Lo apuntado a mano o importado no se quita nunca.')
+    software_que_no_se_apunta = models.TextField(
+        'programas que no se apuntan', blank=True, default='',
+        help_text='Uno por línea, sin mirar mayúsculas; * vale por cualquier texto (lib*, *-doc). Se compara con el nombre '
+                  'del programa, sin su versión. Como mucho, 200 líneas de 100 caracteres. La lectura SNMP no los apunta, '
+                  'aunque estén en el catálogo, y quita de las máquinas los que apuntó ella.')
     id_instalacion = models.UUIDField('identificador de la instalación', default=uuid.uuid4, editable=False)
     modificado = models.DateTimeField('modificado', auto_now=True)
 

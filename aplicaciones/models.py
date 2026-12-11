@@ -286,6 +286,11 @@ class Software(Base):
     licencia = models.ForeignKey('licencias.Licencia', models.SET_NULL, null=True, blank=True,
                                  related_name='software', verbose_name='licencia',
                                  help_text='Si es de pago: la licencia que lo cubre.')
+    # lo pone la lectura SNMP al darlo de alta (escaner/snmp/software.py) y nada lo quita. Con db_default: el código de
+    # antes, que no lo conoce, sigue creando software con la base ya migrada
+    automatico = models.BooleanField('alta automática', default=False, db_default=False, editable=False,
+                                     help_text='Lo dio de alta la lectura SNMP al verlo instalado en un servidor: así lo '
+                                               'reconoce, por su nombre y su versión tal cual.')
     etiquetas = models.ManyToManyField('nucleo.Etiqueta', blank=True, related_name='software', verbose_name='etiquetas')
 
     URL = 'software'
@@ -325,7 +330,8 @@ class SoftwareInstalado(Base):
     origen = models.CharField('origen', max_length=20, choices=OrigenSoftware.choices, default=OrigenSoftware.A_MANO,
                               editable=False)
     desde = models.DateField('desde', default=timezone.localdate)
-    # solo lo automático (la lectura desde las máquinas, más adelante); no cuenta como cambio en el historial
+    # solo lo automático: la última lectura SNMP que lo vio (no cuenta como cambio en el historial). Con ella o, si está
+    # vacía, con «creado», se quita lo que deja de verse (escaner/snmp/software.py)
     ultima_vez = models.DateTimeField('última vez visto', null=True, blank=True, editable=False)
 
     URL = 'software-instalado'

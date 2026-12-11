@@ -166,7 +166,13 @@ class LecturaSNMP(models.Model):
     macs = models.PositiveIntegerField('MACs', default=0)
     vecinos = models.PositiveIntegerField('vecinos', default=0)
     arp = models.PositiveIntegerField('ARP', default=0)
-    software = models.PositiveIntegerField('software', default=0)
+    software = models.PositiveIntegerField('software', default=0,
+                                           help_text='Los programas apuntados en la máquina en la última lectura buena.')
+    # la última lectura que leyó entera su tabla de software (snmp/software.Plan.buena): solo una así quita de la
+    # máquina lo que dejó de verse. None = ninguna (las de antes de guardarla, y las de los equipos de red)
+    software_leido = models.DateTimeField('software leído', null=True, blank=True,
+                                          help_text='La última lectura que leyó entera su tabla de software: la que '
+                                                    'puede quitar de la máquina lo que ya no se ve.')
     metodo = models.CharField('cómo', max_length=4, choices=MetodoLectura.choices, default=MetodoLectura.SNMP,
                               help_text='Por SNMP o por la API del cortafuegos (la del tipo de su perfil).')
     # las del propio equipo en la última lectura buena («10.0.10.1/24», o la IP sola si no dice su prefijo): si en una
