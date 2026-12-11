@@ -10,7 +10,14 @@ comprobar un switch antes de dar de alta su perfil.
 La comunidad y las claves se preguntan sin que se vean (así no quedan en el historial de la consola). Lo que da el
 equipo (su nombre, los de sus puertos, sus vecinos...) va en sus líneas: sus saltos de línea y demás caracteres de
 control, escritos como en Python, como en la línea de lee_snmp (ronda.una_linea).
+
+Con --software también compara lo leído con el inventario, sin guardar nada: lo que se daría de alta en el catálogo de
+software, lo que casa con uno escrito a mano, lo que no se apunta por Ajustes y, en la máquina que tiene esa IP
+principal o ese nombre (o la de --maquina), lo que se apuntaría y lo que se quitaría (snmp/software.planifica).
+
+    docker compose exec descubrimiento python manage.py snmp 192.0.2.10 --software --maquina srv-ejemplo
 """
+import ipaddress
 import json
 from collections import Counter
 from dataclasses import asdict
@@ -42,11 +49,21 @@ class Command(BaseCommand):
         parser.add_argument('--priv', choices=PRIV, help='SNMP v3: protocolo de cifrado.')
         parser.add_argument('--sin-macs', action='store_true', help='Sin la tabla de MACs (en equipos grandes tarda).')
         parser.add_argument('--software', action='store_true',
-                            help='También el software instalado (HOST-RESOURCES-MIB, en servidores).')
+                            help='También el software instalado (HOST-RESOURCES-MIB, en servidores), comparado con el '
+                                 'catálogo y con la máquina del inventario (no guarda nada).')
+        parser.add_argument('--maquina', metavar='NOMBRE',
+                            help='Con --software: la máquina del inventario con la que se compara lo leído (sin ella, '
+                                 'la que tiene esa IP principal o ese nombre).')
         parser.add_argument('--json', action='store_true', help='Todo lo leído en JSON.')
 
-    def handle(self, host, v3, puerto, usuario, auth, priv, sin_macs, software, json, **opciones):
+    def handle(self, host, v3, puerto, usuario, auth, priv, sin_macs, software, json, maquina=None, **opciones):
         # lo que se puede comprobar antes de preguntar las claves
+        if maquina and not software:
+            raise CommandError('--maquina va con --software.')
+        if maquina and json:
+            raise CommandError('--maquina no va con --json: el JSON es lo leído, sin compararlo con el inventario.')
+        comparar = software and not json
+        la_maquina, aviso = busca_maquina(host, maquina) if comparar else (None, '')
         if not v3:
             if usuario or auth or priv:     # si no, la clave que se iba a escribir saldría en claro como comunidad
                 raise CommandError('--usuario, --auth y --priv son de SNMP v3: falta --v3.')
@@ -73,6 +90,8 @@ class Command(BaseCommand):
             self.stdout.write(_json(r))
             return
         self.resumen(r, software)
+        if comparar:
+            self.compara(r.software, la_maquina, aviso)
 
     def resumen(self, r, software=False):
         s = r.sistema
@@ -114,6 +133,99 @@ class Command(BaseCommand):
             escribe(f'\nSoftware instalado: {len(r.software)}')
         for aviso in r.avisos:
             escribe(self.style.WARNING(una_linea(aviso)))
+
+    def compara(self, leidos, maquina, aviso=''):
+        """El software leído comparado con el catálogo y, si la hay, con la máquina del inventario, sin guardar nada
+        (software.planifica): lo que se daría de alta, lo que casa, lo que se apuntaría y lo que se quitaría."""
+        from django.utils import timezone
+
+        from escaner.snmp.software import Reglas, huerfanos_previstos, planifica
+        escribe = self.stdout.write
+        if aviso:
+            escribe(una_linea(aviso))
+        plan = planifica(maquina, leidos, timezone.now(), Reglas.actuales())
+        bloques = [
+            ('Se darían de alta en el catálogo',
+             [f'{p}' + (f'  (leído «{p.texto}»)' if p.texto != str(p) else '') for p in plan.altas]),
+            ('Casan con uno del catálogo escrito a mano',
+             [f'{f"{s.nombre} {s.version}".strip()} ← «{p.texto}»' for p, s in plan.capturados.values()]),
+            ('Ya en el catálogo tal cual', [f'{nombre} {version}'.strip() for _, _, nombre, version in
+                                            plan.exactos.values()]),
+            ('No se apuntan, por «Programas que no se apuntan» de Ajustes', [str(p) for p in plan.saltados]),
+        ]
+        for titulo, lineas in bloques:
+            if lineas:
+                escribe(self.style.MIGRATE_HEADING(f'\n{titulo} ({len(lineas)}):'))
+                for linea in lineas:
+                    escribe(una_linea(f'  {linea}'))
+        if plan.no_se_entienden:
+            escribe(f'{plan.no_se_entienden} textos sin letras ni cifras no se apuntan.')
+        if maquina is not None:
+            self.en_la_maquina(plan)
+        previstos = huerfanos_previstos([plan])
+        if previstos.quitados:
+            escribe(f'Se quitarían del catálogo {previstos.quitados} que ya no estarían en ninguna máquina.')
+
+    def en_la_maquina(self, plan):
+        """Lo que se apuntaría y lo que se quitaría en la máquina del inventario."""
+        from django.utils import timezone
+
+        from escaner.snmp.software import TOPE_SOFTWARE
+        escribe, m = self.stdout.write, plan.maquina.nombre
+        otros = f'; {len(plan.de_otro_origen)} ya están apuntados a mano o importados' if plan.de_otro_origen else ''
+        escribe('')
+        escribe(una_linea(f'En «{m}»: se apuntarían {plan.nuevos} y se pondrían al día {len(plan.al_dia)}{otros}.'))
+        if not plan.buena:
+            por = (f'da más de {TOPE_SOFTWARE} programas' if plan.cortada
+                   else 'la lectura no trae ningún programa que se entienda')
+            escribe(una_linea(f'No se quitaría nada de «{m}»: {por}.'))
+            return
+        filas = ([(f, 'no se ve desde hace más de {} (visto por última vez el {})'.format(
+                     plan.texto_dias, timezone.localtime(f.ultima_vez or f.creado).strftime('%d/%m/%Y')))
+                  for f in plan.viejos]
+                 + [(f, 'está en «Programas que no se apuntan» de Ajustes') for f in plan.en_la_lista]
+                 + [(f, 'ahora casa con uno del catálogo escrito a mano') for f in plan.reemplazados])
+        if filas:
+            escribe(self.style.MIGRATE_HEADING(una_linea(f'Se quitarían de «{m}» ({len(filas)}):')))
+            for f, por in filas:
+                escribe(una_linea(f'  {f"{f.nombre} {f.version}".strip()}: {por}.'))
+
+
+def busca_maquina(host, nombre=None):
+    """La máquina del inventario (sin retirar) con la que se compara el software leído: la de --maquina o, sin ella,
+    la que tiene esa IP principal o ese nombre. Devuelve (máquina o None, lo que se dice después de leer si no hay
+    una). Lo que no tiene arreglo (no está, es un equipo de red, hay varias), un CommandError antes de leer."""
+    from django.db.models import Q
+
+    from escaner.snmp.aplica import es_para_apuntar
+    from maquinas.models import Maquina
+    sin_retirar = Maquina.objects.exclude(Maquina.RETIRADOS)
+    red = 'no se le apunta software: es un equipo de red (o ya tiene puertos de red apuntados)'
+    if nombre:
+        maquina = sin_retirar.filter(nombre__iexact=nombre.strip()).first()
+        if maquina is None:
+            raise CommandError(una_linea(f'No hay ninguna máquina «{nombre}» sin retirar en el inventario.'))
+        if es_para_apuntar(maquina):
+            raise CommandError(una_linea(f'A «{maquina.nombre}» {red}.'))
+        return maquina, ''
+    filtro = Q(nombre__iexact=host)
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass                # el filtro por IP la pasa a inet: con otra cosa, la base da error
+    else:
+        filtro |= Q(ip_principal__direccion__host_es=host)
+    maquinas = list(sin_retirar.filter(filtro).order_by('nombre').distinct()[:6])
+    if len(maquinas) > 1:
+        nombres = ', '.join(m.nombre for m in maquinas[:5])
+        raise CommandError(una_linea(f'Hay varias máquinas con esa IP principal o ese nombre ({nombres}): di cuál con '
+                                     '--maquina.'))
+    if not maquinas:
+        return None, ('Ninguna máquina sin retirar tiene esa IP principal o ese nombre: solo se enseña lo del catálogo '
+                      '(con --maquina se elige una).')
+    if es_para_apuntar(maquinas[0]):
+        return None, f'A «{maquinas[0].nombre}» {red}. Solo se enseña lo del catálogo.'
+    return maquinas[0], ''
 
 
 def _dias(centesimas):
