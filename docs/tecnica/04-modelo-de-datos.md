@@ -316,7 +316,8 @@ erDiagram
 
 - Una **aplicación** es lo que la organización usa (la intranet, la nómina); un **despliegue** dice en qué máquina
   está y sobre qué software (un servidor web, una base de datos).
-- El **software instalado** lo apuntan una persona o la lectura SNMP, y se cruza con el catálogo.
+- El **software instalado** lo apuntan una persona o la lectura SNMP, y se cruza con el catálogo. Lo que la lectura
+  ve y no está en el catálogo lo da de alta en él, y quita de la máquina lo automático que deja de ver.
 - Una **asignación de licencia** va a una persona o a una máquina, nunca a las dos ni a ninguna; y la misma licencia
   no se puede asignar dos veces sin fecha de fin a la misma persona o máquina.
 - Un **certificado** se reconoce por su huella; cuando se renueva, el nuevo dice a cuál sustituye.
@@ -536,7 +537,8 @@ puede ser solo de una categoría; en los periféricos, solo de un tipo. Más en 
 ## Ajustes, dominio y preferencias
 
 - **Ajustes**: una sola fila, que crea su migración con los valores de serie (los minutos entre lecturas SNMP, los
-  días para dar una IP por candidata a liberar, el formato de los números...).
+  días para dar una IP por candidata a liberar, el formato de los números, los días sin ver un programa para
+  quitarlo, los programas que no se apuntan...).
 - **Dominio**: la conexión al directorio para entrar con las cuentas del dominio. La contraseña de la cuenta de
   lectura va cifrada como las de los perfiles, y tampoco pasa al historial.
 - **Preferencias de lista**: las columnas que elige cada persona en cada lista.
@@ -559,7 +561,8 @@ El registro de accesos no es parte del inventario: ni se exporta ni se importa.
 
 ## Lo que se borra solo
 
-La limpieza diaria quita lo que la red ya no ve y lo que nadie va a usar. Lo que escribe una persona no lo toca.
+La limpieza diaria quita lo que la red ya no ve y lo que nadie va a usar; el software automático lo quita la propia
+lectura SNMP. Lo que escribe una persona no lo toca.
 
 | Qué | Cuándo se borra |
 |---|---|
@@ -572,6 +575,8 @@ La limpieza diaria quita lo que la red ya no ve y lo que nadie va a usar. Lo que
 | Importaciones subidas y sin importar | 30 días (se borra el fichero, que lleva datos) |
 | Tareas terminadas de la cola | 30 días |
 | Registro de accesos | 365 días |
+| Software instalado automático que ya no se ve | 7 días sin verse (se cambia en Ajustes), en una lectura entera de su máquina |
+| Software del catálogo que dio de alta la lectura | Al acabar cada ronda SNMP, si ya no está en ninguna máquina y nadie le ha puesto nada |
 
 ## El volumen
 

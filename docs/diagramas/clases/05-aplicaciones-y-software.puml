@@ -30,6 +30,7 @@ class Software {
   nombre : texto
   version : texto
   fin_soporte : fecha
+  automatico : sí/no
 }
 
 class "personas.Contacto" as Contacto <<persona>>
@@ -64,10 +65,14 @@ Aplicacion "0..1" <-- "0..*" Licencia : para_la_aplicacion
 Aplicacion "0..*" -- "0..*" Certificado : aplicaciones
 
 note bottom of SoftwareInstalado
-  La lectura SNMP apunta (automatico) solo
-  lo que casa con el catálogo: nunca crea un
-  Software. Lo que deja de verse no se borra:
-  ultima_vez dice cuándo se vio.
+  La lectura SNMP apunta (automatico) lo que lee:
+  con el Software escrito a mano que casa o, si no,
+  con el de su nombre y su versión, que da de alta
+  si no está (Software.automatico). Lo automático
+  que deja de verse se quita pasados los días de
+  Ajustes; el Software que dio de alta la lectura
+  (automatico) y ya no está en ninguna máquina,
+  del catálogo.
 end note
 note top of Aplicacion
   «Si falla»: se recorre depende_de al revés

@@ -85,16 +85,17 @@ loop cada equipo, de uno en uno (si uno falla al guardar, se queda con su error 
       Ronda -> Base : 6. la tabla ARP → las MACs vistas en sus puertos\n(origen «Tabla ARP»)
       Ronda -> Base : 7. la tabla ARP → la cola; la IP que no estaba registrada\nse da de alta, con aviso B (o A, si la MAC es de una máquina)
     else otra máquina (un servidor)
-      Ronda -> Base : el software instalado que casa con el catálogo\n(nunca crea software en el catálogo)
+      Ronda -> Base : el software instalado: lo que casa con el catálogo escrito\na mano o, si no, tal cual (lo que falta se da de alta en el catálogo);\ncon la tabla leída entera, quita lo automático que ya no se ve
     end
     Base -> Hist : el trigger copia cada\nfila, firmada «SNMP»\n(lo de un cortafuegos,\n«API», salvo lo que va\na la cola) con el\nmotivo de cada paso
   end
-  Ronda -> Base : su LecturaSNMP (sin historial): perfil, última lectura, segundos,\ncómo (SNMP o API) y el error o el aviso de configuración con qué corregir;\nsi fue bien, la última buena, sus direcciones IP, si enruta y cuánto se leyó
+  Ronda -> Base : su LecturaSNMP (sin historial): perfil, última lectura, segundos,\ncómo (SNMP o API) y el error o el aviso de configuración con qué corregir;\nsi fue bien, la última buena, sus direcciones IP, si enruta y cuánto se leyó,\ncuántos programas se han apuntado y, si leyó entera la tabla de software, cuándo
 end
 opt ronda entera (sin --equipo)
   Ronda -> Base : la puerta de enlace y la VLAN de cada segmento con una sola IP\ncandidata entre los equipos leídos que enrutan (datos [auto], con\nhistorial firmado «SNMP»); un equipo de red sin leer deja sin\ncambiar los segmentos de los que puede ser el router
   Ronda -> Base : borra la LecturaSNMP de las máquinas que ya no se leen
 end
+Ronda -> Base : quita del catálogo el software que dio de alta la lectura\ny ya no está en ninguna máquina (historial firmado «SNMP»)
 Ronda -> Base : las máquinas: «Visto por última vez» y, solas,\nde Activa a Apagada y de Apagada a Activa
 Ronda --> Lect : en su salida, una línea por equipo y el total\n(sin error aunque fallen equipos: cada uno tiene\nsu estado en la página «Lecturas SNMP»)
 Ronda -> Base : suelta el candado (pg_advisory_unlock) y acaba

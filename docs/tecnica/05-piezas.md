@@ -459,8 +459,10 @@ flowchart TB
 - **Un fallo no para la ronda.** Cada equipo tiene su plazo y su resultado. Los errores de configuración (credenciales
   que el equipo no acepta, un perfil incompleto, un certificado que no es el esperado) no se arreglan solos: quedan como
   «Aviso de configuración» en la ficha de la máquina hasta que alguien los corrige.
-- **El software instalado** que se lee por SNMP se compara con el catálogo de software. Solo propone lo que casa: nunca
-  crea software en el catálogo.
+- **El software instalado** que se lee por SNMP se compara con el catálogo de software: lo que casa con uno escrito a
+  mano se apunta con él, y lo demás, con el de su nombre y su versión, que se da de alta en el catálogo si no está
+  («alta automática»). Lo automático que deja de verse se quita de la máquina pasados los días de Ajustes, y lo que
+  ya no está en ninguna máquina, del catálogo.
 
 **Por qué no puede cambiar nada en los equipos.** La lectura es de solo lectura por construcción, no por promesa:
 
@@ -610,7 +612,8 @@ de los formularios), `exportar.py`, `segundo_plano.py` (la cola de tareas), `gua
   datos, web, ...), de qué otras aplicaciones dependen y quién las usa. Con eso, la ficha de una aplicación dice **«Si
   falla»** (qué otras dejan de funcionar y a cuántas personas afecta) y la de una máquina, **«Si se para»**. Un gráfico
   dibuja las dependencias.
-- **Software instalado** en cada máquina, contra un catálogo de software; la lectura SNMP propone lo que encuentra.
+- **Software instalado** en cada máquina, contra un catálogo de software; la lectura SNMP apunta lo que encuentra (y
+  lo da de alta en el catálogo si no está) y quita lo que deja de ver.
 - **Licencias**, asignadas a personas o a máquinas, con sus fechas, su coste anual y su caducidad.
 - **Certificados**, con su caducidad, dónde están puestos y cuál sustituye a cuál; el escaneo de puertos lee los de
   los puertos HTTPS.
