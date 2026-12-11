@@ -6,7 +6,8 @@ El software de una máquina, del catálogo:
   sale marcado ni se toca, y lo que dio de alta en el catálogo no se ofrece: con cientos, se sigue pudiendo guardar;
 - la ficha lleva la tarjeta «Software» (origen y desde, primero lo que no tiene soporte), con el aviso de lo que está
   sin soporte dentro, solo para quien ve el catálogo de software; como mucho 20, con cuántos tiene y el enlace a la
-  lista de su software instalado (con más, solo lo del catálogo escrito a mano); la de «Lectura periódica» dice los
+  lista de su software instalado (con más, solo lo del catálogo escrito a mano, y el pie dice cuáles salen, sin
+  achacarle a la lectura SNMP lo que no dio de alta ella); la de «Lectura periódica» dice los
   programas apuntados y cuándo se leyó entera su tabla de software;
 - la columna «Software» de la hoja «Máquinas» («Tomcat 9.0.85», separados por comas): tiene que estar en el catálogo,
   el nombre que puede ser varios es un error con las opciones, y solo añade (también en lo creado en el mismo libro);
@@ -175,20 +176,29 @@ class ConMuchos(Cambios):
         self.url = self.srv.get_absolute_url()
         self.lista = reverse('aplicaciones:softwareinstalado_lista') + f'?maquina={self.srv.pk}'
 
+    def importados(self, cuantos):
+        """Programas inventados del catálogo escrito a mano, importados en la máquina (como los de los scripts)."""
+        programas = Software.objects.bulk_create([Software(nombre=f'Programa de ejemplo {n:02d}', version='1')
+                                                  for n in range(cuantos)])
+        SoftwareInstalado.objects.bulk_create([SoftwareInstalado(maquina=self.srv, software=s,
+                                                                 origen=OrigenSoftware.IMPORTACION)
+                                               for s in programas])
+
     def test_con_mas_de_20_solo_lo_escrito_a_mano(self):
         automaticos(self.srv, 21)
         SoftwareInstalado.objects.create(maquina=self.srv, software=self.d.tomcat)
         r = self.abre(self.url)
         self.assertEqual([str(i.software) for i in r.context['software_instalado']], ['Tomcat 9.0.85'])
-        self.assertEqual((r.context['n_software'], r.context['software_solo_a_mano']), (22, True))
+        self.assertEqual(r.context['n_software'], 22)
         self.assertContains(r, '22 programas en total. Aquí solo salen los del catálogo escritos a mano: lo que dio de '
                                'alta la lectura SNMP está en la lista.')
         self.assertContains(r, f'<a href="{self.lista}">Ver la lista</a>', html=True)
-        # sin ninguno escrito a mano, eso mismo en lugar de «Sin software del catálogo»
+        # sin ninguno escrito a mano, que todos los dio de alta la lectura, en lugar de «Sin software del catálogo»
         self.srv.software_instalado.filter(software=self.d.tomcat).delete()
         r = self.abre(self.url)
         self.assertEqual((r.context['software_instalado'], r.context['n_software']), ([], 21))
-        self.assertContains(r, '21 programas en total. Aquí solo salen')
+        self.assertContains(r, '21 programas en total. La lectura SNMP los dio de alta a todos en el catálogo: están '
+                               'en la lista.')
         self.assertNotContains(r, 'Sin software del catálogo')
         # el enlace, solo para quien ve el software instalado
         usuario = get_user_model().objects.create_user('ve.maquinas', '', None)
@@ -198,13 +208,32 @@ class ConMuchos(Cambios):
         self.assertContains(r, '21 programas en total.')
         self.assertNotContains(r, 'Ver la lista')
 
+    def test_sin_lectura_snmp_no_se_la_achaca(self):
+        """Un PC sin lectura SNMP con 25 programas importados: salen 20 y el pie lo dice, sin hablar de la lectura."""
+        self.importados(25)
+        r = self.abre(self.url)
+        filas = [str(i.software) for i in r.context['software_instalado']]
+        self.assertEqual((len(filas), filas[0], filas[-1], r.context['n_software']),
+                         (20, 'Programa de ejemplo 00 1', 'Programa de ejemplo 19 1', 25))
+        self.assertEqual(r.context['software_pie'], '25 programas en total. Aquí salen los 20 primeros.')
+        self.assertContains(r, '25 programas en total. Aquí salen los 20 primeros.')
+        self.assertContains(r, f'<a href="{self.lista}">Ver la lista</a>', html=True)
+
+    def test_mas_de_20_escritos_a_mano_y_los_de_la_lectura(self):
+        self.importados(25)
+        automaticos(self.srv, 5)
+        r = self.abre(self.url)
+        self.assertEqual((len(r.context['software_instalado']), r.context['n_software']), (20, 30))
+        self.assertTrue(all(not i.software.automatico for i in r.context['software_instalado']))
+        self.assertContains(r, '30 programas en total. Aquí salen los 20 primeros del catálogo escrito a mano.')
+
     def test_con_20_salen_todos(self):
         automaticos(self.srv, 19)
         SoftwareInstalado.objects.create(maquina=self.srv, software=self.d.tomcat)
         r = self.abre(self.url)
         filas = [str(i.software) for i in r.context['software_instalado']]
         self.assertEqual((len(filas), filas[0], filas[-1]), (20, 'paquete-de-ejemplo-0000 1.0-1', 'Tomcat 9.0.85'))
-        self.assertEqual((r.context['n_software'], r.context['software_solo_a_mano']), (20, False))
+        self.assertEqual((r.context['n_software'], r.context['software_pie']), (20, ''))
         self.assertNotContains(r, 'programas en total')
         # primero lo que no tiene soporte
         Software.objects.filter(pk=self.d.tomcat.pk).update(fin_soporte=HOY() - timedelta(days=1))

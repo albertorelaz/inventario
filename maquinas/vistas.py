@@ -158,21 +158,38 @@ def ips_del_acceso(request):
 
 
 def software_de(maquina):
-    """El software instalado en la máquina para su tarjeta «Software», (filas, cuántos tiene): primero el que ya no tiene
-    soporte (el que lleva más tiempo sin él), después el resto por su nombre y versión, como mucho
+    """El software instalado en la máquina para su tarjeta «Software», (filas, cuántos tiene, el pie): primero el que ya
+    no tiene soporte (el que lleva más tiempo sin él), después el resto por su nombre y versión, como mucho
     SOFTWARE_EN_LA_FICHA. Si tiene más, solo los del catálogo escritos a mano (lo que dio de alta la lectura SNMP, en la
-    lista de su software instalado)."""
-    from django.db.models import Case, F, Q, When
+    lista de su software instalado), y el pie dice cuáles salen (pie_del_software); si no, el pie va vacío."""
+    from django.db.models import Case, Count, F, Q, When
     from django.db.models.functions import Lower
-    n = maquina.software_instalado.count()
+    cuantos = maquina.software_instalado.aggregate(n=Count('pk'),
+                                                   automaticos=Count('pk', filter=Q(software__automatico=True)))
+    n = cuantos['n']
     filas = maquina.software_instalado.select_related('software')
     if n > SOFTWARE_EN_LA_FICHA:
         filas = filas.filter(software__automatico=False)
     sin_soporte = Q(software__fin_soporte__lt=timezone.localdate())
-    filas = filas.order_by(Case(When(sin_soporte, then=0), default=1),
-                           Case(When(sin_soporte, then=F('software__fin_soporte'))),
-                           Lower('software__nombre'), Lower('software__version'))
-    return list(filas[:SOFTWARE_EN_LA_FICHA]), n
+    filas = list(filas.order_by(Case(When(sin_soporte, then=0), default=1),
+                                Case(When(sin_soporte, then=F('software__fin_soporte'))),
+                                Lower('software__nombre'), Lower('software__version'))[:SOFTWARE_EN_LA_FICHA])
+    pie = pie_del_software(len(filas), n, cuantos['automaticos']) if n > SOFTWARE_EN_LA_FICHA else ''
+    return filas, n, pie
+
+
+def pie_del_software(salen, n, automaticos):
+    """El pie de la tarjeta «Software» cuando no salen todos: cuántos tiene y cuáles salen (salen, de n). Lo que no sale
+    se lo achaca a la lectura SNMP solo si es lo que dio de alta ella (automaticos)."""
+    texto = f'{n} programas en total.'
+    if not salen:
+        return f'{texto} La lectura SNMP los dio de alta a todos en el catálogo: están en la lista.'
+    if not automaticos:
+        return f'{texto} Aquí salen los {salen} primeros.'
+    if salen == n - automaticos:
+        return (f'{texto} Aquí solo salen los del catálogo escritos a mano: lo que dio de alta la lectura SNMP está en '
+                'la lista.')
+    return f'{texto} Aquí salen los {salen} primeros del catálogo escrito a mano.'
 
 
 def sede_html(maquina):
@@ -215,7 +232,7 @@ class MaquinaFicha(Ficha):
         volver = quote(m.get_absolute_url())
         tipo = m.tipo_categoria
         despliegues = list(m.despliegues.con_responde().select_related('aplicacion'))     # ¿Responde?
-        software, n_software = software_de(m)
+        software, n_software, pie_software = software_de(m)
         ctx.update({
             # tarjetas "IPs" y "MACs"
             'ips': list(m.ips.select_related('vrf')),
@@ -233,11 +250,11 @@ class MaquinaFicha(Ficha):
             'despliegues': despliegues,
             'url_desplegar': reverse('aplicaciones:despliegue_nuevo') + f'?maquina={m.pk}&volver={volver}',
             # tarjeta «Software»: su software instalado, con su origen y desde cuándo, primero el que ya no tiene
-            # soporte (el que lleva más tiempo sin él), cuántos tiene y el enlace a la lista; dentro, el aviso de lo que
-            # está sin soporte, solo para quien ve el catálogo de software
+            # soporte (el que lleva más tiempo sin él), cuántos tiene y, si no salen todos, cuáles salen y el enlace a
+            # la lista; dentro, el aviso de lo que está sin soporte, solo para quien ve el catálogo de software
             'software_instalado': software,
             'n_software': n_software,
-            'software_solo_a_mano': n_software > SOFTWARE_EN_LA_FICHA,
+            'software_pie': pie_software,
             'url_software_de_la_maquina': reverse('aplicaciones:softwareinstalado_lista') + f'?maquina={m.pk}',
             'sin_soporte': sin_soporte_en(m) if self.request.user.has_perm('aplicaciones.view_software') else [],
             'url_nuevo_software': reverse('aplicaciones:softwareinstalado_nuevo') + f'?maquina={m.pk}&volver={volver}',

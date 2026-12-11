@@ -65,13 +65,13 @@
         {% if perms.aplicaciones.delete_softwareinstalado %}<a href="{% url 'aplicaciones:softwareinstalado_borrar' i.pk %}?volver={{ volver }}" class="btn btn-sm btn-icon btn-ghost-danger" title="Quitarlo de esta máquina" aria-label="Quitarlo de esta máquina"><i class="ti ti-unlink" aria-hidden="true"></i></a>{% endif %}
       </div>
     {% empty %}
-      {% if not software_solo_a_mano %}<div class="list-group-item text-secondary small">Sin software del catálogo (Aplicaciones → Software).</div>{% endif %}
+      {% if not software_pie %}<div class="list-group-item text-secondary small">Sin software del catálogo (Aplicaciones → Software).</div>{% endif %}
     {% endfor %}
   </div>
-  {# con muchos (un servidor que lee la lectura SNMP), solo los del catálogo escritos a mano: el resto, en la lista #}
-  {% if software_solo_a_mano %}
+  {# con muchos (un servidor que lee la lectura SNMP), como mucho 20 y solo los del catálogo escritos a mano: el pie dice cuáles salen, y todos, en la lista #}
+  {% if software_pie %}
     <div class="{% if software_instalado %}card-footer{% else %}card-body{% endif %} small text-secondary">
-      {{ n_software }} programas en total. Aquí solo salen los del catálogo escritos a mano: lo que dio de alta la lectura SNMP está en la lista.
+      {{ software_pie }}
       {% if perms.aplicaciones.view_softwareinstalado %}<a href="{{ url_software_de_la_maquina }}">Ver la lista</a>{% endif %}
     </div>
   {% endif %}

@@ -110,8 +110,8 @@ class MaquinaFormulario(FormularioBase):
         campo.queryset = Software.objects.filter(Q(automatico=False) | Q(pk__in=suyos)).order_by('nombre', 'version')
         campo.help_text = ('Del catálogo escrito a mano (Aplicaciones → Software), lo que apunta una persona: lo que '
                            'se marca queda «A mano», desde hoy, y lo que se desmarca se quita de su software '
-                           'instalado. Lo que apunta la lectura SNMP no sale marcado ni se quita al guardar: se ve en '
-                           'la tarjeta «Software» de la ficha.')
+                           'instalado. Lo que apunta la lectura SNMP no sale marcado ni se quita al guardar: está en '
+                           'su software instalado (la lista a la que lleva la tarjeta «Software» de la ficha).')
 
     def _save_m2m(self):
         # el software, aparte (_guarda_software): sin él en cleaned_data, Django no lo toca
