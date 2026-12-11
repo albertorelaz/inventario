@@ -2,8 +2,9 @@
 Pruebas del software que da de alta en el catálogo la lectura SNMP (Software.automatico, escaner/snmp/software.py):
 que el código de antes, que no conoce la columna, sigue creando software con la base ya migrada; y en la web, la
 ficha de un programa en cientos de servidores (20 y el enlace a todos), la columna «Última vez visto» del software
-instalado, el filtro «Alta automática» y el nombre y la versión que no se cambian en el formulario. El software y las
-máquinas son inventados.
+instalado, el filtro «Alta automática», el nombre y la versión que no se cambian en el formulario, los desplegables de
+software sin lo que dio de alta la lectura y la máquina y el software de lo que apuntó, que tampoco se cambian. El
+software y las máquinas son inventados.
 """
 from datetime import timedelta
 
@@ -117,3 +118,40 @@ class EnLaWeb(PruebaWeb):
         self.assertEqual(self.client.post(reverse('aplicaciones:software_nuevo'),
                                           {'nombre': 'tomcat9', 'version': '9.0.85'}).status_code, 302)
         self.assertIs(Software.objects.get(nombre='tomcat9', version='9.0.85').automatico, False)
+
+    def test_los_desplegables_sin_lo_de_la_lectura(self):
+        """Los desplegables de software (el del software instalado y el «Sobre» de un despliegue) enseñan el catálogo
+        escrito a mano y el que ya tienen o trae la URL: lo que da de alta la lectura son miles. Se guarda igual."""
+        def opciones(url, campo):
+            return {str(valor) for valor, _ in self.abre(url).context['form'].fields[campo].widget.choices} - {''}
+
+        nuevo = reverse('aplicaciones:softwareinstalado_nuevo')
+        self.assertIn(str(self.d.tomcat.pk), opciones(nuevo, 'software'))
+        self.assertNotIn(str(self.tomcat9.pk), opciones(nuevo, 'software'))
+        self.assertNotIn(str(self.tomcat9.pk), opciones(reverse('aplicaciones:despliegue_nuevo'), 'sobre'))
+        # desde la ficha del programa (+ Máquina), el suyo
+        self.assertIn(str(self.tomcat9.pk), opciones(f'{nuevo}?software={self.tomcat9.pk}', 'software'))
+        r = self.client.post(nuevo, {'maquina': self.d.pc.pk, 'software': self.tomcat9.pk, 'desde': '2026-12-01'})
+        self.assertEqual(r.status_code, 302)
+        instalado = SoftwareInstalado.objects.get(maquina=self.d.pc, software=self.tomcat9)
+        self.assertEqual(instalado.origen, OrigenSoftware.A_MANO)
+        # y al editarlo, el que tiene
+        editar = reverse('aplicaciones:softwareinstalado_editar', args=[instalado.pk])
+        self.assertIn(str(self.tomcat9.pk), opciones(editar, 'software'))
+        self.assertFalse(self.abre(editar).context['form'].fields['software'].disabled)
+
+    def test_lo_que_apunto_la_lectura_no_cambia_de_maquina_ni_de_software(self):
+        """Lo que apuntó la lectura es lo que lee en esa máquina: no se cambia de máquina ni de software (luego se
+        quitaría con un motivo falso); lo demás, sí."""
+        self.en_servidores(0, 1)
+        instalado = SoftwareInstalado.objects.get(software=self.tomcat9)
+        url = reverse('aplicaciones:softwareinstalado_editar', args=[instalado.pk])
+        formulario = self.abre(url).context['form']
+        self.assertTrue(formulario.fields['maquina'].disabled and formulario.fields['software'].disabled)
+        self.assertIn('Lo apuntó la lectura SNMP', formulario.fields['software'].help_text)
+        r = self.client.post(url, {'maquina': self.d.pc.pk, 'software': self.d.tomcat.pk, 'desde': '2026-12-01',
+                                   'comentarios': 'El de la intranet'})
+        self.assertEqual(r.status_code, 302)
+        instalado.refresh_from_db()
+        self.assertEqual((instalado.maquina.nombre, instalado.software, instalado.origen, instalado.comentarios),
+                         ('srv-web-ejemplo-00', self.tomcat9, OrigenSoftware.AUTOMATICO, 'El de la intranet'))
