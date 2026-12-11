@@ -110,6 +110,12 @@ class Formulario(ConDosSedes):
         self.client.force_login(get_user_model().objects.create_user('nadie', '', None))
         self.assertEqual(self.client.get(UBICACIONES).status_code, 403)
 
+    def test_con_el_prefijo_de_la_ventana(self):
+        # en la ventana de crear al vuelo (nucleo/crear.py) los campos llevan «ventana-» delante; el que vuelve, también
+        r = self.abre(f'{UBICACIONES}?prefijo=ventana&ventana-sede={self.norte.pk}')
+        self.assertContains(r, 'name="ventana-ubicacion"')
+        self.assertContains(r, 'Planta baja')
+
     def test_conectado_a_y_departamento(self):
         d = self.d
         form = self.abre(reverse('perifericos:periferico_nuevo')).context['form']

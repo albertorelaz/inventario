@@ -29,6 +29,36 @@ Los datos van en estos bloques:
 Lo que rellena el descubrimiento (el sistema operativo, el modelo, la CPU, la memoria...) se puede cambiar a mano.
 Lo único que no se elige es el clúster de una virtual alojada: es el de su anfitrión.
 
+### Crear lo que falta sin salir del formulario
+
+Si lo que hay que elegir en un desplegable aún no existe (la ubicación, el responsable, el modelo...), el botón **+**
+que tiene a su derecha lo crea sin salir de la página, al dar de alta o al editar: abre una ventana con el formulario de
+alta de siempre y, al guardar, la ventana se cierra y lo nuevo queda elegido en el desplegable (en uno de varios, como
+las etiquetas o el software, se suma a lo que ya estaba marcado). Debajo dice, en verde, «Se ha guardado «...».» y, si
+hay algún aviso, en naranja. Lo que ya estaba escrito en el formulario no se pierde.
+
+- La ventana llega rellena con lo que ya se sabe: la ubicación nueva, en la sede elegida; la categoría nueva, del tipo
+  elegido; el anfitrión nuevo de «Alojada en», como equipo físico y de servidor.
+- Lo nuevo tiene que poderse elegir en ese desplegable. Si no (un anfitrión sin una categoría de tipo Servidor, la
+  máquina de un préstamo de una categoría que no se presta, la IP de un acceso sin máquina, algo retirado), la ventana
+  lo dice arriba y no lo guarda: se corrige ahí mismo o se cancela.
+- Si en la ventana se cambia lo que venía de la página (otra sede para la ubicación nueva, otro equipo para el puerto
+  nuevo), lo nuevo no se elige, porque no casaría, y debajo dice por qué. Si en la página aún no había nada elegido
+  (la sede), se pone lo de la ventana.
+- Lo nuevo también se añade, sin elegir, a los demás desplegables del formulario que crean lo mismo: la persona creada
+  desde «Responsable técnico» de una aplicación sale también en «Responsable funcional».
+- Es igual en todos los formularios: una máquina desde el de una IP, una persona desde el de una licencia, un modelo
+  desde el de un periférico...
+- Solo sale a quien puede crear eso (ver [Los grupos](permisos-y-cuentas.md#los-grupos)): con «Uso diario», el de
+  una persona o el de un modelo, pero no el de una ubicación o el de una categoría.
+- Si falta algo o algo no vale, la ventana lo dice como el formulario de la página y no se cierra. «Cancelar», la X o
+  Esc la cierran sin crear nada, y el desplegable se queda como estaba. Al pinchar fuera no se cierra.
+- Dentro de la ventana no hay botones **+**: se crea una cosa cada vez. Si a lo nuevo le falta algo que tampoco existe
+  (la sede de una ubicación nueva), se crea antes eso, con el **+** de su desplegable (el de la Sede) o en su página.
+- No sale en la IP principal (son las IPs de la propia máquina, que se añaden desde su ficha), en «Sustituye a» de un
+  certificado (es uno que ya existe) ni, al dar de alta un equipo descubierto, en el modelo (ahí ya están «Fabricante
+  nuevo» y «Modelo nuevo»).
+
 ## La lista y sus filtros
 
 La lista de máquinas no enseña las retiradas (ver [Las retiradas](#las-retiradas)). Arriba, en una línea, «Buscar»,

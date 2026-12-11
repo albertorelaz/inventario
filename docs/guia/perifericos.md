@@ -65,6 +65,8 @@ Detrás, los campos personalizados de Periféricos y los de su tipo.
   elegida, el formulario lo dice y no guarda.
 - **Departamento**, con su ruta («Informática / Sistemas»); **Conectado a**, las máquinas por su nombre;
   **Proveedor**, el catálogo de proveedores.
+- Junto a los desplegables, el botón **+** crea lo que falta (un modelo, una ubicación en la sede elegida) sin salir
+  del formulario: ver [Crear lo que falta](maquinas.md#crear-lo-que-falta-sin-salir-del-formulario).
 
 ## La lista y sus filtros
 

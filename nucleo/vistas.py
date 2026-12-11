@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
+from django.db import transaction
 from django.db.models import ProtectedError
 from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
@@ -19,10 +20,10 @@ from django.views import generic
 from django_filters.views import FilterView
 from django_tables2 import SingleTableMixin
 
-from . import columnas, descargas, tarjetas
+from . import columnas, crear, descargas, tarjetas
 from .ficha import campos_ficha, pestanas, permiso, relacionados, url_de
 from .historial import eventos, modelo_eventos
-from .htmx import solo_la_tabla
+from .htmx import PREFIJO_VENTANA, en_ventana, solo_la_tabla
 
 
 class Comun(LoginRequiredMixin, PermissionRequiredMixin):
@@ -356,6 +357,7 @@ def nota_nueva(request):
 
 class Formulario(Comun):
     template_name = 'nucleo/formulario.html'
+    ventana = False         # el alta en la ventana de crear al vuelo (Nuevo.setup)
 
     def volver(self):
         destino = self.request.GET.get('volver') or self.request.POST.get('volver')
@@ -371,12 +373,23 @@ class Formulario(Comun):
         obj = getattr(self, 'object', None)
         ctx['volver'] = self.volver() or (obj.get_absolute_url() if obj and obj.pk else ctx['url_lista'])
         ctx['titulo'] = f'Editar {obj}' if obj and obj.pk else f'Añadir {self.model._meta.verbose_name}'
+        ctx['ventana'] = self.ventana
+        if self.ventana:
+            ctx['titulo'] = f'Añadir {crear.nombre(self.model)}'      # «Añadir IP»: el nombre corto (crear.NOMBRE)
         return ctx
+
+    def avisa(self, nivel, texto):
+        """Lo que se dice al guardar: un mensaje en la página siguiente o, en la ventana de crear al vuelo, en la
+        respuesta (crear.creado), que inventario.js enseña debajo del desplegable."""
+        if self.ventana:
+            self.dicho.append({'nivel': 'warning' if nivel == messages.WARNING else 'success', 'texto': str(texto)})
+        else:
+            messages.add_message(self.request, nivel, texto)
 
     def form_valid(self, form):
         respuesta = super().form_valid(form)
         # sin el tipo delante: «Sede «x» guardado» no concuerda con los femeninos (y el tipo ya sale en la página)
-        messages.success(self.request, f'Se ha guardado «{self.object}».')
+        self.avisa(messages.SUCCESS, f'Se ha guardado «{self.object}».')
         return respuesta
 
 
@@ -387,12 +400,25 @@ class ConAvisos:
     def form_valid(self, form):
         respuesta = super().form_valid(form)
         for texto in form.avisos():
-            messages.warning(self.request, texto)
+            self.avisa(messages.WARNING, texto)
         return respuesta
 
 
 class Nuevo(Formulario, generic.CreateView):
     accion = 'add'
+
+    def setup(self, request, *args, **kwargs):
+        super().setup(request, *args, **kwargs)
+        # en la ventana de crear al vuelo (nucleo/crear.py): solo con ?ventana=1 y por htmx; sin htmx, la página
+        self.ventana = en_ventana(request)
+        self.dicho = []         # lo que se dice al guardar en la ventana (Formulario.avisa)
+
+    def get_prefix(self):
+        # en la ventana, los campos con «ventana-» delante: no se confunden con los del formulario de la página
+        return PREFIJO_VENTANA if self.ventana else super().get_prefix()
+
+    def get_template_names(self):
+        return ['nucleo/ventana.html'] if self.ventana else super().get_template_names()
 
     def get_initial(self):
         # valores iniciales desde la URL: /red/ips/nuevo/?direccion=10.20.0.77/23&estado=asignada
@@ -400,6 +426,26 @@ class Nuevo(Formulario, generic.CreateView):
         campos = self.get_form_class().base_fields
         iniciales.update({k: v for k, v in self.request.GET.items() if k in campos})
         return iniciales
+
+    def post(self, request, *args, **kwargs):
+        if not self.ventana:
+            return super().post(request, *args, **kwargs)
+        # en la ventana, guardado: sin página y lo creado en la cabecera (crear.creado); con errores, el formulario. Lo
+        # que no se podría elegir en el desplegable desde el que se abrió (crear.no_vale) se deshace, historial incluido
+        with transaction.atomic():
+            respuesta = super().post(request, *args, **kwargs)
+            if not isinstance(respuesta, HttpResponseRedirect) or getattr(self, 'object', None) is None:
+                return respuesta
+            error = crear.no_vale(self.object, request.GET.get('para', ''))
+            if not error:
+                return crear.creado(self.object, self.dicho)
+            transaction.set_rollback(True)
+        # el formulario otra vez, con lo enviado (sin nada guardado) y el porqué arriba
+        self.object = None
+        formulario = self.get_form()
+        formulario.is_valid()
+        formulario.add_error(None, error)
+        return self.form_invalid(formulario)
 
 
 class Editar(Formulario, generic.UpdateView):

@@ -62,6 +62,13 @@ class MaquinaFormulario(FormularioBase):
         ('Administración', ['usuario_admin', 'entrada_gestor', 'perfil_de_acceso', 'excluir_descubrimiento']),
         ('Comentarios', ['comentarios']),
     ]
+    # crear al vuelo (nucleo/crear.py): la IP principal es una de las suyas (se añaden desde su ficha); la ubicación
+    # nueva, en la sede elegida; la categoría nueva, del tipo elegido; el anfitrión nuevo, un servidor físico (si no lo
+    # es, la ventana no lo guarda)
+    SIN_CREAR = ('ip_principal',)
+    CREAR_CON = {'ubicacion': {'sede': 'sede'}, 'categoria': {'tipo': 'tipo_categoria'}}
+    CREAR_FIJO = {'host': {'tipo': 'fisica', 'seccion': 'servidor'}}
+    CREAR_SOLO = {'host': 'un equipo físico de una categoría de tipo Servidor'}
 
     class Meta:
         model = Maquina
@@ -142,6 +149,8 @@ class MaquinaFormulario(FormularioBase):
             'hx-target': f'#{self["categoria"].auto_id}', 'hx-swap': 'outerHTML',
             'hx-include': f'[name="{self.add_prefix("categoria")}"]',
         })
+        if self.prefix:
+            self.fields['tipo_categoria'].widget.attrs['hx-vals'] = self.hx_vals()
 
     def avisos(self):
         """Lo que se guarda pero conviene mirar: el tipo (física o virtual) que no es el de todas las demás máquinas de
@@ -218,6 +227,8 @@ class CategoriaMaquinaFormulario(FormularioBase):
             'hx-get': reverse('maquinas:categoriamaquina_se_presta'), 'hx-trigger': 'change',
             'hx-target': f'#{self["se_presta"].auto_id}', 'hx-swap': 'outerHTML',
         })
+        if self.prefix:
+            self.fields['tipo'].widget.attrs['hx-vals'] = self.hx_vals()
 
 
 class FabricanteFormulario(FormularioBase):
@@ -241,6 +252,9 @@ class ModeloFormulario(FormularioBase):
 
 
 class AccesoFormulario(FormularioBase):
+    CREAR_CON = {'ip': {'maquina': 'maquina'}}         # la IP nueva, de la máquina elegida
+    CREAR_SOLO = {'ip': 'una IP de una máquina (la del acceso)'}
+
     class Meta:
         model = Acceso
         fields = ['maquina', 'tipo', 'direccion', 'ip', 'descripcion', 'comentarios']
@@ -267,3 +281,5 @@ class AccesoFormulario(FormularioBase):
             'hx-target': f'#{self["ip"].auto_id}', 'hx-swap': 'outerHTML',
             'hx-include': f'[name="{self.add_prefix("ip")}"]',
         })
+        if self.prefix:
+            self.fields['maquina'].widget.attrs['hx-vals'] = self.hx_vals()

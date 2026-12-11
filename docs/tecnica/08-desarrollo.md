@@ -11,7 +11,7 @@ publica, y con los mismos controles que cualquier otro código.**
 |---|---|
 | Lenguaje y marco | Python 3.15 y Django 6.1, con el HTML hecho en el servidor (sin una aplicación de JavaScript aparte) |
 | Base de datos | PostgreSQL 19 |
-| En el navegador | Tabler (los estilos), htmx (filtrar y paginar sin recargar la página), Cytoscape.js (el mapa de la red) y los iconos de Tabler. Los sirve la propia aplicación: nada se carga de internet |
+| En el navegador | Tabler (los estilos y las ventanas), htmx (filtrar, paginar y crear al vuelo sin recargar la página), Cytoscape.js (el mapa de la red) y los iconos de Tabler. Los sirve la propia aplicación: nada se carga de internet |
 | Tamaño | Unas 36.000 líneas de Python, 4.900 de plantillas HTML y 2.800 de JavaScript y CSS ([en cifras](01-resumen.md#en-cifras)) |
 | Organización | Quince módulos de Django, cada uno con sus modelos, vistas, plantillas, migraciones y pruebas ([Los módulos](02-arquitectura.md#los-módulos)) |
 | Idioma | Todo en español: los nombres, los comentarios, los mensajes y la documentación. Los ficheros con lógica propia empiezan explicando qué hacen y por qué, y lo que no es obvio se explica donde está |

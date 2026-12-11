@@ -89,6 +89,16 @@ una tabla nueva cuesta poco más que su modelo.
 - **Filtrar sin recargar.** Al cambiar un filtro, el navegador pide al servidor solo la tabla, con htmx, y la cambia en
   su sitio; la dirección de la página se pone al día, así que un filtro se puede guardar en favoritos o mandar por
   correo.
+- **Crear al vuelo.** Junto a cada desplegable de un formulario, un botón **+** abre el alta de lo que se elige en él
+  en una ventana, sin salir de la página, y al guardar lo deja elegido. Es la misma vista de alta, con el mismo
+  formulario, los mismos permisos y el mismo historial; solo cambian sus campos, que llevan delante «ventana-» para no
+  confundirse con los de la página, y la respuesta: sin página (204), con lo creado en una cabecera que lee
+  `inventario.js`. El botón solo sale a quien puede crear eso, y la vista lo vuelve a comprobar. El alta sabe para
+  qué desplegable es (`?para=maquinas.maquina.host`): guarda dentro de una transacción y, si lo creado no saldría en
+  ese desplegable (un anfitrión que no es de servidor, una máquina que no se presta), la deshace, historial incluido, y
+  la ventana dice por qué. Lo que depende de otro campo de la página (la sede de la ubicación, el equipo del puerto)
+  lo mira `inventario.js`: si no casa, lo añade sin elegirlo. Si llegan dos ventanas (dos **+** seguidos con el
+  servidor lento), solo se pinta la del último.
 - **Las columnas** que elige cada uno se guardan por cuenta y por lista (PreferenciaLista).
 - **La descarga** de una lista («Exportar»), con sus filtros puestos, sale en CSV o en Excel de dos formas: «Lo que
   ves» (las columnas que se ven, hasta 100.000 filas) o con las columnas de la plantilla de importación de esa tabla,
@@ -120,6 +130,28 @@ sequenceDiagram
     B-->>W: las filas
     W-->>N: el trozo de HTML de la tabla
     N->>P: cambia la tabla y la dirección, sin recargar
+```
+
+Crear al vuelo, paso a paso:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor P as Persona
+    participant N as Navegador
+    participant W as Aplicación web
+    participant B as PostgreSQL
+    P->>N: pulsa el + junto a «Ubicación»
+    N->>W: pide el alta de una ubicación para la ventana (htmx), con la sede elegida
+    W->>W: comprueba la sesión y el permiso de añadir
+    W-->>N: solo el formulario, con sus campos con «ventana-» delante
+    N->>P: abre la ventana con la sede ya puesta
+    P->>N: rellena y pulsa Guardar
+    N->>W: manda el formulario (htmx)
+    W->>B: lo guarda, con su historial, como en la página
+    W->>B: ¿sale en el desplegable de «Ubicación»? Si no, lo deshace y vuelve el formulario con el porqué
+    W-->>N: 204 y en una cabecera el id y el texto de lo creado
+    N->>P: cierra la ventana y deja la ubicación nueva elegida
 ```
 
 La ficha de una máquina es la que más reúne, y es un buen ejemplo de cómo encajan las piezas:
@@ -156,8 +188,10 @@ flowchart LR
 
 **Dónde está.** En `nucleo/`: `rutas.py` (las páginas de cada tabla), `vistas.py` (las vistas genéricas),
 `filtros.py`, `columnas.py`, `descargas.py`, `historial.py`, `busqueda.py`, `pendientes.py` (Inicio), `tarjetas.py`
-(las tarjetas de las fichas) y `menu.py`; la lista que se repinta, en `nucleo/templates/nucleo/inc/lista_tarjeta.html`.
-La descarga de las listas, en `importacion/exportar.py`.
+(las tarjetas de las fichas), `menu.py` y `crear.py` (crear al vuelo); la lista que se repinta, en
+`nucleo/templates/nucleo/inc/lista_tarjeta.html`, y la ventana de crear al vuelo, en
+`nucleo/templates/nucleo/ventana.html` y `nucleo/static/inventario/inventario.js`. La descarga de las listas, en
+`importacion/exportar.py`.
 
 ## 2. Red: VRF, segmentos, rangos e IPs
 

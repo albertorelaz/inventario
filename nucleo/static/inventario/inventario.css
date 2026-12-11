@@ -154,9 +154,10 @@
 .inv-chip { text-decoration: none; font-weight: 500; }
 .inv-chip:hover { text-decoration: line-through; }
 
-/* formularios de alta y edición (nucleo/templates/nucleo/formulario.html): compactos, para ver el formulario entero
-   sin desplazarse en una pantalla normal. Los bloques en dos columnas en una pantalla ancha (de arriba abajo, en el
-   orden del formulario, como se recorren con el tabulador) y uno debajo de otro en el móvil */
+/* formularios de alta y edición (nucleo/templates/nucleo/formulario.html) y la ventana de crear al vuelo
+   (nucleo/ventana.html): compactos, para ver el formulario entero sin desplazarse en una pantalla normal. Los bloques
+   en dos columnas en una pantalla ancha (de arriba abajo, en el orden del formulario, como se recorren con el
+   tabulador) y uno debajo de otro en el móvil */
 .inv-formulario .inv-bloque { margin-bottom: .75rem; }
 .inv-formulario .inv-bloque > .card-header { padding-top: .55rem; padding-bottom: .55rem; min-height: 0; }
 .inv-formulario .inv-bloque > .card-body { padding: .7rem 1rem .1rem; }
@@ -172,6 +173,10 @@
   .inv-bloques-varios { column-count: 2; column-gap: .75rem; }
   .inv-bloques-varios > .inv-bloque { break-inside: avoid; }
 }
+/* crear al vuelo (nucleo/crear.py): el botón «+» a la derecha de su desplegable (arriba, si es de varios) */
+.inv-con-crear { display: flex; gap: .25rem; align-items: flex-start; }
+.inv-con-crear > select { flex: 1 1 auto; min-width: 0; }
+.inv-con-crear > .inv-crear { flex: none; }
 /* los campos se ven como campos: un borde que se distingue del fondo (el de Tabler apenas se ve, sobre todo en el
    tema oscuro), y los desplegables con su flecha (form-select, nucleo/templatetags/inventario.py campo) */
 .form-control, .form-select { border-color: color-mix(in srgb, var(--tblr-secondary) 45%, var(--tblr-bg-surface)); }

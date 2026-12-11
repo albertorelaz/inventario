@@ -68,6 +68,16 @@ class Formulario(PruebaWeb):
         self.assertIn(f'value="{sobremesa.pk}"', html)
         self.assertNotIn(f'value="{servidor.pk}"', html)
 
+    def test_con_el_prefijo_de_la_ventana(self):
+        # en la ventana de crear al vuelo (nucleo/crear.py) los campos llevan «ventana-» delante; el que vuelve, también
+        vista = reverse('maquinas:maquina_categorias')
+        servidor, sobremesa = self.d.categorias['Servidor'], self.d.categorias['Sobremesa']
+        html = self.abre(f'{vista}?prefijo=ventana&ventana-tipo_categoria=servidor&ventana-categoria={servidor.pk}'
+                         ).content.decode()
+        self.assertIn('id="id_ventana-categoria"', html)
+        self.assertIn(f'value="{servidor.pk}" selected', html)
+        self.assertNotIn(f'value="{sobremesa.pk}"', html)
+
     def test_una_categoria_de_otro_tipo_no_vale(self):
         datos = {'tipo_categoria': 'servidor', 'categoria': self.d.categorias['Sobremesa'].pk, 'nombre': 'pc-tipos',
                  'tipo': 'fisica', 'estado': 'activa'}

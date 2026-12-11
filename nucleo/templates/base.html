@@ -154,6 +154,13 @@
     </footer>
   </div>
 </div>
+{% comment %}La ventana de crear al vuelo (nucleo/crear.py): el botón + de un desplegable trae aquí el formulario de alta
+(nucleo/ventana.html) y la abre (inventario.js). Va fuera de la página, para no quedar dentro de su formulario. Al
+pinchar fuera no se cierra (lo escrito no se pierde sin querer): Esc, Cancelar o la X.{% endcomment %}
+<div class="modal modal-blur fade" id="inv-ventana" tabindex="-1" aria-labelledby="inv-ventana-titulo" aria-hidden="true"
+     data-bs-backdrop="static">
+  <div class="modal-dialog modal-dialog-scrollable modal-fullscreen-sm-down" id="inv-ventana-dialogo"></div>
+</div>
 <script src="{% static 'vendor/tabler/tabler.min.js' %}"></script>
 <script src="{% static 'vendor/htmx/htmx.min.js' %}"></script>
 <script src="{% static 'inventario/inventario.js' %}"></script>
