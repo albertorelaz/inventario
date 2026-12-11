@@ -297,6 +297,8 @@ class Software(Base):
     CLAVE_NATURAL = ('nombre', 'version')   # la restricción única es sin distinguir mayúsculas (por expresión)
     ICONO = 'ti-package'
     RELACIONADOS = ('fabricante', 'licencia')
+    # se exporta y no se importa, salvo en importa_global (importacion.reglas.ReglaSoftware._automatico)
+    SOLO_EXPORTACION = [('Alta automática', 'automatico')]
 
     class Meta:
         ordering = ['nombre', 'version']
@@ -337,6 +339,9 @@ class SoftwareInstalado(Base):
     URL = 'software-instalado'
     ICONO = 'ti-package'
     RELACIONADOS = ('maquina', 'software')
+    # se exportan y no se importan, salvo en importa_global (importacion.reglas.ReglaSoftwareInstalado: _origen y
+    # _ultima_vez)
+    SOLO_EXPORTACION = [('Origen', 'get_origen_display'), ('Última vez visto', 'ultima_vez')]
 
     class Meta:
         ordering = ['software__nombre', 'software__version', 'maquina__nombre']
