@@ -103,7 +103,7 @@ servidores](snmp.md#el-software-instalado-de-los-servidores)). Valen desde la si
 
 | Ajuste | Qué hace |
 |---|---|
-| **Días sin ver un programa para quitarlo** | Lo que la lectura SNMP apuntó sola en un servidor y ya no ve se quita de él pasados estos días, en una lectura que lee entera su tabla de software. Lo apuntado a mano o importado no se quita nunca. Por defecto, 7; de 1 a 3650 |
+| **Días sin ver un programa para quitarlo** | Lo que la lectura SNMP apuntó sola en un servidor y ya no ve se quita de él pasados estos días, en una lectura que lee entera su tabla de software. Lo apuntado a mano o importado no se quita nunca, ni lo que tiene comentarios, campos personalizados o notas de una persona. Por defecto, 7; de 1 a 3650 |
 | **Programas que no se apuntan** | Uno por línea, sin mirar mayúsculas; `*` vale por cualquier texto (`lib*`, `*-doc`). Se compara con el nombre del programa, sin su versión. Como mucho, 200 líneas de 100 caracteres, y una que es solo `*` no vale. La lectura SNMP no los apunta, aunque estén en el catálogo, y quita de las máquinas los que apuntó ella |
 
 ## Descargar y cargar la configuración

@@ -332,7 +332,8 @@ Software](README.md#dónde-está-cada-cosa) que le toca, en este orden:
 
 Así, un Tomcat 7.0.11 que aparece en un servidor está en el inventario sin hacer nada: en el catálogo y en el
 software instalado de esa máquina. Lo que se escribe en el catálogo gana: para juntar varios paquetes en uno
-(«PostgreSQL 17» para todo lo de PostgreSQL 17), escríbelo, y desde la siguiente lectura entera se apuntan con él.
+(«PostgreSQL 17» para todo lo de PostgreSQL 17), escríbelo, y desde la siguiente lectura entera se apuntan con él (lo
+que ya estaba apuntado pasa a ese, ver [Qué se apunta](#qué-se-apunta)).
 
 ### Cómo se reconoce
 
@@ -350,7 +351,8 @@ palabras de su versión vienen después, seguidas:
 
 Si casan varios, gana el de nombre más largo y, con el mismo nombre, el de versión más larga (con «PostgreSQL 17» y
 «PostgreSQL» sin versión en el catálogo, `PostgreSQL 17.2` es «PostgreSQL 17»). Si empatan (dos que solo se
-distinguen por las tildes), no se apunta ninguno.
+distinguen por las tildes), no se usa ninguno de los dos: el programa se apunta como si no casara con ninguno, con el
+del catálogo de su mismo nombre y versión o, si no está, dado de alta.
 
 Lo que dio de alta la lectura no casa así: solo con el mismo nombre y la misma versión.
 
@@ -379,11 +381,20 @@ Lo que se da de alta lleva el nombre y la versión que salen del texto leído:
   Sale en el historial firmado «SNMP», con el motivo «Leído por SNMP en «srv-ejemplo»»; lo que se da de alta en el
   catálogo, con «Leído por SNMP en «srv-ejemplo»: no estaba en el catálogo».
 - Lo automático que ya estaba solo cambia su Última vez visto, sin historial.
-- Lo apuntado a mano o importado no se toca: sigue con su origen, aunque el SNMP también lo vea.
+- Lo automático que ahora casa con otro del catálogo escrito a mano (lo has escrito después: «Apache Tomcat 9.0» para
+  lo que se apuntó como «Apache Tomcat 9.0.85», o «PostgreSQL 17» con «PostgreSQL» sin versión) pasa a ese en la
+  misma fila: sigue con su «Desde», sus comentarios y sus notas. Motivo: «Leído por SNMP en «srv-ejemplo»: ahora casa
+  con uno del catálogo escrito a mano». Si la máquina ya tenía ese, el otro se quita (ver
+  [Qué se quita](#qué-se-quita)).
+- Lo apuntado a mano o importado no se toca: sigue con su origen, aunque el SNMP también lo vea. En lo apuntado por la
+  lectura no se cambian la máquina ni el software en el formulario (son lo que lee); lo demás, sí.
 - Lo de «Programas que no se apuntan» de [Ajustes](ajustes.md#software-instalado) no se apunta, aunque esté en el
   catálogo (`fonts-*` y `*-doc` dejan fuera las fuentes y la documentación).
 - Como mucho, 5.000 programas por lectura: con más, se apuntan los 5.000 primeros, no se quita ninguno y la línea de
   la máquina lo dice.
+- Como mucho, 10.000 programas apuntados por la lectura en una máquina: un agente que da cada vez programas distintos
+  no llena el catálogo. Lo que no cabe no se apunta (primero, lo que habría que dar de alta en el catálogo) hasta que
+  se quiten los que ya no se ven, y la línea de la máquina lo dice.
 
 ### Qué se quita
 
@@ -394,10 +405,12 @@ máquina no responde, da un error, da la tabla vacía o da más de 5.000 program
   (7 si no se cambia): se ha desinstalado o es la versión que había antes de actualizarlo (la otra versión es otro
   software del catálogo, que se apunta en cuanto se ve). Motivo: «El SNMP no lo ve en «srv-ejemplo» desde hace más de 7
   días».
-- Lo que está en «Programas que no se apuntan» y lo que ahora casa con uno del catálogo escrito a mano (se apunta con
-  ese), en la primera lectura entera.
-- Sale en el historial firmado «SNMP», con su motivo. Sus comentarios se quedan en el historial y sus notas se van con
-  él.
+- Lo que está en «Programas que no se apuntan» y lo que ahora casa con uno del catálogo escrito a mano que la máquina
+  ya tiene, en la primera lectura entera.
+- Sale en el historial firmado «SNMP», con su motivo.
+- Lo que tiene algo de una persona (comentarios, campos personalizados o notas) no se quita solo: se queda hasta que
+  alguien lo quite, y la línea de la máquina lo dice («1 no se quitan: tienen comentarios, campos personalizados o notas
+  de una persona»).
 - Lo apuntado a mano o importado no se quita nunca, aunque ya no se vea.
 - Una máquina retirada, excluida del descubrimiento o sin perfil de acceso no se lee: su software se queda como está.
 - La [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria) no toca el software: lo quita la propia lectura.
@@ -412,8 +425,11 @@ catálogo. Quitados de la máquina: 2 que no se ven desde hace más de 7 días.�
   puesto algo: licencia, fabricante, fin de soporte, comentarios, campos personalizados, etiquetas o notas, o si lo
   usa un despliegue.
 - Su nombre y su versión no se cambian en el formulario: son los que lee, y así lo reconoce. Para llamarlo de otra
-  forma, escribe en el catálogo uno que case con lo leído: en la siguiente lectura entera las máquinas pasan a ese y
-  el de la lectura se va del catálogo al acabar la ronda.
+  forma, escribe en el catálogo uno que case con lo leído: en la siguiente lectura entera las máquinas pasan a ese (con
+  su «Desde», sus comentarios y sus notas) y el de la lectura se va del catálogo al acabar la ronda.
+- Los desplegables de software de los formularios (el del software instalado y el «Sobre» de un despliegue) enseñan
+  solo el catálogo escrito a mano: lo que da de alta la lectura son miles. Para apuntar a mano uno de la lectura, ábrelo
+  en el catálogo y usa **+ Máquina** en «Instalado en».
 - El filtro **Alta automática** de la lista del catálogo separa lo que dio de alta la lectura (Sí) de lo escrito a
   mano o importado (No).
 

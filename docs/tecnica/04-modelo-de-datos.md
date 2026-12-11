@@ -575,7 +575,7 @@ lectura SNMP. Lo que escribe una persona no lo toca.
 | Importaciones subidas y sin importar | 30 días (se borra el fichero, que lleva datos) |
 | Tareas terminadas de la cola | 30 días |
 | Registro de accesos | 365 días |
-| Software instalado automático que ya no se ve | 7 días sin verse (se cambia en Ajustes), en una lectura entera de su máquina |
+| Software instalado automático que ya no se ve | 7 días sin verse (se cambia en Ajustes), en una lectura entera de su máquina, si nadie le ha puesto comentarios, campos ni notas |
 | Software del catálogo que dio de alta la lectura | Al acabar cada ronda SNMP, si ya no está en ninguna máquina y nadie le ha puesto nada |
 
 ## El volumen

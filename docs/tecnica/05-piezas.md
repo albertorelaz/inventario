@@ -461,8 +461,9 @@ flowchart TB
   «Aviso de configuración» en la ficha de la máquina hasta que alguien los corrige.
 - **El software instalado** que se lee por SNMP se compara con el catálogo de software: lo que casa con uno escrito a
   mano se apunta con él, y lo demás, con el de su nombre y su versión, que se da de alta en el catálogo si no está
-  («alta automática»). Lo automático que deja de verse se quita de la máquina pasados los días de Ajustes, y lo que
-  ya no está en ninguna máquina, del catálogo.
+  («alta automática»). Lo automático que ahora casa con otro escrito a mano pasa a ese en la misma fila; lo que deja
+  de verse se quita de la máquina pasados los días de Ajustes (salvo lo que tiene comentarios, campos o notas de una
+  persona), y lo que ya no está en ninguna máquina, del catálogo.
 
 **Por qué no puede cambiar nada en los equipos.** La lectura es de solo lectura por construcción, no por promesa:
 
