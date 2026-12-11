@@ -30,7 +30,7 @@
         <tr>
           <th>Equipo</th><th>Perfil de acceso</th><th>Cómo</th><th>Última lectura</th><th>Última buena</th><th>Estado</th>
           <th class="text-end">Segundos</th><th class="text-end">Puertos</th><th class="text-end">MACs</th>
-          <th class="text-end">Vecinos</th><th class="text-end">ARP</th><th class="text-end">Software</th>
+          <th class="text-end">Vecinos</th><th class="text-end">ARP</th><th class="text-end" title="Programas apuntados en la máquina en la última lectura buena">Software</th>
           <th>Direcciones</th>
         </tr>
       </thead>
@@ -49,7 +49,7 @@
             <td class="text-end">{{ l.macs }}</td>
             <td class="text-end">{{ l.vecinos }}</td>
             <td class="text-end">{{ l.arp }}</td>
-            <td class="text-end">{{ l.software }}</td>
+            <td class="text-end">{% if l.software and perms.aplicaciones.view_softwareinstalado %}<a href="{% url 'aplicaciones:softwareinstalado_lista' %}?maquina={{ l.maquina_id }}" title="{% if l.software_leido %}Software leído entero por última vez el {{ l.software_leido|date:'d/m/Y H:i' }}{% else %}Su software aún no se ha leído entero{% endif %}">{{ l.software }}</a>{% else %}{{ l.software }}{% endif %}</td>
             <td class="small">{% include 'escaner/inc/direcciones_lectura.html' %}{% if not l.con_segmento %}<span class="text-secondary">—</span>{% endif %}</td>
           </tr>{% endwith %}
         {% empty %}

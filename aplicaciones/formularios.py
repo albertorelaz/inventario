@@ -60,6 +60,16 @@ class SoftwareFormulario(FormularioBase):
         model = Software
         fields = ['nombre', 'version', 'fabricante', 'fin_soporte', 'licencia', 'etiquetas', 'comentarios']
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # lo que dio de alta la lectura SNMP se reconoce por su nombre y su versión, tal cual: no se cambian (lo demás,
+        # sí; con algo puesto ya no se quita del catálogo al quedarse sin máquinas). La ayuda, una vez: van juntos
+        if self.instance.pk and self.instance.automatico:
+            self.fields['nombre'].disabled = self.fields['version'].disabled = True
+            self.fields['nombre'].help_text = ('Lo dio de alta la lectura SNMP: el nombre y la versión son los que lee, '
+                                               'y así lo reconoce en cada lectura. Para llamarlo de otra forma, escribe '
+                                               'en el catálogo uno que case con lo leído.')
+
 
 class SoftwareInstaladoFormulario(FormularioBase):
     class Meta:

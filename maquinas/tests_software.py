@@ -2,9 +2,12 @@
 El software de una máquina, del catálogo:
 - Maquina.software es el catálogo (aplicaciones.Software) a través de su software instalado (SoftwareInstalado): en el
   formulario, una selección múltiple; lo que se marca queda «A mano», desde hoy, y lo que se desmarca se quita (cada uno
-  con su historial); lo que ya tenía se queda como estaba (su origen y desde cuándo);
+  con su historial); lo que ya tenía se queda como estaba (su origen y desde cuándo). Lo que apuntó la lectura SNMP ni
+  sale marcado ni se toca, y lo que dio de alta en el catálogo no se ofrece: con cientos, se sigue pudiendo guardar;
 - la ficha lleva la tarjeta «Software» (origen y desde, primero lo que no tiene soporte), con el aviso de lo que está
-  sin soporte dentro, solo para quien ve el catálogo de software;
+  sin soporte dentro, solo para quien ve el catálogo de software; como mucho 20, con cuántos tiene y el enlace a la
+  lista de su software instalado (con más, solo lo del catálogo escrito a mano); la de «Lectura periódica» dice los
+  programas apuntados y cuándo se leyó entera su tabla de software;
 - la columna «Software» de la hoja «Máquinas» («Tomcat 9.0.85», separados por comas): tiene que estar en el catálogo,
   el nombre que puede ser varios es un error con las opciones, y solo añade (también en lo creado en el mismo libro);
   se exporta igual y vuelve «Ya está»; en el Excel global va vacía (viaja en la hoja «Software instalado»);
@@ -21,19 +24,33 @@ from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
 
 from aplicaciones.models import OrigenSoftware, Software, SoftwareInstalado
+from escaner.models import LecturaSNMP
 from importacion.tests_cambios import Cambios
 from nucleo.comprobaciones import filas_con_nota_de_la_migracion
 from nucleo.historial import eventos
+from nucleo.pruebas import filas_leidas
 
 from .models import Maquina
 from .pruebas import DesdeLaMigracion
 
 HOY = timezone.localdate
+A_MANO, AUTOMATICO = OrigenSoftware.A_MANO, OrigenSoftware.AUTOMATICO
+
+
+def automaticos(maquina, cuantos, desde=0):
+    """Programas inventados que dio de alta la lectura SNMP, apuntados por ella en la máquina."""
+    programas = Software.objects.bulk_create([Software(nombre=f'paquete-de-ejemplo-{n:04d}', version='1.0-1',
+                                                       automatico=True) for n in range(desde, desde + cuantos)])
+    SoftwareInstalado.objects.bulk_create([SoftwareInstalado(maquina=maquina, software=s, origen=AUTOMATICO)
+                                           for s in programas])
+    return programas
 
 
 class ElFormulario(Cambios):
@@ -62,6 +79,54 @@ class ElFormulario(Cambios):
         campo = r.context['form']['software']
         self.assertIn(str(self.d.tomcat), str(campo))
         self.assertEqual([getattr(s, 'pk', s) for s in campo.value()], [self.d.tomcat.pk])
+
+    def test_lo_que_apunta_la_lectura_ni_sale_ni_se_toca(self):
+        srv = Maquina.objects.create(nombre='srv-ejemplo', tipo='fisica', estado='activa')
+        libc, = automaticos(srv, 1)
+        # uno del catálogo escrito a mano que apuntó la lectura y uno de los suyos que apuntó una persona
+        java = Software.objects.create(nombre='Java', version='21')
+        SoftwareInstalado.objects.create(maquina=srv, software=java, origen=AUTOMATICO)
+        ssl = Software.objects.create(nombre='libssl3', version='3.0.11-1', automatico=True)
+        SoftwareInstalado.objects.create(maquina=srv, software=ssl)
+        SoftwareInstalado.objects.create(maquina=srv, software=self.d.tomcat)
+        url = reverse('maquinas:maquina_editar', args=[srv.pk])
+        formulario = self.abre(url).context['form']
+        opciones = set(formulario.fields['software'].queryset)
+        self.assertNotIn(libc, opciones)
+        self.assertLessEqual({java, ssl, self.d.tomcat}, opciones)
+        self.assertEqual(sorted(getattr(s, 'pk', s) for s in formulario['software'].value()),
+                         sorted([ssl.pk, self.d.tomcat.pk]))
+        self.assertIn('Lo que apunta la lectura SNMP no sale marcado ni se quita al guardar',
+                      formulario.fields['software'].help_text)
+        # sin marcar nada se quita lo que apuntó una persona; lo de la lectura se queda como estaba
+        datos = {'tipo': 'fisica', 'nombre': 'srv-ejemplo', 'estado': 'activa'}
+        self.assertEqual(self.client.post(url, datos).status_code, 302)
+        self.assertEqual(sorted(srv.software_instalado.values_list('software__nombre', 'origen')),
+                         [('Java', AUTOMATICO), ('paquete-de-ejemplo-0000', AUTOMATICO)])
+        # lo que dio de alta la lectura no se puede marcar
+        r = self.client.post(url, {**datos, 'software': [libc.pk]})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('software', r.context['form'].errors)
+        # marcar uno escrito a mano que ya apuntó la lectura lo deja como estaba
+        self.assertEqual(self.client.post(url, {**datos, 'software': [java.pk, self.d.tomcat.pk]}).status_code, 302)
+        self.assertEqual(sorted(srv.software_instalado.values_list('software__nombre', 'origen')),
+                         [('Java', AUTOMATICO), ('Tomcat', A_MANO), ('paquete-de-ejemplo-0000', AUTOMATICO)])
+
+    def test_con_cientos_de_la_lectura_se_puede_guardar(self):
+        # si salieran marcados, el formulario mandaría más de 1000 campos y Django no lo deja (400)
+        srv = Maquina.objects.create(nombre='srv-ejemplo', tipo='fisica', estado='activa')
+        programas = automaticos(srv, 1100)
+        SoftwareInstalado.objects.create(maquina=srv, software=self.d.tomcat)
+        url = reverse('maquinas:maquina_editar', args=[srv.pk])
+        marcados = [getattr(s, 'pk', s) for s in self.abre(url).context['form']['software'].value()]
+        self.assertEqual(marcados, [self.d.tomcat.pk])
+        datos = {'tipo': 'fisica', 'nombre': 'srv-ejemplo', 'estado': 'activa', 'descripcion': 'Servidor de ejemplo'}
+        self.assertEqual(self.client.post(url, {**datos, 'software': marcados}).status_code, 302)
+        self.assertEqual((srv.software_instalado.count(), Maquina.objects.get(pk=srv.pk).descripcion),
+                         (1101, 'Servidor de ejemplo'))
+        with self.assertLogs('django.security', 'ERROR'):
+            r = self.client.post(url, {**datos, 'software': [s.pk for s in programas]})
+        self.assertEqual(r.status_code, 400)
 
 
 class LaFicha(Cambios):
@@ -98,6 +163,103 @@ class LaFicha(Cambios):
         url = reverse('maquinas:maquina_lista') + f'?software={self.d.tomcat.pk}&estado=todas'
         self.assertEqual((maquinas['n'], maquinas['url']), (1, url))
         self.assertEqual(list(self.abre(url).context['filter'].qs), [self.d.vm])
+
+
+class ConMuchos(Cambios):
+    """Un servidor que lee la lectura SNMP: su tarjeta «Software» enseña como mucho 20, cuántos tiene y el enlace a la
+    lista de su software instalado."""
+
+    def setUp(self):
+        super().setUp()
+        self.srv = Maquina.objects.create(nombre='srv-ejemplo', tipo='fisica', estado='activa')
+        self.url = self.srv.get_absolute_url()
+        self.lista = reverse('aplicaciones:softwareinstalado_lista') + f'?maquina={self.srv.pk}'
+
+    def test_con_mas_de_20_solo_lo_escrito_a_mano(self):
+        automaticos(self.srv, 21)
+        SoftwareInstalado.objects.create(maquina=self.srv, software=self.d.tomcat)
+        r = self.abre(self.url)
+        self.assertEqual([str(i.software) for i in r.context['software_instalado']], ['Tomcat 9.0.85'])
+        self.assertEqual((r.context['n_software'], r.context['software_solo_a_mano']), (22, True))
+        self.assertContains(r, '22 programas en total. Aquí solo salen los del catálogo escritos a mano: lo que dio de '
+                               'alta la lectura SNMP está en la lista.')
+        self.assertContains(r, f'<a href="{self.lista}">Ver la lista</a>', html=True)
+        # sin ninguno escrito a mano, eso mismo en lugar de «Sin software del catálogo»
+        self.srv.software_instalado.filter(software=self.d.tomcat).delete()
+        r = self.abre(self.url)
+        self.assertEqual((r.context['software_instalado'], r.context['n_software']), ([], 21))
+        self.assertContains(r, '21 programas en total. Aquí solo salen')
+        self.assertNotContains(r, 'Sin software del catálogo')
+        # el enlace, solo para quien ve el software instalado
+        usuario = get_user_model().objects.create_user('ve.maquinas', '', None)
+        usuario.user_permissions.add(Permission.objects.get(codename='view_maquina', content_type__app_label='maquinas'))
+        self.client.force_login(usuario)
+        r = self.client.get(self.url)
+        self.assertContains(r, '21 programas en total.')
+        self.assertNotContains(r, 'Ver la lista')
+
+    def test_con_20_salen_todos(self):
+        automaticos(self.srv, 19)
+        SoftwareInstalado.objects.create(maquina=self.srv, software=self.d.tomcat)
+        r = self.abre(self.url)
+        filas = [str(i.software) for i in r.context['software_instalado']]
+        self.assertEqual((len(filas), filas[0], filas[-1]), (20, 'paquete-de-ejemplo-0000 1.0-1', 'Tomcat 9.0.85'))
+        self.assertEqual((r.context['n_software'], r.context['software_solo_a_mano']), (20, False))
+        self.assertNotContains(r, 'programas en total')
+        # primero lo que no tiene soporte
+        Software.objects.filter(pk=self.d.tomcat.pk).update(fin_soporte=HOY() - timedelta(days=1))
+        self.assertEqual(str(self.abre(self.url).context['software_instalado'][0].software), 'Tomcat 9.0.85')
+
+    def test_lee_pocas_filas(self):
+        automaticos(self.srv, 300)
+        with filas_leidas('aplicaciones_softwareinstalado') as filas:
+            self.abre(self.url)
+        self.assertLessEqual(filas['aplicaciones_softwareinstalado'], 25)
+
+    def test_las_consultas_no_crecen(self):
+        def consultas():
+            self.abre(self.url)
+            with CaptureQueriesContext(connection) as capturadas:
+                self.abre(self.url)
+            return len(capturadas.captured_queries)
+
+        def a_mano(desde, hasta):
+            for n in range(desde, hasta):
+                SoftwareInstalado.objects.create(maquina=self.srv, software=Software.objects.create(
+                    nombre=f'Programa de ejemplo {n}', version='1', fin_soporte=HOY() - timedelta(days=n % 2)))
+
+        automaticos(self.srv, 30)
+        a_mano(0, 3)
+        antes = consultas()
+        automaticos(self.srv, 270, desde=30)
+        a_mano(3, 30)
+        self.assertEqual(consultas(), antes)
+
+
+class LaLecturaPeriodica(Cambios):
+    """La tarjeta «Lectura periódica» de un servidor: los programas apuntados y cuándo se leyó entera su tabla."""
+
+    def test_cuando_se_leyo_entero_su_software(self):
+        srv = Maquina.objects.create(nombre='srv-ejemplo', tipo='fisica', estado='activa')
+        ahora = timezone.now()
+        leido = ahora - timedelta(minutes=5)
+        lectura = LecturaSNMP.objects.create(maquina=srv, ultima=ahora, ultima_buena=ahora, software=843,
+                                             software_leido=leido)
+        r = self.abre(srv.get_absolute_url())
+        self.assertContains(r, ' y 843 programas apuntados, en la última buena.')
+        cuando = f'{timezone.localtime(leido):%d/%m/%Y %H:%M}'
+        self.assertContains(r, f'Su software se leyó entero por última vez <span title="{cuando}">hace 5 min</span>.')
+        LecturaSNMP.objects.filter(pk=lectura.pk).update(software=1, software_leido=None)
+        r = self.abre(srv.get_absolute_url())
+        self.assertContains(r, ' y 1 programa apuntado, en la última buena.')
+        self.assertContains(r, 'Su software aún no se ha leído entero: no se quita nada de lo que apuntó la lectura.')
+        LecturaSNMP.objects.filter(pk=lectura.pk).update(software=0)
+        self.assertNotContains(self.abre(srv.get_absolute_url()), 'Su software')
+        # por la API de un cortafuegos no se lee software
+        LecturaSNMP.objects.filter(pk=lectura.pk).update(metodo='api', software=5, software_leido=leido)
+        r = self.abre(srv.get_absolute_url())
+        self.assertNotContains(r, 'Su software')
+        self.assertNotContains(r, 'programas apuntados')
 
 
 class LaPlantilla(Cambios):

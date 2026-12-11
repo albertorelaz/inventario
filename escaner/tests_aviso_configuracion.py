@@ -172,7 +172,7 @@ class LasPaginas(ConsultasFijas):
                                 delimiter=';'))
         self.assertEqual(filas[0], ['Equipo', 'Perfil de acceso', 'Última lectura', 'Última buena', 'Estado', 'Error',
                                     'Qué corregir', 'Segundos', 'Puertos', 'MACs', 'Vecinos', 'ARP', 'Software',
-                                    'Cómo', 'Direcciones', 'Puerta de enlace sin cambiar'])
+                                    'Software leído', 'Cómo', 'Direcciones', 'Puerta de enlace sin cambiar'])
         por_equipo = {f[0]: f for f in filas[1:]}
         self.assertEqual(por_equipo['sw-aviso'][4:7], ['Aviso de configuración', 'La clave de cifrado no es esa.',
                                                        'revisa la clave de cifrado del perfil'])

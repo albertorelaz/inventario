@@ -43,7 +43,7 @@ AYUDA_CONFLICTOS = {'clave': 'conflictos', 'titulo': 'Conflictos de IP', 'planti
 AYUDA_CAMBIOS = {'clave': 'cambios', 'titulo': 'Cambios del escáner', 'plantilla': 'escaner/inc/leyenda_cambios.html'}
 LECTURAS_EN_LA_PAGINA = 1000
 LECTURAS = ['Equipo', 'Perfil de acceso', 'Última lectura', 'Última buena', 'Estado', 'Error', 'Qué corregir',
-            'Segundos', 'Puertos', 'MACs', 'Vecinos', 'ARP', 'Software', 'Cómo', 'Direcciones',
+            'Segundos', 'Puertos', 'MACs', 'Vecinos', 'ARP', 'Software', 'Software leído', 'Cómo', 'Direcciones',
             'Puerta de enlace sin cambiar']
 # cuántas direcciones propias de cada equipo enseña su fila de Lecturas SNMP (todas, en su ficha)
 DIRECCIONES_EN_LA_FILA = 3
@@ -200,7 +200,7 @@ def lecturas_snmp_exportar(request):
     # parecería de esa lectura)
     filas = ([str(lec.maquina), str(lec.perfil or ''), lec.ultima, lec.ultima_buena, lec.texto_estado(), lec.error,
               lec.que_corregir, lec.segundos, lec.puertos, lec.macs, lec.vecinos, lec.arp, lec.software,
-              lec.get_metodo_display(), ', '.join(lec.lista_direcciones()),
+              lec.software_leido, lec.get_metodo_display(), ', '.join(lec.lista_direcciones()),
               lec.texto_sin_cambiar() if lec.error else '']
              for lec in _lecturas(request).iterator())
     return descargas.descarga('lecturas SNMP', LECTURAS, filas, request.GET.get('formato', 'xlsx'))

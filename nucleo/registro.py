@@ -147,7 +147,7 @@ class Filtros:
         """Lo de los filtros que necesita la plantilla."""
         return {
             'autor': self.autor, 'tipo': self.tipo, 'dias': self.dias, 'opciones_dias': OPCIONES_DIAS,
-            'autores': [('Escáner', 'Escáner')]
+            'autores': [('Escáner', 'Escáner'), ('SNMP', 'SNMP')]
                        + [(f'u{u.pk}', u.get_full_name() or u.username) for u in self.usuarios.values()],
             'tipos': [(seguido(m)._meta.label_lower, capfirst(seguido(m)._meta.verbose_name_plural))
                       for m in self.todas],
