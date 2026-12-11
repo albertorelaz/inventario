@@ -16,6 +16,7 @@ from .filtros import FiltroBase, alguna
 from .formularios import FormularioBase
 from .models import (COLOR_POR_DEFECTO, CampoPersonalizado, Etiqueta, Proveedor, TipoProveedor,
                      tablas_con_etiquetas)
+from .nagios import vistas as vistas_nagios
 from .rutas import rutas
 from .tablas import ColumnaVariasOpciones, TablaBase
 
@@ -205,5 +206,8 @@ urlpatterns = [
     path('ajustes/dominio/', ajustes_dominio.dominio, name='dominio'),
     path('ajustes/dominio/probar/', ajustes_dominio.probar, name='dominio_probar'),
     path('ajustes/dominio/cuentas/', ajustes_dominio.cuentas, name='dominio_cuentas'),
+    # Ajustes → Exportar a Nagios: la página y el .zip con la configuración
+    path('ajustes/nagios/', vistas_nagios.nagios, name='nagios'),
+    path('ajustes/nagios/descargar/', vistas_nagios.descargar, name='nagios_descargar'),
     path('primeros-pasos/ocultar/', primeros_pasos.ocultar, name='ocultar_primeros_pasos'),
 ]

@@ -32,7 +32,9 @@
 Python 3.15 y un PostgreSQL local (los pasos, en «Desarrollar» del README). python-ldap (llega con django-auth-ldap,
 para entrar con las cuentas del dominio) no publica ruedas para Linux y se compila al instalarla: en Debian o Ubuntu,
 `sudo apt-get install libldap-dev libsasl2-dev` antes del `pip install`. Las pruebas de LDAP arrancan su propio slapd
-en 127.0.0.1 con datos inventados: necesitan `sudo apt-get install slapd ldap-utils`, y sin ellos se saltan.
+en 127.0.0.1 con datos inventados: necesitan `sudo apt-get install slapd ldap-utils`, y sin ellos se saltan. Las que
+comprueban con `nagios4 -v` la configuración de Nagios que exporta el inventario necesitan
+`sudo apt-get install nagios4-core`, y sin él se saltan.
 
 Una prueba que necesite un directorio usa el de `nucleo/pruebas_ldap.py` (`Directorio`, `hay_slapd()`, `con_ldap()` y
 `pon_dominio()`), nunca uno de verdad. El inventario solo lee el directorio: `nucleo/tests_ldap.SoloLectura` falla si

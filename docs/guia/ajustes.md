@@ -102,6 +102,12 @@ Abajo, **Descargar la configuración** da un fichero `configuracion.json` con to
 los plazos) y el logo; **Cargar la configuración** los pone desde uno de esos ficheros. Lo que el fichero no trae (uno
 hecho antes de que hubiera la moneda o los plazos) se queda como está. Ver [Copias de seguridad](copias.md).
 
+## Exportar a Nagios
+
+Al final, la tarjeta **Nagios** lleva a **Exportar a Nagios**: un .zip con la configuración para vigilar con Nagios
+los equipos en uso, las webs de las aplicaciones, los puertos abiertos y los certificados. Todo, en [Exportar a
+Nagios](nagios.md).
+
 ## Lo que no está en Ajustes
 
 Lo que se configura en el servidor, en el `.env`: los nombres e IPs con los que se entra, la zona horaria, las IPs del

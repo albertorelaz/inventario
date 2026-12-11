@@ -125,6 +125,8 @@ apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no
 # sale con 101)
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gcc libc6-dev libldap-dev libsasl2-dev \
   slapd ldap-utils >/dev/null
+# nagios4-core, para las pruebas que comprueban con nagios4 -v la configuración que exporta (sin él se saltan)
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nagios4-core >/dev/null
 echo "-- Dependencias"
 pip install --require-hashes -r requirements-dev.txt
 echo "-- Seguridad de Django en producción (check --deploy)"

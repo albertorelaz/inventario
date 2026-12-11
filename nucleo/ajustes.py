@@ -17,6 +17,7 @@ from django.views.decorators.http import require_POST
 
 from .models import Ajustes
 from .formularios import FormularioBase
+from .nagios import PERMISOS as PERMISOS_NAGIOS
 from .peticion import una_vez
 
 LOGO_MAXIMO = 256 * 1024
@@ -177,7 +178,8 @@ def ajustes(request):
         return redirect('nucleo:ajustes')
     return render(request, 'nucleo/ajustes.html', {'form': formulario, 'titulo': 'Ajustes',
                                                    'catalogos': catalogos(request.user),
-                                                   'dominio': estado_del_dominio(request.user)})
+                                                   'dominio': estado_del_dominio(request.user),
+                                                   'nagios': request.user.has_perms(PERMISOS_NAGIOS)})
 
 
 def estado_del_dominio(usuario):

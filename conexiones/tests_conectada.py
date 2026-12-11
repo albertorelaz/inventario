@@ -1,18 +1,20 @@
 """
 Pruebas de «Conectada a: switch, puerto» en la ficha de la máquina: la vista más reciente de sus MACs en un
 puerto que no es enlace, sin contar las vistas sin puerto; el PC que va detrás de un teléfono IP; una virtual,
-por sus MACs o por el puerto de su anfitrión; y las pestañas «MACs vistas» y «Enlaces».
+por sus MACs o por el puerto de su anfitrión; y las pestañas «MACs vistas» y «Enlaces». Y donde_se_ven(): lo mismo
+de todas las máquinas a la vez, para los padres de Nagios.
 """
 from datetime import timedelta
 
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from maquinas.models import MAC, CategoriaMaquina, Maquina
 from nucleo.pruebas import PruebaWeb
 
-from .conectada import conectada_a
-from .models import Enlace, MacVista, PuertoRed
+from .conectada import conectada_a, donde_se_ven
+from .models import Enlace, MacVista, OrigenMacVista, PuertoRed
 
 
 class ConectadaA(PruebaWeb):
@@ -124,3 +126,77 @@ class Pestanas(PruebaWeb):
         self.assertEqual(urls['macs_vistas'], reverse('conexiones:macvista_lista') + f'?switch={switch.pk}')
         self.assertEqual(urls['enlaces'], reverse('conexiones:enlace_lista') + f'?maquina={switch.pk}')
         self.assertEqual(len(self.abre(urls['enlaces']).context['filter'].qs), 1)
+
+
+class DondeSeVen(TestCase):
+    """donde_se_ven(): de todas las máquinas a la vez, el switch que ve alguna de sus MACs (la vista más reciente) en
+    un puerto que no es enlace; sin la tabla ARP."""
+
+    @classmethod
+    def setUpTestData(cls):
+        categoria = {c.nombre: c for c in CategoriaMaquina.objects.all()}
+        cls.sw1 = Maquina.objects.create(nombre='sw-planta-1', categoria=categoria['Switch'])
+        cls.sw2 = Maquina.objects.create(nombre='sw-planta-2', categoria=categoria['Switch'])
+        cls.fw = Maquina.objects.create(nombre='fw-ejemplo', categoria=categoria['Firewall'])
+        cls.servidor = Maquina.objects.create(nombre='servidor-ejemplo', categoria=categoria['Servidor'])
+        cls.puerto = {(s.nombre, n): PuertoRed.objects.create(maquina=s, puerto=n)
+                      for s in (cls.sw1, cls.sw2) for n in ('Gi1/0/5', 'Gi1/0/48')}
+        cls.puerto_fw = PuertoRed.objects.create(maquina=cls.fw, puerto='port1')
+        MAC.objects.create(direccion='00:00:5e:00:53:10', maquina=cls.servidor)
+        MAC.objects.create(direccion='00:00:5e:00:53:11', maquina=cls.servidor, descripcion='la otra tarjeta')
+
+    def ve(self, switch, puerto, mac, minutos, origen=OrigenMacVista.SNMP):
+        cuando = timezone.now() - timedelta(minutes=minutos)
+        puerto = self.puerto[switch.nombre, puerto] if isinstance(puerto, str) else puerto
+        return MacVista.objects.create(switch=switch, puerto=puerto, mac=mac, primera_vez=cuando, ultima_vez=cuando,
+                                       origen=origen)
+
+    def test_en_un_puerto_de_acceso(self):
+        self.ve(self.sw1, 'Gi1/0/5', '00:00:5e:00:53:10', 5)
+        self.assertEqual(donde_se_ven(), {self.servidor.pk: self.sw1.pk})
+
+    def test_gana_la_vista_mas_reciente(self):
+        self.ve(self.sw1, 'Gi1/0/5', '00:00:5e:00:53:10', 60)
+        self.ve(self.sw2, 'Gi1/0/5', '00:00:5e:00:53:11', 5)       # la otra tarjeta, en otro switch
+        self.assertEqual(donde_se_ven(), {self.servidor.pk: self.sw2.pk})
+
+    def test_no_cuenta_un_uplink(self):
+        """En el enlace entre los dos switches se ve todo lo que va detrás: no es donde está."""
+        Enlace.objects.create(equipo_a=self.sw1, puerto_a=self.puerto['sw-planta-1', 'Gi1/0/48'], equipo_b=self.sw2,
+                              puerto_b=self.puerto['sw-planta-2', 'Gi1/0/48'])
+        self.ve(self.sw1, 'Gi1/0/48', '00:00:5e:00:53:10', 1)
+        self.ve(self.sw2, 'Gi1/0/5', '00:00:5e:00:53:10', 30)
+        self.assertEqual(donde_se_ven(), {self.servidor.pk: self.sw2.pk})
+        # ni uno marcado a mano
+        acceso = self.puerto['sw-planta-2', 'Gi1/0/5']
+        acceso.es_enlace_manual = True
+        acceso.save()
+        self.assertEqual(donde_se_ven(), {})
+
+    def test_no_cuenta_la_tabla_arp(self):
+        """Aunque sea más reciente: la tabla ARP del cortafuegos dice su puerto, no el switch."""
+        self.ve(self.sw1, 'Gi1/0/5', '00:00:5e:00:53:10', 60)
+        self.ve(self.fw, self.puerto_fw, '00:00:5e:00:53:10', 1, origen=OrigenMacVista.ARP)
+        self.assertEqual(donde_se_ven(), {self.servidor.pk: self.sw1.pk})
+        MacVista.objects.filter(switch=self.sw1).delete()
+        self.assertEqual(donde_se_ven(), {})
+
+    def test_sin_puerto_no_cuenta(self):
+        self.ve(self.sw1, None, '00:00:5e:00:53:10', 1)
+        self.assertEqual(donde_se_ven(), {})
+
+    def test_ni_la_del_propio_switch_ni_la_que_no_es_de_ninguna(self):
+        MAC.objects.create(direccion='00:00:5e:00:53:01', maquina=self.sw1)
+        MAC.objects.create(direccion='00:00:5e:00:53:02')                       # sin máquina
+        for mac in ('00:00:5e:00:53:01', '00:00:5e:00:53:02', '00:00:5e:00:53:03'):
+            self.ve(self.sw1, 'Gi1/0/5', mac, 1)
+        self.assertEqual(donde_se_ven(), {})
+
+    def test_tres_consultas_haya_las_que_haya(self):
+        for i in range(5):
+            maquina = Maquina.objects.create(nombre=f'servidor-ejemplo-{i}')
+            MAC.objects.create(direccion=f'00:00:5e:00:53:{0x20 + i:02x}', maquina=maquina)
+            self.ve(self.sw1 if i % 2 else self.sw2, 'Gi1/0/5', f'00:00:5e:00:53:{0x20 + i:02x}', i)
+        with self.assertNumQueries(3):
+            donde = donde_se_ven()
+        self.assertEqual(len(donde), 5)

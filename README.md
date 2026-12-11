@@ -34,6 +34,8 @@ limitaciones, con sus esquemas.
   las plantillas.
 - **Ajustes** (Administración → Ajustes): nombre de la organización, subtítulo, logo, texto del pie, enlace al código
   fuente, VRF y escaneo de puertos.
+- **Exportar a Nagios** (Ajustes → Nagios): la configuración de Nagios Core 4 (o Naemon) con los equipos en uso, las
+  webs de las aplicaciones, los puertos abiertos, los certificados y SNMP, con sus grupos y sus padres; sin claves.
 - **Primeros pasos** en Inicio, al instalar: lo que falta por hacer (sedes, segmentos, personas, máquinas, escáner,
   cuentas), que se da por hecho solo al mirar los datos.
 
@@ -42,7 +44,7 @@ limitaciones, con sus esquemas.
 | Carpeta | Qué hay |
 |---|---|
 | `config/` | Ajustes de Django (leen las variables `INVENTARIO_*`), URLs y `gunicorn.conf.py` |
-| `nucleo/` | Lo común: tipos de red de PostgreSQL (`campos.py`), historial con triggers (`historial.py`), vistas genéricas de lista/ficha/alta/edición/borrado/historial (`vistas.py`, `rutas.py`), registro de cambios, notas, etiquetas, proveedores, búsqueda global, menú, acceso, Ajustes (`ajustes.py`), iconos (`iconos.py`), plantillas base |
+| `nucleo/` | Lo común: tipos de red de PostgreSQL (`campos.py`), historial con triggers (`historial.py`), vistas genéricas de lista/ficha/alta/edición/borrado/historial (`vistas.py`, `rutas.py`), registro de cambios, notas, etiquetas, proveedores, búsqueda global, menú, acceso, Ajustes (`ajustes.py`), iconos (`iconos.py`), exportar a Nagios (`nagios/`), plantillas base |
 | `ubicaciones/` | Sedes y ubicaciones |
 | `maquinas/` | Máquinas (físicas y virtuales en una tabla), con sus MACs y accesos; categorías, fabricantes, modelos, clústeres |
 | `red/` | VRF, segmentos, rangos, direcciones IP, puertos abiertos, la ocupación (`ocupacion.py`) y la pestaña General (`general.py`) |

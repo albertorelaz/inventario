@@ -740,6 +740,9 @@ ejemplo. Si en esa lista has elegido otras columnas, **Restablecer** en Columnas
 - Lo que guarda el escáner (el histórico de respuestas, los avisos, los conflictos y la cobertura) no tiene plantilla:
   se baja desde sus páginas (ver [Descargar lo del escáner](escaner.md#descargar-lo-del-escáner)).
 
+La configuración para **Nagios** (los equipos, las webs, los puertos y los certificados, listos para vigilarlos) no
+sale de una lista: está en Ajustes y solo para quien administra. Ver [Exportar a Nagios](nagios.md).
+
 ### Volver a importar lo exportado
 
 Al importar lo exportado tal cual, **todo sale «Ya está»** (en los dos modos) y **las filas que añadas se crean**.

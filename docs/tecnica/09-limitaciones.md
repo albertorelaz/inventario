@@ -9,8 +9,9 @@ orden.** En pocas palabras:
   depende de lo que ese equipo publica y todo vive en un solo servidor.
 - **El riesgo que más pesa hoy es que el bastionado está sin aplicar.** Detrás van que la aplicación entra en la base
   como superusuario y que las copias solo salen del servidor si alguien se las lleva.
-- **Lo siguiente**: llevar al servidor lo que ya está hecho (entrar con el dominio, los filtros con varias opciones y
-  crear al vuelo desde los formularios) y aplicar el bastionado; en el código, las imágenes Alpine.
+- **Lo siguiente**: llevar al servidor lo que ya está hecho (entrar con el dominio, los filtros con varias opciones,
+  crear al vuelo desde los formularios, la configuración de Nagios y el alta y la baja automáticas del software) y
+  aplicar el bastionado; en el código, las imágenes Alpine.
 
 ## De un vistazo
 
@@ -80,7 +81,7 @@ flowchart LR
 | No hace | Por qué | Si hiciera falta |
 |---|---|---|
 | **Configurar equipos** | Solo lee: lo que no escribe no puede romper la red, y la credencial de cada equipo puede ser de solo lectura. Una prueba automática falla si aparece en el código una orden SNMP de escritura | Las herramientas del fabricante o de automatización. El inventario puede darles la lista de equipos, en Excel |
-| **Monitorizar** | Medir cada minuto, guardar gráficas y avisar a cualquier hora es otro problema, con otra forma de guardar los datos. El inventario mira cada 5 minutos (el escáner) o cada hora (la lectura SNMP), y lo que le interesa es qué hay y qué cambia | Una herramienta de monitorización, que puede partir de la lista de equipos del inventario |
+| **Monitorizar** | Medir cada minuto, guardar gráficas y avisar a cualquier hora es otro problema, con otra forma de guardar los datos. El inventario mira cada 5 minutos (el escáner) o cada hora (la lectura SNMP), y lo que le interesa es qué hay y qué cambia | Nagios (o Naemon), con la configuración que saca el inventario en Ajustes → Nagios: sus equipos, puertos, webs, certificados y SNMP, con sus grupos y sus padres ([Exportar a Nagios](../guia/nagios.md)) |
 | **Mandar correos o mensajes** | No tiene servidor de correo configurado ni manda nada: sus avisos se miran en Inicio y en cada lista. Una contraseña olvidada la cambia un superusuario; las del dominio, el dominio | Se podría añadir un resumen de los avisos por correo: necesita un servidor de correo y abrirle el paso desde el servidor |
 | **Repartir IPs** | No es un servidor DHCP ni DNS: refleja lo que hacen ellos y avisa de los conflictos | — |
 | **Tickets o cambios** | Guarda el estado y su historia (quién cambió qué y cuándo), no el flujo de trabajo | Una herramienta de tickets, que puede enlazar la ficha del inventario |
@@ -196,10 +197,12 @@ flowchart LR
         h1["Entrar con las cuentas<br/>del dominio"]
         h2["Filtros de las listas<br/>con varias opciones"]
         h3["Crear al vuelo desde<br/>cualquier formulario"]
+        h4["Exportar la configuración<br/>de Nagios"]
+        h5["Alta y baja automáticas<br/>del software instalado"]
     end
     subgraph servidor["En el servidor"]
         direction TB
-        v1["1 · Actualizar: dominio,<br/>filtros y crear al vuelo"]
+        v1["1 · Actualizar: dominio, filtros,<br/>crear al vuelo, Nagios y software"]
         v2["2 · Aplicar el<br/>bastionado"]
         v1 --> v2
     end
@@ -223,7 +226,7 @@ flowchart LR
     classDef borde fill:#F3E8FD,stroke:#7B3FC4,color:#2A0F4A
     classDef luego fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
     classDef datos fill:#FFF4E5,stroke:#C77700,color:#3D2400
-    class h1,h2,h3 ok
+    class h1,h2,h3,h4,h5 ok
     class v1,v2 borde
     class c1 luego
     class d1,d2,d3,d4 datos
@@ -231,7 +234,7 @@ flowchart LR
 
 | Paso | Qué aporta | Qué necesita | Quién |
 |---|---|---|---|
-| **Llevar al servidor el dominio, los filtros y crear al vuelo** | Entrar con la cuenta del dominio, con solo lectura salvo que la administración dé más; filtrar las listas por varias opciones a la vez; y crear lo que falta (una ubicación, una persona) en una ventana, sin salir del formulario | Unirlo a la rama principal, que el pipeline publique las imágenes y una actualización con el script de siempre | El responsable |
+| **Llevar al servidor lo que ya está hecho** | Entrar con la cuenta del dominio, con solo lectura salvo que la administración dé más; filtrar las listas por varias opciones a la vez; crear lo que falta (una ubicación, una persona) en una ventana, sin salir del formulario; sacar de Ajustes la configuración de Nagios; y que la lectura SNMP dé de alta el software que ve en los servidores y quite el que deja de verse | Unirlo a la rama principal, que el pipeline publique las imágenes y una actualización con el script de siempre | El responsable |
 | **Aplicar el bastionado** | Las capas 1 y 2 de la seguridad, topes de memoria, dos redes de contenedores, la base sin root y, si hay un servidor de copias, que las recoja cada día | Una ventana con quien administra el servidor y, para el perimetral, con quien administra el cortafuegos. Todo está escrito y probado, con su guía, y el cortafuegos del servidor se deshace solo si un cambio corta la conexión | El responsable, con ellos |
 | **Imágenes Alpine** | Imágenes más pequeñas: en la prueba que se hizo, el examen de sus programas del sistema no encontró ningún fallo, frente a los que traen hoy los de Debian | Cambiar las imágenes. La base se queda en su volumen: al cambiar, se rehacen y se comprueban sus índices de textos, porque Alpine pasa a minúsculas de otra forma unos pocos caracteres raros (los del español, igual) | El responsable, con el asistente |
 | **Cuenta de la base sin superusuario** | Que un fallo en la aplicación no pueda hacer cualquier cosa en la base | Tocar la instalación, la actualización, las copias y la restauración, y probarlo todo | El responsable, con el asistente |

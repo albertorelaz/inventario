@@ -115,6 +115,10 @@ jobs:
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libldap-dev libsasl2-dev slapd ldap-utils
           sudo ln -sf /etc/apparmor.d/usr.sbin.slapd /etc/apparmor.d/disable/ && sudo apparmor_parser -R /etc/apparmor.d/usr.sbin.slapd || true
+      - name: Nagios, para las pruebas de la configuración que exporta
+        # nucleo/tests_nagios_validar.py la comprueba con nagios4 -v (sin él se saltan). Trae los monitoring-plugins,
+        # que carga la configuración de serie, y un servidor de correo (lo pide bsd-mailx) que las pruebas no usan
+        run: sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nagios4-core
       - name: Dependencias
         # exactamente las de requirements-dev.txt, comprobando la huella de cada fichero
         run: pip install --require-hashes -r requirements-dev.txt
