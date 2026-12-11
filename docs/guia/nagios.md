@@ -179,10 +179,10 @@ LEEME.txt dice qué va en cada una:
   [SNMP](snmp.md#perfiles-de-acceso)): sin comillas simples ni saltos de línea.
 - Que solo lo lea Nagios:
   `sudo chown root:nagios /etc/nagios4/resource.cfg && sudo chmod 640 /etc/nagios4/resource.cfg`
-- Cada perfil SNMP tiene tres números seguidos, por el orden en que se crearon los perfiles: si se borra uno (o deja
-  de ser SNMP), los de detrás cambian de número y cada macro pasa a ser de otro perfil. En cada actualización, mira si
-  ha cambiado la lista (sale en la cabecera de `01-comandos.cfg`) y, si es así, cambia `resource.cfg` antes de
-  recargar Nagios.
+- Cada perfil SNMP tiene tres números seguidos, que recibe al guardarse y no cambian aunque se borren o cambien otros
+  perfiles. Si se borra uno (o deja de ser SNMP), los suyos quedan libres y, cuando ya no quedan otros, los puede
+  recibir un perfil SNMP nuevo. En cada actualización, mira si ha cambiado la lista (sale en la cabecera de
+  `01-comandos.cfg`) y, si es así, cambia `resource.cfg` antes de recargar Nagios.
 - AES-192 y AES-256 van con la variante «-C» de net-snmp, la misma con la que lee el inventario: si el inventario lee
   el equipo, Nagios también.
 - No se pueden usar (el LEEME.txt dice cuáles): los perfiles con cifrado 3DES, que `check_snmp` no admite; los que

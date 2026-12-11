@@ -218,7 +218,8 @@ PUERTOS_CON_TLS = frozenset(p for p, (_, orden) in PUERTOS_TCP.items() if orden 
 # con qué puerto se sabe si responde una máquina que no responde al ping (si tiene varios abiertos)
 PREFERIDOS_PARA_VIVO = (22, 443, 80, 3389, 445, 9100)
 
-# las claves de SNMP: cada perfil (en su orden) tiene tres macros $USERn$ seguidas, desde la 201 (Nagios llega a la 256)
+# las claves de SNMP: cada perfil tiene tres macros $USERn$ seguidas, desde la 201 (Nagios llega a la 256). La primera
+# la guarda el perfil (PerfilAcceso.macro_nagios): la recibe al guardarse y no cambia mientras siga siendo SNMP
 PRIMERA_MACRO = 201
 MACROS_POR_PERFIL = 3
 MAX_PERFILES = 18

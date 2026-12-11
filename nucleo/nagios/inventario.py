@@ -30,11 +30,10 @@ from red.models import DireccionIP, PuertoAbierto
 from . import escapa, padres
 from .tablas import (AUTENTICACION, CIFRADO, CLASES, CON_SNI, DE_RED, GRUPO_APLICACION, GRUPO_CERTIFICADOS,
                      GRUPO_CRITICIDAD, GRUPO_DE_RED, GRUPO_PUERTOS, GRUPO_SEDE, GRUPO_SNMP, GRUPO_SO, GRUPO_URLS,
-                     GRUPO_VIRTUALES, GRUPO_VRF, GRUPO_WEBS, ICONO_A_CLASE, LARGO_DESCRIPCION, MACROS_POR_PERFIL,
-                     MAX_PERFILES, PLANTILLA_CERTIFICADO, PLANTILLA_CERTIFICADO_AUTO, PLANTILLA_PUESTO,
-                     PLANTILLA_SERVICIO, PLANTILLA_SNMP, PLANTILLA_WEB, PREFERIDOS_PARA_VIVO, PREFIJO, PRIMERA_MACRO,
-                     PUERTOS_CON_TLS, PUERTOS_TCP, PUERTOS_UDP, SUELEN_SER_UDP, TIPO_A_CLASE, TRANSITO,
-                     UDP_CON_OTRO_SERVICIO)
+                     GRUPO_VIRTUALES, GRUPO_VRF, GRUPO_WEBS, ICONO_A_CLASE, LARGO_DESCRIPCION, MAX_PERFILES,
+                     PLANTILLA_CERTIFICADO, PLANTILLA_CERTIFICADO_AUTO, PLANTILLA_PUESTO, PLANTILLA_SERVICIO,
+                     PLANTILLA_SNMP, PLANTILLA_WEB, PREFERIDOS_PARA_VIVO, PREFIJO, PUERTOS_CON_TLS, PUERTOS_TCP,
+                     PUERTOS_UDP, SUELEN_SER_UDP, TIPO_A_CLASE, TRANSITO, UDP_CON_OTRO_SERVICIO)
 
 PREFIJO_WEB = f'{PREFIJO}web-'
 DE_SERIE = {'http': 80, 'https': 443}
@@ -618,20 +617,26 @@ class _Lector:
 
     # ------------------------------------------------------------------ SNMP
     def _snmp(self):
+        # cada perfil guarda su primera macro (PerfilAcceso.macro_nagios, la recibe al guardarse): borrar o cambiar
+        # otro perfil no la mueve
         perfiles = list(PerfilAcceso.objects.filter(tipo__in=('snmp_v2c', 'snmp_v3'))
-                        .values('id', 'nombre', 'tipo', 'autenticacion', 'cifrado', 'puerto').order_by('pk'))
+                        .values('id', 'nombre', 'tipo', 'autenticacion', 'cifrado', 'puerto', 'macro_nagios')
+                        .order_by('pk'))
+        llenas = sum(p['macro_nagios'] is not None for p in perfiles) >= MAX_PERFILES
         usados = {m.perfil_de_acceso_id for m in self.exportadas if m.perfil_de_acceso_id}
         self.con_snmp = set()       # las máquinas con su servicio SNMP
         de_perfil, macros = {}, {}
-        for k, p in enumerate(perfiles):
+        for p in perfiles:
             if p['id'] not in usados:
                 continue
-            a = PRIMERA_MACRO + MACROS_POR_PERFIL * k
+            a = p['macro_nagios']
             nombre, puerto = p['nombre'], p['puerto']
-            usuario = escapa.macro(f'USER{a}')
             autenticacion, cifrado = AUTENTICACION.get(p['autenticacion']), CIFRADO.get(p['cifrado'])
-            if k >= MAX_PERFILES:
+            if a is None and llenas:
                 problema = f'no caben más de {MAX_PERFILES} perfiles SNMP'
+            elif a is None:
+                # uno que no la recibió: se creó con los contenedores sin actualizar, mientras se migraba la base
+                problema = 'sin sus macros de Nagios: vuelve a guardar el perfil para que las reciba'
             elif p['tipo'] == 'snmp_v3' and p['cifrado'] and cifrado is None:
                 problema = f'cifrado {p["cifrado"]}, que check_snmp no admite'
             elif p['tipo'] == 'snmp_v3' and p['cifrado'] and not p['autenticacion']:
@@ -644,6 +649,7 @@ class _Lector:
                 self.fuera['perfiles'].append(f'{nombre}: {problema}')
                 continue
             # la orden y sus argumentos detrás de la IP de cada máquina
+            usuario = escapa.macro(f'USER{a}')
             if p['tipo'] == 'snmp_v2c':
                 comando, args = 'inv-snmp-v2c', (puerto, usuario)
                 lista = [(a, f'la comunidad del perfil «{nombre}» (SNMP v2c)')]

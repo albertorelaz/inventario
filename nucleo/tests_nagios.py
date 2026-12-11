@@ -1167,6 +1167,66 @@ class SNMP(ConLaRedDeEjemplo):
         self.assertFalse({'inv-sw-planta-1', 'inv-gestion-ejemplo', 'inv-dns-ejemplo'}
                          & {s.equipo for s in x.servicios if s.tipo == 'snmp'})
 
+    def test_borrar_o_cambiar_un_perfil_no_mueve_las_macros_de_los_demas(self):
+        """Cada perfil SNMP guarda su primera macro (PerfilAcceso.macro_nagios): pasar uno a la API o borrarlo no
+        cambia las de los demás (si no, la clave de un perfil iría a los equipos de otro), y uno nuevo recibe una sin
+        estrenar antes que las que dejaron libres los otros."""
+        from descubrimiento.models import PerfilAcceso
+        nuevo = PerfilAcceso.objects.create(nombre='Perfil de ejemplo nuevo', tipo='snmp_v2c')
+        self.assertEqual(nuevo.macro_nagios, 210)
+        self.d['gestion-ejemplo'].perfil_de_acceso = nuevo
+        self.d['gestion-ejemplo'].save()
+        v3 = PerfilAcceso.objects.get(pk=self.d['v3'].pk)
+        v3.tipo = 'panos'
+        v3.save()
+        self.assertIsNone(PerfilAcceso.objects.get(pk=v3.pk).macro_nagios)
+        PerfilAcceso.objects.filter(pk=self.d['3des'].pk).delete()
+        x = inventario.lee()
+        self.assertEqual(ordenes(x, 'inv-gestion-ejemplo')['SNMP'], 'inv-snmp-v2c!$HOSTADDRESS$!161!$USER210$')
+        self.assertEqual(ordenes(x, 'inv-fw-ejemplo')['SNMP'], 'inv-snmp-v2c!$HOSTADDRESS$!161!$USER201$')
+        self.assertEqual([m.numero for m in x.macros], [201, 210])
+        otro = PerfilAcceso.objects.create(nombre='Perfil de ejemplo otro', tipo='snmp_v3', usuario=USUARIO_V3)
+        self.assertEqual(otro.macro_nagios, 213)
+        # de v3 a v2c sigue siendo SNMP: la conserva
+        otro.tipo = 'snmp_v2c'
+        otro.save()
+        self.assertEqual(PerfilAcceso.objects.get(pk=otro.pk).macro_nagios, 213)
+
+    def test_sin_macros_sin_estrenar_recibe_una_libre(self):
+        from descubrimiento.models import PerfilAcceso
+        # la 201, la 204 y la 207 son de los tres perfiles SNMP del ejemplo: estos llegan hasta la 252 (18 perfiles)
+        resto = [PerfilAcceso.objects.create(nombre=f'Perfil de ejemplo {i}', tipo='snmp_v2c') for i in range(15)]
+        self.assertEqual(resto[-1].macro_nagios, 252)
+        resto[0].delete()       # deja libre la 210
+        self.assertEqual(PerfilAcceso.objects.create(nombre='Perfil de ejemplo nuevo', tipo='snmp_v2c').macro_nagios,
+                         210)
+        self.assertIsNone(PerfilAcceso.objects.create(nombre='Perfil de ejemplo que sobra',
+                                                      tipo='snmp_v2c').macro_nagios)
+
+    def test_un_perfil_que_se_guardo_sin_sus_macros(self):
+        """El que se guardó sin ella (con los contenedores sin actualizar, mientras se migraba la base) no se exporta:
+        dice cómo arreglarlo."""
+        from descubrimiento.models import PerfilAcceso
+        PerfilAcceso.objects.filter(pk=self.d['v3'].pk).update(macro_nagios=None)
+        x = inventario.lee()
+        self.assertIn('Perfil de ejemplo v3: sin sus macros de Nagios: vuelve a guardar el perfil para que las reciba',
+                      x.fuera['perfiles'])
+        self.assertNotIn('inv-sw-cpd-2', {s.equipo for s in x.servicios if s.tipo == 'snmp'})
+
+    def test_la_migracion_da_a_los_perfiles_las_macros_de_siempre(self):
+        """La migración que añade PerfilAcceso.macro_nagios da a los perfiles SNMP que ya hay el número que les daba
+        la exportación (por el orden en que se crearon), con las mismas constantes."""
+        import importlib
+        from descubrimiento.models import PerfilAcceso
+        migracion = importlib.import_module('descubrimiento.migrations.0005_perfil_macro_nagios')
+        PerfilAcceso.objects.update(macro_nagios=None)
+        migracion.da_las_macros(apps, None)
+        self.assertEqual(dict(PerfilAcceso.objects.values_list('nombre', 'macro_nagios')), {
+            'Perfil de ejemplo de API': None, 'Perfil de ejemplo v2c': 201, 'Perfil de ejemplo v3': 204,
+            'Perfil de ejemplo 3DES': 207})
+        self.assertEqual((migracion.PRIMERA, migracion.POR_PERFIL, migracion.MAXIMO),
+                         (tablas.PRIMERA_MACRO, tablas.MACROS_POR_PERFIL, tablas.MAX_PERFILES))
+
     def test_la_lectura_que_falla_se_revisa(self):
         self.assertEqual(self.x.revisa['snmp_falla'], ['sw-cpd-3'])
         self.assertNotIn('Sin respuesta de prueba', str(self.x))
