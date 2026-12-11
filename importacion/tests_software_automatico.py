@@ -5,7 +5,8 @@ Pruebas del software que apunta la lectura SNMP en el Excel:
 - importa_global (y al sobrescribir) los lee, y lo que no vale se guarda como en la web, con su aviso;
 - la columna «Software» de la hoja «Máquinas» sale sin lo que dio de alta la lectura (está entero en la hoja
   «Software instalado»);
-- un nombre leído que parece una fórmula sale como texto en el Excel y con su apóstrofo delante en el CSV.
+- un nombre leído que parece una fórmula sale como texto en el Excel y con su apóstrofo delante en el CSV;
+- exporta_global renombra lo que dio de alta la lectura sin la nota «Se llamaba…»: así se sigue quitando solo.
 Todo con datos inventados.
 """
 import csv
@@ -13,16 +14,20 @@ import io
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
+from django.db import transaction
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
 
 from aplicaciones.models import OrigenSoftware, Software, SoftwareInstalado
+from escaner.snmp.software import huerfanos
 from maquinas.models import Maquina
 from nucleo.ficha import url_de
 from nucleo.pruebas import PruebaWeb
 
 from . import exportar, proceso
+from .management.commands.exporta_global import _apana
 from .tests import excel_con
 from .tests_cambios import Cambios
 
@@ -172,3 +177,22 @@ class SinFormulas(PruebaWeb):
                 self.assertIn("'=1+1", celdas)
                 self.assertIn("'-1", celdas)
                 self.assertFalse([c for c in celdas if c.startswith(exportar.PELIGROSOS)])
+
+
+class AlMigrar(TestCase):
+    def test_renombrado_sin_nota(self):
+        """exporta_global renombra lo que la importación no distinguiría (« (2)», con la nota «Se llamaba…»); lo que
+        dio de alta la lectura, sin la nota: con comentarios ya no se quitaría solo del catálogo (huerfanos())."""
+        Software.objects.create(nombre='Programa de ejemplo', version='1.0', automatico=True)
+        leido = Software.objects.create(nombre='Programa de éjemplo', version='1.0', automatico=True)
+        Software.objects.create(nombre='Herramienta de ejemplo', version='2')
+        escrito = Software.objects.create(nombre='Herramienta de éjemplo', version='2')
+        with transaction.atomic():
+            _apana(lambda linea: None)
+            leido.refresh_from_db()
+            escrito.refresh_from_db()
+            self.assertEqual((leido.nombre, leido.comentarios), ('Programa de éjemplo (2)', ''))
+            self.assertIn(leido, huerfanos())
+            self.assertEqual((escrito.nombre, escrito.comentarios),
+                             ('Herramienta de éjemplo (2)', 'Se llamaba «Herramienta de éjemplo» (migración).'))
+            transaction.set_rollback(True)
