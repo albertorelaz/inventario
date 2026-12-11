@@ -16,8 +16,10 @@ aplicación) acaba con error. Una lectura que guarda cada vez: antes de empezar 
 (pg_try_advisory_lock) y, si otra ya lo tiene (la periódica, o una a mano), lo dice y sale sin error (código 0), sin
 leer nada. Con --simular no guarda nada: no lo toma. Simulando, de cada equipo dice lo que cambiaría en su máquina
 (sistema operativo, modelo, nº de serie y memoria, con lo de antes y lo de después) y lo que se daría de alta en los
-catálogos; y, sin --equipo, la puerta de enlace y la VLAN que cambiarían en cada segmento y qué equipos cuentan para
-ellas (los que enrutan: red/snmp.py): para verlo antes de la primera ronda.
+catálogos (en los servidores, también el software que se apuntaría, se daría de alta en el catálogo o se quitaría);
+sin --equipo, la puerta de enlace y la VLAN que cambiarían en cada segmento y qué equipos cuentan para ellas (los que
+enrutan: red/snmp.py) y, al final, lo que se daría de alta o se quitaría en el catálogo de software: para verlo antes
+de la primera ronda.
 
 Cada equipo va en una sola línea: un salto de línea u otro carácter de control en lo que dice el equipo (en un aviso,
 en el texto de un error) sale escrito como en Python («\\n», «\\x1b»: ronda.Equipo.texto), y no parte la línea ni
@@ -43,8 +45,8 @@ class Command(BaseCommand):
         parser.add_argument('--equipo', metavar='NOMBRE',
                             help='Solo esa máquina (por su nombre). No borra el estado de las demás.')
         parser.add_argument('--simular', action='store_true',
-                            help='Lee y no guarda nada: dice lo que cambiaría en cada máquina y lo que se daría de '
-                                 'alta en los catálogos.')
+                            help='Lee y no guarda nada: dice lo que cambiaría en cada máquina (también su software) '
+                                 'y lo que se daría de alta o se quitaría en los catálogos.')
 
     def handle(self, equipo=None, simular=False, **opciones):
         if simular:
@@ -72,7 +74,11 @@ class Command(BaseCommand):
                                    'no esté retirada.')
         elif not ronda.que_leer().exists():
             self.stdout.write('Ninguna máquina tiene un perfil de acceso de SNMP ni de API: no hay nada que leer.')
-            ronda.Ronda(simular=simular).ejecuta()      # sin equipos: solo borra el estado de los que ya no se leen
+            # sin equipos: solo borra el estado de los que ya no se leen y quita del catálogo lo que se ha quedado sin
+            # máquina
+            la_ronda = ronda.Ronda(simular=simular)
+            la_ronda.ejecuta()
+            self.catalogo(la_ronda)
             return
         la_ronda = ronda.Ronda(simular=simular)
         equipos = la_ronda.ejecuta(maquinas=maquinas)
@@ -87,6 +93,7 @@ class Command(BaseCommand):
                 self.stdout.write(linea)
         elif simular:
             self.stdout.write(SIN_PUERTAS)
+        self.catalogo(la_ronda)
         if la_ronda.vivas is not None and la_ronda.vivas.texto():
             self.stdout.write(la_ronda.vivas.texto())
             for linea in la_ronda.vivas.lineas():
@@ -101,3 +108,8 @@ class Command(BaseCommand):
         cierre += f', {" y ".join(partes)}' if partes else ', sin errores'
         cierre += ' (simulado: no se ha guardado nada).' if simular else '.'
         self.stdout.write(cierre)
+
+    def catalogo(self, la_ronda):
+        """Lo dado de alta y lo quitado en el catálogo de software (simulando, lo que se haría), si hay algo."""
+        if la_ronda.catalogo is not None and la_ronda.catalogo.texto():
+            self.stdout.write(ronda.una_linea(la_ronda.catalogo.texto()))
