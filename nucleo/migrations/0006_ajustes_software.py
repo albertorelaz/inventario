@@ -33,7 +33,7 @@ class Migration(migrations.Migration):
             name="dias_software_sin_ver",
             field=models.PositiveIntegerField(
                 default=7,
-                help_text="Lo que la lectura SNMP apuntó sola en un servidor y ya no ve se quita de él pasados estos días, en una lectura que lee entera su tabla de software. Lo apuntado a mano o importado no se quita nunca.",
+                help_text="Lo que la lectura SNMP apuntó sola en un servidor y ya no ve se quita de él pasados estos días, en una lectura que lee entera su tabla de software. Lo apuntado a mano o importado no se quita nunca, ni lo que tiene comentarios, campos personalizados o notas.",
                 validators=[
                     django.core.validators.MinValueValidator(1),
                     django.core.validators.MaxValueValidator(3650),
@@ -56,7 +56,7 @@ class Migration(migrations.Migration):
             name="dias_software_sin_ver",
             field=models.PositiveIntegerField(
                 default=7,
-                help_text="Lo que la lectura SNMP apuntó sola en un servidor y ya no ve se quita de él pasados estos días, en una lectura que lee entera su tabla de software. Lo apuntado a mano o importado no se quita nunca.",
+                help_text="Lo que la lectura SNMP apuntó sola en un servidor y ya no ve se quita de él pasados estos días, en una lectura que lee entera su tabla de software. Lo apuntado a mano o importado no se quita nunca, ni lo que tiene comentarios, campos personalizados o notas.",
                 validators=[
                     django.core.validators.MinValueValidator(1),
                     django.core.validators.MaxValueValidator(3650),

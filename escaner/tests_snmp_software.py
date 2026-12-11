@@ -93,6 +93,20 @@ class SnmpSoftware(TestCase):
                       f'{visto}).', texto)
         self.assertIn('Se quitarían del catálogo 1 que ya no estarían en ninguna máquina.', texto)
 
+    def test_lo_que_pasa_a_otro_y_lo_que_se_queda(self):
+        leido = Software.objects.create(nombre='Apache Tomcat', version='9.0.85', automatico=True)
+        SoftwareInstalado.objects.create(maquina=self.srv, software=leido, origen=OrigenSoftware.AUTOMATICO,
+                                         ultima_vez=timezone.now())
+        SoftwareInstalado.objects.filter(pk=self.instalado_viejo.pk).update(comentarios='Lo usa la web de ejemplo')
+        texto, _ = self.lanza('--software', '--maquina', 'srv-ejemplo')
+        for linea in ('En «srv-ejemplo»: se apuntarían 1 y se pondrían al día 1.',
+                      'Pasarían a uno del catálogo escrito a mano en «srv-ejemplo» (1):',
+                      '  Apache Tomcat 9.0.85: a «Apache Tomcat 9.0».',
+                      'No se quitarían de «srv-ejemplo» (1): tienen comentarios, campos personalizados o notas de una '
+                      'persona.', '  libssl1.1 1.1.1w-0+deb11u1.'):
+            self.assertIn(f'{linea}\n', texto)
+        self.assertNotIn('Se quitarían de «srv-ejemplo»', texto)
+
     def test_por_su_ip_principal(self):
         self.con_ip(self.srv)
         texto, _ = self.lanza('--software')

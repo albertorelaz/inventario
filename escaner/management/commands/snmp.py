@@ -170,16 +170,23 @@ class Command(BaseCommand):
         """Lo que se apuntaría y lo que se quitaría en la máquina del inventario."""
         from django.utils import timezone
 
-        from escaner.snmp.software import TOPE_SOFTWARE
+        from escaner.snmp.software import QUEDAN, TOPE_SOFTWARE, motivo_sin_hueco
         escribe, m = self.stdout.write, plan.maquina.nombre
         otros = f'; {len(plan.de_otro_origen)} ya están apuntados a mano o importados' if plan.de_otro_origen else ''
         escribe('')
         escribe(una_linea(f'En «{m}»: se apuntarían {plan.nuevos} y se pondrían al día {len(plan.al_dia)}{otros}.'))
+        if plan.sin_hueco:
+            escribe(una_linea(f'No se apuntarían {plan.sin_hueco} en «{m}»: {motivo_sin_hueco()}.'))
         if not plan.buena:
             por = (f'da más de {TOPE_SOFTWARE} programas' if plan.cortada
                    else 'la lectura no trae ningún programa que se entienda')
             escribe(una_linea(f'No se quitaría nada de «{m}»: {por}.'))
             return
+        if plan.pasan:
+            escribe(self.style.MIGRATE_HEADING(una_linea(
+                f'Pasarían a uno del catálogo escrito a mano en «{m}» ({len(plan.pasan)}):')))
+            for f, software in plan.pasan:
+                escribe(una_linea(f'  {f"{f.nombre} {f.version}".strip()}: a «{software}».'))
         filas = ([(f, 'no se ve desde hace más de {} (visto por última vez el {})'.format(
                      plan.texto_dias, timezone.localtime(f.ultima_vez or f.creado).strftime('%d/%m/%Y')))
                   for f in plan.viejos]
@@ -189,6 +196,11 @@ class Command(BaseCommand):
             escribe(self.style.MIGRATE_HEADING(una_linea(f'Se quitarían de «{m}» ({len(filas)}):')))
             for f, por in filas:
                 escribe(una_linea(f'  {f"{f.nombre} {f.version}".strip()}: {por}.'))
+        if plan.se_quedan:
+            escribe(self.style.MIGRATE_HEADING(una_linea(
+                f'No se quitarían de «{m}» ({len(plan.se_quedan)}): {QUEDAN}.')))
+            for f in plan.se_quedan:
+                escribe(una_linea(f'  {f"{f.nombre} {f.version}".strip()}.'))
 
 
 def busca_maquina(host, nombre=None):

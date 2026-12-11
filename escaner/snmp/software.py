@@ -14,9 +14,14 @@ planifica() dice lo que se haría (dos consultas, sin escribir: lo usan lee_snmp
 - lo que no estaba en la máquina, con origen Automático, desde hoy y su «Última vez visto»;
 - lo automático que ya estaba, solo su «Última vez visto», en bloque y fuera del historial;
 - lo apuntado a mano o importado no se toca;
+- lo automático que ahora casa con otro del catálogo escrito a mano pasa a ese, en la misma fila (sigue con su
+  «Desde», sus comentarios y sus notas), si la máquina aún no lo tiene;
 - con la tabla leída entera (Plan.buena), se quita lo automático que no se ve desde hace más de los días de Ajustes,
-  lo que está en «Programas que no se apuntan» y lo que ahora casa con uno escrito a mano. Una máquina que no
-  responde no llega aquí: no se quita nada.
+  lo que está en «Programas que no se apuntan» y lo que ahora casa con uno escrito a mano que la máquina ya tiene.
+  Una máquina que no responde no llega aquí: no se quita nada. Lo que tiene algo de una persona (comentarios, campos
+  personalizados o notas) tampoco se quita: se queda hasta que alguien lo quite;
+- en una máquina con TOPE_AUTOMATICOS programas apuntados por la lectura, no se apunta nada más hasta que se quiten
+  los que ya no se ven (un agente que da cada vez programas distintos no llena el catálogo).
 Al acabar cada ronda, quita_huerfanos() quita del catálogo lo que dio de alta la lectura y ya no está en ninguna
 máquina ni tiene nada de una persona (licencia, fabricante, fin de soporte, comentarios, campos, etiquetas, notas ni
 despliegues).
@@ -26,12 +31,15 @@ import unicodedata
 from collections import namedtuple
 from dataclasses import dataclass, field
 from datetime import timedelta
+from functools import reduce
+from operator import or_
 
 from django.utils import timezone
 
 LARGO_LEIDO = 255           # lo que se mira de cada texto leído
 LARGO_NOMBRE, LARGO_VERSION = 100, 50     # los de Software.nombre y Software.version
 TOPE_SOFTWARE = 5000        # programas por lectura; con más, no se quita nada
+TOPE_AUTOMATICOS = 2 * TOPE_SOFTWARE      # apuntados por la lectura en una máquina; con tantos, no se apunta nada más
 DIAS_SIN_VER = 7            # el de Ajustes.dias_software_sin_ver, para Reglas() sin Ajustes
 MAX_LINEAS, LARGO_LINEA = 200, 100        # «Programas que no se apuntan»
 LOTE = 1000                 # filas por INSERT
@@ -211,11 +219,17 @@ def preparado(catalogo=None):
     return salida
 
 
+def _casa(nombre, version, leido):
+    """¿Casan las palabras del nombre y de la versión de un software del catálogo con las de un texto leído? Las del
+    nombre empiezan el texto y las de la versión, si tiene, vienen después, seguidas."""
+    return leido[:len(nombre)] == nombre and (not version or _sigue(version, leido, len(nombre)))
+
+
 def _uno(leido, catalogo):
     """El Software del catálogo (ya preparado) que casa con las palabras de un texto leído (palabras()), o None."""
     mejores, mejor = [], None
     for nombre, version, software in catalogo:
-        if leido[:len(nombre)] != nombre or (version and not _sigue(version, leido, len(nombre))):
+        if not _casa(nombre, version, leido):
             continue
         largo = (len(nombre), len(version))
         if mejor is None or largo > mejor:
@@ -301,8 +315,67 @@ class Programa:
         return f'{self.nombre} {self.version}'.strip()
 
 
-# una fila del software instalado de la máquina, con el nombre y la versión de su Software
-Fila = namedtuple('Fila', 'pk software_id origen ultima_vez creado nombre version')
+# una fila del software instalado de la máquina, con el nombre y la versión de su Software, si lo dio de alta la lectura
+# y si la fila tiene algo de una persona (_de_una_persona())
+Fila = namedtuple('Fila', 'pk software_id origen ultima_vez creado nombre version automatico de_una_persona')
+
+
+def _de_una_persona():
+    """Las filas de SoftwareInstalado con algo de una persona: comentarios, campos personalizados o notas (como en
+    huerfanos()). Lo automático que lo tiene no se quita solo. Un Q, para filtrar o para anotar."""
+    from django.db.models import Exists, OuterRef, Q
+
+    from aplicaciones.models import SoftwareInstalado
+    from nucleo.models import Nota
+    notas = SoftwareInstalado._meta.get_field('notas_objeto')      # la GenericRelation de nucleo.models.Base
+    tipo = notas.content_type_field_name
+    return ~Q(comentarios='') | ~Q(campos_extra={}) | Q(Exists(Nota.objects.filter(**{
+        f'{tipo}__app_label': SoftwareInstalado._meta.app_label, f'{tipo}__model': SoftwareInstalado._meta.model_name,
+        notas.object_id_field_name: OuterRef('pk')})))
+
+
+def _en_el_catalogo(nombres):
+    """{(nombre, versión) sin mayúsculas: (pk, nombre, versión, automatico)} de los Software con esos nombres, sin mirar
+    mayúsculas, en una consulta: por el índice de la restricción software_unico (Lower(nombre), Lower(version)) y, los
+    que Python y PostgreSQL pueden pasar distinto a minúsculas («İ», la sigma final...), también tal cual."""
+    from django.db.models import Q
+    from django.db.models.functions import Lower
+
+    from aplicaciones.models import Software
+    filtro = Q(n__in=sorted({n.lower() for n in nombres}))
+    dudosos = sorted({n for n in nombres if any(not c.isascii() and c.lower() != c for c in n)})
+    if dudosos:
+        filtro |= Q(nombre__in=dudosos)
+    salida = {}
+    for pk, nombre, version, automatico in (Software.objects.annotate(n=Lower('nombre')).filter(filtro)
+                                            .values_list('pk', 'nombre', 'version', 'automatico')):
+        salida.setdefault((nombre.lower(), version.lower()), (pk, nombre, version, automatico))
+    return salida
+
+
+def _otro_escrito_a_mano(plan):
+    """Una función que dice, de una fila automática que no se ve, el Software escrito a mano con el que ahora casa lo
+    que se lee (y antes casaba con el suyo), o None. Si el suyo lo dio de alta la lectura, el que ha capturado el
+    programa con su nombre y su versión; si está escrito a mano, el que gana ahora en un texto leído con el que casa
+    también el suyo («PostgreSQL» 17, escrito después que «PostgreSQL» sin versión)."""
+    por_palabra = None
+
+    def otro(f):
+        nonlocal por_palabra
+        if f.automatico:
+            capturado = plan.capturados.get((f.nombre.lower(), f.version.lower()))
+            return capturado[1] if capturado else None
+        if por_palabra is None:
+            por_palabra = {}
+            for p, software in plan.capturados.values():
+                leido = palabras(p.texto)
+                por_palabra.setdefault(leido[0], []).append((leido, software))
+        nombre, version = palabras(f.nombre), palabras(f.version)
+        if not nombre:
+            return None
+        return next((software for leido, software in por_palabra.get(nombre[0], ())
+                     if software.pk != f.software_id and _casa(nombre, version, leido)), None)
+    return otro
 
 
 def _dias(dias):
@@ -342,6 +415,9 @@ class Plan:
     viejos: list = field(default_factory=list)          # [Fila] automáticos sin ver desde hace más de dias
     en_la_lista: list = field(default_factory=list)     # [Fila] automáticos de «Programas que no se apuntan»
     reemplazados: list = field(default_factory=list)    # [Fila] automáticos que ahora casan con uno escrito a mano
+    pasan: list = field(default_factory=list)           # [(Fila, Software)] lo mismo, a uno que la máquina no tiene
+    se_quedan: list = field(default_factory=list)       # [Fila] que se quitarían, con algo de una persona
+    sin_hueco: int = 0              # los que no se apuntan: la máquina llegaría a TOPE_AUTOMATICOS automáticos
 
     @property
     def buena(self):
@@ -377,13 +453,29 @@ class Plan:
         texto += '.'
         if self.saltados:
             texto += f' {len(self.saltados)} no se apuntarían (en «Programas que no se apuntan» de Ajustes).'
+        if self.pasan:
+            texto += f' Pasarían a uno del catálogo escrito a mano: {len(self.pasan)}.'
         partes = self.partes_a_quitar()
         if partes:
             texto += f' Se quitarían de la máquina {len(self.a_quitar())}: {_y(partes)}.'
+        if self.se_quedan:
+            texto += f' {len(self.se_quedan)} no se quitarían: {QUEDAN}.'
         if self.cortada:
             texto += (f' La máquina da {self.cortada} programas: se apuntarían los {TOPE_SOFTWARE} primeros y no se '
                       'quitaría ninguno.')
+        if self.sin_hueco:
+            texto += f' {self.sin_hueco} sin apuntar: {motivo_sin_hueco()}.'
         return texto
+
+
+# por qué no se quita lo que se quitaría
+QUEDAN = 'tienen comentarios, campos personalizados o notas de una persona'
+
+
+def motivo_sin_hueco():
+    """Por qué no se apunta lo que no cabe en la máquina (TOPE_AUTOMATICOS)."""
+    return (f'como mucho {TOPE_AUTOMATICOS} programas apuntados por la lectura en una máquina (se apuntan cuando se '
+            'quiten los que ya no se ven)')
 
 
 def _partes_quitadas(viejos, en_la_lista, reemplazados, dias):
@@ -396,13 +488,14 @@ def _partes_quitadas(viejos, en_la_lista, reemplazados, dias):
 def planifica(maquina, leidos, ahora=None, reglas=None):
     """
     El Plan del software leído de una máquina (lectura.SoftwareLeido o textos): qué se apunta, qué se da de alta en el
-    catálogo y qué se quita de la máquina (ver arriba). No escribe nada: como mucho dos consultas, la del catálogo por
-    el nombre de lo que no casa con uno escrito a mano (por la restricción software_unico) y la del software de la
-    máquina. maquina None (manage.py snmp sin máquina): sin la segunda. reglas: Reglas (sin ellas, las de ahora).
+    catálogo, qué pasa a otro del catálogo y qué se quita de la máquina (ver arriba). No escribe nada: como mucho dos
+    consultas, la del catálogo por el nombre de lo que no casa con uno escrito a mano (_en_el_catalogo()) y la del
+    software de la máquina. maquina None (manage.py snmp sin máquina): sin la segunda. reglas: Reglas (sin ellas, las
+    de ahora).
     """
-    from django.db.models.functions import Lower
+    from django.db.models import BooleanField, ExpressionWrapper
 
-    from aplicaciones.models import OrigenSoftware, Software, SoftwareInstalado
+    from aplicaciones.models import OrigenSoftware, SoftwareInstalado
     ahora = ahora or timezone.now()
     reglas = reglas or Reglas.actuales()
     plan = Plan(maquina, ahora, reglas.dias)
@@ -435,39 +528,57 @@ def planifica(maquina, leidos, ahora=None, reglas=None):
             plan.capturados[p.clave] = (p, software)
         plan.programas.append(p)
     if resto:
-        # por el índice de la restricción software_unico (Lower(nombre), Lower(version))
-        en_el_catalogo = {}
-        for pk, nombre, version in (Software.objects.annotate(n=Lower('nombre'))
-                                    .filter(n__in=sorted({p.nombre.lower() for p in resto}))
-                                    .values_list('pk', 'nombre', 'version')):
-            en_el_catalogo.setdefault((nombre.lower(), version.lower()), (pk, nombre, version))
+        en_el_catalogo = _en_el_catalogo([p.nombre for p in resto])
         for p in resto:
             if p.clave in en_el_catalogo:
-                plan.exactos[p.clave] = (p, *en_el_catalogo[p.clave])
+                plan.exactos[p.clave] = (p, *en_el_catalogo[p.clave][:3])
             else:
                 plan.altas.append(p)
     vistos = {s.pk for _, s in plan.capturados.values()} | {e[1] for e in plan.exactos.values()}
-    if maquina is None or not (vistos or plan.buena):
+    if maquina is None or not (vistos or plan.altas or plan.buena):
         return plan
+    filas = [Fila._make(f) for f in (
+        SoftwareInstalado.objects.filter(maquina=maquina)
+        .annotate(de_una_persona=ExpressionWrapper(_de_una_persona(), output_field=BooleanField()))
+        .order_by('software__nombre', 'software__version', 'pk')
+        .values_list('pk', 'software_id', 'origen', 'ultima_vez', 'creado', 'software__nombre', 'software__version',
+                     'software__automatico', 'de_una_persona'))]
+    instalados = {f.software_id for f in filas}
+    automaticos = sum(f.origen == OrigenSoftware.AUTOMATICO for f in filas)
     limite = ahora - timedelta(days=plan.dias)
-    instalados = set()
-    filas = (SoftwareInstalado.objects.filter(maquina=maquina)
-             .order_by('software__nombre', 'software__version', 'pk')
-             .values_list('pk', 'software_id', 'origen', 'ultima_vez', 'creado', 'software__nombre',
-                          'software__version'))
-    for f in map(Fila._make, filas):
-        instalados.add(f.software_id)
+    otro_escrito_a_mano = _otro_escrito_a_mano(plan)
+    # los que tienen algo de una persona, antes: si dos pasarían al mismo, pasa el que lo tiene (y el otro se quita)
+    for f in sorted(filas, key=lambda f: not f.de_una_persona):
         automatico = f.origen == OrigenSoftware.AUTOMATICO
         if f.software_id in vistos:
             (plan.al_dia if automatico else plan.de_otro_origen).append(f.pk)
-        elif automatico and plan.buena:
-            if reglas.no_se_apuntan.salta(f.nombre):
-                plan.en_la_lista.append(f)
-            elif (f.nombre.lower(), f.version.lower()) in plan.capturados:
-                plan.reemplazados.append(f)
+            continue
+        if not (automatico and plan.buena):
+            continue
+        if reglas.no_se_apuntan.salta(f.nombre):
+            lista = plan.en_la_lista
+        else:
+            otro = otro_escrito_a_mano(f)
+            if otro is not None and otro.pk not in instalados:
+                # pasa a ese en la misma fila (con su «Desde», sus comentarios y sus notas): no se apunta aparte
+                instalados.add(otro.pk)
+                plan.pasan.append((f, otro))
+                continue
+            if otro is not None:
+                lista = plan.reemplazados       # la máquina ya lo tiene
             elif (f.ultima_vez or f.creado) < limite:
-                plan.viejos.append(f)
+                lista = plan.viejos
+            else:
+                continue
+        (plan.se_quedan if f.de_una_persona else lista).append(f)
     plan.instalar = sorted(vistos - instalados)
+    # un agente que da cada vez programas distintos no llena la máquina ni el catálogo: lo que no cabe no se apunta,
+    # primero lo que se daría de alta en el catálogo
+    hueco = max(0, TOPE_AUTOMATICOS - automaticos + len(plan.a_quitar()))
+    if plan.nuevos > hueco:
+        plan.sin_hueco = plan.nuevos - hueco
+        caben = min(len(plan.instalar), hueco)
+        plan.instalar, plan.altas = plan.instalar[:caben], plan.altas[:hueco - caben]
     return plan
 
 
@@ -480,6 +591,7 @@ class Apuntado:
     nuevos: int = 0                 # apuntados ahora, con origen Automático (también si a la vez se apuntó a mano)
     al_dia: int = 0                 # automáticos que ya estaban: su «Última vez visto»
     de_otro_origen: int = 0         # ya estaban a mano o importados: no se tocan
+    pasados: int = 0                # automáticos que han pasado a otro del catálogo escrito a mano, en la misma fila
     quitados: dict = field(default_factory=lambda: {'viejos': 0, 'en_la_lista': 0, 'reemplazados': 0})
     sin_apuntar: list = field(default_factory=list)     # [Programa] que chocan en el catálogo y no se apuntan
 
@@ -490,7 +602,7 @@ class Apuntado:
     @property
     def apuntados(self):
         """Los programas del catálogo apuntados en la máquina con esta lectura (LecturaSNMP.software)."""
-        return self.nuevos + self.al_dia + self.de_otro_origen
+        return self.nuevos + self.al_dia + self.de_otro_origen + self.pasados
 
     @property
     def buena(self):
@@ -508,13 +620,19 @@ class Apuntado:
         texto += '.'
         if self.plan.saltados:
             texto += f' {len(self.plan.saltados)} no se apuntan (en «Programas que no se apuntan» de Ajustes).'
+        if self.pasados:
+            texto += f' Pasados a uno del catálogo escrito a mano: {self.pasados}.'
         partes = _partes_quitadas(self.quitados['viejos'], self.quitados['en_la_lista'], self.quitados['reemplazados'],
                                   self.plan.dias)
         if partes:
             texto += f' Quitados de la máquina: {_y(partes)}.'
+        if self.plan.se_quedan:
+            texto += f' {len(self.plan.se_quedan)} no se quitan: {QUEDAN}.'
         if self.plan.cortada:
             texto += (f' La máquina da {self.plan.cortada} programas: se apuntan los {TOPE_SOFTWARE} primeros y no se '
                       'quita ninguno.')
+        if self.plan.sin_hueco:
+            texto += f' {self.plan.sin_hueco} sin apuntar: {motivo_sin_hueco()}.'
         if self.sin_apuntar:
             texto += (f' {len(self.sin_apuntar)} sin apuntar: chocan en el catálogo con otro que solo cambia en '
                       f'mayúsculas ({_lista(self.sin_apuntar, 3)}).')
@@ -525,9 +643,8 @@ def aplica_plan(plan):
     """Lo que dice el Plan de una máquina, en una transacción: cada paso firmado «SNMP» con su motivo, en su propio
     pghistory.context (lo que pone el contexto dura hasta el final de la transacción). Devuelve un Apuntado."""
     import pghistory
-    from django.db import transaction
-    from django.db.models import Q
-    from django.db.models.functions import Lower
+    from django.db import IntegrityError, transaction
+    from django.db.models import BigIntegerField, Case, F, Q, Value, When
 
     from aplicaciones.models import OrigenSoftware, Software, SoftwareInstalado
     from conexiones.snmp import AUTOR
@@ -541,23 +658,35 @@ def aplica_plan(plan):
                 # si a la vez una persona o una importación crea el mismo, se queda el suyo (y se usa ese)
                 Software.objects.bulk_create([Software(nombre=p.nombre, version=p.version, automatico=True)
                                               for p in plan.altas], ignore_conflicts=True, batch_size=LOTE)
-            creados = {}
-            for pk, nombre, version, automatico in (Software.objects.annotate(n=Lower('nombre'))
-                                                    .filter(n__in=sorted({p.nombre.lower() for p in plan.altas}))
-                                                    .values_list('pk', 'nombre', 'version', 'automatico')):
-                creados.setdefault((nombre.lower(), version.lower()), (pk, automatico))
+            creados = _en_el_catalogo([p.nombre for p in plan.altas])
             for p in plan.altas:
                 if p.clave not in creados:
-                    # Python y PostgreSQL no pasan igual a minúsculas algún carácter: choca con otro del catálogo
+                    # choca con otro del catálogo que solo cambia en mayúsculas y PostgreSQL pasa igual a minúsculas
                     r.sin_apuntar.append(p)
                     continue
-                pk, automatico = creados[p.clave]
+                pk, _, _, automatico = creados[p.clave]
                 instalar.append(pk)
                 r.altas += automatico
         if plan.al_dia:
             # como el «Visto por última vez» de los puertos: no cuenta como cambio (@seguir('ultima_vez'))
             r.al_dia = SoftwareInstalado.objects.filter(pk__in=plan.al_dia).update(ultima_vez=ahora)
         r.de_otro_origen = len(plan.de_otro_origen)
+        if plan.pasan:
+            with pghistory.context(usuario=AUTOR,
+                                   motivo=f'Leído por SNMP en «{m}»: ahora casa con uno del catálogo escrito a mano'):
+                try:
+                    with transaction.atomic():
+                        # por su pk y, otra vez, con el mismo software, automático y de esta máquina; si a la vez
+                        # alguien le ha apuntado el otro a la máquina, no pasa ninguno (en la ronda siguiente, se
+                        # quitan)
+                        r.pasados = SoftwareInstalado.objects.filter(
+                            reduce(or_, (Q(pk=f.pk, software_id=f.software_id) for f, _ in plan.pasan)),
+                            maquina=m, origen=OrigenSoftware.AUTOMATICO).update(
+                            software_id=Case(*(When(pk=f.pk, then=Value(s.pk)) for f, s in plan.pasan),
+                                             default=F('software_id'), output_field=BigIntegerField()),
+                            ultima_vez=ahora, modificado=ahora)
+                except IntegrityError:
+                    r.pasados = 0
         nuevos = sorted(set(instalar))
         if nuevos:
             with pghistory.context(usuario=AUTOR, motivo=f'Leído por SNMP en «{m}»'):
@@ -580,10 +709,11 @@ def aplica_plan(plan):
                 if not filas:
                     continue
                 with pghistory.context(usuario=AUTOR, motivo=motivo):
-                    # por su pk y, otra vez, automático y de esta máquina: lo que una persona ha cambiado a la vez no
-                    # se quita
+                    # por su pk y, otra vez, automático, de esta máquina y sin nada de una persona: lo que una persona
+                    # ha cambiado a la vez no se quita
                     _, por_tabla = SoftwareInstalado.objects.filter(
-                        extra, pk__in=[f.pk for f in filas], maquina=m, origen=OrigenSoftware.AUTOMATICO).delete()
+                        extra, pk__in=[f.pk for f in filas], maquina=m, origen=OrigenSoftware.AUTOMATICO).exclude(
+                        _de_una_persona()).delete()
                 r.quitados[clave] = por_tabla.get('aplicaciones.SoftwareInstalado', 0)
     return r
 
@@ -674,7 +804,8 @@ def huerfanos_previstos(planes):
     """Simulando (los Plan de la ronda): cuántos se darían de alta en el catálogo (sin repetir) y cuántos se quitarían
     de él al acabar, con lo que se quitaría y se apuntaría en cada máquina. Una consulta."""
     planes = list(planes)
-    sin = [f.pk for p in planes if p.buena for f in p.a_quitar()]
+    # lo que pasa a otro tampoco cuenta para el suyo (el otro está escrito a mano: nunca es huérfano)
+    sin = [f.pk for p in planes if p.buena for f in p.a_quitar()] + [f.pk for p in planes for f, _ in p.pasan]
     con = [pk for p in planes for pk in p.instalar]
     altas = len({programa.clave for p in planes for programa in p.altas})
     try:

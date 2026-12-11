@@ -2,8 +2,9 @@
 Pruebas del software instalado que da el SNMP (snmp/software.py y su paso en aplica.aplica_lectura): cómo se parte
 cada texto leído en nombre y versión, «Programas que no se apuntan», qué casa con el catálogo escrito a mano, que lo
 demás se da de alta en el catálogo y se apunta como Automático sin duplicar, que lo apuntado a mano o importado no se
-toca, que lo automático que deja de verse se quita (solo con la tabla leída entera), los que se quedan sin máquina en
-el catálogo y lo que se haría sin guardar nada. Sin red: las Lecturas se hacen a mano. Las máquinas son inventadas y
+toca, que lo automático que deja de verse se quita (solo con la tabla leída entera y sin nada de una persona) o pasa al
+del catálogo escrito a mano que ahora casa, el tope de una máquina, los que se quedan sin máquina en el catálogo y lo
+que se haría sin guardar nada. Sin red: las Lecturas se hacen a mano. Las máquinas son inventadas y
 los programas, paquetes públicos o inventados.
 """
 from datetime import date, timedelta
@@ -445,6 +446,39 @@ class AltaEnElCatalogo(ConServidor):
         self.assertIn('La máquina da 5001 programas: se apuntan los 5000 primeros y no se quita ninguno.',
                       resumen.texto())
 
+    def test_como_mucho_los_automaticos_de_una_maquina(self):
+        # un agente que da cada vez programas distintos no llena la máquina ni el catálogo: lo que no cabe no se
+        # apunta, primero lo que se daría de alta en el catálogo
+        Software.objects.create(nombre='paquete-del-catalogo', version='1.0', automatico=True)
+        aplica_lectura(self.srv, leida('paquete-visto 1.0'), self.ahora)
+        textos = ['paquete-visto 1.0', 'paquete-del-catalogo 1.0'] + [f'paquete-nuevo-{i} 1.0' for i in range(4)]
+        with mock.patch.object(software, 'TOPE_AUTOMATICOS', 4):
+            resumen = aplica_lectura(self.srv, leida(*textos), self.ahora + timedelta(hours=1))
+            self.assertIn(' 2 sin apuntar: como mucho 4 programas apuntados por la lectura en una máquina (se apuntan '
+                          'cuando se quiten los que ya no se ven).', resumen.texto())
+        self.assertEqual((resumen.software.plan.sin_hueco, resumen.software.nuevos, resumen.software.altas), (2, 3, 2))
+        self.assertEqual({n for n, _, _ in self.instalados()},
+                         {'paquete-visto', 'paquete-del-catalogo', 'paquete-nuevo-0', 'paquete-nuevo-1'})
+        self.assertFalse(Software.objects.filter(nombre__in=['paquete-nuevo-2', 'paquete-nuevo-3']).exists())
+
+    def test_minusculas_de_python_y_de_postgresql(self):
+        # «İ» en minúsculas: Python da «i̇» (con el punto aparte) y PostgreSQL, según su configuración, «i». Se apunta
+        # igual, no se queda sin máquina en el catálogo y en la lectura siguiente se pone al día
+        apuntado = software.apunta(self.srv, ['İnstalador de ejemplo 1.0'], self.ahora)
+        self.assertEqual((apuntado.altas, apuntado.nuevos, apuntado.sin_apuntar), (1, 1, []))
+        self.assertEqual(quita_huerfanos().quitados, 0)
+        apuntado = software.apunta(self.srv, ['İnstalador de ejemplo 1.0'], self.ahora + timedelta(hours=1))
+        self.assertEqual((apuntado.altas, apuntado.nuevos, apuntado.al_dia), (0, 0, 1))
+        self.assertEqual(self.instalados(), {('İnstalador de ejemplo', '1.0', OrigenSoftware.AUTOMATICO)})
+
+    def test_si_empatan_dos_escritos_a_mano(self):
+        # no se usa ninguno de los dos: se apunta como si no casara con ninguno
+        Software.objects.create(nombre='Cliente Ofimático')
+        Software.objects.create(nombre='Cliente Ofimatico')
+        aplica_lectura(self.srv, leida('Cliente Ofimático 2024'), self.ahora)
+        self.assertEqual(self.instalados(), {('Cliente Ofimático 2024', '', OrigenSoftware.AUTOMATICO)})
+        self.assertTrue(Software.objects.get(nombre='Cliente Ofimático 2024').automatico)
+
 
 class Quita(ConServidor):
     """Lo automático que deja de verse, solo en una lectura que lee entera la tabla de software de la máquina."""
@@ -535,17 +569,82 @@ class Quita(ConServidor):
         self.assertEqual(self.instalados(), {('openssh-server', '1:9.2p1-2', OrigenSoftware.AUTOMATICO)})
 
     def test_ahora_casa_con_uno_escrito_a_mano(self):
+        # pasa a ese en la misma fila: con su «Desde», sus comentarios y sus notas
+        aplica_lectura(self.srv, leida('Apache Tomcat 9.0.85'), self.ahora - timedelta(days=30))
+        automatico = self.instalacion('Apache Tomcat', '9.0.85')
+        SoftwareInstalado.objects.filter(pk=automatico.pk).update(comentarios='Lo usa la web de ejemplo')
+        nota = Nota.objects.create(tipo_objeto=ContentType.objects.get_for_model(SoftwareInstalado),
+                                   id_objeto=automatico.pk, texto='Nota de ejemplo')
+        tomcat = Software.objects.create(nombre='Apache Tomcat', version='9.0')
+        resumen = aplica_lectura(self.srv, leida('Apache Tomcat 9.0.85'), self.ahora)
+        pasado = SoftwareInstalado.objects.get(pk=automatico.pk)
+        self.assertEqual((pasado.software, pasado.origen, pasado.desde, pasado.ultima_vez, pasado.comentarios),
+                         (tomcat, OrigenSoftware.AUTOMATICO, automatico.desde, self.ahora, 'Lo usa la web de ejemplo'))
+        self.assertTrue(Nota.objects.filter(pk=nota.pk).exists())
+        cambio = eventos(pasado)[0]
+        self.assertEqual((cambio['accion'], cambio['quien'], cambio['motivo']),
+                         ('Cambio', 'SNMP',
+                          'Leído por SNMP en «srv-ejemplo»: ahora casa con uno del catálogo escrito a mano'))
+        self.assertEqual(self.instalados(), {('Apache Tomcat', '9.0', OrigenSoftware.AUTOMATICO)})
+        self.assertEqual((resumen.software.pasados, resumen.software.nuevos, resumen.programas), (1, 0, 1))
+        self.assertIn('Pasados a uno del catálogo escrito a mano: 1.', resumen.texto())
+        # el que dio de alta la lectura ya no está en ninguna máquina: al acabar la ronda, fuera del catálogo
+        self.assertEqual(quita_huerfanos().quitados, 1)
+        self.assertFalse(Software.objects.filter(nombre='Apache Tomcat', version='9.0.85').exists())
+
+    def test_pasa_al_de_la_version(self):
+        # «PostgreSQL» sin versión y después «PostgreSQL» 17: pasa al de la versión, sin otra fila ni quitarse luego
+        pg = Software.objects.create(nombre='PostgreSQL')
+        aplica_lectura(self.srv, leida('postgresql-17_17.2-1'), self.ahora - timedelta(days=30))
+        instalado = self.instalacion('PostgreSQL')
+        pg17 = Software.objects.create(nombre='PostgreSQL', version='17')
+        resumen = aplica_lectura(self.srv, leida('postgresql-17_17.2-1'), self.ahora)
+        self.assertEqual((resumen.software.pasados, resumen.software.nuevos), (1, 0))
+        self.assertEqual(SoftwareInstalado.objects.get(pk=instalado.pk).software, pg17)
+        self.assertEqual(self.instalados(), {('PostgreSQL', '17', OrigenSoftware.AUTOMATICO)})
+        resumen = aplica_lectura(self.srv, leida('postgresql-17_17.2-1'), self.ahora + timedelta(days=10))
+        self.assertEqual((resumen.software.al_dia, resumen.software.quitados['viejos']), (1, 0))
+        self.assertFalse(pg.instalaciones.exists())
+
+    def test_si_la_maquina_ya_lo_tiene_se_quita(self):
         aplica_lectura(self.srv, leida('Apache Tomcat 9.0.85'), self.ahora)
         automatico = self.instalacion('Apache Tomcat', '9.0.85')
         tomcat = Software.objects.create(nombre='Apache Tomcat', version='9.0')
+        a_mano = SoftwareInstalado.objects.create(maquina=self.srv, software=tomcat)
         resumen = aplica_lectura(self.srv, leida('Apache Tomcat 9.0.85'), self.ahora + timedelta(hours=1))
         self.assertFalse(self.sigue(automatico))
         self.assertEqual(eventos(automatico)[0]['motivo'],
                          'Leído por SNMP en «srv-ejemplo»: ahora casa con uno del catálogo escrito a mano')
-        self.assertEqual(self.instalados(), {('Apache Tomcat', '9.0', OrigenSoftware.AUTOMATICO)})
-        self.assertEqual(tomcat.instalaciones.get().maquina, self.srv)
+        self.assertEqual(self.instalados(), {('Apache Tomcat', '9.0', OrigenSoftware.A_MANO)})
+        self.assertTrue(self.sigue(a_mano))
         self.assertIn('Quitados de la máquina: 1 que ahora casan con uno del catálogo escrito a mano.',
                       resumen.texto())
+
+    def test_lo_de_una_persona_no_se_quita(self):
+        tipo = ContentType.objects.get_for_model(SoftwareInstalado)
+        casos = {
+            'comentarios': lambda i: SoftwareInstalado.objects.filter(pk=i.pk).update(comentarios='Lo usa la web'),
+            'campos_extra': lambda i: SoftwareInstalado.objects.filter(pk=i.pk).update(campos_extra={'clave': 'x'}),
+            'nota': lambda i: Nota.objects.create(tipo_objeto=tipo, id_objeto=i.pk, texto='Nota de ejemplo'),
+        }
+        for que, pon in casos.items():
+            with self.subTest(que=que):
+                viejo = self.viejo(f'paquete-con-{que}')
+                pon(viejo)
+                resumen = aplica_lectura(self.srv, leida('openssh-server_1:9.2p1-2_amd64'), self.ahora)
+                self.assertTrue(self.sigue(viejo))
+                self.assertEqual(([f.pk for f in resumen.software.plan.se_quedan], resumen.software.quitados['viejos']),
+                                 ([viejo.pk], 0))
+                self.assertIn(' 1 no se quitan: tienen comentarios, campos personalizados o notas de una persona.',
+                              resumen.texto())
+                SoftwareInstalado.objects.filter(pk=viejo.pk).delete()
+        # y lo que una persona le pone mientras se lee, tampoco
+        viejo = self.viejo('paquete-con-nota-a-la-vez')
+        plan = planifica(self.srv, ['openssh-server_1:9.2p1-2_amd64'], self.ahora, Reglas.actuales())
+        self.assertEqual([f.pk for f in plan.viejos], [viejo.pk])
+        Nota.objects.create(tipo_objeto=tipo, id_objeto=viejo.pk, texto='Nota de ejemplo')
+        self.assertEqual(aplica_plan(plan).quitados['viejos'], 0)
+        self.assertTrue(self.sigue(viejo))
 
 
 class Huerfanos(ConServidor):

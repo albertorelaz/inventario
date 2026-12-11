@@ -346,7 +346,8 @@ class Ajustes(models.Model):
     dias_software_sin_ver = models.PositiveIntegerField(
         'días sin ver un programa para quitarlo', default=7, validators=[MinValueValidator(1), MaxValueValidator(3650)],
         help_text='Lo que la lectura SNMP apuntó sola en un servidor y ya no ve se quita de él pasados estos días, en una '
-                  'lectura que lee entera su tabla de software. Lo apuntado a mano o importado no se quita nunca.')
+                  'lectura que lee entera su tabla de software. Lo apuntado a mano o importado no se quita nunca, ni lo '
+                  'que tiene comentarios, campos personalizados o notas.')
     software_que_no_se_apunta = models.TextField(
         'programas que no se apuntan', blank=True, default='',
         help_text='Uno por línea, sin mirar mayúsculas; * vale por cualquier texto (lib*, *-doc). Se compara con el nombre '

@@ -81,7 +81,7 @@ class DelSoftwareInstalado(PruebaWeb):
         r = self.abre(reverse('nucleo:ajustes'))
         bloques = {b['titulo']: [c.name for c in b['campos']] for b in r.context['form'].bloques()}
         self.assertEqual(bloques['Software instalado'], ['dias_software_sin_ver', 'software_que_no_se_apunta'])
-        self.assertContains(r, 'no se quita nunca. Vacío: 7.')
+        self.assertContains(r, 'ni lo que tiene comentarios, campos personalizados o notas. Vacío: 7.')
         self.assertContains(r, 'Como mucho, 200 líneas de 100 caracteres.')
         caja = r.context['form'].fields['software_que_no_se_apunta'].widget.attrs
         self.assertEqual((caja['rows'], caja['spellcheck'], caja['autocapitalize']), (6, 'false', 'off'))
