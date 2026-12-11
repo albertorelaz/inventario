@@ -218,7 +218,7 @@ class LaRonda(ConEquipos):
 
     def test_si_falla_al_guardar_los_demas_siguen(self):
         with mock.patch.object(ronda, 'aplica_lectura', side_effect=[RuntimeError('roto'), mock.DEFAULT]) as aplica:
-            aplica.return_value = mock.Mock(de_red=False, casan=0, software=None)
+            aplica.return_value = mock.Mock(de_red=False, programas=0, software=None)
             _, equipos = self.ronda({'sw-core': una_lectura(), 'srv-ficheros': una_lectura()},
                                     maquinas=[self.core, self.srv])
         self.assertIn('no se ha podido guardar lo leído (RuntimeError: roto)', equipos['sw-core'].error)

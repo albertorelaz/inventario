@@ -22,7 +22,7 @@ y guarda lo leído.
   datos [auto] de la propia máquina (sistema operativo, modelo, nº de serie y memoria), con los catálogos leídos una
   vez por ronda.
 - Cada equipo deja su LecturaSNMP: la última lectura, el error o, si fue bien, la última buena, cuánto se leyó (del
-  software, cuántos programas casan con el catálogo: snmp/software.py) y sus propias direcciones.
+  software, cuántos programas se han apuntado en la máquina: snmp/software.py) y sus propias direcciones.
 - Los errores de configuración (sin perfil, un perfil con un tipo que no se puede usar o al que le falta algo, claves
   del perfil que no se pueden descifrar, un cortafuegos con el perfil sin huella fuera de su IP principal de la red
   de dentro, credenciales de SNMP v3 o clave de API que el equipo no acepta, un certificado del cortafuegos que no es
@@ -129,10 +129,10 @@ class Equipo:
         return {'macs': False, 'vecinos': False, 'arp': False, 'direcciones': False, 'software': True}
 
     def numeros(self):
-        """Cuánto se ha leído: {campo de LecturaSNMP: n}. Del software, los programas que casan con el catálogo."""
+        """Cuánto se ha leído: {campo de LecturaSNMP: n}. Del software, los programas apuntados en la máquina."""
         lec = self.lectura
         return {'puertos': len(lec.puertos()), 'macs': len(lec.macs), 'vecinos': len(lec.vecinos),
-                'arp': len(lec.arp), 'software': self.resumen.casan if self.resumen is not None else 0}
+                'arp': len(lec.arp), 'software': self.resumen.programas if self.resumen is not None else 0}
 
     def texto(self):
         """La línea de la orden: una sola, sin caracteres de control (CONTROL)."""
@@ -286,7 +286,7 @@ class Ronda:
         self.simular = simular
         self.puertas = None         # red.snmp.Resultado, tras una ronda entera (simulando, lo que cambiaría)
         self.vivas = None           # escaner.vivas.Resultado, tras guardar
-        self._catalogo = None       # el del software (software.preparado), leído una vez por ronda si hace falta
+        self._reglas = None         # con qué se apunta el software (software.Reglas), una vez por ronda si hace falta
         self._catalogos = None      # los de fabricantes, modelos y sistemas operativos (aplica.Catalogos), por ronda
 
     # ------------------------------------------------------------------ leer
@@ -320,14 +320,14 @@ class Ronda:
         from ..models import LecturaSNMP
         if not equipo.error:
             try:
-                if equipo.lectura.software and not equipo.de_red and self._catalogo is None:
-                    from .software import preparado
-                    self._catalogo = preparado()
+                if equipo.lectura.software and not equipo.de_red and self._reglas is None:
+                    from .software import Reglas
+                    self._reglas = Reglas.actuales()
                 if equipo.metodo == 'api':
                     equipo.resumen = aplica_lectura(equipo.maquina, equipo.lectura, ahora, catalogos=self._catalogos,
                                                     origen=aplica.API, de_red=True)
                 else:
-                    equipo.resumen = aplica_lectura(equipo.maquina, equipo.lectura, ahora, catalogo=self._catalogo,
+                    equipo.resumen = aplica_lectura(equipo.maquina, equipo.lectura, ahora, reglas=self._reglas,
                                                     catalogos=self._catalogos)
             except Exception as e:  # noqa: BLE001  uno que falla no para los demás
                 equipo.error = f'Se ha leído, pero no se ha podido guardar lo leído ({e.__class__.__name__}: {e}).'
