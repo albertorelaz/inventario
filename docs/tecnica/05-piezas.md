@@ -102,8 +102,9 @@ una tabla nueva cuesta poco más que su modelo.
 - **Las columnas** que elige cada uno se guardan por cuenta y por lista (PreferenciaLista).
 - **La descarga** de una lista («Exportar»), con sus filtros puestos, sale en CSV o en Excel de dos formas: «Lo que
   ves» (las columnas que se ven, hasta 100.000 filas) o con las columnas de la plantilla de importación de esa tabla,
-  para retocarlo y volver a subirlo. El CSV va con «;» y en UTF-8 (lo abre bien Excel), y con un apóstrofo delante de
-  lo que Excel tomaría por una fórmula.
+  para retocarlo y volver a subirlo (hasta 20.000 filas: ese libro se monta entero en memoria, y con más se vuelve a
+  la lista con un aviso para filtrarla). El CSV va con «;» y en UTF-8 (lo abre bien Excel), y con un apóstrofo delante
+  de lo que Excel tomaría por una fórmula.
 - **El historial** lo escribe la propia base de datos, con disparadores, en cada cambio: quién, cuándo, desde qué
   página y, si no fue una persona, qué proceso («Escáner», «SNMP», una importación) y por qué. Está en
   [Modelo de datos](04-modelo-de-datos.md#el-historial-de-cambios).

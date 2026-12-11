@@ -62,6 +62,30 @@ class EnLaWeb(PruebaWeb):
         self.assertEqual((len(r.context['instalaciones']), r.context['n_instalaciones']), (20, 20))
         self.assertNotContains(r, 'Ver las')
 
+    def test_con_demasiadas_filas_no_se_exporta_y_pide_filtrar(self):
+        """Con más de TOPE_EXPORTAR filas, «Exportar» con las columnas de la plantilla no monta el libro (entero en la
+        memoria del servidor): vuelve a la lista, con sus filtros, y un aviso para filtrarla. «Lo que ves» no tiene
+        este tope (escribe según lee y corta en 100.000)."""
+        from unittest import mock
+        self.en_servidores(0, 3)
+        lista = reverse('aplicaciones:softwareinstalado_lista')
+        exportar = reverse('aplicaciones:softwareinstalado_exportar')
+        filtro = f'software={self.tomcat9.pk}'
+        todas = [True, True, True]
+        with mock.patch('nucleo.vistas.TOPE_EXPORTAR', 2):
+            for formato in ('xlsx', 'csv'):
+                with self.subTest(formato):
+                    r = self.client.get(f'{exportar}?{filtro}&formato={formato}', follow=True)
+                    self.assertRedirects(r, f'{lista}?{filtro}')
+                    self.assertContains(r, 'Son 3 filas y se exportan como mucho 2 de una vez: filtra la lista (por '
+                                           'ejemplo, por máquina) y vuelve a exportar.')
+            texto = self.abre(f'{lista}?{filtro}&exportar=csv').content.decode('utf-8-sig')
+            self.assertEqual([f'srv-web-ejemplo-{n:02d}' in texto for n in range(3)], todas)
+            # con 2, el fichero
+            SoftwareInstalado.objects.filter(maquina__nombre='srv-web-ejemplo-02').delete()
+            texto = self.abre(f'{exportar}?{filtro}&formato=csv').content.decode('utf-8-sig')
+            self.assertEqual([f'srv-web-ejemplo-{n:02d}' in texto for n in range(3)], [True, True, False])
+
     def test_las_consultas_de_la_ficha_no_crecen(self):
         url = self.tomcat9.get_absolute_url()
 

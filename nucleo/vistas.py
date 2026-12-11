@@ -163,9 +163,31 @@ def contexto_de_lista(request, modelo, filterset_class, filtros, tabla, ocultos=
     return ctx
 
 
+# como mucho, las filas de una lista que se exportan de una vez con las columnas de su plantilla (Exportar): ese libro
+# se monta entero en la memoria del servidor (con el software que apunta la lectura SNMP, la lista «Software instalado»
+# entera pueden ser decenas de miles). Con más, se vuelve a la lista con un aviso para filtrarla. «Lo que ves» no lo
+# necesita: escribe el libro según lee (nucleo/descargas.py) y corta en TOPE_DESCARGAS, avisando en el fichero
+TOPE_EXPORTAR = 20_000
+
+
+def demasiadas_para_exportar(request, objetos, lista, parametro):
+    """None si se pueden exportar. Si la lista filtrada pasa de TOPE_EXPORTAR filas, vuelve a ella (`lista`, su URL;
+    con los filtros de la petición, sin `parametro`, el que pide el fichero) con un aviso."""
+    total = objetos.count()
+    if total <= TOPE_EXPORTAR:
+        return None
+    miles = '{:,}'.format
+    messages.warning(request, f'Son {miles(total).replace(",", ".")} filas y se exportan como mucho '
+                              f'{miles(TOPE_EXPORTAR).replace(",", ".")} de una vez: filtra la lista (por ejemplo, por '
+                              'máquina) y vuelve a exportar.')
+    filtros = request.GET.copy()
+    filtros.pop(parametro, None)
+    return HttpResponseRedirect(lista + ('?' + filtros.urlencode() if filtros else ''))
+
+
 class Exportar(Comun, generic.View):
     """La lista (con sus filtros) en CSV o Excel (?formato=csv|xlsx), con las columnas de su plantilla de importación:
-    se puede retocar y volver a importar."""
+    se puede retocar y volver a importar. Hasta TOPE_EXPORTAR filas."""
     model = None
     filterset_class = None
 
@@ -175,6 +197,9 @@ class Exportar(Comun, generic.View):
         from importacion import exportar
         filtro = self.filterset_class(request.GET, queryset=self.get_queryset(), request=request)
         objetos = filtro.qs if filtro.is_valid() else self.get_queryset().none()
+        demasiadas = demasiadas_para_exportar(request, objetos, url_de(self.model, 'lista') or '/', 'formato')
+        if demasiadas:
+            return demasiadas
         plantilla = exportar.plantilla_de(self.model, request)
         if request.GET.get('formato') == 'csv':
             contenido, tipo, extension = exportar.a_csv(plantilla, objetos), 'text/csv; charset=utf-8', 'csv'

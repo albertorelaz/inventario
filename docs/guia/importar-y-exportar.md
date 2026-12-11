@@ -724,6 +724,10 @@ ejemplo. Si en esa lista has elegido otras columnas, **Restablecer** en Columnas
 ![El menú Exportar de la lista de switches: con los filtros, todas las columnas, o lo que ves](img/exportar.png)
 
 - **Las columnas y la hoja son las de su plantilla**: se puede retocar y volver a importar.
+- **Con los filtros, todas las columnas: como mucho 20.000 filas de una vez.** Ese fichero se prepara entero en la
+  memoria del servidor: con más, la lista lo dice y no baja nada. Fíltrala (el software instalado de una máquina, por
+  ejemplo) y vuelve a exportar. El [Excel de inventario](#el-excel-de-inventario-todo-de-una-vez) no tiene este
+  tope, y «Lo que ves» baja hasta 100.000 filas (si hay más, las primeras, y el fichero lo dice).
 - **El CSV va separado por `;` y en UTF-8**, como lo abre Excel en español. El texto que empieza por `=`, `+`, `-` o
   `@` lleva un apóstrofo delante, para que Excel no lo tome por una fórmula; al importarlo se quita.
 - **Los decimales del CSV, con el separador decimal de [Ajustes](ajustes.md#formato)**, y los importes como en la
