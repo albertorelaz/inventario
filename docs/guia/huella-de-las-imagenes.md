@@ -31,9 +31,11 @@ el repositorio es público:
 - **El resumen de la ejecución**, en la pestaña Actions de GitHub (la ejecución, «Summary»): la tabla «Imágenes
   publicadas», con la huella del registro y el id de cada imagen, y si tienen atestación o por qué no.
 - **El artefacto `imagenes-<versión>`** de esa ejecución, abajo en el mismo resumen: `imagenes.sha256`, con las
-  líneas del `.env` del servidor, y el SBOM de cada imagen (`sbom-aplicacion.cdx.json`, `sbom-proxy.cdx.json` y
-  `sbom-db.cdx.json`, en CycloneDX: los paquetes del sistema y de Python que lleva, con su versión). GitHub borra
-  los artefactos a los 90 días: guarda `imagenes.sha256` con la instalación (en `/srv/inventario/imagenes.sha256`).
+  líneas del `.env` del servidor, su firma, `imagenes.sha256.sig` (si el repositorio tiene el secreto de la firma:
+  [La firma de las huellas](#la-firma-de-las-huellas)), y el SBOM de cada imagen (`sbom-aplicacion.cdx.json`,
+  `sbom-proxy.cdx.json` y `sbom-db.cdx.json`, en CycloneDX: los paquetes del sistema y de Python que lleva, con su
+  versión). GitHub borra los artefactos a los 90 días: guarda `imagenes.sha256` y su firma con la instalación (en
+  `/srv/inventario/imagenes.sha256` e `/srv/inventario/imagenes.sha256.sig`).
 - **La atestación de procedencia** de cada una, solo si el repositorio es público: un documento firmado (con un
   certificado de Sigstore para esa ejecución) que dice que la imagen de esa huella la construyó el pipeline de ese
   repositorio, en ese commit. La hace un trabajo aparte del que construye y del que publica, el único con permiso para
@@ -135,7 +137,101 @@ al fichero le falta alguna de las tres (recortado o mal copiado), es «MAL»: vu
 una imagen con una huella. De cada imagen dice su id, su huella del registro (si Docker la sabe), su versión y su
 commit, lo que se espera y si coincide («BIEN» o «MAL»); el primero, también los contenedores en marcha que la
 usan, y si alguno usa otra (por ejemplo, porque falta lanzar `actualizar.sh`), la compara también. Sale con 0 si todo
-coincide, con 1 si algo no y con 3 si a alguna le falta la huella.
+coincide, con 1 si algo no y con 3 si a alguna le falta la huella. Con la clave de la firma en el servidor, el primero
+y el segundo comprueban antes la firma ([La firma de las huellas](#la-firma-de-las-huellas)): si no es buena, sale con
+1 sin comparar ninguna imagen.
+
+## La firma de las huellas
+
+La huella dice que una imagen es la de `imagenes.sha256`. La firma dice que ese `imagenes.sha256` lo ha escrito el
+pipeline, y no alguien que lo ha cambiado por el camino (en el artefacto, en el puesto de administración o al
+llevarlo al servidor) para que el servidor arranque otras imágenes. El pipeline lo firma con una clave privada que
+solo tiene GitHub (el secreto `FIRMA_IMAGENES` del repositorio) y deja la firma al lado, en `imagenes.sha256.sig`. El
+servidor la comprueba con la clave pública, `/srv/inventario/firma-imagenes.pub`, antes de fiarse de esas huellas.
+
+La firma es la de `ssh-keygen` (OpenSSH, con una clave ed25519): está en GitHub y en cualquier servidor Debian que se
+administra por SSH (el paquete `openssh-client`), y no necesita un llavero aparte, como el de `gpg` de las copias.
+
+Con la clave en el servidor:
+
+- `comprueba_imagen.sh imagenes.sha256` necesita `imagenes.sha256.sig` al lado y comprueba la firma antes que nada.
+  Si falta o no es buena, dice «MAL», sale con 1 y no dice «BIEN» de ninguna imagen: sus huellas no valen.
+- `actualizar.sh` (en su paso 4) solo arranca si las líneas `INVENTARIO_*` del `.env` son las de
+  `/srv/inventario/imagenes.sha256` y su firma, `/srv/inventario/imagenes.sha256.sig`, es buena. Si no, no arranca
+  nada y los contenedores siguen como estaban. `comprueba_imagen.sh` sin nada hace la misma comprobación.
+
+Sin la clave, todo sigue como antes, y `comprueba_imagen.sh` lo avisa en una línea («sin la clave de la firma no se
+comprueba quién publicó estas huellas»). Con `INVENTARIO_FIRMA_OBLIGATORIA=si` en el `.env`, `actualizar.sh` tampoco
+arranca sin la clave: así no basta con quitarla para saltarse la firma. Vale `si` o `no` como
+`INVENTARIO_HUELLA_OBLIGATORIA`.
+
+### Crear la clave (quien administra el repositorio, una vez)
+
+Nadie más la crea ni la ve: ni el pipeline ni quien desarrolla. En tu PC (Linux, macOS o Windows, con OpenSSH), en
+una carpeta tuya:
+
+```
+ssh-keygen -t ed25519 -N '' -C inventario-imagenes -f firma-imagenes
+```
+
+Deja dos ficheros: `firma-imagenes`, la clave privada, y `firma-imagenes.pub`, la pública. La privada va sin
+contraseña (`-N ''`) porque el pipeline no puede escribirla: la protege el almacén de secretos de GitHub, del que
+nadie la puede volver a leer (tampoco quien administra el repositorio), y el pipeline nunca la enseña (solo su huella).
+
+1. En GitHub, en el repositorio: Settings → Secrets and variables → Actions → New repository secret. En «Name»,
+   `FIRMA_IMAGENES`; en «Secret», todo lo que hay dentro de `firma-imagenes`, desde la línea
+   `-----BEGIN OPENSSH PRIVATE KEY-----` hasta la línea `-----END OPENSSH PRIVATE KEY-----`, las dos incluidas.
+   «Add secret».
+2. Apunta la huella de la clave: `ssh-keygen -l -f firma-imagenes.pub` (la que empieza por `SHA256:`).
+3. Borra la privada del PC (`rm firma-imagenes`; en Windows, `del firma-imagenes`). Si quieres una copia, guárdala
+   fuera de línea (en un USB cifrado, bajo llave). Si se pierde, no pasa nada: se crea otra pareja (abajo, «Cambiar
+   la clave»).
+4. La próxima publicación sale firmada: el resumen de la ejecución lo dice, con la huella de la clave (tiene que ser
+   la del paso 2), y su artefacto trae `imagenes.sha256.sig`. Si el secreto no es una clave privada sin contraseña,
+   el trabajo falla sin publicar el artefacto, y `latest` no se mueve.
+5. Cuando vayas a instalar esa versión (la primera firmada; antes no, que una sin firma ya no arrancaría), pon la
+   pública en el servidor, en la carpeta de la instalación y solo de root (no es secreta: se puede llevar como
+   cualquier fichero):
+
+   ```
+   sudo install -o root -g root -m 644 firma-imagenes.pub /srv/inventario/firma-imagenes.pub
+   sudo ssh-keygen -l -f /srv/inventario/firma-imagenes.pub
+   ```
+
+   La huella tiene que ser la del paso 2. Desde entonces, en cada actualización van `imagenes.sha256` e
+   `imagenes.sha256.sig` a `/srv/inventario` ([Instalar](instalar.md#actualizar)). Cuando ya funcione, pon
+   `INVENTARIO_FIRMA_OBLIGATORIA=si` en el `.env`.
+
+La clave pública no va con los ficheros de `docker/servidor` de cada versión (ni en el artefacto): se pone una vez y
+se queda, como el `.env` y `certs/`. Así unos ficheros de una versión cambiados no traen su propia clave.
+
+### Cambiar la clave
+
+Si se pierde la privada, si alguien la ha podido ver o cada cierto tiempo:
+
+1. Crea otra pareja como arriba y pon la privada nueva en el secreto: Settings → Secrets and variables → Actions →
+   `FIRMA_IMAGENES` → «Update secret». Borra la privada del PC.
+2. En el servidor, añade la pública nueva debajo de la de antes (una línea cada una):
+   `sudo tee -a /srv/inventario/firma-imagenes.pub < firma-imagenes.pub`. Con las dos, vale la firma de cualquiera:
+   puedes instalar la primera versión firmada con la nueva y volver atrás a una firmada con la de antes.
+3. Cuando ya no vayas a volver a una versión firmada con la de antes, quita su línea. Si alguien la ha podido ver,
+   quítala enseguida.
+
+### Lo que protege y lo que no
+
+- Protege de un `imagenes.sha256` cambiado después de publicarlo: sin la clave privada no se puede firmar otro, y
+  sin su firma el servidor no arranca sus imágenes.
+- No protege de quien puede escribir en `/srv/inventario` como root: puede cambiar la clave pública o
+  `comprueba_imagen.sh`, o arrancar lo que quiera sin `actualizar.sh` (para eso está el bastionado del servidor).
+  Tampoco de unos ficheros de `docker/servidor` cambiados antes de llevarlos: no van en el artefacto firmado, salen
+  de la copia del repositorio del puesto (`git archive`).
+- La firma dice que lo ha publicado el pipeline de este repositorio, no que el código sea bueno: quien puede cambiar
+  `main` o los secretos del repositorio puede publicar y firmar. Por eso solo publica `main`, y el secreto solo lo
+  lee el paso que firma.
+- Para volver atrás a una versión publicada sin firma (de antes del secreto), quita antes la clave del servidor
+  (`sudo mv /srv/inventario/firma-imagenes.pub /root/`) y, si está, `INVENTARIO_FIRMA_OBLIGATORIA=si`; vuelve a
+  ponerlas al volver a una firmada. A una versión de antes de la firma (sin esta comprobación) se vuelve como
+  siempre: su `comprueba_imagen.sh` no mira la clave.
 
 ## Llevar las imágenes con docker save y docker load
 
@@ -158,8 +254,9 @@ sha256sum inventario-1a2b3c4.tar servidor-1a2b3c4.tar.gz > inventario-1a2b3c4.sh
 ficheros de `docker/servidor` del commit de esa versión (`actualizar.sh`, `comprueba_imagen.sh`, `compose.yaml`…),
 que van con ella (`git archive` solo lleva los del repositorio: nunca un `.env`). Lleva al servidor los cuatro
 ficheros: el `.tar` de las imágenes, el `.tar.gz` de los ficheros, su `inventario-1a2b3c4.sha256` e
-`imagenes.sha256`. En el servidor, como root, en la carpeta a la que los hayas llevado (vale también para la primera
-instalación: el `mkdir` no hace nada si la carpeta ya está):
+`imagenes.sha256` (y su firma, `imagenes.sha256.sig`, si el artefacto la trae). En el servidor, como root, en la
+carpeta a la que los hayas llevado (vale también para la primera instalación: el `mkdir` no hace nada si la carpeta ya
+está):
 
 ```
 mkdir -p /srv/inventario
@@ -167,8 +264,12 @@ sha256sum -c inventario-1a2b3c4.sha256
 docker load -i inventario-1a2b3c4.tar
 tar -xzf servidor-1a2b3c4.tar.gz -C /srv/inventario --strip-components=2 --no-same-owner --no-same-permissions
 cp imagenes.sha256 /srv/inventario/imagenes.sha256
+cp imagenes.sha256.sig /srv/inventario/imagenes.sha256.sig
 bash /srv/inventario/comprueba_imagen.sh /srv/inventario/imagenes.sha256
 ```
+
+(Sin firma en el artefacto, sin el segundo `cp`). Con la clave de la firma en el servidor, `comprueba_imagen.sh`
+dice antes que nada si la firma es buena («BIEN: la firma es buena»); si no, «MAL» y no compara ninguna imagen.
 
 `sha256sum -c` dice si los ficheros han llegado enteros. El `tar -x` pone en `/srv/inventario` los ficheros de
 `docker/servidor` de la versión, también `comprueba_imagen.sh` (no trae ni el `.env` ni `certs/`, que se quedan como
@@ -189,3 +290,9 @@ arranca la de arriba»). Si todo eso está bien, la imagen no es la que publicó
 en el puesto, compara su huella del registro con la del resumen de la ejecución y, si tampoco coincide, avisa a
 quien administra el repositorio: alguien ha cambiado la imagen de ghcr.io.
 Mientras, los contenedores siguen con las imágenes de antes.
+
+Si lo que sale «MAL» es la firma: mira que `imagenes.sha256` e `imagenes.sha256.sig` sean los dos del mismo
+artefacto (vuelve a descargarlo y a copiarlos), que las líneas `INVENTARIO_*` del `.env` sean las de ese
+`imagenes.sha256`, y que la huella de `/srv/inventario/firma-imagenes.pub` (`sudo ssh-keygen -l -f …`) sea la del
+resumen de la ejecución. Si todo eso está bien y sigue «MAL», no instales esa versión y avisa a quien administra el
+repositorio.

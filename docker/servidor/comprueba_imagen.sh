@@ -331,7 +331,7 @@ comprueba_firma() {  # fichero firma título
                   -s "$firma" < "$fichero" 2>&1); then
     echo "   MAL: la firma no es buena (ssh-keygen: $(tr '\n' ' ' <<<"$salida" | sed 's/ *$//')): el fichero no es el"
     echo "   que firmó el pipeline (se ha cambiado, o la firma es de otro fichero o de otra clave)"
-    sin_firma_buena "la firma de $(basename "$fichero") no es buena: sus huellas no valen"
+    sin_firma_buena "la firma de $(basename "$fichero") no es buena"
   fi
   # «Good "…" signature for inventario with ED25519 key SHA256:…»
   clave=${salida##* with }

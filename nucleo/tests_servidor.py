@@ -2485,6 +2485,130 @@ class Pipeline(SimpleTestCase):
                 self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
 
 
+@unittest.skipUnless(PIPELINE.is_file() and shutil.which('bash') and shutil.which('ssh-keygen'),
+                     'sin .github/, bash o ssh-keygen')
+class FirmaEnElPipeline(SimpleTestCase):
+    """El paso de publicar que firma imagenes.sha256 con el secreto FIRMA_IMAGENES (una clave privada de ssh-keygen):
+    lanzado como en GitHub, con claves de usar y tirar, y su firma comprobada con comprueba_imagen.sh."""
+    PASO = 'Firma de imagenes.sha256'
+    setUp, trabajos, pasos, lanza_paso = Pipeline.setUp, Pipeline.trabajos, Pipeline.pasos, Pipeline.lanza_paso
+    APP, PROXY, BD = CompruebaImagen.APP, CompruebaImagen.PROXY, CompruebaImagen.BD
+
+    def test_el_paso(self):
+        """Justo después de escribir imagenes.sha256 y antes del artefacto y de latest; si falla, no sigue. El secreto,
+        solo aquí y por el entorno; la clave, fuera de la carpeta del artefacto y borrada también si algo falla."""
+        pasos = [p.split('\n', 1)[0] for p in self.pasos(self.publicar)]
+        huellas = f'name: {Pipeline.PASO}'
+        orden = [huellas, f'name: {self.PASO}', 'name: Huella y SBOM de las imágenes (artefacto)',
+                 'name: latest, a las imágenes comprobadas']
+        self.assertEqual([p for p in pasos if p in orden], orden)
+        self.assertEqual(pasos.index(f'name: {self.PASO}'), pasos.index(huellas) + 1)
+        [paso] = [p for p in self.pasos(self.publicar) if p.startswith(f'name: {self.PASO}\n')]
+        # si falla, ni artefacto ni latest: ni él sigue sin más ni los de después corren igual
+        self.assertNotIn('continue-on-error', paso)
+        self.assertNotIn('\n        if:', paso)
+        for despues in self.pasos(self.publicar)[self.pasos(self.publicar).index(paso) + 1:]:
+            self.assertNotIn('always()', despues)
+            self.assertNotIn('failure()', despues)
+        self.assertEqual(self.yml.count('secrets.FIRMA_IMAGENES'), 1)
+        self.assertIn('          FIRMA_IMAGENES: ${{ secrets.FIRMA_IMAGENES }}\n', paso)
+        self.assertIn('          CARPETA: ${{ runner.temp }}/imagenes\n', paso)
+        run = bloque_run(self.yml, self.PASO)
+        self.assertNotIn('set -x', run)
+        # el valor del secreto solo se mira si está y se escribe en el fichero de la clave: nunca en la salida
+        self.assertEqual([linea.strip() for linea in run.splitlines() if '$FIRMA_IMAGENES' in linea],
+                         ['if [ -z "$FIRMA_IMAGENES" ]; then',
+                          '''(umask 077 && printf '%s\\n' "$FIRMA_IMAGENES" | tr -d '\\r' > "$privada/clave")'''])
+        self.assertIn('privada=$(mktemp -d "$RUNNER_TEMP/firma.XXXXXX")\ntrap \'rm -rf "$privada"\' EXIT\n', run)
+        # el nombre y el uso, los que comprueba el servidor
+        servidor = (SERVIDOR / 'comprueba_imagen.sh').read_text(encoding='utf-8')
+        self.assertIn('\nFIRMANTE=inventario\nUSO_FIRMA="inventario-imagenes"\n', servidor)
+        self.assertIn('ssh-keygen -q -Y sign -f "$privada/clave" -n inventario-imagenes "$fichero" < /dev/null', run)
+        self.assertIn('ssh-keygen -Y verify -f "$privada/permitidas" -I inventario -n inventario-imagenes', run)
+        # la firma va en el artefacto: la carpeta que sube
+        [artefacto] = [p for p in self.pasos(self.publicar) if 'upload-artifact@' in p]
+        self.assertIn('path: ${{ runner.temp }}/imagenes\n', artefacto)
+
+    def lanza_firma(self, carpeta, secreto):
+        """El paso, con imagenes.sha256 ya escrito (el de esta versión) y el secreto que se diga (vacío: sin él)."""
+        imagenes, runner = carpeta / 'imagenes', carpeta / 'runner'
+        for sobra in (imagenes, runner):
+            shutil.rmtree(sobra, ignore_errors=True)
+            sobra.mkdir()
+        (imagenes / 'imagenes.sha256').write_text('\n'.join([
+            '# Imágenes del inventario publicadas por el pipeline: versión v1', f'INVENTARIO_IMAGEN={self.APP}',
+            f'INVENTARIO_IMAGEN_ID={CompruebaImagen.ID_APP}', f'INVENTARIO_PROXY_IMAGEN={self.PROXY}',
+            f'INVENTARIO_PROXY_IMAGEN_ID={CompruebaImagen.ID_PROXY}', f'INVENTARIO_BD_IMAGEN={self.BD}',
+            f'INVENTARIO_BD_IMAGEN_ID={CompruebaImagen.ID_BD}']) + '\n')
+        datos = {'imagenes': {
+            self.APP: {'id': CompruebaImagen.ID_APP, 'digests': []},
+            self.PROXY: {'id': CompruebaImagen.ID_PROXY, 'digests': []},
+            self.BD: {'id': CompruebaImagen.ID_BD, 'digests': []}}}
+        r, entorno = self.lanza_paso(self.PASO, carpeta, datos, FIRMA_IMAGENES=secreto, CARPETA=str(imagenes),
+                                     RUNNER_TEMP=str(runner))
+        return r, entorno, imagenes, sorted(os.listdir(imagenes)), os.listdir(runner)
+
+    def test_con_el_secreto_firma_y_borra_la_clave(self):
+        """La firma, en el artefacto (imagenes.sha256.sig), y la huella de la clave en el resumen; la clave privada,
+        borrada y nunca en la salida. Tal cual, sin el salto de línea del final o con los de Windows (pegada en
+        GitHub). Y comprueba_imagen.sh, con la pública como firma-imagenes.pub, dice que es buena."""
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        [privada] = claves_de_prueba(carpeta / 'claves', 'pipeline')
+        texto = privada.read_text()
+        servidor = carpeta / 'servidor'
+        servidor.mkdir()
+        shutil.copy(SERVIDOR / 'comprueba_imagen.sh', servidor)
+        shutil.copy(f'{privada}.pub', servidor / 'firma-imagenes.pub')
+        for como, secreto in (('tal cual', texto), ('sin el último salto', texto.rstrip('\n')),
+                              ('con saltos de Windows', texto.replace('\n', '\r\n'))):
+            with self.subTest(como):
+                r, entorno, imagenes, hay, queda = self.lanza_firma(carpeta, secreto)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(hay, ['imagenes.sha256', 'imagenes.sha256.sig'])
+                self.assertEqual(queda, [])
+                resumen = (carpeta / 'resumen').read_text()
+                self.assertIn(f'con la clave\n`{huella_de_la_clave(f"{privada}.pub")}`: la de `firma-imagenes.pub` en '
+                              'el servidor', resumen)
+                self.assertNotIn('sin firmar', resumen + r.stdout)
+                for linea in texto.splitlines()[1:-1]:
+                    self.assertNotIn(linea, r.stdout + r.stderr + resumen)
+                r = subprocess.run(['bash', str(servidor / 'comprueba_imagen.sh'), str(imagenes / 'imagenes.sha256')],
+                                   capture_output=True, text=True, env=entorno, cwd=carpeta)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn('BIEN: la firma es buena', r.stdout)
+                self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
+
+    def test_sin_el_secreto_publica_sin_firmar_y_lo_dice(self):
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        r, _, _, hay, queda = self.lanza_firma(carpeta, '')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((hay, queda), (['imagenes.sha256'], []))
+        self.assertIn('::warning::imagenes.sha256 sin firmar: falta el secreto FIRMA_IMAGENES (docs/guia/huella-de-las-'
+                      'imagenes.md, «La firma de las huellas»)', r.stdout)
+        self.assertIn('**`imagenes.sha256` sin firmar: falta el secreto FIRMA_IMAGENES', (carpeta / 'resumen').read_text())
+        # ese apartado de la guía es el que dice cómo ponerlo
+        guia = (RAIZ / 'docs' / 'guia' / 'huella-de-las-imagenes.md').read_text(encoding='utf-8')
+        self.assertIn('\n## La firma de las huellas\n', guia)
+        self.assertIn('FIRMA_IMAGENES', guia.split('\n## La firma de las huellas\n', 1)[1].split('\n## ', 1)[0])
+
+    def test_con_un_secreto_que_no_vale_falla(self):
+        """Lo que no es una clave privada sin contraseña (el pipeline no la puede escribir): falla, sin firma y sin
+        dejar la clave."""
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        [privada] = claves_de_prueba(carpeta / 'claves', 'pipeline')
+        [con_contrasena] = claves_de_prueba(carpeta / 'claves', 'con-contrasena', contrasena='solo-para-pruebas')
+        for como, secreto in (('no es una clave', 'no es una clave'), ('la pública', Path(f'{privada}.pub').read_text()),
+                              ('con contraseña', con_contrasena.read_text())):
+            with self.subTest(como):
+                r, _, _, hay, queda = self.lanza_firma(carpeta, secreto)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('::error::FIRMA_IMAGENES no es una clave privada de ssh-keygen sin contraseña', r.stdout)
+                self.assertEqual((hay, queda), (['imagenes.sha256'], []))
+
+
 FICHA = re.compile(r"\s*(==|!=|&&|\|\||\(|\)|'[^']*'|[\w.-]+)")
 
 

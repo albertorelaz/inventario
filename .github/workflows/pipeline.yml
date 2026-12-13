@@ -32,7 +32,10 @@
 #     volver atrás), y deja la huella de cada una (la del registro y su id, sha256) en el resumen de la ejecución y en
 #     el artefacto imagenes-<versión> (imagenes.sha256, para el .env del servidor, y el SBOM de cada imagen); "latest"
 #     (la que descarga el servidor) pasa a la nueva solo después de comprobarla. Es el único trabajo con permiso para
-#     escribir en ghcr.io.
+#     escribir en ghcr.io. Con el secreto FIRMA_IMAGENES (una clave privada de ssh-keygen, que crea quien administra el
+#     repositorio), firma imagenes.sha256 (imagenes.sha256.sig, en el mismo artefacto): el servidor comprueba la firma
+#     con la clave pública antes de fiarse de esas huellas (docs/guia/huella-de-las-imagenes.md). Sin el secreto, lo
+#     publica sin firmar y lo dice en el resumen.
 #  4. Atestación de procedencia: solo si el repositorio es público (en uno privado, GitHub solo las hace con el plan
 #     Enterprise Cloud, y el trabajo fallaría siempre). Aparte, el único con permiso para firmar, hace una atestación
 #     de procedencia firmada de cada imagen (docs/guia/huella-de-las-imagenes.md). En uno privado no se lanza: sale
@@ -513,6 +516,47 @@ jobs:
             echo "de cada imagen). Comprobarlas: desde un puesto con internet, \`docker buildx imagetools inspect\` (su"
             echo "Digest es la huella del registro) $atestacion;"
             echo "en el servidor, \`bash comprueba_imagen.sh imagenes.sha256\` (docs/guia/huella-de-las-imagenes.md)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      # la firma de imagenes.sha256 (imagenes.sha256.sig, en el mismo artefacto), con la clave privada del secreto
+      # FIRMA_IMAGENES: la crea y la guarda ahí quien administra el repositorio, y el servidor comprueba la firma con
+      # la pública (docs/guia/huella-de-las-imagenes.md, «La firma de las huellas»). Sin el secreto, se publica sin
+      # firmar y el resumen lo dice; con él, si no se puede firmar, falla: sin artefacto y latest no se mueve
+      - name: Firma de imagenes.sha256
+        env:
+          FIRMA_IMAGENES: ${{ secrets.FIRMA_IMAGENES }}
+          CARPETA: ${{ runner.temp }}/imagenes
+        run: |
+          fichero=$CARPETA/imagenes.sha256
+          guia="docs/guia/huella-de-las-imagenes.md, «La firma de las huellas»"
+          if [ -z "$FIRMA_IMAGENES" ]; then
+            echo "::warning::imagenes.sha256 sin firmar: falta el secreto FIRMA_IMAGENES ($guia)"
+            echo "**\`imagenes.sha256\` sin firmar: falta el secreto FIRMA_IMAGENES ($guia).**" \
+              >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # la clave, en un fichero que solo lee este usuario, fuera de la carpeta del artefacto, y borrada al acabar
+          # el paso, también si algo falla. Nunca en la salida: ni la clave ni lo que dice ssh-keygen de ella
+          privada=$(mktemp -d "$RUNNER_TEMP/firma.XXXXXX")
+          trap 'rm -rf "$privada"' EXIT
+          (umask 077 && printf '%s\n' "$FIRMA_IMAGENES" | tr -d '\r' > "$privada/clave")
+          # la pública, de la privada: sin contraseña (aquí nadie la puede escribir)
+          if ! ssh-keygen -y -P '' -f "$privada/clave" > "$privada/clave.pub" 2>/dev/null; then
+            echo "::error::FIRMA_IMAGENES no es una clave privada de ssh-keygen sin contraseña ($guia)"
+            exit 1
+          fi
+          rm -f "$fichero.sig"
+          ssh-keygen -q -Y sign -f "$privada/clave" -n inventario-imagenes "$fichero" < /dev/null
+          # y se comprueba como en el servidor (comprueba_imagen.sh): el mismo nombre, el mismo uso y la pública
+          printf 'inventario namespaces="inventario-imagenes" %s\n' "$(cat "$privada/clave.pub")" \
+            > "$privada/permitidas"
+          ssh-keygen -Y verify -f "$privada/permitidas" -I inventario -n inventario-imagenes -s "$fichero.sig" \
+            < "$fichero"
+          clave=$(ssh-keygen -l -f "$privada/clave.pub" | awk '{print $2}')
+          {
+            echo
+            echo "\`imagenes.sha256\` va firmado (\`imagenes.sha256.sig\`, en el mismo artefacto) con la clave"
+            echo "\`$clave\`: la de \`firma-imagenes.pub\` en el servidor (\`ssh-keygen -l -f firma-imagenes.pub\` dice"
+            echo "su huella)."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: SBOM de las imágenes (Trivy, CycloneDX)
         id: sbom
