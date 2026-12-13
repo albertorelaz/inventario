@@ -93,7 +93,9 @@ Después, en `/srv/inventario`:
    `imagenes.sha256` de la versión: [La huella de las imágenes](docs/guia/huella-de-las-imagenes.md)), las claves
    (`openssl rand -hex 32`), los nombres e IPs del servidor (`INVENTARIO_HOSTS`, `INVENTARIO_ORIGENES`) y la IP desde
    la que se crea la primera cuenta (`INVENTARIO_PRIMER_ACCESO`). La clave de cifrado (`INVENTARIO_CLAVE_CIFRADO`) no
-   hay que generarla a mano: se deja vacía y la pone `actualizar.sh`.
+   hay que generarla a mano: se deja vacía y la pone `actualizar.sh`. Con la firma de las huellas, pon también aquí
+   la clave pública `firma-imagenes.pub`, `imagenes.sha256` e `imagenes.sha256.sig`
+   ([La firma de las huellas](docs/guia/huella-de-las-imagenes.md#la-firma-de-las-huellas)).
 2. El certificado HTTPS en `certs/inventario.crt` y `certs/inventario.key` (la carpeta `certs/` se crea a mano), el
    de la CA de la organización ([Instalar](docs/guia/instalar.md#antes-de-instalar)). Solo para probar, uno
    autofirmado:
@@ -157,6 +159,7 @@ y en `docker/servidor/bastionado/`.
 | `INVENTARIO_IMAGEN`, `INVENTARIO_PROXY_IMAGEN`, `INVENTARIO_BD_IMAGEN` | Las imágenes que arranca `compose.yaml`, las tres del pipeline: la aplicación, el proxy y la base (`…/db`, la oficial con los parches de Debian y revisada con Trivy; sin ella, la oficial `postgres:19`). Por la etiqueta de su versión o por su huella del registro (`…@sha256:…`) |
 | `INVENTARIO_IMAGEN_ID`, `INVENTARIO_PROXY_IMAGEN_ID`, `INVENTARIO_BD_IMAGEN_ID` | El id de cada una (`sha256:…`, el de `imagenes.sha256`): `actualizar.sh` no arranca otra ([La huella de las imágenes](docs/guia/huella-de-las-imagenes.md)) |
 | `INVENTARIO_HUELLA_OBLIGATORIA` | `si` (la de `env.ejemplo`; también `sí`, `yes`, `true` o `1`): sin huella ni id, `actualizar.sh` no arranca; `no` (o nada): avisa y sigue; otra cosa es un error |
+| `INVENTARIO_FIRMA_OBLIGATORIA` | `si` (también `sí`, `yes`, `true` o `1`): sin la clave de la firma de las huellas (`firma-imagenes.pub` en la carpeta de la instalación), `actualizar.sh` no arranca; `no` (o nada, como en `env.ejemplo`): sin la clave, avisa y sigue ([La firma de las huellas](docs/guia/huella-de-las-imagenes.md#la-firma-de-las-huellas)) |
 | `COMPOSE_PROFILES` | Los contenedores que no arrancan siempre: `descubrimiento` (el escáner y, con él, `lecturas`, la lectura SNMP periódica) y `redireccion` (los dos puertos que mandan al 443). Si se quita uno, `actualizar.sh` lo para |
 | `COMPOSE_PROJECT_NAME` | Solo en una segunda instalación en el mismo servidor: otro nombre (sin él, comparte los contenedores y el volumen con la de `/srv/inventario`) |
 | `PUERTO_HTTP`, `PUERTO_HTTPS`, `PUERTO_BD`, `PUERTO_REDIRECCION_1`, `PUERTO_REDIRECCION_2` | Los puertos del servidor: 80, 443 y 5433 (la base, solo en 127.0.0.1) si no se dicen, otros en una segunda instalación; los de la redirección (perfil `redireccion`), 8443 y 8444 si no se dicen |
@@ -187,8 +190,10 @@ Sonar y sin ejecutar los cambios del propio pipeline: [Contribuir](docs/contribu
 3. **Publicar imágenes**: solo en `main`, si la variable del repositorio `PUBLICAR_IMAGENES` vale `si` y lo anterior
    ha ido bien; es el único trabajo que puede escribir en ghcr.io. Sube las tres imágenes examinadas y deja la huella
    de cada una (la del registro y su id) en el resumen de la ejecución y en el artefacto `imagenes-<versión>`
-   (`imagenes.sha256`, con las líneas del `.env` del servidor, y el SBOM de cada imagen en CycloneDX). `latest` pasa
-   a la nueva al final, ya comprobada. Ver [La huella de las imágenes](docs/guia/huella-de-las-imagenes.md).
+   (`imagenes.sha256`, con las líneas del `.env` del servidor, y el SBOM de cada imagen en CycloneDX). Con el secreto
+   `FIRMA_IMAGENES`, firma `imagenes.sha256` (`imagenes.sha256.sig`, en el mismo artefacto), y el servidor comprueba
+   la firma antes de fiarse de esas huellas. `latest` pasa a la nueva al final, ya comprobada. Ver [La huella de las
+   imágenes](docs/guia/huella-de-las-imagenes.md).
 4. **Atestación de procedencia**: solo si el repositorio es público (en uno privado, GitHub solo las hace con
    Enterprise Cloud): después de publicar, un trabajo aparte (el único con permiso para firmar) hace una atestación de
    procedencia firmada de cada imagen. En uno privado sale «skipped» y la huella vale igual.

@@ -86,6 +86,10 @@ Lo importante de este camino:
 ├── certs/                           (750, grupo del proxy) el certificado HTTPS y su clave (640)
 ├── clave-copias/                    la clave PÚBLICA de las copias (con ella solo se cifra)
 ├── copias/                          (700, usuario de la aplicación) la copia de antes de «Sobrescribir»
+├── imagenes.sha256(.sig)            las huellas de la versión instalada (del artefacto) y su firma
+├── huellas/<versión>/               las de cada versión instalada, con su firma, para volver atrás
+├── firma-imagenes.pub               la clave pública de la firma de las huellas (se pone una vez; sin ella, no
+│                                    se comprueba la firma)
 └── bastionado/                      los scripts y plantillas del bastionado
 
 /root/backups/                       las copias de antes de actualizar
@@ -183,9 +187,12 @@ sequenceDiagram
     participant S as Servidor
     P->>R: sube la imagen examinada con la etiqueta de su versión
     P->>P: lee su huella del registro y su id (sha256)
+    P->>P: firma imagenes.sha256 con la clave del secreto FIRMA_IMAGENES (imagenes.sha256.sig)
     P->>A: imagenes.sha256 en el resumen de la ejecución
     A->>S: copia sus líneas INVENTARIO_* al .env
+    A->>S: copia imagenes.sha256 y su firma a /srv/inventario
     S->>R: actualizar.sh descarga la imagen de esa versión
+    S->>S: con firma-imagenes.pub, comprueba_imagen.sh mira la firma y que los ids del .env sean los firmados
     S->>S: comprueba_imagen.sh compara su id con el del .env
     alt coincide
         S->>S: arranca con ella

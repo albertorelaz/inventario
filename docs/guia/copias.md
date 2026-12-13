@@ -46,6 +46,10 @@ tiene el [doble factor](doble-factor.md#la-clave-de-cifrado-del-servidor): sin e
 valer. Cada uno entra con un código de recuperación y lo vuelve a activar, o un superusuario se lo quita
 (`manage.py quita_doble_factor`).
 
+Con la firma de las huellas, guarda también aparte la clave pública `/srv/inventario/firma-imagenes.pub` y la
+carpeta `/srv/inventario/huellas/` (el `imagenes.sha256` y su firma de cada versión instalada, para volver atrás:
+[La firma de las huellas](huella-de-las-imagenes.md#la-firma-de-las-huellas)).
+
 ## La clave
 
 La primera vez que se lanza `actualizar.sh`, `clave_copias.sh` crea la clave de las copias en
@@ -123,6 +127,11 @@ mkdir -m 700 /root/.inventario-copias
 gpg --homedir /root/.inventario-copias --batch --import /root/clave-privada.asc
 bash /srv/inventario/actualizar.sh
 ```
+
+Con la firma de las huellas, antes de esa última orden pon también en `/srv/inventario` la clave pública
+`firma-imagenes.pub` y el `imagenes.sha256` y el `imagenes.sha256.sig` de la versión que instalas (de la carpeta
+`huellas/` que guardaste o del artefacto): con `INVENTARIO_FIRMA_OBLIGATORIA=si` en el `.env`, sin la clave no
+arranca nada; y sin ella en el `.env`, el servidor nuevo, sin la clave, no comprobaría la firma.
 
 Después, trae la copia y restáurala como arriba (la copia de cómo está ahora no hace falta: la base está vacía).
 
