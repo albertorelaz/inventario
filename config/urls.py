@@ -16,7 +16,7 @@ admin.site.index_title = 'Usuarios y permisos'
 
 def entrar_en_el_admin(request):
     """/admin/login/ va a la página de entrar del inventario, con su bloqueo y su doble factor: la del admin de
-    Django dejaría entrar solo con la contraseña. Después vuelve adonde iba (Entrar solo acepta direcciones de aquí)."""
+    Django dejaría entrar solo con la contraseña. Después vuelve adonde iba (Entrar solo acepta páginas de aquí)."""
     return redirect(f"{reverse('login')}?{urlencode({'next': request.GET.get('next') or '/admin/'})}")
 
 
