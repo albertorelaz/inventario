@@ -635,7 +635,11 @@ flowchart TB
   `$USERn$` que se ponen en el `resource.cfg` de Nagios (tres por perfil SNMP, con números que guarda el perfil y no
   cambian al borrar otro), y cada descarga queda en el registro `nucleo.auditoria`. Los textos y las URL que salen del
   inventario no llevan nada que la shell interprete, y el nombre de un equipo nunca pasa de una máquina a otra (dos
-  que se llaman igual llevan las dos su número).
+  que se llaman igual llevan las dos su número). En **Elegir qué va a Nagios** se quitan máquinas (una a una o todas
+  las de un filtro, en el servidor), los puertos de cada una, las comprobaciones enteras, las URL de las aplicaciones
+  y los certificados: se guarda solo lo quitado y vale para todas las descargas. Una máquina quitada va como una que no
+  puede ir (lo que colgaba de ella cuelga del siguiente que va), y sin nada quitado la salida es la de siempre (salvo
+  la fecha del LEEME.txt: lo comprueba una salida de referencia).
 - **Sobrescribir o fusionar** un Excel global en una instalación con datos. Fusionar añade lo nuevo y cambia lo que ya
   está, con la revisión de siempre. Sobrescribir borra el inventario y carga el Excel en la misma transacción: solo lo
   puede hacer un superusuario, pide escribir una confirmación y, antes de tocar nada, hace una **copia cifrada** de la
@@ -646,8 +650,8 @@ flowchart TB
 cada columna de cada plantilla), `orden.py` (el orden de las capas), `automaticas.py` (las plantillas que salen solas
 de los formularios), `exportar.py`, `segundo_plano.py` (la cola de tareas), `guardada.py` (la revisión guardada),
 `sobrescribir.py` y `copia.py`. La cola se atiende con `manage.py atiende_tareas`. La de Nagios, en `nucleo/nagios/`:
-`inventario.py` (qué se exporta), `padres.py`, `escapa.py`, `escribe.py` (los .cfg, el LEEME.txt y el .zip),
-`tablas.py` y `vistas.py`.
+`inventario.py` (qué se exporta), `eleccion.py` (lo quitado en «Elegir qué va a Nagios»), `padres.py`, `escapa.py`,
+`escribe.py` (los .cfg, el LEEME.txt y el .zip), `tablas.py`, `vistas.py` y `ventana.py` (la ventana para elegir).
 
 ## 8. Software, licencias y certificados
 

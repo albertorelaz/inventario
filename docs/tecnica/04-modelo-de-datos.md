@@ -43,7 +43,7 @@ flowchart TB
 
 | Módulo | Tablas | Para qué |
 |---|---|---|
-| `nucleo` | Etiqueta, Proveedor, Nota, PreferenciaLista, Ajustes, Dominio, CampoPersonalizado | Lo común: etiquetas, proveedores, las notas de cualquier ficha, las columnas que elige cada uno, los ajustes, la conexión al dominio y los campos que añade el administrador |
+| `nucleo` | Etiqueta, Proveedor, Nota, PreferenciaLista, Ajustes, Dominio, CampoPersonalizado, MaquinaFueraDeNagios, PuertoFueraDeNagios, UrlFueraDeNagios, CertificadoFueraDeNagios | Lo común: etiquetas, proveedores, las notas de cualquier ficha, las columnas que elige cada uno, los ajustes, la conexión al dominio, los campos que añade el administrador y lo que no va a Nagios |
 | `accesos` | Acceso, DobleFactor | El registro de entradas a la aplicación, buenas y fallidas, y el doble factor de cada cuenta (su clave del móvil, cifrada, y la huella de sus códigos de recuperación) |
 | `ubicaciones` | TipoUbicacion, Sede, Ubicacion | Dónde está cada cosa: las sedes y, dentro, las ubicaciones, unas dentro de otras |
 | `personas` | GrupoContactos, Contacto | Las personas y sus grupos (departamentos, equipos), también en árbol |
@@ -542,6 +542,13 @@ puede ser solo de una categoría; en los periféricos, solo de un tipo. Más en 
 - **Dominio**: la conexión al directorio para entrar con las cuentas del dominio. La contraseña de la cuenta de
   lectura va cifrada como las de los perfiles, y tampoco pasa al historial.
 - **Preferencias de lista**: las columnas que elige cada persona en cada lista.
+- **Lo que no va a Nagios** («Elegir qué va a Nagios»): solo lo quitado, así lo nuevo va solo. Cuatro tablas con
+  historial: las máquinas (MaquinaFueraDeNagios), los puertos de cada máquina (PuertoFueraDeNagios: la máquina, el
+  protocolo y el número, no la fila del puerto abierto, que el escáner borra y vuelve a crear), las URL de las
+  aplicaciones (UrlFueraDeNagios: por la aplicación, que tiene una sola URL) y los certificados
+  (CertificadoFueraDeNagios). Cada fila se borra con lo suyo (CASCADE) y no sale en «Relacionado». Qué comprobaciones
+  van (puertos, SNMP, certificados y URL) y el último servidor de Nagios elegido van en Ajustes (los campos
+  `nagios_*`). No es del inventario: no va en el Excel global y se vacía al sobrescribirlo.
 
 ## Los datos de personas
 
