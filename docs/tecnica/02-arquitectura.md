@@ -145,7 +145,7 @@ sequenceDiagram
     participant B as PostgreSQL
     N->>P: HTTPS (TLS 1.2 o 1.3)
     Note over P: límite de 10 intentos por minuto<br/>en las páginas de entrar
-    P->>M: HTTP interno, con la IP real del navegador
+    P->>M: HTTPS interno (TLS 1.3), con la IP real del navegador
     Note over M: solo se fía de esa IP si viene del proxy<br/>HTTPS, cabeceras y política de contenido<br/>sesión, CSRF, cuenta y tope de sesión
     M->>V: la petición, con su usuario
     V->>V: ¿tiene permiso para esto?

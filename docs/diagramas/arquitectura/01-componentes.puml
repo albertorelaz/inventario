@@ -79,7 +79,7 @@ Registro <.. Actualizar : descarga las que faltan\n(sin internet, se cargan\nant
 
 Personas --> Proxy : HTTPS 443\n(80 → 443)
 Personas ..> Redireccion : 8443 y 8444\n(→ 443)
-Proxy --> Web : HTTP :8000
+Proxy --> Web : HTTPS :8000\n(TLS 1.3, con el\ncertificado del proxy)
 Web --> Db : 5432
 Tareas --> Db : 5432
 Lecturas --> Db : 5432

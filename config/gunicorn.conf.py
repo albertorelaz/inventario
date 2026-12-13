@@ -1,6 +1,7 @@
 # gunicorn del inventario, dentro del contenedor "web" de Docker. Lo publica el contenedor "proxy" (nginx); el puerto
 # 8000 no se publica, pero el propio servidor y los demás contenedores también llegan a él: por eso habla TLS 1.3 y
-# solo atiende a quien enseñe un certificado de la autoridad interna (el del proxy; abajo). Además, la aplicación solo
+# solo atiende a quien enseñe un certificado de la autoridad interna (abajo): el del proxy, que también lleva la
+# redirección (la misma imagen y configuración), y el de web, para su comprobación de salud. Además, la aplicación solo
 # se fía de la IP del navegador y del HTTPS que dice el proxy (nucleo/proxy.py).
 import os
 import ssl

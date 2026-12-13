@@ -14,10 +14,11 @@
 #                   HTTPS que dice el proxy (nucleo/proxy.py). Antes de sobrescribir el inventario con un Excel, hace
 #                   una copia cifrada de la base con la clave pública de las copias (clave-copias/, solo para leer) y
 #                   la deja en copias/: las dos carpetas, junto a este fichero, las prepara actualizar.sh.
-#                   Del proxy a la web, TLS 1.3 y la web solo atiende a quien enseñe el certificado del proxy: su
-#                   puerto lo alcanzan los demás, pero no pasan del saludo. Los certificados, en certs-internos/ (solo
-#                   para leer: web/ en web, proxy/ en el proxy), los hace y renueva actualizar.sh con una autoridad
-#                   propia de esta instalación, cuya clave no ve ningún contenedor (nucleo/certificados_internos.py).
+#                   Del proxy a la web, TLS 1.3 y la web solo atiende a quien enseñe el certificado del proxy (el
+#                   proxy y la redirección): su puerto lo alcanzan los demás, pero no pasan del saludo. Los
+#                   certificados, en certs-internos/ (solo para leer: web/ en web, proxy/ en el proxy), los hace y
+#                   renueva actualizar.sh con una autoridad propia de esta instalación, cuya clave no ve ningún
+#                   contenedor (nucleo/certificados_internos.py).
 #   tareas          la cola de las importaciones (manage.py atiende_tareas): revisa e importa en segundo plano lo
 #                   grande, «Sobrescribir» (con la copia cifrada, en las mismas carpetas que web) y «Fusionar» el Excel
 #                   entero, una cada vez; y lanza la limpieza diaria a las 00:00 UTC. La misma imagen que web, sin
