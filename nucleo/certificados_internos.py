@@ -169,15 +169,19 @@ def _pem_clave(clave):
                                serialization.NoEncryption())
 
 
-def _escribe(ruta, datos):
+def _escribe(ruta, datos, modo, usuario=0, grupo=0):
     """De una vez: en un temporal de la misma carpeta (solo para su dueño) que sustituye al fichero. Un corte a medias
-    deja el de antes."""
+    deja el de antes. El temporal ya lleva su dueño y sus permisos: la web y el proxy, en marcha, pueden leer el fichero
+    desde el primer momento (con los de mkstemp, una clave nueva sería solo de root hasta el final)."""
     descriptor, temporal = tempfile.mkstemp(dir=ruta.parent, prefix=f'.{ruta.name}.')
     try:
         with os.fdopen(descriptor, 'wb') as fichero:
             fichero.write(datos)
             fichero.flush()
             os.fsync(fichero.fileno())
+            if os.geteuid() == 0:
+                os.fchown(fichero.fileno(), usuario, grupo)
+            os.fchmod(fichero.fileno(), modo)
         os.replace(temporal, ruta)
     except BaseException:
         Path(temporal).unlink(missing_ok=True)
@@ -205,8 +209,8 @@ def prepara(carpeta, ahora=None):
     if nueva:
         ca, clave_ca = nueva_ca(ahora)
         # primero la clave: si se corta entre las dos, la próxima vez no hacen pareja y se hace otra
-        _escribe(carpeta / 'ca.key', _pem_clave(clave_ca))
-        _escribe(carpeta / 'ca.crt', _pem(ca))
+        _escribe(carpeta / 'ca.key', _pem_clave(clave_ca), 0o600)
+        _escribe(carpeta / 'ca.crt', _pem(ca), 0o644)
     _permisos(carpeta / 'ca.key', 0o600)
     _permisos(carpeta / 'ca.crt', 0o644)
     salida['autoridad'] = (nueva, ca.not_valid_after_utc)
@@ -220,10 +224,10 @@ def prepara(carpeta, ahora=None):
         nuevo = not hoja_vale(nombre, certificado, clave, ca, ahora)
         if nuevo:
             certificado, clave = nueva_hoja(nombre, ca, clave_ca, ahora)
-            _escribe(key, _pem_clave(clave))
-            _escribe(crt, _pem(certificado))
+            _escribe(key, _pem_clave(clave), modo, usuario, grupo)
+            _escribe(crt, _pem(certificado), 0o644)
         if not (sub / 'ca.crt').is_file() or (sub / 'ca.crt').read_bytes() != _pem(ca):
-            _escribe(sub / 'ca.crt', _pem(ca))
+            _escribe(sub / 'ca.crt', _pem(ca), 0o644)
             nuevo = True
         _permisos(key, modo, usuario, grupo)
         _permisos(crt, 0o644)

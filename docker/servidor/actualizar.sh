@@ -182,16 +182,29 @@ echo "== 4b. Certificados entre el proxy y la aplicación (certs-internos/)"
 # certificados_internos con la imagen de la aplicación ya comprobada (en el servidor no hace falta nada más). Como root
 # dentro del contenedor y con los permisos justos para dejar cada clave a nombre de quien la usa: la de web, del
 # usuario 10001; la del proxy, del grupo 101; la de la autoridad, solo de root, y no la monta ningún contenedor. Aún no
-# cambia nada de lo que está en marcha: si falla, los contenedores siguen como estaban
+# recrea nada ni toca la base: si falla, para aquí, y la próxima vez rehace lo que haya quedado a medias
 mkdir -p certs-internos
 chmod 700 certs-internos
 if ! INTERNOS=$(docker compose run --rm --no-deps --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
                   -v "$PWD/certs-internos:/genera" web python manage.py certificados_internos /genera); then
   echo "No se han podido hacer los certificados de certs-internos/ (¿la imagen de la aplicación del .env es de esta"
-  echo "versión?). Los contenedores siguen como estaban."
+  echo "versión?). No se ha recreado ningún contenedor ni se ha tocado la base: arregla lo que dice arriba y vuelve a"
+  echo "lanzar actualizar.sh, que rehace lo que haya quedado a medias."
   exit 1
 fi
 echo "$INTERNOS"
+# nginx lee los certificados internos solo al arrancar o al recargar (la señal HUP: sin cortar ninguna conexión); web,
+# en cada conexión. Si los del proxy son nuevos (también con otra autoridad), el proxy que está en marcha los lee ya:
+# con otra autoridad, hasta recargarlo, ni él se fiaría de web ni web de él, y el paso 5 tiene la aplicación en marcha.
+# Si es uno de antes, sin TLS hacia web, vuelve a leer lo suyo; si no hay proxy (la primera vez), no hace nada
+recarga_proxy() {
+  if ! docker compose kill -s HUP proxy >/dev/null 2>&1; then
+    echo "   AVISO: no se ha podido recargar el proxy (docker compose kill -s HUP proxy): mira docker compose ps"
+  fi
+}
+if grep -q '^   proxy: nuevo' <<<"$INTERNOS"; then
+  recarga_proxy
+fi
 
 echo "== 5. Base de datos al día"
 # si la imagen de la base trae otra versión de PostgreSQL (o los datos están en el volumen de antes), se pasan a la
@@ -223,11 +236,9 @@ if [ -n "$EN_PAUSA" ]; then
   fi
 fi
 docker compose up -d --remove-orphans "${SIN_LECTURAS[@]}"
-# nginx lee los certificados internos al arrancar: si los del proxy son nuevos (paso 4b), que los lea ya (web los lee
-# en cada conexión)
-if grep -q '^   proxy: nuevo' <<<"$INTERNOS"; then
-  docker compose restart proxy
-fi
+# el proxy vuelve a leer los certificados internos (paso 4b) siempre, aunque esta vez no hayan cambiado: up no recrea
+# un proxy que no cambia, y si otra vez se cortó entre que se hicieron y se recargó, aún tendría los de antes
+recarga_proxy
 # up no para el contenedor de un perfil que se ha quitado de COMPOSE_PROFILES (y --remove-orphans tampoco: el
 # servicio sigue en compose.yaml); config --services solo lista los activos, y rm -sf lo quita por su nombre
 ACTIVOS=$(docker compose config --services)

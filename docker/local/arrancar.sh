@@ -71,9 +71,8 @@ echo "   hechas"
 # (docker/servidor/actualizar.sh, paso 4b): la primera vez, y después solo lo que falta o caduca pronto
 mkdir -p certs-internos
 chmod 700 certs-internos
-INTERNOS=$(docker compose run --rm --no-deps --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
-             -v "$PWD/certs-internos:/genera" web python manage.py certificados_internos /genera)
-echo "$INTERNOS"
+docker compose run --rm --no-deps --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
+  -v "$PWD/certs-internos:/genera" web python manage.py certificados_internos /genera
 
 echo "== 3. Base de datos al día"
 # con otra versión de PostgreSQL en la imagen (o los datos en el volumen de antes), se pasan a la nueva y la de antes
@@ -88,9 +87,10 @@ docker compose run --rm --no-deps web python manage.py prepara_grupos
 
 echo "== 4. Arranque"
 docker compose up -d --remove-orphans --wait
-# nginx lee los certificados internos al arrancar: si los del proxy son nuevos, que los lea ya
-if grep -q '^   proxy: nuevo' <<<"$INTERNOS"; then
-  docker compose restart proxy
+# nginx lee los certificados internos solo al arrancar o al recargar (web, en cada conexión): se recarga siempre (la
+# señal HUP, sin cortar nada), también si up no ha recreado el proxy y los suyos han cambiado
+if ! docker compose kill -s HUP proxy >/dev/null 2>&1; then
+  echo "   AVISO: no se ha podido recargar el proxy (docker compose kill -s HUP proxy)"
 fi
 docker image prune -f >/dev/null
 docker compose ps --format '   {{.Service}}: {{.Status}}'

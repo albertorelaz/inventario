@@ -120,8 +120,55 @@ class Generador(Base):
     @unittest.skipUnless(ES_ROOT, 'solo como root se cambian los dueños')
     def test_como_root_sin_permiso_de_cambiar_dueños_falla(self):
         """En el servidor va como root con CHOWN: si no pudiera, mejor fallar que dejar la clave de web sin leer."""
-        with mock.patch('os.chown', side_effect=PermissionError('sin CHOWN')), self.assertRaises(PermissionError):
+        sin_chown = PermissionError('sin CHOWN')
+        with mock.patch('os.chown', side_effect=sin_chown), mock.patch('os.fchown', side_effect=sin_chown), \
+                self.assertRaises(PermissionError):
             ci.prepara(self.carpeta)
+        # y no deja temporales
+        self.assertFalse([r for r in self.carpeta.rglob('.*')])
+
+    def test_cada_fichero_llega_con_su_dueño_y_sus_permisos(self):
+        """Cada fichero sustituye al de antes ya con su dueño y sus permisos: la web y el proxy, en marcha, pueden
+        leerlo desde el primer momento. Si se corta entre la clave y el certificado (un disco lleno), la clave nueva la
+        sigue leyendo la web (no queda solo para root), y la vez siguiente se rehace la pareja."""
+        modos = {'ca.key': (0o600, 0, 0), 'ca.crt': (0o644, 0, 0), 'web.key': (0o400, ci.USUARIO_WEB, 0),
+                 'proxy.key': (0o440, 0, ci.GRUPO_PROXY), 'web.crt': (0o644, 0, 0), 'proxy.crt': (0o644, 0, 0)}
+        sustituye, vistos = os.replace, []
+
+        def mira(origen, destino):
+            estado = os.stat(origen)
+            vistos.append((Path(destino).name, (estado.st_mode & 0o777, estado.st_uid, estado.st_gid)))
+            return sustituye(origen, destino)
+
+        with mock.patch('os.replace', side_effect=mira):
+            ci.prepara(self.carpeta)
+        self.assertEqual({nombre for nombre, _ in vistos}, set(modos))
+        for nombre, (modo, usuario, grupo) in vistos:
+            with self.subTest(nombre):
+                self.assertEqual(modo, modos[nombre][0])
+                if ES_ROOT:
+                    self.assertEqual((usuario, grupo), modos[nombre][1:])
+        # cortado entre la clave de web y su certificado
+        (self.carpeta / 'web' / 'web.key').unlink()
+        escribe = ci._escribe
+
+        def sin_sitio_para_el_certificado(ruta, *args):
+            if ruta.name == 'web.crt':
+                raise OSError(28, 'No queda espacio en el dispositivo')
+            return escribe(ruta, *args)
+
+        with mock.patch.object(ci, '_escribe', side_effect=sin_sitio_para_el_certificado), \
+                self.assertRaises(OSError):
+            ci.prepara(self.carpeta)
+        clave = (self.carpeta / 'web' / 'web.key').stat()
+        self.assertEqual(clave.st_mode & 0o777, 0o400)
+        if ES_ROOT:
+            self.assertEqual((clave.st_uid, clave.st_gid), (ci.USUARIO_WEB, 0))
+        salida = ci.prepara(self.carpeta)
+        self.assertEqual({n for n, (nuevo, _) in salida.items() if nuevo}, {'web'})
+        certificado = carga(self.carpeta / 'web' / 'web.crt')
+        self.assertTrue(ci.hoja_vale('web', certificado, ci._lee_clave(self.carpeta / 'web' / 'web.key'),
+                                     carga(self.carpeta / 'ca.crt')))
 
     def test_se_puede_repetir_sin_cambiar_nada(self):
         primera = ci.prepara(self.carpeta)
@@ -242,7 +289,7 @@ class Generador(Base):
         ci.prepara(self.carpeta)
         antes = self.contenido()
         with mock.patch('os.replace', side_effect=OSError('disco lleno')), self.assertRaises(OSError):
-            ci._escribe(self.carpeta / 'web' / 'web.crt', b'a medias')
+            ci._escribe(self.carpeta / 'web' / 'web.crt', b'a medias', 0o644)
         self.assertEqual(self.contenido(), antes)
 
 
@@ -404,7 +451,9 @@ class QuienArrancaLaPila(SimpleTestCase):
             (carpeta / 'bin' / nombre).chmod(0o755)
         internos = ('docker compose run --rm --no-deps --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add '
                     f'FOWNER -v {local}/certs-internos:/genera web python manage.py certificados_internos /genera')
-        for proxy, reinicia in (('nuevo', True), ('se deja', False)):
+        # el proxy vuelve a leer los suyos después de arrancar siempre, aunque esta vez no hayan cambiado: up no lo
+        # recrea si no cambia, y una vez anterior pudo cortarse entre que se hicieron y se arrancó
+        for proxy in ('nuevo', 'se deja'):
             with self.subTest(proxy=proxy):
                 registro = carpeta / 'registro'
                 registro.unlink(missing_ok=True)
@@ -419,7 +468,10 @@ class QuienArrancaLaPila(SimpleTestCase):
                 migra = 'docker compose run --rm --no-deps web python manage.py migrate --noinput'
                 self.assertLess(llamadas.index(internos), llamadas.index(migra))
                 arranque = llamadas.index('docker compose up -d --remove-orphans --wait')
-                self.assertEqual(llamadas[arranque + 1:arranque + 2] == ['docker compose restart proxy'], reinicia)
+                self.assertEqual(llamadas[arranque + 1], 'docker compose kill -s HUP proxy')
+                self.assertEqual(llamadas.count('docker compose kill -s HUP proxy'), 1)
+                self.assertNotIn('docker compose restart proxy', llamadas)
+                self.assertNotIn('no se ha podido recargar el proxy', r.stdout)
                 self.assertEqual((local / 'certs-internos').stat().st_mode & 0o777, 0o700)
 
     def test_el_examen_de_zap(self):

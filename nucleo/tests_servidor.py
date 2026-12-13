@@ -901,7 +901,7 @@ class Actualizar(SimpleTestCase):
             'docker compose up -d --wait db',
             'docker compose run --rm --no-deps web python manage.py migrate --noinput',
             'docker compose run --rm --no-deps web python manage.py prepara_grupos',
-            'docker compose up -d --remove-orphans', 'docker compose config --services',
+            'docker compose up -d --remove-orphans', self.RECARGA_PROXY, 'docker compose config --services',
             *(f'docker compose rm -sf {servicio}' for servicio in con_perfil),
             'docker image prune -f', 'docker compose ps'])
         self.assertEqual((self.aqui / 'certs').stat().st_mode & 0o777, 0o750)
@@ -955,8 +955,9 @@ class Actualizar(SimpleTestCase):
         migrar = llamadas.index('docker compose run --rm --no-deps web python manage.py prepara_grupos')
         self.assertEqual(llamadas[migrar + 1:], [
             'docker compose config --services', 'docker compose rm -sf lecturas',
-            'docker compose up -d --remove-orphans db web descubrimiento proxy', 'docker compose config --services',
-            'docker compose rm -sf redireccion', 'docker image prune -f', 'docker compose ps'])
+            'docker compose up -d --remove-orphans db web descubrimiento proxy', self.RECARGA_PROXY,
+            'docker compose config --services', 'docker compose rm -sf redireccion', 'docker image prune -f',
+            'docker compose ps'])
         self.assertIn(f"sudo bash -c 'cd {self.aqui} && docker compose exec web python manage.py lee_snmp --simular'",
                       r.stdout)
         self.assertIn(f"sudo bash -c 'cd {self.aqui} && docker compose up -d lecturas'", r.stdout)
@@ -1044,33 +1045,74 @@ class Actualizar(SimpleTestCase):
         return ('docker compose run --rm --no-deps --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER '
                 f'-v {self.aqui}/certs-internos:/genera web python manage.py certificados_internos /genera')
 
-    def test_los_certificados_internos(self):
-        """Con la imagen ya comprobada y antes de tocar la base: si no se pueden hacer (una imagen de antes, sin la
-        orden), para con los contenedores como estaban. Si los del proxy son nuevos, el proxy se reinicia después de
-        arrancar (nginx los lee al arrancar; web, en cada conexión); si no, no."""
-        self.con_clave()
-        r = self.lanza(FALLA=self.internos())
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn('No se han podido hacer los certificados de certs-internos/', r.stdout)
-        self.assertIn('Los contenedores siguen como estaban.', r.stdout)
-        self.assertEqual(self.llamadas()[-1], self.internos())
-        # docker de mentira que contesta como manage.py certificados_internos
+    # nginx vuelve a leer sus certificados (y nada más), sin cortar ninguna conexión
+    RECARGA_PROXY = 'docker compose kill -s HUP proxy'
+
+    def con_salida_de_internos(self):
+        """docker de mentira que contesta como manage.py certificados_internos (lo que diga SALIDA_INTERNOS)."""
         docker = self.carpeta / 'bin' / 'docker'
         docker.write_text(FALSO.replace('case "$(basename "$0") $*" in', 'case "$*" in\n'
                                         '  *certificados_internos*) printf "%s\\n" "$SALIDA_INTERNOS" ;;\nesac\n'
                                         'case "$(basename "$0") $*" in', 1))
-        for proxy, reinicia in (('nuevo', True), ('se deja', False)):
+
+    @staticmethod
+    def salida_de_internos(proxy):
+        return (f'   autoridad: se deja, caduca el 01/01/2036\n   web: nuevo, caduca el 01/01/2028\n'
+                f'   proxy: {proxy}, caduca el 01/01/2028')
+
+    def test_los_certificados_internos(self):
+        """Con la imagen ya comprobada y antes de tocar la base: si no se pueden hacer (una imagen de antes, sin la
+        orden), para sin recrear nada. Si los del proxy son nuevos, el que está en marcha los lee en seguida (con otra
+        autoridad, si no, ni él ni web se fiarían del otro mientras se migra); y después de arrancar se recarga
+        siempre."""
+        self.con_clave()
+        r = self.lanza(FALLA=self.internos())
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('No se han podido hacer los certificados de certs-internos/', r.stdout)
+        self.assertIn('No se ha recreado ningún contenedor ni se ha tocado la base', r.stdout)
+        self.assertEqual(self.llamadas()[-1], self.internos())
+        self.con_salida_de_internos()
+        for proxy, en_seguida in (('nuevo', True), ('se deja', False)):
             with self.subTest(proxy=proxy):
-                salida = (f'   autoridad: se deja, caduca el 01/01/2036\n   web: nuevo, caduca el 01/01/2028\n'
-                          f'   proxy: {proxy}, caduca el 01/01/2028')
+                salida = self.salida_de_internos(proxy)
                 r = self.lanza(SALIDA_INTERNOS=salida)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                self.assertIn(f'== 4b. Certificados entre el proxy y la aplicación (certs-internos/)\n{salida}\n',
-                              r.stdout)
+                self.assertIn(f'== 4b. Certificados entre el proxy y la aplicación (certs-internos/)\n{salida}\n'
+                              '== 5. Base de datos al día\n', r.stdout)
                 llamadas = self.llamadas()
+                hechos = llamadas.index(self.internos())
+                self.assertEqual(llamadas[hechos + 1] == self.RECARGA_PROXY, en_seguida)
                 arranque = llamadas.index('docker compose up -d --remove-orphans')
-                self.assertEqual(llamadas[arranque + 1] == 'docker compose restart proxy', reinicia)
-                self.assertEqual(llamadas.count('docker compose restart proxy'), int(reinicia))
+                self.assertEqual(llamadas[arranque + 1], self.RECARGA_PROXY)
+                self.assertEqual(llamadas.count(self.RECARGA_PROXY), 1 + en_seguida)
+                self.assertNotIn('docker compose restart proxy', llamadas)
+                self.assertNotIn('no se ha podido recargar el proxy', r.stdout)
+
+    def test_tras_cortarse_a_medias_el_proxy_lee_los_suyos(self):
+        """Una vez hace otros certificados del proxy y se corta antes de arrancar (aquí, al migrar); la siguiente ya
+        no los hace («se deja»), pero el proxy, que up no recrea si no ha cambiado, se recarga igual: si no, se
+        quedaría con los de antes (con otra autoridad, web ya no le atendería)."""
+        self.con_clave()
+        self.con_salida_de_internos()
+        migrar = 'docker compose run --rm --no-deps web python manage.py migrate --noinput'
+        r = self.lanza(SALIDA_INTERNOS=self.salida_de_internos('nuevo'), FALLA=migrar)
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.llamadas()[-1], migrar)
+        r = self.lanza(SALIDA_INTERNOS=self.salida_de_internos('se deja'))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        llamadas = self.llamadas()
+        self.assertEqual(llamadas.count(self.RECARGA_PROXY), 1)
+        self.assertEqual(llamadas[llamadas.index('docker compose up -d --remove-orphans') + 1], self.RECARGA_PROXY)
+
+    def test_si_no_se_puede_recargar_el_proxy_avisa_y_sigue(self):
+        """Sin proxy en marcha (la primera vez) docker compose kill no hace nada; si falla, lo dice y sigue: el
+        resto (la copia diaria) también hace falta, y docker compose ps, justo después, dice cómo está el proxy."""
+        self.con_clave()
+        self.con_salida_de_internos()
+        r = self.lanza(SALIDA_INTERNOS=self.salida_de_internos('nuevo'), FALLA=self.RECARGA_PROXY)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count('AVISO: no se ha podido recargar el proxy'), 2)
+        self.assertIn('docker compose ps', self.llamadas())
 
     def test_la_que_ya_es_la_de_su_huella_no_se_descarga(self):
         """Cargada con docker load en un servidor sin internet, o ya descargada: no se vuelve a descargar."""

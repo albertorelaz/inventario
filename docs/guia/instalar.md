@@ -63,7 +63,8 @@ proxy. No hay que hacer nada a mano. La primera vez crea una autoridad propia de
 root y no la ve ningún contenedor) y con ella los dos certificados; después, cada `actualizar.sh` renueva los que
 caducan en menos de 60 días (duran dos años; la autoridad, diez) y dice hasta cuándo valen. No es el certificado HTTPS
 de `certs/`, que sigue siendo cosa tuya. Si la web no sale «healthy» y su registro dice «Faltan los certificados
-internos», vuelve a lanzar `actualizar.sh`.
+internos», o el navegador da 502 y `docker compose logs proxy` dice «upstream SSL certificate verify error», vuelve a
+lanzar `actualizar.sh`: rehace lo que falte o haya quedado a medias, y el proxy vuelve a leer los suyos.
 
 **La huella.** `sudo bash /srv/inventario/comprueba_imagen.sh` dice, de cada imagen en marcha, si es la de su huella:
 tiene que decir «BIEN» en todas (la aplicación, el proxy y la base). Si dice otra cosa, para y mira
