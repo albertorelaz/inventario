@@ -44,7 +44,8 @@ las plantillas de cada lista.
 ya: cargadas con `docker load`, por ejemplo), comprueba que son las de su huella (si no, no arranca), pasa las
 migraciones, crea los grupos de permisos y arranca. La primera vez pone además en el `.env` la clave que cifra las
 credenciales SNMP (`INVENTARIO_CLAVE_CIFRADO`) y avisa: guarda una copia del `.env` fuera del servidor, porque la
-copia de la base no la lleva. También deja preparadas, en `/srv/inventario`, `clave-copias/` (la clave pública de las
+copia de la base no la lleva. Con esa clave se cifra también la del móvil de quien tiene el
+[doble factor](doble-factor.md#la-clave-de-cifrado-del-servidor). También deja preparadas, en `/srv/inventario`, `clave-copias/` (la clave pública de las
 copias) y `copias/`: lo que usan la web y el contenedor `tareas` para la copia cifrada de antes de sobrescribir el
 inventario con un Excel ([Copias de seguridad](copias.md)). Después:
 
