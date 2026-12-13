@@ -23,6 +23,8 @@ contar() { docker compose exec -T db psql -U inventario -d inventario -Atc "sele
 echo "   IPs: $(contar red_direccionip) · máquinas: $(contar maquinas_maquina) · personas: $(contar personas_contacto)"
 
 echo "== 3. Al día con el código y arranque"
+# lo cargado es de «inventario» (--no-owner): a nombre de la cuenta de la aplicación, con la que entra (arrancar.sh)
+bash cuenta_bd.sh
 docker compose run --rm --no-deps web python manage.py migrate --noinput
 docker compose up -d --wait
 shred -u "$COPIA" 2>/dev/null || rm -f "$COPIA"

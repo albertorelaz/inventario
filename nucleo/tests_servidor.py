@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -246,6 +247,65 @@ class Compose(SimpleTestCase):
             self.assertRegex(cabecera, rf'(?m)^#   {servicio} ')
         self.assertIn('"redireccion"', cabecera)
 
+    def test_la_aplicacion_entra_en_la_base_sin_superusuario(self):
+        """Los contenedores de la aplicación entran con la cuenta «aplicacion» (sin superusuario: cuenta_bd.sh) y su
+        contraseña, INVENTARIO_BD_CLAVE_APLICACION: cada uno en su environment, que pisa la INVENTARIO_BD_CLAVE del
+        .env (env_file), la del superusuario de la base. La base sigue creando a «inventario» con esa."""
+        for servicio in ('web', 'tareas', 'descubrimiento', 'lecturas'):
+            with self.subTest(servicio):
+                lineas = self.servicios[servicio]
+                self.assertIn('<<: *app', lineas)
+                self.assertIn('INVENTARIO_BD_USUARIO: aplicacion', lineas)
+                self.assertIn('INVENTARIO_BD_CLAVE: ${INVENTARIO_BD_CLAVE_APLICACION:?falta '
+                              'INVENTARIO_BD_CLAVE_APLICACION en .env}', lineas)
+                self.assertEqual(len([linea for linea in lineas if linea.startswith('environment:')]), 1)
+        self.assertIn('env_file: .env', ancla(self.compose, 'app'))
+        self.assertFalse([linea for linea in ancla(self.compose, 'app') if 'INVENTARIO_BD' in linea])
+        db = self.servicios['db']
+        self.assertIn('POSTGRES_USER: inventario', db)
+        self.assertIn('POSTGRES_PASSWORD: ${INVENTARIO_BD_CLAVE:?falta INVENTARIO_BD_CLAVE en .env}', db)
+        self.assertFalse([linea for linea in db if 'APLICACION' in linea])
+        self.assertIn('test: ["CMD-SHELL", "pg_isready -U inventario -d inventario"]', db)
+        # solo la base lleva la del superusuario
+        self.assertEqual(len(re.findall(r'\$\{INVENTARIO_BD_CLAVE[:}]', self.compose)), 1)
+        self.assertIn('cuenta_bd.sh', self.compose.split('\nname:', 1)[0])
+
+    @unittest.skipUnless(shutil.which('docker') and subprocess.run(['docker', 'compose', 'version'],
+                                                                    capture_output=True, check=False).returncode == 0,
+                         'sin docker compose')
+    def test_docker_compose_no_le_da_la_clave_del_superusuario_a_la_aplicacion(self):
+        """Lo que ve docker compose (con todos los perfiles): ningún contenedor de la aplicación lleva la contraseña
+        del superusuario de la base, sino la de su cuenta; sin ella en el .env, no arranca nada."""
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        shutil.copy(COMPOSE, carpeta)
+        superusuario, aplicacion = 'clave-del-superusuario-' + '3' * 20, '4' * 64
+        env = ('INVENTARIO_IMAGEN=inventario:prueba\nINVENTARIO_PROXY_IMAGEN=proxy:prueba\n'
+               f'INVENTARIO_BD_CLAVE={superusuario}\nCOMPOSE_PROFILES=descubrimiento,redireccion\nIP_SERVICIO=\n')
+        entorno = {k: v for k, v in os.environ.items() if not k.startswith(('COMPOSE_', 'INVENTARIO_'))}
+        orden = ['docker', 'compose', '-p', 'prueba-cuenta', 'config', '--format', 'json']
+        (carpeta / '.env').write_text(env + f'INVENTARIO_BD_CLAVE_APLICACION={aplicacion}\n')
+        r = subprocess.run(orden, cwd=carpeta, capture_output=True, text=True, env=entorno, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        configuracion = json.loads(r.stdout)['services']
+        self.assertEqual(configuracion['db']['environment']['POSTGRES_USER'], 'inventario')
+        self.assertEqual(configuracion['db']['environment']['POSTGRES_PASSWORD'], superusuario)
+        for servicio in ('web', 'tareas', 'descubrimiento', 'lecturas'):
+            with self.subTest(servicio):
+                variables = configuracion[servicio]['environment']
+                self.assertEqual((variables['INVENTARIO_BD_USUARIO'], variables['INVENTARIO_BD_CLAVE']),
+                                 ('aplicacion', aplicacion))
+                self.assertNotIn(superusuario, json.dumps(configuracion[servicio]))
+        for servicio in ('proxy', 'redireccion'):
+            self.assertNotIn(superusuario, json.dumps(configuracion[servicio]))
+            self.assertNotIn(aplicacion, json.dumps(configuracion[servicio]))
+        for falta in ('', 'INVENTARIO_BD_CLAVE_APLICACION=\n'):
+            with self.subTest(falta=falta):
+                (carpeta / '.env').write_text(env + falta)
+                r = subprocess.run(orden, cwd=carpeta, capture_output=True, text=True, env=entorno, check=False)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('falta INVENTARIO_BD_CLAVE_APLICACION en .env', r.stderr)
+
 
 class Tareas(SimpleTestCase):
     """El contenedor de la cola de las importaciones (importacion/segundo_plano.py, manage.py atiende_tareas): la imagen
@@ -385,7 +445,8 @@ class Lecturas(SimpleTestCase):
         self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
         shutil.copy(COMPOSE, carpeta)
         (carpeta / '.env').write_text('INVENTARIO_IMAGEN=inventario:prueba\nINVENTARIO_PROXY_IMAGEN=proxy:prueba\n'
-                                      'INVENTARIO_BD_CLAVE=x\nINVENTARIO_CLAVE_CIFRADO=' + '1' * 64 + '\n')
+                                      'INVENTARIO_BD_CLAVE=x\nINVENTARIO_CLAVE_CIFRADO=' + '1' * 64 + '\n'
+                                      'INVENTARIO_BD_CLAVE_APLICACION=' + '2' * 64 + '\n')
         # sin las variables del entorno: docker compose las pondría antes que las del .env
         entorno = {k: v for k, v in os.environ.items() if not k.startswith(('COMPOSE_', 'INVENTARIO_'))}
         r = subprocess.run(['docker', 'compose', '-p', 'prueba-lecturas', '--profile', 'descubrimiento', 'config',
@@ -702,7 +763,8 @@ AVISO = ('Guarda una copia del .env fuera del servidor: la copia de la base no l
 class Actualizar(SimpleTestCase):
     """actualizar.sh copiado a una carpeta que no es /srv/inventario, lanzado desde otra."""
     ENV = ('INVENTARIO_IMAGEN=ghcr.io/ejemplo/inventario:latest\n# las de verdad, en el servidor\n'
-           'INVENTARIO_HOSTS=192.0.2.20,inventario.example.org\nCOMPOSE_PROFILES=\n')
+           'INVENTARIO_HOSTS=192.0.2.20,inventario.example.org\nCOMPOSE_PROFILES=\n'
+           'INVENTARIO_BD_CLAVE_APLICACION=' + '5' * 64 + '\n')
     BD, APP, PROXY = 'postgres:19', 'ghcr.io/ejemplo/inventario:v1', 'ghcr.io/ejemplo/inventario/proxy:v1'
     # las imágenes: la de la base, la aplicación y el proxy, descargadas y comprobadas con su huella
     IMAGENES = [*(llamada for servicio, imagen in (('db', BD), ('web', APP), ('proxy', PROXY)) for llamada in (
@@ -721,7 +783,7 @@ class Actualizar(SimpleTestCase):
         (self.carpeta / 'bin').mkdir()
         for falso in (self.carpeta / 'bin' / 'docker', self.carpeta / 'bin' / 'chgrp', self.carpeta / 'bin' / 'chown',
                       self.carpeta / 'bin' / 'systemctl', self.aqui / 'clave_copias.sh', self.aqui / 'copia_bd.sh',
-                      self.aqui / 'comprueba_imagen.sh', self.aqui / 'cambia_postgres.sh'):
+                      self.aqui / 'comprueba_imagen.sh', self.aqui / 'cambia_postgres.sh', self.aqui / 'cuenta_bd.sh'):
             falso.write_text(FALSO)
             falso.chmod(0o755)
         self.env, self.copias, self.registro = self.aqui / '.env', self.carpeta / 'copias', self.carpeta / 'registro'
@@ -776,7 +838,10 @@ class Actualizar(SimpleTestCase):
                 # el resto del .env, igual (con su salto de línea si no lo tenía), y solo lo lee root
                 texto = self.env.read_text()
                 self.assertTrue(texto.startswith(antes + ('\n' if antes and not antes.endswith('\n') else '')))
-                self.assertEqual(texto.splitlines()[-1], f'INVENTARIO_CLAVE_CIFRADO={clave}')
+                # (en el vacío, después, la contraseña de la base: test_la_contrasena_de_la_base_se_pone_una_vez)
+                self.assertEqual([linea for linea in texto.splitlines()
+                                  if not linea.startswith(('#', 'INVENTARIO_BD_CLAVE_APLICACION='))][-1],
+                                 f'INVENTARIO_CLAVE_CIFRADO={clave}')
                 self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
                 self.assertIn(AVISO, r.stdout)
                 # la segunda vez no cambia nada ni avisa
@@ -838,7 +903,7 @@ class Actualizar(SimpleTestCase):
         self.assertEqual(llamadas, [
             'clave_copias.sh', 'docker compose ps --status running db', copia[0], 'chgrp 101 certs certs/inventario.key',
             'chown 10001 copias', *self.IMAGENES, 'cambia_postgres.sh', 'docker compose stop tareas lecturas',
-            'docker compose up -d --wait db',
+            'docker compose up -d --wait db', 'cuenta_bd.sh',
             'docker compose run --rm --no-deps web python manage.py migrate --noinput',
             'docker compose run --rm --no-deps web python manage.py prepara_grupos',
             'docker compose up -d --remove-orphans', 'docker compose config --services',
@@ -962,7 +1027,8 @@ class Actualizar(SimpleTestCase):
         """Un actualizar.sh nuevo copiado solo (sin el comprueba_imagen.sh de su versión, por ejemplo): para antes de
         tocar nada y dice qué copiar."""
         self.escribe_env(self.ENV)
-        for falta in ('comprueba_imagen.sh', 'compose.yaml', 'clave_copias.sh', 'copia_bd.sh', 'cambia_postgres.sh'):
+        for falta in ('comprueba_imagen.sh', 'compose.yaml', 'clave_copias.sh', 'copia_bd.sh', 'cambia_postgres.sh',
+                      'cuenta_bd.sh'):
             with self.subTest(falta):
                 guardado = (self.aqui / falta).read_bytes()
                 (self.aqui / falta).unlink()
@@ -1054,11 +1120,93 @@ class Actualizar(SimpleTestCase):
                 devueltas = [self.BD, self.APP, self.PROXY] if servicio == 'proxy' else [self.BD, self.APP]
                 self.assertEqual(sorted(fin), sorted(f'docker tag {antes} {i}' for i in devueltas))
 
+    def contrasenas_bd(self):
+        return re.findall(r'(?m)^INVENTARIO_BD_CLAVE_APLICACION=(.*)$', self.env.read_text())
+
+    def test_la_contrasena_de_la_base_se_pone_una_vez(self):
+        """La de la cuenta de la aplicación en la base (cuenta_bd.sh): si el .env no la lleva, una nueva al final, solo
+        para root, antes de cualquier docker compose (compose.yaml no hace nada sin ella); la segunda vez, se deja."""
+        sin = self.ENV.replace('INVENTARIO_BD_CLAVE_APLICACION=' + '5' * 64 + '\n', '')
+        for antes in (f'{sin}INVENTARIO_CLAVE_CIFRADO={"0" * 64}\n', ''):
+            with self.subTest(antes=antes[-20:]):
+                self.escribe_env(antes)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                [clave] = self.contrasenas_bd()
+                self.assertRegex(clave, r'^[0-9a-f]{64}$')
+                texto = self.env.read_text()
+                self.assertTrue(texto.startswith(antes))
+                self.assertEqual(texto.splitlines()[-2:], [
+                    f'# la de la cuenta de la aplicación en la base (cuenta_bd.sh); la puso actualizar.sh el '
+                    f'{time.strftime("%d/%m/%Y")}', f'INVENTARIO_BD_CLAVE_APLICACION={clave}'])
+                self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+                self.assertIn('Contraseña de la cuenta de la aplicación en la base', r.stdout)
+                self.assertIn(f'Generada y escrita en {self.aqui}/.env.', r.stdout)
+                self.assertNotIn(clave, r.stdout + r.stderr)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.env.read_text(), texto)
+        # cada vez, otra
+        self.escribe_env('')
+        self.lanza()
+        self.assertNotEqual(self.contrasenas_bd(), [clave])
+        # antes que cualquier docker compose
+        texto = (SERVIDOR / 'actualizar.sh').read_text(encoding='utf-8')
+        self.assertLess(texto.index('mv .env.nuevo .env )\n  echo "   Generada y escrita en $PWD/.env."\nelse\n  echo "   ya '
+                                    'está en el .env: se deja"\nfi\n\necho "== 2.'),
+                        re.search(r'(?m)^[^#\n]*docker compose', texto).start())
+
+    def test_la_contrasena_de_la_base_vacia_se_rellena_en_su_sitio(self):
+        for vacia in ('INVENTARIO_BD_CLAVE_APLICACION=', 'INVENTARIO_BD_CLAVE_APLICACION=""',
+                      "INVENTARIO_BD_CLAVE_APLICACION=''", 'INVENTARIO_BD_CLAVE_APLICACION=  '):
+            with self.subTest(vacia):
+                lineas = self.ENV.splitlines()[:-1] + [f'INVENTARIO_CLAVE_CIFRADO={"0" * 64}']
+                lineas.insert(2, vacia)
+                self.escribe_env('\n'.join(lineas) + '\n')
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                [clave] = self.contrasenas_bd()
+                self.assertRegex(clave, r'^[0-9a-f]{64}$')
+                lineas[2] = f'INVENTARIO_BD_CLAVE_APLICACION={clave}'
+                self.assertEqual(self.env.read_text(), '\n'.join(lineas) + '\n')
+                self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+
+    def test_una_contrasena_de_la_base_que_no_vale_no_toca_nada(self):
+        """La que ya está se deja (cuenta_bd.sh se la pone a la cuenta), si vale: al menos 32 letras o cifras. Si no,
+        lo dice antes de tocar nada (ni la clave de cifrado)."""
+        sin = self.ENV.replace('INVENTARIO_BD_CLAVE_APLICACION=' + '5' * 64 + '\n', '')
+        for valor in ('Una-Puesta-A-Mano-1234567890abcdef', 'corta' * 6, 'con espacios ' + 'a' * 32, 'a' * 40 + '$'):
+            with self.subTest(valor):
+                antes = f'{sin}INVENTARIO_BD_CLAVE_APLICACION="{valor}"\n'
+                self.escribe_env(antes)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('INVENTARIO_BD_CLAVE_APLICACION, en', r.stdout)
+                self.assertIn('hacen falta al menos 32 letras o cifras', r.stdout)
+                self.assertIn('No se ha cambiado nada.', r.stdout)
+                self.assertEqual(self.llamadas(), [])
+                self.assertEqual(self.env.read_text(), antes)
+        for valor in ('UnaPuestaAMano1234567890abcdefXY', '"' + 'b' * 40 + '"'):
+            with self.subTest(valor):
+                antes = f'{sin}INVENTARIO_CLAVE_CIFRADO={"0" * 64}\nINVENTARIO_BD_CLAVE_APLICACION={valor}\n'
+                self.escribe_env(antes)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.env.read_text(), antes)
+
+    def test_sin_la_cuenta_de_la_base_no_migra(self):
+        """Si cuenta_bd.sh falla, actualizar.sh para: ni migraciones ni arranque (la web sigue con lo de antes)."""
+        self.con_clave()
+        r = self.lanza(FALLA='cuenta_bd.sh ')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.llamadas()[-2:], ['docker compose up -d --wait db', 'cuenta_bd.sh'])
+
 
 @unittest.skipUnless(shutil.which('bash') and shutil.which('openssl'), 'sin bash o sin openssl')
 class Arrancar(SimpleTestCase):
     """docker/local/arrancar.sh con su carpeta en una temporal (INVENTARIO_LOCAL) y docker y chgrp de mentira."""
-    ANTES = ['INVENTARIO_IMAGEN=inventario:local', 'INVENTARIO_HOSTS=localhost,127.0.0.1', 'COMPOSE_PROFILES=']
+    ANTES = ['INVENTARIO_IMAGEN=inventario:local', 'INVENTARIO_HOSTS=localhost,127.0.0.1', 'COMPOSE_PROFILES=',
+             'INVENTARIO_BD_CLAVE_APLICACION=' + '5' * 64]
 
     def setUp(self):
         self.carpeta = Path(tempfile.mkdtemp()).resolve()
@@ -1094,10 +1242,14 @@ class Arrancar(SimpleTestCase):
         self.assertIn(f'{self.local} | chown 10001 copias', (self.carpeta / 'registro').read_text())
         [clave] = self.claves()
         self.assertRegex(clave, r'^[0-9a-f]{64}$')
+        # y la de la cuenta de la aplicación en la base (cuenta_bd.sh), que se copia junto a compose.yaml
+        self.assertRegex(self.env.read_text(), r'(?m)^INVENTARIO_BD_CLAVE_APLICACION=[0-9a-f]{64}$')
+        self.assertTrue((self.local / 'cuenta_bd.sh').is_file())
         texto = self.env.read_text()
         r = self.lanza()
         self.assertEqual(self.env.read_text(), texto)
         self.assertNotIn('clave de cifrado nueva', r.stdout)
+        self.assertNotIn('contraseña nueva de la cuenta de la aplicación', r.stdout)
 
     def test_un_env_sin_la_clave_o_vacia(self):
         for vacia in (None, 'INVENTARIO_CLAVE_CIFRADO=', 'INVENTARIO_CLAVE_CIFRADO=""', "INVENTARIO_CLAVE_CIFRADO=' '",
@@ -1117,6 +1269,25 @@ class Arrancar(SimpleTestCase):
         self.env.write_text(con_clave)
         self.assertNotIn('clave de cifrado nueva', self.lanza().stdout)
         self.assertEqual(self.env.read_text(), con_clave)
+
+    def test_un_env_sin_la_contrasena_de_la_base_o_vacia(self):
+        """Un .env de antes de la cuenta de la aplicación en la base: se le añade su contraseña; la base, con su cuenta
+        (cuenta_bd.sh) antes de migrar."""
+        cifrado = f'INVENTARIO_CLAVE_CIFRADO={"1" * 64}'
+        for vacia in (None, 'INVENTARIO_BD_CLAVE_APLICACION=', 'INVENTARIO_BD_CLAVE_APLICACION=""'):
+            with self.subTest(linea=vacia):
+                lineas = [*self.ANTES[:-1], cifrado] + ([] if vacia is None else [vacia])
+                self.env.write_text('\n'.join(lineas) + '\n')
+                self.env.chmod(0o600)
+                r = self.lanza()
+                self.assertIn('con la contraseña nueva de la cuenta de la aplicación en la base', r.stdout)
+                [clave] = re.findall(r'(?m)^INVENTARIO_BD_CLAVE_APLICACION=(.*)$', self.env.read_text())
+                self.assertRegex(clave, r'^[0-9a-f]{64}$')
+                self.assertEqual(self.env.read_text(),
+                                 '\n'.join([*self.ANTES[:-1], cifrado, f'INVENTARIO_BD_CLAVE_APLICACION={clave}']) + '\n')
+                llamadas = [linea.split(' | ', 1)[1] for linea in (self.carpeta / 'registro').read_text().splitlines()]
+                self.assertLess(llamadas.index('docker compose up -d --wait db'),
+                                llamadas.index('docker compose run --rm --no-deps web python manage.py migrate --noinput'))
 
 
 # docker de mentira para cambia_postgres.sh: los contenedores, los volúmenes y lo que contestan, en el JSON de $ESTADO,
@@ -1296,8 +1467,9 @@ class CambiaPostgres(SimpleTestCase):
         llamadas = self.llamadas()
         self.assertLess(llamadas.index(f'exec {copia} pg_isready -q -h 127.0.0.1 -U inventario -d inventario'),
                         llamadas.index('exec c0ffee pg_dump -U inventario -Fc inventario'))
-        self.assertIn(f'exec -i {copia} pg_restore -U inventario -d inventario --exit-on-error --single-transaction',
-                      llamadas)
+        # sin los dueños: la cuenta de la aplicación no está en la base nueva (la crea después cuenta_bd.sh)
+        self.assertIn(f'exec -i {copia} pg_restore -U inventario -d inventario --no-owner --exit-on-error '
+                      '--single-transaction', llamadas)
         self.assertEqual(e['restaurado'], 'VOLCADO DE PRUEBA\n')
         self.assertTrue(e['antes_en_marcha'])
         self.assertEqual(e['servicios'], ['db', 'proxy'])
@@ -1447,6 +1619,165 @@ class CambiaPostgres(SimpleTestCase):
 
 # docker de mentira para comprueba_imagen.sh (y para el paso del pipeline que saca las huellas): lo que sabe, en el JSON
 # de $IMAGENES, y apunta cada llamada en $REGISTRO
+# docker de mentira para cuenta_bd.sh: apunta cada llamada y guarda lo que le llega por la entrada (el SQL, la
+# contraseña y la comprobación); LISTA, FALLA_CLAVE y QUEDA dicen qué contesta
+DOCKER_DE_LA_CUENTA = r'''#!/bin/sh
+printf '%s\n' "$*" >> "$REGISTRO"
+case "$*" in
+  *' pg_isready '*) exit "$LISTA" ;;
+  *'\password aplicacion')
+    cat > "$ENTRADAS/clave"
+    printf 'Enter new password for user "aplicacion": \nEnter it again: \n' >&2
+    [ -z "$FALLA_CLAVE" ] || { echo 'psql: error: la base no contesta' >&2; exit 1; } ;;
+  *' -At') cat > "$ENTRADAS/comprueba"; printf '%s' "$QUEDA" ;;
+  *) cat > "$ENTRADAS/sql" ;;
+esac
+'''
+
+
+@unittest.skipUnless(shutil.which('bash'), 'sin bash')
+class CuentaBd(SimpleTestCase):
+    """cuenta_bd.sh, copiado a una carpeta de instalación con su .env, y un docker de mentira. Que el SQL hace lo que
+    dice en un PostgreSQL de verdad (de una base hecha por el superusuario a una de la cuenta, migrar, la copia y
+    restaurarla) lo comprueba quien lo cambia, con Docker: ver el commit."""
+    CLAVE = '6' * 64
+    PSQL = 'compose exec -T db psql -U inventario -d inventario -X -q -v ON_ERROR_STOP=1'
+
+    def setUp(self):
+        self.carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.carpeta, ignore_errors=True)
+        self.aqui, self.entradas = self.carpeta / 'inventario-prueba', self.carpeta / 'entradas'
+        self.aqui.mkdir()
+        self.entradas.mkdir()
+        shutil.copy(SERVIDOR / 'cuenta_bd.sh', self.aqui)
+        (self.carpeta / 'bin').mkdir()
+        docker = self.carpeta / 'bin' / 'docker'
+        docker.write_text(DOCKER_DE_LA_CUENTA)
+        docker.chmod(0o755)
+        self.registro, self.env = self.carpeta / 'registro', self.aqui / '.env'
+        self.env.write_text(f'INVENTARIO_BD_CLAVE=del-superusuario\nINVENTARIO_BD_CLAVE_APLICACION={self.CLAVE}\n')
+
+    def lanza(self, **entorno):
+        self.registro.unlink(missing_ok=True)
+        base = {k: v for k, v in os.environ.items() if k != 'INVENTARIO_BD_CLAVE_APLICACION'}
+        return subprocess.run(['bash', str(self.aqui / 'cuenta_bd.sh')], capture_output=True, text=True, cwd=self.carpeta,
+                              env={**base, 'PATH': f'{self.carpeta / "bin"}:{os.environ["PATH"]}', 'LISTA': '0',
+                                   'FALLA_CLAVE': '', 'QUEDA': '', 'REGISTRO': str(self.registro),
+                                   'ENTRADAS': str(self.entradas), **entorno})
+
+    def llamadas(self):
+        return self.registro.read_text().splitlines() if self.registro.exists() else []
+
+    def test_la_cuenta_sin_superusuario_y_duena_de_todo(self):
+        r = self.lanza()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.llamadas(), ['compose exec -T db pg_isready -q -U inventario -d inventario',
+                                           f'{self.PSQL} --single-transaction', f'{self.PSQL} -c \\password aplicacion',
+                                           f'{self.PSQL} -At'])
+        sql = (self.entradas / 'sql').read_text()
+        # la cuenta, si no está (se puede lanzar las veces que haga falta), y siempre sin ningún permiso de más
+        self.assertIn("IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'aplicacion') THEN\n"
+                      "    CREATE ROLE aplicacion LOGIN;", sql)
+        self.assertIn('ALTER ROLE aplicacion LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION '
+                      'NOBYPASSRLS;', sql)
+        self.assertIn('ALTER DATABASE inventario OWNER TO aplicacion;', sql)
+        # lo de public a nombre de otro, uno a uno (REASSIGN OWNED BY inventario se llevaría lo del sistema), sin lo de
+        # las extensiones ni las secuencias de una columna (van con su tabla)
+        self.assertNotIn('REASSIGN', sql)
+        for orden in ("EXECUTE format('ALTER %s %s OWNER TO aplicacion', objeto.clase, objeto.nombre);",
+                      "EXECUTE format('ALTER ROUTINE %s OWNER TO aplicacion', objeto.nombre);",
+                      "EXECUTE format('ALTER COLLATION %s OWNER TO aplicacion', objeto.nombre);",
+                      "EXECUTE format('ALTER STATISTICS %s OWNER TO aplicacion', objeto.nombre);"):
+            self.assertIn(orden, sql)
+        self.assertEqual(sql.count("d.deptype = 'e'"), 4)
+        self.assertIn("c.relkind = 'S' AND d.deptype IN ('a', 'i')", sql)
+        self.assertIn("ALTER SCHEMA public OWNER TO pg_database_owner;", sql)
+        # la contraseña, por la entrada de \password (dos veces): ni en la línea de órdenes, ni en el SQL, ni en
+        # pantalla. Tampoco lo que dice psql al pedirla
+        self.assertEqual((self.entradas / 'clave').read_text(), f'{self.CLAVE}\n{self.CLAVE}\n')
+        self.assertNotIn(self.CLAVE, self.registro.read_text() + sql + r.stdout + r.stderr)
+        self.assertNotIn('Enter', r.stdout + r.stderr)
+        self.assertNotIn('del-superusuario', self.registro.read_text() + sql)
+        # y lo comprueba: los permisos, la base y lo de public que siga a nombre de otro
+        comprueba = (self.entradas / 'comprueba').read_text()
+        self.assertIn('rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin',
+                      comprueba)
+        self.assertIn("datname = 'inventario' AND datdba <> 'aplicacion'::regrole", comprueba)
+        for catalogo in ('pg_class', 'pg_proc', 'pg_type', 'pg_collation', 'pg_statistic_ext'):
+            self.assertIn(f"SELECT '{catalogo}'::regclass", comprueba)
+        self.assertIn('Hecho: la base y todo lo suyo son de aplicacion, que no es superusuario.', r.stdout)
+
+    def test_la_contrasena_como_la_lee_docker_compose(self):
+        """La última línea del .env, sin espacios ni comillas a los lados; la del entorno, antes que la del .env."""
+        otra = '7' * 64
+        for env in (f'INVENTARIO_BD_CLAVE_APLICACION="{self.CLAVE}"\n',
+                    f"export INVENTARIO_BD_CLAVE_APLICACION = '{self.CLAVE}'  \r\n",
+                    f'INVENTARIO_BD_CLAVE_APLICACION={otra}\nINVENTARIO_BD_CLAVE_APLICACION={self.CLAVE}\n'):
+            with self.subTest(env):
+                self.env.write_text(env)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual((self.entradas / 'clave').read_text(), f'{self.CLAVE}\n{self.CLAVE}\n')
+        r = self.lanza(INVENTARIO_BD_CLAVE_APLICACION=otra)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.entradas / 'clave').read_text(), f'{otra}\n{otra}\n')
+
+    def test_sin_contrasena_o_con_una_que_no_vale_no_toca_nada(self):
+        for env in ('', 'INVENTARIO_BD_CLAVE_APLICACION=\n', 'INVENTARIO_BD_CLAVE_APLICACION=""\n',
+                    'INVENTARIO_BD_CLAVE_APLICACION=' + 'a' * 31 + '\n', 'INVENTARIO_BD_CLAVE_APLICACION=' + 'a' * 40 + '$\n',
+                    f'INVENTARIO_BD_CLAVE_APLICACION={self.CLAVE}\nINVENTARIO_BD_CLAVE_APLICACION=\n'):
+            with self.subTest(env):
+                self.env.write_text(env)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('falta o no vale: hacen falta al menos 32 letras o cifras', r.stdout)
+                self.assertIn('No se ha cambiado nada.', r.stdout)
+                self.assertEqual(self.llamadas(), [])
+        self.env.unlink()
+        r = self.lanza()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f'Falta {self.aqui}/.env', r.stdout)
+
+    def test_con_la_base_parada_no_toca_nada(self):
+        r = self.lanza(LISTA='2')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('La base no está en marcha (docker compose up -d --wait db). No se ha cambiado nada.', r.stdout)
+        self.assertEqual(len(self.llamadas()), 1)
+
+    def test_si_algo_falla_lo_dice_y_sale_con_error(self):
+        """Sin la contraseña puesta: el error de psql, sin lo que dice al pedirla, y no sigue. Con algo que no ha
+        quedado como debe (la comprobación): lo que es, y sale con 1."""
+        r = self.lanza(FALLA_CLAVE='1')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('psql: error: la base no contesta', r.stdout)
+        self.assertIn('No se ha podido poner la contraseña de la cuenta aplicacion.', r.stdout)
+        self.assertNotIn('Enter', r.stdout + r.stderr)
+        self.assertEqual(self.llamadas()[-1], f'{self.PSQL} -c \\password aplicacion')
+        r = self.lanza(QUEDA='función public.una_de_antes() (de inventario)')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('función public.una_de_antes() (de inventario)', r.stdout)
+        self.assertIn('La cuenta de la aplicación no ha quedado como debe', r.stdout)
+        self.assertNotIn('Hecho', r.stdout)
+
+    def test_la_lanzan_antes_de_migrar(self):
+        """actualizar.sh y arrancar.sh, con la base en marcha y antes de migrar (las migraciones ya van con la cuenta);
+        y después de restaurar una copia (copia_bd.sh, docs/guia/copias.md y cargar_copia.sh), antes de migrar."""
+        migrar = 'docker compose run --rm --no-deps web python manage.py migrate --noinput'
+        for script in (SERVIDOR / 'actualizar.sh', DOCKER / 'local' / 'arrancar.sh'):
+            with self.subTest(script.name):
+                texto = script.read_text(encoding='utf-8')
+                self.assertLess(texto.index('\ndocker compose up -d --wait db\n'), texto.index('\nbash cuenta_bd.sh\n'))
+                self.assertLess(texto.index('\nbash cuenta_bd.sh\n'), texto.index(f'\n{migrar}\n'))
+        self.assertIn('cuenta_bd.sh; do', (DOCKER / 'local' / 'arrancar.sh').read_text(encoding='utf-8'))
+        cargar = (DOCKER / 'local' / 'cargar_copia.sh').read_text(encoding='utf-8')
+        self.assertLess(cargar.index('pg_restore'), cargar.index('\nbash cuenta_bd.sh\n'))
+        self.assertLess(cargar.index('\nbash cuenta_bd.sh\n'), cargar.index(f'\n{migrar}\n'))
+        for texto in ((SERVIDOR / 'copia_bd.sh').read_text(encoding='utf-8'),
+                      (RAIZ / 'docs' / 'guia' / 'copias.md').read_text(encoding='utf-8')):
+            self.assertLess(texto.index('pg_restore -U inventario -d inventario'), texto.index('bash cuenta_bd.sh'))
+            self.assertLess(texto.index('bash cuenta_bd.sh'), texto.index(migrar))
+
+
 DOCKER_DE_IMAGENES = r'''#!{python}
 import io, json, os, sys, tarfile
 args = sys.argv[1:]

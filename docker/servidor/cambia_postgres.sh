@@ -217,8 +217,11 @@ done
   || falla "La base nueva no está vacía: no se le pasa nada encima."
 
 echo "   Pasando los datos (pg_dump | pg_restore, en una sola transacción)"
+# sin los dueños (--no-owner): la base nueva solo tiene a «inventario», y no la cuenta de la aplicación, que es la dueña
+# de las tablas. Todo queda a nombre de «inventario» y cuenta_bd.sh, que actualizar.sh lanza después, crea la cuenta y
+# se lo pasa
 docker exec "$ANTES" pg_dump -U "$USUARIO" -Fc "$BASE" \
-  | docker exec -i "$COPIA" pg_restore -U "$USUARIO" -d "$BASE" --exit-on-error --single-transaction \
+  | docker exec -i "$COPIA" pg_restore -U "$USUARIO" -d "$BASE" --no-owner --exit-on-error --single-transaction \
   || falla "No se han podido pasar los datos."
 echo "   Comprobando que cada tabla tiene las mismas filas"
 cuenta_antes=$(docker exec "$ANTES" psql -U "$USUARIO" -d "$BASE" -tAc "$CUENTA") || cuenta_antes=

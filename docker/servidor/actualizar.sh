@@ -31,7 +31,7 @@ CARPETA=$(basename "$PWD")
 # lo que usa, de su misma versión: sin comprueba_imagen.sh no se sabría si las imágenes son las de su huella. Antes de
 # tocar nada
 FALTAN=''
-for fichero in compose.yaml comprueba_imagen.sh clave_copias.sh copia_bd.sh cambia_postgres.sh; do
+for fichero in compose.yaml comprueba_imagen.sh clave_copias.sh copia_bd.sh cambia_postgres.sh cuenta_bd.sh; do
   [ -f "$fichero" ] || FALTAN="$FALTAN $fichero"
 done
 if [ -n "$FALTAN" ]; then
@@ -48,6 +48,26 @@ for orden in gpg gpg-agent; do
     exit 1
   fi
 done
+# el valor de una variable en un fichero como el .env: la última línea que la pone, sin espacios ni comillas a los lados
+# (como lo lee docker compose)
+valor_env() {
+  local linea
+  linea=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$2[[:space:]]*=" "$1" | tail -1 || true)
+  linea=${linea#*=}
+  linea=${linea//$'\r'/}
+  linea=${linea#"${linea%%[![:space:]]*}"}
+  linea=${linea%"${linea##*[![:space:]]}"}
+  if [[ "$linea" =~ ^\"(.*)\"$ || "$linea" =~ ^\'(.*)\'$ ]]; then linea=${BASH_REMATCH[1]}; fi
+  printf '%s' "$linea"
+}
+# la contraseña de la cuenta de la aplicación en la base (abajo, en el paso 1), si ya la hay, tiene que valer para
+# cuenta_bd.sh (paso 5): mejor decirlo antes de tocar nada
+BD_CLAVE=$(valor_env .env INVENTARIO_BD_CLAVE_APLICACION)
+if [ -n "$BD_CLAVE" ] && ! [[ "$BD_CLAVE" =~ ^[0-9A-Za-z]{32,}$ ]]; then
+  echo "INVENTARIO_BD_CLAVE_APLICACION, en $PWD/.env, no vale: hacen falta al menos 32 letras o cifras. Deja la línea"
+  echo "vacía y vuelve a lanzar actualizar.sh, que pone una nueva. No se ha cambiado nada."
+  exit 1
+fi
 # esta carpeta (el .env, la clave del certificado, las de las copias): solo root y su grupo, nadie más del servidor
 chmod 750 .
 # la clave del certificado la lee el grupo 101 (el del proxy, abajo): si en este servidor ese grupo tiene personas, la
@@ -98,6 +118,36 @@ elif [ ${#valor} -lt 32 ]; then
   echo "   AVISO: tiene ${#valor} caracteres y hacen falta al menos 32 (mientras, no se pueden guardar perfiles de"
   echo "   acceso). No se cambia sola: con otra clave no se leerían las credenciales SNMP guardadas con esta. Si no"
   echo "   hay ninguna, deja vacía la línea en el .env y vuelve a lanzar actualizar.sh, que pondrá una nueva."
+else
+  echo "   ya está en el .env: se deja"
+fi
+# La contraseña de la cuenta con la que la aplicación entra en la base («aplicacion», sin superusuario: la crea
+# cuenta_bd.sh en el paso 5). compose.yaml no arranca nada sin ella, así que va antes de cualquier docker compose. Si
+# falta o está vacía, una nueva, como la de arriba. No hace falta guardarla: cuenta_bd.sh se la pone a la cuenta cada
+# vez, así que, si se pierde, basta con dejar la línea vacía
+echo "   Contraseña de la cuenta de la aplicación en la base (INVENTARIO_BD_CLAVE_APLICACION, en el .env)"
+if [ -z "$BD_CLAVE" ]; then
+  BD_CLAVE=$(od -An -tx1 -N32 /dev/urandom | tr -d '[:space:]')
+  [[ "$BD_CLAVE" =~ ^[0-9a-f]{64}$ ]] || { echo "No se ha podido generar la contraseña de la base"; exit 1; }
+  BD_LINEA='^[[:space:]]*(export[[:space:]]+)?INVENTARIO_BD_CLAVE_APLICACION[[:space:]]*='
+  ( umask 077
+    if grep -qE "$BD_LINEA" .env; then
+      # la línea vacía (la de env.ejemplo), en su sitio
+      sed -E "s/${BD_LINEA}[[:space:]]*(\"\"|'')?[[:space:]]*\$/INVENTARIO_BD_CLAVE_APLICACION=${BD_CLAVE}/" .env \
+        > .env.nuevo
+    else
+      { cat .env
+        [ -z "$(tail -c1 .env)" ] || echo
+        echo "# la de la cuenta de la aplicación en la base (cuenta_bd.sh); la puso actualizar.sh el $(date +%d/%m/%Y)"
+        echo "INVENTARIO_BD_CLAVE_APLICACION=$BD_CLAVE"; } > .env.nuevo
+    fi
+    if [ "$(valor_env .env.nuevo INVENTARIO_BD_CLAVE_APLICACION)" != "$BD_CLAVE" ]; then
+      rm -f .env.nuevo
+      echo "No se ha podido escribir la contraseña de la base en el .env: no se ha cambiado"
+      exit 1
+    fi
+    mv .env.nuevo .env )
+  echo "   Generada y escrita en $PWD/.env."
 else
   echo "   ya está en el .env: se deja"
 fi
@@ -187,6 +237,9 @@ bash cambia_postgres.sh
 # la siguiente los vuelve a leer todos. Las dos vuelven a arrancar en el paso 6
 docker compose stop tareas lecturas
 docker compose up -d --wait db
+# la cuenta de la aplicación en la base, sin superusuario, con la contraseña del .env y dueña de todo (cuenta_bd.sh):
+# las migraciones van ya con ella. Lo que está en marcha (la web) sigue con la configuración de antes hasta el paso 6
+bash cuenta_bd.sh
 docker compose run --rm --no-deps web python manage.py migrate --noinput
 docker compose run --rm --no-deps web python manage.py prepara_grupos
 
