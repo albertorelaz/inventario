@@ -401,7 +401,7 @@ class Obligatorio(TestCase):
         with override_settings(INVENTARIO_CLAVE_CIFRADO=''):
             formulario = AjustesFormulario(datos, instance=Ajustes.actuales())
             self.assertFalse(formulario.is_valid())
-            self.assertIn('No se puede hacer obligatorio: Falta la clave de cifrado del servidor',
+            self.assertIn('No se puede hacer obligatorio. Falta la clave de cifrado del servidor',
                           formulario.errors['doble_factor'][0])
             # «nadie», sí
             self.assertTrue(AjustesFormulario({**datos, 'doble_factor': 'nadie'}, instance=Ajustes.actuales())

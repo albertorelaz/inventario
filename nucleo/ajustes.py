@@ -137,7 +137,7 @@ class AjustesFormulario(FormularioBase):
         # si no llega (un formulario o una configuración de antes de este ajuste), se queda como estaba
         valor = self.cleaned_data.get('doble_factor') or self.instance.doble_factor or 'nadie'
         if valor != 'nadie' and problema():
-            raise forms.ValidationError(f'No se puede hacer obligatorio: {problema()}')
+            raise forms.ValidationError(f'No se puede hacer obligatorio. {problema()}')
         return valor
 
     def clean(self):
