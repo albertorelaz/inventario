@@ -87,6 +87,7 @@ Lo importante de este camino:
 ├── clave-copias/                    la clave PÚBLICA de las copias (con ella solo se cifra)
 ├── copias/                          (700, usuario de la aplicación) la copia de antes de «Sobrescribir»
 ├── imagenes.sha256(.sig)            las huellas de la versión instalada (del artefacto) y su firma
+├── huellas/<versión>/               las de cada versión instalada, con su firma, para volver atrás
 ├── firma-imagenes.pub               la clave pública de la firma de las huellas (se pone una vez; sin ella, no
 │                                    se comprueba la firma)
 └── bastionado/                      los scripts y plantillas del bastionado
@@ -191,7 +192,7 @@ sequenceDiagram
     A->>S: copia sus líneas INVENTARIO_* al .env
     A->>S: copia imagenes.sha256 y su firma a /srv/inventario
     S->>R: actualizar.sh descarga la imagen de esa versión
-    S->>S: con firma-imagenes.pub, comprueba_imagen.sh mira la firma y que el .env diga lo mismo
+    S->>S: con firma-imagenes.pub, comprueba_imagen.sh mira la firma y que los ids del .env sean los firmados
     S->>S: comprueba_imagen.sh compara su id con el del .env
     alt coincide
         S->>S: arranca con ella

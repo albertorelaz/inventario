@@ -93,7 +93,9 @@ Después, en `/srv/inventario`:
    `imagenes.sha256` de la versión: [La huella de las imágenes](docs/guia/huella-de-las-imagenes.md)), las claves
    (`openssl rand -hex 32`), los nombres e IPs del servidor (`INVENTARIO_HOSTS`, `INVENTARIO_ORIGENES`) y la IP desde
    la que se crea la primera cuenta (`INVENTARIO_PRIMER_ACCESO`). La clave de cifrado (`INVENTARIO_CLAVE_CIFRADO`) no
-   hay que generarla a mano: se deja vacía y la pone `actualizar.sh`.
+   hay que generarla a mano: se deja vacía y la pone `actualizar.sh`. Con la firma de las huellas, pon también aquí
+   la clave pública `firma-imagenes.pub`, `imagenes.sha256` e `imagenes.sha256.sig`
+   ([La firma de las huellas](docs/guia/huella-de-las-imagenes.md#la-firma-de-las-huellas)).
 2. El certificado HTTPS en `certs/inventario.crt` y `certs/inventario.key` (la carpeta `certs/` se crea a mano), el
    de la CA de la organización ([Instalar](docs/guia/instalar.md#antes-de-instalar)). Solo para probar, uno
    autofirmado:
