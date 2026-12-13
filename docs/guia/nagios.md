@@ -151,12 +151,15 @@ Salen de lo que ya sabe el inventario:
 
 Una máquina cuelga del equipo de red con el que tiene un enlace o, si no tiene, del switch que ve su MAC; una
 virtual, de su anfitrión. Los equipos de red (switches, routers, cortafuegos...) cuelgan del que los conecta con el
-servidor de Nagios, y por eso importa elegirlo al exportar:
+servidor de Nagios, y por eso importa elegirlo al exportar. Dos puntos de acceso con un enlace entre ellos (un
+radioenlace entre dos edificios o una red mallada) cuentan como equipos de red: el tráfico pasa por ellos.
 
 - **Con el servidor de Nagios**: desde él hacia fuera. Los equipos de red que tiene al lado van sin padres, y cada uno
-  de los demás cuelga del que lo conecta con él (de los dos, si hay dos caminos igual de cortos).
-- **Sin él**, o si el inventario no sabe a qué switch está conectado: los equipos de red van sin padres; lo demás, con
-  los suyos. El LEEME.txt lo dice.
+  de los demás cuelga del que lo conecta con él (de todos, si hay varios caminos igual de cortos). Uno sin un camino
+  conocido hasta el servidor va sin padres (el LEEME.txt dice cuántos) o, si es virtual, cuelga de su anfitrión.
+- **Sin él**, o si el inventario no sabe a qué switch está conectado: los equipos de red van sin padres (los
+  virtuales, de su anfitrión), porque no se sabe por qué lado les llega el tráfico; lo demás, con los suyos. El
+  LEEME.txt lo dice.
 
 Nunca hay un padre que no se haya exportado (si uno no va, cuelga del padre de ese) ni un ciclo: si los datos lo
 hicieran (dos virtuales anfitrionas la una de la otra), se quita el padre que lo cierra y el LEEME.txt lo dice. Una web

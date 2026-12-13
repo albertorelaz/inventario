@@ -1277,15 +1277,44 @@ class LosPadres(SimpleTestCase):
 
     def test_de_quien_cuelga_cada_una(self):
         r = red(range(1, 60), transito=range(1, 10), wifi=[20, 21], anfitrion={41: 40},
-                enlaces=[(40, 3), (40, 2), (20, 21), (21, 5), (42, 20)], visto_en={40: 7, 43: 8, 44: 50, 20: 6})
+                enlaces=[(40, 3), (40, 2), (21, 5), (42, 20)], visto_en={40: 7, 43: 8, 44: 50, 20: 6, 21: 20})
         self.assertEqual(padres.candidatos(r, 41), [40])           # la virtual, de su anfitrión
         self.assertEqual(padres.candidatos(r, 40), [2, 3])         # sus enlaces con equipos de red, antes que su MAC
         self.assertEqual(padres.candidatos(r, 43), [8])            # el switch que ve su MAC
         self.assertEqual(padres.candidatos(r, 44), [])             # su MAC la ve uno que no es de red
         self.assertEqual(padres.candidatos(r, 42), [20])           # un punto de acceso sí es de red
-        # pero un punto de acceso solo cuelga de uno de tránsito
+        # pero un punto de acceso solo cuelga de uno de tránsito (no del otro punto de acceso que ve su MAC)
         self.assertEqual(padres.candidatos(r, 20), [6])
         self.assertEqual(padres.candidatos(r, 21), [5])
+
+    def test_un_radioenlace(self):
+        """Dos puntos de acceso enlazados entre sí (un puente entre dos edificios) son de tránsito: desde el servidor
+        (50), 2 -> AP 20 -> AP 21 -> 3, y lo que cuelga del switch del otro lado (40) o del AP (41), detrás."""
+        enlaces = [(50, 2), (2, 20), (20, 21), (21, 3), (40, 3), (41, 21)]
+        r = red(range(1, 60), transito=[2, 3], wifi=[20, 21, 22], enlaces=enlaces)
+        self.assertEqual((r.transito, r.wifi), ({2, 3, 20, 21}, {22}))
+        crudos, estado, sin_camino = padres.calcula(r, 50)
+        self.assertEqual((estado, sin_camino), ('con-servidor', set()))
+        self.assertEqual({n: crudos[n] for n in (2, 20, 21, 3, 40, 41)},
+                         {2: [], 20: [2], 21: [20], 3: [21], 40: [3], 41: [21]})
+        # sin servidor no se sabe por qué lado entra el tráfico: los del radioenlace, como los switches, sin padres
+        crudos, estado, _ = padres.calcula(red(range(1, 60), transito=[2, 3], wifi=[20, 21], enlaces=enlaces), None)
+        self.assertEqual((estado, {n: crudos[n] for n in (2, 20, 21, 3, 40, 41)}),
+                         ('sin-servidor', {2: [], 20: [], 21: [], 3: [], 40: [3], 41: [21]}))
+
+    def test_un_cortafuegos_virtual(self):
+        """Uno de tránsito virtual (4, en el hipervisor 30) sin camino hasta el servidor, o sin servidor, cuelga de
+        su anfitrión."""
+        r = red(range(1, 60), transito=[2, 4], anfitrion={4: 30}, enlaces=[(50, 2), (30, 2)])
+        crudos, estado, sin_camino = padres.calcula(r, 50)
+        self.assertEqual((estado, crudos[4], crudos[30], sin_camino), ('con-servidor', [30], [2], set()))
+        crudos, estado, sin_camino = padres.calcula(r, None)
+        self.assertEqual((estado, crudos[4], crudos[30], sin_camino), ('sin-servidor', [30], [2], set()))
+        crudos, estado, _ = padres.calcula(r, 55)
+        self.assertEqual((estado, crudos[4]), ('no-conectado', [30]))
+        # con un camino, el de siempre (no el anfitrión)
+        r = red(range(1, 60), transito=[2, 4], anfitrion={4: 30}, enlaces=[(50, 2), (30, 2), (2, 4)])
+        self.assertEqual(padres.calcula(r, 50)[0][4], [2])
 
     def test_desde_el_servidor(self):
         # 50 (el servidor) -> 1 -> 2 y 3 -> 4 (por los dos) -> 5; 6 suelto
@@ -1590,7 +1619,8 @@ define host {
         suelto.ip_principal = DireccionIP.objects.create(direccion=inet('192.0.2.7/24'), maquina=suelto)
         suelto.save()
         leeme = escribe.leeme(inventario.lee(servidor=self.d['srv-nagios']), CUANDO)
-        self.assertIn('1 equipo de red sin un camino conocido hasta el servidor de Nagios: va sin padres.', leeme)
+        self.assertIn('1 equipo de red sin un camino conocido hasta el servidor de Nagios: va sin padres (o del '
+                      'anfitrión, si es virtual).', leeme)
         leeme = escribe.leeme(inventario.lee(servidor=self.d['dns-ejemplo']), CUANDO)
         self.assertIn('No se sabe a qué equipo de red está conectado el servidor de Nagios (dns-ejemplo)', leeme)
 

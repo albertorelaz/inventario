@@ -272,20 +272,21 @@ def _padres(x):
     if x.padres_de_red == 'con-servidor':
         texto = ['Salen de los enlaces entre equipos y de dónde ve cada MAC un switch, desde el servidor de Nagios',
                  f'({servidor}): los equipos de red que tiene al lado van sin padres y cada uno de los demás cuelga',
-                 'del que lo conecta con él (de los dos, si hay dos caminos). Las máquinas virtuales cuelgan de su',
-                 'anfitrión.']
+                 'del que lo conecta con él (de todos, si hay varios caminos igual de cortos). Las máquinas virtuales',
+                 'cuelgan de su anfitrión. Dos puntos de acceso con un enlace entre ellos (un radioenlace) cuentan',
+                 'como equipos de red.']
     elif x.padres_de_red == 'no-conectado':
         texto = [f'No se sabe a qué equipo de red está conectado el servidor de Nagios ({servidor}): los equipos de',
                  'red van sin padres. Pon en el inventario el enlace con su switch.']
     else:
-        texto = ['No se eligió el servidor de Nagios al exportar: los switches, routers y cortafuegos van sin',
-                 'padres; los demás equipos cuelgan del equipo de red con el que tienen un enlace o del switch que ve',
-                 'su MAC, y las máquinas virtuales, de su anfitrión. Para que los equipos de red también los tengan,',
-                 'vuelve a exportar eligiéndolo.']
+        texto = ['No se eligió el servidor de Nagios al exportar: los switches, routers, cortafuegos y radioenlaces',
+                 '(dos puntos de acceso con un enlace entre ellos) van sin padres; los demás equipos cuelgan del',
+                 'equipo de red con el que tienen un enlace o del switch que ve su MAC, y las máquinas virtuales, de',
+                 'su anfitrión. Para que los equipos de red también los tengan, vuelve a exportar eligiéndolo.']
     sin_camino = x.cuentas.get('red_sin_camino')
     if sin_camino:
         texto += ['', f'{_cuantos(sin_camino, "equipo", "equipos")} de red sin un camino conocido hasta el servidor '
-                      f'de Nagios: {"va" if sin_camino == 1 else "van"} sin padres.']
+                      f'de Nagios: {"va" if sin_camino == 1 else "van"} sin padres (o del anfitrión, si es virtual).']
     return [*_titulo('Padres'), *texto]
 
 
