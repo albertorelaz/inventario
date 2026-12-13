@@ -63,7 +63,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     TZ=Europe/Madrid \
     INVENTARIO_VENDOR=/opt/vendor \
-    INVENTARIO_ESTATICOS=/app/estaticos
+    INVENTARIO_ESTATICOS=/app/estaticos \
+    INVENTARIO_CERTS_INTERNOS=/certs-internos
 # herramientas del descubrimiento: arp-scan (barrido ARP), fping (ping) e iproute2 (interfaz y ruta del servidor). El
 # SNMP lo lee pysnmp: sin el paquete snmp de Debian, que traería las herramientas de net-snmp (y Perl y sus fallos),
 # también la que escribe en los equipos (solo lectura hacia los demás equipos, escaner/tests_seguridad.py). gnupg y
@@ -120,5 +121,7 @@ COPY red/ red/
 COPY ubicaciones/ ubicaciones/
 RUN INVENTARIO_SECRET_KEY=solo-para-construir python manage.py collectstatic --noinput >/dev/null
 USER inventario
+# gunicorn, con TLS 1.3 y solo para el proxy: los certificados de INVENTARIO_CERTS_INTERNOS (arriba), que monta
+# compose.yaml; sin ellos no arranca (config/gunicorn.conf.py)
 EXPOSE 8000
 CMD ["gunicorn", "--config", "config/gunicorn.conf.py", "config.wsgi"]

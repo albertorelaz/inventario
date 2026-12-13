@@ -85,6 +85,12 @@ inventario funciona igual, pero solo con lo que se escribe o se importa.
 | Al añadir un switch, un router o un cortafuegos | Su perfil de acceso, con «Probar» antes de guardarlo | [SNMP](../guia/snmp.md) y [Cortafuegos](../guia/cortafuegos.md) |
 | Antes de que caduque | El certificado HTTPS del servidor: sus dos ficheros en `certs/` y reiniciar el proxy | [Instalar](../guia/instalar.md#antes-de-instalar) |
 
+Los certificados entre el proxy y la aplicación (`certs-internos/`) no se renuevan a mano: cada `actualizar.sh`
+renueva los que caducan en menos de 60 días (duran dos años). Si pasara casi ese tiempo sin actualizar, basta con
+lanzarlo. Al acabar, el proxy siempre vuelve a leer los suyos (sin cortar nada). Si alguna vez la web da 502 y
+`docker compose logs proxy` dice «upstream SSL certificate verify error», lanza `actualizar.sh`: rehace lo que falte
+o haya quedado a medias y el proxy los vuelve a leer.
+
 El certificado del propio servidor también avisa en «Certificados por renovar» si está en el inventario: el escaneo
 de puertos lo apunta solo cuando el servidor está en un segmento que se escanea.
 

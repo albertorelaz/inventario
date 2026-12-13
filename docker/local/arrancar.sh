@@ -77,6 +77,14 @@ echo "== 2. Imágenes con el código de $REPO"
 docker build -q -t inventario:local "$REPO" >/dev/null
 docker build -q -t inventario-proxy:local "$REPO/docker/proxy" >/dev/null
 echo "   hechas"
+# los certificados entre el proxy y la aplicación (certs-internos/), con la imagen recién hecha y como en el servidor
+# (docker/servidor/actualizar.sh, paso 4b, que dice por qué con docker run): la primera vez, y después solo lo que
+# falta o caduca pronto
+mkdir -p certs-internos
+chmod 700 certs-internos
+docker run --rm --network none --read-only --user 0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
+  --cap-add FOWNER --security-opt no-new-privileges -e INVENTARIO_SECRET_KEY=solo-para-los-certificados \
+  -v "$PWD/certs-internos:/genera" inventario:local python manage.py certificados_internos /genera
 
 echo "== 3. Base de datos al día"
 # con otra versión de PostgreSQL en la imagen (o los datos en el volumen de antes), se pasan a la nueva y la de antes
@@ -93,6 +101,11 @@ docker compose run --rm --no-deps web python manage.py prepara_grupos
 
 echo "== 4. Arranque"
 docker compose up -d --remove-orphans --wait
+# nginx lee los certificados internos solo al arrancar o al recargar (web, en cada conexión): se recarga siempre (la
+# señal HUP, sin cortar nada), también si up no ha recreado el proxy y los suyos han cambiado
+if ! docker compose kill -s HUP proxy >/dev/null 2>&1; then
+  echo "   AVISO: no se ha podido recargar el proxy (docker compose kill -s HUP proxy)"
+fi
 docker image prune -f >/dev/null
 docker compose ps --format '   {{.Service}}: {{.Status}}'
 echo "Listo: https://localhost:9443"
