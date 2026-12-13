@@ -143,13 +143,17 @@ flowchart LR
         h4["Préstamos y<br/>líneas móviles"]
         h5["Lectura SNMP, mapa<br/>y diagrama de la red"]
         h6["Importar y exportar,<br/>también en segundo plano"]
+        h7["Entrar con las cuentas<br/>del dominio"]
+        h8["Filtros de las listas<br/>con varias opciones"]
     end
     subgraph curso["Hecho, a falta de llevarlo al servidor"]
-        c1["Entrar con las cuentas<br/>del dominio"]
-        c2["Filtros de las listas<br/>con varias opciones"]
         c3["Crear al vuelo desde<br/>cualquier formulario"]
         c4["Exportar la configuración<br/>de Nagios"]
         c5["Alta y baja automáticas<br/>del software instalado"]
+        c6["Doble factor al entrar<br/>en la aplicación"]
+        c7["La aplicación entra en la<br/>base sin superusuario"]
+        c8["Cifrado del proxy<br/>a la aplicación"]
+        c9["Firma de las huellas<br/>de las imágenes"]
     end
     subgraph siguiente["Lo siguiente"]
         s1["Imágenes más pequeñas<br/>(Alpine)"]
@@ -160,8 +164,8 @@ flowchart LR
     classDef ok fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     classDef curso fill:#FFF4E5,stroke:#C77700,color:#3D2400
     classDef luego fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
-    class h1,h2,h3,h4,h5,h6 ok
-    class c1,c2,c3,c4,c5 curso
+    class h1,h2,h3,h4,h5,h6,h7,h8 ok
+    class c3,c4,c5,c6,c7,c8,c9 curso
     class s1,s2 luego
 ```
 
@@ -186,6 +190,6 @@ El detalle, en [Limitaciones y próximos pasos](09-limitaciones.md).
 | Código de la aplicación | unas 36.000 líneas de Python, 4.900 de plantillas HTML y 2.800 de JavaScript y CSS |
 | Pruebas automáticas | unas 3.600 (52.000 líneas), contra PostgreSQL 19 y un directorio LDAP de verdad |
 | Exámenes de seguridad antes de publicar | 15 (11 del código y la configuración, 3 de las imágenes y 1 de la web arrancada) |
-| Dependencias de Python | 14 directas, 24 en total, todas con su versión exacta y su huella |
+| Dependencias de Python | 15 directas, 25 en total, todas con su versión exacta y su huella |
 | Librerías en el navegador | 3 (Tabler, htmx y Cytoscape.js) y una fuente de iconos, servidas por la propia aplicación |
 | Contenedores en el servidor | 7: 4 siempre en marcha y 3 que se encienden en el `.env` (el descubrimiento con su lectura SNMP, y la redirección de puertos) |

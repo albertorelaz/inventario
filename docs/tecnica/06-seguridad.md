@@ -16,17 +16,18 @@ bastionado está preparado y probado, pero todavía no está aplicado en el serv
 |---|---|
 | El mapa de la red | Segmentos, IPs, MACs, qué hay en cada puerto, puertos abiertos, versiones y certificados: lo más valioso para quien quiera moverse por la red |
 | Los datos de personas | Nombre, usuario, correo, teléfono, cargo y departamento, y qué tiene asignado cada una (RGPD) |
-| Los secretos del servidor | La clave que firma las sesiones, la de la base, la que cifra las credenciales y la clave privada del certificado HTTPS |
+| Los secretos del servidor | La clave que firma las sesiones, la de la base, la que cifra las credenciales, la clave privada del certificado HTTPS y las de los certificados entre el proxy y la aplicación |
 | Las credenciales de los perfiles de acceso | Las de SNMP y la API de los cortafuegos: cifradas, nunca se enseñan, y de solo lectura |
 | Las copias de la base | Todo el inventario: van cifradas y la clave para abrirlas no está en el servidor |
 
 | Amenaza | Qué la para |
 |---|---|
 | Alguien de la red prueba contraseñas | La aplicación solo se publica en el 443 (el 80 solo redirige); 10 intentos por minuto en el proxy y bloqueo por usuario e IP en la aplicación |
-| Una cuenta robada | Puede lo que su grupo, nada más, y cada cambio queda en el historial con su nombre |
+| Una contraseña robada | Con el doble factor, no basta para entrar; sin él, puede lo que su grupo, nada más, y cada cambio queda en el historial con su nombre |
+| Un contenedor o un proceso del servidor que habla con la aplicación saltándose el proxy | La aplicación solo atiende a quien enseñe un certificado de la autoridad interna (TLS mutuo, TLS 1.3), y ese certificado solo lo tienen el proxy y la redirección (la misma imagen y configuración); además, solo se fía de la IP y del HTTPS que dice el proxy |
 | Un fallo en el proxy | El proxy no tiene los secretos ni la contraseña de la base; con el bastionado, además, no llega a la base ni sale a internet |
-| Un fallo en la aplicación o en una librería | Contenedor sin root, de solo lectura y sin permisos; las librerías se examinan en cada publicación; con el bastionado, sin salida a internet |
-| Una librería o una imagen cambiadas (cadena de suministro) | Todo va fijado por su huella y se comprueba al construir y al instalar |
+| Un fallo en la aplicación o en una librería | Contenedor sin root, de solo lectura y sin permisos; entra en la base con su propia cuenta, sin superusuario, y lo que deja en la base no lo ejecuta el superusuario; las librerías se examinan en cada publicación; con el bastionado, sin salida a internet |
+| Una librería o una imagen cambiadas (cadena de suministro) | Todo va fijado por su huella y se comprueba al construir y al instalar; la lista de las huellas de las imágenes va firmada por el pipeline |
 | El robo de una copia | Va cifrada; sin la clave privada, que solo lee root, y su contraseña, que no se guarda en el servidor, no se abre |
 
 El análisis completo, contenedor a contenedor y con lo que no se puede evitar, en el
@@ -70,9 +71,9 @@ Con línea discontinua, las capas que pone el bastionado, todavía por aplicar.
 | 1 · Cortafuegos perimetral | Solo deja llegar al servidor la web desde la red de usuarios, SSH desde la de administración y, a los segmentos que se escanean, solo lo que usa el escáner | Las reglas están preparadas; las pone quien administra el cortafuegos | La red de la organización ([bastionado](../bastionado.md#1-cortafuegos-perimetral)) |
 | 2 · El servidor | Su propio cortafuegos (también para lo que sale: el servidor no sale a internet), SSH solo con clave, sudo con contraseña, auditoría, comprobación de ficheros del sistema y registros fuera del servidor | Preparado y probado, **por aplicar** | [Bastionado](../bastionado.md#las-capas) |
 | 3 · Los contenedores | Sin root (salvo el escáner, que necesita root y un permiso de red para el ARP, y el arranque de la base), con el disco de solo lectura, sin poder ganar privilegios, con tope de procesos y solo con los secretos que necesita | En marcha. El bastionado añade topes de memoria, la base sin root y dos redes: el proxy ya no llega a la base | [Arquitectura](02-arquitectura.md#qué-lleva-cada-contenedor) |
-| 4 · El proxy | HTTPS con TLS 1.2 o 1.3 y solo cifrados modernos, sin enseñar su versión; 10 intentos de entrar por minuto y por IP; ficheros de 20 MB como mucho | En marcha | `docker/proxy/nginx.conf` |
+| 4 · El proxy | HTTPS con TLS 1.2 o 1.3 y solo cifrados modernos, sin enseñar su versión; 10 intentos de entrar por minuto y por IP; ficheros de 20 MB como mucho; y hacia la aplicación, TLS 1.3 con su certificado | En marcha | `docker/proxy/nginx.conf` |
 | 5 · La aplicación | Cada página pide entrar y su permiso; bloqueo por intentos; sesión con tope; formularios con token CSRF; política de contenido que no deja ejecutar ningún script que no sea de la propia aplicación | En marcha | `nucleo/`, `accesos/` |
-| 6 · La base de datos | Las reglas que no se saltan ni la importación ni el escáner; el historial de cada cambio, escrito por la propia base; sin publicar fuera del servidor | En marcha | [Modelo de datos](04-modelo-de-datos.md#las-reglas-que-pone-la-propia-base-de-datos) |
+| 6 · La base de datos | Las reglas que no se saltan ni la importación ni el escáner; el historial de cada cambio, escrito por la propia base; la aplicación entra con su propia cuenta, que no es superusuario; sin publicar fuera del servidor | En marcha | [Modelo de datos](04-modelo-de-datos.md#las-reglas-que-pone-la-propia-base-de-datos) |
 
 Lo que la aplicación hace en el navegador, en concreto:
 
@@ -100,10 +101,25 @@ Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos es
   nueva sin clasificar hace fallar las pruebas.
 - **Contraseñas**: con Argon2, de 10 caracteres como mínimo, que no se parezcan al usuario, no sean de las más comunes
   ni solo números. Las del dominio no las guarda el inventario: las comprueba el directorio.
+- **Doble factor**: además de la contraseña, un código de 6 cifras de una aplicación del móvil (TOTP), o uno de los 10
+  códigos de recuperación, que solo se enseñan una vez y se guardan como huella. Vale también para las cuentas del
+  dominio. Tras la contraseña buena aún no se entra: la sesión solo guarda quién es, 5 minutos. Un código malo cuenta
+  como un intento fallido (el mismo bloqueo), también el que se escribe dentro para hacer otros códigos o quitarlo, y
+  cada código vale una sola vez. El alta a medias es solo de la sesión que la empezó: otra sesión de la cuenta no ve su
+  clave. El admin de Django no deja entrar solo con la contraseña: /admin/login/ manda a la página de entrar del
+  inventario. A quien pierde el móvil se lo quita un superusuario, y queda apuntado.
 - **Lo que queda apuntado**: cada cambio, con su cuenta, en el historial; cada entrada, buena o mala, con la IP y el
   navegador; y al entrar, cada uno ve cuándo fue su último acceso y los intentos fallidos desde entonces.
 - **Ninguna página enseña una credencial**: ni las de los perfiles de acceso ni la de la cuenta de búsqueda del
   dominio, que solo se escriben.
+- **La aplicación entra en la base con su propia cuenta**, `aplicacion`, que no es superusuario: no puede crear bases
+  ni cuentas, ni ejecutar órdenes en el contenedor de la base, ni cambiar su configuración, ni saltarse los permisos.
+  Es la dueña de la base del inventario, así que las migraciones siguen cambiando las tablas. El superusuario de la
+  base, `inventario`, se queda para el mantenimiento (la copia diaria, el paso de versión de PostgreSQL, vaciar la base
+  para restaurar), desde dentro del contenedor de la base, y su contraseña no llega a los contenedores de la
+  aplicación. Lo que la aplicación deja en la base no lo ejecuta el superusuario: los scripts consultan solo con lo de
+  PostgreSQL (`search_path`), quitan lo que se haya puesto para la base y que la cuenta sea de otra, y los datos, al
+  restaurar una copia y al pasar de versión, los carga la propia cuenta ([Despliegue](03-despliegue.md)).
 
 ## El cifrado
 
@@ -120,7 +136,7 @@ flowchart LR
     cortafuegos["Cortafuegos"]
 
     navegador -->|"HTTPS: TLS 1.2 o 1.3"| proxy
-    proxy -->|"HTTP, sin salir<br/>del servidor"| web
+    proxy -->|"HTTPS: TLS 1.3, con<br/>certificado de los dos"| web
     web -->|"red interna de Docker"| db
     web -->|"LDAPS o StartTLS,<br/>comprobando su certificado"| directorio
     lecturas -->|"SNMP v3 con cifrado<br/>(o v2c, sin cifrar)"| switches
@@ -140,16 +156,21 @@ flowchart LR
 | Qué | Cómo se protege |
 |---|---|
 | Lo que viaja entre el navegador y el servidor | HTTPS con TLS 1.2 o 1.3, solo con intercambio de claves efímero y cifrado autenticado; HSTS, que se enciende en el `.env` cuando el certificado es de una CA en la que confían los navegadores |
+| Lo que viaja entre el proxy y la aplicación | TLS 1.3 con certificados de una autoridad propia de cada instalación (certs-internos/, los hace y renueva actualizar.sh, y el proxy los vuelve a leer al acabar): el proxy comprueba el de la aplicación y enseña el suyo, y la aplicación no atiende a nadie sin un certificado de esa autoridad (solo lo tienen el proxy y la redirección), tampoco al servidor ni a los demás contenedores |
 | Las contraseñas de las cuentas locales | Argon2: no se guardan, se guarda una huella que no se puede deshacer |
 | Las credenciales de los perfiles de acceso y la de la cuenta de búsqueda del dominio | Cifradas en la base (Fernet: AES con su firma), con una clave derivada de la del `.env`. La copia de la base no lleva esa clave |
+| La clave del doble factor de cada cuenta | Cifrada como las credenciales de los perfiles (Fernet, con la clave del `.env`). De los códigos de recuperación solo se guarda su huella (SHA-256 con sal) |
 | Las copias de la base | Cifradas con GPG con una clave pública; la privada, para abrirlas, solo la lee root y pide una contraseña que no se guarda en el servidor |
 | La conexión con el directorio | Siempre cifrada (LDAPS o StartTLS), con TLS 1.2 o más y comprobando el certificado del servidor |
 | La API de los cortafuegos | HTTPS, comprobando su certificado o, si es autofirmado, su huella SHA-256; la clave va en una cabecera, nunca en la dirección |
 | SNMP | v3 con autenticación y cifrado (authPriv), lo recomendado; v2c también se puede usar, pero su comunidad viaja sin cifrar |
 | Las claves de las licencias y las claves privadas de los certificados | No se guardan: el inventario solo apunta dónde están |
 
-Entre el proxy y la aplicación el tráfico va sin cifrar, pero no sale del servidor; cifrarlo también está entre
-[lo que falta](#lo-que-falta).
+Entre el proxy y la aplicación también va cifrado, aunque no sale del servidor: ni el contenedor del escáner, que ve la
+red del servidor, ni los demás contenedores pueden leer ese tráfico ni hablar con la aplicación saltándose el proxy (sin
+el certificado del proxy, que solo tienen el proxy y la redirección, la misma imagen con la misma configuración, la
+aplicación corta en el saludo). La clave de la autoridad que firma los certificados solo la lee root y no la ve ningún
+contenedor.
 
 ## La red en solo lectura
 
@@ -252,7 +273,12 @@ flowchart LR
   la imagen no las instala si no coinciden; las imágenes base y las acciones del pipeline, por su huella. Dependabot
   propone las nuevas una vez al mes, y pasan por los mismos exámenes.
 - **Lo instalado es lo examinado.** Se publican las mismas imágenes que se han examinado, con su huella, y el servidor
-  comprueba esa huella al instalarlas ([La huella de cada imagen](03-despliegue.md#la-huella-de-cada-imagen)).
+  comprueba esa huella al instalarlas ([La huella de cada imagen](03-despliegue.md#la-huella-de-cada-imagen)). El
+  pipeline firma la lista de las huellas (`imagenes.sha256`) con una clave guardada como secreto en GitHub y, con la
+  clave pública en el servidor, `actualizar.sh` no arranca nada si la firma no es buena o si los ids del `.env` no
+  son los firmados ([La firma de las huellas](../guia/huella-de-las-imagenes.md#la-firma-de-las-huellas)). La firma
+  protege de los cambios después de publicar, no de quien puede escribir en el repositorio: cualquier workflow del
+  repositorio puede usar ese secreto.
 - **También en el PC.** Antes de unir una rama, se pasan las mismas pruebas y los mismos exámenes en local
   (`docker/local/pipeline.sh`).
 
@@ -269,8 +295,8 @@ cubre la propia aplicación:
 | Medida | Cómo la cubre la aplicación |
 |---|---|
 | op.acc.1 Identificación | Una cuenta por persona, también con el dominio |
-| op.acc.2 y op.acc.4 Acceso y mínimo privilegio | Grupos «Solo lectura» y «Uso diario»; cada página pide su permiso; contenedores sin root; SNMP y LDAP de solo lectura |
-| op.acc.6 Autenticación | Argon2, contraseñas de 10 caracteres o más, bloqueo por intentos, tope de sesión y aviso del último acceso. Doble factor: [falta](#lo-que-falta) |
+| op.acc.2 y op.acc.4 Acceso y mínimo privilegio | Grupos «Solo lectura» y «Uso diario»; cada página pide su permiso; contenedores sin root; la aplicación entra en la base sin superusuario; SNMP y LDAP de solo lectura |
+| op.acc.6 Autenticación | Argon2, contraseñas de 10 caracteres o más, bloqueo por intentos, tope de sesión, aviso del último acceso y doble factor en la aplicación (un código del móvil o uno de recuperación; Ajustes lo puede hacer obligatorio para los superusuarios o para todos). Doble factor para entrar en el servidor: [falta](#lo-que-falta) |
 | op.exp.8 Registro de la actividad | El historial de cada cambio, escrito por la propia base, y el registro de entradas |
 | op.exp.10 Protección de claves | Credenciales cifradas, el `.env` solo para root, la clave privada de las copias con contraseña y una copia fuera del servidor |
 | mp.com.2 Confidencialidad | HTTPS, LDAPS y SNMP v3 con cifrado |
@@ -290,17 +316,19 @@ Lo que más mejoraría la seguridad, por orden, y por qué no está hecho todav�
    servidor se deshace solo si un cambio corta la conexión. Falta aplicarlo con quien administra el servidor y, en el
    cortafuegos perimetral, con quien lo administra. Es lo que pone las capas 1 y 2, los topes de memoria, las dos redes
    de los contenedores y la base sin root.
-2. **Una cuenta de la base sin superusuario para la aplicación.** Hoy la aplicación entra en PostgreSQL con la cuenta
-   que crea la imagen oficial, que es superusuario. Cambiarlo toca la instalación, la actualización, las copias y la
-   restauración, y hay que probarlo entero antes. Mientras, cada conexión queda en el registro de la base y, con el
-   bastionado, también cada cambio de estructura, y fuera del servidor.
-3. **Cifrar el tráfico entre el proxy y la aplicación**, para que ni el contenedor del escáner, que ve la red del
-   servidor, pudiera verlo.
-4. **Doble factor** para entrar en el servidor (llaves físicas) y en la aplicación.
-5. **Comprobar la firma de las imágenes al instalarlas**: hoy se comprueba su huella; la atestación firmada solo la
-   publica el pipeline si el repositorio es público.
-6. **Separar los secretos del escáner**: ya no tiene la clave de las sesiones ni la que descifra las credenciales;
-   falta darle una cuenta de la base con solo lo que necesita.
+2. **Doble factor para entrar en el servidor** (llaves físicas para SSH). El de la aplicación ya está: cada uno lo
+   activa en su menú, Ajustes → Seguridad lo puede hacer obligatorio y un código malo cuenta como un intento fallido.
+3. **Poner la clave de la firma de las huellas**: el pipeline ya firma `imagenes.sha256` y el servidor ya comprueba
+   esa firma antes de arrancar; falta que quien administra el repositorio cree la clave (el secreto `FIRMA_IMAGENES`)
+   y ponga la pública en el servidor. Para que solo `main` pueda usar la clave haría falta guardarla en un entorno de
+   GitHub limitado a `main` (en un repositorio privado, según el plan). La atestación firmada de cada imagen sigue
+   publicándose solo si el repositorio es público.
+4. **Separar los secretos del escáner**: ya no tiene la clave de las sesiones, ni la que descifra las credenciales, ni
+   la contraseña del superusuario de la base; falta darle una cuenta de la base con solo lo que necesita (hoy entra con
+   la de la aplicación).
+5. **El historial, solo para añadir**: la cuenta de la aplicación es la dueña de sus tablas, también las del historial.
+   Quitarle `UPDATE` y `DELETE` sobre ellas haría que ni un fallo en la aplicación pudiera cambiar lo que ya está
+   apuntado.
 
 Con el detalle técnico, en el [bastionado](../bastionado.md#pendiente) y en
 [Limitaciones y próximos pasos](09-limitaciones.md).
