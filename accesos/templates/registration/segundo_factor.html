@@ -1,0 +1,44 @@
+{% load static inventario %}<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Código del doble factor · {{ ajustes.nombre_visible }}</title>
+  <script src="{% static 'inventario/tema.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'vendor/tabler/tabler.min.css' %}">
+  <link rel="stylesheet" href="{% static 'inventario/inventario.css' %}">
+</head>
+<body class="d-flex flex-column">
+{# después de la contraseña buena, el código del móvil o uno de recuperación (accesos/vistas.py: segundo_factor) #}
+<div class="page page-center">
+  <div class="container container-tight py-4">
+    <div class="text-center mb-4 inv-marca inv-marca-acceso">
+      {% include 'nucleo/inc/marca.html' %}
+    </div>
+    <div class="card card-md">
+      <div class="card-body">
+        <h2 class="h2 text-center mb-1">Código del doble factor</h2>
+        <p class="small text-secondary text-center mb-4">
+          Escribe el código de 6 cifras que sale ahora en la aplicación de autenticación de tu móvil. Si no tienes el
+          móvil, uno de tus códigos de recuperación. Tienes {{ minutos }} minutos.
+        </p>
+        {% for m in messages %}<div class="alert alert-{{ m.tags|alerta }}" role="alert">{{ m }}</div>{% endfor %}
+        {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+        <form method="post" action="{% url 'segundo_factor' %}" novalidate>
+          {% csrf_token %}
+          <div class="mb-3">
+            <label class="form-label" for="id_codigo">Código</label>
+            <input type="text" name="codigo" id="id_codigo" class="form-control" autocomplete="one-time-code"
+                   maxlength="20" spellcheck="false" autocapitalize="off" required autofocus>
+          </div>
+          <div class="form-footer">
+            <button type="submit" class="btn btn-primary w-100">Entrar</button>
+          </div>
+        </form>
+        <div class="text-center mt-3 small"><a href="{% url 'login' %}">Volver a empezar</a></div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

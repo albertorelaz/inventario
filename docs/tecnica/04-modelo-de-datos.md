@@ -44,7 +44,7 @@ flowchart TB
 | Módulo | Tablas | Para qué |
 |---|---|---|
 | `nucleo` | Etiqueta, Proveedor, Nota, PreferenciaLista, Ajustes, Dominio, CampoPersonalizado | Lo común: etiquetas, proveedores, las notas de cualquier ficha, las columnas que elige cada uno, los ajustes, la conexión al dominio y los campos que añade el administrador |
-| `accesos` | Acceso | El registro de entradas a la aplicación, buenas y fallidas |
+| `accesos` | Acceso, DobleFactor | El registro de entradas a la aplicación, buenas y fallidas, y el doble factor de cada cuenta (su clave del móvil, cifrada, y la huella de sus códigos de recuperación) |
 | `ubicaciones` | TipoUbicacion, Sede, Ubicacion | Dónde está cada cosa: las sedes y, dentro, las ubicaciones, unas dentro de otras |
 | `personas` | GrupoContactos, Contacto | Las personas y sus grupos (departamentos, equipos), también en árbol |
 | `maquinas` | Fabricante, Modelo, SistemaOperativo, CategoriaMaquina, Cluster, Maquina, Acceso, MAC | Las máquinas, sus catálogos, sus MACs y por dónde se entra a cada una (web, SSH, RDP, iDRAC...) |

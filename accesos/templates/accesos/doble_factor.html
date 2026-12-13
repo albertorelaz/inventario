@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+{# Mi doble factor (accesos/vistas.py): el alta con el código QR, los códigos de recuperación y quitarlo #}
+
+{% block contenido %}
+<div class="card inv-estrecha">
+  <div class="card-body">
+    {% if doble %}
+      <p>
+        <i class="ti ti-shield-check text-success" aria-hidden="true"></i>
+        Tu cuenta tiene el doble factor desde el {{ doble.activado|date:'d/m/Y' }}: al entrar, después de la contraseña,
+        se pide el código del móvil. Te quedan <strong>{{ doble.codigos|length }}</strong> códigos de recuperación.
+      </p>
+      <form method="post" action="{% url 'doble_factor_codigos' %}" class="mb-4" novalidate>
+        {% csrf_token %}
+        <h3 class="card-title">Otros códigos de recuperación</h3>
+        <p class="text-secondary">Los de ahora dejan de valer y salen 10 nuevos. Escribe un código del móvil (o uno de recuperación).</p>
+        <div class="input-group">
+          <input type="text" name="codigo" class="form-control" autocomplete="one-time-code" maxlength="20"
+                 spellcheck="false" autocapitalize="off" aria-label="Código" required>
+          <button type="submit" class="btn btn-primary"><i class="ti ti-refresh" aria-hidden="true"></i> Hacer otros</button>
+        </div>
+      </form>
+      <h3 class="card-title">Quitar el doble factor</h3>
+      <form method="post" action="{% url 'doble_factor_quitar' %}" novalidate>
+        {% csrf_token %}
+        <p class="text-secondary">
+          {% if obligatorio %}Es obligatorio para tu cuenta (Ajustes → Seguridad): si lo quitas, tendrás que activarlo otra vez antes de seguir. Así se cambia de móvil.{% else %}Después entrarás solo con la contraseña.{% endif %}
+          Escribe un código del móvil (o uno de recuperación).
+        </p>
+        <div class="input-group">
+          <input type="text" name="codigo" class="form-control" autocomplete="one-time-code" maxlength="20"
+                 spellcheck="false" autocapitalize="off" aria-label="Código" required>
+          <button type="submit" class="btn btn-outline-danger"><i class="ti ti-shield-off" aria-hidden="true"></i> Quitar</button>
+        </div>
+      </form>
+    {% elif sin_clave %}
+      <div class="alert alert-warning mb-0" role="alert">{{ sin_clave }}</div>
+    {% else %}
+      {% if obligatorio %}
+        <div class="alert alert-info" role="alert">El doble factor es obligatorio para tu cuenta: actívalo para seguir.</div>
+      {% endif %}
+      <p>
+        Con el doble factor, para entrar hace falta, además de la contraseña, un código de 6 cifras que cambia cada 30
+        segundos en una aplicación de autenticación del móvil (las habituales, gratuitas, de Android y de iPhone).
+      </p>
+      <ol>
+        <li class="mb-2">En la aplicación, añade una cuenta y escanea este código QR:
+          <div class="my-2">
+            <svg viewBox="0 0 {{ lado }} {{ lado }}" width="220" height="220" role="img" aria-label="Código QR para la aplicación del móvil" shape-rendering="crispEdges">
+              <rect width="{{ lado }}" height="{{ lado }}" fill="#fff"/><path fill="#000" d="{{ trazo }}"/>
+            </svg>
+          </div>
+          O escribe a mano esta clave (de tipo «basada en tiempo»): <code class="text-break">{{ secreto }}</code>
+        </li>
+        <li>Escribe el código que sale en el móvil:</li>
+      </ol>
+      {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+      <form method="post" action="{% url 'doble_factor_activar' %}" novalidate>
+        {% csrf_token %}
+        <div class="input-group">
+          <input type="text" name="codigo" class="form-control" autocomplete="one-time-code" inputmode="numeric"
+                 maxlength="7" aria-label="Código del móvil" required autofocus>
+          <button type="submit" class="btn btn-primary"><i class="ti ti-shield-lock" aria-hidden="true"></i> Activar</button>
+        </div>
+      </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

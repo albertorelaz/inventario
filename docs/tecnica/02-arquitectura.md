@@ -169,6 +169,7 @@ Las capas, en el orden en que pasa la petición (`MIDDLEWARE` en `config/setting
 | `nucleo.peticion.PorPeticion` | Lo que una página lee varias veces (los Ajustes, el menú, las categorías, los campos personalizados) se lee una sola vez por petición |
 | Sesión, CSRF y autenticación | Las de Django: la cookie de sesión y la clave CSRF de cada formulario |
 | `accesos.sesion.TopeDeSesion` | Corta la sesión a las 12 horas de entrar, aunque se use sin parar |
+| `accesos.vistas.ObligaDobleFactor` | Con el doble factor obligatorio (Ajustes → Seguridad), quien aún no lo tiene solo puede activarlo o salir |
 | `nucleo.cabeceras.SinCacheConSesion` | Ninguna página con datos se guarda en la caché del navegador |
 | `XFrameOptionsMiddleware` | Ninguna página se puede meter dentro de otra (clickjacking) |
 | `pghistory.middleware.HistoryMiddleware` | Le dice a la base quién hace cada cambio, para el historial |
@@ -225,7 +226,7 @@ devuelve solo ese trozo de HTML.
 ```mermaid
 flowchart TB
     nucleo["<b>nucleo</b><br/>lo común: vistas genéricas, historial,<br/>Ajustes, búsqueda, menú, notas, etiquetas"]
-    accesos["<b>accesos</b><br/>entrada, bloqueo<br/>por intentos y sesión"]
+    accesos["<b>accesos</b><br/>entrada, bloqueo<br/>por intentos, sesión<br/>y doble factor"]
     subgraph lugares["Lugares y personas"]
         ubicaciones["ubicaciones"]
         personas["personas"]

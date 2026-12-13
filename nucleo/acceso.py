@@ -12,6 +12,10 @@ usuario desde entonces (ENS op.acc.6).
 Con el dominio activo (Ajustes → Dominio) también se entra con las cuentas del dominio (nucleo/entrada_ldap.py), detrás
 de las locales. Esas cuentas no tienen contraseña del inventario: la página de entrar lo dice, avisa si el directorio no
 responde, y la de cambiar mi contraseña las manda a Inicio (CambiarContrasena), porque la suya se cambia en el dominio.
+
+Con el doble factor (accesos/doble_factor.py), la contraseña buena aún no deja entrar: falta el código del móvil, en
+otra página (accesos/vistas.py). Vale igual para las cuentas del dominio. El admin de Django no tiene página de entrar
+propia: /admin/login/ manda aquí (config/urls.py), para que nadie entre por ella solo con la contraseña.
 """
 from django import forms
 from django.conf import settings
@@ -95,17 +99,28 @@ class Entrar(LoginView):
         return ctx
 
     def form_valid(self, form):
+        from accesos import doble_factor
         from accesos.bloqueo import desde_la_ultima
+        # con el doble factor, la contraseña buena no basta: aún no entra, falta el código (accesos/vistas.py)
+        if doble_factor.activo(form.get_user()):
+            from accesos.vistas import espera_el_codigo
+            return espera_el_codigo(self.request, form.get_user(), self.get_success_url())
         anterior, fallidos = desde_la_ultima(form.get_user().get_username(), timezone.now())
         respuesta = super().form_valid(form)
-        if anterior:
-            texto = f'Tu último acceso fue el {timezone.localtime(anterior):%d/%m/%Y a las %H:%M}.'
-            if fallidos:
-                texto += (f' Desde entonces ha habido {fallidos} intento{"s" if fallidos != 1 else ""} fallido'
-                          f'{"s" if fallidos != 1 else ""} de entrar con tu usuario: si no has sido tú, avisa a la '
-                          'administración.')
-            (messages.warning if fallidos else messages.info)(self.request, texto)
+        avisa_del_ultimo_acceso(self.request, anterior, fallidos)
         return respuesta
+
+
+def avisa_del_ultimo_acceso(request, anterior, fallidos):
+    """Al entrar: cuándo fue su último acceso y cuántos intentos fallidos ha habido desde entonces (los da
+    accesos.bloqueo.desde_la_ultima, antes de entrar)."""
+    if anterior:
+        texto = f'Tu último acceso fue el {timezone.localtime(anterior):%d/%m/%Y a las %H:%M}.'
+        if fallidos:
+            texto += (f' Desde entonces ha habido {fallidos} intento{"s" if fallidos != 1 else ""} fallido'
+                      f'{"s" if fallidos != 1 else ""} de entrar con tu usuario: si no has sido tú, avisa a la '
+                      'administración.')
+        (messages.warning if fallidos else messages.info)(request, texto)
 
 
 class CambiarContrasena(PasswordChangeView):

@@ -260,6 +260,14 @@ URL_PROYECTO = 'https://github.com/albertorelaz/inventario'
 SEPARADORES_DECIMALES = [(',', 'Coma: 1.250,50'), ('.', 'Punto: 1,250.50')]
 
 
+# quién tiene que entrar con el doble factor (Ajustes.doble_factor)
+DOBLE_FACTOR = [
+    ('nadie', 'Nadie: cada uno decide'),
+    ('superusuarios', 'Los superusuarios'),
+    ('todos', 'Todos'),
+]
+
+
 @seguir('logo', 'ultimo_escaneo_puertos')
 class Ajustes(models.Model):
     """
@@ -353,6 +361,13 @@ class Ajustes(models.Model):
         help_text='Uno por línea, sin mirar mayúsculas; * vale por cualquier texto (lib*, *-doc). Se compara con el nombre '
                   'del programa, sin su versión. Como mucho, 200 líneas de 100 caracteres. La lectura SNMP no los apunta, '
                   'aunque estén en el catálogo, y quita de las máquinas los que apuntó ella.')
+    # quién tiene que entrar con el doble factor (accesos/doble_factor.py); sin la clave de cifrado del servidor no se
+    # puede pedir a nadie (nucleo/ajustes.py)
+    doble_factor = models.CharField(
+        'doble factor obligatorio', max_length=15, choices=DOBLE_FACTOR, default='nadie', db_default='nadie',
+        help_text='Quién tiene que entrar con un código del móvil además de la contraseña. Quien lo tiene que usar y '
+                  'aún no lo ha activado, al entrar solo puede activarlo. Cada uno puede activarlo aunque no sea '
+                  'obligatorio, en su menú → Doble factor.')
     id_instalacion = models.UUIDField('identificador de la instalación', default=uuid.uuid4, editable=False)
     modificado = models.DateTimeField('modificado', auto_now=True)
 

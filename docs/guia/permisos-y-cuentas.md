@@ -107,6 +107,13 @@ del dominio. Se activa en Ajustes → Dominio. La primera vez entra en «Solo le
 diario») se lo das en la misma página, en Cuentas del dominio. Las cuentas locales siguen entrando, y los superusuarios
 son siempre locales. Cómo se activa y cómo conviven las dos: [Entrar con el dominio](ldap.md).
 
+## Doble factor
+
+Cada persona puede pedir, además de la contraseña, un código del móvil al entrar: en el menú de su nombre, **Doble
+factor**. En Ajustes → Seguridad lo haces obligatorio para los superusuarios o para todos. A quien pierde el móvil y sus
+códigos de recuperación se lo quita un superusuario en Usuarios y permisos → Doble factor. Todo, en [Doble
+factor](doble-factor.md).
+
 ## Quién ve qué en el menú
 
 Cada opción del menú sale solo si la cuenta puede ver esa página. Importar CSV o Excel sale a quien puede dar de alta

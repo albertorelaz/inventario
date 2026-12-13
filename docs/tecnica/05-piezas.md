@@ -800,16 +800,22 @@ flowchart TB
     dominio{"¿Está activado el dominio<br/>y el directorio la acepta?"}
     falla["Intento fallido:<br/>se apunta y cuenta"]
     nueva["La primera vez, cuenta nueva<br/>en «Solo lectura», enlazada<br/>con su persona"]
+    doble{"¿Tiene el doble factor?"}
+    codigo{"¿Código del móvil o de<br/>recuperación bueno (5 minutos)?"}
     dentro["Dentro: ve su último acceso y los<br/>intentos fallidos desde entonces"]
     sesion["Sesión: se cierra tras 60 minutos sin uso,<br/>al cerrar el navegador y, siempre, a las 12 horas"]
 
     entra --> bloqueado
     bloqueado -->|"sí"| no
     bloqueado -->|"no"| local
-    local -->|"sí"| dentro
+    local -->|"sí"| doble
     local -->|"no"| dominio
     dominio -->|"no"| falla
-    dominio -->|"sí"| nueva --> dentro
+    dominio -->|"sí"| nueva --> doble
+    doble -->|"no"| dentro
+    doble -->|"sí"| codigo
+    codigo -->|"sí"| dentro
+    codigo -->|"no"| falla
     dentro --> sesion
 
     classDef persona fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
@@ -817,7 +823,7 @@ flowchart TB
     classDef bien fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     classDef mal fill:#FDECEA,stroke:#C5221F,color:#3C0A08
     class entra persona
-    class bloqueado,local,dominio pregunta
+    class bloqueado,local,dominio,doble,codigo pregunta
     class nueva,dentro,sesion bien
     class no,falla mal
 ```
@@ -836,9 +842,20 @@ flowchart TB
   quien entra la primera vez tiene «Solo lectura», y la edición se la da la administración.
 - **El primer acceso**: en una instalación nueva, sin ninguna cuenta, la página de entrar ofrece crear la del
   administrador, solo desde las IPs que dice el `.env` del servidor. Desaparece en cuanto existe la primera cuenta.
+- **El doble factor**: cada uno puede activarlo en su menú (un código QR para la aplicación de autenticación del móvil:
+  TOTP, 6 cifras cada 30 segundos) y la administración puede hacerlo obligatorio para los superusuarios o para todos
+  (Ajustes → Seguridad). Tras la contraseña buena aún no se entra: la sesión guarda solo quién es, 5 minutos, y la
+  página del código lo pide. Un código malo cuenta como un intento fallido (mismo bloqueo y mismo registro), también
+  el que se escribe dentro para hacer otros códigos o quitarlo, y cada código vale una sola vez. El alta a medias es
+  solo de la sesión que la empezó: otra sesión de la cuenta recibe otro código QR. Sin el móvil, uno de los 10
+  códigos de recuperación, que se guardan como huella (SHA-256 con sal). La clave de cada móvil va cifrada con la
+  clave del servidor, como las de SNMP. Vale igual para las cuentas del dominio. `/admin/login/` manda a la página de
+  entrar del inventario: el admin de Django no deja entrar solo con la contraseña. A quien pierde el móvil se lo
+  quita un superusuario (en el admin o con `manage.py quita_doble_factor`).
 
 **Dónde está.** En `accesos/`: `backend.py` (la entrada con el bloqueo), `bloqueo.py`, `sesion.py`, `senales.py` (lo que
-se apunta) y `models.py` (el registro de accesos). En `nucleo/`: `acceso.py` (la página de entrar y el primer acceso),
+se apunta), `models.py` (el registro de accesos y el doble factor), `totp.py`, `doble_factor.py` y `vistas.py` (el doble
+factor y sus páginas) y la orden `quita_doble_factor`. En `nucleo/`: `acceso.py` (la página de entrar y el primer acceso),
 `entrada_dominio.py` y `entrada_ldap.py` (la entrada con el dominio), `dominio.py` y `ajustes_dominio.py` (Ajustes →
 Dominio, con «Probar conexión»), y la orden `prepara_grupos` (los grupos de permisos). Cómo encaja todo esto con el
 resto de la seguridad, en [Seguridad](06-seguridad.md).

@@ -1,4 +1,4 @@
-{% load static %}<!doctype html>
+{% load static inventario %}<!doctype html>
 <html lang="es">
 <head>
   <meta charset="utf-8">
@@ -18,6 +18,8 @@
       <div class="card-body">
         <h2 class="h2 text-center {% if ldap %}mb-1{% else %}mb-4{% endif %}">Entrar</h2>
         {% if ldap %}<p class="small text-secondary text-center mb-4">Entra con tu usuario y tu contraseña del dominio.</p>{% endif %}
+        {# lo que dice la página del doble factor al mandar aquí (el tiempo pasado, el bloqueo) #}
+        {% for m in messages %}<div class="alert alert-{{ m.tags|alerta }}" role="alert">{{ m }}</div>{% endfor %}
         {% if primer_acceso %}
           <div class="alert alert-info" role="alert">
             Todavía no hay ninguna cuenta.

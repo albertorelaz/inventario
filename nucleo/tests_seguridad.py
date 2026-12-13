@@ -35,7 +35,9 @@ REVISA = {'descubrimiento.equipodescubierto': {'change'},
           # y añade fabricantes y modelos (los que crean de pasada la hoja de máquinas y «Dar de alta»)
           'maquinas.fabricante': {'add'}, 'maquinas.modelo': {'add'}}
 # lo que se puede abrir sin entrar
-PUBLICAS = {'login', 'primer_acceso', 'logout', 'nucleo:logo'}
+PUBLICAS = {'login', 'primer_acceso', 'logout', 'nucleo:logo',
+            # el código del doble factor, tras la contraseña (sin ella, manda a entrar: accesos/tests_doble_factor.py)
+            'segundo_factor'}
 # las demás direcciones que no son de rutas(): quién las ve (todas piden entrar)
 #   'todos': cualquiera que haya entrado (lo que enseñan va filtrado por sus permisos)
 #   'inventario': lo de ver el inventario (las IPs para el escáner, las máquinas para Virtualización, las aplicaciones
@@ -91,6 +93,9 @@ OTRAS = {
     'descubrimiento:perfilacceso_probar': 'admin', 'descubrimiento:perfilacceso_clave_api': 'admin',
     'perifericos:ubicaciones_de_la_sede': 'inventario',
     'perifericos:marcar_verificados': 'post',
+    # el doble factor de cada uno: la página y lo que se cambia con un código (accesos/tests_doble_factor.py)
+    'doble_factor': 'todos', 'doble_factor_activar': 'post', 'doble_factor_codigos': 'post',
+    'doble_factor_quitar': 'post',
 }
 VISTAS = ('lista', 'exportar', None, 'historial', 'historial_exportar', 'notas_exportar', 'nuevo', 'editar', 'borrar')
 ACCION = {'lista': 'view', 'exportar': 'view', None: 'view', 'historial': 'view', 'historial_exportar': 'view',
