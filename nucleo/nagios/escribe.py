@@ -70,7 +70,7 @@ def _fichero(que, partes):
 def _comandos(exportacion):
     if exportacion.macros:
         claves = ['# Las claves de SNMP no van aquí: son estas macros de resource.cfg (ver LEEME.txt).']
-        claves += [f'#   $USER{m.numero}$: {escapa.texto(m.que, LARGO_ALIAS)}' for m in exportacion.macros]
+        claves += [f'#   $USER{m.numero}$: {escapa.comentario(m.que)}' for m in exportacion.macros]
     else:
         claves = ['# No hace falta ninguna clave: ningún equipo tiene un perfil SNMP.']
     return ['\n'.join(claves), *(define('command', [('command_name', nombre), ('command_line', linea)])

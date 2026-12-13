@@ -324,9 +324,10 @@ class Escapa(SimpleTestCase):
         self.assertEqual(escapa.nombre('sw..planta--1'), 'sw.planta-1')
         self.assertEqual(escapa.nombre('a' * 70), 'a' * 60)
         self.assertEqual(escapa.nombre('x' * 59 + '-y'), 'x' * 59)          # sin el «-» que queda al cortar
-        for vacio in ('', None, '¿?', '--..'):
+        for vacio in ('', None, '¿?', '--..', '_', '$$$', 'Сервер'):
             with self.subTest(vacio):
                 self.assertEqual(escapa.nombre(vacio), 'sin-nombre')
+                self.assertEqual(escapa.nombre(vacio, vacio=''), '')
 
     def test_descripcion(self):
         self.assertEqual(escapa.descripcion('SSH 22 en 2001:db8::10'), 'SSH 22 en 2001:db8::10')
@@ -339,7 +340,11 @@ class Escapa(SimpleTestCase):
 
     def test_texto(self):
         self.assertEqual(escapa.texto('servidor-ejemplo ñ; {raro} # $(x) `y` "z" \\ <w>', 150),
-                         'servidor-ejemplo ñ\\; {raro} # (x) y z w')
+                         'servidor-ejemplo ñ raro x y z w')
+        # lo que se lee: letras y cifras de cualquier idioma y unos pocos signos
+        self.assertEqual(escapa.texto('Cámara ñandú · CPD / Rack 1, 2ª planta «norte» a@b.example.org +34=x_y-z', 150),
+                         'Cámara ñandú · CPD / Rack 1, 2ª planta «norte» a@b.example.org +34=x_y-z')
+        self.assertEqual(escapa.texto('a|b&c;d(e)f{g}#h~i*j?k[l]m!n%o^p', 50), 'a b c d e f g h i j k l m n o p')
         # los caracteres de control, los saltos de línea y de párrafo de Unicode, como espacios
         self.assertEqual(escapa.texto('a\x00b c\td\r\ne​f', 50), 'a b c d e f')
         self.assertEqual(escapa.texto('acaba en barra \\', 50), 'acaba en barra')
@@ -393,7 +398,10 @@ class Escapa(SimpleTestCase):
         self.assertEqual(escapa.url_de_nota('https://inventario.example.org/maquinas/1/'),
                          'https://inventario.example.org/maquinas/1/')
         self.assertEqual(escapa.url_de_nota('https://web-ejemplo.example.org/a;b'),
-                         'https://web-ejemplo.example.org/a\\;b')
+                         'https://web-ejemplo.example.org/a%3Bb')
+        # nada que la shell interprete; los corchetes de una IPv6 y los «%» que ya lleva, tal cual
+        self.assertEqual(escapa.url_de_nota("https://[2001:db8::10]:8443/a&b(c)!d*e~f%41#g?h"),
+                         'https://[2001:db8::10]:8443/a%26b%28c%29%21d%2Ae%7Ef%41%23g%3Fh')
         self.assertEqual(escapa.url_de_nota(''), '')
         for malo in ('https://web-ejemplo.example.org/$HOSTNAME$', "https://web-ejemplo.example.org/'",
                      'https://web-ejemplo.example.org/ a', 'https://web-ejemplo.example.org/\\', 'https://a\n'):
@@ -644,7 +652,7 @@ class LosEquipos(ConLaRedDeEjemplo):
     def test_un_nombre_raro(self):
         e = equipo(self.x, 'inv-servidor-ejemplo-n-raro-x-y-z-w')
         self.assertEqual(e.visible, RARO)
-        self.assertEqual(escapa.texto(e.visible, tablas.LARGO_VISIBLE), 'servidor-ejemplo ñ\\; {raro} # (x) y z w')
+        self.assertEqual(escapa.texto(e.visible, tablas.LARGO_VISIBLE), 'servidor-ejemplo ñ raro x y z w')
 
     def test_alias_notas_y_enlace(self):
         e = equipo(self.x, 'inv-servidor-ejemplo')
@@ -870,7 +878,7 @@ class LasWebs(ConLaRedDeEjemplo):
         self.assertEqual((web.direccion, web.plantilla, web.vivo_tcp, web.padres, web.avisa),
                          ('web-ejemplo.example.org', 'inv-plantilla-web', 443, [], True))
         self.assertEqual((web.alias, web.notas, web.url_accion),
-                         ('web-ejemplo.example.org · web de Wiki', 'Aplicaciones: Wiki (producción)',
+                         ('web-ejemplo.example.org · web de Wiki', 'Aplicaciones: Wiki en producción',
                           'https://web-ejemplo.example.org/wiki/'))
         self.assertEqual(web.url_notas, 'http://testserver' + reverse('aplicaciones:aplicacion',
                                                                       args=[self.d['Wiki'].pk]))
@@ -899,7 +907,7 @@ class LasWebs(ConLaRedDeEjemplo):
     def test_sin_esquema_con_su_certificado(self):
         """Sin «https://», pero con un certificado que la cubre: https. Es de pruebas: sin avisos."""
         web = equipo(self.x, 'inv-web-portal.example.org')
-        self.assertEqual((web.avisa, web.notas), (False, 'Aplicaciones: Portal (pruebas)'))
+        self.assertEqual((web.avisa, web.notas), (False, 'Aplicaciones: Portal en pruebas'))
         s = servicios(self.x, web.nombre)
         self.assertEqual((s['HTTPS /'].orden, s['HTTPS /'].avisa), ('inv-web-tls!portal.example.org!443!/', False))
         self.assertEqual((s['Certificado'].plantilla, s['Certificado'].avisa),
@@ -1411,7 +1419,7 @@ class LaSalida(ConLaRedDeEjemplo):
                           'hostgroup': 17, 'servicegroup': 9})
         self.assertEqual([c['command_name'] for c in o['command']], [n for n, _ in tablas.COMANDOS])
         raro = de_tipo(o, 'host', 'inv-servidor-ejemplo-n-raro-x-y-z-w')
-        self.assertEqual(raro['display_name'], 'servidor-ejemplo ñ\\; {raro} # (x) y z w')
+        self.assertEqual(raro['display_name'], 'servidor-ejemplo ñ raro x y z w')
         ldap = de_tipo(o, 'host', 'inv-ldap-ejemplo')
         self.assertEqual((ldap['check_command'], ldap['_PUERTO']), ('inv-vivo-tcp', '389'))
         # un puesto: sin avisos por su plantilla, sin nada más
@@ -1421,7 +1429,7 @@ class LaSalida(ConLaRedDeEjemplo):
                          {'hostgroup_name': 'inv-equipos-de-red', 'alias': 'Equipos de red',
                           'hostgroup_members': 'inv-cortafuegos,inv-puntos-de-acceso,inv-switches'})
         self.assertEqual(de_tipo(o, 'host', 'inv-web-203.0.113.10')['action_url'],
-                         'https://203.0.113.10:8443/panel\\;a!b%24c')
+                         'https://203.0.113.10:8443/panel%3Ba%21b%24c')
 
     def test_cada_objeto_como_va(self):
         maquina = reverse('maquinas:maquina', args=[self.d['sw-planta-1'].pk])
@@ -1447,7 +1455,7 @@ define host {{
     address                 portal.example.org
     hostgroups              inv-webs
     notifications_enabled   0
-    notes                   Aplicaciones: Portal (pruebas)
+    notes                   Aplicaciones: Portal en pruebas
     notes_url               http://testserver{aplicacion}
     action_url              https://portal.example.org/
     _PUERTO                 443

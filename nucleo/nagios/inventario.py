@@ -779,8 +779,8 @@ class _Lector:
             if web.apps:
                 apps = sorted((self.apps[a] for a in web.apps), key=lambda a: (a['nombre'].lower(), a['id']))
                 alias = f'{host} · web de {", ".join(a["nombre"] for a in apps)}'
-                notas = 'Aplicaciones: ' + ', '.join(
-                    f'{a["nombre"]} ({EstadoAplicacion(a["estado"]).label.lower()})' for a in apps)
+                notas = 'Aplicaciones: ' + ' · '.join(
+                    f'{a["nombre"]} en {EstadoAplicacion(a["estado"]).label.lower()}' for a in apps)
                 avisa = any(a['estado'] == 'produccion' for a in apps)
             else:
                 c = web.certificado

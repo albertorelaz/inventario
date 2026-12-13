@@ -11,8 +11,12 @@ Los nombres y los textos de la configuración de Nagios, tal y como los lee Nagi
   simples en la orden (las rutas de las URL) no lleva comillas, «\\» ni espacios; uno que va sin ellas (IPs, nombres
   de máquina, puertos...), solo letras sin tildes, cifras, «.», «_», «:» y «-». Lo mismo, la IP o el nombre de cada
   equipo (address), que llega a las órdenes como $HOSTADDRESS$.
-- Los textos libres (display_name, alias, notes...) acaban tal cual en las órdenes de los avisos (las macros
-  $HOSTALIAS$, $HOSTNOTES$...): van sin los caracteres que la shell o Nagios interpretan (` $ " ' \\ < >).
+- Los textos libres (display_name, alias, notes...) y las URL de notes_url y action_url acaban tal cual en las
+  órdenes que escriba quien administra Nagios (las macros $HOSTALIAS$, $HOSTNOTES$, $HOSTACTIONURL$...), que la shell
+  puede lanzar sin comillas. Por eso un texto solo lleva letras y cifras (de cualquier idioma), espacios y «. , : / @
+  + = _ - · « » º ª»: nada que la shell o Nagios interpreten (ni ; | & ( ) { } [ ] # ~ * ? ! % ` $ " ' \\ < > ni
+  saltos de línea). Una URL lleva con «%» delante todo lo demás, menos los corchetes de una IPv6. Los espacios sí
+  separan palabras: quien use esas macros en sus órdenes, mejor entre comillas dobles.
 """
 import re
 import unicodedata
@@ -22,11 +26,16 @@ from .tablas import COMANDOS, LARGO_DESCRIPCION, LARGO_NOMBRE
 
 # los de control, los de formato y los saltos de línea y de párrafo de Unicode: como un espacio
 _CONTROL = frozenset({'Cc', 'Cf', 'Zl', 'Zp'})
-_FUERA_DEL_TEXTO = str.maketrans('', '', '`$"\'\\<>')
+# lo único que va en un texto libre: letras y cifras de cualquier idioma, espacios y unos pocos signos que la shell no
+# interpreta (lo demás, como un espacio)
+_FUERA_DEL_TEXTO = re.compile(r'[^\w .,:/@+=·«»ºª-]')
 _NO_VA_EN_UN_ARGUMENTO = frozenset('\'"\\`')
 # lo único que va en un argumento sin comillas y en la address de un equipo: nada que la shell interprete
 _SIN_COMILLAS = re.compile(r'[A-Za-z0-9._:-]+')
 _NO_VA_EN_UNA_URL = frozenset('$\'"\\`')
+# lo que va tal cual en una URL de notes_url o action_url (con los corchetes de una IPv6 y los «%» que ya lleva); lo
+# demás, con «%» delante
+_TAL_CUAL_EN_UNA_URL = ':/@-._%=+,[]'
 _PORCENTAJE_SUELTO = re.compile(r'%(?![0-9A-Fa-f]{2})')
 _MACRO = re.compile(r'[A-Z][A-Z0-9_]*')
 
@@ -40,11 +49,13 @@ def _raro(c):
     return c.isspace() or unicodedata.category(c) in _CONTROL
 
 
-def nombre(texto, largo=LARGO_NOMBRE):
-    """El nombre de un objeto (sin el prefijo): «Cámara IP 1» → «camara-ip-1». 'sin-nombre' si no queda nada."""
+def nombre(texto, largo=LARGO_NOMBRE, vacio='sin-nombre'):
+    """El nombre de un objeto (sin el prefijo): «Cámara IP 1» → «camara-ip-1». vacio ('sin-nombre') si no queda
+    ninguna letra ni cifra."""
     t = re.sub(r'[^a-z0-9._-]+', '-', _sin_tildes(texto).lower())
     t = re.sub(r'\.{2,}', '.', re.sub(r'-{2,}', '-', t))
-    return t.strip('-.')[:largo].strip('-.') or 'sin-nombre'
+    t = t.strip('-.')[:largo].strip('-.')
+    return t if re.search(r'[a-z0-9]', t) else vacio
 
 
 def descripcion(texto, largo=LARGO_DESCRIPCION):
@@ -63,10 +74,16 @@ def plano(valor, largo=None):
 
 
 def texto(valor, largo):
-    """Un texto libre (display_name, alias, notes...): en una línea, sin ` $ " ' \\ < >, hasta largo y con «;» como
-    «\\;». '' si no queda nada (entonces no se escribe)."""
-    t = ' '.join(plano(valor).translate(_FUERA_DEL_TEXTO).split())
-    return t[:largo].rstrip().replace(';', '\\;')
+    """Un texto libre (display_name, alias, notes...): en una línea, hasta largo, solo con letras, cifras, espacios y
+    «. , : / @ + = _ - · « » º ª» (lo demás, como un espacio). '' si no queda nada (entonces no se escribe)."""
+    t = ' '.join(_FUERA_DEL_TEXTO.sub(' ', unicodedata.normalize('NFC', plano(valor))).split())
+    return t[:largo].rstrip()
+
+
+def comentario(valor):
+    """Un texto en un comentario de un .cfg: en una línea y sin «\\» (al final de la línea, la uniría con la
+    siguiente)."""
+    return plano(valor.replace('\\', ' '))
 
 
 def ruta_de_url(ruta):
@@ -77,13 +94,15 @@ def ruta_de_url(ruta):
 
 
 def url_de_nota(url):
-    """Una URL de notes_url o action_url, con «;» como «\\;». ValueError si lleva espacios, saltos, comillas, «$» o
-    «\\» (no debería: las arma la exportación)."""
+    """Una URL de notes_url o action_url, con «%» delante de lo que la shell o Nagios interpretan (; & ( ) ! * ' ? #
+    ~...): solo quedan tal cual las letras sin tilde, las cifras, «: / @ - . _ % = + ,» y los corchetes de una IPv6.
+    ValueError si lleva espacios, saltos, comillas, «$» o «\\» (no debería: las arma la exportación)."""
     if not url:
         return ''
     if any(_raro(c) or c in _NO_VA_EN_UNA_URL for c in url):
         raise ValueError(f'Esa URL no puede ir en la configuración de Nagios: {url!r}')
-    return url.replace(';', '\\;')
+    # quote() deja siempre «~» tal cual: también con «%» (detrás de «:» o «=», la shell lo puede cambiar)
+    return quote(url, safe=_TAL_CUAL_EN_UNA_URL).replace('~', '%7E')
 
 
 class Macro(str):
