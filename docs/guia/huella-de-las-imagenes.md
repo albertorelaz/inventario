@@ -167,16 +167,17 @@ arranca sin la clave: así no basta con quitarla para saltarse la firma. Vale `s
 
 ### Crear la clave (quien administra el repositorio, una vez)
 
-Nadie más la crea ni la ve: ni el pipeline ni quien desarrolla. En tu PC (Linux, macOS o Windows, con OpenSSH), en
-una carpeta tuya:
+La crea y la guarda en GitHub quien administra el repositorio, y nadie más la ve (tampoco quien desarrolla). En tu
+PC (Linux, macOS o Windows, con OpenSSH), en una carpeta tuya:
 
 ```
 ssh-keygen -t ed25519 -N '' -C inventario-imagenes -f firma-imagenes
 ```
 
 Deja dos ficheros: `firma-imagenes`, la clave privada, y `firma-imagenes.pub`, la pública. La privada va sin
-contraseña (`-N ''`) porque el pipeline no puede escribirla: la protege el almacén de secretos de GitHub, del que
-nadie la puede volver a leer (tampoco quien administra el repositorio), y el pipeline nunca la enseña (solo su huella).
+contraseña (`-N ''`; si aun así te la pide, deja las dos vacías) porque el pipeline no puede escribirla: la protege el
+almacén de secretos de GitHub, del que nadie la puede volver a leer (tampoco quien administra el repositorio), y el
+pipeline nunca la enseña (solo su huella).
 
 1. En GitHub, en el repositorio: Settings → Secrets and variables → Actions → New repository secret. En «Name»,
    `FIRMA_IMAGENES`; en «Secret», todo lo que hay dentro de `firma-imagenes`, desde la línea
@@ -190,8 +191,8 @@ nadie la puede volver a leer (tampoco quien administra el repositorio), y el pip
    la del paso 2), y su artefacto trae `imagenes.sha256.sig`. Si el secreto no es una clave privada sin contraseña,
    el trabajo falla sin publicar el artefacto, y `latest` no se mueve.
 5. Cuando vayas a instalar esa versión (la primera firmada; antes no, que una sin firma ya no arrancaría), pon la
-   pública en el servidor, en la carpeta de la instalación y solo de root (no es secreta: se puede llevar como
-   cualquier fichero):
+   pública en el servidor, en la carpeta de la instalación y solo de root. No es secreta, pero tiene que llegar sin
+   cambios: por eso, después, se compara su huella.
 
    ```
    sudo install -o root -g root -m 644 firma-imagenes.pub /srv/inventario/firma-imagenes.pub
