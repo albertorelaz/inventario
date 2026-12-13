@@ -10,6 +10,7 @@ Sin nada quitado sale igual que antes: tests_nagios_referencia.py.
 import io
 import os
 import unittest
+from datetime import date, timedelta
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
@@ -21,6 +22,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from aplicaciones.models import Aplicacion
+from certificados.models import Certificado
 from maquinas.models import CategoriaMaquina, Maquina
 from red.models import DireccionIP, PuertoAbierto
 
@@ -130,6 +132,81 @@ class LoQuitado(ConLaRed):
         # solo cuenta el que iría
         self.assertEqual(x.elegido, {'puertos': 1})
         self.assertIn('  - 1 puerto.', escribe.leeme(x, CUANDO))
+
+    def test_el_dns_es_uno_solo(self):
+        """El 53 va como un solo servicio (DNS 53), por TCP y por UDP: se quita con cualquiera de los dos y cuenta uno."""
+        todo, dns = self.todo(), self.d['dns-ejemplo']
+        self.assertIn((nombres(todo)[dns.pk], 'DNS 53'), servicios(todo))
+        for quitados in ({'tcp'}, {'udp'}, {'tcp', 'udp'}):
+            with self.subTest(quitados=quitados):
+                x = self.lee(sin_puertos={(dns.pk, p, 53) for p in quitados})
+                self.assertEqual(servicios(todo) - servicios(x), {(nombres(todo)[dns.pk], 'DNS 53')})
+                self.assertEqual(x.elegido, {'puertos': 1})
+
+    def test_una_maquina_sin_sus_certificados(self):
+        """Los certificados de una máquina quitada (instalados en ella o con su nombre) no vuelven en una web nueva que
+        apunta a ella, ni pasan a «Certificados que no se pueden comprobar»."""
+        todo = self.todo()
+        for nombre in ('ldap-ejemplo', 'servidor-ejemplo'):
+            with self.subTest(nombre):
+                m = self.d[nombre]
+                x = self.lee(sin_maquinas={m.pk})
+                antes = {e.nombre for e in todo.equipos}
+                self.assertEqual([e.nombre for e in x.equipos if e.nombre not in antes], [])
+                self.assertFalse(servicios(x) - servicios(todo))
+                self.assertEqual(x.fuera.get('certificados'), todo.fuera.get('certificados'))
+                self.assertEqual(x.elegido, {'maquinas': 1})
+                # con sus certificados quitados también: cuenta solo la máquina (sus certificados no irían)
+                instalados = set(m.certificados.values_list('pk', flat=True))
+                self.assertTrue(instalados)
+                self.assertEqual(self.lee(sin_maquinas={m.pk}, sin_certificados=instalados).elegido, {'maquinas': 1})
+        # un certificado que no está instalado y lleva el nombre de una máquina se mira en ella; con ella quitada, no
+        # va (tampoco en una web con su nombre)
+        ldap = self.d['ldap-ejemplo']
+        Certificado.objects.create(nombre_comun='192.0.2.89', caducidad=date.today() + timedelta(days=200))
+        todo = self.todo()
+        self.assertIn((nombres(todo)[ldap.pk], 'Certificado 192.0.2.89 636'), servicios(todo, 'certificado'))
+        x = self.lee(sin_maquinas={ldap.pk})
+        self.assertEqual([e.nombre for e in x.equipos if e.nombre not in {e.nombre for e in todo.equipos}], [])
+        self.assertFalse(servicios(x) - servicios(todo))
+
+    def test_lo_que_no_iria_no_cuenta(self):
+        """Lo quitado que no iría de todos modos no cambia nada ni se cuenta en el LEEME.txt."""
+        d, todo = self.d, escribe.ficheros(self.lee())
+        servidor = d['servidor-ejemplo']
+        for nombre, eleccion, elegido in (
+                ('una URL ftp', {'sin_urls': {d['Ficheros'].pk}}, {}),
+                ('una URL, con las URL quitadas', {'sin_urls': {d['Wiki'].pk}, 'urls': False,
+                                                   'comprobaciones_fuera': ('URL de las aplicaciones',)},
+                 {'comprobaciones': ['URL de las aplicaciones']}),
+                ('un certificado, con los certificados quitados',
+                 {'sin_certificados': {d['correo.example.org'].pk}, 'certificados': False,
+                  'comprobaciones_fuera': ('caducidad de los certificados',)},
+                 {'comprobaciones': ['caducidad de los certificados']}),
+                ('un puerto, con los puertos quitados', {'sin_puertos': {(servidor.pk, 'tcp', 5432)}, 'puertos': False,
+                                                        'comprobaciones_fuera': ('puertos abiertos',)},
+                 {'comprobaciones': ['puertos abiertos']}),
+                ('un puerto de una máquina quitada', {'sin_maquinas': {servidor.pk},
+                                                      'sin_puertos': {(servidor.pk, 'tcp', 5432)}}, {'maquinas': 1})):
+            with self.subTest(nombre):
+                x = self.lee(**eleccion)
+                self.assertEqual(x.elegido, elegido)
+                # lo mismo que sin eso quitado
+                sin = {k: v for k, v in eleccion.items() if not k.startswith('sin_') or k == 'sin_maquinas'}
+                self.assertEqual(escribe.ficheros(x), escribe.ficheros(self.lee(**sin)))
+        # la ftp sigue en «URL que no se vigilan», como sin quitarla
+        self.assertEqual(escribe.ficheros(self.lee(sin_urls={d['Ficheros'].pk})), todo)
+
+    def test_sin_snmp_lo_dice(self):
+        """Sin SNMP en la ventana, no dice que no hay perfiles SNMP: dice que está quitado."""
+        x = self.lee(snmp=False, comprobaciones_fuera=('SNMP',))
+        comandos, leeme = escribe.ficheros(x)['01-comandos.cfg'], escribe.leeme(x, CUANDO)
+        self.assertNotIn('ningún equipo tiene un perfil SNMP', comandos)
+        self.assertIn('# No hace falta ninguna clave: SNMP está quitado en «Elegir qué va a Nagios».', comandos)
+        self.assertNotIn('No hay ningún equipo con un perfil SNMP', leeme)
+        self.assertIn('SNMP está quitado en «Elegir qué va a Nagios» (Ajustes → Exportar a Nagios): no hace falta '
+                      'ninguna clave.', leeme)
+        lee_cfg(escribe.ficheros(x))
 
     def test_el_puerto_de_un_despliegue(self):
         todo, pc = self.todo(), self.d['pc-ejemplo-01']

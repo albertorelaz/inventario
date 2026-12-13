@@ -10,6 +10,7 @@ import zipfile
 from red.models import EstadoIP
 
 from . import escapa
+from .eleccion import COMPROBACIONES
 from .tablas import (AVISO_CERTIFICADO, AVISO_CERTIFICADO_AUTO, COMANDOS, CONTACTOS, LARGO_ALIAS, LARGO_NOTAS,
                      LARGO_VISIBLE, MAX_LINEAS, ORDENES_CON_TLS, PLANTILLA_CERTIFICADO, PLANTILLA_EQUIPO,
                      PLANTILLA_PUESTO, PLANTILLA_SERVICIO, PLANTILLA_SNMP, PLANTILLAS, PREFIJO, PUERTOS_TCP,
@@ -51,6 +52,8 @@ FUERA = (
 ELEGIDO = (('maquinas', 'máquina', 'máquinas'), ('puertos', 'puerto', 'puertos'),
            ('urls', 'URL de una aplicación', 'URL de aplicaciones'), ('certificados', 'certificado', 'certificados'))
 VENTANA = '«Elegir qué va a Nagios» (Ajustes → Exportar a Nagios)'
+# cómo se llama SNMP en Exportacion.elegido['comprobaciones'] (si está quitado en la ventana)
+SNMP = dict(COMPROBACIONES)['nagios_snmp']
 # «Revisa»: (clave de Exportacion.revisa, título, aclaración)
 REVISA = (
     ('apagadas', 'Máquinas que el escáner da por apagadas', 'saldrán caídas hasta que respondan'),
@@ -81,6 +84,8 @@ def _comandos(exportacion):
     if exportacion.macros:
         claves = ['# Las claves de SNMP no van aquí: son estas macros de resource.cfg (ver LEEME.txt).']
         claves += [f'#   $USER{m.numero}$: {escapa.comentario(m.que)}' for m in exportacion.macros]
+    elif _sin_snmp(exportacion):
+        claves = ['# No hace falta ninguna clave: SNMP está quitado en «Elegir qué va a Nagios».']
     else:
         claves = ['# No hace falta ninguna clave: ningún equipo tiene un perfil SNMP.']
     return ['\n'.join(claves), *(define('command', [('command_name', nombre), ('command_line', linea)])
@@ -213,7 +218,15 @@ def _instalarlo(zip_):
     ]
 
 
+def _sin_snmp(x):
+    """¿Está SNMP quitado en la ventana? (entonces no hay macros, aunque haya perfiles SNMP)"""
+    return SNMP in x.elegido.get('comprobaciones', ())
+
+
 def _claves(x):
+    if not x.macros and _sin_snmp(x):
+        return [*_titulo('Las claves (resource.cfg)'),
+                f'SNMP está quitado en {VENTANA}: no hace falta ninguna clave.']
     if not x.macros:
         return [*_titulo('Las claves (resource.cfg)'),
                 'No hay ningún equipo con un perfil SNMP: no hace falta ninguna clave.']

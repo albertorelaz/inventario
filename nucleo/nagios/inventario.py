@@ -11,9 +11,11 @@ objetos, las descripciones de los servicios y las órdenes ya van listos).
 - Lo que se queda fuera y lo que conviene revisar, para el LEEME.txt.
 
 Sin lo que se ha quitado en «Elegir qué va a Nagios» (eleccion.py): una máquina quitada, como una que no va (sin su
-equipo ni sus servicios; su nombre sigue contando para los de las demás, y lo que colgaba de ella cuelga del siguiente
-que va); un puerto, una URL o un certificado quitados, sin su servicio; una comprobación quitada, sin ningún servicio
-suyo. Una web que se queda sin servicios no va. El LEEME.txt cuenta lo quitado (Exportacion.elegido).
+equipo ni sus servicios, tampoco los certificados instalados en ella o con su nombre; su nombre sigue contando para los
+de las demás, y lo que colgaba de ella cuelga del siguiente que va); un puerto (el DNS 53 es uno solo, por TCP y UDP),
+una URL o un certificado quitados, sin su servicio; una comprobación quitada, sin ningún servicio suyo. Una web que se
+queda sin servicios no va. El LEEME.txt cuenta lo quitado que, si no, iría (Exportacion.elegido): lo que no iría de
+todos modos no cambia nada.
 """
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -239,9 +241,10 @@ class _Lector:
         self.servidor = servidor
         self.raiz = raiz or ''
         self.eleccion = eleccion
-        # lo quitado en la ventana que iría (Exportacion.elegido): los puertos, sin repetir
+        # lo quitado en la ventana que iría (Exportacion.elegido): los puertos, sin repetir; los certificados quitados
+        # que miraba una URL (sin ellos, la URL va sin su certificado)
         self.elegido = {'urls': 0, 'certificados': 0}
-        self.quitadas, self.puertos_quitados = set(), set()
+        self.quitadas, self.puertos_quitados, self.quitados_en_url = set(), set(), set()
         self.fuera = defaultdict(list)
         self.revisa = defaultdict(list)
         self.cuentas = {'sin_ip': 0, 'udp': 0, 'certificados_otros': 0, 'red_sin_camino': 0}
@@ -379,9 +382,6 @@ class _Lector:
         juntos = {}
 
         def apunta(m, ip, protocolo, puerto, app, avisa, servicio=''):
-            if (m.pk, protocolo, puerto) in self.eleccion.sin_puertos:
-                self.puertos_quitados.add((m.pk, protocolo, puerto))
-                return
             clave = (m.pk, ip, 'dns' if puerto == 53 else protocolo, puerto)
             entrada = juntos.setdefault(clave, {'protocolos': set(), 'apps': set(), 'avisa': False, 'servicio': ''})
             entrada['protocolos'].add(protocolo)
@@ -445,6 +445,12 @@ class _Lector:
                 descripcion = f'{etiqueta} {puerto}'
             if not principal:
                 descripcion += f' en {ip}'
+            # quitado en la ventana: sin su servicio (y se cuenta, porque iría). El DNS es uno solo, por TCP y por
+            # UDP: se quita con cualquiera de los dos
+            quitado = ({(pk, 'tcp', 53), (pk, 'udp', 53)} if puerto == 53 else {(pk, protocolo, puerto)})
+            if quitado & self.eleccion.sin_puertos:
+                self.puertos_quitados.add((pk, protocolo, puerto))
+                continue
             self.pendientes.append(_Pendiente(
                 host=pk, descripcion=descripcion, plantilla=PLANTILLA_SERVICIO, orden=orden, tipo='puerto',
                 clave_de_orden=(1, not principal, ip, puerto, protocolo), grupos={GRUPO_PUERTOS[0]},
@@ -477,8 +483,6 @@ class _Lector:
                 self.cuentas['certificados_otros'] += 1
                 continue
             self.certificados.append(c)
-            if c.pk in self.eleccion.sin_certificados:
-                self.elegido['certificados'] += 1
             self.instalado_en[c.pk] = {m.pk for m in c.maquinas.all()}
             for pk in self.instalado_en[c.pk]:
                 self.de_maquina[pk].append(c)
@@ -516,12 +520,7 @@ class _Lector:
     def _urls(self):
         for a in self.apps.values():
             texto = (a['url'] or '').strip()
-            if not texto:
-                continue
-            if a['id'] in self.eleccion.sin_urls:
-                self.elegido['urls'] += 1
-                continue
-            if not self.eleccion.urls:
+            if not texto or not self.eleccion.urls:
                 continue
             if '://' not in texto:
                 try:
@@ -545,6 +544,10 @@ class _Lector:
                 continue
             if not host:
                 self.fuera['urls'].append(f'{a["nombre"]}: no se entiende la URL')
+                continue
+            if a['id'] in self.eleccion.sin_urls:
+                # quitada en la ventana: no va (y se cuenta, porque iría)
+                self.elegido['urls'] += 1
                 continue
             puerto = puerto or DE_SERIE[esquema]
             ruta = escapa.ruta_de_url(partes.path)
@@ -573,8 +576,11 @@ class _Lector:
             if esquema == 'https':
                 self.https.setdefault(host, set()).add(puerto)
                 # su certificado, si van los certificados y no se ha quitado el que lo cubre
+                if not self.eleccion.certificados:
+                    continue
                 cubre = self.el_que_cubre(host)
-                if not self.eleccion.certificados or (cubre is not None and cubre.pk in self.eleccion.sin_certificados):
+                if cubre is not None and cubre.pk in self.eleccion.sin_certificados:
+                    self.quitados_en_url.add(cubre.pk)
                     continue
                 clave = ('certificado', host, host, puerto)
                 if clave not in self.por_clave:
@@ -622,46 +628,66 @@ class _Lector:
                 self.https_de_maquina[self.webs[host].padre].append(host)
         # primero el que caduca más tarde: el que está en uso si un nombre tiene más de uno sin retirar
         for c in sorted(self.certificados, key=lambda c: (c.caducidad, c.pk), reverse=True):
-            if c.pk in self.eleccion.sin_certificados:
-                continue
-            nombres = self.en_ascii[c.pk].nombres()
-            nombre_sni = next((n for n in nombres if not n.startswith('*.')), '')
-            instalado = sorted((pk for pk in self.instalado_en[c.pk] if pk in self.exportada),
-                               key=lambda pk: self.nombre_de[pk])
-            if instalado:
-                # en cada máquina donde está, aunque cubra la URL de una aplicación (_en_maquina no lo repite), con su
-                # primer nombre DNS: una IP, solo si no lleva ninguno (es un certificado para esa IP, que puede ser
-                # otra de la máquina); sin ninguno de los dos, con el de la máquina si lo cubre
-                nombre_dns = next((n for n in nombres if not n.startswith('*.') and como_ip(n) is None), '')
-                for pk in instalado:
-                    self._en_maquina(c, self.exportada[pk], nombre_dns or nombre_sni)
-            elif c.pk in self.cubren_url:
-                continue            # ya lo mira la URL que lo usa
-            elif nombre_sni and self._padre_de_web(nombre_sni) is not None:
-                # su nombre es el de una máquina: en ella, en el puerto con TLS que tenga
-                self._en_maquina(c, self.exportada[self._padre_de_web(nombre_sni)], nombre_sni, instalado=False)
-            elif nombre_sni:
-                host = nombre_sni
-                clave = ('certificado', host, host, 443)
-                if clave not in self.por_clave:
-                    web = self._web(host, 443)
-                    if not web.apps and web.certificado is None:
-                        web.certificado = c
-                        web.url_notas = self._url('certificados:certificado', c.pk)
-                        web.url_accion = f'https://{_en_url(host)}/'
-                    self.por_clave[clave] = self._pendiente(self._de_certificado(('web', host), host, 443, c))
-            else:
-                self.fuera['certificados'].append(_sin_nombre(c, 'ningún equipo ni web donde mirarlo'))
+            if c.pk not in self.eleccion.sin_certificados:
+                self._certificado(c)
+            elif c.pk in self.quitados_en_url or self._certificado(c, mira=True):
+                # quitado en la ventana: no va, y se cuenta si iría (lo miraba una URL o tenía dónde mirarlo)
+                self.elegido['certificados'] += 1
 
-    def _en_maquina(self, c, m, nombre, instalado=True):
+    def _certificado(self, c, mira=False):
+        """Los servicios de un certificado. mira: solo mira si iría alguno, sin apuntar nada (para contar uno quitado
+        en la ventana). True si va (o iría) alguno."""
+        nombres = self.en_ascii[c.pk].nombres()
+        nombre_sni = next((n for n in nombres if not n.startswith('*.')), '')
+        instalado = sorted((pk for pk in self.instalado_en[c.pk] if pk in self.exportada),
+                           key=lambda pk: self.nombre_de[pk])
+        if instalado:
+            # en cada máquina donde está, aunque cubra la URL de una aplicación (_en_maquina no lo repite), con su
+            # primer nombre DNS: una IP, solo si no lleva ninguno (es un certificado para esa IP, que puede ser
+            # otra de la máquina); sin ninguno de los dos, con el de la máquina si lo cubre
+            nombre_dns = next((n for n in nombres if not n.startswith('*.') and como_ip(n) is None), '')
+            va = False
+            for pk in instalado:
+                va = self._en_maquina(c, self.exportada[pk], nombre_dns or nombre_sni, mira=mira) or va
+            return va
+        if self.instalado_en[c.pk] & self.quitadas:
+            return False            # es de una máquina quitada en la ventana: no va, como ella
+        if c.pk in self.cubren_url:
+            return False            # ya lo mira la URL que lo usa
+        padre = self._padre_de_web(nombre_sni) if nombre_sni else None
+        if padre is not None:
+            # su nombre es el de una máquina: en ella, en el puerto con TLS que tenga
+            return self._en_maquina(c, self.exportada[padre], nombre_sni, instalado=False, mira=mira)
+        if nombre_sni in self.de_quitadas:
+            return False            # su nombre es el de una máquina quitada en la ventana: no va, como ella
+        if not nombre_sni:
+            if not mira:
+                self.fuera['certificados'].append(_sin_nombre(c, 'ningún equipo ni web donde mirarlo'))
+            return False
+        host = nombre_sni
+        clave = ('certificado', host, host, 443)
+        if clave in self.por_clave:
+            return False
+        if not mira:
+            web = self._web(host, 443)
+            if not web.apps and web.certificado is None:
+                web.certificado = c
+                web.url_notas = self._url('certificados:certificado', c.pk)
+                web.url_accion = f'https://{_en_url(host)}/'
+            self.por_clave[clave] = self._pendiente(self._de_certificado(('web', host), host, 443, c))
+        return True
+
+    def _en_maquina(self, c, m, nombre, instalado=True, mira=False):
         """El servicio que mira ese certificado en esa máquina con ese nombre (si no lo hay, con el de la máquina, si
         lo cubre): en el 443 o, si no lo tiene, en el primero de sus puertos con TLS. Nada si ya lo mira ahí una URL
-        de producción que sirve esa máquina. instalado: si está instalado en ella (si no, lleva su nombre)."""
+        de producción que sirve esa máquina. instalado: si está instalado en ella (si no, lleva su nombre). mira: solo
+        mira si iría, sin apuntar nada. True si va (o iría)."""
         if not nombre:
             fqdn = self._fqdn(m)
             if not fqdn or not self.en_ascii[c.pk].cubre(fqdn):
-                self.fuera['certificados'].append(_sin_nombre(c, f'un nombre que comprobar en {m.nombre}'))
-                return
+                if not mira:
+                    self.fuera['certificados'].append(_sin_nombre(c, f'un nombre que comprobar en {m.nombre}'))
+                return False
             nombre = fqdn
         abiertos = self.tcp_de_ip.get(m.ip_principal_id, set()) | self.desplegados.get(m.pk, set())
         if not abiertos or 443 in abiertos:
@@ -669,16 +695,20 @@ class _Lector:
         else:
             puerto = min(abiertos & PUERTOS_CON_TLS, default=None)
             if puerto is None:
-                como = 'instalado en' if instalado else 'es el nombre de'
-                self.fuera['certificados'].append(
-                    f'{c.nombre_comun}: {como} {m.nombre}, pero no se le ve ningún puerto con TLS')
-                return
+                if not mira:
+                    como = 'instalado en' if instalado else 'es el nombre de'
+                    self.fuera['certificados'].append(
+                        f'{c.nombre_comun}: {como} {m.nombre}, pero no se le ve ningún puerto con TLS')
+                return False
         if self._lo_mira_una_url(c, m.pk, puerto):
-            return
+            return False
         clave = ('certificado', m.pk, nombre, puerto)
-        if clave not in self.por_clave:
+        if clave in self.por_clave:
+            return False
+        if not mira:
             self.por_clave[clave] = self._pendiente(self._de_certificado(m.pk, nombre, puerto, c,
                                                                          ip_principal=str(m.ip_principal)))
+        return True
 
     def _lo_mira_una_url(self, c, pk, puerto):
         """¿Ya mira ese certificado en ese puerto de esa máquina la URL https de una aplicación en producción (que
@@ -826,6 +856,13 @@ class _Lector:
                 nombre = _en_ascii(nombre_para_comparar(nombre))
                 if nombre:
                     self.por_nombre_de_maquina[nombre].add(m.pk)
+        # lo mismo de las quitadas en la ventana: un certificado con su nombre no va (es suyo, y ellas no van)
+        self.de_quitadas = set()
+        for pk in self.quitadas:
+            m = self.universo[pk]
+            self.de_quitadas.add(str(m.ip_principal))
+            self.de_quitadas.update(n for n in (_en_ascii(nombre_para_comparar(x)) for x in
+                                                (m.ip_principal.nombre_dns, m.nombre)) if n)
         # las URL https: {nombre o IP: sus puertos}
         self.por_clave, self.https = {}, {}
         self._snmp()
