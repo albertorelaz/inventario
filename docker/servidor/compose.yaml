@@ -8,7 +8,10 @@
 #                   mismo servidor usa otro, como los demás puertos y COMPOSE_PROJECT_NAME (env.ejemplo). Su imagen,
 #                   la de INVENTARIO_BD_IMAGEN: la del pipeline (docker/db: la oficial con los parches de Debian,
 #                   revisada con Trivy), con su id (imagenes.sha256); si no se dice, la oficial, postgres:19. Apunta
-#                   cada conexión y desconexión en su registro.
+#                   cada conexión y desconexión en su registro. Su superusuario, «inventario» (con la contraseña
+#                   INVENTARIO_BD_CLAVE del .env), es para el mantenimiento: la copia, el paso de versión, restaurar.
+#                   Los contenedores de la aplicación entran con otra cuenta, «aplicacion», sin superusuario y dueña
+#                   de la base (la prepara cuenta_bd.sh; su contraseña, INVENTARIO_BD_CLAVE_APLICACION).
 #   web             la aplicación (gunicorn). Se publica por el proxy; su puerto 8000 no se publica, pero también lo
 #                   alcanzan el propio servidor y los otros contenedores: la aplicación solo se fía de la IP y del
 #                   HTTPS que dice el proxy (nucleo/proxy.py). Antes de sobrescribir el inventario con un Excel, hace
@@ -105,6 +108,10 @@ services:
     environment:
       INVENTARIO_BD_SERVIDOR: db
       INVENTARIO_BD_PUERTO: "5432"
+      # entra en la base con su cuenta, «aplicacion» (sin superusuario: cuenta_bd.sh), y no con la de «inventario», el
+      # superusuario de la base: esa contraseña, la del .env (env_file), se queda en la base y no llega aquí
+      INVENTARIO_BD_USUARIO: aplicacion
+      INVENTARIO_BD_CLAVE: ${INVENTARIO_BD_CLAVE_APLICACION:?falta INVENTARIO_BD_CLAVE_APLICACION en .env}
       # la copia de antes de sobrescribir (importacion/copia.py), en las carpetas de abajo
       INVENTARIO_COPIAS_CLAVE_PUBLICA: /clave-copias/clave-publica.asc
       INVENTARIO_COPIAS_CARPETA: /copias
@@ -132,6 +139,8 @@ services:
     environment:
       INVENTARIO_BD_SERVIDOR: db
       INVENTARIO_BD_PUERTO: "5432"
+      INVENTARIO_BD_USUARIO: aplicacion
+      INVENTARIO_BD_CLAVE: ${INVENTARIO_BD_CLAVE_APLICACION:?falta INVENTARIO_BD_CLAVE_APLICACION en .env}
       INVENTARIO_COPIAS_CLAVE_PUBLICA: /clave-copias/clave-publica.asc
       INVENTARIO_COPIAS_CARPETA: /copias
     volumes:
@@ -149,6 +158,8 @@ services:
     environment:
       INVENTARIO_BD_SERVIDOR: 127.0.0.1
       INVENTARIO_BD_PUERTO: "${PUERTO_BD:-5433}"
+      INVENTARIO_BD_USUARIO: aplicacion
+      INVENTARIO_BD_CLAVE: ${INVENTARIO_BD_CLAVE_APLICACION:?falta INVENTARIO_BD_CLAVE_APLICACION en .env}
       # no firma nada que vea un usuario: una clave al azar en cada arranque (config/settings.py) y no la de la web, la
       # que firma las sesiones. Tampoco lleva la que cifra las credenciales SNMP de los perfiles y la contraseña de la
       # cuenta de búsqueda del dominio: no las lee («Probar» va por la web, la lectura SNMP periódica por lecturas y
@@ -172,6 +183,8 @@ services:
     environment:
       INVENTARIO_BD_SERVIDOR: db
       INVENTARIO_BD_PUERTO: "5432"
+      INVENTARIO_BD_USUARIO: aplicacion
+      INVENTARIO_BD_CLAVE: ${INVENTARIO_BD_CLAVE_APLICACION:?falta INVENTARIO_BD_CLAVE_APLICACION en .env}
 
   proxy:
     <<: *proxy

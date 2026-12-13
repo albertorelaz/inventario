@@ -237,6 +237,22 @@ Arranca todo menos `lecturas`, que no lee nada hasta que la arranques, y al acab
 simular (en el contenedor `web`) y la de arrancarla, `docker compose up -d lecturas` (con `start` no: su contenedor,
 el de la imagen de antes, se ha quitado).
 
+### La cuenta de la aplicación en la base
+
+La aplicación (web, `tareas`, `lecturas` y el descubrimiento) entra en la base con su propia cuenta, `aplicacion`, que
+no es superusuario: no puede crear bases ni cuentas, ni saltarse los permisos. Es la dueña de la base del inventario y
+de todo lo que hay en ella, así que las migraciones siguen pudiendo cambiar las tablas. La prepara `cuenta_bd.sh`, que
+`actualizar.sh` lanza en su paso 5, antes de las migraciones: crea la cuenta si no está, le pone la contraseña del
+`.env` (`INVENTARIO_BD_CLAVE_APLICACION`, que la primera vez genera `actualizar.sh`) y le pasa lo que haya a nombre de
+otro. Se puede lanzar las veces que haga falta. El superusuario de la base, `inventario` (con `INVENTARIO_BD_CLAVE`),
+se queda para el mantenimiento (la copia diaria, el paso de versión de PostgreSQL, vaciar la base para restaurar una
+copia), desde dentro del contenedor de la base: su contraseña ya no llega a los contenedores de la aplicación. Lo que
+la aplicación deja en la base no lo ejecuta el superusuario: `cuenta_bd.sh` y `cambia_postgres.sh` consultan solo con
+lo de PostgreSQL, y los datos, al restaurar una copia y al pasar de versión, los carga la propia cuenta.
+
+La contraseña de la cuenta no hace falta guardarla: si se pierde o se quiere cambiar, deja vacía la línea
+`INVENTARIO_BD_CLAVE_APLICACION=` del `.env` y vuelve a lanzar `actualizar.sh`.
+
 ### Volver atrás
 
 Para volver a como estaba antes de actualizar, todo lo de antes a la vez: los ficheros de `docker/servidor` del commit
@@ -256,6 +272,9 @@ arranca la base de antes sobre él, sin cargar ninguna copia. También se pierde
 actualizar (está en la base nueva). Para volver a actualizar después, quita antes del volumen `postgres` la carpeta de
 la versión a la que se pasó (la `19/`, por ejemplo), con lo que hubiera de antes de volver atrás (si no,
 `actualizar.sh` no sigue y dice la orden).
+
+Con los ficheros de antes, la aplicación vuelve a entrar en la base con `inventario`. La cuenta `aplicacion` se queda
+en la base, y su línea en el `.env`, sin estorbar: al volver a actualizar, `cuenta_bd.sh` la deja otra vez como debe.
 
 No vuelvas solo a las imágenes de antes con la base ya migrada (tampoco con `actualizar.sh`: su `migrate` no deshace
 nada), ni deshagas migraciones con `manage.py migrate <aplicación> <número>`: el código de antes no conoce lo que la

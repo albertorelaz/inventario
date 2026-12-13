@@ -21,6 +21,10 @@ set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 USUARIO=inventario
 BASE=inventario
+# las consultas de abajo, como superusuario, solo con lo de PostgreSQL (search_path): la aplicación es la dueña de la
+# base y de public, y podría dejar ahí una función o un operador con el nombre de uno de PostgreSQL para que el
+# superusuario lo ejecutara sin saberlo
+SOLO_POSTGRES=(-e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp')
 # cada tabla de la aplicación con sus filas, una por línea: lo mismo en las dos bases
 CUENTA="select c.relname || ' ' || (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from public.%I', \
 c.relname), false, true, '')))[1]::text from pg_class c join pg_namespace n on n.oid = c.relnamespace \
@@ -213,16 +217,25 @@ for _ in $(seq 180); do
 done
 [ -n "$LISTA" ] \
   || falla "La base nueva no ha llegado a estar lista: $(docker logs --tail 5 "$COPIA" 2>&1 | tr '\n' ' ')"
-[ "$(docker exec "$COPIA" psql -U "$USUARIO" -d "$BASE" -tAc "$TABLAS")" = 0 ] \
+[ "$(docker exec "${SOLO_POSTGRES[@]}" "$COPIA" psql -U "$USUARIO" -d "$BASE" -tAc "$TABLAS")" = 0 ] \
   || falla "La base nueva no está vacía: no se le pasa nada encima."
 
 echo "   Pasando los datos (pg_dump | pg_restore, en una sola transacción)"
+# Los carga la cuenta de la aplicación (--role=aplicacion), no el superusuario: lo que se ejecuta al cargarlos (las
+# comprobaciones de las tablas, los índices) es de la aplicación, y así no se ejecuta como superusuario. La base nueva
+# solo tiene a «inventario»: la cuenta se crea aquí, sin entrar (cuenta_bd.sh, que actualizar.sh lanza después, le pone
+# la contraseña), dueña de la base. Sin los dueños de la copia (--no-owner): todo queda a su nombre
+docker exec "${SOLO_POSTGRES[@]}" "$COPIA" psql -U "$USUARIO" -d "$BASE" -X -q -v ON_ERROR_STOP=1 \
+  -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'aplicacion') THEN CREATE ROLE aplicacion \
+NOLOGIN; END IF; END \$\$; ALTER DATABASE $BASE OWNER TO aplicacion" \
+  || falla "No se ha podido crear la cuenta de la aplicación en la base nueva."
 docker exec "$ANTES" pg_dump -U "$USUARIO" -Fc "$BASE" \
-  | docker exec -i "$COPIA" pg_restore -U "$USUARIO" -d "$BASE" --exit-on-error --single-transaction \
+  | docker exec -i "$COPIA" pg_restore -U "$USUARIO" --role=aplicacion -d "$BASE" --no-owner --exit-on-error \
+      --single-transaction \
   || falla "No se han podido pasar los datos."
 echo "   Comprobando que cada tabla tiene las mismas filas"
-cuenta_antes=$(docker exec "$ANTES" psql -U "$USUARIO" -d "$BASE" -tAc "$CUENTA") || cuenta_antes=
-cuenta_ahora=$(docker exec "$COPIA" psql -U "$USUARIO" -d "$BASE" -tAc "$CUENTA") || cuenta_ahora=
+cuenta_antes=$(docker exec "${SOLO_POSTGRES[@]}" "$ANTES" psql -U "$USUARIO" -d "$BASE" -tAc "$CUENTA") || cuenta_antes=
+cuenta_ahora=$(docker exec "${SOLO_POSTGRES[@]}" "$COPIA" psql -U "$USUARIO" -d "$BASE" -tAc "$CUENTA") || cuenta_ahora=
 if [ -z "$cuenta_antes" ] || [ "$cuenta_antes" != "$cuenta_ahora" ]; then
   diff <(echo "$cuenta_antes") <(echo "$cuenta_ahora") | head -20 || true
   falla "La base nueva no tiene las mismas filas que la de antes."

@@ -93,8 +93,9 @@ Después, en `/srv/inventario`:
    `imagenes.sha256` de la versión: [La huella de las imágenes](docs/guia/huella-de-las-imagenes.md)), las claves
    (`openssl rand -hex 32`), los nombres e IPs del servidor (`INVENTARIO_HOSTS`, `INVENTARIO_ORIGENES`) y la IP desde
    la que se crea la primera cuenta (`INVENTARIO_PRIMER_ACCESO`). La clave de cifrado (`INVENTARIO_CLAVE_CIFRADO`) no
-   hay que generarla a mano: se deja vacía y la pone `actualizar.sh`. Con la firma de las huellas, pon también aquí
-   la clave pública `firma-imagenes.pub`, `imagenes.sha256` e `imagenes.sha256.sig`
+   hay que generarla a mano: se deja vacía y la pone `actualizar.sh`. Tampoco la contraseña de la cuenta con la que la
+   aplicación entra en la base (`INVENTARIO_BD_CLAVE_APLICACION`). Con la firma de las huellas, pon también aquí la
+   clave pública `firma-imagenes.pub`, `imagenes.sha256` e `imagenes.sha256.sig`
    ([La firma de las huellas](docs/guia/huella-de-las-imagenes.md#la-firma-de-las-huellas)).
 2. El certificado HTTPS en `certs/inventario.crt` y `certs/inventario.key` (la carpeta `certs/` se crea a mano), el
    de la CA de la organización ([Instalar](docs/guia/instalar.md#antes-de-instalar)). Solo para probar, uno
@@ -105,11 +106,13 @@ Después, en `/srv/inventario`:
      -keyout certs/inventario.key -out certs/inventario.crt
    ```
 
-3. `sudo bash /srv/inventario/actualizar.sh`: la clave de cifrado del `.env` si falta; la primera vez, la clave de las
+3. `sudo bash /srv/inventario/actualizar.sh`: la clave de cifrado del `.env` si falta, y la contraseña de la cuenta de
+   la aplicación en la base si falta; la primera vez, la clave de las
    copias (pide su contraseña); copia cifrada de la base (si ya existe), las carpetas `clave-copias/` y `copias/` de la
    copia que hace la web antes de sobrescribir el inventario con un Excel, descarga de las imágenes (o las que ya
    están, cargadas con `docker load` en un servidor sin internet), comprobación de su huella (`comprueba_imagen.sh`:
-   si no es la del `.env`, no arranca), migraciones, grupos de permisos, arranque y copia diaria. Para actualizar,
+   si no es la del `.env`, no arranca), la cuenta de la aplicación en la base (`cuenta_bd.sh`, sin superusuario),
+   migraciones, grupos de permisos, arranque y copia diaria. Para actualizar,
    antes se copian a `/srv/inventario` los ficheros de `docker/servidor` de la versión que se instala
    ([Instalar](docs/guia/instalar.md#actualizar)).
 4. Guarda fuera del servidor la clave privada de las copias y una copia del `.env`
@@ -152,6 +155,7 @@ y en `docker/servidor/bastionado/`.
 | `INVENTARIO_COPIAS_CLAVE_PUBLICA`, `INVENTARIO_COPIAS_CARPETA` | La copia cifrada de antes de sobrescribir el inventario con un Excel: el fichero de la clave pública de las copias y la carpeta donde la deja. La usan `web` y `tareas`. En Docker no se ponen en el `.env`: las pone `compose.yaml` (`/clave-copias/clave-publica.asc` y `/copias`, que son `clave-copias/` y `copias/` de la carpeta de la instalación) |
 | `INVENTARIO_MAX_FILAS_IMPORTACION` | El máximo de filas con datos de una importación desde la página, también la del Excel entero (por defecto, 50000). `importa_global` (manage.py) no tiene máximo |
 | `INVENTARIO_BD_CLAVE`, `INVENTARIO_BD_SERVIDOR`, `INVENTARIO_BD_PUERTO`, `INVENTARIO_BD`, `INVENTARIO_BD_USUARIO` | La base de datos |
+| `INVENTARIO_BD_CLAVE_APLICACION` | En Docker, la contraseña de `aplicacion`, la cuenta con la que la aplicación entra en la base: no es superusuario y es la dueña de la base (`cuenta_bd.sh`). `compose.yaml` la da a los contenedores de la aplicación como `INVENTARIO_BD_CLAVE` (con `INVENTARIO_BD_USUARIO=aplicacion`); la del `.env`, la de `inventario`, el superusuario de la base, no les llega. La pone `actualizar.sh` si falta; si se pierde, basta con dejarla vacía y volver a lanzarlo |
 | `INVENTARIO_HOSTS`, `INVENTARIO_ORIGENES` | Nombres e IPs con los que se entra |
 | `INVENTARIO_PRIMER_ACCESO` | IPs desde las que se puede crear la primera cuenta por la web |
 | `INVENTARIO_TIME_ZONE`, `TZ` | Zona horaria de la aplicación y de los contenedores (por defecto, Europe/Madrid) |
