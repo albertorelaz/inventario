@@ -1152,14 +1152,24 @@ class Actualizar(SimpleTestCase):
         self.assertNotEqual(self.contrasenas_bd(), [clave])
         # antes que cualquier docker compose
         texto = (SERVIDOR / 'actualizar.sh').read_text(encoding='utf-8')
-        self.assertLess(texto.index('mv .env.nuevo .env )\n  echo "   Generada y escrita en $PWD/.env."\nelse\n  echo "   ya '
-                                    'está en el .env: se deja"\nfi\n\necho "== 2.'),
+        self.assertLess(texto.index('mv .env.nuevo .env )\n  echo "   Generada y escrita en $PWD/.env."\nelse\n'
+                                    '  echo "   ya está en el .env: se deja"\nfi\n\necho "== 2.'),
                         re.search(r'(?m)^[^#\n]*docker compose', texto).start())
 
     def test_la_contrasena_de_la_base_vacia_se_rellena_en_su_sitio(self):
+        # las órdenes de verdad que lee el .env o escribe el nuevo, apuntando su línea de órdenes: la contraseña no va
+        # en ninguna (ps la enseña a cualquiera del servidor)
+        ordenes = self.carpeta / 'ordenes'
+        for orden in ('sed', 'awk', 'grep', 'tr', 'tail', 'head', 'cat', 'cut', 'tee', 'mv', 'cp'):
+            if real := shutil.which(orden):
+                apunta = self.carpeta / 'bin' / orden
+                apunta.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{ordenes}"\nexec {real} "$@"\n')
+                apunta.chmod(0o755)
         for vacia in ('INVENTARIO_BD_CLAVE_APLICACION=', 'INVENTARIO_BD_CLAVE_APLICACION=""',
-                      "INVENTARIO_BD_CLAVE_APLICACION=''", 'INVENTARIO_BD_CLAVE_APLICACION=  '):
+                      "INVENTARIO_BD_CLAVE_APLICACION=''", 'INVENTARIO_BD_CLAVE_APLICACION=  ',
+                      'INVENTARIO_BD_CLAVE_APLICACION=\r'):
             with self.subTest(vacia):
+                ordenes.unlink(missing_ok=True)
                 lineas = self.ENV.splitlines()[:-1] + [f'INVENTARIO_CLAVE_CIFRADO={"0" * 64}']
                 lineas.insert(2, vacia)
                 self.escribe_env('\n'.join(lineas) + '\n')
@@ -1170,6 +1180,8 @@ class Actualizar(SimpleTestCase):
                 lineas[2] = f'INVENTARIO_BD_CLAVE_APLICACION={clave}'
                 self.assertEqual(self.env.read_text(), '\n'.join(lineas) + '\n')
                 self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+                self.assertIn('.env', ordenes.read_text())
+                self.assertNotIn(clave, ordenes.read_text())
 
     def test_una_contrasena_de_la_base_que_no_vale_no_toca_nada(self):
         """La que ya está se deja (cuenta_bd.sh se la pone a la cuenta), si vale: al menos 32 letras o cifras. Si no,
@@ -1284,10 +1296,12 @@ class Arrancar(SimpleTestCase):
                 [clave] = re.findall(r'(?m)^INVENTARIO_BD_CLAVE_APLICACION=(.*)$', self.env.read_text())
                 self.assertRegex(clave, r'^[0-9a-f]{64}$')
                 self.assertEqual(self.env.read_text(),
-                                 '\n'.join([*self.ANTES[:-1], cifrado, f'INVENTARIO_BD_CLAVE_APLICACION={clave}']) + '\n')
+                                 '\n'.join([*self.ANTES[:-1], cifrado,
+                                            f'INVENTARIO_BD_CLAVE_APLICACION={clave}']) + '\n')
                 llamadas = [linea.split(' | ', 1)[1] for linea in (self.carpeta / 'registro').read_text().splitlines()]
                 self.assertLess(llamadas.index('docker compose up -d --wait db'),
-                                llamadas.index('docker compose run --rm --no-deps web python manage.py migrate --noinput'))
+                                llamadas.index('docker compose run --rm --no-deps web python manage.py migrate '
+                                               '--noinput'))
 
 
 # docker de mentira para cambia_postgres.sh: los contenedores, los volúmenes y lo que contestan, en el JSON de $ESTADO,
@@ -1378,7 +1392,10 @@ if args[:2] == ['run', '--rm'] and '--entrypoint' in args:
         e['carpetas'].remove(carpeta)
         sale()
 if args[0] == 'exec':
-    quien, programa = args[2:4] if args[1] == '-i' else args[1:3]
+    resto = args[1:]
+    while resto[0] in ('-i', '-e'):
+        resto = resto[2:] if resto[0] == '-e' else resto[1:]
+    quien, programa = resto[:2]
     nueva = quien == e.get('copia')
     if programa == 'pg_isready':
         sale(0 if e['copia_en_marcha' if nueva else 'antes_en_marcha'] else 2)
@@ -1386,6 +1403,8 @@ if args[0] == 'exec':
         sale(0, 'VOLCADO DE PRUEBA')
     if programa == 'pg_restore':
         e['restaurado'] = sys.stdin.read()
+        # con la cuenta de la aplicación ya en la base nueva (--role=aplicacion)
+        e['restaurado_con_cuenta'] = e.get('cuenta_creada', False)
         sale(1 if e.get('restore_falla') else 0)
     consulta = args[-1]
     if consulta == 'show server_version_num':
@@ -1394,6 +1413,9 @@ if args[0] == 'exec':
         sale(0, e.get('cuenta_nueva', e['cuenta']) if nueva else e['cuenta'])
     if 'count(*) from pg_class' in consulta:
         sale(0, str(e.get('tablas_nueva', 0)))
+    if 'CREATE ROLE aplicacion' in consulta and nueva:
+        e['cuenta_creada'] = not e.get('cuenta_falla')
+        sale(1 if e.get('cuenta_falla') else 0)
 if args[0] == 'stop':
     e['copia_en_marcha'] = False
     sale()
@@ -1467,10 +1489,23 @@ class CambiaPostgres(SimpleTestCase):
         llamadas = self.llamadas()
         self.assertLess(llamadas.index(f'exec {copia} pg_isready -q -h 127.0.0.1 -U inventario -d inventario'),
                         llamadas.index('exec c0ffee pg_dump -U inventario -Fc inventario'))
-        # sin los dueños: la cuenta de la aplicación no está en la base nueva (la crea después cuenta_bd.sh)
-        self.assertIn(f'exec -i {copia} pg_restore -U inventario -d inventario --no-owner --exit-on-error '
-                      '--single-transaction', llamadas)
+        # los carga la cuenta de la aplicación, no el superusuario (lo que se ejecuta al cargarlos es suyo), sin los
+        # dueños de la copia; la cuenta, creada antes en la base nueva, sin entrar y dueña de la base (la contraseña se
+        # la pone después cuenta_bd.sh)
+        self.assertIn(f'exec -i {copia} pg_restore -U inventario --role=aplicacion -d inventario --no-owner '
+                      '--exit-on-error --single-transaction', llamadas)
         self.assertEqual(e['restaurado'], 'VOLCADO DE PRUEBA\n')
+        self.assertTrue(e['restaurado_con_cuenta'])
+        [cuenta] = [c for c in llamadas if 'CREATE ROLE' in c]
+        self.assertIn(f'{copia} psql -U inventario -d inventario -X -q -v ON_ERROR_STOP=1 -c DO $$ BEGIN IF NOT EXISTS '
+                      "(SELECT FROM pg_roles WHERE rolname = 'aplicacion') THEN CREATE ROLE aplicacion NOLOGIN; "
+                      'END IF; END $$; ALTER DATABASE inventario OWNER TO aplicacion', cuenta)
+        # las consultas del superusuario en las dos bases, solo con lo de PostgreSQL: un operador o una función que la
+        # aplicación dejara en public no se ejecuta como superusuario
+        consultas = [c for c in llamadas if ' psql ' in c and 'server_version_num' not in c]
+        self.assertEqual(len(consultas), 4)
+        for consulta in consultas:
+            self.assertTrue(consulta.startswith('exec -e PGOPTIONS=-c search_path=pg_catalog,pg_temp '), consulta)
         self.assertTrue(e['antes_en_marcha'])
         self.assertEqual(e['servicios'], ['db', 'proxy'])
         # sin red (no choca con la IP fija del bastionado) y con la configuración de aquí; el fichero de más, quitado
@@ -1569,6 +1604,8 @@ class CambiaPostgres(SimpleTestCase):
         ha creado (el contenedor y el volumen nuevo), vuelve a arrancar lo que había parado y sale con 1. La de antes,
         en marcha y sin tocar."""
         for estado, dice in (({'restore_falla': True}, 'No se han podido pasar los datos.'),
+                             ({'cuenta_falla': True}, 'No se ha podido crear la cuenta de la aplicación en la base '
+                                                      'nueva.'),
                              ({'tablas_nueva': 7}, 'La base nueva no está vacía'),
                              ({'cuenta_nueva': 'maquinas 3\nsegmentos 4'},
                               'La base nueva no tiene las mismas filas que la de antes.')):
@@ -1617,8 +1654,6 @@ class CambiaPostgres(SimpleTestCase):
         self.assertEqual(e['servicios'], self.TODOS)
 
 
-# docker de mentira para comprueba_imagen.sh (y para el paso del pipeline que saca las huellas): lo que sabe, en el JSON
-# de $IMAGENES, y apunta cada llamada en $REGISTRO
 # docker de mentira para cuenta_bd.sh: apunta cada llamada y guarda lo que le llega por la entrada (el SQL, la
 # contraseña y la comprobación); LISTA, FALLA_CLAVE y QUEDA dicen qué contesta
 DOCKER_DE_LA_CUENTA = r'''#!/bin/sh
@@ -1641,7 +1676,8 @@ class CuentaBd(SimpleTestCase):
     dice en un PostgreSQL de verdad (de una base hecha por el superusuario a una de la cuenta, migrar, la copia y
     restaurarla) lo comprueba quien lo cambia, con Docker: ver el commit."""
     CLAVE = '6' * 64
-    PSQL = 'compose exec -T db psql -U inventario -d inventario -X -q -v ON_ERROR_STOP=1'
+    PSQL = ('compose exec -T -e PGOPTIONS=-c search_path=pg_catalog,pg_temp db psql -U inventario -d inventario -X -q '
+            '-v ON_ERROR_STOP=1')
 
     def setUp(self):
         self.carpeta = Path(tempfile.mkdtemp()).resolve()
@@ -1660,7 +1696,8 @@ class CuentaBd(SimpleTestCase):
     def lanza(self, **entorno):
         self.registro.unlink(missing_ok=True)
         base = {k: v for k, v in os.environ.items() if k != 'INVENTARIO_BD_CLAVE_APLICACION'}
-        return subprocess.run(['bash', str(self.aqui / 'cuenta_bd.sh')], capture_output=True, text=True, cwd=self.carpeta,
+        return subprocess.run(['bash', str(self.aqui / 'cuenta_bd.sh')], capture_output=True, text=True,
+                              cwd=self.carpeta,
                               env={**base, 'PATH': f'{self.carpeta / "bin"}:{os.environ["PATH"]}', 'LISTA': '0',
                                    'FALLA_CLAVE': '', 'QUEDA': '', 'REGISTRO': str(self.registro),
                                    'ENTRADAS': str(self.entradas), **entorno})
@@ -1675,6 +1712,15 @@ class CuentaBd(SimpleTestCase):
                                            f'{self.PSQL} --single-transaction', f'{self.PSQL} -c \\password aplicacion',
                                            f'{self.PSQL} -At'])
         sql = (self.entradas / 'sql').read_text()
+        # como superusuario, solo con lo de PostgreSQL (también en psql, arriba: PGOPTIONS): la aplicación es la
+        # dueña de public y de la base, y un operador o una función suya con el nombre de uno de PostgreSQL (o un
+        # search_path puesto para la base) se ejecutaría como superusuario
+        self.assertTrue(sql.startswith('SET search_path = pg_catalog, pg_temp;\n'), sql[:80])
+        self.assertIn('ALTER DATABASE inventario RESET ALL;', sql)
+        # sin ser de otra cuenta (con SET ROLE tendría lo suyo)
+        self.assertIn("FROM pg_auth_members m WHERE m.member = 'aplicacion'::regrole", sql)
+        self.assertIn("EXECUTE format('REVOKE %s FROM aplicacion GRANTED BY %s CASCADE', grupo.grupo, grupo.quien);",
+                      sql)
         # la cuenta, si no está (se puede lanzar las veces que haga falta), y siempre sin ningún permiso de más
         self.assertIn("IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'aplicacion') THEN\n"
                       "    CREATE ROLE aplicacion LOGIN;", sql)
@@ -1700,6 +1746,11 @@ class CuentaBd(SimpleTestCase):
         self.assertNotIn('del-superusuario', self.registro.read_text() + sql)
         # y lo comprueba: los permisos, la base y lo de public que siga a nombre de otro
         comprueba = (self.entradas / 'comprueba').read_text()
+        self.assertTrue(comprueba.startswith('SET search_path = pg_catalog, pg_temp;\n'), comprueba[:80])
+        self.assertIn("la cuenta aplicacion es de la cuenta %s', m.roleid::regrole) FROM pg_auth_members m", comprueba)
+        self.assertIn("FROM pg_db_role_setting s", comprueba)
+        self.assertIn("SELECT format('esquema %I (de %s)', n.nspname, n.nspowner::regrole) FROM pg_namespace n",
+                      comprueba)
         self.assertIn('rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin',
                       comprueba)
         self.assertIn("datname = 'inventario' AND datdba <> 'aplicacion'::regrole", comprueba)
@@ -1724,7 +1775,8 @@ class CuentaBd(SimpleTestCase):
 
     def test_sin_contrasena_o_con_una_que_no_vale_no_toca_nada(self):
         for env in ('', 'INVENTARIO_BD_CLAVE_APLICACION=\n', 'INVENTARIO_BD_CLAVE_APLICACION=""\n',
-                    'INVENTARIO_BD_CLAVE_APLICACION=' + 'a' * 31 + '\n', 'INVENTARIO_BD_CLAVE_APLICACION=' + 'a' * 40 + '$\n',
+                    'INVENTARIO_BD_CLAVE_APLICACION=' + 'a' * 31 + '\n',
+                    'INVENTARIO_BD_CLAVE_APLICACION=' + 'a' * 40 + '$\n',
                     f'INVENTARIO_BD_CLAVE_APLICACION={self.CLAVE}\nINVENTARIO_BD_CLAVE_APLICACION=\n'):
             with self.subTest(env):
                 self.env.write_text(env)
@@ -1761,7 +1813,9 @@ class CuentaBd(SimpleTestCase):
 
     def test_la_lanzan_antes_de_migrar(self):
         """actualizar.sh y arrancar.sh, con la base en marcha y antes de migrar (las migraciones ya van con la cuenta);
-        y después de restaurar una copia (copia_bd.sh, docs/guia/copias.md y cargar_copia.sh), antes de migrar."""
+        y al restaurar una copia (copia_bd.sh, docs/guia/copias.md y cargar_copia.sh), en la base vacía: la copia la
+        carga la cuenta (--role), no el superusuario, y lo que se ejecuta al cargarla (las comprobaciones de las
+        tablas, los índices) no va como superusuario."""
         migrar = 'docker compose run --rm --no-deps web python manage.py migrate --noinput'
         for script in (SERVIDOR / 'actualizar.sh', DOCKER / 'local' / 'arrancar.sh'):
             with self.subTest(script.name):
@@ -1770,14 +1824,25 @@ class CuentaBd(SimpleTestCase):
                 self.assertLess(texto.index('\nbash cuenta_bd.sh\n'), texto.index(f'\n{migrar}\n'))
         self.assertIn('cuenta_bd.sh; do', (DOCKER / 'local' / 'arrancar.sh').read_text(encoding='utf-8'))
         cargar = (DOCKER / 'local' / 'cargar_copia.sh').read_text(encoding='utf-8')
-        self.assertLess(cargar.index('pg_restore'), cargar.index('\nbash cuenta_bd.sh\n'))
-        self.assertLess(cargar.index('\nbash cuenta_bd.sh\n'), cargar.index(f'\n{migrar}\n'))
+        # en un inventario del PC de antes de la cuenta, lo dice antes de borrar nada
+        self.assertLess(cargar.index('lanza antes arrancar.sh. No se ha borrado nada.'), cargar.index('dropdb'))
+        self.assertLess(cargar.index('createdb'), cargar.index('\nbash cuenta_bd.sh\n'))
+        self.assertLess(cargar.index('\nbash cuenta_bd.sh\n'),
+                        cargar.index('pg_restore -U inventario --role=aplicacion -d inventario --no-owner'))
+        self.assertEqual(cargar.count('cuenta_bd.sh\n'), 1)
+        self.assertLess(cargar.index('pg_restore'), cargar.index(f'\n{migrar}\n'))
+        self.assertNotIn('psql -U inventario', cargar)
         for texto in ((SERVIDOR / 'copia_bd.sh').read_text(encoding='utf-8'),
                       (RAIZ / 'docs' / 'guia' / 'copias.md').read_text(encoding='utf-8')):
-            self.assertLess(texto.index('pg_restore -U inventario -d inventario'), texto.index('bash cuenta_bd.sh'))
-            self.assertLess(texto.index('bash cuenta_bd.sh'), texto.index(migrar))
+            self.assertLess(texto.index('createdb -U inventario inventario'), texto.index('bash cuenta_bd.sh'))
+            self.assertLess(texto.index('bash cuenta_bd.sh'),
+                            texto.index('pg_restore -U inventario --role=aplicacion --no-owner -d inventario'))
+            self.assertLess(texto.index('pg_restore'), texto.index(migrar))
+            self.assertEqual(texto.count('bash cuenta_bd.sh'), 1)
 
 
+# docker de mentira para comprueba_imagen.sh (y para el paso del pipeline que saca las huellas): lo que sabe, en el JSON
+# de $IMAGENES, y apunta cada llamada en $REGISTRO
 DOCKER_DE_IMAGENES = r'''#!{python}
 import io, json, os, sys, tarfile
 args = sys.argv[1:]

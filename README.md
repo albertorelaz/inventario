@@ -104,11 +104,13 @@ Después, en `/srv/inventario`:
      -keyout certs/inventario.key -out certs/inventario.crt
    ```
 
-3. `sudo bash /srv/inventario/actualizar.sh`: la clave de cifrado del `.env` si falta; la primera vez, la clave de las
+3. `sudo bash /srv/inventario/actualizar.sh`: la clave de cifrado del `.env` si falta, y la contraseña de la cuenta de
+   la aplicación en la base si falta; la primera vez, la clave de las
    copias (pide su contraseña); copia cifrada de la base (si ya existe), las carpetas `clave-copias/` y `copias/` de la
    copia que hace la web antes de sobrescribir el inventario con un Excel, descarga de las imágenes (o las que ya
    están, cargadas con `docker load` en un servidor sin internet), comprobación de su huella (`comprueba_imagen.sh`:
-   si no es la del `.env`, no arranca), migraciones, grupos de permisos, arranque y copia diaria. Para actualizar,
+   si no es la del `.env`, no arranca), la cuenta de la aplicación en la base (`cuenta_bd.sh`, sin superusuario),
+   migraciones, grupos de permisos, arranque y copia diaria. Para actualizar,
    antes se copian a `/srv/inventario` los ficheros de `docker/servidor` de la versión que se instala
    ([Instalar](docs/guia/instalar.md#actualizar)).
 4. Guarda fuera del servidor la clave privada de las copias y una copia del `.env`

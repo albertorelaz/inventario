@@ -332,8 +332,9 @@ flowchart LR
   clave privada, que solo puede leer root, y su contraseña, que no se guarda en el servidor. Quien se lleve las
   copias no puede leerlas.
 - **Comprobadas al hacerse**: una copia vacía o que no empieza como un volcado de PostgreSQL da error y no se guarda.
-- **Restaurar**: en una base vacía, con `pg_restore`, `cuenta_bd.sh` (lo deja todo a nombre de la cuenta de la
-  aplicación) y luego las migraciones ([Restaurar una copia](../guia/copias.md#restaurar-una-copia)).
+- **Restaurar**: en una base vacía, que `cuenta_bd.sh` deja a nombre de la cuenta de la aplicación; la carga esa
+  cuenta (`pg_restore --role=aplicacion --no-owner`: lo que se ejecuta al cargarla no se ejecuta como superusuario) y
+  luego las migraciones ([Restaurar una copia](../guia/copias.md#restaurar-una-copia)).
 - **La configuración** (Ajustes, categorías, catálogos) también se descarga y se carga aparte, en un fichero
   ([Descargar y cargar la configuración](../guia/copias.md#descargar-y-cargar-la-configuración)).
 

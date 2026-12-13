@@ -31,9 +31,13 @@ if ! [[ "$CLAVE" =~ ^[0-9A-Za-z]{32,}$ ]]; then
   echo "la línea vacía y lanza actualizar.sh, que pone una nueva. No se ha cambiado nada."
   exit 1
 fi
-# como superusuario, por el socket de dentro del contenedor de la base (sin contraseña), y parando en el primer error
+# como superusuario, por el socket de dentro del contenedor de la base (sin contraseña), y parando en el primer error.
+# Solo con lo de PostgreSQL (search_path: pg_catalog y nada más): la aplicación es la dueña de la base y de public, y
+# podría dejar ahí una función o un operador con el nombre de uno de PostgreSQL (o cambiar el search_path de la base)
+# para que el superusuario lo ejecutara sin saberlo. Así, nada de lo suyo se ejecuta como superusuario
 psql_bd() {
-  docker compose exec -T db psql -U inventario -d inventario -X -q -v ON_ERROR_STOP=1 "$@"
+  docker compose exec -T -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' db \
+    psql -U inventario -d inventario -X -q -v ON_ERROR_STOP=1 "$@"
 }
 if ! docker compose exec -T db pg_isready -q -U inventario -d inventario; then
   echo "La base no está en marcha (docker compose up -d --wait db). No se ha cambiado nada."
@@ -46,16 +50,29 @@ echo "   La cuenta de la aplicación en la base (aplicacion, sin superusuario)"
 # lo del sistema. Las secuencias de una columna, los índices y los tipos de cada tabla cambian con ella; los arrays y
 # los multirangos, con su tipo
 psql_bd --single-transaction <<'SQL'
+SET search_path = pg_catalog, pg_temp;
 SET client_min_messages = warning;
 DO $$
+DECLARE
+  grupo record;
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'aplicacion') THEN
     CREATE ROLE aplicacion LOGIN;
   END IF;
+  -- sin ser de otra cuenta (de «inventario» o de pg_execute_server_program, por ejemplo): con SET ROLE tendría lo suyo
+  FOR grupo IN
+    SELECT m.roleid::regrole AS grupo, m.grantor::regrole AS quien
+      FROM pg_auth_members m WHERE m.member = 'aplicacion'::regrole
+  LOOP
+    EXECUTE format('REVOKE %s FROM aplicacion GRANTED BY %s CASCADE', grupo.grupo, grupo.quien);
+  END LOOP;
 END
 $$;
 ALTER ROLE aplicacion LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 ALTER DATABASE inventario OWNER TO aplicacion;
+-- sin nada puesto para la base (ALTER DATABASE … SET): como dueña, la aplicación podría cambiar ahí el search_path de
+-- quien entre, también el del superusuario
+ALTER DATABASE inventario RESET ALL;
 DO $$
 DECLARE
   objeto record;
@@ -128,14 +145,29 @@ if ! salida=$(printf '%s\n%s\n' "$CLAVE" "$CLAVE" | psql_bd -c '\password aplica
   exit 1
 fi
 
-# Comprobado: sin superusuario y nada de public a nombre de otro (salvo lo de las extensiones)
+# Comprobado: sin superusuario ni ser de otra cuenta, nada puesto para la base, ningún esquema más y nada de public a
+# nombre de otro (salvo lo de las extensiones)
 QUEDA=$(psql_bd -At <<'SQL'
+SET search_path = pg_catalog, pg_temp;
 SELECT 'la cuenta aplicacion tiene permisos de más' FROM pg_roles
  WHERE rolname = 'aplicacion'
    AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin)
 UNION ALL
+SELECT format('la cuenta aplicacion es de la cuenta %s', m.roleid::regrole) FROM pg_auth_members m
+ WHERE m.member = 'aplicacion'::regrole
+UNION ALL
 SELECT 'la base inventario no es suya' FROM pg_database
  WHERE datname = 'inventario' AND datdba <> 'aplicacion'::regrole
+UNION ALL
+SELECT 'la base inventario tiene algo puesto (ALTER DATABASE … SET)' FROM pg_db_role_setting s
+  JOIN pg_database b ON b.oid = s.setdatabase
+ WHERE b.datname = 'inventario' AND s.setrole = 0
+UNION ALL
+-- todo va en public: otro esquema (uno que se llamara «inventario» iría antes que public para el superusuario) no
+-- se espera
+SELECT format('esquema %I (de %s)', n.nspname, n.nspowner::regrole) FROM pg_namespace n
+ WHERE n.nspname NOT IN ('public', 'pg_catalog', 'information_schema', 'pg_toast')
+   AND n.nspname !~ '^pg_(toast_)?temp_[0-9]+$'
 UNION ALL
 SELECT format('%s %s (de %s)', o.clase, o.nombre, o.dueno::regrole)
   FROM (SELECT 'pg_class'::regclass AS catalogo, c.oid, c.relowner AS dueno, c.oid::regclass::text AS nombre,

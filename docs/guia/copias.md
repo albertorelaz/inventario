@@ -77,19 +77,23 @@ docker compose stop web descubrimiento lecturas tareas
 bash copia_bd.sh
 ```
 
-Después, la base vacía y la copia (`gpg` pide la contraseña):
+Después, la base vacía, a nombre de la cuenta con la que entra la aplicación (`cuenta_bd.sh`), y la copia (`gpg`
+pide la contraseña). La carga esa cuenta (`--role=aplicacion`), sin los dueños que diga la copia (`--no-owner`): así
+todo queda a su nombre, también lo de una copia de antes de esa cuenta, y lo que se ejecuta al cargarla (las
+comprobaciones de las tablas, los índices) no se ejecuta como superusuario.
 
 ```
 export GNUPGHOME=/root/.inventario-copias
 docker compose exec -T db dropdb -U inventario --force inventario
 docker compose exec -T db createdb -U inventario inventario
-gpg --decrypt FICHERO | docker compose exec -T db pg_restore -U inventario -d inventario
+bash cuenta_bd.sh
+gpg --decrypt FICHERO | docker compose exec -T db pg_restore -U inventario --role=aplicacion --no-owner -d inventario
 ```
 
 `FICHERO` es la copia, por ejemplo `/root/backups/inventario_diarias/inventario_20261115_0230.dump.gpg`. La línea
 en la que `gpg` dice con qué clave está cifrada (`gpg: encrypted with rsa4096 key, ID …` y el nombre de la clave) es
 normal: no es un error. Si `gpg` o `pg_restore` escriben algún error, la copia no se ha cargado entera: no arranques
-la web y repite las tres órdenes de la base, con esa copia o con la que acabas de hacer.
+la web y repite las cuatro órdenes de la base, con esa copia o con la que acabas de hacer.
 
 No uses `pg_restore --clean` sobre la base que hay: solo borra lo que está en la copia, así que si después de la copia
 hubo una actualización (como con las `inventario_antes_actualizar_*.dump.gpg`), sus tablas nuevas impiden borrar las
@@ -99,12 +103,10 @@ Una copia de una base con PostgreSQL 17 se carga igual en la 19. Al revés no si
 [volver atrás](instalar.md#volver-atrás) a la 17, una copia hecha con la 19 puede no cargarse (PostgreSQL no lo
 asegura).
 
-Luego, la base a nombre de la cuenta con la que entra la aplicación (`cuenta_bd.sh`: `pg_restore` deja la base a
-nombre de `inventario`, el superusuario, y una copia de antes de esa cuenta es toda suya), al día con el código (si la
-copia es de antes de una actualización, le faltan sus migraciones; si no, no cambia nada) y todo en marcha otra vez:
+Luego, la base al día con el código (si la copia es de antes de una actualización, le faltan sus migraciones; si no,
+no cambia nada) y todo en marcha otra vez:
 
 ```
-bash cuenta_bd.sh
 docker compose run --rm --no-deps web python manage.py migrate --noinput
 docker compose run --rm --no-deps web python manage.py prepara_grupos
 docker compose up -d

@@ -235,8 +235,10 @@ de todo lo que hay en ella, así que las migraciones siguen pudiendo cambiar las
 `actualizar.sh` lanza en su paso 5, antes de las migraciones: crea la cuenta si no está, le pone la contraseña del
 `.env` (`INVENTARIO_BD_CLAVE_APLICACION`, que la primera vez genera `actualizar.sh`) y le pasa lo que haya a nombre de
 otro. Se puede lanzar las veces que haga falta. El superusuario de la base, `inventario` (con `INVENTARIO_BD_CLAVE`),
-se queda para el mantenimiento (la copia diaria, el paso de versión de PostgreSQL, restaurar una copia), desde dentro
-del contenedor de la base: su contraseña ya no llega a los contenedores de la aplicación.
+se queda para el mantenimiento (la copia diaria, el paso de versión de PostgreSQL, vaciar la base para restaurar una
+copia), desde dentro del contenedor de la base: su contraseña ya no llega a los contenedores de la aplicación. Lo que
+la aplicación deja en la base no lo ejecuta el superusuario: `cuenta_bd.sh` y `cambia_postgres.sh` consultan solo con
+lo de PostgreSQL, y las copias (al restaurar y al pasar de versión) las carga la propia cuenta.
 
 La contraseña de la cuenta no hace falta guardarla: si se pierde o se quiere cambiar, deja vacía la línea
 `INVENTARIO_BD_CLAVE_APLICACION=` del `.env` y vuelve a lanzar `actualizar.sh`.

@@ -1,9 +1,11 @@
 #!/bin/bash
-# Pone el inventario en las imágenes del .env: la clave de cifrado del .env (si falta), copia cifrada de la base, lo
+# Pone el inventario en las imágenes del .env: la clave de cifrado del .env (si falta), la contraseña de la cuenta de la
+# aplicación en la base (si falta), copia cifrada de la base, lo
 # que necesita la copia que hace la web antes de sobrescribir (clave-copias/ y copias/), descarga (o las que ya
 # están, cargadas con docker load), comprobación de su huella (comprueba_imagen.sh: si no es la del .env, no
-# arranca), la base a la versión de PostgreSQL de su imagen si es otra (cambia_postgres.sh), migraciones, arranque y
-# copia diaria. La primera vez pide la contraseña de las copias (clave_copias.sh).
+# arranca), la base a la versión de PostgreSQL de su imagen si es otra (cambia_postgres.sh), la cuenta de la
+# aplicación en la base (cuenta_bd.sh), migraciones, arranque y copia diaria. La primera vez pide la contraseña de las
+# copias (clave_copias.sh).
 # Trabaja en la carpeta en la que está: en una segunda instalación del mismo servidor, la suya (con su
 # COMPOSE_PROJECT_NAME en el .env: ver env.ejemplo). Va con los demás ficheros de docker/servidor de su misma
 # versión: al actualizar, se copian todos antes (docs/guia/instalar.md, «Actualizar»).
@@ -132,9 +134,16 @@ if [ -z "$BD_CLAVE" ]; then
   BD_LINEA='^[[:space:]]*(export[[:space:]]+)?INVENTARIO_BD_CLAVE_APLICACION[[:space:]]*='
   ( umask 077
     if grep -qE "$BD_LINEA" .env; then
-      # la línea vacía (la de env.ejemplo), en su sitio
-      sed -E "s/${BD_LINEA}[[:space:]]*(\"\"|'')?[[:space:]]*\$/INVENTARIO_BD_CLAVE_APLICACION=${BD_CLAVE}/" .env \
-        > .env.nuevo
+      # la línea vacía (la de env.ejemplo), en su sitio. Línea a línea en bash, y no con sed: la contraseña iría en su
+      # línea de órdenes, y ps la enseña
+      VACIA="${BD_LINEA}[[:space:]]*(\"\"|'')?[[:space:]]*\$"
+      while IFS= read -r linea || [ -n "$linea" ]; do
+        if [[ "$linea" =~ $VACIA ]]; then
+          echo "INVENTARIO_BD_CLAVE_APLICACION=$BD_CLAVE"
+        else
+          printf '%s\n' "$linea"
+        fi
+      done < .env > .env.nuevo
     else
       { cat .env
         [ -z "$(tail -c1 .env)" ] || echo
