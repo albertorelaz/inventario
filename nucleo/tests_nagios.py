@@ -1666,6 +1666,7 @@ define host {
                           'Actualizarlo', 'check_http y check_curl'])
         for trozo in (
                 'Exportada el 10/12/2026 a las 09:30 desde http://testserver.\n',
+                '($HOSTALIAS$, $HOSTNOTES$, $HOSTACTIONURL$...), ponlos entre comillas dobles.\n',
                 '- 24 equipos: 19 máquinas y 5 webs.\n- 29 servicios: 13 puertos, 4 URL, 7 certificados y 5 SNMP.\n'
                 '- 17 grupos de equipos y 9 grupos de servicios.\n',
                 '- 03-equipos.cfg: los equipos (hosts): las máquinas y las webs.\n',
