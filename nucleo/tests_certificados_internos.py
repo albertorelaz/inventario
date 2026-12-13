@@ -203,7 +203,7 @@ class Generador(Base):
 
     def test_el_que_no_esta_bien_se_hace_de_nuevo(self):
         """Solo ese: una clave que no es la del certificado (una renovación cortada a medias), un fichero que falta o
-        que no se lee, otros nombres o usos (los de una versión anterior) o una copia de la autoridad cambiada."""
+        que no se lee, otros nombres o usos (si el código pide otros) o una copia de la autoridad cambiada."""
         otro, _ = ci.nueva_hoja('proxy', *ci.nueva_ca())
         casos = {
             'clave de otro': ('web/web.key', lambda r: r.write_bytes(ci._pem_clave(ec.generate_private_key(
