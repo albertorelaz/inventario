@@ -21,6 +21,17 @@
 # proxy), para no descargar la que ya está (--ya-esta db, web o proxy, que no dice nada) y para no arrancar una que no
 # es (--para-arrancar: solo las que arranca docker compose y, con INVENTARIO_HUELLA_OBLIGATORIA=si, una sin huella
 # tampoco).
+# La firma de las huellas: si en la carpeta de la instalación está la clave pública de la firma (firma-imagenes.pub,
+# que se pone una vez y no va con los ficheros de cada versión), las huellas solo valen con su firma, la que hace el
+# pipeline con la clave privada (docs/guia/huella-de-las-imagenes.md, «La firma de las huellas»):
+#   con imagenes.sha256   su firma, imagenes.sha256.sig, junto a él. Si falta o no es buena: MAL, sale con 1 y no
+#                         compara ninguna imagen
+#   sin nada (y con --para-arrancar)
+#                         las líneas INVENTARIO_* del .env tienen que ser las del imagenes.sha256 de esta carpeta, con
+#                         su firma buena en imagenes.sha256.sig. Si no: MAL, sale con 1 y no compara (ni arranca)
+#                         ninguna imagen
+# Sin la clave, lo avisa y sigue como siempre; con INVENTARIO_FIRMA_OBLIGATORIA=si en el .env, --para-arrancar sale
+# con 1 (sin la clave no se arranca nada). Hace falta ssh-keygen (openssh-client, el de ssh).
 set -euo pipefail
 
 uso() {
@@ -43,6 +54,7 @@ if [ "$MODO" != todo ]; then
 elif [ $# = 1 ]; then
   [ -f "$1" ] || { echo "No existe el fichero $1" >&2; exit 2; }
   FICHERO=$(realpath "$1")
+  FIRMA=$(realpath -m "$1.sig")
 elif [ $# -gt 1 ]; then
   [ $(($# % 2)) = 0 ] || uso
   PARES=("$@")
@@ -254,6 +266,118 @@ contenedores() {  # "servicios…" id_del_docker_de_la_imagen id_esperado huella
   done
 }
 
+# --- la firma de las huellas (en la cabecera). La clave pública, en la carpeta de la instalación: la pone una vez
+# quien administra el servidor y no va con los ficheros de cada versión (así unos ficheros cambiados no traen su
+# propia clave). El nombre y el uso, los de la firma del pipeline (pipeline.yml, «Firma de imagenes.sha256»)
+CLAVE_FIRMA="firma-imagenes.pub"
+FIRMANTE=inventario
+USO_FIRMA="inventario-imagenes"
+SIN_CLAVE=''
+# sin una firma buena, ninguna huella vale: no se compara ninguna imagen (ni se dice BIEN de ninguna) y sale con 1
+sin_firma_buena() {
+  echo
+  echo "ERROR: $1: no se compara ninguna imagen (docs/guia/huella-de-las-imagenes.md, «La firma de las huellas»)"
+  exit 1
+}
+# si una variable del .env (o del entorno) dice sí o no, como INVENTARIO_HUELLA_OBLIGATORIA (abajo): deja si o no en
+# SI_O_NO. Con otra cosa, no se adivina: lo dice y sale con 1
+si_o_no() {
+  local valor minusculas
+  valor=$(del_env "$1")
+  minusculas=${valor,,}
+  minusculas=${minusculas//Í/í}
+  case "$minusculas" in
+    si | sí | s | yes | y | true | 1) SI_O_NO=si ;;
+    '' | no | n | false | 0) SI_O_NO=no ;;
+    *)
+      echo "ERROR: $1=«$valor» en el .env: tiene que ser si o no"
+      exit 1 ;;
+  esac
+}
+# la firma de un fichero de huellas, con la clave de la firma: si es buena, lo dice (BIEN) y sigue; si no, dice por qué
+# (MAL) y sale con 1. Sin la clave, lo avisa y sigue (SIN_CLAVE)
+comprueba_firma() {  # fichero firma título
+  local fichero=$1 firma=$2 linea salida clave permitidas=()
+  echo "== Firma de $3"
+  if [ ! -f "$CLAVE_FIRMA" ]; then
+    echo "   AVISO: sin la clave de la firma ($PWD/$CLAVE_FIRMA) no se comprueba quién publicó estas huellas"
+    SIN_CLAVE=si
+    return
+  fi
+  if ! command -v ssh-keygen >/dev/null; then
+    echo "   MAL: con la clave de la firma ($PWD/$CLAVE_FIRMA) hace falta ssh-keygen: apt-get install openssh-client"
+    sin_firma_buena "sin ssh-keygen no se puede comprobar la firma"
+  fi
+  if [ ! -f "$fichero" ]; then
+    echo "   MAL: falta $fichero: cópialo, con su firma (.sig), del artefacto de la versión"
+    sin_firma_buena "sin $(basename "$fichero") no se sabe qué huellas valen"
+  fi
+  if [ ! -f "$firma" ]; then
+    echo "   MAL: falta su firma, $firma: va con él en el artefacto de la versión (cópiala junto a él)"
+    sin_firma_buena "sin su firma, las huellas de $(basename "$fichero") no valen"
+  fi
+  # quién firma, para qué y con qué clave (el formato allowed_signers de ssh-keygen): una línea por cada clave del
+  # fichero. Con dos (la de antes y la nueva, al cambiarla), vale la firma de cualquiera de las dos
+  while IFS= read -r linea || [ -n "$linea" ]; do
+    linea=${linea%$'\r'}
+    [[ "$linea" =~ ^(ssh|ecdsa|sk)-[a-z0-9@.-]+\ AAAA[A-Za-z0-9+/]+=*(\ .*)?$ ]] || continue
+    permitidas+=("$FIRMANTE namespaces=\"$USO_FIRMA\" $linea")
+  done < "$CLAVE_FIRMA"
+  if [ ${#permitidas[@]} = 0 ]; then
+    echo "   MAL: $PWD/$CLAVE_FIRMA no es una clave pública de ssh-keygen (una línea «ssh-ed25519 AAAA…»)"
+    sin_firma_buena "sin la clave, no se sabe si la firma es buena"
+  fi
+  if ! salida=$(ssh-keygen -Y verify -f <(printf '%s\n' "${permitidas[@]}") -I "$FIRMANTE" -n "$USO_FIRMA" \
+                  -s "$firma" < "$fichero" 2>&1); then
+    echo "   MAL: la firma no es buena (ssh-keygen: $(tr '\n' ' ' <<<"$salida" | sed 's/ *$//')): el fichero no es el"
+    echo "   que firmó el pipeline (se ha cambiado, o la firma es de otro fichero o de otra clave)"
+    sin_firma_buena "la firma de $(basename "$fichero") no es buena: sus huellas no valen"
+  fi
+  # «Good "…" signature for inventario with ED25519 key SHA256:…»
+  clave=${salida##* with }
+  echo "   BIEN: la firma es buena (la clave ${clave/ key / } de $CLAVE_FIRMA): estas huellas las publicó el pipeline"
+}
+# las líneas INVENTARIO_* del .env (las que ve docker compose) tienen que ser las del imagenes.sha256 firmado de esta
+# carpeta: si no, no se compara ni se arranca nada. Sin la clave, como siempre; y con INVENTARIO_FIRMA_OBLIGATORIA=si,
+# --para-arrancar no arranca nada
+firma_del_env() {
+  local grupo variable firmado en_env distintas=0
+  si_o_no INVENTARIO_FIRMA_OBLIGATORIA
+  comprueba_firma "$PWD/imagenes.sha256" "$PWD/imagenes.sha256.sig" "las huellas del .env (imagenes.sha256 de aquí)"
+  if [ -n "$SIN_CLAVE" ]; then
+    if [ "$SI_O_NO" = si ] && [ "$MODO" = arrancar ]; then
+      sin_firma_buena "con INVENTARIO_FIRMA_OBLIGATORIA=si, sin la clave de la firma no se arranca"
+    fi
+    return
+  fi
+  for grupo in IMAGEN PROXY_IMAGEN BD_IMAGEN; do
+    for variable in "INVENTARIO_$grupo" "INVENTARIO_${grupo}_ID"; do
+      firmado=$(del_fichero "$variable" imagenes.sha256)
+      en_env=$(del_env "$variable")
+      [ "$variable" != INVENTARIO_BD_IMAGEN ] || en_env=${en_env:-$BASE_DE_COMPOSE}
+      if [[ "$variable" == *_ID ]]; then
+        firmado=${firmado,,} en_env=${en_env,,}
+      fi
+      if [ -n "$firmado" ] && [ "$en_env" = "$firmado" ]; then
+        continue
+      fi
+      # con internet, en vez de la etiqueta puede ir su huella del registro: la de su línea del fichero firmado
+      if [[ "$variable" != *_ID && -n "$firmado" && "$en_env" == "${firmado%:*}@sha256:"* ]] &&
+         grep -qxF "#   huella del registro: $en_env" imagenes.sha256; then
+        continue
+      fi
+      echo "   MAL: $variable: en el .env, ${en_env:-(nada)}; en imagenes.sha256, ${firmado:-(nada)}"
+      distintas=$((distintas + 1))
+    done
+  done
+  if [ "$distintas" -gt 0 ]; then
+    echo "   Pon en el .env las líneas INVENTARIO_* de imagenes.sha256, o copia aquí el imagenes.sha256 y su firma"
+    echo "   (.sig) de la versión que dice el .env"
+    sin_firma_buena "el .env no dice las imágenes del imagenes.sha256 firmado"
+  fi
+  echo "   BIEN: las líneas INVENTARIO_* del .env son las de imagenes.sha256"
+}
+
 if [ ${#PARES[@]} -gt 0 ]; then
   for ((i = 0; i < ${#PARES[@]}; i += 2)); do
     valor=${PARES[i + 1]}
@@ -262,6 +386,8 @@ if [ ${#PARES[@]} -gt 0 ]; then
 elif [ -n "$FICHERO" ]; then
   # las imágenes del fichero con sus huellas. El .env, si lo hay, solo para decir si ya las arranca
   origen=$(basename "$FICHERO")
+  # con la clave de la firma, antes que nada: si su firma no es buena, sus huellas no valen
+  comprueba_firma "$FICHERO" "$FIRMA" "$origen"
   [ ! -f .env ] || ENTORNO=$(docker compose config --environment 2>/dev/null || true)
   for grupo in "${GRUPOS[@]}"; do
     IFS='|' read -r GRUPO principal titulo servicios QUE <<<"$grupo"
@@ -294,6 +420,8 @@ else
     exit 2
   fi
   ENTORNO=$(docker compose config --environment 2>/dev/null || true)
+  # con la clave de la firma, las huellas del .env solo valen si son las del imagenes.sha256 firmado
+  [[ "$MODO" != todo && "$MODO" != arrancar ]] || firma_del_env
   lee_compose
   EN_MARCHA=''
   if [ "$MODO" = todo ]; then

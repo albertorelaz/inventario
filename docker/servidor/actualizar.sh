@@ -172,7 +172,9 @@ if [ "$comprobacion" = 3 ]; then
 elif [ "$comprobacion" != 0 ]; then
   devuelve_los_nombres
   echo "No se arranca: las imágenes no son las de la huella del .env. Los contenedores siguen como estaban, con las de"
-  echo "antes. Mira la huella de la versión (docs/guia/huella-de-las-imagenes.md) y vuelve a lanzar actualizar.sh."
+  echo "antes. Mira la huella de la versión (docs/guia/huella-de-las-imagenes.md) y vuelve a lanzar actualizar.sh. Con"
+  echo "la clave de la firma (firma-imagenes.pub), copia aquí también el imagenes.sha256 y el imagenes.sha256.sig de la"
+  echo "versión del .env."
   exit 1
 fi
 
