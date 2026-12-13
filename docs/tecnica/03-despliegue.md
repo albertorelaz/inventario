@@ -79,6 +79,7 @@ Lo importante de este camino:
 ├── actualizar.sh                    instala y actualiza
 ├── comprueba_imagen.sh              compara cada imagen con su huella
 ├── cambia_postgres.sh               pasa los datos si cambia la versión de PostgreSQL
+├── cuenta_bd.sh                     la cuenta de la aplicación en la base (sin superusuario)
 ├── copia_bd.sh                      la copia cifrada de la base
 ├── clave_copias.sh                  crea la clave de las copias (una vez)
 ├── inventario-copia.service/.timer  la copia diaria (systemd)
@@ -230,7 +231,8 @@ pueden cambiar en el `.env` (una segunda instalación en el mismo servidor usa o
 | Secreto | Dónde está | Quién lo usa | Si se pierde |
 |---|---|---|---|
 | Clave secreta de Django (`INVENTARIO_SECRET_KEY`) | `.env` (600, root) | `web`, `tareas`, `lecturas` (el descubrimiento usa una al azar) | Se pone otra: se cierran las sesiones abiertas |
-| Clave de la base (`INVENTARIO_BD_CLAVE`) | `.env` | La base y la aplicación | Se cambia en la base y en el `.env` |
+| Clave de la base (`INVENTARIO_BD_CLAVE`) | `.env` | La base: su superusuario, `inventario` (no llega a la aplicación) | Se cambia en la base y en el `.env` |
+| Contraseña de la cuenta de la aplicación en la base (`INVENTARIO_BD_CLAVE_APLICACION`) | `.env`; la crea `actualizar.sh` si falta | `web`, `tareas`, `lecturas`, descubrimiento (como `aplicacion`) | Se deja vacía en el `.env` y `actualizar.sh` pone otra (`cuenta_bd.sh` se la pone a la cuenta) |
 | Clave de cifrado (`INVENTARIO_CLAVE_CIFRADO`) | `.env`; la crea `actualizar.sh` si falta | `web`, `tareas`, `lecturas` | Las credenciales SNMP y la del dominio guardadas no se pueden leer: hay que volver a escribirlas. **Guarda una copia del `.env` fuera del servidor**: la copia de la base no la lleva |
 | Clave del certificado HTTPS | `certs/inventario.key` (640, grupo del proxy) | `proxy` | Se pide otro certificado |
 | Clave pública de las copias | `clave-copias/` y el llavero de root | `copia_bd.sh`, `web`, `tareas` | Se saca otra vez de la privada |
@@ -262,6 +264,7 @@ sequenceDiagram
     end
     S->>B: si cambia la versión de PostgreSQL, pasa los datos y comprueba cada tabla
     S->>D: para tareas y lecturas
+    S->>B: la cuenta de la aplicación, dueña de todo (cuenta_bd.sh)
     S->>B: migraciones y grupos de permisos
     S->>D: arranca todo con las imágenes nuevas
     S->>S: activa la copia diaria (si no lo estaba)
@@ -271,6 +274,10 @@ sequenceDiagram
 - **La copia de antes** queda en `/root/backups/inventario_antes_actualizar_<fecha>.dump.gpg`.
 - **Si cambia la versión de PostgreSQL** (como de la 17 a la 19), `cambia_postgres.sh` pasa los datos a una base
   nueva en una sola transacción, comprueba que cada tabla tiene las mismas filas y deja la de antes como estaba.
+- **La aplicación entra en la base con su propia cuenta**, `aplicacion`, que no es superusuario y es la dueña de la
+  base. `cuenta_bd.sh` la prepara antes de migrar (la crea si no está, le pone la contraseña del `.env` y le pasa lo
+  que haya a nombre de otro), así que las migraciones ya van con ella. El superusuario, `inventario`, solo se usa
+  desde dentro del contenedor de la base: la copia diaria, el paso de versión y restaurar.
 - **La cola de importaciones y la lectura SNMP se paran antes de migrar**: no escriben con el código de antes en la
   base de después. Lo que estuviera en marcha en la cola queda «Interrumpida», sin nada guardado a medias (una revisión
   vuelve sola a la cola); una lectura SNMP a medias se queda con lo que ya había guardado y la siguiente lee todo otra
@@ -325,8 +332,8 @@ flowchart LR
   clave privada, que solo puede leer root, y su contraseña, que no se guarda en el servidor. Quien se lleve las
   copias no puede leerlas.
 - **Comprobadas al hacerse**: una copia vacía o que no empieza como un volcado de PostgreSQL da error y no se guarda.
-- **Restaurar**: en una base vacía, con `pg_restore` y luego las migraciones
-  ([Restaurar una copia](../guia/copias.md#restaurar-una-copia)).
+- **Restaurar**: en una base vacía, con `pg_restore`, `cuenta_bd.sh` (lo deja todo a nombre de la cuenta de la
+  aplicación) y luego las migraciones ([Restaurar una copia](../guia/copias.md#restaurar-una-copia)).
 - **La configuración** (Ajustes, categorías, catálogos) también se descarga y se carga aparte, en un fichero
   ([Descargar y cargar la configuración](../guia/copias.md#descargar-y-cargar-la-configuración)).
 
