@@ -14,6 +14,10 @@
 #                   HTTPS que dice el proxy (nucleo/proxy.py). Antes de sobrescribir el inventario con un Excel, hace
 #                   una copia cifrada de la base con la clave pública de las copias (clave-copias/, solo para leer) y
 #                   la deja en copias/: las dos carpetas, junto a este fichero, las prepara actualizar.sh.
+#                   Del proxy a la web, TLS 1.3 y la web solo atiende a quien enseñe el certificado del proxy: su
+#                   puerto lo alcanzan los demás, pero no pasan del saludo. Los certificados, en certs-internos/ (solo
+#                   para leer: web/ en web, proxy/ en el proxy), los hace y renueva actualizar.sh con una autoridad
+#                   propia de esta instalación, cuya clave no ve ningún contenedor (nucleo/certificados_internos.py).
 #   tareas          la cola de las importaciones (manage.py atiende_tareas): revisa e importa en segundo plano lo
 #                   grande, «Sobrescribir» (con la copia cifrada, en las mismas carpetas que web) y «Fusionar» el Excel
 #                   entero, una cada vez; y lanza la limpieza diaria a las 00:00 UTC. La misma imagen que web, sin
@@ -66,6 +70,8 @@ x-proxy: &proxy
     TZ: ${TZ:-Europe/Madrid}
   volumes:
     - ./certs:/etc/nginx/certs:ro
+    # el certificado con el que entra en web, su clave y el de la autoridad interna, con el que comprueba el de web
+    - ./certs-internos/proxy:/etc/nginx/certs-internos:ro
 
 services:
   db:
@@ -114,8 +120,12 @@ services:
       # la única carpeta del servidor en la que escribe la web (usuario 10001): las copias diarias y las de antes de
       # actualizar no están a su alcance
       - ./copias:/copias
+      # su certificado, su clave y el de la autoridad interna, en la carpeta que dice la imagen
+      # (INVENTARIO_CERTS_INTERNOS): sin ellos gunicorn no arranca
+      - ./certs-internos/web:/certs-internos:ro
+    # por HTTPS, comprobando su certificado con el de la autoridad y enseñando el suyo (sin uno, gunicorn no contesta)
     healthcheck:
-      test: ["CMD", "python", "-c", "import http.client as h; c = h.HTTPConnection('127.0.0.1', 8000, timeout=5); c.request('GET', '/cuentas/login/'); exit(c.getresponse().status >= 500)"]
+      test: ["CMD", "python", "-c", "import ssl, http.client as h; x = ssl.create_default_context(cafile='/certs-internos/ca.crt'); x.load_cert_chain('/certs-internos/web.crt', '/certs-internos/web.key'); c = h.HTTPSConnection('127.0.0.1', 8000, timeout=5, context=x); c.request('GET', '/cuentas/login/'); exit(c.getresponse().status >= 500)"]
       interval: 30s
       timeout: 10s
       retries: 3

@@ -176,6 +176,23 @@ elif [ "$comprobacion" != 0 ]; then
   exit 1
 fi
 
+echo "== 4b. Certificados entre el proxy y la aplicación (certs-internos/)"
+# Del proxy a la web va cifrado (TLS 1.3) y la web solo atiende al proxy, con certificados de una autoridad propia de
+# esta instalación: los hace la primera vez, y después solo lo que falta o caduca en menos de 60 días, manage.py
+# certificados_internos con la imagen de la aplicación ya comprobada (en el servidor no hace falta nada más). Como root
+# dentro del contenedor y con los permisos justos para dejar cada clave a nombre de quien la usa: la de web, del
+# usuario 10001; la del proxy, del grupo 101; la de la autoridad, solo de root, y no la monta ningún contenedor. Aún no
+# cambia nada de lo que está en marcha: si falla, los contenedores siguen como estaban
+mkdir -p certs-internos
+chmod 700 certs-internos
+if ! INTERNOS=$(docker compose run --rm --no-deps --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
+                  -v "$PWD/certs-internos:/genera" web python manage.py certificados_internos /genera); then
+  echo "No se han podido hacer los certificados de certs-internos/ (¿la imagen de la aplicación del .env es de esta"
+  echo "versión?). Los contenedores siguen como estaban."
+  exit 1
+fi
+echo "$INTERNOS"
+
 echo "== 5. Base de datos al día"
 # si la imagen de la base trae otra versión de PostgreSQL (o los datos están en el volumen de antes), se pasan a la
 # nueva, comprobando cada tabla, y la de antes se queda como estaba (para volver atrás). Si no puede, no sigue: todo
@@ -206,6 +223,11 @@ if [ -n "$EN_PAUSA" ]; then
   fi
 fi
 docker compose up -d --remove-orphans "${SIN_LECTURAS[@]}"
+# nginx lee los certificados internos al arrancar: si los del proxy son nuevos (paso 4b), que los lea ya (web los lee
+# en cada conexión)
+if grep -q '^   proxy: nuevo' <<<"$INTERNOS"; then
+  docker compose restart proxy
+fi
 # up no para el contenedor de un perfil que se ha quitado de COMPOSE_PROFILES (y --remove-orphans tampoco: el
 # servicio sigue en compose.yaml); config --services solo lista los activos, y rm -sf lo quita por su nombre
 ACTIVOS=$(docker compose config --services)

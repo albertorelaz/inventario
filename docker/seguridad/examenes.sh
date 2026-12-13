@@ -214,7 +214,8 @@ zap() {
   clave=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
   certs=$(mktemp -d -p "$CACHE" certs-XXXXXX)
   # la pila de compose.yaml en pequeño, sin publicar nada: base, web (sin DEBUG, como en producción) y proxy con un
-  # certificado de usar y tirar; ZAP llega al proxy por la red de Docker
+  # certificado de usar y tirar; ZAP llega al proxy por la red de Docker. Del proxy a web, TLS con los certificados
+  # internos (los hace la imagen de la aplicación, como actualizar.sh; sus claves, para todos: son de usar y tirar)
   limpia() { docker rm -fv "$red-db" "$red-web" "$red-proxy" >/dev/null 2>&1; docker network rm "$red" >/dev/null 2>&1
              rm -rf "$certs"; }
   trap limpia RETURN
@@ -224,16 +225,21 @@ zap() {
       -e POSTGRES_USER=inventario -e POSTGRES_PASSWORD="$clave" "$db" >/dev/null &&
     openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=proxy -addext subjectAltName=DNS:proxy \
       -keyout "$certs/inventario.key" -out "$certs/inventario.crt" 2>/dev/null &&
-    chmod 755 "$certs" && chmod 644 "$certs/inventario.key" &&
+    chmod 755 "$certs" && chmod 644 "$certs/inventario.key" && mkdir "$certs/internos" &&
+    docker run --rm --user "$USUARIO" --read-only --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
+      --cap-add FOWNER --security-opt no-new-privileges -e INVENTARIO_SECRET_KEY="$clave$clave" \
+      -v "$certs/internos:/genera" "$app" python manage.py certificados_internos /genera &&
+    chmod 644 "$certs/internos/web/web.key" "$certs/internos/proxy/proxy.key" &&
     espera 60 1 docker exec "$red-db" pg_isready -h 127.0.0.1 -U inventario -q &&
     docker run -d --name "$red-web" --network "$red" --network-alias web --read-only --tmpfs /tmp \
       --cap-drop ALL --security-opt no-new-privileges -e INVENTARIO_SECRET_KEY="$clave$clave" \
       -e INVENTARIO_BD_SERVIDOR=db -e INVENTARIO_BD_CLAVE="$clave" -e INVENTARIO_HOSTS=proxy \
-      -e INVENTARIO_ORIGENES=https://proxy "$app" \
+      -e INVENTARIO_ORIGENES=https://proxy -v "$certs/internos/web:/certs-internos:ro" "$app" \
       sh -c 'python manage.py migrate --noinput >/dev/null && exec gunicorn --config config/gunicorn.conf.py config.wsgi' \
       >/dev/null &&
     docker run -d --name "$red-proxy" --network "$red" --network-alias proxy --read-only --tmpfs /tmp \
-      --cap-drop ALL --security-opt no-new-privileges -v "$certs:/etc/nginx/certs:ro" "$proxy" >/dev/null &&
+      --cap-drop ALL --security-opt no-new-privileges -v "$certs:/etc/nginx/certs:ro" \
+      -v "$certs/internos/proxy:/etc/nginx/certs-internos:ro" "$proxy" >/dev/null &&
     espera 90 2 docker exec "$red-web" python -c "import ssl, urllib.request as u; \
       u.urlopen('https://proxy/cuentas/login/', context=ssl._create_unverified_context(), timeout=3)"
   } > "$INFORMES/zap.log" 2>&1 || {
