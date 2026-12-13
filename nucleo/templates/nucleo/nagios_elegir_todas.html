@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{# «Elegir qué va a Nagios»: confirmar «Poner todas» o «Quitar todas» las de un filtro (nucleo/nagios/ventana.py todas) #}
+
+{% block migas %}
+  <div class="page-pretitle">
+    <a href="{% url 'nucleo:ajustes' %}" class="text-reset">Ajustes</a> /
+    <a href="{% url 'nucleo:nagios' %}" class="text-reset">Exportar a Nagios</a>
+  </div>
+{% endblock %}
+
+{% block contenido %}
+<div class="card inv-estrecha">
+  <div class="card-body">
+    {% if n %}
+      {% if que == 'desmarcar' %}
+        <h3 class="card-title">¿Quitar de Nagios {{ n }} máquina{{ n|pluralize }}?</h3>
+        <p class="text-secondary">Son las que se ven con estos filtros, en todas sus páginas, y ahora van. No irán en
+          las próximas descargas, con ninguno de sus servicios, hasta que las vuelvas a poner.</p>
+      {% else %}
+        <h3 class="card-title">¿Volver a poner en Nagios {{ n }} máquina{{ n|pluralize }}?</h3>
+        <p class="text-secondary">Son las que se ven con estos filtros, en todas sus páginas, y ahora están quitadas.
+          Irán en las próximas descargas.</p>
+      {% endif %}
+      <form method="post" class="d-flex flex-wrap gap-2">
+        {% csrf_token %}
+        <input type="hidden" name="filtros" value="{{ filtros }}">
+        <input type="hidden" name="que" value="{{ que }}">
+        <input type="hidden" name="confirmado" value="si">
+        <a href="{{ volver }}" class="btn">Cancelar</a>
+        <button type="submit" class="btn btn-primary">
+          {% if que == 'desmarcar' %}<i class="ti ti-square-off" aria-hidden="true"></i> Quitar {{ n }}{% else %}<i class="ti ti-checks" aria-hidden="true"></i> Poner {{ n }}{% endif %}
+        </button>
+      </form>
+    {% else %}
+      <h3 class="card-title">{% if que == 'desmarcar' %}No hay ninguna máquina que quitar con estos filtros: ya no va ninguna de las que pueden ir.{% else %}No hay ninguna máquina que poner con estos filtros: no hay ninguna quitada.{% endif %}</h3>
+      <a href="{{ volver }}" class="btn">Volver</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

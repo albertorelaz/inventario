@@ -16,6 +16,7 @@ from .filtros import FiltroBase, alguna
 from .formularios import FormularioBase
 from .models import (COLOR_POR_DEFECTO, CampoPersonalizado, Etiqueta, Proveedor, TipoProveedor,
                      tablas_con_etiquetas)
+from .nagios import ventana as ventana_nagios
 from .nagios import vistas as vistas_nagios
 from .rutas import rutas
 from .tablas import ColumnaVariasOpciones, TablaBase
@@ -209,5 +210,12 @@ urlpatterns = [
     # Ajustes → Exportar a Nagios: la página y el .zip con la configuración
     path('ajustes/nagios/', vistas_nagios.nagios, name='nagios'),
     path('ajustes/nagios/descargar/', vistas_nagios.descargar, name='nagios_descargar'),
+    # «Elegir qué va a Nagios»: la ventana (GET) y lo que guarda (POST)
+    path('ajustes/nagios/elegir/', ventana_nagios.elegir, name='nagios_elegir'),
+    path('ajustes/nagios/elegir/equipos/', ventana_nagios.guardar_equipos, name='nagios_elegir_equipos'),
+    path('ajustes/nagios/elegir/todas/', ventana_nagios.todas, name='nagios_elegir_todas'),
+    path('ajustes/nagios/elegir/comprobaciones/', ventana_nagios.guardar_comprobaciones,
+         name='nagios_elegir_comprobaciones'),
+    path('ajustes/nagios/elegir/webs/', ventana_nagios.guardar_webs, name='nagios_elegir_webs'),
     path('primeros-pasos/ocultar/', primeros_pasos.ocultar, name='ocultar_primeros_pasos'),
 ]

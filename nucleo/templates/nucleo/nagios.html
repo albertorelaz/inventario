@@ -21,7 +21,13 @@
     <div class="card-header"><h3 class="card-title">Exportar</h3></div>
     <div class="card-body">
       <div class="row"><div class="col-md-6 mb-3">{% include 'nucleo/inc/campo.html' with campo=form.servidor %}</div></div>
-      <button type="submit" class="btn btn-primary"><i class="ti ti-download" aria-hidden="true"></i> Descargar la configuración de Nagios</button>
+      <div class="d-flex flex-wrap gap-2">
+        <button type="submit" class="btn btn-primary"><i class="ti ti-download" aria-hidden="true"></i> Descargar la configuración de Nagios</button>
+        <a href="{% url 'nucleo:nagios_elegir' %}" class="btn"><i class="ti ti-list-check" aria-hidden="true"></i> Elegir qué va a Nagios</a>
+      </div>
+      <p class="text-secondary small mt-2 mb-0">
+        Van {{ cuentas.maquinas.van }} máquina{{ cuentas.maquinas.van|pluralize }}{% if cuentas.maquinas.quitadas %}; {{ cuentas.maquinas.quitadas }} quitada{{ cuentas.maquinas.quitadas|pluralize }} en «Elegir qué va a Nagios»{% endif %}. Lo que se quita allí vale para todas las descargas.
+      </p>
     </div>
   </div>
 </form>
@@ -43,6 +49,12 @@
     <li>Las aplicaciones retiradas y, de cada URL, el usuario y la contraseña y lo que va detrás de «?».</li>
     <li>Las claves: SNMP usa macros $USERn$ que se ponen a mano en resource.cfg.</li>
     <li>Los contactos: los avisos van al grupo inv-avisos y tú pones en él a quien tenga que recibirlos.</li>
+    <li>Lo quitado en <a href="{% url 'nucleo:nagios_elegir' %}">«Elegir qué va a Nagios»</a>:
+      {{ cuentas.maquinas.quitadas }} máquina{{ cuentas.maquinas.quitadas|pluralize }},
+      {% if van.nagios_puertos %}{{ cuentas.puertos }} puerto{{ cuentas.puertos|pluralize }}{% else %}todos los puertos{% endif %},
+      {% if van.nagios_urls %}{{ cuentas.urls.quitadas }} URL de aplicaciones{% else %}todas las URL de las aplicaciones{% endif %} y
+      {% if van.nagios_certificados %}{{ cuentas.certificados.quitadas }} certificado{{ cuentas.certificados.quitadas|pluralize }}{% else %}todos los certificados{% endif %}{% if not van.nagios_snmp %}, y SNMP{% endif %}.
+      El LEEME.txt lo cuenta.</li>
   </ul></div>
 </div>
 {% endblock %}

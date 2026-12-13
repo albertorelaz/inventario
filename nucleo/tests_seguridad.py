@@ -24,7 +24,7 @@ from red.models import PuertoAbierto
 
 from .ficha import permiso, url_de
 from .management.commands.prepara_grupos import INVENTARIO
-from .models import Ajustes, CampoPersonalizado
+from .models import Ajustes, CampoPersonalizado, MaquinaFueraDeNagios
 from .pruebas import PruebaWeb
 from .rutas import PAGINAS
 
@@ -82,6 +82,9 @@ OTRAS = {
     'nucleo:dominio': 'admin', 'nucleo:dominio_probar': 'post', 'nucleo:dominio_cuentas': 'post',
     # Ajustes → Exportar a Nagios: la página y el .zip (nucleo/tests_nagios_web.py)
     'nucleo:nagios': 'admin', 'nucleo:nagios_descargar': 'post',
+    # «Elegir qué va a Nagios»: la ventana y lo que guarda (nucleo/tests_nagios_elegir.py)
+    'nucleo:nagios_elegir': 'admin', 'nucleo:nagios_elegir_equipos': 'post', 'nucleo:nagios_elegir_todas': 'post',
+    'nucleo:nagios_elegir_comprobaciones': 'post', 'nucleo:nagios_elegir_webs': 'post',
     # «Columnas» de una lista: quien puede ver esa lista, solo para su cuenta (nucleo/tests_columnas.py)
     'nucleo:columnas': 'post',
     'nucleo:descargar_configuracion': 'admin', 'nucleo:cargar_configuracion': 'post', 'nucleo:comprobacion': 'admin',
@@ -245,6 +248,10 @@ class PermisosDeCadaPagina(ConGrupos):
                                 (reverse('nucleo:dominio_probar'), {}, 405),
                                 (reverse('nucleo:dominio_cuentas'), {'usuario': 'ana.gil', 'edicion': 'si'}, 405),
                                 (reverse('nucleo:nagios_descargar'), {}, 405),
+                                (reverse('nucleo:nagios_elegir_equipos'), {'en_pagina': d.pc.pk}, 405),
+                                (reverse('nucleo:nagios_elegir_todas'), {'que': 'desmarcar', 'confirmado': 'si'}, 405),
+                                (reverse('nucleo:nagios_elegir_comprobaciones'), {}, 405),
+                                (reverse('nucleo:nagios_elegir_webs'), {}, 405),
                                 (reverse('importacion:subir'), {}, 403),
                                 (reverse('importacion:ignorar', args=[1]), {'hoja': 'VDI'}, 403),
                                 (reverse('importacion:modo', args=[1]), {'modo': 'sobrescribir'}, 403),
@@ -261,6 +268,7 @@ class PermisosDeCadaPagina(ConGrupos):
                 self.assertEqual(self.client.get(url).status_code, get)
         d.aviso.refresh_from_db()
         self.assertIsNone(d.aviso.revisado)
+        self.assertFalse(MaquinaFueraDeNagios.objects.exists())
 
     def test_ajustes_y_campos_personalizados_solo_de_administracion(self):
         campo = CampoPersonalizado.objects.get(tabla='maquinas.Maquina')     # (los de Periféricos: perifericos.pantalla)
@@ -362,11 +370,17 @@ class Formularios(ConGrupos):
                            (reverse('nucleo:ajustes'), {'nombre': 'Sin token'}),
                            (reverse('escaner:aviso_revisar', args=[d.aviso.pk]), {}),
                            (reverse('nucleo:ocultar_primeros_pasos'), {}),
+                           (reverse('nucleo:nagios_elegir_equipos'), {'en_pagina': d.pc.pk}),
+                           (reverse('nucleo:nagios_elegir_todas'), {'que': 'desmarcar', 'confirmado': 'si'}),
+                           (reverse('nucleo:nagios_elegir_comprobaciones'), {}),
+                           (reverse('nucleo:nagios_elegir_webs'), {}),
                            (reverse('importacion:subir'), {}), (reverse('logout'), {})):
             with self.subTest(url=url):
                 self.assertEqual(cliente.post(url, datos).status_code, 403)
         self.assertFalse(Fabricante.objects.filter(nombre='Sin token').exists())
         self.assertTrue(Fabricante.objects.filter(pk=d.dell.pk).exists())
+        self.assertFalse(MaquinaFueraDeNagios.objects.exists())
+        self.assertTrue(Ajustes.actuales().nagios_puertos)
         # ninguna vista se salta la comprobación
         for nombre, patron in direcciones():
             self.assertFalse(getattr(patron.callback, 'csrf_exempt', False), nombre)
