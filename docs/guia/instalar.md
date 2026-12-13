@@ -238,7 +238,7 @@ otro. Se puede lanzar las veces que haga falta. El superusuario de la base, `inv
 se queda para el mantenimiento (la copia diaria, el paso de versión de PostgreSQL, vaciar la base para restaurar una
 copia), desde dentro del contenedor de la base: su contraseña ya no llega a los contenedores de la aplicación. Lo que
 la aplicación deja en la base no lo ejecuta el superusuario: `cuenta_bd.sh` y `cambia_postgres.sh` consultan solo con
-lo de PostgreSQL, y las copias (al restaurar y al pasar de versión) las carga la propia cuenta.
+lo de PostgreSQL, y los datos, al restaurar una copia y al pasar de versión, los carga la propia cuenta.
 
 La contraseña de la cuenta no hace falta guardarla: si se pierde o se quiere cambiar, deja vacía la línea
 `INVENTARIO_BD_CLAVE_APLICACION=` del `.env` y vuelve a lanzar `actualizar.sh`.
