@@ -95,12 +95,21 @@ class Eleccion:
 TODO = Eleccion()
 
 
+def clave_de_puerto(protocolo, puerto):
+    """El puerto como sale en la ventana y en la exportación: (protocolo, número). El DNS (53) es uno solo por TCP y
+    por UDP: ('tcp', 53)."""
+    return ('tcp', 53) if puerto == 53 else (protocolo, puerto)
+
+
 def puertos_de(maquinas, clase_de):
     """Los puertos que irían a Nagios de cada máquina (las de la página de la ventana), como los exporta inventario.py:
     los que ha visto el escáner (nuevos o confirmados, en cualquiera de sus IPs; no en los puestos de usuario ni en los
     teléfonos; por UDP, solo DNS y NTP) y los de los despliegues de las aplicaciones que no están retiradas (por TCP;
-    los que suelen ir por UDP, solo si el escáner los ve por TCP, o el NTP). {pk: [{'protocolo', 'puerto', 'nombre'}]},
-    por protocolo y número. Dos consultas para todas. clase_de(m): la clase de la máquina (tablas.CLASES)."""
+    los que suelen ir por UDP, solo si el escáner los ve por TCP, o el NTP). El DNS, uno solo (clave_de_puerto), si se
+    ve por TCP o la máquina tiene un nombre completo (si no, no va). {pk: [{'protocolo', 'puerto', 'etiqueta',
+    'nombre', 'clave', 'apps'}]}, por protocolo y número. Dos consultas para todas. clase_de(m): la clase de la máquina
+    (tablas.CLASES). Las máquinas, con su IP principal (select_related): el nombre completo sale de ella."""
+    from .inventario import nombre_completo
     por_pk = {m.pk: m for m in maquinas}
     vistos, de_despliegue, tcp = defaultdict(dict), defaultdict(dict), defaultdict(set)
     for pk, protocolo, puerto, servicio in (
@@ -124,16 +133,25 @@ def puertos_de(maquinas, clase_de):
             clave = ('tcp', puerto)
         de_despliegue[pk].setdefault(clave, set()).add(app)
     salida = {}
-    for pk in por_pk:
+    for pk, m in por_pk.items():
+        claves = {*vistos[pk], *de_despliegue[pk]}
+        dns = {c for c in claves if c[1] == 53}
+        claves -= dns
+        if ('tcp', 53) in dns or (dns and nombre_completo(m)):
+            claves.add(('tcp', 53))
         lista = []
-        for protocolo, puerto in sorted({*vistos[pk], *de_despliegue[pk]}):
-            if protocolo == 'udp':
-                nombre = PUERTOS_UDP[puerto][0]
+        for protocolo, puerto in sorted(claves):
+            if puerto == 53:
+                nombre, etiqueta = 'DNS', '53/tcp y udp'
+            elif protocolo == 'udp':
+                nombre, etiqueta = PUERTOS_UDP[puerto][0], f'{puerto}/udp'
             else:
                 nombre = (PUERTOS_TCP.get(puerto) or (vistos[pk].get((protocolo, puerto)) or 'TCP',))[0]
-            apps = sorted(de_despliegue[pk].get((protocolo, puerto), ()), key=str.lower)
-            lista.append({'protocolo': protocolo, 'puerto': puerto, 'nombre': nombre,
-                          'clave': f'{pk}/{protocolo}/{puerto}', 'apps': apps})
+                etiqueta = f'{puerto}/tcp'
+            fuentes = dns if puerto == 53 else {(protocolo, puerto)}
+            apps = set().union(*(de_despliegue[pk].get(c, ()) for c in fuentes))
+            lista.append({'protocolo': protocolo, 'puerto': puerto, 'etiqueta': etiqueta, 'nombre': nombre,
+                          'clave': f'{protocolo}/{puerto}', 'apps': sorted(apps, key=str.lower)})
         salida[pk] = lista
     return salida
 

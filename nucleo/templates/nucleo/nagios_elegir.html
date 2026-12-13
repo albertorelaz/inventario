@@ -101,19 +101,11 @@
             {% endif %}
             <a href="{{ m.get_absolute_url }}" class="btn btn-sm btn-ghost-secondary" title="Abrir su ficha" aria-label="Abrir la ficha de {{ m.nombre }}"><i class="ti ti-external-link" aria-hidden="true"></i></a>
           </div>
-          {% if m.puede and m.puertos %}
-            <details class="mt-2 ms-4">
-              <summary class="text-secondary small">Puertos: {{ m.puertos|length }}{% if m.puertos_fuera %} · no van {{ m.puertos_fuera }}{% endif %}</summary>
-              <div class="d-flex flex-wrap gap-3 mt-2">
-                {% for p in m.puertos %}
-                  <label class="form-check mb-0">
-                    <input type="hidden" name="puerto_en_pagina" value="{{ p.clave }}">
-                    <input class="form-check-input" type="checkbox" name="puerto_va" value="{{ p.clave }}"{% if p.va %} checked{% endif %}>
-                    <span class="form-check-label">{{ p.puerto }}/{{ p.protocolo }} · {{ p.nombre }}{% if p.apps %} <span class="text-secondary">({{ p.apps|join:', ' }})</span>{% endif %}</span>
-                  </label>
-                {% endfor %}
-              </div>
-            </details>
+          {% if m.puede and m.puertos or m.puede and m.ya_no_se_ven %}
+            {# sus puertos, en su página (con su propio formulario): así esta no manda un campo por puerto #}
+            <div class="mt-1 ms-4 small">
+              <a href="{% url 'nucleo:nagios_elegir_puertos' m.pk %}?volver={{ volver|urlencode }}" class="text-secondary"><i class="ti ti-plug-connected" aria-hidden="true"></i> Puertos: {{ m.puertos }}{% if m.puertos_fuera %} · no van {{ m.puertos_fuera }}{% endif %}{% if m.ya_no_se_ven %} · quitados que ya no se ven: {{ m.ya_no_se_ven }}{% endif %}</a>
+            </div>
           {% endif %}
         </div>
       {% empty %}
@@ -122,6 +114,7 @@
     </div>
     <div class="card-footer d-flex flex-wrap align-items-center gap-3">
       {% if hay_elegibles %}<button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy" aria-hidden="true"></i> Guardar esta página</button>{% endif %}
+      <span class="text-secondary small">Los puertos de cada máquina se eligen en su enlace «Puertos».</span>
       {% include 'nucleo/inc/paginas.html' with parametro='page' %}
     </div>
   </form>
@@ -129,7 +122,8 @@
 <p class="text-secondary small mt-2">
   Solo salen las máquinas que no están retiradas. Las que no pueden ir (averiadas, marcadas como «Excluir del
   descubrimiento» o sin IP principal) salen en gris: para que vayan, cambia eso en su ficha. Una máquina quitada no va
-  con ninguno de sus servicios; lo que colgaba de ella en Nagios cuelga del siguiente equipo que va.
+  con ninguno de sus servicios (tampoco sus certificados); lo que colgaba de ella en Nagios cuelga del siguiente
+  equipo que va.
 </p>
 
 {% elif pestana == 'comprobaciones' %}
@@ -174,12 +168,17 @@
       {% for c in comprobaciones %}{% if c.campo == 'nagios_urls' and not c.va %}<div class="alert alert-info" role="status">La comprobación de las URL está quitada: ninguna va (en «Comprobaciones»). Lo que elijas aquí cuenta cuando la vuelvas a poner.</div>{% endif %}{% endfor %}
       <div class="list-group">
         {% for a in pagina_urls %}
-          <label class="list-group-item d-flex gap-2 align-items-start">
-            <input type="hidden" name="url_en_pagina" value="{{ a.pk }}">
-            <input class="form-check-input mt-1" type="checkbox" name="url_va" value="{{ a.pk }}"{% if not a.fuera %} checked{% endif %}>
+          <label class="list-group-item d-flex gap-2 align-items-start"{% if not a.se_vigila %} style="opacity: .6"{% endif %}>
+            {% if a.se_vigila %}
+              <input type="hidden" name="url_en_pagina" value="{{ a.pk }}">
+              <input class="form-check-input mt-1" type="checkbox" name="url_va" value="{{ a.pk }}"{% if not a.fuera %} checked{% endif %}>
+            {% else %}
+              <input class="form-check-input mt-1" type="checkbox" disabled aria-describedby="nunca-{{ a.pk }}">
+            {% endif %}
             <span style="min-width: 0">
-              <span class="fw-medium">{{ a.nombre }}</span>{% if a.fuera %} <span class="badge bg-orange-lt">Quitada</span>{% endif %}
+              <span class="fw-medium">{{ a.nombre }}</span>{% if a.fuera and a.se_vigila %} <span class="badge bg-orange-lt">Quitada</span>{% endif %}
               <span class="text-secondary small d-block text-break">{{ a.visible }}{% if a.estado != 'produccion' %} · {{ a.get_estado_display|lower }}, sin avisos{% endif %}</span>
+              {% if not a.se_vigila %}<span class="badge bg-secondary-lt text-wrap text-start" id="nunca-{{ a.pk }}">No va nunca: solo se vigilan las URL http y https</span>{% endif %}
             </span>
           </label>
         {% empty %}
@@ -198,7 +197,7 @@
             <input class="form-check-input mt-1" type="checkbox" name="cert_va" value="{{ c.pk }}"{% if not c.fuera %} checked{% endif %}>
             <span style="min-width: 0">
               <span class="fw-medium text-break">{{ c.nombre_comun }}</span>{% if c.fuera %} <span class="badge bg-orange-lt">Quitado</span>{% endif %}
-              <span class="text-secondary small d-block">caduca el {{ c.caducidad|date:'d/m/Y' }}</span>
+              <span class="text-secondary small d-block">caduca el {{ c.caducidad|date:'d/m/Y' }}{% if c.de_quitadas %} · no va: está en una máquina quitada{% endif %}</span>
             </span>
           </label>
         {% empty %}
@@ -215,7 +214,7 @@
 <p class="text-secondary small mt-2">
   Una URL quitada no va (ni el certificado que la cubre, para esa URL). Un certificado quitado no va: ni su caducidad
   ni la de las URL que cubre. Una web que se queda sin nada que comprobar no va. Si la máquina de una web está
-  quitada, la web va sin padre.
+  quitada, la web va sin padre; los certificados de una máquina quitada no van, como ella.
 </p>
 {% endif %}
 {% endblock %}

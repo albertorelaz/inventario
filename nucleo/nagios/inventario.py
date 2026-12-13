@@ -191,6 +191,32 @@ def _host(nombre):
     return nombre if NOMBRE_DE_MAQUINA.fullmatch(nombre) else ''
 
 
+def nombre_completo(m):
+    """El nombre completo de una máquina (con algún punto): el DNS de su IP principal o su propio nombre. '' si no
+    tiene ninguno que valga. (También para la ventana: el DNS de una máquina sin él solo va si se ve por TCP.)"""
+    for candidato in (m.ip_principal.nombre_dns if m.ip_principal_id else '', m.nombre):
+        nombre = _en_ascii(nombre_para_comparar(candidato))
+        if '.' in nombre and NOMBRE_DE_MAQUINA.fullmatch(nombre) and como_ip(nombre) is None:
+            return nombre
+    return ''
+
+
+def url_que_va(texto):
+    """¿Se vigila la URL de una aplicación? Como en _Lector._urls: http o https (sin esquema, uno de los dos), con
+    un nombre o una IP que se entiende. Para la ventana: las demás no van nunca, se quiten o no."""
+    texto = (texto or '').strip()
+    if not texto:
+        return False
+    if '://' not in texto:
+        texto = f'http://{texto}'
+    try:
+        partes = urlsplit(texto)
+        esquema, host, _ = partes.scheme.lower(), _host(partes.hostname), partes.port
+    except ValueError:
+        return False
+    return esquema in DE_SERIE and bool(host)
+
+
 def _para_comparar(nombre):
     """Un nombre de un certificado como _host, con el «*.» delante si es un comodín: '' si no vale."""
     if nombre.startswith('*.'):
@@ -298,15 +324,7 @@ class _Lector:
             base = escapa.nombre(str(m.ip_principal), vacio='')
         return base or 'sin-nombre'
 
-    @staticmethod
-    def _fqdn(m):
-        """El nombre completo de una máquina (con algún punto): el DNS de su IP principal o su propio nombre. '' si no
-        tiene ninguno que valga."""
-        for candidato in (m.ip_principal.nombre_dns if m.ip_principal_id else '', m.nombre):
-            nombre = _en_ascii(nombre_para_comparar(candidato))
-            if '.' in nombre and NOMBRE_DE_MAQUINA.fullmatch(nombre) and como_ip(nombre) is None:
-                return nombre
-        return ''
+    _fqdn = staticmethod(nombre_completo)
 
     def _equipo(self, m):
         ip = m.ip_principal

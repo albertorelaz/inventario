@@ -3,16 +3,19 @@
 puertos, las comprobaciones, las URL de las aplicaciones y los certificados) y lo que hace con la exportación; que los
 nombres de los equipos no cambian al quitar otro; que nagios -v la da por buena con lo que se quite (padres,
 anfitriones de virtuales, el servidor de Nagios, todos los puertos, todas las URL de una web, todo menos una máquina y
-todo); la ventana (sus pestañas, lo que guarda, «Poner todas» y «Quitar todas», los ids que no valen, los permisos,
-el token CSRF, el registro de auditoría y las consultas) y la página de Exportar a Nagios con el servidor guardado.
-Sin nada quitado sale igual que antes: tests_nagios_referencia.py.
+todo); la ventana (sus pestañas, la página de los puertos de cada máquina, lo que guarda, «Poner todas» y «Quitar
+todas», los ids que no valen, los permisos, el token CSRF, el registro de auditoría, las consultas, que ningún
+formulario pasa del tope de campos de Django y que sus cuentas son las del LEEME.txt) y la página de Exportar a Nagios
+con el servidor guardado. Sin nada quitado sale igual que antes: tests_nagios_referencia.py.
 """
 import io
 import os
 import unittest
 from datetime import date, timedelta
+from html.parser import HTMLParser
 
 from django.apps import apps
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.management import call_command
@@ -30,7 +33,8 @@ from .models import Ajustes, CertificadoFueraDeNagios, MaquinaFueraDeNagios, Pue
 from .nagios import escribe, inventario
 from .nagios.eleccion import TODO, Eleccion, puertos_de, url_visible
 from .nagios.inventario import clase_de
-from .tests_nagios import CUANDO, crea_red_de_ejemplo, inet, lee_cfg
+from .nagios.ventana import POR_PAGINA_PUERTOS, cuentas
+from .tests_nagios import CUANDO, crea_red_de_ejemplo, descomprime, inet, lee_cfg
 from .tests_nagios_validar import BINARIO, DE_SERIE, RAIZ, SinErrores
 
 VENTANA = reverse('nucleo:nagios_elegir')
@@ -40,6 +44,48 @@ COMPROBACIONES = reverse('nucleo:nagios_elegir_comprobaciones')
 WEBS = reverse('nucleo:nagios_elegir_webs')
 PAGINA = reverse('nucleo:nagios')
 DESCARGA = reverse('nucleo:nagios_descargar')
+
+
+def puertos_url(m):
+    return reverse('nucleo:nagios_elegir_puertos', args=[m.pk])
+
+
+def guardar_puertos_url(m):
+    return reverse('nucleo:nagios_elegir_guardar_puertos', args=[m.pk])
+
+
+class _Formulario(HTMLParser):
+    """Lo que manda el navegador con el formulario de esa action: los campos ocultos y las casillas marcadas (no las
+    desactivadas)."""
+    def __init__(self, action):
+        super().__init__()
+        self.action, self.dentro, self.campos = action, False, []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == 'form':
+            self.dentro = a.get('action') == self.action
+        elif tag == 'input' and self.dentro and a.get('name') and 'disabled' not in a:
+            if a.get('type') != 'checkbox' or 'checked' in a:
+                self.campos.append((a['name'], a.get('value', '')))
+
+    def handle_endtag(self, tag):
+        if tag == 'form':
+            self.dentro = False
+
+
+def lo_que_manda(respuesta, action):
+    """{campo: [valores]} del formulario de esa action en la página, como lo manda el navegador."""
+    f = _Formulario(action)
+    f.feed(respuesta.content.decode())
+    datos = {}
+    for nombre, valor in f.campos:
+        datos.setdefault(nombre, []).append(valor)
+    return datos
+
+
+def cuantos_campos(datos):
+    return sum(len(v) for v in datos.values())
 
 
 def nombres(x):
@@ -377,15 +423,17 @@ class Ventana(ConLaRed):
             m = d[nombre]
             self.assertContains(r, f'id="va-{m.pk}" disabled')
             self.assertContains(r, f'No puede ir: {porque}')
-        # la quitada, sin marcar; las demás, marcadas; con sus puertos dentro
+        # la quitada, sin marcar; las demás, marcadas; con un enlace a sus puertos (en su página)
         self.assertContains(r, f'name="va" value="{d["pc-ejemplo-02"].pk}" id="va-{d["pc-ejemplo-02"].pk}">')
         self.assertContains(r, f'name="va" value="{d["servidor-ejemplo"].pk}" id="va-{d["servidor-ejemplo"].pk}" checked>')
-        self.assertContains(r, f'value="{d["servidor-ejemplo"].pk}/tcp/5432" checked')
-        self.assertContains(r, f'value="{d["pc-ejemplo-01"].pk}/tcp/3389" checked')
-        self.assertContains(r, '<details')
+        self.assertContains(r, f'href="{puertos_url(d["servidor-ejemplo"])}?volver=')
+        self.assertNotContains(r, 'name="puerto_va"')
+        r = self.client.get(puertos_url(d['servidor-ejemplo']))
+        self.assertContains(r, 'value="tcp/5432" checked')
         # los puestos de usuario, sin los puertos del escáner (como en la exportación)
-        self.assertEqual([p['puerto'] for p in next(m for m in r.context['filas']
-                                                     if m.pk == d['pc-ejemplo-01'].pk).puertos], [3389])
+        r = self.client.get(puertos_url(d['pc-ejemplo-01']))
+        self.assertEqual([p['puerto'] for p in r.context['pagina']], [3389])
+        self.assertContains(r, 'value="tcp/3389" checked')
         # las otras dos
         r = self.client.get(VENTANA, {'pestana': 'comprobaciones'})
         self.assertContains(r, 'name="nagios_snmp" value="si" id="nagios_snmp" checked')
@@ -461,21 +509,23 @@ class Ventana(ConLaRed):
         servidor, pc, sw = d['servidor-ejemplo'], d['pc-ejemplo-02'], d['sw-cpd-1']
         volver = f'{VENTANA}?pestana=equipos&q=ejemplo&page=1'
         r, registro = self.guarda(EQUIPOS, {
-            'en_pagina': [servidor.pk, pc.pk, sw.pk], 'va': [servidor.pk, sw.pk],
-            'puerto_en_pagina': [f'{servidor.pk}/tcp/22', f'{servidor.pk}/tcp/5432'],
-            'puerto_va': [f'{servidor.pk}/tcp/22'], 'volver': volver})
+            'en_pagina': [servidor.pk, pc.pk, sw.pk], 'va': [servidor.pk, sw.pk], 'volver': volver})
         self.assertRedirects(r, volver, fetch_redirect_response=False)
         self.assertEqual(list(MaquinaFueraDeNagios.objects.values_list('maquina', flat=True)), [pc.pk])
-        self.assertEqual(list(PuertoFueraDeNagios.objects.values_list('maquina', 'protocolo', 'puerto')),
-                         [(servidor.pk, 'tcp', 5432)])
         # en el registro: quién, desde dónde y cuántos (sin nombres)
         self.assertEqual(len(registro), 1)
-        self.assertIn("usuario='admin' ip=127.0.0.1 maquinas=3 quitadas=1 puestas=0 puertos_quitados=1 "
-                      "puertos_puestos=0", registro[0])
+        self.assertIn("usuario='admin' ip=127.0.0.1 maquinas=3 quitadas=1 puestas=0", registro[0])
         self.assertNotIn('pc-ejemplo', registro[0])
+        # los puertos, en su página: vuelve a la lista de donde se llegó
+        r, registro = self.guarda(guardar_puertos_url(servidor), {
+            'puerto_en_pagina': ['tcp/22', 'tcp/5432'], 'puerto_va': ['tcp/22'], 'volver': volver})
+        self.assertRedirects(r, volver, fetch_redirect_response=False)
+        self.assertEqual(list(PuertoFueraDeNagios.objects.values_list('maquina', 'protocolo', 'puerto')),
+                         [(servidor.pk, 'tcp', 5432)])
+        self.assertIn("usuario='admin' ip=127.0.0.1 puertos=2 quitados=1 puestos=0", registro[0])
         # y lo vuelve a poner
-        self.guarda(EQUIPOS, {'en_pagina': [pc.pk, servidor.pk], 'va': [pc.pk, servidor.pk],
-                              'puerto_en_pagina': [f'{servidor.pk}/tcp/5432'], 'puerto_va': [f'{servidor.pk}/tcp/5432']})
+        self.guarda(EQUIPOS, {'en_pagina': [pc.pk, servidor.pk], 'va': [pc.pk, servidor.pk]})
+        self.guarda(guardar_puertos_url(servidor), {'puerto_en_pagina': ['tcp/5432'], 'puerto_va': ['tcp/5432']})
         self.assertFalse(MaquinaFueraDeNagios.objects.exists())
         self.assertFalse(PuertoFueraDeNagios.objects.exists())
         # con historial y su motivo
@@ -487,26 +537,48 @@ class Ventana(ConLaRed):
     def test_lo_que_no_vale(self):
         d = self.d
         servidor = d['servidor-ejemplo']
-        for datos in ({'en_pagina': 'x'}, {'en_pagina': '-1'}, {'va': '1e3'}, {'en_pagina': '1' * 10},
-                      {'puerto_en_pagina': f'{servidor.pk}/tcp/70000'}, {'puerto_va': f'{servidor.pk}/icmp/1'},
-                      {'puerto_en_pagina': f'{servidor.pk}/tcp/0'}, {'puerto_en_pagina': 'tcp/22'}):
+        for datos in ({'en_pagina': 'x'}, {'en_pagina': '-1'}, {'va': '1e3'}, {'en_pagina': '1' * 10}):
             with self.subTest(datos=datos), self.assertLogs('django.request', 'WARNING'):
                 self.assertEqual(self.client.post(EQUIPOS, datos).status_code, 400)
+        for datos in ({'puerto_en_pagina': 'tcp/70000'}, {'puerto_va': 'icmp/1'}, {'puerto_en_pagina': 'tcp/0'},
+                      {'puerto_en_pagina': f'{servidor.pk}/tcp/22'}, {'puerto_va': 'tcp/22 '}):
+            with self.subTest(datos=datos), self.assertLogs('django.request', 'WARNING'):
+                self.assertEqual(self.client.post(guardar_puertos_url(servidor), datos).status_code, 400)
         for datos in ({'url_en_pagina': 'x'}, {'cert_va': '1;2'}):
             with self.subTest(datos=datos), self.assertLogs('django.request', 'WARNING'):
                 self.assertEqual(self.client.post(WEBS, datos).status_code, 400)
         with self.assertLogs('django.request', 'WARNING'):
             self.assertEqual(self.client.post(TODAS, {'que': 'borrar', 'confirmado': 'si'}).status_code, 400)
-        # las que no pueden ir, las que no existen, un puerto que no iría y uno de otra máquina: no se tocan
+        # las que no pueden ir, las que no existen y un puerto que no iría: no se tocan
         averiada, retirada = d['averiada-ejemplo'], d['retirada-ejemplo']
-        r, _ = self.guarda(EQUIPOS, {
-            'en_pagina': [averiada.pk, retirada.pk, 999999, servidor.pk], 'va': [servidor.pk],
-            'puerto_en_pagina': [f'{servidor.pk}/tcp/8080', f'{servidor.pk}/udp/53', f'{d["sw-cpd-1"].pk}/tcp/22',
-                                 f'{averiada.pk}/tcp/22']})
-        self.assertFalse(MaquinaFueraDeNagios.objects.exists())
-        self.assertFalse(PuertoFueraDeNagios.objects.exists())
+        r, _ = self.guarda(EQUIPOS, {'en_pagina': [averiada.pk, retirada.pk, 999999, servidor.pk], 'va': [servidor.pk]})
         mensajes = [str(m) for m in r.wsgi_request._messages]
         self.assertIn('3 máquinas ya no se pueden elegir: no se han tocado.', mensajes)
+        r, _ = self.guarda(guardar_puertos_url(servidor), {'puerto_en_pagina': ['tcp/8080', 'udp/53']})
+        self.assertIn('2 puertos ya no se pueden elegir: no se han tocado.', [str(m) for m in r.wsgi_request._messages])
+        # los puertos de una máquina que no puede ir (o que no existe): no se tocan
+        for m in (averiada, retirada):
+            r = self.client.post(guardar_puertos_url(m), {'puerto_en_pagina': ['tcp/22']})
+            self.assertEqual(r.status_code, 302)
+            self.assertIn('Esa máquina ya no se puede elegir: no se ha tocado.',
+                          [str(x) for x in r.wsgi_request._messages])
+        self.assertEqual(self.client.post(reverse('nucleo:nagios_elegir_guardar_puertos', args=[999999]),
+                                          {'puerto_en_pagina': ['tcp/22']}).status_code, 302)
+        self.assertFalse(MaquinaFueraDeNagios.objects.exists())
+        self.assertFalse(PuertoFueraDeNagios.objects.exists())
+        # la página de los puertos: la retirada, no existe; la que no puede ir, sin casillas y con el porqué
+        with self.assertLogs('django.request', 'WARNING'):
+            self.assertEqual(self.client.get(puertos_url(retirada)).status_code, 404)
+        r = self.client.get(puertos_url(averiada))
+        self.assertContains(r, 'Esta máquina no puede ir a Nagios: averiada.')
+        self.assertNotContains(r, 'name="puerto_va"')
+        # «volver» que no es de la ventana (o con un salto de línea): a la pestaña Equipos
+        for volver in ('//otra-web.example.com/', f'{VENTANA}?pestana=equipos\r\nX-Otra: 1', 'https://example.com/'):
+            r = self.client.get(puertos_url(servidor), {'volver': volver})
+            self.assertEqual(r.context['volver'], f'{VENTANA}?pestana=equipos')
+            r, _ = self.guarda(guardar_puertos_url(servidor), {'puerto_en_pagina': ['tcp/22'], 'puerto_va': ['tcp/22'],
+                                                               'volver': volver})
+            self.assertRedirects(r, f'{VENTANA}?pestana=equipos', fetch_redirect_response=False)
         # «va» sin estar en la página: no se toca
         MaquinaFueraDeNagios.objects.create(maquina=d['pc-ejemplo-02'])
         self.guarda(EQUIPOS, {'en_pagina': [servidor.pk], 'va': [servidor.pk, d['pc-ejemplo-02'].pk]})
@@ -520,6 +592,100 @@ class Ventana(ConLaRed):
                            'cert_en_pagina': [d['firma.example.org'].pk, d['retirado.example.org'].pk]})
         self.assertFalse(UrlFueraDeNagios.objects.exists())
         self.assertFalse(CertificadoFueraDeNagios.objects.exists())
+
+    def test_los_puertos_de_una_maquina(self):
+        d = self.d
+        dns, servidor = d['dns-ejemplo'], d['servidor-ejemplo']
+        # el DNS, una sola casilla (por TCP y UDP); quitarlo quita el servicio DNS 53 de la descarga
+        r = self.client.get(puertos_url(dns))
+        self.assertEqual([p['etiqueta'] for p in r.context['pagina'] if p['puerto'] == 53], ['53/tcp y udp'])
+        self.assertContains(r, 'value="tcp/53" checked')
+        self.assertNotContains(r, 'value="udp/53"')
+        self.guarda(guardar_puertos_url(dns), {'puerto_en_pagina': ['tcp/53', 'udp/123'], 'puerto_va': ['udp/123']})
+        self.assertEqual(list(PuertoFueraDeNagios.objects.values_list('protocolo', 'puerto')), [('tcp', 53)])
+        x = inventario.lee(servidor=d['srv-nagios'])
+        self.assertNotIn('DNS 53', {s for _, s in servicios(x) if _ == nombres(x)[dns.pk]})
+        self.assertEqual(x.elegido, {'puertos': 1})
+        self.assertEqual(cuentas()['puertos'], 1)
+        # ponerlo borra las dos filas (también una de UDP que se guardó antes)
+        PuertoFueraDeNagios.objects.create(maquina=dns, protocolo='udp', puerto=53)
+        self.guarda(guardar_puertos_url(dns), {'puerto_en_pagina': ['tcp/53'], 'puerto_va': ['tcp/53']})
+        self.assertFalse(PuertoFueraDeNagios.objects.exists())
+        # un quitado que el escáner ya no ve: sale (para volver a ponerlo), pero no cuenta
+        PuertoFueraDeNagios.objects.create(maquina=servidor, protocolo='tcp', puerto=5432)
+        PuertoAbierto.objects.filter(ip__maquina=servidor, puerto=5432).delete()
+        r = self.client.get(puertos_url(servidor))
+        quitado = next(p for p in r.context['pagina'] if p['puerto'] == 5432)
+        self.assertEqual((quitado['va'], quitado['visto']), (False, False))
+        self.assertContains(r, 'El escáner ya no lo ve')
+        self.assertEqual((r.context['no_van'], r.context['ya_no_se_ven']), (0, 1))
+        self.assertEqual(cuentas()['puertos'], 0)
+        self.assertEqual(inventario.lee().elegido, {})
+        fila = next(m for m in self.client.get(VENTANA, {'q': 'servidor-ejemplo'}).context['filas']
+                    if m.pk == servidor.pk)
+        self.assertEqual((fila.puertos_fuera, fila.ya_no_se_ven), (0, 1))
+        self.guarda(guardar_puertos_url(servidor), {'puerto_en_pagina': ['tcp/5432'], 'puerto_va': ['tcp/5432']})
+        self.assertFalse(PuertoFueraDeNagios.objects.exists())
+        # de una máquina quitada, o con los puertos quitados de una vez: se puede elegir, y lo dice
+        MaquinaFueraDeNagios.objects.create(maquina=servidor)
+        Ajustes.objects.update(nagios_puertos=False)
+        r = self.client.get(puertos_url(servidor))
+        self.assertContains(r, 'La máquina está quitada en «Equipos»')
+        self.assertContains(r, 'La comprobación de los puertos está quitada')
+        self.assertContains(r, 'name="puerto_va"')
+
+    def test_la_pagina_de_los_puertos_en_pocas_consultas(self):
+        servidor = self.d['servidor-ejemplo']
+        self.client.get(puertos_url(servidor))
+        with CaptureQueriesContext(connection) as antes:
+            self.client.get(puertos_url(servidor))
+        for n in range(1, 40):
+            PuertoAbierto.objects.create(ip=servidor.ip_principal, puerto=20000 + n, protocolo='tcp',
+                                         estado='confirmado')
+            if n % 3 == 0:
+                PuertoFueraDeNagios.objects.create(maquina=servidor, protocolo='tcp', puerto=20000 + n)
+        with CaptureQueriesContext(connection) as despues:
+            r = self.client.get(puertos_url(servidor))
+        self.assertEqual(len(antes), len(despues))
+        self.assertEqual(r.context['no_van'], 13)
+
+    def test_las_cuentas_son_las_del_leeme(self):
+        """«La próxima descarga» y la página de Nagios cuentan lo mismo que el LEEME.txt: lo quitado que, si no,
+        iría."""
+        d = self.d
+        servidor, ldap = d['servidor-ejemplo'], d['ldap-ejemplo']
+
+        def igual():
+            c = cuentas()
+            x = inventario.lee(servidor=d['srv-nagios'])
+            self.assertEqual({'maquinas': c['maquinas']['quitadas'], 'puertos': c['puertos'],
+                              'urls': c['urls']['quitadas'], 'certificados': c['certificados']['quitadas']},
+                             {k: x.elegido.get(k, 0) for k in ('maquinas', 'puertos', 'urls', 'certificados')})
+            return c
+
+        # una máquina quitada con un puerto suyo quitado: cuenta la máquina, no el puerto
+        MaquinaFueraDeNagios.objects.create(maquina=servidor)
+        PuertoFueraDeNagios.objects.create(maquina=servidor, protocolo='tcp', puerto=5432)
+        self.assertEqual(igual()['puertos'], 0)
+        # una máquina quitada con su certificado quitado: no cuenta el certificado (no va, como ella)
+        MaquinaFueraDeNagios.objects.create(maquina=ldap)
+        CertificadoFueraDeNagios.objects.create(certificado=d['ldaps.example.org'])
+        self.assertEqual(igual()['certificados']['quitadas'], 0)
+        r = self.client.get(VENTANA, {'pestana': 'webs', 'qw': 'ldaps'})
+        self.assertContains(r, 'no va: está en una máquina quitada')
+        # una URL ftp: ni va ni se puede quitar (en gris, sin casilla); quitada a mano, no cuenta
+        ftp = d['Ficheros']
+        UrlFueraDeNagios.objects.create(aplicacion=ftp)
+        c = igual()
+        self.assertEqual(c['urls']['quitadas'], 0)
+        r = self.client.get(VENTANA, {'pestana': 'webs', 'qw': 'Ficheros'})
+        self.assertContains(r, 'No va nunca: solo se vigilan las URL http y https')
+        self.assertNotContains(r, f'name="url_va" value="{ftp.pk}"')
+        _, registro = self.guarda(WEBS, {'url_en_pagina': [ftp.pk]})
+        self.assertIn('urls=0', registro[0])
+        # y en la página de Nagios, lo mismo
+        r = self.client.get(PAGINA)
+        self.assertEqual(r.context['cuentas'], cuentas())
 
     def test_poner_y_quitar_todas(self):
         d = self.d
@@ -647,6 +813,83 @@ class Ventana(ConLaRed):
 
 
 @override_settings(SECURE_SSL_REDIRECT=False)
+class NingunFormularioPasaDelTope(TestCase):
+    """Cada formulario de la ventana manda menos campos de los que deja Django (DATA_UPLOAD_MAX_NUMBER_FIELDS): una
+    página de 50 servidores con 15 puertos cada uno se guarda entera (antes mandaba un campo por puerto y daba 400), y
+    la de una máquina con muchos puertos va de 200 en 200."""
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = get_user_model().objects.create_superuser('admin', '', None)
+        servidor = CategoriaMaquina.objects.get(nombre='Servidor')
+        cls.maquinas = []
+        for n in range(50):
+            m = Maquina.objects.create(nombre=f'srv-puertos-{n:02}', categoria=servidor)
+            m.ip_principal = DireccionIP.objects.create(direccion=inet(f'203.0.113.{n + 1}/24'), maquina=m)
+            m.save()
+            PuertoAbierto.objects.bulk_create([PuertoAbierto(ip=m.ip_principal, puerto=p, protocolo='tcp',
+                                                             estado='confirmado')
+                                               for p in (22, 25, 80, 110, 143, 443, 993, 3306, 5432, 8080, 8443,
+                                                         9100, 10050, 3389, 5985)])
+            cls.maquinas.append(m)
+        cls.muchos = Maquina.objects.create(nombre='srv-muchos-puertos', categoria=servidor)
+        cls.muchos.ip_principal = DireccionIP.objects.create(direccion=inet('198.51.100.7/24'), maquina=cls.muchos)
+        cls.muchos.save()
+        PuertoAbierto.objects.bulk_create([PuertoAbierto(ip=cls.muchos.ip_principal, puerto=30000 + n, protocolo='tcp',
+                                                         estado='confirmado') for n in range(250)])
+        Aplicacion.objects.bulk_create([Aplicacion(nombre=f'Aplicación {n:02}', url=f'https://app-{n:02}.example.org/',
+                                                   estado='produccion') for n in range(60)])
+        Certificado.objects.bulk_create([Certificado(nombre_comun=f'app-{n:02}.example.org',
+                                                     caducidad=date.today() + timedelta(days=200))
+                                         for n in range(60)])
+
+    def setUp(self):
+        self.client.force_login(self.admin)
+        self.tope = settings.DATA_UPLOAD_MAX_NUMBER_FIELDS
+
+    def test_la_pagina_de_equipos_entera(self):
+        r = self.client.get(VENTANA, {'q': 'srv-puertos'})
+        self.assertEqual(len(r.context['filas']), 50)
+        datos = lo_que_manda(r, EQUIPOS)
+        self.assertLess(cuantos_campos(datos), 150)
+        # desmarcar la primera, como en el navegador
+        primera = datos['va'].pop(0)
+        with self.assertLogs('nucleo.auditoria', 'INFO'):
+            r = self.client.post(EQUIPOS, datos)
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(list(MaquinaFueraDeNagios.objects.values_list('maquina', flat=True)), [int(primera)])
+
+    def test_los_puertos_de_una_maquina_con_muchos(self):
+        r = self.client.get(puertos_url(self.muchos))
+        self.assertEqual(len(r.context['pagina']), POR_PAGINA_PUERTOS)
+        self.assertContains(r, '1 de 2')
+        for pagina, quitado in ((1, 'tcp/30000'), (2, 'tcp/30249')):
+            r = self.client.get(puertos_url(self.muchos), {'pagina_puerto': pagina})
+            datos = lo_que_manda(r, guardar_puertos_url(self.muchos))
+            self.assertLess(cuantos_campos(datos), self.tope)
+            datos['puerto_va'].remove(quitado)
+            with self.assertLogs('nucleo.auditoria', 'INFO'):
+                self.assertEqual(self.client.post(guardar_puertos_url(self.muchos), datos).status_code, 302)
+        self.assertEqual(sorted(PuertoFueraDeNagios.objects.values_list('puerto', flat=True)), [30000, 30249])
+
+    def test_la_de_webs(self):
+        r = self.client.get(VENTANA, {'pestana': 'webs'})
+        datos = lo_que_manda(r, WEBS)
+        self.assertLess(cuantos_campos(datos), self.tope)
+        datos['url_va'].pop(0)
+        with self.assertLogs('nucleo.auditoria', 'INFO'):
+            self.assertEqual(self.client.post(WEBS, datos).status_code, 302)
+        self.assertEqual(UrlFueraDeNagios.objects.count(), 1)
+
+    def test_el_tope(self):
+        """Lo más que puede mandar cada formulario, con las páginas llenas, frente al tope de Django."""
+        from .nagios.ventana import POR_PAGINA
+        equipos = 2 * POR_PAGINA + 2                # en_pagina y va por máquina, el token y volver
+        puertos = 2 * POR_PAGINA_PUERTOS + 2        # puerto_en_pagina y puerto_va por puerto
+        webs = 4 * POR_PAGINA + 2                   # dos por URL y dos por certificado
+        self.assertLess(max(equipos, puertos, webs), self.tope // 2)
+
+
+@override_settings(SECURE_SSL_REDIRECT=False)
 class SinPermiso(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -661,7 +904,9 @@ class SinPermiso(TestCase):
             usuario.groups.add(Group.objects.get(name=grupo))
             self.client.force_login(usuario)
             for url, pide in ((VENTANA, self.client.get), (EQUIPOS, self.client.post), (TODAS, self.client.post),
-                              (COMPROBACIONES, self.client.post), (WEBS, self.client.post)):
+                              (COMPROBACIONES, self.client.post), (WEBS, self.client.post),
+                              (puertos_url(self.maquina), self.client.get),
+                              (guardar_puertos_url(self.maquina), self.client.post)):
                 with self.subTest(grupo=grupo, url=url), self.assertLogs('django.request', 'WARNING'):
                     self.assertEqual(pide(url, {'en_pagina': self.maquina.pk, 'que': 'desmarcar',
                                                 'confirmado': 'si'}).status_code, 403)
@@ -675,16 +920,20 @@ class SinPermiso(TestCase):
     def test_por_post_y_con_el_token(self):
         admin = get_user_model().objects.create_superuser('admin', '', None)
         self.client.force_login(admin)
-        for url in (EQUIPOS, TODAS, COMPROBACIONES, WEBS):
+        for url in (EQUIPOS, TODAS, COMPROBACIONES, WEBS, guardar_puertos_url(self.maquina)):
             with self.subTest(url=url), self.assertLogs('django.request', 'WARNING'):
                 self.assertEqual(self.client.get(url).status_code, 405)
+        with self.assertLogs('django.request', 'WARNING'):
+            self.assertEqual(self.client.post(puertos_url(self.maquina)).status_code, 405)
         cliente = Client(enforce_csrf_checks=True)
         cliente.force_login(admin)
-        for url in (EQUIPOS, TODAS, COMPROBACIONES, WEBS):
+        for url in (EQUIPOS, TODAS, COMPROBACIONES, WEBS, guardar_puertos_url(self.maquina)):
             with self.subTest(url=url), self.assertLogs('django.security.csrf', 'WARNING'):
                 self.assertEqual(cliente.post(url, {'en_pagina': self.maquina.pk, 'que': 'desmarcar',
-                                                    'confirmado': 'si'}).status_code, 403)
+                                                    'confirmado': 'si', 'puerto_en_pagina': 'tcp/22'}).status_code,
+                                 403)
         self.assertFalse(MaquinaFueraDeNagios.objects.exists())
+        self.assertFalse(PuertoFueraDeNagios.objects.exists())
         # la ventana, con el token en cada formulario
         r = self.client.get(VENTANA)
         self.assertGreaterEqual(r.content.decode().count('name="csrfmiddlewaretoken"'), 3)

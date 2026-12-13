@@ -213,6 +213,9 @@ urlpatterns = [
     # «Elegir qué va a Nagios»: la ventana (GET) y lo que guarda (POST)
     path('ajustes/nagios/elegir/', ventana_nagios.elegir, name='nagios_elegir'),
     path('ajustes/nagios/elegir/equipos/', ventana_nagios.guardar_equipos, name='nagios_elegir_equipos'),
+    path('ajustes/nagios/elegir/maquina/<int:pk>/', ventana_nagios.puertos, name='nagios_elegir_puertos'),
+    path('ajustes/nagios/elegir/maquina/<int:pk>/guardar/', ventana_nagios.guardar_puertos,
+         name='nagios_elegir_guardar_puertos'),
     path('ajustes/nagios/elegir/todas/', ventana_nagios.todas, name='nagios_elegir_todas'),
     path('ajustes/nagios/elegir/comprobaciones/', ventana_nagios.guardar_comprobaciones,
          name='nagios_elegir_comprobaciones'),
