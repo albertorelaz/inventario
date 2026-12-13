@@ -188,6 +188,9 @@ Antes, por este orden:
 2. Sin internet, **sus imágenes**, cargadas con `docker load` (la misma guía).
 3. **Las líneas `INVENTARIO_*` de su `imagenes.sha256`** en `/srv/inventario/.env`, en lugar de las que había.
    Guarda también el fichero en `/srv/inventario/imagenes.sha256`.
+   Con la clave de la firma en el servidor (`/srv/inventario/firma-imagenes.pub`), también su firma, en
+   `/srv/inventario/imagenes.sha256.sig` (los dos del mismo artefacto): sin ella, o si no es buena, `actualizar.sh`
+   no arranca nada ([La firma de las huellas](huella-de-las-imagenes.md#la-firma-de-las-huellas)).
 
 `actualizar.sh` hace una copia de la base antes de tocar nada, descarga las imágenes nuevas (si no están ya),
 comprueba su huella (si no es la del `.env`, para sin arrancar nada y todo sigue como estaba), pasa la base a la
@@ -234,6 +237,10 @@ de antes (como en el paso 1), las líneas `INVENTARIO_*` de su `imagenes.sha256`
 `actualizar.sh` antes de tocar nada (`/root/backups/inventario_antes_actualizar_<fecha>.dump.gpg`), cargada como dice
 [Restaurar una copia](copias.md#restaurar-una-copia): su `migrate`, ya con el código de antes, no cambia nada. Se
 pierde lo que se haya hecho después de actualizar.
+
+Con la clave de la firma en el servidor, vuelve a poner también el `imagenes.sha256` y el `imagenes.sha256.sig` de la
+versión de antes (por eso se guardan con cada versión). Para volver a una versión publicada sin firma, quita antes la
+clave ([La firma de las huellas](huella-de-las-imagenes.md#lo-que-protege-y-lo-que-no)).
 
 Si la actualización cambió la versión de PostgreSQL, es más sencillo: la base de antes sigue como estaba en su
 volumen. Con los ficheros de `docker/servidor` y las líneas `INVENTARIO_*` de antes, `actualizar.sh` (el de antes)
