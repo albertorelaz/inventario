@@ -65,6 +65,7 @@ class AjustesFormulario(FormularioBase):
         ('Escáner', ['minutos_escaner', 'horas_apagada', 'macs_por_puerto', 'dias_avistamientos', 'minutos_snmp']),
         ('Escaneo de puertos', ['frecuencia_puertos', 'puertos_escaner']),
         ('Software instalado', ['dias_software_sin_ver', 'software_que_no_se_apunta']),
+        ('Seguridad', ['doble_factor']),
     ]
     # no son obligatorios: vacíos, su valor por defecto
     CON_DEFECTO = ('moneda', 'dias_aviso', 'dias_ip_reciente', 'dias_candidata', 'minutos_escaner', 'horas_apagada',
@@ -82,7 +83,7 @@ class AjustesFormulario(FormularioBase):
         fields = ['nombre', 'subtitulo', 'pie', 'primeros_pasos', 'moneda', 'separador_decimal', 'enlace_codigo',
                   'url_codigo', 'dias_aviso', 'usa_vrf', 'dias_ip_reciente', 'dias_candidata', 'minutos_escaner',
                   'horas_apagada', 'macs_por_puerto', 'dias_avistamientos', 'minutos_snmp', 'frecuencia_puertos',
-                  'puertos_escaner', 'dias_software_sin_ver', 'software_que_no_se_apunta']
+                  'puertos_escaner', 'dias_software_sin_ver', 'software_que_no_se_apunta', 'doble_factor']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -90,7 +91,7 @@ class AjustesFormulario(FormularioBase):
             campo = self.fields[nombre]
             campo.required = False
             campo.help_text = f'{campo.help_text} Vacío: {Ajustes._meta.get_field(nombre).default}.'
-        for nombre in self.SIN_AYUDA_DE_DEFECTO:
+        for nombre in self.SIN_AYUDA_DE_DEFECTO + ('doble_factor',):
             self.fields[nombre].required = False
         self.fields['moneda'].widget.attrs.update({'maxlength': 3, 'size': 3, 'autocapitalize': 'characters',
                                                    'style': 'text-transform: uppercase'})
@@ -129,6 +130,15 @@ class AjustesFormulario(FormularioBase):
             return '\n'.join(lineas_que_no_se_apuntan(self.cleaned_data.get('software_que_no_se_apunta', '')))
         except ValueError as e:
             raise forms.ValidationError(str(e)) from None
+
+    def clean_doble_factor(self):
+        # obligatorio sin la clave de cifrado del servidor: nadie podría activarlo, y nadie podría entrar
+        from accesos.doble_factor import problema
+        # si no llega (un formulario o una configuración de antes de este ajuste), se queda como estaba
+        valor = self.cleaned_data.get('doble_factor') or self.instance.doble_factor or 'nadie'
+        if valor != 'nadie' and problema():
+            raise forms.ValidationError(f'No se puede hacer obligatorio: {problema()}')
+        return valor
 
     def clean(self):
         datos = super().clean()
