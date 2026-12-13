@@ -896,7 +896,8 @@ class Actualizar(SimpleTestCase):
         self.assertEqual(sorted(con_perfil), ['descubrimiento', 'lecturas', 'redireccion'])
         self.assertEqual(llamadas, [
             'clave_copias.sh', 'docker compose ps --status running db', copia[0], 'chgrp 101 certs certs/inventario.key',
-            'chown 10001 copias', *self.IMAGENES, self.internos(), 'cambia_postgres.sh',
+            'chown 10001 copias', *self.IMAGENES, 'comprueba_imagen.sh --imagen web', self.internos(),
+            'cambia_postgres.sh',
             'docker compose stop tareas lecturas',
             'docker compose up -d --wait db',
             'docker compose run --rm --no-deps web python manage.py migrate --noinput',
@@ -1012,7 +1013,8 @@ class Actualizar(SimpleTestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         llamadas = self.llamadas()
         self.assertEqual(llamadas[-1], 'cambia_postgres.sh')
-        self.assertEqual(llamadas[-3:-1], ['comprueba_imagen.sh --para-arrancar', self.internos()])
+        self.assertEqual(llamadas[-4:-1], ['comprueba_imagen.sh --para-arrancar', 'comprueba_imagen.sh --imagen web',
+                                           self.internos()])
 
     def test_sin_env_no_hace_nada(self):
         r = self.lanza()
@@ -1041,9 +1043,12 @@ class Actualizar(SimpleTestCase):
         self.escribe_env(f'{self.ENV}INVENTARIO_CLAVE_CIFRADO={"0" * 64}\n')
 
     def internos(self):
-        """La llamada que hace los certificados entre el proxy y la aplicación (paso 4b)."""
-        return ('docker compose run --rm --no-deps --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER '
-                f'-v {self.aqui}/certs-internos:/genera web python manage.py certificados_internos /genera')
+        """La llamada que hace los certificados entre el proxy y la aplicación (paso 4b), con la imagen de web que
+        arranca docker compose (comprueba_imagen.sh --imagen web)."""
+        return ('docker run --rm --network none --read-only --user 0 --cap-drop ALL --cap-add CHOWN --cap-add '
+                'DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges '
+                f'-e INVENTARIO_SECRET_KEY=solo-para-los-certificados -v {self.aqui}/certs-internos:/genera {self.APP} '
+                'python manage.py certificados_internos /genera')
 
     # nginx vuelve a leer sus certificados (y nada más), sin cortar ninguna conexión
     RECARGA_PROXY = 'docker compose kill -s HUP proxy'
@@ -1088,6 +1093,19 @@ class Actualizar(SimpleTestCase):
                 self.assertNotIn('docker compose restart proxy', llamadas)
                 self.assertNotIn('no se ha podido recargar el proxy', r.stdout)
 
+    def test_los_certificados_internos_no_crean_el_volumen_de_la_base(self):
+        """El paso 4b va con docker run, sin red: docker compose run crearía el volumen de la base (y la red), y en la
+        primera instalación cambia_postgres.sh lo tomaría por los datos de una base sin su contenedor y no seguiría.
+        Entre la comprobación de las imágenes y cambia_postgres.sh, nada de docker compose."""
+        self.con_clave()
+        r = self.lanza()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        llamadas = self.llamadas()
+        entre = llamadas[llamadas.index('comprueba_imagen.sh --para-arrancar') + 1:llamadas.index('cambia_postgres.sh')]
+        self.assertEqual(entre, ['comprueba_imagen.sh --imagen web', self.internos()])
+        self.assertFalse([c for c in entre if c.startswith('docker compose')])
+        self.assertIn(' --network none ', self.internos())
+
     def test_tras_cortarse_a_medias_el_proxy_lee_los_suyos(self):
         """Una vez hace otros certificados del proxy y se corta antes de arrancar (aquí, al migrar); la siguiente ya
         no los hace («se deja»), pero el proxy, que up no recrea si no ha cambiado, se recarga igual: si no, se
@@ -1124,7 +1142,8 @@ class Actualizar(SimpleTestCase):
         hasta = llamadas.index('docker compose up -d --wait db')
         self.assertEqual(llamadas[desde:hasta], ['comprueba_imagen.sh --ya-esta db', 'comprueba_imagen.sh --ya-esta web',
                                                  'comprueba_imagen.sh --ya-esta proxy',
-                                                 'comprueba_imagen.sh --para-arrancar', self.internos(),
+                                                 'comprueba_imagen.sh --para-arrancar',
+                                                 'comprueba_imagen.sh --imagen web', self.internos(),
                                                  'cambia_postgres.sh', 'docker compose stop tareas lecturas'])
         self.assertEqual(r.stdout.count('ya está la imagen de su huella'), 3)
 

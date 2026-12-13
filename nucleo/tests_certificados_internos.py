@@ -449,8 +449,12 @@ class QuienArrancaLaPila(SimpleTestCase):
                                       'case "$(basename "$0") $*" in', 1)
             (carpeta / 'bin' / nombre).write_text(texto)
             (carpeta / 'bin' / nombre).chmod(0o755)
-        internos = ('docker compose run --rm --no-deps --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add '
-                    f'FOWNER -v {local}/certs-internos:/genera web python manage.py certificados_internos /genera')
+        # con docker run, como actualizar.sh: docker compose run crearía el volumen de la base antes de que
+        # cambia_postgres.sh lo mire (y en la primera instalación no seguiría)
+        internos = ('docker run --rm --network none --read-only --user 0 --cap-drop ALL --cap-add CHOWN --cap-add '
+                    'DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges -e '
+                    f'INVENTARIO_SECRET_KEY=solo-para-los-certificados -v {local}/certs-internos:/genera inventario:local '
+                    'python manage.py certificados_internos /genera')
         # el proxy vuelve a leer los suyos después de arrancar siempre, aunque esta vez no hayan cambiado: up no lo
         # recrea si no cambia, y una vez anterior pudo cortarse entre que se hicieron y se arrancó
         for proxy in ('nuevo', 'se deja'):
@@ -467,6 +471,7 @@ class QuienArrancaLaPila(SimpleTestCase):
                 self.assertEqual(llamadas[construye + 1], internos)
                 migra = 'docker compose run --rm --no-deps web python manage.py migrate --noinput'
                 self.assertLess(llamadas.index(internos), llamadas.index(migra))
+                self.assertFalse([c for c in llamadas[:llamadas.index(internos)] if c.startswith('docker compose')])
                 arranque = llamadas.index('docker compose up -d --remove-orphans --wait')
                 self.assertEqual(llamadas[arranque + 1], 'docker compose kill -s HUP proxy')
                 self.assertEqual(llamadas.count('docker compose kill -s HUP proxy'), 1)

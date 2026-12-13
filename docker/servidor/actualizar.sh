@@ -181,12 +181,18 @@ echo "== 4b. Certificados entre el proxy y la aplicación (certs-internos/)"
 # esta instalación: los hace la primera vez, y después solo lo que falta o caduca en menos de 60 días, manage.py
 # certificados_internos con la imagen de la aplicación ya comprobada (en el servidor no hace falta nada más). Como root
 # dentro del contenedor y con los permisos justos para dejar cada clave a nombre de quien la usa: la de web, del
-# usuario 10001; la del proxy, del grupo 101; la de la autoridad, solo de root, y no la monta ningún contenedor. Aún no
-# recrea nada ni toca la base: si falla, para aquí, y la próxima vez rehace lo que haya quedado a medias
+# usuario 10001; la del proxy, del grupo 101; la de la autoridad, solo de root, y no la monta ningún contenedor. Sin
+# red ni más carpetas que esa, y con docker run, no docker compose run: este crearía ya el volumen de la base, y en la
+# primera instalación cambia_postgres.sh (paso 5) lo tomaría por los datos de una base sin su contenedor. La clave de
+# Django, una cualquiera: la orden no firma nada (como collectstatic en el Dockerfile). Aún no recrea nada ni toca la
+# base: si falla, para aquí, y la próxima vez rehace lo que haya quedado a medias
 mkdir -p certs-internos
 chmod 700 certs-internos
-if ! INTERNOS=$(docker compose run --rm --no-deps --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
-                  -v "$PWD/certs-internos:/genera" web python manage.py certificados_internos /genera); then
+IMAGEN_WEB=$(bash comprueba_imagen.sh --imagen web)
+if ! INTERNOS=$(docker run --rm --network none --read-only --user 0 --cap-drop ALL --cap-add CHOWN \
+                  --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges \
+                  -e INVENTARIO_SECRET_KEY=solo-para-los-certificados -v "$PWD/certs-internos:/genera" \
+                  "$IMAGEN_WEB" python manage.py certificados_internos /genera); then
   echo "No se han podido hacer los certificados de certs-internos/ (¿la imagen de la aplicación del .env es de esta"
   echo "versión?). No se ha recreado ningún contenedor ni se ha tocado la base: arregla lo que dice arriba y vuelve a"
   echo "lanzar actualizar.sh, que rehace lo que haya quedado a medias."
