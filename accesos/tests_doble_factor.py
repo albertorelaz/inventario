@@ -268,6 +268,7 @@ class Entrada(TestCase):
         with self.assertLogs('nucleo.acceso', 'WARNING'):
             r = self.codigo(malo)
         self.assertRedirects(r, reverse('login'), fetch_redirect_response=False)
+        self.assertContains(self.client.get(r.url), 'Demasiados intentos fallidos: espera 15 minutos')
         self.assertTrue(bloqueo.bloqueado('pepa', '127.0.0.1'))
         self.assertNotIn(PENDIENTE, self.client.session)
         with self.assertLogs('nucleo.acceso', 'WARNING'):
@@ -282,7 +283,8 @@ class Entrada(TestCase):
         r = self.codigo(ahora(self.secreto))
         self.assertRedirects(r, reverse('login'), fetch_redirect_response=False)
         self.assertFalse(self.dentro())
-        self.assertIn('Han pasado más de 5 minutos', [str(m) for m in get_messages(r.wsgi_request)][0])
+        # lo dice la página de entrar
+        self.assertContains(self.client.get(r.url), 'Han pasado más de 5 minutos: vuelve a entrar.')
         # sin nada pendiente, la página del código manda a entrar
         self.assertRedirects(self.client.get(reverse('segundo_factor')), reverse('login'),
                              fetch_redirect_response=False)
@@ -317,6 +319,14 @@ class Entrada(TestCase):
             self.assertContains(self.codigo(codigo), 'Ese código no vale')
         self.codigo(ahora(self.secreto, mas=1))
         self.assertTrue(self.dentro())
+
+    def test_con_otra_cuenta_dentro_sale(self):
+        juan = get_user_model().objects.create_user('juan', '', CLAVE)
+        self.client.force_login(juan)
+        self.entra()
+        self.assertFalse(self.dentro())
+        self.codigo(ahora(self.secreto))
+        self.assertEqual(self.client.session['_auth_user_id'], str(self.pepa.pk))
 
     def test_a_otra_web_no(self):
         """El «next» lo comprueba la página de entrar; aquí, otra vez."""
@@ -360,9 +370,10 @@ class Obligatorio(TestCase):
         secreto = cifrado.descifra(DobleFactor.objects.get(usuario=usuario).secreto)
         self.client.post(reverse('doble_factor_activar'), {'codigo': ahora(secreto)})
         self.assertEqual(self.client.get(reverse('inicio')).status_code, 200)
-        # y quitarlo no se puede
+        # quitarlo (para cambiar de móvil) vuelve a dejarlo solo con la página de activarlo
         self.client.post(reverse('doble_factor_quitar'), {'codigo': ahora(secreto, mas=1)})
-        self.assertTrue(doble_factor.activo(usuario))
+        self.assertFalse(doble_factor.activo(usuario))
+        self.assertRedirects(self.client.get(reverse('inicio')), reverse('doble_factor'), fetch_redirect_response=False)
         self.client.post(reverse('logout'))
 
     def test_nadie(self):
@@ -456,6 +467,24 @@ class Quitarlo(TestCase):
             cursor.execute('DELETE FROM auth_user_groups WHERE user_id = %s', [self.pepa.pk])
             cursor.execute('DELETE FROM auth_user WHERE id = %s', [self.pepa.pk])
         self.assertFalse(DobleFactor.objects.exists())
+
+
+class Qr(SimpleTestCase):
+    def test_el_dibujo_es_el_codigo_qr(self):
+        """El trazo de la página pinta justo los módulos negros del código QR de segno (con su borde)."""
+        import segno
+
+        from .vistas import qr
+        uri = totp.uri(totp.nuevo_secreto(), 'ana.gil')
+        lado, trazo = qr(uri)
+        pintados = set()
+        for x, y, largo in re.findall(r'M(\d+) (\d+)h(\d+)v1h-\3z', trazo):
+            pintados |= {(int(x) + i, int(y)) for i in range(int(largo))}
+        esperados = {(x, y) for y, fila in enumerate(segno.make(uri, error='m').matrix_iter(scale=1, border=4))
+                     for x, oscuro in enumerate(fila) if oscuro}
+        self.assertEqual(pintados, esperados)
+        self.assertEqual(lado, max(x for x, _ in esperados) + 1 + 4)
+        self.assertRegex(trazo, r'^[Mhvz0-9 -]+$')
 
 
 class Proxy(SimpleTestCase):

@@ -58,12 +58,14 @@ MACs y dominios de mentira.
 ## Administrar
 
 - [Ajustes](ajustes.md). Nombre, logo, pie, moneda y separador decimal, enlace al código, catálogos, días de aviso,
-  VRF, escáner y escaneo de puertos.
+  VRF, escáner, escaneo de puertos y el doble factor obligatorio.
 - [Exportar a Nagios](nagios.md). La configuración de Nagios con lo que hay en el inventario (Ajustes → Nagios):
   qué se vigila de cada cosa, los grupos, los padres, las claves de SNMP y cómo instalarla.
 - [Campos personalizados](campos-personalizados.md). Datos propios en cualquier tabla, sin programar.
 - [Permisos y cuentas](permisos-y-cuentas.md). La primera cuenta, los grupos «Solo lectura» y «Uso diario» y el
   superusuario.
+- [Doble factor](doble-factor.md). El código del móvil además de la contraseña: activarlo con el código QR, los
+  códigos de recuperación, hacerlo obligatorio (Ajustes → Seguridad) y quitárselo a quien pierde el móvil.
 - [Entrar con el dominio](ldap.md). Las cuentas del dominio (Directorio Activo u otro LDAP), en Ajustes → Dominio:
   «Probar conexión», «Solo lectura» al entrar y el permiso de edición que das tú.
 - [Copias de seguridad](copias.md). La copia diaria, dónde queda y cómo se restaura.

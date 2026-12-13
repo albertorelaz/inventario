@@ -21,19 +21,18 @@
         </div>
       </form>
       <h3 class="card-title">Quitar el doble factor</h3>
-      {% if obligatorio %}
-        <p class="text-secondary mb-0">Es obligatorio para tu cuenta (Ajustes → Seguridad): no se puede quitar. Si cambias de móvil, avisa a la administración.</p>
-      {% else %}
-        <form method="post" action="{% url 'doble_factor_quitar' %}" novalidate>
-          {% csrf_token %}
-          <p class="text-secondary">Después entrarás solo con la contraseña. Escribe un código del móvil (o uno de recuperación).</p>
-          <div class="input-group">
-            <input type="text" name="codigo" class="form-control" autocomplete="one-time-code" maxlength="20"
-                   spellcheck="false" autocapitalize="off" aria-label="Código" required>
-            <button type="submit" class="btn btn-outline-danger"><i class="ti ti-shield-off" aria-hidden="true"></i> Quitar</button>
-          </div>
-        </form>
-      {% endif %}
+      <form method="post" action="{% url 'doble_factor_quitar' %}" novalidate>
+        {% csrf_token %}
+        <p class="text-secondary">
+          {% if obligatorio %}Es obligatorio para tu cuenta (Ajustes → Seguridad): si lo quitas, tendrás que activarlo otra vez antes de seguir. Así se cambia de móvil.{% else %}Después entrarás solo con la contraseña.{% endif %}
+          Escribe un código del móvil (o uno de recuperación).
+        </p>
+        <div class="input-group">
+          <input type="text" name="codigo" class="form-control" autocomplete="one-time-code" maxlength="20"
+                 spellcheck="false" autocapitalize="off" aria-label="Código" required>
+          <button type="submit" class="btn btn-outline-danger"><i class="ti ti-shield-off" aria-hidden="true"></i> Quitar</button>
+        </div>
+      </form>
     {% elif sin_clave %}
       <div class="alert alert-warning mb-0" role="alert">{{ sin_clave }}</div>
     {% else %}

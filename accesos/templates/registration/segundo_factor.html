@@ -1,4 +1,4 @@
-{% load static %}<!doctype html>
+{% load static inventario %}<!doctype html>
 <html lang="es">
 <head>
   <meta charset="utf-8">
@@ -22,6 +22,7 @@
           Escribe el código de 6 cifras que sale ahora en la aplicación de autenticación de tu móvil. Si no tienes el
           móvil, uno de tus códigos de recuperación. Tienes {{ minutos }} minutos.
         </p>
+        {% for m in messages %}<div class="alert alert-{{ m.tags|alerta }}" role="alert">{{ m }}</div>{% endfor %}
         {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
         <form method="post" action="{% url 'segundo_factor' %}" novalidate>
           {% csrf_token %}

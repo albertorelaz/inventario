@@ -16,7 +16,7 @@ import time
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import load_backend, login
+from django.contrib.auth import load_backend, login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.signals import user_login_failed
 from django.shortcuts import redirect, render
@@ -39,7 +39,10 @@ MINUTOS_PARA_EL_CODIGO = 5
 
 def espera_el_codigo(request, usuario, siguiente):
     """La contraseña es buena y la cuenta tiene el doble factor: aún no entra. Guarda en la sesión (con una clave
-    nueva) lo justo para entrar después del código y manda a la página del código."""
+    nueva) lo justo para entrar después del código y manda a la página del código. Si había otra cuenta dentro en
+    este navegador, sale (como haría login() con otra cuenta)."""
+    if request.user.is_authenticated:
+        logout(request)
     request.session.cycle_key()
     request.session[PENDIENTE] = {'usuario': usuario.pk, 'backend': usuario.backend, 'hora': time.time(),
                                   'siguiente': siguiente}
@@ -191,11 +194,8 @@ def otros_codigos(request):
 @require_POST
 @login_required
 def quitar(request):
+    # también si es obligatorio: así se cambia de móvil (ObligaDobleFactor no deja seguir sin activarlo otra vez)
     usuario = request.user
-    if doble_factor.obligatorio_para(usuario):
-        messages.error(request, 'El doble factor es obligatorio para tu cuenta (Ajustes → Seguridad): no se puede '
-                                'quitar. Si has perdido el móvil, entra con un código de recuperación y pide otros.')
-        return redirect('doble_factor')
     tipo, _ = doble_factor.comprueba(usuario, request.POST.get('codigo', ''))
     if tipo is None:
         registro.warning('Código del doble factor incorrecto al quitarlo: usuario=%r ip=%s', usuario.get_username(),
@@ -203,7 +203,11 @@ def quitar(request):
         messages.error(request, 'Ese código no vale: el doble factor sigue activado.')
         return redirect('doble_factor')
     doble_factor.quita(usuario)
-    messages.success(request, 'Doble factor quitado: ya entras solo con la contraseña.')
+    if doble_factor.obligatorio_para(usuario):
+        messages.success(request, 'Doble factor quitado. Es obligatorio para tu cuenta: actívalo otra vez, con el móvil '
+                                  'nuevo, para seguir.')
+    else:
+        messages.success(request, 'Doble factor quitado: ya entras solo con la contraseña.')
     return redirect('doble_factor')
 
 
