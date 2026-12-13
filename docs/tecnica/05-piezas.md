@@ -845,12 +845,13 @@ flowchart TB
 - **El doble factor**: cada uno puede activarlo en su menú (un código QR para la aplicación de autenticación del móvil:
   TOTP, 6 cifras cada 30 segundos) y la administración puede hacerlo obligatorio para los superusuarios o para todos
   (Ajustes → Seguridad). Tras la contraseña buena aún no se entra: la sesión guarda solo quién es, 5 minutos, y la
-  página del código lo pide. Un código malo cuenta como un intento fallido (mismo bloqueo y mismo registro), y cada
-  código vale una sola vez. Sin el móvil, uno de los 10 códigos de recuperación, que se guardan como huella (SHA-256
-  con sal). La clave de cada móvil va cifrada con la clave del servidor, como las de SNMP. Vale igual para las
-  cuentas del dominio. `/admin/login/` manda a la página de entrar del inventario: el admin de Django no deja entrar
-  solo con la contraseña. A quien pierde el móvil se lo quita un superusuario (en el admin o con `manage.py
-  quita_doble_factor`).
+  página del código lo pide. Un código malo cuenta como un intento fallido (mismo bloqueo y mismo registro), también
+  el que se escribe dentro para hacer otros códigos o quitarlo, y cada código vale una sola vez. El alta a medias es
+  solo de la sesión que la empezó: otra sesión de la cuenta recibe otro código QR. Sin el móvil, uno de los 10
+  códigos de recuperación, que se guardan como huella (SHA-256 con sal). La clave de cada móvil va cifrada con la
+  clave del servidor, como las de SNMP. Vale igual para las cuentas del dominio. `/admin/login/` manda a la página de
+  entrar del inventario: el admin de Django no deja entrar solo con la contraseña. A quien pierde el móvil se lo
+  quita un superusuario (en el admin o con `manage.py quita_doble_factor`).
 
 **Dónde está.** En `accesos/`: `backend.py` (la entrada con el bloqueo), `bloqueo.py`, `sesion.py`, `senales.py` (lo que
 se apunta), `models.py` (el registro de accesos y el doble factor), `totp.py`, `doble_factor.py` y `vistas.py` (el doble
