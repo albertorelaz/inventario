@@ -775,6 +775,8 @@ datos** busca incoherencias.
 **Dónde está.** En `nucleo/`: `models.py` (Ajustes y CampoPersonalizado), `ajustes.py`, `registros.py` (el registro de
 limpiezas y comprobaciones), `comprobaciones.py`, `menu.py` y `primeros_pasos.py`; las órdenes, en
 `nucleo/management/commands/` (`limpieza_diaria`, `comprueba_datos`, `prepara_grupos`, `datos_de_ejemplo`, `prueba_ldap`).
+La orden `certificados_internos` (`nucleo/certificados_internos.py`) hace y renueva los certificados entre el proxy y
+la aplicación; la lanza `actualizar.sh` ([Despliegue](03-despliegue.md#la-carpeta-de-la-instalación)).
 
 ## 11. Cuentas y entrada
 

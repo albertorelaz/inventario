@@ -84,6 +84,7 @@ Lo importante de este camino:
 ├── inventario-copia.service/.timer  la copia diaria (systemd)
 ├── daemon.json                      redes internas de Docker (si hace falta)
 ├── certs/                           (750, grupo del proxy) el certificado HTTPS y su clave (640)
+├── certs-internos/                  (700) los certificados entre el proxy y la web y su autoridad (los hace actualizar.sh)
 ├── clave-copias/                    la clave PÚBLICA de las copias (con ella solo se cifra)
 ├── copias/                          (700, usuario de la aplicación) la copia de antes de «Sobrescribir»
 └── bastionado/                      los scripts y plantillas del bastionado
@@ -98,6 +99,7 @@ flowchart LR
     subgraph carpeta["/srv/inventario"]
         env[".env"]
         certs["certs/"]
+        internos["certs-internos/"]
         clave["clave-copias/<br/>clave pública"]
         copias["copias/"]
     end
@@ -114,6 +116,8 @@ flowchart LR
     env -->|"variables, sin las claves"| descubrimiento
     env -->|"la clave de la base"| db
     certs -->|"solo lectura"| proxy
+    internos -->|"proxy/, solo lectura"| proxy
+    internos -->|"web/, solo lectura"| web
     clave -->|"solo lectura"| web
     clave -->|"solo lectura"| tareas
     web -->|"escribe"| copias
@@ -122,7 +126,7 @@ flowchart LR
 
     classDef fich fill:#FFF4E5,stroke:#C77700,color:#3D2400
     classDef cont fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
-    class env,certs,clave,copias,volumen fich
+    class env,certs,internos,clave,copias,volumen fich
     class proxy,web,tareas,lecturas,descubrimiento,db cont
 ```
 
@@ -204,7 +208,7 @@ flowchart LR
         p80["80 · manda al 443"]
         p8443["8443 y 8444<br/>(opcional)<br/>mandan al 443"]
         p5433["5433 · la base<br/>solo 127.0.0.1"]
-        p8000["8000 · la web<br/>sin publicar"]
+        p8000["8000 · la web<br/>sin publicar, solo TLS<br/>con el certificado del proxy"]
     end
     fuera --> p443
     fuera --> p80
@@ -233,6 +237,7 @@ pueden cambiar en el `.env` (una segunda instalación en el mismo servidor usa o
 | Clave de la base (`INVENTARIO_BD_CLAVE`) | `.env` | La base y la aplicación | Se cambia en la base y en el `.env` |
 | Clave de cifrado (`INVENTARIO_CLAVE_CIFRADO`) | `.env`; la crea `actualizar.sh` si falta | `web`, `tareas`, `lecturas` | Las credenciales SNMP y la del dominio guardadas no se pueden leer: hay que volver a escribirlas. **Guarda una copia del `.env` fuera del servidor**: la copia de la base no la lleva |
 | Clave del certificado HTTPS | `certs/inventario.key` (640, grupo del proxy) | `proxy` | Se pide otro certificado |
+| Claves de los certificados internos | `certs-internos/`: la de la autoridad, solo root y en ningún contenedor; la de web, solo su usuario (10001); la del proxy, su grupo | `actualizar.sh` (la autoridad), `web`, `proxy` | `actualizar.sh` hace otras solo |
 | Clave pública de las copias | `clave-copias/` y el llavero de root | `copia_bd.sh`, `web`, `tareas` | Se saca otra vez de la privada |
 | **Clave privada de las copias** | El llavero de root, con contraseña, **y una copia fuera del servidor** | Solo para restaurar | Sin ella y su contraseña, ninguna copia se puede abrir |
 
@@ -260,6 +265,7 @@ sequenceDiagram
     alt otra imagen
         S-->>A: no sigue, todo como estaba
     end
+    S->>D: certificados entre el proxy y la web (los que faltan o caducan pronto)
     S->>B: si cambia la versión de PostgreSQL, pasa los datos y comprueba cada tabla
     S->>D: para tareas y lecturas
     S->>B: migraciones y grupos de permisos

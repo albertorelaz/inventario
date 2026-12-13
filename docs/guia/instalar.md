@@ -57,6 +57,14 @@ Todos los contenedores tienen que salir en marcha («Up»); `db` y `web`, ademá
 `sudo bash -c`: `actualizar.sh` deja `/srv/inventario` solo para root, y sin root no se puede entrar en ella. Con
 `-f /srv/inventario/compose.yaml` no vale: así Docker Compose no lee el `compose.override.yaml` del bastionado.)
 
+**Los certificados internos.** `actualizar.sh` también hace, en `/srv/inventario/certs-internos/`, los certificados con
+los que se hablan el proxy y la web dentro del servidor: lo que va de uno a otro va cifrado y la web solo atiende al
+proxy. No hay que hacer nada a mano. La primera vez crea una autoridad propia de esta instalación (su clave solo la lee
+root y no la ve ningún contenedor) y con ella los dos certificados; después, cada `actualizar.sh` renueva los que
+caducan en menos de 60 días (duran dos años; la autoridad, diez) y dice hasta cuándo valen. No es el certificado HTTPS
+de `certs/`, que sigue siendo cosa tuya. Si la web no sale «healthy» y su registro dice «Faltan los certificados
+internos», vuelve a lanzar `actualizar.sh`.
+
 **La huella.** `sudo bash /srv/inventario/comprueba_imagen.sh` dice, de cada imagen en marcha, si es la de su huella:
 tiene que decir «BIEN» en todas (la aplicación, el proxy y la base). Si dice otra cosa, para y mira
 [La huella de las imágenes](huella-de-las-imagenes.md) antes de cargar ningún dato.
@@ -234,6 +242,9 @@ de antes (como en el paso 1), las líneas `INVENTARIO_*` de su `imagenes.sha256`
 `actualizar.sh` antes de tocar nada (`/root/backups/inventario_antes_actualizar_<fecha>.dump.gpg`), cargada como dice
 [Restaurar una copia](copias.md#restaurar-una-copia): su `migrate`, ya con el código de antes, no cambia nada. Se
 pierde lo que se haya hecho después de actualizar.
+
+Si la versión de antes no cifraba del proxy a la aplicación, deja `certs-internos/` donde está: la de antes no la usa,
+y al volver a actualizar se aprovechan sus certificados.
 
 Si la actualización cambió la versión de PostgreSQL, es más sencillo: la base de antes sigue como estaba en su
 volumen. Con los ficheros de `docker/servidor` y las líneas `INVENTARIO_*` de antes, `actualizar.sh` (el de antes)
