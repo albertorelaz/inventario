@@ -92,11 +92,13 @@ class ExportarANagios(PruebaWeb):
     def test_la_descarga(self):
         r, registro = self.descarga()
         self.assertEqual(r['Content-Type'], 'application/zip')
-        self.assertEqual(r['Content-Disposition'], f'attachment; filename="nagios_{timezone.localdate():%Y%m%d}.zip"')
+        # con el día y la hora: dos descargas del mismo día no se llaman igual
+        self.assertRegex(r['Content-Disposition'],
+                         rf'^attachment; filename="nagios_{timezone.localdate():%Y%m%d}-[0-2][0-9][0-5][0-9]\.zip"$')
         self.assertIn('no-store', r['Cache-Control'])
         with zipfile.ZipFile(io.BytesIO(r.content)) as zip_:
             self.assertEqual(zip_.namelist(), [f'inventario/{n}' for n in (
-                'LEEME.txt', '00-plantillas.cfg', '01-comandos.cfg', '02-grupos-de-equipos.cfg', '03-equipos.cfg',
+                '', 'LEEME.txt', '00-plantillas.cfg', '01-comandos.cfg', '02-grupos-de-equipos.cfg', '03-equipos.cfg',
                 '04-servicios.cfg', '05-grupos-de-servicios.cfg')])
             equipos = zip_.read('inventario/03-equipos.cfg').decode()
         # los enlaces a las fichas, con el nombre del servidor por el que se ha entrado

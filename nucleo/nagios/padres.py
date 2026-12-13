@@ -6,9 +6,13 @@ inalcanzables (no por caídos) y no avisa de cada uno.
 - Las demás, de los equipos de red con los que tienen un enlace o, si no, del switch que ve su MAC
   (conexiones/conectada.donde_se_ven). Un punto de acceso wifi, solo de un switch, un router, un cortafuegos... (no de
   otro punto de acceso).
-- Los equipos de tránsito (switches, routers, cortafuegos...), desde el servidor de Nagios: los que tiene al lado van
-  sin padres y cada uno de los demás cuelga de los que están un paso más cerca del servidor (de todos ellos, si hay
-  varios caminos igual de cortos). Sin el servidor, o si no se sabe a qué está conectado, van sin padres.
+- Dos puntos de acceso con un enlace entre ellos son un radioenlace (un puente entre dos edificios, una red mallada):
+  el tráfico pasa por ellos, así que cuentan como equipos de tránsito.
+- Los equipos de tránsito (switches, routers, cortafuegos, radioenlaces...), desde el servidor de Nagios: los que
+  tiene al lado van sin padres y cada uno de los demás cuelga de los que están un paso más cerca del servidor (de
+  todos ellos, si hay varios caminos igual de cortos). Sin el servidor, o si no se sabe a qué está conectado, van sin
+  padres: no se sabe por qué lado entra el tráfico. Uno virtual (un cortafuegos en un hipervisor) sin camino hasta el
+  servidor, o sin servidor, cuelga de su anfitrión.
 - Un padre que no se exporta (una máquina averiada, sin IP...) se cambia por sus propios padres; y si aun así queda
   un ciclo, se quita el padre que lo cierra (Nagios no arranca con uno).
 
@@ -28,7 +32,11 @@ class Red:
     visto_en: dict = field(default_factory=dict)        # máquina -> el switch que ve su MAC
 
     def __post_init__(self):
-        self.de_red = set(self.transito) | set(self.wifi)
+        # los puntos de acceso con un enlace a otro punto de acceso (radioenlaces), como los de tránsito
+        puentes = {x for a, b in self.enlaces if a in self.wifi and b in self.wifi and a != b for x in (a, b)}
+        self.transito = set(self.transito) | puentes
+        self.wifi = set(self.wifi) - puentes
+        self.de_red = self.transito | self.wifi
         self.vecinos = {}
         for a, b in self.enlaces:
             self.vecinos.setdefault(a, set()).add(b)
@@ -77,12 +85,17 @@ def calcula(red, servidor):
     """(padres de cada máquina por su pk, cómo van los de red, los de tránsito sin camino hasta el servidor). Cómo van
     los de red: 'con-servidor', 'sin-servidor' (no se eligió) o 'no-conectado' (no se sabe a qué está conectado)."""
     crudos = {m: ([] if m in red.transito else candidatos(red, m)) for m in red.nodos}
+    # los de tránsito virtuales: de su anfitrión, si no se sabe otro camino (desde el servidor, no: cerraría un ciclo
+    # si son la puerta de enlace del servidor de Nagios)
+    virtuales = {v: red.anfitrion[v] for v in red.transito if v in red.anfitrion}
     sin_camino = set()
     if servidor is None:
+        crudos.update({v: [h] for v, h in virtuales.items()})
         return crudos, 'sin-servidor', sin_camino
     entradas = _entradas(red, servidor)
     if not entradas:
         estado = 'no-conectado'
+        crudos.update({v: [h] for v, h in virtuales.items() if v != servidor})
     else:
         estado = 'con-servidor'
         distancia = dict.fromkeys(entradas, 0)
@@ -97,7 +110,9 @@ def calcula(red, servidor):
             d = distancia.get(v)
             if v == servidor:
                 continue
-            if d is None:
+            if d is None and v in virtuales:
+                crudos[v] = [virtuales[v]]
+            elif d is None:
                 sin_camino.add(v)
             elif d:
                 crudos[v] = sorted(u for u in red.entre_ellos.get(v, ()) if distancia.get(u) == d - 1)

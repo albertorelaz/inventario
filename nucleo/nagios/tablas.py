@@ -122,7 +122,8 @@ PLANTILLAS = [
                  ('register', '0')]),
 ]
 
-# el contador de tiempo encendido (sysUpTime, en centésimas de segundo): menos de una hora es que se ha reiniciado
+# el contador de tiempo encendido (sysUpTime, en centésimas de segundo): menos de una hora es que se ha reiniciado el
+# equipo o su agente SNMP (en un servidor, snmpd; en un switch o un router, el agente es parte del equipo)
 OID_ENCENDIDO = '1.3.6.1.2.1.1.3.0'
 _SNMP = f'-o {OID_ENCENDIDO} -w 360000: -l Encendido'
 # lo que vale en una web que pide entrar (su URL lleva usuario, que no sale del inventario): 2xx, 3xx y 401; con -e,

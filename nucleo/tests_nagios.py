@@ -11,15 +11,23 @@ example.org y example.com. Las claves de SNMP son textos de prueba.
 import io
 import ipaddress
 import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import threading
+import time
 import zipfile
 from collections import defaultdict
 from datetime import date, datetime, timedelta
-from unittest import mock
+from pathlib import Path
+from unittest import mock, skipUnless
 
 from django.apps import apps
 from django.core.management import call_command
 from django.db import connection
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.conf import settings
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -295,7 +303,8 @@ def lee_cfg(textos):
 def descomprime(datos):
     """{nombre del fichero: texto} de un .zip de la exportación (todos van en la carpeta «inventario»)."""
     with zipfile.ZipFile(io.BytesIO(datos)) as z:
-        return {i.filename.removeprefix(f'{escribe.CARPETA}/'): z.read(i).decode('utf-8') for i in z.infolist()}
+        return {i.filename.removeprefix(f'{escribe.CARPETA}/'): z.read(i).decode('utf-8') for i in z.infolist()
+                if not i.is_dir()}
 
 
 def de_tipo(objetos, tipo, nombre):
@@ -324,9 +333,10 @@ class Escapa(SimpleTestCase):
         self.assertEqual(escapa.nombre('sw..planta--1'), 'sw.planta-1')
         self.assertEqual(escapa.nombre('a' * 70), 'a' * 60)
         self.assertEqual(escapa.nombre('x' * 59 + '-y'), 'x' * 59)          # sin el «-» que queda al cortar
-        for vacio in ('', None, '¿?', '--..'):
+        for vacio in ('', None, '¿?', '--..', '_', '$$$', 'Сервер'):
             with self.subTest(vacio):
                 self.assertEqual(escapa.nombre(vacio), 'sin-nombre')
+                self.assertEqual(escapa.nombre(vacio, vacio=''), '')
 
     def test_descripcion(self):
         self.assertEqual(escapa.descripcion('SSH 22 en 2001:db8::10'), 'SSH 22 en 2001:db8::10')
@@ -339,7 +349,11 @@ class Escapa(SimpleTestCase):
 
     def test_texto(self):
         self.assertEqual(escapa.texto('servidor-ejemplo ñ; {raro} # $(x) `y` "z" \\ <w>', 150),
-                         'servidor-ejemplo ñ\\; {raro} # (x) y z w')
+                         'servidor-ejemplo ñ raro x y z w')
+        # lo que se lee: letras y cifras de cualquier idioma y unos pocos signos
+        self.assertEqual(escapa.texto('Cámara ñandú · CPD / Rack 1, 2ª planta «norte» a@b.example.org +34=x_y-z', 150),
+                         'Cámara ñandú · CPD / Rack 1, 2ª planta «norte» a@b.example.org +34=x_y-z')
+        self.assertEqual(escapa.texto('a|b&c;d(e)f{g}#h~i*j?k[l]m!n%o^p', 50), 'a b c d e f g h i j k l m n o p')
         # los caracteres de control, los saltos de línea y de párrafo de Unicode, como espacios
         self.assertEqual(escapa.texto('a\x00b c\td\r\ne​f', 50), 'a b c d e f')
         self.assertEqual(escapa.texto('acaba en barra \\', 50), 'acaba en barra')
@@ -393,7 +407,10 @@ class Escapa(SimpleTestCase):
         self.assertEqual(escapa.url_de_nota('https://inventario.example.org/maquinas/1/'),
                          'https://inventario.example.org/maquinas/1/')
         self.assertEqual(escapa.url_de_nota('https://web-ejemplo.example.org/a;b'),
-                         'https://web-ejemplo.example.org/a\\;b')
+                         'https://web-ejemplo.example.org/a%3Bb')
+        # nada que la shell interprete; los corchetes de una IPv6 y los «%» que ya lleva, tal cual
+        self.assertEqual(escapa.url_de_nota("https://[2001:db8::10]:8443/a&b(c)!d*e~f%41#g?h"),
+                         'https://[2001:db8::10]:8443/a%26b%28c%29%21d%2Ae%7Ef%41%23g%3Fh')
         self.assertEqual(escapa.url_de_nota(''), '')
         for malo in ('https://web-ejemplo.example.org/$HOSTNAME$', "https://web-ejemplo.example.org/'",
                      'https://web-ejemplo.example.org/ a', 'https://web-ejemplo.example.org/\\', 'https://a\n'):
@@ -594,6 +611,8 @@ class ConLaRedDeEjemplo(TestCase):
     def setUpTestData(cls):
         cls.d = crea_red_de_ejemplo()
         cls.x = inventario.lee(servidor=cls.d['srv-nagios'], raiz='http://testserver')
+        # se llama igual que «PC Ejemplo 01»: las dos llevan su número
+        cls.pc = f'inv-pc-ejemplo-01-{cls.d["pc-ejemplo-01"].pk}'
 
     def de(self, nombre):
         """El nombre del equipo de una máquina."""
@@ -637,14 +656,50 @@ class QueSeExporta(ConLaRedDeEjemplo):
 
 class LosEquipos(ConLaRedDeEjemplo):
     def test_el_nombre_repetido_lleva_su_pk(self):
-        self.assertEqual(equipo(self.x, 'inv-pc-ejemplo-01').visible, 'pc-ejemplo-01')
+        """Los dos que se llaman igual llevan su número: un nombre nunca pasa de una máquina a otra."""
+        self.assertEqual(equipo(self.x, self.pc).visible, 'pc-ejemplo-01')
         otro = equipo(self.x, f'inv-pc-ejemplo-01-{self.d["PC Ejemplo 01"].pk}')
         self.assertEqual((otro.visible, otro.direccion), ('PC Ejemplo 01', '192.0.2.102'))
+        self.assertNotIn('inv-pc-ejemplo-01', {e.nombre for e in self.x.equipos})
+
+    def test_un_nombre_no_pasa_de_una_maquina_a_otra(self):
+        """Ni al dejar de exportarse la de pk más baja (averiada, retirada) ni al volver a exportarse."""
+        from maquinas.models import Maquina
+        antes = {e.nombre: e.direccion for e in self.x.equipos}
+        primera = self.d['pc-ejemplo-01']
+        for cambio in ({'estado': 'averiada'}, {'estado': 'activa'}, {'excluir_descubrimiento': True}):
+            with self.subTest(cambio):
+                Maquina.objects.filter(pk=primera.pk).update(**cambio)
+                despues = {e.nombre: e.direccion for e in inventario.lee().equipos}
+                self.assertLessEqual(set(despues), set(antes))
+                self.assertEqual(despues, {n: antes[n] for n in despues})
+        # retirada no cuenta: la otra se queda con el nombre sin número (cambia de nombre, pero no se lo da a otra)
+        Maquina.objects.filter(pk=primera.pk).update(estado='retirada', excluir_descubrimiento=False)
+        despues = {e.nombre: e.direccion for e in inventario.lee().equipos}
+        self.assertEqual(despues['inv-pc-ejemplo-01'], '192.0.2.102')
+        self.assertNotIn('inv-pc-ejemplo-01', antes)
+
+    def test_sin_repetir(self):
+        self.assertEqual(inventario._sin_repetir({118: 'inv-a', 119: 'inv-a', 120: 'inv-a', 7: 'inv-b'}, set()),
+                         {118: 'inv-a-118', 119: 'inv-a-119', 120: 'inv-a-120', 7: 'inv-b'})
+        self.assertEqual(inventario._sin_repetir({119: 'inv-a', 120: 'inv-a'}, set()),
+                         {119: 'inv-a-119', 120: 'inv-a-120'})
+        # el que se repite no le quita el suyo a otro que ya se llama así
+        self.assertEqual(inventario._sin_repetir({5: 'inv-x', 7: 'inv-x', 9: 'inv-x-5'}, set()),
+                         {5: 'inv-x-5-2', 7: 'inv-x-7', 9: 'inv-x-5'})
+
+    def test_un_nombre_sin_letras_ni_cifras(self):
+        from maquinas.models import Maquina
+        Maquina.objects.filter(pk=self.d['camara-ejemplo'].pk).update(nombre='$$$')
+        e = next(e for e in inventario.lee().equipos if e.maquina == self.d['camara-ejemplo'].pk)
+        ip = str(self.d['camara-ejemplo'].ip_principal)
+        self.assertEqual((e.nombre, e.visible), (f'inv-{ip}', ip))
+        self.assertTrue(e.alias.startswith(f'{ip} · '), e.alias)
 
     def test_un_nombre_raro(self):
         e = equipo(self.x, 'inv-servidor-ejemplo-n-raro-x-y-z-w')
         self.assertEqual(e.visible, RARO)
-        self.assertEqual(escapa.texto(e.visible, tablas.LARGO_VISIBLE), 'servidor-ejemplo ñ\\; {raro} # (x) y z w')
+        self.assertEqual(escapa.texto(e.visible, tablas.LARGO_VISIBLE), 'servidor-ejemplo ñ raro x y z w')
 
     def test_alias_notas_y_enlace(self):
         e = equipo(self.x, 'inv-servidor-ejemplo')
@@ -663,12 +718,17 @@ class LosEquipos(ConLaRedDeEjemplo):
         # sin raíz, sin enlaces a las fichas
         self.assertEqual({e.url_notas for e in inventario.lee().equipos if e.maquina}, {''})
 
+    def test_una_sede_con_un_codigo_sin_letras(self):
+        from ubicaciones.models import Sede
+        Sede.objects.filter(nombre='Sede central').update(codigo='!!!')
+        self.assertIn('inv-sede-sede-central', {g.nombre for g in inventario.lee().grupos_de_equipos})
+
     def test_los_puestos_no_avisan(self):
-        pc = equipo(self.x, 'inv-pc-ejemplo-01')
+        pc = equipo(self.x, self.pc)
         self.assertEqual((pc.plantilla, pc.avisa, pc.clase), ('inv-plantilla-puesto', False, 'puesto'))
 
     def test_ip_dinamica(self):
-        pc = equipo(self.x, 'inv-pc-ejemplo-01')
+        pc = equipo(self.x, self.pc)
         self.assertEqual((pc.direccion, pc.notas), ('pc-ejemplo-01.example.org', 'Windows de ejemplo · IP dinámica'))
         self.assertEqual(equipo(self.x, 'inv-pc-ejemplo-02').direccion, '192.0.2.101')
         self.assertEqual(self.x.revisa['dhcp_sin_nombre'], ['pc-ejemplo-02: 192.0.2.101'])
@@ -771,7 +831,7 @@ class LosPuertos(ConLaRedDeEjemplo):
         self.assertEqual(o['SSH 22 en 2001:db8::10'], 'inv-ssh!2001:db8::10!22')
 
     def test_los_puestos_solo_los_de_sus_despliegues(self):
-        s = servicios(self.x, 'inv-pc-ejemplo-01')
+        s = servicios(self.x, self.pc)
         self.assertEqual(list(s), ['RDP 3389'])
         self.assertEqual((s['RDP 3389'].orden, s['RDP 3389'].grupos, s['RDP 3389'].avisa),
                          ('inv-tcp!$HOSTADDRESS$!3389', ['inv-app-escritorio-remoto', 'inv-puertos'], False))
@@ -870,7 +930,7 @@ class LasWebs(ConLaRedDeEjemplo):
         self.assertEqual((web.direccion, web.plantilla, web.vivo_tcp, web.padres, web.avisa),
                          ('web-ejemplo.example.org', 'inv-plantilla-web', 443, [], True))
         self.assertEqual((web.alias, web.notas, web.url_accion),
-                         ('web-ejemplo.example.org · web de Wiki', 'Aplicaciones: Wiki (producción)',
+                         ('web-ejemplo.example.org · web de Wiki', 'Aplicaciones: Wiki en producción',
                           'https://web-ejemplo.example.org/wiki/'))
         self.assertEqual(web.url_notas, 'http://testserver' + reverse('aplicaciones:aplicacion',
                                                                       args=[self.d['Wiki'].pk]))
@@ -899,7 +959,7 @@ class LasWebs(ConLaRedDeEjemplo):
     def test_sin_esquema_con_su_certificado(self):
         """Sin «https://», pero con un certificado que la cubre: https. Es de pruebas: sin avisos."""
         web = equipo(self.x, 'inv-web-portal.example.org')
-        self.assertEqual((web.avisa, web.notas), (False, 'Aplicaciones: Portal (pruebas)'))
+        self.assertEqual((web.avisa, web.notas), (False, 'Aplicaciones: Portal en pruebas'))
         s = servicios(self.x, web.nombre)
         self.assertEqual((s['HTTPS /'].orden, s['HTTPS /'].avisa), ('inv-web-tls!portal.example.org!443!/', False))
         self.assertEqual((s['Certificado'].plantilla, s['Certificado'].avisa),
@@ -1036,6 +1096,32 @@ class LosCertificados(ConLaRedDeEjemplo):
         self.assertEqual(c['inv-servidor-ejemplo', 'Certificado 198.51.100.11'].orden,
                          'inv-certificado-ip!198.51.100.11!443')
 
+    def test_instalado_con_un_nombre_y_una_ip(self):
+        """Uno instalado que lleva una IP y un nombre: se mira con el nombre (la IP puede ser de otro equipo)."""
+        from certificados.models import Certificado
+        caduca = date.today() + timedelta(days=100)
+        Certificado.objects.create(nombre_comun='*.example.org', otros_nombres=['2001:db8::10', 'web.example.org'],
+                                   caducidad=caduca).maquinas.set([self.d['servidor-ejemplo']])
+        c = self.certificados(inventario.lee())
+        self.assertEqual(c['inv-servidor-ejemplo', 'Certificado web.example.org'].orden,
+                         'inv-certificado!web.example.org!$HOSTADDRESS$!443')
+        self.assertNotIn(('inv-servidor-ejemplo', 'Certificado 2001:db8::10'), c)
+
+    def test_muchos_certificados_y_muchas_urls(self):
+        """Cada certificado no se compara con cada URL: con miles de los dos, la descarga no acabaría."""
+        from aplicaciones.models import Aplicacion
+        from certificados.models import Certificado
+        caduca = date.today() + timedelta(days=100)
+        n = 200
+        Certificado.objects.bulk_create(Certificado(nombre_comun=f'c{i}.otra.example.org', caducidad=caduca)
+                                        for i in range(n))
+        Aplicacion.objects.bulk_create(Aplicacion(nombre=f'Web {i}', estado='produccion',
+                                                  url=f'https://w{i}.example.org/') for i in range(n))
+        with mock.patch.object(Certificado, 'cubre', autospec=True, side_effect=Certificado.cubre) as cubre:
+            x = inventario.lee()
+        self.assertLessEqual(cubre.call_count, 3 * (2 * n + 50))
+        self.assertGreaterEqual(len([s for s in x.servicios if s.descripcion == 'HTTPS /']), n)
+
     def test_el_de_una_url_y_el_de_sus_maquinas(self):
         """El que cubre la URL de una aplicación se sigue mirando en las máquinas donde está instalado (la URL puede
         ser de pruebas, sin avisos). Solo no se repite en la máquina que sirve una URL de producción que ya lo mira en
@@ -1162,10 +1248,31 @@ class SNMP(ConLaRedDeEjemplo):
         self.d['dns-ejemplo'].save()
         x = inventario.lee()
         self.assertEqual(x.fuera['perfiles'], ['Perfil con cifrado y sin autenticación: cifrado sin autenticación',
-                                               'Perfil de ejemplo 14: no caben más de 18 perfiles SNMP',
+                                               'Perfil de ejemplo 14: no caben más de 18 perfiles SNMP (cuentan '
+                                               'todos, también los que no usa ninguna máquina): borra los que no uses '
+                                               'y vuelve a guardar este para que reciba sus macros',
                                                'Perfil de ejemplo 3DES: cifrado 3DES, que check_snmp no admite'])
         self.assertFalse({'inv-sw-planta-1', 'inv-gestion-ejemplo', 'inv-dns-ejemplo'}
                          & {s.equipo for s in x.servicios if s.tipo == 'snmp'})
+
+    def test_cuando_queda_un_sitio_libre(self):
+        """Con dos perfiles en uso sin macros y un sitio libre (se borró otro): uno puede recibirlas al guardarlo y el
+        otro no cabe."""
+        from descubrimiento.models import PerfilAcceso
+        nuevos = []
+        while sum(p.macro_nagios is None for p in nuevos) < 2:
+            nuevos.append(PerfilAcceso.objects.create(nombre=f'Perfil lleno {len(nuevos)}', tipo='snmp_v2c'))
+        sin = nuevos[-2:]
+        for maquina, perfil in (('dns-ejemplo', sin[0]), ('ldap-ejemplo', sin[1])):
+            self.d[maquina].perfil_de_acceso = perfil
+            self.d[maquina].save()
+        nuevos[0].delete()
+        perfiles = inventario.lee().fuera['perfiles']
+        self.assertIn(f'{sin[0].nombre}: sin sus macros de Nagios: vuelve a guardar el perfil para que las reciba',
+                      perfiles)
+        self.assertIn(f'{sin[1].nombre}: no caben más de 18 perfiles SNMP (cuentan todos, también los que no usa '
+                      'ninguna máquina): borra los que no uses y vuelve a guardar este para que reciba sus macros',
+                      perfiles)
 
     def test_borrar_o_cambiar_un_perfil_no_mueve_las_macros_de_los_demas(self):
         """Cada perfil SNMP guarda su primera macro (PerfilAcceso.macro_nagios): pasar uno a la API o borrarlo no
@@ -1269,15 +1376,44 @@ class LosPadres(SimpleTestCase):
 
     def test_de_quien_cuelga_cada_una(self):
         r = red(range(1, 60), transito=range(1, 10), wifi=[20, 21], anfitrion={41: 40},
-                enlaces=[(40, 3), (40, 2), (20, 21), (21, 5), (42, 20)], visto_en={40: 7, 43: 8, 44: 50, 20: 6})
+                enlaces=[(40, 3), (40, 2), (21, 5), (42, 20)], visto_en={40: 7, 43: 8, 44: 50, 20: 6, 21: 20})
         self.assertEqual(padres.candidatos(r, 41), [40])           # la virtual, de su anfitrión
         self.assertEqual(padres.candidatos(r, 40), [2, 3])         # sus enlaces con equipos de red, antes que su MAC
         self.assertEqual(padres.candidatos(r, 43), [8])            # el switch que ve su MAC
         self.assertEqual(padres.candidatos(r, 44), [])             # su MAC la ve uno que no es de red
         self.assertEqual(padres.candidatos(r, 42), [20])           # un punto de acceso sí es de red
-        # pero un punto de acceso solo cuelga de uno de tránsito
+        # pero un punto de acceso solo cuelga de uno de tránsito (no del otro punto de acceso que ve su MAC)
         self.assertEqual(padres.candidatos(r, 20), [6])
         self.assertEqual(padres.candidatos(r, 21), [5])
+
+    def test_un_radioenlace(self):
+        """Dos puntos de acceso enlazados entre sí (un puente entre dos edificios) son de tránsito: desde el servidor
+        (50), 2 -> AP 20 -> AP 21 -> 3, y lo que cuelga del switch del otro lado (40) o del AP (41), detrás."""
+        enlaces = [(50, 2), (2, 20), (20, 21), (21, 3), (40, 3), (41, 21)]
+        r = red(range(1, 60), transito=[2, 3], wifi=[20, 21, 22], enlaces=enlaces)
+        self.assertEqual((r.transito, r.wifi), ({2, 3, 20, 21}, {22}))
+        crudos, estado, sin_camino = padres.calcula(r, 50)
+        self.assertEqual((estado, sin_camino), ('con-servidor', set()))
+        self.assertEqual({n: crudos[n] for n in (2, 20, 21, 3, 40, 41)},
+                         {2: [], 20: [2], 21: [20], 3: [21], 40: [3], 41: [21]})
+        # sin servidor no se sabe por qué lado entra el tráfico: los del radioenlace, como los switches, sin padres
+        crudos, estado, _ = padres.calcula(red(range(1, 60), transito=[2, 3], wifi=[20, 21], enlaces=enlaces), None)
+        self.assertEqual((estado, {n: crudos[n] for n in (2, 20, 21, 3, 40, 41)}),
+                         ('sin-servidor', {2: [], 20: [], 21: [], 3: [], 40: [3], 41: [21]}))
+
+    def test_un_cortafuegos_virtual(self):
+        """Uno de tránsito virtual (4, en el hipervisor 30) sin camino hasta el servidor, o sin servidor, cuelga de
+        su anfitrión."""
+        r = red(range(1, 60), transito=[2, 4], anfitrion={4: 30}, enlaces=[(50, 2), (30, 2)])
+        crudos, estado, sin_camino = padres.calcula(r, 50)
+        self.assertEqual((estado, crudos[4], crudos[30], sin_camino), ('con-servidor', [30], [2], set()))
+        crudos, estado, sin_camino = padres.calcula(r, None)
+        self.assertEqual((estado, crudos[4], crudos[30], sin_camino), ('sin-servidor', [30], [2], set()))
+        crudos, estado, _ = padres.calcula(r, 55)
+        self.assertEqual((estado, crudos[4]), ('no-conectado', [30]))
+        # con un camino, el de siempre (no el anfitrión)
+        r = red(range(1, 60), transito=[2, 4], anfitrion={4: 30}, enlaces=[(50, 2), (30, 2), (2, 4)])
+        self.assertEqual(padres.calcula(r, 50)[0][4], [2])
 
     def test_desde_el_servidor(self):
         # 50 (el servidor) -> 1 -> 2 y 3 -> 4 (por los dos) -> 5; 6 suelto
@@ -1327,7 +1463,8 @@ class LosPadresConLaBase(ConLaRedDeEjemplo):
         self.assertEqual(self.x.padres_de_red, 'con-servidor')
         self.assertEqual({n: p[f'inv-{n}'] for n in (
             'srv-nagios', 'sw-cpd-1', 'sw-cpd-2', 'sw-cpd-3', 'fw-ejemplo', 'sw-planta-1', 'servidor-ejemplo',
-            'vm-ejemplo', 'hv-ejemplo', 'camara-ejemplo', 'impresora-ejemplo', 'ap-ejemplo', 'pc-ejemplo-01')}, {
+            'vm-ejemplo', 'hv-ejemplo', 'camara-ejemplo', 'impresora-ejemplo', 'ap-ejemplo')} | {
+            'pc-ejemplo-01': p[self.pc]}, {
             'srv-nagios': [], 'sw-cpd-1': [], 'sw-cpd-2': ['inv-sw-cpd-1'], 'sw-cpd-3': ['inv-sw-cpd-1'],
             'fw-ejemplo': ['inv-sw-cpd-1'], 'sw-planta-1': ['inv-sw-cpd-2', 'inv-sw-cpd-3'],
             # su MAC en un puerto del sw-cpd-2 (no en el uplink del sw-cpd-1, que es más reciente)
@@ -1377,7 +1514,10 @@ class LaSalida(ConLaRedDeEjemplo):
 
     def test_el_zip(self):
         with zipfile.ZipFile(io.BytesIO(self.datos)) as z:
-            ficheros = z.infolist()
+            carpeta, *ficheros = z.infolist()
+        # la carpeta, con sus permisos: si no, unzip la crea con la umask de quien lo descomprime
+        self.assertEqual((carpeta.filename, carpeta.is_dir(), carpeta.external_attr >> 16, carpeta.date_time),
+                         ('inventario/', True, 0o40755, (2026, 12, 10, 9, 30, 14)))
         self.assertEqual([f.filename for f in ficheros],
                          ['inventario/LEEME.txt', 'inventario/00-plantillas.cfg', 'inventario/01-comandos.cfg',
                           'inventario/02-grupos-de-equipos.cfg', 'inventario/03-equipos.cfg',
@@ -1385,7 +1525,21 @@ class LaSalida(ConLaRedDeEjemplo):
         for f in ficheros:
             self.assertEqual((f.date_time, f.external_attr >> 16, f.compress_type),
                              ((2026, 12, 10, 9, 30, 14), 0o644, zipfile.ZIP_DEFLATED))
-        self.assertEqual(escribe.nombre_del_zip(CUANDO), 'nagios_20261210.zip')
+        self.assertEqual(escribe.nombre_del_zip(CUANDO), 'nagios_20261210-0930.zip')
+
+    @skipUnless(shutil.which('unzip'), 'sin unzip')
+    def test_con_una_umask_estricta_se_puede_leer(self):
+        """Descomprimido por root con umask 027 (o 077), la carpeta y los ficheros los puede leer Nagios, que no corre
+        como root."""
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, 'n.zip').write_bytes(self.datos)
+            for umask in ('027', '077'):
+                with self.subTest(umask):
+                    subprocess.run(['sh', '-c', f'umask {umask} && unzip -qo n.zip -d {umask}'], cwd=d, check=True)
+                    carpeta = Path(d, umask, escribe.CARPETA)
+                    self.assertEqual(stat.S_IMODE(carpeta.stat().st_mode), 0o755)
+                    for f in carpeta.iterdir():
+                        self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o644, f.name)
 
     def test_texto_de_unix(self):
         for nombre, texto in self.textos.items():
@@ -1411,17 +1565,17 @@ class LaSalida(ConLaRedDeEjemplo):
                           'hostgroup': 17, 'servicegroup': 9})
         self.assertEqual([c['command_name'] for c in o['command']], [n for n, _ in tablas.COMANDOS])
         raro = de_tipo(o, 'host', 'inv-servidor-ejemplo-n-raro-x-y-z-w')
-        self.assertEqual(raro['display_name'], 'servidor-ejemplo ñ\\; {raro} # (x) y z w')
+        self.assertEqual(raro['display_name'], 'servidor-ejemplo ñ raro x y z w')
         ldap = de_tipo(o, 'host', 'inv-ldap-ejemplo')
         self.assertEqual((ldap['check_command'], ldap['_PUERTO']), ('inv-vivo-tcp', '389'))
         # un puesto: sin avisos por su plantilla, sin nada más
-        pc = de_tipo(o, 'host', 'inv-pc-ejemplo-01')
+        pc = de_tipo(o, 'host', self.pc)
         self.assertEqual((pc['use'], 'notifications_enabled' in pc), ('inv-plantilla-puesto', False))
         self.assertEqual(de_tipo(o, 'hostgroup', 'inv-equipos-de-red'),
                          {'hostgroup_name': 'inv-equipos-de-red', 'alias': 'Equipos de red',
                           'hostgroup_members': 'inv-cortafuegos,inv-puntos-de-acceso,inv-switches'})
         self.assertEqual(de_tipo(o, 'host', 'inv-web-203.0.113.10')['action_url'],
-                         'https://203.0.113.10:8443/panel\\;a!b%24c')
+                         'https://203.0.113.10:8443/panel%3Ba%21b%24c')
 
     def test_cada_objeto_como_va(self):
         maquina = reverse('maquinas:maquina', args=[self.d['sw-planta-1'].pk])
@@ -1447,7 +1601,7 @@ define host {{
     address                 portal.example.org
     hostgroups              inv-webs
     notifications_enabled   0
-    notes                   Aplicaciones: Portal (pruebas)
+    notes                   Aplicaciones: Portal en pruebas
     notes_url               http://testserver{aplicacion}
     action_url              https://portal.example.org/
     _PUERTO                 443
@@ -1512,22 +1666,31 @@ define host {
                           'Actualizarlo', 'check_http y check_curl'])
         for trozo in (
                 'Exportada el 10/12/2026 a las 09:30 desde http://testserver.\n',
+                '($HOSTALIAS$, $HOSTNOTES$, $HOSTACTIONURL$...), ponlos entre comillas dobles.\n',
                 '- 24 equipos: 19 máquinas y 5 webs.\n- 29 servicios: 13 puertos, 4 URL, 7 certificados y 5 SNMP.\n'
                 '- 17 grupos de equipos y 9 grupos de servicios.\n',
                 '- 03-equipos.cfg: los equipos (hosts): las máquinas y las webs.\n',
-                '     sudo unzip nagios_20261210.zip -d /etc/nagios4/\n',
+                '     sudo unzip nagios_20261210-0930.zip -d /etc/nagios4/\n',
+                '     sudo apt install monitoring-plugins-basic monitoring-plugins-standard snmp bind9-dnsutils\n',
+                '     sudo -u nagios nagios4 -v /etc/nagios4/nagios.cfg\n',
+                '    sudo chown root:naemon /etc/naemon/resource.cfg && sudo chmod 640 /etc/naemon/resource.cfg\n',
+                '  /proc montado con hidepid=invisible.\n',
+                'Si tu navegador le cambió el nombre al .zip al bajarlo, usa el que tenga',
                 '  $USER201$  la comunidad del perfil «Perfil de ejemplo v2c» (SNMP v2c)\n',
                 '    22 SSH: check_ssh\n',
                 'Si la URL lleva usuario (la web pide entrar), bien\n  también con 401, y crítico con cualquier otra '
                 'respuesta.',
                 '  Avisan de caído y de recuperado, no de inalcanzable (lo que queda detrás de un equipo caído: ver '
                 '«Padres»).\n',
-                '    443 HTTPS: check_http con TLS\n',
+                '    80 HTTP: check_http (que conteste por HTTP: vale cualquier respuesta; lo que responde cada web lo '
+                'miran sus URL)\n',
+                '    443 HTTPS: check_http con TLS (igual, con TLS)\n',
                 '    53 DNS: check_dns (si se sabe el nombre del equipo; si no, check_tcp si está abierto por TCP)\n',
                 '    465, 636, 2376, 3269, 4443, 5061, 5986, 6443, 7443, 8006, 8443, 9443 y 10443: check_tcp con TLS\n',
                 '  Los que llevan TLS piden el nombre de la máquina (SNI) si se sabe: el de su certificado o su nombre '
                 'DNS.\n',
-                '    123/udp NTP: check_ntp_time\n',
+                '    123/udp NTP: check_ntp_time (aviso con 0,5 s de diferencia y crítico con 1 s)\n',
+                'aviso si el equipo o su agente SNMP se ha reiniciado en la\n',
                 'desde el servidor de Nagios\n(srv-nagios): ',
                 'Máquinas averiadas (1):\n  - averiada-ejemplo\n',
                 'Máquinas con IPs pero sin IP principal (1): ponle una en su ficha.\n  - sin-principal-ejemplo\n',
@@ -1541,7 +1704,7 @@ define host {
                 'La misma IP en más de un equipo (1): en VRF distintas.\n'
                 '  - 192.0.2.10: gestion-ejemplo, servidor-ejemplo\n',
                 'La última lectura SNMP del inventario falló (1):\n  - sw-cpd-3\n',
-                '     d=$(sudo mktemp -d) && sudo unzip -q nagios_20261210.zip -d "$d"\n',
+                '     d=$(sudo mktemp -d) && sudo unzip -q nagios_20261210-0930.zip -d "$d"\n',
                 '     sudo diff -r -x LEEME.txt /etc/nagios4/inventario "$d/inventario"\n',
                 '- Los certificados van con check_tcp: el cambio no les afecta.\n'):
             with self.subTest(trozo):
@@ -1554,11 +1717,19 @@ define host {
         pasos = self.textos['LEEME.txt'].split('\nActualizarlo\n')[1].split('\n\n\n')[0]
         self.assertNotIn('/tmp/', pasos)
         self.assertIn('d=$(sudo mktemp -d) && sudo unzip ', pasos)
-        comprueba = pasos.index('sudo nagios4 -v')
+        comprueba = pasos.index('sudo -u nagios nagios4 -v /etc/nagios4/nagios.cfg')
         self.assertLess(pasos.index('diff -r -x LEEME.txt '), comprueba)
         self.assertLess(comprueba, pasos.index('sudo systemctl reload nagios4'))
         self.assertLess(comprueba, pasos.index('sudo rm -r'))
         self.assertIn('sudo mv "$d/la-que-funciona" /etc/nagios4/inventario', pasos)
+        # las claves: también si cambia lo que va en un número, que nagios4 -v no comprueba
+        self.assertLess(pasos.index('o si has cambiado una clave en el inventario, cambia resource.cfg antes de '
+                                    'seguir'), comprueba)
+        self.assertIn('nagios4 -v\n   no lo comprueba.', pasos)
+        # check_curl, otra vez antes de comprobarlo; lo tuyo, fuera de la carpeta; los nombres que cambian
+        self.assertLess(pasos.index('Si usas check_curl'), pasos.index('sudo systemctl reload nagios4'))
+        self.assertIn('fuera de esta carpeta (por ejemplo en /etc/nagios4/conf.d)', pasos)
+        self.assertIn('Un nombre con número es siempre de la misma máquina.', pasos)
 
     def test_el_leeme_sin_nada_que_decir(self):
         vacia = inventario.Exportacion(
@@ -1582,7 +1753,8 @@ define host {
         suelto.ip_principal = DireccionIP.objects.create(direccion=inet('192.0.2.7/24'), maquina=suelto)
         suelto.save()
         leeme = escribe.leeme(inventario.lee(servidor=self.d['srv-nagios']), CUANDO)
-        self.assertIn('1 equipo de red sin un camino conocido hasta el servidor de Nagios: va sin padres.', leeme)
+        self.assertIn('1 equipo de red sin un camino conocido hasta el servidor de Nagios: va sin padres (o del '
+                      'anfitrión, si es virtual).', leeme)
         leeme = escribe.leeme(inventario.lee(servidor=self.d['dns-ejemplo']), CUANDO)
         self.assertIn('No se sabe a qué equipo de red está conectado el servidor de Nagios (dns-ejemplo)', leeme)
 
@@ -1591,6 +1763,101 @@ define host {
             inventario.lee()
         with self.assertNumQueries(12):
             inventario.lee(servidor=self.d['srv-nagios'], raiz='http://testserver')
+
+
+class DosPerfilesALaVez(TransactionTestCase):
+    """Dos perfiles SNMP nuevos que se guardan a la vez (dos peticiones): el candado de PerfilAcceso.save hace que el
+    segundo espere y reciba otras macros. Sin él, los dos leerían las mismas libres y tendrían la misma."""
+    serialized_rollback = True
+
+    def test_cada_uno_las_suyas(self):
+        from descubrimiento.models import PerfilAcceso
+        original = PerfilAcceso.macro_libre
+
+        def despacio(perfil):
+            # entre leer las libres y guardar: el otro tiene tiempo de leerlas también si nada lo para
+            macro = original(perfil)
+            time.sleep(0.5)
+            return macro
+
+        barrera, errores = threading.Barrier(2), []
+
+        def guarda(n):
+            try:
+                barrera.wait(timeout=10)
+                PerfilAcceso.objects.create(nombre=f'Perfil a la vez {n}', tipo='snmp_v2c')
+            except Exception as e:      # noqa: BLE001 (se comprueba abajo)
+                errores.append(e)
+            finally:
+                connection.close()
+
+        with mock.patch.object(PerfilAcceso, 'macro_libre', autospec=True, side_effect=despacio):
+            hilos = [threading.Thread(target=guarda, args=(n,)) for n in range(2)]
+            for h in hilos:
+                h.start()
+            for h in hilos:
+                h.join(timeout=30)
+        self.assertEqual(errores, [])
+        macros = sorted(PerfilAcceso.objects.filter(nombre__startswith='Perfil a la vez')
+                        .values_list('macro_nagios', flat=True))
+        self.assertEqual(len(macros), 2)
+        self.assertNotIn(None, macros)
+        self.assertEqual(macros[1] - macros[0], tablas.MACROS_POR_PERFIL)
+
+
+class LaGuiaYElLeeme(SimpleTestCase):
+    """docs/guia/nagios.md y el LEEME.txt dicen lo que hacen las plantillas y las órdenes."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.guia = (Path(settings.BASE_DIR) / 'docs' / 'guia' / 'nagios.md').read_text(encoding='utf-8')
+        cls.leeme = ' '.join(escribe.leeme(inventario.Exportacion(
+            equipos=[], servicios=[], grupos_de_equipos=[], grupos_de_servicios=[], macros=[], fuera={}, revisa={},
+            cuentas={}, servidor='', padres_de_red='sin-servidor', raiz=''), CUANDO).split())
+
+    def test_cada_cuanto(self):
+        de = escribe.de_plantilla
+        intentos = de(tablas.PLANTILLA_EQUIPO, 'max_check_attempts')
+        for texto in (f'Un ping {escribe._cada(de(tablas.PLANTILLA_EQUIPO, "check_interval"))}; caída tras {intentos} '
+                      'fallos seguidos',
+                      f'{escribe._cada(de(tablas.PLANTILLA_PUESTO, "check_interval"))} y sin avisos'.capitalize(),
+                      f'{escribe._cada(de(tablas.PLANTILLA_CERTIFICADO, "check_interval"))}, con `check_tcp`',
+                      f'Que responda, {escribe._cada(de(tablas.PLANTILLA_SNMP, "check_interval"))}',
+                      f'{escribe._cada(de(tablas.PLANTILLA_SERVICIO, "check_interval"))} y crítico tras '
+                      f'{de(tablas.PLANTILLA_SERVICIO, "max_check_attempts")} fallos seguidos'):
+            with self.subTest(texto):
+                self.assertIn(texto, self.guia)
+        self.assertEqual(escribe._cada('720'), 'cada 12 horas')
+        self.assertIn('crítico a 15 (20 y 10 si se renueva solo)', self.guia)
+        self.assertEqual((tablas.AVISO_CERTIFICADO, tablas.AVISO_CERTIFICADO_AUTO), ((30, 15), (20, 10)))
+        for texto in ('un ping cada 5 minutos; caído tras 3 fallos seguidos', 'cada 15 minutos y sin avisos',
+                      'cada 12 horas, con check_tcp', 'que responda, cada 10 minutos',
+                      'cada 5 minutos; crítico tras 3 fallos seguidos'):
+            with self.subTest(texto):
+                self.assertIn(texto, self.leeme)
+        # el NTP, con los umbrales de su orden
+        self.assertIn('-w 0.5 -c 1', dict(tablas.COMANDOS)['inv-ntp'])
+        self.assertIn('aviso con 0,5 s de diferencia y crítico con 1 s', self.guia)
+
+    def test_los_puertos_de_la_guia(self):
+        """La tabla de puertos de la guía: cada puerto con el plugin de su orden, y están todos los que tienen un
+        plugin propio (no solo check_tcp)."""
+        tabla = self.guia.split('Los puertos más comunes')[1].split('\n## ')[0]
+        vistos = set()
+        for fila in re.findall(r'^\| (.+) \| (.+) \|$', tabla, re.M):
+            if fila[0] in ('Puerto', '---'):
+                continue
+            plugin = re.search(r'`(check_\w+)`', fila[1]).group(1)
+            for puerto, udp in re.findall(r'\b(\d+)(/udp)?\b', fila[0]):
+                comando = (tablas.PUERTOS_UDP if udp else tablas.PUERTOS_TCP)[int(puerto)][1]
+                with self.subTest(puerto=puerto):
+                    self.assertEqual(escribe._plugin(comando).removesuffix(' con TLS'), plugin)
+                    if comando in tablas.ORDENES_CON_TLS:
+                        self.assertIn('con TLS', fila[1])
+                vistos.add(int(puerto))
+        propios = {p for p, (_, comando) in tablas.PUERTOS_TCP.items() if comando != 'inv-tcp'}
+        self.assertLessEqual(propios, vistos)
 
 
 class ConLosDatosDeEjemplo(TestCase):

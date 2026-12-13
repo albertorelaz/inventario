@@ -633,7 +633,9 @@ flowchart TB
   un equipo por máquina en uso con IP principal y uno por web, sus servicios (puertos, URL, certificados y SNMP), los
   grupos y los padres. Solo lee la base y escribe texto (no se conecta a nada); las claves de SNMP van como macros
   `$USERn$` que se ponen en el `resource.cfg` de Nagios (tres por perfil SNMP, con números que guarda el perfil y no
-  cambian al borrar otro), y cada descarga queda en el registro `nucleo.auditoria`.
+  cambian al borrar otro), y cada descarga queda en el registro `nucleo.auditoria`. Los textos y las URL que salen del
+  inventario no llevan nada que la shell interprete, y el nombre de un equipo nunca pasa de una máquina a otra (dos
+  que se llaman igual llevan las dos su número).
 - **Sobrescribir o fusionar** un Excel global en una instalación con datos. Fusionar añade lo nuevo y cambia lo que ya
   está, con la revisión de siempre. Sobrescribir borra el inventario y carga el Excel en la misma transacción: solo lo
   puede hacer un superusuario, pide escribir una confirmación y, antes de tocar nada, hace una **copia cifrada** de la

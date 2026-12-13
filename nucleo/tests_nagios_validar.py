@@ -2,6 +2,8 @@
 La exportación a Nagios, comprobada con el propio Nagios: «nagios -v» lee los ficheros del .zip y no da ni un error
 ni un aviso. Con la red de ejemplo de tests_nagios.py, sola (con un contacto de prueba) y junto a la configuración de
 serie del paquete de Debian (/etc/nagios4, que no se toca: se copia), y con los datos de ejemplo de la instalación.
+Y con textos que la shell interpreta en todo lo que sale del inventario: Nagios los lee igual y, en una orden sin
+comillas, no lanzan nada.
 Sin Nagios en el PC (en Debian o Ubuntu, `sudo apt-get install nagios4-core`), se saltan.
 """
 import grp
@@ -20,7 +22,7 @@ from django.test import TestCase
 from maquinas.models import Maquina
 
 from .nagios import escribe, inventario
-from .tests_nagios import CUANDO, crea_red_de_ejemplo, descomprime
+from .tests_nagios import CUANDO, crea_red_de_ejemplo, descomprime, lee_cfg
 
 BINARIO = next((shutil.which(b) for b in ('nagios4', 'nagios') if shutil.which(b)), None)
 DE_SERIE = Path('/etc/nagios4/nagios.cfg')
@@ -128,3 +130,64 @@ class ConNagiosYLosDatosDeEjemplo(SinErrores, TestCase):
     def test_sola(self):
         servidor = Maquina.objects.filter(categoria__tipo='servidor').order_by('pk').first()
         self.sin_errores(inventario.lee(servidor=servidor, raiz=RAIZ))
+
+
+# lo que interpreta la shell (y Nagios), en los textos del inventario que acaban en los .cfg
+PELIGROSO = 'a|b && c;d(e)f{g}#h~i*j?k[l]m!n%o`p`$q"r\'s\\t<u>v\nw $(touch hecho) ;touch hecho'
+
+
+def con_textos_peligrosos(d):
+    """La red de ejemplo con PELIGROSO en los nombres, la sede, el sistema operativo, una aplicación y su URL."""
+    from aplicaciones.models import Aplicacion
+    from maquinas.models import SistemaOperativo
+    from ubicaciones.models import Sede
+    Maquina.objects.filter(pk=d['camara-ejemplo'].pk).update(nombre=f'cámara {PELIGROSO}')
+    Maquina.objects.filter(pk=d['impresora-ejemplo'].pk).update(nombre=PELIGROSO)
+    Sede.objects.filter(nombre='Sede central').update(nombre=f'Sede {PELIGROSO}')
+    SistemaOperativo.objects.filter(pk=d['linux'].pk).update(nombre=f'Linux {PELIGROSO}')
+    Aplicacion.objects.create(nombre=f'App {PELIGROSO}', estado='produccion',
+                              url="https://web9.example.org/b;touch&&touch&c(1)!x*y'z~$(touch)%zz")
+
+
+class LaShell(TestCase):
+    """Los textos libres y las URL (display_name, alias, notes, notes_url, action_url, los alias de los grupos)
+    acaban en las órdenes que escriba quien administra Nagios ($HOSTALIAS$, $HOSTACTIONURL$...): sin comillas, la
+    shell no lanza nada con ellos y los escribe tal cual."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.d = crea_red_de_ejemplo()
+        con_textos_peligrosos(cls.d)
+
+    def test_sin_comillas_no_lanza_nada(self):
+        o = lee_cfg(escribe.ficheros(inventario.lee(servidor=self.d['srv-nagios'], raiz=RAIZ)))
+        valores = [obj[directiva] for tipo, directivas in (
+            ('host', ('display_name', 'alias', 'notes', 'notes_url', 'action_url')), ('hostgroup', ('alias',)),
+            ('servicegroup', ('alias',)), ('service', ('notes_url',))) for obj in o[tipo] for directiva in directivas
+            if obj.get(directiva)]
+        # están los textos raros
+        self.assertTrue(any('cámara a b c d e f g h i j k l m n o p q r s t u v w' in v for v in valores))
+        self.assertIn('https://web9.example.org/b%3Btouch%26%26touch%26c%281%29%21x%2Ay%27z%7E%24%28touch%29%25zz',
+                      valores)
+        with tempfile.TemporaryDirectory() as carpeta:
+            for valor in valores:
+                with self.subTest(valor):
+                    r = subprocess.run(['/bin/sh', '-c', 'echo x ' + valor], cwd=carpeta, capture_output=True,
+                                       text=True, timeout=10, check=False)
+                    self.assertEqual((r.returncode, r.stdout, r.stderr), (0, f'x {valor}\n', ''))
+            self.assertEqual(os.listdir(carpeta), [])
+
+
+@unittest.skipUnless(BINARIO, 'Nagios no está instalado')
+class ConNagiosYTextosPeligrosos(SinErrores, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.d = crea_red_de_ejemplo()
+        con_textos_peligrosos(cls.d)
+
+    def test_sola(self):
+        self.sin_errores(inventario.lee(servidor=self.d['srv-nagios'], raiz=RAIZ))
+
+    @unittest.skipUnless(os.access(DE_SERIE, os.R_OK), 'sin la configuración de serie de Nagios')
+    def test_con_la_de_serie(self):
+        self.sin_errores(inventario.lee(raiz=RAIZ), con_la_de_serie=True)
