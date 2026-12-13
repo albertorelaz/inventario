@@ -14,8 +14,9 @@ qué no va, y tiene un solo campo:
   servidores que no están retirados. Con ella se sabe por dónde llega Nagios a cada switch, router y cortafuegos (ver
   [Los padres](#los-padres)).
 
-**Descargar la configuración de Nagios** da `nagios_AAAAMMDD.zip`, con una carpeta `inventario`: seis ficheros `.cfg`
-y un `LEEME.txt` que dice cómo instalarlo, qué claves poner en `resource.cfg` y lo que se ha quedado fuera.
+**Descargar la configuración de Nagios** da `nagios_AAAAMMDD-HHMM.zip` (con el día y la hora), con una carpeta
+`inventario`: seis ficheros `.cfg` y un `LEEME.txt` que dice cómo instalarlo, qué claves poner en `resource.cfg` y lo
+que se ha quedado fuera.
 
 | Fichero | Qué lleva |
 |---|---|
@@ -30,6 +31,18 @@ Todo lo que define empieza por `inv-`, para no chocar con lo que ya haya en el s
 llevan fecha (el LEEME.txt, sí) y salen siempre en el mismo orden: dos exportaciones se comparan con
 `diff -r -x LEEME.txt`. Cada equipo lleva el enlace a su ficha del inventario (en `notes_url`).
 
+Los nombres de los equipos (`host_name`) salen del nombre de la máquina, sin tildes, en minúsculas y con guiones. Si
+dos máquinas que no están retiradas se quedan con el mismo («SRV Copias» y «srv-copias»), las dos llevan detrás su
+número en el inventario (`inv-srv-copias-12` y `inv-srv-copias-15`): así un nombre nunca pasa de una máquina a otra
+(Nagios guarda por el nombre el estado, los comentarios y las paradas programadas). Una máquina cuyo nombre no lleva
+ninguna letra ni cifra que valga sale con su IP (`inv-198.51.100.6`).
+
+Los textos que salen del inventario (el nombre que se ve, el alias, las notas y los alias de los grupos) solo llevan
+letras, cifras, espacios y «. , : / @ + = _ - · « » º ª»; lo demás va como un espacio. Las URL de `notes_url` y
+`action_url` llevan con «%» delante todo lo que la shell interpreta. Así nada de lo que se escriba en el inventario
+puede lanzar una orden en el servidor de Nagios. Aun así, si usas `$HOSTALIAS$`, `$HOSTNOTES$` o las URL en tus propias
+órdenes, ponlas entre comillas dobles: los espacios separan palabras.
+
 El .zip lleva el mapa de toda la red (equipos, IPs, puertos y webs): guárdalo solo donde lo vea quien administra
 Nagios. Las claves de SNMP no van en él (ver [Las claves de SNMP](#las-claves-de-snmp)). Cada descarga queda
 apuntada (ver [Quién puede](#quién-puede)).
@@ -42,9 +55,9 @@ apuntada (ver [Quién puede](#quién-puede)).
 | Los PCs, portátiles, tablets, móviles y teléfonos IP | Igual, con la plantilla de los puestos | Cada 15 minutos y sin avisos. Sin los puertos que ve el escáner: abren y cierran puertos sin parar |
 | Una IP principal dinámica (DHCP) | El equipo va con el nombre DNS de la IP o el de la máquina, si es un nombre completo (`pc-ejemplo-01.example.org`) | Sin nombre, con la IP, que puede cambiar: el LEEME.txt lo dice en «Revisa» |
 | La URL de cada aplicación que no está retirada | Una web `inv-web-<nombre>` por cada nombre de las URL (en el grupo inv-webs) y un servicio por URL | Que conteste: bien con 2xx y 3xx, aviso con 4xx y crítico con 5xx o si no contesta. Si la URL lleva usuario (la web pide entrar), bien también con 401 y crítico con cualquier otra respuesta. Si es https, también cuándo caduca su certificado. Las de aplicaciones que no están en producción, sin avisos |
-| Los puertos abiertos que ha visto el escáner (Nuevo o Confirmado) y los puertos de los despliegues | Un servicio por puerto: «SSH 22», «NTP 123/udp», o «SSH 22 en 198.51.100.11» si no es la IP principal | Con el plugin de su protocolo (la tabla de abajo) o que acepte conexiones; los que llevan TLS, con el nombre de la máquina (SNI) si se sabe: el de su certificado o su nombre DNS. Los de los despliegues, por TCP: los que suelen ir por UDP (RADIUS, syslog, IPsec...), solo si el escáner los ve abiertos por TCP, y el 123, con `check_ntp_time`. Los que solo son de aplicaciones que no están en producción, sin avisos |
+| Los puertos abiertos que ha visto el escáner (Nuevo o Confirmado) y los puertos de los despliegues | Un servicio por puerto: «SSH 22», «NTP 123/udp», o «SSH 22 en 198.51.100.11» si no es la IP principal | Con el plugin de su protocolo (la tabla de abajo) o que acepte conexiones, cada 5 minutos y crítico tras 3 fallos seguidos; los que llevan TLS, con el nombre de la máquina (SNI) si se sabe: el de su certificado o su nombre DNS. Los de los despliegues, por TCP: los que suelen ir por UDP (RADIUS, syslog, IPsec...), solo si el escáner los ve abiertos por TCP, y el 123, con `check_ntp_time`. Los que solo son de aplicaciones que no están en producción, sin avisos |
 | Los certificados de servidor que no están retirados | Un servicio «Certificado» | Cuándo caduca: aviso a 30 días y crítico a 15 (20 y 10 si se renueva solo), cada 12 horas, con `check_tcp` (solo la conexión TLS: vale en cualquier puerto). En cada máquina donde está instalado, aunque también lo mire la URL de una aplicación (en el 443 o en el primer puerto con TLS que tiene abierto) o, si no está en ninguna, en la máquina que lleva su nombre o en una web con su nombre |
-| El perfil de acceso SNMP de una máquina (v2c o v3) | Un servicio «SNMP» | Que responda, cada 10 minutos, y aviso si el equipo se ha reiniciado en la última hora |
+| El perfil de acceso SNMP de una máquina (v2c o v3) | Un servicio «SNMP» | Que responda, cada 10 minutos, y aviso si el equipo o su agente SNMP se ha reiniciado en la última hora (en un servidor, también al reiniciar snmpd) |
 
 Los avisos van al grupo de contactos inv-avisos. De cada URL solo se usa lo que va antes de «?»: el usuario y la
 contraseña que lleve no salen nunca del inventario.
@@ -57,12 +70,12 @@ Los puertos más comunes y su comprobación (la lista entera, en el LEEME.txt):
 | 22 (SSH) | `check_ssh` |
 | 25 y 587 (SMTP) | `check_smtp` |
 | 53 (DNS, por TCP o por UDP) | `check_dns`, que le pregunta por su propio nombre, si se sabe; si no, `check_tcp` si está abierto por TCP |
-| 80 (HTTP) | `check_http` |
-| 443 (HTTPS) | `check_http` con TLS |
+| 80 (HTTP) | `check_http` (que conteste por HTTP: vale cualquier respuesta; lo que responde cada web lo miran sus URL) |
+| 443 (HTTPS) | `check_http` con TLS (igual, con TLS) |
 | 110 y 995 (POP3 y POP3S) | `check_pop`; el 995, con TLS |
 | 143 y 993 (IMAP e IMAPS) | `check_imap`; el 993, con TLS |
 | 389 y 3268 (LDAP) | `check_ldap` |
-| 123/udp (NTP) | `check_ntp_time` |
+| 123/udp (NTP) | `check_ntp_time` (aviso con 0,5 s de diferencia y crítico con 1 s) |
 | 465, 636 y 3269 (LDAPS), 2376, 4443, 5061, 5986, 6443, 7443, 8006, 8443, 9443 y 10443 | `check_tcp` con TLS |
 | Los demás, también el 8080, el 8000 y otros que suelen ser webs | `check_tcp`: que acepte conexiones |
 
@@ -99,7 +112,7 @@ Y además:
 
 - **inv-equipos-de-red**: junta los grupos de los equipos de red (switches, routers, cortafuegos, VPN, WAF, otros de
   red y puntos de acceso).
-- **inv-sede-** y la sede (su código o, si no tiene, su nombre): `inv-sede-cen`.
+- **inv-sede-** y la sede (su código o, si no tiene o no lleva ninguna letra ni cifra, su nombre): `inv-sede-cen`.
 - **inv-so-** y la familia del sistema operativo: `inv-so-linux`, `inv-so-windows`...
 - **inv-criticidad-** y la criticidad: `inv-criticidad-alta`.
 - **inv-vrf-** y la VRF de la IP principal, si la tiene.
@@ -181,50 +194,72 @@ LEEME.txt dice qué va en cada una:
 - En `resource.cfg`, una línea por macro (`$USER201$=…`), con lo que se puso en ese perfil de acceso (ver
   [SNMP](snmp.md#perfiles-de-acceso)): sin comillas simples ni saltos de línea.
 - Que solo lo lea Nagios:
-  `sudo chown root:nagios /etc/nagios4/resource.cfg && sudo chmod 640 /etc/nagios4/resource.cfg`
+  `sudo chown root:nagios /etc/nagios4/resource.cfg && sudo chmod 640 /etc/nagios4/resource.cfg`. Con Naemon:
+  `sudo chown root:naemon /etc/naemon/resource.cfg && sudo chmod 640 /etc/naemon/resource.cfg`. En otras
+  instalaciones, de root y del grupo con el que corre Nagios, con 640.
+- Mientras se hace una comprobación SNMP, las claves van en la línea de órdenes de `check_snmp`: cualquier usuario del
+  servidor de Nagios puede verlas con `ps`. Mejor un servidor de Nagios sin otros usuarios, o `/proc` montado con
+  `hidepid=invisible`.
 - Cada perfil SNMP tiene tres números seguidos, que recibe al guardarse y no cambian aunque se borren o cambien otros
   perfiles. Si se borra uno (o deja de ser SNMP), los suyos quedan libres y, cuando ya no quedan otros, los puede
-  recibir un perfil SNMP nuevo. En cada actualización, mira si ha cambiado la lista (sale en la cabecera de
-  `01-comandos.cfg`) y, si es así, cambia `resource.cfg` antes de recargar Nagios.
+  recibir un perfil SNMP nuevo. Un número puede seguir igual y cambiar lo que va en él (un perfil que pasa de v2c a
+  v3). En cada actualización, mira si ha cambiado la lista (sale en la cabecera de `01-comandos.cfg`) y, si es así,
+  cambia `resource.cfg` antes de recargar Nagios.
 - AES-192 y AES-256 van con la variante «-C» de net-snmp, la misma con la que lee el inventario: si el inventario lee
   el equipo, Nagios también.
 - No se pueden usar (el LEEME.txt dice cuáles): los perfiles con cifrado 3DES, que `check_snmp` no admite; los que
-  tienen cifrado sin autenticación; y los que pasan de 18 perfiles SNMP.
+  tienen cifrado sin autenticación; y los que pasan de 18 perfiles SNMP. Cuentan todos los perfiles SNMP, también los
+  que no usa ninguna máquina: borra los que no uses y vuelve a guardar el que se quedó sin macros para que las
+  reciba.
 
 ## Instalarlo
 
 En un Debian o un Ubuntu con el paquete `nagios4`:
 
-1. Los plugins y las herramientas de SNMP:
-   `sudo apt install monitoring-plugins-basic monitoring-plugins-standard snmp`
-2. Descomprímelo en `/etc/nagios4/` (crea la carpeta `/etc/nagios4/inventario`):
-   `sudo unzip nagios_AAAAMMDD.zip -d /etc/nagios4/`
+1. Los plugins y las herramientas de SNMP y de DNS (`check_dns` usa `nslookup`):
+   `sudo apt install monitoring-plugins-basic monitoring-plugins-standard snmp bind9-dnsutils`
+2. Descomprímelo en `/etc/nagios4/` (crea la carpeta `/etc/nagios4/inventario`, que pueden leer todos):
+   `sudo unzip nagios_AAAAMMDD-HHMM.zip -d /etc/nagios4/`
 3. Añade la línea `cfg_dir=/etc/nagios4/inventario` a `/etc/nagios4/nagios.cfg`.
 4. Pon las claves en `/etc/nagios4/resource.cfg` (ver [Las claves de SNMP](#las-claves-de-snmp)).
 5. A cada contacto que tenga que recibir los avisos, ponle el grupo inv-avisos (detrás de una coma si ya tiene grupos):
    `contactgroups inv-avisos`
-6. Compruébalo: tiene que acabar con «Total Warnings: 0» y «Total Errors: 0».
-   `sudo nagios4 -v /etc/nagios4/nagios.cfg`
+6. Compruébalo como el usuario de Nagios (así también sale si no puede leer algún fichero): tiene que acabar con
+   «Total Warnings: 0» y «Total Errors: 0».
+   `sudo -u nagios nagios4 -v /etc/nagios4/nagios.cfg`
 7. Recarga Nagios: `sudo systemctl reload nagios4`
+
+Si el navegador le cambió el nombre al .zip al bajarlo («nagios_AAAAMMDD-HHMM (1).zip»), usa el que tenga.
 
 En otras instalaciones, `nagios` en vez de `nagios4` y `/usr/local/nagios/etc` en vez de `/etc/nagios4`. Con Naemon:
 descomprímelo en `/etc/naemon/conf.d/` (Naemon lee entera esa carpeta), pon las claves en `/etc/naemon/resource.cfg`,
-compruébalo con `sudo naemon -v /etc/naemon/naemon.cfg` y recárgalo con `sudo systemctl reload naemon`.
+compruébalo con `sudo -u naemon naemon -v /etc/naemon/naemon.cfg` y recárgalo con `sudo systemctl reload naemon`.
+Para actualizarlo, los pasos de [Actualizarlo](#actualizarlo) con `/etc/naemon/conf.d` en vez de `/etc/nagios4`, esa
+comprobación y ese `systemctl`.
 
 ## Actualizarlo
 
-Cada exportación sustituye la carpeta entera: no cambies sus ficheros a mano. Lo tuyo, en tus propios ficheros y sin
-contar con los grupos `inv-` (ver [Los grupos](#los-grupos)). Todo en la misma terminal (la carpeta nueva queda en
-`$d`):
+Cada exportación sustituye la carpeta entera: no cambies sus ficheros a mano ni pongas otros en ella. Lo tuyo, en
+tus propios ficheros fuera de esa carpeta (por ejemplo en `/etc/nagios4/conf.d`) y sin contar con los grupos `inv-`
+(ver [Los grupos](#los-grupos)).
+
+El nombre de un equipo solo cambia si cambia el de su máquina en el inventario o si aparece otra que se llama igual:
+entonces las dos llevan detrás su número («-12»). Un nombre con número es siempre de la misma máquina. Nagios guarda
+el estado, los comentarios y las paradas programadas por el nombre: en el diff, mira las líneas `host_name` y
+`address`.
+
+Todo en la misma terminal (la carpeta nueva queda en `$d`):
 
 1. Descomprime el .zip nuevo en una carpeta nueva, solo de root:
-   `d=$(sudo mktemp -d) && sudo unzip -q nagios_AAAAMMDD.zip -d "$d"`
+   `d=$(sudo mktemp -d) && sudo unzip -q nagios_AAAAMMDD-HHMM.zip -d "$d"`
 2. Mira qué cambia (el LEEME.txt cambia siempre: lleva la fecha):
    `sudo diff -r -x LEEME.txt /etc/nagios4/inventario "$d/inventario"`
-3. Si han cambiado las claves del LEEME.txt (los números de las macros), cambia `resource.cfg` antes de seguir.
+3. Si ha cambiado la lista de las claves (en el diff, la cabecera de `01-comandos.cfg`: un número o lo que va en él),
+   o si has cambiado una clave en el inventario, cambia `resource.cfg` antes de seguir: `nagios4 -v` no lo comprueba.
 4. Pon la carpeta nueva en lugar de la otra, que se queda en `$d` por si hay que volver a ella, y compruébalo:
    `sudo mv /etc/nagios4/inventario "$d/la-que-funciona" && sudo mv "$d/inventario" /etc/nagios4/` y
-   `sudo nagios4 -v /etc/nagios4/nagios.cfg`
+   `sudo -u nagios nagios4 -v /etc/nagios4/nagios.cfg`. Si usas `check_curl` (abajo), vuelve a cambiarlo antes de
+   comprobarlo.
 5. Sin errores, recarga Nagios y borra la otra: `sudo systemctl reload nagios4 && sudo rm -r "$d"`. Con errores,
    vuelve a la que funcionaba (Nagios sigue con ella hasta que lo recargues):
    `sudo rm -r /etc/nagios4/inventario && sudo mv "$d/la-que-funciona" /etc/nagios4/inventario`
@@ -232,15 +267,14 @@ contar con los grupos `inv-` (ver [Los grupos](#los-grupos)). Todo en la misma t
 ## check_http y check_curl
 
 Las webs y los puertos HTTP y HTTPS usan `check_http`, que está en todas las instalaciones de los monitoring-plugins.
-`check_curl` es el que lo sustituye y admite las mismas opciones. Para usarlo (y otra vez tras cada actualización):
+`check_curl` es el que lo sustituye y admite las mismas opciones. Para usarlo (y otra vez en cada actualización, en
+el paso 4, antes de comprobarlo):
 
 ```
 sudo sed -i 's|/check_http |/check_curl |' /etc/nagios4/inventario/01-comandos.cfg
 ```
 
 Los certificados van con `check_tcp`: el cambio no les afecta.
-
-`check_icmp` hace lo mismo que `check_ping`, más rápido; su opción es `-n` en vez de `-p`.
 
 ## Quién puede
 

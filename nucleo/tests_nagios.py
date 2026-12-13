@@ -11,15 +11,23 @@ example.org y example.com. Las claves de SNMP son textos de prueba.
 import io
 import ipaddress
 import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import threading
+import time
 import zipfile
 from collections import defaultdict
 from datetime import date, datetime, timedelta
-from unittest import mock
+from pathlib import Path
+from unittest import mock, skipUnless
 
 from django.apps import apps
 from django.core.management import call_command
 from django.db import connection
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.conf import settings
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -295,7 +303,8 @@ def lee_cfg(textos):
 def descomprime(datos):
     """{nombre del fichero: texto} de un .zip de la exportación (todos van en la carpeta «inventario»)."""
     with zipfile.ZipFile(io.BytesIO(datos)) as z:
-        return {i.filename.removeprefix(f'{escribe.CARPETA}/'): z.read(i).decode('utf-8') for i in z.infolist()}
+        return {i.filename.removeprefix(f'{escribe.CARPETA}/'): z.read(i).decode('utf-8') for i in z.infolist()
+                if not i.is_dir()}
 
 
 def de_tipo(objetos, tipo, nombre):
@@ -1505,7 +1514,10 @@ class LaSalida(ConLaRedDeEjemplo):
 
     def test_el_zip(self):
         with zipfile.ZipFile(io.BytesIO(self.datos)) as z:
-            ficheros = z.infolist()
+            carpeta, *ficheros = z.infolist()
+        # la carpeta, con sus permisos: si no, unzip la crea con la umask de quien lo descomprime
+        self.assertEqual((carpeta.filename, carpeta.is_dir(), carpeta.external_attr >> 16, carpeta.date_time),
+                         ('inventario/', True, 0o40755, (2026, 12, 10, 9, 30, 14)))
         self.assertEqual([f.filename for f in ficheros],
                          ['inventario/LEEME.txt', 'inventario/00-plantillas.cfg', 'inventario/01-comandos.cfg',
                           'inventario/02-grupos-de-equipos.cfg', 'inventario/03-equipos.cfg',
@@ -1513,7 +1525,21 @@ class LaSalida(ConLaRedDeEjemplo):
         for f in ficheros:
             self.assertEqual((f.date_time, f.external_attr >> 16, f.compress_type),
                              ((2026, 12, 10, 9, 30, 14), 0o644, zipfile.ZIP_DEFLATED))
-        self.assertEqual(escribe.nombre_del_zip(CUANDO), 'nagios_20261210.zip')
+        self.assertEqual(escribe.nombre_del_zip(CUANDO), 'nagios_20261210-0930.zip')
+
+    @skipUnless(shutil.which('unzip'), 'sin unzip')
+    def test_con_una_umask_estricta_se_puede_leer(self):
+        """Descomprimido por root con umask 027 (o 077), la carpeta y los ficheros los puede leer Nagios, que no corre
+        como root."""
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, 'n.zip').write_bytes(self.datos)
+            for umask in ('027', '077'):
+                with self.subTest(umask):
+                    subprocess.run(['sh', '-c', f'umask {umask} && unzip -qo n.zip -d {umask}'], cwd=d, check=True)
+                    carpeta = Path(d, umask, escribe.CARPETA)
+                    self.assertEqual(stat.S_IMODE(carpeta.stat().st_mode), 0o755)
+                    for f in carpeta.iterdir():
+                        self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o644, f.name)
 
     def test_texto_de_unix(self):
         for nombre, texto in self.textos.items():
@@ -1643,19 +1669,27 @@ define host {
                 '- 24 equipos: 19 máquinas y 5 webs.\n- 29 servicios: 13 puertos, 4 URL, 7 certificados y 5 SNMP.\n'
                 '- 17 grupos de equipos y 9 grupos de servicios.\n',
                 '- 03-equipos.cfg: los equipos (hosts): las máquinas y las webs.\n',
-                '     sudo unzip nagios_20261210.zip -d /etc/nagios4/\n',
+                '     sudo unzip nagios_20261210-0930.zip -d /etc/nagios4/\n',
+                '     sudo apt install monitoring-plugins-basic monitoring-plugins-standard snmp bind9-dnsutils\n',
+                '     sudo -u nagios nagios4 -v /etc/nagios4/nagios.cfg\n',
+                '    sudo chown root:naemon /etc/naemon/resource.cfg && sudo chmod 640 /etc/naemon/resource.cfg\n',
+                '  /proc montado con hidepid=invisible.\n',
+                'Si tu navegador le cambió el nombre al .zip al bajarlo, usa el que tenga',
                 '  $USER201$  la comunidad del perfil «Perfil de ejemplo v2c» (SNMP v2c)\n',
                 '    22 SSH: check_ssh\n',
                 'Si la URL lleva usuario (la web pide entrar), bien\n  también con 401, y crítico con cualquier otra '
                 'respuesta.',
                 '  Avisan de caído y de recuperado, no de inalcanzable (lo que queda detrás de un equipo caído: ver '
                 '«Padres»).\n',
-                '    443 HTTPS: check_http con TLS\n',
+                '    80 HTTP: check_http (que conteste por HTTP: vale cualquier respuesta; lo que responde cada web lo '
+                'miran sus URL)\n',
+                '    443 HTTPS: check_http con TLS (igual, con TLS)\n',
                 '    53 DNS: check_dns (si se sabe el nombre del equipo; si no, check_tcp si está abierto por TCP)\n',
                 '    465, 636, 2376, 3269, 4443, 5061, 5986, 6443, 7443, 8006, 8443, 9443 y 10443: check_tcp con TLS\n',
                 '  Los que llevan TLS piden el nombre de la máquina (SNI) si se sabe: el de su certificado o su nombre '
                 'DNS.\n',
-                '    123/udp NTP: check_ntp_time\n',
+                '    123/udp NTP: check_ntp_time (aviso con 0,5 s de diferencia y crítico con 1 s)\n',
+                'aviso si el equipo o su agente SNMP se ha reiniciado en la\n',
                 'desde el servidor de Nagios\n(srv-nagios): ',
                 'Máquinas averiadas (1):\n  - averiada-ejemplo\n',
                 'Máquinas con IPs pero sin IP principal (1): ponle una en su ficha.\n  - sin-principal-ejemplo\n',
@@ -1669,7 +1703,7 @@ define host {
                 'La misma IP en más de un equipo (1): en VRF distintas.\n'
                 '  - 192.0.2.10: gestion-ejemplo, servidor-ejemplo\n',
                 'La última lectura SNMP del inventario falló (1):\n  - sw-cpd-3\n',
-                '     d=$(sudo mktemp -d) && sudo unzip -q nagios_20261210.zip -d "$d"\n',
+                '     d=$(sudo mktemp -d) && sudo unzip -q nagios_20261210-0930.zip -d "$d"\n',
                 '     sudo diff -r -x LEEME.txt /etc/nagios4/inventario "$d/inventario"\n',
                 '- Los certificados van con check_tcp: el cambio no les afecta.\n'):
             with self.subTest(trozo):
@@ -1682,11 +1716,19 @@ define host {
         pasos = self.textos['LEEME.txt'].split('\nActualizarlo\n')[1].split('\n\n\n')[0]
         self.assertNotIn('/tmp/', pasos)
         self.assertIn('d=$(sudo mktemp -d) && sudo unzip ', pasos)
-        comprueba = pasos.index('sudo nagios4 -v')
+        comprueba = pasos.index('sudo -u nagios nagios4 -v /etc/nagios4/nagios.cfg')
         self.assertLess(pasos.index('diff -r -x LEEME.txt '), comprueba)
         self.assertLess(comprueba, pasos.index('sudo systemctl reload nagios4'))
         self.assertLess(comprueba, pasos.index('sudo rm -r'))
         self.assertIn('sudo mv "$d/la-que-funciona" /etc/nagios4/inventario', pasos)
+        # las claves: también si cambia lo que va en un número, que nagios4 -v no comprueba
+        self.assertLess(pasos.index('o si has cambiado una clave en el inventario, cambia resource.cfg antes de '
+                                    'seguir'), comprueba)
+        self.assertIn('nagios4 -v\n   no lo comprueba.', pasos)
+        # check_curl, otra vez antes de comprobarlo; lo tuyo, fuera de la carpeta; los nombres que cambian
+        self.assertLess(pasos.index('Si usas check_curl'), pasos.index('sudo systemctl reload nagios4'))
+        self.assertIn('fuera de esta carpeta (por ejemplo en /etc/nagios4/conf.d)', pasos)
+        self.assertIn('Un nombre con número es siempre de la misma máquina.', pasos)
 
     def test_el_leeme_sin_nada_que_decir(self):
         vacia = inventario.Exportacion(
@@ -1720,6 +1762,101 @@ define host {
             inventario.lee()
         with self.assertNumQueries(12):
             inventario.lee(servidor=self.d['srv-nagios'], raiz='http://testserver')
+
+
+class DosPerfilesALaVez(TransactionTestCase):
+    """Dos perfiles SNMP nuevos que se guardan a la vez (dos peticiones): el candado de PerfilAcceso.save hace que el
+    segundo espere y reciba otras macros. Sin él, los dos leerían las mismas libres y tendrían la misma."""
+    serialized_rollback = True
+
+    def test_cada_uno_las_suyas(self):
+        from descubrimiento.models import PerfilAcceso
+        original = PerfilAcceso.macro_libre
+
+        def despacio(perfil):
+            # entre leer las libres y guardar: el otro tiene tiempo de leerlas también si nada lo para
+            macro = original(perfil)
+            time.sleep(0.5)
+            return macro
+
+        barrera, errores = threading.Barrier(2), []
+
+        def guarda(n):
+            try:
+                barrera.wait(timeout=10)
+                PerfilAcceso.objects.create(nombre=f'Perfil a la vez {n}', tipo='snmp_v2c')
+            except Exception as e:      # noqa: BLE001 (se comprueba abajo)
+                errores.append(e)
+            finally:
+                connection.close()
+
+        with mock.patch.object(PerfilAcceso, 'macro_libre', autospec=True, side_effect=despacio):
+            hilos = [threading.Thread(target=guarda, args=(n,)) for n in range(2)]
+            for h in hilos:
+                h.start()
+            for h in hilos:
+                h.join(timeout=30)
+        self.assertEqual(errores, [])
+        macros = sorted(PerfilAcceso.objects.filter(nombre__startswith='Perfil a la vez')
+                        .values_list('macro_nagios', flat=True))
+        self.assertEqual(len(macros), 2)
+        self.assertNotIn(None, macros)
+        self.assertEqual(macros[1] - macros[0], tablas.MACROS_POR_PERFIL)
+
+
+class LaGuiaYElLeeme(SimpleTestCase):
+    """docs/guia/nagios.md y el LEEME.txt dicen lo que hacen las plantillas y las órdenes."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.guia = (Path(settings.BASE_DIR) / 'docs' / 'guia' / 'nagios.md').read_text(encoding='utf-8')
+        cls.leeme = ' '.join(escribe.leeme(inventario.Exportacion(
+            equipos=[], servicios=[], grupos_de_equipos=[], grupos_de_servicios=[], macros=[], fuera={}, revisa={},
+            cuentas={}, servidor='', padres_de_red='sin-servidor', raiz=''), CUANDO).split())
+
+    def test_cada_cuanto(self):
+        de = escribe.de_plantilla
+        intentos = de(tablas.PLANTILLA_EQUIPO, 'max_check_attempts')
+        for texto in (f'Un ping {escribe._cada(de(tablas.PLANTILLA_EQUIPO, "check_interval"))}; caída tras {intentos} '
+                      'fallos seguidos',
+                      f'{escribe._cada(de(tablas.PLANTILLA_PUESTO, "check_interval"))} y sin avisos'.capitalize(),
+                      f'{escribe._cada(de(tablas.PLANTILLA_CERTIFICADO, "check_interval"))}, con `check_tcp`',
+                      f'Que responda, {escribe._cada(de(tablas.PLANTILLA_SNMP, "check_interval"))}',
+                      f'{escribe._cada(de(tablas.PLANTILLA_SERVICIO, "check_interval"))} y crítico tras '
+                      f'{de(tablas.PLANTILLA_SERVICIO, "max_check_attempts")} fallos seguidos'):
+            with self.subTest(texto):
+                self.assertIn(texto, self.guia)
+        self.assertEqual(escribe._cada('720'), 'cada 12 horas')
+        self.assertIn('crítico a 15 (20 y 10 si se renueva solo)', self.guia)
+        self.assertEqual((tablas.AVISO_CERTIFICADO, tablas.AVISO_CERTIFICADO_AUTO), ((30, 15), (20, 10)))
+        for texto in ('un ping cada 5 minutos; caído tras 3 fallos seguidos', 'cada 15 minutos y sin avisos',
+                      'cada 12 horas, con check_tcp', 'que responda, cada 10 minutos',
+                      'cada 5 minutos; crítico tras 3 fallos seguidos'):
+            with self.subTest(texto):
+                self.assertIn(texto, self.leeme)
+        # el NTP, con los umbrales de su orden
+        self.assertIn('-w 0.5 -c 1', dict(tablas.COMANDOS)['inv-ntp'])
+        self.assertIn('aviso con 0,5 s de diferencia y crítico con 1 s', self.guia)
+
+    def test_los_puertos_de_la_guia(self):
+        """La tabla de puertos de la guía: cada puerto con el plugin de su orden, y están todos los que tienen un
+        plugin propio (no solo check_tcp)."""
+        tabla = self.guia.split('Los puertos más comunes')[1].split('\n## ')[0]
+        vistos = set()
+        for fila in re.findall(r'^\| (.+) \| (.+) \|$', tabla, re.M):
+            if fila[0] in ('Puerto', '---'):
+                continue
+            plugin = re.search(r'`(check_\w+)`', fila[1]).group(1)
+            for puerto, udp in re.findall(r'\b(\d+)(/udp)?\b', fila[0]):
+                comando = (tablas.PUERTOS_UDP if udp else tablas.PUERTOS_TCP)[int(puerto)][1]
+                with self.subTest(puerto=puerto):
+                    self.assertEqual(escribe._plugin(comando).removesuffix(' con TLS'), plugin)
+                    if comando in tablas.ORDENES_CON_TLS:
+                        self.assertIn('con TLS', fila[1])
+                vistos.add(int(puerto))
+        propios = {p for p, (_, comando) in tablas.PUERTOS_TCP.items() if comando != 'inv-tcp'}
+        self.assertLessEqual(propios, vistos)
 
 
 class ConLosDatosDeEjemplo(TestCase):

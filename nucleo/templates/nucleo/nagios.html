@@ -32,14 +32,14 @@
     <li>Cada URL de las aplicaciones que no están retiradas: que la web conteste y, si es https, cuándo caduca su certificado. Las de aplicaciones que no están en producción, sin avisos.</li>
     <li>Los puertos abiertos que ha visto el escáner (menos en los puestos de usuario) y los de los despliegues, cada uno con su comprobación: SSH, HTTP, HTTPS, SMTP, DNS, LDAP... o que acepte conexiones.</li>
     <li>Los certificados de servidor que no están retirados: cuándo caducan.</li>
-    <li>SNMP en los equipos con un perfil de acceso SNMP: que respondan y que no se hayan reiniciado en la última hora.</li>
+    <li>SNMP en los equipos con un perfil de acceso SNMP: que respondan y que no se hayan reiniciado (ellos o su agente SNMP) en la última hora.</li>
     <li>Los grupos por tipo de equipo, sede, sistema operativo, criticidad y VRF, uno por aplicación, y los padres: por dónde llega Nagios a cada equipo.</li>
   </ul></div>
 </div>
 <div class="card mb-3">
   <div class="card-header"><h3 class="card-title">Qué no va</h3></div>
   <div class="card-body"><ul class="mb-0">
-    <li>Las máquinas retiradas o averiadas, las marcadas como «Excluir del descubrimiento» y las que no tienen IP principal (el LEEME.txt dice cuáles).</li>
+    <li>Las máquinas retiradas o averiadas, las marcadas como «Excluir del descubrimiento» y las que no tienen IP principal (el LEEME.txt dice cuáles tienen IPs pero ninguna principal, y cuántas no tienen ninguna).</li>
     <li>Las aplicaciones retiradas y, de cada URL, el usuario y la contraseña y lo que va detrás de «?».</li>
     <li>Las claves: SNMP usa macros $USERn$ que se ponen a mano en resource.cfg.</li>
     <li>Los contactos: los avisos van al grupo inv-avisos y tú pones en él a quien tenga que recibirlos.</li>
