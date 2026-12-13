@@ -41,7 +41,10 @@ Las copias se quedan en el mismo servidor: si se pierde el disco, se pierden con
 `/srv/inventario/.env` y la carpeta `certs/`: no están en la base y sin ellos hay que volver a configurar el
 servidor. El `.env` lleva además la clave que cifra las credenciales SNMP de los perfiles de acceso y la
 contraseña de la cuenta de búsqueda del dominio (`INVENTARIO_CLAVE_CIFRADO`): sin ella, la copia de la base se carga
-entera, pero esas credenciales hay que volver a escribirlas.
+entera, pero esas credenciales hay que volver a escribirlas. Con esa clave se cifra también la del móvil de quien
+tiene el [doble factor](doble-factor.md#la-clave-de-cifrado-del-servidor): sin ella, los códigos del móvil dejan de
+valer. Cada uno entra con un código de recuperación y lo vuelve a activar, o un superusuario se lo quita
+(`manage.py quita_doble_factor`).
 
 ## La clave
 
