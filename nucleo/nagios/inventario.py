@@ -10,7 +10,7 @@ objetos, las descripciones de los servicios y las órdenes ya van listos).
 - Los grupos: por clase de equipo, sede, sistema operativo, criticidad y VRF; y uno por aplicación con sus servicios.
 - Lo que se queda fuera y lo que conviene revisar, para el LEEME.txt.
 """
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -30,7 +30,8 @@ from red.models import DireccionIP, PuertoAbierto
 from . import escapa, padres
 from .tablas import (AUTENTICACION, CIFRADO, CLASES, CON_SNI, DE_RED, GRUPO_APLICACION, GRUPO_CERTIFICADOS,
                      GRUPO_CRITICIDAD, GRUPO_DE_RED, GRUPO_PUERTOS, GRUPO_SEDE, GRUPO_SNMP, GRUPO_SO, GRUPO_URLS,
-                     GRUPO_VIRTUALES, GRUPO_VRF, GRUPO_WEBS, ICONO_A_CLASE, LARGO_DESCRIPCION, MAX_PERFILES,
+                     GRUPO_VIRTUALES, GRUPO_VRF, GRUPO_WEBS, ICONO_A_CLASE, LARGO_DESCRIPCION, LARGO_VISIBLE,
+                     MAX_PERFILES,
                      PLANTILLA_CERTIFICADO, PLANTILLA_CERTIFICADO_AUTO, PLANTILLA_PUESTO, PLANTILLA_SERVICIO,
                      PLANTILLA_SNMP, PLANTILLA_WEB, PREFERIDOS_PARA_VIVO, PREFIJO, PUERTOS_CON_TLS, PUERTOS_TCP,
                      PUERTOS_UDP, SUELEN_SER_UDP, TIPO_A_CLASE, TRANSITO, UDP_CON_OTRO_SERVICIO)
@@ -130,11 +131,14 @@ def lee(servidor=None, raiz=''):
 
 
 def _sin_repetir(bases, usados):
-    """{pk: nombre}: el suyo (bases) o, si otro de pk más baja ya lo tiene, con «-pk» detrás (y «-2», «-3»... si aun
-    así se repite). Apunta los que da en usados."""
+    """{pk: nombre}: el suyo (bases) si nadie más lo tiene; si no, todos los que lo comparten, con «-pk» detrás (y
+    «-2», «-3»... si aun así se repite). Así un nombre nunca pasa de uno a otro: Nagios guarda por el nombre el estado,
+    los comentarios y las paradas programadas. Uno con número es siempre del mismo y uno sin número solo cambia (a uno
+    con número) si aparece otro que se llama igual. Apunta los que da en usados."""
+    cuantos = Counter(bases.values())
     nombres = {}
     for pk in sorted(bases):
-        if bases[pk] not in usados:
+        if cuantos[bases[pk]] == 1 and bases[pk] not in usados:
             nombres[pk] = bases[pk]
             usados.add(bases[pk])
     for pk in sorted(bases):
@@ -253,8 +257,20 @@ class _Lector:
                 self.exportadas.append(m)
                 if m.estado == 'apagada':
                     self.revisa['apagadas'].append(m.nombre)
+        # el nombre de cada una, contando con todas las que no están retiradas (aunque no se exporten): el de una
+        # máquina no cambia porque otra que se llama igual deje de exportarse o vuelva a exportarse
         self.usados = set()
-        self.nombre_de = _sin_repetir({m.pk: PREFIJO + escapa.nombre(m.nombre) for m in self.exportadas}, self.usados)
+        todos = _sin_repetir({m.pk: PREFIJO + self._base(m) for m in maquinas}, self.usados)
+        self.nombre_de = {m.pk: todos[m.pk] for m in self.exportadas}
+
+    @staticmethod
+    def _base(m):
+        """El nombre de una máquina en Nagios, sin el prefijo: el suyo o, si no lleva ninguna letra ni cifra que
+        valga («$$$», «Сервер»), su IP principal."""
+        base = escapa.nombre(m.nombre, vacio='')
+        if not base and m.ip_principal_id:
+            base = escapa.nombre(str(m.ip_principal), vacio='')
+        return base or 'sin-nombre'
 
     @staticmethod
     def _fqdn(m):
@@ -291,7 +307,9 @@ class _Lector:
             grupos.add(self.grupo_de_vrf[ip.vrf_id])
         if m.tipo == 'virtual':
             grupos.add(GRUPO_VIRTUALES[0])
-        alias = [m.nombre, m.categoria.nombre if m.categoria_id else 'Sin categoría']
+        # sin nada que se pueda escribir del nombre («$$$»), la IP
+        visible = m.nombre if escapa.texto(m.nombre, LARGO_VISIBLE) else la_ip
+        alias = [visible, m.categoria.nombre if m.categoria_id else 'Sin categoría']
         if sede is not None:
             alias.append(sede.nombre)
         if m.ubicacion_id:
@@ -310,7 +328,7 @@ class _Lector:
             vivo_tcp = next((p for p in PREFERIDOS_PARA_VIVO if p in abiertos), min(abiertos, default=None))
             if vivo_tcp is None and ip.visto_por == 'puertos':
                 self.revisa['tcp_sin_puerto'].append(m.nombre)
-        return Equipo(nombre=self.nombre_de[m.pk], visible=m.nombre, alias=' · '.join(alias), direccion=direccion,
+        return Equipo(nombre=self.nombre_de[m.pk], visible=visible, alias=' · '.join(alias), direccion=direccion,
                       plantilla=clase.plantilla, grupos=sorted(grupos), notas=' · '.join(notas),
                       url_notas=self._url('maquinas:maquina', m.pk), vivo_tcp=vivo_tcp,
                       avisa=clase.plantilla != PLANTILLA_PUESTO, maquina=m.pk, clase=self.clase[m.pk])
@@ -551,16 +569,31 @@ class _Lector:
 
     # ------------------------------------------------------------------ los certificados (los servicios)
     def _certificados(self):
+        # los certificados que cubren alguna URL https y las URL https de cada máquina: buscados una vez, por el
+        # nombre (por_nombre), y no cada certificado con cada URL (con miles de los dos, la descarga no acabaría)
+        self.cubren_url = set()
+        self.https_de_maquina = defaultdict(list)
+        for host in self.https:
+            candidatos = self.por_nombre.get(host, [])
+            if como_ip(host) is None:
+                candidatos = candidatos + self.por_nombre.get(host.partition('.')[2], [])
+            self.cubren_url.update(c.pk for c in candidatos if self.en_ascii[c.pk].cubre(host))
+            if self.webs[host].padre is not None:
+                self.https_de_maquina[self.webs[host].padre].append(host)
         # primero el que caduca más tarde: el que está en uso si un nombre tiene más de uno sin retirar
         for c in sorted(self.certificados, key=lambda c: (c.caducidad, c.pk), reverse=True):
-            nombre_sni = next((n for n in self.en_ascii[c.pk].nombres() if not n.startswith('*.')), '')
+            nombres = self.en_ascii[c.pk].nombres()
+            nombre_sni = next((n for n in nombres if not n.startswith('*.')), '')
             instalado = sorted((pk for pk in self.instalado_en[c.pk] if pk in self.exportada),
                                key=lambda pk: self.nombre_de[pk])
             if instalado:
-                # en cada máquina donde está, aunque cubra la URL de una aplicación (_en_maquina no lo repite)
+                # en cada máquina donde está, aunque cubra la URL de una aplicación (_en_maquina no lo repite), con su
+                # primer nombre DNS: una IP, solo si no lleva ninguno (es un certificado para esa IP, que puede ser
+                # otra de la máquina); sin ninguno de los dos, con el de la máquina si lo cubre
+                nombre_dns = next((n for n in nombres if not n.startswith('*.') and como_ip(n) is None), '')
                 for pk in instalado:
-                    self._en_maquina(c, self.exportada[pk], nombre_sni)
-            elif any(self.en_ascii[c.pk].cubre(host) for host in self.https):
+                    self._en_maquina(c, self.exportada[pk], nombre_dns or nombre_sni)
+            elif c.pk in self.cubren_url:
                 continue            # ya lo mira la URL que lo usa
             elif nombre_sni and self._padre_de_web(nombre_sni) is not None:
                 # su nombre es el de una máquina: en ella, en el puerto con TLS que tenga
@@ -608,8 +641,8 @@ class _Lector:
     def _lo_mira_una_url(self, c, pk, puerto):
         """¿Ya mira ese certificado en ese puerto de esa máquina la URL https de una aplicación en producción (que
         avisa) servida por ella?"""
-        for host, puertos in self.https.items():
-            if puerto in puertos and self.webs[host].padre == pk and self.en_ascii[c.pk].cubre(host):
+        for host in self.https_de_maquina.get(pk, ()):
+            if puerto in self.https[host] and self.en_ascii[c.pk].cubre(host):
                 apps = self.por_clave['certificado', host, host, puerto].apps
                 if any(self.apps[a]['estado'] == 'produccion' for a in apps):
                     return True
@@ -622,7 +655,8 @@ class _Lector:
         perfiles = list(PerfilAcceso.objects.filter(tipo__in=('snmp_v2c', 'snmp_v3'))
                         .values('id', 'nombre', 'tipo', 'autenticacion', 'cifrado', 'puerto', 'macro_nagios')
                         .order_by('pk'))
-        llenas = sum(p['macro_nagios'] is not None for p in perfiles) >= MAX_PERFILES
+        # los sitios libres: cuentan todos los perfiles SNMP con sus macros, también los que no usa ninguna máquina
+        libres = MAX_PERFILES - sum(p['macro_nagios'] is not None for p in perfiles)
         usados = {m.perfil_de_acceso_id for m in self.exportadas if m.perfil_de_acceso_id}
         self.con_snmp = set()       # las máquinas con su servicio SNMP
         de_perfil, macros = {}, {}
@@ -632,10 +666,14 @@ class _Lector:
             a = p['macro_nagios']
             nombre, puerto = p['nombre'], p['puerto']
             autenticacion, cifrado = AUTENTICACION.get(p['autenticacion']), CIFRADO.get(p['cifrado'])
-            if a is None and llenas:
-                problema = f'no caben más de {MAX_PERFILES} perfiles SNMP'
+            if a is None and libres <= 0:
+                problema = (f'no caben más de {MAX_PERFILES} perfiles SNMP (cuentan todos, también los que no usa '
+                            'ninguna máquina): borra los que no uses y vuelve a guardar este para que reciba sus '
+                            'macros')
             elif a is None:
-                # uno que no la recibió: se creó con los contenedores sin actualizar, mientras se migraba la base
+                # uno que no la recibió: se creó con los contenedores sin actualizar, mientras se migraba la base, o
+                # cuando ya había 18 y luego se borró otro. Cada sitio libre, para uno solo
+                libres -= 1
                 problema = 'sin sus macros de Nagios: vuelve a guardar el perfil para que las reciba'
             elif p['tipo'] == 'snmp_v3' and p['cifrado'] and cifrado is None:
                 problema = f'cifrado {p["cifrado"]}, que check_snmp no admite'
@@ -724,8 +762,10 @@ class _Lector:
             if sede is not None:
                 sedes[sede.pk] = sede
         vrfs = {m.ip_principal.vrf_id: m.ip_principal.vrf for m in self.exportadas if m.ip_principal.vrf_id}
-        self.grupo_de_sede = _sin_repetir({pk: GRUPO_SEDE + escapa.nombre(s.codigo or s.nombre)
-                                           for pk, s in sedes.items()}, set())
+        # la sede, por su código o, si no tiene (o no lleva ninguna letra ni cifra), por su nombre
+        self.grupo_de_sede = _sin_repetir({
+            pk: GRUPO_SEDE + (escapa.nombre(s.codigo, vacio='') or escapa.nombre(s.nombre)) for pk, s in sedes.items()
+        }, set())
         self.grupo_de_vrf = _sin_repetir({pk: GRUPO_VRF + escapa.nombre(v.nombre) for pk, v in vrfs.items()}, set())
         self.grupo_de_app = _sin_repetir({pk: GRUPO_APLICACION + escapa.nombre(a['nombre'])
                                           for pk, a in self.apps.items()}, set())
