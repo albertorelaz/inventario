@@ -17,7 +17,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.messages import get_messages
 from django.core.management import CommandError, call_command
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -26,7 +26,7 @@ from nucleo.models import Ajustes
 
 from . import bloqueo, doble_factor, totp
 from .models import Acceso, DobleFactor
-from .vistas import PENDIENTE
+from .vistas import ALTA, PENDIENTE
 
 CLAVE = 'una-clave-de-prueba-larga'
 CLAVE_CIFRADO = 'solo-para-las-pruebas-del-doble-factor-0123456789'
@@ -159,7 +159,40 @@ class Alta(TestCase):
         self.assertContains(r, 'Falta la clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO')
         self.assertNotContains(r, '<svg viewBox')
         self.assertFalse(DobleFactor.objects.exists())
-        self.assertIsNone(doble_factor.activa(self.pepa, '123456'))
+        self.assertIsNone(doble_factor.activa(self.pepa, '123456', ''))
+
+    def test_el_alta_a_medias_solo_la_ve_la_sesion_que_la_empezo(self):
+        # otra sesión de la misma cuenta (quien sepa la contraseña, por ejemplo) no ve el secreto del alta a medias:
+        # recibe uno nuevo, y el de antes ya no se puede confirmar
+        primero = self.secreto_de_la_pagina(self.client.get(reverse('doble_factor')))
+        otro = Client()
+        otro.force_login(self.pepa)
+        segundo = self.secreto_de_la_pagina(otro.get(reverse('doble_factor')))
+        self.assertNotEqual(segundo, primero)
+        self.assertEqual(cifrado.descifra(DobleFactor.objects.get(usuario=self.pepa).secreto), segundo)
+        # en la primera sesión, un código del primero no lo activa (y la página enseña otro secreto)
+        r = self.client.post(reverse('doble_factor_activar'), {'codigo': ahora(primero)})
+        self.assertContains(r, 'Ese código no vale')
+        self.assertFalse(doble_factor.activo(self.pepa))
+        tercero = self.secreto_de_la_pagina(r)
+        self.assertNotIn(tercero, (primero, segundo))
+        # ni en la otra, un código de un secreto que no es el suyo
+        r = otro.post(reverse('doble_factor_activar'), {'codigo': ahora(tercero)})
+        self.assertContains(r, 'Ese código no vale')
+        self.assertFalse(doble_factor.activo(self.pepa))
+        # sin la marca de la sesión, tampoco
+        self.assertIsNone(doble_factor.activa(self.pepa, ahora(self.secreto_de_la_pagina(r)), ''))
+        self.assertIsNone(doble_factor.activa(self.pepa, ahora(self.secreto_de_la_pagina(r)), 'otra-marca'))
+        # la marca no se guarda en claro en la base, sino su huella
+        alta = DobleFactor.objects.get(usuario=self.pepa)
+        self.assertNotEqual(alta.marca, otro.session[ALTA])
+        self.assertEqual(len(alta.marca), 64)
+        # con el código del suyo, sí; la marca ya no hace falta
+        r = otro.post(reverse('doble_factor_activar'), {'codigo': ahora(self.secreto_de_la_pagina(r))})
+        self.assertEqual(len(re.findall(r'<code class="fs-3">', r.content.decode())), 10)
+        self.assertTrue(doble_factor.activo(self.pepa))
+        self.assertEqual(DobleFactor.objects.get(usuario=self.pepa).marca, '')
+        self.assertNotIn(ALTA, otro.session)
 
     def test_codigos_de_recuperacion(self):
         secreto, codigos = activa_para(self.pepa)
@@ -169,7 +202,9 @@ class Alta(TestCase):
         self.assertEqual(doble_factor.comprueba(self.pepa, codigos[0]), (None, 9))
         self.assertEqual(doble_factor.comprueba(self.pepa, 'abcd-efgh-jkmn'), (None, 9))
         # hacer otros: con un código malo, nada; con uno bueno, otros 10 y los de antes dejan de valer
-        r = self.client.post(reverse('doble_factor_codigos'), {'codigo': 'mal'})
+        with self.assertLogs('nucleo.acceso', 'WARNING') as registro:
+            r = self.client.post(reverse('doble_factor_codigos'), {'codigo': 'mal'})
+        self.assertIn("Entrada fallida: usuario='pepa'", registro.output[1])
         self.assertRedirects(r, reverse('doble_factor'))
         self.assertEqual(len(DobleFactor.objects.get(usuario=self.pepa).codigos), 9)
         r = self.client.post(reverse('doble_factor_codigos'), {'codigo': ahora(secreto)})
@@ -180,9 +215,31 @@ class Alta(TestCase):
         # el mismo código del móvil ya no vale para otra cosa
         self.assertEqual(doble_factor.comprueba(self.pepa, ahora(secreto))[0], None)
 
+    def test_dentro_un_codigo_malo_cuenta_para_el_bloqueo(self):
+        # con una sesión robada (sin la contraseña) tampoco se pueden probar códigos sin fin en «Hacer otros» y
+        # «Quitar»: cuentan como intentos fallidos de entrar, y al quinto ni un código bueno vale
+        secreto, _ = activa_para(self.pepa)
+        malo = '123456' if ahora(secreto) != '123456' else '654321'
+        for i in range(bloqueo.intentos()):
+            url = 'doble_factor_codigos' if i % 2 else 'doble_factor_quitar'
+            with self.assertLogs('nucleo.acceso', 'WARNING') as registro:
+                self.assertRedirects(self.client.post(reverse(url), {'codigo': malo}), reverse('doble_factor'))
+            self.assertIn("Código del doble factor incorrecto al ", registro.output[0])
+        self.assertEqual(Acceso.objects.filter(usuario='pepa', correcto=False).count(), bloqueo.intentos())
+        self.assertTrue(bloqueo.bloqueado('pepa', '127.0.0.1'))
+        for url in ('doble_factor_quitar', 'doble_factor_codigos'):
+            with self.assertLogs('nucleo.acceso', 'WARNING') as registro:
+                r = self.client.post(reverse(url), {'codigo': ahora(secreto)}, follow=True)
+            self.assertIn("Código del doble factor rechazado (bloqueado): usuario='pepa'", registro.output[0])
+            self.assertContains(r, 'Demasiados intentos fallidos: espera 15 minutos')
+            self.assertTrue(doble_factor.activo(self.pepa))
+        # el código bueno ni se ha mirado: aún vale
+        self.assertEqual(doble_factor.comprueba(self.pepa, ahora(secreto))[0], doble_factor.MOVIL)
+
     def test_quitarlo_pide_un_codigo(self):
         secreto, _ = activa_para(self.pepa)
-        r = self.client.post(reverse('doble_factor_quitar'), {'codigo': ''})
+        with self.assertLogs('nucleo.acceso', 'WARNING'):
+            r = self.client.post(reverse('doble_factor_quitar'), {'codigo': ''})
         self.assertRedirects(r, reverse('doble_factor'))
         self.assertTrue(doble_factor.activo(self.pepa))
         with self.assertLogs('nucleo.acceso', 'INFO') as registro:
@@ -273,6 +330,28 @@ class Entrada(TestCase):
         self.assertNotIn(PENDIENTE, self.client.session)
         with self.assertLogs('nucleo.acceso', 'WARNING'):
             self.assertContains(self.entra(), 'Demasiados intentos fallidos')
+        self.assertFalse(self.dentro())
+
+    def test_quien_sabe_la_contrasena_antes_del_alta_no_se_apunta_el_secreto(self):
+        # alguien con la contraseña entra antes de que la dueña active el doble factor, abre la página del alta, se
+        # apunta el secreto y sale; luego la dueña lo activa. Con lo apuntado no puede entrar: era otro secreto
+        DobleFactor.objects.all().delete()
+        self.entra()
+        self.assertTrue(self.dentro())
+        r = self.client.get(reverse('doble_factor'))
+        apuntado = re.search(r'<code class="text-break">([A-Z2-7 ]+)</code>', r.content.decode()).group(1)
+        apuntado = apuntado.replace(' ', '')
+        self.client.post(reverse('logout'))
+        duena = Client()
+        duena.post(reverse('login'), {'username': 'pepa', 'password': CLAVE})
+        r = duena.get(reverse('doble_factor'))
+        suyo = re.search(r'<code class="text-break">([A-Z2-7 ]+)</code>', r.content.decode()).group(1).replace(' ', '')
+        self.assertNotEqual(suyo, apuntado)
+        duena.post(reverse('doble_factor_activar'), {'codigo': ahora(suyo)})
+        self.assertTrue(doble_factor.activo(self.pepa))
+        self.entra()
+        with self.assertLogs('nucleo.acceso', 'WARNING'):
+            self.assertContains(self.codigo(ahora(apuntado, 1)), 'Ese código no vale')
         self.assertFalse(self.dentro())
 
     def test_lo_pendiente_caduca(self):
@@ -485,6 +564,35 @@ class Qr(SimpleTestCase):
         self.assertEqual(pintados, esperados)
         self.assertEqual(lado, max(x for x, _ in esperados) + 1 + 4)
         self.assertRegex(trazo, r'^[Mhvz0-9 -]+$')
+
+
+class Lineas(SimpleTestCase):
+    def test_como_mucho_120_caracteres(self):
+        ficheros = ['accesos/doble_factor.py', 'accesos/vistas.py', 'accesos/totp.py', 'accesos/admin.py',
+                    'accesos/models.py', 'accesos/tests_doble_factor.py',
+                    'accesos/management/commands/quita_doble_factor.py']
+        for fichero in ficheros:
+            for n, linea in enumerate((RAIZ / fichero).read_text(encoding='utf-8').splitlines(), 1):
+                self.assertLessEqual(len(linea), 120, f'{fichero}:{n}')
+
+
+class Documentacion(SimpleTestCase):
+    def test_las_librerias_de_python_en_la_documentacion_tecnica(self):
+        # cuántas son y una fila por cada una: al añadir segno se quedó atrás
+        texto = (RAIZ / 'docs/tecnica/08-desarrollo.md').read_text(encoding='utf-8')
+        directas = [linea.split('>')[0].split('=')[0].split('[')[0].strip()
+                    for linea in (RAIZ / 'requirements.in').read_text(encoding='utf-8').splitlines()
+                    if linea.strip() and not linea.startswith('#')]
+        todas = re.findall(r'^\S+==', (RAIZ / 'requirements.txt').read_text(encoding='utf-8'), re.M)
+        self.assertIn(f'son {len(directas)} directas ({len(todas)} contando las que traen ellas)', texto)
+        tabla = texto.split('| Librería | Para qué |')[1].split('\n\n')[0].lower()
+        for libreria in directas:
+            self.assertIn(libreria.lower(), tabla)
+
+    def test_las_copias_avisan_de_la_clave_del_doble_factor(self):
+        texto = (RAIZ / 'docs/guia/copias.md').read_text(encoding='utf-8')
+        self.assertIn('(doble-factor.md#la-clave-de-cifrado-del-servidor)', texto)
+        self.assertIn('quita_doble_factor', texto)
 
 
 class Proxy(SimpleTestCase):

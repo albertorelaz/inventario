@@ -42,6 +42,7 @@ class DobleFactor(models.Model):
     - ultimo_paso: el último paso de 30 segundos que se usó; un código ya usado no vuelve a valer (accesos/totp.py).
     - De los códigos de recuperación solo se guarda su huella (SHA-256 con la sal de la cuenta): se enseñan una vez, al
       hacerlos, y cada uno vale una sola vez. Al usarse, sale de la lista.
+    - El alta a medias es de la sesión que la empezó (marca): otra sesión de la misma cuenta no ve su secreto.
     Sin historial (el secreto no se copia a ningún sitio): lo que pasa (activar, quitar, usar un código de
     recuperación) va al registro de la aplicación.
     """
@@ -55,6 +56,9 @@ class DobleFactor(models.Model):
     ultimo_paso = models.BigIntegerField('último paso usado', null=True, blank=True, editable=False)
     sal = models.CharField('sal', max_length=32, blank=True, editable=False)
     codigos = models.JSONField('códigos de recuperación', default=list, blank=True, editable=False)
+    # del alta a medias: la huella de la marca que guarda en su sesión quien la empezó. Solo esa sesión vuelve a ver
+    # el secreto y lo puede confirmar; otra (quien sepa la contraseña, por ejemplo) recibe uno nuevo
+    marca = models.CharField('marca del alta', max_length=64, blank=True, editable=False)
 
     class Meta:
         verbose_name = 'doble factor'

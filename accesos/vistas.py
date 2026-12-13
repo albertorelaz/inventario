@@ -32,6 +32,8 @@ from . import bloqueo, doble_factor, totp
 registro = logging.getLogger('nucleo.acceso')
 
 PENDIENTE = 'accesos_pendiente'
+# la marca del alta a medias de esta sesión (doble_factor.secreto_del_alta): solo ella ve su secreto y lo confirma
+ALTA = 'accesos_alta'
 MINUTOS_PARA_EL_CODIGO = 5
 
 
@@ -149,7 +151,7 @@ def _pagina(request, **contexto):
     if doble is None:
         contexto['sin_clave'] = doble_factor.problema()
         if not contexto['sin_clave']:
-            secreto = doble_factor.secreto_del_alta(usuario)
+            secreto, request.session[ALTA] = doble_factor.secreto_del_alta(usuario, request.session.get(ALTA, ''))
             uri = totp.uri(secreto, usuario.get_username())
             contexto['lado'], contexto['trazo'] = qr(uri)
             contexto['secreto'] = ' '.join(secreto[i:i + 4] for i in range(0, len(secreto), 4))
@@ -171,10 +173,24 @@ def _codigos(request, codigos, titulo):
 def activar(request):
     if doble_factor.activo(request.user):
         return redirect('doble_factor')
-    codigos = doble_factor.activa(request.user, request.POST.get('codigo', ''))
+    codigos = doble_factor.activa(request.user, request.POST.get('codigo', ''), request.session.get(ALTA, ''))
     if codigos is None:
-        return _pagina(request, error='Ese código no vale. Escribe el que sale ahora en el móvil.')
+        return _pagina(request, error='Ese código no vale. Escribe el que sale ahora en el móvil (si el código QR ha '
+                                      'cambiado, vuelve a escanearlo).')
+    request.session.pop(ALTA, None)
     return _codigos(request, codigos, 'Doble factor activado')
+
+
+def _bloqueado_dentro(request):
+    """Para cambiar algo con un código, dentro: ¿está bloqueada la cuenta (desde esta IP o desde todas)? Si lo está,
+    no se mira el código y se apunta como otro intento fallido. Así, con una sesión robada (sin la contraseña),
+    tampoco se pueden probar códigos sin fin: cuentan para el mismo bloqueo que al entrar."""
+    usuario = request.user
+    if not bloqueo.bloqueado(usuario.get_username(), ip_cliente(request)):
+        return False
+    _falla(request, usuario, 'Código del doble factor rechazado (bloqueado)')
+    messages.error(request, f'Demasiados intentos fallidos: espera {bloqueo.minutos()} minutos y vuelve a probar.')
+    return True
 
 
 @require_POST
@@ -182,10 +198,11 @@ def activar(request):
 def otros_codigos(request):
     if not doble_factor.activo(request.user):
         return redirect('doble_factor')
+    if _bloqueado_dentro(request):
+        return redirect('doble_factor')
     codigos = doble_factor.nuevos_codigos(request.user, request.POST.get('codigo', ''))
     if codigos is None:
-        registro.warning('Código del doble factor incorrecto al pedir códigos de recuperación: usuario=%r ip=%s',
-                         request.user.get_username(), ip_cliente(request))
+        _falla(request, request.user, 'Código del doble factor incorrecto al pedir códigos de recuperación')
         messages.error(request, 'Ese código no vale: no se han cambiado los códigos de recuperación.')
         return redirect('doble_factor')
     return _codigos(request, codigos, 'Códigos de recuperación nuevos')
@@ -196,16 +213,17 @@ def otros_codigos(request):
 def quitar(request):
     # también si es obligatorio: así se cambia de móvil (ObligaDobleFactor no deja seguir sin activarlo otra vez)
     usuario = request.user
+    if _bloqueado_dentro(request):
+        return redirect('doble_factor')
     tipo, _ = doble_factor.comprueba(usuario, request.POST.get('codigo', ''))
     if tipo is None:
-        registro.warning('Código del doble factor incorrecto al quitarlo: usuario=%r ip=%s', usuario.get_username(),
-                         ip_cliente(request))
+        _falla(request, usuario, 'Código del doble factor incorrecto al quitarlo')
         messages.error(request, 'Ese código no vale: el doble factor sigue activado.')
         return redirect('doble_factor')
     doble_factor.quita(usuario)
     if doble_factor.obligatorio_para(usuario):
-        messages.success(request, 'Doble factor quitado. Es obligatorio para tu cuenta: actívalo otra vez, con el móvil '
-                                  'nuevo, para seguir.')
+        messages.success(request, 'Doble factor quitado. Es obligatorio para tu cuenta: actívalo otra vez, con el '
+                                  'móvil nuevo, para seguir.')
     else:
         messages.success(request, 'Doble factor quitado: ya entras solo con la contraseña.')
     return redirect('doble_factor')

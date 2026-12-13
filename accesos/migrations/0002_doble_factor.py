@@ -60,6 +60,15 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 (
+                    "marca",
+                    models.CharField(
+                        blank=True,
+                        editable=False,
+                        max_length=64,
+                        verbose_name="marca del alta",
+                    ),
+                ),
+                (
                     "usuario",
                     models.OneToOneField(
                         on_delete=django.db.models.deletion.DB_CASCADE,

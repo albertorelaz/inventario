@@ -69,29 +69,40 @@ def obligatorio_para(usuario):
 
 # --- el alta
 
-def secreto_del_alta(usuario):
-    """El secreto del alta a medias de la cuenta (para el código QR): el que ya tenía, si aún se puede leer, o uno
-    nuevo. SinClave si falta la clave de cifrado. Nunca toca un doble factor ya activo."""
+def _de_esta_sesion(alta, marca):
+    """¿Empezó el alta la sesión que lleva esta marca? Se compara su huella, la que guarda la fila."""
+    return bool(marca and alta.marca) and hmac.compare_digest(alta.marca, hashlib.sha256(marca.encode()).hexdigest())
+
+
+def secreto_del_alta(usuario, marca):
+    """El secreto del alta a medias de la cuenta (para el código QR) y la marca de la sesión que la empezó: (secreto,
+    marca). `marca` es la que esta sesión ya tenía (o ''). Si el alta es de esta sesión y el secreto aún se puede
+    leer, el mismo (el móvil ya lo puede tener escaneado); si no, uno nuevo con otra marca, y el de antes deja de
+    valer. Así nadie ve el secreto de un alta que empezó otro: quien supiera la contraseña antes de que el dueño lo
+    active no se lo puede apuntar para entrar después. SinClave si falta la clave de cifrado. Nunca toca un doble
+    factor ya activo."""
     from descubrimiento import cifrado
     alta = DobleFactor.objects.filter(usuario=usuario, activo=False).first()
-    if alta is not None:
+    if alta is not None and _de_esta_sesion(alta, marca):
         try:
-            return cifrado.descifra(alta.secreto)
+            return cifrado.descifra(alta.secreto), marca
         except cifrado.NoSeDescifra:
             pass
-    secreto = totp.nuevo_secreto()
+    secreto, marca = totp.nuevo_secreto(), secrets.token_urlsafe(32)
     DobleFactor.objects.update_or_create(usuario=usuario, activo=False,
-                                         defaults={'secreto': cifrado.cifra(secreto), 'ultimo_paso': None})
-    return secreto
+                                         defaults={'secreto': cifrado.cifra(secreto), 'ultimo_paso': None,
+                                                   'marca': hashlib.sha256(marca.encode()).hexdigest()})
+    return secreto, marca
 
 
-def activa(usuario, codigo, ahora=None):
-    """Confirma el alta con un código del móvil. Devuelve los códigos de recuperación (en claro, para enseñarlos una
-    vez) o None si el código no vale o no hay alta a medias."""
+def activa(usuario, codigo, marca, ahora=None):
+    """Confirma el alta con un código del móvil. `marca`: la de esta sesión; solo vale el alta que empezó ella.
+    Devuelve los códigos de recuperación (en claro, para enseñarlos una vez) o None si el código no vale o no hay
+    alta a medias de esta sesión."""
     from descubrimiento import cifrado
     with transaction.atomic():
         alta = DobleFactor.objects.select_for_update().filter(usuario=usuario, activo=False).first()
-        if alta is None:
+        if alta is None or not _de_esta_sesion(alta, marca):
             return None
         try:
             paso = totp.paso_valido(cifrado.descifra(alta.secreto), codigo, None, ahora)
@@ -99,7 +110,7 @@ def activa(usuario, codigo, ahora=None):
             return None
         if paso is None:
             return None
-        alta.activo, alta.activado, alta.ultimo_paso = True, timezone.now(), paso
+        alta.activo, alta.activado, alta.ultimo_paso, alta.marca = True, timezone.now(), paso, ''
         codigos = _nuevos_codigos(alta)
         alta.save()
     registro.info('Doble factor activado: usuario=%r', usuario.get_username())

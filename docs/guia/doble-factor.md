@@ -19,6 +19,10 @@ entienden estos códigos (TOTP, de 6 cifras y 30 segundos).
 Si la página dice que falta la clave de cifrado del servidor, aún no se puede activar: avisa a quien administra el
 servidor (la pone `actualizar.sh`).
 
+El código QR es solo de esa sesión del navegador: si vuelves a la página, sale el mismo, pero si la abres en otro
+navegador (o sales y vuelves a entrar) sale otro, y el de antes ya no vale. Así nadie más puede apuntarse la clave de
+tu móvil antes de que lo actives.
+
 ## Entrar
 
 Escribe tu usuario y tu contraseña como siempre. Después, la página pide el código: escribe el que sale ahora en el
