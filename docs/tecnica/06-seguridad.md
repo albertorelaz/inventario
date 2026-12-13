@@ -28,6 +28,7 @@ bastionado está preparado y probado, pero todavía no está aplicado en el serv
 | Un fallo en el proxy | El proxy no tiene los secretos ni la contraseña de la base; con el bastionado, además, no llega a la base ni sale a internet |
 | Un fallo en la aplicación o en una librería | Contenedor sin root, de solo lectura y sin permisos; entra en la base con su propia cuenta, sin superusuario, y lo que deja en la base no lo ejecuta el superusuario; las librerías se examinan en cada publicación; con el bastionado, sin salida a internet |
 | Una librería o una imagen cambiadas (cadena de suministro) | Todo va fijado por su huella y se comprueba al construir y al instalar; la lista de las huellas de las imágenes va firmada por el pipeline |
+| Un texto del inventario que acaba en la configuración de Nagios | Los textos y las URL que van a los .cfg no llevan nada que la shell interprete, así que un nombre de máquina no puede lanzar una orden en el servidor de Nagios. Las claves de SNMP no van en el .zip; en el servidor de Nagios se ven con ps mientras se hace la comprobación, y el LEEME.txt lo dice ([Exportar a Nagios](../guia/nagios.md)) |
 | El robo de una copia | Va cifrada; sin la clave privada, que solo lee root, y su contraseña, que no se guarda en el servidor, no se abre |
 
 El análisis completo, contenedor a contenedor y con lo que no se puede evitar, en el
