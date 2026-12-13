@@ -1930,7 +1930,8 @@ class FirmaDeLasHuellas(SimpleTestCase):
         self.fichero = self.carpeta / 'imagenes.sha256'
         self.fichero.write_text('\n'.join([
             '# Imágenes del inventario publicadas por el pipeline: versión v1', f'INVENTARIO_IMAGEN={self.APP}',
-            f'INVENTARIO_IMAGEN_ID={self.ID_APP}', f'#   huella del registro: ghcr.io/ejemplo/inventario@{self.HUELLA_APP}',
+            f'INVENTARIO_IMAGEN_ID={self.ID_APP}',
+            f'#   huella del registro: ghcr.io/ejemplo/inventario@{self.HUELLA_APP}',
             f'INVENTARIO_PROXY_IMAGEN={self.PROXY}', f'INVENTARIO_PROXY_IMAGEN_ID={self.ID_PROXY}',
             f'#   huella del registro: ghcr.io/ejemplo/inventario/proxy@{self.HUELLA_PROXY}',
             f'INVENTARIO_BD_IMAGEN={self.BD}', f'INVENTARIO_BD_IMAGEN_ID={self.ID_BD}']) + '\n')
@@ -1940,7 +1941,8 @@ class FirmaDeLasHuellas(SimpleTestCase):
         self.clave.write_text(''.join(Path(f'{clave}.pub').read_text() for clave in claves))
 
     def en_la_instalacion(self, clave=None):
-        """imagenes.sha256 en la carpeta de la instalación, firmado con esa clave (con la del pipeline, si no se dice)."""
+        """imagenes.sha256 en la carpeta de la instalación, firmado con esa clave (con la del pipeline, si no se
+        dice)."""
         aqui = self.aqui / 'imagenes.sha256'
         shutil.copy(self.fichero, aqui)
         firma(aqui, clave or self.privada)
@@ -2040,9 +2042,9 @@ class FirmaDeLasHuellas(SimpleTestCase):
         self.assertEqual(self.lanza('--para-arrancar', PATH=camino).returncode, 0)
 
     def test_para_arrancar_las_del_env_firmadas(self):
-        """--para-arrancar (actualizar.sh, paso 4) y sin nada: las líneas INVENTARIO_* del .env (como las ve docker
-        compose) tienen que ser las del imagenes.sha256 firmado de la carpeta de la instalación. Si no, no compara
-        ninguna imagen ni deja arrancar."""
+        """--para-arrancar (actualizar.sh, paso 4) y sin nada: el id de cada imagen del .env (como lo ve docker
+        compose) tiene que ser el del imagenes.sha256 firmado de la carpeta de la instalación. Si no, no compara
+        ninguna imagen ni deja arrancar. El nombre puede ser otro: lo que arranca se compara después por su id."""
         self.instala_la_clave(self.privada)
         aqui = self.en_la_instalacion()
         for argumentos in ((), ('--para-arrancar',)):
@@ -2051,24 +2053,46 @@ class FirmaDeLasHuellas(SimpleTestCase):
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertIn('== Firma de las huellas del .env (imagenes.sha256 de aquí)\n   BIEN: la firma es buena',
                               r.stdout)
-                self.assertIn('   BIEN: las líneas INVENTARIO_* del .env son las de imagenes.sha256\n', r.stdout)
+                self.assertIn('   BIEN: el id de cada imagen del .env (INVENTARIO_*_ID) es el de imagenes.sha256\n',
+                              r.stdout)
                 self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
-        # el id en mayúsculas es el mismo; y con internet, en vez de la etiqueta, la huella del registro de su línea
-        self.escribe_env(id_bd=self.ID_BD.upper(), app=f'ghcr.io/ejemplo/inventario@{self.HUELLA_APP}')
+        # el id en mayúsculas es el mismo. Y el nombre puede ser otro: con internet, la huella del registro en vez de
+        # la etiqueta; la de un registro interno (docs/bastionado.md, «registro»); latest; o, para la base, nada (la
+        # de compose.yaml). Lo que arranca, con el id del .env, es la imagen firmada
+        imagen_app = {'id': self.ID_APP, 'configs': [self.ID_APP[7:]], 'digests': [], 'version': 'v1'}
+        imagen_proxy = {'id': self.ID_PROXY, 'configs': [self.ID_PROXY[7:]], 'digests': [], 'version': 'v1'}
+        self.imagenes(otras={'registro.example.org:5000/inventario:v1': imagen_app,
+                             'registro.example.org:5000/inventario/proxy:v1': imagen_proxy,
+                             'ghcr.io/ejemplo/inventario:latest': imagen_app})
+        for caso, kwargs, lineas in (
+                ('huella del registro', {'app': f'ghcr.io/ejemplo/inventario@{self.HUELLA_APP}'}, ()),
+                ('registro interno', {'app': 'registro.example.org:5000/inventario:v1',
+                                      'proxy': 'registro.example.org:5000/inventario/proxy:v1'}, ()),
+                ('latest', {'app': 'ghcr.io/ejemplo/inventario:latest', 'id_bd': self.ID_BD.upper()}, ()),
+                ('la base sin nombre', {}, ('INVENTARIO_BD_IMAGEN=',))):
+            with self.subTest(caso):
+                self.escribe_env(*lineas, **kwargs)
+                for argumentos in (('--para-arrancar',), ()):
+                    r = self.lanza(*argumentos)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertIn('BIEN: el id de cada imagen del .env (INVENTARIO_*_ID) es el de', r.stdout)
+                    self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
+        # con otro nombre y el id firmado, si lo que arranca es otra imagen, no arranca (su id no es el del .env)
+        self.imagenes(otras={'ghcr.io/ejemplo/inventario:v2': {'id': huella('7'), 'configs': ['7' * 64],
+                                                                'digests': [], 'version': 'v2'}})
+        self.escribe_env(app='ghcr.io/ejemplo/inventario:v2')
         r = self.lanza('--para-arrancar')
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # una línea que no es la suya
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('BIEN: el id de cada imagen del .env (INVENTARIO_*_ID) es el de', r.stdout)
+        self.assertIn('MAL: su id no es el que se espera: no es la imagen que publicó el pipeline', r.stdout)
+        # un id que no es el suyo
         for caso, linea, kwargs in (
                 ('otro id', f'INVENTARIO_PROXY_IMAGEN_ID: en el .env, {huella("9")}; en imagenes.sha256, '
                             f'{self.ID_PROXY}', {'id_proxy': huella('9')}),
-                ('otra imagen', f'INVENTARIO_IMAGEN: en el .env, ghcr.io/ejemplo/inventario:v2; en imagenes.sha256, '
-                                f'{self.APP}', {'app': 'ghcr.io/ejemplo/inventario:v2'}),
                 ('sin id', f'INVENTARIO_BD_IMAGEN_ID: en el .env, (nada); en imagenes.sha256, {self.ID_BD}',
                  {'id_bd': ''}),
-                ('la huella del registro de otra', 'INVENTARIO_IMAGEN: en el .env, ghcr.io/ejemplo/inventario@'
-                                                   f'{huella("7")}', {'app': f'ghcr.io/ejemplo/inventario@{huella("7")}'}),
-                ('la del proxy en la aplicación', 'INVENTARIO_IMAGEN: en el .env, ghcr.io/ejemplo/inventario/proxy@',
-                 {'app': f'ghcr.io/ejemplo/inventario/proxy@{self.HUELLA_PROXY}'})):
+                ('el del proxy en la aplicación', f'INVENTARIO_IMAGEN_ID: en el .env, {self.ID_PROXY}; en '
+                                                  f'imagenes.sha256, {self.ID_APP}', {'id_app': self.ID_PROXY})):
             with self.subTest(caso):
                 self.escribe_env(**kwargs)
                 for argumentos in (('--para-arrancar',), ()):
@@ -2144,9 +2168,12 @@ class FirmaDeLasHuellas(SimpleTestCase):
         r = self.lanza(str(self.fichero))
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn('firma-imagenes.pub no es una clave pública de ssh-keygen', r.stdout)
-        # ni la clave ni las huellas firmadas van con los ficheros de cada versión: se ponen aparte, una vez
-        self.assertEqual([f.name for f in SERVIDOR.iterdir() if f.name.startswith(('firma-imagenes', 'imagenes.'))],
-                         [])
+        # ni la clave ni las huellas firmadas van con los ficheros de cada versión: se ponen aparte, una vez. Los del
+        # repositorio (los que lleva git archive), no los que haya dejado alguien en su copia
+        from nucleo.tests_generico import ficheros
+        servidor = SERVIDOR.relative_to(RAIZ)
+        self.assertEqual([str(f) for f in ficheros() if f.parent == servidor
+                          and f.name.startswith(('firma-imagenes', 'imagenes.'))], [])
 
 
 def bloque_run(yml, paso):
@@ -2587,7 +2614,8 @@ class FirmaEnElPipeline(SimpleTestCase):
         self.assertEqual((hay, queda), (['imagenes.sha256'], []))
         self.assertIn('::warning::imagenes.sha256 sin firmar: falta el secreto FIRMA_IMAGENES (docs/guia/huella-de-las-'
                       'imagenes.md, «La firma de las huellas»)', r.stdout)
-        self.assertIn('**`imagenes.sha256` sin firmar: falta el secreto FIRMA_IMAGENES', (carpeta / 'resumen').read_text())
+        self.assertIn('**`imagenes.sha256` sin firmar: falta el secreto FIRMA_IMAGENES',
+                      (carpeta / 'resumen').read_text())
         # ese apartado de la guía es el que dice cómo ponerlo
         guia = (RAIZ / 'docs' / 'guia' / 'huella-de-las-imagenes.md').read_text(encoding='utf-8')
         self.assertIn('\n## La firma de las huellas\n', guia)
@@ -2600,7 +2628,8 @@ class FirmaEnElPipeline(SimpleTestCase):
         self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
         [privada] = claves_de_prueba(carpeta / 'claves', 'pipeline')
         [con_contrasena] = claves_de_prueba(carpeta / 'claves', 'con-contrasena', contrasena='solo-para-pruebas')
-        for como, secreto in (('no es una clave', 'no es una clave'), ('la pública', Path(f'{privada}.pub').read_text()),
+        for como, secreto in (('no es una clave', 'no es una clave'),
+                              ('la pública', Path(f'{privada}.pub').read_text()),
                               ('con contraseña', con_contrasena.read_text())):
             with self.subTest(como):
                 r, _, _, hay, queda = self.lanza_firma(carpeta, secreto)

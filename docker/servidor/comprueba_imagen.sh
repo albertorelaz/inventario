@@ -27,9 +27,9 @@
 #   con imagenes.sha256   su firma, imagenes.sha256.sig, junto a él. Si falta o no es buena: MAL, sale con 1 y no
 #                         compara ninguna imagen
 #   sin nada (y con --para-arrancar)
-#                         las líneas INVENTARIO_* del .env tienen que ser las del imagenes.sha256 de esta carpeta, con
-#                         su firma buena en imagenes.sha256.sig. Si no: MAL, sale con 1 y no compara (ni arranca)
-#                         ninguna imagen
+#                         el id de cada imagen del .env (INVENTARIO_*_ID) tiene que ser el del imagenes.sha256 de
+#                         esta carpeta, con su firma buena en imagenes.sha256.sig. Si no: MAL, sale con 1 y no
+#                         compara (ni arranca) ninguna imagen
 # Sin la clave, lo avisa y sigue como siempre; con INVENTARIO_FIRMA_OBLIGATORIA=si en el .env, --para-arrancar sale
 # con 1 (sin la clave no se arranca nada). Hace falta ssh-keygen (openssh-client, el de ssh).
 set -euo pipefail
@@ -337,8 +337,10 @@ comprueba_firma() {  # fichero firma título
   clave=${salida##* with }
   echo "   BIEN: la firma es buena (la clave ${clave/ key / } de $CLAVE_FIRMA): estas huellas las publicó el pipeline"
 }
-# las líneas INVENTARIO_* del .env (las que ve docker compose) tienen que ser las del imagenes.sha256 firmado de esta
-# carpeta: si no, no se compara ni se arranca nada. Sin la clave, como siempre; y con INVENTARIO_FIRMA_OBLIGATORIA=si,
+# el id de cada imagen del .env (INVENTARIO_*_ID, como lo ve docker compose) tiene que ser el del imagenes.sha256
+# firmado de esta carpeta: si no, no se compara ni se arranca nada. Solo el id: el nombre puede ser otro (la etiqueta,
+# su huella del registro o la de un registro interno), y después se compara el id de la imagen que arranca docker
+# compose, con el nombre que sea, con el del .env. Sin la clave, como siempre; y con INVENTARIO_FIRMA_OBLIGATORIA=si,
 # --para-arrancar no arranca nada
 firma_del_env() {
   local grupo variable firmado en_env distintas=0
@@ -351,31 +353,22 @@ firma_del_env() {
     return
   fi
   for grupo in IMAGEN PROXY_IMAGEN BD_IMAGEN; do
-    for variable in "INVENTARIO_$grupo" "INVENTARIO_${grupo}_ID"; do
-      firmado=$(del_fichero "$variable" imagenes.sha256)
-      en_env=$(del_env "$variable")
-      [ "$variable" != INVENTARIO_BD_IMAGEN ] || en_env=${en_env:-$BASE_DE_COMPOSE}
-      if [[ "$variable" == *_ID ]]; then
-        firmado=${firmado,,} en_env=${en_env,,}
-      fi
-      if [ -n "$firmado" ] && [ "$en_env" = "$firmado" ]; then
-        continue
-      fi
-      # con internet, en vez de la etiqueta puede ir su huella del registro: la de su línea del fichero firmado
-      if [[ "$variable" != *_ID && -n "$firmado" && "$en_env" == "${firmado%:*}@sha256:"* ]] &&
-         grep -qxF "#   huella del registro: $en_env" imagenes.sha256; then
-        continue
-      fi
-      echo "   MAL: $variable: en el .env, ${en_env:-(nada)}; en imagenes.sha256, ${firmado:-(nada)}"
-      distintas=$((distintas + 1))
-    done
+    variable="INVENTARIO_${grupo}_ID"
+    firmado=$(del_fichero "$variable" imagenes.sha256)
+    en_env=$(del_env "$variable")
+    firmado=${firmado,,} en_env=${en_env,,}
+    if [ -n "$firmado" ] && [ "$en_env" = "$firmado" ]; then
+      continue
+    fi
+    echo "   MAL: $variable: en el .env, ${en_env:-(nada)}; en imagenes.sha256, ${firmado:-(nada)}"
+    distintas=$((distintas + 1))
   done
   if [ "$distintas" -gt 0 ]; then
     echo "   Pon en el .env las líneas INVENTARIO_* de imagenes.sha256, o copia aquí el imagenes.sha256 y su firma"
     echo "   (.sig) de la versión que dice el .env"
     sin_firma_buena "el .env no dice las imágenes del imagenes.sha256 firmado"
   fi
-  echo "   BIEN: las líneas INVENTARIO_* del .env son las de imagenes.sha256"
+  echo "   BIEN: el id de cada imagen del .env (INVENTARIO_*_ID) es el de imagenes.sha256"
 }
 
 if [ ${#PARES[@]} -gt 0 ]; then
