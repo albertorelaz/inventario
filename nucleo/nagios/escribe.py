@@ -47,6 +47,10 @@ FUERA = (
      'no se vigilan hasta que el escáner los vea abiertos por TCP'),
     ('cuentas', 'certificados_otros', 'Certificados de cliente, de firma y otros', 'no los sirve ningún equipo'),
 )
+# lo quitado en «Elegir qué va a Nagios» (Exportacion.elegido), en su orden: (clave, uno, varios). Solo cuántos
+ELEGIDO = (('maquinas', 'máquina', 'máquinas'), ('puertos', 'puerto', 'puertos'),
+           ('urls', 'URL de una aplicación', 'URL de aplicaciones'), ('certificados', 'certificado', 'certificados'))
+VENTANA = '«Elegir qué va a Nagios» (Ajustes → Exportar a Nagios)'
 # «Revisa»: (clave de Exportacion.revisa, título, aclaración)
 REVISA = (
     ('apagadas', 'Máquinas que el escáner da por apagadas', 'saldrán caídas hasta que respondan'),
@@ -330,6 +334,9 @@ def _padres(x):
                  '(dos puntos de acceso con un enlace entre ellos) van sin padres; los demás equipos cuelgan del',
                  'equipo de red con el que tienen un enlace o del switch que ve su MAC, y las máquinas virtuales, de',
                  'su anfitrión. Para que los equipos de red también los tengan, vuelve a exportar eligiéndolo.']
+    if x.elegido.get('servidor'):
+        texto += ['', f'El servidor de Nagios no va como equipo: está quitado en {VENTANA}. Los padres salen igual',
+                  'desde él.']
     sin_camino = x.cuentas.get('red_sin_camino')
     if sin_camino:
         texto += ['', f'{_cuantos(sin_camino, "equipo", "equipos")} de red sin un camino conocido hasta el servidor '
@@ -337,8 +344,19 @@ def _padres(x):
     return [*_titulo('Padres'), *texto]
 
 
+def _elegido(x):
+    """Lo quitado en la ventana, solo cuántos (sin nombres): [] si nada."""
+    lineas = [f'  - {_cuantos(x.elegido[clave], uno, varios)}.' for clave, uno, varios in ELEGIDO
+              if x.elegido.get(clave)]
+    if x.elegido.get('comprobaciones'):
+        lineas.append(f'  - Sin comprobar: {", ".join(x.elegido["comprobaciones"])}.')
+    if not lineas:
+        return []
+    return ['\n'.join([f'Quitado en {VENTANA}, para todas las descargas:', *lineas])]
+
+
 def _lo_que_no_va(x):
-    bloques = []
+    bloques = _elegido(x)
     for de, clave, titulo, aclaracion in FUERA:
         if de == 'cuentas' and x.cuentas.get(clave):
             que = f'{titulo} ({aclaracion})' if aclaracion else titulo

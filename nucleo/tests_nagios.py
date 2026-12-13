@@ -32,7 +32,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from nucleo.nagios import PERMISOS, escapa, escribe, inventario, padres, tablas
+from nucleo.nagios import PERMISOS, eleccion, escapa, escribe, inventario, padres, tablas
 
 CLAVE = 'clave-del-servidor-para-las-pruebas-1'
 COMUNIDAD = 'comunidad-de-prueba-1'
@@ -1759,10 +1759,13 @@ define host {
         self.assertIn('No se sabe a qué equipo de red está conectado el servidor de Nagios (dns-ejemplo)', leeme)
 
     def test_consultas(self):
-        with self.assertNumQueries(12):
+        # y lo elegido en la ventana: lo quitado (las cuatro tablas en una consulta) y las comprobaciones (los Ajustes)
+        with self.assertNumQueries(14):
             inventario.lee()
-        with self.assertNumQueries(12):
+        with self.assertNumQueries(14):
             inventario.lee(servidor=self.d['srv-nagios'], raiz='http://testserver')
+        with self.assertNumQueries(12):
+            inventario.lee(eleccion=eleccion.TODO)
 
 
 class DosPerfilesALaVez(TransactionTestCase):

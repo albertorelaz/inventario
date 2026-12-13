@@ -9,6 +9,11 @@ objetos, las descripciones de los servicios y las órdenes ya van listos).
 - Los servicios: SNMP, los puertos abiertos y los de los despliegues, las URL de las aplicaciones y los certificados.
 - Los grupos: por clase de equipo, sede, sistema operativo, criticidad y VRF; y uno por aplicación con sus servicios.
 - Lo que se queda fuera y lo que conviene revisar, para el LEEME.txt.
+
+Sin lo que se ha quitado en «Elegir qué va a Nagios» (eleccion.py): una máquina quitada, como una que no va (sin su
+equipo ni sus servicios; su nombre sigue contando para los de las demás, y lo que colgaba de ella cuelga del siguiente
+que va); un puerto, una URL o un certificado quitados, sin su servicio; una comprobación quitada, sin ningún servicio
+suyo. Una web que se queda sin servicios no va. El LEEME.txt cuenta lo quitado (Exportacion.elegido).
 """
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -28,6 +33,7 @@ from nucleo import iconos
 from red.models import DireccionIP, PuertoAbierto
 
 from . import escapa, padres
+from .eleccion import TODO, Eleccion
 from .tablas import (AUTENTICACION, CIFRADO, CLASES, CON_SNI, DE_RED, GRUPO_APLICACION, GRUPO_CERTIFICADOS,
                      GRUPO_CRITICIDAD, GRUPO_DE_RED, GRUPO_PUERTOS, GRUPO_SEDE, GRUPO_SNMP, GRUPO_SO, GRUPO_URLS,
                      GRUPO_VIRTUALES, GRUPO_VRF, GRUPO_WEBS, ICONO_A_CLASE, LARGO_DESCRIPCION, LARGO_VISIBLE,
@@ -100,6 +106,9 @@ class Exportacion:
     servidor: str           # el nombre del servidor de Nagios, si se eligió
     padres_de_red: str      # con-servidor, sin-servidor o no-conectado (padres.calcula)
     raiz: str               # https://inventario.example.org: los enlaces a las fichas ('' sin enlaces)
+    # lo quitado en «Elegir qué va a Nagios» que, si no, iría: maquinas, puertos, urls y certificados (cuántos),
+    # comprobaciones (las que no van) y servidor (si el servidor de Nagios es una máquina quitada). Vacío si nada
+    elegido: dict = field(default_factory=dict)
 
     @property
     def cuantas_maquinas(self):
@@ -124,10 +133,16 @@ def clase_de(maquina, anfitriones):
     return clase
 
 
-def lee(servidor=None, raiz=''):
+GUARDADA = object()
+
+
+def lee(servidor=None, raiz='', eleccion=GUARDADA):
     """Todo lo que va a Nagios. servidor: la máquina donde está Nagios (para los padres de los equipos de red), o
-    None; raiz: el principio de los enlaces a las fichas del inventario (sin la «/» del final), o ''."""
-    return _Lector(servidor, raiz).lee()
+    None; raiz: el principio de los enlaces a las fichas del inventario (sin la «/» del final), o ''; eleccion: lo que
+    se ha quitado en «Elegir qué va a Nagios» (eleccion.Eleccion): por defecto, lo guardado; TODO, nada."""
+    if eleccion is GUARDADA:
+        eleccion = Eleccion.guardada()
+    return _Lector(servidor, raiz, eleccion or TODO).lee()
 
 
 def _sin_repetir(bases, usados):
@@ -220,9 +235,13 @@ class _Pendiente:
 
 
 class _Lector:
-    def __init__(self, servidor, raiz):
+    def __init__(self, servidor, raiz, eleccion=TODO):
         self.servidor = servidor
         self.raiz = raiz or ''
+        self.eleccion = eleccion
+        # lo quitado en la ventana que iría (Exportacion.elegido): los puertos, sin repetir
+        self.elegido = {'urls': 0, 'certificados': 0}
+        self.quitadas, self.puertos_quitados = set(), set()
         self.fuera = defaultdict(list)
         self.revisa = defaultdict(list)
         self.cuentas = {'sin_ip': 0, 'udp': 0, 'certificados_otros': 0, 'red_sin_camino': 0}
@@ -254,6 +273,10 @@ class _Lector:
                 else:
                     self.cuentas['sin_ip'] += 1
             elif m.estado in ('activa', 'apagada'):
+                if m.pk in self.eleccion.sin_maquinas:
+                    # quitada en la ventana: como las que no van (sin su equipo; su nombre sigue contando abajo)
+                    self.quitadas.add(m.pk)
+                    continue
                 self.exportadas.append(m)
                 if m.estado == 'apagada':
                     self.revisa['apagadas'].append(m.nombre)
@@ -350,10 +373,15 @@ class _Lector:
             self.desplegados[maquina].add(puerto)
 
     def _puertos(self):
+        if not self.eleccion.puertos:
+            return
         # (pk de la máquina, IP, protocolo o «dns», puerto) -> lo que se sabe de él
         juntos = {}
 
         def apunta(m, ip, protocolo, puerto, app, avisa, servicio=''):
+            if (m.pk, protocolo, puerto) in self.eleccion.sin_puertos:
+                self.puertos_quitados.add((m.pk, protocolo, puerto))
+                return
             clave = (m.pk, ip, 'dns' if puerto == 53 else protocolo, puerto)
             entrada = juntos.setdefault(clave, {'protocolos': set(), 'apps': set(), 'avisa': False, 'servicio': ''})
             entrada['protocolos'].add(protocolo)
@@ -449,6 +477,8 @@ class _Lector:
                 self.cuentas['certificados_otros'] += 1
                 continue
             self.certificados.append(c)
+            if c.pk in self.eleccion.sin_certificados:
+                self.elegido['certificados'] += 1
             self.instalado_en[c.pk] = {m.pk for m in c.maquinas.all()}
             for pk in self.instalado_en[c.pk]:
                 self.de_maquina[pk].append(c)
@@ -487,6 +517,11 @@ class _Lector:
         for a in self.apps.values():
             texto = (a['url'] or '').strip()
             if not texto:
+                continue
+            if a['id'] in self.eleccion.sin_urls:
+                self.elegido['urls'] += 1
+                continue
+            if not self.eleccion.urls:
                 continue
             if '://' not in texto:
                 try:
@@ -537,11 +572,14 @@ class _Lector:
             self.por_clave[clave].apps.add(a['id'])
             if esquema == 'https':
                 self.https.setdefault(host, set()).add(puerto)
+                # su certificado, si van los certificados y no se ha quitado el que lo cubre
+                cubre = self.el_que_cubre(host)
+                if not self.eleccion.certificados or (cubre is not None and cubre.pk in self.eleccion.sin_certificados):
+                    continue
                 clave = ('certificado', host, host, puerto)
                 if clave not in self.por_clave:
                     self.por_clave[clave] = self._pendiente(self._de_certificado(
-                        ('web', host), host, puerto, self.el_que_cubre(host),
-                        url_app=self._url('aplicaciones:aplicacion', a['id'])))
+                        ('web', host), host, puerto, cubre, url_app=self._url('aplicaciones:aplicacion', a['id'])))
                 self.por_clave[clave].apps.add(a['id'])
 
     def _pendiente(self, pendiente):
@@ -569,6 +607,8 @@ class _Lector:
 
     # ------------------------------------------------------------------ los certificados (los servicios)
     def _certificados(self):
+        if not self.eleccion.certificados:
+            return
         # los certificados que cubren alguna URL https y las URL https de cada máquina: buscados una vez, por el
         # nombre (por_nombre), y no cada certificado con cada URL (con miles de los dos, la descarga no acabaría)
         self.cubren_url = set()
@@ -582,6 +622,8 @@ class _Lector:
                 self.https_de_maquina[self.webs[host].padre].append(host)
         # primero el que caduca más tarde: el que está en uso si un nombre tiene más de uno sin retirar
         for c in sorted(self.certificados, key=lambda c: (c.caducidad, c.pk), reverse=True):
+            if c.pk in self.eleccion.sin_certificados:
+                continue
             nombres = self.en_ascii[c.pk].nombres()
             nombre_sni = next((n for n in nombres if not n.startswith('*.')), '')
             instalado = sorted((pk for pk in self.instalado_en[c.pk] if pk in self.exportada),
@@ -643,8 +685,9 @@ class _Lector:
         avisa) servida por ella?"""
         for host in self.https_de_maquina.get(pk, ()):
             if puerto in self.https[host] and self.en_ascii[c.pk].cubre(host):
-                apps = self.por_clave['certificado', host, host, puerto].apps
-                if any(self.apps[a]['estado'] == 'produccion' for a in apps):
+                # (sin él si se quitó el certificado que la cubre)
+                url = self.por_clave.get(('certificado', host, host, puerto))
+                if url is not None and any(self.apps[a]['estado'] == 'produccion' for a in url.apps):
                     return True
         return False
 
@@ -684,7 +727,8 @@ class _Lector:
             else:
                 problema = ''
             if problema:
-                self.fuera['perfiles'].append(f'{nombre}: {problema}')
+                if self.eleccion.snmp:
+                    self.fuera['perfiles'].append(f'{nombre}: {problema}')
                 continue
             # la orden y sus argumentos detrás de la IP de cada máquina
             usuario = escapa.macro(f'USER{a}')
@@ -716,8 +760,11 @@ class _Lector:
             if ':' in self.equipos[m.pk].direccion:
                 donde = escapa.Macro(f'[{donde}]')
             orden = escapa.orden(comando, donde, *args)
-            macros.update(lista)
+            # sin SNMP en la ventana, cuenta igual para el 161 de sus despliegues (_puertos): no va aparte
             self.con_snmp.add(m.pk)
+            if not self.eleccion.snmp:
+                continue
+            macros.update(lista)
             self.pendientes.append(_Pendiente(host=m.pk, descripcion='SNMP', plantilla=PLANTILLA_SNMP, orden=orden,
                                               tipo='snmp', clave_de_orden=(0,), grupos={GRUPO_SNMP[0]}))
             if m.pk in fallan:
@@ -805,13 +852,24 @@ class _Lector:
             fuera={k: sorted(set(v), key=lambda t: (t.lower(), t)) for k, v in self.fuera.items()},
             revisa={k: sorted(set(v), key=lambda t: (t.lower(), t)) for k, v in self.revisa.items()},
             cuentas=self.cuentas, servidor=self.servidor.nombre if self.servidor is not None else '',
-            padres_de_red=self.padres_de_red, raiz=self.raiz)
+            padres_de_red=self.padres_de_red, raiz=self.raiz, elegido=self._elegido())
+
+    def _elegido(self):
+        """Lo quitado en la ventana que, si no, iría (Exportacion.elegido): sin lo que es cero."""
+        elegido = {'maquinas': len(self.quitadas), 'puertos': len(self.puertos_quitados), **self.elegido,
+                   'comprobaciones': list(self.eleccion.comprobaciones_fuera),
+                   'servidor': self.servidor is not None and self.servidor.pk in self.quitadas}
+        return {k: v for k, v in elegido.items() if v}
 
     def _equipos_web(self):
         """Los equipos de las webs, con su nombre (detrás de los de las máquinas: si se repite, con «-2», «-3»...)."""
         salida = {}
+        # (una web sin ningún servicio, porque se ha quitado lo suyo en la ventana, no va)
+        con_servicios = {p.host for p in self.pendientes if isinstance(p.host, tuple)}
         for host in sorted(self.webs):
             web = self.webs[host]
+            if ('web', host) not in con_servicios:
+                continue
             nombre, n = PREFIJO_WEB + escapa.nombre(host), 2
             while nombre in self.usados:
                 nombre, n = f'{PREFIJO_WEB}{escapa.nombre(host)}-{n}', n + 1

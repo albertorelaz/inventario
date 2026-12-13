@@ -52,8 +52,10 @@ APPS = ('nucleo', 'ubicaciones', 'maquinas', 'red', 'personas', 'aplicaciones', 
         'perifericos', 'escaner', 'conexiones', 'descubrimiento',
         'prestamos',
         )
-# ni el historial; los perfiles de acceso no se importan (sus claves no salen de la instalación)
-NO_VAN = {'escaner', 'nucleo.Ajustes', 'nucleo.Nota', 'descubrimiento.PerfilAcceso'}
+# ni el historial; los perfiles de acceso no se importan (sus claves no salen de la instalación), ni lo elegido para
+# Nagios (es de la instalación, como los Ajustes)
+NO_VAN = {'escaner', 'nucleo.Ajustes', 'nucleo.Nota', 'descubrimiento.PerfilAcceso', 'nucleo.MaquinaFueraDeNagios',
+          'nucleo.PuertoFueraDeNagios', 'nucleo.UrlFueraDeNagios', 'nucleo.CertificadoFueraDeNagios'}
 
 
 # la de los perfiles de acceso y su comunidad (nunca la del entorno)

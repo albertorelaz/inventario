@@ -368,6 +368,24 @@ class Ajustes(models.Model):
         help_text='Quién tiene que entrar con un código del móvil además de la contraseña. Quien lo tiene que usar y '
                   'aún no lo ha activado, al entrar solo puede activarlo. Cada uno puede activarlo aunque no sea '
                   'obligatorio, en su menú → Doble factor.')
+    # Exportar a Nagios (nucleo/nagios): el servidor de Nagios de la última descarga y las comprobaciones que van (las
+    # que se quitan en «Elegir qué va a Nagios»), para todas las descargas. Con su valor en la base (db_default), como
+    # doble_factor: el código de antes, mientras se migra, crea la fila con todo lo de siempre
+    nagios_servidor = models.ForeignKey(
+        'maquinas.Maquina', models.SET_NULL, null=True, blank=True, related_name='+', verbose_name='servidor de Nagios',
+        help_text='El de la última descarga: la siguiente sale con él elegido.')
+    nagios_puertos = models.BooleanField(
+        'puertos abiertos', default=True, db_default=True,
+        help_text='Los puertos que ha visto el escáner y los de los despliegues, cada uno con su comprobación.')
+    nagios_snmp = models.BooleanField(
+        'SNMP', default=True, db_default=True,
+        help_text='En los equipos con un perfil de acceso SNMP: que respondan y que no se hayan reiniciado.')
+    nagios_certificados = models.BooleanField(
+        'caducidad de los certificados', default=True, db_default=True,
+        help_text='Los certificados de servidor del inventario y los de las URL https de las aplicaciones.')
+    nagios_urls = models.BooleanField(
+        'URL de las aplicaciones', default=True, db_default=True,
+        help_text='Que la web de cada aplicación conteste.')
     id_instalacion = models.UUIDField('identificador de la instalación', default=uuid.uuid4, editable=False)
     modificado = models.DateTimeField('modificado', auto_now=True)
 
@@ -405,6 +423,77 @@ class Ajustes(models.Model):
     @property
     def tiene_logo(self):
         return bool(self.logo)
+
+
+# Lo que se quita en Ajustes → Exportar a Nagios → «Elegir qué va a Nagios» (nucleo/nagios/eleccion.py): solo lo
+# quitado, así lo nuevo va solo. Una fila por cosa, que se borra con ella (CASCADE); sin relación de vuelta (related_name
+# «+»): no sale en la tarjeta «Relacionado» de la ficha. No es del inventario: no va en el Excel ni se importa, y al
+# sobrescribir el inventario se vacía con él. Cada alta y cada baja quedan en el historial.
+@seguir()
+class MaquinaFueraDeNagios(models.Model):
+    """Una máquina que no va a Nagios (con sus servicios)."""
+    maquina = models.OneToOneField('maquinas.Maquina', models.CASCADE, related_name='+', verbose_name='máquina')
+
+    NO_SE_IMPORTA = True
+
+    class Meta:
+        verbose_name = 'máquina que no va a Nagios'
+        verbose_name_plural = 'máquinas que no van a Nagios'
+
+    def __str__(self):
+        return str(self.maquina)
+
+
+@seguir()
+class PuertoFueraDeNagios(models.Model):
+    """Un puerto de una máquina que no va a Nagios: por su número y su protocolo, no por su fila de puerto abierto (el
+    escáner y las importaciones la pueden borrar y volver a crear; y los de los despliegues no tienen ninguna)."""
+    maquina = models.ForeignKey('maquinas.Maquina', models.CASCADE, related_name='+', verbose_name='máquina')
+    protocolo = models.CharField('protocolo', max_length=3, choices=[('tcp', 'TCP'), ('udp', 'UDP')])
+    puerto = models.PositiveIntegerField('puerto', validators=[MinValueValidator(1), MaxValueValidator(65535)])
+
+    NO_SE_IMPORTA = True
+
+    class Meta:
+        verbose_name = 'puerto que no va a Nagios'
+        verbose_name_plural = 'puertos que no van a Nagios'
+        constraints = [models.UniqueConstraint(fields=['maquina', 'protocolo', 'puerto'],
+                                               name='puerto_fuera_de_nagios_unico')]
+
+    def __str__(self):
+        return f'{self.maquina} {self.puerto}/{self.protocolo}'
+
+
+@seguir()
+class UrlFueraDeNagios(models.Model):
+    """La URL de una aplicación que no va a Nagios (ni el certificado que se mira con ella)."""
+    aplicacion = models.OneToOneField('aplicaciones.Aplicacion', models.CASCADE, related_name='+',
+                                      verbose_name='aplicación')
+
+    NO_SE_IMPORTA = True
+
+    class Meta:
+        verbose_name = 'URL que no va a Nagios'
+        verbose_name_plural = 'URL que no van a Nagios'
+
+    def __str__(self):
+        return str(self.aplicacion)
+
+
+@seguir()
+class CertificadoFueraDeNagios(models.Model):
+    """Un certificado cuya caducidad no va a Nagios."""
+    certificado = models.OneToOneField('certificados.Certificado', models.CASCADE, related_name='+',
+                                       verbose_name='certificado')
+
+    NO_SE_IMPORTA = True
+
+    class Meta:
+        verbose_name = 'certificado que no va a Nagios'
+        verbose_name_plural = 'certificados que no van a Nagios'
+
+    def __str__(self):
+        return str(self.certificado)
 
 
 class TipoDirectorio(models.TextChoices):
