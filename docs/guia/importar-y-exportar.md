@@ -362,11 +362,13 @@ que ya está («La instalación ya tiene datos: ¿fusionar o sobrescribir?»):
   de guardar se hace una **copia cifrada** de toda la base, como las copias diarias (se abre con la clave de las
   copias y su contraseña y se restaura igual: [Copias de seguridad](copias.md)); si en el servidor no se puede hacer,
   la revisión lo avisa, el botón no deja seguir y no se borra nada. Se quedan las cuentas de la aplicación, los Ajustes
-  (si el Excel trae la hoja «VRF», se marca «Usa VRF»), el historial (lo borrado queda en él como baja, con el motivo
-  «Sobrescribir (fichero)»), las notas (en el [registro de cambios](historial.md), junto a la baja de su objeto), las
-  importaciones, las categorías de máquina y los tipos de ubicación y de periférico (el Excel los pone al día) y lo
-  que no va en el Excel y no depende del inventario (los avisos del escáner). El resultado dice lo borrado y dónde
-  está la copia.
+  (si el Excel trae la hoja «VRF», se marca «Usa VRF»; el servidor de Nagios guardado se vacía, porque era una máquina
+  del inventario), el historial (lo borrado queda en él como baja, con el motivo «Sobrescribir (fichero)»), las notas
+  (en el [registro de cambios](historial.md), junto a la baja de su objeto), las importaciones, las categorías de
+  máquina y los tipos de ubicación y de periférico (el Excel los pone al día) y lo que no va en el Excel y no depende
+  del inventario (los avisos del escáner). Lo quitado en [Elegir qué va a Nagios](nagios.md#elegir-qué-va-a-nagios)
+  (máquinas, puertos, URL y certificados) se vacía con el inventario; las comprobaciones quitadas, no. El resultado
+  dice lo borrado y dónde está la copia.
 - También puedes quedarte en **Solo altas**: solo se añade lo nuevo y lo que ya está no se toca, aunque el Excel diga
   otra cosa.
 

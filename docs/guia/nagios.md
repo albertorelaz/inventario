@@ -12,7 +12,8 @@ qué no va, y tiene un solo campo:
 
 - **Servidor de Nagios** (opcional): la máquina donde está Nagios, si está en el inventario. El desplegable lleva los
   servidores que no están retirados. Con ella se sabe por dónde llega Nagios a cada switch, router y cortafuegos (ver
-  [Los padres](#los-padres)). Se guarda al descargar: la próxima vez ya sale puesto (y se puede cambiar).
+  [Los padres](#los-padres)). Se guarda al descargar: la próxima vez ya sale puesto (y se puede cambiar). Si se
+  sobrescribe el inventario con un Excel, se vacía: esa máquina ya no está.
 
 El botón **Elegir qué va a Nagios** abre la ventana donde se quitan máquinas, puertos, comprobaciones, webs y
 certificados (ver [Elegir qué va a Nagios](#elegir-qué-va-a-nagios)).
@@ -158,33 +159,39 @@ los padres quitados para no hacer un ciclo.
 Por defecto va todo lo que puede ir. En **Exportar a Nagios → Elegir qué va a Nagios** se quita lo que no quieras
 vigilar. Lo que quitas se guarda y vale para todas las descargas, hasta que lo vuelvas a poner. Solo se guarda lo
 quitado: lo nuevo (una máquina, un puerto, una aplicación o un certificado que aparecen después) va solo. Arriba,
-**La próxima descarga** dice cuánto va y cuánto no de cada cosa.
+**La próxima descarga** dice cuánto va y cuánto no de cada cosa, con las mismas cuentas que el LEEME.txt: lo que se
+ha quitado y no iría de todas formas (un puerto de una máquina quitada, una URL `ftp://`) no cuenta.
 
 La ventana tiene tres pestañas. En cada una, marca o desmarca y pulsa **Guardar**; lo que no se guarda se pierde al
 cambiar de página o de pestaña.
 
 - **Equipos**: las máquinas que no están retiradas, de 50 en 50, con filtros (Buscar, también por IP o MAC; A Nagios:
   las que van, las quitadas o las que no pueden ir; Tipo; Categoría; Sede; Criticidad y Estado). Cada una con su
-  casilla y, en **Puertos**, la lista de los que irían a Nagios (los que ha visto el escáner y los de sus
-  despliegues), cada uno con la suya. Las que no pueden ir (averiadas, marcadas como «Excluir del descubrimiento» o
-  sin IP principal) salen en gris con el porqué: para que vayan, cambia eso en su ficha.
+  casilla y su enlace **Puertos**, que dice cuántos puertos irían a Nagios y cuántos se han quitado. Las que no pueden
+  ir (averiadas, marcadas como «Excluir del descubrimiento» o sin IP principal) salen en gris con el porqué: para que
+  vayan, cambia eso en su ficha.
   **Quitar todas las de este filtro** y **Poner todas las de este filtro** valen para todas las que se ven con los
   filtros, en todas sus páginas (también con miles), después de una confirmación que dice cuántas son.
+- **Puertos** (el enlace de cada máquina): una página con los puertos de esa máquina que irían a Nagios (los que ha
+  visto el escáner y los de sus despliegues), de 200 en 200, cada uno con su casilla y su **Guardar**. El DNS (53) es
+  un solo puerto, por TCP y por UDP, como en Nagios. Abajo salen los quitados que el escáner ya no ve, para poder
+  volver a ponerlos. **Volver a Equipos** vuelve a la misma página, con los mismos filtros.
 - **Comprobaciones**: los puertos abiertos (también los de los despliegues), SNMP, la caducidad de los certificados y
   las URL de las aplicaciones, cada una de una vez. La del propio equipo (el ping, o un puerto TCP) va siempre: Nagios
   no tiene un equipo sin ella. Para no vigilar un equipo, quita la máquina.
 - **Webs y certificados**: la URL de cada aplicación que no está retirada y cada certificado de servidor que no está
-  retirado, uno a uno, con una búsqueda.
+  retirado, uno a uno, con una búsqueda. Las URL que no son http ni https salen en gris y sin casilla: no van nunca.
 
 Qué pasa con lo quitado:
 
-- Una **máquina** quitada no va, con ninguno de sus servicios (puertos, SNMP, certificados). Lo que colgaba de ella en
-  Nagios cuelga del siguiente equipo que va (o de ninguno); sus webs van sin padre. Los nombres de las demás no
-  cambian: el número que llevan detrás las que se llaman igual cuenta todas las máquinas que no están retiradas, vayan
-  o no.
+- Una **máquina** quitada no va, con ninguno de sus servicios (puertos, SNMP, certificados). Sus certificados (los
+  instalados en ella y los que llevan su nombre o su IP) tampoco van como una web aparte; uno que también está
+  instalado en una máquina que va, sí, en ella. Lo que colgaba de ella en Nagios cuelga del siguiente equipo que va (o
+  de ninguno); sus webs van sin padre. Los nombres de las demás no cambian: el número que llevan detrás las que se
+  llaman igual cuenta todas las máquinas que no están retiradas, vayan o no.
 - Si quitas el **servidor de Nagios**, no va como equipo, pero los padres de los demás se siguen calculando desde él.
 - Un **puerto** quitado no va. Se guarda por la máquina, el protocolo y el número: si el escáner deja de verlo y lo
-  vuelve a ver, sigue quitado.
+  vuelve a ver, sigue quitado. El DNS se quita entero (por TCP y por UDP).
 - Una **URL** quitada no va, ni la caducidad de su certificado en esa URL. Si el certificado está en el inventario, se
   sigue mirando como los demás certificados.
 - Un **certificado** quitado no va: ni su caducidad en las máquinas donde está ni en las URL que cubre.
@@ -192,8 +199,9 @@ Qué pasa con lo quitado:
 
 El LEEME.txt cuenta en «Lo que no va» cuánto se ha quitado de cada cosa (solo cuántos, sin nombres) y qué
 comprobaciones no van. Lo quitado se borra solo si se borra la máquina, la aplicación o el certificado; no va en el
-Excel global y, al sobrescribir el inventario con uno, se vacía con él. Cada cambio queda en el historial y en el
-registro de la aplicación (ver [Quién puede](#quién-puede)).
+Excel global y, al sobrescribir el inventario con uno, se vacía con él (también el servidor de Nagios guardado; las
+comprobaciones quitadas se quedan, porque van en los Ajustes). Cada cambio queda en el historial y en el registro de
+la aplicación (ver [Quién puede](#quién-puede)).
 
 ## Los padres
 

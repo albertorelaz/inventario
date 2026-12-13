@@ -548,7 +548,8 @@ puede ser solo de una categoría; en los periféricos, solo de un tipo. Más en 
   aplicaciones (UrlFueraDeNagios: por la aplicación, que tiene una sola URL) y los certificados
   (CertificadoFueraDeNagios). Cada fila se borra con lo suyo (CASCADE) y no sale en «Relacionado». Qué comprobaciones
   van (puertos, SNMP, certificados y URL) y el último servidor de Nagios elegido van en Ajustes (los campos
-  `nagios_*`). No es del inventario: no va en el Excel global y se vacía al sobrescribirlo.
+  `nagios_*`). No es del inventario: no va en el Excel global y se vacía al sobrescribirlo (el servidor de Nagios
+  guardado también, porque es una máquina; las comprobaciones, no).
 
 ## Los datos de personas
 

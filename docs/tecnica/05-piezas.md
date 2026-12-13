@@ -636,10 +636,12 @@ flowchart TB
   cambian al borrar otro), y cada descarga queda en el registro `nucleo.auditoria`. Los textos y las URL que salen del
   inventario no llevan nada que la shell interprete, y el nombre de un equipo nunca pasa de una máquina a otra (dos
   que se llaman igual llevan las dos su número). En **Elegir qué va a Nagios** se quitan máquinas (una a una o todas
-  las de un filtro, en el servidor), los puertos de cada una, las comprobaciones enteras, las URL de las aplicaciones
-  y los certificados: se guarda solo lo quitado y vale para todas las descargas. Una máquina quitada va como una que no
-  puede ir (lo que colgaba de ella cuelga del siguiente que va), y sin nada quitado la salida es la de siempre (salvo
-  la fecha del LEEME.txt: lo comprueba una salida de referencia).
+  las de un filtro, en el servidor), los puertos de cada una (en una página por máquina, de 200 en 200: así ningún
+  formulario pasa del tope de campos de Django, 1000), las comprobaciones enteras, las URL de las aplicaciones y los
+  certificados: se guarda solo lo quitado y vale para todas las descargas. Una máquina quitada va como una que no
+  puede ir (lo que colgaba de ella cuelga del siguiente que va, y sus certificados no vuelven como una web), las
+  cuentas de la ventana son las del LEEME.txt, y sin nada quitado la salida es la de siempre (salvo la fecha del
+  LEEME.txt: lo comprueba una salida de referencia).
 - **Sobrescribir o fusionar** un Excel global en una instalación con datos. Fusionar añade lo nuevo y cambia lo que ya
   está, con la revisión de siempre. Sobrescribir borra el inventario y carga el Excel en la misma transacción: solo lo
   puede hacer un superusuario, pide escribir una confirmación y, antes de tocar nada, hace una **copia cifrada** de la
