@@ -115,11 +115,13 @@ y que el puerto 48 va al router.
 | **`actualizar.sh`** | El script que instala y actualiza el inventario en el servidor: comprueba la huella de las imágenes, hace una copia y arranca lo nuevo ([Actualizar](03-despliegue.md#actualizar)) |
 | **Contenedor** | Un programa que corre aislado, con su propio disco y su propia red, a partir de una imagen. El inventario son siete ([Arquitectura](02-arquitectura.md#las-piezas)) |
 | **Copia de seguridad** | Un volcado de toda la base (`pg_dump`) cifrado con GPG. Se hace cada día a las 02:30, antes de cada actualización y antes de Sobrescribir |
-| **Debian y Alpine** | Dos distribuciones de Linux. Debian es la del servidor y la de las imágenes de la aplicación y de la base de datos; Alpine, más pequeña, la del proxy, y a la que se van a pasar las otras dos |
+| **Debian y Alpine** | Dos distribuciones de Linux. Debian es la del servidor; Alpine, más pequeña y con menos programas, la de las tres imágenes: la aplicación, el proxy y la base de datos |
 | **Docker y Docker Compose** | Docker hace funcionar los contenedores; Compose los arranca juntos según un fichero, `compose.yaml`, que dice cuáles son, cómo se conectan y con qué permisos |
 | **gunicorn** | El programa que atiende las peticiones a la aplicación en el contenedor de la web, con tres procesos a la vez |
 | **Huella (de una imagen)** | Un resumen único del contenido de la imagen (SHA-256). Si cambia un solo bit, cambia la huella: así se comprueba que la que se instala es la que publicó el pipeline |
 | **Imagen** | El paquete con todo lo que necesita un contenedor: el sistema, Python, las librerías y la aplicación. Se construye una vez, en el pipeline, y no cambia después |
+| **Índices y amcheck** | Los índices son las listas ordenadas con las que la base encuentra rápido una fila y no deja repetir un nombre. amcheck, la herramienta de PostgreSQL que comprueba que cada índice está en orden y tiene todas las filas de su tabla. `rehace_indices.sh` los rehace y los comprueba con ella cuando la imagen de la base cambia de libc ([Actualizar](03-despliegue.md#actualizar)) |
+| **libc (glibc y musl)** | La librería de C sobre la que funcionan los programas del sistema. Debian lleva glibc y Alpine, musl: entre otras cosas, deciden cómo se pasa un texto a minúsculas, y en unos pocos caracteres raros no lo hacen igual |
 | **nginx** | El servidor web del proxy |
 | **PostgreSQL** | La base de datos |
 | **Proxy** | El contenedor que recibe las conexiones del navegador por HTTPS y se las pasa a la aplicación |

@@ -71,7 +71,7 @@ Con línea discontinua, las capas que pone el bastionado, todavía por aplicar.
 |---|---|---|---|
 | 1 · Cortafuegos perimetral | Solo deja llegar al servidor la web desde la red de usuarios, SSH desde la de administración y, a los segmentos que se escanean, solo lo que usa el escáner | Las reglas están preparadas; las pone quien administra el cortafuegos | La red de la organización ([bastionado](../bastionado.md#1-cortafuegos-perimetral)) |
 | 2 · El servidor | Su propio cortafuegos (también para lo que sale: el servidor no sale a internet), SSH solo con clave, sudo con contraseña, auditoría, comprobación de ficheros del sistema y registros fuera del servidor | Preparado y probado, **por aplicar** | [Bastionado](../bastionado.md#las-capas) |
-| 3 · Los contenedores | Sin root (salvo el escáner, que necesita root y un permiso de red para el ARP, y el arranque de la base), con el disco de solo lectura, sin poder ganar privilegios, con tope de procesos y solo con los secretos que necesita | En marcha. El bastionado añade topes de memoria, la base sin root y dos redes: el proxy ya no llega a la base | [Arquitectura](02-arquitectura.md#qué-lleva-cada-contenedor) |
+| 3 · Los contenedores | Sin root (salvo el escáner, que necesita root y un permiso de red para el ARP), con el disco de solo lectura, sin poder ganar privilegios, con tope de procesos y solo con los secretos que necesita | En marcha. El bastionado añade topes de memoria, la base sin ningún permiso y dos redes: el proxy ya no llega a la base | [Arquitectura](02-arquitectura.md#qué-lleva-cada-contenedor) |
 | 4 · El proxy | HTTPS con TLS 1.2 o 1.3 y solo cifrados modernos, sin enseñar su versión; 10 intentos de entrar por minuto y por IP; ficheros de 20 MB como mucho; y hacia la aplicación, TLS 1.3 con su certificado | En marcha | `docker/proxy/nginx.conf` |
 | 5 · La aplicación | Cada página pide entrar y su permiso; bloqueo por intentos; sesión con tope; formularios con token CSRF; política de contenido que no deja ejecutar ningún script que no sea de la propia aplicación | En marcha | `nucleo/`, `accesos/` |
 | 6 · La base de datos | Las reglas que no se saltan ni la importación ni el escáner; el historial de cada cambio, escrito por la propia base; la aplicación entra con su propia cuenta, que no es superusuario; sin publicar fuera del servidor | En marcha | [Modelo de datos](04-modelo-de-datos.md#las-reglas-que-pone-la-propia-base-de-datos) |
@@ -316,7 +316,7 @@ Lo que más mejoraría la seguridad, por orden, y por qué no está hecho todav�
 1. **Aplicar el bastionado en el servidor.** Está escrito, probado y con su guía paso a paso, y el cortafuegos del
    servidor se deshace solo si un cambio corta la conexión. Falta aplicarlo con quien administra el servidor y, en el
    cortafuegos perimetral, con quien lo administra. Es lo que pone las capas 1 y 2, los topes de memoria, las dos redes
-   de los contenedores y la base sin root.
+   de los contenedores y la base sin ningún permiso.
 2. **Doble factor para entrar en el servidor** (llaves físicas para SSH). El de la aplicación ya está: cada uno lo
    activa en su menú, Ajustes → Seguridad lo puede hacer obligatorio y un código malo cuenta como un intento fallido.
 3. **Poner la clave de la firma de las huellas**: el pipeline ya firma `imagenes.sha256` y el servidor ya comprueba

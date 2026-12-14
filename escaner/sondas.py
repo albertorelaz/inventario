@@ -11,6 +11,7 @@ Las MACs van "limpias" (AABBCCDDEEFF) dentro del escáner; en la base se guardan
 import asyncio
 import ipaddress
 import re
+import shutil
 import socket
 import ssl
 import subprocess
@@ -19,8 +20,10 @@ import time
 
 from nucleo import fabricantes
 
-ARP_SCAN = '/usr/sbin/arp-scan'
-FPING = '/usr/bin/fping'
+# arp-scan y fping, por su ruta completa (no por el PATH): Alpine, el de la imagen, los pone en /usr/bin y /usr/sbin, y
+# Debian al revés
+ARP_SCAN = shutil.which('arp-scan', path='/usr/bin:/usr/sbin') or '/usr/bin/arp-scan'
+FPING = shutil.which('fping', path='/usr/sbin:/usr/bin') or '/usr/sbin/fping'
 PUERTOS_POR_DEFECTO = (22, 80, 135, 443, 445, 3389, 9100)
 
 

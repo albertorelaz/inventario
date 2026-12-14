@@ -44,7 +44,7 @@ done
 imagen() { sed -n "s/^FROM \(\S*\) AS $1\$/\1/p" "$HERRAMIENTAS"; }
 POSTGRES=$(imagen postgres)
 PYTHON=$(imagen python)
-# la versión de PostgreSQL (postgres:19@sha256:… → 19): la del pg_dump de las pruebas
+# la versión de PostgreSQL (postgres:19-alpine3.25@sha256:… → 19): la del pg_dump de las pruebas
 VERSION_PG=$(sed -nE 's/^postgres:([0-9]+)[@:.-].*/\1/p' <<<"$POSTGRES")
 if [ -z "$POSTGRES" ] || [ -z "$PYTHON" ] || [ -z "$VERSION_PG" ]; then
   echo "No encuentro en $HERRAMIENTAS las imágenes de PostgreSQL (postgres:<versión>) y de Python" >&2
@@ -112,7 +112,7 @@ cd /trabajo/inventario
 # gpg, pg_dump y jq, que la imagen no trae y ubuntu-latest sí: sin gpg se saltan las pruebas de las copias cifradas,
 # y las de la copia de antes de sobrescribir (importacion/copia.py) necesitan los dos. El pg_dump, el de la versión
 # del PostgreSQL de las pruebas (no copia una base de una versión más nueva que la suya): el de trixie es el 17, así
-# que viene de apt.postgresql.org, con su clave (docker/pgdg), como en la imagen. jq, para las pruebas que lanzan los
+# que viene de apt.postgresql.org, con su clave (docker/pgdg). jq, para las pruebas que lanzan los
 # pasos de publicar de pipeline.yml (nucleo/tests_servidor.py), y openssh-client (ssh-keygen) para las de la firma de
 # imagenes.sha256 (ubuntu-latest también lo trae)
 . /etc/os-release
@@ -175,7 +175,7 @@ imagenes() {
   local fallos=0
   echo "== imagenes: aplicación, proxy y base de datos"
   # con la red del PC, como Trivy: así llegan al proxy del PC aunque esté en localhost. PARCHES: el día, como en
-  # GitHub (la capa de los parches de Debian se rehace cada día)
+  # GitHub (la capa de los parches de Alpine se rehace cada día)
   construye inventario:pipeline "$REPO" --build-arg PARCHES="$(date -u +%F)" || fallos=$((fallos + 1))
   construye inventario-proxy:pipeline "$REPO/docker/proxy" || fallos=$((fallos + 1))
   construye inventario-db:pipeline "$REPO/docker/db" --build-arg PARCHES="$(date -u +%F)" || fallos=$((fallos + 1))

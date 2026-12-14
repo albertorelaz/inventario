@@ -6,10 +6,11 @@
 #                   cambia_postgres.sh deja como estaba para volver atrás). Publicado solo en 127.0.0.1:5433
 #                   (PUERTO_BD; para el descubrimiento, que usa la red del servidor). Una segunda instalación en el
 #                   mismo servidor usa otro, como los demás puertos y COMPOSE_PROJECT_NAME (env.ejemplo). Su imagen,
-#                   la de INVENTARIO_BD_IMAGEN: la del pipeline (docker/db: la oficial con los parches de Debian,
-#                   revisada con Trivy), con su id (imagenes.sha256); si no se dice, la oficial, postgres:19. Apunta
-#                   cada conexión y desconexión en su registro. Su superusuario, «inventario» (con la contraseña
-#                   INVENTARIO_BD_CLAVE del .env), es para el mantenimiento: la copia, el paso de versión, restaurar.
+#                   la de INVENTARIO_BD_IMAGEN: la del pipeline (docker/db: la oficial sobre Alpine, con sus
+#                   parches, revisada con Trivy), con su id (imagenes.sha256); si no se dice, la oficial, postgres:19.
+#                   Apunta cada conexión y desconexión en su registro. Su superusuario, «inventario» (con la
+#                   contraseña INVENTARIO_BD_CLAVE del .env), es para el mantenimiento: la copia, el paso de versión,
+#                   restaurar.
 #                   Los contenedores de la aplicación entran con otra cuenta, «aplicacion», sin superusuario y dueña
 #                   de la base (la prepara cuenta_bd.sh; su contraseña, INVENTARIO_BD_CLAVE_APLICACION).
 #   web             la aplicación (gunicorn). Se publica por el proxy; su puerto 8000 no se publica, pero también lo
@@ -83,8 +84,9 @@ services:
     restart: unless-stopped
     # cada conexión y desconexión, en su registro (docker compose logs db): quién entra en la base y desde dónde
     command: ["postgres", "-c", "log_connections=on", "-c", "log_disconnections=on"]
-    # como los demás: sin ganar permisos y sin más capacidades que las que necesita su arranque (dejar la carpeta de
-    # los datos a nombre de postgres y pasar a ese usuario con gosu)
+    # como los demás: sin ganar permisos y sin más capacidades que las que necesita el arranque de la imagen oficial,
+    # la de si no hay INVENTARIO_BD_IMAGEN (como root: dejar la carpeta de los datos a nombre de postgres y pasar a ese
+    # usuario con gosu). La del inventario arranca ya como postgres y no las usa
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]

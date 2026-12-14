@@ -9,10 +9,7 @@ orden.** En pocas palabras:
   depende de lo que ese equipo publica y todo vive en un solo servidor.
 - **El riesgo que más pesa hoy es que el bastionado está sin aplicar.** Detrás va que las copias solo salen del
   servidor si alguien se las lleva.
-- **Lo siguiente**: llevar al servidor lo que ya está hecho (crear al vuelo desde los formularios, la configuración de
-  Nagios, el alta y la baja automáticas del software, la cuenta de la base sin superusuario, el doble factor, el
-  cifrado del proxy a la aplicación y la firma de las huellas de las imágenes) y aplicar el bastionado; en el código,
-  las imágenes Alpine.
+- **Lo siguiente**: llevar al servidor lo que ya está hecho (las imágenes Alpine) y aplicar el bastionado.
 
 ## De un vistazo
 
@@ -33,7 +30,6 @@ flowchart LR
     riesgos --> r3["Las copias salen<br/>del servidor a mano"]
     siguiente --> s1["Llevar al servidor<br/>lo que ya está hecho"]
     siguiente --> s2["Aplicar el<br/>bastionado"]
-    siguiente --> s3["Imágenes<br/>Alpine"]
 
     classDef raiz fill:#F1F3F4,stroke:#5F6368,color:#202124
     classDef fuera fill:#F3E8FD,stroke:#7B3FC4,color:#2A0F4A
@@ -44,7 +40,7 @@ flowchart LR
     class aproposito,a1,a2,a3 fuera
     class limites,l1,l2,l3 limite
     class riesgos,r1,r3 riesgo
-    class siguiente,s1,s2,s3 luego
+    class siguiente,s1,s2 luego
 ```
 
 ## Lo que no hace, a propósito
@@ -196,23 +192,13 @@ el código, que llega al servidor con una actualización.
 flowchart LR
     subgraph listo["Hecho, falta llevarlo al servidor"]
         direction LR
-        h1["Crear al vuelo desde<br/>cualquier formulario"]
-        h2["Exportar la configuración<br/>de Nagios"]
-        h3["Alta y baja automáticas<br/>del software instalado"]
-        h4["La aplicación entra en la<br/>base sin superusuario"]
-        h5["Doble factor al entrar<br/>en la aplicación"]
-        h6["Cifrado del proxy<br/>a la aplicación"]
-        h7["Firma de las huellas<br/>de las imágenes"]
+        h2["Imágenes Alpine: menos<br/>programas, menos fallos"]
     end
     subgraph servidor["En el servidor"]
         direction TB
-        v1["1 · Actualizar: crear al vuelo,<br/>Nagios, software y seguridad"]
+        v1["1 · Actualizar:<br/>imágenes Alpine"]
         v2["2 · Aplicar el<br/>bastionado"]
         v1 --> v2
-    end
-    subgraph codigo["En el código"]
-        direction LR
-        c1["Imágenes Alpine: menos<br/>programas, menos fallos"]
     end
     subgraph despues["Después: seguridad"]
         direction LR
@@ -221,25 +207,20 @@ flowchart LR
         d3["El historial,<br/>solo para añadir"]
     end
     listo --> servidor
-    listo --> codigo
     servidor --> despues
-    codigo --> despues
 
     classDef ok fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     classDef borde fill:#F3E8FD,stroke:#7B3FC4,color:#2A0F4A
-    classDef luego fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
     classDef datos fill:#FFF4E5,stroke:#C77700,color:#3D2400
-    class h1,h2,h3,h4,h5,h6,h7 ok
+    class h2 ok
     class v1,v2 borde
-    class c1 luego
     class d1,d2,d3 datos
 ```
 
 | Paso | Qué aporta | Qué necesita | Quién |
 |---|---|---|---|
-| **Llevar al servidor lo que ya está hecho** | Crear lo que falta (una ubicación, una persona) en una ventana, sin salir del formulario; sacar de Ajustes la configuración de Nagios; que la lectura SNMP dé de alta el software que ve en los servidores y quite el que deja de verse; que la aplicación entre en la base con su propia cuenta, sin superusuario; el doble factor al entrar en la aplicación; y que del proxy a la aplicación vaya cifrado y solo el proxy pueda hablar con ella | Unirlo a la rama principal, que el pipeline publique las imágenes y una actualización con el script de siempre | El responsable |
-| **Aplicar el bastionado** | Las capas 1 y 2 de la seguridad, topes de memoria, dos redes de contenedores, la base sin root y, si hay un servidor de copias, que las recoja cada día | Una ventana con quien administra el servidor y, para el perimetral, con quien administra el cortafuegos. Todo está escrito y probado, con su guía, y el cortafuegos del servidor se deshace solo si un cambio corta la conexión | El responsable, con ellos |
-| **Imágenes Alpine** | Imágenes más pequeñas: en la prueba que se hizo, el examen de sus programas del sistema no encontró ningún fallo, frente a los que traen hoy los de Debian | Cambiar las imágenes. La base se queda en su volumen: al cambiar, se rehacen y se comprueban sus índices de textos, porque Alpine pasa a minúsculas de otra forma unos pocos caracteres raros (los del español, igual) | El responsable, con el asistente |
+| **Llevar al servidor lo que ya está hecho** | Las imágenes de la aplicación y de la base sobre Alpine: más pequeñas y, en el examen de sus programas del sistema, sin ningún fallo, frente a los que traen hoy las de Debian | Una actualización con el script de siempre. La base se queda en su volumen: la primera vez con la imagen de Alpine, el script rehace y comprueba sus índices de textos, porque Alpine pasa a minúsculas de otra forma unos pocos caracteres raros (los del español, igual) | El responsable |
+| **Aplicar el bastionado** | Las capas 1 y 2 de la seguridad, topes de memoria, dos redes de contenedores, la base sin root ni ningún permiso y, si hay un servidor de copias, que las recoja cada día | Una ventana con quien administra el servidor y, para el perimetral, con quien administra el cortafuegos. Todo está escrito y probado, con su guía, y el cortafuegos del servidor se deshace solo si un cambio corta la conexión | El responsable, con ellos |
 | **Doble factor en el servidor** | Que una clave de SSH robada no baste para entrar en el servidor (el de la aplicación ya está) | Llaves físicas para SSH | Por decidir |
 | **Firma de las huellas de las imágenes** | Comprobar al instalar que la lista de las huellas la publicó el pipeline, además de cada huella | Hecho en el código; falta que quien administra el repositorio cree la clave (el secreto `FIRMA_IMAGENES`) y ponga la pública en el servidor ([La firma de las huellas](../guia/huella-de-las-imagenes.md#la-firma-de-las-huellas)) | El responsable |
 

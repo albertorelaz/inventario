@@ -12,8 +12,8 @@ las plantillas de cada lista.
   vigilar (ver el escáner, más abajo). `gnupg` cifra las copias de la base en el propio servidor y `actualizar.sh`
   no empieza sin él; `openssl` hace la clave secreta del `.env` y un certificado de prueba (README). Si no están:
   `apt-get install gnupg openssl` (sin internet, desde la réplica de paquetes interna).
-- **Las imágenes** de la aplicación, del proxy y de la base (la oficial de PostgreSQL 19 con los parches de
-  Debian). Las tres las construye y las examina el pipeline de GitHub Actions y las sube a ghcr.io (ver
+- **Las imágenes** de la aplicación, del proxy y de la base (la oficial de PostgreSQL 19 sobre Alpine, con sus
+  parches). Las tres las construye y las examina el pipeline de GitHub Actions y las sube a ghcr.io (ver
   [Pipeline](../../README.md#pipeline-github-actions)). Sus nombres, con la versión, y su huella van en el `.env`: las
   líneas `INVENTARIO_*` del `imagenes.sha256` de esa versión (`INVENTARIO_IMAGEN`, `INVENTARIO_IMAGEN_ID` y las dos
   del proxy y las dos de la base). Con ellas, `actualizar.sh` no arranca otras. Si el servidor no tiene salida a
@@ -211,8 +211,9 @@ Antes, por este orden:
 
 `actualizar.sh` hace una copia de la base antes de tocar nada, descarga las imágenes nuevas (si no están ya),
 comprueba su huella (si no es la del `.env`, para sin arrancar nada y todo sigue como estaba), pasa la base a la
-versión de PostgreSQL de su imagen si es otra (abajo), pasa las migraciones, pone al día los grupos de permisos y
-arranca. Esa copia se queda en `/root/backups` y no se borra sola (ver [Copias de seguridad](copias.md)).
+versión de PostgreSQL de su imagen si es otra (abajo), rehace y comprueba sus índices si su imagen cambia de libc
+(de Debian a Alpine, abajo), pasa las migraciones, pone al día los grupos de permisos y arranca. Esa copia se queda
+en `/root/backups` y no se borra sola (ver [Copias de seguridad](copias.md)).
 
 ### Si cambia la versión de PostgreSQL
 
@@ -246,6 +247,44 @@ sudo bash /srv/inventario/actualizar.sh --lecturas-en-pausa
 Arranca todo menos `lecturas`, que no lee nada hasta que la arranques, y al acabar dice las dos órdenes: la de
 simular (en el contenedor `web`) y la de arrancarla, `docker compose up -d lecturas` (con `start` no: su contenedor,
 el de la imagen de antes, se ha quitado).
+
+### Si la imagen de la base pasa de Debian a Alpine
+
+La imagen de la base sobre Alpine sirve el mismo volumen, sin pasar los datos, pero no sus índices de textos: glibc
+(Debian) y musl (Alpine) no pasan igual a minúsculas algunos caracteres raros (Ⓐ, por ejemplo; los del español,
+igual), y cada una trae su versión de ICU (`orden_natural`, el orden de los puertos). Con uno de esos índices mal, un
+nombre repetido podría entrar. Así que, si los índices de la base no son de la libc y el ICU de la imagen nueva,
+`actualizar.sh` (en su paso 5, con `rehace_indices.sh`):
+
+- Hace otra copia cifrada de la base (`/root/backups/inventario_antes_rehacer_indices_<fecha>.dump.gpg`): también
+  cuando la de antes de actualizar no se ha podido hacer porque la base estaba parada.
+- Para la web, la cola de las importaciones, la lectura SNMP periódica y el descubrimiento (el proxy sigue) y arranca
+  la base con la imagen nueva, sobre el mismo volumen.
+- Rehace todos sus índices (`REINDEX DATABASE`) y pone al día la versión de `orden_natural`. Mientras, la base avisa
+  de que esa versión no es la de la imagen (`WARNING: collation "orden_natural" has version mismatch`): es lo que se
+  arregla en ese paso.
+- Comprueba cada índice con amcheck, con todas las filas de su tabla, y dice cuántos («amcheck: … índices btree,
+  todos bien»). Con una base como la de ahora, todo tarda unos segundos.
+- Apunta en la base (en su comentario) con qué libc e ICU los ha rehecho y comprobado: «índices: musl 1.2.6 ICU 78».
+  Mientras tanto, «índices: a medio rehacer»: si se corta a medias (Ctrl-C, la sesión SSH), vuelve a lanzar
+  `actualizar.sh` y los rehace.
+- Si la base no arranca con la imagen nueva o algo no está bien, vuelve a la imagen de antes (rehace y comprueba sus
+  índices igual), vuelve a arrancar lo que había parado y no sigue: la base sigue con la imagen de antes. El `.env`
+  aún dice la nueva: hasta saber qué ha pasado, no lances `docker compose up` ni el [bastionado](../bastionado.md),
+  que la arrancarían con ella sin rehacer sus índices. Después, `actualizar.sh` lo intenta otra vez (o vuelve a poner
+  en el `.env` las dos líneas `INVENTARIO_BD_IMAGEN` de antes; con la clave de la firma en el servidor, como se dice
+  abajo, en «Volver atrás»).
+
+Si la base no tiene contenedor (después de un `docker compose down`), no se sabe con qué imagen estaba: la arranca con
+la nueva y, si no tiene nada apuntado, rehace sus índices igual.
+
+Las siguientes actualizaciones, con otra imagen de Alpine (con los parches del día), no rehacen nada: solo cuando
+cambia la versión de la libc o de ICU. Para comprobar los índices cuando se quiera, con la base en marcha con la imagen
+del `.env` (los rehace y los comprueba, con una copia antes y lo que escribe en la base parado unos segundos):
+
+```
+sudo bash /srv/inventario/rehace_indices.sh
+```
 
 ### La cuenta de la aplicación en la base
 
@@ -285,6 +324,18 @@ arranca la base de antes sobre él, sin cargar ninguna copia. También se pierde
 actualizar (está en la base nueva). Para volver a actualizar después, quita antes del volumen `postgres` la carpeta de
 la versión a la que se pasó (la `19/`, por ejemplo), con lo que hubiera de antes de volver atrás (si no,
 `actualizar.sh` no sigue y dice la orden).
+
+Si la actualización pasó la imagen de la base de Debian a Alpine, vuelve primero la base sola a la de Debian, con los
+ficheros de `docker/servidor` de la versión que instalaste: las dos líneas `INVENTARIO_BD_IMAGEN` de antes en el
+`.env` y `actualizar.sh`, que rehace sus índices con ella (arriba). Con la clave de la firma en el servidor
+(`firma-imagenes.pub`), esas dos líneas no son las del `imagenes.sha256` firmado y el paso 4 no sigue («MAL:
+INVENTARIO_BD_IMAGEN_ID»): compara antes la imagen de la base con el `imagenes.sha256` de la versión de antes (`sudo
+bash comprueba_imagen.sh huellas/<versión>/imagenes.sha256`, BIEN en la base) y quita la clave de la carpeta mientras
+lanzas `actualizar.sh` (sin `INVENTARIO_FIRMA_OBLIGATORIA=si`); después, vuelve a ponerla. El `actualizar.sh` de antes
+no lo sabe hacer, y la copia, cargada con la base aún en Alpine, tendría sus índices hechos con musl. Si dice «could
+not create unique index … is duplicated», hay dos nombres que con Debian cuentan como el mismo (uno guardado ya con
+Alpine, que solo cambia en una letra rara, como Ⓐ y ⓐ): la base sigue en Alpine, bien; cambia uno de los dos en la
+aplicación y vuelve a lanzarlo. Después, lo demás como arriba.
 
 Con los ficheros de antes, la aplicación vuelve a entrar en la base con `inventario`. La cuenta `aplicacion` se queda
 en la base, y su línea en el `.env`, sin estorbar: al volver a actualizar, `cuenta_bd.sh` la deja otra vez como debe.

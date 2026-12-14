@@ -251,7 +251,8 @@ class Despliegue(SimpleTestCase):
     def test_la_imagen_sin_lo_que_no_usa(self):
         """net-snmp (snmpget...) no lo usa el código (lee con pysnmp) y traía Perl con sus fallos."""
         dockerfile = (RAIZ / 'Dockerfile').read_text(encoding='utf-8')
-        instala = re.search(r'apt-get install -y --no-install-recommends ([^\\\n]+)', dockerfile).group(1).split()
-        self.assertNotIn('snmp', instala)
+        instala = ' '.join(re.findall(r'apk add --no-cache ([^\\\n&]+)', dockerfile)).split()
+        self.assertIn('arp-scan', instala)
+        self.assertEqual([p for p in instala if 'snmp' in p], [])
         self.assertIn('ARG PARCHES=', dockerfile)
         self.assertIn('ARG PARCHES=', (DOCKER / 'db' / 'Dockerfile').read_text(encoding='utf-8'))

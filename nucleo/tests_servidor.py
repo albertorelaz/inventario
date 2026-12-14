@@ -547,37 +547,34 @@ class DominioFueraDelEnv(SimpleTestCase):
 class Imagen(SimpleTestCase):
     def test_la_web_lleva_pg_dump_y_gpg(self):
         """La copia de antes de sobrescribir (importacion/copia.py) se hace en el contenedor web: pg_dump de la versión
-        del PostgreSQL de compose.yaml y gpg, en la imagen final. El cliente de trixie es el 17: el 19 viene de
-        apt.postgresql.org, con su clave (la de docker/pgdg, que .dockerignore deja pasar)."""
+        del PostgreSQL de compose.yaml y gpg, en la imagen final. Alpine trae el cliente de cada versión en su
+        repositorio (postgresql19-client): sin otro repositorio ni su clave."""
         dockerfile = (RAIZ / 'Dockerfile').read_text(encoding='utf-8')
         final = dockerfile.rsplit('\nFROM ', 1)[1]
-        self.assertRegex(final.splitlines()[0], r'^python:[\d.]+-slim-trixie(@sha256:[0-9a-f]{64})?$')
-        paquetes = apt_get_install(final)[0]
+        self.assertRegex(final.splitlines()[0], r'^python:[\d.]+-alpine[\d.]+(@sha256:[0-9a-f]{64})?$')
+        paquetes = apk_add(final)[0]
         version = re.search(r'(?m)^    image: \$\{INVENTARIO_BD_IMAGEN:-postgres:(\d+)\}$',
                             COMPOSE.read_text(encoding='utf-8')).group(1)
         self.assertEqual(version, '19')
-        for paquete in ('gnupg', f'postgresql-client-{version}'):
+        for paquete in ('gpg', 'gpg-agent', f'postgresql{version}-client'):
             self.assertIn(paquete, paquetes)
-        self.assertIn('\nCOPY docker/pgdg/apt.postgresql.org.asc /etc/apt/keyrings/apt.postgresql.org.asc\n', final)
-        for trozo in ('https://apt.postgresql.org/pub/repos/apt "$VERSION_CODENAME"', 'Suites: %s-pgdg',
-                      'Signed-By: %s', '> /etc/apt/sources.list.d/pgdg.sources'):
-            self.assertIn(trozo, final)
-        # la base de la versión de la imagen de la base y la de las pruebas
+        self.assertNotIn('pgdg', dockerfile)
+        self.assertNotIn('pgdg', (RAIZ / '.dockerignore').read_text(encoding='utf-8'))
+        # la base de la versión de la imagen de la base y la de las pruebas, sobre Alpine como la web
         for fichero in (DOCKER / 'db' / 'Dockerfile', DOCKER / 'seguridad' / 'Dockerfile'):
             with self.subTest(fichero.parent.name):
                 self.assertRegex(fichero.read_text(encoding='utf-8'),
-                                 rf'(?m)^FROM postgres:{version}@sha256:[0-9a-f]{{64}}( AS postgres)?$')
-        self.assertIn('\n!docker/pgdg/apt.postgresql.org.asc\n', (RAIZ / '.dockerignore').read_text(encoding='utf-8'))
+                                 rf'(?m)^FROM postgres:{version}-alpine[\d.]+@sha256:[0-9a-f]{{64}}( AS postgres)?$')
         # la carpeta de las copias es del usuario de la imagen
-        uid = re.search(r'useradd --system --uid (\d+) ', final).group(1)
+        uid = re.search(r'adduser -S -D -H -u (\d+) ', final).group(1)
         for script in (SERVIDOR / 'actualizar.sh', DOCKER / 'local' / 'arrancar.sh'):
             with self.subTest(script.name):
                 self.assertIn(f'\nchown {uid} copias\nchmod 700 copias\n', script.read_text(encoding='utf-8'))
 
     @unittest.skipUnless(shutil.which('gpg'), 'sin gpg')
     def test_la_clave_de_apt_postgresql_org(self):
-        """La clave con la que se comprueba lo que viene de apt.postgresql.org (el pg_dump 19 de la imagen y el de las
-        pruebas en el PC) es la del repositorio de PostgreSQL: la huella que publica postgresql.org. Y solo la
+        """La clave con la que se comprueba lo que viene de apt.postgresql.org (el pg_dump 19 de las pruebas en el PC,
+        docker/local/pipeline.sh) es la del repositorio de PostgreSQL: la huella que publica postgresql.org. Y solo la
         pública."""
         clave = DOCKER / 'pgdg' / 'apt.postgresql.org.asc'
         with tempfile.TemporaryDirectory() as llavero:
@@ -604,6 +601,11 @@ def apt_get_install(texto):
                 paquetes.append(palabra)
         ordenes.append(paquetes)
     return ordenes
+
+
+def apk_add(texto):
+    """Lo mismo con cada apk add de una etapa del Dockerfile (Alpine)."""
+    return apt_get_install(texto.replace('apk add', 'apt-get install'))
 
 
 class ImagenLdap(SimpleTestCase):
@@ -637,7 +639,7 @@ class ImagenLdap(SimpleTestCase):
         self.assertEqual(list(self.etapas), ['vendor', 'ldap', ''])
         ldap = self.etapas['ldap']
         self.assertEqual(ldap.split()[0], self.etapas[''].split()[0])
-        self.assertEqual(apt_get_install(ldap), [['gcc', 'libc6-dev', 'libldap-dev', 'libsasl2-dev']])
+        self.assertEqual(apk_add(ldap), [['cyrus-sasl-dev', 'gcc', 'musl-dev', 'openldap-dev']])
         self.assertIn('\nCOPY requirements.txt .\n', ldap)
         self.assertIn('pip download --require-hashes --no-deps --no-binary python-ldap --dest /fuente -r ldap.txt',
                       ldap)
@@ -656,12 +658,12 @@ class ImagenLdap(SimpleTestCase):
 
     def test_la_final_lleva_la_rueda_y_las_librerias_sin_compilador(self):
         final = self.etapas['']
-        ordenes = apt_get_install(final)
+        ordenes = apk_add(final)
         for paquete in sum(ordenes, []):
             with self.subTest(paquete):
-                self.assertNotRegex(paquete, r'^(gcc|g\+\+|cpp|make|build-essential)$|-dev$')
-        # libldap2 y libsasl2-2, en el apt-get de gnupg y postgresql-client-19 (el que lee Imagen), en orden alfabético
-        for paquete in ('gnupg', 'libldap2', 'libsasl2-2', 'postgresql-client-19'):
+                self.assertNotRegex(paquete, r'^(gcc|g\+\+|cpp|make|build-base)$|-dev$')
+        # libldap y libsasl, en el apk add de gpg y postgresql19-client (el que lee Imagen), en orden alfabético
+        for paquete in ('gpg', 'libldap', 'libsasl', 'postgresql19-client'):
             self.assertIn(paquete, ordenes[0])
         self.assertEqual(ordenes[0], sorted(ordenes[0]))
         # python-ldap, solo de la rueda de la etapa ldap, que no se queda en la imagen; lo demás, con su huella
@@ -741,7 +743,7 @@ class Scripts(SimpleTestCase):
         herramientas = (DOCKER / 'seguridad' / 'Dockerfile').read_text(encoding='utf-8')
         postgres = re.search(r'(?m)^FROM (postgres:\S+) AS postgres$', herramientas).group(1)
         self.assertIn(f'        image: {postgres}\n', yml)
-        version = re.match(r'postgres:(\d+)@sha256:', postgres).group(1)
+        version = re.match(r'postgres:(\d+)-alpine[\d.]+@sha256:', postgres).group(1)
         self.assertIn(f'--no-install-recommends postgresql-client-{version}\n', yml)
         self.assertIn(f'echo /usr/lib/postgresql/{version}/bin >> "$GITHUB_PATH"', yml)
         variables = re.findall(r'(?m)^ +((?:INVENTARIO|POSTGRES)_\w+): (.+)$', yml)
@@ -794,9 +796,9 @@ class Scripts(SimpleTestCase):
         # el día 1 de cada mes, aunque no haya commits: solo los exámenes de las imágenes publicadas (Disparadores)
         self.assertIn("  schedule:\n    - cron: '17 3 1 * *'", yml)
 
-# docker, chgrp y systemctl (en el PATH) y clave_copias.sh, copia_bd.sh, comprueba_imagen.sh y cambia_postgres.sh
-# (junto a actualizar.sh) de mentira: apuntan desde dónde y con qué se les llama, y hacen lo justo. La llamada que sea
-# FALLA, falla
+# docker, chgrp y systemctl (en el PATH) y clave_copias.sh, copia_bd.sh, comprueba_imagen.sh, cambia_postgres.sh y
+# rehace_indices.sh (junto a actualizar.sh) de mentira: apuntan desde dónde y con qué se les llama, y hacen lo justo.
+# La llamada que sea FALLA, falla
 FALSO = r"""#!/bin/sh
 printf '%s | %s %s\n' "$(pwd)" "$(basename "$0")" "$*" >> "$REGISTRO"
 [ "$(basename "$0") $*" != "$FALLA" ] || exit 1
@@ -842,7 +844,8 @@ class Actualizar(SimpleTestCase):
         (self.carpeta / 'bin').mkdir()
         for falso in (self.carpeta / 'bin' / 'docker', self.carpeta / 'bin' / 'chgrp', self.carpeta / 'bin' / 'chown',
                       self.carpeta / 'bin' / 'systemctl', self.aqui / 'clave_copias.sh', self.aqui / 'copia_bd.sh',
-                      self.aqui / 'comprueba_imagen.sh', self.aqui / 'cambia_postgres.sh', self.aqui / 'cuenta_bd.sh'):
+                      self.aqui / 'comprueba_imagen.sh', self.aqui / 'cambia_postgres.sh',
+                      self.aqui / 'rehace_indices.sh', self.aqui / 'cuenta_bd.sh'):
             falso.write_text(FALSO)
             falso.chmod(0o755)
         self.env, self.copias, self.registro = self.aqui / '.env', self.carpeta / 'copias', self.carpeta / 'registro'
@@ -962,7 +965,7 @@ class Actualizar(SimpleTestCase):
         self.assertEqual(llamadas, [
             'clave_copias.sh', 'docker compose ps --status running db', copia[0], 'chgrp 101 certs certs/inventario.key',
             'chown 10001 copias', *self.IMAGENES, 'comprueba_imagen.sh --imagen web', self.internos(),
-            'cambia_postgres.sh',
+            'cambia_postgres.sh', 'rehace_indices.sh --si-cambia',
             'docker compose stop tareas lecturas',
             'docker compose up -d --wait db', 'cuenta_bd.sh',
             'docker compose run --rm --no-deps web python manage.py migrate --noinput',
@@ -1081,6 +1084,14 @@ class Actualizar(SimpleTestCase):
         self.assertEqual(llamadas[-4:-1], ['comprueba_imagen.sh --para-arrancar', 'comprueba_imagen.sh --imagen web',
                                            self.internos()])
 
+    def test_si_no_puede_rehacer_los_indices_no_sigue(self):
+        """rehace_indices.sh, si con la imagen nueva de la base sus índices no quedan bien, vuelve a la de antes y sale
+        con 1: tampoco sigue."""
+        self.con_clave()
+        r = self.lanza(FALLA='rehace_indices.sh --si-cambia')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.llamadas()[-2:], ['cambia_postgres.sh', 'rehace_indices.sh --si-cambia'])
+
     def test_sin_env_no_hace_nada(self):
         r = self.lanza()
         self.assertEqual(r.returncode, 1)
@@ -1093,7 +1104,7 @@ class Actualizar(SimpleTestCase):
         tocar nada y dice qué copiar."""
         self.escribe_env(self.ENV)
         for falta in ('comprueba_imagen.sh', 'compose.yaml', 'clave_copias.sh', 'copia_bd.sh', 'cambia_postgres.sh',
-                      'cuenta_bd.sh'):
+                      'rehace_indices.sh', 'cuenta_bd.sh'):
             with self.subTest(falta):
                 guardado = (self.aqui / falta).read_bytes()
                 (self.aqui / falta).unlink()
@@ -1210,7 +1221,8 @@ class Actualizar(SimpleTestCase):
                                                  'comprueba_imagen.sh --ya-esta proxy',
                                                  'comprueba_imagen.sh --para-arrancar',
                                                  'comprueba_imagen.sh --imagen web', self.internos(),
-                                                 'cambia_postgres.sh', 'docker compose stop tareas lecturas'])
+                                                 'cambia_postgres.sh', 'rehace_indices.sh --si-cambia',
+                                                 'docker compose stop tareas lecturas'])
         self.assertEqual(r.stdout.count('ya está la imagen de su huella'), 3)
 
     def test_no_arranca_una_imagen_que_no_es_la_de_su_huella(self):
@@ -2985,14 +2997,15 @@ class Pipeline(SimpleTestCase):
 
     def test_la_base_es_la_del_pipeline(self):
         """La imagen de la base la construye (docker/db), la examina y la publica el pipeline, como las otras dos: va a
-        imagenes.sha256 con su huella del registro y su id. Las pruebas pasan con la postgres:19 de la que parte."""
+        imagenes.sha256 con su huella del registro y su id. Las pruebas pasan con la postgres:19 (de Alpine) de la que
+        parte."""
         trabajos = self.trabajos()
         self.assertNotIn('outputs:', trabajos['sonar-check'])
         self.assertIn('          context: docker/db\n', trabajos['seguridad'])
         self.assertIn('examenes.sh trivy-imagen db "$IMAGEN"', trabajos['seguridad'])
         self.assertIn('for par in "IMAGEN $APP app" "PROXY_IMAGEN $PROXY proxy" "BD_IMAGEN $DB db"; do',
                       bloque_run(self.yml, self.PASO))
-        base = re.search(r'(?m)^FROM (postgres:19@sha256:[0-9a-f]{64})$',
+        base = re.search(r'(?m)^FROM (postgres:19-alpine[\d.]+@sha256:[0-9a-f]{64})$',
                          (DOCKER / 'db' / 'Dockerfile').read_text(encoding='utf-8')).group(1)
         self.assertIn(f'        image: {base}\n', trabajos['sonar-check'])
         self.assertIn('image: ${INVENTARIO_BD_IMAGEN:-postgres:19}', COMPOSE.read_text(encoding='utf-8'))

@@ -68,8 +68,8 @@ motivo = "Falso positivo: ssl_protocols TLSv1.2 TLSv1.3 está una vez, fuera de 
 # --- hadolint y shellcheck
 [[aceptado]]
 examen = "hadolint"
-regla = "DL3008"
-motivo = "No se fija la versión de cada paquete de Debian: así entran siempre sus parches de seguridad (apt-get upgrade, cada día); la base va fijada por su huella y Trivy revisa lo que queda en la imagen."
+regla = "DL3018"
+motivo = "No se fija la versión de cada paquete de Alpine: así entran siempre sus parches de seguridad (apk upgrade, cada día); la base va fijada por su huella y Trivy revisa lo que queda en la imagen."
 
 [[aceptado]]
 examen = "shellcheck"

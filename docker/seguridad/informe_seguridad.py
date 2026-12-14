@@ -127,7 +127,7 @@ EXAMENES = [
      'Revisa los scripts de instalación, actualización y copias en busca de errores que harían que fallen o que '
      'hagan otra cosa de la que dicen.', (0, 1)),
     ('trivy-app', 'Imagen de la aplicación', 'Trivy (imagen)', 'trivy-app.json',
-     'Busca fallos de seguridad conocidos en todo lo que lleva la imagen de la aplicación: el sistema (Debian) y las '
+     'Busca fallos de seguridad conocidos en todo lo que lleva la imagen de la aplicación: el sistema (Alpine) y las '
      'librerías.', (0,)),
     ('trivy-proxy', 'Imagen del proxy', 'Trivy (imagen)', 'trivy-proxy.json',
      'Lo mismo en la imagen del proxy (nginx, el que da el HTTPS).', (0,)),

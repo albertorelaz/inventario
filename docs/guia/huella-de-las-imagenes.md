@@ -1,7 +1,7 @@
 # La huella de las imágenes
 
 El servidor arranca tres imágenes, las tres construidas por el pipeline de GitHub Actions: la de la aplicación, la
-del proxy y la de la base (`…/db`: la oficial de PostgreSQL 19 con los parches de Debian). Antes de publicarlas en
+del proxy y la de la base (`…/db`: la oficial de PostgreSQL 19 sobre Alpine, con sus parches). Antes de publicarlas en
 ghcr.io, el pipeline pasa las pruebas y los exámenes de seguridad (Trivy en cada imagen, entre ellos), y publica las
 mismas que ha examinado. Con su **huella** (un SHA-256) se comprueba que lo que arranca el servidor es exactamente
 eso, byte a byte: ni otra imagen con el mismo nombre ni una cambiada por el camino. `actualizar.sh` no arranca una

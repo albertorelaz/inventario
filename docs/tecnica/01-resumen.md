@@ -132,7 +132,9 @@ herramientas; se dice lo que costaría revisarlas.
 ## En qué punto está
 
 En producción desde finales de noviembre de 2026, en un servidor de la organización con Docker. Desde entonces se ha
-actualizado varias veces con el mismo procedimiento, la última para pasar la base de datos a PostgreSQL 19.
+actualizado varias veces con el mismo procedimiento, la última en diciembre de 2026: la cuenta de la base sin
+superusuario, el cifrado del proxy a la aplicación, el doble factor, la firma de las huellas y la ventana para elegir
+qué va a Nagios.
 
 ```mermaid
 flowchart LR
@@ -145,18 +147,19 @@ flowchart LR
         h6["Importar y exportar,<br/>también en segundo plano"]
         h7["Entrar con las cuentas<br/>del dominio"]
         h8["Filtros de las listas<br/>con varias opciones"]
+        h9["Crear al vuelo desde<br/>cualquier formulario"]
+        h10["Exportar la configuración<br/>de Nagios"]
+        h11["Alta y baja automáticas<br/>del software instalado"]
+        h12["Doble factor al entrar<br/>en la aplicación"]
+        h13["La aplicación entra en la<br/>base sin superusuario"]
+        h14["Cifrado del proxy<br/>a la aplicación"]
+        h15["Firma de las huellas<br/>de las imágenes"]
+        h16["Elegir qué va<br/>a Nagios"]
     end
     subgraph curso["Hecho, a falta de llevarlo al servidor"]
-        c3["Crear al vuelo desde<br/>cualquier formulario"]
-        c4["Exportar la configuración<br/>de Nagios"]
-        c5["Alta y baja automáticas<br/>del software instalado"]
-        c6["Doble factor al entrar<br/>en la aplicación"]
-        c7["La aplicación entra en la<br/>base sin superusuario"]
-        c8["Cifrado del proxy<br/>a la aplicación"]
-        c9["Firma de las huellas<br/>de las imágenes"]
+        c1["Imágenes más pequeñas<br/>(Alpine)"]
     end
     subgraph siguiente["Lo siguiente"]
-        s1["Imágenes más pequeñas<br/>(Alpine)"]
         s2["Aplicar el bastionado<br/>en el servidor"]
     end
     hecho --> curso --> siguiente
@@ -164,9 +167,9 @@ flowchart LR
     classDef ok fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     classDef curso fill:#FFF4E5,stroke:#C77700,color:#3D2400
     classDef luego fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
-    class h1,h2,h3,h4,h5,h6,h7,h8 ok
-    class c3,c4,c5,c6,c7,c8,c9 curso
-    class s1,s2 luego
+    class h1,h2,h3,h4,h5,h6,h7,h8,h9,h10,h11,h12,h13,h14,h15,h16 ok
+    class c1 curso
+    class s2 luego
 ```
 
 El detalle, en [Limitaciones y próximos pasos](09-limitaciones.md).

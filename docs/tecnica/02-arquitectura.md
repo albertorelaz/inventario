@@ -66,7 +66,7 @@ en `127.0.0.1` (nadie de fuera del servidor lo alcanza).
 
 | Contenedor | Qué hace | Imagen | Usuario | Red | Puertos | Cuándo |
 |---|---|---|---|---|---|---|
-| `db` | La base de datos: PostgreSQL 19, en el volumen `postgres` | la de la base (la oficial con los parches del día) | `postgres` (arranca como root solo para preparar su carpeta) | la de los contenedores | 5433, solo en `127.0.0.1` | siempre |
+| `db` | La base de datos: PostgreSQL 19, en el volumen `postgres` | la de la base (la oficial sobre Alpine, con los parches del día) | `postgres` (999), sin root | la de los contenedores | 5433, solo en `127.0.0.1` | siempre |
 | `web` | La aplicación web: gunicorn sirve Django | la de la aplicación | 10001, sin root | la de los contenedores | 8000, sin publicar y solo para el proxy (TLS 1.3, los dos con certificado) | siempre |
 | `tareas` | La cola de las importaciones grandes, «Sobrescribir» y «Fusionar» el Excel entero, una cada vez; y la limpieza diaria a las 00:00 UTC | la de la aplicación | 10001 | la de los contenedores | ninguno | siempre |
 | `descubrimiento` | La escucha de ARP, el escáner cada 5 minutos, el escaneo de puertos cada 3 horas y la limpieza diaria | la de la aplicación | root, con el permiso NET_RAW | la del servidor | ninguno | con el perfil `descubrimiento` |
