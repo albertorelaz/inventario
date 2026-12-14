@@ -15,8 +15,8 @@ administración en Ajustes → Dominio:
   de acceso ni usuarios de la aplicación.
 - "Solo lectura": ver todo, sin cambiar nada.
 Los dos ven los perfiles de acceso (sus claves no las enseña ninguna página); los crea y cambia la administración.
-"Ver todo" es todo el inventario: los Ajustes y los Campos personalizados son de administración (como en el menú) y
-ninguno de los dos grupos los ve. Tampoco lo que ya no existe: los permisos de una tabla que quitó una migración (las
+"Ver todo" es todo el inventario: los Ajustes (con lo que no va a Nagios) y los Campos personalizados son de
+administración (como en el menú) y ninguno de los dos grupos los ve. Tampoco lo que ya no existe: los permisos de una tabla que quitó una migración (las
 asignaciones de personas a máquinas y sus roles) siguen en la base hasta remove_stale_contenttypes, y no se dan.
 """
 from django.contrib.auth.models import Group, Permission
@@ -25,9 +25,12 @@ from django.core.management.base import BaseCommand
 APPS = ('nucleo', 'ubicaciones', 'maquinas', 'red', 'personas', 'aplicaciones', 'licencias', 'certificados',
         'perifericos', 'escaner', 'conexiones', 'descubrimiento',
         'prestamos')
-# modelos de nucleo (y sus tablas de historial) que solo ve la administración
+# modelos de nucleo (y sus tablas de historial) que solo ve la administración: también lo que no va a Nagios, que se
+# elige en Ajustes
 SOLO_ADMINISTRACION = ('ajustes', 'ajustesevent', 'campopersonalizado', 'campopersonalizadoevent', 'dominio',
-                       'dominioevent')
+                       'dominioevent', 'maquinafueradenagios', 'maquinafueradenagiosevent', 'puertofueradenagios',
+                       'puertofueradenagiosevent', 'urlfueradenagios', 'urlfueradenagiosevent',
+                       'certificadofueradenagios', 'certificadofueradenagiosevent')
 INVENTARIO = ('maquinas.maquina', 'maquinas.mac', 'red.direccionip', 'personas.contacto',
               'personas.grupocontactos', 'aplicaciones.aplicacion', 'aplicaciones.despliegue',
               'aplicaciones.softwareinstalado', 'licencias.licencia', 'licencias.asignacionlicencia',

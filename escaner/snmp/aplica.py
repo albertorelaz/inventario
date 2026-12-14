@@ -23,8 +23,9 @@ Lo leído por la API de un cortafuegos (escaner/api_panos.py) llega como una Lec
 software) y se guarda igual, con su Origen (API): firmado «API», con «Leído por la API en «…»», y su tabla ARP con la
 fuente «API: tabla ARP». Un cortafuegos siempre cuenta como equipo de red (de_red=True).
 
-En las demás máquinas (los servidores) no se apuntan puertos, MACs ni vecinos: solo su software instalado, el que casa
-con el catálogo (snmp/software.py, como propuesta: nunca crea software en el catálogo).
+En las demás máquinas (los servidores) no se apuntan puertos, MACs ni vecinos: solo su software instalado
+(snmp/software.py: lo que casa con el catálogo escrito a mano o, si no, el del catálogo con su nombre y su versión, que
+se da de alta si no está; lo automático que deja de verse se quita pasados los días de Ajustes).
 
 Antes, en todas, los datos [auto] de la propia máquina (aplica_sistema, con maquinas.catalogo): el sistema
 operativo del catálogo que casa con sysDescr (o con la versión; en los Fortinet y Palo Alto, el de su versión exacta,
@@ -86,9 +87,9 @@ class Resumen:
     macs_arp_al_dia: int = 0
 
     @property
-    def casan(self):
-        """Cuántos programas leídos casan con el catálogo (LecturaSNMP.software)."""
-        return self.software.casan if self.software is not None else 0
+    def programas(self):
+        """Cuántos programas se han apuntado en la máquina (LecturaSNMP.software)."""
+        return self.software.apuntados if self.software is not None else 0
 
     @property
     def puertos(self):
@@ -140,10 +141,10 @@ def es_para_apuntar(maquina):
     return es_de_red(maquina) or maquina.puertos_red.exists()
 
 
-def aplica_lectura(maquina, lectura, ahora=None, catalogo=None, catalogos=None, origen=SNMP, de_red=None):
-    """Lo leído de un equipo, al inventario (ver arriba). Devuelve un Resumen. catalogo: el del software, ya
-    preparado (software.preparado) para leer muchas máquinas con una sola consulta; sin él, se lee si hace falta.
-    catalogos: los de fabricantes y sistemas operativos (Catalogos), uno para toda la ronda. origen: SNMP o API.
+def aplica_lectura(maquina, lectura, ahora=None, reglas=None, catalogos=None, origen=SNMP, de_red=None):
+    """Lo leído de un equipo, al inventario (ver arriba). Devuelve un Resumen. reglas: con qué se apunta el software
+    (software.Reglas: el catálogo escrito a mano y lo de Ajustes), unas para toda la ronda; sin ellas, se leen si hacen
+    falta. catalogos: los de fabricantes y sistemas operativos (Catalogos), uno para toda la ronda. origen: SNMP o API.
     de_red: si es un equipo de red (None: es_para_apuntar)."""
     from conexiones import snmp
 
@@ -160,7 +161,7 @@ def aplica_lectura(maquina, lectura, ahora=None, catalogo=None, catalogos=None, 
     if not de_red:
         if lectura.software:
             from .software import apunta
-            resumen.software = apunta(maquina, lectura.software, ahora, catalogo)
+            resumen.software = apunta(maquina, lectura.software, ahora, reglas)
         return resumen
     resumen.de_red = True
     puertos = snmp.aplica_interfaces(maquina, lectura.interfaces, ahora, autor=origen.autor, por=origen.por)

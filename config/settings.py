@@ -83,6 +83,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     # a las TOPE horas de entrar, otra vez a entrar aunque se siga usando (accesos/sesion.py)
     'accesos.sesion.TopeDeSesion',
+    # con el doble factor obligatorio y sin activarlo, solo se puede ir a activarlo (accesos/vistas.py)
+    'accesos.vistas.ObligaDobleFactor',
     # lo que ve quien ha entrado no se queda en la caché del navegador (nucleo/cabeceras.py)
     'nucleo.cabeceras.SinCacheConSesion',
     'django.contrib.messages.middleware.MessageMiddleware',

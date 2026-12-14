@@ -8,8 +8,9 @@ set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 LOCAL=${INVENTARIO_LOCAL:-/root/inventario-local}     # otra carpeta, solo en las pruebas (nucleo/tests_servidor.py)
 mkdir -p "$LOCAL/certs"
-# con los dos scripts que pasan la base a la versión de PostgreSQL de su imagen (paso 3)
-for fichero in compose.yaml comprueba_imagen.sh cambia_postgres.sh; do
+# con los dos scripts que pasan la base a la versión de PostgreSQL de su imagen y el de la cuenta de la aplicación en la
+# base (paso 3)
+for fichero in compose.yaml comprueba_imagen.sh cambia_postgres.sh cuenta_bd.sh; do
   cp "$REPO/docker/servidor/$fichero" "$LOCAL/$fichero"
 done
 cd "$LOCAL"
@@ -24,6 +25,7 @@ INVENTARIO_PROXY_IMAGEN=inventario-proxy:local
 INVENTARIO_SECRET_KEY=$(openssl rand -hex 32)
 INVENTARIO_BD_CLAVE=$(openssl rand -hex 24)
 INVENTARIO_CLAVE_CIFRADO=$(openssl rand -hex 32)
+INVENTARIO_BD_CLAVE_APLICACION=$(openssl rand -hex 32)
 INVENTARIO_HOSTS=localhost,127.0.0.1
 INVENTARIO_ORIGENES=https://localhost:9443,https://127.0.0.1:9443
 INVENTARIO_PRIMER_ACCESO=
@@ -47,6 +49,14 @@ if [ -z "$(sed -n 's/^INVENTARIO_CLAVE_CIFRADO=//p' .env | tail -1 | tr -d "[:sp
     mv .env.nuevo .env )
   echo "   con la clave de cifrado nueva (INVENTARIO_CLAVE_CIFRADO)"
 fi
+# la de la cuenta de la aplicación en la base (cuenta_bd.sh, en el paso 3), igual: un .env de antes no la lleva
+if [ -z "$(sed -n 's/^INVENTARIO_BD_CLAVE_APLICACION=//p' .env | tail -1 | tr -d "[:space:]\"'")" ]; then
+  ( umask 077
+    { grep -v '^INVENTARIO_BD_CLAVE_APLICACION=' .env || true
+      echo "INVENTARIO_BD_CLAVE_APLICACION=$(openssl rand -hex 32)"; } > .env.nuevo
+    mv .env.nuevo .env )
+  echo "   con la contraseña nueva de la cuenta de la aplicación en la base (INVENTARIO_BD_CLAVE_APLICACION)"
+fi
 if [ ! -f certs/inventario.crt ]; then
   # autofirmado para localhost: el navegador avisa la primera vez
   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=localhost" \
@@ -67,6 +77,14 @@ echo "== 2. Imágenes con el código de $REPO"
 docker build -q -t inventario:local "$REPO" >/dev/null
 docker build -q -t inventario-proxy:local "$REPO/docker/proxy" >/dev/null
 echo "   hechas"
+# los certificados entre el proxy y la aplicación (certs-internos/), con la imagen recién hecha y como en el servidor
+# (docker/servidor/actualizar.sh, paso 4b, que dice por qué con docker run): la primera vez, y después solo lo que
+# falta o caduca pronto
+mkdir -p certs-internos
+chmod 700 certs-internos
+docker run --rm --network none --read-only --user 0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
+  --cap-add FOWNER --security-opt no-new-privileges -e INVENTARIO_SECRET_KEY=solo-para-los-certificados \
+  -v "$PWD/certs-internos:/genera" inventario:local python manage.py certificados_internos /genera
 
 echo "== 3. Base de datos al día"
 # con otra versión de PostgreSQL en la imagen (o los datos en el volumen de antes), se pasan a la nueva y la de antes
@@ -76,11 +94,18 @@ bash cambia_postgres.sh
 # que estuviera en marcha queda «Interrumpida», sin nada guardado (una revisión vuelve sola a la cola al arrancar)
 docker compose stop tareas
 docker compose up -d --wait db
+# la aplicación entra en la base con su cuenta, sin superusuario, como en el servidor
+bash cuenta_bd.sh
 docker compose run --rm --no-deps web python manage.py migrate --noinput
 docker compose run --rm --no-deps web python manage.py prepara_grupos
 
 echo "== 4. Arranque"
 docker compose up -d --remove-orphans --wait
+# nginx lee los certificados internos solo al arrancar o al recargar (web, en cada conexión): se recarga siempre (la
+# señal HUP, sin cortar nada), también si up no ha recreado el proxy y los suyos han cambiado
+if ! docker compose kill -s HUP proxy >/dev/null 2>&1; then
+  echo "   AVISO: no se ha podido recargar el proxy (docker compose kill -s HUP proxy)"
+fi
 docker image prune -f >/dev/null
 docker compose ps --format '   {{.Service}}: {{.Status}}'
 echo "Listo: https://localhost:9443"

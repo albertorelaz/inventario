@@ -522,7 +522,7 @@ class Genera(SimpleTestCase):
             shutil.copy(Path(self.carpeta) / 'srv/inventario/compose.override.yaml', carpeta)
             Path(carpeta, '.env').write_text(
                 'INVENTARIO_IMAGEN=ejemplo/app:1\nINVENTARIO_PROXY_IMAGEN=ejemplo/proxy:1\nINVENTARIO_BD_CLAVE=prueba\n'
-                'COMPOSE_PROFILES=descubrimiento,redireccion\n')
+                'INVENTARIO_BD_CLAVE_APLICACION=prueba-de-la-aplicacion\nCOMPOSE_PROFILES=descubrimiento,redireccion\n')
             r = subprocess.run(['docker', 'compose', '-p', 'prueba-bastionado', 'config', '--format', 'json'],
                                capture_output=True, text=True, cwd=carpeta, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)

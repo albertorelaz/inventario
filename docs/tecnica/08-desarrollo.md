@@ -11,12 +11,12 @@ publica, y con los mismos controles que cualquier otro código.**
 |---|---|
 | Lenguaje y marco | Python 3.15 y Django 6.1, con el HTML hecho en el servidor (sin una aplicación de JavaScript aparte) |
 | Base de datos | PostgreSQL 19 |
-| En el navegador | Tabler (los estilos), htmx (filtrar y paginar sin recargar la página), Cytoscape.js (el mapa de la red) y los iconos de Tabler. Los sirve la propia aplicación: nada se carga de internet |
+| En el navegador | Tabler (los estilos y las ventanas), htmx (filtrar, paginar y crear al vuelo sin recargar la página), Cytoscape.js (el mapa de la red) y los iconos de Tabler. Los sirve la propia aplicación: nada se carga de internet |
 | Tamaño | Unas 36.000 líneas de Python, 4.900 de plantillas HTML y 2.800 de JavaScript y CSS ([en cifras](01-resumen.md#en-cifras)) |
 | Organización | Quince módulos de Django, cada uno con sus modelos, vistas, plantillas, migraciones y pruebas ([Los módulos](02-arquitectura.md#los-módulos)) |
 | Idioma | Todo en español: los nombres, los comentarios, los mensajes y la documentación. Los ficheros con lógica propia empiezan explicando qué hacen y por qué, y lo que no es obvio se explica donde está |
 
-**Las librerías de Python** son 14 directas (24 contando las que traen ellas), cada una con su versión exacta y la
+**Las librerías de Python** son 15 directas (25 contando las que traen ellas), cada una con su versión exacta y la
 huella de cada fichero: la imagen no instala ninguna que no coincida.
 
 | Librería | Para qué |
@@ -32,6 +32,7 @@ huella de cada fichero: la imagen no instala ninguna que no coincida.
 | openpyxl y defusedxml | Leer y escribir Excel, sin los riesgos de su XML |
 | pysnmp | Leer los equipos de red por SNMP |
 | django-auth-ldap y python-ldap | Entrar con las cuentas del dominio |
+| segno | El código QR para activar el doble factor en el móvil |
 
 Lo demás (el escáner, la lectura SNMP, la importación, los avisos, el mapa) es código propio. Menos librerías es menos
 código ajeno que vigilar: por eso, por ejemplo, el escaneo de puertos y la API de los cortafuegos se hacen con la

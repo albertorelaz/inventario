@@ -1,0 +1,87 @@
+@startuml
+!include ../estilo.iuml
+title Clases: el mapa del modelo de datos (lo principal de cada área)
+hide empty members
+hide circle
+skinparam packageStyle rectangle
+skinparam nodesep 35
+skinparam ranksep 60
+
+package "prestamos / perifericos" {
+  class Prestamo
+  class Periferico
+}
+package "licencias / certificados" {
+  class Licencia
+  class Certificado
+}
+package "aplicaciones" {
+  class Aplicacion
+  class Software
+}
+package "conexiones" {
+  class Enlace
+  class PuertoRed
+}
+package "descubrimiento" {
+  class EquipoDescubierto
+  class PerfilAcceso
+}
+package "maquinas" {
+  class Maquina
+  class CategoriaMaquina
+  class MAC
+}
+package "personas" {
+  class Contacto <<persona>>
+  class GrupoContactos <<grupo de personas>>
+}
+package "ubicaciones" {
+  class Ubicacion
+  class Sede
+}
+package "red" {
+  class DireccionIP
+  class Segmento
+  class VRF
+}
+
+' Arriba, lo que apunta a la máquina
+Prestamo --> Periferico : o de
+Prestamo --> Maquina : de
+Periferico --> Maquina : conectado a
+Licencia -- Maquina : asignada a\n(AsignacionLicencia)
+Certificado -- Maquina : puesto en
+Aplicacion -- Maquina : desplegada en\n(Despliegue)
+Aplicacion --> Aplicacion : depende de
+Software -- Maquina : instalado en\n(SoftwareInstalado)
+Enlace --> Maquina : une dos
+PuertoRed --* Maquina : de
+EquipoDescubierto --> Maquina : dado de alta\no asociado a
+PerfilAcceso <-- Maquina : se lee con
+
+' Abajo, a lo que apunta la máquina
+Maquina --> CategoriaMaquina
+Maquina o-- MAC
+Maquina --> Contacto : responsable
+Maquina --> Ubicacion : está en
+Maquina <-- DireccionIP : es de
+Contacto -- GrupoContactos : pertenece a
+Ubicacion --> Sede
+Segmento ..> DireccionIP : contiene\n(lo calcula la base)
+VRF -- Segmento
+VRF -- DireccionIP
+Segmento --> Sede
+
+' Las que cruzan de arriba abajo
+Prestamo --> Contacto : a
+Licencia -- Contacto : asignada a
+Aplicacion --> GrupoContactos : usada por
+
+note as N1
+  La máquina está en el centro: casi todo
+  apunta a ella. Aquí van solo las clases y
+  sus enlaces; los campos y las multiplicidades,
+  en el diagrama de cada área.
+end note
+@enduml

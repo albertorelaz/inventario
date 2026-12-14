@@ -160,10 +160,12 @@ class FilaDeLaMigracion(TestCase):
     """nucleo 0002_datos_iniciales: la fila de Ajustes la crea su migración, con los valores por defecto y un
     identificador de la instalación nuevo; si ya está, no la toca."""
 
-    def migra(self, destino):
+    def migra(self, destino=None):
+        """Lleva nucleo hasta destino (sin él, hasta su última migración)."""
         from django.db.migrations.executor import MigrationExecutor
         ejecutor = MigrationExecutor(connection)
         ejecutor.loader.build_graph()
+        destino = destino or ejecutor.loader.graph.leaf_nodes('nucleo')[0][1]
         # deshacer nucleo también deshace (borra) las tablas que dependen de sus últimas migraciones, como las de
         # prestamos: lo que se ha guardado en la prueba se comprueba ya, o PostgreSQL no deja borrar la tabla
         with connection.cursor() as cursor:
@@ -171,9 +173,11 @@ class FilaDeLaMigracion(TestCase):
         ejecutor.migrate([('nucleo', destino)])
 
     def otra_vez(self):
-        """Deshace 0002 (no hace nada) y la vuelve a pasar."""
+        """Deshace 0002 (no hace nada) y la vuelve a pasar, con las de después: las que añaden campos a Ajustes
+        (0006_ajustes_software) le ponen a la fila los suyos por defecto."""
         self.migra('0001_initial')
         self.migra('0002_datos_iniciales')
+        self.migra()
 
     def test_esta_en_la_base_recien_instalada(self):
         # la base de las pruebas sale de migrate en una base vacía: nadie ha leído aún los Ajustes

@@ -285,6 +285,12 @@ class LosAccesos(Cambios):
         self.assertFalse(mal.is_valid())
         self.assertIn('ip', mal.errors)
 
+    def test_con_el_prefijo_de_la_ventana(self):
+        # en la ventana de crear al vuelo (nucleo/crear.py) los campos llevan «ventana-» delante; el que vuelve, también
+        r = self.abre(reverse('maquinas:acceso_ips') + f'?prefijo=ventana&ventana-maquina={self.d.vm.pk}')
+        self.assertContains(r, 'name="ventana-ip"')
+        self.assertContains(r, str(self.d.ip_vm.direccion.ip))
+
     def test_la_ip_se_busca_dentro_de_su_maquina(self):
         self.assertEqual(Acceso.BUSCA_DENTRO, {'ip': 'maquina'})
 

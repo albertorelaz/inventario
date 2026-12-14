@@ -1,0 +1,79 @@
+@startuml
+!include ../estilo.iuml
+' Colores de los participantes: verde lo de la aplicación, naranja lo que va solo, azul las personas.
+skinparam participant {
+  BorderColor<<app>> #2E7D32
+  BackgroundColor<<app>> #E6F4EA
+  BorderColor<<solo>> #C77700
+  BackgroundColor<<solo>> #FFF4E5
+}
+hide stereotype
+title Secuencia: de un equipo descubierto a una máquina
+autonumber
+
+actor "Quien revisa" as Persona
+participant "Ficha y páginas de revisión\n(descubrimiento/vistas.py)" as Web <<app>>
+participant "La revisión\n(descubrimiento/revision.py)" as Rev <<app>>
+participant "Escáner y\nlecturas SNMP" as Auto <<solo>>
+database "PostgreSQL" as Base
+database "Tablas de\nhistorial" as Hist
+
+Auto -> Base : apunta el equipo en la cola, «Pendiente»\n(por su MAC o, sin ella, por su IP)
+Persona -> Web : abre la ficha del equipo descubierto
+Web -> Base : el equipo, sus avisos y lo que se calcula\n(fabricante, máquina que se propone)
+Web --> Persona : la ficha, con los botones que su cuenta puede usar
+note right of Persona
+  Todo pide cambiar equipos
+  descubiertos; dar de alta,
+  además, crear máquinas;
+  asociar, cambiarlas.
+end note
+
+alt Dar de alta
+  Persona -> Web : Dar de alta
+  Web -> Rev : ¿su MAC o su IP son de otra máquina?\n¿Puede hacer lo que pide la MAC y la IP?
+  alt no se puede
+    Web --> Persona : a la ficha, diciendo por qué\n(no se cambia nada)
+  else se puede
+    Web --> Persona : el formulario de máquina relleno con lo detectado\n(nombre, nº de serie, sistema operativo, modelo; virtual\nsi lo vio un hipervisor) y lo que pasará con la MAC y la IP
+    Persona -> Web : lo revisa y lo guarda
+    Web -> Rev : da de alta
+    group una transacción; motivo «Dado de alta desde el descubrimiento («equipo»)»
+      Rev -> Base : bloquea el equipo y vuelve a comprobar\nque se puede (si no, no guarda nada)
+      Rev -> Base : el fabricante y el modelo, si no existen
+      Rev -> Base : la máquina, con Origen del alta\n«Descubrimiento (aprobada)»
+      Rev -> Base : la MAC, suya; la IP, suya en «Asignada» (en «Conflicto\nde IP» sigue así mientras el escáner lo vea) y su IP principal
+      Rev -> Base : el equipo, «Dado de alta» con su máquina, quién y cuándo;\nsus avisos sin revisar quedan revisados
+      Base -> Hist : el trigger copia cada fila con\nla cuenta, la URL y el motivo
+    end
+    Web --> Persona : a la ficha de la máquina nueva, con lo que se ha\ncreado (fabricante, modelo, la MAC y la IP)
+  end
+else Asociar a una máquina que ya está
+  Persona -> Web : Asociar
+  Web --> Persona : propone la máquina que ya tiene su MAC, la de su\nnº de serie o la que se llama como él; y lo que pasará
+  Persona -> Web : elige la máquina y asocia
+  Web -> Rev : asocia
+  group una transacción; motivo «Asociado desde el descubrimiento («equipo»)»
+    Rev -> Base : bloquea el equipo y la máquina; comprueba\nla MAC, la IP y los permisos
+    Rev -> Base : la MAC y la IP pasan a la máquina (la IP es\nla principal solo si no tenía ninguna)
+    Rev -> Base : el equipo, «Asociado» con su máquina;\nsus avisos sin revisar quedan revisados
+    Base -> Hist : el trigger copia cada fila
+  end
+  Web --> Persona : a la ficha del equipo: «… asociado a …»
+else Ignorar
+  Persona -> Web : Ignorar, con el motivo (obligatorio)
+  Web -> Rev : ignora
+  Rev -> Base : bloquea el equipo: solo se ignora uno «Pendiente»
+  Rev -> Base : el equipo, «Ignorado» con su motivo, quién y cuándo;\nsus avisos sin revisar quedan revisados\n(no cambia nada del inventario)
+  Base -> Hist : el trigger copia la fila del equipo\n(motivo «Ignorado: …»; los avisos\nno tienen historial)
+  Web --> Persona : a la ficha: sigue en la lista, «Ignorado»
+end
+
+note over Web, Base
+  Un ignorado puede volver a pendientes, darse de alta o asociarse.
+  La limpieza diaria borra el pendiente que no se ve en 30 días y el
+  ignorado que no se ve en 180; el dado de alta y el asociado, nunca.
+  Si la máquina deja de tenerlo (se borra, pierde la MAC...), vuelve
+  solo a pendiente la próxima vez que se vea.
+end note
+@enduml

@@ -34,6 +34,8 @@ limitaciones, con sus esquemas.
   las plantillas.
 - **Ajustes** (Administración → Ajustes): nombre de la organización, subtítulo, logo, texto del pie, enlace al código
   fuente, VRF y escaneo de puertos.
+- **Exportar a Nagios** (Ajustes → Nagios): la configuración de Nagios Core 4 (o Naemon) con los equipos en uso, las
+  webs de las aplicaciones, los puertos abiertos, los certificados y SNMP, con sus grupos y sus padres; sin claves.
 - **Primeros pasos** en Inicio, al instalar: lo que falta por hacer (sedes, segmentos, personas, máquinas, escáner,
   cuentas), que se da por hecho solo al mirar los datos.
 
@@ -42,7 +44,7 @@ limitaciones, con sus esquemas.
 | Carpeta | Qué hay |
 |---|---|
 | `config/` | Ajustes de Django (leen las variables `INVENTARIO_*`), URLs y `gunicorn.conf.py` |
-| `nucleo/` | Lo común: tipos de red de PostgreSQL (`campos.py`), historial con triggers (`historial.py`), vistas genéricas de lista/ficha/alta/edición/borrado/historial (`vistas.py`, `rutas.py`), registro de cambios, notas, etiquetas, proveedores, búsqueda global, menú, acceso, Ajustes (`ajustes.py`), iconos (`iconos.py`), plantillas base |
+| `nucleo/` | Lo común: tipos de red de PostgreSQL (`campos.py`), historial con triggers (`historial.py`), vistas genéricas de lista/ficha/alta/edición/borrado/historial (`vistas.py`, `rutas.py`), registro de cambios, notas, etiquetas, proveedores, búsqueda global, menú, acceso, Ajustes (`ajustes.py`), iconos (`iconos.py`), exportar a Nagios (`nagios/`), plantillas base |
 | `ubicaciones/` | Sedes y ubicaciones |
 | `maquinas/` | Máquinas (físicas y virtuales en una tabla), con sus MACs y accesos; categorías, fabricantes, modelos, clústeres |
 | `red/` | VRF, segmentos, rangos, direcciones IP, puertos abiertos, la ocupación (`ocupacion.py`) y la pestaña General (`general.py`) |
@@ -91,7 +93,10 @@ Después, en `/srv/inventario`:
    `imagenes.sha256` de la versión: [La huella de las imágenes](docs/guia/huella-de-las-imagenes.md)), las claves
    (`openssl rand -hex 32`), los nombres e IPs del servidor (`INVENTARIO_HOSTS`, `INVENTARIO_ORIGENES`) y la IP desde
    la que se crea la primera cuenta (`INVENTARIO_PRIMER_ACCESO`). La clave de cifrado (`INVENTARIO_CLAVE_CIFRADO`) no
-   hay que generarla a mano: se deja vacía y la pone `actualizar.sh`.
+   hay que generarla a mano: se deja vacía y la pone `actualizar.sh`. Tampoco la contraseña de la cuenta con la que la
+   aplicación entra en la base (`INVENTARIO_BD_CLAVE_APLICACION`). Con la firma de las huellas, pon también aquí la
+   clave pública `firma-imagenes.pub`, `imagenes.sha256` e `imagenes.sha256.sig`
+   ([La firma de las huellas](docs/guia/huella-de-las-imagenes.md#la-firma-de-las-huellas)).
 2. El certificado HTTPS en `certs/inventario.crt` y `certs/inventario.key` (la carpeta `certs/` se crea a mano), el
    de la CA de la organización ([Instalar](docs/guia/instalar.md#antes-de-instalar)). Solo para probar, uno
    autofirmado:
@@ -101,11 +106,13 @@ Después, en `/srv/inventario`:
      -keyout certs/inventario.key -out certs/inventario.crt
    ```
 
-3. `sudo bash /srv/inventario/actualizar.sh`: la clave de cifrado del `.env` si falta; la primera vez, la clave de las
+3. `sudo bash /srv/inventario/actualizar.sh`: la clave de cifrado del `.env` si falta, y la contraseña de la cuenta de
+   la aplicación en la base si falta; la primera vez, la clave de las
    copias (pide su contraseña); copia cifrada de la base (si ya existe), las carpetas `clave-copias/` y `copias/` de la
    copia que hace la web antes de sobrescribir el inventario con un Excel, descarga de las imágenes (o las que ya
    están, cargadas con `docker load` en un servidor sin internet), comprobación de su huella (`comprueba_imagen.sh`:
-   si no es la del `.env`, no arranca), migraciones, grupos de permisos, arranque y copia diaria. Para actualizar,
+   si no es la del `.env`, no arranca), la cuenta de la aplicación en la base (`cuenta_bd.sh`, sin superusuario),
+   migraciones, grupos de permisos, arranque y copia diaria. Para actualizar,
    antes se copian a `/srv/inventario` los ficheros de `docker/servidor` de la versión que se instala
    ([Instalar](docs/guia/instalar.md#actualizar)).
 4. Guarda fuera del servidor la clave privada de las copias y una copia del `.env`
@@ -122,7 +129,7 @@ aplicación, en Ajustes → Dominio, y quien entra lo hace en «Solo lectura» h
 | Contenedor | Qué hace |
 |---|---|
 | `db` | PostgreSQL 19 (volumen `postgres`); publicado solo en 127.0.0.1:5433 (`PUERTO_BD`) |
-| `web` | La aplicación (gunicorn); solo la ve el proxy. Lleva `pg_dump` y `gpg` para la copia cifrada de antes de sobrescribir con un Excel: lee la clave pública de las copias en `clave-copias/` y solo escribe en `copias/` |
+| `web` | La aplicación (gunicorn); solo la ve el proxy, por TLS 1.3 y con el certificado del proxy (los de `certs-internos/`, que hace y renueva `actualizar.sh`). Lleva `pg_dump` y `gpg` para la copia cifrada de antes de sobrescribir con un Excel: lee la clave pública de las copias en `clave-copias/` y solo escribe en `copias/` |
 | `tareas` | La cola de las importaciones (`manage.py atiende_tareas`): revisa e importa en segundo plano lo grande, «Sobrescribir» (y hace antes su copia cifrada, en las mismas carpetas que `web`) y «Fusionar» el Excel entero, una cada vez; y lanza la limpieza diaria a las 00:00 UTC (con el candado: si ya la hace `descubrimiento`, no la repite). La imagen de `web`, sin puertos ni permisos especiales; siempre en marcha |
 | `descubrimiento` | Escucha de ARP + escáner cada 5 min (o los de Ajustes) + escaneo de puertos (cuando toca) + limpieza diaria (a las 00:00 UTC, con candado). Red del servidor y solo el permiso NET_RAW. Solo arranca con `COMPOSE_PROFILES=descubrimiento` |
 | `lecturas` | La lectura SNMP de los equipos con perfil de acceso (`manage.py lecturas_snmp`, que lanza `lee_snmp` cada «Minutos entre consultas SNMP» de Ajustes, una cada vez). Lleva la clave de cifrado de los perfiles, que `descubrimiento` no lleva: la imagen de `web`, sin root, sin puertos ni permisos especiales, en la red de los contenedores. Arranca con `descubrimiento` (`COMPOSE_PROFILES=descubrimiento`) |
@@ -148,6 +155,7 @@ y en `docker/servidor/bastionado/`.
 | `INVENTARIO_COPIAS_CLAVE_PUBLICA`, `INVENTARIO_COPIAS_CARPETA` | La copia cifrada de antes de sobrescribir el inventario con un Excel: el fichero de la clave pública de las copias y la carpeta donde la deja. La usan `web` y `tareas`. En Docker no se ponen en el `.env`: las pone `compose.yaml` (`/clave-copias/clave-publica.asc` y `/copias`, que son `clave-copias/` y `copias/` de la carpeta de la instalación) |
 | `INVENTARIO_MAX_FILAS_IMPORTACION` | El máximo de filas con datos de una importación desde la página, también la del Excel entero (por defecto, 50000). `importa_global` (manage.py) no tiene máximo |
 | `INVENTARIO_BD_CLAVE`, `INVENTARIO_BD_SERVIDOR`, `INVENTARIO_BD_PUERTO`, `INVENTARIO_BD`, `INVENTARIO_BD_USUARIO` | La base de datos |
+| `INVENTARIO_BD_CLAVE_APLICACION` | En Docker, la contraseña de `aplicacion`, la cuenta con la que la aplicación entra en la base: no es superusuario y es la dueña de la base (`cuenta_bd.sh`). `compose.yaml` la da a los contenedores de la aplicación como `INVENTARIO_BD_CLAVE` (con `INVENTARIO_BD_USUARIO=aplicacion`); la del `.env`, la de `inventario`, el superusuario de la base, no les llega. La pone `actualizar.sh` si falta; si se pierde, basta con dejarla vacía y volver a lanzarlo |
 | `INVENTARIO_HOSTS`, `INVENTARIO_ORIGENES` | Nombres e IPs con los que se entra |
 | `INVENTARIO_PRIMER_ACCESO` | IPs desde las que se puede crear la primera cuenta por la web |
 | `INVENTARIO_TIME_ZONE`, `TZ` | Zona horaria de la aplicación y de los contenedores (por defecto, Europe/Madrid) |
@@ -155,6 +163,7 @@ y en `docker/servidor/bastionado/`.
 | `INVENTARIO_IMAGEN`, `INVENTARIO_PROXY_IMAGEN`, `INVENTARIO_BD_IMAGEN` | Las imágenes que arranca `compose.yaml`, las tres del pipeline: la aplicación, el proxy y la base (`…/db`, la oficial sobre Alpine, con sus parches y revisada con Trivy; sin ella, la oficial `postgres:19`). Por la etiqueta de su versión o por su huella del registro (`…@sha256:…`) |
 | `INVENTARIO_IMAGEN_ID`, `INVENTARIO_PROXY_IMAGEN_ID`, `INVENTARIO_BD_IMAGEN_ID` | El id de cada una (`sha256:…`, el de `imagenes.sha256`): `actualizar.sh` no arranca otra ([La huella de las imágenes](docs/guia/huella-de-las-imagenes.md)) |
 | `INVENTARIO_HUELLA_OBLIGATORIA` | `si` (la de `env.ejemplo`; también `sí`, `yes`, `true` o `1`): sin huella ni id, `actualizar.sh` no arranca; `no` (o nada): avisa y sigue; otra cosa es un error |
+| `INVENTARIO_FIRMA_OBLIGATORIA` | `si` (también `sí`, `yes`, `true` o `1`): sin la clave de la firma de las huellas (`firma-imagenes.pub` en la carpeta de la instalación), `actualizar.sh` no arranca; `no` (o nada, como en `env.ejemplo`): sin la clave, avisa y sigue ([La firma de las huellas](docs/guia/huella-de-las-imagenes.md#la-firma-de-las-huellas)) |
 | `COMPOSE_PROFILES` | Los contenedores que no arrancan siempre: `descubrimiento` (el escáner y, con él, `lecturas`, la lectura SNMP periódica) y `redireccion` (los dos puertos que mandan al 443). Si se quita uno, `actualizar.sh` lo para |
 | `COMPOSE_PROJECT_NAME` | Solo en una segunda instalación en el mismo servidor: otro nombre (sin él, comparte los contenedores y el volumen con la de `/srv/inventario`) |
 | `PUERTO_HTTP`, `PUERTO_HTTPS`, `PUERTO_BD`, `PUERTO_REDIRECCION_1`, `PUERTO_REDIRECCION_2` | Los puertos del servidor: 80, 443 y 5433 (la base, solo en 127.0.0.1) si no se dicen, otros en una segunda instalación; los de la redirección (perfil `redireccion`), 8443 y 8444 si no se dicen |
@@ -185,8 +194,10 @@ Sonar y sin ejecutar los cambios del propio pipeline: [Contribuir](docs/contribu
 3. **Publicar imágenes**: solo en `main`, si la variable del repositorio `PUBLICAR_IMAGENES` vale `si` y lo anterior
    ha ido bien; es el único trabajo que puede escribir en ghcr.io. Sube las tres imágenes examinadas y deja la huella
    de cada una (la del registro y su id) en el resumen de la ejecución y en el artefacto `imagenes-<versión>`
-   (`imagenes.sha256`, con las líneas del `.env` del servidor, y el SBOM de cada imagen en CycloneDX). `latest` pasa
-   a la nueva al final, ya comprobada. Ver [La huella de las imágenes](docs/guia/huella-de-las-imagenes.md).
+   (`imagenes.sha256`, con las líneas del `.env` del servidor, y el SBOM de cada imagen en CycloneDX). Con el secreto
+   `FIRMA_IMAGENES`, firma `imagenes.sha256` (`imagenes.sha256.sig`, en el mismo artefacto), y el servidor comprueba
+   la firma antes de fiarse de esas huellas. `latest` pasa a la nueva al final, ya comprobada. Ver [La huella de las
+   imágenes](docs/guia/huella-de-las-imagenes.md).
 4. **Atestación de procedencia**: solo si el repositorio es público (en uno privado, GitHub solo las hace con
    Enterprise Cloud): después de publicar, un trabajo aparte (el único con permiso para firmar) hace una atestación de
    procedencia firmada de cada imagen. En uno privado sale «skipped» y la huella vale igual.

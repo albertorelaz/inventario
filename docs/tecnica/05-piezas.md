@@ -89,11 +89,22 @@ una tabla nueva cuesta poco más que su modelo.
 - **Filtrar sin recargar.** Al cambiar un filtro, el navegador pide al servidor solo la tabla, con htmx, y la cambia en
   su sitio; la dirección de la página se pone al día, así que un filtro se puede guardar en favoritos o mandar por
   correo.
+- **Crear al vuelo.** Junto a cada desplegable de un formulario, un botón **+** abre el alta de lo que se elige en él
+  en una ventana, sin salir de la página, y al guardar lo deja elegido. Es la misma vista de alta, con el mismo
+  formulario, los mismos permisos y el mismo historial; solo cambian sus campos, que llevan delante «ventana-» para no
+  confundirse con los de la página, y la respuesta: sin página (204), con lo creado en una cabecera que lee
+  `inventario.js`. El botón solo sale a quien puede crear eso, y la vista lo vuelve a comprobar. El alta sabe para
+  qué desplegable es (`?para=maquinas.maquina.host`): guarda dentro de una transacción y, si lo creado no saldría en
+  ese desplegable (un anfitrión que no es de servidor, una máquina que no se presta), la deshace, historial incluido, y
+  la ventana dice por qué. Lo que depende de otro campo de la página (la sede de la ubicación, el equipo del puerto)
+  lo mira `inventario.js`: si no casa, lo añade sin elegirlo. Si llegan dos ventanas (dos **+** seguidos con el
+  servidor lento), solo se pinta la del último.
 - **Las columnas** que elige cada uno se guardan por cuenta y por lista (PreferenciaLista).
 - **La descarga** de una lista («Exportar»), con sus filtros puestos, sale en CSV o en Excel de dos formas: «Lo que
   ves» (las columnas que se ven, hasta 100.000 filas) o con las columnas de la plantilla de importación de esa tabla,
-  para retocarlo y volver a subirlo. El CSV va con «;» y en UTF-8 (lo abre bien Excel), y con un apóstrofo delante de
-  lo que Excel tomaría por una fórmula.
+  para retocarlo y volver a subirlo (hasta 20.000 filas: ese libro se monta entero en memoria, y con más se vuelve a
+  la lista con un aviso para filtrarla). El CSV va con «;» y en UTF-8 (lo abre bien Excel), y con un apóstrofo delante
+  de lo que Excel tomaría por una fórmula.
 - **El historial** lo escribe la propia base de datos, con disparadores, en cada cambio: quién, cuándo, desde qué
   página y, si no fue una persona, qué proceso («Escáner», «SNMP», una importación) y por qué. Está en
   [Modelo de datos](04-modelo-de-datos.md#el-historial-de-cambios).
@@ -120,6 +131,28 @@ sequenceDiagram
     B-->>W: las filas
     W-->>N: el trozo de HTML de la tabla
     N->>P: cambia la tabla y la dirección, sin recargar
+```
+
+Crear al vuelo, paso a paso:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor P as Persona
+    participant N as Navegador
+    participant W as Aplicación web
+    participant B as PostgreSQL
+    P->>N: pulsa el + junto a «Ubicación»
+    N->>W: pide el alta de una ubicación para la ventana (htmx), con la sede elegida
+    W->>W: comprueba la sesión y el permiso de añadir
+    W-->>N: solo el formulario, con sus campos con «ventana-» delante
+    N->>P: abre la ventana con la sede ya puesta
+    P->>N: rellena y pulsa Guardar
+    N->>W: manda el formulario (htmx)
+    W->>B: lo guarda, con su historial, como en la página
+    W->>B: ¿sale en el desplegable de «Ubicación»? Si no, lo deshace y vuelve el formulario con el porqué
+    W-->>N: 204 y en una cabecera el id y el texto de lo creado
+    N->>P: cierra la ventana y deja la ubicación nueva elegida
 ```
 
 La ficha de una máquina es la que más reúne, y es un buen ejemplo de cómo encajan las piezas:
@@ -156,8 +189,10 @@ flowchart LR
 
 **Dónde está.** En `nucleo/`: `rutas.py` (las páginas de cada tabla), `vistas.py` (las vistas genéricas),
 `filtros.py`, `columnas.py`, `descargas.py`, `historial.py`, `busqueda.py`, `pendientes.py` (Inicio), `tarjetas.py`
-(las tarjetas de las fichas) y `menu.py`; la lista que se repinta, en `nucleo/templates/nucleo/inc/lista_tarjeta.html`.
-La descarga de las listas, en `importacion/exportar.py`.
+(las tarjetas de las fichas), `menu.py` y `crear.py` (crear al vuelo); la lista que se repinta, en
+`nucleo/templates/nucleo/inc/lista_tarjeta.html`, y la ventana de crear al vuelo, en
+`nucleo/templates/nucleo/ventana.html` y `nucleo/static/inventario/inventario.js`. La descarga de las listas, en
+`importacion/exportar.py`.
 
 ## 2. Red: VRF, segmentos, rangos e IPs
 
@@ -295,9 +330,9 @@ Las decisiones que más importan:
   que se turnan (un cambio de equipo). Solo los que se repiten ponen la IP en «Conflicto de IP»; uno puntual solo se
   enseña. En un rango DHCP solo cuenta el primero, porque que una IP dinámica cambie de equipo es lo normal.
 - **Apagada, con cuidado.** Una máquina pasa sola a Apagada si lleva 24 horas sin verse (otro plazo de Ajustes), pero
-  solo si el escáner sigue mirando su segmento, o el switch donde se vio su MAC se sigue leyendo bien. Con el escáner
-  parado o un switch que no se lee, no se apaga nada. Si vuelve a verse, pasa a Activa. Las averiadas, las retiradas y
-  las excluidas del descubrimiento no se tocan nunca.
+  solo si el escáner sigue mirando su segmento, o el switch donde se vio su MAC se sigue leyendo bien. Si no se cumple
+  ninguna de las dos (el escáner no mira su segmento y ese switch no se lee), no se apaga. Si vuelve a verse, pasa a
+  Activa. Las averiadas, las retiradas y las excluidas del descubrimiento no se tocan nunca.
 - **Los plazos se cuentan en pasadas.** Los umbrales (cuándo una pasada va retrasada, cuántas respuestas hacen un
   conflicto real) se pensaron para pasadas de 5 minutos y se cuentan en pasadas: siguen valiendo si en Ajustes se
   espacian.
@@ -459,8 +494,11 @@ flowchart TB
 - **Un fallo no para la ronda.** Cada equipo tiene su plazo y su resultado. Los errores de configuración (credenciales
   que el equipo no acepta, un perfil incompleto, un certificado que no es el esperado) no se arreglan solos: quedan como
   «Aviso de configuración» en la ficha de la máquina hasta que alguien los corrige.
-- **El software instalado** que se lee por SNMP se compara con el catálogo de software. Solo propone lo que casa: nunca
-  crea software en el catálogo.
+- **El software instalado** que se lee por SNMP se compara con el catálogo de software: lo que casa con uno escrito a
+  mano se apunta con él, y lo demás, con el de su nombre y su versión, que se da de alta en el catálogo si no está
+  («alta automática»). Lo automático que ahora casa con otro escrito a mano pasa a ese en la misma fila; lo que deja
+  de verse se quita de la máquina pasados los días de Ajustes (salvo lo que tiene comentarios, campos o notas de una
+  persona), y lo que ya no está en ninguna máquina, del catálogo.
 
 **Por qué no puede cambiar nada en los equipos.** La lectura es de solo lectura por construcción, no por promesa:
 
@@ -591,6 +629,19 @@ flowchart TB
 - **Exportar** saca cada lista (con sus filtros) o el inventario entero con las mismas columnas que la plantilla, y
   cada fila con un identificador propio (`<tabla>-<número>@<instalación>`): al volver a subirlo, se reconoce cada fila
   aunque se le haya cambiado el nombre.
+- **Exportar a Nagios** (Ajustes → Nagios) escribe la configuración de Nagios Core 4 con lo que sabe el inventario:
+  un equipo por máquina en uso con IP principal y uno por web, sus servicios (puertos, URL, certificados y SNMP), los
+  grupos y los padres. Solo lee la base y escribe texto (no se conecta a nada); las claves de SNMP van como macros
+  `$USERn$` que se ponen en el `resource.cfg` de Nagios (tres por perfil SNMP, con números que guarda el perfil y no
+  cambian al borrar otro), y cada descarga queda en el registro `nucleo.auditoria`. Los textos y las URL que salen del
+  inventario no llevan nada que la shell interprete, y el nombre de un equipo nunca pasa de una máquina a otra (dos
+  que se llaman igual llevan las dos su número). En **Elegir qué va a Nagios** se quitan máquinas (una a una o todas
+  las de un filtro, en el servidor), los puertos de cada una (en una página por máquina, de 200 en 200: así ningún
+  formulario pasa del tope de campos de Django, 1000), las comprobaciones enteras, las URL de las aplicaciones y los
+  certificados: se guarda solo lo quitado y vale para todas las descargas. Una máquina quitada va como una que no
+  puede ir (lo que colgaba de ella cuelga del siguiente que va, y sus certificados no vuelven como una web), las
+  cuentas de la ventana son las del LEEME.txt, y sin nada quitado la salida es la de siempre (salvo la fecha del
+  LEEME.txt: lo comprueba una salida de referencia).
 - **Sobrescribir o fusionar** un Excel global en una instalación con datos. Fusionar añade lo nuevo y cambia lo que ya
   está, con la revisión de siempre. Sobrescribir borra el inventario y carga el Excel en la misma transacción: solo lo
   puede hacer un superusuario, pide escribir una confirmación y, antes de tocar nada, hace una **copia cifrada** de la
@@ -600,7 +651,9 @@ flowchart TB
 (las plantillas y su hoja «Léeme»), `proceso.py` (la revisión y la importación), `reglas.py` (lo que se comprueba en
 cada columna de cada plantilla), `orden.py` (el orden de las capas), `automaticas.py` (las plantillas que salen solas
 de los formularios), `exportar.py`, `segundo_plano.py` (la cola de tareas), `guardada.py` (la revisión guardada),
-`sobrescribir.py` y `copia.py`. La cola se atiende con `manage.py atiende_tareas`.
+`sobrescribir.py` y `copia.py`. La cola se atiende con `manage.py atiende_tareas`. La de Nagios, en `nucleo/nagios/`:
+`inventario.py` (qué se exporta), `eleccion.py` (lo quitado en «Elegir qué va a Nagios»), `padres.py`, `escapa.py`,
+`escribe.py` (los .cfg, el LEEME.txt y el .zip), `tablas.py`, `vistas.py` y `ventana.py` (la ventana para elegir).
 
 ## 8. Software, licencias y certificados
 
@@ -610,7 +663,8 @@ de los formularios), `exportar.py`, `segundo_plano.py` (la cola de tareas), `gua
   datos, web, ...), de qué otras aplicaciones dependen y quién las usa. Con eso, la ficha de una aplicación dice **«Si
   falla»** (qué otras dejan de funcionar y a cuántas personas afecta) y la de una máquina, **«Si se para»**. Un gráfico
   dibuja las dependencias.
-- **Software instalado** en cada máquina, contra un catálogo de software; la lectura SNMP propone lo que encuentra.
+- **Software instalado** en cada máquina, contra un catálogo de software; la lectura SNMP apunta lo que encuentra (y
+  lo da de alta en el catálogo si no está) y quita lo que deja de ver.
 - **Licencias**, asignadas a personas o a máquinas, con sus fechas, su coste anual y su caducidad.
 - **Certificados**, con su caducidad, dónde están puestos y cuál sustituye a cuál; el escaneo de puertos lee los de
   los puertos HTTPS.
@@ -729,6 +783,8 @@ datos** busca incoherencias.
 **Dónde está.** En `nucleo/`: `models.py` (Ajustes y CampoPersonalizado), `ajustes.py`, `registros.py` (el registro de
 limpiezas y comprobaciones), `comprobaciones.py`, `menu.py` y `primeros_pasos.py`; las órdenes, en
 `nucleo/management/commands/` (`limpieza_diaria`, `comprueba_datos`, `prepara_grupos`, `datos_de_ejemplo`, `prueba_ldap`).
+La orden `certificados_internos` (`nucleo/certificados_internos.py`) hace y renueva los certificados entre el proxy y
+la aplicación; la lanza `actualizar.sh` ([Despliegue](03-despliegue.md#la-carpeta-de-la-instalación)).
 
 ## 11. Cuentas y entrada
 
@@ -754,16 +810,22 @@ flowchart TB
     dominio{"¿Está activado el dominio<br/>y el directorio la acepta?"}
     falla["Intento fallido:<br/>se apunta y cuenta"]
     nueva["La primera vez, cuenta nueva<br/>en «Solo lectura», enlazada<br/>con su persona"]
+    doble{"¿Tiene el doble factor?"}
+    codigo{"¿Código del móvil o de<br/>recuperación bueno (5 minutos)?"}
     dentro["Dentro: ve su último acceso y los<br/>intentos fallidos desde entonces"]
     sesion["Sesión: se cierra tras 60 minutos sin uso,<br/>al cerrar el navegador y, siempre, a las 12 horas"]
 
     entra --> bloqueado
     bloqueado -->|"sí"| no
     bloqueado -->|"no"| local
-    local -->|"sí"| dentro
+    local -->|"sí"| doble
     local -->|"no"| dominio
     dominio -->|"no"| falla
-    dominio -->|"sí"| nueva --> dentro
+    dominio -->|"sí"| nueva --> doble
+    doble -->|"no"| dentro
+    doble -->|"sí"| codigo
+    codigo -->|"sí"| dentro
+    codigo -->|"no"| falla
     dentro --> sesion
 
     classDef persona fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
@@ -771,7 +833,7 @@ flowchart TB
     classDef bien fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     classDef mal fill:#FDECEA,stroke:#C5221F,color:#3C0A08
     class entra persona
-    class bloqueado,local,dominio pregunta
+    class bloqueado,local,dominio,doble,codigo pregunta
     class nueva,dentro,sesion bien
     class no,falla mal
 ```
@@ -790,9 +852,20 @@ flowchart TB
   quien entra la primera vez tiene «Solo lectura», y la edición se la da la administración.
 - **El primer acceso**: en una instalación nueva, sin ninguna cuenta, la página de entrar ofrece crear la del
   administrador, solo desde las IPs que dice el `.env` del servidor. Desaparece en cuanto existe la primera cuenta.
+- **El doble factor**: cada uno puede activarlo en su menú (un código QR para la aplicación de autenticación del móvil:
+  TOTP, 6 cifras cada 30 segundos) y la administración puede hacerlo obligatorio para los superusuarios o para todos
+  (Ajustes → Seguridad). Tras la contraseña buena aún no se entra: la sesión guarda solo quién es, 5 minutos, y la
+  página del código lo pide. Un código malo cuenta como un intento fallido (mismo bloqueo y mismo registro), también
+  el que se escribe dentro para hacer otros códigos o quitarlo, y cada código vale una sola vez. El alta a medias es
+  solo de la sesión que la empezó: otra sesión de la cuenta recibe otro código QR. Sin el móvil, uno de los 10
+  códigos de recuperación, que se guardan como huella (SHA-256 con sal). La clave de cada móvil va cifrada con la
+  clave del servidor, como las de SNMP. Vale igual para las cuentas del dominio. `/admin/login/` manda a la página de
+  entrar del inventario: el admin de Django no deja entrar solo con la contraseña. A quien pierde el móvil se lo
+  quita un superusuario (en el admin o con `manage.py quita_doble_factor`).
 
 **Dónde está.** En `accesos/`: `backend.py` (la entrada con el bloqueo), `bloqueo.py`, `sesion.py`, `senales.py` (lo que
-se apunta) y `models.py` (el registro de accesos). En `nucleo/`: `acceso.py` (la página de entrar y el primer acceso),
+se apunta), `models.py` (el registro de accesos y el doble factor), `totp.py`, `doble_factor.py` y `vistas.py` (el doble
+factor y sus páginas) y la orden `quita_doble_factor`. En `nucleo/`: `acceso.py` (la página de entrar y el primer acceso),
 `entrada_dominio.py` y `entrada_ldap.py` (la entrada con el dominio), `dominio.py` y `ajustes_dominio.py` (Ajustes →
 Dominio, con «Probar conexión»), y la orden `prepara_grupos` (los grupos de permisos). Cómo encaja todo esto con el
 resto de la seguridad, en [Seguridad](06-seguridad.md).

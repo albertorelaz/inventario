@@ -1,5 +1,3 @@
-import json
-
 from django.urls import reverse
 
 from nucleo.formularios import FormularioBase
@@ -22,6 +20,8 @@ class SedeFormulario(FormularioBase):
 
 
 class UbicacionFormulario(FormularioBase):
+    CREAR_CON = {'padre': {'sede': 'sede'}}         # el «Dentro de» nuevo, en la sede elegida
+
     class Meta:
         model = Ubicacion
         fields = ['sede', 'padre', 'nombre', 'tipo', 'estado', 'en_mapa', 'responsable', 'etiquetas', 'comentarios']
@@ -68,5 +68,5 @@ class UbicacionFormulario(FormularioBase):
         self.fields['sede'].widget.attrs.update({
             'hx-get': reverse('ubicaciones:ubicacion_dentro_de'), 'hx-trigger': 'change',
             'hx-target': f'#{self["padre"].auto_id}', 'hx-swap': 'outerHTML',
-            'hx-include': f'[name="{self.add_prefix("padre")}"]', 'hx-vals': json.dumps(vals),
+            'hx-include': f'[name="{self.add_prefix("padre")}"]', 'hx-vals': self.hx_vals(**vals),
         })

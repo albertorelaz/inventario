@@ -43,6 +43,7 @@ flowchart LR
         avisos["Avisos y cola de<br/>equipos descubiertos"]
         caduca["Lo que caduca:<br/>licencias, certificados,<br/>garantías"]
         exporta["Exportar a<br/>Excel o CSV"]
+        nagios["Configuración<br/>de Nagios"]
     end
     personas --> bd
     excel --> bd
@@ -54,13 +55,14 @@ flowchart LR
     bd --> avisos
     bd --> caduca
     bd --> exporta
+    bd --> nagios
 
     classDef fuente fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
     classDef datos fill:#FFF4E5,stroke:#C77700,color:#3D2400
     classDef salida fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     class personas,excel,escaner,snmp fuente
     class bd,historial datos
-    class fichas,mapa,avisos,caduca,exporta salida
+    class fichas,mapa,avisos,caduca,exporta,nagios salida
 ```
 
 ## Qué problema resuelve
@@ -130,7 +132,8 @@ herramientas; se dice lo que costaría revisarlas.
 ## En qué punto está
 
 En producción desde finales de noviembre de 2026, en un servidor de la organización con Docker. Desde entonces se ha
-actualizado varias veces con el mismo procedimiento, la última para pasar la base de datos a PostgreSQL 19.
+actualizado varias veces con el mismo procedimiento, la última en diciembre de 2026: la cuenta de la base sin
+superusuario, el cifrado del proxy a la aplicación, el doble factor y la firma de las huellas.
 
 ```mermaid
 flowchart LR
@@ -141,14 +144,21 @@ flowchart LR
         h4["Préstamos y<br/>líneas móviles"]
         h5["Lectura SNMP, mapa<br/>y diagrama de la red"]
         h6["Importar y exportar,<br/>también en segundo plano"]
+        h7["Entrar con las cuentas<br/>del dominio"]
+        h8["Filtros de las listas<br/>con varias opciones"]
+        h9["Crear al vuelo desde<br/>cualquier formulario"]
+        h10["Exportar la configuración<br/>de Nagios"]
+        h11["Alta y baja automáticas<br/>del software instalado"]
+        h12["Doble factor al entrar<br/>en la aplicación"]
+        h13["La aplicación entra en la<br/>base sin superusuario"]
+        h14["Cifrado del proxy<br/>a la aplicación"]
+        h15["Firma de las huellas<br/>de las imágenes"]
     end
     subgraph curso["Hecho, a falta de llevarlo al servidor"]
-        c1["Entrar con las cuentas<br/>del dominio"]
-        c2["Filtros de las listas<br/>con varias opciones"]
-        c3["Imágenes más pequeñas<br/>(Alpine)"]
+        c1["Elegir qué va<br/>a Nagios"]
+        c2["Imágenes más pequeñas<br/>(Alpine)"]
     end
     subgraph siguiente["Lo siguiente"]
-        s1["Crear al vuelo desde<br/>cualquier formulario"]
         s2["Aplicar el bastionado<br/>en el servidor"]
     end
     hecho --> curso --> siguiente
@@ -156,9 +166,9 @@ flowchart LR
     classDef ok fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     classDef curso fill:#FFF4E5,stroke:#C77700,color:#3D2400
     classDef luego fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
-    class h1,h2,h3,h4,h5,h6 ok
-    class c1,c2,c3 curso
-    class s1,s2 luego
+    class h1,h2,h3,h4,h5,h6,h7,h8,h9,h10,h11,h12,h13,h14,h15 ok
+    class c1,c2 curso
+    class s2 luego
 ```
 
 El detalle, en [Limitaciones y próximos pasos](09-limitaciones.md).
@@ -182,6 +192,6 @@ El detalle, en [Limitaciones y próximos pasos](09-limitaciones.md).
 | Código de la aplicación | unas 36.000 líneas de Python, 4.900 de plantillas HTML y 2.800 de JavaScript y CSS |
 | Pruebas automáticas | unas 3.600 (52.000 líneas), contra PostgreSQL 19 y un directorio LDAP de verdad |
 | Exámenes de seguridad antes de publicar | 15 (11 del código y la configuración, 3 de las imágenes y 1 de la web arrancada) |
-| Dependencias de Python | 14 directas, 24 en total, todas con su versión exacta y su huella |
+| Dependencias de Python | 15 directas, 25 en total, todas con su versión exacta y su huella |
 | Librerías en el navegador | 3 (Tabler, htmx y Cytoscape.js) y una fuente de iconos, servidas por la propia aplicación |
 | Contenedores en el servidor | 7: 4 siempre en marcha y 3 que se encienden en el `.env` (el descubrimiento con su lectura SNMP, y la redirección de puertos) |

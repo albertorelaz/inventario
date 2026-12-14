@@ -29,6 +29,36 @@ Los datos van en estos bloques:
 Lo que rellena el descubrimiento (el sistema operativo, el modelo, la CPU, la memoria...) se puede cambiar a mano.
 Lo único que no se elige es el clúster de una virtual alojada: es el de su anfitrión.
 
+### Crear lo que falta sin salir del formulario
+
+Si lo que hay que elegir en un desplegable aún no existe (la ubicación, el responsable, el modelo...), el botón **+**
+que tiene a su derecha lo crea sin salir de la página, al dar de alta o al editar: abre una ventana con el formulario de
+alta de siempre y, al guardar, la ventana se cierra y lo nuevo queda elegido en el desplegable (en uno de varios, como
+las etiquetas o el software, se suma a lo que ya estaba marcado). Debajo dice, en verde, «Se ha guardado «...».» y, si
+hay algún aviso, en naranja. Lo que ya estaba escrito en el formulario no se pierde.
+
+- La ventana llega rellena con lo que ya se sabe: la ubicación nueva, en la sede elegida; la categoría nueva, del tipo
+  elegido; el anfitrión nuevo de «Alojada en», como equipo físico y de servidor.
+- Lo nuevo tiene que poderse elegir en ese desplegable. Si no (un anfitrión sin una categoría de tipo Servidor, la
+  máquina de un préstamo de una categoría que no se presta, la IP de un acceso sin máquina, algo retirado), la ventana
+  lo dice arriba y no lo guarda: se corrige ahí mismo o se cancela.
+- Si en la ventana se cambia lo que venía de la página (otra sede para la ubicación nueva, otro equipo para el puerto
+  nuevo), lo nuevo no se elige, porque no casaría, y debajo dice por qué. Si en la página aún no había nada elegido
+  (la sede), se pone lo de la ventana.
+- Lo nuevo también se añade, sin elegir, a los demás desplegables del formulario que crean lo mismo: la persona creada
+  desde «Responsable técnico» de una aplicación sale también en «Responsable funcional».
+- Es igual en todos los formularios: una máquina desde el de una IP, una persona desde el de una licencia, un modelo
+  desde el de un periférico...
+- Solo sale a quien puede crear eso (ver [Los grupos](permisos-y-cuentas.md#los-grupos)): con «Uso diario», el de
+  una persona o el de un modelo, pero no el de una ubicación o el de una categoría.
+- Si falta algo o algo no vale, la ventana lo dice como el formulario de la página y no se cierra. «Cancelar», la X o
+  Esc la cierran sin crear nada, y el desplegable se queda como estaba. Al pinchar fuera no se cierra.
+- Dentro de la ventana no hay botones **+**: se crea una cosa cada vez. Si a lo nuevo le falta algo que tampoco existe
+  (la sede de una ubicación nueva), se crea antes eso, con el **+** de su desplegable (el de la Sede) o en su página.
+- No sale en la IP principal (son las IPs de la propia máquina, que se añaden desde su ficha), en «Sustituye a» de un
+  certificado (es uno que ya existe) ni, al dar de alta un equipo descubierto, en el modelo (ahí ya están «Fabricante
+  nuevo» y «Modelo nuevo»).
+
 ## La lista y sus filtros
 
 La lista de máquinas no enseña las retiradas (ver [Las retiradas](#las-retiradas)). Arriba, en una línea, «Buscar»,
@@ -289,14 +319,18 @@ Al actualizar el inventario, el sistema operativo que cada máquina tenía escri
 ## El software
 
 El software de una máquina es el del catálogo de Aplicaciones → Software («Tomcat 9.0.85»: su nombre y su versión). En
-el formulario se marcan los que tiene: lo que se marca queda «A mano», desde hoy, y lo que se desmarca se quita de su
-software instalado; lo que ya tenía se queda como estaba (lo que dio de alta el descubrimiento sigue siendo
-«Automático», con su fecha). Cada alta y cada baja salen en el historial de su software instalado.
+el formulario se marca lo que apunta una persona, entre lo del catálogo escrito a mano: lo que se marca queda «A
+mano», desde hoy, y lo que se desmarca se quita de su software instalado; lo que ya tenía se queda como estaba. Lo que
+apuntó la [lectura SNMP](snmp.md#el-software-instalado-de-los-servidores) («Automático») ni sale marcado ni se quita
+al guardar: en un servidor son cientos. Para apuntar a mano uno que dio de alta la lectura, ábrelo en el catálogo y
+usa **+ Máquina** en «Instalado en». Cada alta y cada baja salen en el historial de su software instalado.
 
-La ficha lleva la tarjeta **Software**, con el origen de cada uno y desde cuándo está, primero lo que ya no tiene
-soporte del fabricante (lo que lleva más tiempo sin él). Quien puede ver el catálogo de software ve además, dentro de
-la tarjeta, el aviso «Software sin soporte del fabricante» y los enlaces a su ficha. La ficha de cada software dice en
-«Relacionado» cuántas máquinas lo tienen, con el enlace a la lista.
+La ficha lleva la tarjeta **Software**, con cuántos tiene, el origen de cada uno y desde cuándo está, primero lo que ya
+no tiene soporte del fabricante (lo que lleva más tiempo sin él). Enseña como mucho 20: con más, solo los del catálogo
+escritos a mano, el pie dice cuáles salen y **Ver la lista** abre la de su software instalado, con todos. Quien puede
+ver el catálogo de software ve además, dentro de la tarjeta, el aviso «Software sin soporte del fabricante» y los
+enlaces a su ficha. La ficha de cada software dice en «Relacionado» cuántas máquinas lo tienen, con el enlace a la
+lista.
 
 - **Al importar**, la columna «Software» de la hoja «Máquinas» lleva los suyos separados por comas, escritos como se
   ven en la web («Tomcat 9.0.85, PostgreSQL 17»), o solo por su nombre si no hay dos versiones de él. Tienen que
@@ -304,8 +338,9 @@ la tarjeta, el aviso «Software sin soporte del fabricante» y los enlaces a su 
   **Solo añade**: en una máquina que ya está, se le añade lo que no tiene (con origen «Importación») y nunca se quita
   nada («(borrar)» no vale: se quita en su ficha o en Software instalado). Para dar de alta software que aún no está
   en el catálogo, la hoja «Software instalado» (Máquina, Software y Versión) lo crea.
-- **Al exportar** sale igual, y vuelve como «Ya está». En el Excel global va vacía: el software de cada máquina viaja
-  en la hoja «Software instalado», con su origen y desde cuándo.
+- **Al exportar** sale igual, sin lo que dio de alta la lectura SNMP (está entero en la hoja «Software instalado»), y
+  vuelve como «Ya está». En el Excel global va vacía: el software de cada máquina viaja en la hoja «Software
+  instalado», con su origen y desde cuándo.
 
 Al actualizar el inventario, el software que cada máquina tenía apuntado como texto no se puede partir con seguridad
 en entradas del catálogo: va entero a sus Comentarios («Software apuntado como texto, que ya no existe (pásalo al

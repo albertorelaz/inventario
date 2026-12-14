@@ -133,7 +133,7 @@ def con_lo_que_leen(plantilla, objetos):
     for c in plantilla.en_fichero:
         f = _campo(modelo, c.campo)
         if f is not None and f.many_to_many:
-            aparte.append(c.campo)
+            aparte.append(_varios(f))
         elif f is not None and f.is_relation:
             juntos.append(c.campo)
             sus = LEEN_SUS.get(f.related_model._meta.label)
@@ -143,6 +143,15 @@ def con_lo_que_leen(plantilla, objetos):
             juntos += [r for r in LEEN[c.campo][0] if vale(r)]
             aparte += [r for r in LEEN[c.campo][1] if vale(r)]
     return objetos.select_related(*dict.fromkeys(juntos)).prefetch_related(*dict.fromkeys(aparte))
+
+
+def _varios(f):
+    """Lo que se pide de un varios a varios: todo, salvo en el software de una máquina, que va sin el que dio de alta
+    la lectura SNMP (está entero en la hoja «Software instalado»; en un servidor son cientos y no cabrían en la
+    celda)."""
+    if f.related_model._meta.label == 'aplicaciones.Software':
+        return models.Prefetch(f.name, queryset=f.related_model.objects.filter(automatico=False))
+    return f.name
 
 
 class Valores:
@@ -350,12 +359,13 @@ class Valores:
 
     def _software(self, obj):
         """En el software instalado, el nombre del software (su versión va en su columna); en una máquina, el suyo del
-        catálogo como se ve en la web («Tomcat 9.0.85»), separado por comas (ya leído: con_lo_que_leen)."""
+        catálogo como se ve en la web («Tomcat 9.0.85»), separado por comas (ya leído: con_lo_que_leen), sin el que
+        dio de alta la lectura SNMP (_varios)."""
         valor = getattr(obj, 'software', None)
         if isinstance(valor, models.Model):
             return valor.nombre
         if hasattr(valor, 'all'):
-            return ', '.join(str(s) for s in valor.all())
+            return ', '.join(str(s) for s in valor.all() if not s.automatico)
         return valor if isinstance(valor, str) else ''
 
     def _version(self, obj):

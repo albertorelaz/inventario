@@ -1,10 +1,12 @@
 #!/bin/bash
-# Pone el inventario en las imágenes del .env: la clave de cifrado del .env (si falta), copia cifrada de la base, lo
+# Pone el inventario en las imágenes del .env: la clave de cifrado del .env (si falta), la contraseña de la cuenta de la
+# aplicación en la base (si falta), copia cifrada de la base, lo
 # que necesita la copia que hace la web antes de sobrescribir (clave-copias/ y copias/), descarga (o las que ya
 # están, cargadas con docker load), comprobación de su huella (comprueba_imagen.sh: si no es la del .env, no
 # arranca), la base a la versión de PostgreSQL de su imagen si es otra (cambia_postgres.sh), sus índices rehechos y
-# comprobados si su imagen cambia de libc o de ICU (rehace_indices.sh: de Debian a Alpine, por ejemplo), migraciones,
-# arranque y copia diaria. La primera vez pide la contraseña de las copias (clave_copias.sh).
+# comprobados si su imagen cambia de libc o de ICU (rehace_indices.sh: de Debian a Alpine, por ejemplo), la cuenta
+# de la aplicación en la base (cuenta_bd.sh), migraciones, arranque y copia diaria. La primera vez pide la contraseña
+# de las copias (clave_copias.sh).
 # Trabaja en la carpeta en la que está: en una segunda instalación del mismo servidor, la suya (con su
 # COMPOSE_PROJECT_NAME en el .env: ver env.ejemplo). Va con los demás ficheros de docker/servidor de su misma
 # versión: al actualizar, se copian todos antes (docs/guia/instalar.md, «Actualizar»).
@@ -32,7 +34,8 @@ CARPETA=$(basename "$PWD")
 # lo que usa, de su misma versión: sin comprueba_imagen.sh no se sabría si las imágenes son las de su huella. Antes de
 # tocar nada
 FALTAN=''
-for fichero in compose.yaml comprueba_imagen.sh clave_copias.sh copia_bd.sh cambia_postgres.sh rehace_indices.sh; do
+for fichero in compose.yaml comprueba_imagen.sh clave_copias.sh copia_bd.sh cambia_postgres.sh rehace_indices.sh \
+    cuenta_bd.sh; do
   [ -f "$fichero" ] || FALTAN="$FALTAN $fichero"
 done
 if [ -n "$FALTAN" ]; then
@@ -49,6 +52,26 @@ for orden in gpg gpg-agent; do
     exit 1
   fi
 done
+# el valor de una variable en un fichero como el .env: la última línea que la pone, sin espacios ni comillas a los lados
+# (como lo lee docker compose)
+valor_env() {
+  local linea
+  linea=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$2[[:space:]]*=" "$1" | tail -1 || true)
+  linea=${linea#*=}
+  linea=${linea//$'\r'/}
+  linea=${linea#"${linea%%[![:space:]]*}"}
+  linea=${linea%"${linea##*[![:space:]]}"}
+  if [[ "$linea" =~ ^\"(.*)\"$ || "$linea" =~ ^\'(.*)\'$ ]]; then linea=${BASH_REMATCH[1]}; fi
+  printf '%s' "$linea"
+}
+# la contraseña de la cuenta de la aplicación en la base (abajo, en el paso 1), si ya la hay, tiene que valer para
+# cuenta_bd.sh (paso 5): mejor decirlo antes de tocar nada
+BD_CLAVE=$(valor_env .env INVENTARIO_BD_CLAVE_APLICACION)
+if [ -n "$BD_CLAVE" ] && ! [[ "$BD_CLAVE" =~ ^[0-9A-Za-z]{32,}$ ]]; then
+  echo "INVENTARIO_BD_CLAVE_APLICACION, en $PWD/.env, no vale: hacen falta al menos 32 letras o cifras. Deja la línea"
+  echo "vacía y vuelve a lanzar actualizar.sh, que pone una nueva. No se ha cambiado nada."
+  exit 1
+fi
 # esta carpeta (el .env, la clave del certificado, las de las copias): solo root y su grupo, nadie más del servidor
 chmod 750 .
 # la clave del certificado la lee el grupo 101 (el del proxy, abajo): si en este servidor ese grupo tiene personas, la
@@ -99,6 +122,43 @@ elif [ ${#valor} -lt 32 ]; then
   echo "   AVISO: tiene ${#valor} caracteres y hacen falta al menos 32 (mientras, no se pueden guardar perfiles de"
   echo "   acceso). No se cambia sola: con otra clave no se leerían las credenciales SNMP guardadas con esta. Si no"
   echo "   hay ninguna, deja vacía la línea en el .env y vuelve a lanzar actualizar.sh, que pondrá una nueva."
+else
+  echo "   ya está en el .env: se deja"
+fi
+# La contraseña de la cuenta con la que la aplicación entra en la base («aplicacion», sin superusuario: la crea
+# cuenta_bd.sh en el paso 5). compose.yaml no arranca nada sin ella, así que va antes de cualquier docker compose. Si
+# falta o está vacía, una nueva, como la de arriba. No hace falta guardarla: cuenta_bd.sh se la pone a la cuenta cada
+# vez, así que, si se pierde, basta con dejar la línea vacía
+echo "   Contraseña de la cuenta de la aplicación en la base (INVENTARIO_BD_CLAVE_APLICACION, en el .env)"
+if [ -z "$BD_CLAVE" ]; then
+  BD_CLAVE=$(od -An -tx1 -N32 /dev/urandom | tr -d '[:space:]')
+  [[ "$BD_CLAVE" =~ ^[0-9a-f]{64}$ ]] || { echo "No se ha podido generar la contraseña de la base"; exit 1; }
+  BD_LINEA='^[[:space:]]*(export[[:space:]]+)?INVENTARIO_BD_CLAVE_APLICACION[[:space:]]*='
+  ( umask 077
+    if grep -qE "$BD_LINEA" .env; then
+      # la línea vacía (la de env.ejemplo), en su sitio. Línea a línea en bash, y no con sed: la contraseña iría en su
+      # línea de órdenes, y ps la enseña
+      VACIA="${BD_LINEA}[[:space:]]*(\"\"|'')?[[:space:]]*\$"
+      while IFS= read -r linea || [ -n "$linea" ]; do
+        if [[ "$linea" =~ $VACIA ]]; then
+          echo "INVENTARIO_BD_CLAVE_APLICACION=$BD_CLAVE"
+        else
+          printf '%s\n' "$linea"
+        fi
+      done < .env > .env.nuevo
+    else
+      { cat .env
+        [ -z "$(tail -c1 .env)" ] || echo
+        echo "# la de la cuenta de la aplicación en la base (cuenta_bd.sh); la puso actualizar.sh el $(date +%d/%m/%Y)"
+        echo "INVENTARIO_BD_CLAVE_APLICACION=$BD_CLAVE"; } > .env.nuevo
+    fi
+    if [ "$(valor_env .env.nuevo INVENTARIO_BD_CLAVE_APLICACION)" != "$BD_CLAVE" ]; then
+      rm -f .env.nuevo
+      echo "No se ha podido escribir la contraseña de la base en el .env: no se ha cambiado"
+      exit 1
+    fi
+    mv .env.nuevo .env )
+  echo "   Generada y escrita en $PWD/.env."
 else
   echo "   ya está en el .env: se deja"
 fi
@@ -173,8 +233,46 @@ if [ "$comprobacion" = 3 ]; then
 elif [ "$comprobacion" != 0 ]; then
   devuelve_los_nombres
   echo "No se arranca: las imágenes no son las de la huella del .env. Los contenedores siguen como estaban, con las de"
-  echo "antes. Mira la huella de la versión (docs/guia/huella-de-las-imagenes.md) y vuelve a lanzar actualizar.sh."
+  echo "antes. Mira la huella de la versión (docs/guia/huella-de-las-imagenes.md) y vuelve a lanzar actualizar.sh. Con"
+  echo "la clave de la firma (firma-imagenes.pub), copia aquí también el imagenes.sha256 y el imagenes.sha256.sig de la"
+  echo "versión del .env."
   exit 1
+fi
+
+echo "== 4b. Certificados entre el proxy y la aplicación (certs-internos/)"
+# Del proxy a la web va cifrado (TLS 1.3) y la web solo atiende al proxy, con certificados de una autoridad propia de
+# esta instalación: los hace la primera vez, y después solo lo que falta o caduca en menos de 60 días, manage.py
+# certificados_internos con la imagen de la aplicación ya comprobada (en el servidor no hace falta nada más). Como root
+# dentro del contenedor y con los permisos justos para dejar cada clave a nombre de quien la usa: la de web, del
+# usuario 10001; la del proxy, del grupo 101; la de la autoridad, solo de root, y no la monta ningún contenedor. Sin
+# red ni más carpetas que esa, y con docker run, no docker compose run: este crearía ya el volumen de la base, y en la
+# primera instalación cambia_postgres.sh (paso 5) lo tomaría por los datos de una base sin su contenedor. La clave de
+# Django, una cualquiera: la orden no firma nada (como collectstatic en el Dockerfile). Aún no recrea nada ni toca la
+# base: si falla, para aquí, y la próxima vez rehace lo que haya quedado a medias
+mkdir -p certs-internos
+chmod 700 certs-internos
+IMAGEN_WEB=$(bash comprueba_imagen.sh --imagen web)
+if ! INTERNOS=$(docker run --rm --network none --read-only --user 0 --cap-drop ALL --cap-add CHOWN \
+                  --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges \
+                  -e INVENTARIO_SECRET_KEY=solo-para-los-certificados -v "$PWD/certs-internos:/genera" \
+                  "$IMAGEN_WEB" python manage.py certificados_internos /genera); then
+  echo "No se han podido hacer los certificados de certs-internos/ (¿la imagen de la aplicación del .env es de esta"
+  echo "versión?). No se ha recreado ningún contenedor ni se ha tocado la base: arregla lo que dice arriba y vuelve a"
+  echo "lanzar actualizar.sh, que rehace lo que haya quedado a medias."
+  exit 1
+fi
+echo "$INTERNOS"
+# nginx lee los certificados internos solo al arrancar o al recargar (la señal HUP: sin cortar ninguna conexión); web,
+# en cada conexión. Si los del proxy son nuevos (también con otra autoridad), el proxy que está en marcha los lee ya:
+# con otra autoridad, hasta recargarlo, ni él se fiaría de web ni web de él, y el paso 5 tiene la aplicación en marcha.
+# Si es uno de antes, sin TLS hacia web, vuelve a leer lo suyo; si no hay proxy (la primera vez), no hace nada
+recarga_proxy() {
+  if ! docker compose kill -s HUP proxy >/dev/null 2>&1; then
+    echo "   AVISO: no se ha podido recargar el proxy (docker compose kill -s HUP proxy): mira docker compose ps"
+  fi
+}
+if grep -q '^   proxy: nuevo' <<<"$INTERNOS"; then
+  recarga_proxy
 fi
 
 echo "== 5. Base de datos al día"
@@ -192,6 +290,9 @@ bash rehace_indices.sh --si-cambia
 # la siguiente los vuelve a leer todos. Las dos vuelven a arrancar en el paso 6
 docker compose stop tareas lecturas
 docker compose up -d --wait db
+# la cuenta de la aplicación en la base, sin superusuario, con la contraseña del .env y dueña de todo (cuenta_bd.sh):
+# las migraciones van ya con ella. Lo que está en marcha (la web) sigue con la configuración de antes hasta el paso 6
+bash cuenta_bd.sh
 docker compose run --rm --no-deps web python manage.py migrate --noinput
 docker compose run --rm --no-deps web python manage.py prepara_grupos
 
@@ -211,6 +312,9 @@ if [ -n "$EN_PAUSA" ]; then
   fi
 fi
 docker compose up -d --remove-orphans "${SIN_LECTURAS[@]}"
+# el proxy vuelve a leer los certificados internos (paso 4b) siempre, aunque esta vez no hayan cambiado: up no recrea
+# un proxy que no cambia, y si otra vez se cortó entre que se hicieron y se recargó, aún tendría los de antes
+recarga_proxy
 # up no para el contenedor de un perfil que se ha quitado de COMPOSE_PROFILES (y --remove-orphans tampoco: el
 # servicio sigue en compose.yaml); config --services solo lista los activos, y rm -sf lo quita por su nombre
 ACTIVOS=$(docker compose config --services)

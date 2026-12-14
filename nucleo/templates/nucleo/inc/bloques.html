@@ -1,0 +1,21 @@
+{% comment %}Los bloques del formulario (FormularioBase.bloques), en la página de alta y edición (nucleo/formulario.html)
+y en la ventana de crear al vuelo (nucleo/ventana.html). Compacto: en una pantalla ancha, los bloques en dos columnas y
+los campos de un bloque solo en tres; en el móvil, uno debajo de otro (inventario.css, «formularios»).{% endcomment %}
+  {% with bloques=form.bloques %}
+  <div class="inv-bloques{% if bloques|length > 1 %} inv-bloques-varios{% endif %}">
+  {% for grupo in bloques %}
+    <div class="card inv-bloque"{% if grupo.tipo %} data-inv-tipo="{{ grupo.tipo }}"{% endif %}>
+      {% if grupo.titulo %}<div class="card-header"><h3 class="card-title">{{ grupo.titulo }}</h3></div>{% endif %}
+      <div class="card-body">
+        <div class="row gx-3">
+          {% for c in grupo.campos %}
+            <div class="{% if c.name == 'comentarios' or c.name == 'software' %}col-12{% elif bloques|length > 1 %}col-sm-6{% else %}col-sm-6 col-xl-4{% endif %} inv-campo">
+              {% include 'nucleo/inc/campo.html' with campo=c %}
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  {% endfor %}
+  </div>
+  {% endwith %}

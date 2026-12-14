@@ -177,7 +177,11 @@ def _apana(escribe):
                 usados[de, clave(nuevo)] = o
                 nota = f'Se llamaba «{antes}» (migración).'
                 escribe(f'{modelo._meta.verbose_name.capitalize()} «{antes}» → «{nuevo}»')
-            modelo._default_manager.filter(pk=o.pk).update(**{campo: nuevo, 'comentarios': _nota(o, nota)})
+            cambios = {campo: nuevo}
+            if not (etiqueta == 'aplicaciones.Software' and o.automatico):
+                # lo que dio de alta la lectura SNMP, sin la nota: con comentarios, ya no se quitaría solo del catálogo
+                cambios['comentarios'] = _nota(o, nota)
+            modelo._default_manager.filter(pk=o.pk).update(**cambios)
     _inventario_de_un_periferico(escribe)
     # las ubicaciones y los grupos de personas renombrados, y lo que tienen dentro, con su ruta al día (como al
     # guardarlos)

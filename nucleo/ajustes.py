@@ -17,6 +17,7 @@ from django.views.decorators.http import require_POST
 
 from .models import Ajustes
 from .formularios import FormularioBase
+from .nagios import PERMISOS as PERMISOS_NAGIOS
 from .peticion import una_vez
 
 LOGO_MAXIMO = 256 * 1024
@@ -63,10 +64,12 @@ class AjustesFormulario(FormularioBase):
         ('Red', ['usa_vrf', 'dias_ip_reciente', 'dias_candidata']),
         ('Escáner', ['minutos_escaner', 'horas_apagada', 'macs_por_puerto', 'dias_avistamientos', 'minutos_snmp']),
         ('Escaneo de puertos', ['frecuencia_puertos', 'puertos_escaner']),
+        ('Software instalado', ['dias_software_sin_ver', 'software_que_no_se_apunta']),
+        ('Seguridad', ['doble_factor']),
     ]
     # no son obligatorios: vacíos, su valor por defecto
     CON_DEFECTO = ('moneda', 'dias_aviso', 'dias_ip_reciente', 'dias_candidata', 'minutos_escaner', 'horas_apagada',
-                   'macs_por_puerto', 'dias_avistamientos', 'minutos_snmp')
+                   'macs_por_puerto', 'dias_avistamientos', 'minutos_snmp', 'dias_software_sin_ver')
     # tampoco el separador (un desplegable: si no llega, el de por defecto), sin decirlo en su ayuda
     SIN_AYUDA_DE_DEFECTO = ('separador_decimal',)
     logo_fichero = forms.FileField(label='logo', required=False,
@@ -80,7 +83,7 @@ class AjustesFormulario(FormularioBase):
         fields = ['nombre', 'subtitulo', 'pie', 'primeros_pasos', 'moneda', 'separador_decimal', 'enlace_codigo',
                   'url_codigo', 'dias_aviso', 'usa_vrf', 'dias_ip_reciente', 'dias_candidata', 'minutos_escaner',
                   'horas_apagada', 'macs_por_puerto', 'dias_avistamientos', 'minutos_snmp', 'frecuencia_puertos',
-                  'puertos_escaner']
+                  'puertos_escaner', 'dias_software_sin_ver', 'software_que_no_se_apunta', 'doble_factor']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -88,10 +91,13 @@ class AjustesFormulario(FormularioBase):
             campo = self.fields[nombre]
             campo.required = False
             campo.help_text = f'{campo.help_text} Vacío: {Ajustes._meta.get_field(nombre).default}.'
-        for nombre in self.SIN_AYUDA_DE_DEFECTO:
+        for nombre in self.SIN_AYUDA_DE_DEFECTO + ('doble_factor',):
             self.fields[nombre].required = False
         self.fields['moneda'].widget.attrs.update({'maxlength': 3, 'size': 3, 'autocapitalize': 'characters',
                                                    'style': 'text-transform: uppercase'})
+        # nombres de paquetes: sin corrector ni mayúscula al principio
+        self.fields['software_que_no_se_apunta'].widget.attrs.update({'rows': 6, 'spellcheck': 'false',
+                                                                      'autocapitalize': 'off'})
 
     def clean_moneda(self):
         # eur o « usd »: el código, en mayúsculas (lo comprueba el validador del modelo)
@@ -116,6 +122,23 @@ class AjustesFormulario(FormularioBase):
         except ValueError as e:
             raise forms.ValidationError(str(e)) from None
         return texto
+
+    def clean_software_que_no_se_apunta(self):
+        # se guarda limpia: una línea por programa, sin repetir ni vacías (snmp/software.py)
+        from escaner.snmp.software import lineas_que_no_se_apuntan
+        try:
+            return '\n'.join(lineas_que_no_se_apuntan(self.cleaned_data.get('software_que_no_se_apunta', '')))
+        except ValueError as e:
+            raise forms.ValidationError(str(e)) from None
+
+    def clean_doble_factor(self):
+        # obligatorio sin la clave de cifrado del servidor: nadie podría activarlo, y nadie podría entrar
+        from accesos.doble_factor import problema
+        # si no llega (un formulario o una configuración de antes de este ajuste), se queda como estaba
+        valor = self.cleaned_data.get('doble_factor') or self.instance.doble_factor or 'nadie'
+        if valor != 'nadie' and problema():
+            raise forms.ValidationError(f'No se puede hacer obligatorio. {problema()}')
+        return valor
 
     def clean(self):
         datos = super().clean()
@@ -177,7 +200,8 @@ def ajustes(request):
         return redirect('nucleo:ajustes')
     return render(request, 'nucleo/ajustes.html', {'form': formulario, 'titulo': 'Ajustes',
                                                    'catalogos': catalogos(request.user),
-                                                   'dominio': estado_del_dominio(request.user)})
+                                                   'dominio': estado_del_dominio(request.user),
+                                                   'nagios': request.user.has_perms(PERMISOS_NAGIOS)})
 
 
 def estado_del_dominio(usuario):

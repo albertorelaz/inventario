@@ -142,7 +142,7 @@ y que el puerto 48 va al router.
 | **CSP (política de contenido)** | Una cabecera que dice al navegador de dónde puede cargar scripts y estilos. Aquí, solo del propio servidor |
 | **CSRF** | Un ataque que hace que el navegador de alguien que ha entrado mande un formulario sin querer. Cada formulario lleva un código que lo impide |
 | **CVE** | El número público de un fallo de seguridad conocido. Los exámenes de las imágenes y de las librerías los buscan |
-| **Doble factor** | Pedir algo más que la contraseña para entrar, como una llave física o un código. Todavía no está |
+| **Doble factor** | Pedir algo más que la contraseña para entrar, como una llave física o un código. En la aplicación, un código del móvil (TOTP) o uno de recuperación, que cada uno activa en su menú y que Ajustes puede hacer obligatorio ([Doble factor](../guia/doble-factor.md)). Para entrar en el servidor por SSH, aún no |
 | **ENS** | El Esquema Nacional de Seguridad: las medidas de seguridad que pide la normativa española a la administración pública y a sus proveedores ([El ENS](06-seguridad.md#el-ens)) |
 | **Exámenes de seguridad** | Los que pasa el pipeline antes de publicar: secretos en el código, código inseguro, librerías con fallos o maliciosas, configuración, la aplicación atacada desde fuera ([Los exámenes](06-seguridad.md#los-exámenes)) |
 | **Fernet** | El cifrado con el que se guardan en la base las credenciales de los perfiles de acceso y la de la cuenta del dominio |

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -101,6 +102,30 @@ class Proxy(SimpleTestCase):
         for bloque in bloques:
             if bloque is not redirige:
                 self.assertFalse([d for d in bloque if re.match(r'listen 844[34]\b', d)])
+
+    def test_a_la_aplicacion_con_tls_13_y_su_certificado(self):
+        """Las dos location mandan a https://web:8000 (por la variable: el nombre se resuelve en cada petición), con
+        TLS 1.3, comprobando el certificado de web con la autoridad interna y el nombre web, y enseñando el del proxy.
+        Van en el server del 443 (para las dos); la redirección no habla con web."""
+        conf = (PROXY / 'nginx.conf').read_text(encoding='utf-8')
+        bloques = bloques_server(conf)
+        [principal] = [b for b in bloques if 'listen 443 ssl default_server' in b]
+        self.assertIn('set $web https://web:8000', principal)
+        self.assertNotIn('http://web', conf)
+        sin_comentarios = re.sub(r'#[^\n]*', '', conf)
+        self.assertEqual(re.findall(r'proxy_pass (\S+);', sin_comentarios), ['$web', '$web'])
+        for directiva in ('proxy_ssl_protocols TLSv1.3', 'proxy_ssl_verify on', 'proxy_ssl_verify_depth 1',
+                          'proxy_ssl_trusted_certificate /etc/nginx/certs-internos/ca.crt', 'proxy_ssl_name web',
+                          'proxy_ssl_server_name on', 'proxy_ssl_session_reuse on',
+                          'proxy_ssl_certificate /etc/nginx/certs-internos/proxy.crt',
+                          'proxy_ssl_certificate_key /etc/nginx/certs-internos/proxy.key'):
+            with self.subTest(directiva):
+                self.assertIn(directiva, principal)
+        # ninguna location lo cambia por su cuenta, y fuera del 443 no hay
+        self.assertEqual(len(re.findall(r'\bproxy_ssl_', sin_comentarios)), 9)
+        for bloque in bloques:
+            if bloque is not principal:
+                self.assertFalse([d for d in bloque if d.startswith('proxy_ssl')])
 
     def test_nginx_sale_de_nginx_org_y_de_la_rama_de_la_base(self):
         dockerfile = (PROXY / 'Dockerfile').read_text(encoding='utf-8')
@@ -240,11 +265,105 @@ class Compose(SimpleTestCase):
             self.assertFalse([linea for linea in self.servicios[servicio] if linea.startswith('TZ:')], servicio)
         self.assertRegex((SERVIDOR / 'env.ejemplo').read_text(encoding='utf-8'), r'(?m)^TZ=\S+$')
 
+    def test_los_certificados_internos(self):
+        """Del proxy a web, TLS con los certificados de certs-internos/ (nucleo/certificados_internos.py): cada uno ve
+        solo su parte y solo para leer (web, su certificado y su clave en la carpeta de INVENTARIO_CERTS_INTERNOS de la
+        imagen; el proxy, y la redirección por su ancla, los suyos donde los lee nginx.conf), nadie ve la carpeta
+        entera (la clave de la autoridad) y los demás servicios, nada."""
+        web = '- ./certs-internos/web:/certs-internos:ro'
+        proxy = '- ./certs-internos/proxy:/etc/nginx/certs-internos:ro'
+        self.assertIn(web, self.servicios['web'])
+        self.assertIn(proxy, ancla(self.compose, 'proxy'))
+        for servicio in ('proxy', 'redireccion'):
+            self.assertIn('<<: *proxy', self.servicios[servicio])
+        montajes = [linea for linea in self.compose.splitlines() if 'certs-internos' in linea
+                    and not linea.lstrip().startswith('#')]
+        self.assertEqual(sorted(linea.strip() for linea in montajes if linea.strip().startswith('- ')),
+                         sorted([web, proxy]))
+        for otro in ('tareas', 'lecturas', 'descubrimiento', 'db'):
+            self.assertFalse([linea for linea in self.servicios[otro] if 'certs-internos' in linea], otro)
+        self.assertFalse([linea for linea in ancla(self.compose, 'app') if 'certs-internos' in linea])
+        self.assertIn('INVENTARIO_CERTS_INTERNOS=/certs-internos',
+                      (RAIZ / 'Dockerfile').read_text(encoding='utf-8'))
+        nginx = (PROXY / 'nginx.conf').read_text(encoding='utf-8')
+        for fichero in ('ca.crt', 'proxy.crt', 'proxy.key'):
+            self.assertIn(f' /etc/nginx/certs-internos/{fichero};', nginx)
+
+    def test_la_salud_de_web_por_https(self):
+        """La comprobación de salud entra por HTTPS (127.0.0.1, en el certificado de web), comprobando el certificado
+        con la autoridad y enseñando el de web: sin uno, gunicorn no contesta."""
+        [salud] = [linea for linea in self.servicios['web'] if linea.startswith('test: ')]
+        for texto in ("ssl.create_default_context(cafile='/certs-internos/ca.crt')",
+                      "x.load_cert_chain('/certs-internos/web.crt', '/certs-internos/web.key')",
+                      "h.HTTPSConnection('127.0.0.1', 8000, timeout=5, context=x)", "'/cuentas/login/'"):
+            self.assertIn(texto, salud)
+        self.assertNotIn('HTTPConnection(', salud)
+        self.assertNotIn('_create_unverified_context', salud)
+
     def test_la_cabecera_cuenta_cada_servicio(self):
         cabecera = self.compose.split('\nname:', 1)[0]
         for servicio in self.servicios:
             self.assertRegex(cabecera, rf'(?m)^#   {servicio} ')
         self.assertIn('"redireccion"', cabecera)
+
+    def test_la_aplicacion_entra_en_la_base_sin_superusuario(self):
+        """Los contenedores de la aplicación entran con la cuenta «aplicacion» (sin superusuario: cuenta_bd.sh) y su
+        contraseña, INVENTARIO_BD_CLAVE_APLICACION: cada uno en su environment, que pisa la INVENTARIO_BD_CLAVE del
+        .env (env_file), la del superusuario de la base. La base sigue creando a «inventario» con esa."""
+        for servicio in ('web', 'tareas', 'descubrimiento', 'lecturas'):
+            with self.subTest(servicio):
+                lineas = self.servicios[servicio]
+                self.assertIn('<<: *app', lineas)
+                self.assertIn('INVENTARIO_BD_USUARIO: aplicacion', lineas)
+                self.assertIn('INVENTARIO_BD_CLAVE: ${INVENTARIO_BD_CLAVE_APLICACION:?falta '
+                              'INVENTARIO_BD_CLAVE_APLICACION en .env}', lineas)
+                self.assertEqual(len([linea for linea in lineas if linea.startswith('environment:')]), 1)
+        self.assertIn('env_file: .env', ancla(self.compose, 'app'))
+        self.assertFalse([linea for linea in ancla(self.compose, 'app') if 'INVENTARIO_BD' in linea])
+        db = self.servicios['db']
+        self.assertIn('POSTGRES_USER: inventario', db)
+        self.assertIn('POSTGRES_PASSWORD: ${INVENTARIO_BD_CLAVE:?falta INVENTARIO_BD_CLAVE en .env}', db)
+        self.assertFalse([linea for linea in db if 'APLICACION' in linea])
+        self.assertIn('test: ["CMD-SHELL", "pg_isready -U inventario -d inventario"]', db)
+        # solo la base lleva la del superusuario
+        self.assertEqual(len(re.findall(r'\$\{INVENTARIO_BD_CLAVE[:}]', self.compose)), 1)
+        self.assertIn('cuenta_bd.sh', self.compose.split('\nname:', 1)[0])
+
+    @unittest.skipUnless(shutil.which('docker') and subprocess.run(['docker', 'compose', 'version'],
+                                                                    capture_output=True, check=False).returncode == 0,
+                         'sin docker compose')
+    def test_docker_compose_no_le_da_la_clave_del_superusuario_a_la_aplicacion(self):
+        """Lo que ve docker compose (con todos los perfiles): ningún contenedor de la aplicación lleva la contraseña
+        del superusuario de la base, sino la de su cuenta; sin ella en el .env, no arranca nada."""
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        shutil.copy(COMPOSE, carpeta)
+        superusuario, aplicacion = 'clave-del-superusuario-' + '3' * 20, '4' * 64
+        env = ('INVENTARIO_IMAGEN=inventario:prueba\nINVENTARIO_PROXY_IMAGEN=proxy:prueba\n'
+               f'INVENTARIO_BD_CLAVE={superusuario}\nCOMPOSE_PROFILES=descubrimiento,redireccion\nIP_SERVICIO=\n')
+        entorno = {k: v for k, v in os.environ.items() if not k.startswith(('COMPOSE_', 'INVENTARIO_'))}
+        orden = ['docker', 'compose', '-p', 'prueba-cuenta', 'config', '--format', 'json']
+        (carpeta / '.env').write_text(env + f'INVENTARIO_BD_CLAVE_APLICACION={aplicacion}\n')
+        r = subprocess.run(orden, cwd=carpeta, capture_output=True, text=True, env=entorno, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        configuracion = json.loads(r.stdout)['services']
+        self.assertEqual(configuracion['db']['environment']['POSTGRES_USER'], 'inventario')
+        self.assertEqual(configuracion['db']['environment']['POSTGRES_PASSWORD'], superusuario)
+        for servicio in ('web', 'tareas', 'descubrimiento', 'lecturas'):
+            with self.subTest(servicio):
+                variables = configuracion[servicio]['environment']
+                self.assertEqual((variables['INVENTARIO_BD_USUARIO'], variables['INVENTARIO_BD_CLAVE']),
+                                 ('aplicacion', aplicacion))
+                self.assertNotIn(superusuario, json.dumps(configuracion[servicio]))
+        for servicio in ('proxy', 'redireccion'):
+            self.assertNotIn(superusuario, json.dumps(configuracion[servicio]))
+            self.assertNotIn(aplicacion, json.dumps(configuracion[servicio]))
+        for falta in ('', 'INVENTARIO_BD_CLAVE_APLICACION=\n'):
+            with self.subTest(falta=falta):
+                (carpeta / '.env').write_text(env + falta)
+                r = subprocess.run(orden, cwd=carpeta, capture_output=True, text=True, env=entorno, check=False)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('falta INVENTARIO_BD_CLAVE_APLICACION en .env', r.stderr)
 
 
 class Tareas(SimpleTestCase):
@@ -385,7 +504,8 @@ class Lecturas(SimpleTestCase):
         self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
         shutil.copy(COMPOSE, carpeta)
         (carpeta / '.env').write_text('INVENTARIO_IMAGEN=inventario:prueba\nINVENTARIO_PROXY_IMAGEN=proxy:prueba\n'
-                                      'INVENTARIO_BD_CLAVE=x\nINVENTARIO_CLAVE_CIFRADO=' + '1' * 64 + '\n')
+                                      'INVENTARIO_BD_CLAVE=x\nINVENTARIO_CLAVE_CIFRADO=' + '1' * 64 + '\n'
+                                      'INVENTARIO_BD_CLAVE_APLICACION=' + '2' * 64 + '\n')
         # sin las variables del entorno: docker compose las pondría antes que las del .env
         entorno = {k: v for k, v in os.environ.items() if not k.startswith(('COMPOSE_', 'INVENTARIO_'))}
         r = subprocess.run(['docker', 'compose', '-p', 'prueba-lecturas', '--profile', 'descubrimiento', 'config',
@@ -613,7 +733,7 @@ class Scripts(SimpleTestCase):
         # y la copia de antes de sobrescribir (importacion/copia.py) necesita un pg_dump de la versión del PostgreSQL
         # de las pruebas: en el PC, el de apt.postgresql.org con la clave de docker/pgdg (el de trixie es el 17); en
         # GitHub, el de esa versión, delante en el PATH
-        self.assertIn('gnupg jq \\\n  "postgresql-client-$VERSION_PG" >/dev/null', sh)
+        self.assertIn('gnupg jq \\\n  openssh-client "postgresql-client-$VERSION_PG" >/dev/null', sh)
         self.assertIn("VERSION_PG=$(sed -nE 's/^postgres:([0-9]+)[@:.-].*/\\1/p' <<<\"$POSTGRES\")", sh)
         self.assertIn('-e VERSION_PG="$VERSION_PG"', sh)
         self.assertIn('/repo/docker/pgdg/apt.postgresql.org.asc', sh)
@@ -637,8 +757,9 @@ class Scripts(SimpleTestCase):
             self.assertNotIn(imagen.split('@')[1], sh)
             if not imagen.startswith('postgres:'):
                 self.assertNotIn(imagen.split('@')[1], yml)
-        # python-ldap se compila (sus -dev) y las pruebas de LDAP arrancan su propio slapd: en los dos
-        for paquete in ('libldap-dev', 'libsasl2-dev', 'slapd', 'ldap-utils'):
+        # python-ldap se compila (sus -dev), las pruebas de LDAP arrancan su propio slapd y las de la configuración de
+        # Nagios la comprueban con nagios4 -v: en los dos
+        for paquete in ('libldap-dev', 'libsasl2-dev', 'slapd', 'ldap-utils', 'nagios4-core'):
             with self.subTest(paquete):
                 self.assertIn(paquete, sum(apt_get_install(yml), []))
                 self.assertIn(paquete, sum(apt_get_install(sh), []))
@@ -703,7 +824,8 @@ AVISO = ('Guarda una copia del .env fuera del servidor: la copia de la base no l
 class Actualizar(SimpleTestCase):
     """actualizar.sh copiado a una carpeta que no es /srv/inventario, lanzado desde otra."""
     ENV = ('INVENTARIO_IMAGEN=ghcr.io/ejemplo/inventario:latest\n# las de verdad, en el servidor\n'
-           'INVENTARIO_HOSTS=192.0.2.20,inventario.example.org\nCOMPOSE_PROFILES=\n')
+           'INVENTARIO_HOSTS=192.0.2.20,inventario.example.org\nCOMPOSE_PROFILES=\n'
+           'INVENTARIO_BD_CLAVE_APLICACION=' + '5' * 64 + '\n')
     BD, APP, PROXY = 'postgres:19', 'ghcr.io/ejemplo/inventario:v1', 'ghcr.io/ejemplo/inventario/proxy:v1'
     # las imágenes: la de la base, la aplicación y el proxy, descargadas y comprobadas con su huella
     IMAGENES = [*(llamada for servicio, imagen in (('db', BD), ('web', APP), ('proxy', PROXY)) for llamada in (
@@ -723,7 +845,7 @@ class Actualizar(SimpleTestCase):
         for falso in (self.carpeta / 'bin' / 'docker', self.carpeta / 'bin' / 'chgrp', self.carpeta / 'bin' / 'chown',
                       self.carpeta / 'bin' / 'systemctl', self.aqui / 'clave_copias.sh', self.aqui / 'copia_bd.sh',
                       self.aqui / 'comprueba_imagen.sh', self.aqui / 'cambia_postgres.sh',
-                      self.aqui / 'rehace_indices.sh'):
+                      self.aqui / 'rehace_indices.sh', self.aqui / 'cuenta_bd.sh'):
             falso.write_text(FALSO)
             falso.chmod(0o755)
         self.env, self.copias, self.registro = self.aqui / '.env', self.carpeta / 'copias', self.carpeta / 'registro'
@@ -778,7 +900,10 @@ class Actualizar(SimpleTestCase):
                 # el resto del .env, igual (con su salto de línea si no lo tenía), y solo lo lee root
                 texto = self.env.read_text()
                 self.assertTrue(texto.startswith(antes + ('\n' if antes and not antes.endswith('\n') else '')))
-                self.assertEqual(texto.splitlines()[-1], f'INVENTARIO_CLAVE_CIFRADO={clave}')
+                # (en el vacío, después, la contraseña de la base: test_la_contrasena_de_la_base_se_pone_una_vez)
+                self.assertEqual([linea for linea in texto.splitlines()
+                                  if not linea.startswith(('#', 'INVENTARIO_BD_CLAVE_APLICACION='))][-1],
+                                 f'INVENTARIO_CLAVE_CIFRADO={clave}')
                 self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
                 self.assertIn(AVISO, r.stdout)
                 # la segunda vez no cambia nada ni avisa
@@ -839,17 +964,21 @@ class Actualizar(SimpleTestCase):
         self.assertEqual(sorted(con_perfil), ['descubrimiento', 'lecturas', 'redireccion'])
         self.assertEqual(llamadas, [
             'clave_copias.sh', 'docker compose ps --status running db', copia[0], 'chgrp 101 certs certs/inventario.key',
-            'chown 10001 copias', *self.IMAGENES, 'cambia_postgres.sh', 'rehace_indices.sh --si-cambia',
-            'docker compose stop tareas lecturas', 'docker compose up -d --wait db',
+            'chown 10001 copias', *self.IMAGENES, 'comprueba_imagen.sh --imagen web', self.internos(),
+            'cambia_postgres.sh', 'rehace_indices.sh --si-cambia',
+            'docker compose stop tareas lecturas',
+            'docker compose up -d --wait db', 'cuenta_bd.sh',
             'docker compose run --rm --no-deps web python manage.py migrate --noinput',
             'docker compose run --rm --no-deps web python manage.py prepara_grupos',
-            'docker compose up -d --remove-orphans', 'docker compose config --services',
+            'docker compose up -d --remove-orphans', self.RECARGA_PROXY, 'docker compose config --services',
             *(f'docker compose rm -sf {servicio}' for servicio in con_perfil),
             'docker image prune -f', 'docker compose ps'])
         self.assertEqual((self.aqui / 'certs').stat().st_mode & 0o777, 0o750)
         self.assertEqual((self.aqui / 'certs' / 'inventario.key').stat().st_mode & 0o777, 0o640)
         # la carpeta de la copia que hace la web antes de sobrescribir (compose.yaml), solo para ella
         self.assertEqual((self.aqui / 'copias').stat().st_mode & 0o777, 0o700)
+        # la de los certificados internos, solo para root (los contenedores ven solo su parte: compose.yaml)
+        self.assertEqual((self.aqui / 'certs-internos').stat().st_mode & 0o777, 0o700)
         # la copia diaria es la de /srv/inventario: aquí no se instala
         self.assertIn('(solo en /srv/inventario: esta carpeta no tiene copia diaria)', r.stdout)
 
@@ -895,8 +1024,9 @@ class Actualizar(SimpleTestCase):
         migrar = llamadas.index('docker compose run --rm --no-deps web python manage.py prepara_grupos')
         self.assertEqual(llamadas[migrar + 1:], [
             'docker compose config --services', 'docker compose rm -sf lecturas',
-            'docker compose up -d --remove-orphans db web descubrimiento proxy', 'docker compose config --services',
-            'docker compose rm -sf redireccion', 'docker image prune -f', 'docker compose ps'])
+            'docker compose up -d --remove-orphans db web descubrimiento proxy', self.RECARGA_PROXY,
+            'docker compose config --services', 'docker compose rm -sf redireccion', 'docker image prune -f',
+            'docker compose ps'])
         self.assertIn(f"sudo bash -c 'cd {self.aqui} && docker compose exec web python manage.py lee_snmp --simular'",
                       r.stdout)
         self.assertIn(f"sudo bash -c 'cd {self.aqui} && docker compose up -d lecturas'", r.stdout)
@@ -951,7 +1081,8 @@ class Actualizar(SimpleTestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         llamadas = self.llamadas()
         self.assertEqual(llamadas[-1], 'cambia_postgres.sh')
-        self.assertEqual(llamadas[-2], 'comprueba_imagen.sh --para-arrancar')
+        self.assertEqual(llamadas[-4:-1], ['comprueba_imagen.sh --para-arrancar', 'comprueba_imagen.sh --imagen web',
+                                           self.internos()])
 
     def test_si_no_puede_rehacer_los_indices_no_sigue(self):
         """rehace_indices.sh, si con la imagen nueva de la base sus índices no quedan bien, vuelve a la de antes y sale
@@ -973,7 +1104,7 @@ class Actualizar(SimpleTestCase):
         tocar nada y dice qué copiar."""
         self.escribe_env(self.ENV)
         for falta in ('comprueba_imagen.sh', 'compose.yaml', 'clave_copias.sh', 'copia_bd.sh', 'cambia_postgres.sh',
-                      'rehace_indices.sh'):
+                      'rehace_indices.sh', 'cuenta_bd.sh'):
             with self.subTest(falta):
                 guardado = (self.aqui / falta).read_bytes()
                 (self.aqui / falta).unlink()
@@ -988,6 +1119,96 @@ class Actualizar(SimpleTestCase):
     def con_clave(self):
         self.escribe_env(f'{self.ENV}INVENTARIO_CLAVE_CIFRADO={"0" * 64}\n')
 
+    def internos(self):
+        """La llamada que hace los certificados entre el proxy y la aplicación (paso 4b), con la imagen de web que
+        arranca docker compose (comprueba_imagen.sh --imagen web)."""
+        return ('docker run --rm --network none --read-only --user 0 --cap-drop ALL --cap-add CHOWN --cap-add '
+                'DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges '
+                f'-e INVENTARIO_SECRET_KEY=solo-para-los-certificados -v {self.aqui}/certs-internos:/genera {self.APP} '
+                'python manage.py certificados_internos /genera')
+
+    # nginx vuelve a leer sus certificados (y nada más), sin cortar ninguna conexión
+    RECARGA_PROXY = 'docker compose kill -s HUP proxy'
+
+    def con_salida_de_internos(self):
+        """docker de mentira que contesta como manage.py certificados_internos (lo que diga SALIDA_INTERNOS)."""
+        docker = self.carpeta / 'bin' / 'docker'
+        docker.write_text(FALSO.replace('case "$(basename "$0") $*" in', 'case "$*" in\n'
+                                        '  *certificados_internos*) printf "%s\\n" "$SALIDA_INTERNOS" ;;\nesac\n'
+                                        'case "$(basename "$0") $*" in', 1))
+
+    @staticmethod
+    def salida_de_internos(proxy):
+        return (f'   autoridad: se deja, caduca el 01/01/2036\n   web: nuevo, caduca el 01/01/2028\n'
+                f'   proxy: {proxy}, caduca el 01/01/2028')
+
+    def test_los_certificados_internos(self):
+        """Con la imagen ya comprobada y antes de tocar la base: si no se pueden hacer (una imagen de antes, sin la
+        orden), para sin recrear nada. Si los del proxy son nuevos, el que está en marcha los lee en seguida (con otra
+        autoridad, si no, ni él ni web se fiarían del otro mientras se migra); y después de arrancar se recarga
+        siempre."""
+        self.con_clave()
+        r = self.lanza(FALLA=self.internos())
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('No se han podido hacer los certificados de certs-internos/', r.stdout)
+        self.assertIn('No se ha recreado ningún contenedor ni se ha tocado la base', r.stdout)
+        self.assertEqual(self.llamadas()[-1], self.internos())
+        self.con_salida_de_internos()
+        for proxy, en_seguida in (('nuevo', True), ('se deja', False)):
+            with self.subTest(proxy=proxy):
+                salida = self.salida_de_internos(proxy)
+                r = self.lanza(SALIDA_INTERNOS=salida)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(f'== 4b. Certificados entre el proxy y la aplicación (certs-internos/)\n{salida}\n'
+                              '== 5. Base de datos al día\n', r.stdout)
+                llamadas = self.llamadas()
+                hechos = llamadas.index(self.internos())
+                self.assertEqual(llamadas[hechos + 1] == self.RECARGA_PROXY, en_seguida)
+                arranque = llamadas.index('docker compose up -d --remove-orphans')
+                self.assertEqual(llamadas[arranque + 1], self.RECARGA_PROXY)
+                self.assertEqual(llamadas.count(self.RECARGA_PROXY), 1 + en_seguida)
+                self.assertNotIn('docker compose restart proxy', llamadas)
+                self.assertNotIn('no se ha podido recargar el proxy', r.stdout)
+
+    def test_los_certificados_internos_no_crean_el_volumen_de_la_base(self):
+        """El paso 4b va con docker run, sin red: docker compose run crearía el volumen de la base (y la red), y en la
+        primera instalación cambia_postgres.sh lo tomaría por los datos de una base sin su contenedor y no seguiría.
+        Entre la comprobación de las imágenes y cambia_postgres.sh, nada de docker compose."""
+        self.con_clave()
+        r = self.lanza()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        llamadas = self.llamadas()
+        entre = llamadas[llamadas.index('comprueba_imagen.sh --para-arrancar') + 1:llamadas.index('cambia_postgres.sh')]
+        self.assertEqual(entre, ['comprueba_imagen.sh --imagen web', self.internos()])
+        self.assertFalse([c for c in entre if c.startswith('docker compose')])
+        self.assertIn(' --network none ', self.internos())
+
+    def test_tras_cortarse_a_medias_el_proxy_lee_los_suyos(self):
+        """Una vez hace otros certificados del proxy y se corta antes de arrancar (aquí, al migrar); la siguiente ya
+        no los hace («se deja»), pero el proxy, que up no recrea si no ha cambiado, se recarga igual: si no, se
+        quedaría con los de antes (con otra autoridad, web ya no le atendería)."""
+        self.con_clave()
+        self.con_salida_de_internos()
+        migrar = 'docker compose run --rm --no-deps web python manage.py migrate --noinput'
+        r = self.lanza(SALIDA_INTERNOS=self.salida_de_internos('nuevo'), FALLA=migrar)
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.llamadas()[-1], migrar)
+        r = self.lanza(SALIDA_INTERNOS=self.salida_de_internos('se deja'))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        llamadas = self.llamadas()
+        self.assertEqual(llamadas.count(self.RECARGA_PROXY), 1)
+        self.assertEqual(llamadas[llamadas.index('docker compose up -d --remove-orphans') + 1], self.RECARGA_PROXY)
+
+    def test_si_no_se_puede_recargar_el_proxy_avisa_y_sigue(self):
+        """Sin proxy en marcha (la primera vez) docker compose kill no hace nada; si falla, lo dice y sigue: el
+        resto (la copia diaria) también hace falta, y docker compose ps, justo después, dice cómo está el proxy."""
+        self.con_clave()
+        self.con_salida_de_internos()
+        r = self.lanza(SALIDA_INTERNOS=self.salida_de_internos('nuevo'), FALLA=self.RECARGA_PROXY)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count('AVISO: no se ha podido recargar el proxy'), 2)
+        self.assertIn('docker compose ps', self.llamadas())
+
     def test_la_que_ya_es_la_de_su_huella_no_se_descarga(self):
         """Cargada con docker load en un servidor sin internet, o ya descargada: no se vuelve a descargar."""
         self.con_clave()
@@ -998,8 +1219,9 @@ class Actualizar(SimpleTestCase):
         hasta = llamadas.index('docker compose up -d --wait db')
         self.assertEqual(llamadas[desde:hasta], ['comprueba_imagen.sh --ya-esta db', 'comprueba_imagen.sh --ya-esta web',
                                                  'comprueba_imagen.sh --ya-esta proxy',
-                                                 'comprueba_imagen.sh --para-arrancar', 'cambia_postgres.sh',
-                                                 'rehace_indices.sh --si-cambia',
+                                                 'comprueba_imagen.sh --para-arrancar',
+                                                 'comprueba_imagen.sh --imagen web', self.internos(),
+                                                 'cambia_postgres.sh', 'rehace_indices.sh --si-cambia',
                                                  'docker compose stop tareas lecturas'])
         self.assertEqual(r.stdout.count('ya está la imagen de su huella'), 3)
 
@@ -1066,11 +1288,105 @@ class Actualizar(SimpleTestCase):
                 devueltas = [self.BD, self.APP, self.PROXY] if servicio == 'proxy' else [self.BD, self.APP]
                 self.assertEqual(sorted(fin), sorted(f'docker tag {antes} {i}' for i in devueltas))
 
+    def contrasenas_bd(self):
+        return re.findall(r'(?m)^INVENTARIO_BD_CLAVE_APLICACION=(.*)$', self.env.read_text())
+
+    def test_la_contrasena_de_la_base_se_pone_una_vez(self):
+        """La de la cuenta de la aplicación en la base (cuenta_bd.sh): si el .env no la lleva, una nueva al final, solo
+        para root, antes de cualquier docker compose (compose.yaml no hace nada sin ella); la segunda vez, se deja."""
+        sin = self.ENV.replace('INVENTARIO_BD_CLAVE_APLICACION=' + '5' * 64 + '\n', '')
+        for antes in (f'{sin}INVENTARIO_CLAVE_CIFRADO={"0" * 64}\n', ''):
+            with self.subTest(antes=antes[-20:]):
+                self.escribe_env(antes)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                [clave] = self.contrasenas_bd()
+                self.assertRegex(clave, r'^[0-9a-f]{64}$')
+                texto = self.env.read_text()
+                self.assertTrue(texto.startswith(antes))
+                self.assertEqual(texto.splitlines()[-2:], [
+                    f'# la de la cuenta de la aplicación en la base (cuenta_bd.sh); la puso actualizar.sh el '
+                    f'{time.strftime("%d/%m/%Y")}', f'INVENTARIO_BD_CLAVE_APLICACION={clave}'])
+                self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+                self.assertIn('Contraseña de la cuenta de la aplicación en la base', r.stdout)
+                self.assertIn(f'Generada y escrita en {self.aqui}/.env.', r.stdout)
+                self.assertNotIn(clave, r.stdout + r.stderr)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.env.read_text(), texto)
+        # cada vez, otra
+        self.escribe_env('')
+        self.lanza()
+        self.assertNotEqual(self.contrasenas_bd(), [clave])
+        # antes que cualquier docker compose
+        texto = (SERVIDOR / 'actualizar.sh').read_text(encoding='utf-8')
+        self.assertLess(texto.index('mv .env.nuevo .env )\n  echo "   Generada y escrita en $PWD/.env."\nelse\n'
+                                    '  echo "   ya está en el .env: se deja"\nfi\n\necho "== 2.'),
+                        re.search(r'(?m)^[^#\n]*docker compose', texto).start())
+
+    def test_la_contrasena_de_la_base_vacia_se_rellena_en_su_sitio(self):
+        # las órdenes de verdad que lee el .env o escribe el nuevo, apuntando su línea de órdenes: la contraseña no va
+        # en ninguna (ps la enseña a cualquiera del servidor)
+        ordenes = self.carpeta / 'ordenes'
+        for orden in ('sed', 'awk', 'grep', 'tr', 'tail', 'head', 'cat', 'cut', 'tee', 'mv', 'cp'):
+            if real := shutil.which(orden):
+                apunta = self.carpeta / 'bin' / orden
+                apunta.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{ordenes}"\nexec {real} "$@"\n')
+                apunta.chmod(0o755)
+        for vacia in ('INVENTARIO_BD_CLAVE_APLICACION=', 'INVENTARIO_BD_CLAVE_APLICACION=""',
+                      "INVENTARIO_BD_CLAVE_APLICACION=''", 'INVENTARIO_BD_CLAVE_APLICACION=  ',
+                      'INVENTARIO_BD_CLAVE_APLICACION=\r'):
+            with self.subTest(vacia):
+                ordenes.unlink(missing_ok=True)
+                lineas = self.ENV.splitlines()[:-1] + [f'INVENTARIO_CLAVE_CIFRADO={"0" * 64}']
+                lineas.insert(2, vacia)
+                self.escribe_env('\n'.join(lineas) + '\n')
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                [clave] = self.contrasenas_bd()
+                self.assertRegex(clave, r'^[0-9a-f]{64}$')
+                lineas[2] = f'INVENTARIO_BD_CLAVE_APLICACION={clave}'
+                self.assertEqual(self.env.read_text(), '\n'.join(lineas) + '\n')
+                self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+                self.assertIn('.env', ordenes.read_text())
+                self.assertNotIn(clave, ordenes.read_text())
+
+    def test_una_contrasena_de_la_base_que_no_vale_no_toca_nada(self):
+        """La que ya está se deja (cuenta_bd.sh se la pone a la cuenta), si vale: al menos 32 letras o cifras. Si no,
+        lo dice antes de tocar nada (ni la clave de cifrado)."""
+        sin = self.ENV.replace('INVENTARIO_BD_CLAVE_APLICACION=' + '5' * 64 + '\n', '')
+        for valor in ('Una-Puesta-A-Mano-1234567890abcdef', 'corta' * 6, 'con espacios ' + 'a' * 32, 'a' * 40 + '$'):
+            with self.subTest(valor):
+                antes = f'{sin}INVENTARIO_BD_CLAVE_APLICACION="{valor}"\n'
+                self.escribe_env(antes)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('INVENTARIO_BD_CLAVE_APLICACION, en', r.stdout)
+                self.assertIn('hacen falta al menos 32 letras o cifras', r.stdout)
+                self.assertIn('No se ha cambiado nada.', r.stdout)
+                self.assertEqual(self.llamadas(), [])
+                self.assertEqual(self.env.read_text(), antes)
+        for valor in ('UnaPuestaAMano1234567890abcdefXY', '"' + 'b' * 40 + '"'):
+            with self.subTest(valor):
+                antes = f'{sin}INVENTARIO_CLAVE_CIFRADO={"0" * 64}\nINVENTARIO_BD_CLAVE_APLICACION={valor}\n'
+                self.escribe_env(antes)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.env.read_text(), antes)
+
+    def test_sin_la_cuenta_de_la_base_no_migra(self):
+        """Si cuenta_bd.sh falla, actualizar.sh para: ni migraciones ni arranque (la web sigue con lo de antes)."""
+        self.con_clave()
+        r = self.lanza(FALLA='cuenta_bd.sh ')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.llamadas()[-2:], ['docker compose up -d --wait db', 'cuenta_bd.sh'])
+
 
 @unittest.skipUnless(shutil.which('bash') and shutil.which('openssl'), 'sin bash o sin openssl')
 class Arrancar(SimpleTestCase):
     """docker/local/arrancar.sh con su carpeta en una temporal (INVENTARIO_LOCAL) y docker y chgrp de mentira."""
-    ANTES = ['INVENTARIO_IMAGEN=inventario:local', 'INVENTARIO_HOSTS=localhost,127.0.0.1', 'COMPOSE_PROFILES=']
+    ANTES = ['INVENTARIO_IMAGEN=inventario:local', 'INVENTARIO_HOSTS=localhost,127.0.0.1', 'COMPOSE_PROFILES=',
+             'INVENTARIO_BD_CLAVE_APLICACION=' + '5' * 64]
 
     def setUp(self):
         self.carpeta = Path(tempfile.mkdtemp()).resolve()
@@ -1106,10 +1422,14 @@ class Arrancar(SimpleTestCase):
         self.assertIn(f'{self.local} | chown 10001 copias', (self.carpeta / 'registro').read_text())
         [clave] = self.claves()
         self.assertRegex(clave, r'^[0-9a-f]{64}$')
+        # y la de la cuenta de la aplicación en la base (cuenta_bd.sh), que se copia junto a compose.yaml
+        self.assertRegex(self.env.read_text(), r'(?m)^INVENTARIO_BD_CLAVE_APLICACION=[0-9a-f]{64}$')
+        self.assertTrue((self.local / 'cuenta_bd.sh').is_file())
         texto = self.env.read_text()
         r = self.lanza()
         self.assertEqual(self.env.read_text(), texto)
         self.assertNotIn('clave de cifrado nueva', r.stdout)
+        self.assertNotIn('contraseña nueva de la cuenta de la aplicación', r.stdout)
 
     def test_un_env_sin_la_clave_o_vacia(self):
         for vacia in (None, 'INVENTARIO_CLAVE_CIFRADO=', 'INVENTARIO_CLAVE_CIFRADO=""', "INVENTARIO_CLAVE_CIFRADO=' '",
@@ -1129,6 +1449,27 @@ class Arrancar(SimpleTestCase):
         self.env.write_text(con_clave)
         self.assertNotIn('clave de cifrado nueva', self.lanza().stdout)
         self.assertEqual(self.env.read_text(), con_clave)
+
+    def test_un_env_sin_la_contrasena_de_la_base_o_vacia(self):
+        """Un .env de antes de la cuenta de la aplicación en la base: se le añade su contraseña; la base, con su cuenta
+        (cuenta_bd.sh) antes de migrar."""
+        cifrado = f'INVENTARIO_CLAVE_CIFRADO={"1" * 64}'
+        for vacia in (None, 'INVENTARIO_BD_CLAVE_APLICACION=', 'INVENTARIO_BD_CLAVE_APLICACION=""'):
+            with self.subTest(linea=vacia):
+                lineas = [*self.ANTES[:-1], cifrado] + ([] if vacia is None else [vacia])
+                self.env.write_text('\n'.join(lineas) + '\n')
+                self.env.chmod(0o600)
+                r = self.lanza()
+                self.assertIn('con la contraseña nueva de la cuenta de la aplicación en la base', r.stdout)
+                [clave] = re.findall(r'(?m)^INVENTARIO_BD_CLAVE_APLICACION=(.*)$', self.env.read_text())
+                self.assertRegex(clave, r'^[0-9a-f]{64}$')
+                self.assertEqual(self.env.read_text(),
+                                 '\n'.join([*self.ANTES[:-1], cifrado,
+                                            f'INVENTARIO_BD_CLAVE_APLICACION={clave}']) + '\n')
+                llamadas = [linea.split(' | ', 1)[1] for linea in (self.carpeta / 'registro').read_text().splitlines()]
+                self.assertLess(llamadas.index('docker compose up -d --wait db'),
+                                llamadas.index('docker compose run --rm --no-deps web python manage.py migrate '
+                                               '--noinput'))
 
 
 # docker de mentira para cambia_postgres.sh: los contenedores, los volúmenes y lo que contestan, en el JSON de $ESTADO,
@@ -1219,7 +1560,10 @@ if args[:2] == ['run', '--rm'] and '--entrypoint' in args:
         e['carpetas'].remove(carpeta)
         sale()
 if args[0] == 'exec':
-    quien, programa = args[2:4] if args[1] == '-i' else args[1:3]
+    resto = args[1:]
+    while resto[0] in ('-i', '-e'):
+        resto = resto[2:] if resto[0] == '-e' else resto[1:]
+    quien, programa = resto[:2]
     nueva = quien == e.get('copia')
     if programa == 'pg_isready':
         sale(0 if e['copia_en_marcha' if nueva else 'antes_en_marcha'] else 2)
@@ -1227,6 +1571,8 @@ if args[0] == 'exec':
         sale(0, 'VOLCADO DE PRUEBA')
     if programa == 'pg_restore':
         e['restaurado'] = sys.stdin.read()
+        # con la cuenta de la aplicación ya en la base nueva (--role=aplicacion)
+        e['restaurado_con_cuenta'] = e.get('cuenta_creada', False)
         sale(1 if e.get('restore_falla') else 0)
     consulta = args[-1]
     if consulta == 'show server_version_num':
@@ -1235,6 +1581,9 @@ if args[0] == 'exec':
         sale(0, e.get('cuenta_nueva', e['cuenta']) if nueva else e['cuenta'])
     if 'count(*) from pg_class' in consulta:
         sale(0, str(e.get('tablas_nueva', 0)))
+    if 'CREATE ROLE aplicacion' in consulta and nueva:
+        e['cuenta_creada'] = not e.get('cuenta_falla')
+        sale(1 if e.get('cuenta_falla') else 0)
 if args[0] == 'stop':
     e['copia_en_marcha'] = False
     sale()
@@ -1308,9 +1657,23 @@ class CambiaPostgres(SimpleTestCase):
         llamadas = self.llamadas()
         self.assertLess(llamadas.index(f'exec {copia} pg_isready -q -h 127.0.0.1 -U inventario -d inventario'),
                         llamadas.index('exec c0ffee pg_dump -U inventario -Fc inventario'))
-        self.assertIn(f'exec -i {copia} pg_restore -U inventario -d inventario --exit-on-error --single-transaction',
-                      llamadas)
+        # los carga la cuenta de la aplicación, no el superusuario (lo que se ejecuta al cargarlos es suyo), sin los
+        # dueños de la copia; la cuenta, creada antes en la base nueva, sin entrar y dueña de la base (la contraseña se
+        # la pone después cuenta_bd.sh)
+        self.assertIn(f'exec -i {copia} pg_restore -U inventario --role=aplicacion -d inventario --no-owner '
+                      '--exit-on-error --single-transaction', llamadas)
         self.assertEqual(e['restaurado'], 'VOLCADO DE PRUEBA\n')
+        self.assertTrue(e['restaurado_con_cuenta'])
+        [cuenta] = [c for c in llamadas if 'CREATE ROLE' in c]
+        self.assertIn(f'{copia} psql -U inventario -d inventario -X -q -v ON_ERROR_STOP=1 -c DO $$ BEGIN IF NOT EXISTS '
+                      "(SELECT FROM pg_roles WHERE rolname = 'aplicacion') THEN CREATE ROLE aplicacion NOLOGIN; "
+                      'END IF; END $$; ALTER DATABASE inventario OWNER TO aplicacion', cuenta)
+        # las consultas del superusuario en las dos bases, solo con lo de PostgreSQL: un operador o una función que la
+        # aplicación dejara en public no se ejecuta como superusuario
+        consultas = [c for c in llamadas if ' psql ' in c and 'server_version_num' not in c]
+        self.assertEqual(len(consultas), 4)
+        for consulta in consultas:
+            self.assertTrue(consulta.startswith('exec -e PGOPTIONS=-c search_path=pg_catalog,pg_temp '), consulta)
         self.assertTrue(e['antes_en_marcha'])
         self.assertEqual(e['servicios'], ['db', 'proxy'])
         # sin red (no choca con la IP fija del bastionado) y con la configuración de aquí; el fichero de más, quitado
@@ -1409,6 +1772,8 @@ class CambiaPostgres(SimpleTestCase):
         ha creado (el contenedor y el volumen nuevo), vuelve a arrancar lo que había parado y sale con 1. La de antes,
         en marcha y sin tocar."""
         for estado, dice in (({'restore_falla': True}, 'No se han podido pasar los datos.'),
+                             ({'cuenta_falla': True}, 'No se ha podido crear la cuenta de la aplicación en la base '
+                                                      'nueva.'),
                              ({'tablas_nueva': 7}, 'La base nueva no está vacía'),
                              ({'cuenta_nueva': 'maquinas 3\nsegmentos 4'},
                               'La base nueva no tiene las mismas filas que la de antes.')):
@@ -1455,6 +1820,193 @@ class CambiaPostgres(SimpleTestCase):
         self.assertEqual(self.cambian(), [])
         self.assertEqual(e['carpetas'], ['19'])
         self.assertEqual(e['servicios'], self.TODOS)
+
+
+# docker de mentira para cuenta_bd.sh: apunta cada llamada y guarda lo que le llega por la entrada (el SQL, la
+# contraseña y la comprobación); LISTA, FALLA_CLAVE y QUEDA dicen qué contesta
+DOCKER_DE_LA_CUENTA = r'''#!/bin/sh
+printf '%s\n' "$*" >> "$REGISTRO"
+case "$*" in
+  *' pg_isready '*) exit "$LISTA" ;;
+  *'\password aplicacion')
+    cat > "$ENTRADAS/clave"
+    printf 'Enter new password for user "aplicacion": \nEnter it again: \n' >&2
+    [ -z "$FALLA_CLAVE" ] || { echo 'psql: error: la base no contesta' >&2; exit 1; } ;;
+  *' -At') cat > "$ENTRADAS/comprueba"; printf '%s' "$QUEDA" ;;
+  *) cat > "$ENTRADAS/sql" ;;
+esac
+'''
+
+
+@unittest.skipUnless(shutil.which('bash'), 'sin bash')
+class CuentaBd(SimpleTestCase):
+    """cuenta_bd.sh, copiado a una carpeta de instalación con su .env, y un docker de mentira. Que el SQL hace lo que
+    dice en un PostgreSQL de verdad (de una base hecha por el superusuario a una de la cuenta, migrar, la copia y
+    restaurarla) lo comprueba quien lo cambia, con Docker: ver el commit."""
+    CLAVE = '6' * 64
+    PSQL = ('compose exec -T -e PGOPTIONS=-c search_path=pg_catalog,pg_temp db psql -U inventario -d inventario -X -q '
+            '-v ON_ERROR_STOP=1')
+
+    def setUp(self):
+        self.carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.carpeta, ignore_errors=True)
+        self.aqui, self.entradas = self.carpeta / 'inventario-prueba', self.carpeta / 'entradas'
+        self.aqui.mkdir()
+        self.entradas.mkdir()
+        shutil.copy(SERVIDOR / 'cuenta_bd.sh', self.aqui)
+        (self.carpeta / 'bin').mkdir()
+        docker = self.carpeta / 'bin' / 'docker'
+        docker.write_text(DOCKER_DE_LA_CUENTA)
+        docker.chmod(0o755)
+        self.registro, self.env = self.carpeta / 'registro', self.aqui / '.env'
+        self.env.write_text(f'INVENTARIO_BD_CLAVE=del-superusuario\nINVENTARIO_BD_CLAVE_APLICACION={self.CLAVE}\n')
+
+    def lanza(self, **entorno):
+        self.registro.unlink(missing_ok=True)
+        base = {k: v for k, v in os.environ.items() if k != 'INVENTARIO_BD_CLAVE_APLICACION'}
+        return subprocess.run(['bash', str(self.aqui / 'cuenta_bd.sh')], capture_output=True, text=True,
+                              cwd=self.carpeta,
+                              env={**base, 'PATH': f'{self.carpeta / "bin"}:{os.environ["PATH"]}', 'LISTA': '0',
+                                   'FALLA_CLAVE': '', 'QUEDA': '', 'REGISTRO': str(self.registro),
+                                   'ENTRADAS': str(self.entradas), **entorno})
+
+    def llamadas(self):
+        return self.registro.read_text().splitlines() if self.registro.exists() else []
+
+    def test_la_cuenta_sin_superusuario_y_duena_de_todo(self):
+        r = self.lanza()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.llamadas(), ['compose exec -T db pg_isready -q -U inventario -d inventario',
+                                           f'{self.PSQL} --single-transaction', f'{self.PSQL} -c \\password aplicacion',
+                                           f'{self.PSQL} -At'])
+        sql = (self.entradas / 'sql').read_text()
+        # como superusuario, solo con lo de PostgreSQL (también en psql, arriba: PGOPTIONS): la aplicación es la
+        # dueña de public y de la base, y un operador o una función suya con el nombre de uno de PostgreSQL (o un
+        # search_path puesto para la base) se ejecutaría como superusuario
+        self.assertTrue(sql.startswith('SET search_path = pg_catalog, pg_temp;\n'), sql[:80])
+        self.assertIn('ALTER DATABASE inventario RESET ALL;', sql)
+        # sin ser de otra cuenta (con SET ROLE tendría lo suyo)
+        self.assertIn("FROM pg_auth_members m WHERE m.member = 'aplicacion'::regrole", sql)
+        self.assertIn("EXECUTE format('REVOKE %s FROM aplicacion GRANTED BY %s CASCADE', grupo.grupo, grupo.quien);",
+                      sql)
+        # la cuenta, si no está (se puede lanzar las veces que haga falta), y siempre sin ningún permiso de más
+        self.assertIn("IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'aplicacion') THEN\n"
+                      "    CREATE ROLE aplicacion LOGIN;", sql)
+        self.assertIn('ALTER ROLE aplicacion LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION '
+                      'NOBYPASSRLS;', sql)
+        self.assertIn('ALTER DATABASE inventario OWNER TO aplicacion;', sql)
+        # lo de public a nombre de otro, uno a uno (REASSIGN OWNED BY inventario se llevaría lo del sistema), sin lo de
+        # las extensiones ni las secuencias de una columna (van con su tabla)
+        self.assertNotIn('REASSIGN', sql)
+        for orden in ("EXECUTE format('ALTER %s %s OWNER TO aplicacion', objeto.clase, objeto.nombre);",
+                      "EXECUTE format('ALTER ROUTINE %s OWNER TO aplicacion', objeto.nombre);",
+                      "EXECUTE format('ALTER COLLATION %s OWNER TO aplicacion', objeto.nombre);",
+                      "EXECUTE format('ALTER STATISTICS %s OWNER TO aplicacion', objeto.nombre);"):
+            self.assertIn(orden, sql)
+        self.assertEqual(sql.count("d.deptype = 'e'"), 4)
+        self.assertIn("c.relkind = 'S' AND d.deptype IN ('a', 'i')", sql)
+        self.assertIn("ALTER SCHEMA public OWNER TO pg_database_owner;", sql)
+        # la contraseña, por la entrada de \password (dos veces): ni en la línea de órdenes, ni en el SQL, ni en
+        # pantalla. Tampoco lo que dice psql al pedirla
+        self.assertEqual((self.entradas / 'clave').read_text(), f'{self.CLAVE}\n{self.CLAVE}\n')
+        self.assertNotIn(self.CLAVE, self.registro.read_text() + sql + r.stdout + r.stderr)
+        self.assertNotIn('Enter', r.stdout + r.stderr)
+        self.assertNotIn('del-superusuario', self.registro.read_text() + sql)
+        # y lo comprueba: los permisos, la base y lo de public que siga a nombre de otro
+        comprueba = (self.entradas / 'comprueba').read_text()
+        self.assertTrue(comprueba.startswith('SET search_path = pg_catalog, pg_temp;\n'), comprueba[:80])
+        self.assertIn("la cuenta aplicacion es de la cuenta %s', m.roleid::regrole) FROM pg_auth_members m", comprueba)
+        self.assertIn("FROM pg_db_role_setting s", comprueba)
+        self.assertIn("SELECT format('esquema %I (de %s)', n.nspname, n.nspowner::regrole) FROM pg_namespace n",
+                      comprueba)
+        self.assertIn('rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin',
+                      comprueba)
+        self.assertIn("datname = 'inventario' AND datdba <> 'aplicacion'::regrole", comprueba)
+        for catalogo in ('pg_class', 'pg_proc', 'pg_type', 'pg_collation', 'pg_statistic_ext'):
+            self.assertIn(f"SELECT '{catalogo}'::regclass", comprueba)
+        self.assertIn('Hecho: la base y todo lo suyo son de aplicacion, que no es superusuario.', r.stdout)
+
+    def test_la_contrasena_como_la_lee_docker_compose(self):
+        """La última línea del .env, sin espacios ni comillas a los lados; la del entorno, antes que la del .env."""
+        otra = '7' * 64
+        for env in (f'INVENTARIO_BD_CLAVE_APLICACION="{self.CLAVE}"\n',
+                    f"export INVENTARIO_BD_CLAVE_APLICACION = '{self.CLAVE}'  \r\n",
+                    f'INVENTARIO_BD_CLAVE_APLICACION={otra}\nINVENTARIO_BD_CLAVE_APLICACION={self.CLAVE}\n'):
+            with self.subTest(env):
+                self.env.write_text(env)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual((self.entradas / 'clave').read_text(), f'{self.CLAVE}\n{self.CLAVE}\n')
+        r = self.lanza(INVENTARIO_BD_CLAVE_APLICACION=otra)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.entradas / 'clave').read_text(), f'{otra}\n{otra}\n')
+
+    def test_sin_contrasena_o_con_una_que_no_vale_no_toca_nada(self):
+        for env in ('', 'INVENTARIO_BD_CLAVE_APLICACION=\n', 'INVENTARIO_BD_CLAVE_APLICACION=""\n',
+                    'INVENTARIO_BD_CLAVE_APLICACION=' + 'a' * 31 + '\n',
+                    'INVENTARIO_BD_CLAVE_APLICACION=' + 'a' * 40 + '$\n',
+                    f'INVENTARIO_BD_CLAVE_APLICACION={self.CLAVE}\nINVENTARIO_BD_CLAVE_APLICACION=\n'):
+            with self.subTest(env):
+                self.env.write_text(env)
+                r = self.lanza()
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('falta o no vale: hacen falta al menos 32 letras o cifras', r.stdout)
+                self.assertIn('No se ha cambiado nada.', r.stdout)
+                self.assertEqual(self.llamadas(), [])
+        self.env.unlink()
+        r = self.lanza()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f'Falta {self.aqui}/.env', r.stdout)
+
+    def test_con_la_base_parada_no_toca_nada(self):
+        r = self.lanza(LISTA='2')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('La base no está en marcha (docker compose up -d --wait db). No se ha cambiado nada.', r.stdout)
+        self.assertEqual(len(self.llamadas()), 1)
+
+    def test_si_algo_falla_lo_dice_y_sale_con_error(self):
+        """Sin la contraseña puesta: el error de psql, sin lo que dice al pedirla, y no sigue. Con algo que no ha
+        quedado como debe (la comprobación): lo que es, y sale con 1."""
+        r = self.lanza(FALLA_CLAVE='1')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('psql: error: la base no contesta', r.stdout)
+        self.assertIn('No se ha podido poner la contraseña de la cuenta aplicacion.', r.stdout)
+        self.assertNotIn('Enter', r.stdout + r.stderr)
+        self.assertEqual(self.llamadas()[-1], f'{self.PSQL} -c \\password aplicacion')
+        r = self.lanza(QUEDA='función public.una_de_antes() (de inventario)')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('función public.una_de_antes() (de inventario)', r.stdout)
+        self.assertIn('La cuenta de la aplicación no ha quedado como debe', r.stdout)
+        self.assertNotIn('Hecho', r.stdout)
+
+    def test_la_lanzan_antes_de_migrar(self):
+        """actualizar.sh y arrancar.sh, con la base en marcha y antes de migrar (las migraciones ya van con la cuenta);
+        y al restaurar una copia (copia_bd.sh, docs/guia/copias.md y cargar_copia.sh), en la base vacía: la copia la
+        carga la cuenta (--role), no el superusuario, y lo que se ejecuta al cargarla (las comprobaciones de las
+        tablas, los índices) no va como superusuario."""
+        migrar = 'docker compose run --rm --no-deps web python manage.py migrate --noinput'
+        for script in (SERVIDOR / 'actualizar.sh', DOCKER / 'local' / 'arrancar.sh'):
+            with self.subTest(script.name):
+                texto = script.read_text(encoding='utf-8')
+                self.assertLess(texto.index('\ndocker compose up -d --wait db\n'), texto.index('\nbash cuenta_bd.sh\n'))
+                self.assertLess(texto.index('\nbash cuenta_bd.sh\n'), texto.index(f'\n{migrar}\n'))
+        self.assertIn('cuenta_bd.sh; do', (DOCKER / 'local' / 'arrancar.sh').read_text(encoding='utf-8'))
+        cargar = (DOCKER / 'local' / 'cargar_copia.sh').read_text(encoding='utf-8')
+        # en un inventario del PC de antes de la cuenta, lo dice antes de borrar nada
+        self.assertLess(cargar.index('lanza antes arrancar.sh. No se ha borrado nada.'), cargar.index('dropdb'))
+        self.assertLess(cargar.index('createdb'), cargar.index('\nbash cuenta_bd.sh\n'))
+        self.assertLess(cargar.index('\nbash cuenta_bd.sh\n'),
+                        cargar.index('pg_restore -U inventario --role=aplicacion -d inventario --no-owner'))
+        self.assertEqual(cargar.count('cuenta_bd.sh\n'), 1)
+        self.assertLess(cargar.index('pg_restore'), cargar.index(f'\n{migrar}\n'))
+        self.assertNotIn('psql -U inventario', cargar)
+        for texto in ((SERVIDOR / 'copia_bd.sh').read_text(encoding='utf-8'),
+                      (RAIZ / 'docs' / 'guia' / 'copias.md').read_text(encoding='utf-8')):
+            self.assertLess(texto.index('createdb -U inventario inventario'), texto.index('bash cuenta_bd.sh'))
+            self.assertLess(texto.index('bash cuenta_bd.sh'),
+                            texto.index('pg_restore -U inventario --role=aplicacion --no-owner -d inventario'))
+            self.assertLess(texto.index('pg_restore'), texto.index(migrar))
+            self.assertEqual(texto.count('bash cuenta_bd.sh'), 1)
 
 
 # docker de mentira para comprueba_imagen.sh (y para el paso del pipeline que saca las huellas): lo que sabe, en el JSON
@@ -1898,6 +2450,296 @@ class CompruebaImagen(SimpleTestCase):
         self.assertEqual(self.llamadas(), [])
 
 
+def claves_de_prueba(carpeta, *nombres, contrasena=''):
+    """Claves de usar y tirar (ed25519), como las que crea quien administra el repositorio
+    (docs/guia/huella-de-las-imagenes.md): la privada en carpeta/<nombre> y la pública en carpeta/<nombre>.pub."""
+    carpeta.mkdir(parents=True, exist_ok=True)
+    for nombre in nombres:
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', contrasena, '-C', f'prueba-{nombre}', '-f',
+                        str(carpeta / nombre)], check=True, stdin=subprocess.DEVNULL, capture_output=True)
+    return [carpeta / nombre for nombre in nombres]
+
+
+def firma(fichero, clave, uso='inventario-imagenes'):
+    """La firma de fichero (fichero.sig), como la hace el pipeline: con otra clave u otro uso, una que no vale."""
+    Path(f'{fichero}.sig').unlink(missing_ok=True)
+    subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-f', str(clave), '-n', uso, str(fichero)], check=True,
+                   stdin=subprocess.DEVNULL, capture_output=True)
+
+
+def huella_de_la_clave(publica):
+    """La huella de una clave pública (SHA256:…), la que dicen ssh-keygen -l, comprueba_imagen.sh y el pipeline."""
+    return subprocess.run(['ssh-keygen', '-l', '-f', str(publica)], check=True, capture_output=True,
+                          text=True).stdout.split()[1]
+
+
+@unittest.skipUnless(shutil.which('bash') and shutil.which('tar') and shutil.which('ssh-keygen'),
+                     'sin bash, tar o ssh-keygen')
+class FirmaDeLasHuellas(SimpleTestCase):
+    """comprueba_imagen.sh con la clave de la firma (firma-imagenes.pub, en la carpeta de la instalación): las huellas
+    solo valen con su firma buena, la del pipeline (imagenes.sha256.sig). Con el docker de mentira y las imágenes de
+    CompruebaImagen, y claves de usar y tirar."""
+    APP, PROXY, BD = CompruebaImagen.APP, CompruebaImagen.PROXY, CompruebaImagen.BD
+    ID_APP, HUELLA_APP = CompruebaImagen.ID_APP, CompruebaImagen.HUELLA_APP
+    ID_PROXY, HUELLA_PROXY = CompruebaImagen.ID_PROXY, CompruebaImagen.HUELLA_PROXY
+    ID_BD, HUELLA_BD, CONTAINERD = CompruebaImagen.ID_BD, CompruebaImagen.HUELLA_BD, CompruebaImagen.CONTAINERD
+    imagenes, escribe_env = CompruebaImagen.imagenes, CompruebaImagen.escribe_env
+    lanza, llamadas = CompruebaImagen.lanza, CompruebaImagen.llamadas
+
+    def setUp(self):
+        CompruebaImagen.setUp(self)
+        self.privada, self.otra = claves_de_prueba(self.carpeta / 'claves', 'pipeline', 'otra')
+        self.clave = self.aqui / 'firma-imagenes.pub'
+        # el imagenes.sha256 de la versión, el que escribe el pipeline (Pipeline), con las líneas del .env de setUp
+        self.fichero = self.carpeta / 'imagenes.sha256'
+        self.fichero.write_text('\n'.join([
+            '# Imágenes del inventario publicadas por el pipeline: versión v1', f'INVENTARIO_IMAGEN={self.APP}',
+            f'INVENTARIO_IMAGEN_ID={self.ID_APP}',
+            f'#   huella del registro: ghcr.io/ejemplo/inventario@{self.HUELLA_APP}',
+            f'INVENTARIO_PROXY_IMAGEN={self.PROXY}', f'INVENTARIO_PROXY_IMAGEN_ID={self.ID_PROXY}',
+            f'#   huella del registro: ghcr.io/ejemplo/inventario/proxy@{self.HUELLA_PROXY}',
+            f'INVENTARIO_BD_IMAGEN={self.BD}', f'INVENTARIO_BD_IMAGEN_ID={self.ID_BD}']) + '\n')
+
+    def instala_la_clave(self, *claves):
+        """firma-imagenes.pub en la carpeta de la instalación, con la pública de esas claves."""
+        self.clave.write_text(''.join(Path(f'{clave}.pub').read_text() for clave in claves))
+
+    def en_la_instalacion(self, clave=None):
+        """imagenes.sha256 en la carpeta de la instalación, firmado con esa clave (con la del pipeline, si no se
+        dice)."""
+        aqui = self.aqui / 'imagenes.sha256'
+        shutil.copy(self.fichero, aqui)
+        firma(aqui, clave or self.privada)
+        return aqui
+
+    def test_imagenes_sha256_con_su_firma(self):
+        """Con su firma buena: BIEN de la firma y de las tres, haya .env o no (en el puesto, antes de docker save)."""
+        self.instala_la_clave(self.privada)
+        firma(self.fichero, self.privada)
+        for con_env in (True, False):
+            with self.subTest(con_env=con_env):
+                if not con_env:
+                    self.env.unlink()
+                r = self.lanza(str(self.fichero))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(f'== Firma de imagenes.sha256\n   BIEN: la firma es buena (la clave ED25519 '
+                              f'{huella_de_la_clave(self.clave)} de firma-imagenes.pub): estas huellas las publicó el '
+                              'pipeline\n', r.stdout)
+                self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
+                self.assertNotIn('AVISO', r.stdout)
+                self.assertTrue(r.stdout.endswith('Bien: cada imagen es la de su huella.\n'), r.stdout)
+
+    def test_sin_firma_buena_no_dice_bien_de_ninguna(self):
+        """Sin su firma, cambiado después de firmarlo, firmado con otra clave, para otro uso o con la firma de otro
+        fichero: MAL, sale con 1 y no mira ninguna imagen (ni llama a docker). Cambiado para que diga el id de otra
+        imagen que sí está: sin la firma, diría BIEN."""
+        self.instala_la_clave(self.privada)
+        self.imagenes(proxy={'id': huella('9'), 'configs': ['9' * 64], 'digests': []})
+        original = self.fichero.read_text()
+        cambiado = original.replace(self.ID_PROXY, huella('9'))
+        otro = self.carpeta / 'otro'
+        otro.write_text(cambiado)
+        firma(otro, self.privada)
+        for caso, texto, firmar, dice in (
+                ('sin firma', cambiado, None, 'MAL: falta su firma, '),
+                ('cambiado', original, lambda: firma(self.fichero, self.privada) or self.fichero.write_text(cambiado),
+                 'MAL: la firma no es buena'),
+                ('otra clave', cambiado, lambda: firma(self.fichero, self.otra), 'MAL: la firma no es buena'),
+                ('otro uso', cambiado, lambda: firma(self.fichero, self.privada, 'git'), 'MAL: la firma no es buena'),
+                ('la de otro fichero', original, lambda: shutil.copy(f'{otro}.sig', f'{self.fichero}.sig'),
+                 'MAL: la firma no es buena'),
+                ('no es una firma', cambiado, lambda: Path(f'{self.fichero}.sig').write_text('no es una firma\n'),
+                 'MAL: la firma no es buena')):
+            with self.subTest(caso):
+                Path(f'{self.fichero}.sig').unlink(missing_ok=True)
+                self.fichero.write_text(texto)
+                if firmar:
+                    firmar()
+                r = self.lanza(str(self.fichero))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(dice, r.stdout)
+                self.assertNotIn('BIEN', r.stdout)
+                self.assertIn('\nERROR: ', r.stdout)
+                self.assertIn('no se compara ninguna imagen (docs/guia/huella-de-las-imagenes.md, «La firma de las '
+                              'huellas»)', r.stdout)
+                self.assertEqual(self.llamadas(), [])
+        # sin la clave, el cambiado diría BIEN: es lo que evita la firma
+        self.clave.unlink()
+        self.assertEqual(self.lanza(str(self.fichero)).returncode, 0)
+
+    def test_sin_la_clave_avisa_y_sigue_como_siempre(self):
+        firma(self.fichero, self.otra)
+        aviso = (f'   AVISO: sin la clave de la firma ({self.aqui}/firma-imagenes.pub) no se comprueba quién publicó '
+                 'estas huellas\n')
+        for argumentos in ((str(self.fichero),), (), ('--para-arrancar',)):
+            with self.subTest(argumentos):
+                r = self.lanza(*argumentos)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(r.stdout.count(aviso), 1)
+                self.assertEqual(r.stdout.count('AVISO'), 1)
+                self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
+        # --ya-esta e --imagen no dicen nada, con la clave o sin ella
+        for con_clave in (False, True):
+            if con_clave:
+                self.instala_la_clave(self.privada)
+            for argumentos, dice in ((('--ya-esta', 'web'), ''), (('--imagen', 'proxy'), f'{self.PROXY}\n')):
+                with self.subTest(argumentos, con_clave=con_clave):
+                    r = self.lanza(*argumentos)
+                    self.assertEqual((r.returncode, r.stdout), (0, dice), r.stderr)
+
+    def test_sin_ssh_keygen(self):
+        """Con la clave hace falta ssh-keygen (openssh-client): sin él, lo dice y sale con 1. Sin la clave, como
+        siempre."""
+        firma(self.fichero, self.privada)
+        self.en_la_instalacion()
+        sin = path_sin(self.carpeta / 'sin-ssh-keygen', 'ssh-keygen')
+        camino = f'{self.carpeta / "bin"}:{sin}'
+        self.instala_la_clave(self.privada)
+        for argumentos in ((str(self.fichero),), (), ('--para-arrancar',)):
+            with self.subTest(argumentos):
+                r = self.lanza(*argumentos, PATH=camino)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('hace falta ssh-keygen: apt-get install openssh-client', r.stdout)
+                self.assertNotIn('BIEN', r.stdout)
+        self.clave.unlink()
+        self.assertEqual(self.lanza(str(self.fichero), PATH=camino).returncode, 0)
+        self.assertEqual(self.lanza('--para-arrancar', PATH=camino).returncode, 0)
+
+    def test_para_arrancar_las_del_env_firmadas(self):
+        """--para-arrancar (actualizar.sh, paso 4) y sin nada: el id de cada imagen del .env (como lo ve docker
+        compose) tiene que ser el del imagenes.sha256 firmado de la carpeta de la instalación. Si no, no compara
+        ninguna imagen ni deja arrancar. El nombre puede ser otro: lo que arranca se compara después por su id."""
+        self.instala_la_clave(self.privada)
+        aqui = self.en_la_instalacion()
+        for argumentos in ((), ('--para-arrancar',)):
+            with self.subTest(argumentos):
+                r = self.lanza(*argumentos)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn('== Firma de las huellas del .env (imagenes.sha256 de aquí)\n   BIEN: la firma es buena',
+                              r.stdout)
+                self.assertIn('   BIEN: el id de cada imagen del .env (INVENTARIO_*_ID) es el de imagenes.sha256\n',
+                              r.stdout)
+                self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
+        # el id en mayúsculas es el mismo. Y el nombre puede ser otro: con internet, la huella del registro en vez de
+        # la etiqueta; la de un registro interno (docs/bastionado.md, «registro»); latest; o, para la base, nada (la
+        # de compose.yaml). Lo que arranca, con el id del .env, es la imagen firmada
+        imagen_app = {'id': self.ID_APP, 'configs': [self.ID_APP[7:]], 'digests': [], 'version': 'v1'}
+        imagen_proxy = {'id': self.ID_PROXY, 'configs': [self.ID_PROXY[7:]], 'digests': [], 'version': 'v1'}
+        self.imagenes(otras={'registro.example.org:5000/inventario:v1': imagen_app,
+                             'registro.example.org:5000/inventario/proxy:v1': imagen_proxy,
+                             'ghcr.io/ejemplo/inventario:latest': imagen_app})
+        for caso, kwargs, lineas in (
+                ('huella del registro', {'app': f'ghcr.io/ejemplo/inventario@{self.HUELLA_APP}'}, ()),
+                ('registro interno', {'app': 'registro.example.org:5000/inventario:v1',
+                                      'proxy': 'registro.example.org:5000/inventario/proxy:v1'}, ()),
+                ('latest', {'app': 'ghcr.io/ejemplo/inventario:latest', 'id_bd': self.ID_BD.upper()}, ()),
+                ('la base sin nombre', {}, ('INVENTARIO_BD_IMAGEN=',))):
+            with self.subTest(caso):
+                self.escribe_env(*lineas, **kwargs)
+                for argumentos in (('--para-arrancar',), ()):
+                    r = self.lanza(*argumentos)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertIn('BIEN: el id de cada imagen del .env (INVENTARIO_*_ID) es el de', r.stdout)
+                    self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
+        # con otro nombre y el id firmado, si lo que arranca es otra imagen, no arranca (su id no es el del .env)
+        self.imagenes(otras={'ghcr.io/ejemplo/inventario:v2': {'id': huella('7'), 'configs': ['7' * 64],
+                                                                'digests': [], 'version': 'v2'}})
+        self.escribe_env(app='ghcr.io/ejemplo/inventario:v2')
+        r = self.lanza('--para-arrancar')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('BIEN: el id de cada imagen del .env (INVENTARIO_*_ID) es el de', r.stdout)
+        self.assertIn('MAL: su id no es el que se espera: no es la imagen que publicó el pipeline', r.stdout)
+        # un id que no es el suyo
+        for caso, linea, kwargs in (
+                ('otro id', f'INVENTARIO_PROXY_IMAGEN_ID: en el .env, {huella("9")}; en imagenes.sha256, '
+                            f'{self.ID_PROXY}', {'id_proxy': huella('9')}),
+                ('sin id', f'INVENTARIO_BD_IMAGEN_ID: en el .env, (nada); en imagenes.sha256, {self.ID_BD}',
+                 {'id_bd': ''}),
+                ('el del proxy en la aplicación', f'INVENTARIO_IMAGEN_ID: en el .env, {self.ID_PROXY}; en '
+                                                  f'imagenes.sha256, {self.ID_APP}', {'id_app': self.ID_PROXY})):
+            with self.subTest(caso):
+                self.escribe_env(**kwargs)
+                for argumentos in (('--para-arrancar',), ()):
+                    r = self.lanza(*argumentos)
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn(f'   MAL: {linea}', r.stdout)
+                    self.assertIn('ERROR: el .env no dice las imágenes del imagenes.sha256 firmado: no se compara '
+                                  'ninguna imagen', r.stdout)
+                    self.assertNotIn('BIEN: es la imagen', r.stdout)
+                    self.assertNotIn('compose config --format json', self.llamadas())
+        # la del entorno cuenta, como para docker compose
+        self.escribe_env()
+        self.assertEqual(self.lanza('--para-arrancar', INVENTARIO_PROXY_IMAGEN_ID=huella('9')).returncode, 1)
+        self.assertEqual(self.lanza('--para-arrancar').returncode, 0)
+        # el de la carpeta cambiado, sin su firma, firmado con otra clave o sin él: tampoco
+        for caso, cambia, dice in (
+                ('cambiado', lambda: aqui.write_text(aqui.read_text() + '# una línea más\n'), 'la firma no es buena'),
+                ('otra clave', lambda: firma(aqui, self.otra), 'la firma no es buena'),
+                ('sin firma', lambda: Path(f'{aqui}.sig').unlink(), 'MAL: falta su firma'),
+                ('sin él', aqui.unlink, f'MAL: falta {aqui}: cópialo, con su firma (.sig), del artefacto')):
+            with self.subTest(caso):
+                self.en_la_instalacion()
+                cambia()
+                r = self.lanza('--para-arrancar')
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(dice, r.stdout)
+                self.assertNotIn('BIEN', r.stdout)
+                # --ya-esta no la mira (no dice nada): la que no deja arrancar es --para-arrancar
+                self.assertEqual(self.lanza('--ya-esta', 'web').returncode, 0)
+
+    def test_firma_obligatoria(self):
+        """INVENTARIO_FIRMA_OBLIGATORIA: con sí (como se escriba), sin la clave no se arranca; sin --para-arrancar,
+        solo avisa; con no o nada, como siempre; con otra cosa, no se adivina: falla."""
+        for valor, arrancar, sin_mas in (('si', 1, 0), ('sí', 1, 0), ('SÍ', 1, 0), ('yes', 1, 0), ('1', 1, 0),
+                                         ('no', 0, 0), ('', 0, 0), ('quizá', 1, 1)):
+            with self.subTest(valor):
+                self.escribe_env(f'INVENTARIO_FIRMA_OBLIGATORIA={valor}')
+                r = self.lanza('--para-arrancar')
+                self.assertEqual(r.returncode, arrancar, r.stdout + r.stderr)
+                if valor == 'quizá':
+                    self.assertIn('ERROR: INVENTARIO_FIRMA_OBLIGATORIA=«quizá» en el .env: tiene que ser si o no',
+                                  r.stdout)
+                elif arrancar:
+                    self.assertIn('ERROR: con INVENTARIO_FIRMA_OBLIGATORIA=si, sin la clave de la firma no se arranca',
+                                  r.stdout)
+                    self.assertNotIn('BIEN', r.stdout)
+                self.assertEqual(self.lanza().returncode, sin_mas)
+        # la del entorno antes que la del .env, como en docker compose
+        self.escribe_env('INVENTARIO_FIRMA_OBLIGATORIA=no')
+        self.assertEqual(self.lanza('--para-arrancar', INVENTARIO_FIRMA_OBLIGATORIA='si').returncode, 1)
+        # con la clave y la firma buena, da igual
+        self.instala_la_clave(self.privada)
+        self.en_la_instalacion()
+        self.escribe_env('INVENTARIO_FIRMA_OBLIGATORIA=si')
+        self.assertEqual(self.lanza('--para-arrancar').returncode, 0)
+
+    def test_la_clave_de_antes_y_la_nueva(self):
+        """Al cambiar la clave, firma-imagenes.pub puede llevar las dos (así se puede volver atrás a una versión firmada
+        con la de antes), con comentarios, líneas vacías y saltos de línea de Windows. Lo que no es una clave, no."""
+        antes = Path(f'{self.otra}.pub').read_text().replace('\n', '\r\n')
+        self.clave.write_text(f'# la de antes\r\n{antes}\n{Path(f"{self.privada}.pub").read_text()}')
+        for clave in (self.privada, self.otra):
+            with self.subTest(clave.name):
+                firma(self.fichero, clave)
+                r = self.lanza(str(self.fichero))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(f'(la clave ED25519 {huella_de_la_clave(f"{clave}.pub")} de firma-imagenes.pub)',
+                              r.stdout)
+        [tercera] = claves_de_prueba(self.carpeta / 'claves', 'tercera')
+        firma(self.fichero, tercera)
+        self.assertEqual(self.lanza(str(self.fichero)).returncode, 1)
+        self.clave.write_text('no es una clave\n')
+        r = self.lanza(str(self.fichero))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn('firma-imagenes.pub no es una clave pública de ssh-keygen', r.stdout)
+        # ni la clave ni las huellas firmadas van con los ficheros de cada versión: se ponen aparte, una vez. Los del
+        # repositorio (los que lleva git archive), no los que haya dejado alguien en su copia
+        from nucleo.tests_generico import ficheros
+        servidor = SERVIDOR.relative_to(RAIZ)
+        self.assertEqual([str(f) for f in ficheros() if f.parent == servidor
+                          and f.name.startswith(('firma-imagenes', 'imagenes.'))], [])
+
+
 def bloque_run(yml, paso):
     """El run: | de un paso de pipeline.yml, sin su sangría."""
     resto = yml.split(f'- name: {paso}\n', 1)[1].split('        run: |\n', 1)[1]
@@ -2233,6 +3075,132 @@ class Pipeline(SimpleTestCase):
                                    capture_output=True, text=True, env=entorno, cwd=carpeta)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
+
+
+@unittest.skipUnless(PIPELINE.is_file() and shutil.which('bash') and shutil.which('ssh-keygen'),
+                     'sin .github/, bash o ssh-keygen')
+class FirmaEnElPipeline(SimpleTestCase):
+    """El paso de publicar que firma imagenes.sha256 con el secreto FIRMA_IMAGENES (una clave privada de ssh-keygen):
+    lanzado como en GitHub, con claves de usar y tirar, y su firma comprobada con comprueba_imagen.sh."""
+    PASO = 'Firma de imagenes.sha256'
+    setUp, trabajos, pasos, lanza_paso = Pipeline.setUp, Pipeline.trabajos, Pipeline.pasos, Pipeline.lanza_paso
+    APP, PROXY, BD = CompruebaImagen.APP, CompruebaImagen.PROXY, CompruebaImagen.BD
+
+    def test_el_paso(self):
+        """Justo después de escribir imagenes.sha256 y antes del artefacto y de latest; si falla, no sigue. El secreto,
+        solo aquí y por el entorno; la clave, fuera de la carpeta del artefacto y borrada también si algo falla."""
+        pasos = [p.split('\n', 1)[0] for p in self.pasos(self.publicar)]
+        huellas = f'name: {Pipeline.PASO}'
+        orden = [huellas, f'name: {self.PASO}', 'name: Huella y SBOM de las imágenes (artefacto)',
+                 'name: latest, a las imágenes comprobadas']
+        self.assertEqual([p for p in pasos if p in orden], orden)
+        self.assertEqual(pasos.index(f'name: {self.PASO}'), pasos.index(huellas) + 1)
+        [paso] = [p for p in self.pasos(self.publicar) if p.startswith(f'name: {self.PASO}\n')]
+        # si falla, ni artefacto ni latest: ni él sigue sin más ni los de después corren igual
+        self.assertNotIn('continue-on-error', paso)
+        self.assertNotIn('\n        if:', paso)
+        for despues in self.pasos(self.publicar)[self.pasos(self.publicar).index(paso) + 1:]:
+            self.assertNotIn('always()', despues)
+            self.assertNotIn('failure()', despues)
+        self.assertEqual(self.yml.count('secrets.FIRMA_IMAGENES'), 1)
+        self.assertIn('          FIRMA_IMAGENES: ${{ secrets.FIRMA_IMAGENES }}\n', paso)
+        self.assertIn('          CARPETA: ${{ runner.temp }}/imagenes\n', paso)
+        run = bloque_run(self.yml, self.PASO)
+        self.assertNotIn('set -x', run)
+        # el valor del secreto solo se mira si está y se escribe en el fichero de la clave: nunca en la salida
+        self.assertEqual([linea.strip() for linea in run.splitlines() if '$FIRMA_IMAGENES' in linea],
+                         ['if [ -z "$FIRMA_IMAGENES" ]; then',
+                          '''(umask 077 && printf '%s\\n' "$FIRMA_IMAGENES" | tr -d '\\r' > "$privada/clave")'''])
+        self.assertIn('privada=$(mktemp -d "$RUNNER_TEMP/firma.XXXXXX")\ntrap \'rm -rf "$privada"\' EXIT\n', run)
+        # el nombre y el uso, los que comprueba el servidor
+        servidor = (SERVIDOR / 'comprueba_imagen.sh').read_text(encoding='utf-8')
+        self.assertIn('\nFIRMANTE=inventario\nUSO_FIRMA="inventario-imagenes"\n', servidor)
+        self.assertIn('ssh-keygen -q -Y sign -f "$privada/clave" -n inventario-imagenes "$fichero" < /dev/null', run)
+        self.assertIn('ssh-keygen -Y verify -f "$privada/permitidas" -I inventario -n inventario-imagenes', run)
+        # la firma va en el artefacto: la carpeta que sube
+        [artefacto] = [p for p in self.pasos(self.publicar) if 'upload-artifact@' in p]
+        self.assertIn('path: ${{ runner.temp }}/imagenes\n', artefacto)
+
+    def lanza_firma(self, carpeta, secreto):
+        """El paso, con imagenes.sha256 ya escrito (el de esta versión) y el secreto que se diga (vacío: sin él)."""
+        imagenes, runner = carpeta / 'imagenes', carpeta / 'runner'
+        for sobra in (imagenes, runner):
+            shutil.rmtree(sobra, ignore_errors=True)
+            sobra.mkdir()
+        (imagenes / 'imagenes.sha256').write_text('\n'.join([
+            '# Imágenes del inventario publicadas por el pipeline: versión v1', f'INVENTARIO_IMAGEN={self.APP}',
+            f'INVENTARIO_IMAGEN_ID={CompruebaImagen.ID_APP}', f'INVENTARIO_PROXY_IMAGEN={self.PROXY}',
+            f'INVENTARIO_PROXY_IMAGEN_ID={CompruebaImagen.ID_PROXY}', f'INVENTARIO_BD_IMAGEN={self.BD}',
+            f'INVENTARIO_BD_IMAGEN_ID={CompruebaImagen.ID_BD}']) + '\n')
+        datos = {'imagenes': {
+            self.APP: {'id': CompruebaImagen.ID_APP, 'digests': []},
+            self.PROXY: {'id': CompruebaImagen.ID_PROXY, 'digests': []},
+            self.BD: {'id': CompruebaImagen.ID_BD, 'digests': []}}}
+        r, entorno = self.lanza_paso(self.PASO, carpeta, datos, FIRMA_IMAGENES=secreto, CARPETA=str(imagenes),
+                                     RUNNER_TEMP=str(runner))
+        return r, entorno, imagenes, sorted(os.listdir(imagenes)), os.listdir(runner)
+
+    def test_con_el_secreto_firma_y_borra_la_clave(self):
+        """La firma, en el artefacto (imagenes.sha256.sig), y la huella de la clave en el resumen; la clave privada,
+        borrada y nunca en la salida. Tal cual, sin el salto de línea del final o con los de Windows (pegada en
+        GitHub). Y comprueba_imagen.sh, con la pública como firma-imagenes.pub, dice que es buena."""
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        [privada] = claves_de_prueba(carpeta / 'claves', 'pipeline')
+        texto = privada.read_text()
+        servidor = carpeta / 'servidor'
+        servidor.mkdir()
+        shutil.copy(SERVIDOR / 'comprueba_imagen.sh', servidor)
+        shutil.copy(f'{privada}.pub', servidor / 'firma-imagenes.pub')
+        for como, secreto in (('tal cual', texto), ('sin el último salto', texto.rstrip('\n')),
+                              ('con saltos de Windows', texto.replace('\n', '\r\n'))):
+            with self.subTest(como):
+                r, entorno, imagenes, hay, queda = self.lanza_firma(carpeta, secreto)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(hay, ['imagenes.sha256', 'imagenes.sha256.sig'])
+                self.assertEqual(queda, [])
+                resumen = (carpeta / 'resumen').read_text()
+                self.assertIn(f'con la clave\n`{huella_de_la_clave(f"{privada}.pub")}`: la de `firma-imagenes.pub` en '
+                              'el servidor', resumen)
+                self.assertNotIn('sin firmar', resumen + r.stdout)
+                for linea in texto.splitlines()[1:-1]:
+                    self.assertNotIn(linea, r.stdout + r.stderr + resumen)
+                r = subprocess.run(['bash', str(servidor / 'comprueba_imagen.sh'), str(imagenes / 'imagenes.sha256')],
+                                   capture_output=True, text=True, env=entorno, cwd=carpeta)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn('BIEN: la firma es buena', r.stdout)
+                self.assertEqual(r.stdout.count('BIEN: es la imagen de esa huella'), 3)
+
+    def test_sin_el_secreto_publica_sin_firmar_y_lo_dice(self):
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        r, _, _, hay, queda = self.lanza_firma(carpeta, '')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((hay, queda), (['imagenes.sha256'], []))
+        self.assertIn('::warning::imagenes.sha256 sin firmar: falta el secreto FIRMA_IMAGENES (docs/guia/huella-de-las-'
+                      'imagenes.md, «La firma de las huellas»)', r.stdout)
+        self.assertIn('**`imagenes.sha256` sin firmar: falta el secreto FIRMA_IMAGENES',
+                      (carpeta / 'resumen').read_text())
+        # ese apartado de la guía es el que dice cómo ponerlo
+        guia = (RAIZ / 'docs' / 'guia' / 'huella-de-las-imagenes.md').read_text(encoding='utf-8')
+        self.assertIn('\n## La firma de las huellas\n', guia)
+        self.assertIn('FIRMA_IMAGENES', guia.split('\n## La firma de las huellas\n', 1)[1].split('\n## ', 1)[0])
+
+    def test_con_un_secreto_que_no_vale_falla(self):
+        """Lo que no es una clave privada sin contraseña (el pipeline no la puede escribir): falla, sin firma y sin
+        dejar la clave."""
+        carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        [privada] = claves_de_prueba(carpeta / 'claves', 'pipeline')
+        [con_contrasena] = claves_de_prueba(carpeta / 'claves', 'con-contrasena', contrasena='solo-para-pruebas')
+        for como, secreto in (('no es una clave', 'no es una clave'),
+                              ('la pública', Path(f'{privada}.pub').read_text()),
+                              ('con contraseña', con_contrasena.read_text())):
+            with self.subTest(como):
+                r, _, _, hay, queda = self.lanza_firma(carpeta, secreto)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('::error::FIRMA_IMAGENES no es una clave privada de ssh-keygen sin contraseña', r.stdout)
+                self.assertEqual((hay, queda), (['imagenes.sha256'], []))
 
 
 FICHA = re.compile(r"\s*(==|!=|&&|\|\||\(|\)|'[^']*'|[\w.-]+)")

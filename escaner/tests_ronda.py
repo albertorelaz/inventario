@@ -24,7 +24,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from aplicaciones.models import Software
+from aplicaciones.models import Software, SoftwareInstalado
 from conexiones import limpiezas as limpiezas_conexiones
 from conexiones.models import MacVista, PuertoRed
 from descubrimiento.models import PerfilAcceso
@@ -77,7 +77,7 @@ class ConEquipos(TestCase):
         cls.core = Maquina.objects.create(nombre='sw-core', categoria=categoria['Switch'])
         cls.planta = Maquina.objects.create(nombre='sw-planta1', categoria=categoria['Switch'])
         cls.srv = Maquina.objects.create(nombre='srv-ficheros', categoria=servidor)
-        Software.objects.create(nombre='Programa de ejemplo')     # LecturaSNMP.software cuenta los que casan
+        Software.objects.create(nombre='Programa de ejemplo')     # escrito a mano: lo leído casa con él
         with override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE):
             cls.perfil = PerfilAcceso(nombre='Switches de planta', tipo='snmp_v2c')
             cls.perfil.pon('comunidad', 'comunidad-de-prueba-1')
@@ -218,7 +218,7 @@ class LaRonda(ConEquipos):
 
     def test_si_falla_al_guardar_los_demas_siguen(self):
         with mock.patch.object(ronda, 'aplica_lectura', side_effect=[RuntimeError('roto'), mock.DEFAULT]) as aplica:
-            aplica.return_value = mock.Mock(de_red=False, casan=0, software=None)
+            aplica.return_value = mock.Mock(de_red=False, programas=0, software=None)
             _, equipos = self.ronda({'sw-core': una_lectura(), 'srv-ficheros': una_lectura()},
                                     maquinas=[self.core, self.srv])
         self.assertIn('no se ha podido guardar lo leído (RuntimeError: roto)', equipos['sw-core'].error)
@@ -279,6 +279,69 @@ class LaRonda(ConEquipos):
         self.srv.delete()
         PerfilAcceso.objects.filter(pk=self.perfil.pk).delete()
         self.assertEqual(list(LecturaSNMP.objects.values_list('maquina__nombre', 'perfil')), [('sw-core', None)])
+
+
+class ElSoftware(ConEquipos):
+    """El software de los servidores en la ronda (snmp/software.py): cuándo se leyó entera su tabla, lo que se quita
+    del catálogo al acabar y lo que se haría, simulando."""
+
+    def una_ronda(self, respuestas, maquinas=None, ahora=None, **opciones):
+        la_ronda = ronda.Ronda(lector=Lector(respuestas), **opciones)
+        equipos = la_ronda.ejecuta(ahora or self.ahora, maquinas=maquinas)
+        return la_ronda, {e.maquina.nombre: e for e in equipos}
+
+    def test_software_leido_solo_con_la_tabla_entera(self):
+        antes = self.ahora - timedelta(hours=1)
+        self.ronda({'srv-ficheros': una_lectura(software=('Programa de ejemplo', 'tomcat9_9.0.70-2_all'))},
+                   maquinas=[self.srv], ahora=antes)
+        lec = LecturaSNMP.objects.get(maquina=self.srv)
+        self.assertEqual((lec.software, lec.software_leido), (2, antes))
+        # una lectura buena sin nada que se entienda en su tabla: no la ha leído entera
+        self.ronda({'srv-ficheros': una_lectura(software=('---',))}, maquinas=[self.srv])
+        lec.refresh_from_db()
+        self.assertEqual((lec.ultima_buena, lec.software, lec.software_leido), (self.ahora, 0, antes))
+        # ni un error
+        self.ronda({'srv-ficheros': ErrorSNMP(NO_RESPONDE)}, maquinas=[self.srv], ahora=self.ahora + timedelta(hours=1))
+        lec.refresh_from_db()
+        self.assertEqual(lec.software_leido, antes)
+        # a un switch no se le apunta software: nunca
+        self.ronda({'sw-core': una_lectura()}, maquinas=[self.core])
+        self.assertIsNone(LecturaSNMP.objects.get(maquina=self.core).software_leido)
+
+    def test_quita_del_catalogo_lo_que_ya_no_esta_en_ninguna_maquina(self):
+        suelto = Software.objects.create(nombre='paquete-suelto', version='1.0', automatico=True)
+        a_mano = Software.objects.create(nombre='Programa sin instalar', version='1.0')
+        # también con un equipo suelto
+        la_ronda, _ = self.una_ronda({'srv-ficheros': una_lectura(software=('tomcat9_9.0.70-2_all',))},
+                                     maquinas=[self.srv], ahora=self.ahora - timedelta(days=8))
+        self.assertEqual((la_ronda.catalogo.altas, la_ronda.catalogo.quitados), (1, 1))
+        self.assertEqual(la_ronda.catalogo.texto(), 'Catálogo de software: 1 dados de alta y 1 quitados que ya no '
+                                                    'estaban en ninguna máquina.')
+        self.assertFalse(Software.objects.filter(pk=suelto.pk).exists())
+        self.assertTrue(Software.objects.filter(pk=a_mano.pk).exists())
+        # lo que se quita de su última máquina sale del catálogo en la misma ronda (la entera)
+        with mock.patch.object(ronda, 'que_leer', lambda: Maquina.objects.filter(pk=self.srv.pk)):
+            la_ronda, _ = self.una_ronda({'srv-ficheros': una_lectura()})
+        self.assertEqual(la_ronda.catalogo.quitados, 1)
+        self.assertFalse(Software.objects.filter(nombre='tomcat9').exists())
+
+    def test_simular(self):
+        Software.objects.create(nombre='paquete-suelto', version='1.0', automatico=True)
+        antes = (Software.objects.count(), Software.pgh_event_model.objects.count())
+        la_ronda, equipos = self.una_ronda(
+            {'srv-ficheros': una_lectura(software=('Programa de ejemplo', 'tomcat9_9.0.70-2_all'))},
+            maquinas=[self.srv], simular=True)
+        self.assertIn('Software: se apuntarían 2 y se pondrían al día 0; se darían de alta en el catálogo 1: '
+                      '«tomcat9 9.0.70-2».', equipos['srv-ficheros'].texto())
+        self.assertEqual(la_ronda.catalogo.texto(), 'Catálogo de software: se darían de alta 1 programas distintos y '
+                                                    'se quitarían 1 que ya no estarían en ninguna máquina.')
+        self.assertEqual((Software.objects.count(), Software.pgh_event_model.objects.count()), antes)
+        self.assertFalse(SoftwareInstalado.objects.exists() or LecturaSNMP.objects.exists())
+        # si falla, lo dice y sigue
+        from .snmp import software
+        with mock.patch.object(software, 'planifica', side_effect=RuntimeError('sin base')):
+            _, equipos = self.una_ronda({'srv-ficheros': una_lectura()}, maquinas=[self.srv], simular=True)
+        self.assertIn('No se ha podido simular el software (RuntimeError: sin base).', equipos['srv-ficheros'].texto())
 
 
 class QueLeer(TestCase):
@@ -429,6 +492,23 @@ class LaOrden(ConEquipos):
                       'de ningún segmento.', texto)
         self.assertEqual((SistemaOperativo.objects.count(), Maquina.objects.get(pk=self.core.pk).sistema_operativo),
                          (1, rama))
+
+    def test_la_linea_del_catalogo_de_software(self):
+        Software.objects.create(nombre='paquete-suelto', version='1.0', automatico=True)
+        respuestas = {'sw-core': una_lectura(), 'srv-ficheros': una_lectura(software=('tomcat9_9.0.70-2_all',))}
+        texto, _ = self.orden(respuestas)
+        self.assertIn('Catálogo de software: 1 dados de alta y 1 quitados que ya no estaban en ninguna máquina.',
+                      texto)
+        # simulando, lo que se haría
+        otro = Software.objects.create(nombre='otro-suelto', version='1.0', automatico=True)
+        texto, _ = self.orden(respuestas, '--simular')
+        self.assertIn('Catálogo de software: se quitarían 1 que ya no estarían en ninguna máquina.', texto)
+        self.assertTrue(Software.objects.filter(pk=otro.pk).exists())
+        # y sin máquinas que leer
+        with mock.patch.object(ronda, 'que_leer', lambda: Maquina.objects.none()):
+            texto, _ = self.orden({})
+        self.assertIn('Catálogo de software: 1 quitados que ya no estaban en ninguna máquina.', texto)
+        self.assertFalse(Software.objects.filter(pk=otro.pk).exists())
 
     def test_sin_equipos_que_leer_borra_lo_viejo(self):
         LecturaSNMP.objects.create(maquina=self.planta, ultima=self.ahora, error='Viejo')
@@ -702,7 +782,7 @@ class LaPagina(PruebaWeb):
         r = self.abre(reverse('escaner:lecturas_snmp_exportar') + '?formato=csv&error=1')
         texto = r.content.decode('utf-8-sig').splitlines()
         self.assertEqual(texto[0], 'Equipo;Perfil de acceso;Última lectura;Última buena;Estado;Error;Qué corregir;'
-                                   'Segundos;Puertos;MACs;Vecinos;ARP;Software;Cómo;Direcciones;'
+                                   'Segundos;Puertos;MACs;Vecinos;ARP;Software;Software leído;Cómo;Direcciones;'
                                    'Puerta de enlace sin cambiar')
         self.assertEqual(len(texto), 2)
         self.assertTrue(texto[1].startswith(f'{self.d.pc};;'))

@@ -113,18 +113,21 @@ cd /trabajo/inventario
 # y las de la copia de antes de sobrescribir (importacion/copia.py) necesitan los dos. El pg_dump, el de la versión
 # del PostgreSQL de las pruebas (no copia una base de una versión más nueva que la suya): el de trixie es el 17, así
 # que viene de apt.postgresql.org, con su clave (docker/pgdg). jq, para las pruebas que lanzan los
-# pasos de publicar de pipeline.yml (nucleo/tests_servidor.py)
+# pasos de publicar de pipeline.yml (nucleo/tests_servidor.py), y openssh-client (ssh-keygen) para las de la firma de
+# imagenes.sha256 (ubuntu-latest también lo trae)
 . /etc/os-release
 printf 'Types: deb\nURIs: %s\nSuites: %s-pgdg\nComponents: main\nSigned-By: %s\n' \
   https://apt.postgresql.org/pub/repos/apt "$VERSION_CODENAME" /repo/docker/pgdg/apt.postgresql.org.asc \
   > /etc/apt/sources.list.d/pgdg.sources
 apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnupg jq \
-  "postgresql-client-$VERSION_PG" >/dev/null
+  openssh-client "postgresql-client-$VERSION_PG" >/dev/null
 # python-ldap (llega con django-auth-ldap) se compila: la imagen de Python no trae compilador. slapd y ldap-utils, para
 # las pruebas de LDAP, que arrancan su propio slapd (el del paquete no arranca: el /usr/sbin/policy-rc.d de la imagen
 # sale con 101)
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gcc libc6-dev libldap-dev libsasl2-dev \
   slapd ldap-utils >/dev/null
+# nagios4-core, para las pruebas que comprueban con nagios4 -v la configuración que exporta (sin él se saltan)
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nagios4-core >/dev/null
 echo "-- Dependencias"
 pip install --require-hashes -r requirements-dev.txt
 echo "-- Seguridad de Django en producción (check --deploy)"

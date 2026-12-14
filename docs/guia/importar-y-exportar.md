@@ -362,11 +362,13 @@ que ya está («La instalación ya tiene datos: ¿fusionar o sobrescribir?»):
   de guardar se hace una **copia cifrada** de toda la base, como las copias diarias (se abre con la clave de las
   copias y su contraseña y se restaura igual: [Copias de seguridad](copias.md)); si en el servidor no se puede hacer,
   la revisión lo avisa, el botón no deja seguir y no se borra nada. Se quedan las cuentas de la aplicación, los Ajustes
-  (si el Excel trae la hoja «VRF», se marca «Usa VRF»), el historial (lo borrado queda en él como baja, con el motivo
-  «Sobrescribir (fichero)»), las notas (en el [registro de cambios](historial.md), junto a la baja de su objeto), las
-  importaciones, las categorías de máquina y los tipos de ubicación y de periférico (el Excel los pone al día) y lo
-  que no va en el Excel y no depende del inventario (los avisos del escáner). El resultado dice lo borrado y dónde
-  está la copia.
+  (si el Excel trae la hoja «VRF», se marca «Usa VRF»; el servidor de Nagios guardado se vacía, porque era una máquina
+  del inventario), el historial (lo borrado queda en él como baja, con el motivo «Sobrescribir (fichero)»), las notas
+  (en el [registro de cambios](historial.md), junto a la baja de su objeto), las importaciones, las categorías de
+  máquina y los tipos de ubicación y de periférico (el Excel los pone al día) y lo que no va en el Excel y no depende
+  del inventario (los avisos del escáner). Lo quitado en [Elegir qué va a Nagios](nagios.md#elegir-qué-va-a-nagios)
+  (máquinas, puertos, URL y certificados) se vacía con el inventario; las comprobaciones quitadas, no. El resultado
+  dice lo borrado y dónde está la copia.
 - También puedes quedarte en **Solo altas**: solo se añade lo nuevo y lo que ya está no se toca, aunque el Excel diga
   otra cosa.
 
@@ -724,6 +726,10 @@ ejemplo. Si en esa lista has elegido otras columnas, **Restablecer** en Columnas
 ![El menú Exportar de la lista de switches: con los filtros, todas las columnas, o lo que ves](img/exportar.png)
 
 - **Las columnas y la hoja son las de su plantilla**: se puede retocar y volver a importar.
+- **Con los filtros, todas las columnas: como mucho 20.000 filas de una vez.** Ese fichero se prepara entero en la
+  memoria del servidor: con más, la lista lo dice y no baja nada. Fíltrala (el software instalado de una máquina, por
+  ejemplo) y vuelve a exportar. El [Excel de inventario](#el-excel-de-inventario-todo-de-una-vez) no tiene este
+  tope, y «Lo que ves» baja hasta 100.000 filas (si hay más, las primeras, y el fichero lo dice).
 - **El CSV va separado por `;` y en UTF-8**, como lo abre Excel en español. El texto que empieza por `=`, `+`, `-` o
   `@` lleva un apóstrofo delante, para que Excel no lo tome por una fórmula; al importarlo se quita.
 - **Los decimales del CSV, con el separador decimal de [Ajustes](ajustes.md#formato)**, y los importes como en la
@@ -739,6 +745,9 @@ ejemplo. Si en esa lista has elegido otras columnas, **Restablecer** en Columnas
   al importar, el Fabricante de la tarjeta.
 - Lo que guarda el escáner (el histórico de respuestas, los avisos, los conflictos y la cobertura) no tiene plantilla:
   se baja desde sus páginas (ver [Descargar lo del escáner](escaner.md#descargar-lo-del-escáner)).
+
+La configuración para **Nagios** (los equipos, las webs, los puertos y los certificados, listos para vigilarlos) no
+sale de una lista: está en Ajustes y solo para quien administra. Ver [Exportar a Nagios](nagios.md).
 
 ### Volver a importar lo exportado
 
@@ -828,6 +837,13 @@ sudo docker compose exec -T web sh -c 'python manage.py exporta_global /tmp/inve
 - **Lo que no vuelve igual**:
   - cuándo se dio de alta y se cambió cada fila (el Origen del alta de las máquinas sí vuelve: `importa_global` lo
     lee de su columna; en la página de importar, lo que se da de alta queda con origen «Importación»);
+  - el origen del software de cada máquina, la última vez que lo vio la lectura SNMP y si un software del catálogo lo
+    dio de alta ella (sí vuelven: `importa_global` lee el «Origen» y la «Última vez visto», al minuto, de la hoja
+    «Software instalado» y el «Alta automática» de la hoja «Software», y lo apuntado por la lectura se sigue quitando
+    cuando deja de verse; en la página de importar, lo que se da de alta queda con origen «Importación», sin última
+    vez y en el catálogo como escrito a mano). Un servidor tiene cientos de programas: 300 servidores con 800 cada uno
+    son unas 240.000 filas en «Software instalado», que caben en una hoja de Excel (1.048.575 filas) pero no en la
+    página de importar (50.000 filas con datos): ese Excel se carga con `importa_global`;
   - lo que vio el escáner en las IPs (cómo la vio y la MAC que respondió: su Última respuesta sí vuelve, al minuto) y
     los puertos abiertos, cuándo se vio por última vez cada máquina (su «Visto por última vez» sale en la exportación,
     pero no se lee), cuándo vio el SNMP cada puerto de red y cada enlace, la
@@ -835,7 +851,7 @@ sudo docker compose exec -T web sh -c 'python manage.py exporta_global /tmp/inve
     mano, por plantilla, por SNMP o por LLDP/CDP) las MACs vistas y los enlaces (llegan como «Plantilla»; las MACs
     vistas por la tabla ARP de un router o un cortafuegos vuelven como «Tabla ARP»: `importa_global` lee su columna
     Origen, en una instalación vacía o al sobrescribir), el origen
-    del software de cada máquina y el de los certificados (vuelven «A mano»: los da de alta quien importa); una IP en
+    de los certificados (vuelven «A mano»: los da de alta quien importa); una IP en
     «Conflicto de IP» entra igual, y el escáner la pasa a Revisar si no ve el conflicto (ver [Conflictos de
     IP](escaner.md#conflictos-de-ip));
   - de un equipo descubierto, los segundos de cuándo se vio y se revisó (van al minuto) y, si su cuenta no está en la

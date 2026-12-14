@@ -38,7 +38,14 @@ La instalación crea dos grupos (y los pone al día en cada actualización, con 
 | Fabricantes y modelos de equipo: añadirlos (los que crean de pasada la hoja de máquinas y «Dar de alta» un equipo descubierto) | — | Sí | Sí |
 | Catálogos: categorías de máquina, fabricantes y modelos (cambiarlos y borrarlos), sistemas operativos, proveedores, clústeres, sedes, ubicaciones, etiquetas y roles | — | — | Sí |
 | Campos personalizados y Ajustes | — | — | Sí |
+| Exportar a Nagios (la configuración con toda la red) | — | — | Sí |
 | Cuentas de usuario | — | — | Sí |
+
+El botón **+** de los formularios, para crear lo que falta sin salir de ellos
+([Máquinas](maquinas.md#crear-lo-que-falta-sin-salir-del-formulario)), solo sale a quien puede añadir eso: con «Uso
+diario», el de lo que ese grupo puede añadir (una persona, una máquina, un modelo...), pero no el de una sede, una
+ubicación o los catálogos. Y aunque alguien llegara a la ventana sin el botón, al guardar se vuelve a comprobar el
+permiso.
 
 «Liberar sus licencias» de una persona que se va (en su ficha) lo puede quien puede cambiar las asignaciones de
 licencias y ver personas: «Uso diario» y los superusuarios.
@@ -99,6 +106,13 @@ Si la organización tiene un Directorio Activo o un OpenLDAP, cada persona puede
 del dominio. Se activa en Ajustes → Dominio. La primera vez entra en «Solo lectura», y el permiso de edición («Uso
 diario») se lo das en la misma página, en Cuentas del dominio. Las cuentas locales siguen entrando, y los superusuarios
 son siempre locales. Cómo se activa y cómo conviven las dos: [Entrar con el dominio](ldap.md).
+
+## Doble factor
+
+Cada persona puede pedir, además de la contraseña, un código del móvil al entrar: en el menú de su nombre, **Doble
+factor**. En Ajustes → Seguridad lo haces obligatorio para los superusuarios o para todos. A quien pierde el móvil y sus
+códigos de recuperación se lo quita un superusuario en Usuarios y permisos → Doble factor. Todo, en [Doble
+factor](doble-factor.md).
 
 ## Quién ve qué en el menú
 

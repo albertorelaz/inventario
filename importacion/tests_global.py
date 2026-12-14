@@ -52,8 +52,10 @@ APPS = ('nucleo', 'ubicaciones', 'maquinas', 'red', 'personas', 'aplicaciones', 
         'perifericos', 'escaner', 'conexiones', 'descubrimiento',
         'prestamos',
         )
-# ni el historial; los perfiles de acceso no se importan (sus claves no salen de la instalación)
-NO_VAN = {'escaner', 'nucleo.Ajustes', 'nucleo.Nota', 'descubrimiento.PerfilAcceso'}
+# ni el historial; los perfiles de acceso no se importan (sus claves no salen de la instalación), ni lo elegido para
+# Nagios (es de la instalación, como los Ajustes)
+NO_VAN = {'escaner', 'nucleo.Ajustes', 'nucleo.Nota', 'descubrimiento.PerfilAcceso', 'nucleo.MaquinaFueraDeNagios',
+          'nucleo.PuertoFueraDeNagios', 'nucleo.UrlFueraDeNagios', 'nucleo.CertificadoFueraDeNagios'}
 
 
 # la de los perfiles de acceso y su comunidad (nunca la del entorno)
@@ -73,14 +75,13 @@ def cuenta():
 
 # lo que a propósito no vuelve igual (la guía, «Lo que no vuelve igual»): cuándo se creó y cambió cada fila, cómo se
 # dio de alta un certificado y lo que ven el escáner y el SNMP (también de dónde llegó cada MAC vista y
-# cada enlace). La última vez que se vio una MAC va en su Fecha, y la última respuesta de una IP en su columna, en la
-# hora de aquí y sin los segundos: se comparan al minuto (AL_MINUTO; conexiones/tests_plantillas.py,
-# test_ida_y_vuelta_la_fecha_al_minuto, y red/tests_importar_ips.py, UltimaRespuesta). Tampoco los espacios a
-# los lados de un texto (se quitan al leer la celda, como en la web) ni lo vacío o repetido en una lista (conexiones,
-# otros nombres): se comparan sin ellos (_valor)
+# cada enlace). La última vez que se vio una MAC va en su Fecha, y la última respuesta de una IP y la última vez que la
+# lectura SNMP vio un programa, en su columna, en la hora de aquí y sin los segundos: se comparan al minuto (AL_MINUTO;
+# conexiones/tests_plantillas.py, test_ida_y_vuelta_la_fecha_al_minuto, red/tests_importar_ips.py, UltimaRespuesta, y
+# test_lo_que_apunto_la_lectura_snmp). Tampoco los espacios a los lados de un texto (se quitan al leer la celda, como
+# en la web) ni lo vacío o repetido en una lista (conexiones, otros nombres): se comparan sin ellos (_valor)
 NO_SE_COMPARA = {'creado', 'modificado', 'red.DireccionIP.visto_por', 'red.DireccionIP.mac_vista',
-                 'red.PuertoAbierto.primera', 'red.PuertoAbierto.ultima', 'aplicaciones.SoftwareInstalado.origen',
-                 'aplicaciones.SoftwareInstalado.ultima_vez', 'certificados.Certificado.origen',
+                 'red.PuertoAbierto.primera', 'red.PuertoAbierto.ultima', 'certificados.Certificado.origen',
                  'conexiones.PuertoRed.visto_por_ultima_vez', 'conexiones.MacVista.primera_vez',
                  'conexiones.MacVista.origen', 'conexiones.Enlace.origen', 'conexiones.Enlace.ultima_vez',
                  'maquinas.Maquina.visto_por_ultima_vez',
@@ -88,6 +89,7 @@ NO_SE_COMPARA = {'creado', 'modificado', 'red.DireccionIP.visto_por', 'red.Direc
 # cuándo se vio y se revisó un equipo descubierto también va en la hora de aquí y sin los segundos (lo mira, además,
 # test_los_equipos_descubiertos_vuelven)
 AL_MINUTO = {'conexiones.MacVista.ultima_vez', 'red.DireccionIP.ultima_respuesta',
+             'aplicaciones.SoftwareInstalado.ultima_vez',
              'descubrimiento.EquipoDescubierto.primera_vez', 'descubrimiento.EquipoDescubierto.ultima_vez',
              'descubrimiento.EquipoDescubierto.revisado'}
 
@@ -277,6 +279,12 @@ class IdaYVuelta(TestCase):
         SoftwareInstalado.objects.create(maquina=vm, software=base_16, desde=date(2024, 3, 1))
         SoftwareInstalado.objects.create(maquina=vm.host, software=base_16, comentarios='Hasta la migración')
         SoftwareInstalado.objects.create(maquina=vm.host, software=base_17, desde=date(2026, 9, 15))
+        # y lo que apuntó la lectura SNMP: un programa que dio de alta ella, en la virtual con la última vez que lo vio
+        # (con segundos: vuelve al minuto, en la hora de aquí)
+        cls.visto = timezone.make_aware(datetime(2026, 11, 30, 10, 15, 42))
+        SoftwareInstalado.objects.create(
+            maquina=vm, software=Software.objects.create(nombre='paquete-de-ejemplo', version='1.2-3', automatico=True),
+            origen='automatico', desde=date(2026, 11, 2), ultima_vez=cls.visto)
         # y las que ya terminaron: otro periodo de la misma licencia en la misma máquina, una de una persona
         # sin login y una que acaba más adelante (sigue vigente)
         AsignacionLicencia.objects.create(licencia=otra, maquina=vm, desde=date(2024, 1, 1), hasta=date(2024, 12, 31),
@@ -707,8 +715,8 @@ class IdaYVuelta(TestCase):
         # el software instalado, con sus dos versiones del mismo software (desde se compara en el volcado)
         self.assertEqual(sorted(SoftwareInstalado.objects.exclude(software__nombre=REUSADO)
                                 .values_list('software__version', 'maquina__nombre')),
-                         [('16', 'host-despues'), ('16', 'vm-antes'), ('17', 'MOVIL-01'), ('17', 'host-despues'),
-                          ('24.1', 'MOVIL-01')])
+                         [('1.2-3', 'vm-antes'), ('16', 'host-despues'), ('16', 'vm-antes'), ('17', 'MOVIL-01'),
+                          ('17', 'host-despues'), ('24.1', 'MOVIL-01')])
         self.assertEqual(Maquina.objects.get(nombre='vm-antes').host.nombre, 'host-despues')
         self.assertTrue(Ajustes.actuales().usa_vrf)                 # trae VRFs: la nueva los usa
         # las ubicaciones, con su ruta y su responsable; el «Rack 1» de otro sitio de su sede, apañado al exportar
@@ -803,6 +811,27 @@ class IdaYVuelta(TestCase):
         ejemplo = DireccionIP.objects.get(direccion__host_es='10.10.30.99')
         self.assertEqual(ejemplo.estado, 'candidata')
         self.assertGreater(timezone.now() - ejemplo.ultima_respuesta, timedelta(days=74))
+
+    def test_lo_que_apunto_la_lectura_snmp(self):
+        """El programa que dio de alta la lectura SNMP vuelve con su «Alta automática», y su instalación, Automático y
+        con la última vez que lo vio, en la hora de aquí y al minuto: la lectura lo sigue reconociendo y lo quita
+        cuando deja de verlo. Lo apuntado a mano vuelve «A mano», sin última vez."""
+        libro = load_workbook(self.fichero, read_only=True)
+        catalogo = list(libro['Software'].iter_rows(values_only=True))
+        instalado = list(libro['Software instalado'].iter_rows(values_only=True))
+        libro.close()
+        alta = {fila[1]: fila[catalogo[0].index('Alta automática')] for fila in catalogo[1:]}
+        self.assertEqual((alta['paquete-de-ejemplo'], alta['Lector de PDF']), ('Sí', 'No'))
+        columnas = [instalado[0].index(c) for c in ('Máquina *', 'Software *', 'Origen', 'Última vez visto')]
+        filas = {tuple(fila[i] for i in columnas[:2]): tuple(fila[i] for i in columnas[2:]) for fila in instalado[1:]}
+        self.assertEqual(filas[('vm-antes', 'paquete-de-ejemplo')], ('Automático', '30/11/2026 10:15'))
+        self.assertEqual(filas[('MOVIL-01', 'Lector de PDF')], ('A mano', None))
+        self.importa()
+        paquete = SoftwareInstalado.objects.get(software__nombre='paquete-de-ejemplo')
+        self.assertEqual((paquete.software.automatico, paquete.origen, paquete.ultima_vez, paquete.desde),
+                         (True, 'automatico', self.visto.replace(second=0), date(2026, 11, 2)))
+        lector = SoftwareInstalado.objects.get(software__nombre='Lector de PDF')
+        self.assertEqual((lector.software.automatico, lector.origen, lector.ultima_vez), (False, 'a_mano', None))
 
     def test_los_perfiles_de_acceso_no_van(self):
         self.assertIn('No van:\n', self.exportado.getvalue())

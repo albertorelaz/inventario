@@ -5,7 +5,7 @@ está en el inventario (Equipo descubierto: la cola que se revisa).
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import connection, models, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
 from django.db.models.query import ModelIterable
@@ -47,6 +47,9 @@ SECRETOS = tuple(NOMBRES_SECRETOS)
 # el puerto y la espera de un perfil nuevo de cada clase: al pasar de SNMP a la API (o al revés), los de la otra se
 # cambian por estos (PerfilAccesoFormulario)
 DE_SERIE = {'snmp': (161, 2), 'api': (443, 10)}
+# pg_advisory_xact_lock: un perfil SNMP recibe su macro de Nagios cada vez (dos a la vez tomarían la misma). Los demás
+# candados de la base, en nucleo/management/commands/limpieza_diaria.py
+CANDADO_MACRO_NAGIOS = 7203105
 
 
 def _enumera(partes):
@@ -113,13 +116,20 @@ class PerfilAcceso(Base):
     reintentos = models.PositiveSmallIntegerField('reintentos', default=1, validators=[MaxValueValidator(10)],
                                                   help_text='Cuántas veces se repite una consulta sin respuesta, '
                                                             'hasta 10.')
+    # la exportación a Nagios (nucleo/nagios) la lee y nunca la escribe: la recibe al guardarse (save)
+    macro_nagios = models.PositiveSmallIntegerField(
+        'macro de Nagios', null=True, blank=True, editable=False, unique=True,
+        help_text='SNMP. La primera de sus tres macros $USERn$ en el resource.cfg de Nagios (Ajustes → Nagios). La '
+                  'recibe al guardarse y no cambia mientras siga siendo SNMP, aunque se borren o cambien otros '
+                  'perfiles. Vacía si no es SNMP o si ya no cabe ninguno más.')
 
     URL = 'perfiles'
     ICONO = 'ti-key'
     CLAVE_NATURAL = ('nombre',)     # la restricción única es sin mayúsculas (por expresión)
     NO_SE_IMPORTA = True            # las claves no van en un Excel (lo lee el motor de importación)
-    # cuándo se escribió cada secreto: la ficha lo dice junto al secreto
-    NO_FICHA = tuple(escrita(s) for s in SECRETOS)
+    # cuándo se escribió cada secreto: la ficha lo dice junto al secreto. La macro de Nagios, en el LEEME.txt de la
+    # exportación, con lo que va en ella
+    NO_FICHA = (*(escrita(s) for s in SECRETOS), 'macro_nagios')
 
     class Meta:
         ordering = ['nombre']
@@ -157,7 +167,29 @@ class PerfilAcceso(Base):
 
     def save(self, *args, **kwargs):
         self.olvida_lo_que_no_usa()
+        if self.tipo not in VERSION_SNMP:
+            self.macro_nagios = None
+        elif self.macro_nagios is None:
+            with transaction.atomic():
+                # dos perfiles a la vez: el segundo espera aquí a que se guarde el primero y ya ve su macro
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT pg_advisory_xact_lock(%s)', [CANDADO_MACRO_NAGIOS])
+                self.macro_nagios = self.macro_libre()
+                super().save(*args, **kwargs)
+            return
         super().save(*args, **kwargs)
+
+    def macro_libre(self):
+        """La primera macro de Nagios de un perfil SNMP que no tiene ningún otro perfil; None si ya no queda ninguna
+        (nucleo/nagios/tablas.py: tres seguidas por perfil, desde la 201). Antes, las que van detrás de la más alta:
+        la que dejó libre un perfil borrado puede seguir en el resource.cfg de Nagios con su clave, y así no la recibe
+        otro perfil mientras quede alguna sin estrenar."""
+        from nucleo.nagios.tablas import MACROS_POR_PERFIL, MAX_PERFILES, PRIMERA_MACRO
+        usadas = set(PerfilAcceso.objects.exclude(pk=self.pk).exclude(macro_nagios=None)
+                     .values_list('macro_nagios', flat=True))
+        alta = max(usadas, default=0)
+        todas = range(PRIMERA_MACRO, PRIMERA_MACRO + MACROS_POR_PERFIL * MAX_PERFILES, MACROS_POR_PERFIL)
+        return next((m for m in sorted(todas, key=lambda m: (m < alta, m)) if m not in usadas), None)
 
     def usa(self, secreto):
         """El perfil, tal como está, usa ese secreto: la comunidad en SNMP v2c; las claves en v3, si tiene esa

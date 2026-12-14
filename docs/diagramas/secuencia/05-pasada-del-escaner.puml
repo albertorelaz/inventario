@@ -1,0 +1,95 @@
+@startuml
+!include ../estilo.iuml
+' Colores de los participantes: naranja lo que va solo, gris lo de fuera.
+skinparam participant {
+  BorderColor<<solo>> #C77700
+  BackgroundColor<<solo>> #FFF4E5
+  BorderColor<<fuera>> #5F6368
+  BackgroundColor<<fuera>> #F1F3F4
+}
+hide stereotype
+title Secuencia: una pasada del escáner · 1 de 2: las IPs (cada 5 minutos)
+autonumber
+
+participant "Contenedor\ndescubrimiento" as Desc <<solo>>
+participant "El escáner\n(manage.py escaner\ny manage.py puertos)" as Esc <<solo>>
+participant "La red\n(equipos y DNS)" as Red <<fuera>>
+database "PostgreSQL" as Base
+database "Tablas de\nhistorial" as Hist
+
+Desc -> Desc : espera a la hora: cada «Minutos entre pasadas\ndel escáner» de Ajustes (5 si no se cambia),\nen punto en el reloj UTC (:00, :05, :10…)
+Desc -> Esc : lanza manage.py escaner en su propio proceso\n(si la de antes no ha acabado, espera)
+Esc -> Base : los segmentos que se escanean (IPv4 sin VRF, Escanear = Sí,\nno los contenedores), las IPs registradas y la MAC\nque se espera en cada una, las excluidas y los rangos DHCP
+Esc -> Base : los «fijos»: las IPs que llevan más de un día\nrespondiendo sin parar (Avistamiento)
+
+loop cada segmento
+  Esc -> Red : ARP a todo el segmento (arp-scan), por la tarjeta\ndel servidor que está en él (si ninguna, la principal)
+  Red --> Esc : la IP y la MAC de los que contestan
+  opt no contesta nadie al ARP
+    Esc -> Red : ping a todas las IPs del segmento\n(fping), salvo las de máquinas excluidas
+  end
+  alt con 3 fijos o más en el segmento, contesta menos de la mitad\n(o falla el barrido)
+    Esc -> Esc : se descarta la pasada en ese segmento:\nno cambia nada de sus IPs; aviso E
+  else pasada buena
+    Esc -> Red : a las registradas que callan (no las de «Rango DHCP»\nni las de máquinas excluidas): ping y 7 puertos TCP\n(22, 80, 135, 443, 445, 3389, 9100; solo cuenta\nuna conexión aceptada)
+    note right of Esc
+      En un segmento ARP, solo si no es la red
+      de una tarjeta del servidor; en uno por
+      ping, solo los puertos.
+    end note
+  end
+end
+
+Esc -> Esc : analiza las IPs de los segmentos buenos
+note right of Esc
+  · Nueva que responde: alta en «Revisar» (aviso B, o A si su MAC
+    es de una máquina) o «Asignada» a la máquina de su MAC (aviso A).
+    En un rango DHCP no se da de alta.
+  · «Asignada» que responde con otra MAC: «Revisar» y aviso D
+    (si la MAC es de otra máquina, solo aviso A).
+  · «Revisar» sin máquina que responde con la MAC de una sola
+    máquina: se enlaza a ella, «Asignada».
+  · «Candidata» o «Reservada» que responde con su MAC: «Asignada»;
+    con otra MAC o sin MAC: «Revisar».
+  · «Asignada» que lleva los días de Ajustes sin responder (45 si no
+    se cambian): «Candidata a liberar». «Reservada» no se toca.
+  · Conflicto que se repite en 7 días: «Conflicto de IP» y aviso D;
+    cuando deja de verse, vuelve a su estado de antes (o a «Revisar»).
+  Las IPs de máquinas excluidas no cambian de estado.
+  Nunca borra ni libera una IP.
+end note
+
+group una transacción
+  Esc -> Base : el estado de cada segmento (método, respuestas, desde cuándo lo ve)
+  Esc -> Base : las altas de IPs, cada una en su punto de guardado,\nfirmadas «Escáner» con su motivo y la pasada
+  Esc -> Base : a la cola de equipos descubiertos: lo dado de alta en «Revisar»,\nlo de «Revisar» sin máquina que responde y las MACs vivas de los rangos DHCP
+  Esc -> Base : los cambios de estado, cada uno en su punto\nde guardado, firmados igual
+  Base -> Hist : el trigger copia cada fila\ncon ese contexto
+  Esc -> Base : la última respuesta, cómo respondió y la MAC vista\n(esto no va al historial: cambia en cada pasada)
+  Esc -> Base : Avistamiento: alarga los periodos abiertos y abre los nuevos
+  Esc -> Base : los conflictos de IP y los avisos nuevos (no repite uno igual sin revisar\no de los últimos 7 días); cierra los E de los segmentos que vuelve a ver
+end
+Esc -> Base : las máquinas: «Visto por última vez» y, solas, de Activa a Apagada\n(las horas de Ajustes sin verse: 24 si no se cambian) y de Apagada a Activa
+note over Desc, Red
+  Además, la escucha pasiva de ARP está siempre en marcha:
+  apunta en Avistamiento lo que oye (también las sondas ARP
+  de un equipo que quiere coger una IP).
+end note
+
+newpage Secuencia: una pasada del escáner · 2 de 2: los puertos (cada 3 horas)
+
+Desc -> Esc : cada hora en punto, lanza manage.py puertos
+Esc -> Base : ¿ha pasado la frecuencia de Ajustes (3 horas si no se cambia)\ndesde el último escaneo de puertos, con una pasada de margen\n(5 minutos; media hora como mucho)? Si no, acaba
+Esc -> Base : las IPs registradas de los segmentos que se escanean\n(salvo las de máquinas excluidas)
+Esc -> Red : una conexión TCP a cada puerto: los de Ajustes o los 197\nmás comunes (solo cuenta la conexión aceptada)
+Esc -> Red : el nombre de cada IP por DNS inverso
+group una transacción, firmada «Escáner»
+  Esc -> Base : el nombre DNS que cambia, con su motivo
+  Esc -> Base : puerto que no estaba, o cerrado que vuelve a abrirse: «Nuevo» y aviso P;\nabierto que ya no responde: «Cerrado», solo si la IP sigue viva
+  Esc -> Base : un puerto de gestión (SSH, RDP, web…) crea su acceso\nen la máquina de la IP, si no lo tenía
+  Esc -> Base : la hora de este escaneo, en Ajustes (no va al historial)
+  Base -> Hist : el trigger copia cada fila
+end
+Esc -> Red : los certificados de los puertos TLS abiertos\n(fuera de la transacción)
+Esc -> Base : los que no son autofirmados, a Certificados\n(Origen Escáner, instalados en la máquina de la IP)
+@enduml

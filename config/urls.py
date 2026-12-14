@@ -1,7 +1,10 @@
 from django.contrib import admin
 from django.contrib.auth import views as auth
-from django.urls import include, path
+from django.shortcuts import redirect
+from django.urls import include, path, reverse
+from django.utils.http import urlencode
 
+from accesos import vistas as doble_factor
 from nucleo.acceso import CambiarContrasena, Entrar, primer_acceso
 from nucleo.busqueda import buscar
 from nucleo.vistas import inicio
@@ -9,6 +12,13 @@ from nucleo.vistas import inicio
 admin.site.site_header = 'Inventario · Administración'
 admin.site.site_title = 'Inventario'
 admin.site.index_title = 'Usuarios y permisos'
+
+
+def entrar_en_el_admin(request):
+    """/admin/login/ va a la página de entrar del inventario, con su bloqueo y su doble factor: la del admin de
+    Django dejaría entrar solo con la contraseña. Después vuelve adonde iba (Entrar solo acepta páginas de aquí)."""
+    return redirect(f"{reverse('login')}?{urlencode({'next': request.GET.get('next') or '/admin/'})}")
+
 
 urlpatterns = [
     path('', inicio, name='inicio'),
@@ -23,6 +33,13 @@ urlpatterns = [
     path('cuentas/contrasena/hecho/', auth.PasswordChangeDoneView.as_view(
         template_name='nucleo/contrasena_hecha.html', extra_context={'titulo': 'Contraseña cambiada'}),
         name='password_change_done'),
+    # el código del doble factor después de la contraseña, y el de cada uno (accesos/vistas.py)
+    path('cuentas/segundo-factor/', doble_factor.segundo_factor, name='segundo_factor'),
+    path('cuentas/doble-factor/', doble_factor.mi_doble_factor, name='doble_factor'),
+    path('cuentas/doble-factor/activar/', doble_factor.activar, name='doble_factor_activar'),
+    path('cuentas/doble-factor/codigos/', doble_factor.otros_codigos, name='doble_factor_codigos'),
+    path('cuentas/doble-factor/quitar/', doble_factor.quitar, name='doble_factor_quitar'),
+    path('admin/login/', entrar_en_el_admin),
     path('admin/', admin.site.urls),
     path('red/', include('red.urls')),
     path('maquinas/', include('maquinas.urls')),

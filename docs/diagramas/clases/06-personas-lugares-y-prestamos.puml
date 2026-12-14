@@ -1,0 +1,100 @@
+@startuml
+!include ../estilo.iuml
+title Clases: personas, lugares y préstamos
+hide circle
+hide empty methods
+skinparam nodesep 60
+' Los periféricos y las líneas móviles van en 09-perifericos-y-lineas-moviles.puml.
+
+class "auth.User" as User <<cuenta>>
+class "nucleo.Proveedor" as Proveedor
+hide User members
+hide Proveedor members
+package "prestamos" {
+  class Prestamo {
+    desde : fecha
+    devolucion_prevista : fecha
+    devuelto_el : fecha
+  }
+}
+class "perifericos.Periferico" as Periferico {
+  estado : en_uso | almacen | averiado | retirado
+}
+class "maquinas.Maquina" as Maquina {
+  estado : activa | apagada | averiada | retirada
+}
+package "personas" {
+  class Contacto <<persona>> {
+    nombre : texto
+    login : texto
+    codigo : texto
+    correo : correo
+    telefono : texto
+    cargo : texto
+    tipo : plantilla | externa | otra
+    fecha_alta : fecha
+    fecha_baja : fecha
+    activo : sí/no
+  }
+  class GrupoContactos <<grupo de personas>> {
+    nombre : texto
+    {field} ruta : texto (se calcula sola)
+  }
+}
+package "ubicaciones" {
+  class Sede {
+    nombre : texto
+    codigo : texto
+    estado : activa | planificada | retirada
+    zona_horaria : texto
+  }
+  class Ubicacion {
+    nombre : texto
+    estado : activa | planificada | retirada
+    en_mapa : sí/no
+    {field} ruta : texto (se calcula sola)
+  }
+  class TipoUbicacion {
+    nombre : texto
+  }
+}
+
+' arriba, la cuenta y el préstamo (con lo prestado debajo)
+User "0..1" -- "0..1" Contacto : cuenta
+User "0..1" <-- "0..*" Prestamo : entregado_por
+Prestamo "0..*" --> "1" Contacto : persona
+Prestamo "0..*" --> "0..1" Periferico : periferico
+Prestamo "0..*" --> "0..1" Maquina : maquina
+' en medio, la persona y sus grupos
+GrupoContactos "0..*" -- "0..*" Contacto : grupos
+GrupoContactos "0..*" --> "0..1" Contacto : responsable
+GrupoContactos "0..*" --> "0..1" GrupoContactos : padre
+' abajo, los lugares
+Contacto "0..*" --> "0..1" Sede : sede
+Contacto "0..1" <-- "0..*" Sede : responsable
+Contacto "0..*" --> "0..1" Ubicacion : ubicacion
+Contacto "0..*" --> "0..1" Proveedor : empresa
+Sede "1" <-- "0..*" Ubicacion : sede
+Ubicacion "0..*" --> "0..1" Ubicacion : padre
+Ubicacion "0..*" --> "0..1" TipoUbicacion : tipo
+
+note top of Prestamo
+  O una máquina o un periférico, nunca los
+  dos, y solo lo que se presta y no está
+  retirado. Lo prestado y sin devolver no se
+  vuelve a prestar: lo impide la base de datos.
+  El estado (en curso, vencido o devuelto)
+  se calcula, no se guarda.
+end note
+note top of GrupoContactos
+  Uno puede ir dentro de otro (padre),
+  pero no dentro de sí mismo ni de uno
+  de los suyos. El nombre no se repite.
+end note
+note bottom of Ubicacion
+  Una dentro de otra (padre), siempre de
+  la misma sede, como mucho 10 niveles y
+  nunca dentro de sí misma. Como la sede,
+  puede tener una persona responsable.
+end note
+@enduml

@@ -65,6 +65,7 @@ flowchart LR
 | [8. Desarrollo y calidad](08-desarrollo.md) | El código, las pruebas, el pipeline, cómo se trabaja, el uso de un asistente de IA y cómo se mantiene |
 | [9. Limitaciones y próximos pasos](09-limitaciones.md) | Lo que no hace o no hace todavía, los riesgos conocidos y el orden de lo siguiente |
 | [10. Glosario](10-glosario.md) | Los términos de red, de la aplicación, del servidor, de seguridad y de desarrollo |
+| [Diagramas UML](../diagramas/README.md) | Aparte de los apartados: casos de uso, clases, secuencias, estados, actividades y arquitectura en UML, con cómo se leen |
 
 ## Lo que no está aquí
 

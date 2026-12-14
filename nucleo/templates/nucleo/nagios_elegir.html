@@ -1,0 +1,220 @@
+{% extends 'base.html' %}
+{% load inventario %}
+{# Ajustes → Exportar a Nagios → «Elegir qué va a Nagios»: equipos, comprobaciones y webs (nucleo/nagios/ventana.py) #}
+
+{% block migas %}
+  <div class="page-pretitle">
+    <a href="{% url 'nucleo:ajustes' %}" class="text-reset">Ajustes</a> /
+    <a href="{% url 'nucleo:nagios' %}" class="text-reset">Exportar a Nagios</a>
+  </div>
+{% endblock %}
+
+{% block acciones %}
+  <a href="{% url 'nucleo:nagios' %}" class="btn btn-primary"><i class="ti ti-download" aria-hidden="true"></i> Ir a descargar</a>
+{% endblock %}
+
+{% block contenido %}
+<p class="text-secondary">
+  Lo que quitas aquí se guarda y vale para todas las descargas, hasta que lo vuelvas a poner. Lo nuevo (una máquina,
+  un puerto, una aplicación o un certificado que aparecen después) va solo. Lo quitado no lleva su comprobación en
+  Nagios; el LEEME.txt dice cuánto se ha quitado.
+</p>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">La próxima descarga</h3></div>
+  <div class="card-body">
+    <dl class="row mb-0">
+      <dt class="col-sm-4">Máquinas</dt>
+      <dd class="col-sm-8">van {{ cuentas.maquinas.van }} · no van {{ cuentas.maquinas.quitadas }}{% if cuentas.maquinas.nunca %} · no pueden ir {{ cuentas.maquinas.nunca }}{% endif %}</dd>
+      <dt class="col-sm-4">Puertos quitados</dt>
+      <dd class="col-sm-8">{% for c in comprobaciones %}{% if c.campo == 'nagios_puertos' and not c.va %}ninguno va: la comprobación de los puertos está quitada{% elif c.campo == 'nagios_puertos' %}{{ cuentas.puertos }}{% endif %}{% endfor %}</dd>
+      <dt class="col-sm-4">URL de las aplicaciones</dt>
+      <dd class="col-sm-8">{% for c in comprobaciones %}{% if c.campo == 'nagios_urls' and not c.va %}ninguna va: la comprobación de las URL está quitada{% elif c.campo == 'nagios_urls' %}van {{ cuentas.urls.van }} · no van {{ cuentas.urls.quitadas }}{% endif %}{% endfor %}</dd>
+      <dt class="col-sm-4">Certificados</dt>
+      <dd class="col-sm-8">{% for c in comprobaciones %}{% if c.campo == 'nagios_certificados' and not c.va %}ninguno va: la comprobación de la caducidad está quitada{% elif c.campo == 'nagios_certificados' %}van {{ cuentas.certificados.van }} · no van {{ cuentas.certificados.quitadas }}{% endif %}{% endfor %}</dd>
+      <dt class="col-sm-4">Comprobaciones</dt>
+      <dd class="col-sm-8 mb-0">{% for c in comprobaciones %}<span class="badge {% if c.va %}bg-green-lt{% else %}bg-secondary-lt{% endif %} me-1">{% if c.va %}<i class="ti ti-check" aria-hidden="true"></i>{% else %}<i class="ti ti-x" aria-hidden="true"></i>{% endif %} {{ c.texto }}</span>{% endfor %}</dd>
+    </dl>
+  </div>
+</div>
+
+{% include 'nucleo/inc/pestanas.html' %}
+
+{% if pestana == 'equipos' %}
+<div class="card mt-3">
+  <div class="card-body border-bottom">
+    <form method="get" action="{{ request.path }}" role="search" aria-label="Filtros de las máquinas">
+      <input type="hidden" name="pestana" value="equipos">
+      <div class="row g-2 align-items-end">
+        {% for campo in filter.form %}
+          <div class="col-12 col-sm-6 col-lg-3">
+            <label for="{{ campo.id_for_label }}" class="form-label">{{ campo.label }}</label>
+            {{ campo|campo }}
+          </div>
+        {% endfor %}
+        <div class="col-12 col-sm-6 col-lg-3 d-flex gap-2">
+          <button type="submit" class="btn"><i class="ti ti-filter" aria-hidden="true"></i> Filtrar</button>
+          {% if hay_filtros %}<a href="{{ request.path }}?pestana=equipos" class="btn btn-link px-1">Quitar filtros</a>{% endif %}
+        </div>
+      </div>
+    </form>
+  </div>
+  <div class="card-body border-bottom d-flex flex-wrap align-items-center gap-2">
+    <span class="text-secondary me-auto">{{ pagina.paginator.count }} máquina{{ pagina.paginator.count|pluralize }} con estos filtros</span>
+    {# en el servidor, todas las de estos filtros (en todas sus páginas), después de confirmar cuántas son #}
+    <form method="post" action="{% url 'nucleo:nagios_elegir_todas' %}">
+      {% csrf_token %}
+      <input type="hidden" name="filtros" value="{{ filtros }}">
+      <input type="hidden" name="que" value="marcar">
+      <button type="submit" class="btn" title="Todas las que se ven con estos filtros, en todas sus páginas, vuelven a ir"><i class="ti ti-checks" aria-hidden="true"></i> Poner todas las de este filtro</button>
+    </form>
+    <form method="post" action="{% url 'nucleo:nagios_elegir_todas' %}">
+      {% csrf_token %}
+      <input type="hidden" name="filtros" value="{{ filtros }}">
+      <input type="hidden" name="que" value="desmarcar">
+      <button type="submit" class="btn" title="Ninguna de las que se ven con estos filtros, en todas sus páginas, va"><i class="ti ti-square-off" aria-hidden="true"></i> Quitar todas las de este filtro</button>
+    </form>
+  </div>
+  <form method="post" action="{% url 'nucleo:nagios_elegir_equipos' %}">
+    {% csrf_token %}
+    <input type="hidden" name="volver" value="{{ volver }}">
+    <div class="list-group list-group-flush">
+      {% for m in filas %}
+        <div class="list-group-item"{% if not m.puede %} style="opacity: .6"{% endif %}>
+          <div class="d-flex flex-wrap align-items-start gap-2">
+            {% if m.puede %}
+              <input type="hidden" name="en_pagina" value="{{ m.pk }}">
+              <input class="form-check-input mt-1" type="checkbox" name="va" value="{{ m.pk }}" id="va-{{ m.pk }}"{% if not m.fuera %} checked{% endif %}>
+            {% else %}
+              <input class="form-check-input mt-1" type="checkbox" id="va-{{ m.pk }}" disabled aria-describedby="porque-{{ m.pk }}">
+            {% endif %}
+            <label class="flex-fill" for="va-{{ m.pk }}" style="min-width: 0">
+              <span class="fw-medium text-break">{{ m.nombre }}</span>
+              <span class="text-secondary small d-block text-break">
+                {% if m.ip_principal_id %}{{ m.ip_principal }}{% else %}sin IP principal{% endif %}{% if m.categoria %} · {{ m.categoria }}{% endif %}{% if m.estado != 'activa' %} · {{ m.get_estado_display|lower }}{% endif %}
+              </span>
+            </label>
+            {% if not m.puede %}
+              <span class="badge bg-secondary-lt text-wrap text-start" id="porque-{{ m.pk }}" style="max-width: 100%">No puede ir: {{ m.porque }}</span>
+            {% elif m.fuera %}
+              <span class="badge bg-orange-lt">Quitada</span>
+            {% endif %}
+            <a href="{{ m.get_absolute_url }}" class="btn btn-sm btn-ghost-secondary" title="Abrir su ficha" aria-label="Abrir la ficha de {{ m.nombre }}"><i class="ti ti-external-link" aria-hidden="true"></i></a>
+          </div>
+          {% if m.puede and m.puertos or m.puede and m.ya_no_se_ven %}
+            {# sus puertos, en su página (con su propio formulario): así esta no manda un campo por puerto #}
+            <div class="mt-1 ms-4 small">
+              <a href="{% url 'nucleo:nagios_elegir_puertos' m.pk %}?volver={{ volver|urlencode }}" class="text-secondary"><i class="ti ti-plug-connected" aria-hidden="true"></i> Puertos: {{ m.puertos }}{% if m.puertos_fuera %} · no van {{ m.puertos_fuera }}{% endif %}{% if m.ya_no_se_ven %} · quitados que ya no se ven: {{ m.ya_no_se_ven }}{% endif %}</a>
+            </div>
+          {% endif %}
+        </div>
+      {% empty %}
+        <div class="list-group-item text-secondary">No hay ninguna máquina con estos filtros.</div>
+      {% endfor %}
+    </div>
+    <div class="card-footer d-flex flex-wrap align-items-center gap-3">
+      {% if hay_elegibles %}<button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy" aria-hidden="true"></i> Guardar esta página</button>{% endif %}
+      <span class="text-secondary small">Los puertos de cada máquina se eligen en su enlace «Puertos».</span>
+      {% include 'nucleo/inc/paginas.html' with parametro='page' %}
+    </div>
+  </form>
+</div>
+<p class="text-secondary small mt-2">
+  Solo salen las máquinas que no están retiradas. Las que no pueden ir (averiadas, marcadas como «Excluir del
+  descubrimiento» o sin IP principal) salen en gris: para que vayan, cambia eso en su ficha. Una máquina quitada no va
+  con ninguno de sus servicios (tampoco sus certificados); lo que colgaba de ella en Nagios cuelga del siguiente
+  equipo que va.
+</p>
+
+{% elif pestana == 'comprobaciones' %}
+<form method="post" action="{% url 'nucleo:nagios_elegir_comprobaciones' %}" class="card mt-3">
+  {% csrf_token %}
+  <input type="hidden" name="volver" value="{{ volver }}">
+  <div class="card-body">
+    <div class="form-check form-switch mb-3">
+      <input class="form-check-input" type="checkbox" id="comprobacion-equipo" checked disabled aria-describedby="ayuda-equipo">
+      <label class="form-check-label" for="comprobacion-equipo">Que el equipo responda (ping, o un puerto TCP)</label>
+      <div class="form-hint" id="ayuda-equipo">Va siempre: Nagios no tiene un equipo sin ella. Para no vigilar un equipo, quita la máquina en «Equipos».</div>
+    </div>
+    {% for c in comprobaciones %}
+      <div class="form-check form-switch mb-3">
+        <input class="form-check-input" type="checkbox" name="{{ c.campo }}" value="si" id="{{ c.campo }}"{% if c.va %} checked{% endif %} aria-describedby="ayuda-{{ c.campo }}">
+        <label class="form-check-label" for="{{ c.campo }}">{{ c.texto|capfirst }}</label>
+        <div class="form-hint" id="ayuda-{{ c.campo }}">{{ c.ayuda }}</div>
+      </div>
+    {% endfor %}
+  </div>
+  <div class="card-footer">
+    <button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy" aria-hidden="true"></i> Guardar</button>
+  </div>
+</form>
+
+{% else %}
+<div class="card mt-3">
+  <div class="card-body border-bottom">
+    <form method="get" action="{{ request.path }}" role="search" aria-label="Buscar webs y certificados" class="d-flex flex-wrap gap-2">
+      <input type="hidden" name="pestana" value="webs">
+      <label for="qw" class="visually-hidden">Buscar</label>
+      <input type="search" name="qw" id="qw" value="{{ qw }}" class="form-control" style="max-width: 22rem" placeholder="Aplicación, URL o certificado…" autocomplete="off">
+      <button type="submit" class="btn"><i class="ti ti-search" aria-hidden="true"></i> Buscar</button>
+      {% if qw %}<a href="{{ request.path }}?pestana=webs" class="btn btn-link px-1">Quitar</a>{% endif %}
+    </form>
+  </div>
+  <form method="post" action="{% url 'nucleo:nagios_elegir_webs' %}">
+    {% csrf_token %}
+    <input type="hidden" name="volver" value="{{ volver }}">
+    <div class="card-body border-bottom">
+      <h3 class="card-title">URL de las aplicaciones <span class="text-secondary fw-normal small">{{ pagina_urls.paginator.count }}</span></h3>
+      {% for c in comprobaciones %}{% if c.campo == 'nagios_urls' and not c.va %}<div class="alert alert-info" role="status">La comprobación de las URL está quitada: ninguna va (en «Comprobaciones»). Lo que elijas aquí cuenta cuando la vuelvas a poner.</div>{% endif %}{% endfor %}
+      <div class="list-group">
+        {% for a in pagina_urls %}
+          <label class="list-group-item d-flex gap-2 align-items-start"{% if not a.se_vigila %} style="opacity: .6"{% endif %}>
+            {% if a.se_vigila %}
+              <input type="hidden" name="url_en_pagina" value="{{ a.pk }}">
+              <input class="form-check-input mt-1" type="checkbox" name="url_va" value="{{ a.pk }}"{% if not a.fuera %} checked{% endif %}>
+            {% else %}
+              <input class="form-check-input mt-1" type="checkbox" disabled aria-describedby="nunca-{{ a.pk }}">
+            {% endif %}
+            <span style="min-width: 0">
+              <span class="fw-medium">{{ a.nombre }}</span>{% if a.fuera and a.se_vigila %} <span class="badge bg-orange-lt">Quitada</span>{% endif %}
+              <span class="text-secondary small d-block text-break">{{ a.visible }}{% if a.estado != 'produccion' %} · {{ a.get_estado_display|lower }}, sin avisos{% endif %}</span>
+              {% if not a.se_vigila %}<span class="badge bg-secondary-lt text-wrap text-start" id="nunca-{{ a.pk }}">No va nunca: solo se vigilan las URL http y https</span>{% endif %}
+            </span>
+          </label>
+        {% empty %}
+          <div class="list-group-item text-secondary">Ninguna aplicación con URL{% if qw %} con eso{% endif %}.</div>
+        {% endfor %}
+      </div>
+      <div class="mt-2">{% include 'nucleo/inc/paginas.html' with pagina=pagina_urls otros=otros_urls parametro='pagina_url' %}</div>
+    </div>
+    <div class="card-body">
+      <h3 class="card-title">Certificados de servidor <span class="text-secondary fw-normal small">{{ pagina_certs.paginator.count }}</span></h3>
+      {% for c in comprobaciones %}{% if c.campo == 'nagios_certificados' and not c.va %}<div class="alert alert-info" role="status">La comprobación de la caducidad está quitada: ninguno va (en «Comprobaciones»). Lo que elijas aquí cuenta cuando la vuelvas a poner.</div>{% endif %}{% endfor %}
+      <div class="list-group">
+        {% for c in pagina_certs %}
+          <label class="list-group-item d-flex gap-2 align-items-start">
+            <input type="hidden" name="cert_en_pagina" value="{{ c.pk }}">
+            <input class="form-check-input mt-1" type="checkbox" name="cert_va" value="{{ c.pk }}"{% if not c.fuera %} checked{% endif %}>
+            <span style="min-width: 0">
+              <span class="fw-medium text-break">{{ c.nombre_comun }}</span>{% if c.fuera %} <span class="badge bg-orange-lt">Quitado</span>{% endif %}
+              <span class="text-secondary small d-block">caduca el {{ c.caducidad|date:'d/m/Y' }}{% if c.de_quitadas %} · no va: está en una máquina quitada{% endif %}</span>
+            </span>
+          </label>
+        {% empty %}
+          <div class="list-group-item text-secondary">Ningún certificado de servidor sin retirar{% if qw %} con eso{% endif %}.</div>
+        {% endfor %}
+      </div>
+      <div class="mt-2">{% include 'nucleo/inc/paginas.html' with pagina=pagina_certs otros=otros_certs parametro='pagina_cert' %}</div>
+    </div>
+    <div class="card-footer">
+      <button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy" aria-hidden="true"></i> Guardar</button>
+    </div>
+  </form>
+</div>
+<p class="text-secondary small mt-2">
+  Una URL quitada no va (ni el certificado que la cubre, para esa URL). Un certificado quitado no va: ni su caducidad
+  ni la de las URL que cubre. Una web que se queda sin nada que comprobar no va. Si la máquina de una web está
+  quitada, la web va sin padre; los certificados de una máquina quitada no van, como ella.
+</p>
+{% endif %}
+{% endblock %}

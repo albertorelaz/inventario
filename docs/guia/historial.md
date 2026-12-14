@@ -10,8 +10,9 @@ Cada ficha tiene la pestaña **Historial**: sus cambios y sus notas, del más re
 
 ![El historial de un segmento: el alta, un cambio y una nota](img/historial.png)
 
-- **Cuándo** y **Quién**: la cuenta que lo hizo en la web, «Escáner» si fue el escáner, o «Sistema» si no se sabe
-  (un script por consola, o una cuenta que ya se borró).
+- **Cuándo** y **Quién**: la cuenta que lo hizo en la web, «Escáner» si fue el escáner, «SNMP» si fue la [lectura
+  SNMP](snmp.md) (como el software que apunta y quita en los servidores), o «Sistema» si no se sabe (un script por
+  consola, o una cuenta que ya se borró).
 - **Qué**: Alta, Cambio o Baja.
 - **Detalle**: cada dato que cambió, con el valor de antes tachado y el nuevo. En el alta, los datos con los que se
   creó. Arriba, el motivo, si lo tiene: el del escáner («Asignada → Candidata a liberar. Lleva 45 días sin
@@ -55,7 +56,7 @@ Administración → Registro de cambios: todo lo que ha cambiado en el inventari
 
 ![El registro de cambios del último día](img/registro.png)
 
-- **Quién**: una cuenta o el Escáner.
+- **Quién**: una cuenta, el Escáner o el SNMP.
 - **Qué**: un tipo de cosa (máquinas, direcciones IP, segmentos, Ajustes...).
 - **Cuándo**: el último día, los últimos 7 días (lo que sale al entrar), 30, 90, el último año o todo.
 

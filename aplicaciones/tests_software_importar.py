@@ -119,8 +119,10 @@ class Importar(ConImportar):
                 if plantilla == 'software-instalado':
                     cabecera, fila = texto.splitlines()[:2]
                     id_, fila = fila.split(';', 1)                   # delante, el ID de la fila (importacion)
-                    self.assertEqual((cabecera, fila), ('ID;Máquina *;Software *;Versión;Desde;Comentarios',
-                                                        f'srv-web;Tomcat;9.0.85;{timezone.localdate():%d/%m/%Y};'))
+                    # y detrás, lo que solo se exporta: cómo llegó y cuándo lo vio la lectura SNMP
+                    self.assertEqual((cabecera, fila),
+                                     ('ID;Máquina *;Software *;Versión;Desde;Comentarios;Origen;Última vez visto',
+                                      f'srv-web;Tomcat;9.0.85;{timezone.localdate():%d/%m/%Y};;A mano;'))
                     self.assertTrue(id_.startswith('softwareinstalado-'), id_)
                 _, filas, _ = self.csv(texto, plantilla)
                 self.assertEqual([f.estado for f in filas], ['existe'])

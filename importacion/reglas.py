@@ -3495,7 +3495,9 @@ class ReglaResultadoEscaneo(Regla):
         apunte = apunta(fuente=FuenteDescubierto.RESULTADO, ip=d['direccion'], mac=d['mac_vista'], vrf=d['vrf'],
                         ahora=self.ahora, **{campo: getattr(o, campo) for campo in DETECTADOS})
         if apunte.equipo is None and apunte.ip is not None:
-            return apunte.ip            # su MAC ya es de una máquina: solo su IP, en Revisar
+            # su MAC ya es de una máquina: no entra en la cola, solo se da de alta su IP (Asignada a esa
+            # máquina o, si está excluida del descubrimiento, en Revisar)
+            return apunte.ip
         if apunte.equipo is None:
             raise ValidationError(apunte.texto or 'No se ha apuntado.')
         # lo que la fila pone además en uno nuevo: sus comentarios y sus campos personalizados (en uno que ya estaba
@@ -3618,6 +3620,28 @@ class ConLicencias:
 
 class ReglaSoftware(ConLicencias, Regla):
     modelo = Software
+    # la columna que solo se exporta (Software.SOLO_EXPORTACION) y que importa_global sí lee (_automatico)
+    ALTA_AUTOMATICA = 'Alta automática'
+
+    def prepara(self, hoja):
+        alta = v.clave(self.ALTA_AUTOMATICA)
+        self.columna_automatico = next((i for i, c in enumerate(hoja.cabeceras)
+                                        if v.clave(str(c or '').replace('*', '')) == alta), None)
+
+    def _automatico(self, l):
+        """¿Lo dio de alta la lectura SNMP? En la web, No: la columna «Alta automática» solo se exporta y lo
+        importado es como lo escrito a mano. En importa_global (y al sobrescribir), lo que dice esa columna, para que
+        siga siendo lo que dio de alta la lectura y se quite del catálogo cuando ya no esté en ninguna máquina
+        (vacía, No; lo que no es Sí ni No, No con aviso). Solo en el que se crea: el que ya está no lo cambia."""
+        i = getattr(self, 'columna_automatico', None)
+        if not self.a.grande or i is None:
+            return False
+        valores = l.fila.valores
+        try:
+            return v.si_no(valores[i] if i < len(valores) else None)
+        except v.Invalido as e:
+            l.aviso(f'{self.ALTA_AUTOMATICA}: {e}; se guarda No.')
+            return False
 
     def licencia(self, l, campo='licencia'):
         """La licencia que lo cubre, escrita «Producto» o «Producto · contrato» (como la exporta, y como sale en
@@ -3657,6 +3681,7 @@ class ReglaSoftware(ConLicencias, Regla):
                      if nombre else None)
         if self.existe(l, existente, 'el mismo nombre y versión'):
             return None
+        objeto.automatico = self._automatico(l)
         l.valida(objeto, excluir=['licencia'] if isinstance(licencia, LicenciaNueva) else [])
         return None
 
@@ -3672,12 +3697,56 @@ class ReglaSoftware(ConLicencias, Regla):
 
 class ReglaSoftwareInstalado(Regla):
     """El software de cada máquina (lo que dan los scripts): un software que no está en el catálogo se crea, con
-    aviso. Lo importado queda con origen «Importación»."""
+    aviso. Lo importado queda con origen «Importación»; en importa_global, con el de su columna Origen y la última vez
+    que se vio, de la suya (_origen, _ultima_vez)."""
     modelo = SoftwareInstalado
+    # las columnas que solo se exportan (SoftwareInstalado.SOLO_EXPORTACION) y que importa_global sí lee
+    ORIGEN = 'Origen'
+    ULTIMA_VEZ = 'Última vez visto'
 
     def prepara(self, hoja):
         # el software que crea la hoja «Software» de este mismo fichero (va antes), por su nombre y versión
         self.de_la_hoja = {clave_software(s.nombre, s.version): s for s in self.nuevas('aplicaciones.Software')}
+        cabeceras = [v.clave(str(c or '').replace('*', '')) for c in hoja.cabeceras]
+        self.columna_origen, self.columna_ultima_vez = (cabeceras.index(v.clave(t)) if v.clave(t) in cabeceras else None
+                                                        for t in (self.ORIGEN, self.ULTIMA_VEZ))
+
+    def _de_su_columna(self, l, i):
+        """Lo que trae la fila en una de las columnas que solo se exportan, tal cual; None si la hoja no la trae."""
+        valores = l.fila.valores
+        return valores[i] if i is not None and i < len(valores) else None
+
+    def _origen(self, l):
+        """Cómo llegó a la máquina: en la web, Importación (la columna Origen solo se exporta); en importa_global (y al
+        sobrescribir), lo que dice esa columna, tal cual: lo que apuntó la lectura SNMP lo sigue siendo, y se quita
+        cuando deja de verse (vacía, Importación; lo que no es ninguno, Importación con aviso)."""
+        if not self.a.grande or getattr(self, 'columna_origen', None) is None:
+            return OrigenSoftware.IMPORTACION
+        try:
+            return v.opcion(self._de_su_columna(l, self.columna_origen), OrigenSoftware.choices,
+                            OrigenSoftware.IMPORTACION)
+        except v.Invalido as e:
+            l.aviso(f'{self.ORIGEN}: {e}; se guarda Importación.')
+            return OrigenSoftware.IMPORTACION
+
+    def _ultima_vez(self, l):
+        """La última vez que lo vio la lectura SNMP: en la web, vacía (la columna solo se exporta); en importa_global,
+        la de su columna como la exporta (dd/mm/aaaa hh:mm en la hora de aquí, o con su desfase), y con solo el día,
+        a las 12:00. Lo que no es una fecha con su hora, vacía con aviso (entonces cuenta desde que se crea la fila)."""
+        if not self.a.grande or getattr(self, 'columna_ultima_vez', None) is None:
+            return None
+        bruto = self._de_su_columna(l, self.columna_ultima_vez)
+        if v.vacio(bruto):
+            return None
+        try:
+            momento = con_desfase(bruto)
+            if momento is None:
+                dia, hora = dia_y_hora(bruto)
+                momento = de_aqui(dia, hora or time(12))
+        except v.Invalido as e:
+            l.aviso(f'{self.ULTIMA_VEZ}: {e}; se guarda vacía.')
+            return None
+        return momento
 
     def software(self, l, nombre, version):
         """El del catálogo, o SoftwareNuevo si hay que crearlo; None si falta o no cabe."""
@@ -3713,6 +3782,7 @@ class ReglaSoftwareInstalado(Regla):
                      if isinstance(maquina, Maquina) and isinstance(software, Software) else None)
         if self.existe(l, existente, 'la misma máquina y software'):
             return None
+        objeto.origen, objeto.ultima_vez = self._origen(l), self._ultima_vez(l)
         l.valida(objeto, excluir=[campo for campo, valor in (('maquina', maquina), ('software', software))
                                   if not isinstance(valor, (Maquina, Software))])
         return None

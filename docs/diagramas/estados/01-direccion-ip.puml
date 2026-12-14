@@ -1,0 +1,73 @@
+@startuml
+!include ../estilo.iuml
+title Estados: una dirección IP (DireccionIP.estado)
+hide empty description
+skinparam LegendBackgroundColor #FFF4E5
+skinparam LegendBorderColor #C77700
+skinparam LegendFontSize 12
+
+state "Rango DHCP" as Dhcp
+state "Las que el escáner pone al día" as Vigiladas {
+  state "Reservada" as Reservada
+  state "Asignada" as Asignada
+  state "Candidata a liberar" as Candidata
+  state "Revisar" as Revisar
+}
+state "Conflicto de IP" as Conflicto
+
+[*] --> Asignada : alta sola: con la MAC\nde una sola máquina\n(se enlaza a ella)
+[*] --> Revisar : alta sola: la MAC no es\nde una sola máquina,\no no hay MAC
+
+Asignada --> Candidata : 45 días sin responder\n(días de Ajustes)
+Candidata --> Asignada : responde solo\ncon su MAC
+Reservada --> Asignada : responde solo\ncon su MAC
+Candidata --> Revisar : responde con otra\nMAC o sin MAC
+Reservada --> Revisar : responde con otra\nMAC o sin MAC
+Asignada --> Revisar : responden otras MACs\ny no la suya (aviso D)
+Revisar --> Asignada : sin máquina: responde con\nla MAC de una sola máquina\n(se enlaza a ella)
+
+Vigiladas --> Conflicto : conflicto real\n(aviso D)
+Conflicto --> Vigiladas[H] : deja de serlo:\nvuelve a su\nestado anterior
+Conflicto --> Revisar : deja de serlo y la última\nMAC vista no es de su máquina
+
+Vigiladas -[dashed]-> Dhcp : una persona o\nuna importación
+Dhcp -[dashed]-> Vigiladas : una persona o\nuna importación
+Candidata -[dashed]-> [*] : una persona\nla libera (la borra)
+
+note right of Conflicto
+  <b>Conflicto real</b>: en los últimos 7 días, dos MACs a
+  la vez el tiempo de dos pasadas o más (10 minutos por
+  defecto), otra MAC que intenta cogerla dos veces o más,
+  o MACs que se turnan y vuelven (en un rango DHCP solo
+  cuenta lo primero); y alguna señal en las últimas 24 horas.
+  <b>Deja de serlo</b> cuando ya no se cumple (24 horas sin
+  señales, por ejemplo) o si alguien lo marca como revisado
+  (no vuelve mientras no aparezca una MAC nueva).
+  Si venía así en un Excel entero (sin estado anterior),
+  pasa a Revisar en cuanto una pasada buena de su
+  segmento no ve ningún conflicto.
+end note
+
+legend bottom
+  <b>Línea continua</b>: la aplicación, sola. El escáner (una pasada cada 5 minutos por defecto) firma «Escáner» en el
+  historial, con el motivo. Lo que cambia porque una IP responde o calla, solo en una pasada buena de un segmento con
+  «Escanear» (una pasada descartada, aviso E, no cambia nada de eso); la entrada y la salida de un conflicto se miran en
+  cada pasada, con lo que han oído en 7 días el escáner y la escucha de ARP. Los 45 días solo cuentan mientras el escáner
+  ve bien el segmento. Una Reservada que no responde no se toca nunca.
+  <b>Su MAC</b>: las de su máquina o, si no tiene, la última que se vio. <b>De una sola máquina</b>: todas las MACs que
+  responden son de la misma máquina, que no tiene «Excluir del descubrimiento». Si una Asignada de una máquina solo
+  responde con MACs de otra máquina, no cambia: sale el aviso A.
+  <b>Alta sola</b>: la da el escáner y también el descubrimiento (la tabla ARP de un router o de un cortafuegos, por SNMP
+  o por la API del cortafuegos; los vecinos de un switch, por SNMP; y un «Resultado de escaneo» importado). Nunca en un
+  rango DHCP, fuera de los segmentos ni en la IP de red o la de difusión del segmento (en los /31 y /32 valen todas).
+  <b>Línea discontinua</b>: una persona (formulario de la IP) o una importación (columna Estado) la da de alta (Asignada
+  si no se dice otro) o la pasa a cualquier estado salvo «Conflicto de IP», que solo pone el escáner; si la saca de un
+  conflicto que sigue siendo real, la siguiente pasada la vuelve a poner (salvo en Rango DHCP). Dar de alta o Asociar un
+  equipo descubierto la pasa a Asignada si aún no era de esa máquina (en conflicto, se queda y al acabar vuelve a
+  Asignada). El Excel entero (importa_global en una instalación vacía, o «Sobrescribir»; no «Fusionar») la trae tal
+  cual, también en conflicto. Una persona puede borrar una IP en cualquier estado: liberar una candidata es borrarla.
+  El escáner nunca cambia el estado de las IPs de máquinas con «Excluir del descubrimiento», de las de un VRF ni de las
+  de Rango DHCP, y nunca borra una IP. La limpieza diaria no cambia ningún estado.
+endlegend
+
+@enduml

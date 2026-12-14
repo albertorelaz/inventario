@@ -80,13 +80,19 @@ Lo importante de este camino:
 ├── comprueba_imagen.sh              compara cada imagen con su huella
 ├── cambia_postgres.sh               pasa los datos si cambia la versión de PostgreSQL
 ├── rehace_indices.sh                rehace y comprueba los índices si la imagen de la base cambia de libc
+├── cuenta_bd.sh                     la cuenta de la aplicación en la base (sin superusuario)
 ├── copia_bd.sh                      la copia cifrada de la base
 ├── clave_copias.sh                  crea la clave de las copias (una vez)
 ├── inventario-copia.service/.timer  la copia diaria (systemd)
 ├── daemon.json                      redes internas de Docker (si hace falta)
 ├── certs/                           (750, grupo del proxy) el certificado HTTPS y su clave (640)
+├── certs-internos/                  (700) los certificados entre el proxy y la web y su autoridad (los hace actualizar.sh)
 ├── clave-copias/                    la clave PÚBLICA de las copias (con ella solo se cifra)
 ├── copias/                          (700, usuario de la aplicación) la copia de antes de «Sobrescribir»
+├── imagenes.sha256(.sig)            las huellas de la versión instalada (del artefacto) y su firma
+├── huellas/<versión>/               las de cada versión instalada, con su firma, para volver atrás
+├── firma-imagenes.pub               la clave pública de la firma de las huellas (se pone una vez; sin ella, no
+│                                    se comprueba la firma)
 └── bastionado/                      los scripts y plantillas del bastionado
 
 /root/backups/                       las copias de antes de actualizar
@@ -99,6 +105,7 @@ flowchart LR
     subgraph carpeta["/srv/inventario"]
         env[".env"]
         certs["certs/"]
+        internos["certs-internos/"]
         clave["clave-copias/<br/>clave pública"]
         copias["copias/"]
     end
@@ -115,6 +122,8 @@ flowchart LR
     env -->|"variables, sin las claves"| descubrimiento
     env -->|"la clave de la base"| db
     certs -->|"solo lectura"| proxy
+    internos -->|"proxy/, solo lectura"| proxy
+    internos -->|"web/, solo lectura"| web
     clave -->|"solo lectura"| web
     clave -->|"solo lectura"| tareas
     web -->|"escribe"| copias
@@ -123,7 +132,7 @@ flowchart LR
 
     classDef fich fill:#FFF4E5,stroke:#C77700,color:#3D2400
     classDef cont fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
-    class env,certs,clave,copias,volumen fich
+    class env,certs,internos,clave,copias,volumen fich
     class proxy,web,tareas,lecturas,descubrimiento,db cont
 ```
 
@@ -189,9 +198,12 @@ sequenceDiagram
     participant S as Servidor
     P->>R: sube la imagen examinada con la etiqueta de su versión
     P->>P: lee su huella del registro y su id (sha256)
+    P->>P: firma imagenes.sha256 con la clave del secreto FIRMA_IMAGENES (imagenes.sha256.sig)
     P->>A: imagenes.sha256 en el resumen de la ejecución
     A->>S: copia sus líneas INVENTARIO_* al .env
+    A->>S: copia imagenes.sha256 y su firma a /srv/inventario
     S->>R: actualizar.sh descarga la imagen de esa versión
+    S->>S: con firma-imagenes.pub, comprueba_imagen.sh mira la firma y que los ids del .env sean los firmados
     S->>S: comprueba_imagen.sh compara su id con el del .env
     alt coincide
         S->>S: arranca con ella
@@ -210,7 +222,7 @@ flowchart LR
         p80["80 · manda al 443"]
         p8443["8443 y 8444<br/>(opcional)<br/>mandan al 443"]
         p5433["5433 · la base<br/>solo 127.0.0.1"]
-        p8000["8000 · la web<br/>sin publicar"]
+        p8000["8000 · la web<br/>sin publicar, solo TLS<br/>con el certificado del proxy"]
     end
     fuera --> p443
     fuera --> p80
@@ -236,9 +248,11 @@ pueden cambiar en el `.env` (una segunda instalación en el mismo servidor usa o
 | Secreto | Dónde está | Quién lo usa | Si se pierde |
 |---|---|---|---|
 | Clave secreta de Django (`INVENTARIO_SECRET_KEY`) | `.env` (600, root) | `web`, `tareas`, `lecturas` (el descubrimiento usa una al azar) | Se pone otra: se cierran las sesiones abiertas |
-| Clave de la base (`INVENTARIO_BD_CLAVE`) | `.env` | La base y la aplicación | Se cambia en la base y en el `.env` |
+| Clave de la base (`INVENTARIO_BD_CLAVE`) | `.env` | La base: su superusuario, `inventario` (no llega a la aplicación) | Se cambia en la base y en el `.env` |
+| Contraseña de la cuenta de la aplicación en la base (`INVENTARIO_BD_CLAVE_APLICACION`) | `.env`; la crea `actualizar.sh` si falta | `web`, `tareas`, `lecturas`, descubrimiento (como `aplicacion`) | Se deja vacía en el `.env` y `actualizar.sh` pone otra (`cuenta_bd.sh` se la pone a la cuenta) |
 | Clave de cifrado (`INVENTARIO_CLAVE_CIFRADO`) | `.env`; la crea `actualizar.sh` si falta | `web`, `tareas`, `lecturas` | Las credenciales SNMP y la del dominio guardadas no se pueden leer: hay que volver a escribirlas. **Guarda una copia del `.env` fuera del servidor**: la copia de la base no la lleva |
 | Clave del certificado HTTPS | `certs/inventario.key` (640, grupo del proxy) | `proxy` | Se pide otro certificado |
+| Claves de los certificados internos | `certs-internos/`: la de la autoridad, solo root y en ningún contenedor; la de web, solo su usuario (10001); la del proxy, su grupo | `actualizar.sh` (la autoridad), `web`, `proxy` | `actualizar.sh` hace otras solo |
 | Clave pública de las copias | `clave-copias/` y el llavero de root | `copia_bd.sh`, `web`, `tareas` | Se saca otra vez de la privada |
 | **Clave privada de las copias** | El llavero de root, con contraseña, **y una copia fuera del servidor** | Solo para restaurar | Sin ella y su contraseña, ninguna copia se puede abrir |
 
@@ -247,7 +261,7 @@ publicación el repositorio entero con toda su historia.
 
 ## Actualizar
 
-Un solo script hace todo, en este orden. Si algo falla, para y deja todo como estaba:
+Un solo script hace todo, en este orden:
 
 ```mermaid
 sequenceDiagram
@@ -266,9 +280,11 @@ sequenceDiagram
     alt otra imagen
         S-->>A: no sigue, todo como estaba
     end
+    S->>D: certificados entre el proxy y la web (los que faltan o caducan pronto)
     S->>B: si cambia la versión de PostgreSQL, pasa los datos y comprueba cada tabla
     S->>B: si su imagen cambia de libc o de ICU, rehace los índices y los comprueba
     S->>D: para tareas y lecturas
+    S->>B: la cuenta de la aplicación, dueña de todo (cuenta_bd.sh)
     S->>B: migraciones y grupos de permisos
     S->>D: arranca todo con las imágenes nuevas
     S->>S: activa la copia diaria (si no lo estaba)
@@ -285,10 +301,18 @@ sequenceDiagram
   comprueba todos con amcheck, con cada fila de su tabla, y apunta en la base con qué libc e ICU (así sabe si una vuelta
   se cortó a medias, o cómo estaba una base sin contenedor). Si algo no está bien, vuelve a la imagen de antes, con sus
   índices rehechos, y no sigue.
+- **La aplicación entra en la base con su propia cuenta**, `aplicacion`, que no es superusuario y es la dueña de la
+  base. `cuenta_bd.sh` la prepara antes de migrar (la crea si no está, le pone la contraseña del `.env` y le pasa lo
+  que haya a nombre de otro), así que las migraciones ya van con ella. El superusuario, `inventario`, solo se usa
+  desde dentro del contenedor de la base: la copia diaria, el paso de versión y restaurar.
 - **La cola de importaciones y la lectura SNMP se paran antes de migrar**: no escriben con el código de antes en la
   base de después. Lo que estuviera en marcha en la cola queda «Interrumpida», sin nada guardado a medias (una revisión
   vuelve sola a la cola); una lectura SNMP a medias se queda con lo que ya había guardado y la siguiente lee todo otra
   vez.
+- **Si algo falla, para ahí.** Si falla antes de parar la cola y la lectura SNMP (en la copia, las imágenes, su huella
+  o el paso a otra versión de PostgreSQL), los contenedores y la base siguen como estaban. Si falla después, al migrar
+  por ejemplo, no deshace nada: esas dos se quedan paradas, y la base puede quedar con unas migraciones hechas y otras
+  no. Se vuelve atrás a mano, como dice el punto siguiente.
 - **Volver atrás**: los ficheros y las líneas del `.env` de la versión de antes, y la copia de antes de actualizar.
   Si cambió la versión de PostgreSQL, ni eso: la base de antes sigue en su volumen
   ([Volver atrás](../guia/instalar.md#volver-atrás)). Si cambió la libc de la imagen de la base, primero vuelve la base
@@ -337,8 +361,9 @@ flowchart LR
   clave privada, que solo puede leer root, y su contraseña, que no se guarda en el servidor. Quien se lleve las
   copias no puede leerlas.
 - **Comprobadas al hacerse**: una copia vacía o que no empieza como un volcado de PostgreSQL da error y no se guarda.
-- **Restaurar**: en una base vacía, con `pg_restore` y luego las migraciones
-  ([Restaurar una copia](../guia/copias.md#restaurar-una-copia)).
+- **Restaurar**: en una base vacía, que `cuenta_bd.sh` deja a nombre de la cuenta de la aplicación; la carga esa
+  cuenta (`pg_restore --role=aplicacion --no-owner`: lo que se ejecuta al cargarla no se ejecuta como superusuario) y
+  luego las migraciones ([Restaurar una copia](../guia/copias.md#restaurar-una-copia)).
 - **La configuración** (Ajustes, categorías, catálogos) también se descarga y se carga aparte, en un fichero
   ([Descargar y cargar la configuración](../guia/copias.md#descargar-y-cargar-la-configuración)).
 

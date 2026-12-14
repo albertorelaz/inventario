@@ -169,9 +169,13 @@ class LoQueSeBorra(TestCase):
                                       'maquinas.CategoriaMaquina', 'ubicaciones.TipoUbicacion', 'escaner.Aviso',
                                       'perifericos.TipoPeriferico'})
         self.assertEqual(donde, {})
-        # los avisos del escáner se quedan, sin su fila de la cola de equipos descubiertos (red-auto)
+        # lo que no va a Nagios se vacía con el inventario (apunta a sus filas)
+        self.assertTrue({'nucleo.MaquinaFueraDeNagios', 'nucleo.PuertoFueraDeNagios', 'nucleo.UrlFueraDeNagios',
+                         'nucleo.CertificadoFueraDeNagios'} <= etiquetas)
+        # los avisos del escáner se quedan, sin su fila de la cola de equipos descubiertos (red-auto); los Ajustes,
+        # sin el servidor de Nagios guardado
         self.assertEqual({m._meta.label: [f.name for f in c] for m, c in anular.items()},
-                         {'escaner.Aviso': ['equipo_descubierto']})
+                         {'escaner.Aviso': ['equipo_descubierto'], 'nucleo.Ajustes': ['nagios_servidor']})
 
     @isolate_apps('importacion')
     def test_lo_que_apunta_al_inventario(self):

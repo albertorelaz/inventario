@@ -1,0 +1,107 @@
+@startuml
+!include ../estilo.iuml
+' Colores de los participantes: verde lo de la aplicación, naranja lo que va solo, gris lo de fuera.
+skinparam participant {
+  BorderColor<<app>> #2E7D32
+  BackgroundColor<<app>> #E6F4EA
+  BorderColor<<solo>> #C77700
+  BackgroundColor<<solo>> #FFF4E5
+  BorderColor<<fuera>> #5F6368
+  BackgroundColor<<fuera>> #F1F3F4
+}
+hide stereotype
+title Secuencia: una ronda de lectura SNMP · 1 de 2: preparar y leer
+autonumber
+
+participant "Contenedor lecturas\n(manage.py lecturas_snmp)" as Lect <<solo>>
+participant "La ronda\n(manage.py lee_snmp)" as Ronda <<solo>>
+participant "Perfil de acceso\n(credenciales cifradas)" as Perfil <<app>>
+participant "Equipos con perfil\nde SNMP (v2c o v3)" as Equipos <<fuera>>
+participant "Cortafuegos con perfil\nde su API" as FW <<fuera>>
+database "PostgreSQL" as Base
+database "Tablas de\nhistorial" as Hist
+
+note over Lect
+  Siempre en marcha, con el perfil
+  «descubrimiento» de COMPOSE_PROFILES.
+  Sin root ni permisos, en la red de
+  los contenedores. Lleva la clave de
+  cifrado del .env; el contenedor
+  descubrimiento, no.
+end note
+opt al arrancar: falta la clave de cifrado en el .env (o tiene menos de 32 caracteres)
+  Lect -> Lect : «AVISO: …» en su salida, con lo que pasa (falta la clave\no es demasiado corta); no para: cada equipo se quedará\ncon ese error
+end
+
+Lect -> Lect : espera a la hora: cada «Minutos entre consultas SNMP»\nde Ajustes (60 si no se cambia; de 5 a 1440),\nen punto en el reloj UTC
+Lect -> Ronda : lanza manage.py lee_snmp en su propio proceso\n(si la de antes no ha acabado, espera)
+Lect -> Base : vuelve a leer los minutos de Ajustes para la siguiente\n(sin base, sigue con los de antes)
+Ronda -> Base : toma el candado de la lectura SNMP\n(pg_try_advisory_lock)
+alt otra lectura ya lo tiene (la periódica o una lanzada a mano)
+  Ronda --> Lect : «Ya hay una lectura SNMP en marcha en otro\nproceso: no se lanza otra.» y sale sin leer nada
+else candado tomado
+  Ronda -> Base : qué leer: las máquinas con un perfil de acceso de SNMP\no de la API del cortafuegos, sin «Excluir del descubrimiento»\ny no retiradas
+  Base --> Ronda : cada máquina, con su perfil y su IP principal
+
+  == Preparar cada equipo ==
+  Ronda -> Ronda : dónde leerlo: en su IP principal o, si no tiene, por su nombre\n(un cortafuegos sin la huella de su certificado en el perfil,\nsolo en su IP principal de la red de dentro)
+  Ronda -> Perfil : sus credenciales
+  Perfil -> Perfil : descifra la comunidad o las claves\n(o la clave de la API) con la clave\nde cifrado del .env (Fernet, con una\nclave derivada por HKDF-SHA256)
+  alt falta la clave en el .env (o es demasiado corta), o se cifraron con otra
+    Perfil --> Ronda : no se pueden leer
+    Ronda -> Ronda : el equipo se queda con un «aviso de configuración»\ny qué corregir (poner la clave en el .env o volver\na escribir las claves del perfil): no se le manda nada
+  else se leen
+    Perfil --> Ronda : las credenciales en claro\n(ningún error las lleva)
+  end
+
+  == Leer: solo lecturas, nunca escribe en los equipos ==
+  par hasta 8 equipos a la vez, 300 s como mucho cada uno
+    Ronda -> Equipos : SNMP: solo GET, GETNEXT y GETBULK\n(UDP 161 si el perfil no dice otro)
+    Equipos --> Ronda : el sistema y las interfaces; a los de red, además,\nla tabla de MACs, los vecinos LLDP/CDP, la tabla ARP\ny sus direcciones IP; a los demás, el software instalado
+  else
+    Ronda -> FW : API del cortafuegos por HTTPS, con el certificado comprobado\n(cadena del sistema o huella del perfil): solo tres consultas\nfijas de lectura
+    FW --> Ronda : su sistema, sus interfaces, sus direcciones IP\ny su tabla ARP
+  end
+  note over Ronda, FW
+    Si un equipo no responde, no acaba en 300 s o no se llega a él desde el servidor,
+    se queda con ese error y los demás siguen. Unas credenciales de SNMP v3 o una clave
+    de API que no acepta, o un certificado que no es el de la huella del perfil o que no
+    se puede comprobar, dan un «aviso de configuración» con qué corregir: la ronda
+    siguiente dará lo mismo.
+  end note
+end
+
+newpage Secuencia: una ronda de lectura SNMP · 2 de 2: guardar lo leído
+
+loop cada equipo, de uno en uno (si uno falla al guardar, se queda con su error y los demás siguen)
+  opt se ha leído bien
+    Ronda -> Base : los datos [auto] de la máquina, solo si cambian: sistema operativo,\nmodelo, nº de serie y, si no es de red, la memoria (lo que falta\nen los catálogos se da de alta en ellos, si lo leído tiene su forma)
+    alt equipo de red (o con puertos de red ya apuntados; un cortafuegos, siempre)
+      Ronda -> Base : 1. las interfaces → los puertos de red\n(descripción, estado, velocidad, modo y VLANs)
+      Ronda -> Base : 2. los vecinos LLDP/CDP → los enlaces (aviso L si cambia\nuno apuntado a mano o por una plantilla)
+      Ronda -> Base : 3. la tabla de MACs → las MACs vistas
+      Ronda -> Base : 4. las MACs sin máquina en un puerto con pocas → aviso U
+      Ronda -> Base : 5. los vecinos que no se reconocen y esos desconocidos\n→ la cola de equipos descubiertos
+      Ronda -> Base : 6. la tabla ARP → las MACs vistas en sus puertos\n(origen «Tabla ARP»)
+      Ronda -> Base : 7. la tabla ARP → la cola; la IP que no estaba registrada\nse da de alta, con aviso B (o A, si la MAC es de una máquina)
+    else otra máquina (un servidor)
+      Ronda -> Base : el software instalado: lo que casa con el catálogo escrito\na mano o, si no, tal cual (lo que falta se da de alta en el catálogo);\ncon la tabla leída entera, quita lo automático que ya no se ve
+    end
+    Base -> Hist : el trigger copia cada\nfila, firmada «SNMP»\n(lo de un cortafuegos,\n«API», salvo lo que va\na la cola) con el\nmotivo de cada paso
+  end
+  Ronda -> Base : su LecturaSNMP (sin historial): perfil, última lectura, segundos,\ncómo (SNMP o API) y el error o el aviso de configuración con qué corregir;\nsi fue bien, la última buena, sus direcciones IP, si enruta y cuánto se leyó,\ncuántos programas se han apuntado y, si leyó entera la tabla de software, cuándo
+end
+opt ronda entera (sin --equipo)
+  Ronda -> Base : la puerta de enlace y la VLAN de cada segmento con una sola IP\ncandidata entre los equipos leídos que enrutan (datos [auto], con\nhistorial firmado «SNMP»); un equipo de red sin leer deja sin\ncambiar los segmentos de los que puede ser el router
+  Ronda -> Base : borra la LecturaSNMP de las máquinas que ya no se leen
+end
+Ronda -> Base : quita del catálogo el software que dio de alta la lectura\ny ya no está en ninguna máquina (historial firmado «SNMP»)
+Ronda -> Base : las máquinas: «Visto por última vez» y, solas,\nde Activa a Apagada y de Apagada a Activa
+Ronda --> Lect : en su salida, una línea por equipo y el total\n(sin error aunque fallen equipos: cada uno tiene\nsu estado en la página «Lecturas SNMP»)
+Ronda -> Base : suelta el candado (pg_advisory_unlock) y acaba
+note over Lect, FW
+  Al parar el contenedor (docker stop, actualizar.sh), se para la lectura
+  en marcha: lo ya guardado de cada equipo se queda, y la siguiente
+  vuelve a leerlos todos.
+end note
+@enduml

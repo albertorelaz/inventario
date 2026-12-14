@@ -161,6 +161,7 @@ class EquipoDescubiertoFormulario(FormularioBase):
     """Lo detectado, para corregirlo. Lo de la revisión (estado, motivo, máquina, quién y cuándo) y cuándo se vio
     no salen: los ponen el descubrimiento y los botones de su ficha. La IP solo ofrece las que no son de ninguna máquina
     (y la que ya tiene)."""
+    CREAR_SOLO = {'ip': 'una IP que no sea de ninguna máquina'}        # crear al vuelo (nucleo/crear.py)
 
     class Meta:
         model = EquipoDescubierto
@@ -206,6 +207,8 @@ class DarDeAltaFormulario(MaquinaFormulario):
                                              'guardar, con su fabricante.')
 
     GRUPOS = _con_el_modelo_nuevo(MaquinaFormulario.GRUPOS)
+    # el modelo que falta va con «Fabricante nuevo» y «Modelo nuevo»
+    SIN_CREAR = (*MaquinaFormulario.SIN_CREAR, 'modelo')
 
     def __init__(self, *args, usuario=None, **kwargs):
         super().__init__(*args, **kwargs)

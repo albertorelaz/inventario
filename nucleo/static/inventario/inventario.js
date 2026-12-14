@@ -221,11 +221,13 @@
     formulario.querySelectorAll('.is-invalid').forEach(function (campo) { campo.classList.remove('is-invalid'); });
   });
 
-  // Formulario de máquina: los bloques "Equipo físico" / "Máquina virtual" según el tipo elegido
-  function bloquesPorTipo() {
-    var bloques = document.querySelectorAll('[data-inv-tipo]');
-    var tipo = document.querySelector('.inv-formulario [name="tipo"]');
-    if (!bloques.length || !tipo) { return; }
+  // Los bloques que dependen del tipo elegido (data-inv-tipo: "Equipo físico" / "Máquina virtual" de una máquina, los de
+  // SNMP o la API de un perfil de acceso), en cada formulario: el de la página y el de la ventana de crear al vuelo,
+  // cuyos campos llevan delante «ventana-» (data-inv-prefijo)
+  function bloquesPorTipo(formulario) {
+    var bloques = formulario.querySelectorAll('[data-inv-tipo]');
+    var tipo = formulario.elements.namedItem((formulario.getAttribute('data-inv-prefijo') || '') + 'tipo');
+    if (!bloques.length || !tipo || !tipo.addEventListener) { return; }
     var aplica = function () {
       bloques.forEach(function (b) { b.hidden = b.getAttribute('data-inv-tipo') !== tipo.value; });
     };
@@ -331,6 +333,8 @@
 
   document.addEventListener('keydown', function (ev) {
     if (ev.key !== 'Escape') { return; }
+    // con la ventana de crear al vuelo abierta, Esc es suyo: Bootstrap la cierra y el panel se queda
+    if (document.body.classList.contains('modal-open')) { return; }
     var abierta = document.querySelector('.offcanvas.show[data-inv-ayuda]');
     // dentro del panel ya lo cierra Bootstrap; un desplegable abierto de la página (los del menú lateral están siempre
     // «abiertos») se cierra antes que el panel
@@ -512,11 +516,17 @@
     var caja = ev.target.closest('[data-inv-iconos]');
     if (caja && ev.target === caja.querySelector('input')) { muestraIcono(caja); buscaIcono(caja); }
   });
+  // con su lista abierta, Esc solo la cierra: en la fase de captura, antes de que llegue a la ventana de crear al vuelo
+  // (que se cerraría con él)
   document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape' || !ev.target.closest) { return; }
     var caja = ev.target.closest('[data-inv-iconos]');
     var lista = caja && caja.querySelector('[data-inv-icono-resultados]');
-    if (lista && ev.key === 'Escape') { lista.hidden = true; }
-  });
+    if (lista && !lista.hidden) {
+      lista.hidden = true;
+      ev.stopPropagation();
+    }
+  }, true);
   document.addEventListener('click', function (ev) {
     var boton = ev.target.closest('[data-inv-iconos] [data-icono]');
     if (!boton) { return; }
@@ -532,8 +542,327 @@
   }
   document.addEventListener('htmx:load', function (ev) { preparaIconos(ev.target); });
 
+  // Crear al vuelo (nucleo/crear.py): el botón «+» de un desplegable trae el alta de lo que se elige en él
+  // (nucleo/ventana.html, por htmx) a la ventana de base.html y la abre, sin salir de la página. Al guardar, la vista
+  // responde sin página y dice qué ha creado (el evento inv-creado, de su cabecera HX-Trigger): se añade al
+  // desplegable y se elige (en uno de varios, se suma a lo elegido), se dice debajo y la ventana se cierra. Con
+  // errores, htmx pone otra vez el formulario, con ellos. Al cerrarla, con algo creado o sin nada, el foco vuelve al
+  // desplegable. Lo que llega del servidor se pone como texto (textContent): solo htmx pinta HTML, el del formulario
+  var crear = null;           // la ventana abierta: el «+» que la abrió y si ya se ha guardado
+
+  // la Modal de Bootstrap: el JS de Tabler la deja en window.tabler (como el Offcanvas de la ayuda)
+  function ventanaDeBootstrap(ventana) {
+    var Ventana = (window.tabler && window.tabler.Modal) || (window.bootstrap && window.bootstrap.Modal);
+    return Ventana && ventana ? Ventana.getOrCreateInstance(ventana) : null;
+  }
+
+  // el desplegable de un «+» (htmx puede haberlo cambiado por otro igual: se busca cada vez)
+  function desplegableDe(boton) {
+    var caja = boton.closest('[data-inv-con-crear]');
+    return caja ? caja.querySelector('select') : null;
+  }
+
+  function enLaVentana(elemento) {
+    var ventana = document.getElementById('inv-ventana');
+    return !!(ventana && elemento && ventana.contains(elemento));
+  }
+
+  // el foco en la ventana: el primer campo con error o, si no hay, el primero que se ve
+  function primerCampo(formulario) {
+    var campos = Array.prototype.filter.call(formulario.querySelectorAll('input, select, textarea'), function (c) {
+      return c.type !== 'hidden' && !c.disabled && c.getClientRects().length > 0;
+    });
+    var campo = campos.filter(function (c) { return c.classList.contains('is-invalid'); })[0] || campos[0];
+    if (campo) { campo.focus(); }
+  }
+
+  // cómo se llama un campo de la página: el texto de su etiqueta
+  function etiquetaDe(campo) {
+    var etiqueta = campo.labels && campo.labels[0];
+    return etiqueta ? etiqueta.textContent.trim() : campo.name;
+  }
+
+  // los campos de la página que el «+» pasó a la ventana (data-inv-crear-con: «maquina=equipo_a»), con lo que se eligió
+  // en ella para lo nuevo. choca: la página tiene otro (un puerto de otro equipo) o no puede tener ese
+  function conLaPagina(boton, formulario) {
+    var prefijo = formulario.getAttribute('data-inv-prefijo') || '', pares = [];
+    new URLSearchParams(boton.getAttribute('data-inv-crear-con') || '').forEach(function (nombre, param) {
+      var campo = boton.form && boton.form.elements.namedItem(nombre);
+      var enLaVentana = formulario.elements.namedItem(prefijo + param);
+      if (!campo || !campo.tagName || !enLaVentana) { return; }
+      var valor = enLaVentana.value || '';
+      var cabe = campo.tagName !== 'SELECT' || Array.prototype.some.call(campo.options, function (o) {
+        return o.value === valor && !o.disabled;
+      });
+      pares.push({ nombre: nombre, campo: campo, valor: valor,
+                   choca: valor !== campo.value && (campo.value !== '' || !cabe) });
+    });
+    return pares;
+  }
+
+  // de qué es lo nuevo en un desplegable que depende de otro campo (data-inv-depende: los puertos de un enlace, los de
+  // su equipo): lo elegido para ello en la ventana o, si el «+» no se lo pasó, lo de la página
+  function deDelNuevo(desplegable, pares) {
+    var otro = desplegable.getAttribute('data-inv-depende');
+    if (!otro) { return ''; }
+    var par = pares.filter(function (p) { return p.nombre === otro; })[0];
+    var enLaPagina = desplegable.form && desplegable.form.elements.namedItem(otro);
+    return (par && par.valor) || (enLaPagina && enLaPagina.value) || '';
+  }
+
+  // la opción de lo nuevo en un desplegable (la que ya tenga o una al final), con el texto con el que enseña las suyas
+  // (el corto, sin la sede delante, si lo dice: data-inv-corto) y, si depende de otro campo, de qué es (data-de)
+  function opcionNueva(desplegable, datos, de) {
+    var id = String(datos.id);
+    var opcion = Array.prototype.filter.call(desplegable.options, function (o) { return o.value === id; })[0];
+    if (!opcion) {
+      opcion = document.createElement('option');
+      opcion.value = id;
+      opcion.textContent = String(desplegable.hasAttribute('data-inv-corto') && datos.corto ? datos.corto :
+                                  datos.texto);
+      if (de) { opcion.setAttribute('data-de', de); }
+      desplegable.appendChild(opcion);
+    }
+    return opcion;
+  }
+
+  // elegida (en uno de varios, sin quitar las otras), y su «change» como si se hubiera elegido a mano: lo que
+  // depende de él se pone al día (el «Dentro de» de una ubicación, los puertos de un equipo)
+  function eligeNuevo(desplegable, opcion) {
+    opcion.hidden = false;
+    opcion.disabled = false;
+    opcion.selected = true;
+    desplegable.classList.remove('is-invalid');
+    desplegable.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  // sin elegir: en otro desplegable de la página que crea lo mismo, o en el suyo si no va con lo elegido en la página.
+  // En uno que depende de otro campo (data-inv-depende) se ve solo con lo suyo elegido en él; en uno que htmx vuelve a
+  // llenar al cambiar otro campo (el «Dentro de» de una ubicación, con las de su sede), no se pone: ya lo traerá él
+  function anadeSinElegir(desplegable, datos, de) {
+    var pagina = desplegable.form;
+    if (!pagina || pagina.querySelector('[hx-target="#' + CSS.escape(desplegable.id) + '"]')) { return; }
+    var opcion = opcionNueva(desplegable, datos, de);
+    var otro = desplegable.getAttribute('data-inv-depende');
+    var padre = otro && pagina.elements.namedItem(otro);
+    if (padre && !opcion.selected) {
+      var vale = (opcion.getAttribute('data-de') || '').split(' ').indexOf(padre.value) !== -1;
+      opcion.hidden = !vale;
+      opcion.disabled = !vale;
+    }
+  }
+
+  // el alta que abre un «+», sin para qué desplegable es (?para=)
+  function altaDe(boton) {
+    var url = new URL(boton.getAttribute('data-inv-crear'), window.location.href);
+    url.searchParams.delete('para');
+    return url.pathname + url.search;
+  }
+
+  // los otros «+» del formulario de la página que abren la misma alta con lo mismo (Responsable y Responsable funcional
+  // de una aplicación, Equipo A y Equipo B de un enlace): lo nuevo también va en sus desplegables, sin elegir
+  function hermanos(boton) {
+    var alta = altaDe(boton), con = boton.getAttribute('data-inv-crear-con') || '';
+    return Array.prototype.filter.call(boton.form ? boton.form.querySelectorAll('[data-inv-crear]') : [], function (b) {
+      return b !== boton && altaDe(b) === alta && (b.getAttribute('data-inv-crear-con') || '') === con;
+    });
+  }
+
+  // la respuesta a un alta pedida para la ventana por un «+» que ya no es el suyo: con el servidor lento, dos «+»
+  // seguidos piden dos, y solo vale la del último (con la otra, lo creado iría al desplegable de otro campo)
+  function deOtroBoton(detalle) {
+    var destino = detalle && detalle.target;
+    return !!(destino && destino.id === 'inv-ventana-dialogo') &&
+      !(crear && detalle.requestConfig && detalle.requestConfig.elt === crear.boton);
+  }
+
+  // lo que la página diría al guardar («Se ha guardado «...».» y los avisos), debajo del desplegable, en vez del error
+  // que tuviera (el de un formulario enviado sin él)
+  function avisaJunto(caja, avisos) {
+    var campo = caja && caja.parentNode;
+    if (!campo) { return; }
+    Array.prototype.slice.call(campo.children).forEach(function (hijo) {
+      if (hijo.hasAttribute('data-inv-creado') || hijo.classList.contains('invalid-feedback')) { campo.removeChild(hijo); }
+    });
+    if (!avisos.length) { return; }
+    var nota = document.createElement('div');
+    nota.className = 'form-hint';
+    nota.setAttribute('role', 'status');
+    nota.setAttribute('data-inv-creado', '');
+    avisos.forEach(function (aviso) {
+      var linea = document.createElement('div');
+      linea.className = aviso.nivel === 'warning' ? 'text-warning' : 'text-success';
+      linea.textContent = aviso.texto;
+      nota.appendChild(linea);
+    });
+    campo.insertBefore(nota, caja.nextSibling);
+  }
+
+  // un fallo al abrir o al guardar: se dice arriba en la ventana (se abre, si aún no lo estaba); el desplegable, igual
+  function errorEnLaVentana(texto) {
+    var ventana = document.getElementById('inv-ventana'), dialogo = document.getElementById('inv-ventana-dialogo');
+    if (!ventana || !dialogo) { return; }
+    var cuerpo = dialogo.querySelector('.modal-body');
+    if (!cuerpo) {
+      var contenido = document.createElement('div'), cabecera = document.createElement('div');
+      var titulo = document.createElement('h2'), cerrar = document.createElement('button');
+      contenido.className = 'modal-content';
+      cabecera.className = 'modal-header';
+      titulo.className = 'modal-title';
+      titulo.id = 'inv-ventana-titulo';
+      titulo.textContent = 'No se ha podido abrir';
+      cerrar.type = 'button';
+      cerrar.className = 'btn-close';
+      cerrar.setAttribute('data-bs-dismiss', 'modal');
+      cerrar.setAttribute('aria-label', 'Cerrar');
+      cuerpo = document.createElement('div');
+      cuerpo.className = 'modal-body';
+      cabecera.appendChild(titulo);
+      cabecera.appendChild(cerrar);
+      contenido.appendChild(cabecera);
+      contenido.appendChild(cuerpo);
+      dialogo.textContent = '';
+      dialogo.appendChild(contenido);
+    }
+    var aviso = cuerpo.querySelector('[data-inv-ventana-error]');
+    if (!aviso) {
+      aviso = document.createElement('div');
+      aviso.className = 'alert alert-danger';
+      aviso.setAttribute('role', 'alert');
+      aviso.setAttribute('data-inv-ventana-error', '');
+      cuerpo.insertBefore(aviso, cuerpo.firstChild);
+    }
+    aviso.textContent = texto;
+    var instancia = ventanaDeBootstrap(ventana);
+    if (instancia && !ventana.classList.contains('show')) { instancia.show(); }
+  }
+
+  // el «+»: pide el alta, con lo que toma de otros campos del formulario (data-inv-crear-con: «sede=sede»), si están
+  // puestos
+  document.addEventListener('click', function (ev) {
+    var boton = ev.target.closest('[data-inv-crear]');
+    if (!boton || !window.htmx) { return; }
+    ev.preventDefault();
+    var url = new URL(boton.getAttribute('data-inv-crear'), window.location.href);
+    new URLSearchParams(boton.getAttribute('data-inv-crear-con') || '').forEach(function (campo, param) {
+      var otro = boton.form && boton.form.elements.namedItem(campo);
+      if (otro && otro.value) { url.searchParams.set(param, otro.value); }
+    });
+    crear = { boton: boton, guardado: false };
+    window.htmx.ajax('GET', url.pathname + url.search,
+                     { source: boton, target: '#inv-ventana-dialogo', swap: 'innerHTML' })
+      .catch(function () { /* ya lo dice la ventana (htmx:sendError) */ });
+  });
+
+  // llega el formulario: a la ventana (si no estaba abierta, se abre), con el ancho que pide y el foco en su sitio
+  document.addEventListener('htmx:load', function (ev) {
+    var formulario = ev.target;
+    if (!formulario.matches || !formulario.matches('[data-inv-ventana-formulario]')) { return; }
+    var ventana = document.getElementById('inv-ventana'), dialogo = document.getElementById('inv-ventana-dialogo');
+    if (!ventana || !dialogo) { return; }
+    var ancho = !!formulario.querySelector('.inv-bloques-varios');
+    dialogo.classList.toggle('modal-xl', ancho);
+    dialogo.classList.toggle('modal-lg', !ancho);
+    bloquesPorTipo(formulario);
+    if (ventana.classList.contains('show')) {
+      primerCampo(formulario);
+    } else {
+      var instancia = ventanaDeBootstrap(ventana);
+      if (instancia) { instancia.show(); }
+    }
+  });
+
+  document.addEventListener('shown.bs.modal', function (ev) {
+    if (ev.target.id !== 'inv-ventana') { return; }
+    var formulario = ev.target.querySelector('[data-inv-ventana-formulario]');
+    var cerrar = ev.target.querySelector('.btn-close');
+    if (formulario) { primerCampo(formulario); } else if (cerrar) { cerrar.focus(); }
+  });
+
+  // mientras se guarda no se cierra (lo creado se quedaría sin elegir); al haberse guardado, sí
+  document.addEventListener('hide.bs.modal', function (ev) {
+    if (ev.target.id !== 'inv-ventana') { return; }
+    var formulario = ev.target.querySelector('[data-inv-ventana-formulario]');
+    if (formulario && formulario.classList.contains('htmx-request') && !(crear && crear.guardado)) {
+      ev.preventDefault();
+    }
+  });
+
+  // cerrada: se vacía y el foco vuelve al desplegable (o a su «+»)
+  document.addEventListener('hidden.bs.modal', function (ev) {
+    if (ev.target.id !== 'inv-ventana') { return; }
+    var dialogo = document.getElementById('inv-ventana-dialogo');
+    dialogo.textContent = '';
+    dialogo.classList.remove('modal-lg', 'modal-xl');
+    var vuelta = crear && (desplegableDe(crear.boton) || crear.boton);
+    crear = null;
+    if (vuelta && document.body.contains(vuelta)) { vuelta.focus(); }
+  });
+
+  // guardado (nucleo/crear.py creado): lo nuevo, elegido en su desplegable y, sin elegir, en los otros de la página que
+  // crean lo mismo; lo que se dice, debajo; y se cierra. Si en la ventana se eligió para lo nuevo algo distinto de lo
+  // que tiene la página en un campo que el «+» le pasó (un puerto de otro equipo, una ubicación de otra sede), no se
+  // elige y debajo se dice por qué; si ese campo de la página estaba vacío, se le pone lo de la ventana (y su «change»)
+  document.addEventListener('inv-creado', function (ev) {
+    var formulario = ev.target.closest && ev.target.closest('[data-inv-ventana-formulario]');
+    if (!crear || !formulario || !enLaVentana(formulario)) { return; }
+    crear.guardado = true;
+    var boton = crear.boton, desplegable = desplegableDe(boton), datos = ev.detail || {};
+    var pares = conLaPagina(boton, formulario), choca = pares.filter(function (p) { return p.choca; })[0];
+    if (desplegable) {
+      var avisos = (datos.avisos || []).slice(), de = deDelNuevo(desplegable, pares);
+      if (choca) {
+        anadeSinElegir(desplegable, datos, de);
+        avisos.push({ nivel: 'warning', texto: 'No se ha elegido: no va con lo elegido en «' + etiquetaDe(choca.campo) +
+                                               '».' });
+      } else {
+        eligeNuevo(desplegable, opcionNueva(desplegable, datos, de));
+        pares.forEach(function (p) {
+          if (p.campo.value === '' && p.valor !== '') {
+            p.campo.value = p.valor;
+            p.campo.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        });
+      }
+      avisaJunto(desplegable.closest('[data-inv-con-crear]'), avisos);
+    }
+    hermanos(boton).forEach(function (otro) {
+      var suyo = desplegableDe(otro);
+      if (suyo) { anadeSinElegir(suyo, datos, deDelNuevo(suyo, pares)); }
+    });
+    var instancia = ventanaDeBootstrap(document.getElementById('inv-ventana'));
+    if (instancia) { instancia.hide(); }
+  });
+
+  // lo que llega a la ventana tiene que ser su formulario, el del último «+» pulsado (deOtroBoton): otra cosa (la
+  // página de entrar, si la sesión ha caducado) no se pinta dentro
+  document.addEventListener('htmx:beforeSwap', function (ev) {
+    var destino = ev.detail.target;
+    if (!ev.detail.shouldSwap || !destino || !destino.matches ||
+        !(destino.id === 'inv-ventana-dialogo' || destino.matches('[data-inv-ventana-formulario]'))) { return; }
+    if (deOtroBoton(ev.detail)) {
+      ev.detail.shouldSwap = false;
+    } else if ((ev.detail.serverResponse || '').indexOf('data-inv-ventana-formulario') === -1) {
+      ev.detail.shouldSwap = false;
+      errorEnLaVentana('No se ha podido abrir o guardar: puede que la sesión haya caducado. Recarga la página.');
+    }
+  });
+
+  document.addEventListener('htmx:responseError', function (ev) {
+    if (!enLaVentana(ev.detail.target) || deOtroBoton(ev.detail)) { return; }
+    var estado = ev.detail.xhr ? ev.detail.xhr.status : 0;
+    errorEnLaVentana(estado === 403 ? 'No tienes permiso para crear esto, o la sesión ha cambiado: recarga la página.'
+      : 'Algo ha fallado en el servidor (error ' + estado + '). Inténtalo otra vez.');
+  });
+
+  document.addEventListener('htmx:sendError', function (ev) {
+    if (enLaVentana(ev.detail.target) && !deOtroBoton(ev.detail)) {
+      errorEnLaVentana('El servidor no responde. Comprueba la conexión e inténtalo otra vez.');
+    }
+  });
+
   document.addEventListener('DOMContentLoaded', function () {
-    bloquesPorTipo();
+    document.querySelectorAll('form.inv-formulario').forEach(bloquesPorTipo);
     opcionesQueDependen();
     filtrosDeVarios();
     leyendaDelMapa();

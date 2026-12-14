@@ -106,6 +106,7 @@
             <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
               {% if user.is_staff %}<a href="{% url 'admin:index' %}" class="dropdown-item"><i class="ti ti-users me-2" aria-hidden="true"></i>Usuarios y permisos</a>{% endif %}
               {% if not user|entra_con_ldap %}<a href="{% url 'password_change' %}" class="dropdown-item"><i class="ti ti-key me-2" aria-hidden="true"></i>Cambiar mi contraseña</a>{% endif %}
+              <a href="{% url 'doble_factor' %}" class="dropdown-item"><i class="ti ti-shield-lock me-2" aria-hidden="true"></i>Doble factor</a>
               <div class="dropdown-divider"></div>
               <form method="post" action="{% url 'logout' %}">{% csrf_token %}
                 <button type="submit" class="dropdown-item"><i class="ti ti-logout me-2" aria-hidden="true"></i>Salir</button>
@@ -153,6 +154,13 @@
       </div>
     </footer>
   </div>
+</div>
+{% comment %}La ventana de crear al vuelo (nucleo/crear.py): el botón + de un desplegable trae aquí el formulario de alta
+(nucleo/ventana.html) y la abre (inventario.js). Va fuera de la página, para no quedar dentro de su formulario. Al
+pinchar fuera no se cierra (lo escrito no se pierde sin querer): Esc, Cancelar o la X.{% endcomment %}
+<div class="modal modal-blur fade" id="inv-ventana" tabindex="-1" aria-labelledby="inv-ventana-titulo" aria-hidden="true"
+     data-bs-backdrop="static">
+  <div class="modal-dialog modal-dialog-scrollable modal-fullscreen-sm-down" id="inv-ventana-dialogo"></div>
 </div>
 <script src="{% static 'vendor/tabler/tabler.min.js' %}"></script>
 <script src="{% static 'vendor/htmx/htmx.min.js' %}"></script>

@@ -120,7 +120,7 @@ y daría por encendida una máquina apagada.
   [Ajustes](ajustes.md#escáner) (24 por defecto) o más sin verse, pero solo si el descubrimiento sigue mirando donde
   se la veía: una IP suya está en un segmento que el escáner ha recorrido bien en sus últimas pasadas y que ve sin
   cortes desde antes de esas horas, o el switch donde se vio su MAC por última vez se ha leído bien por SNMP después.
-  Así, con el escáner parado, un segmento sin escanear o un switch que no se lee, no se apaga nada.
+  Si no se cumple ninguna de las dos (el escáner no ve bien su segmento y ese switch no se lee), no se apaga.
 - **Vuelve sola a Activa** la máquina Apagada que se ha visto en esas horas y después de pasar a Apagada. También la
   que se apagó a mano y vuelve a responder: si responde, está encendida. Lo que respondió antes de apagarla no cuenta.
 - **No se tocan nunca** las que no se han visto nunca, las Averiadas, las Retiradas y las marcadas «Excluir del

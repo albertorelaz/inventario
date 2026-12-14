@@ -24,3 +24,6 @@ cryptography>=51.0.1,<52
 # compila aparte (etapa ldap)
 django-auth-ldap>=5.4.0,<6
 python-ldap>=3.4.8,<4
+# el código QR para dar de alta el doble factor en el móvil (accesos/doble_factor.py): SVG hecho en el servidor, sin
+# JavaScript. Solo Python, sin otras librerías
+segno>=1.6.6,<2

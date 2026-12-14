@@ -96,11 +96,35 @@ reiniciar nada.
 
 Cómo funciona el escaneo de puertos y qué hacer con lo que encuentra: [El escáner](escaner.md#puertos-abiertos).
 
+## Software instalado
+
+Lo que hace la lectura SNMP con el software de los servidores (ver [El software instalado de los
+servidores](snmp.md#el-software-instalado-de-los-servidores)). Valen desde la siguiente lectura.
+
+| Ajuste | Qué hace |
+|---|---|
+| **Días sin ver un programa para quitarlo** | Lo que la lectura SNMP apuntó sola en un servidor y ya no ve se quita de él pasados estos días, en una lectura que lee entera su tabla de software. Lo apuntado a mano o importado no se quita nunca, ni lo que tiene comentarios, campos personalizados o notas de una persona. Por defecto, 7; de 1 a 3650 |
+| **Programas que no se apuntan** | Uno por línea, sin mirar mayúsculas; `*` vale por cualquier texto (`lib*`, `*-doc`). Se compara con el nombre del programa, sin su versión. Como mucho, 200 líneas de 100 caracteres, y una que es solo `*` no vale. La lectura SNMP no los apunta, aunque estén en el catálogo, y quita de las máquinas los que apuntó ella |
+
+## Seguridad
+
+| Ajuste | Qué hace |
+|---|---|
+| **Doble factor obligatorio** | Quién tiene que entrar con un código del móvil además de la contraseña: **Nadie: cada uno decide** (por defecto), **Los superusuarios** o **Todos**. Quien lo tiene que usar y aún no lo ha activado, al entrar solo puede activarlo. Sin la clave de cifrado del servidor (`INVENTARIO_CLAVE_CIFRADO`, en el `.env`) no se puede hacer obligatorio. Cada uno puede activarlo aunque no sea obligatorio |
+
+Todo sobre el doble factor, en [Doble factor](doble-factor.md).
+
 ## Descargar y cargar la configuración
 
 Abajo, **Descargar la configuración** da un fichero `configuracion.json` con todos estos ajustes (también el formato y
 los plazos) y el logo; **Cargar la configuración** los pone desde uno de esos ficheros. Lo que el fichero no trae (uno
 hecho antes de que hubiera la moneda o los plazos) se queda como está. Ver [Copias de seguridad](copias.md).
+
+## Exportar a Nagios
+
+Al final, la tarjeta **Nagios** lleva a **Exportar a Nagios**: un .zip con la configuración para vigilar con Nagios
+los equipos en uso, las webs de las aplicaciones, los puertos abiertos y los certificados. Todo, en [Exportar a
+Nagios](nagios.md).
 
 ## Lo que no está en Ajustes
 

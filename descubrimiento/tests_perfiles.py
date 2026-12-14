@@ -30,6 +30,11 @@ OTRA = 'otra-clave-del-servidor-para-las-pruebas-2'
 COMUNIDAD = 'comunidad-de-prueba-1'
 DE_AUTENTICACION = 'secreta-autenticacion-1'
 DE_CIFRADO = 'secreta-cifrado-1'
+# lo que no va en el informe de un error: la comunidad y las claves escritas, también con el prefijo «ventana-» (el
+# alta en la ventana de crear al vuelo, nucleo/crear.py)
+SIN_INFORME = {'nueva_comunidad', 'nueva_clave_autenticacion', 'nueva_clave_cifrado', 'nueva_clave_api',
+               'ventana-nueva_comunidad', 'ventana-nueva_clave_autenticacion', 'ventana-nueva_clave_cifrado',
+               'ventana-nueva_clave_api'}
 
 
 @override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE)
@@ -216,9 +221,24 @@ class Paginas(ConPerfiles):
                 for escrito in (DE_AUTENTICACION, DE_CIFRADO, 'corta77', 'corta88'):
                     self.assertNotIn(escrito, html)
                 # ni en el informe de un error, si algo fallara al guardar
-                self.assertEqual(set(r.wsgi_request.sensitive_post_parameters),
-                                 {'nueva_comunidad', 'nueva_clave_autenticacion', 'nueva_clave_cifrado',
-                                  'nueva_clave_api'})
+                self.assertEqual(set(r.wsgi_request.sensitive_post_parameters), SIN_INFORME)
+        self.assertFalse(PerfilAcceso.objects.filter(nombre='Routers').exists())
+
+    def test_en_la_ventana_tampoco(self):
+        # el alta en la ventana de crear al vuelo (nucleo/crear.py), con los campos con «ventana-» delante
+        datos = {'nombre': 'Routers', 'tipo': 'snmp_v3', 'puerto': '161', 'espera': '2', 'reintentos': '1',
+                 'usuario': 'lector', 'autenticacion': 'SHA', 'nueva_clave_autenticacion': DE_AUTENTICACION,
+                 'cifrado': 'AES', 'nueva_clave_cifrado': 'corta88'}
+        r = self.client.post(url_de(PerfilAcceso, 'nuevo') + '?ventana=1',
+                             {f'ventana-{k}': v for k, v in datos.items()}, HTTP_HX_REQUEST='true')
+        self.assertEqual(r.status_code, 200)
+        self.assertTemplateUsed(r, 'nucleo/ventana.html')
+        self.assertEqual(r.context['form'].errors['nueva_clave_cifrado'],
+                         ['La clave de cifrado tiene que tener al menos 8 caracteres.'])
+        html = r.content.decode()
+        for escrito in (DE_AUTENTICACION, 'corta88'):
+            self.assertNotIn(escrito, html)
+        self.assertEqual(set(r.wsgi_request.sensitive_post_parameters), SIN_INFORME)
         self.assertFalse(PerfilAcceso.objects.filter(nombre='Routers').exists())
 
     def test_limites_y_nombre_unico(self):

@@ -81,6 +81,8 @@ algo falla.
 - **Los equipos descubiertos que ya no se ven**: los pendientes que no se ven desde hace 30 días y los ignorados que
   no se ven desde hace 180. Los dados de alta y los asociados no se borran nunca: dicen de dónde salió cada máquina (ver
   [Equipos descubiertos](equipos-descubiertos.md#cuándo-desaparece)).
+- **El software instalado que deja de verse en los servidores, no**: lo quita la propia lectura SNMP, cuando lee
+  entera la tabla de software de la máquina (ver [SNMP](snmp.md#qué-se-quita)).
 
 Para lanzarla a mano (con el mismo candado: si la de las 00:00 UTC aún no ha acabado, no hace nada):
 

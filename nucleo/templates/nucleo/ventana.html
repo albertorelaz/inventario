@@ -1,0 +1,26 @@
+{% comment %}
+El alta en la ventana de crear al vuelo (nucleo/crear.py, nucleo/vistas.py Nuevo): solo el formulario, sin la página,
+con sus campos con el prefijo ventana-. htmx lo pone en la ventana de base.html; al guardar, lo manda y lo cambia por
+la respuesta: el mismo formulario con sus errores o, si se ha guardado, nada (204: lo creado va en la cabecera
+HX-Trigger y lo elige inventario.js). Dentro no hay botones para crear: una cosa cada vez. Lo que el formulario dice a
+htmx es solo suyo (hx-disinherit): los desplegables de dentro que se vuelven a llenar no lo heredan.
+{% endcomment %}<form method="post" action="{{ request.get_full_path }}" novalidate class="modal-content inv-formulario"
+      hx-post="{{ request.get_full_path }}" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop"
+      hx-disabled-elt="find button[type='submit']" hx-disinherit="hx-target hx-swap hx-sync hx-disabled-elt"
+      data-inv-ventana-formulario data-inv-prefijo="{{ form.prefix }}-">
+  {% csrf_token %}
+  <div class="modal-header">
+    <h2 class="modal-title" id="inv-ventana-titulo">{{ titulo }}</h2>
+    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar sin guardar"></button>
+  </div>
+  <div class="modal-body">
+    {% if sin_clave %}<div class="alert alert-warning" role="alert">{{ sin_clave }}</div>{% endif %}
+    {% for oculto in form.hidden_fields %}{{ oculto }}{% endfor %}
+    {% if form.non_field_errors %}<div class="alert alert-danger" role="alert">{% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}</div>{% endif %}
+    {% include 'nucleo/inc/bloques.html' %}
+  </div>
+  <div class="modal-footer">
+    <button type="button" class="btn btn-link" data-bs-dismiss="modal">Cancelar</button>
+    <button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy" aria-hidden="true"></i> Guardar</button>
+  </div>
+</form>

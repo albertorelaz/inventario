@@ -1,0 +1,78 @@
+@startuml
+!include ../estilo.iuml
+' Colores de los participantes: verde lo de la aplicación, azul las personas, gris la base.
+skinparam participant {
+  BorderColor<<app>> #2E7D32
+  BackgroundColor<<app>> #E6F4EA
+}
+skinparam SequenceBoxBorderColor #A0AEC0
+skinparam SequenceBoxBackgroundColor #FAFAFA
+hide stereotype
+title Secuencia: una petición web, del navegador a la base
+autonumber
+
+actor "Persona\n(navegador)" as Nav
+participant "proxy\n(nginx)" as Proxy <<app>>
+box "web (gunicorn + Django)"
+participant "Middlewares\n(config/settings.py)" as MW <<app>>
+participant "La vista\n(nucleo.vistas.Comun)" as Vista <<app>>
+end box
+database "PostgreSQL" as Base
+database "Tablas de\nhistorial" as Hist
+
+Nav -> Proxy : GET o POST por HTTPS\n(TLS 1.2 o 1.3)
+note left of Proxy
+  Por el 80 (HTTP),
+  301 a https.
+end note
+Proxy -> MW : HTTPS interno a web:8000 (TLS 1.3, con el certificado del proxy),\ncon la IP de quien se conecta (X-Forwarded-For) y X-Forwarded-Proto: https
+note right of Proxy
+  Lo subido, hasta 20 MB.
+  gunicorn: 3 procesos; corta
+  una petición a los 60 s.
+end note
+
+group a la ida, de arriba abajo (en el orden de MIDDLEWARE)
+  MW -> MW : SoloDelProxy: si no viene del proxy,\nquita las cabeceras X-Forwarded-*
+  MW -> MW : SecurityMiddleware: lo que no llega\npor HTTPS, a HTTPS
+  MW -> MW : SinNulos: un carácter nulo\nen los parámetros, 400
+  MW -> MW : WhiteNoise: lo de /static/\nlo sirve él y acaba aquí
+  MW -> MW : PorPeticion: abre el almacén\nde esta petición
+  MW -> Base : sesión y cuenta (SessionMiddleware y\nAuthenticationMiddleware, al mirarlas)
+  MW -> MW : TopeDeSesion: más de 12 horas desde\nque entró, sale y a la página de entrar
+  MW -> MW : HistoryMiddleware: contexto del\nhistorial (la cuenta y la URL)
+end
+MW -> MW : con la vista ya elegida por la URL, justo\nantes de llamarla, CSRF: un POST sin su token, 403
+
+MW -> Vista : la vista de la URL
+alt sin sesión
+  Vista --> MW : a la página de entrar (LoginRequiredMixin)
+else sin el permiso de esa tabla (ver, añadir, cambiar o borrar)
+  Vista --> MW : 403 (PermissionRequiredMixin)
+else con sesión y con permiso
+  Vista -> Base : los Ajustes y el menú: la primera vez\nque se piden; luego, del almacén
+  Vista -> Base : las consultas de la página
+  opt un POST que guarda (un formulario)
+    Vista -> Base : INSERT, UPDATE o DELETE
+    Base -> Hist : el trigger copia la fila\ncon el contexto
+  end
+  Vista --> MW : la página (HTML) o, si ha guardado, un 302\na la ficha (tras borrar, a la lista)
+end
+
+group de vuelta, de abajo arriba
+  MW -> MW : X-Frame-Options: DENY
+  MW -> MW : con sesión, Cache-Control: no-store
+  MW -> Base : guarda la sesión: caduca a los 60 minutos sin\nusarla (o los de INVENTARIO_MINUTOS_SESION)\ny al cerrar el navegador
+  MW -> MW : tira el almacén de la petición
+  MW -> MW : Content-Security-Policy: solo\nlo de la propia aplicación
+end
+MW --> Proxy : la respuesta
+Proxy --> Nav : la respuesta, con nosniff\ny Referrer-Policy: same-origin
+
+note over MW, Base
+  Guardar o borrar los Ajustes, una categoría, un campo personalizado,
+  un segmento o un tipo de periférico vacía el almacén: lo que se pinte
+  después lo vuelve a leer. La conexión con la base se reutiliza hasta
+  60 s, comprobándola antes.
+end note
+@enduml

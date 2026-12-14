@@ -1,0 +1,60 @@
+{% extends 'base.html' %}
+{# «Elegir qué va a Nagios»: los puertos de una máquina, cada uno con su casilla (nucleo/nagios/ventana.py puertos). En
+   su propia página y de 200 en 200: así ningún formulario manda más campos de los que deja Django #}
+
+{% block migas %}
+  <div class="page-pretitle">
+    <a href="{% url 'nucleo:ajustes' %}" class="text-reset">Ajustes</a> /
+    <a href="{% url 'nucleo:nagios' %}" class="text-reset">Exportar a Nagios</a> /
+    <a href="{{ volver }}" class="text-reset">Elegir qué va a Nagios</a>
+  </div>
+{% endblock %}
+
+{% block acciones %}
+  <a href="{{ volver }}" class="btn"><i class="ti ti-arrow-left" aria-hidden="true"></i> Volver a Equipos</a>
+{% endblock %}
+
+{% block contenido %}
+<p class="text-secondary">
+  <a href="{{ m.get_absolute_url }}">{{ m.nombre }}</a>
+  · {% if m.ip_principal_id %}{{ m.ip_principal }}{% else %}sin IP principal{% endif %}{% if m.categoria %} · {{ m.categoria }}{% endif %}{% if m.estado != 'activa' %} · {{ m.get_estado_display|lower }}{% endif %}
+</p>
+
+{% if not m.puede %}
+  <div class="alert alert-info" role="status">Esta máquina no puede ir a Nagios: {{ porque }}. Para que vaya, cambia eso en su ficha.</div>
+{% else %}
+  {% if m.fuera %}<div class="alert alert-info" role="status">La máquina está quitada en «Equipos»: no va ninguno de sus puertos. Lo que elijas aquí cuenta cuando la vuelvas a poner.</div>{% endif %}
+  {% if not van_los_puertos %}<div class="alert alert-info" role="status">La comprobación de los puertos está quitada: no va ninguno (en «Comprobaciones»). Lo que elijas aquí cuenta cuando la vuelvas a poner.</div>{% endif %}
+  <form method="post" action="{% url 'nucleo:nagios_elegir_guardar_puertos' m.pk %}" class="card">
+    {% csrf_token %}
+    <input type="hidden" name="volver" value="{{ volver }}">
+    <div class="card-header">
+      <h3 class="card-title">Puertos que irían a Nagios <span class="text-secondary fw-normal small">van {{ van }} · no van {{ no_van }}{% if ya_no_se_ven %} · quitados que ya no se ven: {{ ya_no_se_ven }}{% endif %}</span></h3>
+    </div>
+    <div class="list-group list-group-flush">
+      {% for p in pagina %}
+        <label class="list-group-item d-flex gap-2 align-items-start">
+          <input type="hidden" name="puerto_en_pagina" value="{{ p.clave }}">
+          <input class="form-check-input mt-1" type="checkbox" name="puerto_va" value="{{ p.clave }}"{% if p.va %} checked{% endif %}>
+          <span style="min-width: 0">
+            <span class="fw-medium">{{ p.etiqueta }} · {{ p.nombre }}</span>{% if not p.va %} <span class="badge bg-orange-lt">Quitado</span>{% endif %}
+            {% if p.apps %}<span class="text-secondary small d-block text-break">De {{ p.apps|join:', ' }}</span>{% endif %}
+            {% if not p.visto %}<span class="text-secondary small d-block">El escáner ya no lo ve: si lo vuelve a ver, no irá mientras siga quitado.</span>{% endif %}
+          </span>
+        </label>
+      {% empty %}
+        <div class="list-group-item text-secondary">No tiene ningún puerto que vaya a Nagios: solo va la comprobación del equipo (el ping, o un puerto TCP).</div>
+      {% endfor %}
+    </div>
+    <div class="card-footer d-flex flex-wrap align-items-center gap-3">
+      {% if pagina.object_list %}<button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy" aria-hidden="true"></i> Guardar</button>{% endif %}
+      {% include 'nucleo/inc/paginas.html' with parametro='pagina_puerto' %}
+    </div>
+  </form>
+  <p class="text-secondary small mt-2">
+    Son los que ha visto el escáner (nuevos o confirmados) y los de los despliegues de sus aplicaciones. Un puerto
+    quitado se guarda por su protocolo y su número: si el escáner deja de verlo y lo vuelve a ver, sigue quitado. El DNS
+    (53) es uno solo, por TCP y por UDP.
+  </p>
+{% endif %}
+{% endblock %}

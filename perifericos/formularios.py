@@ -1,5 +1,3 @@
-import json
-
 from django import forms
 from django.db.models import Q
 from django.urls import reverse
@@ -27,6 +25,7 @@ class PerifericoFormulario(FormularioBase):
         ('Compra y garantía', ['proveedor', 'fecha_compra', 'fin_garantia', 'ultima_verificacion', 'fecha_baja']),
         ('Etiquetas y comentarios', ['etiquetas', 'comentarios']),
     ]
+    CREAR_CON = {'ubicacion': {'sede': 'sede'}}     # la ubicación nueva, en la sede elegida
 
     # auxiliar de la ubicación: no se guarda; solo deja en el desplegable las ubicaciones de esa sede
     sede = forms.ModelChoiceField(Sede.objects.all(), required=False, label='Sede',
@@ -82,7 +81,7 @@ class PerifericoFormulario(FormularioBase):
             'hx-get': reverse('perifericos:ubicaciones_de_la_sede'), 'hx-trigger': 'change',
             'hx-target': f'#{self["ubicacion"].auto_id}', 'hx-swap': 'outerHTML',
             'hx-include': f'[name="{self.add_prefix("ubicacion")}"]',
-            'hx-vals': json.dumps({'periferico': self.instance.pk} if self.instance.pk else {}),
+            'hx-vals': self.hx_vals(**({'periferico': self.instance.pk} if self.instance.pk else {})),
         })
 
     def clean(self):

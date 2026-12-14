@@ -21,6 +21,7 @@ class CertificadoFormulario(FormularioBase):
         ('Contrato y quién lo lleva', ['proveedor', 'contrato', 'importe_anual', 'responsable', 'documentacion', 'etiquetas']),
         ('Comentarios', ['comentarios']),
     ]
+    SIN_CREAR = ('sustituye_a',)        # el que este renueva ya existe
 
     class Meta:
         model = Certificado

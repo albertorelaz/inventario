@@ -171,6 +171,36 @@ class LoQueCuentaLaGuia(SimpleTestCase):
         self.assertIn(f'{lectura.en_mb(lectura.MAX_BYTES)} MB', importar)
         self.assertIn(f'a los {Importacion.DIAS_SIN_IMPORTAR} días', importar)
 
+    def test_el_software_instalado(self):
+        """ajustes.md: los dos ajustes del software con el nombre que sale en la página, su valor por defecto y sus
+        límites; snmp.md: el tope de programas por lectura, los motivos del historial y las anclas a las que llevan
+        Ajustes, la limpieza diaria y la guía de Máquinas."""
+        from django.core.validators import MaxValueValidator, MinValueValidator
+        from django.utils.text import capfirst
+
+        from escaner.snmp import software
+        from nucleo.models import Ajustes
+        ajustes = texto('ajustes.md')
+        for campo in ('dias_software_sin_ver', 'software_que_no_se_apunta'):
+            with self.subTest(campo):
+                self.assertIn(f'**{capfirst(Ajustes._meta.get_field(campo).verbose_name)}**', ajustes)
+        dias = Ajustes._meta.get_field('dias_software_sin_ver')
+        minimo, maximo = ([v.limit_value for v in dias.validators if isinstance(v, tipo)][0]
+                          for tipo in (MinValueValidator, MaxValueValidator))
+        self.assertEqual(dias.default, software.DIAS_SIN_VER)
+        self.assertIn(f'Por defecto, {dias.default}; de {minimo} a {maximo}', ajustes)
+        snmp = re.sub(r'\s+', ' ', texto('snmp.md'))
+        self.assertIn(f'Como mucho, {software.TOPE_SOFTWARE:_} programas por lectura'.replace('_', '.'), snmp)
+        for motivo in ('Leído por SNMP en «srv-ejemplo»: no estaba en el catálogo',
+                       f'El SNMP no lo ve en «srv-ejemplo» desde hace más de {dias.default} días',
+                       'Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP)'):
+            with self.subTest(motivo):
+                self.assertIn(motivo, snmp)
+        self.assertIn('Alta automática', snmp)
+        self.assertTrue({'el-software-instalado-de-los-servidores', 'cómo-se-reconoce', 'cómo-se-parte-lo-leído',
+                         'qué-se-apunta', 'qué-se-quita', 'el-catálogo-de-software'} <= anclas(texto('snmp.md')))
+        self.assertIn('software-instalado', anclas(ajustes))
+
     def test_la_carpeta_del_servidor_se_copia_igual_al_instalar_y_al_actualizar(self):
         # el README dice cómo se crea /srv/inventario la primera vez (con el certificado de prueba) y la guía, cómo se
         # pone al día: la misma orden de git archive
@@ -246,6 +276,25 @@ class LoQueCuentaLaGuia(SimpleTestCase):
             for texto_django in ('Reset password', 'Password-based authentication', 'Disabled'):
                 with self.subTest(texto_django):
                     self.assertIn(str(translation.gettext(texto_django)), guia)
+
+    def test_exportar_a_nagios(self):
+        """nagios.md: todos los grupos que salen en la configuración (el de cada clase de equipo, los fijos y el
+        principio de los que llevan el nombre de una sede, una aplicación...) y los botones con su texto."""
+        from nucleo.nagios import tablas
+        guia = texto('nagios.md')
+        fijos = (tablas.GRUPO_DE_RED, tablas.GRUPO_VIRTUALES, tablas.GRUPO_WEBS, tablas.GRUPO_PUERTOS,
+                 tablas.GRUPO_URLS, tablas.GRUPO_CERTIFICADOS, tablas.GRUPO_SNMP)
+        prefijos = (tablas.GRUPO_SEDE, tablas.GRUPO_SO, tablas.GRUPO_CRITICIDAD, tablas.GRUPO_VRF,
+                    tablas.GRUPO_APLICACION)
+        for grupo in (*(c.grupo for c in tablas.CLASES.values()), *(nombre for nombre, _ in fijos), *prefijos):
+            with self.subTest(grupo):
+                self.assertRegex(guia, rf'(?<![\w-]){re.escape(grupo)}(?![\w])')
+        plantillas = RAIZ / 'nucleo' / 'templates' / 'nucleo'
+        botones = {'Exportar a Nagios': 'ajustes.html', 'Descargar la configuración de Nagios': 'nagios.html'}
+        for boton, pagina in botones.items():
+            with self.subTest(boton):
+                self.assertIn(boton, (plantillas / pagina).read_text(encoding='utf-8'))
+                self.assertIn(f'**{boton}**', guia)
 
 
 class LoQueCuentaLaGuiaConLaBase(TestCase):

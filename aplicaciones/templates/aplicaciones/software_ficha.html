@@ -9,17 +9,16 @@
 {% endblock %}
 
 {% block derecha %}
-{% with instalaciones=object.instalaciones.all %}
 {% if object.sin_soporte %}
   <div class="alert alert-danger" role="alert">
     <i class="ti ti-alert-triangle me-1" aria-hidden="true"></i>
-    Sin soporte del fabricante desde el {{ object.fin_soporte|date:"d/m/Y" }}{% if instalaciones %}: está en {{ instalaciones|length }} máquina{{ instalaciones|length|pluralize }}{% endif %}.
+    Sin soporte del fabricante desde el {{ object.fin_soporte|date:"d/m/Y" }}{% if n_instalaciones %}: está en {{ n_instalaciones }} máquina{{ n_instalaciones|pluralize }}{% endif %}.
   </div>
 {% endif %}
 <div class="card mb-3">
   <div class="card-header">
     <h3 class="card-title">Instalado en</h3>
-    <span class="badge bg-secondary-lt ms-2">{{ instalaciones|length }}</span>
+    <span class="badge bg-secondary-lt ms-2">{{ n_instalaciones }}</span>
     {% if perms.aplicaciones.add_softwareinstalado %}
       <div class="card-actions"><a href="{% url 'aplicaciones:softwareinstalado_nuevo' %}?software={{ object.pk }}&amp;volver={{ object.get_absolute_url|urlencode }}" class="btn btn-sm"><i class="ti ti-plus" aria-hidden="true"></i> Máquina</a></div>
     {% endif %}
@@ -36,6 +35,8 @@
       <div class="list-group-item text-secondary">Todavía no está instalado en ninguna máquina.</div>
     {% endfor %}
   </div>
+  {% if n_instalaciones > instalaciones|length and perms.aplicaciones.view_softwareinstalado %}
+    <div class="card-footer small"><a href="{% url 'aplicaciones:softwareinstalado_lista' %}?software={{ object.pk }}">Ver las {{ n_instalaciones }}</a></div>
+  {% endif %}
 </div>
-{% endwith %}
 {% endblock %}

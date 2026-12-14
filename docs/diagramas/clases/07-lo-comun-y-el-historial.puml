@@ -1,0 +1,96 @@
+@startuml
+!include ../estilo.iuml
+title Clases: lo común a todas las tablas y el historial de cambios
+hide circle
+hide empty methods
+' Sin paquetes, para que se lea mejor: Base, Etiqueta, Proveedor, CampoPersonalizado y Nota son del módulo nucleo;
+' <Tabla>Event y Context, de django-pghistory.
+
+abstract class Base {
+  comentarios : texto
+  campos_extra : JSON
+  creado : fecha y hora
+  modificado : fecha y hora
+}
+class "maquinas.Maquina\ny otras 33 tablas" as Tablas
+hide Tablas members
+class Etiqueta {
+  nombre : texto
+  color : texto
+  se_usa_en : lista de tablas
+}
+class Proveedor {
+  nombre : texto
+  tipo : distribuidor | soporte
+  {field}   | operador | otro (uno o varios)
+  web : URL
+  soporte : texto
+  num_cliente : texto
+}
+class CampoPersonalizado {
+  tabla : texto
+  nombre : texto
+  tipo : texto | texto_largo | numero | si_no
+    | fecha | lista | url | correo
+  obligatorio : sí/no
+  en_lista : sí/no
+  filtrable : sí/no
+}
+class Nota {
+  tipo : info | exito | aviso | peligro
+  texto : texto
+  autor : texto
+  creado : fecha y hora
+}
+class "<Tabla>Event" as Event {
+  pgh_created_at : fecha y hora
+  pgh_label : insert | update | delete
+  {field} los campos de la tabla, menos creado, modificado
+  {field} y los que deja fuera (como lo que cambia solo o las claves)
+}
+class "pghistory.Context" as Context {
+  metadata : JSON
+  {field} quién: user o usuario
+  {field} por qué: url, motivo o importacion
+}
+class "maquinas.CategoriaMaquina" as Categoria
+class "perifericos.TipoPeriferico" as TipoPeriferico
+hide Categoria members
+hide TipoPeriferico members
+
+' arriba, Base y lo que hereda de ella
+Base <|-- Tablas
+Base <|-- Etiqueta
+Base <|-- Proveedor
+Base <|-- CampoPersonalizado
+' abajo, lo que cuelga de cada fila: etiquetas, notas e historial
+Tablas "0..*" -- "0..*" Etiqueta : etiquetas
+Tablas "1" *-- "0..*" Nota : objeto (genérico)
+Tablas "0..1" -- "0..*" Event : pgh_obj
+Event "0..*" --> "0..1" Context : pgh_context
+CampoPersonalizado "0..*" --> "0..1" Categoria : categoria
+CampoPersonalizado "0..*" --> "0..1" TipoPeriferico : tipo_periferico
+
+note bottom of Context
+  Cada <Tabla>Event lo llena un trigger de PostgreSQL:
+  una foto de la fila en cada alta, cambio o baja, con
+  quién y por qué, aunque el cambio venga del escáner,
+  de un script o de psql. Lo llevan 39 de las 50 tablas,
+  y las fotos se quedan aunque se borre la fila.
+end note
+note bottom of Nota
+  Las notas de la pestaña Historial:
+  van con cualquier tabla (enlace
+  genérico) y se borran con su objeto.
+end note
+note bottom of Etiqueta
+  La llevan 15 tablas
+  (Proveedor, entre ellas).
+end note
+note bottom of CampoPersonalizado
+  Los valores van en campos_extra de
+  cada fila. Un campo es de toda la tabla
+  o solo de una categoría de máquina o
+  de un tipo de periférico.
+end note
+@enduml

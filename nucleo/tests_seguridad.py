@@ -24,7 +24,7 @@ from red.models import PuertoAbierto
 
 from .ficha import permiso, url_de
 from .management.commands.prepara_grupos import INVENTARIO
-from .models import Ajustes, CampoPersonalizado
+from .models import Ajustes, CampoPersonalizado, MaquinaFueraDeNagios, PuertoFueraDeNagios
 from .pruebas import PruebaWeb
 from .rutas import PAGINAS
 
@@ -35,7 +35,9 @@ REVISA = {'descubrimiento.equipodescubierto': {'change'},
           # y añade fabricantes y modelos (los que crean de pasada la hoja de máquinas y «Dar de alta»)
           'maquinas.fabricante': {'add'}, 'maquinas.modelo': {'add'}}
 # lo que se puede abrir sin entrar
-PUBLICAS = {'login', 'primer_acceso', 'logout', 'nucleo:logo'}
+PUBLICAS = {'login', 'primer_acceso', 'logout', 'nucleo:logo',
+            # el código del doble factor, tras la contraseña (sin ella, manda a entrar: accesos/tests_doble_factor.py)
+            'segundo_factor'}
 # las demás direcciones que no son de rutas(): quién las ve (todas piden entrar)
 #   'todos': cualquiera que haya entrado (lo que enseñan va filtrado por sus permisos)
 #   'inventario': lo de ver el inventario (las IPs para el escáner, las máquinas para Virtualización, las aplicaciones
@@ -78,6 +80,12 @@ OTRAS = {
     'nucleo:nota_nueva': 'post', 'nucleo:ocultar_primeros_pasos': 'post', 'nucleo:ajustes': 'admin',
     # Ajustes → Dominio: la página, «Probar conexión» y el permiso de las cuentas del dominio (nucleo/tests_ldap.py)
     'nucleo:dominio': 'admin', 'nucleo:dominio_probar': 'post', 'nucleo:dominio_cuentas': 'post',
+    # Ajustes → Exportar a Nagios: la página y el .zip (nucleo/tests_nagios_web.py)
+    'nucleo:nagios': 'admin', 'nucleo:nagios_descargar': 'post',
+    # «Elegir qué va a Nagios»: la ventana y lo que guarda (nucleo/tests_nagios_elegir.py)
+    'nucleo:nagios_elegir': 'admin', 'nucleo:nagios_elegir_equipos': 'post', 'nucleo:nagios_elegir_todas': 'post',
+    'nucleo:nagios_elegir_comprobaciones': 'post', 'nucleo:nagios_elegir_webs': 'post',
+    'nucleo:nagios_elegir_puertos': 'admin', 'nucleo:nagios_elegir_guardar_puertos': 'post',
     # «Columnas» de una lista: quien puede ver esa lista, solo para su cuenta (nucleo/tests_columnas.py)
     'nucleo:columnas': 'post',
     'nucleo:descargar_configuracion': 'admin', 'nucleo:cargar_configuracion': 'post', 'nucleo:comprobacion': 'admin',
@@ -89,6 +97,9 @@ OTRAS = {
     'descubrimiento:perfilacceso_probar': 'admin', 'descubrimiento:perfilacceso_clave_api': 'admin',
     'perifericos:ubicaciones_de_la_sede': 'inventario',
     'perifericos:marcar_verificados': 'post',
+    # el doble factor de cada uno: la página y lo que se cambia con un código (accesos/tests_doble_factor.py)
+    'doble_factor': 'todos', 'doble_factor_activar': 'post', 'doble_factor_codigos': 'post',
+    'doble_factor_quitar': 'post',
 }
 VISTAS = ('lista', 'exportar', None, 'historial', 'historial_exportar', 'notas_exportar', 'nuevo', 'editar', 'borrar')
 ACCION = {'lista': 'view', 'exportar': 'view', None: 'view', 'historial': 'view', 'historial_exportar': 'view',
@@ -197,7 +208,7 @@ class PermisosDeCadaPagina(ConGrupos):
                 'escaner:ip_avisos': [d.ip_pc.pk], 'red:segmento_ocupacion': [d.segmento.pk],
                 'red:segmento_ips': [d.segmento.pk], 'red:direccionip_puertos': [d.ip_pc.pk],
                 'maquinas:maquina_ips': [d.pc.pk], 'maquinas:maquina_macs': [d.pc.pk],
-                'maquinas:maquina_puertos': [d.pc.pk],
+                'maquinas:maquina_puertos': [d.pc.pk], 'nucleo:nagios_elegir_puertos': [d.pc.pk],
                 'escaner:segmento_historico_exportar': [d.segmento.pk], 'escaner:ip_historico_exportar': [d.ip_pc.pk],
                 'escaner:segmento_avisos_exportar': [d.segmento.pk], 'escaner:ip_avisos_exportar': [d.ip_pc.pk],
                 'importacion:plantilla': ['maquinas'], 'importacion:plantilla_csv': ['maquinas'],
@@ -237,6 +248,13 @@ class PermisosDeCadaPagina(ConGrupos):
                                 (reverse('nucleo:cargar_configuracion'), {}, 405),
                                 (reverse('nucleo:dominio_probar'), {}, 405),
                                 (reverse('nucleo:dominio_cuentas'), {'usuario': 'ana.gil', 'edicion': 'si'}, 405),
+                                (reverse('nucleo:nagios_descargar'), {}, 405),
+                                (reverse('nucleo:nagios_elegir_equipos'), {'en_pagina': d.pc.pk}, 405),
+                                (reverse('nucleo:nagios_elegir_todas'), {'que': 'desmarcar', 'confirmado': 'si'}, 405),
+                                (reverse('nucleo:nagios_elegir_comprobaciones'), {}, 405),
+                                (reverse('nucleo:nagios_elegir_webs'), {}, 405),
+                                (reverse('nucleo:nagios_elegir_guardar_puertos', args=[d.pc.pk]),
+                                 {'puerto_en_pagina': 'tcp/22'}, 405),
                                 (reverse('importacion:subir'), {}, 403),
                                 (reverse('importacion:ignorar', args=[1]), {'hoja': 'VDI'}, 403),
                                 (reverse('importacion:modo', args=[1]), {'modo': 'sobrescribir'}, 403),
@@ -253,6 +271,8 @@ class PermisosDeCadaPagina(ConGrupos):
                 self.assertEqual(self.client.get(url).status_code, get)
         d.aviso.refresh_from_db()
         self.assertIsNone(d.aviso.revisado)
+        self.assertFalse(MaquinaFueraDeNagios.objects.exists())
+        self.assertFalse(PuertoFueraDeNagios.objects.exists())
 
     def test_ajustes_y_campos_personalizados_solo_de_administracion(self):
         campo = CampoPersonalizado.objects.get(tabla='maquinas.Maquina')     # (los de Periféricos: perifericos.pantalla)
@@ -354,11 +374,20 @@ class Formularios(ConGrupos):
                            (reverse('nucleo:ajustes'), {'nombre': 'Sin token'}),
                            (reverse('escaner:aviso_revisar', args=[d.aviso.pk]), {}),
                            (reverse('nucleo:ocultar_primeros_pasos'), {}),
+                           (reverse('nucleo:nagios_elegir_equipos'), {'en_pagina': d.pc.pk}),
+                           (reverse('nucleo:nagios_elegir_todas'), {'que': 'desmarcar', 'confirmado': 'si'}),
+                           (reverse('nucleo:nagios_elegir_comprobaciones'), {}),
+                           (reverse('nucleo:nagios_elegir_webs'), {}),
+                           (reverse('nucleo:nagios_elegir_guardar_puertos', args=[d.pc.pk]),
+                            {'puerto_en_pagina': 'tcp/22'}),
                            (reverse('importacion:subir'), {}), (reverse('logout'), {})):
             with self.subTest(url=url):
                 self.assertEqual(cliente.post(url, datos).status_code, 403)
         self.assertFalse(Fabricante.objects.filter(nombre='Sin token').exists())
         self.assertTrue(Fabricante.objects.filter(pk=d.dell.pk).exists())
+        self.assertFalse(MaquinaFueraDeNagios.objects.exists())
+        self.assertFalse(PuertoFueraDeNagios.objects.exists())
+        self.assertTrue(Ajustes.actuales().nagios_puertos)
         # ninguna vista se salta la comprobación
         for nombre, patron in direcciones():
             self.assertFalse(getattr(patron.callback, 'csrf_exempt', False), nombre)

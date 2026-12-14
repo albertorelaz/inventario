@@ -1,3 +1,5 @@
+import json
+
 from django import forms
 
 
@@ -9,8 +11,19 @@ class FormularioBase(forms.ModelForm):
 
     Lleva también los campos personalizados de su tabla (los generales y los de la categoría de la máquina o el tipo
     del periférico), en un bloque propio; sus valores se guardan en campos_extra de la fila.
+
+    Junto a cada desplegable de algo que tiene alta, el botón «+» para crearlo sin salir (crear al vuelo:
+    nucleo/crear.py). SIN_CREAR: los campos que no lo llevan. CREAR_CON: lo que su alta toma de otros campos de este
+    formulario al abrirse ({'ubicacion': {'sede': 'sede'}}: la ubicación nueva, en la sede elegida). CREAR_FIJO: lo que
+    su alta lleva siempre ({'host': {'tipo': 'fisica', 'seccion': 'servidor'}}). CREAR_SOLO: en un desplegable que
+    ofrece menos de lo que su alta deja crear, lo único que se puede elegir, para decirlo en la ventana si lo creado no
+    vale ({'host': 'un equipo físico de una categoría de tipo Servidor'}).
     """
     GRUPOS = None
+    SIN_CREAR = ()
+    CREAR_CON = {}
+    CREAR_FIJO = {}
+    CREAR_SOLO = {}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -79,13 +92,23 @@ class FormularioBase(forms.ModelForm):
         return usa_vrf()
 
     def _valor_inicial(self, nombre):
-        """El valor de un campo del modelo: el enviado, el inicial o el de la fila."""
-        if self.is_bound and nombre in self.data:
-            return self.data.get(nombre)
+        """El valor de un campo del modelo: el enviado (con el prefijo del formulario, si lo lleva: el de la ventana de
+        crear al vuelo), el inicial o el de la fila."""
+        clave = self.add_prefix(nombre)
+        if self.is_bound and clave in self.data:
+            return self.data.get(clave)
         if nombre in self.initial:
             valor = self.initial[nombre]
             return getattr(valor, 'pk', valor)
         return getattr(self.instance, f'{nombre}_id', None) or getattr(self.instance, nombre, None)
+
+    def hx_vals(self, **valores):
+        """El hx-vals de un campo que hace que htmx vuelva a llenar otro (el «Dentro de» de una ubicación al cambiar la
+        sede): `valores` y, si el formulario lleva prefijo (el de la ventana de crear al vuelo), ese prefijo, para que
+        la vista lea los campos con él (nucleo/htmx.py prefijo_de)."""
+        if self.prefix:
+            valores['prefijo'] = self.prefix
+        return json.dumps(valores)
 
     def _campos_personalizados(self):
         from .models import Base, CampoPersonalizado

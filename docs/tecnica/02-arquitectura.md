@@ -35,7 +35,7 @@ flowchart TB
     usuarios -->|"HTTPS"| proxy
     usuarios -.->|"otro puerto"| redireccion
     redireccion -.->|"manda al 443"| proxy
-    proxy -->|"HTTP interno :8000"| web
+    proxy -->|"HTTPS interno :8000<br/>(TLS 1.3, con su certificado)"| web
     web --> db
     tareas --> db
     lecturas --> db
@@ -67,7 +67,7 @@ en `127.0.0.1` (nadie de fuera del servidor lo alcanza).
 | Contenedor | Qué hace | Imagen | Usuario | Red | Puertos | Cuándo |
 |---|---|---|---|---|---|---|
 | `db` | La base de datos: PostgreSQL 19, en el volumen `postgres` | la de la base (la oficial sobre Alpine, con los parches del día) | `postgres` (999), sin root | la de los contenedores | 5433, solo en `127.0.0.1` | siempre |
-| `web` | La aplicación web: gunicorn sirve Django | la de la aplicación | 10001, sin root | la de los contenedores | 8000, sin publicar | siempre |
+| `web` | La aplicación web: gunicorn sirve Django | la de la aplicación | 10001, sin root | la de los contenedores | 8000, sin publicar y solo para el proxy (TLS 1.3, los dos con certificado) | siempre |
 | `tareas` | La cola de las importaciones grandes, «Sobrescribir» y «Fusionar» el Excel entero, una cada vez; y la limpieza diaria a las 00:00 UTC | la de la aplicación | 10001 | la de los contenedores | ninguno | siempre |
 | `descubrimiento` | La escucha de ARP, el escáner cada 5 minutos, el escaneo de puertos cada 3 horas y la limpieza diaria | la de la aplicación | root, con el permiso NET_RAW | la del servidor | ninguno | con el perfil `descubrimiento` |
 | `lecturas` | La lectura SNMP (y por API) de los equipos con perfil de acceso, cada 60 minutos | la de la aplicación | 10001 | la de los contenedores | ninguno | con el perfil `descubrimiento` |
@@ -145,7 +145,7 @@ sequenceDiagram
     participant B as PostgreSQL
     N->>P: HTTPS (TLS 1.2 o 1.3)
     Note over P: límite de 10 intentos por minuto<br/>en las páginas de entrar
-    P->>M: HTTP interno, con la IP real del navegador
+    P->>M: HTTPS interno (TLS 1.3), con la IP real del navegador
     Note over M: solo se fía de esa IP si viene del proxy<br/>HTTPS, cabeceras y política de contenido<br/>sesión, CSRF, cuenta y tope de sesión
     M->>V: la petición, con su usuario
     V->>V: ¿tiene permiso para esto?
@@ -169,6 +169,7 @@ Las capas, en el orden en que pasa la petición (`MIDDLEWARE` en `config/setting
 | `nucleo.peticion.PorPeticion` | Lo que una página lee varias veces (los Ajustes, el menú, las categorías, los campos personalizados) se lee una sola vez por petición |
 | Sesión, CSRF y autenticación | Las de Django: la cookie de sesión y la clave CSRF de cada formulario |
 | `accesos.sesion.TopeDeSesion` | Corta la sesión a las 12 horas de entrar, aunque se use sin parar |
+| `accesos.vistas.ObligaDobleFactor` | Con el doble factor obligatorio (Ajustes → Seguridad), quien aún no lo tiene solo puede activarlo o salir |
 | `nucleo.cabeceras.SinCacheConSesion` | Ninguna página con datos se guarda en la caché del navegador |
 | `XFrameOptionsMiddleware` | Ninguna página se puede meter dentro de otra (clickjacking) |
 | `pghistory.middleware.HistoryMiddleware` | Le dice a la base quién hace cada cambio, para el historial |
@@ -217,14 +218,15 @@ flowchart LR
 Lo común (los permisos, la paginación, la exportación, los campos personalizados, el historial, las notas) está una
 sola vez en `nucleo/` y vale para todos. Lo propio de cada área (la ocupación de un segmento, el mapa de la red, la
 revisión de un equipo descubierto) son páginas suyas. Las partes que cambian sin recargar (los filtros, las pestañas,
-una lista dentro de una ficha) las pide htmx al servidor, que devuelve solo ese trozo de HTML.
+una lista dentro de una ficha, la ventana para crear al vuelo desde un formulario) las pide htmx al servidor, que
+devuelve solo ese trozo de HTML.
 
 ### Los módulos
 
 ```mermaid
 flowchart TB
     nucleo["<b>nucleo</b><br/>lo común: vistas genéricas, historial,<br/>Ajustes, búsqueda, menú, notas, etiquetas"]
-    accesos["<b>accesos</b><br/>entrada, bloqueo<br/>por intentos y sesión"]
+    accesos["<b>accesos</b><br/>entrada, bloqueo<br/>por intentos, sesión<br/>y doble factor"]
     subgraph lugares["Lugares y personas"]
         ubicaciones["ubicaciones"]
         personas["personas"]
@@ -269,9 +271,9 @@ pruebas. El detalle de cada uno, en [Qué hace cada pieza](05-piezas.md).
 
 | Librería | Versión | Para qué |
 |---|---|---|
-| [Tabler](https://tabler.io) | 1.8.1 | El aspecto: estilos y componentes (menús, tarjetas, pestañas, tablas) |
+| [Tabler](https://tabler.io) | 1.8.1 | El aspecto: estilos y componentes (menús, tarjetas, pestañas, tablas, ventanas) |
 | Tabler Icons | 3.55.0 | Los iconos, como fuente: el navegador solo baja los trozos que usa la página |
-| [htmx](https://htmx.org) | 2.0.11 | Cambiar una parte de la página sin recargarla (filtros, pestañas, listas dentro de una ficha) |
+| [htmx](https://htmx.org) | 2.0.11 | Cambiar una parte de la página sin recargarla (filtros, pestañas, listas dentro de una ficha, la ventana de crear al vuelo) |
 | [Cytoscape.js](https://js.cytoscape.org) | 3.35.0 | Dibujar el mapa de la red |
 
 Se descargan **al construir la imagen**, con su versión exacta, y la construcción falla si la huella (SHA-256) de

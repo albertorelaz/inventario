@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+{# los códigos de recuperación, en claro una sola vez: al activar el doble factor y al pedir otros (accesos/vistas.py) #}
+
+{% block contenido %}
+<div class="card inv-estrecha">
+  <div class="card-body">
+    <div class="alert alert-warning" role="alert">
+      Guarda estos códigos ahora (en papel, o en tu gestor de contraseñas): no se vuelven a enseñar. Cada uno vale una
+      sola vez para entrar sin el móvil. Los de antes, si los había, ya no valen.
+    </div>
+    <ul class="list-unstyled row g-2 mb-3" aria-label="Códigos de recuperación">
+      {% for codigo in codigos %}<li class="col-6"><code class="fs-3">{{ codigo }}</code></li>{% endfor %}
+    </ul>
+    <div class="d-flex gap-2 justify-content-end">
+      <a href="{% url 'inicio' %}" class="btn btn-primary">Ya los he guardado</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -44,7 +44,8 @@ las plantillas de cada lista.
 ya: cargadas con `docker load`, por ejemplo), comprueba que son las de su huella (si no, no arranca), pasa las
 migraciones, crea los grupos de permisos y arranca. La primera vez pone además en el `.env` la clave que cifra las
 credenciales SNMP (`INVENTARIO_CLAVE_CIFRADO`) y avisa: guarda una copia del `.env` fuera del servidor, porque la
-copia de la base no la lleva. También deja preparadas, en `/srv/inventario`, `clave-copias/` (la clave pública de las
+copia de la base no la lleva. Con esa clave se cifra también la del móvil de quien tiene el
+[doble factor](doble-factor.md#la-clave-de-cifrado-del-servidor). También deja preparadas, en `/srv/inventario`, `clave-copias/` (la clave pública de las
 copias) y `copias/`: lo que usan la web y el contenedor `tareas` para la copia cifrada de antes de sobrescribir el
 inventario con un Excel ([Copias de seguridad](copias.md)). Después:
 
@@ -56,6 +57,15 @@ Todos los contenedores tienen que salir en marcha («Up»); `db` y `web`, ademá
 `sudo bash -c 'cd /srv/inventario && docker compose logs web'` (o el nombre del contenedor) dice por qué. (Con
 `sudo bash -c`: `actualizar.sh` deja `/srv/inventario` solo para root, y sin root no se puede entrar en ella. Con
 `-f /srv/inventario/compose.yaml` no vale: así Docker Compose no lee el `compose.override.yaml` del bastionado.)
+
+**Los certificados internos.** `actualizar.sh` también hace, en `/srv/inventario/certs-internos/`, los certificados con
+los que se hablan el proxy y la web dentro del servidor: lo que va de uno a otro va cifrado y la web solo atiende al
+proxy. No hay que hacer nada a mano. La primera vez crea una autoridad propia de esta instalación (su clave solo la lee
+root y no la ve ningún contenedor) y con ella los dos certificados; después, cada `actualizar.sh` renueva los que
+caducan en menos de 60 días (duran dos años; la autoridad, diez) y dice hasta cuándo valen. No es el certificado HTTPS
+de `certs/`, que sigue siendo cosa tuya. Si la web no sale «healthy» y su registro dice «Faltan los certificados
+internos», o el navegador da 502 y `docker compose logs proxy` dice «upstream SSL certificate verify error», vuelve a
+lanzar `actualizar.sh`: rehace lo que falte o haya quedado a medias, y el proxy vuelve a leer los suyos.
 
 **La huella.** `sudo bash /srv/inventario/comprueba_imagen.sh` dice, de cada imagen en marcha, si es la de su huella:
 tiene que decir «BIEN» en todas (la aplicación, el proxy y la base). Si dice otra cosa, para y mira
@@ -188,6 +198,16 @@ Antes, por este orden:
 2. Sin internet, **sus imágenes**, cargadas con `docker load` (la misma guía).
 3. **Las líneas `INVENTARIO_*` de su `imagenes.sha256`** en `/srv/inventario/.env`, en lugar de las que había.
    Guarda también el fichero en `/srv/inventario/imagenes.sha256`.
+   Con la clave de la firma en el servidor (`/srv/inventario/firma-imagenes.pub`), también su firma, en
+   `/srv/inventario/imagenes.sha256.sig` (los dos del mismo artefacto): sin ella, o si no es buena, `actualizar.sh`
+   no arranca nada ([La firma de las huellas](huella-de-las-imagenes.md#la-firma-de-las-huellas)). Guarda los dos,
+   además, en una carpeta con el nombre de la versión, para poder volver atrás a ella (la firma no se puede rehacer,
+   y GitHub borra el artefacto a los 90 días):
+
+   ```
+   sudo mkdir -p /srv/inventario/huellas/<versión>
+   sudo cp imagenes.sha256 imagenes.sha256.sig /srv/inventario/huellas/<versión>/
+   ```
 
 `actualizar.sh` hace una copia de la base antes de tocar nada, descarga las imágenes nuevas (si no están ya),
 comprueba su huella (si no es la del `.env`, para sin arrancar nada y todo sigue como estaba), pasa la base a la
@@ -265,6 +285,22 @@ del `.env` (los rehace y los comprueba, con una copia antes y lo que escribe en 
 sudo bash /srv/inventario/rehace_indices.sh
 ```
 
+### La cuenta de la aplicación en la base
+
+La aplicación (web, `tareas`, `lecturas` y el descubrimiento) entra en la base con su propia cuenta, `aplicacion`, que
+no es superusuario: no puede crear bases ni cuentas, ni saltarse los permisos. Es la dueña de la base del inventario y
+de todo lo que hay en ella, así que las migraciones siguen pudiendo cambiar las tablas. La prepara `cuenta_bd.sh`, que
+`actualizar.sh` lanza en su paso 5, antes de las migraciones: crea la cuenta si no está, le pone la contraseña del
+`.env` (`INVENTARIO_BD_CLAVE_APLICACION`, que la primera vez genera `actualizar.sh`) y le pasa lo que haya a nombre de
+otro. Se puede lanzar las veces que haga falta. El superusuario de la base, `inventario` (con `INVENTARIO_BD_CLAVE`),
+se queda para el mantenimiento (la copia diaria, el paso de versión de PostgreSQL, vaciar la base para restaurar una
+copia), desde dentro del contenedor de la base: su contraseña ya no llega a los contenedores de la aplicación. Lo que
+la aplicación deja en la base no lo ejecuta el superusuario: `cuenta_bd.sh` y `cambia_postgres.sh` consultan solo con
+lo de PostgreSQL, y los datos, al restaurar una copia y al pasar de versión, los carga la propia cuenta.
+
+La contraseña de la cuenta no hace falta guardarla: si se pierde o se quiere cambiar, deja vacía la línea
+`INVENTARIO_BD_CLAVE_APLICACION=` del `.env` y vuelve a lanzar `actualizar.sh`.
+
 ### Volver atrás
 
 Para volver a como estaba antes de actualizar, todo lo de antes a la vez: los ficheros de `docker/servidor` del commit
@@ -272,6 +308,14 @@ de antes (como en el paso 1), las líneas `INVENTARIO_*` de su `imagenes.sha256`
 `actualizar.sh` antes de tocar nada (`/root/backups/inventario_antes_actualizar_<fecha>.dump.gpg`), cargada como dice
 [Restaurar una copia](copias.md#restaurar-una-copia): su `migrate`, ya con el código de antes, no cambia nada. Se
 pierde lo que se haya hecho después de actualizar.
+
+Con la clave de la firma en el servidor, vuelve a poner también el `imagenes.sha256` y el `imagenes.sha256.sig` de la
+versión a la que vuelves: los que guardaste en `/srv/inventario/huellas/<versión>/` (paso 3), copiados a
+`/srv/inventario`. Si no los tienes, o para volver a una versión publicada sin firma, quita antes la clave
+([La firma de las huellas](huella-de-las-imagenes.md#lo-que-protege-y-lo-que-no)).
+
+Si la versión de antes no cifraba del proxy a la aplicación, deja `certs-internos/` donde está: la de antes no la usa,
+y al volver a actualizar se aprovechan sus certificados.
 
 Si la actualización cambió la versión de PostgreSQL, es más sencillo: la base de antes sigue como estaba en su
 volumen. Con los ficheros de `docker/servidor` y las líneas `INVENTARIO_*` de antes, `actualizar.sh` (el de antes)
@@ -287,6 +331,9 @@ cargada con la base aún en Alpine, tendría sus índices hechos con musl. Si di
 duplicated», hay dos nombres que con Debian cuentan como el mismo (uno guardado ya con Alpine, que solo cambia en una
 letra rara, como Ⓐ y ⓐ): la base sigue en Alpine, bien; cambia uno de los dos en la aplicación y vuelve a lanzarlo.
 Después, lo demás como arriba.
+
+Con los ficheros de antes, la aplicación vuelve a entrar en la base con `inventario`. La cuenta `aplicacion` se queda
+en la base, y su línea en el `.env`, sin estorbar: al volver a actualizar, `cuenta_bd.sh` la deja otra vez como debe.
 
 No vuelvas solo a las imágenes de antes con la base ya migrada (tampoco con `actualizar.sh`: su `migrate` no deshace
 nada), ni deshagas migraciones con `manage.py migrate <aplicación> <número>`: el código de antes no conoce lo que la

@@ -6,7 +6,8 @@
   </label>
 {% else %}
   <label class="form-label{% if campo.field.required %} required{% endif %}" for="{{ campo.id_for_label }}">{{ campo.label|capfirst }}</label>
-  {{ campo|campo }}
+  {% boton_crear campo as mas %}
+  {% if mas %}<div class="inv-con-crear" data-inv-con-crear>{{ campo|campo }}{{ mas }}</div>{% else %}{{ campo|campo }}{% endif %}
 {% endif %}
 {% if campo.help_text %}<small class="form-hint">{{ campo.help_text }}</small>{% endif %}
 {% for error in campo.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}

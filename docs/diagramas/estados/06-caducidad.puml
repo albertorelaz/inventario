@@ -1,0 +1,47 @@
+@startuml
+!include ../estilo.iuml
+title Estados: la caducidad de una licencia o de un certificado
+hide empty description
+skinparam LegendBackgroundColor #FFF4E5
+skinparam LegendBorderColor #C77700
+skinparam LegendFontSize 12
+
+state "¿Cuánto falta?" as Fecha <<choice>>
+state "Sin retirar" as SinRetirar {
+  state "En vigor\n(verde)" as Vigente
+  state "Caduca pronto\n(naranja)" as Pronto
+  state "Caducada / Caducado\n(rojo)" as Caducada
+}
+state "Retirada / Retirado\n(gris)" as Retirada
+
+[*] -down[dashed]-> Fecha : se da de alta
+Fecha -down-> Vigente : [faltan más de 90 días,\no no caduca]
+Fecha -down-> Pronto : [faltan 90 días\no menos]
+Fecha -down-> Caducada : [ya ha pasado\nla fecha]
+Vigente -right-> Pronto : pasan los días:\nfaltan 90
+Pronto -right-> Caducada : pasa el día\nde caducidad
+
+SinRetirar -up[dashed]-> Fecha : renovar: se le pone\notra fecha de caducidad
+SinRetirar -down[dashed]-> Retirada : se marca como retirada\n(ya no se usa ni se renueva),\no la sustituye un certificado nuevo
+Retirada -up[dashed]-> Fecha : se le quita\nla marca
+
+legend bottom
+  El estado no se guarda: se calcula con la fecha de hoy cada vez que se mira. Por eso <b>la línea continua</b> no la hace
+  nadie: es el paso de los días. Los 90 días son los «días de aviso de lo que caduca» de Ajustes; si se cambian, el umbral
+  se mueve para todas a la vez. Solo una licencia puede no caducar (sin fecha); un certificado siempre la tiene.
+  <b>Línea discontinua</b>: una persona (formulario), una importación o, en los certificados, el escáner. Renovar es ponerle
+  otra fecha de caducidad; un certificado, además, se renueva con otro que lo tiene en «Sustituye a» (al darlo de alta o
+  al cambiarlo): al guardarlo, el anterior pasa solo a Retirado. El escáner da de alta los certificados que lee de los
+  puertos TLS (no los autofirmados, y solo en IPs con máquina): uno nuevo con el mismo nombre (CN), en la misma máquina y
+  que caduca después sustituye al de origen Escáner que había; uno escrito a mano no lo retira nunca solo. El Excel
+  entero (importa_global en una instalación vacía, o «Sobrescribir»; no «Fusionar») trae «Sustituye a» tal cual, sin
+  retirar nada.
+  <b>Avisos</b> de lo que caduca pronto y de lo caducado (no se manda ningún correo):
+  · en Inicio, «Licencias por renovar» y «Certificados por renovar»: en rojo si alguna ha caducado; si no, en naranja;
+  · el filtro «Por renovar» de cada lista y la tarjeta «Por renovar con este proveedor» de la ficha de su proveedor;
+  · en las fichas y las listas, la fecha con «faltan N días», «caduca hoy» o «caducó hace N días».
+  Con «Se renueva sola» (licencia) o «Renovación automática» (certificado), mientras no caduca, su «Caduca pronto» va en
+  azul y no cuenta en Inicio ni en la ficha del proveedor; caducada, avisa como cualquier otra.
+endlegend
+
+@enduml

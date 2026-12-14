@@ -263,6 +263,12 @@ que = "base64.b64decode()"
 motivo = "El logo que viene dentro del fichero de configuración que se carga (Ajustes → Cargar configuración, solo la administración): se decodifica como imagen y se guarda como fichero; nunca se ejecuta."
 
 [[punto]]
+fichero = "accesos/totp.py"
+donde = "clave"
+que = "base64.b32decode()"
+motivo = "El secreto del doble factor (base32, como lo escribe el móvil) pasado a bytes para calcular el código con HMAC; nunca se ejecuta."
+
+[[punto]]
 fichero = "nucleo/registros.py"
 que = "from importlib import import_module"
 motivo = "Encontrar el módulo de registros de cada app (abajo)."
@@ -272,6 +278,11 @@ fichero = "nucleo/registros.py"
 donde = "_modulo"
 que = "importlib.import_module(texto variable)"
 motivo = "Importa <app>.<nombre> de las apps de INSTALLED_APPS (las del propio código), para descubrir sus registros de comprobación. El nombre no viene de ninguna petición."
+
+[[punto]]
+fichero = "config/gunicorn.conf.py"
+que = "import ssl"
+motivo = "El TLS de gunicorn con el proxy (los certificados de certs-internos/): pide el certificado del otro lado (ssl.CERT_REQUIRED) y sube a TLS 1.3 el mínimo del contexto que hace gunicorn. No abre ninguna conexión: solo endurece el puerto 8000."
 
 # --- los certificados de los puertos HTTPS que lee el escáner (contenedor descubrimiento)
 
