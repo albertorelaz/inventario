@@ -9,8 +9,7 @@ orden.** En pocas palabras:
   depende de lo que ese equipo publica y todo vive en un solo servidor.
 - **El riesgo que más pesa hoy es que el bastionado está sin aplicar.** Detrás va que las copias solo salen del
   servidor si alguien se las lleva.
-- **Lo siguiente**: llevar al servidor lo que ya está hecho (elegir qué va a Nagios y las imágenes Alpine) y aplicar
-  el bastionado.
+- **Lo siguiente**: llevar al servidor lo que ya está hecho (las imágenes Alpine) y aplicar el bastionado.
 
 ## De un vistazo
 
@@ -193,12 +192,11 @@ el código, que llega al servidor con una actualización.
 flowchart LR
     subgraph listo["Hecho, falta llevarlo al servidor"]
         direction LR
-        h1["Elegir qué va<br/>a Nagios"]
         h2["Imágenes Alpine: menos<br/>programas, menos fallos"]
     end
     subgraph servidor["En el servidor"]
         direction TB
-        v1["1 · Actualizar: Nagios<br/>e imágenes Alpine"]
+        v1["1 · Actualizar:<br/>imágenes Alpine"]
         v2["2 · Aplicar el<br/>bastionado"]
         v1 --> v2
     end
@@ -214,14 +212,14 @@ flowchart LR
     classDef ok fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     classDef borde fill:#F3E8FD,stroke:#7B3FC4,color:#2A0F4A
     classDef datos fill:#FFF4E5,stroke:#C77700,color:#3D2400
-    class h1,h2 ok
+    class h2 ok
     class v1,v2 borde
     class d1,d2,d3 datos
 ```
 
 | Paso | Qué aporta | Qué necesita | Quién |
 |---|---|---|---|
-| **Llevar al servidor lo que ya está hecho** | Elegir qué va a Nagios (máquinas, puertos, comprobaciones, webs y certificados), y las imágenes de la aplicación y de la base sobre Alpine: más pequeñas y, en el examen de sus programas del sistema, sin ningún fallo, frente a los que traen hoy las de Debian | Una actualización con el script de siempre. La base se queda en su volumen: la primera vez con la imagen de Alpine, el script rehace y comprueba sus índices de textos, porque Alpine pasa a minúsculas de otra forma unos pocos caracteres raros (los del español, igual) | El responsable |
+| **Llevar al servidor lo que ya está hecho** | Las imágenes de la aplicación y de la base sobre Alpine: más pequeñas y, en el examen de sus programas del sistema, sin ningún fallo, frente a los que traen hoy las de Debian | Una actualización con el script de siempre. La base se queda en su volumen: la primera vez con la imagen de Alpine, el script rehace y comprueba sus índices de textos, porque Alpine pasa a minúsculas de otra forma unos pocos caracteres raros (los del español, igual) | El responsable |
 | **Aplicar el bastionado** | Las capas 1 y 2 de la seguridad, topes de memoria, dos redes de contenedores, la base sin root ni ningún permiso y, si hay un servidor de copias, que las recoja cada día | Una ventana con quien administra el servidor y, para el perimetral, con quien administra el cortafuegos. Todo está escrito y probado, con su guía, y el cortafuegos del servidor se deshace solo si un cambio corta la conexión | El responsable, con ellos |
 | **Doble factor en el servidor** | Que una clave de SSH robada no baste para entrar en el servidor (el de la aplicación ya está) | Llaves físicas para SSH | Por decidir |
 | **Firma de las huellas de las imágenes** | Comprobar al instalar que la lista de las huellas la publicó el pipeline, además de cada huella | Hecho en el código; falta que quien administra el repositorio cree la clave (el secreto `FIRMA_IMAGENES`) y ponga la pública en el servidor ([La firma de las huellas](../guia/huella-de-las-imagenes.md#la-firma-de-las-huellas)) | El responsable |

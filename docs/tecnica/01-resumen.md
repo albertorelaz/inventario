@@ -133,7 +133,8 @@ herramientas; se dice lo que costaría revisarlas.
 
 En producción desde finales de noviembre de 2026, en un servidor de la organización con Docker. Desde entonces se ha
 actualizado varias veces con el mismo procedimiento, la última en diciembre de 2026: la cuenta de la base sin
-superusuario, el cifrado del proxy a la aplicación, el doble factor y la firma de las huellas.
+superusuario, el cifrado del proxy a la aplicación, el doble factor, la firma de las huellas y la ventana para elegir
+qué va a Nagios.
 
 ```mermaid
 flowchart LR
@@ -153,10 +154,10 @@ flowchart LR
         h13["La aplicación entra en la<br/>base sin superusuario"]
         h14["Cifrado del proxy<br/>a la aplicación"]
         h15["Firma de las huellas<br/>de las imágenes"]
+        h16["Elegir qué va<br/>a Nagios"]
     end
     subgraph curso["Hecho, a falta de llevarlo al servidor"]
-        c1["Elegir qué va<br/>a Nagios"]
-        c2["Imágenes más pequeñas<br/>(Alpine)"]
+        c1["Imágenes más pequeñas<br/>(Alpine)"]
     end
     subgraph siguiente["Lo siguiente"]
         s2["Aplicar el bastionado<br/>en el servidor"]
@@ -166,8 +167,8 @@ flowchart LR
     classDef ok fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     classDef curso fill:#FFF4E5,stroke:#C77700,color:#3D2400
     classDef luego fill:#E8F0FE,stroke:#3B6FD8,color:#0B1F44
-    class h1,h2,h3,h4,h5,h6,h7,h8,h9,h10,h11,h12,h13,h14,h15 ok
-    class c1,c2 curso
+    class h1,h2,h3,h4,h5,h6,h7,h8,h9,h10,h11,h12,h13,h14,h15,h16 ok
+    class c1 curso
     class s2 luego
 ```
 
