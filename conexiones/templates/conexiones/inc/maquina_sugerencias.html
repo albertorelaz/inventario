@@ -1,0 +1,30 @@
+{% load inventario %}{# «Enlaces sugeridos» de la ficha de una máquina (conexiones/fichas.py) #}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title"><i class="ti ti-bulb me-1 text-secondary" aria-hidden="true"></i>Enlaces sugeridos <span class="badge bg-azure-lt ms-1">{{ t.n }}</span></h3>
+  </div>
+  <div class="list-group list-group-flush">
+    {% for s in t.filas %}
+      <div class="list-group-item py-2">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <span class="badge bg-{{ s.color }}-lt">{{ s.confianza_texto }}</span>
+          {% if s.equipo.pk == object.pk %}
+            <span>a <a href="{{ s.otro.get_absolute_url }}">{% icono_de s.otro 'me-1' %}{{ s.otro }}</a>{% if s.puerto %}, <a href="{{ s.puerto.get_absolute_url }}">{{ s.puerto.puerto }}</a>{% endif %}</span>
+          {% else %}
+            <span><a href="{{ s.equipo.get_absolute_url }}">{% icono_de s.equipo 'me-1' %}{{ s.equipo }}</a>{% if s.puerto %}, en su puerto <a href="{{ s.puerto.get_absolute_url }}">{{ s.puerto.puerto }}</a>{% endif %}</span>
+          {% endif %}
+          {% if t.puede_crear %}
+            <form method="post" action="{% url 'conexiones:sugerencias_crear' %}" class="ms-auto d-flex gap-1">
+              {% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+              <button type="submit" name="una" value="{{ s.clave }}" class="btn btn-sm btn-primary">Crear</button>
+              <a href="{{ s.url_ajustar }}" class="btn btn-sm">Ajustar</a>
+              <button type="submit" name="una" value="{{ s.clave }}" formaction="{% url 'conexiones:sugerencias_descartar' %}" class="btn btn-sm btn-ghost-secondary">Descartar</button>
+            </form>
+          {% endif %}
+        </div>
+        {% for m in s.motivos %}<div class="text-secondary small">{{ m }}</div>{% endfor %}
+      </div>
+    {% endfor %}
+    {% if t.mas %}<a href="{{ t.url }}" class="list-group-item list-group-item-action py-2 small">Ver las {{ t.n }}</a>{% endif %}
+  </div>
+</div>

@@ -11,8 +11,8 @@ al acercarse), el [mapa de red](mapa-de-red.md): Conexiones → Mapa de red, o e
 
 - **Los cables son los enlaces** (Conexiones → Enlaces): los que lee el SNMP de lo que anuncian los equipos por
   LLDP/CDP, los dados de alta a mano (en la lista o en la pestaña Enlaces de cada equipo) y los importados con la
-  plantilla «Enlaces» ([Importar y exportar](importar-y-exportar.md)). Un equipo sale en el dibujo si es un extremo
-  de algún enlace.
+  plantilla «Enlaces» ([Importar y exportar](importar-y-exportar.md)) y los [enlaces sugeridos](enlaces-sugeridos.md)
+  que alguien ha aceptado. Un equipo sale en el dibujo si es un extremo de algún enlace.
 - **Las velocidades salen de los puertos** de cada punta (Conexiones → Puertos): las del SNMP o las de la columna
   «Velocidad (Mb/s)» de la plantilla «Puertos». La de un cable es la menor de las de sus dos puertos; un cable sin
   puertos apuntados no tiene velocidad.

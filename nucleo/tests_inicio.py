@@ -33,6 +33,7 @@ GARANTIAS_MAQUINAS = 'Garantías de máquinas que caducan pronto'
 GARANTIAS_PERIFERICOS = 'Garantías de periféricos que caducan pronto'
 PRESTAMOS_VENCIDOS = 'Préstamos vencidos'
 LINEAS_POR_RENOVAR = 'Líneas por renovar'
+SUGERIDOS = 'Enlaces sugeridos por revisar'
 
 
 def dias(n):
@@ -71,7 +72,7 @@ class LoDeCadaApp(EnInicio):
         self.assertEqual(textos[:5], ['IPs a revisar', 'Candidatas a liberar', 'Conflictos de IP', 'Licencias por renovar',
                                       'Certificados por renovar'])
         self.assertEqual(set(textos[5:]), {DESCUBIERTOS, SIN_SOPORTE, GARANTIAS_MAQUINAS, GARANTIAS_PERIFERICOS,
-                                           PRESTAMOS_VENCIDOS, LINEAS_POR_RENOVAR})
+                                           PRESTAMOS_VENCIDOS, LINEAS_POR_RENOVAR, SUGERIDOS})
         # salen aunque sean 0 (en gris), como las de las licencias
         html = self.abre('/').content.decode()
         self.assertIn(GARANTIAS_PERIFERICOS, html)
@@ -79,7 +80,8 @@ class LoDeCadaApp(EnInicio):
     def test_cada_linea_con_su_permiso(self):
         for codename, texto in (('view_equipodescubierto', DESCUBIERTOS), ('view_software', SIN_SOPORTE),
                                 ('view_maquina', GARANTIAS_MAQUINAS), ('view_periferico', GARANTIAS_PERIFERICOS),
-                                ('view_prestamo', PRESTAMOS_VENCIDOS), ('view_lineamovil', LINEAS_POR_RENOVAR)):
+                                ('view_prestamo', PRESTAMOS_VENCIDOS), ('view_lineamovil', LINEAS_POR_RENOVAR),
+                                ('view_enlace', SUGERIDOS)):
             with self.subTest(codename=codename):
                 self.cuenta(codename)
                 r = self.abre('/')

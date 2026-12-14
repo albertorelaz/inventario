@@ -49,7 +49,7 @@ flowchart TB
 | `personas` | GrupoContactos, Contacto | Las personas y sus grupos (departamentos, equipos), también en árbol |
 | `maquinas` | Fabricante, Modelo, SistemaOperativo, CategoriaMaquina, Cluster, Maquina, Acceso, MAC | Las máquinas, sus catálogos, sus MACs y por dónde se entra a cada una (web, SSH, RDP, iDRAC...) |
 | `red` | VRF, Segmento, Rango, DireccionIP, PuertoAbierto | El direccionamiento: VRF, segmentos, rangos, IPs y los puertos abiertos de cada IP |
-| `conexiones` | PuertoRed, MacVista, Enlace | Los puertos de los equipos, las MACs vistas en cada puerto y los cables entre equipos |
+| `conexiones` | PuertoRed, MacVista, Enlace, SugerenciaDescartada | Los puertos de los equipos, las MACs vistas en cada puerto, los cables entre equipos y los enlaces sugeridos que alguien ha descartado |
 | `aplicaciones` | Aplicacion, Despliegue, Software, SoftwareInstalado | Las aplicaciones de la organización, en qué máquinas están y el software instalado |
 | `licencias` | Licencia, AsignacionLicencia | Las licencias y a qué persona o máquina están asignadas |
 | `certificados` | Certificado | Los certificados, dónde están puestos y cuál sustituye a cuál |

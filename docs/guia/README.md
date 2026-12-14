@@ -52,6 +52,9 @@ MACs y dominios de mentira.
 - [Vista de cables](diagrama-de-red.md). Los equipos y sus cables, con su velocidad y agrupados por ubicación:
   el uplink lento en rojo, los filtros por sede, segmento y alrededor de una máquina, y cómo moverse con cientos de
   equipos.
+- [Enlaces sugeridos](enlaces-sugeridos.md). Los cables que seguramente hay y no están apuntados (por la tabla de
+  MACs de los switches, la descripción de los puertos o la ubicación), con su porqué y su confianza: crearlos,
+  ajustarlos antes o descartarlos.
 - [Historial y registro de cambios](historial.md). Quién cambió qué, cuándo y por qué, venga de la web, del
   escáner o de una importación; las notas, y cómo descargarlo todo en Excel o CSV.
 
@@ -87,7 +90,7 @@ MACs y dominios de mentira.
 | En el menú | Qué hay |
 |---|---|
 | IPs | Segmentos (con sus IPs, su ocupación y sus avisos), conflictos de IP, puertos abiertos y avisos del escáner (desde ahí, «Lecturas SNMP»: cómo va la lectura SNMP de cada equipo) |
-| Conexiones | Los puertos de red de cada equipo (switch, router, firewall...), las MACs que ve cada switch en sus puertos y los enlaces (cables) entre equipos; el [mapa de red](mapa-de-red.md) (las ubicaciones con lo que tienen, los segmentos y cómo se unen, con más detalle al acercarse) y la vista de cables: el diagrama físico de la red con sus velocidades |
+| Conexiones | Los puertos de red de cada equipo (switch, router, firewall...), las MACs que ve cada switch en sus puertos y los enlaces (cables) entre equipos; el [mapa de red](mapa-de-red.md) (las ubicaciones con lo que tienen, los segmentos y cómo se unen, con más detalle al acercarse) y la vista de cables: el diagrama físico de la red con sus velocidades; y los [enlaces sugeridos](enlaces-sugeridos.md): los cables que seguramente hay y no están apuntados |
 | Descubrimiento | Equipos descubiertos (lo que ve la red y no está en el inventario; se abre con los pendientes) y perfiles de acceso: cómo entra la aplicación a leer los equipos por SNMP o, los cortafuegos, por su API |
 | Máquinas de usuario, Servidores, Comunicaciones y seguridad, Dispositivos | Una opción por cada categoría de máquina (en Comunicaciones y seguridad, los switches, routers, firewalls, puntos de acceso wifi, WAF...) |
 | Periféricos | Una opción por cada tipo de periférico (Monitores, Cámaras, Micrófonos, Otros periféricos... los del catálogo) y todos los periféricos |

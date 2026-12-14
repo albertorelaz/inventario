@@ -259,6 +259,9 @@ class OrigenEnlace(models.TextChoices):
     A_MANO = 'a_mano', 'A mano'
     PLANTILLA = 'plantilla', 'Plantilla'
     LLDP = 'lldp', 'LLDP/CDP'
+    # uno de Conexiones → Enlaces sugeridos (conexiones/sugerencias.py) que alguien ha aceptado: como uno a mano, no
+    # se borra solo
+    SUGERENCIA = 'sugerencia', 'Sugerencia aceptada'
 
 
 class Enlaces(models.QuerySet):
@@ -363,3 +366,28 @@ class Enlace(Base):
         """Marca «Es enlace» en sus puertos: sus dos extremos son equipos de red."""
         from .equipos import es_de_red
         return es_de_red(self.equipo_a) and es_de_red(self.equipo_b)
+
+
+class SugerenciaDescartada(models.Model):
+    """
+    Un enlace sugerido (conexiones/sugerencias.py) que alguien ha descartado: no vuelve a salir por ese motivo. Si
+    luego sale por otro (su MAC se ve en ese puerto, cuando antes solo estaban en la misma ubicación), sí sale.
+    Se va con cualquiera de los dos equipos o con el puerto.
+    """
+    equipo = models.ForeignKey('maquinas.Maquina', models.CASCADE, related_name='+', verbose_name='máquina')
+    otro = models.ForeignKey('maquinas.Maquina', models.CASCADE, related_name='+', verbose_name='con')
+    puerto = models.ForeignKey(PuertoRed, models.CASCADE, null=True, blank=True, related_name='+',
+                               verbose_name='puerto')
+    criterio = models.CharField('motivo', max_length=20)
+    por = models.CharField('descartada por', max_length=150, blank=True)
+    cuando = models.DateTimeField('cuándo', default=timezone.now)
+
+    class Meta:
+        ordering = ('-cuando',)
+        verbose_name = 'sugerencia descartada'
+        verbose_name_plural = 'sugerencias descartadas'
+        constraints = [models.UniqueConstraint(fields=['equipo', 'otro', 'puerto', 'criterio'], nulls_distinct=False,
+                                               name='sugerencia_descartada_unica')]
+
+    def __str__(self):
+        return f'{self.equipo_id} ↔ {self.otro_id} ({self.criterio})'

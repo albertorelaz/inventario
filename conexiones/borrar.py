@@ -16,7 +16,7 @@ from django.dispatch import receiver
 from .models import Enlace, MacVista, OrigenEnlace, PuertoRed
 
 # el origen que se queda al unir dos enlaces: el que no se borra solo a los 30 días
-PREFERENCIA = (OrigenEnlace.A_MANO, OrigenEnlace.PLANTILLA, OrigenEnlace.LLDP)
+PREFERENCIA = (OrigenEnlace.A_MANO, OrigenEnlace.PLANTILLA, OrigenEnlace.SUGERENCIA, OrigenEnlace.LLDP)
 
 
 def _de_una_maquina(origen):

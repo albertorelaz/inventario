@@ -64,6 +64,9 @@ OTRAS = {
     'maquinas:virtualizacion': 'inventario', 'aplicaciones:mapa': 'inventario',
     'conexiones:diagrama': 'inventario', 'conexiones:mapa': 'inventario', 'conexiones:mapa_datos': 'inventario',
     'conexiones:mapa_buscar': 'inventario',
+    # Enlaces sugeridos: la página y lo que crea, descarta o vuelve a sacar (conexiones/tests_sugerencias.py)
+    'conexiones:sugerencias': 'inventario', 'conexiones:sugerencias_crear': 'post',
+    'conexiones:sugerencias_descartar': 'post', 'conexiones:sugerencias_recuperar': 'post',
     'ubicaciones:ubicacion_dentro_de': 'inventario',
     'maquinas:categoriamaquina_se_presta': 'inventario',
     'maquinas:acceso_ips': 'inventario',
@@ -265,7 +268,10 @@ class PermisosDeCadaPagina(ConGrupos):
                                 (reverse('licencias:liberar_sus_licencias', args=[d.lucia.pk]), {}, 403),
                                 (reverse('descubrimiento:equipodescubierto_pendiente', args=[self.descubierto.pk]), {},
                                  403),
-                                (reverse('perifericos:marcar_verificados'), {'filtros': '', 'confirmado': 'si'}, 405)):
+                                (reverse('perifericos:marcar_verificados'), {'filtros': '', 'confirmado': 'si'}, 405),
+                                (reverse('conexiones:sugerencias_crear'), {'una': f'{d.pc.pk}-{d.pc.pk}-0'}, 405),
+                                (reverse('conexiones:sugerencias_descartar'), {'una': f'{d.pc.pk}-{d.pc.pk}-0'}, 405),
+                                (reverse('conexiones:sugerencias_recuperar'), {}, 405)):
             with self.subTest(url=url):
                 self.assertEqual(self.client.post(url, datos).status_code, 403)
                 self.assertEqual(self.client.get(url).status_code, get)

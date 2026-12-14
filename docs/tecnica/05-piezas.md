@@ -539,6 +539,11 @@ cables, y la **vista de cables** dibuja un equipo con todo lo que tiene conectad
   imagen SVG, en un tiempo que crece en línea con el número de equipos y cables.
 - **Lo que deja de verse se va.** Los enlaces de LLDP/CDP y los puertos leídos por SNMP que no se ven en 30 días se
   borran, y las MACs vistas, a los 365 días. Lo apuntado a mano no se borra nunca.
+- **Enlaces sugeridos.** Los cables que seguramente hay y no están apuntados se deducen al pedirlos, con unas pocas
+  consultas: la MAC de una máquina sola en un puerto, la descripción de un puerto que nombra una máquina, varias
+  máquinas en un puerto (hay un switch en medio) y una máquina en la misma ubicación que un switch sin tabla de MACs.
+  Nada se apunta solo: una persona los crea (origen «Sugerencia aceptada»), los ajusta o los descarta (no vuelven por
+  el mismo motivo).
 
 ```mermaid
 flowchart LR
@@ -567,8 +572,8 @@ flowchart LR
 ```
 
 **Dónde está.** En `conexiones/`: `models.py` (puertos, MACs vistas y enlaces), `snmp.py` (lo que guarda la lectura
-SNMP), `conectada.py`, `equipos.py` (qué cuenta como equipo de red), `mapa.py`, `diagrama.py` (la vista de cables) y
-`limpiezas.py`. El dibujo del mapa, en `conexiones/static/`.
+SNMP), `conectada.py`, `equipos.py` (qué cuenta como equipo de red), `mapa.py`, `diagrama.py` (la vista de cables),
+`sugerencias.py` (los enlaces sugeridos) y `limpiezas.py`. El dibujo del mapa, en `conexiones/static/`.
 
 ## 7. Importar y exportar
 

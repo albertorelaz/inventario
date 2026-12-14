@@ -34,8 +34,13 @@ package "conexiones" {
   }
   class Enlace {
     medio : cobre | fibra | inalambrica | virtual
-    origen : a_mano | plantilla | lldp
+    origen : a_mano | plantilla | lldp | sugerencia
     ultima_vez : fecha y hora
+  }
+  class SugerenciaDescartada {
+    criterio : macs | descripcion | detras | ubicacion
+    por : texto
+    cuando : fecha y hora
   }
 }
 package "descubrimiento" {
@@ -127,6 +132,8 @@ DireccionIP "0..1" <-- "0..*" EquipoDescubierto : ip
 MacVista "0..*" --> "0..1" PuertoRed : puerto
 Enlace "0..1" --> "0..1" PuertoRed : puerto_a
 Enlace "0..1" --> "0..1" PuertoRed : puerto_b
+Maquina "1" *-- "0..*" SugerenciaDescartada : equipo, otro
+SugerenciaDescartada "0..*" --> "0..1" PuertoRed : puerto
 EquipoDescubierto "0..1" <-- "0..*" Aviso : equipo_descubierto
 PerfilAcceso "0..1" <-- "0..*" LecturaSNMP : perfil
 ' las tres que no apuntan a nada, en una fila debajo

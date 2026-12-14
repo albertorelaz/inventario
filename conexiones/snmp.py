@@ -733,7 +733,8 @@ class _Vecinos:
 
 
 def _como(enlace):
-    return {OrigenEnlace.A_MANO: 'a mano', OrigenEnlace.PLANTILLA: 'por plantilla'}.get(enlace.origen, 'por LLDP/CDP')
+    return {OrigenEnlace.A_MANO: 'a mano', OrigenEnlace.PLANTILLA: 'por plantilla',
+            OrigenEnlace.SUGERENCIA: 'al aceptar una sugerencia'}.get(enlace.origen, 'por LLDP/CDP')
 
 
 def aplica_vecinos(switch, vecinos, ahora=None, interfaces=None):

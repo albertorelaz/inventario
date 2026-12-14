@@ -65,6 +65,9 @@ MENU = [
          'conexiones.macvista'),
         ('Enlaces', 'conexiones:enlace_lista', '', 'ti-arrows-left-right', 'conexiones.view_enlace',
          'conexiones.enlace'),
+        # los cables que seguramente hay y no están apuntados (conexiones/sugerencias.py)
+        ('Enlaces sugeridos', 'conexiones:sugerencias', '', 'ti-bulb', 'conexiones.view_enlace',
+         'conexiones.sugerencias'),
         # el mapa (ubicaciones, segmentos y enlaces, por niveles) y los equipos con sus cables en detalle
         ('Mapa de red', 'conexiones:mapa', '', 'ti-map-2', 'conexiones.view_enlace', 'conexiones.mapa'),
         ('Vista de cables', 'conexiones:diagrama', '', 'ti-topology-complex', 'conexiones.view_enlace',

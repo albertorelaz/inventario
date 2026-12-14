@@ -1,0 +1,102 @@
+{% extends 'base.html' %}
+{% load inventario %}
+
+{% block subtitulo %}<div class="text-secondary mt-1">Cables que seguramente hay y no están apuntados: por lo que ven las tablas de MACs de los switches, por la descripción de los puertos y por la ubicación. Nada se apunta solo: créalos, ajústalos antes o descártalos.</div>{% endblock %}
+
+{% block acciones %}<a href="{% url 'conexiones:enlace_lista' %}" class="btn"><i class="ti ti-arrows-left-right me-1" aria-hidden="true"></i>Enlaces</a>{% endblock %}
+
+{% block contenido %}
+<div class="card mb-3">
+  <div class="card-body py-3">
+    <form method="get" action="{{ request.path }}" class="inv-filtros" aria-label="Filtros de los enlaces sugeridos">
+      <div class="inv-filtro">
+        <label for="f-q">Máquina o switch</label>
+        <input type="search" name="q" id="f-q" value="{{ q }}" class="form-control" maxlength="100" placeholder="Nombre">
+      </div>
+      <div class="inv-filtro">
+        <label for="f-confianza">Confianza</label>
+        <select name="confianza" id="f-confianza" class="form-select">
+          <option value="">Todas</option>
+          {% for valor, texto in confianzas %}<option value="{{ valor }}"{% if valor == confianza %} selected{% endif %}>{{ texto }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="inv-filtro">
+        <label for="f-criterio">Por qué</label>
+        <select name="criterio" id="f-criterio" class="form-select">
+          <option value="">Todos los motivos</option>
+          {% for valor, texto in criterios %}<option value="{{ valor }}"{% if valor == criterio %} selected{% endif %}>{{ texto }}</option>{% endfor %}
+        </select>
+      </div>
+      {% if maquina %}<input type="hidden" name="maquina" value="{{ maquina.pk }}">{% endif %}
+      <div class="inv-filtro inv-filtro-acciones">
+        <button type="submit" class="btn">Filtrar</button>
+        {% if hay_filtros %}<a href="{{ request.path }}" class="btn btn-link px-0">Quitar filtros</a>{% endif %}
+      </div>
+    </form>
+    {% if maquina %}<div class="mt-2 small">Solo las de <a href="{{ maquina.get_absolute_url }}">{% icono_de maquina 'me-1' %}{{ maquina }}</a>.</div>{% endif %}
+  </div>
+</div>
+
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 small text-secondary">
+  <span>{{ total }} en total:</span>
+  {% for texto, color, cuantas in resumen %}<span class="badge bg-{{ color }}-lt">{{ texto }}: {{ cuantas }}</span>{% endfor %}
+  {% if hay_filtros %}<span>· {{ n }} con estos filtros</span>{% endif %}
+  {% if descartadas %}
+    <span>· {{ descartadas }} descartada{{ descartadas|pluralize }}</span>
+    {% if perms.conexiones.add_enlace %}
+      <form method="post" action="{% url 'conexiones:sugerencias_recuperar' %}" class="d-inline">
+        {% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <button type="submit" class="btn btn-link btn-sm p-0 align-baseline">Volver a sacarlas</button>
+      </form>
+    {% endif %}
+  {% endif %}
+</div>
+{% if cortadas %}<div class="alert alert-info" role="status">Salen las {{ tope }} primeras de {{ n }}: filtra para ver las demás.</div>{% endif %}
+
+{% if sugerencias %}
+<form method="post" action="{% url 'conexiones:sugerencias_crear' %}">
+  {% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+  <div class="card">
+    <div class="table-responsive position-relative">
+      <table class="table table-sm table-vcenter card-table">
+        <thead>
+          <tr>
+            {% if perms.conexiones.add_enlace %}<th class="w-1"><span class="visually-hidden">Marcar</span></th>{% endif %}
+            <th>Confianza</th><th>Máquina</th><th>Iría a</th><th>Por qué</th>{% if perms.conexiones.add_enlace %}<th class="w-1"><span class="visually-hidden">Acciones</span></th>{% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in sugerencias %}
+            <tr>
+              {% if perms.conexiones.add_enlace %}<td><input type="checkbox" class="form-check-input m-0" name="s" value="{{ s.clave }}" aria-label="Marcar {{ s.equipo }} con {{ s.otro }}"></td>{% endif %}
+              <td><span class="badge bg-{{ s.color }}-lt">{{ s.confianza_texto }}</span></td>
+              <td class="text-nowrap"><a href="{{ s.equipo.get_absolute_url }}">{% icono_de s.equipo 'me-1' %}{{ s.equipo }}</a></td>
+              <td class="text-nowrap"><a href="{{ s.otro.get_absolute_url }}">{% icono_de s.otro 'me-1' %}{{ s.otro }}</a>{% if s.puerto %}, <a href="{{ s.puerto.get_absolute_url }}">{{ s.puerto.puerto }}</a>{% else %} <span class="text-secondary small">(puerto sin saber)</span>{% endif %}</td>
+              <td class="small">
+                {% for c in s.criterios_texto %}<span class="badge bg-blue-lt me-1">{{ c }}</span>{% endfor %}
+                {% for m in s.motivos %}<div class="text-secondary">{{ m }}</div>{% endfor %}
+              </td>
+              {% if perms.conexiones.add_enlace %}
+                <td class="text-nowrap">
+                  <button type="submit" name="una" value="{{ s.clave }}" class="btn btn-sm btn-primary"><i class="ti ti-check" aria-hidden="true"></i> Crear</button>
+                  <a href="{{ s.url_ajustar }}" class="btn btn-sm" title="Abre el formulario del enlace ya relleno, para cambiar algo antes">Ajustar</a>
+                  <button type="submit" name="una" value="{{ s.clave }}" formaction="{% url 'conexiones:sugerencias_descartar' %}" class="btn btn-sm btn-ghost-secondary" title="No vuelve a salir por este motivo">Descartar</button>
+                </td>
+              {% endif %}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if perms.conexiones.add_enlace %}
+      <div class="card-footer d-flex flex-wrap gap-2">
+        <button type="submit" class="btn btn-primary"><i class="ti ti-check me-1" aria-hidden="true"></i>Crear los marcados</button>
+        <button type="submit" formaction="{% url 'conexiones:sugerencias_descartar' %}" class="btn">Descartar los marcados</button>
+      </div>
+    {% endif %}
+  </div>
+</form>
+{% else %}
+  <div class="card"><div class="card-body text-secondary">{% if hay_filtros %}Ninguna con estos filtros.{% else %}No hay ninguna: los cables que se pueden deducir ya están apuntados (o descartados).{% endif %}</div></div>
+{% endif %}
+{% endblock %}

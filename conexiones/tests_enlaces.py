@@ -427,7 +427,7 @@ class Paginas(ConRed):
     def test_menu(self):
         conexiones = next(opciones for titulo, _, opciones in MENU if titulo == 'Conexiones')
         self.assertEqual([o[0] for o in conexiones], ['Puertos de red', 'MACs vistas', 'Enlaces',
-                                                      'Mapa de red', 'Vista de cables'])
+                                                      'Enlaces sugeridos', 'Mapa de red', 'Vista de cables'])
         for lista in (VISTAS, ENLACES):
             self.assertEqual(self.abre(lista).context['menu_url_activa'], lista)
 
