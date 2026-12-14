@@ -341,7 +341,16 @@ class RehaceIndices(SimpleTestCase):
         """Cada índice btree válido (no los de las tablas temporales), con todas las filas de su tabla y, en los
         únicos, que no haya repetidos; lo que encuentre, con el nombre del índice, y si no estaba amcheck, se quita."""
         texto = SCRIPT.read_text(encoding='utf-8')
-        self.assertIn('PERFORM bt_index_check(i.indice, heapallindexed => true, checkunique => i.unico);', texto)
+        self.assertIn("EXECUTE format('SELECT %I.bt_index_check($1, heapallindexed => true, checkunique => $2)', "
+                      "esquema)\n        USING i.indice, i.unico;", texto)
+        # como superusuario, nada de public (es de la aplicación): solo lo de PostgreSQL, y amcheck en un esquema suyo
+        self.assertIn("docker compose exec -T -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' db \\\n"
+                      '    psql -X -q -v ON_ERROR_STOP=1 -U "$USUARIO" -d "$BASE" "$@"', texto)
+        self.assertEqual(len(re.findall(r'docker compose exec\b', texto)), 1)
+        self.assertIn('CREATE SCHEMA rehace_indices_amcheck;\n    CREATE EXTENSION amcheck SCHEMA rehace_indices_amcheck;',
+                      texto)
+        self.assertIn('DROP EXTENSION amcheck;\n    DROP SCHEMA rehace_indices_amcheck;', texto)
+        self.assertNotRegex(texto, r'CREATE EXTENSION amcheck;')
         self.assertIn("WHERE a.amname = 'btree' AND c.relpersistence <> 't' AND x.indisvalid AND x.indisready",
                       texto)
         self.assertIn('REINDEX DATABASE $BASE', texto)

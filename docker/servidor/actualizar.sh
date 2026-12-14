@@ -284,6 +284,11 @@ bash cambia_postgres.sh
 # una vuelta anterior que no acabó), los datos sirven pero sus índices no: con una copia antes, los rehace con ella y
 # los comprueba con amcheck, con lo que escribe en la base parado. Si no puede, vuelve a la imagen de antes y no sigue
 bash rehace_indices.sh --si-cambia
+# desde aquí, lo que escribe en la base puede estar parado (rehace_indices.sh lo para y lo arranca el paso 6): si algo
+# falla antes, se dice, para no dejar la aplicación parada sin saberlo
+trap 'echo "La actualización no ha acabado y la web y lo que escribe en la base pueden estar parados (docker compose
+ps). Corrige lo que dice arriba y vuelve a lanzar actualizar.sh (los índices ya hechos no se rehacen), o vuelve atrás
+(docs/guia/instalar.md, «Volver atrás»)."' ERR
 # la cola de las importaciones y la lectura SNMP periódica, paradas antes de migrar: no escriben nada con el código de
 # antes y la base de después. Lo que estuviera en marcha en tareas queda «Interrumpida», sin nada guardado (una revisión
 # vuelve sola a la cola al arrancar); una lectura SNMP a medias se queda con lo que ya había guardado de cada equipo y
@@ -312,6 +317,7 @@ if [ -n "$EN_PAUSA" ]; then
   fi
 fi
 docker compose up -d --remove-orphans "${SIN_LECTURAS[@]}"
+trap - ERR
 # el proxy vuelve a leer los certificados internos (paso 4b) siempre, aunque esta vez no hayan cambiado: up no recrea
 # un proxy que no cambia, y si otra vez se cortó entre que se hicieron y se recargó, aún tendría los de antes
 recarga_proxy

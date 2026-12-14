@@ -272,7 +272,8 @@ nombre repetido podría entrar. Así que, si los índices de la base no son de l
   índices igual), vuelve a arrancar lo que había parado y no sigue: la base sigue con la imagen de antes. El `.env`
   aún dice la nueva: hasta saber qué ha pasado, no lances `docker compose up` ni el [bastionado](../bastionado.md),
   que la arrancarían con ella sin rehacer sus índices. Después, `actualizar.sh` lo intenta otra vez (o vuelve a poner
-  en el `.env` las dos líneas `INVENTARIO_BD_IMAGEN` de antes).
+  en el `.env` las dos líneas `INVENTARIO_BD_IMAGEN` de antes; con la clave de la firma en el servidor, como se dice
+  abajo, en «Volver atrás»).
 
 Si la base no tiene contenedor (después de un `docker compose down`), no se sabe con qué imagen estaba: la arranca con
 la nueva y, si no tiene nada apuntado, rehace sus índices igual.
@@ -326,11 +327,15 @@ la versión a la que se pasó (la `19/`, por ejemplo), con lo que hubiera de ant
 
 Si la actualización pasó la imagen de la base de Debian a Alpine, vuelve primero la base sola a la de Debian, con los
 ficheros de `docker/servidor` de la versión que instalaste: las dos líneas `INVENTARIO_BD_IMAGEN` de antes en el
-`.env` y `actualizar.sh`, que rehace sus índices con ella (arriba). El de antes no lo sabe hacer, y la copia,
-cargada con la base aún en Alpine, tendría sus índices hechos con musl. Si dice «could not create unique index … is
-duplicated», hay dos nombres que con Debian cuentan como el mismo (uno guardado ya con Alpine, que solo cambia en una
-letra rara, como Ⓐ y ⓐ): la base sigue en Alpine, bien; cambia uno de los dos en la aplicación y vuelve a lanzarlo.
-Después, lo demás como arriba.
+`.env` y `actualizar.sh`, que rehace sus índices con ella (arriba). Con la clave de la firma en el servidor
+(`firma-imagenes.pub`), esas dos líneas no son las del `imagenes.sha256` firmado y el paso 4 no sigue («MAL:
+INVENTARIO_BD_IMAGEN_ID»): compara antes la imagen de la base con el `imagenes.sha256` de la versión de antes (`sudo
+bash comprueba_imagen.sh huellas/<versión>/imagenes.sha256`, BIEN en la base) y quita la clave de la carpeta mientras
+lanzas `actualizar.sh` (sin `INVENTARIO_FIRMA_OBLIGATORIA=si`); después, vuelve a ponerla. El `actualizar.sh` de antes
+no lo sabe hacer, y la copia, cargada con la base aún en Alpine, tendría sus índices hechos con musl. Si dice «could
+not create unique index … is duplicated», hay dos nombres que con Debian cuentan como el mismo (uno guardado ya con
+Alpine, que solo cambia en una letra rara, como Ⓐ y ⓐ): la base sigue en Alpine, bien; cambia uno de los dos en la
+aplicación y vuelve a lanzarlo. Después, lo demás como arriba.
 
 Con los ficheros de antes, la aplicación vuelve a entrar en la base con `inventario`. La cuenta `aplicacion` se queda
 en la base, y su línea en el `.env`, sin estorbar: al volver a actualizar, `cuenta_bd.sh` la deja otra vez como debe.

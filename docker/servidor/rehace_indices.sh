@@ -57,8 +57,12 @@ version_pg() {
   docker run --rm --network none --entrypoint postgres "$1" --version \
     | sed -nE 's/^postgres \(PostgreSQL\) ([0-9]+).*/\1/p'
 }
+# como superusuario, solo con lo de PostgreSQL (search_path: pg_catalog y nada más), como cuenta_bd.sh: la aplicación
+# es la dueña de la base y de public, y podría dejar ahí una función o un operador con el nombre de uno de PostgreSQL
+# para que el superusuario lo ejecutara sin saberlo
 psql_base() {
-  docker compose exec -T db psql -X -q -v ON_ERROR_STOP=1 -U "$USUARIO" -d "$BASE" "$@"
+  docker compose exec -T -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' db \
+    psql -X -q -v ON_ERROR_STOP=1 -U "$USUARIO" -d "$BASE" "$@"
 }
 # lo apuntado en la base y cuántas intercalaciones tiene con otra versión que la de su ICU (las de ICU, si su imagen
 # ha cambiado de ICU sin rehacer los índices): «índices: musl 1.2.6 ICU 78|0»
@@ -99,7 +103,9 @@ BEGIN
 END $$;
 SQL
   echo "   amcheck"
-  # amcheck solo mientras comprueba: si no estaba, se quita al acabar (y, si algo falla, con todo lo demás)
+  # amcheck solo mientras comprueba: si no estaba, se pone en un esquema suyo (no en public, que es de la aplicación:
+  # podría tener ya ahí una función con su nombre) y se quita al acabar (y, si algo falla, con todo lo demás). Si ya
+  # estaba, la suya, por el nombre de su esquema
   psql_base <<'SQL' || return 1
 DO $$
 DECLARE
@@ -107,17 +113,22 @@ DECLARE
   mal int := 0;
   total int := 0;
   estaba boolean := EXISTS (SELECT FROM pg_extension WHERE extname = 'amcheck');
+  esquema text;
 BEGIN
   IF NOT estaba THEN
-    CREATE EXTENSION amcheck;
+    CREATE SCHEMA rehace_indices_amcheck;
+    CREATE EXTENSION amcheck SCHEMA rehace_indices_amcheck;
   END IF;
+  SELECT n.nspname INTO esquema FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+   WHERE e.extname = 'amcheck';
   FOR i IN SELECT c.oid::regclass AS indice, x.indisunique AS unico
            FROM pg_index x JOIN pg_class c ON c.oid = x.indexrelid JOIN pg_am a ON a.oid = c.relam
            WHERE a.amname = 'btree' AND c.relpersistence <> 't' AND x.indisvalid AND x.indisready
            ORDER BY c.oid LOOP
     total := total + 1;
     BEGIN
-      PERFORM bt_index_check(i.indice, heapallindexed => true, checkunique => i.unico);
+      EXECUTE format('SELECT %I.bt_index_check($1, heapallindexed => true, checkunique => $2)', esquema)
+        USING i.indice, i.unico;
     EXCEPTION WHEN OTHERS THEN
       mal := mal + 1;
       RAISE WARNING 'índice %: %', i.indice, SQLERRM;
@@ -125,6 +136,7 @@ BEGIN
   END LOOP;
   IF NOT estaba THEN
     DROP EXTENSION amcheck;
+    DROP SCHEMA rehace_indices_amcheck;
   END IF;
   IF mal > 0 THEN
     RAISE EXCEPTION 'amcheck: % de los % índices btree no están bien', mal, total;
