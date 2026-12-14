@@ -12,7 +12,9 @@
 #                   contraseña INVENTARIO_BD_CLAVE del .env), es para el mantenimiento: la copia, el paso de versión,
 #                   restaurar.
 #                   Los contenedores de la aplicación entran con otra cuenta, «aplicacion», sin superusuario y dueña
-#                   de la base (la prepara cuenta_bd.sh; su contraseña, INVENTARIO_BD_CLAVE_APLICACION).
+#                   de la base (la prepara cuenta_bd.sh; su contraseña, INVENTARIO_BD_CLAVE_APLICACION), menos el
+#                   descubrimiento, que entra con la suya, «escaner». El historial es de una tercera, «historial»,
+#                   que no entra: las otras dos solo lo leen y le añaden.
 #   web             la aplicación (gunicorn). Se publica por el proxy; su puerto 8000 no se publica, pero también lo
 #                   alcanzan el propio servidor y los otros contenedores: la aplicación solo se fía de la IP y del
 #                   HTTPS que dice el proxy (nucleo/proxy.py). Antes de sobrescribir el inventario con un Excel, hace
@@ -30,7 +32,8 @@
 #   descubrimiento  escucha de ARP + escáner cada 5 min, o los minutos de Ajustes (y lo que se añada): necesita la
 #                   red del servidor y NET_RAW. Solo arranca si COMPOSE_PROFILES incluye "descubrimiento" (en una
 #                   segunda instalación del mismo servidor, no). No lleva la clave secreta de la web ni la de cifrado
-#                   de los perfiles: no las usa.
+#                   de los perfiles: no las usa. Entra en la base con su propia cuenta, «escaner» (su contraseña,
+#                   INVENTARIO_BD_CLAVE_ESCANER), que solo escribe lo suyo, y sin la contraseña de la aplicación.
 #   lecturas        la lectura SNMP de los equipos con perfil de acceso (manage.py lecturas_snmp, que lanza lee_snmp
 #                   cada «Minutos entre consultas SNMP» de Ajustes, una cada vez). Lleva la clave de cifrado de los
 #                   perfiles (la del .env, como web y tareas) y por eso no va en el descubrimiento: la misma imagen que
@@ -118,9 +121,11 @@ services:
       INVENTARIO_BD_SERVIDOR: db
       INVENTARIO_BD_PUERTO: "5432"
       # entra en la base con su cuenta, «aplicacion» (sin superusuario: cuenta_bd.sh), y no con la de «inventario», el
-      # superusuario de la base: esa contraseña, la del .env (env_file), se queda en la base y no llega aquí
+      # superusuario de la base: esa contraseña, la del .env (env_file), se queda en la base y no llega aquí. La del
+      # escáner, vacía (como en tareas y lecturas): no la necesita
       INVENTARIO_BD_USUARIO: aplicacion
       INVENTARIO_BD_CLAVE: ${INVENTARIO_BD_CLAVE_APLICACION:?falta INVENTARIO_BD_CLAVE_APLICACION en .env}
+      INVENTARIO_BD_CLAVE_ESCANER: ""
       # la copia de antes de sobrescribir (importacion/copia.py), en las carpetas de abajo
       INVENTARIO_COPIAS_CLAVE_PUBLICA: /clave-copias/clave-publica.asc
       INVENTARIO_COPIAS_CARPETA: /copias
@@ -154,6 +159,7 @@ services:
       INVENTARIO_BD_PUERTO: "5432"
       INVENTARIO_BD_USUARIO: aplicacion
       INVENTARIO_BD_CLAVE: ${INVENTARIO_BD_CLAVE_APLICACION:?falta INVENTARIO_BD_CLAVE_APLICACION en .env}
+      INVENTARIO_BD_CLAVE_ESCANER: ""
       INVENTARIO_COPIAS_CLAVE_PUBLICA: /clave-copias/clave-publica.asc
       INVENTARIO_COPIAS_CARPETA: /copias
     volumes:
@@ -171,8 +177,12 @@ services:
     environment:
       INVENTARIO_BD_SERVIDOR: 127.0.0.1
       INVENTARIO_BD_PUERTO: "${PUERTO_BD:-5433}"
-      INVENTARIO_BD_USUARIO: aplicacion
-      INVENTARIO_BD_CLAVE: ${INVENTARIO_BD_CLAVE_APLICACION:?falta INVENTARIO_BD_CLAVE_APLICACION en .env}
+      # entra en la base con su cuenta, «escaner» (cuenta_bd.sh): lee lo de la red y del inventario de equipos, y
+      # escribe solo lo suyo (nucleo/cuentas_bd.py). La contraseña de la aplicación, vacía: el .env le llega entero
+      # (env_file), y con ella podría entrar como la aplicación
+      INVENTARIO_BD_USUARIO: escaner
+      INVENTARIO_BD_CLAVE: ${INVENTARIO_BD_CLAVE_ESCANER:?falta INVENTARIO_BD_CLAVE_ESCANER en .env}
+      INVENTARIO_BD_CLAVE_APLICACION: ""
       # no firma nada que vea un usuario: una clave al azar en cada arranque (config/settings.py) y no la de la web, la
       # que firma las sesiones. Tampoco lleva la que cifra las credenciales SNMP de los perfiles y la contraseña de la
       # cuenta de búsqueda del dominio: no las lee («Probar» va por la web, la lectura SNMP periódica por lecturas y
@@ -198,6 +208,7 @@ services:
       INVENTARIO_BD_PUERTO: "5432"
       INVENTARIO_BD_USUARIO: aplicacion
       INVENTARIO_BD_CLAVE: ${INVENTARIO_BD_CLAVE_APLICACION:?falta INVENTARIO_BD_CLAVE_APLICACION en .env}
+      INVENTARIO_BD_CLAVE_ESCANER: ""
 
   proxy:
     <<: *proxy

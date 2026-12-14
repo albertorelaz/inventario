@@ -7,10 +7,12 @@
 # las tablas que añadió una actualización posterior y la copia no se carga (docs/guia/copias.md). En /srv/inventario:
 #   docker compose exec -T db dropdb -U inventario --force inventario
 #   docker compose exec -T db createdb -U inventario inventario
-#   bash cuenta_bd.sh     (la base, a nombre de la cuenta de la aplicación, que es la que carga la copia)
+#   bash cuenta_bd.sh --para-migrar     (la base, a nombre de la cuenta de la aplicación, que es la que carga la copia)
 #   gpg --homedir /root/.inventario-copias -d FICHERO \
 #     | docker compose exec -T db pg_restore -U inventario --role=aplicacion --no-owner -d inventario
 #   docker compose run --rm --no-deps web python manage.py migrate --noinput
+#   docker compose run --rm --no-deps web python manage.py prepara_grupos
+#   bash cuenta_bd.sh     (el historial, otra vez solo para leer y añadir)
 set -euo pipefail
 # lo que escribe (la copia, la carpeta), solo para root: 600 y 700, también si se lanza a mano o desde actualizar.sh
 umask 077

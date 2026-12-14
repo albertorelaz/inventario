@@ -84,16 +84,17 @@ docker compose stop web descubrimiento lecturas tareas
 bash copia_bd.sh
 ```
 
-Después, la base vacía, a nombre de la cuenta con la que entra la aplicación (`cuenta_bd.sh`), y la copia (`gpg`
-pide la contraseña). La carga esa cuenta (`--role=aplicacion`), sin los dueños que diga la copia (`--no-owner`): así
-todo queda a su nombre, también lo de una copia de antes de esa cuenta, y lo que se ejecuta al cargarla (las
-comprobaciones de las tablas, los índices) no se ejecuta como superusuario.
+Después, la base vacía, a nombre de la cuenta con la que entra la aplicación (`cuenta_bd.sh --para-migrar`: todo
+suyo, también el historial, hasta el final), y la copia (`gpg` pide la contraseña). La carga esa cuenta
+(`--role=aplicacion`), sin los dueños que diga la copia (`--no-owner`): así todo queda a su nombre, también lo de una
+copia de antes de esa cuenta, y lo que se ejecuta al cargarla (las comprobaciones de las tablas, los índices) no se
+ejecuta como superusuario.
 
 ```
 export GNUPGHOME=/root/.inventario-copias
 docker compose exec -T db dropdb -U inventario --force inventario
 docker compose exec -T db createdb -U inventario inventario
-bash cuenta_bd.sh
+bash cuenta_bd.sh --para-migrar
 gpg --decrypt FICHERO | docker compose exec -T db pg_restore -U inventario --role=aplicacion --no-owner -d inventario
 ```
 
@@ -111,11 +112,13 @@ Una copia de una base con PostgreSQL 17 se carga igual en la 19. Al revés no si
 asegura).
 
 Luego, la base al día con el código (si la copia es de antes de una actualización, le faltan sus migraciones; si no,
-no cambia nada) y todo en marcha otra vez:
+no cambia nada), el historial otra vez de su cuenta (`cuenta_bd.sh`, sin `--para-migrar`: la aplicación y el escáner
+solo lo leen y le añaden) y todo en marcha otra vez:
 
 ```
 docker compose run --rm --no-deps web python manage.py migrate --noinput
 docker compose run --rm --no-deps web python manage.py prepara_grupos
+bash cuenta_bd.sh
 docker compose up -d
 ```
 

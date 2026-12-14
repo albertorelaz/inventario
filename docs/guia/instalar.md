@@ -286,21 +286,32 @@ del `.env` (los rehace y los comprueba, con una copia antes y lo que escribe en 
 sudo bash /srv/inventario/rehace_indices.sh
 ```
 
-### La cuenta de la aplicación en la base
+### Las cuentas de la aplicación en la base
 
-La aplicación (web, `tareas`, `lecturas` y el descubrimiento) entra en la base con su propia cuenta, `aplicacion`, que
-no es superusuario: no puede crear bases ni cuentas, ni saltarse los permisos. Es la dueña de la base del inventario y
-de todo lo que hay en ella, así que las migraciones siguen pudiendo cambiar las tablas. La prepara `cuenta_bd.sh`, que
-`actualizar.sh` lanza en su paso 5, antes de las migraciones: crea la cuenta si no está, le pone la contraseña del
-`.env` (`INVENTARIO_BD_CLAVE_APLICACION`, que la primera vez genera `actualizar.sh`) y le pasa lo que haya a nombre de
-otro. Se puede lanzar las veces que haga falta. El superusuario de la base, `inventario` (con `INVENTARIO_BD_CLAVE`),
+La aplicación (web, `tareas` y `lecturas`) entra en la base con su propia cuenta, `aplicacion`, que no es
+superusuario: no puede crear bases ni cuentas, ni saltarse los permisos. Es la dueña de la base del inventario y de
+todo lo que hay en ella menos el historial, así que las migraciones siguen pudiendo cambiar las tablas. El
+descubrimiento (el escáner) entra con otra, `escaner`, que no es dueña de nada: solo lee lo de la red y del inventario
+de equipos y escribe lo que apunta el escáner (los permisos se los da la aplicación al migrar). El historial es de una
+tercera, `historial`, que no entra en la base: la aplicación y el escáner solo pueden leerlo y añadirle.
+
+Las prepara `cuenta_bd.sh`, que `actualizar.sh` lanza en su paso 5 dos veces: antes de las migraciones con
+`--para-migrar` (todo, también el historial, a nombre de `aplicacion`, porque una migración puede cambiar sus
+tablas) y después, sin la opción. Crea las cuentas que falten, les pone la contraseña del `.env`
+(`INVENTARIO_BD_CLAVE_APLICACION` e `INVENTARIO_BD_CLAVE_ESCANER`, que la primera vez genera `actualizar.sh`,
+distintas) y pasa lo que haya a nombre de quien debe. Se puede lanzar las veces que haga falta. Si una migración
+falla, el historial se queda a nombre de la aplicación hasta que se arregle y se vuelva a lanzar (`actualizar.sh` lo
+dice). El superusuario de la base, `inventario` (con `INVENTARIO_BD_CLAVE`),
 se queda para el mantenimiento (la copia diaria, el paso de versión de PostgreSQL, vaciar la base para restaurar una
 copia), desde dentro del contenedor de la base: su contraseña ya no llega a los contenedores de la aplicación. Lo que
 la aplicación deja en la base no lo ejecuta el superusuario: `cuenta_bd.sh` y `cambia_postgres.sh` consultan solo con
 lo de PostgreSQL, y los datos, al restaurar una copia y al pasar de versión, los carga la propia cuenta.
 
-La contraseña de la cuenta no hace falta guardarla: si se pierde o se quiere cambiar, deja vacía la línea
-`INVENTARIO_BD_CLAVE_APLICACION=` del `.env` y vuelve a lanzar `actualizar.sh`.
+Las contraseñas de las cuentas no hace falta guardarlas: si se pierde una o se quiere cambiar, deja vacía su línea
+(`INVENTARIO_BD_CLAVE_APLICACION=` o `INVENTARIO_BD_CLAVE_ESCANER=`) en el `.env` y vuelve a lanzar `actualizar.sh`.
+
+Una cuenta de solo lectura que hayas creado para consultas puede seguir leyendo el historial; lo que `cuenta_bd.sh` no
+deja pasar es que otra cuenta (o todo el mundo, `PUBLIC`) pueda cambiarlo, añadirle o dar permisos sobre él.
 
 ### Volver atrás
 
@@ -339,6 +350,8 @@ aplicación y vuelve a lanzarlo. Después, lo demás como arriba.
 
 Con los ficheros de antes, la aplicación vuelve a entrar en la base con `inventario`. La cuenta `aplicacion` se queda
 en la base, y su línea en el `.env`, sin estorbar: al volver a actualizar, `cuenta_bd.sh` la deja otra vez como debe.
+Igual con las de antes de la cuenta del escáner: el descubrimiento vuelve a entrar con `aplicacion`, el `cuenta_bd.sh`
+de antes le vuelve a dar todo, también el historial, y las cuentas `escaner` e `historial` se quedan sin estorbar.
 
 No vuelvas solo a las imágenes de antes con la base ya migrada (tampoco con `actualizar.sh`: su `migrate` no deshace
 nada), ni deshagas migraciones con `manage.py migrate <aplicación> <número>`: el código de antes no conoce lo que la

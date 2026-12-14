@@ -93,9 +93,10 @@ Después, en `/srv/inventario`:
    `imagenes.sha256` de la versión: [La huella de las imágenes](docs/guia/huella-de-las-imagenes.md)), las claves
    (`openssl rand -hex 32`), los nombres e IPs del servidor (`INVENTARIO_HOSTS`, `INVENTARIO_ORIGENES`) y la IP desde
    la que se crea la primera cuenta (`INVENTARIO_PRIMER_ACCESO`). La clave de cifrado (`INVENTARIO_CLAVE_CIFRADO`) no
-   hay que generarla a mano: se deja vacía y la pone `actualizar.sh`. Tampoco la contraseña de la cuenta con la que la
-   aplicación entra en la base (`INVENTARIO_BD_CLAVE_APLICACION`). Con la firma de las huellas, pon también aquí la
-   clave pública `firma-imagenes.pub`, `imagenes.sha256` e `imagenes.sha256.sig`
+   hay que generarla a mano: se deja vacía y la pone `actualizar.sh`. Tampoco las contraseñas de las cuentas con las
+   que la aplicación y el escáner entran en la base (`INVENTARIO_BD_CLAVE_APLICACION`,
+   `INVENTARIO_BD_CLAVE_ESCANER`). Con la firma de las huellas, pon también aquí la clave pública
+   `firma-imagenes.pub`, `imagenes.sha256` e `imagenes.sha256.sig`
    ([La firma de las huellas](docs/guia/huella-de-las-imagenes.md#la-firma-de-las-huellas)).
 2. El certificado HTTPS en `certs/inventario.crt` y `certs/inventario.key` (la carpeta `certs/` se crea a mano), el
    de la CA de la organización ([Instalar](docs/guia/instalar.md#antes-de-instalar)). Solo para probar, uno
@@ -130,8 +131,8 @@ aplicación, en Ajustes → Dominio, y quien entra lo hace en «Solo lectura» h
 |---|---|
 | `db` | PostgreSQL 19 (volumen `postgres`); publicado solo en 127.0.0.1:5433 (`PUERTO_BD`) |
 | `web` | La aplicación (gunicorn); solo la ve el proxy, por TLS 1.3 y con el certificado del proxy (los de `certs-internos/`, que hace y renueva `actualizar.sh`). Lleva `pg_dump` y `gpg` para la copia cifrada de antes de sobrescribir con un Excel: lee la clave pública de las copias en `clave-copias/` y solo escribe en `copias/` |
-| `tareas` | La cola de las importaciones (`manage.py atiende_tareas`): revisa e importa en segundo plano lo grande, «Sobrescribir» (y hace antes su copia cifrada, en las mismas carpetas que `web`) y «Fusionar» el Excel entero, una cada vez; y lanza la limpieza diaria a las 00:00 UTC (con el candado: si ya la hace `descubrimiento`, no la repite). La imagen de `web`, sin puertos ni permisos especiales; siempre en marcha |
-| `descubrimiento` | Escucha de ARP + escáner cada 5 min (o los de Ajustes) + escaneo de puertos (cuando toca) + limpieza diaria (a las 00:00 UTC, con candado). Red del servidor y solo el permiso NET_RAW. Solo arranca con `COMPOSE_PROFILES=descubrimiento` |
+| `tareas` | La cola de las importaciones (`manage.py atiende_tareas`): revisa e importa en segundo plano lo grande, «Sobrescribir» (y hace antes su copia cifrada, en las mismas carpetas que `web`) y «Fusionar» el Excel entero, una cada vez; y lanza la limpieza diaria a las 00:00 UTC (con un candado: nunca van dos a la vez). La imagen de `web`, sin puertos ni permisos especiales; siempre en marcha |
+| `descubrimiento` | Escucha de ARP + escáner cada 5 min (o los de Ajustes) + escaneo de puertos (cuando toca). Red del servidor y solo el permiso NET_RAW. Entra en la base con su propia cuenta (`escaner`), que solo lee lo de la red y el inventario y solo escribe lo que apunta el escáner. Solo arranca con `COMPOSE_PROFILES=descubrimiento` |
 | `lecturas` | La lectura SNMP de los equipos con perfil de acceso (`manage.py lecturas_snmp`, que lanza `lee_snmp` cada «Minutos entre consultas SNMP» de Ajustes, una cada vez). Lleva la clave de cifrado de los perfiles, que `descubrimiento` no lleva: la imagen de `web`, sin root, sin puertos ni permisos especiales, en la red de los contenedores. Arranca con `descubrimiento` (`COMPOSE_PROFILES=descubrimiento`) |
 | `proxy` | nginx: HTTPS en el 443 con el certificado de `certs/`; el 80 manda a https |
 | `redireccion` | Dos puertos más del servidor (`PUERTO_REDIRECCION_1` y `PUERTO_REDIRECCION_2`) que solo mandan al 443, para quien entra por otro puerto. Solo arranca con `redireccion` en `COMPOSE_PROFILES` |
@@ -155,7 +156,8 @@ y en `docker/servidor/bastionado/`.
 | `INVENTARIO_COPIAS_CLAVE_PUBLICA`, `INVENTARIO_COPIAS_CARPETA` | La copia cifrada de antes de sobrescribir el inventario con un Excel: el fichero de la clave pública de las copias y la carpeta donde la deja. La usan `web` y `tareas`. En Docker no se ponen en el `.env`: las pone `compose.yaml` (`/clave-copias/clave-publica.asc` y `/copias`, que son `clave-copias/` y `copias/` de la carpeta de la instalación) |
 | `INVENTARIO_MAX_FILAS_IMPORTACION` | El máximo de filas con datos de una importación desde la página, también la del Excel entero (por defecto, 50000). `importa_global` (manage.py) no tiene máximo |
 | `INVENTARIO_BD_CLAVE`, `INVENTARIO_BD_SERVIDOR`, `INVENTARIO_BD_PUERTO`, `INVENTARIO_BD`, `INVENTARIO_BD_USUARIO` | La base de datos |
-| `INVENTARIO_BD_CLAVE_APLICACION` | En Docker, la contraseña de `aplicacion`, la cuenta con la que la aplicación entra en la base: no es superusuario y es la dueña de la base (`cuenta_bd.sh`). `compose.yaml` la da a los contenedores de la aplicación como `INVENTARIO_BD_CLAVE` (con `INVENTARIO_BD_USUARIO=aplicacion`); la del `.env`, la de `inventario`, el superusuario de la base, no les llega. La pone `actualizar.sh` si falta; si se pierde, basta con dejarla vacía y volver a lanzarlo |
+| `INVENTARIO_BD_CLAVE_APLICACION` | En Docker, la contraseña de `aplicacion`, la cuenta con la que la aplicación (web, tareas y lecturas) entra en la base: no es superusuario y es la dueña de la base menos el historial, que solo puede leer y al que solo puede añadir (`cuenta_bd.sh`). `compose.yaml` la da a esos contenedores como `INVENTARIO_BD_CLAVE` (con `INVENTARIO_BD_USUARIO=aplicacion`); la del `.env`, la de `inventario`, el superusuario de la base, no les llega. La pone `actualizar.sh` si falta; si se pierde, basta con dejarla vacía y volver a lanzarlo |
+| `INVENTARIO_BD_CLAVE_ESCANER` | En Docker, la contraseña de `escaner`, la cuenta con la que entra el descubrimiento: no es dueña de nada, lee lo de la red y del inventario de equipos (no las cuentas, las sesiones, las claves ni las personas) y solo escribe lo que apunta el escáner (`nucleo/cuentas_bd.py`). `compose.yaml` se la da como `INVENTARIO_BD_CLAVE` (con `INVENTARIO_BD_USUARIO=escaner`) y le deja vacía la de la aplicación. Distinta de la de la aplicación; la pone `actualizar.sh` si falta, igual |
 | `INVENTARIO_HOSTS`, `INVENTARIO_ORIGENES` | Nombres e IPs con los que se entra |
 | `INVENTARIO_PRIMER_ACCESO` | IPs desde las que se puede crear la primera cuenta por la web |
 | `INVENTARIO_TIME_ZONE`, `TZ` | Zona horaria de la aplicación y de los contenedores (por defecto, Europe/Madrid) |

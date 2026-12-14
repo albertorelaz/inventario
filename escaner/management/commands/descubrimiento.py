@@ -6,12 +6,13 @@ Descubrimiento: todas las herramientas que mantienen el inventario al día, en u
 - Las tareas periódicas (escaner/periodicas.py), cada una en su propio proceso para que un fallo no tire las demás:
   - el escáner, cada «Minutos entre pasadas del escáner» de Ajustes (5 si no se cambia), en punto (con 5: :00, :05,
     :10…); los minutos se vuelven a leer al programar cada pasada;
-  - el escaneo de puertos, que cada hora mira si le toca (según la frecuencia de Ajustes);
-  - la limpieza diaria (manage.py limpieza_diaria), cada día a las 00:00 UTC. El contenedor tareas también la lanza a
-    esa hora (está siempre en marcha, y el descubrimiento es opcional): el candado de limpieza_diaria hace que nunca
-    corran dos a la vez, y si una acaba antes de que empiece la otra, la segunda no encuentra nada que borrar.
-  Si una pasada aún no ha acabado, la siguiente espera; si falla, se dice («La pasada de limpieza ha fallado (código
+  - el escaneo de puertos, que cada hora mira si le toca (según la frecuencia de Ajustes).
+  Si una pasada aún no ha acabado, la siguiente espera; si falla, se dice («La pasada de puertos ha fallado (código
   1)») y la siguiente va a su hora.
+
+La limpieza diaria (manage.py limpieza_diaria) no va aquí: la lanza el contenedor tareas, que está siempre en marcha
+(este es opcional). Este entra en la base con la cuenta del escáner (escaner), que solo puede escribir lo que apunta
+el escáner (nucleo/cuentas_bd.py): la limpieza borra de todo el inventario.
 
 La lectura SNMP periódica (manage.py lee_snmp) no va aquí: necesita la clave de cifrado de las credenciales de los
 perfiles, y este contenedor (root, con la red del servidor y NET_RAW) no la lleva. La lanza el contenedor lecturas
@@ -32,7 +33,7 @@ from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 
 from escaner import parametros
-from escaner.periodicas import DIA, Periodicas, para
+from escaner.periodicas import Periodicas, para
 
 
 def cada_escaner(antes=None):
@@ -51,16 +52,13 @@ TAREAS = [
     ('escáner', ['escaner'], cada_escaner),
     # cada hora mira si toca, según la frecuencia de Ajustes (cada 3 horas por defecto)
     ('puertos', ['puertos'], 3600),
-    # cada día a las 00:00 UTC; también la lanza el contenedor tareas (su candado no deja que corran dos a la vez)
-    ('limpieza', ['limpieza_diaria'], DIA),
 ]
 ESCUCHA = ['escucha']
 RELANZAR = 30
 
 
 class Command(BaseCommand):
-    help = ('Escucha de ARP siempre en marcha y escáner (y demás tareas de descubrimiento, y la limpieza diaria) a su '
-            'hora.')
+    help = 'Escucha de ARP siempre en marcha y escáner (y demás tareas de descubrimiento) a su hora.'
 
     def handle(self, **opciones):
         manage = str(Path(settings.BASE_DIR) / 'manage.py')

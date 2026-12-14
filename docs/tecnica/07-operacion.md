@@ -63,7 +63,7 @@ Los minutos y las horas son los de siempre: los de los escaneos y la lectura SNM
 | Escaneo de puertos, con el certificado de los puertos TLS y el nombre DNS de cada IP | Cada 3 horas (cada hora, 6 horas, cada día o cada semana) | `descubrimiento` | Igual que el escáner |
 | Lectura de los equipos de red, por SNMP o por la API del cortafuegos | Cada 60 minutos (de 5 a 1.440), 8 equipos a la vez y 300 segundos como mucho cada uno | `lecturas` | Ese equipo queda «con error» en Lecturas SNMP, con el motivo; los demás se leen igual |
 | Cola de las importaciones grandes, «Sobrescribir» y «Fusionar» | Siempre, una cada vez | `tareas` | Su tarea queda «Ha fallado» o «Interrumpida», sin nada guardado a medias |
-| Limpieza diaria | 00:00 UTC | `tareas` (y `descubrimiento`, con un candado: nunca van dos a la vez) | Se deshace solo la que falla; las demás se hacen igual |
+| Limpieza diaria | 00:00 UTC | `tareas` (con un candado: nunca van dos a la vez, aunque se lance a mano) | Se deshace solo la que falla; las demás se hacen igual |
 | Copia de la base | Cada día a las 02:30; si el servidor estaba apagado, al arrancar | El servidor (`inventario-copia.timer`, de systemd) | Una copia vacía o que no es de PostgreSQL da error y no se guarda |
 | Nuevo examen de las imágenes publicadas, con los fallos conocidos ese día | El día 1 de cada mes | El pipeline, en GitHub | El informe lo dice |
 | Las versiones nuevas de las librerías | Una vez al mes | Dependabot, en GitHub | Pasan por las mismas pruebas y exámenes que cualquier cambio |

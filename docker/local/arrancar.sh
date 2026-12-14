@@ -8,8 +8,8 @@ set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 LOCAL=${INVENTARIO_LOCAL:-/root/inventario-local}     # otra carpeta, solo en las pruebas (nucleo/tests_servidor.py)
 mkdir -p "$LOCAL/certs"
-# con los dos scripts que pasan la base a la versión de PostgreSQL de su imagen y el de la cuenta de la aplicación en la
-# base (paso 3)
+# con los dos scripts que pasan la base a la versión de PostgreSQL de su imagen y el de las cuentas en la base (paso
+# 3)
 for fichero in compose.yaml comprueba_imagen.sh cambia_postgres.sh cuenta_bd.sh; do
   cp "$REPO/docker/servidor/$fichero" "$LOCAL/$fichero"
 done
@@ -26,6 +26,7 @@ INVENTARIO_SECRET_KEY=$(openssl rand -hex 32)
 INVENTARIO_BD_CLAVE=$(openssl rand -hex 24)
 INVENTARIO_CLAVE_CIFRADO=$(openssl rand -hex 32)
 INVENTARIO_BD_CLAVE_APLICACION=$(openssl rand -hex 32)
+INVENTARIO_BD_CLAVE_ESCANER=$(openssl rand -hex 32)
 INVENTARIO_HOSTS=localhost,127.0.0.1
 INVENTARIO_ORIGENES=https://localhost:9443,https://127.0.0.1:9443
 INVENTARIO_PRIMER_ACCESO=
@@ -49,14 +50,16 @@ if [ -z "$(sed -n 's/^INVENTARIO_CLAVE_CIFRADO=//p' .env | tail -1 | tr -d "[:sp
     mv .env.nuevo .env )
   echo "   con la clave de cifrado nueva (INVENTARIO_CLAVE_CIFRADO)"
 fi
-# la de la cuenta de la aplicación en la base (cuenta_bd.sh, en el paso 3), igual: un .env de antes no la lleva
-if [ -z "$(sed -n 's/^INVENTARIO_BD_CLAVE_APLICACION=//p' .env | tail -1 | tr -d "[:space:]\"'")" ]; then
-  ( umask 077
-    { grep -v '^INVENTARIO_BD_CLAVE_APLICACION=' .env || true
-      echo "INVENTARIO_BD_CLAVE_APLICACION=$(openssl rand -hex 32)"; } > .env.nuevo
-    mv .env.nuevo .env )
-  echo "   con la contraseña nueva de la cuenta de la aplicación en la base (INVENTARIO_BD_CLAVE_APLICACION)"
-fi
+# las de las cuentas de la aplicación y del escáner en la base (cuenta_bd.sh, en el paso 3), igual: un .env de antes
+# no las lleva. En el PC no hay escáner, pero cuenta_bd.sh crea su cuenta y compose.yaml pide su contraseña
+for variable in INVENTARIO_BD_CLAVE_APLICACION INVENTARIO_BD_CLAVE_ESCANER; do
+  if [ -z "$(sed -n "s/^$variable=//p" .env | tail -1 | tr -d "[:space:]\"'")" ]; then
+    ( umask 077
+      { grep -v "^$variable=" .env || true; echo "$variable=$(openssl rand -hex 32)"; } > .env.nuevo
+      mv .env.nuevo .env )
+    echo "   con la contraseña nueva de una cuenta en la base ($variable)"
+  fi
+done
 if [ ! -f certs/inventario.crt ]; then
   # autofirmado para localhost: el navegador avisa la primera vez
   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=localhost" \
@@ -94,10 +97,12 @@ bash cambia_postgres.sh
 # que estuviera en marcha queda «Interrumpida», sin nada guardado (una revisión vuelve sola a la cola al arrancar)
 docker compose stop tareas
 docker compose up -d --wait db
-# la aplicación entra en la base con su cuenta, sin superusuario, como en el servidor
-bash cuenta_bd.sh
+# la aplicación entra en la base con su cuenta, sin superusuario, como en el servidor: para migrar, todo suyo (también
+# el historial); después, el historial solo para leer y añadir (docker/servidor/cuenta_bd.sh)
+bash cuenta_bd.sh --para-migrar
 docker compose run --rm --no-deps web python manage.py migrate --noinput
 docker compose run --rm --no-deps web python manage.py prepara_grupos
+bash cuenta_bd.sh
 
 echo "== 4. Arranque"
 docker compose up -d --remove-orphans --wait

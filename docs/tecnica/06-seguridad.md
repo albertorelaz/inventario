@@ -74,7 +74,7 @@ Con línea discontinua, las capas que pone el bastionado, todavía por aplicar.
 | 3 · Los contenedores | Sin root (salvo el escáner, que necesita root y un permiso de red para el ARP), con el disco de solo lectura, sin poder ganar privilegios, con tope de procesos y solo con los secretos que necesita | En marcha. El bastionado añade topes de memoria, la base sin ningún permiso y dos redes: el proxy ya no llega a la base | [Arquitectura](02-arquitectura.md#qué-lleva-cada-contenedor) |
 | 4 · El proxy | HTTPS con TLS 1.2 o 1.3 y solo cifrados modernos, sin enseñar su versión; 10 intentos de entrar por minuto y por IP; ficheros de 20 MB como mucho; y hacia la aplicación, TLS 1.3 con su certificado | En marcha | `docker/proxy/nginx.conf` |
 | 5 · La aplicación | Cada página pide entrar y su permiso; bloqueo por intentos; sesión con tope; formularios con token CSRF; política de contenido que no deja ejecutar ningún script que no sea de la propia aplicación | En marcha | `nucleo/`, `accesos/` |
-| 6 · La base de datos | Las reglas que no se saltan ni la importación ni el escáner; el historial de cada cambio, escrito por la propia base; la aplicación entra con su propia cuenta, que no es superusuario; sin publicar fuera del servidor | En marcha | [Modelo de datos](04-modelo-de-datos.md#las-reglas-que-pone-la-propia-base-de-datos) |
+| 6 · La base de datos | Las reglas que no se saltan ni la importación ni el escáner; el historial de cada cambio, escrito por la propia base, que solo se puede leer y ampliar; la aplicación y el escáner entran cada uno con su cuenta, ninguna superusuario, y el escáner solo con lo que necesita; sin publicar fuera del servidor | En marcha | [Modelo de datos](04-modelo-de-datos.md#las-reglas-que-pone-la-propia-base-de-datos) |
 
 Lo que la aplicación hace en el navegador, en concreto:
 
@@ -121,6 +121,19 @@ Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos es
   aplicación. Lo que la aplicación deja en la base no lo ejecuta el superusuario: los scripts consultan solo con lo de
   PostgreSQL (`search_path`), quitan lo que se haya puesto para la base y que la cuenta sea de otra, y los datos, al
   restaurar una copia y al pasar de versión, los carga la propia cuenta ([Despliegue](03-despliegue.md)).
+- **El escáner entra con otra cuenta**, `escaner`, con su propia contraseña, que no es dueña de nada. Es el contenedor
+  que va como root, en la red del servidor y leyendo lo que llega de la red: si alguien lo tomara, solo podría leer lo
+  de la red y del inventario de equipos (nada de cuentas, sesiones, personas ni credenciales, ni cifradas) y escribir
+  lo que apunta el escáner: sus avisos, lo que ve, los puertos abiertos y, en las máquinas, solo el estado y cuándo se
+  vieron. No puede borrar inventario ni cambiar los nombres o las notas. Esos permisos los da la aplicación al migrar
+  (`nucleo/cuentas_bd.py`), y las pruebas del escáner se pasan otra vez con su cuenta, así que una tabla que le falte
+  se ve antes de llegar al servidor.
+- **El historial solo se puede leer y ampliar.** Sus tablas son de una tercera cuenta, `historial`, que no entra en la
+  base. La aplicación y el escáner pueden leerlo y añadirle (cada cambio lo apunta la propia base), pero no cambiar ni
+  borrar lo que ya está, ni vaciar o tirar sus tablas: ni un fallo de la aplicación ni alguien que la tomara puede
+  borrar el rastro de lo que ha hecho. Del contexto de cada cambio (quién y por qué) se puede completar lo de la última
+  hora, que es lo que hace la aplicación al guardar; lo de antes, ya no. Para migrar, el historial vuelve un momento a
+  la aplicación (una columna nueva en lo que se sigue es una columna nueva en su tabla) y después vuelve a `historial`.
 
 ## El cifrado
 
@@ -324,12 +337,6 @@ Lo que más mejoraría la seguridad, por orden, y por qué no está hecho todav�
    y ponga la pública en el servidor. Para que solo `main` pueda usar la clave haría falta guardarla en un entorno de
    GitHub limitado a `main` (en un repositorio privado, según el plan). La atestación firmada de cada imagen sigue
    publicándose solo si el repositorio es público.
-4. **Separar los secretos del escáner**: ya no tiene la clave de las sesiones, ni la que descifra las credenciales, ni
-   la contraseña del superusuario de la base; falta darle una cuenta de la base con solo lo que necesita (hoy entra con
-   la de la aplicación).
-5. **El historial, solo para añadir**: la cuenta de la aplicación es la dueña de sus tablas, también las del historial.
-   Quitarle `UPDATE` y `DELETE` sobre ellas haría que ni un fallo en la aplicación pudiera cambiar lo que ya está
-   apuntado.
 
 Con el detalle técnico, en el [bastionado](../bastionado.md#pendiente) y en
 [Limitaciones y próximos pasos](09-limitaciones.md).

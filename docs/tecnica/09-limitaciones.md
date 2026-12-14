@@ -9,7 +9,8 @@ orden.** En pocas palabras:
   depende de lo que ese equipo publica y todo vive en un solo servidor.
 - **El riesgo que más pesa hoy es que el bastionado está sin aplicar.** Detrás va que las copias solo salen del
   servidor si alguien se las lleva.
-- **Lo siguiente**: llevar al servidor lo que ya está hecho (las imágenes Alpine) y aplicar el bastionado.
+- **Lo siguiente**: llevar al servidor lo que ya está hecho (la cuenta propia del escáner y el historial solo para
+  añadir) y aplicar el bastionado.
 
 ## De un vistazo
 
@@ -174,7 +175,7 @@ flowchart LR
 | **Se pierde la clave de las copias o su contraseña** | Ninguna copia se podría abrir | La guía pide guardar la clave privada y su contraseña fuera del servidor nada más crearlas | Comprobar que de verdad están guardadas fuera. Y, como pide el bastionado, que la clave privada ni siquiera quede en el servidor: hoy queda en el llavero de root, protegida por su contraseña |
 | **Un fallo grave en una librería o una imagen** | Un fallo publicado que afectara a lo que usa la aplicación | Todo fijado por su huella; exámenes en cada publicación y un examen mensual de las imágenes publicadas; Dependabot propone cada mes lo nuevo | Crear la clave de la firma de las huellas y ponerla en el servidor: el código ya firma y comprueba ([La firma de las huellas](../guia/huella-de-las-imagenes.md#la-firma-de-las-huellas)) |
 | **Datos incompletos** | Equipos o cables que no salen porque nadie los publica, o IPs sin MAC | Equipos descubiertos, conflictos de IP y avisos en Inicio; lo que no se lee se puede importar | Configurar SNMP y LLDP en los equipos de red que falten: es trabajo de red, no de la aplicación |
-| **La aplicación es la dueña de sus tablas** | Un fallo que dejara a alguien hacer consultas a su antojo podría cambiar o borrar datos del inventario, también su historial, o dejar en la base algo para que lo ejecutara quien entre como superusuario | Entra en la base con su propia cuenta, sin superusuario: no puede ejecutar órdenes en el contenedor de la base, ni cambiar su configuración, ni crear cuentas. Los scripts de mantenimiento consultan solo con lo de PostgreSQL y las copias las carga la propia cuenta. Ninguna consulta se arma con lo que escribe alguien: van por el ORM de Django, con parámetros. Cada conexión queda en el registro de la base, y las copias diarias guardan cómo estaba | Quitarle `UPDATE` y `DELETE` sobre las tablas del historial, darle al escáner su propia cuenta, y entrar a mano como superusuario solo con `PGOPTIONS='-c search_path=pg_catalog,pg_temp'` ([Seguridad](06-seguridad.md#lo-que-falta)) |
+| **La aplicación es la dueña de sus tablas** | Un fallo que dejara a alguien hacer consultas a su antojo podría cambiar o borrar datos del inventario, también su historial, o dejar en la base algo para que lo ejecutara quien entre como superusuario | Entra en la base con su propia cuenta, sin superusuario: no puede ejecutar órdenes en el contenedor de la base, ni cambiar su configuración, ni crear cuentas. El historial no es suyo: lo lee y le añade, pero no lo cambia ni lo borra (de cada contexto, quién y por qué, solo completa lo de la última hora). El escáner entra con otra cuenta, que solo lee lo de la red y del inventario de equipos y escribe lo que apunta. Los scripts de mantenimiento consultan solo con lo de PostgreSQL y las copias las carga la propia cuenta. Ninguna consulta se arma con lo que escribe alguien: van por el ORM de Django, con parámetros. Cada conexión queda en el registro de la base, y las copias diarias guardan cómo estaba | Llevar las cuentas nuevas al servidor. Mientras se migra (unos segundos en cada actualización) el historial vuelve a ser de la aplicación, y si una migración fallara se quedaría así hasta arreglarla y volver a lanzar `cuenta_bd.sh` (el script lo dice). Y entrar a mano como superusuario solo con `PGOPTIONS='-c search_path=pg_catalog,pg_temp'` ([Seguridad](06-seguridad.md#las-cuentas-y-los-permisos)) |
 | **Los certificados internos se renuevan al actualizar** | Duran dos años: si pasara casi ese tiempo sin lanzar actualizar.sh, el proxy dejaría de llegar a la aplicación (502) | actualizar.sh renueva los que caducan en menos de 60 días, dice hasta cuándo vale cada uno y al acabar el proxy los vuelve a leer; se actualiza mucho más a menudo | Lanzar actualizar.sh, que los renueva (o, si se quiere, renovarlos también desde la copia diaria) |
 | **Depende de una persona** | Si el responsable falta, nadie sabe actualizar ni restaurar | Código en español, con sus pruebas, esta documentación y la guía de uso; las actualizaciones, con un solo script ([Desarrollo y calidad](08-desarrollo.md)) | Que una segunda persona haga al menos una actualización y una restauración de prueba |
 | **Bloquear una cuenta 15 minutos a propósito** | Quien pruebe 20 contraseñas falsas contra una cuenta la bloquea 15 minutos, también para su dueño, y si insiste, sigue bloqueada. No hay orden para desbloquearla antes | El proxy deja 10 intentos por minuto y por IP, y cada intento queda en el registro de entradas, con su IP | Aceptado: es el precio de frenar a quien prueba contraseñas |
@@ -192,19 +193,18 @@ el código, que llega al servidor con una actualización.
 flowchart LR
     subgraph listo["Hecho, falta llevarlo al servidor"]
         direction LR
-        h2["Imágenes Alpine: menos<br/>programas, menos fallos"]
+        h2["El escáner, con su<br/>propia cuenta de la base"]
+        h3["El historial,<br/>solo para añadir"]
     end
     subgraph servidor["En el servidor"]
         direction TB
-        v1["1 · Actualizar:<br/>imágenes Alpine"]
+        v1["1 · Actualizar:<br/>las cuentas nuevas"]
         v2["2 · Aplicar el<br/>bastionado"]
         v1 --> v2
     end
     subgraph despues["Después: seguridad"]
         direction LR
         d1["Doble factor<br/>en el servidor (SSH)"]
-        d2["El escáner, con su<br/>propia cuenta de la base"]
-        d3["El historial,<br/>solo para añadir"]
     end
     listo --> servidor
     servidor --> despues
@@ -212,21 +212,19 @@ flowchart LR
     classDef ok fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     classDef borde fill:#F3E8FD,stroke:#7B3FC4,color:#2A0F4A
     classDef datos fill:#FFF4E5,stroke:#C77700,color:#3D2400
-    class h2 ok
+    class h2,h3 ok
     class v1,v2 borde
-    class d1,d2,d3 datos
+    class d1 datos
 ```
 
 | Paso | Qué aporta | Qué necesita | Quién |
 |---|---|---|---|
-| **Llevar al servidor lo que ya está hecho** | Las imágenes de la aplicación y de la base sobre Alpine: más pequeñas y, en el examen de sus programas del sistema, sin ningún fallo, frente a los que traen hoy las de Debian | Una actualización con el script de siempre. La base se queda en su volumen: la primera vez con la imagen de Alpine, el script rehace y comprueba sus índices de textos, porque Alpine pasa a minúsculas de otra forma unos pocos caracteres raros (los del español, igual) | El responsable |
+| **Llevar al servidor lo que ya está hecho** | El escáner, que es el contenedor más expuesto, entra en la base con su propia cuenta y solo puede lo suyo; el historial ya no lo puede cambiar ni borrar ninguna de las dos cuentas | Una actualización con el script de siempre: pone la contraseña nueva del escáner en el `.env` y deja las cuentas como deben antes y después de migrar | El responsable |
 | **Aplicar el bastionado** | Las capas 1 y 2 de la seguridad, topes de memoria, dos redes de contenedores, la base sin root ni ningún permiso y, si hay un servidor de copias, que las recoja cada día | Una ventana con quien administra el servidor y, para el perimetral, con quien administra el cortafuegos. Todo está escrito y probado, con su guía, y el cortafuegos del servidor se deshace solo si un cambio corta la conexión | El responsable, con ellos |
 | **Doble factor en el servidor** | Que una clave de SSH robada no baste para entrar en el servidor (el de la aplicación ya está) | Llaves físicas para SSH | Por decidir |
 | **Firma de las huellas de las imágenes** | Comprobar al instalar que la lista de las huellas la publicó el pipeline, además de cada huella | Hecho en el código; falta que quien administra el repositorio cree la clave (el secreto `FIRMA_IMAGENES`) y ponga la pública en el servidor ([La firma de las huellas](../guia/huella-de-las-imagenes.md#la-firma-de-las-huellas)) | El responsable |
 
-Y tres más, pequeñas: repasar con el responsable los hallazgos que SonarQube Cloud enseña en su web, darle al
-contenedor del escáner su propia cuenta de la base, con solo lo que necesita, y quitarle a la cuenta de la aplicación
-`UPDATE` y `DELETE` sobre las tablas del historial ([Seguridad](06-seguridad.md#lo-que-falta)).
+Y una más, pequeña: repasar con el responsable los hallazgos que SonarQube Cloud enseña en su web.
 
 ## Cómo se mantiene esta lista
 

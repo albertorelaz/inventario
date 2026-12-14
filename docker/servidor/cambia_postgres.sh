@@ -223,12 +223,15 @@ done
 echo "   Pasando los datos (pg_dump | pg_restore, en una sola transacción)"
 # Los carga la cuenta de la aplicación (--role=aplicacion), no el superusuario: lo que se ejecuta al cargarlos (las
 # comprobaciones de las tablas, los índices) es de la aplicación, y así no se ejecuta como superusuario. La base nueva
-# solo tiene a «inventario»: la cuenta se crea aquí, sin entrar (cuenta_bd.sh, que actualizar.sh lanza después, le pone
-# la contraseña), dueña de la base. Sin los dueños de la copia (--no-owner): todo queda a su nombre
+# solo tiene a «inventario»: las cuentas se crean aquí, sin entrar (cuenta_bd.sh, que actualizar.sh lanza después, les
+# pone la contraseña), la de la aplicación dueña de la base. Sin los dueños de la copia (--no-owner): todo queda a su
+# nombre, también el historial (cuenta_bd.sh lo devuelve a historial). Los permisos de la copia (los del escáner, lo
+# que la aplicación puede hacer con el historial) sí van: por eso hacen falta las otras dos
 docker exec "${SOLO_POSTGRES[@]}" "$COPIA" psql -U "$USUARIO" -d "$BASE" -X -q -v ON_ERROR_STOP=1 \
-  -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'aplicacion') THEN CREATE ROLE aplicacion \
-NOLOGIN; END IF; END \$\$; ALTER DATABASE $BASE OWNER TO aplicacion" \
-  || falla "No se ha podido crear la cuenta de la aplicación en la base nueva."
+  -c "DO \$\$ DECLARE cuenta text; BEGIN FOREACH cuenta IN ARRAY ARRAY['aplicacion', 'escaner', 'historial'] LOOP \
+IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = cuenta) THEN EXECUTE format('CREATE ROLE %I NOLOGIN', cuenta); \
+END IF; END LOOP; END \$\$; ALTER DATABASE $BASE OWNER TO aplicacion" \
+  || falla "No se han podido crear las cuentas de la aplicación en la base nueva."
 docker exec "$ANTES" pg_dump -U "$USUARIO" -Fc "$BASE" \
   | docker exec -i "$COPIA" pg_restore -U "$USUARIO" --role=aplicacion -d "$BASE" --no-owner --exit-on-error \
       --single-transaction \

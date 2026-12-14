@@ -1,12 +1,12 @@
 #!/bin/bash
-# Pone el inventario en las imágenes del .env: la clave de cifrado del .env (si falta), la contraseña de la cuenta de la
-# aplicación en la base (si falta), copia cifrada de la base, lo
-# que necesita la copia que hace la web antes de sobrescribir (clave-copias/ y copias/), descarga (o las que ya
-# están, cargadas con docker load), comprobación de su huella (comprueba_imagen.sh: si no es la del .env, no
-# arranca), la base a la versión de PostgreSQL de su imagen si es otra (cambia_postgres.sh), sus índices rehechos y
-# comprobados si su imagen cambia de libc o de ICU (rehace_indices.sh: de Debian a Alpine, por ejemplo), la cuenta
-# de la aplicación en la base (cuenta_bd.sh), migraciones, arranque y copia diaria. La primera vez pide la contraseña
-# de las copias (clave_copias.sh).
+# Pone el inventario en las imágenes del .env: la clave de cifrado del .env (si falta), las contraseñas de las cuentas
+# de la aplicación y del escáner en la base (si faltan), copia cifrada de la base, lo que necesita la copia que hace la
+# web antes de sobrescribir (clave-copias/ y copias/), descarga (o las que ya están, cargadas con docker load),
+# comprobación de su huella (comprueba_imagen.sh: si no es la del .env, no arranca), la base a la versión de PostgreSQL
+# de su imagen si es otra (cambia_postgres.sh), sus índices rehechos y comprobados si su imagen cambia de libc o de ICU
+# (rehace_indices.sh: de Debian a Alpine, por ejemplo), las cuentas en la base (cuenta_bd.sh: para migrar y, después,
+# con el historial solo para añadir), migraciones, arranque y copia diaria. La primera vez pide la contraseña de las
+# copias (clave_copias.sh).
 # Trabaja en la carpeta en la que está: en una segunda instalación del mismo servidor, la suya (con su
 # COMPOSE_PROJECT_NAME en el .env: ver env.ejemplo). Va con los demás ficheros de docker/servidor de su misma
 # versión: al actualizar, se copian todos antes (docs/guia/instalar.md, «Actualizar»).
@@ -64,12 +64,21 @@ valor_env() {
   if [[ "$linea" =~ ^\"(.*)\"$ || "$linea" =~ ^\'(.*)\'$ ]]; then linea=${BASH_REMATCH[1]}; fi
   printf '%s' "$linea"
 }
-# la contraseña de la cuenta de la aplicación en la base (abajo, en el paso 1), si ya la hay, tiene que valer para
-# cuenta_bd.sh (paso 5): mejor decirlo antes de tocar nada
-BD_CLAVE=$(valor_env .env INVENTARIO_BD_CLAVE_APLICACION)
-if [ -n "$BD_CLAVE" ] && ! [[ "$BD_CLAVE" =~ ^[0-9A-Za-z]{32,}$ ]]; then
-  echo "INVENTARIO_BD_CLAVE_APLICACION, en $PWD/.env, no vale: hacen falta al menos 32 letras o cifras. Deja la línea"
-  echo "vacía y vuelve a lanzar actualizar.sh, que pone una nueva. No se ha cambiado nada."
+# las contraseñas de las cuentas de la aplicación y del escáner en la base (abajo, en el paso 1), si ya las hay, tienen
+# que valer para cuenta_bd.sh (paso 5): mejor decirlo antes de tocar nada
+for variable in INVENTARIO_BD_CLAVE_APLICACION INVENTARIO_BD_CLAVE_ESCANER; do
+  valor=$(valor_env .env "$variable")
+  if [ -n "$valor" ] && ! [[ "$valor" =~ ^[0-9A-Za-z]{32,}$ ]]; then
+    echo "$variable, en $PWD/.env, no vale: hacen falta al menos 32 letras o cifras. Deja la línea"
+    echo "vacía y vuelve a lanzar actualizar.sh, que pone una nueva. No se ha cambiado nada."
+    exit 1
+  fi
+done
+if [ -n "$(valor_env .env INVENTARIO_BD_CLAVE_ESCANER)" ] \
+   && [ "$(valor_env .env INVENTARIO_BD_CLAVE_ESCANER)" = "$(valor_env .env INVENTARIO_BD_CLAVE_APLICACION)" ]; then
+  echo "INVENTARIO_BD_CLAVE_ESCANER, en $PWD/.env, es la misma que INVENTARIO_BD_CLAVE_APLICACION: el escáner entraría"
+  echo "como la aplicación. Deja vacía su línea y vuelve a lanzar actualizar.sh, que pone una nueva. No se ha cambiado"
+  echo "nada."
   exit 1
 fi
 # esta carpeta (el .env, la clave del certificado, las de las copias): solo root y su grupo, nadie más del servidor
@@ -125,43 +134,48 @@ elif [ ${#valor} -lt 32 ]; then
 else
   echo "   ya está en el .env: se deja"
 fi
-# La contraseña de la cuenta con la que la aplicación entra en la base («aplicacion», sin superusuario: la crea
-# cuenta_bd.sh en el paso 5). compose.yaml no arranca nada sin ella, así que va antes de cualquier docker compose. Si
-# falta o está vacía, una nueva, como la de arriba. No hace falta guardarla: cuenta_bd.sh se la pone a la cuenta cada
-# vez, así que, si se pierde, basta con dejar la línea vacía
-echo "   Contraseña de la cuenta de la aplicación en la base (INVENTARIO_BD_CLAVE_APLICACION, en el .env)"
-if [ -z "$BD_CLAVE" ]; then
-  BD_CLAVE=$(od -An -tx1 -N32 /dev/urandom | tr -d '[:space:]')
-  [[ "$BD_CLAVE" =~ ^[0-9a-f]{64}$ ]] || { echo "No se ha podido generar la contraseña de la base"; exit 1; }
-  BD_LINEA='^[[:space:]]*(export[[:space:]]+)?INVENTARIO_BD_CLAVE_APLICACION[[:space:]]*='
+# Las contraseñas de las cuentas con las que entran en la base la aplicación («aplicacion») y el descubrimiento
+# («escaner»), sin superusuario: las crea cuenta_bd.sh en el paso 5. compose.yaml no arranca nada sin ellas, así que
+# van antes de cualquier docker compose. Si falta o está vacía, una nueva, como la de arriba. No hace falta guardarlas:
+# cuenta_bd.sh se la pone a su cuenta cada vez, así que, si se pierde, basta con dejar la línea vacía
+pon_clave_bd() {
+  local variable=$1 cuenta=$2 valor linea vacia
+  echo "   Contraseña de la cuenta $cuenta en la base ($variable, en el .env)"
+  if [ -n "$(valor_env .env "$variable")" ]; then
+    echo "   ya está en el .env: se deja"
+    return
+  fi
+  valor=$(od -An -tx1 -N32 /dev/urandom | tr -d '[:space:]')
+  [[ "$valor" =~ ^[0-9a-f]{64}$ ]] || { echo "No se ha podido generar la contraseña de la base"; exit 1; }
+  linea="^[[:space:]]*(export[[:space:]]+)?${variable}[[:space:]]*="
   ( umask 077
-    if grep -qE "$BD_LINEA" .env; then
+    if grep -qE "$linea" .env; then
       # la línea vacía (la de env.ejemplo), en su sitio. Línea a línea en bash, y no con sed: la contraseña iría en su
       # línea de órdenes, y ps la enseña
-      VACIA="${BD_LINEA}[[:space:]]*(\"\"|'')?[[:space:]]*\$"
-      while IFS= read -r linea || [ -n "$linea" ]; do
-        if [[ "$linea" =~ $VACIA ]]; then
-          echo "INVENTARIO_BD_CLAVE_APLICACION=$BD_CLAVE"
+      vacia="${linea}[[:space:]]*(\"\"|'')?[[:space:]]*\$"
+      while IFS= read -r l || [ -n "$l" ]; do
+        if [[ "$l" =~ $vacia ]]; then
+          echo "$variable=$valor"
         else
-          printf '%s\n' "$linea"
+          printf '%s\n' "$l"
         fi
       done < .env > .env.nuevo
     else
       { cat .env
         [ -z "$(tail -c1 .env)" ] || echo
-        echo "# la de la cuenta de la aplicación en la base (cuenta_bd.sh); la puso actualizar.sh el $(date +%d/%m/%Y)"
-        echo "INVENTARIO_BD_CLAVE_APLICACION=$BD_CLAVE"; } > .env.nuevo
+        echo "# la de la cuenta $3 en la base (cuenta_bd.sh); la puso actualizar.sh el $(date +%d/%m/%Y)"
+        echo "$variable=$valor"; } > .env.nuevo
     fi
-    if [ "$(valor_env .env.nuevo INVENTARIO_BD_CLAVE_APLICACION)" != "$BD_CLAVE" ]; then
+    if [ "$(valor_env .env.nuevo "$variable")" != "$valor" ]; then
       rm -f .env.nuevo
       echo "No se ha podido escribir la contraseña de la base en el .env: no se ha cambiado"
       exit 1
     fi
     mv .env.nuevo .env )
   echo "   Generada y escrita en $PWD/.env."
-else
-  echo "   ya está en el .env: se deja"
-fi
+}
+pon_clave_bd INVENTARIO_BD_CLAVE_APLICACION 'de la aplicación' 'de la aplicación'
+pon_clave_bd INVENTARIO_BD_CLAVE_ESCANER 'del escáner (escaner)' 'del escáner (escaner)'
 
 echo "== 2. Copia cifrada de la base antes de tocar nada"
 bash clave_copias.sh
@@ -288,18 +302,22 @@ bash rehace_indices.sh --si-cambia
 # falla antes, se dice, para no dejar la aplicación parada sin saberlo
 trap 'echo "La actualización no ha acabado y la web y lo que escribe en la base pueden estar parados (docker compose
 ps). Corrige lo que dice arriba y vuelve a lanzar actualizar.sh (los índices ya hechos no se rehacen), o vuelve atrás
-(docs/guia/instalar.md, «Volver atrás»)."' ERR
+(docs/guia/instalar.md, «Volver atrás»). Si ha fallado al migrar, el historial sigue a nombre de la aplicación hasta
+que acabe bien (o hasta bash cuenta_bd.sh)."' ERR
 # la cola de las importaciones y la lectura SNMP periódica, paradas antes de migrar: no escriben nada con el código de
 # antes y la base de después. Lo que estuviera en marcha en tareas queda «Interrumpida», sin nada guardado (una revisión
 # vuelve sola a la cola al arrancar); una lectura SNMP a medias se queda con lo que ya había guardado de cada equipo y
 # la siguiente los vuelve a leer todos. Las dos vuelven a arrancar en el paso 6
 docker compose stop tareas lecturas
 docker compose up -d --wait db
-# la cuenta de la aplicación en la base, sin superusuario, con la contraseña del .env y dueña de todo (cuenta_bd.sh):
-# las migraciones van ya con ella. Lo que está en marcha (la web) sigue con la configuración de antes hasta el paso 6
-bash cuenta_bd.sh
+# las cuentas de la aplicación y del escáner en la base, sin superusuario y con la contraseña del .env (cuenta_bd.sh):
+# las migraciones van ya con la de la aplicación, que para migrar tiene todo, también el historial (--para-migrar), y
+# al acabar le da al escáner lo suyo. Después, el historial vuelve a historial: la aplicación y el escáner solo lo leen
+# y le añaden. Lo que está en marcha (la web) sigue con la configuración de antes hasta el paso 6
+bash cuenta_bd.sh --para-migrar
 docker compose run --rm --no-deps web python manage.py migrate --noinput
 docker compose run --rm --no-deps web python manage.py prepara_grupos
+bash cuenta_bd.sh
 
 echo "== 6. Arranque"
 # con --lecturas-en-pausa, todos menos lecturas. Su contenedor (parado en el paso 5, con la imagen de antes) se quita:

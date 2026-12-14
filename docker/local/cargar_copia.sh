@@ -8,11 +8,14 @@ set -euo pipefail
 COPIA=${1:?Uso: cargar_copia.sh FICHERO.dump}
 [ -s "$COPIA" ] || { echo "No existe o está vacía: $COPIA"; exit 1; }
 cd /root/inventario-local
-# la cuenta de la aplicación en la base (cuenta_bd.sh y su contraseña en el .env) la pone arrancar.sh: un inventario
-# del PC de antes de ella no la tiene. Se mira antes de borrar nada
-if [ ! -f cuenta_bd.sh ] \
-   || [ -z "$(sed -n 's/^INVENTARIO_BD_CLAVE_APLICACION=//p' .env | tail -1 | tr -d "[:space:]\"'")" ]; then
-  echo "Falta la cuenta de la aplicación en la base (cuenta_bd.sh): lanza antes arrancar.sh. No se ha borrado nada."
+# las cuentas en la base (cuenta_bd.sh y sus contraseñas en el .env) las pone arrancar.sh: un inventario del PC de
+# antes de ellas no las tiene. Se mira antes de borrar nada
+falta=
+for variable in INVENTARIO_BD_CLAVE_APLICACION INVENTARIO_BD_CLAVE_ESCANER; do
+  [ -n "$(sed -n "s/^$variable=//p" .env | tail -1 | tr -d "[:space:]\"'")" ] || falta=si
+done
+if [ ! -f cuenta_bd.sh ] || ! grep -q -- --para-migrar cuenta_bd.sh || [ -n "$falta" ]; then
+  echo "Faltan las cuentas en la base (cuenta_bd.sh): lanza antes arrancar.sh. No se ha borrado nada."
   exit 1
 fi
 
@@ -21,8 +24,9 @@ docker compose stop web proxy >/dev/null 2>&1 || true
 docker compose up -d --wait db
 docker compose exec -T db dropdb -U inventario --if-exists --force inventario
 docker compose exec -T db createdb -U inventario inventario
-# a nombre de la cuenta con la que entra la aplicación, que es la que carga la copia (abajo)
-bash cuenta_bd.sh
+# a nombre de la cuenta con la que entra la aplicación, que es la que carga la copia (abajo): todo suyo, también el
+# historial, hasta después de migrar
+bash cuenta_bd.sh --para-migrar
 
 echo "== 2. Copia"
 # la carga la cuenta de la aplicación (--role): lo que se ejecuta al cargarla (las comprobaciones de las tablas, los
@@ -34,6 +38,8 @@ echo "   IPs: $(contar red_direccionip) · máquinas: $(contar maquinas_maquina)
 
 echo "== 3. Al día con el código y arranque"
 docker compose run --rm --no-deps web python manage.py migrate --noinput
+# el historial, de historial: la aplicación solo lo lee y le añade
+bash cuenta_bd.sh
 docker compose up -d --wait
 shred -u "$COPIA" 2>/dev/null || rm -f "$COPIA"
 echo "   fichero de la copia borrado"

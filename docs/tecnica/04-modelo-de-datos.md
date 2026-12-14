@@ -498,6 +498,8 @@ sequenceDiagram
 - **Los secretos no entran nunca**: las tablas de historial de los perfiles de acceso y del dominio no tienen las
   columnas de las claves, solo la fecha en que se escribieron.
 - **No se borra solo**, ni siquiera cuando se borra la fila: la baja queda como la última foto.
+- **Ni la aplicación ni el escáner pueden cambiarlo ni borrarlo**: sus tablas son de otra cuenta de la base,
+  `historial`, y ellas solo pueden leerlas y añadirles fotos ([Seguridad](06-seguridad.md#las-cuentas-y-los-permisos)).
 - Se ve en la pestaña Historial de cada ficha y, todo junto, en el Registro; las dos cosas se pueden descargar en
   Excel. Más en la guía: [El historial](../guia/historial.md).
 

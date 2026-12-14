@@ -321,10 +321,10 @@ def utc(t):
     return datetime.fromtimestamp(t, UTC)
 
 
-class LaLimpiezaDiaria(SimpleTestCase):
-    """La limpieza diaria desde el descubrimiento: cada día a las 00:00 UTC, una sola vez y sin
-    solaparse. El contenedor tareas también la lanza; que no corran dos a la vez lo hace su candado
-    (nucleo/tests_limpieza_candado.py)."""
+class UnaTareaDiaria(SimpleTestCase):
+    """Una tarea de cada día en el descubrimiento (escaner/periodicas.py): a las 00:00 UTC, una sola vez y sin
+    solaparse. Hoy no hay ninguna (la limpieza diaria la lanza el contenedor tareas: el descubrimiento entra en la base
+    con la cuenta del escáner, que no puede borrar lo del inventario); aquí, con la limpieza puesta de mentira."""
 
     def bucle(self, horas, limpiezas, desde=MEDIANOCHE - 3 * 3600 + 17, paso=60):
         """El bucle del descubrimiento con el reloj de mentira (empieza a las 21:00:17 UTC, `paso` segundos por vuelta)
@@ -355,12 +355,17 @@ class LaLimpiezaDiaria(SimpleTestCase):
                 mock.patch.object(subprocess, 'Popen', side_effect=lanza), \
                 mock.patch.object(descubrimiento.time, 'time', side_effect=lambda: reloj['t']), \
                 mock.patch.object(descubrimiento.time, 'sleep', side_effect=duerme), \
-                mock.patch.object(parametros, 'minutos_escaner', return_value=5):
+                mock.patch.object(parametros, 'minutos_escaner', return_value=5), \
+                mock.patch.object(descubrimiento, 'TAREAS',
+                                  [*descubrimiento.TAREAS, ('limpieza', ['limpieza_diaria'], periodicas.DIA)]):
             call_command('descubrimiento', stdout=salida)
         return salida.getvalue(), [(t, p) for t, p in lanzados if p.orden[-1] == 'limpieza_diaria']
 
-    def test_esta_en_las_tareas(self):
-        self.assertIn(('limpieza', ['limpieza_diaria'], 86400), descubrimiento.TAREAS)
+    def test_la_limpieza_no_esta_en_el_descubrimiento(self):
+        """La lanza el contenedor tareas (importacion/tests_segundo_plano.py)."""
+        self.assertFalse([t for t in descubrimiento.TAREAS if 'limpieza_diaria' in t[1]])
+
+    def test_a_las_00_utc(self):
         self.assertEqual(utc(periodicas.siguiente(86400, MEDIANOCHE - 1)), utc(MEDIANOCHE))
         self.assertEqual(utc(periodicas.siguiente(86400, MEDIANOCHE)), utc(MEDIANOCHE + 86400))
         self.assertEqual((periodicas.texto_cada(86400), periodicas.texto_cada(300)), ('cada día', 'cada 5 min'))

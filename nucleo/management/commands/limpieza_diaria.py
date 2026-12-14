@@ -2,12 +2,12 @@
 La limpieza diaria: hace todas las limpiezas apuntadas (nucleo/registros.py: las importaciones que nadie importó, lo
 que el descubrimiento ya no ve...) y dice cuántas filas ha borrado o descartado cada una.
 
-Se lanza sola una vez al día, a las 00:00 UTC, desde dos sitios: el contenedor tareas (manage.py atiende_tareas, que
-está siempre en marcha) y el del descubrimiento, si está (escaner/management/commands/descubrimiento.py). También se
-puede lanzar a mano. Nunca corren dos a la vez: antes de empezar toma el candado LIMPIEZA de la base
-(pg_try_advisory_lock) y, si otra ya lo tiene, lo dice y sale sin error (código 0). Si una acaba antes de que empiece
-la otra, la segunda no encuentra nada que borrar. El candado se suelta al acabar, también si algo falla; si el proceso
-muere, lo suelta la base al cerrarse su conexión.
+Se lanza sola una vez al día, a las 00:00 UTC, desde el contenedor tareas (manage.py atiende_tareas, que está siempre
+en marcha); no desde el del descubrimiento, que entra con la cuenta del escáner y no puede borrar lo del inventario
+(nucleo/cuentas_bd.py). También se puede lanzar a mano. Nunca corren dos a la vez: antes de empezar toma el candado
+LIMPIEZA de la base (pg_try_advisory_lock) y, si otra ya lo tiene, lo dice y sale sin error (código 0). Si una acaba
+antes de que empiece la otra, la segunda no encuentra nada que borrar. El candado se suelta al acabar, también si algo
+falla; si el proceso muere, lo suelta la base al cerrarse su conexión.
 
 Si alguna limpieza falla, se deshace solo lo suyo, las demás se hacen igual y la orden acaba con error (código 1).
 """
