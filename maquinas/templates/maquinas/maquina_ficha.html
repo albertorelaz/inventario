@@ -15,28 +15,33 @@
       <div class="card-actions"><a href="{% url 'maquinas:maquina_editar' object.pk %}" class="btn btn-sm"><i class="ti ti-edit" aria-hidden="true"></i> {% if object.responsable or object.departamento %}Cambiar{% else %}Poner responsable{% endif %}</a></div>
     {% endif %}
   </div>
-  <div class="card-body pb-2">
-    <div class="row g-3">
-      <div class="col-sm-7">
-        <div class="text-secondary small mb-1">Responsable</div>
+  {# compacto: como los datos de la ficha, cada dato en una línea con su nombre al lado (inventario.css, datagrid) #}
+  <div class="card-body">
+    <div class="datagrid">
+      <div class="datagrid-item">
+        <div class="datagrid-title">Responsable</div>
+        <div class="datagrid-content">
         {% with p=object.responsable %}
           {% if p %}
-            <span class="inv-copiable"><a href="{{ p.get_absolute_url }}" class="font-monospace fs-3">{{ p.login|default:p.nombre }}</a>{% if p.login %}{% copiar p.login %}{% endif %}</span>
+            <span class="inv-copiable"><a href="{{ p.get_absolute_url }}" class="font-monospace">{{ p.login|default:p.nombre }}</a>{% if p.login %}{% copiar p.login %}{% endif %}</span>
+            {% if not p.activo %}<span class="badge bg-secondary-lt">ya no está</span>{% endif %}
             <div class="small text-secondary">{{ p.nombre }}{% if p.correo %} · <a href="mailto:{{ p.correo }}">{{ p.correo }}</a>{% endif %}</div>
             {% if grupos_del_responsable or p.sede %}
               <div class="small text-secondary">{% for g in grupos_del_responsable %}{{ g }}{% if not forloop.last %}, {% endif %}{% endfor %}{% if grupos_del_responsable and p.sede %} · {% endif %}{% if p.sede %}trabaja en {{ p.sede }}{% endif %}</div>
             {% endif %}
-            {% if not p.activo %}<span class="badge bg-secondary-lt">ya no está</span>{% endif %}
           {% else %}
             <span class="text-secondary">sin responsable</span>
           {% endif %}
         {% endwith %}
-        <div class="text-secondary small mt-2 mb-1">Departamento</div>
-        {% if object.departamento %}<a href="{{ object.departamento.get_absolute_url }}">{{ object.departamento }}</a>{% else %}<span class="text-secondary">—</span>{% endif %}
+        </div>
       </div>
-      <div class="col-sm-5">
-        <div class="text-secondary small mb-1">Usuario admin</div>
-        {% if object.usuario_admin %}<span class="inv-copiable"><span class="font-monospace fs-3">{{ object.usuario_admin }}</span>{% copiar object.usuario_admin %}</span>{% else %}<span class="text-secondary">—</span>{% endif %}
+      <div class="datagrid-item">
+        <div class="datagrid-title">Usuario admin</div>
+        <div class="datagrid-content">{% if object.usuario_admin %}<span class="inv-copiable"><span class="font-monospace">{{ object.usuario_admin }}</span>{% copiar object.usuario_admin %}</span>{% else %}<span class="text-secondary">—</span>{% endif %}</div>
+      </div>
+      <div class="datagrid-item">
+        <div class="datagrid-title">Departamento</div>
+        <div class="datagrid-content">{% if object.departamento %}<a href="{{ object.departamento.get_absolute_url }}">{{ object.departamento }}</a>{% else %}<span class="text-secondary">—</span>{% endif %}</div>
       </div>
     </div>
   </div>

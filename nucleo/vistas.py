@@ -243,6 +243,7 @@ class Ficha(Comun, generic.DetailView):
             ctx['campos'] = campos_ficha(o)
             ctx['vacios'] = sum(1 for c in ctx['campos'] if c['vacio'])
             ctx['relacionados'] = relacionados(o, self.request.user)
+            ctx['relacionados_vacios'] = sum(1 for r in ctx['relacionados'] if not r['n'])
             # las que ponen las apps en esta ficha (nucleo/tarjetas.py), solo en la pestaña General
             ctx['tarjetas'] = tarjetas.de(o, self.request)
         return ctx
