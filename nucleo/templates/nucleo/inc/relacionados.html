@@ -1,17 +1,28 @@
 {% if relacionados %}
-<div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">Relacionado</h3></div>
+<div class="card mb-3" id="relacionados">
+  <div class="card-header">
+    <h3 class="card-title">Relacionado</h3>
+    {% if relacionados_vacios %}
+      <div class="card-actions">
+        <a href="#" class="small" data-inv-vacios="relacionados" data-ver="Mostrar vacíos ({{ relacionados_vacios }})"
+           data-ocultar="Ocultar vacíos">Mostrar vacíos ({{ relacionados_vacios }})</a>
+      </div>
+    {% endif %}
+  </div>
   <div class="list-group list-group-flush">
     {% for r in relacionados %}
       {% if r.url %}
-        <a href="{{ r.url }}" class="list-group-item list-group-item-action d-flex align-items-center{% if not r.n %} text-secondary{% endif %}">
+        <a href="{{ r.url }}" class="list-group-item list-group-item-action d-flex align-items-center{% if not r.n %} text-secondary inv-vacio{% endif %}">
       {% else %}
-        <div class="list-group-item d-flex align-items-center">
+        <div class="list-group-item d-flex align-items-center{% if not r.n %} text-secondary inv-vacio{% endif %}">
       {% endif %}
           <i class="ti {{ r.icono }} me-2" aria-hidden="true"></i>{{ r.texto }}
           <span class="badge bg-{% if r.n %}blue{% else %}secondary{% endif %}-lt ms-auto">{{ r.n }}</span>
       {% if r.url %}</a>{% else %}</div>{% endif %}
     {% endfor %}
+    {% if relacionados_vacios == relacionados|length %}
+      <div class="list-group-item text-secondary small">Nada apunta aquí todavía.</div>
+    {% endif %}
   </div>
 </div>
 {% endif %}

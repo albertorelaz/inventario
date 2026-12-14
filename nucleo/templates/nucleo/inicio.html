@@ -29,21 +29,27 @@
           </form>
         </div>
       </div>
+      {# compacto: los pasos hechos, juntos en una línea; los que faltan, cada uno en la suya con su botón #}
       <div class="list-group list-group-flush">
+        {% if primeros_pasos.hechos %}
+          <div class="list-group-item d-flex flex-wrap align-items-center gap-2 small text-secondary">
+            <span class="badge bg-green-lt"><i class="ti ti-check" aria-hidden="true"></i> Hecho</span>
+            {% for p in primeros_pasos.pasos %}{% if p.hecho %}<span class="text-decoration-line-through">{{ p.titulo }}</span>{% endif %}{% endfor %}
+          </div>
+        {% endif %}
         {% for p in primeros_pasos.pasos %}
+          {% if not p.hecho %}
           <div class="list-group-item">
             <div class="row align-items-center g-3">
-              <div class="col-auto">
-                {% if p.hecho %}<span class="avatar avatar-sm bg-green-lt" title="Hecho"><i class="ti ti-check" aria-hidden="true"></i><span class="visually-hidden">Hecho</span></span>
-                {% else %}<span class="avatar avatar-sm">{{ forloop.counter }}</span>{% endif %}
-              </div>
+              <div class="col-auto"><span class="avatar avatar-sm">{{ forloop.counter }}</span></div>
               <div class="col">
-                <div class="{% if p.hecho %}text-secondary text-decoration-line-through{% else %}fw-bold{% endif %}">{{ p.titulo }}</div>
-                {% if not p.hecho %}<div class="text-secondary small">{{ p.texto }}</div>{% endif %}
+                <div class="fw-bold">{{ p.titulo }}</div>
+                <div class="text-secondary small">{{ p.texto }}</div>
               </div>
-              {% if not p.hecho %}<div class="col-auto"><a href="{{ p.url }}" class="btn btn-sm">{{ p.boton }}</a></div>{% endif %}
+              <div class="col-auto"><a href="{{ p.url }}" class="btn btn-sm">{{ p.boton }}</a></div>
             </div>
           </div>
+          {% endif %}
         {% endfor %}
       </div>
     </div>
@@ -89,9 +95,13 @@
   </div>
   {% endif %}
 
-  {% if puede.ips %}
+  {% comment %}Compacto: en la columna ancha, el reparto de las IPs y debajo sus últimos cambios (al lado de
+  Pendientes, que es alta), en vez de dejar un hueco bajo la barra.{% endcomment %}
+  {% if puede.ips or ultimos %}
   <div class="col-lg-8">
-    <div class="card">
+    <div class="w-100">
+    {% if puede.ips %}
+    <div class="card mb-3">
       <div class="card-header"><h3 class="card-title">Direcciones IP por estado</h3></div>
       <div class="card-body">
         <div class="progress progress-separated mb-3 inv-barra-grande" role="img" aria-label="Reparto de las IPs registradas por estado">
@@ -105,6 +115,21 @@
           {% endfor %}
         </div>
       </div>
+    </div>
+    {% endif %}
+    {% if ultimos %}
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Últimos cambios en IPs</h3></div>
+      <div class="list-group list-group-flush">
+        {% for u in ultimos %}
+          <a href="{% url 'red:direccionip' u.id %}" class="list-group-item list-group-item-action d-flex align-items-baseline gap-2">
+            <span class="text-truncate"><b>{{ u.ip|solo_ip }}</b> · {% if u.accion == 'insert' %}alta{% elif u.accion == 'delete' %}baja{% else %}cambio{% endif %} · {{ u.estado }}{% if u.motivo %} <span class="text-secondary small">· {{ u.motivo }}</span>{% endif %}</span>
+            <span class="text-secondary small text-nowrap ms-auto">{{ u.cuando|hace }}</span>
+          </a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
     </div>
   </div>
   {% endif %}
@@ -161,23 +186,5 @@
   </div>
   {% endif %}
 
-  {% if ultimos %}
-  <div class="col-lg-6">
-    <div class="card">
-      <div class="card-header"><h3 class="card-title">Últimos cambios en IPs</h3></div>
-      <div class="list-group list-group-flush">
-        {% for u in ultimos %}
-          <a href="{% url 'red:direccionip' u.id %}" class="list-group-item list-group-item-action">
-            <div class="d-flex justify-content-between gap-2">
-              <span><b>{{ u.ip|solo_ip }}</b> · {% if u.accion == 'insert' %}alta{% elif u.accion == 'delete' %}baja{% else %}cambio{% endif %} · {{ u.estado }}</span>
-              <span class="text-secondary small text-nowrap">{{ u.cuando|hace }}</span>
-            </div>
-            {% if u.motivo %}<div class="text-secondary small">{{ u.motivo }}</div>{% endif %}
-          </a>
-        {% endfor %}
-      </div>
-    </div>
-  </div>
-  {% endif %}
 </div>
 {% endblock %}

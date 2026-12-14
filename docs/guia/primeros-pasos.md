@@ -15,8 +15,8 @@ datos: no hay que marcar nada.
 | El escáner | el escáner ha hecho al menos una pasada buena en algún segmento | En el servidor (ver [El escáner](escaner.md)) |
 | Las cuentas de tus compañeros | hay más de una cuenta | Administración → Usuarios y permisos |
 
-La lista solo la ve quien puede cambiar los Ajustes (en la práctica, los superusuarios). Se quita sola cuando está
-todo hecho. **Ocultar** la quita antes; se vuelve a sacar en Ajustes, con «Primeros pasos en Inicio».
+Los pasos hechos salen juntos en una línea, tachados; los que faltan, uno por línea con su botón. La lista solo la ve
+quien puede cambiar los Ajustes (en la práctica, los superusuarios). Se quita sola cuando está todo hecho. **Ocultar** la quita antes; se vuelve a sacar en Ajustes, con «Primeros pasos en Inicio».
 
 Si has cargado los datos con el Excel de inventario ([Cargar los datos](instalar.md#cargar-los-datos)), las sedes,
 los segmentos, las personas y las máquinas ya salen hechos: quedan el nombre de tu organización, el escáner y las

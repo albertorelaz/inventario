@@ -212,11 +212,49 @@
 .inv-resultados { font-size: .75rem; padding: .3rem 1rem .2rem; }
 .inv-actividad { font-size: 1rem; line-height: 1; }
 
+/* compacto, en toda la aplicación: Tabler deja mucho aire (pensado para paneles con poco dentro) y aquí una ficha
+   tiene muchas tarjetas pequeñas. Menos relleno en las tarjetas y en sus cabeceras (de unos 65 a unos 45 px con un
+   botón), menos separación entre ellas y filas de las listas más bajas (de 53 a unos 34 px) */
+.card { --tblr-card-spacer-y: .75rem; --tblr-card-spacer-x: 1rem; --tblr-card-cap-padding-y: .5rem;
+  --tblr-card-cap-padding-x: 1rem; }
+.list-group { --tblr-list-group-item-padding-y: .45rem; --tblr-list-group-item-padding-x: 1rem; }
+.row-cards { --tblr-gutter-x: 1rem; --tblr-gutter-y: 1rem; }
+.row-cards .card.mb-3 { margin-bottom: .75rem !important; }
+.card-header .card-actions .btn-sm { --tblr-btn-padding-y: .2rem; }
+.card-footer { font-size: .8125rem; }
+/* las tablas que no son las de las listas (esas ya van compactas, inv-tabla-compacta): filas más bajas */
+.table:not(.table-sm) { --tblr-table-cell-padding-y: .45rem; }
+.page-body { margin-top: 1rem; }
+
 /* fichas */
 /* pestañas de la ficha: Tabler pinta las no activas en gris 500 también en oscuro, donde apenas se leen */
 [data-bs-theme=dark] .inv-pestanas .nav { --tblr-nav-link-color: var(--tblr-secondary); }
+/* en el móvil, las pestañas en una sola línea que se desplaza de lado, en vez de tres líneas que empujan la ficha
+   hacia abajo */
+@media (max-width: 767.98px) {
+  .inv-pestanas .nav { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+  .inv-pestanas .nav-link { white-space: nowrap; }
+}
+/* los datos de una ficha (nucleo/inc/datos.html y los que van así en otras tarjetas): cada uno en una línea, el
+   nombre a la izquierda, en gris, y el valor a su lado. Los nombres, en su columna (tan ancha como el más largo) y
+   los valores alineados en la suya; con sitio (una tarjeta de más de 36rem), dos parejas de columnas por línea */
+.card-body:has(> .datagrid) { container-type: inline-size; }
+.datagrid { grid-template-columns: max-content minmax(0, 1fr); gap: .3rem .75rem; align-items: baseline; }
+@container (min-width: 36rem) {
+  .datagrid { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); }
+  .datagrid-content { padding-right: .75rem; }
+}
+.datagrid-item { display: contents; }
+.datagrid-title { margin: 0; font-size: .8125rem; font-weight: 400; text-transform: none; letter-spacing: 0;
+  line-height: 1.35; }
+.datagrid-content { min-width: 0; overflow-wrap: anywhere; }
 .datagrid-item.inv-vacio { display: none; }
-.inv-ver-vacios .datagrid-item.inv-vacio { display: block; }
+.inv-ver-vacios .datagrid-item.inv-vacio { display: contents; }
+/* «Relacionado»: lo que no tiene nada, oculto hasta «Mostrar vacíos» (nucleo/inc/relacionados.html) */
+.list-group-item.inv-vacio { display: none !important; }
+.inv-ver-vacios .list-group-item.inv-vacio { display: flex !important; }
+/* avisos del escáner (escaner/inc/avisos_lista.html): la fecha y los enlaces, en la misma línea que el texto */
+.inv-avisos .list-group-item .btn-sm { --tblr-btn-padding-y: .15rem; }
 .inv-comentarios p:last-child { margin-bottom: 0; }
 .inv-lista-alta { max-height: 420px; overflow-y: auto; }
 .inv-estrecha { max-width: 680px; }

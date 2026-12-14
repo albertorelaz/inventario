@@ -1,12 +1,13 @@
 {% load inventario %}
-<div class="list-group list-group-flush">
+{# compacto: la fecha y los enlaces siguen al texto en la misma línea (pasan a la siguiente si no caben) #}
+<div class="list-group list-group-flush inv-avisos">
   {% for a in avisos %}
     <div class="list-group-item">
       <div class="d-flex gap-2 align-items-start">
         <span class="badge bg-{{ a.color }}-lt" title="{{ a.get_tipo_display }}">{{ a.tipo }}</span>
         <div class="flex-fill">
-          <div>{{ a.texto }}</div>
-          <div class="text-secondary small mt-1">
+          {{ a.texto }}
+          <span class="text-secondary small ms-1">
             {{ a.creado|date:"d/m/Y H:i" }} · {{ a.creado|hace }}
             {% if a.ip %} · <a href="{% url 'buscar' %}?q={{ a.ip }}">ir a la IP</a>{% endif %}
             {# su fila de la cola de equipos descubiertos: por su id, sin leerla (no es una consulta por aviso) #}
@@ -14,7 +15,7 @@
               · <a href="{% url 'descubrimiento:equipodescubierto' a.equipo_descubierto_id %}">En la cola</a>
             {% endif %}
             {% if a.revisado %} · revisado por {{ a.revisado_por|default:"alguien" }} {{ a.revisado|hace }}{% endif %}
-          </div>
+          </span>
         </div>
         {% if not a.revisado and perms.escaner.change_aviso %}
           <form method="post" action="{% url 'escaner:aviso_revisar' a.pk %}">

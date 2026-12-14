@@ -91,6 +91,11 @@ class PrimerosPasosParaUnLectorDePantalla(PruebaWeb):
         self.assertTrue(hechos)
         html = r.content.decode()
         tarjeta = html[html.index('Primeros pasos'):html.index('Direcciones IP por estado')]
+        # los hechos van juntos en una línea, tras una sola etiqueta «Hecho» escrita (el icono no se lee)
         iconos = re.findall(r'<i class="ti ti-check"[^>]*>', tarjeta)
-        self.assertEqual(iconos, ['<i class="ti ti-check" aria-hidden="true">'] * len(hechos))
-        self.assertEqual(tarjeta.count('<span class="visually-hidden">Hecho</span>'), len(hechos))
+        self.assertEqual(iconos, ['<i class="ti ti-check" aria-hidden="true">'])
+        self.assertIn('<i class="ti ti-check" aria-hidden="true"></i> Hecho</span>', tarjeta)
+        linea = tarjeta[tarjeta.index('Hecho</span>'):]
+        linea = linea[:linea.index('</div>')]
+        for p in hechos:
+            self.assertIn(f'<span class="text-decoration-line-through">{p["titulo"]}</span>', linea)

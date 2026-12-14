@@ -23,7 +23,8 @@ La pestaña General tiene:
   lista larga enseña las 10 primeras y un enlace «Ver las N» a la lista entera, ya filtrada.
 - **Relacionado**: lo que apunta a ella en otras tablas (las ubicaciones de una sede, las máquinas de una categoría,
   las sedes a cargo de una persona...), cada una con su número y enlazada a su lista filtrada. Cuenta todo, también lo
-  retirado y las personas que ya no están, y la lista se abre con todo.
+  retirado y las personas que ya no están, y la lista se abre con todo. Las que están a cero no salen;
+  «Mostrar vacíos» las enseña.
 
 Cada cuenta ve solo lo que le dejan sus permisos: una tarjeta, o una parte de ella, de una tabla que no puedes ver no
 sale. Con «Solo lectura» se ve todo ([Permisos y cuentas](permisos-y-cuentas.md)).
