@@ -172,7 +172,8 @@ arriba, con su X para quitarlo: «Modelo: 74 (no existe)» (en cualquier lista, 
 ## La ficha
 
 - **Arriba**, debajo del nombre: si es física o virtual, su categoría, su IP principal, dónde está alojada y, en
-  los equipos que se ven en la red, a qué switch y puerto está conectada.
+  los equipos que se ven en la red, a qué switch y puerto está conectada. A la derecha, junto a Editar, el botón
+  **Conectar** (ver [Conectar con la máquina](#conectar-con-la-máquina)).
 - **A la izquierda**: la tarjeta **Responsable** (la persona, con su departamento y su sede, el departamento de la
   máquina, el usuario admin y la entrada del gestor de contraseñas); **Datos** (con el tipo de su categoría, la sede
   y de dónde sale, el visto por última vez y el fin de garantía con su aviso y el botón «Comprobar garantía»); los
@@ -395,6 +396,41 @@ es un servidor, una ubicación de otra sede) no se cambia: no se sabe cuál de l
   [La hoja «Máquinas»](importar-y-exportar.md#la-hoja-máquinas)).
 - **Los accesos** (su web, su SSH, su iDRAC...): en el formulario de un acceso, el desplegable IP solo enseña las IPs
   de la máquina elegida, y cambia al cambiarla.
+
+## Conectar con la máquina
+
+El botón **Conectar**, arriba a la derecha de la ficha, abre una sesión con la máquina con un clic: el escritorio
+remoto, SSH o su página web. La flecha de al lado enseña todas las formas que tiene, y los comandos para copiar y
+pegar. **La contraseña nunca va en el botón**: la pide el programa al conectar (las credenciales, en el gestor de
+contraseñas).
+
+- **Escritorio remoto (RDP)**: el navegador baja un fichero `.rdp` con el nombre de la máquina. Ábrelo (en las
+  descargas del navegador) y Windows abre «Conexión a Escritorio remoto», que pide el usuario y la contraseña. El
+  fichero solo lleva el equipo (y el usuario, si el acceso lo dice), así que Windows avisa de que no está firmado:
+  es normal, dale a Conectar. También vale copiar `mstsc /v:192.0.2.10` y pegarlo en Windows + R.
+- **SSH**: un enlace `ssh://` que abre el programa de SSH que el equipo tenga para esos enlaces. Si no abre nada,
+  copia el comando (`ssh admin@192.0.2.10`) y pégalo en una terminal.
+- **Su web**: la de un acceso web o de gestión (iDRAC / iLO / IPMI), en otra pestaña.
+
+**De dónde sale.** Primero, de sus **accesos** (la tarjeta Accesos): un acceso RDP o SSH cuya dirección sea solo el
+equipo, con su puerto y su usuario si hace falta (`192.0.2.10`, `rdp://192.0.2.10:3390`, `DOMINIO\usuario@srv-web`,
+`ssh://admin@srv-web:2222`), y los accesos con una dirección web. En la tarjeta Accesos, la dirección de un acceso
+RDP o SSH es un enlace que conecta. Una dirección con espacios, rutas u otro protocolo no se ofrece: se queda como
+texto para copiar.
+
+Si no tiene un acceso de ese tipo, sale de su **IP principal**:
+
+- escritorio remoto si su sistema operativo es un Windows o el escáner ve abierto el puerto 3389;
+- SSH si es un Linux, un Unix o un hipervisor, si es de comunicaciones y seguridad, o si el escáner ve abierto el
+  puerto 22;
+- su web si el escáner ve abierto el puerto 443 (`https://`) o el 80 (`http://`);
+- sin sistema operativo ni puertos abiertos, por su categoría: a un equipo de usuario, escritorio remoto; a un
+  servidor, las dos. Si ya tiene un acceso de escritorio remoto o SSH apuntado, esto no se adivina: el acceso dice
+  cómo se entra.
+
+El botón es el escritorio remoto si lo hay; si no, SSH; si no, la web. Sin IP principal ni accesos (una impresora sin
+puertos abiertos, por ejemplo), o si está retirada, no sale. Lo ve quien ve la máquina; el `.rdp` de un acceso, quien
+ve los accesos.
 
 ## Los estados
 

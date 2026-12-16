@@ -160,7 +160,7 @@ class Accesos(PruebaWeb):
         r = self.abre(self.d.esxi.get_absolute_url())
         self.assertEqual([a.get_tipo_display() for a in r.context['accesos']], ['iDRAC / iLO / IPMI', 'SSH'])
         self.assertContains(r, 'href="https://10.20.0.5" target="_blank"')      # la web, como enlace
-        self.assertNotContains(r, 'href="ssh://esxi01"')                         # el SSH, como texto
+        self.assertContains(r, 'href="ssh://esxi01" class="font-monospace" title="Conectar"')  # el SSH, conecta
         self.assertIn(f'?maquina={self.d.esxi.pk}', r.context['url_nuevo_acceso'])
 
     def test_la_ip_tiene_que_ser_de_su_maquina(self):

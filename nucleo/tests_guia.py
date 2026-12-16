@@ -248,6 +248,17 @@ class LoQueCuentaLaGuia(SimpleTestCase):
         self.assertIn('02:30', temporizador)
         self.assertIn('02:30', guia)
 
+    def test_conectar_con_la_maquina(self):
+        """maquinas.md: los puertos que mira el botón «Conectar», y que el .rdp no lleva la contraseña."""
+        from maquinas import conectar
+        guia = texto('maquinas.md')
+        seccion = guia[guia.index('## Conectar con la máquina'):guia.index('## Los estados')]
+        for puerto in conectar.PUERTOS_QUE_CUENTAN:
+            self.assertRegex(seccion, rf'\b{puerto}\b')
+        self.assertIn('La contraseña nunca va en el botón', seccion)
+        self.assertEqual(conectar.fichero_rdp(conectar.Destino('192.0.2.10', None, 'admin')),
+                         b'full address:s:192.0.2.10\r\nusername:s:admin\r\n')
+
     def test_entrar_con_el_dominio(self):
         """ldap.md: la cuenta de búsqueda de solo lectura, cada campo de Ajustes → Dominio con el nombre que sale en la
         página, «Probar conexión», los botones del permiso, el aviso de la página de entrar y los textos de Django en

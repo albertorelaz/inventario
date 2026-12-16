@@ -1,8 +1,8 @@
 from urllib.parse import urlencode
 
 from django.contrib.auth.decorators import login_required, permission_required
-from django.http import HttpResponse
-from django.shortcuts import render
+from django.http import Http404, HttpResponse
+from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
@@ -14,8 +14,8 @@ from nucleo.templatetags.inventario import campo
 from nucleo.vistas import ConAvisos, Editar, Ficha, Lista, Nuevo, PestanaLista
 
 from . import virtualizacion as virt
-from . import filtros, tablas
-from .models import MAC, SECCIONES, CategoriaMaquina
+from . import conectar, filtros, tablas
+from .models import MAC, SECCIONES, Acceso, CategoriaMaquina, Maquina
 
 TITULOS = {'fisica': 'Equipos físicos', 'virtual': 'Máquinas virtuales'}
 # en la ficha, en GB (el campo dice su unidad en la base, MB)
@@ -165,6 +165,27 @@ def ips_del_acceso(request):
     return HttpResponse(campo(formulario['ip']))
 
 
+@login_required
+@permission_required('maquinas.view_maquina', raise_exception=True)
+def maquina_rdp(request, pk):
+    """El fichero .rdp para conectar por escritorio remoto con la IP principal de la máquina (maquinas/conectar.py)."""
+    m = get_object_or_404(Maquina.objects.select_related('ip_principal'), pk=pk)
+    if not m.ip_principal_id:
+        raise Http404('La máquina no tiene IP principal.')
+    return conectar.descarga_rdp(conectar.Destino(str(m.ip_principal.direccion.ip)), m.nombre)
+
+
+@login_required
+@permission_required('maquinas.view_acceso', raise_exception=True)
+def acceso_rdp(request, pk):
+    """El fichero .rdp de un acceso de escritorio remoto, con su equipo, su puerto y su usuario si los dice."""
+    a = get_object_or_404(Acceso.objects.select_related('maquina'), pk=pk)
+    d = conectar.destino(a.direccion, 'rdp') if a.tipo == 'rdp' else None
+    if d is None:
+        raise Http404('Ese acceso no es un escritorio remoto que se pueda abrir.')
+    return conectar.descarga_rdp(d, a.maquina.nombre)
+
+
 def software_de(maquina):
     """El software instalado en la máquina para su tarjeta «Software», (filas, cuántos tiene, el pie): primero el que ya
     no tiene soporte (el que lleva más tiempo sin él), después el resto por su nombre y versión, como mucho
@@ -241,6 +262,7 @@ class MaquinaFicha(Ficha):
         tipo = m.tipo_categoria
         despliegues = list(m.despliegues.con_responde().select_related('aplicacion'))     # ¿Responde?
         software, n_software, pie_software = software_de(m)
+        accesos = list(m.accesos.select_related('ip'))
         ctx.update({
             # tarjetas "IPs" y "MACs"
             'ips': list(m.ips.select_related('vrf')),
@@ -267,8 +289,10 @@ class MaquinaFicha(Ficha):
             'sin_soporte': sin_soporte_en(m) if self.request.user.has_perm('aplicaciones.view_software') else [],
             'url_nuevo_software': reverse('aplicaciones:softwareinstalado_nuevo') + f'?maquina={m.pk}&volver={volver}',
             # tarjeta "Accesos": cómo se entra a gestionarla (web, SSH, iDRAC...)
-            'accesos': list(m.accesos.select_related('ip')),
+            'accesos': accesos,
             'url_nuevo_acceso': reverse('maquinas:acceso_nuevo') + f'?maquina={m.pk}&volver={volver}',
+            # el botón «Conectar»: escritorio remoto, SSH o su web (maquinas/conectar.py)
+            'conectar': conectar.opciones(m, accesos, self.request.user.has_perm('maquinas.view_acceso')),
         })
         ctx.update(avisos_de_maquina(m, self.request.user))     # tarjeta "Avisos del escáner"
         # tarjeta «Lectura periódica»: cuándo se leyó por última vez (por SNMP o por la API de un cortafuegos), la última

@@ -70,6 +70,8 @@ OTRAS = {
     'ubicaciones:ubicacion_dentro_de': 'inventario',
     'maquinas:categoriamaquina_se_presta': 'inventario',
     'maquinas:acceso_ips': 'inventario',
+    # el .rdp del botón «Conectar»: ver la máquina, o ver los accesos (maquinas/tests_conectar.py)
+    'maquinas:maquina_rdp': 'inventario', 'maquinas:acceso_rdp': 'inventario',
     'maquinas:maquina_categorias': 'inventario',
     'importacion:inicio': 'importar', 'importacion:plantillas': 'importar', 'importacion:plantilla': 'importar',
     'importacion:plantilla_csv': 'importar', 'importacion:revision': 'importar', 'importacion:errores': 'importar',
@@ -206,12 +208,14 @@ class PermisosDeCadaPagina(ConGrupos):
 
     def test_las_demas_paginas(self):
         d = self.d
+        rdp = Acceso.objects.create(maquina=d.vm, tipo='rdp', direccion='srv-web')
         args = {'escaner:segmento_avisos': [d.segmento.pk], 'escaner:segmento_conflictos': [d.segmento.pk],
                 'escaner:segmento_cambios': [d.segmento.pk], 'escaner:ip_historico': [d.ip_pc.pk],
                 'escaner:ip_avisos': [d.ip_pc.pk], 'red:segmento_ocupacion': [d.segmento.pk],
                 'red:segmento_ips': [d.segmento.pk], 'red:direccionip_puertos': [d.ip_pc.pk],
                 'maquinas:maquina_ips': [d.pc.pk], 'maquinas:maquina_macs': [d.pc.pk],
                 'maquinas:maquina_puertos': [d.pc.pk], 'nucleo:nagios_elegir_puertos': [d.pc.pk],
+                'maquinas:maquina_rdp': [d.vm.pk], 'maquinas:acceso_rdp': [rdp.pk],
                 'escaner:segmento_historico_exportar': [d.segmento.pk], 'escaner:ip_historico_exportar': [d.ip_pc.pk],
                 'escaner:segmento_avisos_exportar': [d.segmento.pk], 'escaner:ip_avisos_exportar': [d.ip_pc.pk],
                 'importacion:plantilla': ['maquinas'], 'importacion:plantilla_csv': ['maquinas'],

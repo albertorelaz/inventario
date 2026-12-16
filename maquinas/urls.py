@@ -12,6 +12,8 @@ urlpatterns = [
     *rutas(Acceso, tablas.AccesoTabla, filtros.AccesoFiltro, formularios.AccesoFormulario),
     # el desplegable IP del formulario de un acceso, con las de la máquina elegida (lo pide htmx al cambiarla)
     path('accesos/ips/', vistas.ips_del_acceso, name='acceso_ips'),
+    # el fichero .rdp de un acceso de escritorio remoto (el botón «Conectar» de la ficha de su máquina)
+    path('accesos/<int:pk>/conectar.rdp', vistas.acceso_rdp, name='acceso_rdp'),
     *rutas(Cluster, tablas.ClusterTabla, filtros.ClusterFiltro, formularios.ClusterFormulario,
            ficha=vistas.ClusterFicha),
     path('virtualizacion/', vistas.virtualizacion, name='virtualizacion'),
@@ -31,4 +33,6 @@ urlpatterns = [
            editar=vistas.MaquinaEditar,
            extra=[('ips/', vistas.MaquinaIPs, 'ips'), ('macs/', vistas.MaquinaMACs, 'macs'),
                   ('puertos/', vistas.MaquinaPuertos, 'puertos')]),
+    # el fichero .rdp para conectar con su IP principal (el botón «Conectar» de la ficha)
+    path('<int:pk>/conectar.rdp', vistas.maquina_rdp, name='maquina_rdp'),
 ]

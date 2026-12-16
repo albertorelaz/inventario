@@ -1,0 +1,32 @@
+{% load inventario %}
+{# El botón «Conectar» de la ficha de una máquina (maquinas/conectar.py): la forma principal (escritorio remoto, si no #}
+{# SSH, si no su web) y, en el desplegable, todas, con sus comandos para copiar. El .rdp no lleva contraseña: la pide  #}
+{# «Conexión a Escritorio remoto» al abrirlo. Se queda abierto al copiar (data-bs-auto-close="outside").              #}
+{% with p=conectar.principal %}
+{% if p %}
+  <div class="btn-group" data-inv-conectar>
+    <a href="{{ p.url }}" class="btn btn-primary"{% if p.nueva_pestana %} target="_blank" rel="noopener noreferrer"{% endif %} title="{{ p.titulo }}: {{ p.donde }}">
+      <i class="ti {{ p.icono }}" aria-hidden="true"></i> Conectar <span class="ms-1 small opacity-75">{{ p.corto }}</span>
+    </a>
+    <button type="button" class="btn btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" aria-label="Todas las formas de conectar"></button>
+    <div class="dropdown-menu dropdown-menu-end">
+      <h6 class="dropdown-header">Conectar con {{ object.nombre }}</h6>
+      {% for o in conectar.opciones %}
+        <a class="dropdown-item" href="{{ o.url }}"{% if o.nueva_pestana %} target="_blank" rel="noopener noreferrer"{% endif %}>
+          <i class="ti {{ o.icono }} dropdown-item-icon" aria-hidden="true"></i>
+          <span>{{ o.titulo }} <span class="d-block small text-secondary"><span class="font-monospace">{{ o.donde }}</span>{% if o.origen %} · {{ o.origen }}{% endif %}</span></span>
+        </a>
+      {% endfor %}
+      {% if conectar.comandos %}
+        <div class="dropdown-divider"></div>
+        <h6 class="dropdown-header">Para copiar y pegar</h6>
+        {% for o in conectar.comandos %}
+          <div class="dropdown-item-text inv-copiable"><span class="font-monospace small">{{ o.comando }}</span>{% copiar o.comando %}</div>
+        {% endfor %}
+      {% endif %}
+      <div class="dropdown-divider"></div>
+      <div class="dropdown-item-text small text-secondary">La contraseña te la pide el programa al conectar: no va en el enlace.</div>
+    </div>
+  </div>
+{% endif %}
+{% endwith %}

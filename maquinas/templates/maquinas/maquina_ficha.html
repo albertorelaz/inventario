@@ -7,6 +7,8 @@
   </div>
 {% endblock %}
 
+{% block acciones %}{% include 'maquinas/inc/conectar.html' %}{{ block.super }}{% endblock %}
+
 {% block izquierda %}
 <div class="card mb-3">
   <div class="card-header">
@@ -97,7 +99,7 @@
     {% for a in accesos %}
       <div class="list-group-item d-flex align-items-center gap-2">
         <span class="badge bg-azure-lt">{{ a.get_tipo_display }}</span>
-        <span class="inv-copiable">{% if a.es_enlace %}<a href="{{ a.direccion }}" target="_blank" rel="noopener noreferrer" class="font-monospace">{{ a.direccion }}</a>{% else %}<span class="font-monospace">{{ a.direccion }}</span>{% endif %}{% copiar a.direccion %}</span>
+        <span class="inv-copiable">{% if a.es_enlace %}<a href="{{ a.direccion }}" target="_blank" rel="noopener noreferrer" class="font-monospace">{{ a.direccion }}</a>{% elif a.url_conectar %}<a href="{{ a.url_conectar }}" class="font-monospace" title="Conectar">{{ a.direccion }}</a>{% else %}<span class="font-monospace">{{ a.direccion }}</span>{% endif %}{% copiar a.direccion %}</span>
         {% if a.descripcion %}<span class="text-secondary small">{{ a.descripcion }}</span>{% endif %}
         <a href="{{ a.get_absolute_url }}" class="ms-auto text-secondary" title="Ficha del acceso"><i class="ti ti-chevron-right" aria-hidden="true"></i></a>
       </div>
