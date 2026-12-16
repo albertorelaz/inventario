@@ -353,8 +353,8 @@ class Calcula(PruebaWeb):
             with self.subTest(relleno):
                 self.assertEqual(catalogo.serie_util(relleno), '')
         self.assertEqual(catalogo.serie_util(' SN-12345 '), 'SN-12345')
-        # dos máquinas con el mismo nº de serie: no propone ninguna
-        Maquina.objects.create(nombre='OTRA-CON-LA-MISMA', num_serie='serie-0001')
+        # dos máquinas con el mismo nº de serie (solo puede pasar si una es virtual): no propone ninguna
+        Maquina.objects.create(nombre='OTRA-CON-LA-MISMA', tipo='virtual', num_serie='serie-0001')
         self.assertIsNone(catalogo.calcula([e.equipo])[e.equipo.pk].propuesta)
 
     def test_en_la_lista_y_la_ficha(self):
@@ -375,9 +375,9 @@ class SinUnaConsultaPorFila(ConsultasFijas):
         def crea(desde, cuantas):
             for i in range(desde, desde + cuantas):
                 apunta(fuente='snmp_macs', mac=f'00:00:5e:00:53:{i + 16:02x}', ip=f'10.20.0.{20 + i}',
-                       visto_por=self.d.esxi, fabricante_detectado='Acme Inc.', num_serie=f'SERIE-{i:04d}',
+                       visto_por=self.d.esxi, fabricante_detectado='Acme Inc.', num_serie=f'SN-LISTA-{i:04d}',
                        sistema_detectado='Linux')
-                Maquina.objects.create(nombre=f'CON-SERIE-{i}', num_serie=f'SERIE-{i:04d}')
+                Maquina.objects.create(nombre=f'CON-SERIE-{i}', num_serie=f'SN-LISTA-{i:04d}')
         lista = url_de(EquipoDescubierto, 'lista')
         self.no_crecen([lista, f'{lista}?estado=', f'{lista}?q=10.20', f'{lista}?segmento={self.d.segmento.pk}'], crea)
 

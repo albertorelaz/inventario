@@ -564,6 +564,26 @@ class DatosDeLaMaquina(TestCase):
                 self.aplica(num_serie=relleno)
                 self.assertEqual(Maquina.objects.get(pk=self.sw.pk).num_serie, 'SERIE-A-MANO')
 
+    def test_el_numero_de_serie_de_otro_equipo_fisico_no_se_pone(self):
+        """La base no deja repetirlo entre los equipos físicos: lo demás se pone, el nº de serie no, y la lectura lo
+        dice (también la simulación). El de una virtual no cuenta."""
+        from .aplica import simula_sistema
+        otra = Maquina.objects.create(nombre='sw-almacen', num_serie='nb2401a0042')
+        sw = Maquina.objects.get(pk=self.sw.pk)
+        nota = ('El nº de serie leído, «NB2401A0042», es el de la máquina «sw-almacen»: no se pone (no se puede '
+                'repetir entre los equipos físicos).')
+        self.assertIn(nota, simula_sistema(sw, self.sistema(), de_red=True))
+        resumen = self.aplica()
+        sw = Maquina.objects.get(pk=self.sw.pk)
+        self.assertEqual((sw.sistema_operativo, sw.modelo, sw.num_serie), (self.nos4, self.nx48, 'SERIE-A-MANO'))
+        self.assertEqual(resumen.datos, ['sistema operativo', 'modelo'])
+        self.assertIn(f'Cambia en la máquina: sistema operativo y modelo. {nota}', resumen.texto())
+        # el de una virtual, sí se pone
+        Maquina.objects.filter(pk=otra.pk).update(tipo='virtual')
+        resumen = self.aplica()
+        self.assertEqual(Maquina.objects.get(pk=self.sw.pk).num_serie, 'NB2401A0042')
+        self.assertEqual(resumen.notas, [])
+
     def test_la_memoria_en_mb_en_los_servidores(self):
         resumen = self.aplica(maquina=Maquina.objects.get(pk=self.srv.pk), descripcion='Linux distro-ejemplo 12.4',
                               fabricante='', modelo='', num_serie='', version='', memoria_kb=16384000)
@@ -583,7 +603,9 @@ class DatosDeLaMaquina(TestCase):
         with CaptureQueriesContext(connection) as c:
             aplica_sistema(Maquina.objects.get(pk=self.srv.pk), self.sistema(nombre='srv-ejemplo'), self.ahora,
                            catalogos=catalogos)
-        # solo el cambio de la máquina: sistemas, fabricantes y modelos ya estaban leídos
+        # solo el cambio de la máquina (sin el nº de serie, que ya es el del switch): sistemas, fabricantes y modelos
+        # ya estaban leídos
         self.assertEqual(sum(1 for q in c.captured_queries if 'UPDATE "maquinas_maquina"' in q['sql']), 1)
+        self.assertEqual(Maquina.objects.get(pk=self.srv.pk).num_serie, '')
         self.assertFalse(any('maquinas_sistemaoperativo' in q['sql'] or 'maquinas_modelo' in q['sql']
                              for q in c.captured_queries))

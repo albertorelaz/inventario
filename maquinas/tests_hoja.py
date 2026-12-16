@@ -142,7 +142,10 @@ class ComoSeReconoce(Cambios):
                                               ['SRV-MISMA-SERIE', self.d.esxi.num_serie, ''],
                                               ['PC-MISMA-MAC', '', '02-00-00-00-51-01']]}, cambios=False)
         serie, mac = self.filas(analisis)
-        self.assertEqual((serie.estado, serie.errores), ('nueva', []))         # dos con el mismo nº de serie
+        # no es la misma: dos equipos físicos no pueden tener el mismo nº de serie
+        self.assertEqual((serie.estado, serie.errores), ('error', [
+            f'Nº de serie: Ese nº de serie es de la máquina «{self.d.esxi}»: si es el mismo equipo, cambia esa en vez '
+            'de dar de alta otra.']))
         self.assertEqual(mac.estado, 'error')
         self.assertIn(f'MACs: la MAC 02:00:00:00:51:01 ya es de {self.d.pc.nombre}: muévela desde su ficha o desde la '
                       'lista de MACs', mac.errores)

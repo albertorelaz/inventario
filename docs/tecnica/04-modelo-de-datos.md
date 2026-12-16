@@ -87,6 +87,7 @@ erDiagram
         text nombre UK "único entre las no retiradas"
         text tipo "física o virtual"
         text estado "activa, apagada, averiada o retirada"
+        text num_serie UK "único entre las físicas"
         text num_inventario UK
         text imei UK
         text criticidad
@@ -98,7 +99,8 @@ erDiagram
 - Una máquina es **física o virtual**. Solo una virtual puede estar alojada en otra (su «host»): la base no deja
   ponérselo a una física.
 - Su **nombre es único entre las que no están retiradas**, sin distinguir mayúsculas: el nombre de una retirada se
-  puede volver a usar. El nº de inventario y los IMEI, únicos cuando tienen valor.
+  puede volver a usar. El nº de inventario y los IMEI, únicos cuando tienen valor. El nº de serie, único entre las
+  físicas cuando tiene valor (también frente a una retirada: es el mismo equipo); en las virtuales se puede repetir.
 - La **categoría** decide qué es: de usuario, servidor, comunicaciones y seguridad, o dispositivo. Las de
   comunicaciones y seguridad (switches, routers, cortafuegos, wifi) llevan además las pestañas de puertos, MACs vistas
   y enlaces.
@@ -426,6 +428,7 @@ con acceso directo a la base. Las que más importan:
 | `rango_sin_solapes_por_vrf` | Rangos | Dos rangos que se solapan en el mismo VRF |
 | `maquina_nombre_unico` | Máquinas | Dos máquinas sin retirar con el mismo nombre |
 | `maquina_inventario_unico`, `maquina_imei_unico` | Máquinas | Un nº de inventario o un IMEI repetidos |
+| `maquina_serie_unico` | Máquinas | Dos equipos físicos con el mismo nº de serie (sin mirar mayúsculas) |
 | `solo_las_virtuales_tienen_host` | Máquinas | Que una máquina física esté alojada en otra |
 | `enlace_entre_dos_equipos` | Enlaces | Un cable de un equipo a sí mismo |
 | `enlace_puerto_a_unico`, `enlace_puerto_b_unico` | Enlaces | Un puerto en dos enlaces |

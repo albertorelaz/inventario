@@ -202,11 +202,11 @@ class IdaYVuelta(TestCase):
             campos_extra={'cuenta_de_cliente': 'CL-0042'})
         CampoPersonalizado.objects.create(tabla='maquinas.Maquina', nombre='Extensión', obligatorio=True)
         CampoPersonalizado.objects.create(tabla='ubicaciones.Sede', nombre='Código postal', obligatorio=True)
-        # lo que la importación no distinguiría (lo apaña exporta_global): dos máquinas que solo cambian en tildes, con
-        # el mismo nº de serie, en dos hojas, y un fabricante que solo cambia en tildes (en mayúsculas, la base ya no
-        # lo deja: maquinas 0005, 0006, 0009 y 0010)
+        # lo que la importación no distinguiría (lo apaña exporta_global): dos máquinas que solo cambian en tildes, en
+        # dos hojas, y un fabricante que solo cambia en tildes (en mayúsculas, la base ya no lo deja: maquinas 0005,
+        # 0006, 0009 y 0010; el nº de serie de un equipo físico tampoco se repite: 0019)
         Maquina.objects.create(nombre='PC-REPE', categoria=categoria['Sobremesa'], num_serie='S-REPE')
-        Maquina.objects.create(nombre='pc-repé', categoria=categoria['Portátil'], num_serie='S-REPE')
+        Maquina.objects.create(nombre='pc-repé', categoria=categoria['Portátil'], num_serie='S-REPE-2')
         Fabricante.objects.create(nombre=Fabricante.objects.first().nombre.translate(str.maketrans('aeiou', 'áéíóú')))
         # una máquina sin categoría, con sede y sin ubicación, y lo que no tenía columna
         Maquina.objects.create(nombre='SIN-CATEGORIA-01', sede=Sede.objects.first(), criticidad='alta',

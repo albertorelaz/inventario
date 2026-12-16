@@ -57,7 +57,8 @@ class DeCeldaYEnCelda(Cambios):
         super().setUpTestData()
         cls.fw = Maquina.objects.create(nombre='fw-dhcp', num_inventario='INV-FW-1')
         for nombre in ('dhcp-a', 'dhcp-b'):
-            Maquina.objects.create(nombre=nombre, num_serie='INV-DOBLE')     # el nº de inventario no se repite
+            # el nº de inventario no se repite, y el de serie solo en las virtuales
+            Maquina.objects.create(nombre=nombre, tipo='virtual', num_serie='INV-DOBLE')
         Rango.objects.filter(pk=cls.d.dhcp.pk).update(servidor_dhcp=cls.fw)
 
     def revisa(self, filas):

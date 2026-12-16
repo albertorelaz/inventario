@@ -271,7 +271,8 @@ UBICACION_DE_MAQUINA = replace(UBICACION, ayuda='Su ruta en su sede («Edificio 
                                'columna y la ruta se repite en otra sede, «Sede · ruta». Tiene que existir (Catálogos → '
                                'Ubicaciones).')
 NUM_SERIE_MAQUINA = replace(NUM_SERIE, ayuda='Número de serie del fabricante (no dice qué máquina es: lo dicen el ID y '
-                            'el nombre).')
+                            'el nombre). No se repite entre los equipos físicos, aunque cambien las mayúsculas; uno de '
+                            'relleno («N/A», «-»...) se guarda vacío.')
 NUM_INVENTARIO_MAQUINA = replace(NUM_INVENTARIO, ayuda='Número de la etiqueta de inventario. No se repite, aunque cambien '
                                  'las mayúsculas: ni en otra máquina ni en un periférico.')
 

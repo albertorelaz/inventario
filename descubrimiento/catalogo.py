@@ -18,25 +18,18 @@ Lo de casar con los catálogos está en maquinas/catalogo.py; aquí siguen sus n
 textos_de, de_la_mac, CAMPO_TEXTOS...), que usan otras partes del descubrimiento.
 """
 import ipaddress
-import re
 from dataclasses import dataclass
 
 from django.db.models import Q
 from django.db.models.functions import Trim, Upper
 
-from maquinas.catalogo import (CAMPO_TEXTOS, FORMAS_JURIDICAS, SIN_CLASIFICAR, Fabricantes, Sistemas,  # noqa: F401
-                               de_la_mac, normaliza, textos_de)
+from maquinas.catalogo import (CAMPO_TEXTOS, FORMAS_JURIDICAS, MINIMO_SERIE, RELLENO,  # noqa: F401
+                               SIN_CLASIFICAR, Fabricantes, Sistemas, de_la_mac, normaliza, serie_util, textos_de)
 from maquinas.catalogo import sistema_operativo as del_catalogo
 
 # el catálogo de fabricantes (leído una vez): Catalogo().busca(texto)
 Catalogo = Fabricantes
-# números de serie que ponen los fabricantes cuando no ponen ninguno (sin mayúsculas, espacios ni signos)
-RELLENO = {
-    'tobefilledbyoem', 'defaultstring', 'systemserialnumber', 'chassisserialnumber', 'baseboardserialnumber',
-    'serialnumber', 'notspecified', 'notapplicable', 'notavailable', 'none', 'null', 'unknown', 'invalid', 'empty',
-    'oem', 'default', '0123456789', '123456789', '1234567890', 'xxxxxxxxxx', 'nodata',
-}
-MINIMO_SERIE = 4
+# los números de serie de relleno (RELLENO, MINIMO_SERIE y serie_util) están en maquinas/catalogo.py
 
 
 def sistema_operativo(detectado, sistemas=None):
@@ -46,15 +39,6 @@ def sistema_operativo(detectado, sistemas=None):
         return ''
     sistema = del_catalogo(detectado, catalogo=sistemas)
     return sistema.nombre if sistema is not None else SIN_CLASIFICAR
-
-
-def serie_util(texto):
-    """El nº de serie si sirve para reconocer el equipo; '' si es de relleno o demasiado corto."""
-    texto = (texto or '').strip()
-    clave = re.sub(r'[^a-z0-9]', '', texto.lower())
-    if len(clave) < MINIMO_SERIE or clave in RELLENO or len(set(clave)) == 1:      # «0000000», «XXXXXXXX»
-        return ''
-    return texto
 
 
 @dataclass

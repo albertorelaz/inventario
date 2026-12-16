@@ -1409,7 +1409,9 @@ class ReglaMaquina(Regla):
         responsable = self.contacto(l, 'responsable')
         departamento = self._departamento(l)
         proveedor = self.proveedor(l)
-        macs, num_serie, num_inventario = l('macs', macs_de) or [], l('num_serie'), l('num_inventario')
+        # el nº de serie, como lo guarda Maquina.clean(): sin espacios a los lados y vacío si es de relleno
+        macs, num_inventario = l('macs', macs_de) or [], l('num_inventario')
+        num_serie = catalogo_maquinas.serie_util(l('num_serie'))
         vrf_ip = self._vrf_ip(l)
         estado = l('estado', v.opcion, EstadoMaquina.choices, 'activa')
         recursos_ = {campo: self._en_mb(l, campo, tipo) for campo in ('memoria_mb', 'disco_mb')}
@@ -1448,6 +1450,8 @@ class ReglaMaquina(Regla):
         for mac in macs:
             self.unico(l, 'mac', mac, 'la MAC')
         self.unico(l, 'inventario-maquina', num_inventario, 'el nº de inventario')
+        if tipo != TipoMaquina.VIRTUAL:     # en las virtuales se puede repetir
+            self.unico(l, 'serie-maquina', num_serie, 'el nº de serie')
         if self.existe(l, *(self._por_el_nombre(l, nombre, retirada) or (None, ''))):
             return None
         for avisos in l.r.datos['avisos_mb'].values():     # en una que ya está, solo si cambia (cambios())

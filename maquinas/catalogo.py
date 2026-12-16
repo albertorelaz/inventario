@@ -41,6 +41,27 @@ def _sin_tildes(texto):
     return unicodedata.normalize('NFKD', str(texto or '')).encode('ascii', 'ignore').decode().lower()
 
 
+# números de serie que ponen los fabricantes cuando no ponen ninguno, y los que se escriben a mano cuando no se sabe
+# (sin mayúsculas, tildes, espacios ni signos): ni identifican un equipo ni se repiten (Maquina.clean() los deja vacíos)
+RELLENO = {
+    'tobefilledbyoem', 'defaultstring', 'systemserialnumber', 'chassisserialnumber', 'baseboardserialnumber',
+    'serialnumber', 'notspecified', 'notapplicable', 'notavailable', 'none', 'null', 'unknown', 'invalid', 'empty',
+    'oem', 'default', '0123456789', '123456789', '1234567890', 'xxxxxxxxxx', 'nodata',
+    'sinserie', 'sinnumero', 'sinnumerodeserie', 'sinns', 'notiene', 'nodisponible', 'desconocido', 'pendiente',
+    'ninguno', 'nose',
+}
+MINIMO_SERIE = 4
+
+
+def serie_util(texto):
+    """El nº de serie si sirve para reconocer el equipo; '' si es de relleno o demasiado corto."""
+    texto = (texto or '').strip()
+    clave = re.sub(r'[^a-z0-9]', '', _sin_tildes(texto))
+    if len(clave) < MINIMO_SERIE or clave in RELLENO or len(set(clave)) == 1:      # «0000000», «XXXXXXXX»
+        return ''
+    return texto
+
+
 def normaliza(texto):
     """'Nimbo Redes, S.L.' -> 'nimbo redes': sin mayúsculas, tildes ni signos, y sin la forma jurídica del final."""
     palabras = re.sub(r'[^a-z0-9]+', ' ', _sin_tildes(texto).replace('.', '')).split()

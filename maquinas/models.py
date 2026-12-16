@@ -546,7 +546,9 @@ class Maquina(Base):
                                   related_name='maquinas', verbose_name='ubicación')
     modelo = models.ForeignKey(Modelo, models.PROTECT, null=True, blank=True, related_name='maquinas',
                                verbose_name='modelo')
-    num_serie = models.CharField('nº de serie', max_length=100, blank=True)
+    num_serie = models.CharField('nº de serie', max_length=100, blank=True,
+                                 help_text='No se repite entre los equipos físicos, aunque cambien las mayúsculas. Uno '
+                                           'de relleno («N/A», «-», «To be filled by O.E.M.»...) se guarda vacío.')
     num_inventario = models.CharField('nº de inventario', max_length=50, blank=True,
                                       help_text='No se repite, aunque cambien las mayúsculas: ni en otra máquina ni en '
                                                 'un periférico.')
@@ -653,6 +655,12 @@ class Maquina(Base):
             models.UniqueConstraint(Lower('num_inventario'), condition=~Q(num_inventario=''),
                                     name='maquina_inventario_unico',
                                     violation_error_message='Ya hay una máquina con ese nº de inventario.'),
+            # el nº de serie, entre los equipos físicos (también los retirados: es el mismo equipo) y cuando tiene valor
+            # (sin los de relleno, que Maquina.clean() deja vacíos); en las virtuales no identifica: hay sistemas de
+            # virtualización que les ponen a todas el de su anfitrión
+            models.UniqueConstraint(Lower('num_serie'), condition=~Q(num_serie='') & ~Q(tipo='virtual'),
+                                    name='maquina_serie_unico',
+                                    violation_error_message='Ya hay un equipo físico con ese nº de serie.'),
             # los IMEI, cuando tienen valor (que el de una no sea el IMEI 2 de otra, en clean())
             models.UniqueConstraint(fields=['imei'], condition=~Q(imei=''), name='maquina_imei_unico',
                                     violation_error_message='Ya hay una máquina con ese IMEI.'),
@@ -672,9 +680,12 @@ class Maquina(Base):
         """Al pasar a Retirada, la fecha de baja se pone sola (hoy) si está vacía; al salir de Retirada, se vacía (el
         historial guarda la de antes, como en las personas). Solo cuando cambia el estado de una máquina ya
         guardada: lo que se da de alta ya retirado entra como viene (no se inventa una fecha). El nombre y el nº de
-        inventario, sin espacios a los lados (son su clave: _claves())."""
+        inventario, sin espacios a los lados (son su clave: _claves()); el nº de serie, también, y vacío si es de
+        relleno (_serie())."""
+        from .catalogo import serie_util
         campos = kwargs.get('update_fields')
         self.nombre, self.num_inventario = (self.nombre or '').strip(), (self.num_inventario or '').strip()
+        self.num_serie = serie_util(self.num_serie)
         self.imei, self.imei_2 = normaliza_imei(self.imei), normaliza_imei(self.imei_2)
         # una virtual alojada está en el clúster de su anfitrión: se copia, no se elige
         if self.host_id and self.tipo == TipoMaquina.VIRTUAL and (campos is None or {'host', 'cluster'} & set(campos)):
@@ -797,8 +808,9 @@ class Maquina(Base):
         return Maquina.objects.filter(pk=self.pk).values_list('host_id', flat=True).first() != self.host_id
 
     def _claves(self):
-        """El nombre (sin espacios a los lados) no lo tiene otra máquina sin retirar, y el nº de inventario, ni otra
-        máquina ni un periférico (sin mayúsculas ni espacios), con un mensaje que dice cuál: {campo: mensaje}."""
+        """El nombre (sin espacios a los lados) no lo tiene otra máquina sin retirar; el nº de inventario, ni otra
+        máquina ni un periférico (sin mayúsculas ni espacios); y el nº de serie, ni otro equipo físico (_serie()), con
+        un mensaje que dice cuál: {campo: mensaje}."""
         from django.apps import apps
         errores = {}
         self.nombre = (self.nombre or '').strip()
@@ -817,7 +829,24 @@ class Maquina(Base):
                 errores['num_inventario'] = f'Ese nº de inventario es de la máquina «{otra}».'
             elif periferico is not None:
                 errores['num_inventario'] = f'Ese nº de inventario es del periférico «{periferico}».'
+        errores.update(self._serie())
         return errores
+
+    def _serie(self):
+        """El nº de serie sin espacios a los lados, vacío si es de relleno, y que no lo tenga otro equipo físico (sin
+        mirar mayúsculas; también uno retirado, que es el mismo equipo): {campo: mensaje}. En las virtuales se puede
+        repetir."""
+        from .catalogo import serie_util
+        self.num_serie = serie_util(self.num_serie)
+        if not self.num_serie or self.tipo == TipoMaquina.VIRTUAL:
+            return {}
+        otra = (Maquina.objects.exclude(tipo=TipoMaquina.VIRTUAL).filter(num_serie__iexact=self.num_serie)
+                .exclude(pk=self.pk).order_by('pk').first())
+        if otra is None:
+            return {}
+        retirada = ' (retirada)' if otra.estado == EstadoMaquina.RETIRADA else ''
+        return {'num_serie': f'Ese nº de serie es de la máquina «{otra}»{retirada}: si es el mismo equipo, cambia esa '
+                             'en vez de dar de alta otra.'}
 
     def _imeis(self):
         """Los dos IMEI, sin espacios, guiones ni puntos: 15 cifras con su dígito de control, distintos entre sí y que

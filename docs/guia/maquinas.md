@@ -186,7 +186,7 @@ arriba, con su X para quitarlo: «Modelo: 74 (no existe)» (en cualquier lista, 
 
 Cada tarjeta enseña sus botones (añadir un acceso, una IP, una MAC, software...) solo a quien puede hacerlo.
 
-## El nombre y el nº de inventario
+## El nombre, el nº de inventario y el nº de serie
 
 - **El nombre** no se repite entre las máquinas que no están retiradas, aunque cambien las mayúsculas («PC-1» y
   «pc-1» son la misma), y se guarda sin espacios a los lados. El de una retirada se puede volver a usar: una máquina
@@ -195,8 +195,17 @@ Cada tarjeta enseña sus botones (añadir un acceso, una IP, una MAC, software..
   las dos.
 - **El nº de inventario**, cuando tiene valor, tampoco se repite, aunque cambien las mayúsculas: ni en otra máquina
   ni en un periférico. El formulario y la importación dicen de quién es.
+- **El nº de serie**, cuando tiene valor, no se repite entre los equipos físicos, aunque cambien las mayúsculas;
+  tampoco con uno retirado, porque es el mismo equipo: si vuelve a usarse, se cambia esa máquina en vez de dar de
+  alta otra. El formulario y la importación dicen de cuál es. En las máquinas virtuales se puede repetir (hay
+  sistemas de virtualización que ponen a todas el de su anfitrión). Se guarda sin espacios a los lados, y uno de
+  relleno («N/A», «-», «S/N», «Sin serie», «To be filled by O.E.M.», «0000000», los de menos de 4 letras o
+  cifras...) se guarda vacío.
 
-Al actualizar el inventario, lo que ya repetía alguna de las dos cosas se arregla solo, con lo de antes en los
+Estas reglas están en la propia base de datos (índices únicos), no solo en el formulario: valen también si dos
+personas guardan a la vez, para la importación y para el escáner.
+
+Al actualizar el inventario, lo que ya repetía alguna de estas cosas se arregla solo, con lo de antes en los
 Comentarios y el cambio en el historial, de la mano de «Migración» (salen en la [comprobación de
 datos](comprobacion-de-datos.md) hasta que se borra la nota):
 
@@ -206,7 +215,10 @@ datos](comprobacion-de-datos.md) hasta que se borra la nota):
 - un nº de inventario repetido entre máquinas se lo queda la más antigua, y a las demás se les quita («Nº de
   inventario «INV-0042» quitado: lo tiene también «pc-1» (migración).»);
 - uno que tiene también un periférico se lo queda el que se dio de alta antes (si fue a la vez, la máquina), y se le
-  quita al otro, con la misma nota.
+  quita al otro, con la misma nota;
+- un nº de serie repetido entre equipos físicos se lo queda el que no está retirado y, entre ellos, el más antiguo, y
+  a los demás se les quita («Tenía nº de serie «SN-0042», el de «pc-1» (migración).»). Los de relleno se vacían, sin
+  nota (lo de antes queda en el historial).
 
 ## Responsable y departamento
 
@@ -450,8 +462,8 @@ día solas, sin perder nada. Lo que cambia queda en sus Comentarios (lo que llev
 
 - **Estados**: los que ya no existen pasan a Activa (ver [Los estados que ya no existen](#los-estados-que-ya-no-existen)).
 - **Nombres e inventarios repetidos**: « (2)» en el nombre o el nº de inventario quitado, con lo que tenía (ver [El
-  nombre y el nº de inventario](#el-nombre-y-el-nº-de-inventario)). Lo mismo en fabricantes, modelos y categorías
-  que solo cambiaban en mayúsculas.
+  nombre, el nº de inventario y el nº de serie](#el-nombre-el-nº-de-inventario-y-el-nº-de-serie)). Lo mismo en
+  fabricantes, modelos y categorías que solo cambiaban en mayúsculas.
 - **Memoria y disco**: en una sola forma, en MB; si había dos valores distintos, el otro va a Comentarios (ver [CPU,
   memoria y disco](#cpu-memoria-y-disco)).
 - **Sistema operativo**: el texto pasa a una entrada del catálogo, una por cada sistema distinto (ver [El sistema

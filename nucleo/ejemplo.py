@@ -230,7 +230,7 @@ class Ejemplo:
                 ('ap-planta2', 'Punto de acceso wifi', 'ap', self.plantas[1])]:
             m = Maquina.objects.create(nombre=nombre, categoria=cat[categoria], sede=self.central, ubicacion=ubicacion,
                                        modelo=mod[modelo] if modelo else None,
-                                       num_serie=f'EJ-RED-{self.azar.randint(1000, 9999)}')
+                                       num_serie=f'EJ-RED-{self.azar.randint(1000, 9999)}-{nombre.upper()}')
             self.ip(m, self.gestion)
             Acceso.objects.create(maquina=m, tipo='ssh', direccion=f'{nombre}.example.org')
             if nombre == 'fw01':        # el cortafuegos reparte el DHCP de los puestos

@@ -83,6 +83,7 @@ class Resumen:
     software: object = None         # software.Apuntado, en las máquinas que no son de red
     datos: list = field(default_factory=list)           # los datos [auto] de la máquina que han cambiado (sus nombres)
     altas: str = ''                 # lo dado de alta en los catálogos (catalogo.Altas.texto)
+    notas: list = field(default_factory=list)           # lo leído que no se ha puesto y por qué (nº de serie de otra)
     macs_arp_nuevas: int = 0        # las MACs vistas de la tabla ARP (aplica_tabla_arp)
     macs_arp_al_dia: int = 0
 
@@ -109,11 +110,12 @@ class Resumen:
 
     def texto_datos(self):
         """'Cambia en la máquina: sistema operativo y modelo.', con lo dado de alta en los catálogos ('Nuevo en los
-        catálogos: el modelo «FortiGate 200F».'). '' si no ha cambiado nada."""
+        catálogos: el modelo «FortiGate 200F».') y lo leído que no se ha puesto (notas). '' si no ha cambiado nada."""
+        notas = ' '.join(self.notas)
         if not self.datos:
-            return self.altas
+            return ' '.join(t for t in (self.altas, notas) if t)
         nombres = f'{", ".join(self.datos[:-1])} y {self.datos[-1]}' if len(self.datos) > 1 else self.datos[0]
-        return f'Cambia en la máquina: {nombres}.' + (f' {self.altas}' if self.altas else '')
+        return ' '.join(t for t in (f'Cambia en la máquina: {nombres}.', self.altas, notas) if t)
 
     def texto(self):
         datos = f' {self.texto_datos()}' if self.texto_datos() else ''
@@ -156,7 +158,7 @@ def aplica_lectura(maquina, lectura, ahora=None, reglas=None, catalogos=None, or
     catalogos = catalogos or Catalogos()
     altas = Altas(maquina, origen, catalogos)
     resumen.datos = aplica_sistema(maquina, lectura.sistema, ahora, de_red=de_red, catalogos=catalogos, origen=origen,
-                                   altas=altas)
+                                   altas=altas, notas=resumen.notas)
     resumen.altas = altas.texto()
     if not de_red:
         if lectura.software:
@@ -341,10 +343,11 @@ def modelo_de(sistema, catalogos, altas=None):
     return altas.modelo(sistema, suyo, claves) if altas is not None else None
 
 
-def _leidos(sistema, de_red, catalogos, altas):
+def _leidos(maquina, sistema, de_red, catalogos, altas, notas=None):
     """{campo: (valor, lo que es)} de lo leído para los datos [auto] de la máquina, sin mirar lo que tiene: el
-    sistema operativo y el modelo (su pk y el objeto), el nº de serie y, en las que no son de red, la memoria."""
-    from descubrimiento.catalogo import serie_util
+    sistema operativo y el modelo (su pk y el objeto), el nº de serie (si no es el de otro equipo físico: entonces no
+    se pone, y se dice en notas) y, en las que no son de red, la memoria."""
+    from maquinas.catalogo import serie_util
     datos = {}
     so = sistema_de(sistema, catalogos, altas)
     if so is not None:
@@ -353,7 +356,13 @@ def _leidos(sistema, de_red, catalogos, altas):
     if modelo is not None:
         datos['modelo_id'] = (modelo.pk, modelo)
     serie = serie_util(sistema.num_serie)[:100].strip()
-    if serie:
+    # solo si cambia: el que ya tiene no puede ser el de otra (la base no lo deja)
+    otra = _con_la_serie(maquina, serie) if serie and serie != maquina.num_serie else None
+    if otra is not None:
+        if notas is not None:
+            notas.append(f'El nº de serie leído, «{serie}», es el de la máquina «{otra}»: no se pone (no se puede '
+                         'repetir entre los equipos físicos).')
+    elif serie:
         datos['num_serie'] = (serie, serie)
     memoria = entero(sistema.memoria_kb, 1024, MEMORIA_MAXIMA)        # lo que no es un número, nada
     if not de_red and memoria:
@@ -361,11 +370,22 @@ def _leidos(sistema, de_red, catalogos, altas):
     return datos
 
 
-def datos_de_la_maquina(maquina, sistema, de_red, catalogos=None, altas=None):
+def _con_la_serie(maquina, serie):
+    """El otro equipo físico que ya tiene ese nº de serie, sin mirar mayúsculas (la base no deja repetirlo), o None.
+    En una virtual se puede repetir: None."""
+    from maquinas.models import Maquina, TipoMaquina
+    if maquina.tipo == TipoMaquina.VIRTUAL:
+        return None
+    return (Maquina.objects.exclude(tipo=TipoMaquina.VIRTUAL).filter(num_serie__iexact=serie).exclude(pk=maquina.pk)
+            .order_by('pk').first())
+
+
+def datos_de_la_maquina(maquina, sistema, de_red, catalogos=None, altas=None, notas=None):
     """{campo: valor} de los datos [auto] de la máquina que lo leído cambia: solo lo que no está vacío y es distinto.
-    altas: un catalogo.Altas, para dar de alta lo que no casa con los catálogos (sin él, no se da de alta nada)."""
+    altas: un catalogo.Altas, para dar de alta lo que no casa con los catálogos (sin él, no se da de alta nada).
+    notas: una lista, donde se dice lo leído que no se pone (_leidos)."""
     catalogos = catalogos or Catalogos()
-    return {campo: valor for campo, (valor, _) in _leidos(sistema, de_red, catalogos, altas).items()
+    return {campo: valor for campo, (valor, _) in _leidos(maquina, sistema, de_red, catalogos, altas, notas).items()
             if getattr(maquina, campo) != valor}
 
 
@@ -386,8 +406,8 @@ def simula_sistema(maquina, sistema, de_red=False, origen=None, catalogos=None):
     catalogos = catalogos or Catalogos()
     with transaction.atomic():
         altas = Altas(maquina, origen or SNMP, catalogos)
-        partes = []
-        for campo, (valor, nuevo) in _leidos(sistema, de_red, catalogos, altas).items():
+        partes, notas = [], []
+        for campo, (valor, nuevo) in _leidos(maquina, sistema, de_red, catalogos, altas, notas).items():
             if getattr(maquina, campo) == valor:
                 continue
             nombre = campo.removesuffix('_id')
@@ -400,20 +420,21 @@ def simula_sistema(maquina, sistema, de_red=False, origen=None, catalogos=None):
         transaction.set_rollback(True)
     cambia = (f'Si se guardara, cambiaría en la máquina: {", ".join(partes[:-1])} y {partes[-1]}.' if len(partes) > 1
               else f'Si se guardara, cambiaría en la máquina: {partes[0]}.' if partes else '')
-    return ' '.join(t for t in (cambia, nuevos) if t)
+    return ' '.join(t for t in (cambia, nuevos, *notas) if t)
 
 
-def aplica_sistema(maquina, sistema, ahora=None, de_red=False, catalogos=None, origen=SNMP, altas=None):
+def aplica_sistema(maquina, sistema, ahora=None, de_red=False, catalogos=None, origen=SNMP, altas=None, notas=None):
     """Los datos [auto] de la máquina, con lo leído de su sistema: se pisan cuando lo leído no está vacío y es
     distinto, con su historial («SNMP», «Leído por SNMP en «equipo»»; por la API, «API», «Leído por la API en
     «equipo»») solo si algo cambia. Lo que no casa con los catálogos se da de alta en ellos (catalogo.Altas: el de
-    altas, si se da, que apunta lo dado de alta). Devuelve los nombres de lo que ha cambiado."""
+    altas, si se da, que apunta lo dado de alta). notas: una lista, donde se dice lo leído que no se pone (el nº de
+    serie de otro equipo físico). Devuelve los nombres de lo que ha cambiado."""
     from maquinas.models import Maquina
 
     from .catalogo import Altas
     catalogos = catalogos or Catalogos()
     altas = altas if altas is not None else Altas(maquina, origen, catalogos)
-    cambios = datos_de_la_maquina(maquina, sistema, de_red, catalogos, altas)
+    cambios = datos_de_la_maquina(maquina, sistema, de_red, catalogos, altas, notas)
     if not cambios:
         return []
     ahora = ahora or timezone.now()

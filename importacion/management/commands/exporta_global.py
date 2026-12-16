@@ -5,18 +5,18 @@ exporta su lista). El historial, las notas y lo que tiene página pero no planti
 acceso, cuyas claves no salen de la instalación) no van; de estos, dice cuántos había («No van»).
 
 Antes, en una transacción que se deshace al acabar (la base no cambia), se apaña lo que la importación no podría
-distinguir y se dice qué: lo que solo cambia en mayúsculas, tildes o espacios lleva « (2)» detrás (también la función
-de dos despliegues de la misma aplicación en la misma máquina y el mismo entorno, y el certificado que se llama igual y
+distinguir y se dice qué: lo que solo cambia en mayúsculas, tildes o espacios lleva « (2)» detrás (también la función de
+dos despliegues de la misma aplicación en la misma máquina y el mismo entorno, y el certificado que se llama igual y
 caduca el mismo día que el que renueva otro), y lo que lleva comas donde las plantillas separan nombres (o, en una
 ubicación o un grupo de personas, la « / » de los niveles de su ruta; en una sede, el « · » que la separa de la ruta),
 « - » en vez del separador; un login o un nº de serie o de inventario repetidos se quedan en la fila más antigua (un
-correo repetido, no: cada persona se reconoce por lo primero que tenga de login, código y correo, y dos pueden
-compartir el correo; el nº de serie de una máquina, tampoco: no dice cuál es; el nº de inventario, también entre una
-máquina y un periférico); una IP principal que no es de su máquina no va. El nombre de una máquina retirada puede ser
-el de otra si el Excel las distingue (_grupos). Lo de antes queda en sus comentarios, con una nota que acaba en
-«(migración)». Lo primero, los caracteres de control que no caben en un Excel (el salto de línea manual de Word, pegado
-en unos comentarios) se quitan: ese salto, como uno de verdad. Y lo que está dentro de otra fila de su tabla (una
-ubicación, un departamento, una máquina virtual, la renovación de un certificado) va después de ella.
+correo repetido, no: cada persona se reconoce por lo primero que tenga de login, código y correo, y dos pueden compartir
+el correo; el nº de inventario, también entre una máquina y un periférico; el nº de serie de una máquina no hace falta:
+la base no lo deja repetir entre los equipos físicos); una IP principal que no es de su máquina no va. El nombre de una
+máquina retirada puede ser el de otra si el Excel las distingue (_grupos). Lo de antes queda en sus comentarios, con una
+nota que acaba en «(migración)». Lo primero, los caracteres de control que no caben en un Excel (el salto de línea
+manual de Word, pegado en unos comentarios) se quitan: ese salto, como uno de verdad. Y lo que está dentro de otra fila
+de su tabla (una ubicación, un departamento, una máquina virtual, la renovación de un certificado) va después de ella.
 
 Cada hoja lleva delante la columna ID (importa_global no la mira: es para una instalación vacía) y, si hay VRFs, su
 hoja y sus columnas aunque «Usa VRF» esté sin marcar: si no, se perderían.
@@ -83,7 +83,8 @@ REPETIDOS = [('maquinas.Fabricante', 'nombre', ()), ('maquinas.Modelo', 'nombre'
              ('perifericos.Periferico', 'num_serie', ('num_inventario',)), ('personas.Contacto', 'login', ()),
              ('personas.Contacto', 'nombre', ('login',))]   # sin login, por él
 # lo que no se renombra (un login no admite espacios): se lo queda la fila más antigua y a las demás se les quita
-# (el nº de serie de una máquina no dice cuál es: se puede repetir)
+# (el nº de serie de una máquina no hace falta: entre los equipos físicos, la base ya no lo deja repetir, y en las
+# virtuales se puede repetir)
 QUITA = {('maquinas.Maquina', 'num_inventario'),
          ('perifericos.Periferico', 'num_serie'), ('perifericos.Periferico', 'num_inventario'),
          ('personas.Contacto', 'login')}

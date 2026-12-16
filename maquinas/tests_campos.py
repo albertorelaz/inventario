@@ -275,8 +275,8 @@ class Garantia_(Cambios):
         self.assertContains(r, 'Comprobar garantía')
         # sin nº de serie, sin URL en su fabricante o sin modelo, no sale
         for otra in (Maquina.objects.create(nombre='PC-SIN-SERIE', modelo=modelo),
-                     Maquina.objects.create(nombre='PC-SIN-URL', modelo=self.d.modelo_pc, num_serie='S-1'),
-                     Maquina.objects.create(nombre='PC-SIN-MODELO', num_serie='S-2')):
+                     Maquina.objects.create(nombre='PC-SIN-URL', modelo=self.d.modelo_pc, num_serie='SN-0001'),
+                     Maquina.objects.create(nombre='PC-SIN-MODELO', num_serie='SN-0002')):
             with self.subTest(otra.nombre):
                 self.assertNotContains(self.abre(otra.get_absolute_url()), 'Comprobar garantía')
         # solo http o https
