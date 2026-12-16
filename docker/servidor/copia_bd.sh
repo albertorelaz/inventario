@@ -6,7 +6,7 @@
 # Restaurar una copia (con la web y el descubrimiento parados), en una base vacía: --clean sobre la que hay no borra
 # las tablas que añadió una actualización posterior y la copia no se carga (docs/guia/copias.md). En /srv/inventario:
 #   docker compose exec -T db dropdb -U inventario --force inventario
-#   docker compose exec -T db createdb -U inventario inventario
+#   docker compose exec -T db createdb -U inventario --template=template0 inventario
 #   bash cuenta_bd.sh --para-migrar     (la base, a nombre de la cuenta de la aplicación, que es la que carga la copia)
 #   gpg --homedir /root/.inventario-copias -d FICHERO \
 #     | docker compose exec -T db pg_restore -U inventario --role=aplicacion --no-owner -d inventario

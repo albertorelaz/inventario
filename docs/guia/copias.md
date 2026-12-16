@@ -88,12 +88,14 @@ Después, la base vacía, a nombre de la cuenta con la que entra la aplicación 
 suyo, también el historial, hasta el final), y la copia (`gpg` pide la contraseña). La carga esa cuenta
 (`--role=aplicacion`), sin los dueños que diga la copia (`--no-owner`): así todo queda a su nombre, también lo de una
 copia de antes de esa cuenta, y lo que se ejecuta al cargarla (las comprobaciones de las tablas, los índices) no se
-ejecuta como superusuario.
+ejecuta como superusuario. La base vacía se crea desde `template0`: en una instalación que viene de las imágenes de
+antes de Alpine, desde la plantilla de siempre `createdb` falla («new collation (C) is incompatible with the
+collation of the template database (C.UTF-8)»); desde `template0` sale igual en todas.
 
 ```
 export GNUPGHOME=/root/.inventario-copias
 docker compose exec -T db dropdb -U inventario --force inventario
-docker compose exec -T db createdb -U inventario inventario
+docker compose exec -T db createdb -U inventario --template=template0 inventario
 bash cuenta_bd.sh --para-migrar
 gpg --decrypt FICHERO | docker compose exec -T db pg_restore -U inventario --role=aplicacion --no-owner -d inventario
 ```
@@ -121,6 +123,9 @@ docker compose run --rm --no-deps web python manage.py prepara_grupos
 bash cuenta_bd.sh
 docker compose up -d
 ```
+
+La próxima vez que lances `actualizar.sh`, su paso 5 puede rehacer los índices (con su copia antes): después de
+cargar una copia es normal: la base recién creada no lleva la nota de con qué libc e ICU se hicieron sus índices.
 
 ### En un servidor nuevo
 

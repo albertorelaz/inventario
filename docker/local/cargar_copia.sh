@@ -23,7 +23,9 @@ echo "== 1. Base del PC vacía"
 docker compose stop web proxy >/dev/null 2>&1 || true
 docker compose up -d --wait db
 docker compose exec -T db dropdb -U inventario --if-exists --force inventario
-docker compose exec -T db createdb -U inventario inventario
+# desde template0: desde la plantilla de siempre falla en una base que viene de la imagen de antes de Alpine
+# (docs/guia/copias.md)
+docker compose exec -T db createdb -U inventario --template=template0 inventario
 # a nombre de la cuenta con la que entra la aplicación, que es la que carga la copia (abajo): todo suyo, también el
 # historial, hasta después de migrar
 bash cuenta_bd.sh --para-migrar

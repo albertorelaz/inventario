@@ -2132,7 +2132,8 @@ class CuentaBd(SimpleTestCase):
         cargar = (DOCKER / 'local' / 'cargar_copia.sh').read_text(encoding='utf-8')
         # en un inventario del PC de antes de las cuentas, lo dice antes de borrar nada
         self.assertLess(cargar.index('lanza antes arrancar.sh. No se ha borrado nada.'), cargar.index('dropdb'))
-        self.assertLess(cargar.index('createdb'), cargar.index(f'\n{antes}'))
+        self.assertLess(cargar.index('createdb -U inventario --template=template0 inventario'),
+                        cargar.index(f'\n{antes}'))
         self.assertLess(cargar.index(f'\n{antes}'),
                         cargar.index('pg_restore -U inventario --role=aplicacion -d inventario --no-owner'))
         self.assertLess(cargar.index('pg_restore'), cargar.index(f'\n{migrar}\n'))
@@ -2143,7 +2144,7 @@ class CuentaBd(SimpleTestCase):
                               ('copias.md', (RAIZ / 'docs' / 'guia' / 'copias.md').read_text(encoding='utf-8'))):
             with self.subTest(nombre):
                 para_migrar = texto.index('bash cuenta_bd.sh --para-migrar')
-                self.assertLess(texto.index('createdb -U inventario inventario'), para_migrar)
+                self.assertLess(texto.index('createdb -U inventario --template=template0 inventario'), para_migrar)
                 self.assertLess(para_migrar,
                                 texto.index('pg_restore -U inventario --role=aplicacion --no-owner -d inventario'))
                 self.assertLess(texto.index('pg_restore'), texto.index(migrar))
