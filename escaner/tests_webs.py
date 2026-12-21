@@ -229,6 +229,8 @@ class LecturaDeVerdad(SimpleTestCase):
         lectura = webs.lee_una('127.0.0.1', otra.puerto)
         self.assertEqual((lectura.redirige_a, lectura.error), (f'http://127.0.0.2:{otra.puerto}/', ''))
         self.assertEqual(otra.conexiones, 1)
+        ipv6 = Servidor(self, redirige('https://[2001:db8::10]:8443/entrar?sesion=1'))
+        self.assertEqual(webs.lee_una('127.0.0.1', ipv6.puerto).redirige_a, 'https://[2001:db8::10]:8443/entrar')
 
     def test_demasiadas_redirecciones_en_bucle_o_a_lo_que_no_es_una_web(self):
         srv = Servidor(self, {'/': redirige('/1'), '/1': redirige('/2'), '/2': redirige('/3'), '/3': redirige('/4'),
@@ -240,7 +242,8 @@ class LecturaDeVerdad(SimpleTestCase):
         bucle = Servidor(self, {'/': redirige('/a'), '/a': redirige('/')})
         lectura = webs.lee_una('127.0.0.1', bucle.puerto)
         self.assertEqual((bucle.rutas(), lectura.error), (['/', '/a'], 'Redirige en bucle.'))
-        for destino in ('javascript:alert(1)', 'ftp://192.0.2.10/', 'http://[no-es-ipv6]/', 'http://a b/'):
+        for destino in ('javascript:alert(1)', 'ftp://192.0.2.10/', 'http://[no-es-ipv6]/', 'http://[v1.a:<b>]/',
+                        'http://a b/'):
             with self.subTest(destino):
                 otro = Servidor(self, redirige(destino))
                 lectura = webs.lee_una('127.0.0.1', otro.puerto)
@@ -537,6 +540,23 @@ class LecturaEnElEscaneo(TestCase):
         self.assertEqual((https.titulo, https.error), ('Intranet nueva', ''))
         self.assertEqual(eventos.count(), antes + 1)
 
+    def test_la_que_no_respondia_y_ahora_si(self):
+        """Cambia todo lo leído (en escaner/tests_cuenta.py, con la cuenta del escáner: solo puede esas columnas)."""
+        self.escanea(lecturas={})
+        self.assertEqual(set(WebEncontrada.objects.values_list('esquema', 'codigo')), {('', None)})
+        self.hace(3)
+        lecturas = self.lecturas()
+        lecturas[('10.20.0.31', 8080)] = webs.Lectura(
+            esquema='https', codigo=302, url='https://10.20.0.31:8080/', titulo='Panel', servidor='ServidorDePruebas',
+            tipo='text/html', redirige_a='https://web1.example.org/panel', huella='AB' * 32)
+        e, _, salida = self.escanea(lecturas=lecturas)
+        web = self.web('10.20.0.31', 8080)
+        self.assertEqual((web.esquema, web.codigo, web.url, web.titulo, web.servidor, web.tipo, web.redirige_a,
+                          web.certificado, web.error, web.leida, web.modificado >= e.ahora),
+                         ('https', 302, 'https://10.20.0.31:8080/', 'Panel', 'ServidorDePruebas', 'text/html',
+                          'https://web1.example.org/panel', self.cert, '', e.ahora, True))
+        self.assertIn('Webs: 4 puertos web, 4 leídos, 4 responden, 4 nuevas', salida)    # nuevas en la lista
+
     def test_no_cambia_el_estado_ni_la_revision(self):
         self.escanea()
         WebEncontrada.objects.filter(puerto__puerto=443).update(estado=EstadoWeb.DESCARTADA, comentarios='No es nada')
@@ -547,10 +567,13 @@ class LecturaEnElEscaneo(TestCase):
                          ('Otro título', EstadoWeb.DESCARTADA, 'No es nada'))
 
     def test_si_la_lectura_falla_el_escaneo_sigue(self):
-        with mock.patch.object(webs, 'lee', side_effect=RuntimeError('sin red')):
+        with mock.patch.object(webs, 'lee', side_effect=RuntimeError('sin red')), \
+                self.assertLogs('escaner.puertos', 'ERROR') as log:
             e, _, salida = self.escanea()
         self.assertIsNone(e.webs)
         self.assertIn('  !! No se pudieron leer las webs: RuntimeError: sin red', salida)
+        self.assertIn('no se pudieron leer las webs', log.output[0])           # en el log, con su traza
+        self.assertIn('RuntimeError: sin red', log.output[0])
         self.assertTrue(PuertoAbierto.objects.filter(ip=self.web1, puerto=443).exists())
         self.assertEqual(Ajustes.actuales().ultimo_escaneo_puertos, e.ahora)
         # y si una no se puede apuntar, las demás sí

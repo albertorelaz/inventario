@@ -139,7 +139,7 @@ class Resultado:
     puertos: int = 0            # puertos web abiertos
     leidas: int = 0             # los que tocaba leer (los demás se leyeron hace poco: RELEER y REINTENTAR)
     responden: int = 0          # de esos, los que responden HTTP
-    nuevas: list = field(default_factory=list)      # las WebEncontrada nuevas que responden
+    nuevas: list = field(default_factory=list)      # las WebEncontrada que responden por primera vez
     errores: list = field(default_factory=list)     # (dónde, por qué): lo que no se ha podido apuntar
 
     def texto(self):
@@ -298,11 +298,11 @@ def _destino(ip, esquema, puerto, ruta, location):
     if nuevo not in DEFECTO or not host:
         return None
     try:
-        misma = ipaddress.ip_address(host) == ip
+        otra_ip = ipaddress.ip_address(host)
     except ValueError:
-        misma = False
-    if not misma:
-        if not _NOMBRE.fullmatch(host) and ':' not in host:
+        otra_ip = None
+    if otra_ip != ip:
+        if otra_ip is None and not _NOMBRE.fullmatch(host):         # ni una IP ni un nombre
             return None
         return _url(nuevo, host, otro_puerto, _ruta(partes.path))
     ruta = _ruta(partes.path, partes.query)
@@ -647,6 +647,8 @@ def apunta(objetivo, lectura, web, certificado_id, ahora, resultado):
                     resultado.nuevas.append(web)
                 return
         cambian = [campo for campo, valor in valores.items() if getattr(web, campo) != valor]
+        if valores and not web.esquema:
+            resultado.nuevas.append(web)        # no había respondido nunca: ahora sale en la lista por revisar
         for campo, valor in valores.items():
             setattr(web, campo, valor)
         web.leida, web.error, web.ultima_vez = ahora, lectura.error, ahora

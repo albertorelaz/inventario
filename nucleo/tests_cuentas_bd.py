@@ -15,7 +15,9 @@ from django.db.models.signals import post_migrate
 from django.db.utils import DatabaseError
 from django.test import TestCase
 
+from descubrimiento.models import WebEncontrada
 from escaner.tests_cuenta import prepara_escaner
+from escaner.webs import LEIDO
 from nucleo import cuentas_bd
 from nucleo.historial import modelo_eventos
 from nucleo.tests_servidor import DOCKER
@@ -70,6 +72,15 @@ class LoQuePuedeElEscaner(TestCase):
         self.assertEqual(self.permisos['maquinas_maquina'],
                          (('SELECT',), ('estado', 'ip_principal_id', 'modificado', 'visto_por_ultima_vez')))
         self.assertEqual(self.permisos['nucleo_ajustes'], (('SELECT',), ('ultimo_escaneo_puertos',)))
+
+    def test_de_las_apps_encontradas_solo_lo_que_lee(self):
+        """Ni su estado ni su revisión, que cambia quien las revisa (a la vez que el escáner las vuelve a leer)."""
+        campos = (*LEIDO, 'error', 'leida', 'ultima_vez', 'modificado')
+        lo_leido = {WebEncontrada._meta.get_field(c).column for c in campos}
+        tabla_entera, columnas = self.permisos[WebEncontrada._meta.db_table]
+        self.assertEqual((tabla_entera, set(columnas)), (('INSERT', 'SELECT'), lo_leido))
+        self.assertTrue({'estado', 'revisada_por_id', 'revisada', 'aplicacion_id', 'despliegue_id',
+                         'comentarios'}.isdisjoint(columnas))
 
     def test_anade_al_historial_de_lo_que_escribe(self):
         for etiqueta, _, _ in cuentas_bd.ESCRIBE:

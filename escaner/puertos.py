@@ -19,6 +19,7 @@ frecuencia de Ajustes: cada 3 horas por defecto).
   apunta en «Apps encontradas», para darla de alta como aplicación o descartarla.
 Todo queda en el historial firmado «Escáner».
 """
+import logging
 from datetime import timedelta
 
 import pghistory
@@ -28,6 +29,7 @@ from django.utils import timezone
 from . import parametros, sondas
 
 AUTOR = 'Escáner'
+log = logging.getLogger(__name__)
 
 # lo que suele haber en cada puerto TCP (lo que sale como «servicio»)
 SERVICIOS = {
@@ -176,6 +178,7 @@ class EscaneoPuertos:
         try:
             self.webs = webs.lee(ips, self.ahora, abiertos=abiertos)
         except Exception as e:      # noqa: BLE001 — los puertos ya están guardados: se cuenta y se sigue
+            log.exception('Escaneo de puertos: no se pudieron leer las webs')      # con su traza, en el log
             self.out(f'  !! No se pudieron leer las webs: {type(e).__name__}: {e}')
             return
         if self.webs.puertos:
