@@ -19,14 +19,14 @@ from django.utils.text import capfirst
 from aplicaciones.models import Aplicacion, Despliegue, Software
 from certificados.models import Certificado
 from conexiones.models import MacVista, PuertoRed
-from descubrimiento.models import EquipoDescubierto, PerfilAcceso
+from descubrimiento.models import EquipoDescubierto, PerfilAcceso, WebEncontrada
 from licencias.models import Licencia
 from maquinas.models import MAC, Acceso, CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo, SistemaOperativo
 from perifericos.models import Periferico, TipoPeriferico
 from personas.models import Contacto, GrupoContactos
 from prestamos.models import LineaMovil, Prestamo
 from red.filtros import SegmentoFiltro
-from red.models import DireccionIP, Rango, Segmento
+from red.models import DireccionIP, PuertoAbierto, Rango, Segmento
 from ubicaciones.models import Sede, Ubicacion
 
 from .ficha import url_de
@@ -115,6 +115,15 @@ class ConDatos(PruebaWeb):
                                                            nombre='qzdescubierto', modelo_detectado='Qzdetectado X1')
         cls.puerto = PuertoRed.objects.create(maquina=cls.maquina, puerto='qzeth0/7', descripcion='Qzenlace planta')
         cls.vista = MacVista.objects.create(switch=cls.anfitrion, mac='02:77:66:55:44:33', vlan=3077)
+        # dos apps encontradas en puertos de la IP de la máquina, como las apunta el escáner: una web con su título y
+        # su servidor, y otra que manda a otra máquina
+        cls.web = WebEncontrada.objects.create(
+            puerto=PuertoAbierto.objects.create(ip=cls.ip, puerto=8443), esquema='https', codigo=200,
+            url='https://10.77.3.5:8443/qzinicio/', titulo='Qzportal interno', servidor='Qzservidor/2.4',
+            tipo='text/html')
+        cls.redirige = WebEncontrada.objects.create(
+            puerto=PuertoAbierto.objects.create(ip=cls.ip, puerto=80), esquema='http', codigo=302,
+            url='http://10.77.3.5/', redirige_a='https://qzsso.example.org/entrar')
 
     def busca(self, q, usuario=None):
         if usuario is not None:
@@ -157,6 +166,11 @@ class CadaCampo(ConDatos):
             (Proveedor, self.proveedor, ['qzweb']),
             (Acceso, self.acceso, ['qz-maquina-uno', 'qzpanel']),
             (EquipoDescubierto, self.descubierto, ['qzdescubierto', 'qzdetectado', '02:77:00:00']),
+            # por el título, la URL, la IP (su principio y con el puerto), el nombre de la máquina, el nombre DNS de
+            # la IP y el servidor; la otra, por adónde redirige
+            (WebEncontrada, self.web, ['qzportal', 'Qzportal interno', 'qzinicio', '10.77.3.', '10.77.3.5:8443',
+                                       'qz-maquina-uno', 'qzdns', 'qzservidor']),
+            (WebEncontrada, self.redirige, ['qzsso', 'qzsso.example.org/entrar', '10.77.3.', 'qz-maquina-uno']),
             (MAC, self.mac, ['qz-maquina-uno', 'qztarjeta', '02:77:66:55']),
             (MacVista, self.vista, ['qzanfitrion', '02-77-66-55']),
             (PuertoRed, self.puerto, ['qzeth0/7', 'qzenlace']),
@@ -411,6 +425,73 @@ class Permisos(ConDatos):
         r = self.busca('qz', self.usuario())
         self.assertEqual(r.context['grupos'], [])
 
+    def test_las_apps_encontradas_solo_a_quien_puede_verlas(self):
+        """Lo que encuentra a la máquina también encuentra sus apps encontradas, pero solo con su permiso."""
+        usuario = self.usuario('view_maquina', 'view_direccionip')
+        r = self.busca('qz-maquina-uno', usuario)
+        self.assertNotIn('Apps encontradas', [g['titulo'] for g in r.context['grupos']])
+        self.assertNotIn(self.web.get_absolute_url(), r.content.decode())
+        self.assertEqual(self.busca('qzportal', usuario).context['grupos'], [])
+        usuario.user_permissions.add(Permission.objects.get(codename='view_webencontrada'))
+        r = self.busca('qz-maquina-uno', usuario)
+        self.assertEqual(grupo_de(r, WebEncontrada), {self.web.get_absolute_url(), self.redirige.get_absolute_url()})
+        self.assertEqual(grupo_de(self.busca('qzportal', usuario), WebEncontrada), {self.web.get_absolute_url()})
+
+
+class AppsEncontradas(ConDatos):
+    """En el buscador de arriba, lo que ha escrito una web (su título, su servidor, adónde redirige) sale como texto, y
+    cada una con su situación, la de su lista."""
+
+    def filas(self, q):
+        """{URL de la ficha: fila} del grupo de las apps encontradas."""
+        return {f['url']: f for g in self.busca(q).context['grupos'] if g['titulo'] == 'Apps encontradas'
+                for f in g['filas']}
+
+    def test_un_titulo_hostil_sale_escapado(self):
+        hostil = WebEncontrada.objects.create(
+            puerto=PuertoAbierto.objects.create(ip=self.ip, puerto=8081), esquema='http', codigo=200,
+            url='http://10.77.3.5:8081/', titulo='<script>alert("qzhostil")</script><b onmouseover=x>Qzhostil</b>',
+            servidor='<img src=x onerror=alert(1)>', redirige_a='https://qzotra.example.org/"><svg onload=alert(2)>')
+        r = self.busca('qzhostil')
+        self.assertEqual(grupo_de(r, WebEncontrada), {hostil.get_absolute_url()})
+        fila = next(f for g in r.context['grupos'] if g['titulo'] == 'Apps encontradas' for f in g['filas'])
+        self.assertEqual(fila['texto'], hostil.titulo)          # tal cual: la plantilla lo escapa
+        html = r.content.decode()
+        for crudo in ('<script>alert(', '<b onmouseover', '<img src=x', '<svg onload'):
+            self.assertNotIn(crudo, html)
+        self.assertIn('&lt;script&gt;alert(&quot;qzhostil&quot;)&lt;/script&gt;'
+                      '&lt;b onmouseover=x&gt;Qzhostil&lt;/b&gt;', html)
+        self.assertIn('redirige a https://qzotra.example.org/&quot;&gt;&lt;svg onload=alert(2)&gt; · qz-maquina-uno · '
+                      '&lt;img src=x onerror=alert(1)&gt;', html)
+
+    def test_cada_una_con_su_situacion_como_en_la_lista(self):
+        """Por revisar, ya en el inventario (su puerto es el de un despliegue en su máquina), sin web, dada de alta o
+        descartada, del color de la lista; debajo, la URL si el título va delante, adónde redirige, la máquina y el
+        servidor."""
+        Despliegue.objects.create(aplicacion=self.aplicacion, maquina=self.maquina, puerto=8443)
+        sin_web = WebEncontrada.objects.create(puerto=PuertoAbierto.objects.create(ip=self.ip, puerto=8000),
+                                               error='Lo que responde no es HTTP.')
+        descartada = WebEncontrada.objects.create(
+            puerto=PuertoAbierto.objects.create(ip=self.ip, puerto=8081), esquema='http', codigo=200,
+            url='http://10.77.3.5:8081/', titulo='Qzpagina por defecto', estado='descartada')
+        dada_de_alta = WebEncontrada.objects.create(
+            puerto=PuertoAbierto.objects.create(ip=self.ip, puerto=8082), esquema='http', codigo=200,
+            url='http://10.77.3.5:8082/', estado='dada_de_alta', aplicacion=self.aplicacion)
+        filas = self.filas('10.77.3.')
+        for web, texto, detalle, color, situacion in (
+                (self.web, 'Qzportal interno', 'https://10.77.3.5:8443/qzinicio/ · qz-maquina-uno · Qzservidor/2.4',
+                 'azure', 'Ya en el inventario'),
+                (self.redirige, 'http://10.77.3.5/', 'redirige a https://qzsso.example.org/entrar · qz-maquina-uno',
+                 'yellow', 'Por revisar'),
+                (sin_web, '10.77.3.5:8000', 'qz-maquina-uno', 'secondary', 'Sin web'),
+                (descartada, 'Qzpagina por defecto', 'http://10.77.3.5:8081/ · qz-maquina-uno', 'secondary',
+                 'Descartada'),
+                (dada_de_alta, 'http://10.77.3.5:8082/', 'qz-maquina-uno', 'green', 'Dada de alta')):
+            with self.subTest(situacion):
+                fila = filas[web.get_absolute_url()]
+                self.assertEqual((fila['texto'], fila['detalle']), (texto, detalle))
+                self.assertEqual(fila['estado'], f'<span class="badge bg-{color}-lt">{situacion}</span>')
+
 
 class ConsultasDelBuscadorCompleto(ConsultasFijas):
     def test_no_crecen(self):
@@ -433,6 +514,9 @@ class ConsultasDelBuscadorCompleto(ConsultasFijas):
                                                 mac_vista=f'02:78:00:00:00:{i:02x}')
                 maquina.ip_principal = ip
                 maquina.save()
+                WebEncontrada.objects.create(puerto=PuertoAbierto.objects.create(ip=ip, puerto=8080), esquema='http',
+                                             codigo=200, url=f'http://10.78.{i}.1:8080/', titulo=f'Qzfila {i}',
+                                             servidor='Qzservidor')
                 MAC.objects.create(direccion=f'02:78:00:00:00:{i:02x}', maquina=maquina)
                 Segmento.objects.create(red=red(f'10.{100 + i}.0.0/16'), descripcion=f'Qzfila {i}')
                 Ubicacion.objects.create(sede=sede, nombre=f'Qzfila {i}')

@@ -6,7 +6,8 @@ tildes ni mayúsculas, también el texto entero y el texto junto, sin espacios, 
 nombre)... De más, por parecido en los nombres de máquina ("pc042" encuentra OFICINAPC042) y de persona ("garcia
 lopez" encuentra a «Ana García López»), la red que contiene una IP y las IPs que respondieron con una MAC. Si la
 búsqueda es una IP registrada, va directa a su ficha. Cada grupo solo sale a quien puede ver su tabla y es una sola
-consulta (las LIMITE primeras filas y una más), crezca lo que crezca la tabla.
+consulta (las LIMITE primeras filas y una más), crezca lo que crezca la tabla; el de las apps encontradas, también unas
+pocas para saber si ya están en el inventario (como su lista), siempre las mismas.
 """
 import ipaddress
 import re
@@ -57,7 +58,8 @@ def buscar(request):
     from aplicaciones.models import Aplicacion, Software
     from certificados.models import Certificado
     from conexiones.models import MacVista, PuertoRed
-    from descubrimiento.models import EquipoDescubierto
+    from descubrimiento.encontradas import con_situacion, insignia
+    from descubrimiento.models import EquipoDescubierto, WebEncontrada
     from licencias.models import Licencia
     from maquinas.models import MAC, Acceso, CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo, SistemaOperativo
     from perifericos.models import Periferico, TipoPeriferico
@@ -74,27 +76,29 @@ def buscar(request):
     def puede(modelo):
         return usuario.has_perm(permiso(modelo, 'view'))
 
-    def grupo(modelo, consulta, detalle=lambda o: '', titulo=None):
+    def grupo(modelo, consulta, detalle=lambda o: '', titulo=None, estado=None):
         objetos = list(consulta[:LIMITE + 1])
         if not objetos:
             return
+        estado = estado or (lambda o: badge_estado(o) if hasattr(o, 'get_estado_display') else '')
         grupos.append({
             'titulo': titulo or capfirst(modelo._meta.verbose_name_plural),
             'icono': getattr(modelo, 'ICONO', 'ti-point'),
             'filas': [{'texto': str(o), 'url': o.get_absolute_url(), 'detalle': detalle(o), 'icono': iconos.de(o, 'me-1'),
-                       'estado': badge_estado(o) if hasattr(o, 'get_estado_display') else ''} for o in objetos[:LIMITE]],
+                       'estado': estado(o)} for o in objetos[:LIMITE]],
             'mas': len(objetos) > LIMITE,
             'url_lista': url_de(modelo, 'lista'),
         })
 
-    def anade(modelo, detalle=lambda o: '', relacionados=None, consulta=None, ademas=None, titulo=None):
+    def anade(modelo, detalle=lambda o: '', relacionados=None, consulta=None, ademas=None, titulo=None, estado=None):
         """El grupo de una tabla: lo que encuentra su lista (busca), con lo que pinta cada fila leído en la misma
-        consulta (`relacionados`; por defecto, los RELACIONADOS de la tabla) y, de más, lo de `ademas`."""
+        consulta (`relacionados`; por defecto, los RELACIONADOS de la tabla) y, de más, lo de `ademas`. `estado`: lo
+        que pinta el estado de cada fila (por defecto, el de su campo estado)."""
         if not puede(modelo):
             return
         if consulta is None:
             consulta = modelo.objects.select_related(*(modelo.RELACIONADOS if relacionados is None else relacionados))
-        grupo(modelo, busca(modelo, q, consulta, ademas), detalle, titulo)
+        grupo(modelo, busca(modelo, q, consulta, ademas), detalle, titulo, estado)
 
     def juntos(*textos):
         return ' · '.join(str(x) for x in textos if x)
@@ -146,6 +150,16 @@ def buscar(request):
                   titulo='IPs vistas con esa MAC')
         anade(EquipoDescubierto, lambda o: juntos(o.ip, o.mac.upper() if o.mac else '', o.fabricante_detectado,
                                                   o.modelo_detectado), ('ip',))
+        # apps encontradas: lo de su lista (el título, la URL y adónde redirige, el servidor, su IP por el principio,
+        # el nombre DNS de la IP y el nombre de la máquina), cada una con su situación, como en la lista (por revisar,
+        # ya en el inventario...: con_situacion, con unas pocas consultas más, siempre las mismas). Lo leído de la red
+        # va como texto (la plantilla lo escapa); de detalle, la URL si el título va delante, adónde redirige, la
+        # máquina y el servidor
+        if puede(WebEncontrada):
+            anade(WebEncontrada,
+                  lambda o: juntos(o.url if o.titulo else '', f'redirige a {o.redirige_a}' if o.redirige_a else '',
+                                   o.maquina, o.servidor),
+                  consulta=con_situacion(WebEncontrada.objects.select_related('puerto__ip__maquina')), estado=insignia)
 
         # licencias y certificados (también por sus otros nombres, su nº de serie o su huella)
         anade(Licencia, lambda o: juntos(o.fabricante, o.contrato, o.falta()), ('fabricante',))

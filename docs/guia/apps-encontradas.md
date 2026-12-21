@@ -115,6 +115,11 @@ inventario va a ella) y su ficha dice que se dio de alta como una aplicación qu
 - **La ficha de la máquina**: la tarjeta «Apps encontradas», con las webs de sus IPs que han respondido como web, cada
   una con su estado, y «Ver en la lista».
 - **La ficha del puerto abierto, del certificado y del despliegue**: en «Relacionado».
+- **El buscador de arriba**, solo a quien puede ver las apps encontradas: las encuentra por lo mismo que **Buscar** de
+  la lista (el título, la URL, adónde redirige, el servidor, la IP, su nombre DNS y el nombre de la máquina; ver
+  [Buscar](buscar.md)), de todos los estados. Cada una sale con su estado, el de la lista (Por revisar, Ya en el
+  inventario, Sin web, Dada de alta o Descartada) y, debajo, su URL, adónde redirige, la máquina y el servidor, como
+  texto.
 
 ## Cuándo desaparece
 

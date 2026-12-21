@@ -110,8 +110,8 @@ una tabla nueva cuesta poco más que su modelo.
   página y, si no fue una persona, qué proceso («Escáner», «SNMP», una importación) y por qué. Está en
   [Modelo de datos](04-modelo-de-datos.md#el-historial-de-cambios).
 - **El buscador** busca en cada tabla como el «Buscar» de su propia lista, sin mirar tildes ni mayúsculas: una
-  consulta por tabla, con un tope de resultados, y solo en las tablas que esa cuenta puede ver. Una IP registrada va
-  directa a su ficha.
+  consulta por tabla (en las apps encontradas, unas pocas más para saber si ya están en el inventario), con un tope de
+  resultados, y solo en las tablas que esa cuenta puede ver. Una IP registrada va directa a su ficha.
 - **Inicio y las tarjetas de las fichas.** Cada módulo añade sus líneas a la tarjeta «Pendientes» de Inicio (los
   equipos descubiertos sin revisar, lo que caduca, las personas que se van...) y sus tarjetas a las fichas de los
   demás (la ficha de una máquina enseña «Si se para», que es de las aplicaciones), sin tocar la página del otro: cada

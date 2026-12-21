@@ -27,6 +27,7 @@ from django.db import IntegrityError, models, transaction
 from django.db.models import Case, CharField, Exists, F, Func, IntegerField, OuterRef, Q, Value, When
 from django.db.models.functions import Cast, Coalesce, Lower
 from django.utils import timezone
+from django.utils.html import format_html
 
 from .models import EstadoWeb, WebEncontrada
 
@@ -308,6 +309,13 @@ def en_el_inventario(webs, indice_urls=None):
     return {pk: sorted(((aplicaciones[a], por_que) for a, por_que in suyas.items() if a in aplicaciones),
                        key=lambda x: (x[0].nombre.lower(), x[0].pk))
             for pk, suyas in por_web.items()}
+
+
+def insignia(web):
+    """La situación de una web como en la lista (su nombre, del color de COLORES), con el en_inventario que le pone
+    con_situacion: la del buscador de arriba."""
+    s = situacion(web, web.en_inventario)
+    return format_html('<span class="badge bg-{}-lt">{}</span>', COLORES[s], s.label)
 
 
 # --------------------------------------------------------------------------------------------- el alta
