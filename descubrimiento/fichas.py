@@ -1,8 +1,9 @@
 """
 Lo que el descubrimiento añade a la ficha de una máquina (tarjetas de nucleo/tarjetas.py): «Apps encontradas», las webs
-que el escáner ha encontrado en los puertos abiertos de sus IPs (las que han respondido como web), cada una con su
-situación (por revisar, ya en el inventario...: descubrimiento/encontradas.py). Solo sale si hay alguna y a quien puede
-verlas; «Ver las N» abre la lista con las de la máquina, de todos los estados menos «Sin web».
+que el escáner ha encontrado en los puertos abiertos de sus IPs (todas menos las «Sin web», las que nunca han respondido
+como web), cada una con su situación (por revisar, ya en el inventario...: descubrimiento/encontradas.py). Solo sale si
+hay alguna y a quien puede verlas; «Ver las N» abre la lista con las de la máquina, de todos los estados menos «Sin
+web»: las mismas N.
 """
 from urllib.parse import urlencode
 
@@ -16,7 +17,8 @@ from .models import WebEncontrada
 def webs_de_la_maquina(maquina, peticion):
     if not puede_ver(peticion, WebEncontrada):
         return None
-    webs = WebEncontrada.objects.filter(puerto__ip__maquina=maquina).exclude(esquema='')
+    webs = (WebEncontrada.objects.filter(puerto__ip__maquina=maquina)
+            .exclude(encontradas.CONDICIONES[encontradas.Situacion.SIN_WEB]))
     n = webs.count()
     if not n:
         return None

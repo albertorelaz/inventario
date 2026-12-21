@@ -458,6 +458,7 @@ class WebEncontradaFicha(vistas.Ficha):
             'puede_revisar': revisa,
             'puede_dar_de_alta': (revisa and all(u.has_perm(p) for p in encontradas.PERMISOS_ALTA)
                                   and encontradas.se_da_de_alta(o)),
+            'puede_descartar': revisa and encontradas.se_descarta(o),
             **{f'url_{accion}': url_de(WebEncontrada, accion, o.pk) for accion in ('alta', 'descartar', 'mostrar')},
         })
         return ctx

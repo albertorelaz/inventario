@@ -16,7 +16,7 @@
   {% if puede_dar_de_alta %}
     <a href="{{ url_alta }}" class="btn btn-primary"><i class="ti ti-circle-plus" aria-hidden="true"></i> Dar de alta como aplicación</a>
   {% endif %}
-  {% if puede_revisar and object.estado == 'nueva' %}
+  {% if puede_descartar %}
     <form method="post" action="{{ url_descartar }}" class="d-inline">
       {% csrf_token %}
       <button type="submit" class="btn"><i class="ti ti-eye-off" aria-hidden="true"></i> Descartar</button>
@@ -68,8 +68,8 @@
       {% endif %}
       <div class="text-secondary small mt-2">
         Una aplicación va a ella si tiene un despliegue en la máquina de su IP con su puerto, si el puerto abierto dice
-        que es suyo o si su URL de acceso va a su IP (o a un nombre de su máquina) y a su puerto. Se calcula al abrir la
-        página: no se guarda.
+        que es suyo o si su URL de acceso va a su IP (o a un nombre de su máquina) y a su puerto. Si la web manda a
+        otro puerto de su misma máquina, también vale ese. Se calcula al abrir la página: no se guarda.
       </div>
     </div>
   </div>

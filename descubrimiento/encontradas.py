@@ -10,9 +10,11 @@ Una web está en el inventario si su puerto ya está apuntado como de una aplica
   de una de sus IPs o el de la máquina; una IP sin máquina, su nombre DNS), con su puerto (el de la URL; sin él, 80 en
   http y 443 en https; sin http ni https delante, cualquiera de los dos). Un nombre corto vale por el largo que empieza
   por él («intranet» por «intranet.example.org», y al revés).
-Su puerto es el suyo y, si redirige a otro puerto de la misma IP (de http a https), también ese: la que solo manda a la
-web de una aplicación no queda por revisar. Que esté en el inventario no se guarda: se calcula al pintar la lista, con
-unas pocas consultas, las mismas con cualquier número de filas (indice y en_el_inventario).
+Su puerto es el suyo y también, si manda a otro de su misma máquina, ese: el de la URL de su última respuesta (el
+escáner ha seguido la redirección a otro puerto de su IP: de http a https) y el de adónde redirige, si es su IP o uno de
+los nombres de su máquina (a_su_maquina). La que solo manda a la web de una aplicación no queda por revisar. Que esté en
+el inventario no se guarda: se calcula al pintar la lista, con unas pocas consultas, las mismas con cualquier número de
+filas (indice, a_su_maquina y en_el_inventario).
 
 La situación de cada una (el filtro «Estado» de la lista): por revisar (nueva, ha respondido como web y no está en el
 inventario), ya en el inventario (nueva y lo está), sin web (nueva y nunca ha respondido como web), dada de alta o
@@ -198,6 +200,52 @@ def _puerto_final():
                          default=Value(None), output_field=IntegerField()))
 
 
+def a_su_maquina(webs):
+    """
+    {pk: puerto} de las de esas webs que redirigen a su misma máquina: adónde redirige (redirige_a, lo que el escáner
+    no ha seguido) va a su IP o a uno de los nombres de la máquina de su IP (el nombre DNS de una de sus IPs o el de la
+    máquina; una IP sin máquina, su nombre DNS; mismo_nombre). El puerto, el de esa URL (sin él, 80 en http y 443 en
+    https). Las webs llevan su puerto con su IP (select_related). Como mucho una consulta para todas.
+    """
+    from certificados.models import como_ip, nombre_para_comparar
+    from red.models import DireccionIP
+    destinos = []           # (web, host de adónde redirige, su puerto)
+    for w in webs:
+        host, puertos = de_la_url(w.redirige_a) if w.redirige_a else ('', ())
+        if host and len(puertos) == 1:
+            destinos.append((w, host, puertos[0]))
+    maquinas = {w.puerto.ip.maquina_id for w, host, _ in destinos if como_ip(host) is None} - {None}
+    nombres = defaultdict(set)          # máquina -> sus nombres
+    if maquinas:
+        for maquina, nombre_dns, nombre in DireccionIP.objects.filter(maquina_id__in=maquinas).values_list(
+                'maquina_id', 'nombre_dns', 'maquina__nombre'):
+            nombres[maquina] |= {nombre_para_comparar(nombre_dns), nombre_para_comparar(nombre)}
+    salida = {}
+    for w, host, puerto in destinos:
+        ip = w.puerto.ip
+        if como_ip(host) is not None:
+            suya = como_ip(host) == ip.direccion.ip
+        else:
+            suyos = nombres[ip.maquina_id] if ip.maquina_id is not None else {nombre_de_la_ip(ip)}
+            suya = any(n and mismo_nombre(host, n) for n in suyos)
+        if suya:
+            salida[w.pk] = puerto
+    return salida
+
+
+def _puerto_redirige(consulta):
+    """a_su_maquina, en la consulta: el puerto de adónde redirige si es su misma máquina (None si no). Se calcula
+    antes, con las de la consulta que redirigen: dos consultas como mucho, con cualquier número de filas."""
+    webs = consulta.exclude(redirige_a='').select_related('puerto__ip').prefetch_related(None).order_by()
+    por_puerto = defaultdict(list)
+    for pk, puerto in a_su_maquina(webs).items():
+        por_puerto[puerto].append(pk)
+    if not por_puerto:
+        return Value(None, output_field=IntegerField())
+    return Case(*(When(pk__in=sorted(pks), then=Value(puerto)) for puerto, pks in sorted(por_puerto.items())),
+                default=Value(None), output_field=IntegerField())
+
+
 def _de_las_urls(indice_urls):
     """La condición de las webs a las que va la URL de acceso de alguna aplicación (None si a ninguna), por puertos:
     unas pocas condiciones aunque las aplicaciones sean muchas."""
@@ -212,7 +260,7 @@ def _de_las_urls(indice_urls):
             donde |= Q(puerto__ip_id__in=sorted(sitios['ip']))
         if sitios['maquina']:
             donde |= Q(puerto__ip__maquina_id__in=sorted(sitios['maquina']))
-        c = (Q(puerto__puerto=puerto) | Q(_puerto_final=puerto)) & donde
+        c = (Q(puerto__puerto=puerto) | Q(_puerto_final=puerto) | Q(_puerto_redirige=puerto)) & donde
         condicion = c if condicion is None else condicion | c
     return condicion
 
@@ -222,8 +270,9 @@ def con_situacion(consulta, indice_urls=None):
     from aplicaciones.models import Despliegue
     if indice_urls is None:
         indice_urls = indice()
-    consulta = consulta.annotate(_puerto_final=_puerto_final())
-    despliegue = Despliegue.objects.filter(Q(puerto=OuterRef('puerto__puerto')) | Q(puerto=OuterRef('_puerto_final')),
+    consulta = consulta.annotate(_puerto_final=_puerto_final(), _puerto_redirige=_puerto_redirige(consulta))
+    despliegue = Despliegue.objects.filter(Q(puerto=OuterRef('puerto__puerto')) | Q(puerto=OuterRef('_puerto_final'))
+                                           | Q(puerto=OuterRef('_puerto_redirige')),
                                            maquina_id=OuterRef('puerto__ip__maquina_id'))
     condicion = Q(Exists(despliegue)) | Q(puerto__aplicacion__isnull=False)
     urls = _de_las_urls(indice_urls)
@@ -282,7 +331,8 @@ def en_el_inventario(webs, indice_urls=None):
         return {}
     if indice_urls is None:
         indice_urls = indice()
-    puertos = {w.pk: {w.puerto.puerto, puerto_final(w)} - {None} for w in webs}
+    redirigen = a_su_maquina(webs)
+    puertos = {w.pk: {w.puerto.puerto, puerto_final(w), redirigen.get(w.pk)} - {None} for w in webs}
     maquinas = {w.puerto.ip.maquina_id for w in webs} - {None}
     desplegadas = defaultdict(set)          # (máquina, puerto) -> {aplicaciones}
     if maquinas:
@@ -333,36 +383,22 @@ def _host(host, puerto, esquema):
     return host if puerto == DE_SIEMPRE.get(esquema) else f'{host}:{puerto}'
 
 
-def nombres_de_su_maquina(web):
-    """Los nombres de la máquina de su IP (el nombre DNS de cada una de sus IPs y el suyo) o, sin máquina, el de la
-    IP; en minúsculas."""
-    from certificados.models import nombre_para_comparar
-    ip = web.puerto.ip
-    if ip.maquina_id is None:
-        return {n for n in (nombre_de_la_ip(ip),) if n}
-    nombres = {nombre_para_comparar(n) for n in ip.maquina.ips.values_list('nombre_dns', flat=True)}
-    nombres.add(nombre_para_comparar(ip.maquina.nombre))
-    return nombres - {''}
-
-
 def url_propuesta(web):
-    """La URL de acceso que propone el alta: adónde redirige, si es a otro nombre de su misma máquina; si no, la de la
-    web, con el nombre DNS de su IP en vez de la IP si lo tiene."""
-    from aplicaciones.models import nombre_de_la_url
-    from nucleo.ficha import es_web
-    if web.redirige_a and es_web(web.redirige_a):
-        destino = nombre_de_la_url(web.redirige_a)
-        if destino and any(mismo_nombre(destino, n) for n in nombres_de_su_maquina(web)):
-            return web.redirige_a
+    """La URL de acceso que propone el alta: adónde redirige, si es a su misma máquina (a_su_maquina); si no, la de la
+    web. Si va a su IP, con el nombre DNS de la IP en vez de la IP, si lo tiene."""
+    from certificados.models import como_ip
+    url = web.redirige_a if web.pk in a_su_maquina([web]) else web.url
     nombre = nombre_de_la_ip(web.puerto.ip)
-    if not (nombre and web.url):
-        return web.url
+    if not (nombre and url):
+        return url
     try:
-        partes = urlsplit(web.url)
+        partes = urlsplit(url)
         esquema = partes.scheme.lower()
         puerto = partes.port or DE_SIEMPRE[esquema]
     except (KeyError, ValueError):
-        return web.url
+        return url
+    if como_ip(partes.hostname or '') != web.puerto.ip.direccion.ip:          # ya va a un nombre
+        return url
     return f'{esquema}://{_host(nombre, puerto, esquema)}{partes.path or "/"}'
 
 
@@ -375,8 +411,8 @@ def host_de(web):
 def iniciales_del_alta(web):
     """Con qué sale relleno el formulario de la aplicación nueva: el nombre (el título de la página o, sin él,
     host_de; si ya hay una aplicación que se llama así, con su host detrás), su URL de acceso (url_propuesta) y, si la
-    IP es de una máquina, su despliegue en ella: en Producción, de «Frontal web» y en el puerto de la web (o en el que
-    acaba, si redirige a otro de la misma IP)."""
+    IP es de una máquina, su despliegue en ella: en Producción, de «Frontal web» y en el puerto de la aplicación
+    (puerto_del_despliegue)."""
     from aplicaciones.models import Aplicacion, Entorno
     largo = Aplicacion._meta.get_field('nombre').max_length
     host = host_de(web)
@@ -391,8 +427,10 @@ def iniciales_del_alta(web):
 
 
 def puerto_del_despliegue(web):
-    """El de la web o, si redirige a otro puerto de su misma IP (de http a https), ese: el de la aplicación."""
-    return puerto_final(web) or web.numero
+    """El de la aplicación, el de la URL que propone el alta: el de adónde redirige, si es a su misma máquina
+    (a_su_maquina); si no, el de la URL de su última respuesta (el escáner ha seguido la redirección a otro puerto de
+    su IP: de http a https) o, sin ella, el de la web."""
+    return a_su_maquina([web]).get(web.pk) or puerto_final(web) or web.numero
 
 
 # ------------------------------------------------------------------------------------------------ la revisión
@@ -406,6 +444,12 @@ def no_se_da_de_alta(web):
     if web.estado not in SE_DAN_DE_ALTA:
         return f'«{web}» ya está {web.get_estado_display().lower()}: no hay nada que dar de alta.'
     return f'«{web}» nunca ha respondido como web: no hay nada que dar de alta.'
+
+
+def se_descarta(web):
+    """¿Se puede descartar? Una nueva que ha respondido como web alguna vez: una «Sin web» no tiene nada que revisar
+    (ni que dar de alta: se_da_de_alta)."""
+    return web.estado == EstadoWeb.NUEVA and bool(web.esquema)
 
 
 def _bloquea(web):
@@ -453,11 +497,13 @@ def da_de_alta(web, formulario, usuario):
 
 def descarta(web, usuario):
     """La descarta: no es una aplicación (o no interesa). Sigue en la lista, con «Estado: Descartada». NoSePuede si no
-    es una nueva."""
+    se puede (se_descarta)."""
     with transaction.atomic(), pghistory.context(motivo='Descartada en «Apps encontradas»'):
         web = _bloquea(web)
         if web.estado != EstadoWeb.NUEVA:
             raise NoSePuede(f'«{web}» ya está {web.get_estado_display().lower()}: solo se descarta una nueva.')
+        if not se_descarta(web):
+            raise NoSePuede(f'«{web}» nunca ha respondido como web: no hay nada que descartar.')
         _marca(web, EstadoWeb.DESCARTADA, usuario)
     return web
 

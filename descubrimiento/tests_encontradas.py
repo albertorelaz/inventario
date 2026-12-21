@@ -106,6 +106,39 @@ class YaEnElInventario(PruebaWeb):
         # pide http://10.20.0.145/ y acaba en https://10.20.0.145/: la web de WIKI, en el 443
         self.comprueba(web(self.d.ip_vm, 80, url='https://10.20.0.145/'), [('WIKI', 'su despliegue en «srv-web»')])
 
+    def test_la_que_redirige_a_su_misma_maquina(self):
+        """Adónde redirige (lo que el escáner no sigue) va a su máquina: también vale su puerto."""
+        d = self.d
+        # pide http://10.20.0.145/ y manda a https://srv-web.example.org/, el nombre de su máquina, donde está la
+        # aplicación (y WIKI, desplegada en el 443): no hay nada que revisar
+        Aplicacion.objects.create(nombre='Portal nuevo', url='https://srv-web.example.org/')
+        las_dos = [('Portal nuevo', 'su URL de acceso'), ('WIKI', 'su despliegue en «srv-web»')]
+        a_su_nombre = web(d.ip_vm, 80, redirige_a='https://srv-web.example.org/')
+        self.comprueba(a_su_nombre, las_dos)
+        self.assertNotIn(a_su_nombre, encontradas.por_revisar())
+        # con el nombre corto, y a su IP (a un puerto que el escáner no ha seguido)
+        al_corto = web(d.ip_vm, 81, redirige_a='https://srv-web/entrar')
+        a_su_ip = web(d.ip_vm, 82, redirige_a='https://10.20.0.145/')
+        self.comprueba(al_corto, las_dos)
+        self.comprueba(a_su_ip, las_dos)
+        # a otra máquina, a otra IP o a un nombre que solo empieza igual: no
+        for puerto, redirige_a in ((83, 'https://oficinapc042.example.org/'), (84, 'https://10.20.0.171/'),
+                                   (85, 'https://srv-web2.example.org/')):
+            with self.subTest(redirige_a=redirige_a):
+                self.comprueba(web(d.ip_vm, puerto, redirige_a=redirige_a), [])
+        # una IP sin máquina, a su nombre DNS
+        ip = d.ip_revisar
+        ip.nombre_dns = 'impresora-03.example.org'
+        ip.save()
+        Aplicacion.objects.create(nombre='Cola de impresión', url='https://impresora-03/')
+        a_la_impresora = web(ip, 80, redirige_a='https://impresora-03.example.org/cola')
+        self.comprueba(a_la_impresora, [('Cola de impresión', 'su URL de acceso')])
+        # todas de una vez: una consulta, con cualquier número de webs
+        webs = list(WebEncontrada.objects.exclude(redirige_a='').select_related('puerto__ip'))
+        with self.assertNumQueries(1):
+            self.assertEqual(encontradas.a_su_maquina(webs), {w.pk: 443 for w in (a_su_nombre, al_corto, a_su_ip,
+                                                                                    a_la_impresora)})
+
     def test_lo_que_no_es_una_web_no_casa(self):
         Aplicacion.objects.create(nombre='Ficheros', url='ftp://10.20.0.171:2121/')
         Aplicacion.objects.create(nombre='Cliente', url='Cliente instalado en cada PC')
@@ -225,6 +258,9 @@ class Lista(PruebaWeb):
         self.assertEqual(estados, {('10.20.0.171', '8080'): 'Por revisar', ('10.20.0.145', '443'): 'Ya en el inventario',
                                    ('10.20.0.171', '8443'): 'Sin web', ('10.20.0.145', '8081'): 'Descartada',
                                    ('10.20.0.145', '8082'): 'Dada de alta'})
+        # con el filtro que trae de la lista (la situación se calcula al filtrar y otra vez al exportar)
+        r = self.abre(f'{url_de(WebEncontrada, "exportar")}?estado=por_revisar&estado=en_el_inventario&formato=csv')
+        self.assertEqual(len(r.content.decode('utf-8-sig').splitlines()), 3)
         # «Lo que ves», con la situación y las aplicaciones
         r = self.abre(f'{self.lista}?estado=en_el_inventario&exportar=csv')
         self.assertIn('Ya en el inventario, WIKI', r.content.decode('utf-8-sig'))
@@ -269,9 +305,11 @@ class Ficha(PruebaWeb):
         for texto in ('Volver a mostrar', f'href="{alta}"', f'action="{descartar}"'):
             self.assertNotContains(r, texto)
         self.assertContains(r, 'Dada de alta')
-        # la que nunca ha respondido como web no se da de alta
+        # la que nunca ha respondido como web no se da de alta ni se descarta
         sin_web = web(self.d.ip_pc, 8443, esquema='')
-        self.assertNotContains(self.abre(sin_web.get_absolute_url()), 'Dar de alta como aplicación')
+        r = self.abre(sin_web.get_absolute_url())
+        self.assertNotContains(r, 'Dar de alta como aplicación')
+        self.assertNotContains(r, f'action="{url_de(WebEncontrada, "descartar", sin_web.pk)}"')
 
 
 class Alta(PruebaWeb):
@@ -304,12 +342,18 @@ class Alta(PruebaWeb):
         self.assertEqual(self.formulario(repetida).initial['nombre'], 'wiki (oficinapc042:8081)')
 
     def test_la_url_y_el_puerto_de_adonde_va(self):
-        # redirige a otro nombre de su misma máquina: esa URL
+        def propone(w):
+            form = self.formulario(w)
+            return form.initial['url'], form.initial['puerto']
+        # redirige a otro nombre de su misma máquina: esa URL, y su puerto
         w = web(self.d.ip_pc, 80, redirige_a='https://oficinapc042.example.org/inicio')
-        self.assertEqual(self.formulario(w).initial['url'], 'https://oficinapc042.example.org/inicio')
+        self.assertEqual(propone(w), ('https://oficinapc042.example.org/inicio', 443))
+        # a su IP, a un puerto que el escáner no ha seguido: esa, con el nombre DNS de la IP
+        w = web(self.d.ip_pc, 82, redirige_a='https://10.20.0.171:8444/inicio')
+        self.assertEqual(propone(w), ('https://oficinapc042:8444/inicio', 8444))
         # a otra máquina: la suya
         w = web(self.d.ip_pc, 81, redirige_a='https://sso.example.org/entrar')
-        self.assertEqual(self.formulario(w).initial['url'], 'http://oficinapc042:81/')
+        self.assertEqual(propone(w), ('http://oficinapc042:81/', 81))
         # de http a https en su misma IP: la URL y el puerto, los del final
         w = web(self.d.ip_vm, 80, url='https://10.20.0.145:8443/')
         form = self.formulario(w)
@@ -422,6 +466,17 @@ class Revision(PruebaWeb):
         r = self.client.post(url_de(WebEncontrada, 'mostrar', w.pk), follow=True)
         self.assertContains(r, 'no está descartada')
 
+    def test_una_sin_web_no_se_descarta(self):
+        # nunca ha respondido como web: no hay nada que revisar (ni sale en la lista por revisar ni en la tarjeta de
+        # su máquina; descartada, saldría)
+        sin_web = web(self.d.ip_vm, 8443, esquema='')
+        r = self.client.post(url_de(WebEncontrada, 'descartar', sin_web.pk), follow=True)
+        self.assertRedirects(r, sin_web.get_absolute_url())
+        self.assertContains(r, '«10.20.0.145:8443» nunca ha respondido como web: no hay nada que descartar.')
+        sin_web.refresh_from_db()
+        self.assertEqual((sin_web.estado, sin_web.revisada_por, sin_web.revisada), (EstadoWeb.NUEVA, None, None))
+        self.assertFalse(encontradas.se_descarta(sin_web))
+
     def test_solo_por_post_y_con_el_token(self):
         w = web(self.d.ip_pc, 8080)
         for accion in ('descartar', 'mostrar'):
@@ -526,6 +581,18 @@ class TarjetaDeLaMaquina(PruebaWeb):
         self.client.force_login(usuario)
         self.assertIsNone(self.tarjeta(d.vm))
 
+    def test_cuenta_las_mismas_que_salen_en_la_lista(self):
+        """«Ver las N» abre una lista con esas N filas: cuenta con la misma condición, todas menos las «Sin web» (las
+        nuevas que nunca han respondido como web)."""
+        d = self.d
+        por_revisar = web(d.ip_vm, 8080)
+        descartada = web(d.ip_vm, 8443, esquema='', estado=EstadoWeb.DESCARTADA)
+        web(d.ip_vm, 8444, esquema='')                         # sin web: ni sale ni cuenta
+        t = self.tarjeta(d.vm)
+        self.assertEqual(t['n'], 2)
+        self.assertEqual({f['o'] for f in t['filas']}, {por_revisar, descartada})
+        self.assertEqual(set(self.abre(t['url']).context['table'].data), {por_revisar, descartada})
+
 
 class Rendimiento(ConsultasFijas):
     def test_las_consultas_no_crecen(self):
@@ -534,8 +601,11 @@ class Rendimiento(ConsultasFijas):
         def crea(desde, hasta):
             for i in range(desde, hasta):
                 # una por revisar, una que va a la URL de una aplicación (por la IP y por el nombre), una de un
-                # despliegue y una descartada
+                # despliegue, una descartada y una que manda a un nombre de su máquina, el de la URL de una aplicación
+                # (en los primeros puertos: sale en la tarjeta de su máquina)
                 web(d.ip_pc, 9000 + i, titulo=f'Panel {i}')
+                Aplicacion.objects.create(nombre=f'Adonde {i}', url=f'https://srv-web.example.org:{8800 + i}/')
+                web(d.ip_vm, 8000 + i, redirige_a=f'https://srv-web.example.org:{8800 + i}/')
                 Aplicacion.objects.create(nombre=f'App {i}', url=f'http://10.20.0.145:{9100 + i}/')
                 web(d.ip_vm, 9100 + i)
                 Aplicacion.objects.create(nombre=f'Por nombre {i}', url=f'https://oficinapc042.example.org:{9200 + i}/')
