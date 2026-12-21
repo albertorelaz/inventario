@@ -11,20 +11,23 @@ Justo después de cada escaneo de puertos (cada 3 horas por defecto: [Ajustes](a
 de inicio de los puertos web que acaba de ver abiertos (ver [El escáner](escaner.md#las-webs-de-los-puertos-abiertos)):
 
 - **Solo la red interna**: las mismas IPs que el escaneo de puertos (las registradas de los segmentos con «Escanear»;
-  nunca las de las máquinas excluidas del descubrimiento) y solo los puertos que ha visto abiertos. Nada de internet.
+  nunca las de las máquinas excluidas del descubrimiento) y solo los puertos web que ha visto abiertos, también al
+  seguir una redirección. Nada de internet.
 - **Los puertos web**: los de un servicio web (http, https y los demás que se abren con el navegador) y unos números
   que suelen ser una web (81 a 85, 444, 7443, 8001, 8002, 8082, 8083, 8090, 8181, 10443, los de las consolas de
   gestión de servidores...). No los de bases de datos, impresoras, correo ni APIs. En los puertos TLS (443, 8443...)
   se pide por HTTPS; en los demás, por HTTP.
-- **Una sola petición**: «/» (la página de inicio), como la pediría un navegador con `http://192.0.2.10:8080/`, con un
-  nombre de programa que dice que es el inventario. Nunca manda cookies, usuarios ni contraseñas, ni pasa por un proxy.
+- **Pocas peticiones**: «/» (la página de inicio), como la pediría un navegador con `http://192.0.2.10:8080/`, con un
+  nombre de programa que dice que es el inventario. Con el cambio de esquema y las redirecciones (abajo), 5 como mucho
+  por puerto. Nunca manda cookies, usuarios ni contraseñas, ni pasa por un proxy.
 - **Con límites**: 5 segundos por paso (conectar, el saludo TLS, cada lectura), 20 segundos para todo lo de un puerto
   y, de la página, 256 KB como mucho (el título va al principio). 20 webs a la vez.
 - **Si responde lo contrario** (un HTTPS que contesta que hay que entrar por HTTP, o al revés), se prueba el otro una
   vez.
-- **Redirecciones**: si la web manda a otra página de la misma IP (de http a https, a otro puerto o a otra ruta), se
-  sigue, 3 veces como mucho. Si manda a otra máquina (`https://sso.example.org/...`), se apunta en «Redirige a» y no
-  se sigue.
+- **Redirecciones**: si la web manda a otra página de la misma IP (de http a https, a otra ruta o a otro de los
+  puertos web que acaba de ver abiertos en ella), se sigue, 3 veces como mucho. Si manda a otra máquina
+  (`https://sso.example.org/...`) o a otro puerto de la IP (uno cerrado, o el 9100 de una impresora, que imprime lo
+  que le llega), se apunta en «Redirige a» y no se sigue: no se le manda nada.
 - **En HTTPS** no se comprueba el certificado (los de la red interna suelen ser propios o autofirmados) y se pide a la
   IP. Si su certificado está en Certificados (lo apunta el escaneo de puertos justo antes), sale con su caducidad.
 - **Una vez al día**: una web que se leyó bien no se vuelve a leer hasta pasadas 20 horas; una que falló, 2 horas.
@@ -32,13 +35,13 @@ de inicio de los puertos web que acaba de ver abiertos (ver [El escáner](escane
 
 De cada una apunta: el **código HTTP** (200, 302, 401...), la **URL** de la última respuesta (sin lo que va detrás de
 «?», que puede llevar una sesión), el **título** de la página, lo que dice de su **servidor**, el **tipo de
-contenido**, adónde **redirige** si es otra máquina, el **certificado**, el **último error** y la primera y la última
+contenido**, adónde **redirige** si no se sigue, el **certificado**, el **último error** y la primera y la última
 vez que se vio. Si una lectura falla, se queda lo de la última que salió bien, con el error.
 
 ## Lo que no hace
 
 - No sale a internet ni lee otras IPs que las del escaneo de puertos. De cada IP lee solo los puertos web que ha
-  visto abiertos y, si la web manda a otro puerto de su misma IP, ese.
+  visto abiertos, también al seguir una redirección.
 - No entra en ninguna web: no rellena formularios, no sigue enlaces, no ejecuta su código ni guarda la página; del
   HTML solo busca el título.
 - No cambia nada del inventario por su cuenta: solo apunta lo leído en esta lista.
@@ -78,9 +81,11 @@ Una web está ya en el inventario si alguna aplicación va a ella:
   el 443 en `https://` (sin ninguno de los dos delante, cualquiera de ellos). Un nombre corto vale por el largo que
   empieza por él: `https://intranet` y `https://intranet.example.org` van a la misma máquina.
 
-Si la web manda a otro puerto de su misma IP (de `http://192.0.2.10/` a `https://192.0.2.10/`), cuenta también ese
-puerto: la que solo lleva a la web de una aplicación no queda por revisar. Esto no se guarda: se calcula al abrir la
-lista, así que en cuanto se añade el despliegue o la URL de la aplicación, la web deja de estar por revisar.
+Si la web manda a otro puerto de su misma máquina, cuenta también ese puerto: el del final, si el escáner ha seguido
+la redirección (de `http://192.0.2.10/` a `https://192.0.2.10/`), y el de «Redirige a», si va a su IP o a un nombre
+de su máquina (`https://intranet.example.org/`). La que solo lleva a la web de una aplicación no queda por revisar.
+Esto no se guarda: se calcula al abrir la lista, así que en cuanto se añade el despliegue o la URL de la aplicación,
+la web deja de estar por revisar.
 
 ## Cómo se revisa
 
@@ -91,10 +96,10 @@ Solo ellos cambian el estado y quién la revisó y cuándo; **Editar** solo camb
   - el **nombre**, el título de la página; sin título, el nombre DNS de la IP (o la IP) con el puerto si no es el de
     siempre (`intranet:8080`). Si ya hay una aplicación que se llama así, el título lleva eso detrás, entre paréntesis
     («Intranet (intranet:8080)»);
-  - la **URL de acceso**, la de la web con el nombre DNS de la IP en vez de la IP, si lo tiene; si la web manda a otro
-    nombre de su misma máquina, esa;
-  - si la IP es de una máquina, **su despliegue en ella**: Producción, con la función «Frontal web» y el puerto de la
-    web (o el del final, si manda a otro puerto de su misma IP). Se puede cambiar todo antes de guardar.
+  - la **URL de acceso**, la de la web o, si manda a su misma máquina (a su IP o a un nombre suyo), la de «Redirige
+    a»; con el nombre DNS de la IP en vez de la IP, si lo tiene;
+  - si la IP es de una máquina, **su despliegue en ella**: Producción, con la función «Frontal web» y el puerto de esa
+    URL. Se puede cambiar todo antes de guardar.
 
   Si ya está en el inventario, lo dice arriba: dala de alta solo si es otra aplicación. Al guardar se crean la
   aplicación y su despliegue, y la web queda **Dada de alta**, con el enlace a ella; en la ficha de la aplicación,
@@ -102,7 +107,8 @@ Solo ellos cambian el estado y quién la revisó y cuándo; **Editar** solo camb
   aplicación con ese nombre, por ejemplo), no se crea nada. Si la IP no es de ninguna máquina, solo se crea la
   aplicación: añade su despliegue cuando la IP tenga máquina.
 - **Descartar**: no es una aplicación (la página por defecto de un equipo, por ejemplo) o no interesa. Sigue en la
-  lista con el estado Descartada, por si hay que deshacerlo.
+  lista con el estado Descartada, por si hay que deshacerlo. Una «Sin web» no se descarta ni se da de alta: no tiene
+  nada que revisar.
 - **Volver a mostrar**: una descartada vuelve a estar nueva, sin su revisión (el historial la guarda). Una descartada
   también se puede dar de alta directamente.
 
@@ -112,8 +118,8 @@ inventario va a ella) y su ficha dice que se dio de alta como una aplicación qu
 ## Dónde más sale
 
 - **Inicio**: la línea «Apps encontradas por revisar» de Pendientes, con el enlace a la lista.
-- **La ficha de la máquina**: la tarjeta «Apps encontradas», con las webs de sus IPs que han respondido como web, cada
-  una con su estado, y «Ver en la lista».
+- **La ficha de la máquina**: la tarjeta «Apps encontradas», con las webs de sus IPs (todas menos las «Sin web»), cada
+  una con su estado, y el enlace a la lista con esas mismas.
 - **La ficha del puerto abierto, del certificado y del despliegue**: en «Relacionado».
 - **El buscador de arriba**, solo a quien puede ver las apps encontradas: las encuentra por lo mismo que **Buscar** de
   la lista (el título, la URL, adónde redirige, el servidor, la IP, su nombre DNS y el nombre de la máquina; ver

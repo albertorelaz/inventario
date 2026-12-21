@@ -433,18 +433,23 @@ flowchart LR
 - **Lo que lee el escáner** (`escaner/webs.py`, detrás de los certificados en cada escaneo de puertos): un GET de «/» a
   cada puerto web que acaba de ver abierto (por su servicio o su número), por HTTPS en los puertos TLS y por HTTP en
   los demás, con el otro esquema una vez si la respuesta dice que era ese. La petición la escribe a mano (sin
-  `urllib` ni `requests`, que podrían leer un proxy o credenciales del entorno): solo Host y un User-Agent, sin cookies
-  ni credenciales; 5 segundos por operación, 20 por puerto y 256 KB como mucho; TLS sin comprobar la cadena ni mandar
-  nombre (SNI). Solo sigue las redirecciones a la misma IP (3 como mucho). 20 lecturas a la vez, fuera de cualquier
-  transacción; cada web se apunta en la suya. Una leída bien no se relee en 20 horas (una que falló, en 2).
+  `urllib` ni `requests`, que podrían leer un proxy o credenciales del entorno): Host, un User-Agent y las cabeceras
+  de cualquier GET (Accept, `Accept-Encoding: identity` y `Connection: close`), sin cookies ni credenciales; 5 segundos
+  por operación, 20 por puerto y 256 KB como mucho; TLS sin comprobar la cadena ni mandar nombre (SNI). Solo sigue las
+  redirecciones a la misma IP y a uno de los puertos web que acaba de ver abiertos en ella (3 como mucho): a otro
+  puerto (uno cerrado, el 9100 de una impresora) no se conecta. Adónde redirige se apunta con el nombre en ASCII y
+  limpio (una IPv6 con zona, «%», no se entiende) y 500 caracteres como mucho. 20 lecturas a la vez, fuera de
+  cualquier transacción; cada web se apunta en la suya. Una leída bien no se relee en 20 horas (una que falló, en 2).
 - **Lo que guarda** (WebEncontrada, una fila por puerto abierto): el código, la URL final, el título (con las
   entidades traducidas, sin caracteres de control y recortado), el servidor, el tipo, adónde redirige y el
   certificado (el de Certificados con la huella del que enseña). Es texto de la red: se enseña siempre escapado y
   solo la URL es un enlace, si es http o https.
 - **Ya en el inventario** se calcula, no se guarda (`encontradas.py`): un despliegue en la máquina de la IP con su
   puerto, su puerto abierto con aplicación, o la URL de acceso de una aplicación que va a su IP o a un nombre de su
-  máquina con su puerto. Con unas pocas consultas, las mismas para cualquier número de filas, en la lista (una
-  anotación con `Exists` y las condiciones de las URLs, para filtrar) y en la tabla (las aplicaciones de cada fila).
+  máquina con su puerto; su puerto, también el del final de las redirecciones que se siguen y el de adónde redirige si
+  es su IP o un nombre de su máquina (`a_su_maquina`). Con unas pocas consultas, las mismas para cualquier número de
+  filas, en la lista (una anotación con `Exists` y las condiciones de las URLs, para filtrar) y en la tabla (las
+  aplicaciones de cada fila).
 - **Revisar**: «Dar de alta como aplicación» abre el formulario de la aplicación relleno con lo leído y, si la IP es de
   una máquina, crea también su despliegue, todo en una transacción con la web bloqueada; «Descartar» y «Volver a
   mostrar» van por POST. Si se borra la aplicación, sus webs vuelven a nuevas (una señal). La limpieza diaria borra
