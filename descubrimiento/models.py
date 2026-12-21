@@ -499,3 +499,158 @@ class EquipoDescubierto(Base):
         nombre = (de_maquina.objects.filter(pgh_obj_id=cual).order_by('-pgh_id').values_list('nombre', flat=True)
                   .first()) if de_maquina else None
         return (nombre or f'la máquina {cual}'), None
+
+
+# ---------------------------------------------------------------------------------------------- apps encontradas
+class EstadoWeb(models.TextChoices):
+    NUEVA = 'nueva', 'Nueva'
+    DADA_DE_ALTA = 'dada_de_alta', 'Dada de alta'
+    DESCARTADA = 'descartada', 'Descartada'
+
+
+class Esquema(models.TextChoices):
+    HTTP = 'http', 'HTTP'
+    HTTPS = 'https', 'HTTPS'
+
+
+# cuándo se vio y se leyó por última vez cambian en cada pasada, y el error de la última lectura va y viene (un equipo
+# apagado un rato): no cuentan como cambio en el historial
+@seguir('ultima_vez', 'leida', 'error')
+class WebEncontrada(Base):
+    """
+    Una web (una página HTTP o HTTPS) que el escáner ha encontrado en un puerto abierto de la red: la cola de «Apps
+    encontradas», que una persona revisa. Una fila por puerto. La llena la lectura de las webs del escaneo de puertos
+    (escaner/webs.py), que pide «/» y apunta lo que responde; no se añade a mano. Todo lo que trae (el título, el
+    servidor, adónde redirige) lo ha escrito quien sea en la red: se guarda limpio y recortado, y se enseña como texto.
+    Nada entra solo en el inventario: se da de alta como aplicación (con su despliegue en la máquina de la IP) o se
+    descarta. Las nuevas que no se ven en 30 días y las descartadas que no se ven en 180 se borran; las dadas de alta,
+    nunca (limpiezas.py).
+    """
+    puerto = models.ForeignKey('red.PuertoAbierto', models.CASCADE, related_name='webs', verbose_name='puerto')
+    esquema = models.CharField('esquema', max_length=5, choices=Esquema.choices, blank=True,
+                               help_text='Con el que ha respondido. Vacío: nunca ha respondido una web.')
+    codigo = models.PositiveSmallIntegerField('código HTTP', null=True, blank=True,
+                                              help_text='El de la última respuesta (tras las redirecciones seguidas).')
+    url = models.CharField('URL', max_length=500, blank=True,
+                           help_text='La de la última respuesta, en la misma IP (sin lo que va detrás de «?» o «;»).')
+    titulo = models.CharField('título', max_length=200, blank=True, help_text='El <title> de la página.')
+    servidor = models.CharField('servidor', max_length=200, blank=True, help_text='Lo que dice su cabecera Server.')
+    tipo = models.CharField('tipo de contenido', max_length=100, blank=True)
+    redirige_a = models.CharField('redirige a', max_length=500, blank=True,
+                                  help_text='Otra máquina a la que manda: se apunta, pero no se sigue.')
+    certificado = models.ForeignKey('certificados.Certificado', models.SET_NULL, null=True, blank=True,
+                                    related_name='webs_encontradas', verbose_name='certificado',
+                                    help_text='El que enseña su HTTPS, si está en Certificados.')
+    error = models.CharField('último error', max_length=200, blank=True,
+                             help_text='Si la última lectura falló (lo demás es de la última que salió bien).')
+    primera_vez = models.DateTimeField('primera vez vista', default=timezone.now)
+    ultima_vez = models.DateTimeField('última vez vista', default=timezone.now,
+                                      help_text='La última pasada del escaneo de puertos que vio su puerto abierto.')
+    leida = models.DateTimeField('leída el', null=True, blank=True)
+    estado = models.CharField('estado', max_length=15, choices=EstadoWeb.choices, default=EstadoWeb.NUEVA)
+    aplicacion = models.ForeignKey('aplicaciones.Aplicacion', models.SET_NULL, null=True, blank=True,
+                                   related_name='webs_encontradas', verbose_name='aplicación',
+                                   help_text='La que se dio de alta con ella.')
+    despliegue = models.ForeignKey('aplicaciones.Despliegue', models.SET_NULL, null=True, blank=True,
+                                   related_name='webs_encontradas', verbose_name='despliegue')
+    revisada_por = models.ForeignKey(settings.AUTH_USER_MODEL, models.SET_NULL, null=True, blank=True,
+                                     related_name='+', verbose_name='revisada por')
+    revisada = models.DateTimeField('revisada el', null=True, blank=True)
+
+    URL = 'apps'
+    ICONO = 'ti-world-search'
+    COLORES_ESTADO = {'nueva': 'yellow', 'dada_de_alta': 'green', 'descartada': 'secondary'}
+    RELACIONADOS = ('puerto__ip__maquina', 'certificado', 'aplicacion', 'despliegue__aplicacion',
+                    'despliegue__maquina', 'revisada_por')
+    RELACIONADO_COMO = {'aplicacion': 'dadas de alta como ella'}
+    NO_SE_IMPORTA = True            # la llena el escáner: solo se exporta
+    # al exportar (la importación no las lee): lo que ha leído el escáner y la revisión
+    SOLO_EXPORTACION = [
+        ('IP', 'ip_texto'), ('Puerto', 'numero'), ('Máquina', 'maquina'), ('Título', 'titulo'), ('URL', 'url'),
+        ('Código HTTP', 'codigo'), ('Servidor', 'servidor'), ('Tipo de contenido', 'tipo'),
+        ('Redirige a', 'redirige_a'), ('Certificado', 'certificado'), ('Último error', 'error'),
+        ('Primera vez vista', 'primera_vez'), ('Última vez vista', 'ultima_vez'), ('Leída el', 'leida'),
+        ('Estado', 'get_estado_display'), ('Aplicación', 'aplicacion'), ('Revisada por', 'revisada_por_texto'),
+        ('Revisada el', 'revisada'),
+    ]
+
+    class Meta:
+        ordering = ['-ultima_vez', '-pk']
+        verbose_name = 'app encontrada'
+        verbose_name_plural = 'apps encontradas'
+        constraints = [
+            models.UniqueConstraint(fields=['puerto'], name='webencontrada_puerto_unico',
+                                    violation_error_message='Ese puerto ya tiene su app encontrada.'),
+        ]
+
+    def __str__(self):
+        if self.titulo:
+            return self.titulo
+        if self.url:
+            return self.url
+        return f'{self.ip_texto}:{self.numero}' if self.puerto_id else f'App encontrada {self.pk}'
+
+    @classmethod
+    def para_exportar(cls, objetos):
+        """Lo que leen las columnas de SOLO_EXPORTACION, para todas las filas a la vez."""
+        return objetos.select_related('puerto__ip__maquina', 'certificado', 'aplicacion', 'revisada_por')
+
+    @property
+    def ip_texto(self):
+        """La IP de su puerto, sin la máscara."""
+        return str(self.puerto.ip.direccion.ip)
+
+    @property
+    def numero(self):
+        return self.puerto.puerto
+
+    @property
+    def maquina(self):
+        """La de la IP de su puerto (None si la IP no es de ninguna)."""
+        return self.puerto.ip.maquina
+
+    def revisada_por_texto(self):
+        u = self.revisada_por
+        return (u.get_full_name() or u.username) if u is not None else ''
+
+    def html_url(self):
+        # solo una web se enlaza (es_web: http o https), y en otra pestaña que no sabe de dónde viene
+        from nucleo.ficha import es_web
+        if not es_web(self.url):
+            return self.url
+        return format_html('<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>', self.url, self.url)
+
+    def html_redirige_a(self):
+        # otra máquina: no se enlaza (es lo que ha dicho la web, no algo del inventario)
+        return format_html('<span class="text-break">{}</span>', self.redirige_a)
+
+    def html_codigo(self):
+        return html_codigo(self.codigo)
+
+    def html_certificado(self):
+        return html_certificado(self.certificado)
+
+    def html_revisada_por(self):
+        return self.revisada_por_texto()
+
+
+def html_certificado(c):
+    """El certificado de una web encontrada: su nombre (a su ficha) y cuándo caduca, del color de su estado."""
+    if c is None:
+        return '—'
+    return format_html('<a href="{}">{}</a> <span class="badge bg-{}-lt" title="{}">{}</span>', c.get_absolute_url(), c,
+                       c.color_estado(), c.get_estado_display(), f'{c.caducidad:%d/%m/%Y}')
+
+
+def color_codigo(codigo):
+    """El color de un código HTTP: verde lo que responde bien, azul una redirección, amarillo lo que pide entrar o no
+    está y rojo un error del servidor."""
+    if codigo is None:
+        return 'secondary'
+    return {2: 'green', 3: 'azure', 4: 'yellow', 5: 'red'}.get(codigo // 100, 'secondary')
+
+
+def html_codigo(codigo):
+    if codigo is None:
+        return '—'
+    return format_html('<span class="badge bg-{}-lt">{}</span>', color_codigo(codigo), codigo)
