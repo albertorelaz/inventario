@@ -33,7 +33,7 @@ from red.models import DireccionIP
 from . import catalogo, limpiezas
 from .apuntar import apunta, cuenta
 from .comprobaciones import COMPROBACIONES, pendientes_con_mac_de_una_maquina
-from .limpiezas import LIMPIEZAS, equipos_descubiertos_que_no_se_ven
+from .limpiezas import LIMPIEZAS, apps_encontradas_que_no_se_ven, equipos_descubiertos_que_no_se_ven
 from .models import EquipoDescubierto
 
 MAC_1, MAC_2, MAC_3 = '00:00:5e:00:53:01', '00:00:5e:00:53:02', '00:00:5e:00:53:03'
@@ -392,7 +392,7 @@ class Limpieza(PruebaWeb):
         se_van = [equipo('00:00:5e:00:53:21', 'pendiente', 31), equipo('00:00:5e:00:53:22', 'ignorado', 181)]
         se_quedan = [equipo('00:00:5e:00:53:23', 'pendiente', 29), equipo('00:00:5e:00:53:24', 'ignorado', 179),
                      equipo('00:00:5e:00:53:25', 'dado_de_alta', 1000), equipo('00:00:5e:00:53:26', 'asociado', 1000)]
-        self.assertEqual(LIMPIEZAS, [equipos_descubiertos_que_no_se_ven])
+        self.assertEqual(LIMPIEZAS, [equipos_descubiertos_que_no_se_ven, apps_encontradas_que_no_se_ven])
         self.assertEqual(equipos_descubiertos_que_no_se_ven(ahora), 2)
         self.assertEqual(set(EquipoDescubierto.objects.all()), set(se_quedan))
         self.assertFalse(EquipoDescubierto.objects.filter(pk__in=[e.pk for e in se_van]).exists())
@@ -451,7 +451,7 @@ class Paginas(PruebaWeb):
 
     def test_en_el_menu_y_abre_los_pendientes(self):
         opciones = dict((s, o) for s, _, o in secciones())['Descubrimiento']
-        self.assertEqual([o[0] for o in opciones], ['Equipos descubiertos', 'Perfiles de acceso'])
+        self.assertEqual([o[0] for o in opciones], ['Equipos descubiertos', 'Apps encontradas', 'Perfiles de acceso'])
         lista = url_de(EquipoDescubierto, 'lista')
         r = self.abre(lista)
         self.assertEqual({str(e) for e in r.context['table'].data}, {'pendiente-1'})

@@ -17,7 +17,7 @@ from django.urls import URLPattern, URLResolver, get_resolver, reverse
 
 from conexiones.models import Enlace, MacVista
 from licencias.models import AsignacionLicencia
-from descubrimiento.models import EquipoDescubierto
+from descubrimiento.models import EquipoDescubierto, WebEncontrada
 from maquinas.models import Acceso, Fabricante, Maquina
 from prestamos.models import LineaMovil, Prestamo
 from red.models import PuertoAbierto
@@ -29,9 +29,9 @@ from .pruebas import PruebaWeb
 from .rutas import PAGINAS
 
 SOLO_ADMINISTRACION = {'nucleo.campopersonalizado'}
-# lo que «Uso diario» hace con lo que no es de INVENTARIO: los equipos descubiertos los revisa, sin añadirlos ni
-# borrarlos
-REVISA = {'descubrimiento.equipodescubierto': {'change'},
+# lo que «Uso diario» hace con lo que no es de INVENTARIO: los equipos descubiertos y las apps encontradas los revisa,
+# sin añadirlos ni borrarlos
+REVISA = {'descubrimiento.equipodescubierto': {'change'}, 'descubrimiento.webencontrada': {'change'},
           # y añade fabricantes y modelos (los que crean de pasada la hoja de máquinas y «Dar de alta»)
           'maquinas.fabricante': {'add'}, 'maquinas.modelo': {'add'}}
 # lo que se puede abrir sin entrar
@@ -44,7 +44,8 @@ PUBLICAS = {'login', 'primer_acceso', 'logout', 'nucleo:logo',
 #   para su mapa); aquí solo se comprueba que una cuenta sin grupo no entra y los dos grupos sí (el permiso
 #   concreto de cada una lo prueban sus propios tests)   'importar': quien puede dar de alta alguna tabla que se
 #   importa («Uso diario» sí; «Solo lectura» no)   'post': solo POST, con su permiso
-#   'revisa': «Uso diario» sí, «Solo lectura» no (revisar los equipos descubiertos; lo demás, en sus tests)
+#   'revisa': «Uso diario» sí, «Solo lectura» no (revisar los equipos descubiertos y las apps encontradas; lo demás,
+#   en sus tests)
 OTRAS = {
     'inicio': 'todos', 'buscar': 'todos', 'nucleo:registro': 'todos', 'nucleo:registro_exportar': 'todos',
     'nucleo:registro_notas': 'todos', 'password_change': 'todos',
@@ -99,6 +100,10 @@ OTRAS = {
     'prestamos:prestamo_devolver': 'post',
     'descubrimiento:equipodescubierto_alta': 'revisa', 'descubrimiento:equipodescubierto_asociar': 'revisa',
     'descubrimiento:equipodescubierto_ignorar': 'revisa', 'descubrimiento:equipodescubierto_pendiente': 'post',
+    # dar de alta una app encontrada (con su aplicación y su despliegue), descartarla y volver a mostrarla
+    # (descubrimiento/tests_encontradas.py)
+    'descubrimiento:webencontrada_alta': 'revisa', 'descubrimiento:webencontrada_descartar': 'post',
+    'descubrimiento:webencontrada_mostrar': 'post',
     'descubrimiento:perfilacceso_probar': 'admin', 'descubrimiento:perfilacceso_clave_api': 'admin',
     'perifericos:ubicaciones_de_la_sede': 'inventario',
     'perifericos:marcar_verificados': 'post',
@@ -134,6 +139,9 @@ class ConGrupos(PruebaWeb):
         Enlace.objects.create(equipo_a=d.esxi, puerto_a=d.puerto_esxi, equipo_b=d.pc, medio='cobre')
         cls.descubierto = EquipoDescubierto.objects.create(mac='00:00:5e:00:53:01', ip=d.ip_revisar,
                                                            fuente='escaner')
+        cls.web = WebEncontrada.objects.create(
+            puerto=PuertoAbierto.objects.create(ip=d.ip_pc, puerto=8080, servicio='http'), esquema='http', codigo=200,
+            url='http://10.20.0.171:8080/', titulo='Panel')
         Prestamo.objects.create(maquina=d.pc, persona=d.lucia)
         LineaMovil.objects.create(numero='+447700900123', persona=d.lucia, dispositivo=d.pc)
         call_command('prepara_grupos', stdout=io.StringIO())
@@ -226,7 +234,8 @@ class PermisosDeCadaPagina(ConGrupos):
                 'descubrimiento:perfilacceso_probar': [d.perfil.pk],
                 'descubrimiento:perfilacceso_clave_api': [d.perfil.pk],
                 **{f'descubrimiento:equipodescubierto_{a}': [self.descubierto.pk]
-                   for a in ('alta', 'asociar', 'ignorar')}}
+                   for a in ('alta', 'asociar', 'ignorar')},
+                'descubrimiento:webencontrada_alta': [self.web.pk]}
         for nombre, quien in OTRAS.items():
             if quien == 'post':
                 continue
@@ -272,6 +281,8 @@ class PermisosDeCadaPagina(ConGrupos):
                                 (reverse('licencias:liberar_sus_licencias', args=[d.lucia.pk]), {}, 403),
                                 (reverse('descubrimiento:equipodescubierto_pendiente', args=[self.descubierto.pk]), {},
                                  403),
+                                (reverse('descubrimiento:webencontrada_descartar', args=[self.web.pk]), {}, 403),
+                                (reverse('descubrimiento:webencontrada_mostrar', args=[self.web.pk]), {}, 403),
                                 (reverse('perifericos:marcar_verificados'), {'filtros': '', 'confirmado': 'si'}, 405),
                                 (reverse('conexiones:sugerencias_crear'), {'una': f'{d.pc.pk}-{d.pc.pk}-0'}, 405),
                                 (reverse('conexiones:sugerencias_descartar'), {'una': f'{d.pc.pk}-{d.pc.pk}-0'}, 405),
@@ -281,6 +292,8 @@ class PermisosDeCadaPagina(ConGrupos):
                 self.assertEqual(self.client.get(url).status_code, get)
         d.aviso.refresh_from_db()
         self.assertIsNone(d.aviso.revisado)
+        self.web.refresh_from_db()
+        self.assertEqual((self.web.estado, self.web.revisada_por), ('nueva', None))
         self.assertFalse(MaquinaFueraDeNagios.objects.exists())
         self.assertFalse(PuertoFueraDeNagios.objects.exists())
 

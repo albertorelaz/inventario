@@ -1,0 +1,17 @@
+{% load inventario %}{# «Apps encontradas» de la ficha de una máquina (descubrimiento/fichas.py). El título y el servidor los ha escrito la web: como texto #}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title"><i class="ti ti-world-search me-1 text-secondary" aria-hidden="true"></i>Apps encontradas <span class="badge bg-azure-lt ms-1">{{ t.n }}</span></h3>
+    <div class="card-actions"><a href="{{ t.url }}" class="small">Ver en la lista</a></div>
+  </div>
+  <div class="list-group list-group-flush">
+    {% for f in t.filas %}
+      <div class="list-group-item d-flex align-items-center gap-2 py-2">
+        <a href="{{ f.o.get_absolute_url }}" class="text-truncate">{% if f.o.titulo %}{{ f.o.titulo }}{% else %}{{ f.o.url|default:f.o }}{% endif %}</a>
+        <span class="small text-secondary text-nowrap">puerto {{ f.o.numero }}{% if f.o.codigo %} · {{ f.o.codigo }}{% endif %}</span>
+        <span class="ms-auto text-nowrap"><span class="badge bg-{{ f.color }}-lt">{{ f.situacion }}</span></span>
+      </div>
+    {% endfor %}
+    {% if t.mas %}<a href="{{ t.url }}" class="list-group-item list-group-item-action py-2 small">{{ t.ver }}</a>{% endif %}
+  </div>
+</div>

@@ -5,7 +5,8 @@ pueden leer; la ficha enseña también los equipos que se leen con el perfil, co
 administración prueba un perfil leyendo un equipo con él y, en uno de la API de un cortafuegos, obtiene su clave de API
 con el usuario y la contraseña de su cuenta (que no se guardan). La lista de equipos descubiertos abre los pendientes
 y su ficha enseña lo que se calcula, sus avisos del escáner y, si volvió a pendiente, con qué máquina se
-revisó.
+revisó. La de las apps encontradas abre las que hay que revisar, y su ficha dice si ya están en el inventario y lleva
+los botones para darlas de alta como aplicación, descartarlas o volver a mostrarlas.
 """
 import logging
 from functools import cached_property
@@ -21,10 +22,10 @@ from nucleo import vistas
 from nucleo.ficha import url_de
 from nucleo.htmx import PREFIJO_VENTANA
 
-from . import cifrado, probar, revision
-from .formularios import (CAMPO_SECRETO, AsociarFormulario, ClaveAPIFormulario, DarDeAltaFormulario, IgnorarFormulario,
-                          ProbarFormulario)
-from .models import SE_LEEN, EquipoDescubierto, EstadoDescubierto, PerfilAcceso
+from . import cifrado, encontradas, probar, revision
+from .formularios import (CAMPO_SECRETO, AltaWebFormulario, AsociarFormulario, ClaveAPIFormulario,
+                          DarDeAltaFormulario, IgnorarFormulario, ProbarFormulario)
+from .models import SE_LEEN, EquipoDescubierto, EstadoDescubierto, PerfilAcceso, WebEncontrada
 
 # si algo fallara al guardar, el informe del error no lleva lo escrito en la comunidad ni en las claves (tampoco en la
 # ventana de crear al vuelo, con los campos con el prefijo «ventana-»)
@@ -216,10 +217,12 @@ class PerfilAccesoClaveAPI(ConAvisoDeClave, vistas.Comun, generic.FormView):
 NO_FILTRAN = ('page', 'sort', 'per_page')
 
 
-class EquipoDescubiertoLista(vistas.Lista):
-    """La cola: sin ningún filtro, abre los pendientes. Sin ningún estado marcado (el formulario manda los demás
-    filtros, aunque vayan vacíos), o con cualquier otro filtro (los de la tarjeta «Relacionado» de una máquina o una
-    IP), los de todos los estados."""
+class Cola(vistas.Lista):
+    """Una cola que alguien revisa: sin ningún filtro, abre la de su Estado `por_defecto`. Sin ningún estado marcado (el
+    formulario manda los demás filtros, aunque vayan vacíos), o con cualquier otro filtro (los de la tarjeta
+    «Relacionado» de otra ficha), las filas de todos los estados. `vacia`: lo que dice sin ninguna por revisar."""
+    por_defecto = None
+    vacia = ''
 
     def sin_filtros(self):
         return not any(k not in NO_FILTRAN for k in self.request.GET)
@@ -228,16 +231,22 @@ class EquipoDescubiertoLista(vistas.Lista):
         kwargs = super().get_filterset_kwargs(filterset_class)
         if self.sin_filtros():
             datos = self.request.GET.copy()
-            datos['estado'] = EstadoDescubierto.PENDIENTE
+            datos['estado'] = self.por_defecto
             kwargs['data'] = datos
         return kwargs
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         if self.sin_filtros():
-            ctx['url_exportar'] = f'{url_de(self.model, "exportar")}?estado={EstadoDescubierto.PENDIENTE}&'
-            ctx['table'].empty_text = 'No hay ningún equipo pendiente de revisar.'
+            ctx['url_exportar'] = f'{url_de(self.model, "exportar")}?estado={self.por_defecto}&'
+            ctx['table'].empty_text = self.vacia
         return ctx
+
+
+class EquipoDescubiertoLista(Cola):
+    """La cola de los equipos descubiertos: sin filtros, los pendientes."""
+    por_defecto = EstadoDescubierto.PENDIENTE
+    vacia = 'No hay ningún equipo pendiente de revisar.'
 
 
 class EquipoDescubiertoFicha(vistas.Ficha):
@@ -426,3 +435,117 @@ class EquipoDescubiertoPendiente(Revision):
             messages.error(request, str(e))
             return redirect(self.equipo.get_absolute_url())
         return self.vuelve(f'«{self.equipo}» vuelve a pendientes.')
+
+
+# ---------------------------------------------------------------------------------------------- apps encontradas
+class WebEncontradaLista(Cola):
+    """«Apps encontradas»: sin filtros, las que hay que revisar (nuevas, que responden como web y no están en el
+    inventario: encontradas.py)."""
+    por_defecto = encontradas.Situacion.POR_REVISAR
+    vacia = 'No hay ninguna app encontrada por revisar.'
+
+
+class WebEncontradaFicha(vistas.Ficha):
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        o, u = self.object, self.request.user
+        ctx['en_el_inventario'] = encontradas.en_el_inventario([o]).get(o.pk, [])
+        situacion = encontradas.situacion(o, bool(ctx['en_el_inventario']))
+        ctx['situacion'] = {'valor': situacion, 'texto': situacion.label, 'color': encontradas.COLORES[situacion]}
+        # los botones de la revisión: cambiar apps encontradas y, para dar de alta, crear aplicaciones y despliegues
+        revisa = u.has_perm(encontradas.PERMISO_REVISAR)
+        ctx.update({
+            'puede_revisar': revisa,
+            'puede_dar_de_alta': (revisa and all(u.has_perm(p) for p in encontradas.PERMISOS_ALTA)
+                                  and encontradas.se_da_de_alta(o)),
+            'puede_descartar': revisa and encontradas.se_descarta(o),
+            **{f'url_{accion}': url_de(WebEncontrada, accion, o.pk) for accion in ('alta', 'descartar', 'mostrar')},
+        })
+        return ctx
+
+
+class RevisionWeb(vistas.Comun):
+    """Lo que revisa una app encontrada: pide cambiar apps encontradas y, según el botón, más permisos."""
+    accion = 'change'
+    model = WebEncontrada
+    permisos = ()                   # además del de cambiar apps encontradas
+
+    def get_permission_required(self):
+        return [*super().get_permission_required(), *self.permisos]
+
+    @cached_property
+    def web(self):
+        return get_object_or_404(WebEncontrada.objects.select_related('puerto__ip__maquina', 'aplicacion'),
+                                 pk=self.kwargs['pk'])
+
+
+class WebEncontradaAlta(RevisionWeb, generic.FormView):
+    """«Dar de alta como aplicación»: el formulario de la aplicación nueva, relleno con lo leído, y su despliegue en la
+    máquina de la IP. Solo una nueva o una descartada que ha respondido como web; de las demás se vuelve a su ficha
+    diciendo por qué."""
+    template_name = 'descubrimiento/webencontrada_alta.html'
+    form_class = AltaWebFormulario
+    permisos = encontradas.PERMISOS_ALTA
+
+    def dispatch(self, request, *args, **kwargs):
+        # primero, que haya entrado y pueda (LoginRequiredMixin y PermissionRequiredMixin, en vistas.Comun)
+        if request.user.is_authenticated and self.has_permission() and not encontradas.se_da_de_alta(self.web):
+            messages.error(request, encontradas.no_se_da_de_alta(self.web))
+            return redirect(self.web.get_absolute_url())
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_initial(self):
+        return encontradas.iniciales_del_alta(self.web)
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'maquina': self.web.maquina}
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        web = self.web
+        ctx.update({'object': web, 'titulo': f'Dar de alta «{web}» como aplicación', 'volver': web.get_absolute_url(),
+                    'en_el_inventario': encontradas.en_el_inventario([web]).get(web.pk, [])})
+        return ctx
+
+    def form_valid(self, form):
+        try:
+            aplicacion, despliegue = encontradas.da_de_alta(self.web, form, self.request.user)
+        except encontradas.NoSePuede as e:
+            form.add_error(None, str(e))
+            return self.form_invalid(form)
+        if despliegue is not None:
+            messages.success(self.request, f'Se ha dado de alta «{aplicacion}», con su despliegue en '
+                                           f'«{despliegue.maquina}» (puerto {despliegue.puerto}).')
+        else:
+            messages.success(self.request, f'Se ha dado de alta «{aplicacion}», sin despliegue: la IP de la web no es '
+                                           'de ninguna máquina del inventario.')
+        return redirect(aplicacion.get_absolute_url())
+
+
+class WebEncontradaDescartar(RevisionWeb, generic.View):
+    """La descarta (solo por POST, desde el botón de su ficha)."""
+    http_method_names = ['post']
+
+    def post(self, request, *args, **kwargs):
+        try:
+            encontradas.descarta(self.web, request.user)
+        except encontradas.NoSePuede as e:
+            messages.error(request, str(e))
+        else:
+            messages.success(request, f'«{self.web}» descartada. Sigue en la lista (Estado: Descartada) por si hay que '
+                                      'deshacerlo.')
+        return redirect(self.web.get_absolute_url())
+
+
+class WebEncontradaMostrar(RevisionWeb, generic.View):
+    """Una descartada vuelve a la lista de las nuevas (solo por POST, desde el botón de su ficha)."""
+    http_method_names = ['post']
+
+    def post(self, request, *args, **kwargs):
+        try:
+            encontradas.vuelve_a_mostrar(self.web, request.user)
+        except encontradas.NoSePuede as e:
+            messages.error(request, str(e))
+        else:
+            messages.success(request, f'«{self.web}» vuelve a la lista.')
+        return redirect(self.web.get_absolute_url())

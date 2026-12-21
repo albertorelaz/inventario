@@ -1,6 +1,6 @@
 """
 Pruebas de lo que cada app pone en Inicio (nucleo/pendientes.py y los <app>/inicio.py): las líneas de Pendientes de
-los equipos descubiertos, del software sin soporte instalado, de las garantías de máquinas y periféricos, de los
+los equipos descubiertos, de las apps encontradas por revisar, del software sin soporte instalado, de las garantías de máquinas y periféricos, de los
 préstamos vencidos y de las líneas por renovar, con su número, su enlace y su permiso; las tarjetas de las apps; que una función que falla no para Inicio; el filtro
 Instalado de la lista de Software; y que las consultas de Inicio no crecen con las filas.
 """
@@ -16,11 +16,12 @@ import aplicaciones.inicio
 import descubrimiento.inicio
 import maquinas.inicio
 from aplicaciones.models import Software, SoftwareInstalado
-from descubrimiento.models import EquipoDescubierto, EstadoDescubierto
+from descubrimiento.models import EquipoDescubierto, EstadoDescubierto, EstadoWeb, WebEncontrada
 from maquinas.models import Maquina
 from perifericos.models import Periferico
 from prestamos.lineas import con_digito_de_control
 from prestamos.models import LineaMovil, Prestamo
+from red.models import PuertoAbierto
 from ubicaciones.tests_fichas import retirada
 
 from .ficha import url_de
@@ -28,6 +29,7 @@ from .models import Ajustes
 from .pruebas import ConsultasFijas, PruebaWeb
 
 DESCUBIERTOS = 'Equipos descubiertos pendientes'
+APPS_ENCONTRADAS = 'Apps encontradas por revisar'
 SIN_SOPORTE = 'Software sin soporte instalado'
 GARANTIAS_MAQUINAS = 'Garantías de máquinas que caducan pronto'
 GARANTIAS_PERIFERICOS = 'Garantías de periféricos que caducan pronto'
@@ -71,14 +73,15 @@ class LoDeCadaApp(EnInicio):
         textos = [p['texto'] for p in self.abre('/').context['pendientes']]
         self.assertEqual(textos[:5], ['IPs a revisar', 'Candidatas a liberar', 'Conflictos de IP', 'Licencias por renovar',
                                       'Certificados por renovar'])
-        self.assertEqual(set(textos[5:]), {DESCUBIERTOS, SIN_SOPORTE, GARANTIAS_MAQUINAS, GARANTIAS_PERIFERICOS,
-                                           PRESTAMOS_VENCIDOS, LINEAS_POR_RENOVAR, SUGERIDOS})
+        self.assertEqual(set(textos[5:]), {DESCUBIERTOS, APPS_ENCONTRADAS, SIN_SOPORTE, GARANTIAS_MAQUINAS,
+                                           GARANTIAS_PERIFERICOS, PRESTAMOS_VENCIDOS, LINEAS_POR_RENOVAR, SUGERIDOS})
         # salen aunque sean 0 (en gris), como las de las licencias
         html = self.abre('/').content.decode()
         self.assertIn(GARANTIAS_PERIFERICOS, html)
 
     def test_cada_linea_con_su_permiso(self):
-        for codename, texto in (('view_equipodescubierto', DESCUBIERTOS), ('view_software', SIN_SOPORTE),
+        for codename, texto in (('view_equipodescubierto', DESCUBIERTOS), ('view_webencontrada', APPS_ENCONTRADAS),
+                                ('view_software', SIN_SOPORTE),
                                 ('view_maquina', GARANTIAS_MAQUINAS), ('view_periferico', GARANTIAS_PERIFERICOS),
                                 ('view_prestamo', PRESTAMOS_VENCIDOS), ('view_lineamovil', LINEAS_POR_RENOVAR),
                                 ('view_enlace', SUGERIDOS)):
@@ -112,6 +115,29 @@ class Descubiertos(EnInicio):
         # la cola sin filtros: los pendientes
         self.assertEqual(linea['url'], url_de(EquipoDescubierto, 'lista'))
         self.assertEqual(len(self.filas(linea['url'])), 2)
+
+
+def web(ip, puerto, estado=EstadoWeb.NUEVA, esquema='http'):
+    """Una app encontrada en ese puerto de la IP, como la apunta el escáner."""
+    abierto = PuertoAbierto.objects.create(ip=ip, puerto=puerto, servicio='http')
+    url = f'{esquema}://{ip.direccion.ip}:{puerto}/' if esquema else ''
+    return WebEncontrada.objects.create(puerto=abierto, esquema=esquema, codigo=200 if esquema else None, url=url,
+                                        estado=estado)
+
+
+class AppsEncontradas(EnInicio):
+    def test_cuenta_las_por_revisar_y_abre_la_lista(self):
+        d = self.d
+        web(d.ip_vm, 8081)                                   # por revisar
+        web(d.ip_vm, 8082)                                   # por revisar
+        web(d.ip_vm, 443, esquema='https')                   # ya en el inventario: el despliegue de WIKI
+        web(d.ip_vm, 8083, esquema='')                       # nunca respondió como web
+        web(d.ip_vm, 8084, estado=EstadoWeb.DESCARTADA)
+        linea = self.lineas()[APPS_ENCONTRADAS]
+        self.assertEqual((linea['n'], linea['color']), (2, 'yellow'))
+        # la lista sin filtros: las por revisar
+        self.assertEqual(linea['url'], url_de(WebEncontrada, 'lista'))
+        self.assertEqual(sorted(w.numero for w in self.filas(linea['url'])), [8081, 8082])
 
 
 class SinSoporte(EnInicio):
@@ -318,9 +344,11 @@ class Rendimiento(ConsultasFijas):
                 p = Periferico.objects.create(tipo=d.monitor.tipo, num_serie=f'REND-{i}', fin_garantia=dias(i))
                 Prestamo.objects.create(periferico=p, persona=d.lucia, desde=dias(-30), devolucion_prevista=dias(-1))
                 LineaMovil.objects.create(numero=numero(200 + i), iccid=iccid(200 + i), fin_permanencia=dias(i))
+                web(d.ip_vm, 20000 + i)
         self.no_crecen(['/'], crea)
         lineas = {p['texto']: p['n'] for p in self.abre('/').context['pendientes']}
         n = 2 * self.N
         self.assertEqual((lineas[DESCUBIERTOS], lineas[SIN_SOPORTE], lineas[GARANTIAS_MAQUINAS],
-                          lineas[GARANTIAS_PERIFERICOS], lineas[PRESTAMOS_VENCIDOS], lineas[LINEAS_POR_RENOVAR]),
-                         (n, n, n, n, n, n))
+                          lineas[GARANTIAS_PERIFERICOS], lineas[PRESTAMOS_VENCIDOS], lineas[LINEAS_POR_RENOVAR],
+                          lineas[APPS_ENCONTRADAS]),
+                         (n, n, n, n, n, n, n))

@@ -1,8 +1,10 @@
-"""Lo de los equipos descubiertos en Inicio (nucleo/pendientes.py): cuántos esperan a que alguien los revise."""
+"""Lo del descubrimiento en Inicio (nucleo/pendientes.py): cuántos equipos descubiertos y cuántas apps encontradas esperan
+a que alguien los revise."""
 from nucleo.ficha import url_de
 from nucleo.tarjetas import puede_ver
 
-from .models import EquipoDescubierto, EstadoDescubierto
+from . import encontradas
+from .models import EquipoDescubierto, EstadoDescubierto, WebEncontrada
 
 
 def descubiertos_pendientes(peticion):
@@ -14,4 +16,13 @@ def descubiertos_pendientes(peticion):
             'n': EquipoDescubierto.objects.filter(estado=EstadoDescubierto.PENDIENTE).count()}
 
 
-PENDIENTES = [descubiertos_pendientes]
+def webs_por_revisar(peticion):
+    """Las apps encontradas por revisar (las nuevas que han respondido como web y no están ya en el inventario), con el
+    enlace a la lista, que sin filtros abre esas. Solo a quien puede verlas."""
+    if not puede_ver(peticion, WebEncontrada):
+        return None
+    return {'texto': 'Apps encontradas por revisar', 'color': 'yellow', 'url': url_de(WebEncontrada, 'lista'),
+            'n': encontradas.por_revisar(peticion).count()}
+
+
+PENDIENTES = [descubiertos_pendientes, webs_por_revisar]

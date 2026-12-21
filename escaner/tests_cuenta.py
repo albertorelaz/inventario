@@ -36,6 +36,7 @@ PRUEBAS = (
     'escaner.tests_mac.RevisarQueSeEnlaza', 'escaner.tests_mac.SinPisarLoQueSeCambiaAMano',
     'escaner.tests_parametros.LaEscucha', 'escaner.tests_parametros.LaPasada',
     'escaner.tests_vivas.LoLlaman',
+    'escaner.tests_webs.LecturaEnElEscaneo',
     'red.tests_importar_ips.CandidataImportadaYElEscaner', 'red.tests_principal.EnElEscaner',
     'red.tests_puertos.EscaneoPropio', 'red.tests_puertos.Importar', 'red.tests_puertos_cambios.AltasYCambios',
     'red.tests_segmentos.MetodoDeEscaneo', 'red.tests_vrf.PuertosConVRF',

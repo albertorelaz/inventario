@@ -1,0 +1,33 @@
+{% extends 'nucleo/formulario.html' %}
+{# «Dar de alta como aplicación» una app encontrada: el formulario de la aplicación nueva, relleno con lo leído #}
+
+{% block contenido %}
+  {% if en_el_inventario %}
+    <div class="alert alert-warning" role="alert">
+      <div class="fw-bold mb-1">Ya está en el inventario:</div>
+      <ul class="mb-0">
+        {% for aplicacion, por_que in en_el_inventario %}
+          <li><a href="{{ aplicacion.get_absolute_url }}">{{ aplicacion }}</a> ({{ por_que }})</li>
+        {% endfor %}
+      </ul>
+      <div class="mt-1">Dala de alta solo si es otra aplicación.</div>
+    </div>
+  {% endif %}
+  <div class="alert alert-info" role="alert">
+    <div class="fw-bold mb-1">Al guardar se crea la aplicación con lo que pongas aquí y además:</div>
+    <ul class="mb-0">
+      {% if object.maquina %}
+        <li>Su despliegue en «{{ object.maquina }}», con el entorno, la función y el puerto que pongas.</li>
+      {% else %}
+        <li>La IP {{ object.ip_texto }} no es de ninguna máquina del inventario: no se crea su despliegue. Añádelo
+          cuando la IP tenga máquina.</li>
+      {% endif %}
+      <li>La app encontrada queda «Dada de alta» con ella.</li>
+    </ul>
+    <div class="text-secondary small mt-1">
+      El nombre y la URL salen de lo que respondió la web: revísalos. Todo o nada: si algo no se puede guardar, no se
+      crea nada.
+    </div>
+  </div>
+  {{ block.super }}
+{% endblock %}

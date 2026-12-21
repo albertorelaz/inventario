@@ -2,13 +2,14 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.text import capfirst
 
+from aplicaciones.formularios import AplicacionFormulario, TextoConSugerencias
 from escaner.snmp.cliente import CLAVE_MINIMA, Credenciales, ErrorSNMP
 from maquinas.formularios import MaquinaFormulario
 from nucleo.formularios import FormularioBase
 
 from . import cifrado
 from .models import (DE_API, DE_SERIE, DETECTADOS, MAS_ADELANTE, SECRETOS, VERSION_SNMP, EquipoDescubierto,
-                     PerfilAcceso, TipoPerfil)
+                     PerfilAcceso, TipoPerfil, WebEncontrada)
 
 # el campo del formulario de cada secreto: no se llaman como los del modelo, para que no salgan en su plantilla ni en
 # lo exportado (que se sacan de los campos del formulario que son del modelo)
@@ -265,6 +266,43 @@ class IgnorarFormulario(forms.Form):
                              help_text='Por ejemplo, «Móvil de un invitado» o «Equipo de pruebas del proveedor».',
                              error_messages={'required': 'Di por qué se ignora: es lo que verá quien lo revise '
                                                         'después.'})
+
+
+# ---------------------------------------------------------------------------------------------- apps encontradas
+class WebEncontradaFormulario(FormularioBase):
+    """Solo los comentarios: lo leído lo pone el escáner, y el estado y la revisión, los botones de su ficha."""
+
+    class Meta:
+        model = WebEncontrada
+        fields = ['comentarios']
+
+
+class AltaWebFormulario(AplicacionFormulario):
+    """
+    «Dar de alta como aplicación» una app encontrada: el formulario de la aplicación nueva, relleno con lo que se ha
+    leído de la web (encontradas.iniciales_del_alta) y, si su IP es de una máquina (`maquina`), su despliegue en ella:
+    el entorno, la función y el puerto. Sin máquina, solo la aplicación.
+    """
+
+    def __init__(self, *args, maquina=None, **kwargs):
+        from aplicaciones.models import Despliegue
+        super().__init__(*args, **kwargs)
+        self.maquina = maquina
+        if maquina is None:
+            return
+        largo = Despliegue._meta.get_field('funcion').max_length
+        campos = {
+            'entorno': Despliegue._meta.get_field('entorno').formfield(),
+            'funcion': forms.CharField(label='función', max_length=largo, required=False,
+                                       help_text=Despliegue._meta.get_field('funcion').help_text,
+                                       widget=TextoConSugerencias(Despliegue.funciones_usadas(),
+                                                                  attrs={'maxlength': largo})),
+            'puerto': forms.IntegerField(label='puerto', min_value=1, max_value=65535,
+                                         help_text='El de la web o, si redirige a otro de su misma IP, ese.'),
+        }
+        self.fields.update(campos)
+        self.GRUPOS = [AplicacionFormulario.GRUPOS[0], (f'Su despliegue en {maquina}', list(campos)),
+                       *AplicacionFormulario.GRUPOS[1:]]
 
 
 # ---------------------------------------------------------------------------------------------- probar un perfil

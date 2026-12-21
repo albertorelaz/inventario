@@ -35,7 +35,7 @@ from nucleo.models import Ajustes
 from nucleo.pruebas import red
 from red.models import Segmento
 
-from . import certificados, sondas
+from . import certificados, sondas, webs
 from .puertos import EscaneoPuertos
 from .tests import equipo
 
@@ -112,7 +112,8 @@ class ConEscaneo(TestCase):
             return certs.get((ip, puerto))
         with mock.patch.object(sondas, 'abiertos', side_effect=lambda o: {ip: set(abiertos.get(ip, ())) for ip in o}), \
                 mock.patch.object(sondas, 'nombres_dns', return_value={}), \
-                mock.patch.object(sondas, 'certificado', side_effect=sonda):
+                mock.patch.object(sondas, 'certificado', side_effect=sonda), \
+                mock.patch.object(webs, 'lee', return_value=webs.Resultado()):       # sin leer las webs
             e = EscaneoPuertos(salida=salida.append).ejecuta(Ajustes.actuales())
         return e, sorted(llamadas), salida
 

@@ -19,7 +19,7 @@ flowchart TB
     conexiones["<b>Conexiones</b><br/>puertos, MACs vistas<br/>y enlaces"]
     servicios["<b>Servicios</b><br/>aplicaciones, software,<br/>licencias y certificados"]
     uso["<b>Uso</b><br/>periféricos, préstamos<br/>y líneas móviles"]
-    lared["<b>Lo que trae la red</b><br/>perfiles de acceso, equipos descubiertos,<br/>avisos y lecturas SNMP"]
+    lared["<b>Lo que trae la red</b><br/>perfiles de acceso, equipos descubiertos,<br/>apps encontradas, avisos y lecturas SNMP"]
     comun["<b>Común a todo</b><br/>etiquetas, notas, historial,<br/>campos personalizados y ajustes"]
 
     org -->|"dónde está y de quién es"| maquina
@@ -55,7 +55,7 @@ flowchart TB
 | `certificados` | Certificado | Los certificados, dónde están puestos y cuál sustituye a cuál |
 | `perifericos` | TipoPeriferico, Periferico | Monitores, impresoras, teléfonos... y a qué máquina están conectados |
 | `prestamos` | Prestamo, LineaMovil | Lo que se presta y a quién, y las líneas móviles |
-| `descubrimiento` | PerfilAcceso, EquipoDescubierto | Las credenciales para leer los equipos y la cola de lo encontrado que no está en el inventario |
+| `descubrimiento` | PerfilAcceso, EquipoDescubierto, WebEncontrada | Las credenciales para leer los equipos y las colas de lo encontrado que no está en el inventario: los equipos y las webs de los puertos abiertos (las apps encontradas) |
 | `escaner` | Avistamiento, Aviso, IPEnConflicto, ConflictoRevisado, EstadoSegmento, LecturaSNMP | Lo que ve el escáner y lo que lee el SNMP: quién responde, los avisos, los conflictos y cómo va cada segmento y cada equipo |
 | `importacion` | Importacion, Tarea | Los Excel subidos y la cola de tareas en segundo plano |
 
@@ -369,6 +369,10 @@ erDiagram
     Maquina |o--o{ EquipoDescubierto : "lo vio"
     Maquina |o--o{ EquipoDescubierto : "es esta máquina"
     EquipoDescubierto |o--o{ Aviso : "sus avisos"
+    PuertoAbierto ||--o| WebEncontrada : "su web"
+    Certificado |o--o{ WebEncontrada : "el que enseña"
+    Aplicacion |o--o{ WebEncontrada : "dada de alta como"
+    Despliegue |o--o{ WebEncontrada : "con su despliegue"
     PerfilAcceso {
         text tipo "SNMP v2c, SNMP v3 o API"
         text comunidad "cifrada"
@@ -382,6 +386,13 @@ erDiagram
         text nombre "el que da la red"
         text fuente "escáner, tabla de MACs, ARP, vecino..."
         text estado
+    }
+    WebEncontrada {
+        int codigo "el código HTTP"
+        text url "la de la última respuesta"
+        text titulo "recortado y limpio"
+        text redirige_a "otra máquina u otro puerto: no se sigue"
+        text estado "nueva, dada de alta o descartada"
     }
     Avistamiento {
         inet ip
@@ -414,6 +425,15 @@ stateDiagram-v2
 ```
 
 Los dados de alta y los asociados no se borran nunca: quedan como la prueba de dónde salió cada máquina.
+
+Las **apps encontradas** (WebEncontrada) son la otra cola: las webs de los puertos web abiertos, una fila por puerto
+(PuertoAbierto), con lo que respondió su página de inicio. Lo leído lo escribe el escáner, con la cuenta `escaner` de
+la base, que solo puede cambiar esas columnas; el estado y la revisión, solo los botones de su ficha. Se da de alta
+como aplicación (con su despliegue en la máquina de la IP, si la tiene: quedan enlazados en `aplicacion` y
+`despliegue`) o se descarta; las descartadas vuelven a nuevas con «Volver a mostrar», y las dadas de alta, si se borra
+su aplicación. Que ya esté en el inventario (un despliegue en su máquina y su puerto, su puerto abierto con
+aplicación, o la URL de acceso de una aplicación que va a ella) no se guarda: se calcula al pintar la lista, con unas
+pocas consultas (`descubrimiento/encontradas.py`).
 
 ## Las reglas que pone la propia base de datos
 
@@ -585,6 +605,8 @@ lectura SNMP. Lo que escribe una persona no lo toca.
 | Avistamientos del escáner | 365 días (se cambia en Ajustes) |
 | Equipos descubiertos pendientes | 30 días sin verse |
 | Equipos descubiertos ignorados | 180 días sin verse |
+| Apps encontradas nuevas | 30 días sin verse su puerto abierto |
+| Apps encontradas descartadas | 180 días sin verse su puerto abierto |
 | Importaciones subidas y sin importar | 30 días (se borra el fichero, que lleva datos) |
 | Tareas terminadas de la cola | 30 días |
 | Registro de accesos | 365 días |

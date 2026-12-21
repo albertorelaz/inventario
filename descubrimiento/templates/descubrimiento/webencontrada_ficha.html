@@ -1,0 +1,76 @@
+{% extends 'nucleo/ficha.html' %}
+{% load inventario %}
+{# lo leído de la red (el título, la URL, el servidor, adónde redirige) va como texto: autoescape, nunca |safe #}
+
+{% block titulo %}{% icono_de object 'me-2' %}{{ object }} <span class="badge bg-{{ situacion.color }}-lt">{{ situacion.texto }}</span>{% endblock %}
+
+{% block subtitulo %}
+  <div class="text-secondary mt-1 text-break">
+    {% if object.url %}{{ object.html_url }} · {% endif %}{{ object.ip_texto }}, puerto {{ object.numero }}
+    {% if object.maquina %} · <a href="{{ object.maquina.get_absolute_url }}">{{ object.maquina }}</a>{% endif %}
+  </div>
+{% endblock %}
+
+{% block acciones %}
+  {# la revisión: solo estos botones ponen el estado y quién la revisó #}
+  {% if puede_dar_de_alta %}
+    <a href="{{ url_alta }}" class="btn btn-primary"><i class="ti ti-circle-plus" aria-hidden="true"></i> Dar de alta como aplicación</a>
+  {% endif %}
+  {% if puede_descartar %}
+    <form method="post" action="{{ url_descartar }}" class="d-inline">
+      {% csrf_token %}
+      <button type="submit" class="btn"><i class="ti ti-eye-off" aria-hidden="true"></i> Descartar</button>
+    </form>
+  {% endif %}
+  {% if puede_revisar and object.estado == 'descartada' %}
+    <form method="post" action="{{ url_mostrar }}" class="d-inline">
+      {% csrf_token %}
+      <button type="submit" class="btn"><i class="ti ti-arrow-back-up" aria-hidden="true"></i> Volver a mostrar</button>
+    </form>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}
+
+{% block izquierda %}
+  {% if object.estado == 'dada_de_alta' %}
+    <div class="alert alert-success" role="alert">
+      Dada de alta
+      {% if object.aplicacion %}como <a href="{{ object.aplicacion.get_absolute_url }}">«{{ object.aplicacion }}»</a>{% endif %}
+      {% if object.revisada %}el {{ object.revisada|date:'d/m/Y' }}{% endif %}{% if object.revisada_por %} ({{ object.revisada_por_texto }}){% endif %}.
+    </div>
+  {% elif object.estado == 'descartada' %}
+    <div class="alert alert-secondary" role="alert">
+      Descartada{% if object.revisada %} el {{ object.revisada|date:'d/m/Y' }}{% endif %}{% if object.revisada_por %} ({{ object.revisada_por_texto }}){% endif %}.
+      Sigue en la lista con «Estado: Descartada»: la limpieza la borra si no se ve en 180 días.
+    </div>
+  {% elif object.revisada %}
+    {# se dio de alta como una aplicación que luego se borró #}
+    <div class="alert alert-warning" role="alert">
+      Se dio de alta el {{ object.revisada|date:'d/m/Y' }}{% if object.revisada_por %} ({{ object.revisada_por_texto }}){% endif %}
+      como una aplicación que luego se borró: ha vuelto a la lista.
+    </div>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}
+
+{% block derecha %}
+  <div class="card mb-3">
+    <div class="card-header"><h3 class="card-title">En el inventario</h3></div>
+    <div class="card-body">
+      {% if en_el_inventario %}
+        <ul class="mb-0">
+          {% for aplicacion, por_que in en_el_inventario %}
+            <li><a href="{{ aplicacion.get_absolute_url }}">{{ aplicacion }}</a> <span class="text-secondary">({{ por_que }})</span></li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="mb-0">Ninguna aplicación del inventario va a esta web.</p>
+      {% endif %}
+      <div class="text-secondary small mt-2">
+        Una aplicación va a ella si tiene un despliegue en la máquina de su IP con su puerto, si el puerto abierto dice
+        que es suyo o si su URL de acceso va a su IP (o a un nombre de su máquina) y a su puerto. Si la web manda a
+        otro puerto de su misma máquina, también vale ese. Se calcula al abrir la página: no se guarda.
+      </div>
+    </div>
+  </div>
+{% endblock %}

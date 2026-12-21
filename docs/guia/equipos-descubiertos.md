@@ -6,6 +6,9 @@ los routers y vecinos LLDP/CDP que no son ninguna máquina. Nada entra solo en e
 uno. La página se abre con los pendientes («Pendiente» marcado en el filtro **Estado**); al desmarcarlo (el botón
 dice «Todos») salen también los revisados y los ignorados, y se pueden marcar varios estados a la vez.
 
+Las webs que el escáner encuentra en los puertos abiertos van aparte, en [Apps encontradas](apps-encontradas.md):
+allí se dan de alta como aplicaciones.
+
 ## De dónde llega
 
 - **El escáner, en cada pasada** (ver [El escáner](escaner.md)):

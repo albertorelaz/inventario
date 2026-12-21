@@ -6,8 +6,9 @@ root, va con la red del servidor y lee lo que le llega de la red, así que si ca
 - Lee las tablas de las apps de LEE, menos las de NO_LEE: nada de cuentas, sesiones, contraseñas ni claves (ni
   cifradas), ni personas, licencias o préstamos.
 - Escribe solo lo de ESCRIBE: en las tablas de lo que ve en la red (sus avisos, lo que ha visto, la cola de los equipos
-  descubiertos, los puertos abiertos...) todo lo que hace falta; en las del inventario, solo las columnas que pone él
-  (de una máquina, su estado y cuándo se vio; de Ajustes, cuándo fue el último escaneo de puertos).
+  descubiertos, los puertos abiertos...) todo lo que hace falta; de las apps encontradas, solo lo que lee de cada web
+  (su estado y su revisión son de quien las revisa); en las del inventario, solo las columnas que pone él (de una
+  máquina, su estado y cuándo se vio; de Ajustes, cuándo fue el último escaneo de puertos).
 - Del historial, añade lo de lo que escribe (las tablas de los cambios de esos modelos y la de los contextos); como la
   aplicación, no cambia ni borra nada de lo que ya está.
 
@@ -35,6 +36,9 @@ ESCRIBE = (
     ('escaner.EstadoSegmento', ('INSERT', 'UPDATE'), ()),
     ('escaner.IPEnConflicto', ('INSERT', 'UPDATE', 'DELETE'), ()),
     ('descubrimiento.EquipoDescubierto', ('INSERT', 'UPDATE'), ()),
+    ('descubrimiento.WebEncontrada', ('INSERT',),          # lo leído (escaner/webs.py: apunta), no el estado
+     ('esquema', 'codigo', 'url', 'titulo', 'servidor', 'tipo', 'redirige_a', 'certificado', 'error', 'leida',
+      'ultima_vez', 'modificado')),
     ('red.PuertoAbierto', ('INSERT', 'UPDATE'), ()),
     ('maquinas.Acceso', ('INSERT',), ()),
     ('red.DireccionIP', ('INSERT',),
