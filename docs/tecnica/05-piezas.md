@@ -43,6 +43,7 @@ flowchart LR
     snmp -->|"puertos, MACs y vecinos"| conexiones
     snmp -->|"lo que no conoce"| cola
     cola -->|"dar de alta<br/>o asociar"| maquinas
+    cola -->|"dar de alta<br/>una web"| servicios
     usuarios --> cuentas --> listas
     listas --> inventario
     importar --> inventario
@@ -65,7 +66,7 @@ flowchart LR
 | [1. Listas, fichas y formularios](#1-listas-fichas-y-formularios) | Las páginas de las 50 tablas: la lista con sus filtros y columnas, la ficha con pestañas, el alta, la edición, el historial y las notas; el buscador e Inicio | `nucleo` |
 | [2. Red](#2-red-vrf-segmentos-rangos-e-ips) | El direccionamiento: VRF, segmentos, rangos e IPs, el estado de cada IP, la ocupación de cada segmento y sus puertas de enlace | `red` |
 | [3. Escáner y avisos](#3-el-escáner-y-los-avisos) | Quién responde en cada segmento y con qué MAC, los conflictos de IP, los puertos abiertos y los avisos | `escaner` |
-| [4. Descubrimiento](#4-el-descubrimiento) | La cola de lo que aparece en la red sin estar en el inventario, y los perfiles de acceso para leer los equipos | `descubrimiento` |
+| [4. Descubrimiento](#4-el-descubrimiento) | Las colas de lo que aparece en la red sin estar en el inventario (los equipos y las webs de los puertos abiertos), y los perfiles de acceso para leer los equipos | `descubrimiento` |
 | [5. Lectura SNMP](#5-la-lectura-de-los-equipos-de-red) | Lo que dicen los switches, routers y cortafuegos: sus puertos y VLAN, su tabla de MACs, sus vecinos, su tabla ARP y su software | `escaner/snmp` |
 | [6. Conexiones](#6-las-conexiones) | Los puertos de cada equipo, las MACs que se ven en cada uno y los cables entre equipos; el mapa de la red y la vista de cables | `conexiones` |
 | [7. Importar y exportar](#7-importar-y-exportar) | Las plantillas de cada tabla y el Excel entero, de ida y vuelta, con una revisión antes de guardar nada | `importacion` |
@@ -341,7 +342,9 @@ Las decisiones que más importan:
 de Ajustes) de cada IP registrada, y la cierra. Un puerto nuevo queda «Nuevo», con un aviso P, hasta que
 alguien lo confirma; uno que deja de responder pasa a «Cerrado», pero solo si la IP sigue viva (de un equipo apagado no
 se cierra nada). De paso, apunta el nombre DNS de cada IP (por DNS inverso), crea en la máquina el acceso que
-corresponde a un puerto de gestión (web, SSH, RDP...) y lee el certificado de los puertos HTTPS.
+corresponde a un puerto de gestión (web, SSH, RDP...), lee el certificado de los puertos HTTPS y pide la página de
+inicio de los puertos web (las apps encontradas: ver el descubrimiento, abajo). Los dos últimos pasos van fuera de la
+transacción del escaneo: si fallan, los puertos ya están guardados y el resultado lo dice.
 
 **Los avisos** son lo que una persona debería mirar. Cada uno lo revisa una persona, y uno igual no se repite mientras
 está sin revisar, ni en los 7 días siguientes:
@@ -358,8 +361,9 @@ está sin revisar, ni en los 7 días siguientes:
 
 **Dónde está.** En `escaner/`: `motor.py` (la pasada), `sondas.py` (ARP, ping, puertos, DNS y certificados: no tocan
 la base), `altas.py` (qué IP se da de alta y cómo), `conflictos.py`, `escucha.py` (la escucha de ARP), `puertos.py`,
-`certificados.py`, `vivas.py` (Visto y Apagada), `parametros.py` (los plazos) y `periodicas.py` (el reloj: cada tarea en
-su propio proceso y en punto, y nunca dos pasadas de la misma tarea a la vez). Se lanza con `manage.py descubrimiento`.
+`certificados.py`, `webs.py` (la página de inicio de los puertos web), `vivas.py` (Visto y Apagada), `parametros.py`
+(los plazos) y `periodicas.py` (el reloj: cada tarea en su propio proceso y en punto, y nunca dos pasadas de la misma
+tarea a la vez). Se lanza con `manage.py descubrimiento`.
 
 ## 4. El descubrimiento
 
@@ -424,8 +428,32 @@ flowchart LR
   servidor, que no va en las copias de seguridad). Ninguna página las enseña. «Probar» lee el equipo con el perfil, en
   ese momento y sin guardar nada, y solo lo puede usar la administración.
 
+**Las apps encontradas** son la otra cola: las webs de la red interna, para darlas de alta como aplicaciones.
+
+- **Lo que lee el escáner** (`escaner/webs.py`, detrás de los certificados en cada escaneo de puertos): un GET de «/» a
+  cada puerto web que acaba de ver abierto (por su servicio o su número), por HTTPS en los puertos TLS y por HTTP en
+  los demás, con el otro esquema una vez si la respuesta dice que era ese. La petición la escribe a mano (sin
+  `urllib` ni `requests`, que podrían leer un proxy o credenciales del entorno): solo Host y un User-Agent, sin cookies
+  ni credenciales; 5 segundos por operación, 20 por puerto y 256 KB como mucho; TLS sin comprobar la cadena ni mandar
+  nombre (SNI). Solo sigue las redirecciones a la misma IP (3 como mucho). 20 lecturas a la vez, fuera de cualquier
+  transacción; cada web se apunta en la suya. Una leída bien no se relee en 20 horas (una que falló, en 2).
+- **Lo que guarda** (WebEncontrada, una fila por puerto abierto): el código, la URL final, el título (con las
+  entidades traducidas, sin caracteres de control y recortado), el servidor, el tipo, adónde redirige y el
+  certificado (el de Certificados con la huella del que enseña). Es texto de la red: se enseña siempre escapado y
+  solo la URL es un enlace, si es http o https.
+- **Ya en el inventario** se calcula, no se guarda (`encontradas.py`): un despliegue en la máquina de la IP con su
+  puerto, su puerto abierto con aplicación, o la URL de acceso de una aplicación que va a su IP o a un nombre de su
+  máquina con su puerto. Con unas pocas consultas, las mismas para cualquier número de filas, en la lista (una
+  anotación con `Exists` y las condiciones de las URLs, para filtrar) y en la tabla (las aplicaciones de cada fila).
+- **Revisar**: «Dar de alta como aplicación» abre el formulario de la aplicación relleno con lo leído y, si la IP es de
+  una máquina, crea también su despliegue, todo en una transacción con la web bloqueada; «Descartar» y «Volver a
+  mostrar» van por POST. Si se borra la aplicación, sus webs vuelven a nuevas (una señal). La limpieza diaria borra
+  las nuevas que no se ven en 30 días y las descartadas en 180.
+
 **Dónde está.** En `descubrimiento/`: `apuntar.py` (cómo entra un equipo en la cola), `revision.py` (los tres botones),
-`catalogo.py` (el fabricante y el sistema operativo), `probar.py`, `cifrado.py` y `limpiezas.py`.
+`catalogo.py` (el fabricante y el sistema operativo), `probar.py`, `cifrado.py` y `limpiezas.py`; de las apps
+encontradas, `encontradas.py` (si ya están en el inventario y su revisión), `fichas.py` (su tarjeta en la ficha de la
+máquina), `inicio.py` y `senales.py`.
 
 ## 5. La lectura de los equipos de red
 

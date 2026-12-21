@@ -22,7 +22,8 @@ Va en el contenedor `descubrimiento`, que solo arranca con `COMPOSE_PROFILES=des
   barrido no las ve nunca. Oye todas las tarjetas del servidor y solo apunta las IPs de los segmentos que el escáner
   ve por ARP.
 - **El escaneo de puertos**, cada 3 horas si no se cambia en Ajustes (ver [Puertos abiertos](#puertos-abiertos)), con
-  el nombre DNS de cada IP y los certificados de sus puertos HTTPS.
+  el nombre DNS de cada IP, los certificados de sus puertos HTTPS y sus webs (las
+  [apps encontradas](apps-encontradas.md)).
 
 Además lanza la [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria) cada día a las 00:00 UTC, como el
 contenedor `tareas`: nunca corren dos a la vez.
@@ -375,6 +376,26 @@ Lo que da de alta o cambia queda en su historial firmado «Escáner», con «Le�
 leído y cuántos son nuevos, renovados o autofirmados; uno que no se puede apuntar (por ejemplo, porque ya hay otro con
 el mismo CN, caducidad y nº de serie pero con otra huella) sale debajo con «!!» y el escaneo sigue.
 
+### Las webs de los puertos abiertos
+
+Después de los certificados, el escaneo de puertos pide la página de inicio («/») de los puertos web que acaba de ver
+abiertos en esas mismas IPs: los de un servicio web (http, https y los demás que se abren con el navegador) y unos
+números que suelen ser una web (81 a 85, 8082, 10443...). Por HTTPS en los puertos TLS y por HTTP en los demás, con un
+GET y nada más: sin cookies, usuarios ni contraseñas, sin proxy, 5 segundos por paso y 256 KB de la página como mucho.
+Solo sigue las redirecciones a la misma IP; la que va a otra máquina se apunta y no se sigue. Una web leída bien no se
+vuelve a pedir hasta pasadas 20 horas (una que falló, 2 horas).
+
+Lo que responde cada una (el código HTTP, el título, el servidor, adónde redirige, su certificado) se apunta en
+**Descubrimiento → Apps encontradas**, una fila por puerto, para darla de alta como aplicación o descartarla: ver
+[Apps encontradas](apps-encontradas.md). Usa los mismos puertos TCP que el escaneo de puertos, así que tampoco hace
+falta otra regla en el cortafuegos. Lo que apunta o cambia queda en su historial firmado «Escáner», con «Leída en
+http://IP:puerto».
+
+La línea «Webs: …» del resultado de `manage.py puertos` dice cuántos puertos web ha visto, cuántos ha leído (los
+demás se leyeron hace poco), cuántos responden y cuántas webs son nuevas (las que responden por primera vez). Si una
+no se puede apuntar, sale debajo con «!!»; si la lectura entera falla, lo dice con «!!» (y va al log con su detalle),
+y el escaneo de puertos ya está guardado.
+
 ## Probarlo a mano
 
 En el servidor, en `/srv/inventario`:
@@ -385,4 +406,4 @@ sudo docker compose exec descubrimiento python manage.py puertos --ya
 ```
 
 - `escaner --simular` barre y calcula, pero no guarda nada; `--detalle` añade el informe de cada segmento.
-- `puertos --ya` escanea los puertos ahora, aunque no toque.
+- `puertos --ya` escanea los puertos ahora, aunque no toque (y, detrás, lee sus certificados y sus webs).

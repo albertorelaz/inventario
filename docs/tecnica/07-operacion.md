@@ -14,7 +14,7 @@ flowchart LR
     subgraph desc["Contenedor descubrimiento"]
         escucha["Escucha de ARP<br/>siempre"]
         escaner["Escáner<br/>cada 5 minutos"]
-        puertos["Puertos y certificados<br/>cada 3 horas"]
+        puertos["Puertos, certificados<br/>y webs cada 3 horas"]
     end
     subgraph lect["Contenedor lecturas"]
         snmp["Lectura SNMP y API<br/>cada 60 minutos"]
@@ -30,7 +30,7 @@ flowchart LR
         mes["Nuevo examen de<br/>las imágenes publicadas<br/>el día 1 de cada mes"]
     end
 
-    ips["IPs, avisos y<br/>equipos descubiertos"]
+    ips["IPs, avisos,<br/>equipos descubiertos<br/>y apps encontradas"]
     red["Puertos, MACs, vecinos<br/>y ARP de los equipos de red"]
     excel["Los Excel grandes,<br/>revisados e importados"]
     viejo["Lo que ya no sirve,<br/>borrado"]
@@ -60,7 +60,7 @@ Los minutos y las horas son los de siempre: los de los escaneos y la lectura SNM
 |---|---|---|---|
 | Escucha de ARP (lo que anuncian los equipos de los segmentos del servidor) | Siempre | `descubrimiento` | Se vuelve a lanzar sola |
 | Escáner: ping y ARP de cada segmento | Cada 5 minutos, en punto (de 1 a 60) | `descubrimiento` | Lo apunta en su registro y la siguiente pasada va a su hora. Si no pasa en tres plazos seguidos, la página del escáner lo dice en rojo |
-| Escaneo de puertos, con el certificado de los puertos TLS y el nombre DNS de cada IP | Cada 3 horas (cada hora, 6 horas, cada día o cada semana) | `descubrimiento` | Igual que el escáner |
+| Escaneo de puertos, con el certificado de los puertos TLS, el nombre DNS de cada IP y la página de inicio de los puertos web (las apps encontradas) | Cada 3 horas (cada hora, 6 horas, cada día o cada semana) | `descubrimiento` | Igual que el escáner. Si falla la lectura de los certificados o de las webs, los puertos quedan guardados igual |
 | Lectura de los equipos de red, por SNMP o por la API del cortafuegos | Cada 60 minutos (de 5 a 1.440), 8 equipos a la vez y 300 segundos como mucho cada uno | `lecturas` | Ese equipo queda «con error» en Lecturas SNMP, con el motivo; los demás se leen igual |
 | Cola de las importaciones grandes, «Sobrescribir» y «Fusionar» | Siempre, una cada vez | `tareas` | Su tarea queda «Ha fallado» o «Interrumpida», sin nada guardado a medias |
 | Limpieza diaria | 00:00 UTC | `tareas` (con un candado: nunca van dos a la vez, aunque se lance a mano) | Se deshace solo la que falla; las demás se hacen igual |
@@ -76,7 +76,7 @@ inventario funciona igual, pero solo con lo que se escribe o se importa.
 
 | Cuándo | Qué | Dónde |
 |---|---|---|
-| Cada día o cada semana | Mirar **«Pendientes» en Inicio**: IPs a revisar, candidatas a liberar, conflictos, equipos descubiertos, licencias, certificados, garantías y líneas por renovar, préstamos vencidos y software sin soporte. Y los avisos sin revisar del escáner | Inicio y la página del escáner ([El escáner](../guia/escaner.md)) |
+| Cada día o cada semana | Mirar **«Pendientes» en Inicio**: IPs a revisar, candidatas a liberar, conflictos, equipos descubiertos, apps encontradas, licencias, certificados, garantías y líneas por renovar, préstamos vencidos y software sin soporte. Y los avisos sin revisar del escáner | Inicio y la página del escáner ([El escáner](../guia/escaner.md)) |
 | Cuando se publica una versión | Actualizar; y antes, si el examen mensual ha encontrado fallos en las imágenes | [Actualizar y volver atrás](#actualizar-y-volver-atrás) |
 | Cada mes | Comprobar que la copia diaria se hace y que alguien se la lleva fuera del servidor | `systemctl list-timers inventario-copia.timer` ([Copias de seguridad](../guia/copias.md)) |
 | Recomendado: cada tres meses | Probar que una copia se abre y se carga, en una instalación de prueba | [Restaurar una copia](../guia/copias.md#restaurar-una-copia) |

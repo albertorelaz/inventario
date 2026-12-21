@@ -30,6 +30,7 @@ La instalación crea dos grupos (y los pone al día en cada actualización, con 
 | Puertos de red de cada equipo (switch, router, firewall...) y los enlaces (cables) entre equipos | — | Sí | Sí |
 | Marcar avisos y conflictos del escáner como revisados | — | Sí | Sí |
 | Equipos descubiertos: revisarlos (darlos de alta, asociarlos o ignorarlos), corregir lo detectado e importar resultados de escaneo (no se añaden a mano; borrarlos, solo la administración) | — | Sí | Sí |
+| [Apps encontradas](apps-encontradas.md): revisarlas (darlas de alta como aplicación, descartarlas o volver a mostrarlas) y sus comentarios (no se añaden a mano; borrarlas, solo la administración) | — | Sí | Sí |
 | Añadir notas en el historial | — | Sí | Sí |
 | Accesos de las máquinas y puertos abiertos | — | — | Sí |
 | MACs vistas en los puertos de los switches (las rellenan el SNMP y las plantillas) | — | — | Sí |

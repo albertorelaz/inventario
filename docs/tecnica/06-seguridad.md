@@ -124,8 +124,9 @@ Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos es
 - **El escáner entra con otra cuenta**, `escaner`, con su propia contraseña, que no es dueña de nada. Es el contenedor
   que va como root, en la red del servidor y leyendo lo que llega de la red: si alguien lo tomara, solo podría leer lo
   de la red y del inventario de equipos (nada de cuentas, sesiones, personas ni credenciales, ni cifradas) y escribir
-  lo que apunta el escáner: sus avisos, lo que ve, los puertos abiertos y, en las máquinas, solo el estado y cuándo se
-  vieron. No puede borrar inventario ni cambiar los nombres o las notas. Esos permisos los da la aplicación al migrar
+  lo que apunta el escáner: sus avisos, lo que ve, los puertos abiertos, de las apps encontradas solo lo que lee de
+  cada web (no si está descartada o dada de alta) y, en las máquinas, solo el estado y cuándo se vieron. No puede
+  borrar inventario ni cambiar los nombres o las notas. Esos permisos los da la aplicación al migrar
   (`nucleo/cuentas_bd.py`), y las pruebas del escáner se pasan otra vez con su cuenta, así que una tabla que le falte
   se ve antes de llegar al servidor.
 - **El historial solo se puede leer y ampliar.** Sus tablas son de una tercera cuenta, `historial`, que no entra en la
@@ -202,7 +203,7 @@ flowchart LR
         gestion["Switches, routers<br/>y cortafuegos"]
         directorio["Directorio<br/>del dominio"]
     end
-    escaner -->|"ARP, ping, DNS inverso,<br/>abrir y cerrar conexiones<br/>TCP, leer un certificado"| equipos
+    escaner -->|"ARP, ping, DNS inverso,<br/>abrir y cerrar conexiones<br/>TCP, leer un certificado,<br/>pedir «/» a una web"| equipos
     lecturas -->|"SNMP: solo GET,<br/>GETNEXT y GETBULK.<br/>API: tres<br/>consultas fijas"| gestion
     web -->|"«Probar» un perfil:<br/>lo mismo"| gestion
     web -->|"comprobar un usuario<br/>y su contraseña"| directorio
@@ -235,6 +236,15 @@ Un caso aparte es **la clave de API de un cortafuegos**: el cortafuegos no permi
 ella se podría pedir cualquier operación. Por eso va en una cuenta propia con el mínimo de permisos
 ([la guía](../guia/cortafuegos.md#en-el-cortafuegos-una-cuenta-solo-para-esto)), cifrada como las demás y solo en el
 contenedor que la necesita.
+
+**Las webs de la red** ([Apps encontradas](../guia/apps-encontradas.md)) se leen con lo mínimo: un GET de «/» a los
+puertos web que el escáner acaba de ver abiertos, y las redirecciones a la misma IP (3 como mucho). La petición la
+escribe el propio escáner: sin cookies, usuarios, contraseñas ni cabeceras de autenticación, y sin proxy aunque el
+contenedor tuviera uno. Cada paso espera 5 segundos como mucho y de la página se leen 256 KB como mucho. El certificado
+del HTTPS no se comprueba, porque no se manda nada que proteger: solo se apunta su huella, para enlazarlo con el que ya
+está en el inventario. Lo que responde una web lo decide quien la controla, así que no es de fiar: se guarda limpio y
+recortado (el título, el servidor, adónde redirige), sale siempre escapado, solo se enlaza si es http o https (en otra
+pestaña y con `rel="noopener noreferrer"`), y el HTML de la página no se guarda, ni se ejecuta ni se muestra.
 
 ## Los exámenes
 
