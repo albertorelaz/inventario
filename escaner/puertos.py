@@ -15,6 +15,8 @@ frecuencia de Ajustes: cada 3 horas por defecto).
   persona: es un dato del descubrimiento); si no da ninguno, se deja el que hubiera (el DNS puede fallar un momento).
 - Después, los certificados de sus puertos TLS (escaner/certificados.py): los que no son autofirmados se apuntan en
   Certificados, con Origen Escáner, instalados en la máquina de la IP.
+- Y las webs de sus puertos web (escaner/webs.py): la página de inicio de cada una (su título, su código HTTP...) se
+  apunta en «Apps encontradas», para darla de alta como aplicación o descartarla.
 Todo queda en el historial firmado «Escáner».
 """
 from datetime import timedelta
@@ -120,6 +122,7 @@ class EscaneoPuertos:
         self.nuevos, self.cerrados, self.reabiertos, self.accesos = [], [], [], []
         self.dns = []           # (IP, nombre de antes, nombre nuevo)
         self.certificados = None    # el Resultado de certificados.lee
+        self.webs = None            # el de webs.lee
 
     def objetivos(self):
         """{ip (texto): DireccionIP} de lo que se escanea."""
@@ -148,6 +151,7 @@ class EscaneoPuertos:
                  f'{len(self.reabiertos)} reabiertos, {len(self.cerrados)} cerrados, {len(self.accesos)} accesos creados, '
                  f'{len(self.dns)} nombres DNS cambiados')
         self._certificados(ips, abiertos)
+        self._webs(ips, abiertos)
         return self
 
     def _certificados(self, ips, abiertos):
@@ -162,6 +166,21 @@ class EscaneoPuertos:
         if self.certificados.puertos:
             self.out(self.certificados.texto())
         for donde, por_que in self.certificados.errores:
+            self.out(f'  !! {donde}: {por_que}')
+
+    def _webs(self, ips, abiertos):
+        """Las webs de los puertos web que acaba de ver abiertos (la lista «Apps encontradas»), fuera de su transacción
+        y después de los certificados (para enlazar el de cada web HTTPS): si falla, el escaneo de puertos ya está
+        guardado y se dice en el resultado."""
+        from . import webs
+        try:
+            self.webs = webs.lee(ips, self.ahora, abiertos=abiertos)
+        except Exception as e:      # noqa: BLE001 — los puertos ya están guardados: se cuenta y se sigue
+            self.out(f'  !! No se pudieron leer las webs: {type(e).__name__}: {e}')
+            return
+        if self.webs.puertos:
+            self.out(self.webs.texto())
+        for donde, por_que in self.webs.errores:
             self.out(f'  !! {donde}: {por_que}')
 
     def _nombres_dns(self, ips, nombres):

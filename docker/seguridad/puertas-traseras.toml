@@ -303,6 +303,41 @@ donde = "certificado"
 que = "socket.create_connection()"
 motivo = "La conexión TCP a ese puerto (una IP del inventario y un puerto que el escaneo de puertos ya vio abierto), con su espera."
 
+# --- las webs de los puertos web que lee el escáner, la lista «Apps encontradas» (contenedor descubrimiento)
+
+[[punto]]
+fichero = "escaner/webs.py"
+que = "import socket"
+motivo = "La conexión TCP a cada puerto web que el escaneo de puertos acaba de ver abierto (_pide)."
+
+[[punto]]
+fichero = "escaner/webs.py"
+que = "import ssl"
+motivo = "El TLS de los puertos HTTPS de la red escaneada, para leer su página de inicio (_contexto)."
+
+[[punto]]
+fichero = "escaner/webs.py"
+que = "import http.client"
+motivo = "HTTPResponse (en _pide): lee la línea de estado y las cabeceras de la respuesta, con sus límites. La petición la escribe _peticion, entera: un GET sin cookies ni credenciales."
+
+[[punto]]
+fichero = "escaner/webs.py"
+donde = "_pide"
+que = "socket.create_connection()"
+motivo = "La conexión a un puerto web abierto de una IP que escanea el escaneo de puertos (o a otro puerto de la misma IP, si la web redirige a él), directa (sin proxy) y con su espera. Nunca a otra máquina: una redirección a otra solo se apunta."
+
+[[punto]]
+fichero = "escaner/webs.py"
+donde = "_contexto"
+que = "ssl.SSLContext()"
+motivo = "El saludo TLS con esa web. No comprueba la cadena ni el nombre (se pide a la IP, como un navegador con https://IP) porque no se le manda nada que no pueda ver cualquiera: solo se lee su página y la huella de su certificado."
+
+[[punto]]
+fichero = "escaner/webs.py"
+donde = "_pide"
+que = "http.client.HTTPResponse()"
+motivo = "La respuesta al GET de esa web: como mucho MAXIMO bytes de la página (y CABECERAS de las cabeceras), con el plazo de la lectura. El HTML no se ejecuta ni se pinta: solo se busca su <title>."
+
 # --- la cola de las importaciones (contenedor tareas)
 
 [[punto]]

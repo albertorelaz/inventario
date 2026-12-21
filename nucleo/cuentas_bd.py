@@ -6,7 +6,7 @@ root, va con la red del servidor y lee lo que le llega de la red, así que si ca
 - Lee las tablas de las apps de LEE, menos las de NO_LEE: nada de cuentas, sesiones, contraseñas ni claves (ni
   cifradas), ni personas, licencias o préstamos.
 - Escribe solo lo de ESCRIBE: en las tablas de lo que ve en la red (sus avisos, lo que ha visto, la cola de los equipos
-  descubiertos, los puertos abiertos...) todo lo que hace falta; en las del inventario, solo las columnas que pone él
+  descubiertos, los puertos abiertos, las webs encontradas...) todo lo que hace falta; en las del inventario, solo las columnas que pone él
   (de una máquina, su estado y cuándo se vio; de Ajustes, cuándo fue el último escaneo de puertos).
 - Del historial, añade lo de lo que escribe (las tablas de los cambios de esos modelos y la de los contextos); como la
   aplicación, no cambia ni borra nada de lo que ya está.
@@ -35,6 +35,7 @@ ESCRIBE = (
     ('escaner.EstadoSegmento', ('INSERT', 'UPDATE'), ()),
     ('escaner.IPEnConflicto', ('INSERT', 'UPDATE', 'DELETE'), ()),
     ('descubrimiento.EquipoDescubierto', ('INSERT', 'UPDATE'), ()),
+    ('descubrimiento.WebEncontrada', ('INSERT', 'UPDATE'), ()),
     ('red.PuertoAbierto', ('INSERT', 'UPDATE'), ()),
     ('maquinas.Acceso', ('INSERT',), ()),
     ('red.DireccionIP', ('INSERT',),

@@ -23,7 +23,7 @@ from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
 
-from escaner import sondas
+from escaner import sondas, webs
 from escaner.models import Aviso
 from importacion import excel
 from importacion.plantillas import por_clave
@@ -381,7 +381,8 @@ class EscaneoPropio(ConPuertos):
         abiertos = {'10.20.0.145': {443}, '10.20.0.171': {22}}
         with mock.patch.object(sondas, 'abiertos', side_effect=lambda o: {ip: abiertos.get(ip, set()) for ip in o}), \
                 mock.patch.object(sondas, 'nombres_dns', return_value={}), \
-                mock.patch.object(sondas, 'certificado', return_value=None):
+                mock.patch.object(sondas, 'certificado', return_value=None), \
+                mock.patch.object(webs, 'lee', return_value=webs.Resultado()):       # sin leer las webs
             EscaneoPuertos(salida=lambda *_: None).ejecuta(Ajustes.actuales())
         self.assertEqual(self.puerto(self.nuevo).servicio, 'https')
         self.assertEqual(self.puerto(self.confirmado).servicio, 'ssh-corregido')

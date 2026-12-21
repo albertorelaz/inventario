@@ -28,7 +28,7 @@ from nucleo.pruebas import PruebaWeb, inet, red
 from nucleo.tests_id_en_la_direccion import RAROS
 from red.models import DireccionIP, Rango, Segmento
 
-from . import conflictos, periodicas, sondas
+from . import conflictos, periodicas, sondas, webs
 from .escucha import SONDA, USO, Escucha
 from .management.commands import descubrimiento
 from .models import Aviso, Avistamiento, ConflictoRevisado, EstadoSegmento, IPEnConflicto
@@ -844,10 +844,11 @@ class EscaneoDePuertos(TestCase):
         def simula(objetivos):
             llamadas.append(objetivos)
             return {ip: set(abiertos.get(ip, ())) for ip in objetivos}
-        # sin DNS inverso (sus pruebas, en tests_dns.py)
+        # sin DNS inverso ni las webs (sus pruebas, en tests_dns.py y tests_webs.py)
         with mock.patch.object(sondas, 'abiertos', side_effect=simula), \
                 mock.patch.object(sondas, 'nombres_dns', return_value={}), \
-                mock.patch.object(sondas, 'certificado', return_value=None):
+                mock.patch.object(sondas, 'certificado', return_value=None), \
+                mock.patch.object(webs, 'lee', return_value=webs.Resultado()):
             e = EscaneoPuertos(salida=lambda *_: None).ejecuta(self.ajustes)
         e.llamadas = llamadas
         return e
