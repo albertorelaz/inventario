@@ -563,14 +563,16 @@ class WebEncontrada(Base):
     RELACIONADOS = ('puerto__ip__maquina', 'certificado', 'aplicacion', 'despliegue__aplicacion',
                     'despliegue__maquina', 'revisada_por')
     RELACIONADO_COMO = {'aplicacion': 'dadas de alta como ella'}
+    # el estado sale arriba, con la situación (encontradas.Situacion: por revisar, ya en el inventario...)
+    NO_FICHA = ('estado',)
     NO_SE_IMPORTA = True            # la llena el escáner: solo se exporta
-    # al exportar (la importación no las lee): lo que ha leído el escáner y la revisión
+    # al exportar (la importación no las lee): lo que ha leído el escáner y la revisión; el estado, con la situación
     SOLO_EXPORTACION = [
         ('IP', 'ip_texto'), ('Puerto', 'numero'), ('Máquina', 'maquina'), ('Título', 'titulo'), ('URL', 'url'),
         ('Código HTTP', 'codigo'), ('Servidor', 'servidor'), ('Tipo de contenido', 'tipo'),
         ('Redirige a', 'redirige_a'), ('Certificado', 'certificado'), ('Último error', 'error'),
         ('Primera vez vista', 'primera_vez'), ('Última vez vista', 'ultima_vez'), ('Leída el', 'leida'),
-        ('Estado', 'get_estado_display'), ('Aplicación', 'aplicacion'), ('Revisada por', 'revisada_por_texto'),
+        ('Estado', 'situacion_texto'), ('Aplicación', 'aplicacion'), ('Revisada por', 'revisada_por_texto'),
         ('Revisada el', 'revisada'),
     ]
 
@@ -592,8 +594,13 @@ class WebEncontrada(Base):
 
     @classmethod
     def para_exportar(cls, objetos):
-        """Lo que leen las columnas de SOLO_EXPORTACION, para todas las filas a la vez."""
-        return objetos.select_related('puerto__ip__maquina', 'certificado', 'aplicacion', 'revisada_por')
+        """Lo que leen las columnas de SOLO_EXPORTACION, para todas las filas a la vez (también si ya están en el
+        inventario: encontradas.con_situacion). Lo que puede faltar, con prefetch_related: la exportación vuelve a
+        pedir select_related() (importacion.exportar.con_lo_que_leen) y, sin columnas de otras tablas en su plantilla,
+        eso deja solo las relaciones que no pueden faltar (el puerto y su IP)."""
+        from .encontradas import con_situacion
+        return con_situacion(objetos.select_related('puerto__ip').prefetch_related(
+            'puerto__ip__maquina', 'certificado', 'aplicacion', 'revisada_por'))
 
     @property
     def ip_texto(self):
@@ -613,6 +620,15 @@ class WebEncontrada(Base):
         u = self.revisada_por
         return (u.get_full_name() or u.username) if u is not None else ''
 
+    def situacion_texto(self):
+        """La situación (encontradas.Situacion), con lo que trae de con_situacion() o, si no viene de ahí, calculada
+        ahora."""
+        from .encontradas import en_el_inventario, situacion
+        en = getattr(self, 'en_inventario', None)
+        if en is None:
+            en = bool(en_el_inventario([self]).get(self.pk))
+        return situacion(self, en).label
+
     def html_url(self):
         # solo una web se enlaza (es_web: http o https), y en otra pestaña que no sabe de dónde viene
         from nucleo.ficha import es_web
@@ -622,7 +638,20 @@ class WebEncontrada(Base):
 
     def html_redirige_a(self):
         # otra máquina: no se enlaza (es lo que ha dicho la web, no algo del inventario)
-        return format_html('<span class="text-break">{}</span>', self.redirige_a)
+        return _texto_de_la_red(self.redirige_a)
+
+    # lo demás que ha escrito la web, también como texto (aunque empiece por http://, no es un enlace)
+    def html_titulo(self):
+        return _texto_de_la_red(self.titulo)
+
+    def html_servidor(self):
+        return _texto_de_la_red(self.servidor)
+
+    def html_tipo(self):
+        return _texto_de_la_red(self.tipo)
+
+    def html_error(self):
+        return _texto_de_la_red(self.error)
 
     def html_codigo(self):
         return html_codigo(self.codigo)
@@ -632,6 +661,11 @@ class WebEncontrada(Base):
 
     def html_revisada_por(self):
         return self.revisada_por_texto()
+
+
+def _texto_de_la_red(texto):
+    """Un texto leído de la red, en la ficha: escapado, como texto."""
+    return format_html('<span class="text-break">{}</span>', texto)
 
 
 def html_certificado(c):

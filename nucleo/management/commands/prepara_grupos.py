@@ -8,7 +8,8 @@ administración en Ajustes → Dominio:
   MACs, IPs, personas y grupos de personas, aplicaciones con sus despliegues, el software instalado en cada máquina,
   licencias con sus asignaciones, certificados, los puertos de red de cada equipo y los enlaces entre equipos; prestar
   máquinas y periféricos a las personas (crear, cambiar, devolver y borrar préstamos); las líneas móviles; revisar
-  avisos y conflictos y los equipos descubiertos (sin añadirlos ni borrarlos); añadir notas; añadir fabricantes y
+  avisos y conflictos, los equipos descubiertos y las apps encontradas (sin añadirlos ni borrarlos: dar de alta una app
+  encontrada crea su aplicación y su despliegue, que sí puede); añadir notas; añadir fabricantes y
   modelos de equipo (los que crean de pasada la hoja de máquinas y «Dar de alta» un equipo descubierto), sin
   cambiarlos ni borrarlos. No puede tocar segmentos, rangos, los demás catálogos (tampoco el del software ni el de
   los sistemas operativos), las MACs vistas en los switches (las rellenan el SNMP y las plantillas), perfiles
@@ -38,7 +39,7 @@ INVENTARIO = ('maquinas.maquina', 'maquinas.mac', 'red.direccionip', 'personas.c
               'prestamos.prestamo',
               'prestamos.lineamovil')
 EXTRA = ('escaner.change_aviso', 'escaner.add_conflictorevisado', 'nucleo.add_nota',
-         'descubrimiento.change_equipodescubierto',
+         'descubrimiento.change_equipodescubierto', 'descubrimiento.change_webencontrada',
          'maquinas.add_fabricante', 'maquinas.add_modelo')
 
 

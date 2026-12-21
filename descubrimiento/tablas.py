@@ -1,10 +1,10 @@
 import django_tables2 as tables
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
 
 from nucleo.tablas import ColumnaEstado, ColumnaHace, TablaBase
 
-from . import catalogo
-from .models import EquipoDescubierto, PerfilAcceso
+from . import catalogo, encontradas
+from .models import EquipoDescubierto, PerfilAcceso, WebEncontrada, html_certificado, html_codigo
 
 
 class PerfilAccesoTabla(TablaBase):
@@ -82,3 +82,103 @@ class EquipoDescubiertoTabla(TablaBase):
             return format_html('<span class="text-secondary">¿<a href="{}">{}</a>? (su {})</span>',
                                c.propuesta.get_absolute_url(), c.propuesta, c.propuesta_por)
         return '—'
+
+
+# ---------------------------------------------------------------------------------------------- apps encontradas
+def texto(valor):
+    """Un texto leído de la red, tal cual (escapado) y entero al pasar el ratón: la celda lo corta."""
+    return format_html('<span title="{}">{}</span>', valor, valor) if valor else '—'
+
+
+def html_situacion(situacion, aplicaciones):
+    """La situación de una web (encontradas.Situacion), con su color, y las aplicaciones del inventario con las que
+    casa (enlazadas)."""
+    insignia = format_html('<span class="badge bg-{}-lt">{}</span>', encontradas.COLORES[situacion], situacion.label)
+    if not aplicaciones:
+        return insignia
+    enlaces = format_html_join(', ', '<a href="{}">{}</a>', ((a.get_absolute_url(), a) for a in aplicaciones))
+    return format_html('{} {}', insignia, enlaces)
+
+
+class WebEncontradaTabla(TablaBase):
+    # lo leído de la red se pinta como texto (escapado); la URL solo se enlaza si es una web (http o https)
+    titulo = tables.Column(linkify=lambda record: record.get_absolute_url(), empty_values=(), verbose_name='Título')
+    url = tables.Column(empty_values=(), verbose_name='URL')
+    maquina = tables.Column(accessor='puerto__ip__maquina', linkify=True, verbose_name='Máquina',
+                            order_by=('puerto__ip__maquina__nombre',))
+    ip = tables.Column(accessor='puerto__ip', linkify=True, verbose_name='IP', order_by=('puerto__ip__direccion',))
+    puerto = tables.Column(accessor='puerto__puerto', linkify=lambda record: record.puerto.get_absolute_url(),
+                           verbose_name='Puerto', order_by=('puerto__puerto',))
+    codigo = tables.Column(verbose_name='Código HTTP')
+    servidor = tables.Column(verbose_name='Servidor')
+    certificado = tables.Column(verbose_name='Certificado', order_by=('certificado__caducidad',))
+    ultima_vez = ColumnaHace(verbose_name='Vista por última vez')
+    estado = tables.Column(empty_values=(), verbose_name='Estado')
+    primera_vez = ColumnaHace(verbose_name='Primera vez vista')
+    tipo = tables.Column(verbose_name='Tipo de contenido')
+    error = tables.Column(verbose_name='Último error')
+
+    OPCIONALES = ('ip', 'primera_vez', 'tipo', 'error')
+
+    class Meta(TablaBase.Meta):
+        model = WebEncontrada
+        fields = ('titulo', 'url', 'maquina', 'ip', 'puerto', 'codigo', 'servidor', 'certificado', 'ultima_vez',
+                  'estado', 'primera_vez', 'tipo', 'error')
+
+    def precarga(self, registros):
+        # las aplicaciones con las que casa cada una, para todas las filas a la vez (encontradas.en_el_inventario)
+        peticion = getattr(self, 'request', None)
+        self.inventario = encontradas.en_el_inventario(registros, encontradas.indice(peticion))
+
+    def _situacion(self, record):
+        """(situación, aplicaciones que se enseñan con ella): la dada de alta, con la suya; la que ya está en el
+        inventario, con aquellas con las que casa."""
+        suyas = [a for a, _ in getattr(self, 'inventario', {}).get(record.pk, [])]
+        situacion = encontradas.situacion(record, bool(suyas))
+        if situacion == encontradas.Situacion.DADA_DE_ALTA:
+            return situacion, [record.aplicacion] if record.aplicacion_id else []
+        return situacion, suyas if situacion == encontradas.Situacion.EN_EL_INVENTARIO else []
+
+    def render_titulo(self, record):
+        if not record.titulo:
+            return format_html('<span class="text-secondary">{}</span>', 'Sin título')
+        return texto(record.titulo)
+
+    def value_titulo(self, record):
+        return record.titulo
+
+    def render_url(self, record):
+        url = record.html_url() if record.url else '—'
+        if not record.redirige_a:
+            return url
+        # adónde manda, si es otra máquina: como texto (no se enlaza ni se sigue)
+        return format_html('{} <span class="text-secondary small" title="Redirige a {}">→ {}</span>', url,
+                           record.redirige_a, record.redirige_a)
+
+    def value_url(self, record):
+        return f'{record.url} → {record.redirige_a}' if record.redirige_a else record.url
+
+    def render_codigo(self, value):
+        return html_codigo(value)
+
+    def render_servidor(self, value):
+        return texto(value)
+
+    def render_tipo(self, value):
+        return texto(value)
+
+    def render_error(self, value):
+        return texto(value)
+
+    def render_certificado(self, value):
+        return html_certificado(value)
+
+    def value_certificado(self, value):
+        return f'{value} (caduca el {value.caducidad:%d/%m/%Y})' if value else ''
+
+    def render_estado(self, record):
+        return html_situacion(*self._situacion(record))
+
+    def value_estado(self, record):
+        situacion, aplicaciones = self._situacion(record)
+        return ', '.join([situacion.label, *(str(a) for a in aplicaciones)])

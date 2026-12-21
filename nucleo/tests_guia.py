@@ -342,10 +342,11 @@ class LoQueCuentaLaGuiaConLaBase(TestCase):
             self.assertTrue(puede(modelo), modelo)
         self.assertTrue(puede('nucleo.nota', 'add'))
         self.assertTrue(puede('escaner.conflictorevisado', 'add'))
-        # los equipos descubiertos los revisa, sin añadirlos ni borrarlos
-        self.assertTrue(puede('descubrimiento.equipodescubierto'))
-        self.assertFalse(puede('descubrimiento.equipodescubierto', 'add'))
-        self.assertFalse(puede('descubrimiento.equipodescubierto', 'delete'))
+        # los equipos descubiertos y las apps encontradas los revisa, sin añadirlos ni borrarlos
+        for modelo in ('descubrimiento.equipodescubierto', 'descubrimiento.webencontrada'):
+            self.assertTrue(puede(modelo), modelo)
+            self.assertFalse(puede(modelo, 'add'), modelo)
+            self.assertFalse(puede(modelo, 'delete'), modelo)
         for modelo in ('maquinas.acceso', 'red.puertoabierto', 'red.segmento', 'red.rango', 'red.vrf',
                        'maquinas.categoriamaquina', 'maquinas.fabricante', 'maquinas.modelo', 'maquinas.cluster',
                        'ubicaciones.sede', 'ubicaciones.ubicacion', 'nucleo.etiqueta',

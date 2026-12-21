@@ -3,7 +3,7 @@ from django.urls import path
 from nucleo.rutas import rutas
 
 from . import filtros, formularios, tablas, vistas
-from .models import EquipoDescubierto, PerfilAcceso
+from .models import EquipoDescubierto, PerfilAcceso, WebEncontrada
 
 app_name = 'descubrimiento'
 
@@ -49,4 +49,14 @@ urlpatterns = [
          name='equipodescubierto_ignorar'),
     path(f'{EquipoDescubierto.URL}/<int:pk>/pendiente/', vistas.EquipoDescubiertoPendiente.as_view(),
          name='equipodescubierto_pendiente'),
+    # las apps encontradas: sin «Añadir», las apunta la lectura de las webs del escáner
+    *sin(rutas(WebEncontrada, tablas.WebEncontradaTabla, filtros.WebEncontradaFiltro,
+               formularios.WebEncontradaFormulario, ficha=vistas.WebEncontradaFicha,
+               lista=vistas.WebEncontradaLista), 'nuevo'),
+    # los botones de su ficha
+    path(f'{WebEncontrada.URL}/<int:pk>/alta/', vistas.WebEncontradaAlta.as_view(), name='webencontrada_alta'),
+    path(f'{WebEncontrada.URL}/<int:pk>/descartar/', vistas.WebEncontradaDescartar.as_view(),
+         name='webencontrada_descartar'),
+    path(f'{WebEncontrada.URL}/<int:pk>/mostrar/', vistas.WebEncontradaMostrar.as_view(),
+         name='webencontrada_mostrar'),
 ]

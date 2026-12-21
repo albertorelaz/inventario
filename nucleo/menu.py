@@ -73,11 +73,13 @@ MENU = [
         ('Vista de cables', 'conexiones:diagrama', '', 'ti-topology-complex', 'conexiones.view_enlace',
          'conexiones.diagrama'),
     ]),
-    # lo que encuentra la red y no está en el inventario (la lista abre los pendientes) y cómo entra la aplicación a
-    # leer los equipos
+    # lo que encuentra la red y no está en el inventario (las listas abren lo que falta por revisar: los equipos y las
+    # webs de los puertos abiertos) y cómo entra la aplicación a leer los equipos
     ('Descubrimiento', 'ti-zoom-scan', [
         ('Equipos descubiertos', 'descubrimiento:equipodescubierto_lista', '', 'ti-zoom-question',
          'descubrimiento.view_equipodescubierto', 'descubrimiento.equipodescubierto'),
+        ('Apps encontradas', 'descubrimiento:webencontrada_lista', '', 'ti-world-search',
+         'descubrimiento.view_webencontrada', 'descubrimiento.webencontrada'),
         ('Perfiles de acceso', 'descubrimiento:perfilacceso_lista', '', 'ti-key', 'descubrimiento.view_perfilacceso',
          'descubrimiento.perfilacceso'),
     ]),

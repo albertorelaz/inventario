@@ -11,7 +11,7 @@ from django.test import SimpleTestCase
 from django.urls import get_resolver, reverse
 
 from conexiones.models import Enlace, MacVista
-from descubrimiento.models import EquipoDescubierto
+from descubrimiento.models import EquipoDescubierto, WebEncontrada
 from maquinas.models import Acceso, Maquina
 from prestamos.models import LineaMovil, Prestamo
 from red.models import PuertoAbierto
@@ -33,6 +33,8 @@ class CadaPagina(PruebaWeb):
         MacVista.objects.create(switch=self.d.esxi, mac=self.d.mac_vm.direccion, vlan=10)
         Enlace.objects.create(equipo_a=self.d.esxi, puerto_a=self.d.puerto_esxi, equipo_b=self.d.pc, medio='cobre')
         EquipoDescubierto.objects.create(mac='00:00:5e:00:53:01', ip=self.d.ip_revisar, fuente='escaner')
+        WebEncontrada.objects.create(puerto=PuertoAbierto.objects.create(ip=self.d.ip_pc, puerto=8080, servicio='http'),
+                                     esquema='http', codigo=200, url='http://10.20.0.171:8080/', titulo='Panel')
         Prestamo.objects.create(maquina=self.d.pc, persona=self.d.lucia)
         LineaMovil.objects.create(numero='+447700900123', persona=self.d.lucia, dispositivo=self.d.pc)
         get_resolver().url_patterns         # PAGINAS se rellena al cargar las URLs
@@ -40,7 +42,8 @@ class CadaPagina(PruebaWeb):
         for modelo in PAGINAS:
             with self.subTest(modelo=modelo.__name__):
                 self.abre(url_de(modelo, 'lista'))
-                if url_de(modelo, 'nuevo'):             # los puertos abiertos y los descubiertos no se añaden a mano
+                if url_de(modelo, 'nuevo'):             # los puertos abiertos, los descubiertos y las apps
+                                                        # encontradas no se añaden a mano
                     self.abre(url_de(modelo, 'nuevo'))
                 obj = modelo.objects.order_by('pk').first()
                 self.assertIsNotNone(obj, f'Sin {modelo.__name__} en los datos de las pruebas')
