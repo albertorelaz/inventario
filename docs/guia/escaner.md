@@ -382,14 +382,15 @@ Después de los certificados, el escaneo de puertos pide la página de inicio (�
 abiertos en esas mismas IPs: los de un servicio web (http, https y los demás que se abren con el navegador) y unos
 números que suelen ser una web (81 a 85, 8082, 10443...). Por HTTPS en los puertos TLS y por HTTP en los demás, con un
 GET y nada más: sin cookies, usuarios ni contraseñas, sin proxy, 5 segundos por paso y 256 KB de la página como mucho.
-Solo sigue las redirecciones a la misma IP; la que va a otra máquina se apunta y no se sigue. Una web leída bien no se
-vuelve a pedir hasta pasadas 20 horas (una que falló, 2 horas).
+Solo sigue las redirecciones a la misma IP y a uno de los puertos web que acaba de ver abiertos en ella; la que va a
+otra máquina o a otro puerto se apunta y no se sigue. Una web leída bien no se vuelve a pedir hasta pasadas 20 horas
+(una que falló, 2 horas).
 
 Lo que responde cada una (el código HTTP, el título, el servidor, adónde redirige, su certificado) se apunta en
 **Descubrimiento → Apps encontradas**, una fila por puerto, para darla de alta como aplicación o descartarla: ver
-[Apps encontradas](apps-encontradas.md). Usa los mismos puertos TCP que el escaneo de puertos, así que tampoco hace
-falta otra regla en el cortafuegos. Lo que apunta o cambia queda en su historial firmado «Escáner», con «Leída en
-http://IP:puerto».
+[Apps encontradas](apps-encontradas.md). Solo se conecta a los puertos web que el escaneo de puertos acaba de ver
+abiertos (también al seguir una redirección), así que tampoco hace falta otra regla en el cortafuegos. Lo que apunta
+o cambia queda en su historial firmado «Escáner», con «Leída en http://IP:puerto».
 
 La línea «Webs: …» del resultado de `manage.py puertos` dice cuántos puertos web ha visto, cuántos ha leído (los
 demás se leyeron hace poco), cuántos responden y cuántas webs son nuevas (las que responden por primera vez). Si una

@@ -5,22 +5,26 @@ puerto web que acaba de ver abierto. Solo esas IPs (las de los segmentos con «E
 del descubrimiento, nunca) y esos puertos: nada de internet.
 
 - Qué puertos: los TCP de un servicio web (SERVICIOS_WEB) o con un número de PUERTOS_WEB.
-- Cómo: un GET de «/» con Host = la IP (y el puerto, si no es el de siempre) y un User-Agent que dice que es el
-  inventario. Nada más: ni cookies ni credenciales de ningún tipo. Directo, sin proxy; ESPERA segundos por operación,
-  PLAZO para todo lo de un puerto y, de la página, MAXIMO bytes como mucho (el <title> va al principio). Por HTTPS en
-  los puertos TLS (los de escaner/certificados y HTTPS_PRIMERO), sin comprobar el certificado y sin nombre (SNI): se
-  pide a la IP, como un navegador con https://IP. Por HTTP en los demás. Si lo que responde dice que era el otro (un
-  400 como el de «plain HTTP request sent to HTTPS port», algo que no es HTTP, un saludo TLS que no sale, una conexión
-  cortada), se prueba el otro una vez.
-- Redirecciones: solo se siguen las que van a la misma IP (otro esquema, puerto o ruta), REDIRECCIONES como mucho. La
-  que va a otra máquina se apunta («Redirige a») y no se sigue.
+- Cómo: un GET de «/» con Host = la IP (y el puerto, si no es el de siempre), un User-Agent que dice que es el
+  inventario y las cabeceras de cualquier GET (Accept, Accept-Encoding: identity y Connection: close). Nada más: ni
+  cookies ni credenciales de ningún tipo. Directo, sin proxy; ESPERA segundos por operación, PLAZO para todo lo de un
+  puerto y, de la página, MAXIMO bytes como mucho (el <title> va al principio). Por HTTPS en los puertos TLS (los de
+  escaner/certificados y HTTPS_PRIMERO), sin comprobar el certificado y sin nombre (SNI): se pide a la IP, como un
+  navegador con https://IP. Por HTTP en los demás. Si lo que responde dice que era el otro (un 400 como el de «plain
+  HTTP request sent to HTTPS port», algo que no es HTTP, un saludo TLS que no sale, una conexión cortada), se prueba el
+  otro una vez.
+- Redirecciones: solo se siguen las que van a la misma IP y a uno de los puertos web que se acaban de ver abiertos en
+  ella (otro esquema, otra ruta o uno de esos puertos), REDIRECCIONES como mucho. La que va a otra máquina, o a otro
+  puerto de la IP (uno cerrado, o el 9100 de una impresora, que imprime lo que le llega), se apunta («Redirige a») y
+  no se sigue: no se le manda nada.
 - Un puerto leído bien hace menos de RELEER no se vuelve a leer (uno que falló, REINTENTAR): una web cambia poco, y así
   cada escaneo de puertos (cada 3 horas por defecto) no las pide todas otra vez.
 - Lo que se apunta, una fila por puerto: el código HTTP, la URL de la última respuesta (sin lo que va detrás de «?»,
   «;» o «#»: puede llevar una sesión), el título (con las entidades traducidas, sin caracteres de control ni espacios de
-  más, recortado), la cabecera Server, el tipo de contenido, el último error y cuándo se vio y se leyó; en HTTPS, el
-  certificado de Certificados con la huella del que presenta (los apunta el paso de los certificados, justo antes). Si
-  una lectura falla, se queda lo de la última que salió bien, con el error.
+  más, recortado), la cabecera Server, el tipo de contenido, adónde redirige (si no se sigue: su URL, con un nombre de
+  máquina limpio y LARGO_URL como mucho), el último error y cuándo se vio y se leyó; en HTTPS, el certificado de
+  Certificados con la huella del que presenta (los apunta el paso de los certificados, justo antes). Si una lectura
+  falla, se queda lo de la última que salió bien, con el error.
 Lo que llega de la red no es de fiar: se guarda limpio y recortado, y la web lo enseña como texto. El HTML no se
 ejecuta ni se pinta nunca: solo se busca su <title>. Todo queda en el historial firmado «Escáner», con «Leída en
 http://ip:puerto».
@@ -37,6 +41,7 @@ import ssl
 import time
 import unicodedata
 import zlib
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -94,7 +99,9 @@ _CIERRE_BYTES = re.compile(rb'</title[\s/>]', re.I)
 _META = re.compile(rb'<meta[^>]{0,500}?charset\s*=\s*["\']?\s*([A-Za-z0-9._:-]{1,40})', re.I)
 _CHARSET = re.compile(r'charset\s*=\s*["\']?\s*([A-Za-z0-9._:-]{1,40})', re.I | re.A)
 _TIPO = re.compile(r'[a-z0-9][a-z0-9!#$&^_.+-]{0,48}/[a-z0-9][a-z0-9!#$&^_.+-]{0,48}')
-_NOMBRE = re.compile(r'[\w.-]{1,253}')
+# un nombre de máquina (ya en ASCII y en minúsculas): letras, cifras, «-» y «_», en partes de 63 como mucho
+_NOMBRE = re.compile(r'[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63})*\.?')
+LARGO_NOMBRE = 253
 _RUTA = re.compile(r'/[!-~]*')
 # las codificaciones que no son las de una página: las que los navegadores no usan nunca o no son texto
 NO_VALEN = frozenset({'utf-7', 'unicode-escape', 'raw-unicode-escape', 'idna', 'punycode', 'undefined', 'charmap',
@@ -122,12 +129,13 @@ class Lectura:
 
 @dataclass
 class Objetivo:
-    """Un puerto web que se lee: su IP (texto), su número, el PuertoAbierto (con su DireccionIP) y si se pide primero
-    por HTTPS."""
+    """Un puerto web que se lee: su IP (texto), su número, el PuertoAbierto (con su DireccionIP), si se pide primero
+    por HTTPS y los puertos web que se han visto abiertos en su IP (los únicos a los que se sigue una redirección)."""
     ip: str
     puerto: int
     abierto: object
     https: bool
+    puertos_web: frozenset = frozenset()
 
     def donde(self):
         esquema = 'https' if self.https else 'http'
@@ -276,10 +284,25 @@ def _ruta(path, query=''):
 
 def _url(esquema, host, puerto, ruta):
     """La URL que se apunta (la de la web o adónde redirige): sin usuario ni contraseña ni lo que va detrás de «?», «;»
-    o «#» (puede llevar una sesión o un token). Si no cabe, solo esquema://host:puerto/."""
+    o «#» (puede llevar una sesión o un token), y de LARGO_URL como mucho: si no cabe, solo esquema://host:puerto/ y,
+    si ni eso cabe, ''."""
     ruta = ruta.split('?', 1)[0].split(';', 1)[0].split('#', 1)[0] or '/'
     base = f'{esquema}://{_host(host, puerto, esquema)}'
-    return base + ruta if len(base + ruta) <= LARGO_URL else base + '/'
+    for url in (base + ruta, base + '/'):
+        if len(url) <= LARGO_URL:
+            return url
+    return ''
+
+
+def _nombre(host):
+    """El nombre de máquina de una URL, para apuntarlo: en ASCII (el de otras letras, como lo pide un navegador:
+    «xn--...») y solo con letras, cifras, «-», «_» y puntos; '' si no lo es (lleva caracteres de control, los de cambiar
+    el sentido de la escritura, espacios...) o pasa de LARGO_NOMBRE."""
+    try:
+        host = host.encode('idna').decode('ascii').lower()
+    except UnicodeError:
+        return ''
+    return host if len(host) <= LARGO_NOMBRE and _NOMBRE.fullmatch(host) else ''
 
 
 def _destino(ip, esquema, puerto, ruta, location):
@@ -301,14 +324,22 @@ def _destino(ip, esquema, puerto, ruta, location):
         otra_ip = ipaddress.ip_address(host)
     except ValueError:
         otra_ip = None
-    if otra_ip != ip:
-        if otra_ip is None and not _NOMBRE.fullmatch(host):         # ni una IP ni un nombre
+    if otra_ip == ip:
+        ruta = _ruta(partes.path, partes.query)
+        if len(ruta) > LARGO_RUTA or not _RUTA.fullmatch(ruta):
             return None
-        return _url(nuevo, host, otro_puerto, _ruta(partes.path))
-    ruta = _ruta(partes.path, partes.query)
-    if len(ruta) > LARGO_RUTA or not _RUTA.fullmatch(ruta):
-        return None
-    return nuevo, otro_puerto or DEFECTO[nuevo], ruta
+        return nuevo, otro_puerto or DEFECTO[nuevo], ruta
+    # otra máquina: una IP o un nombre. Una IPv6 con zona («fe80::1%eth0») no es de otra máquina, y lo que va detrás
+    # del «%» puede ser cualquier cosa: no se entiende
+    if otra_ip is not None:
+        if getattr(otra_ip, 'scope_id', None):
+            return None
+        host = str(otra_ip)
+    else:
+        host = _nombre(host)
+        if not host:
+            return None
+    return _url(nuevo, host, otro_puerto, _ruta(partes.path)) or None
 
 
 # --------------------------------------------------------------------------------------------------------- la red
@@ -497,9 +528,10 @@ def _pide(ip, puerto, esquema, ruta, plazo):
         sock.close()
 
 
-def _sigue(ip, puerto, esquema, plazo):
-    """Pide «/» y sigue las redirecciones a la misma IP: (Lectura, otro_esquema). otro_esquema: la primera respuesta
-    dice que el puerto es del otro esquema (se prueba)."""
+def _sigue(ip, puerto, esquema, plazo, puertos_web):
+    """Pide «/» y sigue las redirecciones a la misma IP, solo a uno de sus puertos web abiertos (`puertos_web`):
+    (Lectura, otro_esquema). La que va a otro puerto o a otra máquina se apunta en redirige_a y no se sigue.
+    otro_esquema: la primera respuesta dice que el puerto es del otro esquema (se prueba)."""
     lectura = Lectura()
     ruta = '/'
     vistas = {(esquema, puerto, ruta)}
@@ -520,7 +552,12 @@ def _sigue(ip, puerto, esquema, plazo):
             lectura.error = 'Redirige a una URL que no se entiende o que no es una web.'
             return lectura, False
         if isinstance(destino, str):
-            lectura.redirige_a = destino
+            lectura.redirige_a = limpio(destino, LARGO_URL)
+            return lectura, False
+        if destino[1] not in puertos_web:
+            # un puerto de la IP que no se ha visto abierto como web: no se le manda nada (puede estar cerrado, o ser
+            # el de una impresora, que imprime lo que le llega)
+            lectura.redirige_a = _url(destino[0], ip, destino[1], destino[2])
             return lectura, False
         if destino in vistas:
             lectura.error = 'Redirige en bucle.'
@@ -533,16 +570,19 @@ def _sigue(ip, puerto, esquema, plazo):
     return lectura, False
 
 
-def lee_una(ip, puerto, https_primero=False):
-    """Lee la web de un puerto de una IP (ver el principio del módulo). Una Lectura; nunca lanza: lo que falla va en su
-    error."""
+def lee_una(ip, puerto, https_primero=False, puertos_web=()):
+    """Lee la web de un puerto de una IP (ver el principio del módulo). puertos_web: los puertos web que se han visto
+    abiertos en esa IP, los únicos a los que se sigue una redirección a otro puerto (sin ellos, a ninguno). Una
+    Lectura; nunca lanza: lo que falla va en su error."""
     try:
         ip = ipaddress.ip_address(str(ip))
+        puerto = int(puerto)
+        puertos_web = frozenset(puertos_web) | {puerto}
         plazo = _Plazo(PLAZO, ESPERA)
         primero, otro = ('https', 'http') if https_primero else ('http', 'https')
-        lectura, probar_otro = _sigue(ip, int(puerto), primero, plazo)
+        lectura, probar_otro = _sigue(ip, puerto, primero, plazo, puertos_web)
         if probar_otro:
-            segunda, _ = _sigue(ip, int(puerto), otro, plazo)
+            segunda, _ = _sigue(ip, puerto, otro, plazo, puertos_web)
             if segunda.codigo is not None:
                 lectura = segunda
     except Exception as e:      # noqa: BLE001 — una lectura que falla no para las demás: se apunta su error
@@ -570,6 +610,12 @@ def que_leer(ips, abiertos=None):
             p.ip = o
             https = servicio in certificados.SERVICIOS_TLS or p.puerto in HTTPS_PRIMERO
             salida.append(Objetivo(ip, p.puerto, p, https))
+    # de cada IP, sus puertos web abiertos: a ellos (y a ningún otro) se sigue una redirección de una de sus webs
+    por_ip = defaultdict(set)
+    for t in salida:
+        por_ip[t.ip].add(t.puerto)
+    for t in salida:
+        t.puertos_web = frozenset(por_ip[t.ip])
     return sorted(salida, key=lambda t: (ipaddress.ip_address(t.ip), t.puerto))
 
 
@@ -601,7 +647,7 @@ def lee(ips, ahora=None, abiertos=None, lector=None):
         return resultado
 
     def una(t):
-        return t, lector(t.ip, t.puerto, https_primero=t.https)
+        return t, lector(t.ip, t.puerto, https_primero=t.https, puertos_web=t.puertos_web)
 
     with ThreadPoolExecutor(max_workers=min(SIMULTANEAS, len(leer))) as hilos:
         leidas = list(hilos.map(una, leer))

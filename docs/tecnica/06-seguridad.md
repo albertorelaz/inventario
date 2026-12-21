@@ -238,9 +238,10 @@ ella se podría pedir cualquier operación. Por eso va en una cuenta propia con 
 contenedor que la necesita.
 
 **Las webs de la red** ([Apps encontradas](../guia/apps-encontradas.md)) se leen con lo mínimo: un GET de «/» a los
-puertos web que el escáner acaba de ver abiertos, y las redirecciones a la misma IP (3 como mucho). La petición la
-escribe el propio escáner: sin cookies, usuarios, contraseñas ni cabeceras de autenticación, y sin proxy aunque el
-contenedor tuviera uno. Cada paso espera 5 segundos como mucho y de la página se leen 256 KB como mucho. El certificado
+puertos web que el escáner acaba de ver abiertos, y las redirecciones a la misma IP y a uno de esos puertos (3 como
+mucho; a otro puerto, uno cerrado o el de una impresora, no se conecta). La petición la escribe el propio escáner:
+sin cookies, usuarios, contraseñas ni cabeceras de autenticación, y sin proxy aunque el contenedor tuviera uno. Cada
+paso espera 5 segundos como mucho y de la página se leen 256 KB como mucho. El certificado
 del HTTPS no se comprueba, porque no se manda nada que proteger: solo se apunta su huella, para enlazarlo con el que ya
 está en el inventario. Lo que responde una web lo decide quien la controla, así que no es de fiar: se guarda limpio y
 recortado (el título, el servidor, adónde redirige), sale siempre escapado, solo se enlaza si es http o https (en otra

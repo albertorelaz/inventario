@@ -111,7 +111,7 @@ class Migration(migrations.Migration):
                     "redirige_a",
                     models.CharField(
                         blank=True,
-                        help_text="Otra máquina a la que manda: se apunta, pero no se sigue.",
+                        help_text="Adónde manda, si no se sigue (otra máquina, u otro puerto de su IP que no es una web abierta).",
                         max_length=500,
                         verbose_name="redirige a",
                     ),
@@ -303,7 +303,7 @@ class Migration(migrations.Migration):
                     "redirige_a",
                     models.CharField(
                         blank=True,
-                        help_text="Otra máquina a la que manda: se apunta, pero no se sigue.",
+                        help_text="Adónde manda, si no se sigue (otra máquina, u otro puerto de su IP que no es una web abierta).",
                         max_length=500,
                         verbose_name="redirige a",
                     ),

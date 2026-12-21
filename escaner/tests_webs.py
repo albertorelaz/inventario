@@ -1,16 +1,21 @@
 """
 Pruebas de la lectura de las webs (escaner/webs.py, la lista «Apps encontradas»):
 - de verdad, contra servidores HTTP y HTTPS de pruebas en 127.0.0.1 (sin red de fuera): lo que se manda (y lo que
-  no), el título (limpio, con sus codificaciones), las redirecciones (las de la misma IP se siguen; las de otra
-  máquina solo se apuntan), el límite de bytes, el tiempo de espera y el cambio de esquema;
-- en el escaneo de puertos, con la lectura simulada: qué puertos se leen, lo que se apunta (con su historial firmado
-  «Escáner» y el certificado de Certificados por su huella), que no se relee lo leído hace poco, que una lectura que
-  falla no borra lo de antes, que nunca cambia el estado de una revisada y que, si la lectura falla entera, el escaneo
-  de puertos sigue guardado.
+  no), el título (limpio, con sus codificaciones), las redirecciones (las de la misma IP a uno de sus puertos web
+  abiertos se siguen; las de otra máquina o a otro puerto solo se apuntan, sin conectarse a él), el límite de bytes,
+  el tiempo de espera y el cambio de esquema;
+- sin red, adónde redirige: lo que se apunta (un nombre de máquina limpio, LARGO_URL como mucho) y lo que no se
+  entiende;
+- en el escaneo de puertos, con la lectura simulada: qué puertos se leen (y a qué puertos de su IP puede seguir una
+  redirección), lo que se apunta (con su historial firmado «Escáner» y el certificado de Certificados por su huella),
+  que no se relee lo leído hace poco, que una lectura que falla no borra lo de antes, que nunca cambia el estado de
+  una revisada, que una redirección que no se entiende no impide apuntar la web y que, si la lectura falla entera, el
+  escaneo de puertos sigue guardado.
 """
 import codecs
 import gzip
 import hashlib
+import ipaddress
 import os
 import socket
 import ssl
@@ -232,6 +237,35 @@ class LecturaDeVerdad(SimpleTestCase):
         ipv6 = Servidor(self, redirige('https://[2001:db8::10]:8443/entrar?sesion=1'))
         self.assertEqual(webs.lee_una('127.0.0.1', ipv6.puerto).redirige_a, 'https://[2001:db8::10]:8443/entrar')
 
+    def test_a_otro_puerto_de_su_ip_solo_si_es_una_web_abierta(self):
+        """A otro puerto de la misma IP, solo si es uno de los puertos web que el escaneo acaba de ver abiertos en ella
+        (puertos_web). A cualquier otro (uno cerrado, el 9100 de una impresora, que imprime lo que le llega) no se le
+        manda nada: ni se conecta. Se apunta adónde redirige."""
+        destino = Servidor(self, {'/entrar?sesion=1': pagina('La de verdad')})
+        libre = socket.create_server(('127.0.0.1', 0))
+        cerrado = libre.getsockname()[1]
+        libre.close()
+        origenes = {p: Servidor(self, redirige(f'http://127.0.0.1:{p}/entrar?sesion=1'))
+                    for p in (destino.puerto, cerrado, 9100)}
+        with mock.patch('socket.create_connection', wraps=socket.create_connection) as conecta:
+            # uno de sus puertos web abiertos: se sigue
+            srv = origenes[destino.puerto]
+            lectura = webs.lee_una('127.0.0.1', srv.puerto, puertos_web={srv.puerto, destino.puerto})
+            self.assertEqual((lectura.codigo, lectura.url, lectura.titulo, lectura.redirige_a, lectura.error),
+                             (200, f'http://127.0.0.1:{destino.puerto}/entrar', 'La de verdad', '', ''))
+            self.assertEqual(destino.rutas(), ['/entrar?sesion=1'])
+            # el mismo sin que se haya visto abierto como web, uno cerrado y el de una impresora: no se siguen
+            for puerto, srv in origenes.items():
+                with self.subTest(puerto=puerto):
+                    lectura = webs.lee_una('127.0.0.1', srv.puerto, puertos_web={srv.puerto, 8080})
+                    self.assertEqual((lectura.codigo, lectura.url, lectura.titulo, lectura.redirige_a, lectura.error),
+                                     (302, f'http://127.0.0.1:{srv.puerto}/', '',
+                                      f'http://127.0.0.1:{puerto}/entrar', ''))
+        self.assertEqual(destino.conexiones, 1)
+        self.assertEqual([c.args[0] for c in conecta.call_args_list],
+                         [('127.0.0.1', p) for p in (origenes[destino.puerto].puerto, destino.puerto,
+                                                     *(srv.puerto for srv in origenes.values()))])
+
     def test_demasiadas_redirecciones_en_bucle_o_a_lo_que_no_es_una_web(self):
         srv = Servidor(self, {'/': redirige('/1'), '/1': redirige('/2'), '/2': redirige('/3'), '/3': redirige('/4'),
                               '/4': pagina('Demasiado lejos')})
@@ -243,8 +277,11 @@ class LecturaDeVerdad(SimpleTestCase):
         lectura = webs.lee_una('127.0.0.1', bucle.puerto)
         self.assertEqual((bucle.rutas(), lectura.error), (['/', '/a'], 'Redirige en bucle.'))
         for destino in ('javascript:alert(1)', 'ftp://192.0.2.10/', 'http://[no-es-ipv6]/', 'http://[v1.a:<b>]/',
-                        'http://a b/'):
-            with self.subTest(destino):
+                        'http://a b/',
+                        # una IPv6 con zona (lo de detrás del «%» puede ser cualquier cosa) y nombres que no lo son
+                        'http://[fe80::1%25' + 'a' * 600 + ']/x', 'http://[fe80::1%25\u202eotra\x01]/x',
+                        'http://[fe80::1%25a\x00b]/x', 'http://a\x00b.example.org/', 'http://\u202eotra.example.org/'):
+            with self.subTest(destino[:40]):
                 otro = Servidor(self, redirige(destino))
                 lectura = webs.lee_una('127.0.0.1', otro.puerto)
                 self.assertEqual((lectura.codigo, lectura.redirige_a, lectura.error),
@@ -421,6 +458,42 @@ class ElTitulo(SimpleTestCase):
                 self.assertEqual(webs.titulo_de(datos, tipo), titulo)
 
 
+class AdondeRedirige(SimpleTestCase):
+    """_destino y _url, sin red: lo que se apunta de una redirección que no se sigue."""
+    IP = ipaddress.ip_address('10.20.0.31')
+
+    def destino(self, location):
+        return webs._destino(self.IP, 'http', 80, '/', location)
+
+    def test_lo_que_se_apunta(self):
+        for location, apuntada in (
+                ('http://Intranet.Example.org:8080/a/b;s=1?sesion=1#x', 'http://intranet.example.org:8080/a/b'),
+                ('https://intranet.example.org./', 'https://intranet.example.org./'),
+                # un nombre con otras letras, como lo pide un navegador
+                ('https://Bücher.example.org/x', 'https://xn--bcher-kva.example.org/x'),
+                ('http://[2001:DB8::10]/x', 'http://[2001:db8::10]/x'),
+                # una ruta larga: sin ella, para no pasar de LARGO_URL
+                ('http://intranet.example.org/' + 'r' * 600, 'http://intranet.example.org/')):
+            with self.subTest(location[:40]):
+                self.assertEqual(self.destino(location), apuntada)
+        # a la misma IP: lo que se pide (si es uno de sus puertos web abiertos)
+        self.assertEqual(self.destino('https://10.20.0.31:9100/x?y=1'), ('https', 9100, '/x?y=1'))
+        self.assertEqual(webs._url('http', 'a' * 600, 80, '/x'), '')
+
+    def test_lo_que_no_se_entiende(self):
+        for location in (
+                # una IPv6 con zona: lo de detrás del «%» puede ser cualquier cosa, también caracteres de control o un
+                # NUL, que la base de datos no admite
+                'http://[fe80::1%25' + 'a' * 600 + ']/x', 'http://[fe80::1%25\u202eotra\x01]/x',
+                'http://[fe80::1%25a\x00b]/x', 'http://[fe80::1%25eth0]/x',
+                # un nombre que no lo es: con caracteres de control, de cambiar el sentido de la escritura o
+                # demasiado largo
+                'http://a\x00b.example.org/x', 'http://a\x01b.example.org/x', 'http://\u202eotra.example.org/x',
+                'http://' + 'a' * 64 + '.example.org/x', 'http://' + '.'.join(['a' * 63] * 4) + '/x'):
+            with self.subTest(location[:40]):
+                self.assertIsNone(self.destino(location))
+
+
 class QuePuertos(SimpleTestCase):
     def test_los_puertos_web(self):
         self.assertLessEqual(webs.PUERTOS_WEB, set(PUERTOS_COMUNES))
@@ -466,9 +539,11 @@ class LecturaEnElEscaneo(TestCase):
         abiertos = self.ABIERTOS if abiertos is None else abiertos
         lecturas = self.lecturas() if lecturas is None else lecturas
         llamadas, salida = [], []
+        self.puertos_web = {}           # {(ip, puerto): los puertos a los que puede seguir una redirección}
 
-        def lector(ip, puerto, https_primero=False):
+        def lector(ip, puerto, https_primero=False, puertos_web=frozenset()):
             llamadas.append((ip, puerto, https_primero))
+            self.puertos_web[(ip, puerto)] = puertos_web
             return lecturas.get((ip, puerto), webs.Lectura(error='Lo que responde no es HTTP.'))
         with mock.patch.object(sondas, 'abiertos', side_effect=lambda o: {ip: set(abiertos.get(ip, ())) for ip in o}), \
                 mock.patch.object(sondas, 'nombres_dns', return_value={}), \
@@ -489,6 +564,11 @@ class LecturaEnElEscaneo(TestCase):
         # ni el 22, el 5432 o el 9100 ni la máquina excluida; el 443, primero por HTTPS
         self.assertEqual(llamadas, [('10.20.0.31', 80, False), ('10.20.0.31', 443, True), ('10.20.0.31', 8080, False),
                                     ('10.20.0.32', 8000, False)])
+        # una redirección a otro puerto de su IP solo se sigue a sus puertos web abiertos (ni al 22, ni al 5432, ni al
+        # 9100 de una impresora)
+        web1 = frozenset({80, 443, 8080})
+        self.assertEqual(self.puertos_web, {('10.20.0.31', 80): web1, ('10.20.0.31', 443): web1,
+                                            ('10.20.0.31', 8080): web1, ('10.20.0.32', 8000): frozenset({8000})})
         self.assertEqual(WebEncontrada.objects.count(), 4)
         https = self.web('10.20.0.31', 443)
         self.assertEqual((https.esquema, https.codigo, https.url, https.titulo, https.servidor, https.tipo,
@@ -556,6 +636,22 @@ class LecturaEnElEscaneo(TestCase):
                          ('https', 302, 'https://10.20.0.31:8080/', 'Panel', 'ServidorDePruebas', 'text/html',
                           'https://web1.example.org/panel', self.cert, '', e.ahora, True))
         self.assertIn('Webs: 4 puertos web, 4 leídos, 4 responden, 4 nuevas', salida)    # nuevas en la lista
+
+    def test_una_redireccion_que_no_se_entiende_no_impide_apuntarla(self):
+        """Lo que llegaba tal cual a «Redirige a» (una IPv6 con una zona de 600 caracteres, que no cabe; caracteres de
+        control; un NUL, que la base de datos no admite) ahora no se entiende: la web se apunta, con su error."""
+        lecturas = {}
+        for puerto, location in ((80, 'http://[fe80::1%25' + 'a' * 600 + ']/x'),
+                                 (443, 'http://[fe80::1%25\u202eotra\x01]/x'), (8080, 'http://[fe80::1%25a\x00b]/x')):
+            srv = Servidor(self, redirige(location))
+            lecturas[('10.20.0.31', puerto)] = webs.lee_una('127.0.0.1', srv.puerto)
+        e, _, _ = self.escanea(lecturas=lecturas)
+        self.assertEqual(e.webs.errores, [])
+        for puerto in (80, 443, 8080):
+            with self.subTest(puerto=puerto):
+                web = self.web('10.20.0.31', puerto)
+                self.assertEqual((web.esquema, web.codigo, web.redirige_a, web.error),
+                                 ('http', 302, '', 'Redirige a una URL que no se entiende o que no es una web.'))
 
     def test_no_cambia_el_estado_ni_la_revision(self):
         self.escanea()

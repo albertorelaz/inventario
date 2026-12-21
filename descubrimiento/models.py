@@ -537,7 +537,8 @@ class WebEncontrada(Base):
     servidor = models.CharField('servidor', max_length=200, blank=True, help_text='Lo que dice su cabecera Server.')
     tipo = models.CharField('tipo de contenido', max_length=100, blank=True)
     redirige_a = models.CharField('redirige a', max_length=500, blank=True,
-                                  help_text='Otra máquina a la que manda: se apunta, pero no se sigue.')
+                                  help_text='Adónde manda, si no se sigue (otra máquina, u otro puerto de su IP que no '
+                                            'es una web abierta).')
     certificado = models.ForeignKey('certificados.Certificado', models.SET_NULL, null=True, blank=True,
                                     related_name='webs_encontradas', verbose_name='certificado',
                                     help_text='El que enseña su HTTPS, si está en Certificados.')

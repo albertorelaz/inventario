@@ -391,7 +391,7 @@ erDiagram
         int codigo "el código HTTP"
         text url "la de la última respuesta"
         text titulo "recortado y limpio"
-        text redirige_a "otra máquina: no se sigue"
+        text redirige_a "otra máquina u otro puerto: no se sigue"
         text estado "nueva, dada de alta o descartada"
     }
     Avistamiento {
