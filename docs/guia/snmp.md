@@ -354,7 +354,8 @@ Si casan varios, gana el de nombre más largo y, con el mismo nombre, el de vers
 distinguen por las tildes), no se usa ninguno de los dos: el programa se apunta como si no casara con ninguno, con el
 del catálogo de su mismo nombre y versión o, si no está, dado de alta.
 
-Lo que dio de alta la lectura no casa así: solo con el mismo nombre y la misma versión.
+Lo que dio de alta la lectura (o una [auditoría](importar-y-exportar.md#el-software-de-una-auditoría)) no casa así:
+solo con el mismo nombre y la misma versión.
 
 ### Cómo se parte lo leído
 
@@ -386,8 +387,10 @@ Lo que se da de alta lleva el nombre y la versión que salen del texto leído:
   misma fila: sigue con su «Desde», sus comentarios y sus notas. Motivo: «Leído por SNMP en «srv-ejemplo»: ahora casa
   con uno del catálogo escrito a mano». Si la máquina ya tenía ese, el otro se quita (ver
   [Qué se quita](#qué-se-quita)).
-- Lo apuntado a mano o importado no se toca: sigue con su origen, aunque el SNMP también lo vea. En lo apuntado por la
-  lectura no se cambian la máquina ni el software en el formulario (son lo que lee); lo demás, sí.
+- Lo apuntado a mano, importado o por una [auditoría](importar-y-exportar.md#el-software-de-una-auditoría) no se
+  toca: sigue con su origen, aunque el SNMP también lo vea (la línea de la máquina lo cuenta como «ya apuntados con
+  otro origen»). En lo apuntado por la lectura o por una auditoría no se cambian la máquina ni el software en el
+  formulario (son lo que se lee); lo demás, sí.
 - Lo de «Programas que no se apuntan» de [Ajustes](ajustes.md#software-instalado) no se apunta, aunque esté en el
   catálogo (`fonts-*` y `*-doc` dejan fuera las fuentes y la documentación).
 - Como mucho, 5.000 programas por lectura: con más, se apuntan los 5.000 primeros, no se quita ninguno y la línea de
@@ -411,7 +414,8 @@ máquina no responde, da un error, da la tabla vacía o da más de 5.000 program
 - Lo que tiene algo de una persona (comentarios, campos personalizados o notas) no se quita solo: se queda hasta que
   alguien lo quite, y la línea de la máquina lo dice («1 no se quitan: tienen comentarios, campos personalizados o notas
   de una persona»).
-- Lo apuntado a mano o importado no se quita nunca, aunque ya no se vea.
+- Lo apuntado a mano o importado no se quita nunca, aunque ya no se vea. Lo de una auditoría lo quita la auditoría
+  siguiente de esa máquina, no la lectura.
 - Una máquina retirada, excluida del descubrimiento o sin perfil de acceso no se lee: su software se queda como está.
 - La [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria) no toca el software: lo quita la propia lectura.
 
@@ -420,23 +424,42 @@ catálogo. Quitados de la máquina: 2 que no se ven desde hace más de 7 días.�
 
 ### El catálogo de software
 
-- Al acabar cada ronda, se quita del catálogo lo que dio de alta la lectura y ya no está en ninguna máquina, firmado
-  «SNMP» («Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP o una auditoría)»). No se quita si
-  alguien le ha puesto algo: licencia, fabricante, fin de soporte, comentarios, campos personalizados, etiquetas o
-  notas, o si lo usa un despliegue.
+- Al acabar cada ronda, se quita del catálogo lo que dio de alta la lectura o una auditoría y ya no está en ninguna
+  máquina, con ningún origen, firmado «SNMP» («Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP
+  o una auditoría)»); al acabar una auditoría, lo mismo, con su motivo. No se quita si alguien le ha
+  puesto algo: licencia, fabricante, fin de soporte, comentarios, campos personalizados, etiquetas o notas, o si lo
+  usa un despliegue.
 - Su nombre y su versión no se cambian en el formulario: son los que lee, y así lo reconoce. Para llamarlo de otra
   forma, escribe en el catálogo uno que case con lo leído: en la siguiente lectura entera las máquinas pasan a ese (con
   su «Desde», sus comentarios y sus notas) y el de la lectura se va del catálogo al acabar la ronda.
 - Los desplegables de software de los formularios (el del software instalado y el «Sobre» de un despliegue) enseñan
   solo el catálogo escrito a mano: lo que da de alta la lectura son miles. Para apuntar a mano uno de la lectura, ábrelo
   en el catálogo y usa **+ Máquina** en «Instalado en».
-- El filtro **Alta automática** de la lista del catálogo separa lo que dio de alta la lectura (Sí) de lo escrito a
-  mano o importado (No).
+- El filtro **Alta automática** de la lista del catálogo separa lo que dio de alta la lectura o una auditoría (Sí) de
+  lo escrito a mano o importado (No).
+
+### SNMP o auditoría
+
+El software de un servidor puede llegar de dos sitios, y los dos casan con el catálogo de la misma forma:
+
+- **La lectura SNMP**, para los servidores con agente SNMP: sola, en cada ronda, y lo que deja de verse se quita a los
+  días. Es lo normal: está siempre al día.
+- **El fichero de una [auditoría](importar-y-exportar.md#el-software-de-una-auditoría)**, para los que no tienen agente
+  SNMP o en los que no se quiere: cuando llega el fichero, se importa a mano, y en cada máquina que trae reemplaza a la
+  auditoría anterior. Está al día de la auditoría, no de hoy.
+
+Pueden convivir en un mismo servidor sin duplicarse: cada una pone al día y quita solo lo suyo (origen «Automático» o
+«Auditoría»), y lo que ya está apuntado con otro origen no lo vuelve a apuntar. Un programa que ven las dos se queda
+con el origen de la primera que lo apuntó; si esa deja de verlo, lo quita, y la otra lo apunta la siguiente vez. Si
+las dos lo escriben de otra forma (el SNMP no siempre sabe separar el nombre de la versión: `postgresql-17_17.2-1` va
+entero como nombre, y la auditoría trae `postgresql-17` y `17.2-1`), salen dos del catálogo: uno escrito a mano que
+case con los dos («PostgreSQL 17») los junta.
 
 ### Lo que no se ve por SNMP
 
 - Solo sale lo que conoce el gestor de paquetes (dpkg, rpm) o la lista de programas de Windows. Un Tomcat
-  descomprimido a mano en `/opt` no sale: apúntalo a mano o con la hoja «Software instalado».
+  descomprimido a mano en `/opt` no sale: apúntalo a mano, con la hoja «Software instalado» o en el fichero de la
+  auditoría.
 - Un software del catálogo sin versión se lleva todos los paquetes que empiezan por su nombre, de cualquier versión.
 - Algunos programas de Windows llevan la versión en el nombre («… 2015-2022 …»): cada una es otro software del
   catálogo.

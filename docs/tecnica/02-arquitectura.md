@@ -247,7 +247,7 @@ flowchart TB
         licencias["licencias"]
         certificados["certificados"]
     end
-    importacion["<b>importacion</b><br/>importar y exportar<br/>CSV y Excel"]
+    importacion["<b>importacion</b><br/>importar y exportar<br/>CSV y Excel, y el software<br/>de las auditorías"]
     nucleo --- accesos
     nucleo --- lugares
     nucleo --- equiposm
@@ -265,7 +265,9 @@ flowchart TB
 ```
 
 Quince módulos (aplicaciones de Django), cada uno en su carpeta, con sus modelos, vistas, plantillas, migraciones y
-pruebas. El detalle de cada uno, en [Qué hace cada pieza](05-piezas.md).
+pruebas. El detalle de cada uno, en [Qué hace cada pieza](05-piezas.md). El software de una auditoría
+(`importacion/auditoria.py`) vive en `importacion` pero apunta el software con el código de la lectura SNMP
+(`escaner/snmp/software.py`): las dos fuentes casan con el catálogo igual.
 
 ## Lo que lleva el navegador
 

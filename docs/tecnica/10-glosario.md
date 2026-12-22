@@ -78,8 +78,10 @@ y que el puerto 48 va al router.
 | Término | Qué es |
 |---|---|
 | **Ajustes** | La página donde la administración cambia cómo trabaja el inventario: plazos, frecuencias, formatos, el dominio ([Ajustes y mantenimiento](05-piezas.md#10-ajustes-y-mantenimiento)) |
+| **Alta automática y origen del software** | Lo que la lectura SNMP o una auditoría da de alta en el catálogo de software al verlo instalado y no encontrarlo: se reconoce por su nombre y su versión tal cual y se quita solo cuando ya no está en ninguna máquina. El software de cada máquina lleva su origen: A mano, Importación, Automático (la lectura SNMP) o Auditoría |
 | **Apagada** | El estado al que pasa sola una máquina que lleva 24 horas sin verse (el plazo se cambia en Ajustes); vuelve a Activa cuando responde |
 | **App encontrada** | Una web de la red interna: un puerto web abierto que responde a la lectura del escaneo de puertos. Queda por revisar hasta que alguien la da de alta como aplicación o la descarta, salvo que ya esté en el inventario ([Apps encontradas](../guia/apps-encontradas.md)) |
+| **Auditoría (software de una)** | El fichero `Máquina;Software;Versión` que saca el equipo de la auditoría en los servidores sin agente SNMP. Se importa en Administración → Software de la auditoría: en cada máquina que trae, reemplaza al de la auditoría anterior ([Importar y exportar](../guia/importar-y-exportar.md#el-software-de-una-auditoría)) |
 | **Aviso** | Algo que el escáner o la lectura SNMP ha visto y que tiene que mirar una persona. Cada tipo lleva una letra: una MAC en la IP de otra máquina, una IP nueva, un puerto nuevo, un equipo desconocido en un switch... ([El escáner y los avisos](05-piezas.md#3-el-escáner-y-los-avisos)) |
 | **Candidata a liberar** | Una IP asignada que lleva 45 días sin responder (los días se cambian en Ajustes): quizá se pueda liberar. Liberarla es cosa de una persona |
 | **Campos personalizados** | Campos que la administración añade a las fichas sin tocar el código: texto, número, fecha, lista de valores... |

@@ -318,8 +318,11 @@ erDiagram
 
 - Una **aplicación** es lo que la organización usa (la intranet, la nómina); un **despliegue** dice en qué máquina
   está y sobre qué software (un servidor web, una base de datos).
-- El **software instalado** lo apuntan una persona o la lectura SNMP, y se cruza con el catálogo. Lo que la lectura
-  ve y no está en el catálogo lo da de alta en él, y quita de la máquina lo automático que deja de ver.
+- El **software instalado** lo apuntan una persona, la lectura SNMP o el fichero de una auditoría, y se cruza con el
+  catálogo. Su **origen** dice quién: A mano, Importación, Automático (la lectura SNMP) o Auditoría. Lo que la lectura
+  o una auditoría ve y no está en el catálogo lo da de alta en él (alta automática). La lectura quita de la máquina lo
+  automático que deja de ver; una auditoría, lo de la auditoría anterior que ya no trae. Ninguna toca lo de otro
+  origen.
 - Una **asignación de licencia** va a una persona o a una máquina, nunca a las dos ni a ninguna; y la misma licencia
   no se puede asignar dos veces sin fecha de fin a la misma persona o máquina.
 - Un **certificado** se reconoce por su huella; cuando se renueva, el nuevo dice a cuál sustituye.
@@ -595,7 +598,7 @@ El registro de accesos no es parte del inventario: ni se exporta ni se importa.
 ## Lo que se borra solo
 
 La limpieza diaria quita lo que la red ya no ve y lo que nadie va a usar; el software automático lo quita la propia
-lectura SNMP. Lo que escribe una persona no lo toca.
+lectura SNMP, y el de una auditoría, la siguiente auditoría de esa máquina. Lo que escribe una persona no lo toca.
 
 | Qué | Cuándo se borra |
 |---|---|
@@ -611,7 +614,8 @@ lectura SNMP. Lo que escribe una persona no lo toca.
 | Tareas terminadas de la cola | 30 días |
 | Registro de accesos | 365 días |
 | Software instalado automático que ya no se ve | 7 días sin verse (se cambia en Ajustes), en una lectura entera de su máquina, si nadie le ha puesto comentarios, campos ni notas |
-| Software del catálogo que dio de alta la lectura | Al acabar cada ronda SNMP, si ya no está en ninguna máquina y nadie le ha puesto nada |
+| Software instalado de una auditoría que la siguiente ya no trae | Al importar esa auditoría, si la máquina viene en ella entera y sin errores, y nadie le ha puesto comentarios, campos ni notas |
+| Software del catálogo con alta automática (lo dio de alta la lectura o una auditoría) | Al acabar cada ronda SNMP y cada auditoría, si ya no está en ninguna máquina y nadie le ha puesto nada |
 
 ## El volumen
 

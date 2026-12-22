@@ -702,6 +702,159 @@ estaban y con errores. Cada fichero enlaza a su revisión o a su resultado, con 
   resultado y si marcó «Usa VRF». Como mucho, las 100.000 más recientes (si hay más, el fichero y la página lo dicen:
   filtra para descargar el resto).
 
+## El software de una auditoría
+
+El software instalado de los servidores que no tienen agente SNMP (o en los que no se quiere) llega del fichero que
+saca el equipo de la auditoría en cada servidor. Se importa en **Administración → Software de la auditoría** (también
+desde la tarjeta «Software de la auditoría» de la página de importar). Para los servidores con agente SNMP, la
+[lectura SNMP](snmp.md#el-software-instalado-de-los-servidores) lo hace sola: ver [SNMP o
+auditoría](snmp.md#snmp-o-auditoría).
+
+### El fichero
+
+Un **CSV separado por `;`**, en **UTF-8** (con BOM o sin él), con esta cabecera en la primera fila y **una fila por
+programa**, con su nombre y su versión en columnas separadas y **sin la arquitectura** (ni `amd64`, ni `x86_64`, ni
+`(x64)` de más):
+
+```
+Máquina;Software;Versión
+srv-ejemplo;openssl;3.0.15-1~deb12u1
+srv-ejemplo;nginx;1.22.1-9
+srv-ejemplo2;Visor de PDF de ejemplo;24.1.0
+```
+
+- **Máquina**: su nombre en el inventario, sin mirar mayúsculas. Una que no está, o que está retirada, no se toca: la
+  revisión la dice, con sus filas.
+- **Software**: el nombre del programa, como mucho 100 caracteres. Si lleva `;`, entre comillas (`"nombre; con punto y
+  coma"`).
+- **Versión**: como mucho 50 caracteres. Puede ir vacía.
+- La cabecera vale sin tildes ni mayúsculas (`maquina;software;version`) y con las columnas en otro orden; si viene
+  separada por `,` o por tabuladores, se lee igual. Una columna de más es un error del fichero.
+- Vale también un **Excel .xlsx de una sola hoja** con las mismas tres columnas. Escribe la versión como texto: un
+  número de Excel pierde los ceros del final (`2.10` sería `2.1`).
+- Las filas vacías no cuentan, y las repetidas (la misma máquina, el mismo nombre y la misma versión, sin mirar
+  mayúsculas) cuentan una vez.
+- Como mucho, **20.000 filas con datos y 20 MB** por fichero subido en la página (unos 100 servidores de 200
+  programas). Uno más grande se divide por máquinas (cada máquina, entera en un fichero) o se importa desde el
+  servidor con [`importa_auditoria`](#desde-el-servidor-importa_auditoria), hasta 50 MB.
+
+### Cómo se saca en cada servidor
+
+El nombre de la máquina que ponen estas órdenes es el del sistema (`hostname -s`, `COMPUTERNAME`): si en el inventario
+se llama de otra forma, cámbialo en el fichero.
+
+**Debian y Ubuntu** (dpkg). Solo lo instalado de verdad: el estado `ii` (sin lo desinstalado que conserva su
+configuración, `rc`). Las arquitecturas de un mismo paquete (`libc6:amd64` y `libc6:i386`) quedan en una fila:
+
+```sh
+{ echo 'Máquina;Software;Versión'
+  dpkg-query -W -f='${Package}\t${Version}\t${db:Status-Abbrev}\n' |
+    awk -F'\t' -v m="$(hostname -s)" '$3 ~ /^ii/ { print m ";" $1 ";" $2 }' | sort -u
+} > "$(hostname -s).csv"
+```
+
+**Red Hat, Rocky, Alma, SUSE** (rpm). La versión, con su release; sin las claves `gpg-pubkey`, que no son programas:
+
+```sh
+{ echo 'Máquina;Software;Versión'
+  rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\n' |
+    awk -F'\t' -v m="$(hostname -s)" '$1 != "gpg-pubkey" { print m ";" $1 ";" $2 }' | sort -u
+} > "$(hostname -s).csv"
+```
+
+**Windows** (PowerShell). La lista de «Programas y características» está en las claves `Uninstall` del registro, la de
+64 bits y la de 32 bits (`WOW6432Node`). Sin los componentes del sistema (`SystemComponent` = 1) ni las actualizaciones
+(las que tienen `ParentKeyName`, las de tipo `Update`, `Hotfix` o `Security Update` y las que llevan un `KB` en el
+nombre):
+
+```powershell
+$claves = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+          'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+Get-ItemProperty $claves -ErrorAction SilentlyContinue |
+  Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 -and -not $_.ParentKeyName -and
+                 $_.ReleaseType -notin 'Update', 'Hotfix', 'Security Update' -and
+                 $_.DisplayName -notmatch '\bKB\d{6,}\b' } |
+  ForEach-Object { [pscustomobject]@{ 'Máquina' = $env:COMPUTERNAME; 'Software' = $_.DisplayName.Trim()
+                                      'Versión' = "$($_.DisplayVersion)".Trim() } } |
+  Sort-Object 'Software', 'Versión' -Unique |
+  Export-Csv -Path "$env:COMPUTERNAME.csv" -Delimiter ';' -NoTypeInformation -Encoding UTF8
+```
+
+En PowerShell 5, guarda el script en UTF-8 con BOM (si no, las tildes de la cabecera salen mal), o escribe la cabecera
+sin tildes, que también vale. `Export-Csv` pone comillas en todas las celdas: se leen bien. `Out-File` y `>` en
+PowerShell 5 guardan en UTF-16, que no vale: la revisión lo dice.
+
+Varios servidores van en un mismo fichero con una sola cabecera: por ejemplo, en Linux,
+`{ echo 'Máquina;Software;Versión'; tail -q -n +2 srv-*.csv; } > auditoria.csv`.
+
+### Subir, revisar e importar
+
+1. En **Software de la auditoría**, elige el fichero y el **día de la auditoría** (por defecto, hoy; no uno que aún no
+   ha llegado) y pulsa **Comprobar**. Si el fichero no se puede leer (otra codificación, otra cabecera, más filas de
+   las que caben), lo dice ahí mismo y no se guarda.
+2. La revisión dice, **sin haber guardado nada**, lo que se haría: en cada máquina, cuántos programas se apuntarían,
+   cuántos se quitarían y cuántos ya están (con sus nombres, los 20 primeros de cada cosa), cuántos se darían de alta
+   en el catálogo, y por qué algo no se quita o no se apunta; después, las máquinas que no están en el inventario (con
+   cuántas filas y la primera), las retiradas y las filas con errores, por su número (la 1 es la cabecera). **Descargar
+   el detalle** (Excel o CSV) lo da entero, un programa por fila.
+3. **Importar** lo hace todo de una vez y **todo o nada**: si algo falla al guardarse, no se guarda nada. Si el
+   inventario ha cambiado desde que lo revisaste y ya no sale lo mismo, no se importa nada y la página pide revisarlo
+   otra vez. Si otra importación está en marcha, espera a que acabe y vuelve a pulsarlo.
+4. **Descartar** lo olvida sin importar nada. Lo que no se importa se descarta solo a los 30 días.
+
+Cada cambio queda en el [registro de cambios](historial.md) con tu usuario y el motivo **«Auditoría del 01/12/2026»**
+(el día de la auditoría), que lleva a esta revisión. Al importar se borra el fichero subido, y la página se queda con lo
+que se hizo en cada máquina y lo que no se importó (y su descarga). Sale también en la [lista de
+importaciones](#las-importaciones), con la entidad «Software de la auditoría» y el modo «Reemplazar por máquina».
+
+**Quién**: quien puede importar y además dar de alta, cambiar y quitar el software instalado de las máquinas («Uso
+diario» puede). Si el fichero trae programas que no están en el catálogo, hace falta además poder dar de alta software
+en él, como al importarlo con su plantilla: sin ese permiso, la revisión lo dice y no deja importar.
+
+### Qué hace en cada máquina
+
+- Cada programa **casa con el catálogo igual que lo que lee el SNMP** ([cómo se
+  reconoce](snmp.md#cómo-se-reconoce)): con el del catálogo escrito a mano que case («Apache Tomcat 9.0» se lleva
+  `Apache Tomcat;9.0.85`); si no, con el de su mismo nombre y versión; si no está, **se da de alta en el catálogo**
+  con ese nombre y esa versión, marcado **Alta automática** (no sale en los desplegables y se quita sola del catálogo
+  cuando ya no está en ninguna máquina).
+- El software de la auditoría **se reemplaza** por el del fichero:
+  - lo que no tenía se apunta con origen **Auditoría**, «Desde» el día de la auditoría y su **Última vez visto** (ese
+    día, a las 12:00);
+  - lo de una auditoría anterior que el fichero vuelve a traer se queda (con su «Desde») y solo cambia su Última vez
+    visto, sin historial;
+  - lo de una auditoría anterior que el fichero ya no trae **se quita**;
+  - lo que ahora casa con uno del catálogo escrito a mano pasa a ese, en la misma fila.
+- **Lo apuntado a mano, importado o por la lectura SNMP no se toca**: ni se quita ni se apunta otra vez (la revisión
+  lo cuenta como «ya apuntados con otro origen»).
+- **Lo que tiene algo de una persona** (comentarios, campos personalizados o notas) no se quita solo: se queda hasta
+  que alguien lo quite, y la revisión lo dice.
+- **Una máquina con alguna fila con errores no pierde nada**: se apunta lo que se puede y no se quita nada hasta que
+  el fichero la traiga entera y sin errores. Lo mismo con más de 5.000 programas en una máquina (se apuntan los 5.000
+  primeros).
+- **Las máquinas que no vienen en el fichero no se tocan**: un fichero con solo un servidor solo cambia ese.
+- Lo de **«Programas que no se apuntan»** de [Ajustes](ajustes.md#software-instalado) no se apunta, y lo de una
+  auditoría anterior que ahora está en esa lista se quita.
+- Como mucho, 10.000 programas de las auditorías en una máquina: lo que no cabe no se apunta, y la revisión lo dice.
+- Si la máquina ya tiene software de una auditoría de un día posterior, la revisión lo avisa: importar una más antigua
+  la reemplaza igual.
+- Al acabar, se quita del catálogo lo que tenía alta automática y ya no está en ninguna máquina, con el mismo motivo.
+
+### Desde el servidor: importa_auditoria
+
+Para un fichero de más de 20.000 filas (hasta 50 MB), sin el máximo de filas de la página. `--simular` dice lo que haría
+en cada máquina y no guarda nada; sin él, lo hace todo en una transacción, como la página, firmado «Sistema» con el
+motivo «Auditoría del …». `--fecha` es el día de la auditoría (dd/mm/aaaa o aaaa-mm-dd; por defecto, hoy):
+
+```sh
+sudo docker compose exec -T web python manage.py importa_auditoria --simular --fecha 01/12/2026 /dev/stdin < auditoria.csv
+sudo docker compose exec -T web python manage.py importa_auditoria --fecha 01/12/2026 /dev/stdin < auditoria.csv
+```
+
+Medido con 20.000 filas (100 servidores de 200 programas): la revisión, un segundo; la importación, unos 8 s la
+primera vez y unos 20 s en la siguiente, si cambia casi todo (17.500 programas quitados y otros tantos apuntados), con
+unos 200 MB de memoria.
+
 ## Exportar
 
 En cada lista, **Exportar** (en la línea de «Buscar» y «Búsqueda avanzada») baja en Excel o en CSV lo que se ve, con lo escrito
@@ -837,11 +990,11 @@ sudo docker compose exec -T web sh -c 'python manage.py exporta_global /tmp/inve
 - **Lo que no vuelve igual**:
   - cuándo se dio de alta y se cambió cada fila (el Origen del alta de las máquinas sí vuelve: `importa_global` lo
     lee de su columna; en la página de importar, lo que se da de alta queda con origen «Importación»);
-  - el origen del software de cada máquina, la última vez que lo vio la lectura SNMP y si un software del catálogo lo
-    dio de alta ella (sí vuelven: `importa_global` lee el «Origen» y la «Última vez visto», al minuto, de la hoja
-    «Software instalado» y el «Alta automática» de la hoja «Software», y lo apuntado por la lectura se sigue quitando
-    cuando deja de verse; en la página de importar, lo que se da de alta queda con origen «Importación», sin última
-    vez y en el catálogo como escrito a mano). Un servidor tiene cientos de programas: 300 servidores con 800 cada uno
+  - el origen del software de cada máquina, la última vez que lo vieron la lectura SNMP o una auditoría y si un
+    software del catálogo es alta automática (sí vuelven: `importa_global` lee el «Origen» y la «Última vez visto», al
+    minuto, de la hoja «Software instalado» y el «Alta automática» de la hoja «Software», y lo apuntado por la lectura
+    se sigue quitando cuando deja de verse, y lo de una auditoría, con la siguiente; en la página de importar, lo que se
+    da de alta queda con origen «Importación», sin última vez y en el catálogo como escrito a mano). Un servidor tiene cientos de programas: 300 servidores con 800 cada uno
     son unas 240.000 filas en «Software instalado», que caben en una hoja de Excel (1.048.575 filas) pero no en la
     página de importar (50.000 filas con datos): ese Excel se carga con `importa_global`;
   - lo que vio el escáner en las IPs (cómo la vio y la MAC que respondió: su Última respuesta sí vuelve, al minuto) y
