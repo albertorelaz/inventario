@@ -100,7 +100,7 @@ def _primera_parte(expresion):
     return Func(expresion, Value('.'), Value(1), function='split_part', output_field=CharField())
 
 
-class _Nombres:
+class NombresDeUrls:
     """Los nombres de máquina de las URLs, para buscarlos de una vez en una columna (busca) y saber después de qué
     URLs es cada nombre encontrado (de)."""
 
@@ -162,7 +162,7 @@ def indice(peticion=None):
         for pk, direccion in DireccionIP.objects.filter(condicion).values_list('pk', 'direccion'):
             if direccion.ip in ips:
                 destinos[ips[direccion.ip]].add(('ip', pk))
-    nombres = _Nombres([h for h in por_host if como_ip(h) is None])
+    nombres = NombresDeUrls([h for h in por_host if como_ip(h) is None])
     if nombres.exactos:
         for pk, maquina, nombre in nombres.busca(DireccionIP.objects.all(), 'nombre_dns').values_list(
                 'pk', 'maquina_id', 'nombre_dns'):
