@@ -16,10 +16,11 @@ cambia en las máquinas va firmado en el historial: «API», con el motivo «Le�
   máquina virtual, que no vaya ya con una virtual de otro clúster que su lectura sigue viendo, salvo que esta esté
   encendida y aquella no: la copia de otro CPD con la misma MAC no se la quita en cada ronda) y, si no, por su nombre
   o su nombre corto (de una sola, y que no vaya ya con otra virtual, de este clúster o de otro: una nueva que se llama
-  como una borrada no es ella). Una máquina, con una sola virtual por lectura. En Proxmox VE un VMID se vuelve a usar al borrar una virtual: si el de antes iba con otro nombre y
-  ninguna de sus MACs es de la máquina ni de las que tenía en la lectura anterior (VirtualLeida.macs), es otra virtual
-  y no se usa ese enlace; sin su configuración no se sabe: no se casa ni se olvida (esa máquina no cambia en esta
-  lectura, queda reservada, y ninguna otra virtual se la lleva por su MAC ni por su nombre).
+  como una borrada no es ella). Una máquina, con una sola virtual por lectura. En Proxmox VE un VMID se vuelve a usar
+  al borrar una virtual: si el de antes iba con otro nombre y ninguna de sus MACs es de la máquina ni de las que tenía
+  en la lectura anterior (VirtualLeida.macs), es otra virtual y no se usa ese enlace; sin su configuración no se sabe:
+  no se casa ni se olvida (esa máquina no cambia en esta lectura, queda reservada, y ninguna otra virtual se la lleva
+  por su MAC ni por su nombre).
 - Una virtual que no se ha leído entera (Virtual.completa: sin su configuración o su detalle, porque no se ha podido o
   porque se ha acabado el plazo) no tiene sus MACs ni su disco: el disco no cambia y no va a la cola. Una de vCenter
   sin su detalle no tiene su UUID: se busca su enlace en este clúster por su ID de vCenter («vm-101», VirtualLeida.ref:
@@ -256,12 +257,12 @@ class _Aplica:
             self.r.avisos.append(f'El host «{nombre}» casa con «{maquina}», que no es de una categoría de tipo '
                                  'Servidor: no se le ponen virtuales.')
         for nombre, _maquina, como, cluster in de_otro:
-            self.r.avisos.append(f'El host «{nombre}» {como}, que es del clúster «{cluster}» (que también se lee por su '
-                                 'API y en su última lectura buena la sigue dando como host): no se cambia de clúster, '
-                                 'y sus virtuales no cambian de anfitrión. Si ha pasado de verdad a este clúster, '
-                                 f'cambiará en cuanto «{cluster}» deje de darla; si no es esa máquina (dos clústeres '
-                                 'con un nodo que se llama igual o con la misma IP), da de alta la suya con el nombre '
-                                 'que le da la API.')
+            self.r.avisos.append(f'El host «{nombre}» {como}, que es del clúster «{cluster}» (que también se lee por '
+                                 'su API y en su última lectura buena la sigue dando como host): no se cambia de '
+                                 'clúster, y sus virtuales no cambian de anfitrión. Si ha pasado de verdad a este '
+                                 f'clúster, cambiará en cuanto «{cluster}» deje de darla; si no es esa máquina (dos '
+                                 'clústeres con un nodo que se llama igual o con la misma IP), da de alta la suya con '
+                                 'el nombre que le da la API.')
         return salida
 
     def _cluster_del_host(self, maquina):

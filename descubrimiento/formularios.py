@@ -20,8 +20,8 @@ DONDE_VA = (('comunidad', CAMPO_SECRETO['comunidad']), ('usuario', 'usuario'), (
             ('clave de cifrado', CAMPO_SECRETO['clave_cifrado']))
 SOLO_SE_ESCRIBE = 'Solo se escribe: no se vuelve a enseñar. Al editar, vacía = se queda la que había.'
 # el secreto de un perfil de hipervisor no se queda si cambian el tipo, el servidor o las huellas (_se_queda)
-OTRO_SERVIDOR = ('Con otro servidor, al cambiar el tipo del perfil, al añadir una huella del certificado o al quitarlas '
-                 'todas, se vuelve a escribir.')
+OTRO_SERVIDOR = ('Con otro servidor, al cambiar el tipo del perfil, al añadir una huella del certificado o al '
+                 'quitarlas todas, se vuelve a escribir.')
 # y la clave de API del cortafuegos, si se añade una huella o se quitan todas (sin escribirla otra vez, se borra)
 OTRA_HUELLA = ('Al añadir una huella del certificado o al quitarlas todas, se vuelve a escribir (o a obtener): si no, '
                'se borra.')

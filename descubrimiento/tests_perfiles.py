@@ -80,7 +80,7 @@ class ConPerfiles(PruebaWeb):
         return self.client.post(url_de(PerfilAcceso, 'nuevo'), {**base, **datos})
 
     def editar(self, perfil, **datos):
-        # como el navegador: lo que no se escribe, como estaba (también la huella: quitarlas todas pide la clave otra vez)
+        # como el navegador: lo que no se escribe, como estaba (también la huella: sin ninguna, se pide la clave)
         base = {'nombre': perfil.nombre, 'tipo': perfil.tipo, 'usuario': perfil.usuario,
                 'autenticacion': perfil.autenticacion, 'cifrado': perfil.cifrado, 'puerto': perfil.puerto,
                 'espera': perfil.espera, 'reintentos': perfil.reintentos, 'comentarios': perfil.comentarios,
