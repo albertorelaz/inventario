@@ -24,6 +24,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from django.db import DataError
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
@@ -238,6 +239,35 @@ class Lectura(ConEscaneo):
         self.assertEqual([d for d, _ in e.certificados.errores], ['https://10.20.0.11:443'])
         self.assertTrue(any(s.startswith('  !! https://10.20.0.11:443: ') for s in salida), salida)
 
+    def test_uno_raro_no_para_los_demas(self):
+        """Lo que falla con un certificado (uno que no se entiende, un error de la base al apuntarlo) sale con «!!» y
+        se sigue con los demás: antes, el primero paraba los de todas las IPs de detrás, escaneo tras escaneo."""
+        raro, _, _ = self.pki.servidor('raro.example.org')
+        malo, _, _ = self.pki.servidor('malo.example.org')
+        bueno, _, _ = self.pki.servidor('intranet.example.org')
+        analiza, apunta = certificados.analiza, certificados.apunta
+
+        def analiza_o_falla(der):
+            if der == raro:
+                raise x509.DuplicateExtension('Duplicate 2.5.29.17 extension found',
+                                              x509.oid.ExtensionOID.SUBJECT_ALTERNATIVE_NAME)
+            return analiza(der)
+
+        def apunta_o_falla(datos, *args):
+            if datos.nombre_comun == 'malo.example.org':
+                raise DataError('PostgreSQL text fields cannot contain NUL (0x00) bytes')
+            return apunta(datos, *args)
+        with mock.patch.object(certificados, 'analiza', side_effect=analiza_o_falla), \
+                mock.patch.object(certificados, 'apunta', side_effect=apunta_o_falla):
+            _, _, salida = self.escanea({'10.20.0.11': {443, 8443}, '10.20.0.12': {443}}, {
+                ('10.20.0.11', 443): raro, ('10.20.0.11', 8443): malo, ('10.20.0.12', 443): bueno})
+        self.assertEqual(list(Certificado.objects.values_list('nombre_comun', flat=True)), ['intranet.example.org'])
+        self.assertIn('  !! https://10.20.0.11:443: no se entiende el certificado: Duplicate 2.5.29.17 extension found',
+                      salida)
+        self.assertIn('  !! https://10.20.0.11:8443: PostgreSQL text fields cannot contain NUL (0x00) bytes', salida)
+        self.assertIn('Certificados: 3 puertos TLS, 2 leídos, 1 nuevos, 0 renovados, 0 autofirmados (no se apuntan), '
+                      '2 con error', salida)
+
     def test_sin_puertos_tls_no_dice_nada(self):
         e, llamadas, salida = self.escanea({'10.20.0.11': {22}}, {})
         self.assertEqual(llamadas, [])
@@ -251,6 +281,20 @@ class Analiza(SimpleTestCase):
         datos = certificados.analiza(der)
         self.assertEqual((datos.nombre_comun, datos.otros_nombres, datos.emisor, datos.autofirmado),
                          ('portal.example.org', ['otro.example.org'], 'CA Sin Nombre', False))
+
+    def test_uno_que_no_caduca_y_nombres_con_caracteres_de_control(self):
+        """El 31/12/9999 a las 23:59:59 UTC («no caduca», RFC 5280) ya es del año 10000 en Madrid: no cabe en un
+        datetime y la lectura se paraba. Se queda con la fecha de UTC. Un NUL en un nombre no cabe en la base: fuera."""
+        k, kca = clave(), clave()
+        b = (x509.CertificateBuilder().subject_name(nombre('web\x00.example.org'))
+             .issuer_name(nombre('CA\x07 de pruebas')).public_key(k.public_key()).serial_number(5)
+             .not_valid_before(datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC))
+             .not_valid_after(datetime.datetime(9999, 12, 31, 23, 59, 59, tzinfo=datetime.UTC))
+             .add_extension(x509.SubjectAlternativeName([x509.DNSName('otro\x00.example.org')]), critical=False))
+        der = b.sign(kca, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+        datos = certificados.analiza(der)
+        self.assertEqual((datos.nombre_comun, datos.otros_nombres, datos.emisor, datos.caducidad),
+                         ('web.example.org', ['otro.example.org'], 'CA de pruebas', datetime.date(9999, 12, 31)))
 
     def test_sin_ningun_nombre_o_que_no_es_un_certificado(self):
         k = clave()
