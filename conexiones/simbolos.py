@@ -229,38 +229,82 @@ def fichero(nombre):
 
 # ------------------------------------------------------------------------------------------------- los dibujos
 RE_D = re.compile(r'[MmLlHhVvCcSsQqTtAaZz0-9eE.,\s+-]+')
-RE_TROZO = re.compile(r'\s*(<svg\b[^>]*>|</svg>|<title>[^<]*</title>|<path\b[^>]*?/?>)', re.S)
-RE_ATRIBUTO = re.compile(r'([\w:-]+)="([^"]*)"')
+# una etiqueta entera: su nombre y sus atributos, cada uno con comillas dobles y sin nada más entre ellos. Un atributo
+# con comillas simples, sin comillas o con un espacio antes del «=» (que no se podría comprobar) no la deja casar
+RE_ETIQUETA = re.compile(r'<(/?)([a-zA-Z]+)((?:\s+[a-zA-Z][\w:-]*="[^"<>]*")*)\s*(/?)>')
+RE_ATRIBUTO = re.compile(r'\s+([a-zA-Z][\w:-]*)="([^"<>]*)"')
+RE_TEXTO_TITULO = re.compile(r'[^<>]*')
+_NUMERO_SVG = r'\d+(?:\.\d+)?'
+_COLOR_SVG = re.compile(r'none|currentColor|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}')
+# lo único que vale en un SVG de Tabler o de Simple Icons: atributo -> lo que puede llevar. Del <svg>, su tamaño, su
+# viewBox, sus colores y trazos (sin url() ni style), su class y su role; de un <path>, su d, su trazo y su relleno
+ATRIBUTOS_SVG = {
+    'xmlns': re.compile(re.escape('http://www.w3.org/2000/svg')), 'width': re.compile(_NUMERO_SVG),
+    'height': re.compile(_NUMERO_SVG), 'viewBox': re.compile(rf'{_NUMERO_SVG}(?: {_NUMERO_SVG}){{3}}'),
+    'fill': _COLOR_SVG, 'stroke': _COLOR_SVG, 'stroke-width': re.compile(_NUMERO_SVG),
+    'stroke-linecap': re.compile('round|butt|square'), 'stroke-linejoin': re.compile('round|miter|bevel'),
+    'class': re.compile(r'[a-z0-9 -]*'), 'role': re.compile('img')}
+ATRIBUTOS_TRAZO = {'d': RE_D, 'stroke': _COLOR_SVG, 'fill': _COLOR_SVG}
 
 
 class DibujoNoValido(ValueError):
     pass
 
 
+def _atributos(trozo, validos):
+    """{atributo: valor} de una etiqueta (lo que casó RE_ETIQUETA), si cada uno está en validos (una vez) y su valor
+    es lo que puede llevar; DibujoNoValido si no."""
+    salida = {}
+    for nombre, valor in RE_ATRIBUTO.findall(trozo):
+        if nombre in salida or nombre not in validos or not validos[nombre].fullmatch(valor):
+            raise DibujoNoValido(f'un atributo que no vale: {nombre}={valor[:40]!r}')
+        salida[nombre] = valor
+    return salida
+
+
 def lee_svg(texto):
     """Los trazos (los d de sus <path>) de un SVG de Tabler (trazo: dibujo de líneas; sin el cuadro invisible del
-    principio, el de stroke="none") o de Simple Icons (relleno). Solo vale lo que traen: <svg>, <title> y <path> con
-    d (números y órdenes de trazo); cualquier otra cosa es un error (no va nada de un fichero a la página sin pasar por
-    aquí). DibujoNoValido si no."""
-    pos, trazos = 0, []
-    texto = texto.strip()
-    while pos < len(texto):
-        m = RE_TROZO.match(texto, pos)
+    principio, el de stroke="none") o de Simple Icons (relleno). Solo vale lo que traen, entero y sin nada más: un
+    <svg> con sus atributos (ATRIBUTOS_SVG) y, dentro, un <title> con texto y <path> con su d (números y órdenes de
+    trazo: ATRIBUTOS_TRAZO). Cualquier otra etiqueta, atributo, valor o texto es un error: no va nada de un fichero a
+    la página sin pasar por aquí, y docker/vendor/iconos.py no copia un SVG que no pasa. DibujoNoValido si no."""
+    texto, trazos = texto.strip(), []
+    m = RE_ETIQUETA.match(texto)
+    if not m or m.group(1) or m.group(2) != 'svg' or m.group(4):
+        raise DibujoNoValido(f'no empieza por <svg>: {texto[:40]!r}')
+    _atributos(m.group(3), ATRIBUTOS_SVG)
+    pos = m.end()
+    while True:
+        pos += len(texto[pos:]) - len(texto[pos:].lstrip())
+        m = RE_ETIQUETA.match(texto, pos)
         if not m:
             raise DibujoNoValido(f'no se entiende: {texto[pos:pos + 40]!r}')
+        cierre, nombre, atributos, sola = m.groups()
         pos = m.end()
-        trozo = m.group(1)
-        if not trozo.startswith('<path'):
+        if cierre and (atributos or sola):
+            raise DibujoNoValido(f'un cierre que no vale: {m.group(0)[:40]!r}')
+        if (cierre, nombre) == ('/', 'svg'):
+            break
+        if (cierre, nombre, atributos, sola) == ('', 'title', '', ''):
+            pos = RE_TEXTO_TITULO.match(texto, pos).end()
+            if not texto.startswith('</title>', pos):
+                raise DibujoNoValido(f'un <title> sin cerrar: {texto[pos:pos + 40]!r}')
+            pos += len('</title>')
             continue
-        atributos = dict(RE_ATRIBUTO.findall(trozo))
-        if set(atributos) - {'d', 'stroke', 'fill'}:
-            raise DibujoNoValido(f'atributos de más: {sorted(atributos)}')
-        if atributos.get('stroke') == 'none':        # el cuadro de 24 × 24 de Tabler, que no se ve
+        if cierre or nombre != 'path':
+            raise DibujoNoValido(f'una etiqueta que no vale: {m.group(0)[:40]!r}')
+        valores = _atributos(atributos, ATRIBUTOS_TRAZO)
+        if not sola:
+            if not texto.startswith('</path>', pos):
+                raise DibujoNoValido(f'un <path> sin cerrar: {texto[pos:pos + 40]!r}')
+            pos += len('</path>')
+        if valores.get('stroke') == 'none':         # el cuadro de 24 × 24 de Tabler, que no se ve
             continue
-        d = atributos.get('d', '')
-        if not RE_D.fullmatch(d):
-            raise DibujoNoValido(f'un trazo que no es un trazo: {d[:40]!r}')
-        trazos.append(d)
+        if 'd' not in valores:
+            raise DibujoNoValido('un <path> sin trazo')
+        trazos.append(valores['d'])
+    if texto[pos:].strip():
+        raise DibujoNoValido(f'algo detrás de </svg>: {texto[pos:pos + 40]!r}')
     if not trazos:
         raise DibujoNoValido('sin trazos')
     return tuple(trazos)

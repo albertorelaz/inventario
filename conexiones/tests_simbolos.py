@@ -82,12 +82,28 @@ class Catalogo(SimpleTestCase):
             texto = ruta.read_text(encoding='utf-8')
             with self.subTest(ruta=ruta.name):
                 self.assertTrue(simbolos.lee_svg(texto))
-                self.assertNotRegex(texto.lower(), r'<script|<style|href|on\w+=|url\(|<image|<foreignobject')
+                self.assertNotRegex(texto.lower(),
+                                    r'<script|<style|style=|href|\bon\w+\s*=|url\(|<image|<foreignobject')
         for malo in ('<svg><script>alert(1)</script></svg>', '<svg><path d="M0 0" onload="x()"/></svg>',
                      '<svg><path d="url(#x)"/></svg>', '<svg><image href="x.png"/></svg>', '<svg></svg>',
-                     '<svg><path d="M0 0z"/></svg><b>'):
+                     '<svg><path d="M0 0z"/></svg><b>',
+                     # en el <svg>, solo lo suyo (ATRIBUTOS_SVG); y nada que no se pueda comprobar: comillas simples,
+                     # sin comillas o con un espacio antes del «=»
+                     '<svg onload="alert(1)"><path d="M0 0h1"/></svg>',
+                     '<svg style="background:url(https://example.org/x)"><path d="M0 0h1"/></svg>',
+                     '<svg fill="url(#a)"><path d="M0 0h1"/></svg>',
+                     '<svg xmlns:xlink="http://www.w3.org/1999/xlink"><path d="M0 0h1"/></svg>',
+                     "<svg><path d=\"M0 0h1\" onclick='alert(1)'/></svg>",
+                     '<svg><path d="M0 0h1" onmouseover=alert(1) /></svg>',
+                     '<svg><path d="M0 0h1" onload ="x()"/></svg>', "<svg><path d='M0 0h1'/></svg>",
+                     '<svg><path d="M0 0h1" d="M1 1"/></svg>', '<svg><path d="M0 0h1"></svg>',
+                     '<svg><svg><path d="M0 0h1"/></svg></svg>', '<svg><path d="M0 0h1"/><!-- x --></svg>',
+                     '<svg><title a="b">x</title><path d="M0 0h1"/></svg>', 'x<svg><path d="M0 0h1"/></svg>',
+                     '<SVG><path d="M0 0h1"/></SVG>'):
             with self.subTest(malo=malo), self.assertRaises(simbolos.DibujoNoValido):
                 simbolos.lee_svg(malo)
+        self.assertEqual(simbolos.lee_svg('<svg viewBox="0 0 24 24" role="img"><title>A &amp; B</title>\n'
+                                          '<path d="M0 0h1"></path><path d="M1 1h2" /></svg>\n'), ('M0 0h1', 'M1 1h2'))
         self.assertIsNone(simbolos.dibujo('../../settings'))
         self.assertIsNone(simbolos.dibujo('si-no-existe'))
         self.assertIsNone(simbolos.dibujo('ti-tool'))     # uno de Tabler que no se usa: sale con la fuente

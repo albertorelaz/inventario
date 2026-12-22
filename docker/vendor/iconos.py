@@ -79,7 +79,8 @@ def main():
             huellas.append(f'{hashlib.sha256(datos).hexdigest()}  {carpeta}/LICENSE')
         for nombre in por_carpeta[carpeta]:
             datos = lee(tar, ruta.format(nombre))
-            simbolos.lee_svg(datos.decode('utf-8'))         # solo <svg>, <title> y <path>: si no, se para aquí
+            # solo <svg> con sus atributos de siempre, <title> y <path d>, con comillas dobles: si no, se para aquí
+            simbolos.lee_svg(datos.decode('utf-8'))
             (destino / f'{nombre}.svg').write_bytes(datos)
             huellas.append(f'{hashlib.sha256(datos).hexdigest()}  {carpeta}/{nombre}.svg')
     (simbolos.CARPETA / 'huellas.sha256').write_text('\n'.join(sorted(huellas, key=lambda h: h[66:])) + '\n',
