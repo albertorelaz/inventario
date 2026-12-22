@@ -102,7 +102,8 @@ def _n(n, uno, varios):
 def _corto(nombre):
     """El nombre corto (lo de antes del primer punto), en minúsculas, salvo si es una IP."""
     nombre = (nombre or '').strip().lower()
-    return nombre if nombre.replace('.', '').isdigit() else nombre.split('.', 1)[0]
+    sin_puntos = nombre.replace('.', '')
+    return nombre if sin_puntos.isascii() and sin_puntos.isdigit() else nombre.split('.', 1)[0]
 
 
 def _unica(lista):

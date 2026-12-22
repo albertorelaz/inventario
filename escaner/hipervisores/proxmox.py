@@ -35,17 +35,17 @@ RUTAS = tuple(re.compile(f'^/api2/json/{r}$') for r in (
     r'cluster/status',
     r'nodes',
     r'cluster/resources\?type=vm',
-    rf'nodes/{NODO}/(?:qemu|lxc)/\d{{1,9}}/config',
-    rf'nodes/{NODO}/qemu/\d{{1,9}}/agent/network-get-interfaces',
-    rf'nodes/{NODO}/lxc/\d{{1,9}}/interfaces',
+    rf'nodes/{NODO}/(?:qemu|lxc)/[0-9]{{1,9}}/config',
+    rf'nodes/{NODO}/qemu/[0-9]{{1,9}}/agent/network-get-interfaces',
+    rf'nodes/{NODO}/lxc/[0-9]{{1,9}}/interfaces',
 ))
 ES_NODO = re.compile(f'^{NODO}$')
 VMID_MAXIMO = 999_999_999
 # los discos de una QEMU (no los «unusedN», que no están conectados, ni los de EFI o TPM, de unos pocos MB) y de un LXC
-DISCO_QEMU = re.compile(r'^(?:ide|sata|scsi|virtio)\d{1,3}$')
-DISCO_LXC = re.compile(r'^(?:rootfs|mp\d{1,3})$')
-TARJETA = re.compile(r'^net(\d{1,3})$')
-TAMANO = re.compile(r'^(\d+(?:\.\d+)?)([KMGT]?)$')
+DISCO_QEMU = re.compile(r'^(?:ide|sata|scsi|virtio)[0-9]{1,3}$')
+DISCO_LXC = re.compile(r'^(?:rootfs|mp[0-9]{1,3})$')
+TARJETA = re.compile(r'^net([0-9]{1,3})$')
+TAMANO = re.compile(r'^([0-9]+(?:\.[0-9]+)?)([KMGT]?)$')
 EN_MB = {'': 1 / (1024 * 1024), 'K': 1 / 1024, 'M': 1, 'G': 1024, 'T': 1024 * 1024}
 MAS_MB = 2 ** 40                # el disco o la memoria de una virtual, en MB (1 EB): más no es de verdad
 MAS_CPU = 9999                  # Maquina.cpu: max_digits=6, decimal_places=2

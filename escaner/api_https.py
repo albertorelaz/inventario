@@ -40,7 +40,7 @@ LARGO_SERVIDOR = 253            # el de un nombre DNS entero
 ETIQUETA = re.compile(r'^(?!-)[a-z0-9-]{1,63}(?<!-)$')
 # una etiqueta que es un número (decimal, octal o hexadecimal, como «0x7f»): un nombre hecho solo de ellas es una IPv4
 # mal escrita, que la resolución de nombres (inet_aton) lee como una IP («0x7f.1» es 127.0.0.1)
-NUMERO = re.compile(r'^(?:\d+|0x[0-9a-f]*)$')
+NUMERO = re.compile(r'^(?:[0-9]+|0x[0-9a-f]*)$')
 LARGO_HUELLA = 32               # bytes de SHA-256
 NO_ES_HEX = re.compile(r'[^0-9a-f]')
 MAS_HUELLAS = 20                # las huellas de un perfil, como mucho (una por cortafuegos)
