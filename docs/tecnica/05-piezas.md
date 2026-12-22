@@ -446,14 +446,22 @@ flowchart LR
 - **Por su nombre** (`escaner/nombres.py`): después de la de la IP, cada puerto se pide con sus nombres: los que ya
   tienen fila en él, los del inventario (el nombre DNS de la IP, el de su máquina si tiene algún punto, los de las URLs
   de las aplicaciones desplegadas en ella o que van a esos nombres) y los del certificado que enseña a la IP (CN y SAN
-  DNS; un comodín solo vale por los nombres conocidos que cubre por una parte). El nombre va en el SNI y en Host; la
+  DNS, de sus 200 primeros, `POR_CERTIFICADO`; un certificado que cryptography no lee entero, por una extensión
+  repetida o un nombre de tipo raro, da lo que se entienda, sin parar el paso; un comodín solo vale por los nombres
+  conocidos que cubre por una parte y que no son de otra máquina, `Conocidos.comodin`: los de ninguna y los de la
+  suya; un nombre es de las máquinas que lo tienen y de las que tienen desplegada su aplicación, `sitios_de` y
+  Despliegue). El nombre va en el SNI y en Host; la
   conexión, siempre a la misma IP (no se resuelve: `create_connection` recibe la IP). Cada nombre se comprueba antes
   (`valido`): ASCII (IDNA, el de otras letras en «xn--» que vuelve igual), partes LDH de 1 a 63, 253 en total,
   minúsculas, sin el punto del final; nada que parezca una IP (también en hexadecimal o con la última parte en
-  cifras), ni «localhost», ni caracteres de control, invisibles o de formato. Topes: 10 por puerto (los que ya tienen
-  fila, siempre los primeros), 1000 por pasada, 4 a la vez por IP; lo que no vale o no cabe se cuenta en el resultado
-  y en el log. Los nuevos, solo con la de la IP recién leída (si responde HTTP o falla su saludo TLS); los que tienen
-  fila, con su RELEER. Una redirección al mismo nombre (o a la IP) se sigue con las reglas de siempre; a otro nombre,
+  cifras), ni «localhost», ni caracteres de control, invisibles o de formato. Topes (`para` y `topes`): por puerto,
+  los que ya tienen fila (todos), los nuevos del inventario hasta 10 y los nuevos del certificado en lo que dejen
+  libre de 10 las filas que no están descartadas y los del inventario; por pasada, 30 por IP y 1000 en total, primero
+  los que ya tienen fila; 4 a la vez por IP. Lo que no vale o no cabe se cuenta en el resultado y en el log. Los
+  nuevos, solo con la de la IP recién leída (si responde HTTP o falla su saludo TLS); los que tienen fila, con su
+  RELEER. `ultima_vez`: la de la IP, cada vez que su puerto se ve abierto; la de un nombre, solo cuando se lee y enseña
+  algo suyo. Una que tiene fila y ahora no enseña nada suyo (`sin_nada_propio` da el porqué) se queda con lo de antes
+  y ese porqué en `error`, sin verse: así la limpieza la borra pasados sus días. Una redirección al mismo nombre (o a la IP) se sigue con las reglas de siempre; a otro nombre,
   se apunta. Una nueva solo se guarda si responde, acaba en su propio puerto y no enseña lo mismo que la de la IP
   (`sin_nada_propio`: esquema, código, ruta, título, servidor, tipo, adónde redirige y huella, sin el nombre ni la IP
   en las URLs), para que un servidor de una sola web no dé una fila por nombre. El paso de los certificados hace lo
@@ -468,9 +476,13 @@ flowchart LR
   puerto, su puerto abierto con aplicación, o la URL de acceso de una aplicación que va a su IP o a un nombre de su
   máquina con su puerto; su puerto, también el del final de las redirecciones que se siguen y el de adónde redirige si
   es su IP o un nombre de su máquina (`a_su_maquina`). Una leída por un nombre, solo por la URL que va a ese nombre
-  (el despliegue y el puerto abierto no dicen cuál de las webs del puerto es). Con unas pocas consultas, las mismas
-  para cualquier número de filas, en la lista (una anotación con `Exists` y las condiciones de las URLs, para filtrar)
-  y en la tabla (las aplicaciones de cada fila).
+  (el despliegue y el puerto abierto no dicen cuál de las webs del puerto es), si la aplicación no es de otra máquina
+  (por el nombre de su URL, `sitios_de`, o por sus despliegues); el nombre corto por el largo, solo si es de la suya.
+  La de la IP de un puerto con leídas por un nombre no casa con las aplicaciones de esas (con la que se dio de alta
+  cada una y con las que casan por su URL). Esas dos se calculan en Python (`_casan`), también para la consulta
+  (`_calculadas`, por pk); las demás, en la consulta. Con unas pocas consultas, las mismas para cualquier número de
+  filas, en la lista (una anotación con `Exists` y las condiciones de las URLs, para filtrar) y en la tabla (las
+  aplicaciones de cada fila).
 - **Revisar**: «Dar de alta como aplicación» abre el formulario de la aplicación relleno con lo leído y, si la IP es de
   una máquina, crea también su despliegue, todo en una transacción con la web bloqueada; «Descartar» y «Volver a
   mostrar» van por POST. Si se borra la aplicación, sus webs vuelven a nuevas (una señal). La limpieza diaria borra

@@ -364,8 +364,9 @@ servidor con varias webs en la misma IP enseña el certificado de cada una solo 
 saludo TLS: es lo que se llama SNI). Los nombres son los mismos con los que se piden las webs (ver [Varias webs en la
 misma IP](apps-encontradas.md#varias-webs-en-la-misma-ip)): los del inventario, los del certificado que acaba de
 enseñar y los de las webs que ya se han encontrado por su nombre en ese puerto. Siempre a la misma IP: el nombre no se
-busca en el DNS. Como mucho 10 nombres por puerto y 1000 en cada escaneo. El mismo certificado leído con varios
-nombres (o en varios puertos) se apunta una vez.
+busca en el DNS. Con los mismos topes que las webs: unos 10 nombres por puerto, 30 por IP y 1000 en cada escaneo. Un
+certificado mal hecho (que no se puede leer entero) no para el paso: se apunta lo que se entiende de él. El mismo
+certificado leído con varios nombres (o en varios puertos) se apunta una vez.
 
 Qué hace con cada uno, en Certificados:
 
