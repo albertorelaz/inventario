@@ -887,6 +887,28 @@ class CamposPersonalizados(PruebaWeb):
         filtrada = self.abre(reverse('maquinas:maquina_lista') + '?extra_activo_contable=ac-00')
         self.assertEqual(list(filtrada.context['filter'].qs), [self.d.esxi])
 
+    def test_un_numero_con_tope_de_cifras(self):
+        """Sin tope, «1e999999» guardaba un millón de cifras y «1e1000000» daba un error de la aplicación: en el
+        formulario y al importar, como mucho CampoPersonalizado.CIFRAS cifras, DECIMALES de ellas decimales (20
+        enteras)."""
+        from importacion.automaticas import valor_extra
+        from importacion.valores import Invalido
+        url = url_de(Maquina, 'editar', self.d.esxi.pk)
+        datos = {'tipo': 'fisica', 'nombre': 'esxi01', 'estado': 'activa', 'categoria': self.d.categorias['Hipervisor'].pk,
+                 'cluster': self.d.cluster.pk}
+        for valor in ('1e1000000', '1e999999', '1e20', '1e-11', '1' * 31):
+            with self.subTest(valor):
+                r = self.client.post(url, {**datos, 'extra_nucleos': valor})
+                self.assertEqual(r.status_code, 200)
+                self.assertIn('extra_nucleos', r.context['form'].errors)
+                with self.assertRaises(Invalido):
+                    valor_extra(self.nucleos, valor)
+        r = self.client.post(url, {**datos, 'extra_nucleos': '1e19'})
+        self.assertEqual(r.status_code, 302, r.context['form'].errors if r.status_code == 200 else '')
+        self.d.esxi.refresh_from_db()
+        self.assertEqual(self.d.esxi.campos_extra['nucleos'], '1' + '0' * 19)
+        self.assertEqual(valor_extra(self.nucleos, '2,5'), '2.5')
+
     def test_valores_que_no_valen(self):
         r = self.client.post(url_de(Sede, 'nuevo'), {'nombre': 'Sede nueva', 'estado': 'activa',
                                                     'zona_horaria': 'Europe/Madrid', 'extra_turno': 'Noche'})

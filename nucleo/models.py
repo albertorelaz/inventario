@@ -605,6 +605,10 @@ class CampoPersonalizado(Base):
     formulario, la ficha, la lista (si se marca), los filtros y las plantillas de importación. Los valores van en
     cada fila (campos_extra) y quedan en el historial. No enlaza con otras tablas: eso se programa.
     """
+    # un número, con como mucho estas cifras, de ellas como mucho estos decimales (así, 20 enteras), en el formulario y
+    # al importar: sin tope, «1e999999» guardaba un millón de cifras y «1e1000000» daba un error de la aplicación
+    CIFRAS, DECIMALES = 30, 10
+
     tabla = models.CharField('tabla', max_length=60, help_text='En qué tabla va.')
     categoria = models.ForeignKey('maquinas.CategoriaMaquina', models.CASCADE, null=True, blank=True,
                                   related_name='campos_personalizados', verbose_name='solo para la categoría',
@@ -696,7 +700,7 @@ class CampoPersonalizado(Base):
         if self.tipo == TipoDato.TEXTO_LARGO:
             return forms.CharField(widget=forms.Textarea(attrs={'rows': 3}), **comun)
         if self.tipo == TipoDato.NUMERO:
-            return forms.DecimalField(**comun)
+            return forms.DecimalField(max_digits=self.CIFRAS, decimal_places=self.DECIMALES, **comun)
         if self.tipo == TipoDato.SI_NO:
             return forms.BooleanField(**comun)
         if self.tipo == TipoDato.FECHA:
