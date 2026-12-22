@@ -21,14 +21,14 @@ node "Servidor Debian con Docker: el proyecto «inventario» de compose.yaml" as
   package "Red de los contenedores («default» de compose)" as RedContenedores {
     component Proxy [
       **proxy** · nginx sin root (101)
-      HTTPS en el 443; el 80 manda al 443
+      HTTPS en el 443; el 80 manda a https
       El certificado y su clave:
       certs/ (solo lectura)
     ]
     component Redireccion [
       **redireccion** · perfil redireccion
       La imagen del proxy (101)
-      8443 y 8444: solo mandan al 443
+      8443 y 8444: solo mandan a https
     ]
     component Web [
       **web** · gunicorn (10001)
@@ -77,8 +77,8 @@ Pipeline --> Registro : publica las tres\nimágenes con su huella
 Pipeline --> Sonar : análisis de main\n(con SONAR_TOKEN)
 Registro <.. Actualizar : descarga las que faltan\n(sin internet, se cargan\nantes con docker load)
 
-Personas --> Proxy : HTTPS 443\n(80 → 443)
-Personas ..> Redireccion : 8443 y 8444\n(→ 443)
+Personas --> Proxy : HTTPS 443\n(80 → https)
+Personas ..> Redireccion : 8443 y 8444\n(→ https)
 Proxy --> Web : HTTPS :8000\n(TLS 1.3, con el\ncertificado del proxy)
 Web --> Db : 5432
 Tareas --> Db : 5432
@@ -102,8 +102,8 @@ legend bottom
   arranque de db) y con tope de procesos; los de la aplicación y los del proxy, con el disco de solo lectura.
   <b>copias/</b>: la copia cifrada de la base antes de «Sobrescribir» el inventario con un Excel, cifrada con la clave
   pública de clave-copias/. <b>Perfiles</b> (COMPOSE_PROFILES del .env): sin «descubrimiento», ni escáner ni lectura SNMP.
-  Los plazos (5 minutos, 3 horas, 60 minutos) son los de por defecto: se cambian en Ajustes. La limpieza diaria la lanzan
-  tareas y el descubrimiento, con un candado: nunca van dos a la vez.
+  Los plazos (5 minutos, 3 horas, 60 minutos) son los de por defecto: se cambian en Ajustes. La limpieza diaria solo la
+  lanza tareas (la cuenta del descubrimiento no puede borrar), con un candado: nunca van dos a la vez.
   <b>Con el bastionado</b> (preparado, aún sin aplicar), dos redes en lugar de una: «frontal» (proxy, redireccion y web)
   y «datos» (web, tareas, lecturas y db): el proxy ya no llega a la base.
 endlegend
