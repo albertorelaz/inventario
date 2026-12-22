@@ -171,10 +171,10 @@ No hay nada más que encender: en cada ronda de la lectura periódica, antes que
 sin retirar con un perfil de su hipervisor (cuatro a la vez, con 5 minutos como mucho cada uno: lo que no acaba se
 corta y queda con su error). Lo leído de cada clúster se guarda todo o nada.
 
-Cómo fue cada uno sale en **Lecturas SNMP** (IPs → Escáner y avisos → Lecturas SNMP), en la tabla **Clústeres que se
-leen por la API de su hipervisor**: la versión, la última lectura y la última buena, su estado, cuántos hosts y
-virtuales casan con el inventario, cuántas máquinas cambiaron y cuántas nuevas fueron a la cola, y los avisos. Lo
-mismo en la ficha del clúster (la tarjeta **Lectura por la API**) y, en corto, en la del perfil.
+Cómo fue cada uno sale en **Lecturas SNMP** (IPs → Avisos del escáner, abajo a la derecha), en la tabla
+**Clústeres que se leen por la API de su hipervisor**: la versión, la última lectura y la última buena, su estado,
+cuántos hosts y virtuales casan con el inventario, cuántas máquinas cambiaron y cuántas nuevas fueron a la cola, y los
+avisos. Lo mismo en la ficha del clúster (la tarjeta **Lectura por la API**) y, en corto, en la del perfil.
 
 A mano, en el contenedor `lecturas`:
 
