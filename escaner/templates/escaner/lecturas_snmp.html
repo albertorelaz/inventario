@@ -12,6 +12,34 @@
 
 {% block contenido %}
 {% include 'escaner/inc/descargas_aviso.html' %}
+{% if por_confirmar %}
+<div class="card mb-3 border-warning">
+  <div class="card-header">
+    <h3 class="card-title">Destinos por confirmar ({{ por_confirmar|length }})</h3>
+  </div>
+  <div class="card-body py-2 small">
+    Ha cambiado adónde se leen estos equipos (su IP principal o, si no tiene, su nombre) y no lo ha confirmado nadie
+    que pueda cambiar los perfiles de acceso: hasta que se confirme, la lectura no les manda las credenciales de su
+    perfil. Antes de confirmarlo, comprueba que el equipo de ese destino es el suyo.{% if not perms.descubrimiento.change_perfilacceso %} Solo lo confirma quien puede cambiar los perfiles de acceso.{% endif %}
+  </div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Equipo</th><th>Perfil de acceso</th><th>Confirmado</th><th>Ahora</th><th></th></tr></thead>
+      <tbody>
+        {% for m, ahora in por_confirmar %}
+          <tr>
+            <td>{% if perms.maquinas.view_maquina %}<a href="{{ m.get_absolute_url }}">{{ m }}</a>{% else %}{{ m }}{% endif %}</td>
+            <td><a href="{{ m.perfil_de_acceso.get_absolute_url }}">{{ m.perfil_de_acceso }}</a></td>
+            <td class="small">{{ m.destino_confirmado|default:"—" }}</td>
+            <td><b>{{ ahora }}</b></td>
+            <td class="text-end">{% if perms.descubrimiento.change_perfilacceso %}<form method="post" action="{% url 'escaner:confirmar_destino' m.pk %}" class="d-inline">{% csrf_token %}<input type="hidden" name="destino" value="{{ ahora }}"><button type="submit" class="btn btn-sm">Confirmar</button></form>{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
 <div class="card">
   <div class="card-header">
     <h3 class="card-title">Equipos que se leen por SNMP o por API ({{ n }}){% if perfil %} con el perfil <a href="{{ perfil.get_absolute_url }}">{{ perfil }}</a>{% endif %}</h3>

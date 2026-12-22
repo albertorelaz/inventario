@@ -16,6 +16,19 @@ from .models import (MAC, SECCIONES, Acceso, CategoriaMaquina, Cluster, Fabrican
                      TipoCategoria, TipoMaquina)
 
 
+def _perfil_solo_de_la_administracion(formulario, usuario):
+    """El perfil de acceso de una máquina o de un clúster (con él, la lectura le manda las credenciales del perfil) solo
+    lo pone, lo cambia o lo quita quien puede cambiar los perfiles (descubrimiento.probar.PERMISO): a los demás les
+    sale sin poder tocarlo (lo enviado no cuenta). Sin usuario (fuera de la web; la importación lo comprueba ella),
+    como siempre."""
+    from descubrimiento.probar import PERMISO
+    if usuario is None or usuario.has_perm(PERMISO) or 'perfil_de_acceso' not in formulario.fields:
+        return
+    campo = formulario.fields['perfil_de_acceso']
+    campo.disabled = True
+    campo.help_text = f'{campo.help_text} Solo lo pone o lo cambia quien puede cambiar los perfiles de acceso.'.strip()
+
+
 # los avisos de un tipo que no casa con la categoría (MaquinaFormulario.avisos): solo si la categoría tiene al menos
 # estas máquinas, todas del otro tipo
 MIN_PARA_AVISAR = 3
@@ -67,6 +80,7 @@ class MaquinaFormulario(FormularioBase):
     # nueva, en la sede elegida; la categoría nueva, del tipo elegido; el anfitrión nuevo, un servidor físico (si no lo
     # es, la ventana no lo guarda)
     SIN_CREAR = ('ip_principal',)
+    CON_USUARIO = True          # la vista le dice quién lo usa (nucleo/vistas.Formulario): el perfil y el software
     CREAR_CON = {'ubicacion': {'sede': 'sede'}, 'categoria': {'tipo': 'tipo_categoria'}}
     CREAR_FIJO = {'host': {'tipo': 'fisica', 'seccion': 'servidor'}}
     CREAR_SOLO = {'host': 'un equipo físico de una categoría de tipo Servidor'}
@@ -80,8 +94,13 @@ class MaquinaFormulario(FormularioBase):
                   'software', 'almacenamiento', 'perfil_de_acceso', 'excluir_descubrimiento', 'etiquetas',
                   'comentarios']
 
-    def __init__(self, *args, seccion=None, url_todas=None, **kwargs):
+    def __init__(self, *args, seccion=None, url_todas=None, usuario=None, **kwargs):
+        from descubrimiento.probar import destino_por_confirmar
         super().__init__(*args, **kwargs)
+        self.usuario = usuario
+        # si su destino (su IP principal o su nombre) estaba confirmado antes de que el formulario lo cambie (save)
+        self._destino_confirmado = bool(self.instance.pk) and destino_por_confirmar(self.instance) is None
+        _perfil_solo_de_la_administracion(self, usuario)
         # partiendo del que ya tiene: sin las retiradas (FormularioBase._sin_retirados), salvo la suya. Solo los equipos
         # físicos de una categoría de tipo Servidor (y el que ya tiene, aunque no lo sea: se puede seguir editando)
         self.fields['host'].queryset = (self.fields['host'].queryset
@@ -120,6 +139,16 @@ class MaquinaFormulario(FormularioBase):
                            'se marca queda «A mano», desde hoy, y lo que se desmarca se quita de su software '
                            'instalado. Lo que apunta la lectura SNMP no sale marcado ni se quita al guardar: está en '
                            'su software instalado (la lista a la que lleva la tarjeta «Software» de la ficha).')
+        # añadir y quitar software instalado tienen sus permisos, como en su lista y en la importación: sin ninguno de
+        # los dos, el campo no se puede tocar; con uno, al guardar solo se hace eso (_guarda_software)
+        if self.usuario is not None and not (self.puede_software('add') or self.puede_software('delete')):
+            campo.disabled = True
+            campo.help_text += ' Para cambiarlo hace falta poder añadir o quitar software instalado.'
+
+    def puede_software(self, accion):
+        """¿Puede quien lo usa añadir ('add') o quitar ('delete') software instalado? Sin usuario (fuera de la web),
+        sí."""
+        return self.usuario is None or self.usuario.has_perm(f'aplicaciones.{accion}_softwareinstalado')
 
     def _save_m2m(self):
         # el software, aparte (_guarda_software): sin él en cleaned_data, Django no lo toca
@@ -129,19 +158,38 @@ class MaquinaFormulario(FormularioBase):
         finally:
             if elegidos is not None:
                 self.cleaned_data['software'] = elegidos
-        if elegidos is not None:
+        if elegidos is not None and not self.fields['software'].disabled:
             self._guarda_software({s.pk for s in elegidos})
+
+    def save(self, commit=True):
+        maquina = super().save(commit)
+        if commit:
+            self._confirma_destino(maquina)
+        return maquina
+
+    def _confirma_destino(self, maquina):
+        """Quien puede cambiar los perfiles deja confirmado el destino al que lleva lo que cambia aquí (la IP principal
+        o el nombre), si el de antes lo estaba: uno que cambió otro se confirma aparte, mirándolo (Lecturas SNMP). Al
+        poner o cambiar el perfil, Maquina.save ya lo confirma."""
+        from descubrimiento.probar import PERMISO, confirma_destino, destino_por_confirmar
+        if (self.usuario is not None and self.usuario.has_perm(PERMISO) and self._destino_confirmado
+                and destino_por_confirmar(maquina) is not None):
+            confirma_destino(maquina)
 
     def _guarda_software(self, ids):
         """Lo marcado (ids): se quita lo que apuntó una persona y ya no está marcado, y se añade lo que no tenía («A
         mano», desde hoy: lo que pone SoftwareInstalado por defecto), cada uno con su historial. Lo que ya tenía se
-        queda como estaba, y lo que apuntó la lectura SNMP no se toca."""
+        queda como estaba, y lo que apuntó la lectura SNMP no se toca. Quitar y añadir, cada uno con su permiso
+        (puede_software): sin el suyo, no se hace."""
         m = self.instance
-        (SoftwareInstalado.objects.filter(maquina=m).exclude(origen=OrigenSoftware.AUTOMATICO)
-         .exclude(software_id__in=ids).delete())
-        ya = set(SoftwareInstalado.objects.filter(maquina=m, software_id__in=ids).values_list('software_id', flat=True))
-        SoftwareInstalado.objects.bulk_create([SoftwareInstalado(maquina=m, software_id=pk) for pk in sorted(ids - ya)],
-                                              ignore_conflicts=True)
+        if self.puede_software('delete'):
+            (SoftwareInstalado.objects.filter(maquina=m).exclude(origen=OrigenSoftware.AUTOMATICO)
+             .exclude(software_id__in=ids).delete())
+        if self.puede_software('add'):
+            ya = set(SoftwareInstalado.objects.filter(maquina=m, software_id__in=ids)
+                     .values_list('software_id', flat=True))
+            SoftwareInstalado.objects.bulk_create([SoftwareInstalado(maquina=m, software_id=pk)
+                                                   for pk in sorted(ids - ya)], ignore_conflicts=True)
 
     def tipo_elegido(self, seccion=None):
         """El tipo de categoría del formulario: el enviado; si no, el de desde dónde se abre (seccion, de la vista: ''
@@ -236,9 +284,15 @@ class MACFormulario(FormularioBase):
 
 
 class ClusterFormulario(FormularioBase):
+    CON_USUARIO = True          # el perfil de acceso, solo quien puede cambiar los perfiles
+
     class Meta:
         model = Cluster
         fields = ['nombre', 'plataforma', 'estado', 'sede', 'perfil_de_acceso', 'etiquetas', 'comentarios']
+
+    def __init__(self, *args, usuario=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        _perfil_solo_de_la_administracion(self, usuario)
 
 
 class CategoriaMaquinaFormulario(FormularioBase):

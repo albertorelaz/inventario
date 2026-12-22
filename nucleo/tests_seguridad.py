@@ -83,6 +83,8 @@ OTRAS = {
     'importacion:revisar': 'post', 'importacion:parar': 'post',
     'importacion:resultado_descargar': 'importar',
     'escaner:aviso_revisar': 'post', 'escaner:avisos_revisar': 'post', 'escaner:conflicto_revisar': 'post',
+    # confirmar adónde se leen las credenciales de una máquina (descubrimiento/tests_destino.py)
+    'escaner:confirmar_destino': 'post',
     'nucleo:nota_nueva': 'post', 'nucleo:ocultar_primeros_pasos': 'post', 'nucleo:ajustes': 'admin',
     # Ajustes → Dominio: la página, «Probar conexión» y el permiso de las cuentas del dominio (nucleo/tests_ldap.py)
     'nucleo:dominio': 'admin', 'nucleo:dominio_probar': 'post', 'nucleo:dominio_cuentas': 'post',

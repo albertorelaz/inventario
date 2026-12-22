@@ -34,7 +34,7 @@ La instalación crea dos grupos (y los pone al día en cada actualización, con 
 | Añadir notas en el historial | — | Sí | Sí |
 | Accesos de las máquinas y puertos abiertos | — | — | Sí |
 | MACs vistas en los puertos de los switches (las rellenan el SNMP y las plantillas) | — | — | Sí |
-| Perfiles de acceso (cómo se lee cada equipo por SNMP): añadir, cambiar, borrar y probar | — | — | Sí |
+| Perfiles de acceso (cómo se lee cada equipo por SNMP): añadir, cambiar, borrar y probar; ponerle a una máquina o a un clúster el suyo, y confirmar adónde se leen | — | — | Sí |
 | Segmentos, rangos y VRF | — | — | Sí |
 | Fabricantes y modelos de equipo: añadirlos (los que crean de pasada la hoja de máquinas y «Dar de alta» un equipo descubierto) | — | Sí | Sí |
 | Catálogos: categorías de máquina, fabricantes y modelos (cambiarlos y borrarlos), sistemas operativos, proveedores, clústeres, sedes, ubicaciones, etiquetas y roles | — | — | Sí |
@@ -55,7 +55,10 @@ El aviso del software sin soporte del fabricante en la ficha de una máquina (el
 primero) solo sale a quien puede ver el catálogo del software: los dos grupos y los superusuarios.
 
 Los perfiles de acceso los ven los dos grupos, pero sus comunidades y claves no las enseña ninguna página: solo se
-escriben (ver [SNMP](snmp.md#perfiles-de-acceso)).
+escriben (ver [SNMP](snmp.md#perfiles-de-acceso)). Por lo mismo, el «Perfil de acceso» de una máquina o de un
+clúster solo lo pone o lo cambia la administración, y si «Uso diario» le cambia a una máquina con perfil la IP
+principal o el nombre, no se le manda nada hasta que la administración lo confirma ([Quién decide adónde van las
+claves](snmp.md#quién-decide-adónde-van-las-claves)).
 
 **Importar** lo puede hacer quien puede dar de alta algo del inventario (no hace falta la marca «Es staff»), y cada
 fila comprueba los permisos de quien importa: dar de alta lo nuevo y cambiar lo que cambia (en «Altas y cambios»).

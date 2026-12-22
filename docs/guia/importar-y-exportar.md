@@ -551,7 +551,8 @@ No importan las mayúsculas ni la forma de escribir una MAC o una IP.
 - **Dice «…», y la lista filtrada desde la que se importa pone «…»**: la celda no es lo que fija la lista (ver
   [Desde una lista filtrada](#desde-una-lista-filtrada)).
 - **No tienes permiso para...**: quien importa no puede dar de alta eso (ver
-  [Permisos y cuentas](permisos-y-cuentas.md)).
+  [Permisos y cuentas](permisos-y-cuentas.md)). También poner, cambiar o vaciar el «Perfil de acceso» de una máquina
+  o de un clúster sin poder cambiar los perfiles ([SNMP](snmp.md#quién-decide-adónde-van-las-claves)).
 - Además, cada fila pasa las mismas comprobaciones que el formulario de la web.
 
 ### Los avisos

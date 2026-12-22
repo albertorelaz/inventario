@@ -336,7 +336,9 @@ el formulario se marca lo que apunta una persona, entre lo del catálogo escrito
 mano», desde hoy, y lo que se desmarca se quita de su software instalado; lo que ya tenía se queda como estaba. Lo que
 apuntó la [lectura SNMP](snmp.md#el-software-instalado-de-los-servidores) («Automático») ni sale marcado ni se quita
 al guardar: en un servidor son cientos. Para apuntar a mano uno que dio de alta la lectura, ábrelo en el catálogo y
-usa **+ Máquina** en «Instalado en». Cada alta y cada baja salen en el historial de su software instalado.
+usa **+ Máquina** en «Instalado en». Cada alta y cada baja salen en el historial de su software instalado. Marcar y
+desmarcar piden los permisos de añadir y de quitar software instalado (como su lista y la importación): en un grupo
+hecho a mano sin ninguno de los dos, el campo sale sin poder tocarlo; con uno solo, al guardar solo se hace eso.
 
 La ficha lleva la tarjeta **Software**, con cuántos tiene, el origen de cada uno y desde cuándo está, primero lo que ya
 no tiene soporte del fabricante (lo que lleva más tiempo sin él). Enseña como mucho 20: con más, solo los del catálogo
@@ -377,7 +379,10 @@ catálogo y se borra la nota.
 - **El tipo** (de usuario, servidor, comunicaciones y seguridad o dispositivo) es el de su categoría: sale en la ficha, en la lista (columna y
   filtro «Tipo») y, al exportar, en la columna «Tipo de categoría», que no se importa.
 - **El perfil de acceso** dice con qué se lee la máquina por SNMP (o por API): sus claves están en el perfil (ver
-  [SNMP](snmp.md#perfiles-de-acceso)). Los clústeres también llevan el suyo, y sus etiquetas.
+  [SNMP](snmp.md#perfiles-de-acceso)). Los clústeres también llevan el suyo, y sus etiquetas. Solo lo pone, lo cambia
+  o lo quita la administración (a los demás les sale sin poder tocarlo), y si su IP principal o su nombre cambian sin
+  ella, no se le manda nada hasta que lo confirma ([Quién decide adónde van las
+  claves](snmp.md#quién-decide-adónde-van-las-claves)).
 
 Al actualizar el inventario, la virtual alojada cuyo clúster no era el de su anfitrión pasa al de su anfitrión, con lo
 de antes en sus Comentarios («Su clúster era «Proxmox Planta»: ahora es el de su anfitrión «esx-cpd», «VMware CPD»

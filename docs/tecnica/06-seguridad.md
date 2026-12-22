@@ -113,6 +113,15 @@ Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos es
   navegador; y al entrar, cada uno ve cuándo fue su último acceso y los intentos fallidos desde entonces.
 - **Ninguna página enseña una credencial**: ni las de los perfiles de acceso ni la de la cuenta de búsqueda del
   dominio, que solo se escriben.
+- **Adónde van las credenciales de un perfil lo decide la administración.** Quien no puede ver sus claves tampoco
+  puede mandarlas a un equipo suyo para leerlas (la comunidad de SNMP v2c viaja en claro; con v3, lo que viaja permite
+  atacar las claves sin conexión): el perfil de una máquina o de un clúster solo lo pone, lo cambia o lo quita quien
+  puede cambiar los perfiles (el formulario no deja a los demás y la importación lo comprueba fila a fila), y cada
+  máquina guarda su **destino confirmado** (su IP principal o su nombre, como lo dejó la administración). Si cambia
+  sin ella (quien edita las máquinas o las IPs, el escáner, una importación), ni la lectura periódica ni «Probar» le
+  mandan nada hasta que alguien de la administración lo confirma en Lecturas SNMP, solo el destino que vio, y queda en
+  el historial y en el registro de la aplicación ([la guía](../guia/snmp.md#quién-decide-adónde-van-las-claves)). Los
+  cortafuegos de la API sin la huella de su certificado, además, solo en su IP principal de la red de dentro.
 - **La aplicación entra en la base con su propia cuenta**, `aplicacion`, que no es superusuario: no puede crear bases
   ni cuentas, ni ejecutar órdenes en el contenedor de la base, ni cambiar su configuración, ni saltarse los permisos.
   Es la dueña de la base del inventario, así que las migraciones siguen cambiando las tablas. El superusuario de la

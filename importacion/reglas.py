@@ -1304,6 +1304,15 @@ def perfil_de_acceso(regla, l, campo='perfil_de_acceso'):
     return None
 
 
+def permiso_del_perfil(regla, l):
+    """Poner, cambiar o quitar el perfil de acceso de una máquina o de un clúster pide el permiso de cambiar los
+    perfiles (descubrimiento.probar.PERMISO), como en la web: con él se decide a qué equipo manda la lectura sus
+    credenciales."""
+    from descubrimiento.probar import PERMISO
+    regla.permiso(l, PERMISO, f'poner o cambiar el perfil de acceso («{l.titulo("perfil_de_acceso")}»: solo quien '
+                              'puede cambiar los perfiles de acceso)')
+
+
 def macs_de(valor):
     """Las MACs de una celda, separadas por comas (o punto y coma, o una por línea), normalizadas y sin repetir:
     «02-AA-BB-CC-DD-01, 02:aa:bb:cc:dd:02» -> ['02:aa:bb:cc:dd:01', '02:aa:bb:cc:dd:02']."""
@@ -1474,6 +1483,8 @@ class ReglaMaquina(Regla):
             self.permiso(l, 'maquinas.add_acceso', f'añadir accesos («{l.titulo("acceso")}»)')
         if software:
             self.permiso(l, 'aplicaciones.add_softwareinstalado', 'añadir software a las máquinas')
+        if perfil is not None:
+            permiso_del_perfil(self, l)
         l.valida(objeto, excluir=[campo for campo, valor in (('host', host), ('sistema_operativo', so),
                                                              ('responsable', responsable), ('departamento', departamento))
                                   if isinstance(valor, Pendiente)])
@@ -1743,6 +1754,8 @@ class ReglaMaquina(Regla):
             for aviso in datos.get('avisos_mb', {}).get(c.campo, ()):
                 l.aviso(aviso)
         self._anade_software(l, datos, salida)
+        if any(c.campo == 'perfil_de_acceso' for c in salida):
+            permiso_del_perfil(self, l)
         con_valor = [campo for campo in l.con_valor() if campo not in l.con_error]
         if 'macs' in con_valor and 'macs' not in l.borrar:
             suyas = list(existente.macs.all())
@@ -1845,6 +1858,8 @@ class ReglaMaquina(Regla):
             elif not lo_mismo(escrito(d['ip']), escrito(suyos['ip'])):
                 l.aviso(f'{l.titulo("ip")}: no se cambia desde otra hoja (la pone la fila que la crea, la de la hoja '
                         f'«{antes.hoja}»).')
+        if any(c.campo == 'perfil_de_acceso' for c in salida):
+            permiso_del_perfil(self, l)
         return [] if l.r.errores else salida
 
     def completa(self, maquina, datos):
@@ -1993,6 +2008,11 @@ class ReglaMaquina(Regla):
         for s in d.get('software') or ():
             SoftwareInstalado.objects.get_or_create(maquina=objeto, software=s,
                                                     defaults={'origen': OrigenSoftware.IMPORTACION})
+        if objeto.perfil_de_acceso_id:
+            # su perfil lo ha puesto quien puede cambiar los perfiles (permiso_del_perfil), con la IP principal de la
+            # misma fila: ese es su destino (Maquina.save confirmó el de antes de ponerle la IP)
+            from descubrimiento.probar import confirma_destino
+            confirma_destino(objeto)
         return objeto
 
 

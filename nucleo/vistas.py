@@ -404,6 +404,14 @@ class Formulario(Comun):
             ctx['titulo'] = f'Añadir {crear.nombre(self.model)}'      # «Añadir IP»: el nombre corto (crear.NOMBRE)
         return ctx
 
+    def get_form_kwargs(self):
+        # el formulario que cambia según quién lo usa (CON_USUARIO: el perfil de acceso de una máquina, solo la
+        # administración) lo recibe
+        kwargs = super().get_form_kwargs()
+        if getattr(self.get_form_class(), 'CON_USUARIO', False):
+            kwargs['usuario'] = self.request.user
+        return kwargs
+
     def avisa(self, nivel, texto):
         """Lo que se dice al guardar: un mensaje en la página siguiente o, en la ventana de crear al vuelo, en la
         respuesta (crear.creado), que inventario.js enseña debajo del desplegable."""

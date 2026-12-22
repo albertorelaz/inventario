@@ -130,6 +130,12 @@ class PerfilAccesoProbar(ConAvisoDeClave, vistas.Comun, generic.FormView):
 
     def form_valid(self, form):
         equipo, corta, ip = form.donde()
+        if form.con_maquinas:
+            try:            # en el destino que dejó quien puede cambiar los perfiles (como la lectura periódica)
+                probar.comprueba_destino(form.cleaned_data['maquina'])
+            except probar.DestinoNoValido as e:
+                form.add_error('maquina', probar.frase(f'{form.cleaned_data["maquina"]}: {e}'))
+                return self.form_invalid(form)
         if form.con_maquinas and self.perfil.es_api:
             try:            # sin la huella de su certificado, solo en su IP principal de la red de dentro
                 probar.donde_api(form.cleaned_data['maquina'], self.perfil)
@@ -191,6 +197,7 @@ class PerfilAccesoClaveAPI(ConAvisoDeClave, vistas.Comun, generic.FormView):
         # en su IP principal (o, con huella, por su nombre), con el puerto y la huella del perfil y la espera corta de
         # «Probar»
         try:
+            probar.comprueba_destino(maquina)
             equipo = probar.donde_api(maquina, p)
         except probar.DestinoNoValido as e:
             form.add_error('maquina', probar.frase(f'{maquina}: {e}'))

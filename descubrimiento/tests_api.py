@@ -325,7 +325,12 @@ class SinHuellaSoloEnSuIP(ConUnCortafuegos):
         from red.models import DireccionIP
         ip = DireccionIP.objects.create(direccion=ipaddress.ip_interface(texto), maquina=self.fw)
         Maquina.objects.filter(pk=self.fw.pk).update(ip_principal=ip)
+        self.confirmado()
+
+    def confirmado(self):
+        """Su destino de ahora, confirmado (Lecturas SNMP): aun así, sin huella, solo en su IP principal de dentro."""
         self.fw.refresh_from_db()
+        probar.confirma_destino(self.fw)
 
     def no_se_manda_nada(self, motivo):
         from escaner.snmp import ronda
@@ -346,8 +351,10 @@ class SinHuellaSoloEnSuIP(ConUnCortafuegos):
         self.assertNotContains(r, CONTRASENA)
 
     def test_por_su_nombre_no(self):
-        # la de «Uso diario»: el nombre de un equipo suyo (o «localhost»), sin IP, con el perfil del cortafuegos
+        # la de «Uso diario»: el nombre de un equipo suyo (o «localhost»), sin IP, con el perfil del cortafuegos (y
+        # aunque alguien confirme ese destino)
         Maquina.objects.filter(pk=self.fw.pk).update(nombre='localhost')
+        self.confirmado()
         self.no_se_manda_nada('no tiene IP principal y el perfil no tiene la huella de su certificado')
 
     def test_en_una_ip_publica_o_del_propio_servidor_no(self):
@@ -373,6 +380,7 @@ class SinHuellaSoloEnSuIP(ConUnCortafuegos):
 
     def test_con_huella_por_su_nombre_si(self):
         Maquina.objects.filter(pk=self.fw.pk).update(nombre='fw-sede-b')
+        self.confirmado()
         PerfilAcceso.objects.filter(pk=self.perfil.pk).update(huella_tls=HUELLA)
         from escaner.snmp import ronda
         equipo = ronda.prepara(Maquina.objects.get(pk=self.fw.pk))
