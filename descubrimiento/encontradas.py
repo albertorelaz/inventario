@@ -16,6 +16,12 @@ los nombres de su máquina (a_su_maquina). La que solo manda a la web de una apl
 el inventario no se guarda: se calcula al pintar la lista, con unas pocas consultas, las mismas con cualquier número de
 filas (indice, a_su_maquina y en_el_inventario).
 
+Lo de arriba es de las pedidas a la IP. Una leída por un nombre (WebEncontrada.host: un servidor con varias webs en la
+misma IP) es una web de las varias que puede haber en ese puerto: un despliegue en la máquina o el puerto abierto no
+dicen cuál de ellas es. Así que está en el inventario solo si la URL de acceso de una aplicación va a su nombre (con un
+nombre corto por el largo, igual que arriba) y a uno de sus puertos (el suyo, el de su última respuesta o el de adónde
+redirige, si es su misma máquina o su mismo nombre).
+
 La situación de cada una (el filtro «Estado» de la lista): por revisar (nueva, ha respondido como web y no está en el
 inventario), ya en el inventario (nueva y lo está), sin web (nueva y nunca ha respondido como web), dada de alta o
 descartada.
@@ -137,10 +143,11 @@ class NombresDeUrls:
 
 def indice(peticion=None):
     """
-    Adónde van las URLs de acceso de las aplicaciones: {('ip', id de la IP) o ('maquina', id): {puerto: {ids de las
-    aplicaciones}}}. Una URL a una IP va a esa IP; una a un nombre, a la máquina que lo tiene (el nombre DNS de una de
-    sus IPs o el suyo) o, si es el de una IP sin máquina, a esa IP. Como mucho cuatro consultas, con cualquier número de
-    aplicaciones. Con la petición, se calcula una vez por petición (la lista lo pide al filtrar y al pintar).
+    Adónde van las URLs de acceso de las aplicaciones: {('ip', id de la IP) o ('maquina', id) o ('nombre', nombre):
+    {puerto: {ids de las aplicaciones}}}. Una URL a una IP va a esa IP; una a un nombre, a la máquina que lo tiene (el
+    nombre DNS de una de sus IPs o el suyo) o, si es el de una IP sin máquina, a esa IP, y también a ese nombre (el de
+    las webs leídas por un nombre). Como mucho cuatro consultas, con cualquier número de aplicaciones. Con la petición,
+    se calcula una vez por petición (la lista lo pide al filtrar y al pintar).
     """
     if peticion is not None and hasattr(peticion, '_indice_de_las_urls'):
         return peticion._indice_de_las_urls
@@ -177,6 +184,8 @@ def indice(peticion=None):
             for puerto, aplicaciones in por_host[host].items():
                 resultado[sitio][puerto] |= aplicaciones
     resultado = {sitio: dict(puertos) for sitio, puertos in resultado.items()}
+    for host in nombres.exactos:
+        resultado[('nombre', host)] = dict(por_host[host])
     if peticion is not None:
         peticion._indice_de_las_urls = resultado
     return resultado
@@ -204,8 +213,9 @@ def a_su_maquina(webs):
     """
     {pk: puerto} de las de esas webs que redirigen a su misma máquina: adónde redirige (redirige_a, lo que el escáner
     no ha seguido) va a su IP o a uno de los nombres de la máquina de su IP (el nombre DNS de una de sus IPs o el de la
-    máquina; una IP sin máquina, su nombre DNS; mismo_nombre). El puerto, el de esa URL (sin él, 80 en http y 443 en
-    https). Las webs llevan su puerto con su IP (select_related). Como mucho una consulta para todas.
+    máquina; una IP sin máquina, su nombre DNS; la leída por un nombre, también ese; mismo_nombre). El puerto, el de esa
+    URL (sin él, 80 en http y 443 en https). Las webs llevan su puerto con su IP (select_related). Como mucho una
+    consulta para todas.
     """
     from certificados.models import como_ip, nombre_para_comparar
     from red.models import DireccionIP
@@ -227,7 +237,7 @@ def a_su_maquina(webs):
             suya = como_ip(host) == ip.direccion.ip
         else:
             suyos = nombres[ip.maquina_id] if ip.maquina_id is not None else {nombre_de_la_ip(ip)}
-            suya = any(n and mismo_nombre(host, n) for n in suyos)
+            suya = any(n and mismo_nombre(host, n) for n in suyos | {w.host})
         if suya:
             salida[w.pk] = puerto
     return salida
@@ -248,8 +258,9 @@ def _puerto_redirige(consulta):
 
 def _de_las_urls(indice_urls):
     """La condición de las webs a las que va la URL de acceso de alguna aplicación (None si a ninguna), por puertos:
-    unas pocas condiciones aunque las aplicaciones sean muchas."""
-    por_puerto = defaultdict(lambda: {'ip': set(), 'maquina': set()})
+    unas pocas condiciones aunque las aplicaciones sean muchas. Las pedidas a la IP, por su IP o su máquina; las
+    leídas por un nombre, por ese nombre (con las columnas _host y _host_corto de con_situacion)."""
+    por_puerto = defaultdict(lambda: {'ip': set(), 'maquina': set(), 'nombre': set()})
     for (que, pk), puertos in indice_urls.items():
         for puerto in puertos:
             por_puerto[puerto][que].add(pk)
@@ -257,9 +268,12 @@ def _de_las_urls(indice_urls):
     for puerto, sitios in sorted(por_puerto.items()):
         donde = Q()
         if sitios['ip']:
-            donde |= Q(puerto__ip_id__in=sorted(sitios['ip']))
+            donde |= Q(host='', puerto__ip_id__in=sorted(sitios['ip']))
         if sitios['maquina']:
-            donde |= Q(puerto__ip__maquina_id__in=sorted(sitios['maquina']))
+            donde |= Q(host='', puerto__ip__maquina_id__in=sorted(sitios['maquina']))
+        if sitios['nombre']:
+            n = NombresDeUrls(sitios['nombre'])
+            donde |= ~Q(host='') & (Q(_host__in=n.formas) | Q(_host_corto__in=n.cortos))
         c = (Q(puerto__puerto=puerto) | Q(_puerto_final=puerto) | Q(_puerto_redirige=puerto)) & donde
         condicion = c if condicion is None else condicion | c
     return condicion
@@ -270,11 +284,13 @@ def con_situacion(consulta, indice_urls=None):
     from aplicaciones.models import Despliegue
     if indice_urls is None:
         indice_urls = indice()
-    consulta = consulta.annotate(_puerto_final=_puerto_final(), _puerto_redirige=_puerto_redirige(consulta))
+    consulta = consulta.annotate(_puerto_final=_puerto_final(), _puerto_redirige=_puerto_redirige(consulta),
+                                 _host=Lower('host'), _host_corto=_primera_parte(Lower('host')))
     despliegue = Despliegue.objects.filter(Q(puerto=OuterRef('puerto__puerto')) | Q(puerto=OuterRef('_puerto_final'))
                                            | Q(puerto=OuterRef('_puerto_redirige')),
                                            maquina_id=OuterRef('puerto__ip__maquina_id'))
-    condicion = Q(Exists(despliegue)) | Q(puerto__aplicacion__isnull=False)
+    # el despliegue y el puerto abierto, solo de la pedida a la IP: no dicen cuál de las webs del puerto es
+    condicion = Q(host='') & (Q(Exists(despliegue)) | Q(puerto__aplicacion__isnull=False))
     urls = _de_las_urls(indice_urls)
     if urls is not None:
         condicion |= urls
@@ -323,7 +339,8 @@ def en_el_inventario(webs, indice_urls=None):
     """
     {pk de cada una de esas webs: [(aplicación, por qué)]}: las aplicaciones del inventario con las que casa (ver el
     principio), cada una una vez y por nombre; por qué: «su despliegue en «srv-web»», «su URL de acceso» o «su puerto
-    abierto». Las webs llevan su puerto con su IP (select_related). Unas pocas consultas para todas.
+    abierto» (la leída por un nombre, solo «su URL de acceso»). Las webs llevan su puerto con su IP (select_related).
+    Unas pocas consultas para todas.
     """
     from aplicaciones.models import Aplicacion, Despliegue
     webs = list(webs)
@@ -333,7 +350,8 @@ def en_el_inventario(webs, indice_urls=None):
         indice_urls = indice()
     redirigen = a_su_maquina(webs)
     puertos = {w.pk: {w.puerto.puerto, puerto_final(w), redirigen.get(w.pk)} - {None} for w in webs}
-    maquinas = {w.puerto.ip.maquina_id for w in webs} - {None}
+    maquinas = {w.puerto.ip.maquina_id for w in webs if not w.host} - {None}
+    urls_por_nombre = NombresDeUrls([h for que, h in indice_urls if que == 'nombre'])
     desplegadas = defaultdict(set)          # (máquina, puerto) -> {aplicaciones}
     if maquinas:
         for maquina, puerto, aplicacion in (Despliegue.objects.filter(
@@ -344,6 +362,13 @@ def en_el_inventario(webs, indice_urls=None):
     for w in webs:
         ip = w.puerto.ip
         suyas = {}
+        if w.host:          # leída por un nombre: solo la URL que va a él
+            for puerto in sorted(puertos[w.pk]):
+                for h in sorted(urls_por_nombre.de(w.host)):
+                    for a in sorted(indice_urls.get(('nombre', h), {}).get(puerto, ())):
+                        suyas.setdefault(a, 'su URL de acceso')
+            por_web[w.pk] = suyas
+            continue
         for puerto in sorted(puertos[w.pk]):
             for a in sorted(desplegadas.get((ip.maquina_id, puerto), ())):
                 suyas.setdefault(a, f'su despliegue en «{ip.maquina}»')
@@ -385,10 +410,11 @@ def _host(host, puerto, esquema):
 
 def url_propuesta(web):
     """La URL de acceso que propone el alta: adónde redirige, si es a su misma máquina (a_su_maquina); si no, la de la
-    web. Si va a su IP, con el nombre DNS de la IP en vez de la IP, si lo tiene."""
+    web. Si va a su IP, con el nombre con el que se ha leído la web en vez de la IP o, si es la de la IP, con el nombre
+    DNS de la IP, si lo tiene."""
     from certificados.models import como_ip
     url = web.redirige_a if web.pk in a_su_maquina([web]) else web.url
-    nombre = nombre_de_la_ip(web.puerto.ip)
+    nombre = web.host or nombre_de_la_ip(web.puerto.ip)
     if not (nombre and url):
         return url
     try:
@@ -403,8 +429,9 @@ def url_propuesta(web):
 
 
 def host_de(web):
-    """Cómo se llama la web si no tiene título: el nombre DNS de su IP (o la IP) con el puerto si no es el de siempre."""
-    nombre = nombre_de_la_ip(web.puerto.ip) or web.ip_texto
+    """Cómo se llama la web si no tiene título: el nombre con el que se ha leído o, la de la IP, el nombre DNS de su IP
+    (o la IP), con el puerto si no es el de siempre."""
+    nombre = web.host or nombre_de_la_ip(web.puerto.ip) or web.ip_texto
     return _host(nombre, web.numero, web.esquema or 'http')
 
 
@@ -469,7 +496,7 @@ def da_de_alta(web, formulario, usuario):
     máquina, su despliegue en ella con el entorno, la función y el puerto del formulario; la web queda dada de alta con
     ellos. Todo o nada. Devuelve (aplicación, despliegue o None). NoSePuede si ya no se puede dar de alta."""
     from aplicaciones.models import Despliegue, Entorno
-    motivo = f'Dada de alta desde «Apps encontradas» ({web.ip_texto}:{web.numero})'
+    motivo = f'Dada de alta desde «Apps encontradas» ({web.donde})'
     with transaction.atomic(), pghistory.context(motivo=motivo):
         web = _bloquea(web)
         if not se_da_de_alta(web):

@@ -520,18 +520,19 @@ class WebEncontrada(Base):
     """
     Una web (una página HTTP o HTTPS) que el escáner ha encontrado en un puerto abierto de la red: la cola de «Apps
     encontradas», que una persona revisa. Una fila por puerto, la de su IP (host vacío: pedida a la IP) y, en un
-    servidor con varias webs en la misma IP, una más por cada nombre que enseña otra cosa (host: el nombre con el que se
-    ha pedido, en el saludo TLS y en la cabecera Host; escaner/nombres.py). La llena la lectura de las webs del escaneo de
-    puertos (escaner/webs.py), que pide «/» y apunta lo que responde; no se añade a mano. Todo lo que trae (el título, el
-    servidor, adónde redirige) lo ha escrito quien sea en la red: se guarda limpio y recortado, y se enseña como texto.
-    El nombre no: lo ha comprobado el escáner (solo letras, cifras, «-» y puntos, en ASCII). Nada entra solo en el
-    inventario: se da de alta como aplicación (con su despliegue en la máquina de la IP) o se descarta. Las nuevas que no
-    se ven en 30 días y las descartadas que no se ven en 180 se borran; las dadas de alta, nunca (limpiezas.py).
+    servidor con varias webs en la misma IP, una más por cada nombre que enseña otra cosa (host: el nombre con el que
+    se ha pedido, en el saludo TLS y en la cabecera Host; escaner/nombres.py). La llena la lectura de las webs del
+    escaneo de puertos (escaner/webs.py), que pide «/» y apunta lo que responde; no se añade a mano. Todo lo que trae
+    (el título, el servidor, adónde redirige) lo ha escrito quien sea en la red: se guarda limpio y recortado, y se
+    enseña como texto. El nombre no: lo ha comprobado el escáner (solo letras, cifras, «-» y puntos, en ASCII). Nada
+    entra solo en el inventario: se da de alta como aplicación (con su despliegue en la máquina de la IP) o se
+    descarta. Las nuevas que no se ven en 30 días y las descartadas que no se ven en 180 se borran; las dadas de alta,
+    nunca (limpiezas.py).
     """
     puerto = models.ForeignKey('red.PuertoAbierto', models.CASCADE, related_name='webs', verbose_name='puerto')
     host = models.CharField('nombre', max_length=253, blank=True,
-                            help_text='Con el que se ha pedido la web (en HTTPS, también en el saludo TLS), en la misma '
-                                      'IP. Vacío: pedida a la IP.')
+                            help_text='Con el que se ha pedido la web (en HTTPS, también en el saludo TLS), en la '
+                                      'misma IP. Vacío: pedida a la IP.')
     esquema = models.CharField('esquema', max_length=5, choices=Esquema.choices, blank=True,
                                help_text='Con el que ha respondido. Vacío: nunca ha respondido una web.')
     codigo = models.PositiveSmallIntegerField('código HTTP', null=True, blank=True,

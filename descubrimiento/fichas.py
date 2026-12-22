@@ -22,7 +22,7 @@ def webs_de_la_maquina(maquina, peticion):
     n = webs.count()
     if not n:
         return None
-    primeras = list(webs.select_related(*WebEncontrada.RELACIONADOS).order_by('puerto__puerto', 'pk')[:TOPE])
+    primeras = list(webs.select_related(*WebEncontrada.RELACIONADOS).order_by('puerto__puerto', 'host', 'pk')[:TOPE])
     casan = encontradas.en_el_inventario(primeras, encontradas.indice(peticion))
     filas = []
     for w in primeras:

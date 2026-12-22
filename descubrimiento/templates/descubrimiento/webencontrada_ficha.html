@@ -6,7 +6,7 @@
 
 {% block subtitulo %}
   <div class="text-secondary mt-1 text-break">
-    {% if object.url %}{{ object.html_url }} · {% endif %}{{ object.ip_texto }}, puerto {{ object.numero }}
+    {% if object.url %}{{ object.html_url }} · {% endif %}{% if object.host %}leída por su nombre, <strong>{{ object.host }}</strong>, en {% endif %}{{ object.ip_texto }}, puerto {{ object.numero }}
     {% if object.maquina %} · <a href="{{ object.maquina.get_absolute_url }}">{{ object.maquina }}</a>{% endif %}
   </div>
 {% endblock %}
@@ -67,9 +67,16 @@
         <p class="mb-0">Ninguna aplicación del inventario va a esta web.</p>
       {% endif %}
       <div class="text-secondary small mt-2">
-        Una aplicación va a ella si tiene un despliegue en la máquina de su IP con su puerto, si el puerto abierto dice
-        que es suyo o si su URL de acceso va a su IP (o a un nombre de su máquina) y a su puerto. Si la web manda a
-        otro puerto de su misma máquina, también vale ese. Se calcula al abrir la página: no se guarda.
+        {% if object.host %}
+          Leída por su nombre: es una de las webs que puede haber en ese puerto, así que una aplicación va a ella solo
+          si su URL de acceso va a ese nombre y a su puerto (un despliegue o el puerto abierto no dicen cuál de ellas
+          es). Si la web manda a otro puerto de su misma máquina, también vale ese.
+        {% else %}
+          Una aplicación va a ella si tiene un despliegue en la máquina de su IP con su puerto, si el puerto abierto dice
+          que es suyo o si su URL de acceso va a su IP (o a un nombre de su máquina) y a su puerto. Si la web manda a
+          otro puerto de su misma máquina, también vale ese.
+        {% endif %}
+        Se calcula al abrir la página: no se guarda.
       </div>
     </div>
   </div>
