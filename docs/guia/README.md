@@ -84,6 +84,9 @@ MACs y dominios de mentira.
 - [La API de los cortafuegos](cortafuegos.md). La tabla ARP (y el sistema y los puertos) de los cortafuegos que no la
   dan por SNMP, por su API XML: la cuenta de solo lectura en el cortafuegos, la huella de su certificado, obtener la
   clave de API y las tres órdenes que lee.
+- [Proxmox VE y vCenter](hipervisores.md). Las máquinas virtuales al día solas, por la API de su hipervisor: el token
+  o la cuenta de solo lectura, qué lee y qué cambia (el host, el clúster, las vCPU, la memoria, el disco y si está
+  Activa o Apagada), las nuevas a la cola de equipos descubiertos y las que ya no están, en los avisos.
 - [Switches por SNMPv3](switches.md). Cómo preparar los Juniper EX, los HPE Aruba (ArubaOS-Switch y AOS-CX) y los
   Extreme (EXOS, Enterasys y VOSS) para leerlos por SNMPv3, de solo lectura y solo desde el servidor, con LLDP, y qué
   se lee de cada uno.
@@ -94,7 +97,7 @@ MACs y dominios de mentira.
 |---|---|
 | IPs | Segmentos (con sus IPs, su ocupación y sus avisos), conflictos de IP, puertos abiertos y avisos del escáner (desde ahí, «Lecturas SNMP»: cómo va la lectura SNMP de cada equipo) |
 | Conexiones | Los puertos de red de cada equipo (switch, router, firewall...), las MACs que ve cada switch en sus puertos y los enlaces (cables) entre equipos; el [mapa de red](mapa-de-red.md) (las ubicaciones con lo que tienen, los segmentos y cómo se unen, con más detalle al acercarse) y la vista de cables: el diagrama físico de la red con sus velocidades; y los [enlaces sugeridos](enlaces-sugeridos.md): los cables que seguramente hay y no están apuntados |
-| Descubrimiento | Equipos descubiertos (lo que ve la red y no está en el inventario; se abre con los pendientes), [apps encontradas](apps-encontradas.md) (las webs de los puertos abiertos, para darlas de alta como aplicaciones; se abre con las que hay que revisar) y perfiles de acceso: cómo entra la aplicación a leer los equipos por SNMP o, los cortafuegos, por su API |
+| Descubrimiento | Equipos descubiertos (lo que ve la red y no está en el inventario; se abre con los pendientes), [apps encontradas](apps-encontradas.md) (las webs de los puertos abiertos, para darlas de alta como aplicaciones; se abre con las que hay que revisar) y perfiles de acceso: cómo entra la aplicación a leer los equipos por SNMP o, los cortafuegos y los clústeres de [Proxmox VE y vCenter](hipervisores.md), por su API |
 | Máquinas de usuario, Servidores, Comunicaciones y seguridad, Dispositivos | Una opción por cada categoría de máquina (en Comunicaciones y seguridad, los switches, routers, firewalls, puntos de acceso wifi, WAF...) |
 | Periféricos | Una opción por cada tipo de periférico (Monitores, Cámaras, Micrófonos, Otros periféricos... los del catálogo) y todos los periféricos |
 | Personas | Las personas (por defecto, las que siguen; las que ya no están, con el filtro Activo), sus grupos (uno dentro de otro, cada uno con su responsable: se ven por su ruta, «Informática / Sistemas»), las máquinas que tienen a su cargo y los [préstamos](prestamos.md) (lo que se les deja por un tiempo, una máquina de usuario o un periférico: los que están por devolver y los vencidos tienen su opción) |

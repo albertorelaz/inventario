@@ -49,12 +49,14 @@ y que el puerto 48 va al router.
 | Término | Qué es |
 |---|---|
 | **API (de un cortafuegos)** | La puerta que da un equipo para que otro programa le pregunte cosas. El inventario la usa para leer lo que un cortafuegos PAN-OS no da por SNMP, como su tabla ARP |
+| **API (de un hipervisor)** | La de Proxmox VE o la de vCenter. El inventario la usa, solo para leer, para poner al día las máquinas virtuales de cada clúster: en qué host están, sus vCPU, su memoria, su disco y si están encendidas |
 | **ARP** | El protocolo con el que un equipo pregunta «¿quién tiene esta IP?» dentro de su segmento, y el dueño contesta con su MAC. El escáner lo usa en los segmentos en los que está el servidor, y además escucha el que circula por la red |
 | **CDP** | Como LLDP, pero de Cisco |
 | **Cortafuegos** | El equipo que decide qué tráfico pasa entre redes. El perimetral separa las redes de la organización; el del servidor, lo que entra y sale de él |
 | **DHCP** | El servicio que reparte IPs a los equipos que las piden. Sus rangos se apuntan en el inventario para que el escáner no los trate como IPs fijas |
 | **DNS y DNS inverso** | El servicio que traduce nombres a IPs; el inverso, una IP a su nombre. El escaneo de puertos apunta el nombre de cada IP con el inverso |
 | **Enlace** | El cable entre dos equipos de red, con el puerto de cada uno. Sale solo de los vecinos LLDP o CDP, o se apunta a mano |
+| **Hipervisor, host y clúster** | El hipervisor es el programa que hace funcionar las máquinas virtuales (Proxmox VE, VMware ESXi); el host, el servidor físico en el que corre; el clúster, varios hosts que comparten sus virtuales, que pueden pasar de uno a otro. vCenter gestiona los ESXi y sus clústeres |
 | **IP, IPv4 e IPv6** | La dirección de un equipo en la red. IPv4 es la de cuatro números (192.0.2.25); IPv6, la larga, con letras y dos puntos. El escáner solo recorre IPv4 |
 | **LLDP** | El protocolo con el que un equipo de red anuncia a los de al lado quién es y por qué puerto sale. Es lo que permite saber qué cable va a dónde |
 | **MAC** | La dirección física de una tarjeta de red. La IP puede cambiar; la MAC es de la tarjeta. Las seis primeras cifras dicen el fabricante |
@@ -95,11 +97,11 @@ y que el puerto 48 va al router.
 | **Ficha** | La página de una cosa (una máquina, una IP, una persona) con todos sus datos y su historial |
 | **Historial** | La lista de cambios de cada ficha: quién cambió qué y cuándo. Lo escribe la propia base de datos, venga el cambio de donde venga: la web, una importación o el escáner ([El historial de cambios](04-modelo-de-datos.md#el-historial-de-cambios)) |
 | **Importación y revisión** | Cargar datos desde un Excel. Antes de guardar nada, la revisión enseña qué se va a dar de alta, qué cambia y qué errores hay |
-| **Lectura SNMP** | La parte que cada hora pregunta a los switches, routers y cortafuegos con perfil de acceso por sus puertos, tablas y vecinos. Sale en «Lecturas SNMP» |
+| **Lectura SNMP** | La parte que cada hora pregunta a los switches, routers y cortafuegos con perfil de acceso por sus puertos, tablas y vecinos, y a la API de los clústeres con perfil por sus hosts y sus virtuales. Sale en «Lecturas SNMP» |
 | **Máquina** | Cualquier equipo con IP o que se quiera inventariar como tal: un PC, un servidor, un switch, una impresora |
 | **Pasada** | Una vuelta completa del escáner por todos los segmentos |
 | **Pendientes** | El resumen de Inicio con lo que tiene que mirar alguien: IPs a revisar, candidatas a liberar, conflictos, equipos descubiertos, renovaciones, garantías y préstamos vencidos |
-| **Perfil de acceso** | Las credenciales para leer equipos por SNMP o por la API de un cortafuegos, guardadas cifradas, con un botón «Probar» |
+| **Perfil de acceso** | Las credenciales para leer equipos por SNMP o por la API de un cortafuegos, o un clúster por la API de Proxmox VE o vCenter, guardadas cifradas, con un botón «Probar» |
 | **Periférico** | Lo de los puestos de trabajo que no se inventaría como máquina: monitores, cámaras, micrófonos, bases de conexión... |
 | **Plantilla** | El Excel vacío de una tabla, con sus columnas, para rellenar e importar |
 | **Préstamo** | Algo que se deja a una persona, con la fecha en que tiene que volver |

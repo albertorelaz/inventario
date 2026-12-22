@@ -54,7 +54,7 @@ el caso de configurar equipos, peligrosa.
 flowchart LR
     subgraph dentro["Lo que hace el inventario"]
         direction TB
-        lee["Lee la red: escáner,<br/>SNMP y la API de<br/>los cortafuegos"]
+        lee["Lee la red: escáner,<br/>SNMP y la API de los<br/>cortafuegos y los<br/>hipervisores"]
         guarda["Guarda qué hay,<br/>de quién es y<br/>dónde está"]
         avisa["Avisa dentro de<br/>la aplicación"]
         lee --> guarda --> avisa
@@ -127,6 +127,7 @@ flowchart LR
 | **Solo la tabla global** | Un segmento de un VRF se puede marcar «Escanear», pero no se recorre: desde el servidor, una IP de un VRF no se distingue de la misma IP en la tabla global | Sus pestañas lo dicen («El escáner solo ve la tabla global») y sus datos se mantienen a mano o importando |
 | **Ve lo que publican los equipos** | Detrás de un router, el escáner sabe si una IP responde, pero su MAC solo llega si se lee la tabla ARP de ese router. En qué puerto del switch está cada equipo lo da la tabla de MACs del switch. Un cable entre dos equipos de red sale si uno lo anuncia por LLDP o CDP y el otro lo da por SNMP. Un PC normalmente no anuncia ninguno de los dos | Configurar SNMP de solo lectura en routers, cortafuegos y switches, y LLDP en los equipos de red ([la guía](../guia/snmp.md)). Lo que no se lee se puede importar |
 | **API solo de un tipo de cortafuegos** | Hoy solo se lee por API un tipo de cortafuegos (PAN-OS). Los demás se leen por SNMP, con lo que publiquen | Si un cortafuegos no da por SNMP lo que hace falta, se puede añadir un lector de su API, como el de PAN-OS |
+| **Un ESXi sin vCenter no se lee** | Las máquinas virtuales se ponen al día solas por la API de Proxmox VE y la de vCenter (la REST de `/api`, de vCenter 7.0 U2 en adelante). Un ESXi suelto no tiene esa API, ni se leen los hosts de vCenter fuera de un clúster. Tampoco se leen las redes virtuales, las instantáneas ni cada disco por separado | Las virtuales de un ESXi suelto se apuntan a mano o importando ([Proxmox VE y vCenter](../guia/hipervisores.md)) |
 | **Un solo servidor** | Si el servidor se para, no hay inventario hasta que vuelve. Si se pierde, se restaura la última copia: la diaria es a las 02:30, así que se pueden perder los cambios del día | Copia diaria y antes de cada actualización; la guía de restauración, con una prueba recomendada cada tres meses ([Operación](07-operacion.md)) |
 | **Doble factor solo en la aplicación** | En la aplicación, cada uno lo activa en su menú y Ajustes lo puede hacer obligatorio. Para entrar en el servidor por SSH aún basta la clave de SSH, sin llave física | Está en [lo que falta de seguridad](06-seguridad.md#lo-que-falta) |
 | **Sin API para otras herramientas** | Otra aplicación no puede leer ni escribir en el inventario directamente | Se exporta a Excel y se importa desde Excel |

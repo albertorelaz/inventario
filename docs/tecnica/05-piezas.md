@@ -462,12 +462,13 @@ máquina), `inicio.py` y `senales.py`.
 
 ## 5. La lectura de los equipos de red
 
-**Qué hace.** Cada hora lee los switches, routers y cortafuegos que tienen un perfil de acceso, y también los
-servidores con SNMP. De los equipos de red saca sus puertos (con su estado, su velocidad y sus VLAN), su tabla de MACs
-(qué equipo está detrás de cada puerto), sus vecinos LLDP/CDP (con qué otros equipos de red está cableado), su tabla
-ARP y sus propias direcciones; de los servidores, el software instalado; y de todos, sus datos de sistema (modelo,
-número de serie, sistema operativo, memoria). Lo leído alimenta las conexiones, la cola de descubiertos, los avisos U y L y las puertas de
-enlace de los segmentos.
+**Qué hace.** Cada hora lee los switches, routers y cortafuegos que tienen un perfil de acceso, los servidores con
+SNMP y los clústeres de Proxmox VE y vCenter con un perfil de su API. De los equipos de red saca sus puertos (con su
+estado, su velocidad y sus VLAN), su tabla de MACs (qué equipo está detrás de cada puerto), sus vecinos LLDP/CDP (con
+qué otros equipos de red está cableado), su tabla ARP y sus propias direcciones; de los servidores, el software
+instalado; de todos, sus datos de sistema (modelo, número de serie, sistema operativo, memoria); y de los clústeres,
+sus hosts y sus máquinas virtuales. Lo leído alimenta las conexiones, la cola de descubiertos, los avisos U y L, las
+puertas de enlace de los segmentos y las máquinas virtuales.
 
 **Cómo lo hace.** Va en el contenedor `lecturas`, que tiene la clave para descifrar las credenciales pero no la red
 del servidor ni root (por qué, en [Arquitectura](02-arquitectura.md#qué-lleva-cada-contenedor)). Una ronda:
@@ -527,6 +528,15 @@ flowchart TB
 - **Un fallo no para la ronda.** Cada equipo tiene su plazo y su resultado. Los errores de configuración (credenciales
   que el equipo no acepta, un perfil incompleto, un certificado que no es el esperado) no se arreglan solos: quedan como
   «Aviso de configuración» en la ficha de la máquina hasta que alguien los corrige.
+- **Los clústeres de Proxmox VE y vCenter**, en la misma ronda y antes que los equipos: los de un perfil de la API de
+  su hipervisor (el perfil va en el clúster y dice dónde está la API). Se leen los hosts y las máquinas virtuales (sin
+  las plantillas), con su host, sus vCPU, su memoria, sus discos, sus MACs y, si lo da el agente de dentro, sus IPs.
+  Cada host casa con su máquina física (por su IP o su nombre) y cada virtual con su máquina por su ID en la API
+  (guardado de la lectura anterior), su MAC o su nombre, en ese orden; se ponen al día el anfitrión, el clúster, las
+  vCPU, la memoria, el disco y Activa o Apagada, firmados «API» en el historial, y nada más. Las virtuales nuevas van
+  a la cola de descubiertos (no se da de alta ninguna máquina) y las que ya no están salen como aviso (nunca se borran).
+  Todo lo de un clúster se guarda o no, en una transacción; `lee_snmp --simular` lo hace en una que se deshace. Cada
+  clúster deja su lectura (`LecturaCluster`) con su error o su aviso de configuración.
 - **El software instalado** que se lee por SNMP se compara con el catálogo de software: lo que casa con uno escrito a
   mano se apunta con él, y lo demás, con el de su nombre y su versión, que se da de alta en el catálogo si no está
   («alta automática»). Lo automático que ahora casa con otro escrito a mano pasa a ese en la misma fila; lo que deja
@@ -540,14 +550,21 @@ flowchart TB
 - A la API de los cortafuegos solo se le mandan tres consultas fijas (información del sistema, las interfaces y la
   tabla ARP). La clave va en una cabecera, nunca en la dirección, y el certificado del cortafuegos se comprueba (o su
   huella SHA-256, si es autofirmado).
+- A la API de Proxmox VE y a la de vCenter solo se les mandan GET de una lista cerrada de rutas de lectura (y, en
+  vCenter, abrir y cerrar su sesión): todo lo que sale pasa por una sola función de cada cliente, que no deja otra
+  cosa, y una prueba lo comprueba. Las respuestas se leen con tope de tamaño y JSON estricto, sin seguir
+  redirecciones, y sus textos se limpian y se cortan antes de guardarlos.
 - Lo recomendable, además, es que el usuario SNMP de cada equipo sea de solo lectura: entonces ni con otro programa se
   podría escribir. El detalle, en [Seguridad](06-seguridad.md#la-red-en-solo-lectura).
 
 **Dónde está.** En `escaner/snmp/`: `ronda.py` (la ronda), `cliente.py` (las tres operaciones de leer), `lectura.py`
 (qué se lee), `fabricantes.py` (lo propio de cada fabricante), `aplica.py` (el orden de guardar), `catalogo.py` y
-`software.py`. La API de los cortafuegos, en `escaner/api_panos.py` y `escaner/api_https.py`. Lo que se guarda en las
-conexiones, en `conexiones/snmp.py`. Se lanza con `manage.py lecturas_snmp`. Las pruebas usan grabaciones de lo que
-contestan equipos de varios fabricantes (ficheros `.snmprec`): así se prueba la lectura sin tener los equipos.
+`software.py`. La API de los cortafuegos, en `escaner/api_panos.py` y `escaner/api_https.py`; la de Proxmox VE y
+vCenter, en `escaner/hipervisores/` (`proxmox.py` y `vcenter.py`, los clientes; `aplica.py`, lo que cambia en el
+inventario; `ronda.py`, su parte de la ronda). Lo que se guarda en las conexiones, en `conexiones/snmp.py`. Se lanza
+con `manage.py lecturas_snmp`. Las pruebas usan grabaciones de lo que contestan equipos de varios fabricantes (ficheros
+`.snmprec`): así se prueba la lectura sin tener los equipos; las de las API de los hipervisores, respuestas JSON
+inventadas y un servidor HTTPS de mentira en el propio equipo.
 
 ## 6. Las conexiones
 

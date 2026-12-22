@@ -13,7 +13,8 @@ parezca ([La tabla ARP en sus puertos](snmp.md#lo-que-guarda-de-cada-equipo-de-r
 
 Hoy, los cortafuegos **PAN-OS** (el tipo de perfil «API XML del cortafuegos (PAN-OS)»). La misma forma de leer
 (un tipo de perfil por fabricante, con su lista cerrada de órdenes de lectura, el mismo HTTPS comprobado y la clave
-cifrada) está pensada para los cortafuegos de otros fabricantes más adelante.
+cifrada) está pensada para los cortafuegos de otros fabricantes más adelante, y es la que lee los clústeres de
+[Proxmox VE y vCenter](hipervisores.md).
 
 ## Qué lee y qué hace con ello
 
