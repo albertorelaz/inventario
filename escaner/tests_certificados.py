@@ -274,8 +274,10 @@ class Lectura(ConEscaneo):
         self.assertIn('  !! https://10.20.0.11:443: no se entiende el certificado: Duplicate 2.5.29.17 extension found',
                       salida)
         self.assertIn('  !! https://10.20.0.11:8443: PostgreSQL text fields cannot contain NUL (0x00) bytes', salida)
+        # el raro, una vez: no otra por cada nombre con el que se ha pedido (el del inventario y los suyos)
         self.assertIn('Certificados: 3 puertos TLS, 2 leídos, 1 nuevos, 0 renovados, 0 autofirmados (no se apuntan), '
-                      '2 con error', salida)
+                      '5 lecturas por nombre, 2 con error', salida)
+        self.assertEqual(len([s for s in salida if 'no se entiende el certificado' in s]), 1, salida)
 
     def test_sin_puertos_tls_no_dice_nada(self):
         e, llamadas, salida = self.escanea({'10.20.0.11': {22}}, {})

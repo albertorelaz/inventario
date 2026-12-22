@@ -211,7 +211,10 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
         try:
             datos = analiza(der) if der else None
         except Exception as e:  # noqa: BLE001  uno raro no para los demás (analiza no lanza: por si acaso)
-            resultado.errores.append((donde, f'no se entiende el certificado: {_mensaje(e)}'))
+            # y sale una vez, como uno que se apunta: no otra por cada nombre con el que se ha leído
+            if (clave := (hashlib.sha256(der).hexdigest().upper(), o.pk)) not in vistos:
+                vistos.add(clave)
+                resultado.errores.append((donde, f'no se entiende el certificado: {_mensaje(e)}'))
             continue
         if datos is None:
             continue
