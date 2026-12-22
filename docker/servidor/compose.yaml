@@ -76,6 +76,8 @@ x-proxy: &proxy
   environment:
     # la zona horaria de sus registros, la del .env (la web y el descubrimiento la leen de él: env_file)
     TZ: ${TZ:-Europe/Madrid}
+    # el puerto HTTPS publicado (abajo): las redirecciones a https mandan a él, no siempre al 443 (puerto-https.sh)
+    PUERTO_HTTPS: ${PUERTO_HTTPS:-443}
   volumes:
     - ./certs:/etc/nginx/certs:ro
     # el certificado con el que entra en web, su clave y el de la autoridad interna, con el que comprueba el de web

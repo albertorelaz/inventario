@@ -219,8 +219,8 @@ flowchart LR
     fuera["La red de<br/>la organización"]
     subgraph servidor["Servidor"]
         p443["443 · HTTPS"]
-        p80["80 · manda al 443"]
-        p8443["8443 y 8444<br/>(opcional)<br/>mandan al 443"]
+        p80["80 · manda a https"]
+        p8443["8443 y 8444<br/>(opcional)<br/>mandan a https"]
         p5433["5433 · la base<br/>solo 127.0.0.1"]
         p8000["8000 · la web<br/>sin publicar, solo TLS<br/>con el certificado del proxy"]
     end
@@ -241,7 +241,10 @@ flowchart LR
 ```
 
 Si el servidor tiene varias IPs, el 80 y el 443 se publican solo en la de los usuarios (`IP_SERVICIO`). Los puertos se
-pueden cambiar en el `.env` (una segunda instalación en el mismo servidor usa otros).
+pueden cambiar en el `.env` (una segunda instalación en el mismo servidor usa otros). Las redirecciones a https (la
+del 80 y la de los puertos extra) mandan al puerto HTTPS publicado (`PUERTO_HTTPS`), no siempre al 443: si no, la de
+una segunda instalación en el 9080 llevaría a la primera. nginx no lee el entorno: al arrancar, `puerto-https.sh` (en
+la imagen del proxy) deja el puerto en un fichero de `/tmp` que incluye `nginx.conf`.
 
 ## Los secretos
 

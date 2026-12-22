@@ -80,7 +80,7 @@ def ancla(compose, nombre):
 
 
 class Proxy(SimpleTestCase):
-    def test_los_puertos_de_la_redireccion_mandan_al_443(self):
+    def test_los_puertos_de_la_redireccion_mandan_a_https(self):
         """Un server en 8443 y 8444 que solo redirige, con el mismo certificado que el del 443."""
         bloques = bloques_server((PROXY / 'nginx.conf').read_text(encoding='utf-8'))
         principal = [b for b in bloques if 'listen 443 ssl default_server' in b]
@@ -90,8 +90,8 @@ class Proxy(SimpleTestCase):
         principal, redirige = principal[0], redirige[0]
         self.assertIn('listen 8444 ssl', redirige)
         self.assertIn('server_name _', redirige)
-        # $host va sin puerto: la redirección acaba en el 443
-        self.assertIn('return 301 https://$host$request_uri', redirige)
+        # al puerto HTTPS publicado, como la del 80 (test_las_redirecciones_al_puerto_https_publicado)
+        self.assertIn('return 301 https://$host$puerto_https$request_uri', redirige)
         # server_tokens y los ajustes de TLS van fuera de los server, para todos (tests_seguridad_proxy.py)
         for directiva in ('ssl_certificate ', 'ssl_certificate_key ', 'ssl_protocols ', 'server_tokens '):
             with self.subTest(directiva):
@@ -102,6 +102,50 @@ class Proxy(SimpleTestCase):
         for bloque in bloques:
             if bloque is not redirige:
                 self.assertFalse([d for d in bloque if re.match(r'listen 844[34]\b', d)])
+
+    def test_las_redirecciones_al_puerto_https_publicado(self):
+        """El 80 y los puertos de la redirección mandan a https en el puerto publicado (PUERTO_HTTPS): en una segunda
+        instalación (9443) o en el PC, no al 443 de otra. nginx no lee el entorno: puerto-https.sh, al arrancar, deja
+        «:<puerto>» en $puerto_https en un fichero de /tmp que incluyen; con el 443, nada."""
+        bloques = bloques_server((PROXY / 'nginx.conf').read_text(encoding='utf-8'))
+        redirigen = [b for b in bloques if any(d.startswith('return 301') for d in b)]
+        self.assertEqual(len(redirigen), 2)
+        self.assertIn('listen 80 default_server', redirigen[0])
+        for bloque in redirigen:
+            with self.subTest(bloque[0]):
+                pasos = [d for d in bloque if d.startswith(('set ', 'include ', 'return '))]
+                self.assertEqual(pasos, ['set $puerto_https ""', 'include /tmp/inventario/puerto_https*.conf',
+                                         'return 301 https://$host$puerto_https$request_uri'])
+        # la imagen lo lanza al arrancar, y compose.yaml le pasa el puerto (al proxy y a la redirección, por su ancla)
+        dockerfile = (PROXY / 'Dockerfile').read_text(encoding='utf-8')
+        self.assertIn('\nCOPY --chmod=755 puerto-https.sh /docker-entrypoint.d/40-puerto-https.sh\n', dockerfile)
+        compose = COMPOSE.read_text(encoding='utf-8')
+        self.assertIn('PUERTO_HTTPS: ${PUERTO_HTTPS:-443}', ancla(compose, 'proxy'))
+        self.assertIn('"${IP_SERVICIO:+${IP_SERVICIO}:}${PUERTO_HTTPS:-443}:443"', compose)
+        # lo que deja, con cada puerto (en otra carpeta: en el contenedor, /tmp/inventario)
+        script = (PROXY / 'puerto-https.sh').read_text(encoding='utf-8')
+        self.assertIn('\ndestino=/tmp/inventario\n', script)
+        carpeta = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        prueba = carpeta / 'puerto-https.sh'
+        prueba.write_text(script.replace('destino=/tmp/inventario', f'destino={carpeta}/inventario'))
+        fichero = carpeta / 'inventario' / 'puerto_https.conf'
+        for puerto, queda in (('9443', 'set $puerto_https ":9443";\n'), ('443', None), ('', None), (None, None),
+                              ('9443; return 302 https://example.org', None), ('70000', None), ('0443', None)):
+            with self.subTest(puerto=puerto):
+                fichero.unlink(missing_ok=True)
+                entorno = {k: v for k, v in os.environ.items() if k != 'PUERTO_HTTPS'}
+                if puerto is not None:
+                    entorno['PUERTO_HTTPS'] = puerto
+                r = subprocess.run(['sh', str(prueba)], capture_output=True, text=True, env=entorno)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (0, '', ''))
+                self.assertEqual(fichero.read_text() if fichero.exists() else None, queda)
+        # si no puede escribir, tampoco falla (el proxy no arrancaría)
+        fichero.parent.rmdir()
+        fichero.parent.write_text('no es una carpeta')
+        r = subprocess.run(['sh', str(prueba)], capture_output=True, text=True,
+                           env={**os.environ, 'PUERTO_HTTPS': '9443'})
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_la_aplicacion_con_tls_13_y_su_certificado(self):
         """Las dos location mandan a https://web:8000 (por la variable: el nombre se resuelve en cada petición), con

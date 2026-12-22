@@ -34,7 +34,7 @@ flowchart TB
 
     usuarios -->|"HTTPS"| proxy
     usuarios -.->|"otro puerto"| redireccion
-    redireccion -.->|"manda al 443"| proxy
+    redireccion -.->|"manda a https"| proxy
     proxy -->|"HTTPS interno :8000<br/>(TLS 1.3, con su certificado)"| web
     web --> db
     tareas --> db
@@ -71,8 +71,8 @@ en `127.0.0.1` (nadie de fuera del servidor lo alcanza).
 | `tareas` | La cola de las importaciones grandes, «Sobrescribir» y «Fusionar» el Excel entero, una cada vez; y la limpieza diaria a las 00:00 UTC | la de la aplicación | 10001 | la de los contenedores | ninguno | siempre |
 | `descubrimiento` | La escucha de ARP, el escáner cada 5 minutos y el escaneo de puertos cada 3 horas; entra en la base con su propia cuenta (`escaner`), que solo escribe lo que apunta el escáner | la de la aplicación | root, con el permiso NET_RAW | la del servidor | ninguno | con el perfil `descubrimiento` |
 | `lecturas` | La lectura SNMP (y por API) de los equipos con perfil de acceso, cada 60 minutos | la de la aplicación | 10001 | la de los contenedores | ninguno | con el perfil `descubrimiento` |
-| `proxy` | El HTTPS: certificado, protocolos, cabeceras y límite de intentos al entrar; el 80 manda al 443 | la del proxy (nginx sin root) | 101 | la de los contenedores | 80 y 443 | siempre |
-| `redireccion` | Dos puertos más que solo mandan al 443, para quien entra por otro puerto | la del proxy | 101 | la de los contenedores | 8443 y 8444 | con el perfil `redireccion` |
+| `proxy` | El HTTPS: certificado, protocolos, cabeceras y límite de intentos al entrar; el 80 manda a https (al puerto HTTPS publicado) | la del proxy (nginx sin root) | 101 | la de los contenedores | 80 y 443 | siempre |
+| `redireccion` | Dos puertos más que solo mandan a https (al puerto HTTPS publicado), para quien entra por otro puerto | la del proxy | 101 | la de los contenedores | 8443 y 8444 | con el perfil `redireccion` |
 
 Los perfiles se encienden en el `.env` del servidor (`COMPOSE_PROFILES`). En producción van los dos primeros: sin el
 descubrimiento no hay escáner ni lectura SNMP.
