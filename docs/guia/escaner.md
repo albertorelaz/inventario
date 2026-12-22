@@ -364,9 +364,12 @@ servidor con varias webs en la misma IP enseña el certificado de cada una solo 
 saludo TLS: es lo que se llama SNI). Los nombres son los mismos con los que se piden las webs (ver [Varias webs en la
 misma IP](apps-encontradas.md#varias-webs-en-la-misma-ip)): los del inventario, los del certificado que acaba de
 enseñar y los de las webs que ya se han encontrado por su nombre en ese puerto. Siempre a la misma IP: el nombre no se
-busca en el DNS. Con los mismos topes que las webs: unos 10 nombres por puerto, 30 por IP y 1000 en cada escaneo. Un
-certificado mal hecho (que no se puede leer entero) no para el paso: se apunta lo que se entiende de él. El mismo
-certificado leído con varios nombres (o en varios puertos) se apunta una vez.
+busca en el DNS. Con los mismos topes que las webs: unos 10 nombres por puerto (los de las aplicaciones desplegadas en
+ese puerto primero, y los demás por turnos de un escaneo a otro), 30 por IP y 1000 en cada escaneo. Un certificado mal
+hecho (que no se puede leer entero) no para el paso: se apunta lo que se entiende de él. Sus textos se guardan sin
+caracteres de control ni invisibles (un nombre con un carácter nulo no se puede guardar tal cual), y uno que aun así
+no se puede apuntar sale con «!!» y el paso sigue con los demás. El mismo certificado leído con varios nombres (o en
+varios puertos) se apunta una vez.
 
 Qué hace con cada uno, en Certificados:
 
@@ -394,9 +397,10 @@ números que suelen ser una web (81 a 85, 8082, 10443...). Por HTTPS en los puer
 GET y nada más: sin cookies, usuarios ni contraseñas, sin proxy, 5 segundos por paso y 256 KB de la página como mucho.
 Solo sigue las redirecciones a la misma IP y a uno de los puertos web que acaba de ver abiertos en ella; la que va a
 otra máquina o a otro puerto se apunta y no se sigue. Una web leída bien no se vuelve a pedir hasta pasadas 20 horas
-(una que falló, 2 horas). Además de a la IP, pide cada puerto con los nombres que conoce de él, por si el servidor
-tiene varias webs en la misma IP: siempre a la misma IP, con el nombre solo en la petición (ver [Varias webs en la
-misma IP](apps-encontradas.md#varias-webs-en-la-misma-ip)).
+(una que falló, 2 horas). Además de a la IP, pide cada puerto con los nombres que conoce de él (solo los que el
+inventario pone en esa máquina y los de su certificado; de muchos, unos pocos en cada escaneo, por turnos), por si el
+servidor tiene varias webs en la misma IP: siempre a la misma IP, con el nombre solo en la petición (ver [Varias webs
+en la misma IP](apps-encontradas.md#varias-webs-en-la-misma-ip)).
 
 Lo que responde cada una (el código HTTP, el título, el servidor, adónde redirige, su certificado) se apunta en
 **Descubrimiento → Apps encontradas**, una fila por puerto (y una más por cada nombre que enseña otra web), para

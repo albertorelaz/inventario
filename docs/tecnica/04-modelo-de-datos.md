@@ -55,7 +55,7 @@ flowchart TB
 | `certificados` | Certificado | Los certificados, dónde están puestos y cuál sustituye a cuál |
 | `perifericos` | TipoPeriferico, Periferico | Monitores, impresoras, teléfonos... y a qué máquina están conectados |
 | `prestamos` | Prestamo, LineaMovil | Lo que se presta y a quién, y las líneas móviles |
-| `descubrimiento` | PerfilAcceso, EquipoDescubierto, WebEncontrada | Las credenciales para leer los equipos y las colas de lo encontrado que no está en el inventario: los equipos y las webs de los puertos abiertos (las apps encontradas) |
+| `descubrimiento` | PerfilAcceso, EquipoDescubierto, WebEncontrada, NombresProbados | Las credenciales para leer los equipos y las colas de lo encontrado que no está en el inventario: los equipos y las webs de los puertos abiertos (las apps encontradas), y cuándo ha pedido el escáner cada nombre nuevo de un puerto |
 | `escaner` | Avistamiento, Aviso, IPEnConflicto, ConflictoRevisado, EstadoSegmento, LecturaSNMP | Lo que ve el escáner y lo que lee el SNMP: quién responde, los avisos, los conflictos y cómo va cada segmento y cada equipo |
 | `importacion` | Importacion, Tarea | Los Excel subidos y la cola de tareas en segundo plano |
 
@@ -373,6 +373,7 @@ erDiagram
     Certificado |o--o{ WebEncontrada : "el que enseña"
     Aplicacion |o--o{ WebEncontrada : "dada de alta como"
     Despliegue |o--o{ WebEncontrada : "con su despliegue"
+    PuertoAbierto ||--o{ NombresProbados : "cuándo se pidió cada nombre"
     PerfilAcceso {
         text tipo "SNMP v2c, SNMP v3 o API"
         text comunidad "cifrada"
@@ -392,7 +393,12 @@ erDiagram
         text url "la de la última respuesta"
         text titulo "recortado y limpio"
         text redirige_a "otra máquina u otro puerto: no se sigue"
+        text huella "la del certificado que enseña"
         text estado "nueva, dada de alta o descartada"
+    }
+    NombresProbados {
+        text paso "webs o certificados"
+        jsonb probados "nombre: cuándo se pidió"
     }
     Avistamiento {
         inet ip
@@ -435,7 +441,12 @@ como aplicación (con su despliegue en la máquina de la IP, si la tiene: quedan
 `despliegue`) o se descarta; las descartadas vuelven a nuevas con «Volver a mostrar», y las dadas de alta, si se borra
 su aplicación. Que ya esté en el inventario (un despliegue en su máquina y su puerto, su puerto abierto con
 aplicación, o la URL de acceso de una aplicación que va a ella; la leída por un nombre, solo la URL que va a ese
-nombre) no se guarda: se calcula al pintar la lista, con unas pocas consultas (`descubrimiento/encontradas.py`).
+nombre de una aplicación desplegada en su máquina) no se guarda: se calcula al pintar la lista, con unas pocas
+consultas (`descubrimiento/encontradas.py`). La `huella` del certificado que enseña cada una se guarda aparte del
+certificado enlazado (que puede no estar en Certificados: un autofirmado), para comparar la leída por un nombre con lo
+último de la de su IP; no va al historial. **NombresProbados** guarda, por puerto abierto y paso (las webs o los
+certificados), cuándo pidió el escáner cada nombre nuevo, para turnarlos cuando no caben todos; se borra con su
+puerto, y solo lo escribe el escáner.
 
 ## Las reglas que pone la propia base de datos
 

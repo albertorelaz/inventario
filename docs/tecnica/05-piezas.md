@@ -110,8 +110,8 @@ una tabla nueva cuesta poco más que su modelo.
   página y, si no fue una persona, qué proceso («Escáner», «SNMP», una importación) y por qué. Está en
   [Modelo de datos](04-modelo-de-datos.md#el-historial-de-cambios).
 - **El buscador** busca en cada tabla como el «Buscar» de su propia lista, sin mirar tildes ni mayúsculas: una
-  consulta por tabla (en las apps encontradas, unas pocas más para saber si ya están en el inventario), con un tope de
-  resultados, y solo en las tablas que esa cuenta puede ver. Una IP registrada va directa a su ficha.
+  consulta por tabla (en las apps encontradas, unas pocas más para saber si las que salen ya están en el inventario,
+  solo de esas: `encontradas.pon_situacion`), con un tope de resultados, y solo en las tablas que esa cuenta puede ver. Una IP registrada va directa a su ficha.
 - **Inicio y las tarjetas de las fichas.** Cada módulo añade sus líneas a la tarjeta «Pendientes» de Inicio (los
   equipos descubiertos sin revisar, lo que caduca, las personas que se van...) y sus tarjetas a las fichas de los
   demás (la ficha de una máquina enseña «Si se para», que es de las aplicaciones), sin tocar la página del otro: cada
@@ -444,45 +444,56 @@ flowchart LR
   «%», no se entiende) y 500 caracteres como mucho. 20 lecturas a la vez, fuera de cualquier transacción; cada web se
   apunta en la suya. Una leída bien no se relee en 20 horas (una que falló, en 2).
 - **Por su nombre** (`escaner/nombres.py`): después de la de la IP, cada puerto se pide con sus nombres: los que ya
-  tienen fila en él, los del inventario (el nombre DNS de la IP, el de su máquina si tiene algún punto, los de las URLs
-  de las aplicaciones desplegadas en ella o que van a esos nombres) y los del certificado que enseña a la IP (CN y SAN
-  DNS, de sus 200 primeros, `POR_CERTIFICADO`; un certificado que cryptography no lee entero, por una extensión
-  repetida o un nombre de tipo raro, da lo que se entienda, sin parar el paso; un comodín solo vale por los nombres
-  conocidos que cubre por una parte y que no son de otra máquina, `Conocidos.comodin`: los de ninguna y los de la
-  suya; un nombre es de las máquinas que lo tienen y de las que tienen desplegada su aplicación, `sitios_de` y
-  Despliegue). El nombre va en el SNI y en Host; la
+  tienen fila en él, los del inventario de esa IP (`Conocidos.de`: el nombre DNS de la IP, el de su máquina si tiene
+  algún punto, los de las URLs de las aplicaciones desplegadas en ella y los de las que van a esos nombres o a su forma
+  corta; nunca los de otra máquina ni los de una aplicación sin desplegar) y los del certificado que enseña a la IP (CN
+  y SAN DNS, de sus 200 primeros, `POR_CERTIFICADO`; un certificado que cryptography no lee entero, por una extensión
+  repetida o un nombre de tipo raro, da lo que se entienda, sin parar el paso; un comodín no se pide ni añade nombres).
+  El nombre va en el SNI y en Host; la
   conexión, siempre a la misma IP (no se resuelve: `create_connection` recibe la IP). Cada nombre se comprueba antes
   (`valido`): ASCII (IDNA, el de otras letras en «xn--» que vuelve igual), partes LDH de 1 a 63, 253 en total,
   minúsculas, sin el punto del final; nada que parezca una IP (también en hexadecimal o con la última parte en
   cifras), ni «localhost», ni caracteres de control, invisibles o de formato. Topes (`para` y `topes`): por puerto,
-  los que ya tienen fila (todos), los nuevos del inventario hasta 10 y los nuevos del certificado en lo que dejen
-  libre de 10 las filas que no están descartadas y los del inventario; por pasada, 30 por IP y 1000 en total, primero
-  los que ya tienen fila; 4 a la vez por IP. Lo que no vale o no cabe se cuenta en el resultado y en el log. Los
-  nuevos, solo con la de la IP recién leída (si responde HTTP o falla su saludo TLS); los que tienen fila, con su
-  RELEER. `ultima_vez`: la de la IP, cada vez que su puerto se ve abierto; la de un nombre, solo cuando se lee y enseña
-  algo suyo. Una que tiene fila y ahora no enseña nada suyo (`sin_nada_propio` da el porqué) se queda con lo de antes
-  y ese porqué en `error`, sin verse: así la limpieza la borra pasados sus días. Una redirección al mismo nombre (o a la IP) se sigue con las reglas de siempre; a otro nombre,
-  se apunta. Una nueva solo se guarda si responde, acaba en su propio puerto y no enseña lo mismo que la de la IP
-  (`sin_nada_propio`: esquema, código, ruta, título, servidor, tipo, adónde redirige y huella, sin el nombre ni la IP
-  en las URLs), para que un servidor de una sola web no dé una fila por nombre. El paso de los certificados hace lo
-  mismo con el SNI (sin la condición de respuesta: hay servidores que sin nombre no saludan) y apunta cada huella una
-  vez, así que cada web queda enlazada con el suyo.
+  los que ya tienen fila (todos) y 10 nuevos: primero los de las aplicaciones desplegadas en ese puerto
+  (`Conocidos.del_puerto`) y después, por turnos, los demás del inventario y los del certificado (estos, en lo que
+  dejen libre de 10 las filas que no están descartadas), los que hace más que no se piden primero; cuándo se pidió
+  cada uno se guarda por puerto y paso (NombresProbados: `probados_en` y `apunta_probados`, que olvida los que ya no
+  son del puerto), así que con más de 10 se prueban todos en unas pocas pasadas. Por pasada, 30 por IP y 1000 en
+  total, primero los que ya tienen fila; 4 a la vez por IP. Lo que no vale o no cabe se cuenta en el resultado y en el
+  log. Los nuevos, solo con la de la IP recién leída (si responde HTTP o falla su saludo TLS); los que tienen fila,
+  con su RELEER (o REINTENTAR si falló; la que no enseña nada suyo se leyó bien: RELEER). `ultima_vez`: la de la IP,
+  cada vez que su puerto se ve abierto; la de un nombre, solo cuando se lee y enseña algo suyo. Una que tiene fila y
+  ahora no enseña nada suyo (`sin_nada_propio` da el porqué) se queda con lo de antes y ese porqué en `error`, sin
+  verse: así la limpieza la borra pasados sus días. Una redirección al mismo nombre (o a la IP) se sigue con las reglas
+  de siempre; a otro nombre, se apunta. Una nueva solo se guarda si responde, acaba en su propio puerto y no enseña lo
+  mismo que la de la IP (`sin_nada_propio`: esquema, código, ruta, título, servidor, tipo, adónde redirige y huella,
+  sin el nombre ni la IP en las URLs), para que un servidor de una sola web no dé una fila por nombre. La de la IP es
+  la leída en esa pasada o, si no toca o no responde, lo guardado de ella (`la_de_la_ip`, con `huella`), así que la
+  comparación vale aunque cada una se lea con su tiempo. El paso de los certificados hace lo mismo con el SNI (sin la
+  condición de respuesta: hay servidores que sin nombre no saludan) y apunta cada huella una vez, así que cada web
+  queda enlazada con el suyo. Sus textos (CN, SAN, emisor) se guardan sin caracteres de las categorías C de Unicode
+  (un NUL no cabe en un texto de PostgreSQL), y cada certificado se apunta en su savepoint: uno que la base no admite
+  (DatabaseError) se cuenta en los errores y no para el paso.
 - **Lo que guarda** (WebEncontrada, una fila por puerto abierto y nombre: `host` vacío es la de la IP; única por
   puerto y host): el código, la URL final, el título (con las entidades traducidas, sin caracteres de control y
-  recortado), el servidor, el tipo, adónde redirige y el certificado (el de Certificados con la huella del que
-  enseña). Es texto de la red: se enseña siempre escapado y solo la URL es un enlace, si es http o https. El nombre lo
+  recortado), el servidor, el tipo, adónde redirige, la huella del certificado que enseña y el de Certificados con esa
+  huella. Es texto de la red: se enseña siempre escapado y solo la URL es un enlace, si es http o https. El nombre lo
   ha comprobado el escáner.
 - **Ya en el inventario** se calcula, no se guarda (`encontradas.py`): un despliegue en la máquina de la IP con su
   puerto, su puerto abierto con aplicación, o la URL de acceso de una aplicación que va a su IP o a un nombre de su
   máquina con su puerto; su puerto, también el del final de las redirecciones que se siguen y el de adónde redirige si
   es su IP o un nombre de su máquina (`a_su_maquina`). Una leída por un nombre, solo por la URL que va a ese nombre
-  (el despliegue y el puerto abierto no dicen cuál de las webs del puerto es), si la aplicación no es de otra máquina
-  (por el nombre de su URL, `sitios_de`, o por sus despliegues); el nombre corto por el largo, solo si es de la suya.
-  La de la IP de un puerto con leídas por un nombre no casa con las aplicaciones de esas (con la que se dio de alta
-  cada una y con las que casan por su URL). Esas dos se calculan en Python (`_casan`), también para la consulta
-  (`_calculadas`, por pk); las demás, en la consulta. Con unas pocas consultas, las mismas para cualquier número de
-  filas, en la lista (una anotación con `Exists` y las condiciones de las URLs, para filtrar) y en la tabla (las
-  aplicaciones de cada fila).
+  (el despliegue y el puerto abierto no dicen cuál de las webs del puerto es), y solo si el inventario pone la
+  aplicación en su máquina: desplegada en ella, en cualquier puerto, o el nombre de su URL es uno de los de su máquina
+  o su IP (`sitios_de`); entonces el nombre corto vale por el largo. Una aplicación cuya URL va a ese nombre pero no
+  está desplegada en su máquina (una copia, o la de un proxy inverso sin su despliegue en el proxy) no casa, y la
+  ficha lo dice (`sin_desplegar`). La de la IP de un puerto con leídas por un nombre no casa con las aplicaciones de
+  esas (con la que se dio de alta cada una y con las que casan por su URL), salvo con las de la del nombre al que
+  manda (adónde redirige o la URL final, a ese nombre y a uno de sus puertos: `_adonde_va`), con las que casa también.
+  Esas dos se calculan en Python (`_casan`), también para la consulta (`_calculadas`, por pk, solo de las nuevas que
+  han respondido como web; el filtro del estado va el último, así que solo de las que dejan los demás filtros); las
+  demás, en la consulta. Con unas pocas consultas, las mismas para cualquier número de filas, en la lista (una
+  anotación con `Exists` y las condiciones de las URLs, para filtrar) y en la tabla (las aplicaciones de cada fila).
 - **Revisar**: «Dar de alta como aplicación» abre el formulario de la aplicación relleno con lo leído y, si la IP es de
   una máquina, crea también su despliegue, todo en una transacción con la web bloqueada; «Descartar» y «Volver a
   mostrar» van por POST. Si se borra la aplicación, sus webs vuelven a nuevas (una señal). La limpieza diaria borra

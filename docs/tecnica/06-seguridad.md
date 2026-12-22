@@ -125,7 +125,8 @@ Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos es
   que va como root, en la red del servidor y leyendo lo que llega de la red: si alguien lo tomara, solo podría leer lo
   de la red y del inventario de equipos (nada de cuentas, sesiones, personas ni credenciales, ni cifradas) y escribir
   lo que apunta el escáner: sus avisos, lo que ve, los puertos abiertos, de las apps encontradas solo lo que lee de
-  cada web (no si está descartada o dada de alta) y, en las máquinas, solo el estado y cuándo se vieron. No puede
+  cada web (no si está descartada o dada de alta) y cuándo ha pedido cada nombre nuevo de un puerto y, en las
+  máquinas, solo el estado y cuándo se vieron. No puede
   borrar inventario ni cambiar los nombres o las notas. Esos permisos los da la aplicación al migrar
   (`nucleo/cuentas_bd.py`), y las pruebas del escáner se pasan otra vez con su cuenta, así que una tabla que le falte
   se ve antes de llegar al servidor.
@@ -247,11 +248,17 @@ está en el inventario. Para ver las varias webs de un mismo servidor, cada puer
 se le conocen (del inventario y de su certificado), en el SNI y en Host: la conexión va siempre a la misma IP, el
 nombre no se busca en el DNS, y cada nombre se comprueba antes de usarlo (lo que trae un certificado lo ha escrito
 cualquiera: nada de caracteres de control, invisibles o que parezcan una IP, 253 como mucho), con un tope de unos 10
-por puerto (de un certificado, sus 200 primeros nombres), 30 por IP y 1000 por pasada, y 4 a la vez por IP. Un comodín
-del certificado solo se completa con nombres que no son de otra máquina: a un equipo no se le mandan los nombres de
-las demás. Lo que responde una web lo decide quien la controla, así que no es de fiar: se guarda limpio y
-recortado (el título, el servidor, adónde redirige), sale siempre escapado, solo se enlaza si es http o https (en otra
-pestaña y con `rel="noopener noreferrer"`), y el HTML de la página no se guarda, ni se ejecuta ni se muestra.
+nuevos por puerto en cada pasada, por turnos (de un certificado, sus 200 primeros nombres), 30 por IP y 1000 por
+pasada, y 4 a la vez por IP. A un equipo solo se le mandan los nombres que el inventario pone en él (los suyos y las
+URLs de las aplicaciones desplegadas en él) y los de su propio certificado: nunca los de otra máquina ni los de una
+aplicación sin desplegar, y un comodín del certificado (`*.example.org`) no se completa con ninguno, así que un equipo
+que lo enseñe no se entera de los nombres de las demás webs. Y una web leída con un nombre solo cuenta como ya en el
+inventario si esa aplicación está desplegada en esa máquina: una copia en otro equipo, con el mismo nombre en su
+certificado, sigue por revisar. Lo que responde una web lo decide quien la controla, así que no es de fiar: se guarda
+limpio y recortado (el título, el servidor, adónde redirige), sale siempre escapado, solo se enlaza si es http o https
+(en otra pestaña y con `rel="noopener noreferrer"`), y el HTML de la página no se guarda, ni se ejecuta ni se muestra.
+Lo mismo un certificado: sus nombres y su emisor se guardan sin caracteres de control ni invisibles, y uno que la base
+no admite se salta sin parar la lectura de los demás.
 
 ## Los exámenes
 
