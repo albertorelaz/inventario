@@ -245,9 +245,14 @@ class PerfilesDeAcceso(Cambios):
         self.assertEqual(Maquina.objects.get(pk=self.d.vm.pk).perfil_de_acceso, self.perfil)
 
     def test_en_importa_global_aviso_y_vacio(self):
+        # un clúster se lee con un perfil de la API de su hipervisor (Cluster.clean), no con uno de SNMP
+        from descubrimiento.models import PerfilAcceso
+        proxmox = PerfilAcceso.objects.create(nombre='Proxmox de planta', tipo='proxmox', servidor='pve1.example.org',
+                                              puerto=8006, espera=10, reintentos=1, usuario='inventario@pve!lectura')
         analisis = proceso.Analisis(excel_con({
             'Clústeres': [['Nombre *', 'Plataforma *', 'Perfil de acceso'], ['Nube global', 'Azure', 'Inventado'],
-                          ['Con perfil', 'Proxmox VE', 'Switches de planta']],
+                          ['Con perfil', 'Proxmox VE', 'Proxmox de planta'],
+                          ['Con uno de SNMP', 'Proxmox VE', 'Switches de planta']],
             'Máquinas': [['Nombre *', 'Perfil de acceso'], ['PC-GLOBAL', 'Inventado'],
                          ['PC-GLOBAL-2', 'Switches de planta']]}), grande=True)
         analisis.sin_errores()
@@ -257,8 +262,28 @@ class PerfilesDeAcceso(Cambios):
         self.assertIsNone(Cluster.objects.get(nombre='Nube global').perfil_de_acceso)
         self.assertIsNone(Maquina.objects.get(nombre='PC-GLOBAL').perfil_de_acceso)
         # el que sí está (se crea a mano en la nueva antes de importar), por su nombre
-        self.assertEqual(Cluster.objects.get(nombre='Con perfil').perfil_de_acceso, self.perfil)
+        self.assertEqual(Cluster.objects.get(nombre='Con perfil').perfil_de_acceso, proxmox)
         self.assertEqual(Maquina.objects.get(nombre='PC-GLOBAL-2').perfil_de_acceso, self.perfil)
+        # uno de SNMP en un clúster (un Excel de antes de los de hipervisor): un aviso y la celda no cuenta
+        self.assertIn('Perfil de acceso: «Switches de planta» es de SNMP v3: un clúster se lee con uno de la API de '
+                      'vCenter o de Proxmox VE: se deja vacío.', avisos)
+        self.assertIsNone(Cluster.objects.get(nombre='Con uno de SNMP').perfil_de_acceso)
+
+    def test_el_de_otro_tipo_en_una_hoja_suelta_es_un_error(self):
+        from descubrimiento.models import PerfilAcceso
+        PerfilAcceso.objects.create(nombre='Proxmox de planta', tipo='proxmox', servidor='pve1.example.org',
+                                    puerto=8006, espera=10, reintentos=1, usuario='inventario@pve!lectura')
+        _, analisis = self.sube({'Clústeres': [['Nombre *', 'Plataforma *', 'Perfil de acceso'],
+                                               ['Nube nueva', 'Proxmox VE', 'Switches de planta']]}, cambios=False)
+        fila, = self.filas(analisis)
+        self.assertEqual(fila.estado, 'error')
+        self.assertTrue(any('un clúster se lee con uno de la API de vCenter o de Proxmox VE' in e
+                            for e in fila.errores), fila.errores)
+        _, analisis = self.sube({'Máquinas': [['Nombre *', 'Perfil de acceso'], ['PC-CON-PVE', 'Proxmox de planta']]},
+                                cambios=False)
+        fila, = self.filas(analisis)
+        self.assertEqual(fila.estado, 'error')
+        self.assertTrue(any('va en el clúster, no en una máquina' in e for e in fila.errores), fila.errores)
 
 
 class EtiquetasDeLosClusteres(PruebaWeb):

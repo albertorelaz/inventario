@@ -28,14 +28,18 @@ administración los crea, los cambia, los borra y los prueba.
   v3; y la clave de una autenticación o un cifrado que se pone en «Ninguno», también.
 - Los cortafuegos que no dan su tabla ARP por SNMP se leen por su API, con el tipo «API XML del cortafuegos
   (PAN-OS)»: ver [La API de los cortafuegos](cortafuegos.md).
-- Las API de vCenter/ESXi y de Proxmox se ven en el tipo, pero todavía no se pueden elegir.
+- Los clústeres de Proxmox VE y de vCenter se leen por su API, con los tipos «API de Proxmox VE» y «API de vCenter»
+  (el perfil va en el clúster, no en las máquinas): ver [Proxmox VE y vCenter](hipervisores.md).
 - No se importan (las claves no van en un Excel) ni van en el Excel de todo el inventario (exporta_global): en otra
   instalación se crean a mano. Se exportan sin la comunidad ni las claves.
 - Las máquinas y los clústeres llevan el suyo por su nombre (la columna «Perfil de acceso»). Al importar, uno que no
   existe es un error de la celda en una hoja suelta («créalo antes»); en el Excel entero (con importa_global, al
   sobrescribir o fusionar, o con varias hojas en la web) es un aviso y la celda se queda vacía, para que el libro de
   una instalación se pueda cargar en otra con los perfiles aún sin crear. Si se crean antes en la nueva, con el mismo
-  nombre, se vuelven a enlazar solos.
+  nombre, se vuelven a enlazar solos. Un clúster solo lleva uno de Proxmox VE o de vCenter, y una máquina, uno que no
+  sea de esos: otro (un Excel de antes, con un clúster con uno de SNMP) cuenta igual que uno que no existe. Al
+  actualizar la aplicación, a un clúster que llevaba uno de SNMP o del cortafuegos se le quita (sale en su historial,
+  firmado «Migración»): no servía para nada y no dejaba guardar ni el clúster ni el perfil.
 
 ### Quién decide adónde van las claves
 
@@ -642,10 +646,12 @@ Inc.») y el fin de soporte de las ramas («FortiOS 7.4»).
 
 **Cómo se activa.** Un equipo se lee cuando su máquina tiene un **perfil de acceso** de SNMP (v2c o v3), no está
 marcada «Excluir del descubrimiento» y no está retirada. Los cortafuegos con un perfil de su API van en la misma ronda
-([La API de los cortafuegos](cortafuegos.md#la-lectura-periódica)). No hay nada más que encender: el contenedor `lecturas`, que
-arranca con el descubrimiento (`COMPOSE_PROFILES=descubrimiento`), lanza `manage.py lee_snmp` cada «Minutos entre
-consultas SNMP», en punto (con 60, a las en punto de cada hora), una lectura cada vez. El perfil de acceso se elige en
-el formulario de la máquina (o en la columna «Perfil de acceso» de su hoja).
+([La API de los cortafuegos](cortafuegos.md#la-lectura-periódica)), y también, antes que los equipos, los clústeres
+con un perfil de la API de Proxmox VE o de vCenter ([Proxmox VE y vCenter](hipervisores.md#la-lectura-periódica)).
+No hay nada más que encender: el contenedor `lecturas`, que arranca con el descubrimiento
+(`COMPOSE_PROFILES=descubrimiento`), lanza `manage.py lee_snmp` cada «Minutos entre consultas SNMP», en punto (con 60,
+a las en punto de cada hora), una lectura cada vez. El perfil de acceso se elige en el formulario de la máquina (o en
+la columna «Perfil de acceso» de su hoja).
 
 **Por qué en su propio contenedor.** Para leer, hace falta descifrar la comunidad o las claves del perfil con la clave
 del servidor (`INVENTARIO_CLAVE_CIFRADO`). El contenedor del descubrimiento no la lleva a propósito: es root, usa la
@@ -884,7 +890,9 @@ nft add rule inet filter forward ip daddr 10.20.0.0/24 udp dport 161 accept
 
 Con el bastionado ([docs/bastionado.md](../bastionado.md)) ya está: `RANGOS_SNMP` y `PUERTOS_SNMP` de
 `bastionado.conf` (y, para la API de los cortafuegos, TCP 443 a los de `RANGOS_API`: ver [La API de los
-cortafuegos](cortafuegos.md#en-el-inventario)).
+cortafuegos](cortafuegos.md#en-el-inventario)). La API de Proxmox VE (TCP 8006) y la de vCenter (TCP 443) van por
+los mismos `RANGOS_API` y `PUERTOS_API`: añade la IP del servidor de cada una y el puerto 8006 ([Proxmox VE y
+vCenter](hipervisores.md#en-el-inventario)).
 
 Hacia dentro no hace falta nada: las respuestas de SNMP vuelven por la misma conexión.
 

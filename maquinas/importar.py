@@ -12,13 +12,14 @@ cosas propias:
 
 La de los clústeres también es la automática, con su «Perfil de acceso» por su nombre: los perfiles no van en el
 Excel, así que uno que no existe es un error en una hoja suelta y un aviso (y la celda no cuenta) en una importación
-todo o nada (importacion.reglas.perfil_de_acceso, como en la hoja «Máquinas»).
+todo o nada (importacion.reglas.perfil_de_acceso, como en la hoja «Máquinas»). Lo mismo uno que no es de la API de un
+hipervisor (un Excel de antes, con un clúster con un perfil de SNMP).
 
 ReglaCategoriaMaquina y ReglaCluster se registran en importacion.reglas.REGLAS al arrancar la aplicación (apps.py).
 """
 from importacion import valores as v
 from importacion.automaticas import ReglaFormulario
-from importacion.reglas import perfil_de_acceso, permiso_del_perfil
+from importacion.reglas import no_vale_en_un_cluster, perfil_de_acceso, permiso_del_perfil
 
 from .models import CategoriaMaquina, TipoCategoria
 
@@ -54,7 +55,8 @@ class ReglaCategoriaMaquina(ReglaFormulario):
 class ReglaCluster(ReglaFormulario):
     def datos(self, l):
         if 'perfil_de_acceso' in self.columnas:
-            perfil_de_acceso(self, l)       # el que no existe: error de la celda o, todo o nada, aviso y no cuenta
+            # el que no existe o no es de un hipervisor: error de la celda o, todo o nada, aviso y no cuenta
+            perfil_de_acceso(self, l, no_vale=no_vale_en_un_cluster)
         return super().datos(l)
 
     def comprueba(self, l):

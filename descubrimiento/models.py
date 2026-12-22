@@ -26,27 +26,34 @@ class TipoPerfil(models.TextChoices):
     SNMP_V2C = 'snmp_v2c', 'SNMP v2c'
     SNMP_V3 = 'snmp_v3', 'SNMP v3'
     PANOS = 'panos', 'API XML del cortafuegos (PAN-OS)'
-    VCENTER = 'vcenter', 'API de vCenter/ESXi'
-    PROXMOX = 'proxmox', 'API de Proxmox'
+    VCENTER = 'vcenter', 'API de vCenter'
+    PROXMOX = 'proxmox', 'API de Proxmox VE'
 
 
-# se ven en el desplegable del tipo, pero todavía no se pueden elegir
-MAS_ADELANTE = (TipoPerfil.VCENTER, TipoPerfil.PROXMOX)
+# se ven en el desplegable del tipo, pero todavía no se pueden elegir (hoy, ninguno: el desplegable y el modelo siguen
+# sabiendo hacerlo para el siguiente que llegue)
+MAS_ADELANTE = ()
 # la versión de SNMP de cada tipo, como la pide el cliente (escaner/snmp/cliente.py)
 VERSION_SNMP = {TipoPerfil.SNMP_V2C: '2c', TipoPerfil.SNMP_V3: '3'}
 # los de la API de un cortafuegos (escaner/api_panos.py)
 DE_API = (TipoPerfil.PANOS,)
-# los que lee la lectura periódica (escaner/snmp/ronda.py) y se pueden probar (probar.py)
+# los de la API de un hipervisor (escaner/hipervisores): no leen una máquina sino un clúster (Cluster.perfil_de_acceso),
+# en el servidor que dice el propio perfil
+DE_HIPERVISOR = (TipoPerfil.PROXMOX, TipoPerfil.VCENTER)
+# los que lee la lectura periódica de las máquinas (escaner/snmp/ronda.py) y se pueden probar con una (probar.py)
 SE_LEEN = (*VERSION_SNMP, *DE_API)
 AUTENTICACIONES = [('', 'Ninguna'), *((p, p) for p in AUTH)]
 CIFRADOS = [('', 'Ninguno'), *((p, p) for p in PRIV)]
 # la comunidad y las claves, con su artículo (para los avisos)
 NOMBRES_SECRETOS = {'comunidad': 'la comunidad', 'clave_autenticacion': 'la clave de autenticación',
-                    'clave_cifrado': 'la clave de cifrado', 'clave_api': 'la clave de API'}
+                    'clave_cifrado': 'la clave de cifrado', 'clave_api': 'la clave de API',
+                    'contrasena': 'la contraseña'}
 SECRETOS = tuple(NOMBRES_SECRETOS)
-# el puerto y la espera de un perfil nuevo de cada clase: al pasar de SNMP a la API (o al revés), los de la otra se
-# cambian por estos (PerfilAccesoFormulario)
-DE_SERIE = {'snmp': (161, 2), 'api': (443, 10)}
+# el puerto y la espera de un perfil nuevo de cada clase: al pasar de una a otra (de SNMP a la API, de la de un
+# cortafuegos a la de Proxmox VE...), los de la de antes se cambian por los de la nueva (PerfilAccesoFormulario)
+DE_SERIE = {'snmp': (161, 2), 'api': (443, 10), 'proxmox': (8006, 10)}
+# la plataforma del clúster que lee cada tipo de hipervisor (maquinas.models.Plataforma)
+PLATAFORMA_DE = {TipoPerfil.PROXMOX: 'proxmox', TipoPerfil.VCENTER: 'vmware'}
 # pg_advisory_xact_lock: un perfil SNMP recibe su macro de Nagios cada vez (dos a la vez tomarían la misma). Los demás
 # candados de la base, en nucleo/management/commands/limpieza_diaria.py
 CANDADO_MACRO_NAGIOS = 7203105
@@ -55,6 +62,35 @@ CANDADO_MACRO_NAGIOS = 7203105
 def _enumera(partes):
     """«a», «a y b», «a, b y c»."""
     return partes[0] if len(partes) == 1 else f'{", ".join(partes[:-1])} y {partes[-1]}'
+
+
+# los nombres del propio servidor (el de bucle local: /etc/hosts y RFC 6761, también lo que acaba en «.localhost»)
+NOMBRES_LOCALES = ('localhost', 'localhost.localdomain', 'ip6-localhost', 'ip6-loopback')
+
+
+def _servidor_prohibido(servidor):
+    """El servidor de la API de un hipervisor no puede ser una IP que no es de ningún equipo de la red (la del propio
+    servidor del inventario, de enlace local, de multidifusión...: descubrimiento/probar.PROHIBIDAS) ni un nombre del
+    propio servidor (NOMBRES_LOCALES): {campo: mensaje}."""
+    import ipaddress
+
+    from .probar import PROHIBIDAS
+    if servidor in NOMBRES_LOCALES or servidor.endswith('.localhost'):
+        return {'servidor': f'{servidor} es el propio servidor del inventario: ahí no se mandan las credenciales del '
+                            'perfil.'}
+    try:
+        ip = ipaddress.ip_address(servidor)
+    except ValueError:
+        return {}
+    for atributo, que in PROHIBIDAS:
+        if getattr(ip, atributo):
+            return {'servidor': f'{ip} es una dirección {que}: ahí no se mandan las credenciales del perfil.'}
+    return {}
+
+
+def _nombre_plataforma(plataforma):
+    from maquinas.models import Plataforma
+    return Plataforma(plataforma).label
 
 
 def escrita(secreto):
@@ -67,27 +103,37 @@ def escrita(secreto):
 @seguir(*SECRETOS)
 class PerfilAcceso(Base):
     """
-    Cómo entra la aplicación a leer un equipo: SNMP v2c o v3, o la API XML de un cortafuegos PAN-OS (y más adelante la
-    API de vCenter/ESXi o de Proxmox).
+    Cómo entra la aplicación a leer un equipo: SNMP v2c o v3, o la API XML de un cortafuegos PAN-OS; o cómo lee un
+    clúster de virtualización: la API de Proxmox VE (con un token de API) o la de vCenter (con un usuario y su
+    contraseña).
 
     Solo lectura: la aplicación nunca escribe en los equipos. Varios equipos comparten un perfil. La comunidad y las
-    claves (también la de API) se guardan cifradas con la clave del .env (cifrado.py) y solo se escriben: no salen en la
-    ficha, la lista, el historial (dice cuándo se escribió cada una, sin su valor) ni la exportación. Lo que el tipo, la
-    autenticación o el cifrado dejan sin usar se borra al guardar. No se importa: las claves no van en un Excel.
+    claves (también la de API, el secreto del token de Proxmox VE y la contraseña de vCenter) se guardan cifradas con
+    la clave del .env (cifrado.py) y solo se escriben: no salen en la ficha, la lista, el historial (dice cuándo se
+    escribió cada una, sin su valor) ni la exportación. Lo que el tipo, la autenticación o el cifrado dejan sin usar se
+    borra al guardar. No se importa: las claves no van en un Excel.
 
     En la API, el certificado HTTPS del cortafuegos se comprueba siempre (escaner/api_https.py): con la cadena del
     sistema o, si tiene huella_tls (lo normal: uno autofirmado), solo el de esa huella SHA-256. Cada cortafuegos tiene
     su certificado: si el perfil lee varios (o los dos de un par en alta disponibilidad), lleva la huella de cada uno,
     una por línea. La clave de API, en cambio, es una: la usan todos los del perfil.
+
+    Uno de la API de un hipervisor (DE_HIPERVISOR) no se pone en las máquinas sino en el clúster
+    (Cluster.perfil_de_acceso) y dice él mismo dónde está la API (servidor y puerto): solo la administración, la que
+    cambia los perfiles, decide adónde van sus claves. Su certificado, como el del cortafuegos.
     """
     nombre = models.CharField('nombre', max_length=100,
                               help_text='Por ejemplo, «Switches de planta»: varios equipos comparten un perfil.')
     tipo = models.CharField('tipo', max_length=10, choices=TipoPerfil.choices, default=TipoPerfil.SNMP_V2C,
-                            help_text='Las API de vCenter/ESXi y de Proxmox llegarán más adelante.')
+                            help_text='Los de SNMP y el del cortafuegos se ponen en las máquinas; los de vCenter y '
+                                      'Proxmox VE, en el clúster que leen.')
     # cifradas (cifrado.py): nunca se enseñan ni salen en un formulario; se escriben con pon()
     comunidad = models.TextField('comunidad', blank=True, editable=False, help_text='SNMP v2c. Cifrada.')
     comunidad_escrita = models.DateTimeField('comunidad (escrita el)', null=True, blank=True, editable=False)
-    usuario = models.CharField('usuario', max_length=100, blank=True, help_text='SNMP v3.')
+    usuario = models.CharField('usuario', max_length=100, blank=True,
+                               help_text='SNMP v3. En la API de vCenter, la cuenta de solo lectura '
+                                         '(inventario@vsphere.local); en la de Proxmox VE, el ID del token '
+                                         '(inventario@pve!lectura).')
     autenticacion = models.CharField('autenticación', max_length=10, choices=AUTENTICACIONES, blank=True, default='',
                                      help_text='SNMP v3.')
     clave_autenticacion = models.TextField('clave de autenticación', blank=True, editable=False,
@@ -99,16 +145,27 @@ class PerfilAcceso(Base):
     clave_cifrado = models.TextField('clave de cifrado', blank=True, editable=False, help_text='SNMP v3. Cifrada.')
     clave_cifrado_escrita = models.DateTimeField('clave de cifrado (escrita el)', null=True, blank=True, editable=False)
     clave_api = models.TextField('clave de API', blank=True, editable=False,
-                                 help_text='API del cortafuegos (la de una cuenta de solo lectura). Cifrada.')
+                                 help_text='API del cortafuegos (la de una cuenta de solo lectura) o, en la de Proxmox '
+                                           'VE, el secreto del token. Cifrada.')
     clave_api_escrita = models.DateTimeField('clave de API (escrita el)', null=True, blank=True, editable=False)
+    # con db_default, el código de antes (actualizar.sh migra con los contenedores de antes en marcha) puede seguir
+    # dando de alta perfiles con la base de después
+    contrasena = models.TextField('contraseña', blank=True, editable=False, default='', db_default='',
+                                  help_text='API de vCenter: la de la cuenta de solo lectura. Cifrada.')
+    contrasena_escrita = models.DateTimeField('contraseña (escrita el)', null=True, blank=True, editable=False)
+    servidor = models.CharField('servidor', max_length=253, blank=True, default='', db_default='',
+                                help_text='API de vCenter o de Proxmox VE: el nombre o la IP de vCenter, o de un nodo '
+                                          'del clúster de Proxmox VE (vcenter.example.org, 192.0.2.21).')
     huella_tls = models.TextField('huella SHA-256 del certificado', blank=True,
-                                  help_text='API del cortafuegos. Con ella, solo se acepta el certificado HTTPS con '
-                                            'esa huella (uno autofirmado); vacía, el que valide la cadena del sistema. '
-                                            'Si el perfil lee varios cortafuegos (también los dos de un par en alta '
-                                            'disponibilidad), la de cada uno, una por línea.')
+                                  help_text='API del cortafuegos, de vCenter o de Proxmox VE. Con ella, solo se acepta '
+                                            'el certificado HTTPS con esa huella (uno autofirmado); vacía, el que '
+                                            'valide la cadena del sistema. Si el perfil lee varios cortafuegos '
+                                            '(también los dos de un par en alta disponibilidad), la de cada uno, una '
+                                            'por línea.')
     puerto = models.PositiveIntegerField('puerto', default=161,
                                          validators=[MinValueValidator(1), MaxValueValidator(65535)],
-                                         help_text='SNMP: 161. API del cortafuegos: 443 (el HTTPS de su gestión).')
+                                         help_text='SNMP: 161. API del cortafuegos y de vCenter: 443 (su HTTPS). API '
+                                                   'de Proxmox VE: 8006.')
     espera = models.PositiveSmallIntegerField('espera (s)', default=2,
                                               validators=[MinValueValidator(1), MaxValueValidator(60)],
                                               help_text='Segundos por intento, de 1 a 60 (en la API, por petición: '
@@ -148,16 +205,62 @@ class PerfilAcceso(Base):
                                              'mayúsculas).'})
         if self.tipo in MAS_ADELANTE:
             raise ValidationError({'tipo': 'Ese tipo todavía no se puede elegir: llegará más adelante.'})
-        from escaner.api_https import normaliza_huellas
+        from escaner.api_https import normaliza_huellas, normaliza_servidor
+        errores = {}
         try:
             self.huella_tls = normaliza_huellas(self.huella_tls)
         except ValueError as e:
-            raise ValidationError({'huella_tls': f'{capfirst(str(e))}.'}) from None
+            errores['huella_tls'] = f'{capfirst(str(e))}.'
+        if self.es_hipervisor:
+            try:
+                self.servidor = normaliza_servidor(self.servidor)
+            except ValueError as e:
+                errores['servidor'] = f'{capfirst(str(e))}.'
+            else:
+                errores.update(_servidor_prohibido(self.servidor))
+            errores.update(self._en_uso_por_hipervisor())
+        elif self.pk:
+            errores.update(self._en_uso_por_maquinas())
+        if errores:
+            raise ValidationError(errores)
+
+    def _en_uso_por_hipervisor(self):
+        """Uno de hipervisor no lo puede tener una máquina (la lectura de las máquinas no lo sabe usar) ni, si es de
+        Proxmox VE, un clúster de otra plataforma: {campo: mensaje}."""
+        if not self.pk:
+            return {}
+        n = self.maquinas.count()
+        if n:
+            quien = f'la máquina «{self.maquinas.first()}»' if n == 1 else f'{n} máquinas'
+            return {'tipo': f'Lo tiene {quien}: uno de la API de vCenter o de Proxmox VE va en el clúster, no en las '
+                            'máquinas. Quítaselo antes o crea otro perfil.'}
+        plataforma = PLATAFORMA_DE[self.tipo]
+        otros = self.clusteres.exclude(plataforma=plataforma)
+        if otros.exists():
+            return {'tipo': f'Lo tiene el clúster «{otros.first()}», que no es de {_nombre_plataforma(plataforma)}.'}
+        return {}
+
+    def _en_uso_por_maquinas(self):
+        """Uno de SNMP o del cortafuegos no lo puede tener un clúster: {campo: mensaje}."""
+        if self.clusteres.exists():
+            return {'tipo': f'Lo tiene el clúster «{self.clusteres.first()}»: un clúster se lee solo con uno de la API '
+                            'de vCenter o de Proxmox VE.'}
+        return {}
 
     @property
     def es_api(self):
         """Se lee por la API de un cortafuegos (no por SNMP)."""
         return self.tipo in DE_API
+
+    @property
+    def es_hipervisor(self):
+        """Lee un clúster por la API de vCenter o de Proxmox VE (va en el clúster, no en las máquinas)."""
+        return self.tipo in DE_HIPERVISOR
+
+    @property
+    def es_https(self):
+        """Va por HTTPS: comprueba el certificado (huella_tls)."""
+        return self.es_api or self.es_hipervisor
 
     @property
     def huellas(self):
@@ -166,6 +269,7 @@ class PerfilAcceso(Base):
         return huellas_de(self.huella_tls)
 
     def save(self, *args, **kwargs):
+        self._sin_la_clave_de_otro_tipo()
         self.olvida_lo_que_no_usa()
         if self.tipo not in VERSION_SNMP:
             self.macro_nagios = None
@@ -193,25 +297,41 @@ class PerfilAcceso(Base):
 
     def usa(self, secreto):
         """El perfil, tal como está, usa ese secreto: la comunidad en SNMP v2c; las claves en v3, si tiene esa
-        autenticación o ese cifrado."""
+        autenticación o ese cifrado; la clave de API en el cortafuegos y en Proxmox VE (el secreto del token); la
+        contraseña en vCenter."""
         if secreto == 'comunidad':
             return self.tipo == TipoPerfil.SNMP_V2C
         if secreto == 'clave_api':
-            return self.es_api
+            return self.es_api or self.tipo == TipoPerfil.PROXMOX
+        if secreto == 'contrasena':
+            return self.tipo == TipoPerfil.VCENTER
         if self.tipo != TipoPerfil.SNMP_V3:
             return False
         return bool(self.autenticacion if secreto == 'clave_autenticacion' else self.cifrado)
 
+    def _sin_la_clave_de_otro_tipo(self):
+        """La clave de API es la del cortafuegos o el secreto del token de Proxmox VE: al pasar de un tipo al otro, la
+        que tenía no se queda (no se manda a otro sistema), salvo que se haya escrito otra (pon). El formulario,
+        además, pide volver a escribirla (PerfilAccesoFormulario._se_queda)."""
+        if not self.pk or not self.clave_api:
+            return
+        antes = PerfilAcceso.objects.filter(pk=self.pk).values('tipo', 'clave_api').first()
+        if antes is not None and antes['tipo'] != self.tipo and antes['clave_api'] == self.clave_api:
+            self.clave_api = ''
+
     def olvida_lo_que_no_usa(self):
-        """No se guardan credenciales que el perfil ya no usa: la comunidad, si no es SNMP v2c; el usuario y lo
-        de SNMP v3, si es v2c o de la API; la clave de la autenticación o del cifrado que está en «Ninguno»; la clave
-        de API y la huella del certificado, si no es de la API."""
+        """No se guardan credenciales que el perfil ya no usa: la comunidad, si no es SNMP v2c; el usuario, si es v2c
+        o del cortafuegos; lo de SNMP v3, si no es v3; la clave de la autenticación o del cifrado que está en
+        «Ninguno»; la clave de API, si no es del cortafuegos ni de Proxmox VE; la contraseña, si no es de vCenter; la
+        huella del certificado, si no va por HTTPS; y el servidor, si no es de un hipervisor."""
         if self.tipo == TipoPerfil.SNMP_V2C or self.es_api:
             self.usuario = ''
         if self.tipo != TipoPerfil.SNMP_V3:
             self.autenticacion = self.cifrado = ''
-        if not self.es_api:
+        if not self.es_https:
             self.huella_tls = ''
+        if not self.es_hipervisor:
+            self.servidor = ''
         for secreto in SECRETOS:
             if not self.usa(secreto):
                 setattr(self, secreto, '')
@@ -220,8 +340,8 @@ class PerfilAcceso(Base):
 
     # ------------------------------------------------------------------ las credenciales cifradas
     def pon(self, secreto, texto):
-        """Guarda cifrado un secreto (comunidad, clave_autenticacion, clave_cifrado o clave_api) y apunta cuándo se
-        escribió. cifrado.SinClave si falta la clave del .env."""
+        """Guarda cifrado un secreto (comunidad, clave_autenticacion, clave_cifrado, clave_api o contrasena) y apunta
+        cuándo se escribió. cifrado.SinClave si falta la clave del .env."""
         if secreto not in SECRETOS:
             raise ValueError(secreto)
         setattr(self, secreto, cifrado.cifra(texto))
@@ -276,6 +396,17 @@ class PerfilAcceso(Base):
                             priv_clave=self.lee('clave_cifrado'), puerto=self.puerto, espera=float(self.espera),
                             reintentos=self.reintentos)
 
+    def acceso_hipervisor(self):
+        """El acceso a la API de vCenter o de Proxmox VE (escaner/hipervisores/acceso.Acceso), con el secreto en
+        claro. ErrorHipervisor si el tipo no es de hipervisor; cifrado.SinClave o cifrado.NoSeDescifra si no se puede
+        leer."""
+        from escaner.hipervisores.acceso import Acceso, ErrorHipervisor
+        if not self.es_hipervisor:
+            raise ErrorHipervisor(f'el tipo «{self.get_tipo_display()}» no es el de la API de un hipervisor')
+        secreto = self.lee('clave_api' if self.tipo == TipoPerfil.PROXMOX else 'contrasena')
+        return Acceso(tipo=self.tipo, servidor=self.servidor, puerto=self.puerto, usuario=self.usuario,
+                      secreto=secreto, huella=self.huella_tls, espera=float(self.espera), reintentos=self.reintentos)
+
     def acceso_api(self):
         """El acceso a la API del cortafuegos (escaner/api_panos.Acceso), con la clave en claro. ErrorAPI si el tipo no
         es de API; cifrado.SinClave o cifrado.NoSeDescifra si no se puede leer."""
@@ -305,6 +436,9 @@ class PerfilAcceso(Base):
     def html_clave_api(self):
         return self._html_secreto('clave_api')
 
+    def html_contrasena(self):
+        return self._html_secreto('contrasena')
+
     def html_huella_tls(self):
         # una por línea
         return format_html_join(SafeString('<br>'), '<code class="text-break">{}</code>', ((h,) for h in self.huellas))
@@ -328,11 +462,14 @@ class FuenteDescubierto(models.TextChoices):
     SNMP_ARP = 'snmp_arp', 'SNMP: tabla ARP'
     SNMP_VECINO = 'snmp_vecino', 'SNMP: vecino LLDP/CDP'
     API_ARP = 'api_arp', 'API: tabla ARP'
+    API_HIPERVISOR = 'api_hipervisor', 'API de un hipervisor'
     RESULTADO = 'resultado', 'Resultado de escaneo'
 
 
 # las de la tabla ARP de un router o un cortafuegos (por SNMP o por su API): no cuentan como que el equipo responda
 DE_TABLA_ARP = (FuenteDescubierto.SNMP_ARP, FuenteDescubierto.API_ARP)
+# y las que no lo dicen por la red: la IP de una máquina virtual que da su hipervisor (la que dice el agente de dentro)
+NO_RESPONDEN = (*DE_TABLA_ARP, FuenteDescubierto.API_HIPERVISOR)
 
 
 class ConLoQueSeCalcula(ModelIterable):

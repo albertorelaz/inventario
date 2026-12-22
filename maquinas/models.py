@@ -343,11 +343,12 @@ class Cluster(Base):
     sede = models.ForeignKey('ubicaciones.Sede', models.SET_NULL, null=True, blank=True, related_name='clusteres',
                              verbose_name='sede')
     estado = models.CharField('estado', max_length=20, choices=EstadoCluster.choices, default=EstadoCluster.ACTIVO)
-    # Con qué se lee (la API de vCenter o de Proxmox, más adelante); sus claves no van en el Excel
+    # Con qué se lee (la API de vCenter o de Proxmox VE: escaner/hipervisores); sus claves no van en el Excel
     perfil_de_acceso = models.ForeignKey('descubrimiento.PerfilAcceso', models.SET_NULL, null=True, blank=True,
                                          related_name='clusteres', verbose_name='perfil de acceso',
-                                         help_text='Para leer el clúster por la API de vCenter o de Proxmox (más '
-                                                   'adelante).')
+                                         help_text='Para leer el clúster por la API de vCenter o de Proxmox VE (uno de '
+                                                   'esos tipos, el de su plataforma): sus hosts y sus máquinas '
+                                                   'virtuales se ponen al día solos.')
     etiquetas = models.ManyToManyField('nucleo.Etiqueta', blank=True, related_name='clusteres', verbose_name='etiquetas')
 
     URL = 'clusteres'
@@ -362,6 +363,28 @@ class Cluster(Base):
 
     def __str__(self):
         return self.nombre
+
+    def clean(self):
+        """El perfil de acceso, de la API del hipervisor de su plataforma (vCenter en VMware, Proxmox VE en Proxmox);
+        uno de Proxmox VE lee un clúster de Proxmox VE entero: no lo puede tener otro clúster sin retirar (vCenter, en
+        cambio, lleva varios clústeres: cada uno lee el suyo)."""
+        from descubrimiento.models import DE_HIPERVISOR, PLATAFORMA_DE, TipoPerfil
+        perfil = self.perfil_de_acceso if self.perfil_de_acceso_id else None
+        if perfil is None:
+            return
+        if perfil.tipo not in DE_HIPERVISOR:
+            raise ValidationError({'perfil_de_acceso': f'«{perfil}» es de {perfil.get_tipo_display()}: un clúster se '
+                                                       'lee con uno de la API de vCenter o de Proxmox VE.'})
+        if self.plataforma and self.plataforma != PLATAFORMA_DE[perfil.tipo]:
+            raise ValidationError({'perfil_de_acceso': f'«{perfil}» es de la {perfil.get_tipo_display()}: lee un '
+                                                       f'clúster de {Plataforma(PLATAFORMA_DE[perfil.tipo]).label}, '
+                                                       f'y este es de {self.get_plataforma_display()}.'})
+        if perfil.tipo == TipoPerfil.PROXMOX and self.estado != EstadoCluster.RETIRADO:
+            otro = (Cluster.objects.filter(perfil_de_acceso=perfil).exclude(estado=EstadoCluster.RETIRADO)
+                    .exclude(pk=self.pk).first())
+            if otro is not None:
+                raise ValidationError({'perfil_de_acceso': f'Ya lo tiene el clúster «{otro}»: un perfil de Proxmox VE '
+                                                           'lee un clúster entero, y dos se pisarían.'})
 
     def icono(self):
         """El logo de su plataforma (VMware, Proxmox), si tiene logo."""
@@ -814,6 +837,10 @@ class Maquina(Base):
             ip = self.ip_principal
             if not self.pk or ip.maquina_id != self.pk:
                 errores['ip_principal'] = 'Tiene que ser una IP de esta máquina.'
+        if self.perfil_de_acceso_id and self.perfil_de_acceso.es_hipervisor:
+            errores['perfil_de_acceso'] = (f'«{self.perfil_de_acceso}» es de la '
+                                           f'{self.perfil_de_acceso.get_tipo_display()}: va en el clúster (que lee sus '
+                                           'hosts y sus virtuales), no en una máquina.')
         if errores:
             raise ValidationError(errores)
 

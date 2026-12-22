@@ -8,8 +8,8 @@ from maquinas.formularios import MaquinaFormulario
 from nucleo.formularios import FormularioBase
 
 from . import cifrado
-from .models import (DE_API, DE_SERIE, DETECTADOS, MAS_ADELANTE, SECRETOS, VERSION_SNMP, EquipoDescubierto,
-                     PerfilAcceso, TipoPerfil, WebEncontrada)
+from .models import (DE_API, DE_HIPERVISOR, DE_SERIE, DETECTADOS, MAS_ADELANTE, SECRETOS, VERSION_SNMP,
+                     EquipoDescubierto, PerfilAcceso, TipoPerfil, WebEncontrada)
 
 # el campo del formulario de cada secreto: no se llaman como los del modelo, para que no salgan en su plantilla ni en
 # lo exportado (que se sacan de los campos del formulario que son del modelo)
@@ -19,6 +19,8 @@ DONDE_VA = (('comunidad', CAMPO_SECRETO['comunidad']), ('usuario', 'usuario'), (
             ('clave de autenticación', CAMPO_SECRETO['clave_autenticacion']),
             ('clave de cifrado', CAMPO_SECRETO['clave_cifrado']))
 SOLO_SE_ESCRIBE = 'Solo se escribe: no se vuelve a enseñar. Al editar, vacía = se queda la que había.'
+# el secreto de un perfil de hipervisor no se queda si cambian el tipo o el servidor (_se_queda)
+OTRO_SERVIDOR = 'Con otro servidor, o al cambiar el tipo del perfil, se vuelve a escribir.'
 
 
 class TiposMasAdelante(forms.Select):
@@ -39,8 +41,28 @@ def _secreto(etiqueta, ayuda, largo=200):
 
 
 def clase(tipo):
-    """'api' o 'snmp': la clase de un tipo de perfil, por el puerto y la espera de serie (DE_SERIE)."""
-    return 'api' if tipo in DE_API else 'snmp'
+    """'api', 'proxmox' o 'snmp': la clase de un tipo de perfil, por el puerto y la espera de serie (DE_SERIE). La API
+    del cortafuegos y la de vCenter van por el 443; la de Proxmox VE, por el 8006."""
+    if tipo == TipoPerfil.PROXMOX:
+        return 'proxmox'
+    return 'api' if tipo in DE_API or tipo == TipoPerfil.VCENTER else 'snmp'
+
+
+def campo_del_secreto(secreto, tipo):
+    """El campo del formulario en el que se escribe un secreto con ese tipo de perfil: el suyo (CAMPO_SECRETO), salvo
+    el secreto del token de Proxmox VE, que se guarda en la clave de API pero se escribe en su bloque."""
+    if secreto == 'clave_api' and tipo == TipoPerfil.PROXMOX:
+        return 'nuevo_secreto_token'
+    return CAMPO_SECRETO[secreto]
+
+
+# todos los campos en los que se escribe un secreto: no van en el informe de un error (descubrimiento/vistas.py)
+CAMPOS_SECRETOS = (*CAMPO_SECRETO.values(), 'nuevo_secreto_token')
+
+
+# el usuario de cada tipo de hipervisor, con su campo en el formulario: se guarda en PerfilAcceso.usuario, pero en cada
+# uno se llama distinto (y en SNMP v3 sigue siendo el suyo)
+CAMPO_USUARIO = {TipoPerfil.PROXMOX: 'id_token', TipoPerfil.VCENTER: 'cuenta'}
 
 
 class PerfilAccesoFormulario(FormularioBase):
@@ -50,27 +72,54 @@ class PerfilAccesoFormulario(FormularioBase):
     nueva_clave_cifrado = _secreto('clave de cifrado', f'Al menos {CLAVE_MINIMA} caracteres. {SOLO_SE_ESCRIBE}')
     nueva_clave_api = _secreto('clave de API', 'La de la cuenta de solo lectura del cortafuegos (o «Obtener la clave '
                                                f'de API», en la ficha del perfil). {SOLO_SE_ESCRIBE}', largo=1000)
+    nueva_contrasena = _secreto('contraseña', f'La de la cuenta de solo lectura de vCenter. {SOLO_SE_ESCRIBE} '
+                                              f'{OTRO_SERVIDOR}')
+    # el secreto del token de Proxmox VE se guarda en la clave de API (PerfilAcceso.usa), pero tiene su campo: va en
+    # su bloque, junto al ID del token (campo_del_secreto)
+    nuevo_secreto_token = _secreto('secreto del token', 'El que da Proxmox VE una sola vez, al crear el token '
+                                                        f'(«value»). {SOLO_SE_ESCRIBE} {OTRO_SERVIDOR}')
+    # el usuario de la API de Proxmox VE y de la de vCenter (se guardan en «usuario», como el de SNMP v3)
+    id_token = forms.CharField(label='ID del token', required=False, max_length=100,
+                               widget=forms.TextInput(attrs={'autocomplete': 'off', 'spellcheck': 'false'}),
+                               help_text='Usuario@reino!nombre del token, como lo da Proxmox VE al crearlo: '
+                                         'inventario@pve!lectura.')
+    cuenta = forms.CharField(label='usuario', required=False, max_length=100,
+                             widget=forms.TextInput(attrs={'autocomplete': 'off', 'spellcheck': 'false'}),
+                             help_text='La cuenta de solo lectura de vCenter, con su dominio: '
+                                       'inventario@vsphere.local.')
 
     GRUPOS = [
         ('Perfil', ['nombre', 'tipo', 'puerto', 'espera', 'reintentos']),
         ('SNMP v2c', [CAMPO_SECRETO['comunidad']], TipoPerfil.SNMP_V2C),
         ('SNMP v3', ['usuario', 'autenticacion', CAMPO_SECRETO['clave_autenticacion'], 'cifrado',
                      CAMPO_SECRETO['clave_cifrado']], TipoPerfil.SNMP_V3),
-        ('API del cortafuegos', [CAMPO_SECRETO['clave_api'], 'huella_tls'], TipoPerfil.PANOS),
+        ('API del cortafuegos', [CAMPO_SECRETO['clave_api']], TipoPerfil.PANOS),
+        ('API de Proxmox VE', ['id_token', 'nuevo_secreto_token'], TipoPerfil.PROXMOX),
+        ('API de vCenter', ['cuenta', CAMPO_SECRETO['contrasena']], TipoPerfil.VCENTER),
+        # los de varios tipos, separados por espacios (inventario.js: bloquesPorTipo)
+        ('Dónde está la API', ['servidor'], f'{TipoPerfil.PROXMOX} {TipoPerfil.VCENTER}'),
+        ('Certificado HTTPS', ['huella_tls'], ' '.join((*DE_API, *DE_HIPERVISOR))),
         ('Comentarios', ['comentarios']),
     ]
 
     class Meta:
         model = PerfilAcceso
-        fields = ['nombre', 'tipo', 'usuario', 'autenticacion', 'cifrado', 'huella_tls', 'puerto', 'espera',
-                  'reintentos', 'comentarios']
+        fields = ['nombre', 'tipo', 'usuario', 'autenticacion', 'cifrado', 'servidor', 'huella_tls', 'puerto',
+                  'espera', 'reintentos', 'comentarios']
         widgets = {'tipo': TiposMasAdelante,
+                   'servidor': forms.TextInput(attrs={'autocomplete': 'off', 'spellcheck': 'false'}),
                    'huella_tls': forms.Textarea(attrs={'rows': 2, 'autocomplete': 'off', 'spellcheck': 'false'})}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['puerto'].help_text += (' Al pasar de SNMP a la API (o al revés), el puerto y la espera de serie '
-                                            'de la una (161 y 2 s; 443 y 10 s) cambian a los de la otra.')
+        self.fields['puerto'].help_text += (' Al cambiar de tipo, el puerto y la espera de serie del de antes (161 y '
+                                            '2 s en SNMP; 443 y 10 s en el cortafuegos y vCenter; 8006 y 10 s en '
+                                            'Proxmox VE) cambian a los del nuevo.')
+        for tipo, campo in CAMPO_USUARIO.items():
+            if self.instance.tipo == tipo and campo not in self.initial:
+                self.initial[campo] = self.instance.usuario
+        self.fields['usuario'].help_text = 'SNMP v3.'
+        self.se_quedan = False          # si se queda con los secretos que tenía (clean: _se_queda)
 
     def clean(self):
         datos = super().clean()
@@ -78,9 +127,13 @@ class PerfilAccesoFormulario(FormularioBase):
         if motivo:
             raise ValidationError(motivo)       # sin la clave del .env no se guarda nada
         tipo = datos.get('tipo')
+        self.se_quedan = self._se_queda(datos)      # con lo de antes en la instancia (_post_clean la cambia)
         self._de_serie(tipo, datos)
         if tipo in DE_API:
             self._valor('clave_api', CAMPO_SECRETO['clave_api'], datos)     # la que había, si no se puede leer
+            return datos
+        if tipo in DE_HIPERVISOR:
+            self._hipervisor(tipo, datos)
             return datos
         if tipo not in VERSION_SNMP:
             return datos                        # un tipo de más adelante: lo dice el modelo
@@ -113,16 +166,61 @@ class PerfilAccesoFormulario(FormularioBase):
 
     def clean_nueva_clave_api(self):
         """La clave de API, sin los espacios o saltos de línea de alrededor (al pegarla); con otros, no vale."""
+        return self._clave(CAMPO_SECRETO['clave_api'], 'Una clave de API no lleva espacios ni otros caracteres que '
+                                                       'no se ven: cópiala otra vez.')
+
+    def clean_nuevo_secreto_token(self):
+        """El secreto del token de Proxmox VE, como la clave de API: va en una cabecera HTTP."""
+        return self._clave('nuevo_secreto_token', 'El secreto del token no lleva espacios ni otros caracteres que no '
+                                                  'se ven: cópialo otra vez.')
+
+    def _clave(self, campo, mensaje):
+        """Lo escrito, sin los espacios o saltos de línea de alrededor; con otros, ValidationError(mensaje)."""
         from escaner.api_panos import clave_valida
-        clave = (self.cleaned_data.get(CAMPO_SECRETO['clave_api']) or '').strip()
+        clave = (self.cleaned_data.get(campo) or '').strip()
         if clave and not clave_valida(clave):
-            raise ValidationError('Una clave de API no lleva espacios ni otros caracteres que no se ven: cópiala otra '
-                                  'vez.')
+            raise ValidationError(mensaje)
         return clave
 
+    def _hipervisor(self, tipo, datos):
+        """Lo de la API de Proxmox VE (el ID del token y su secreto) o de vCenter (el usuario y su contraseña): el
+        usuario, al campo «usuario» del perfil; el servidor y los secretos, que estén. Lo que no puede ir en una
+        cabecera HTTP no vale."""
+        from escaner.hipervisores.acceso import token_valido, usuario_valido
+        campo = CAMPO_USUARIO[tipo]
+        usuario = (datos.get(campo) or '').strip()
+        datos['usuario'] = usuario
+        if not usuario:
+            self.add_error(campo, 'Falta: va con su ' + ('secreto.' if tipo == TipoPerfil.PROXMOX else 'contraseña.'))
+        elif tipo == TipoPerfil.PROXMOX and not token_valido(usuario):
+            self.add_error(campo, 'Un ID de token es usuario@reino!nombre (inventario@pve!lectura), sin espacios: '
+                                  'cópialo como lo da Proxmox VE.')
+        elif tipo == TipoPerfil.VCENTER and not usuario_valido(usuario):
+            self.add_error(campo, 'El usuario no lleva «:» ni espacios u otros caracteres que no se ven.')
+        if not (datos.get('servidor') or '').strip():
+            self.add_error('servidor', 'Falta: el nombre o la IP de vCenter, o de un nodo del clúster de Proxmox VE.')
+        secreto = 'clave_api' if tipo == TipoPerfil.PROXMOX else 'contrasena'
+        campo = campo_del_secreto(secreto, tipo)
+        if self._valor(secreto, campo, datos) != '':
+            return
+        if self._no_se_queda(secreto):
+            self.add_error(campo, self._otra_vez(secreto))
+        else:
+            self.add_error(campo, 'Falta: ' + ('el secreto del token (lo da Proxmox VE una sola vez, al crearlo).'
+                                               if tipo == TipoPerfil.PROXMOX else 'la contraseña de la cuenta.'))
+
+    def clean_nueva_contrasena(self):
+        """La contraseña de vCenter, tal cual (sin quitarle espacios: pueden ser suyos), sin caracteres de control."""
+        contrasena = self.cleaned_data.get(CAMPO_SECRETO['contrasena']) or ''
+        if contrasena and not contrasena.isprintable():
+            raise ValidationError('La contraseña lleva saltos de línea u otros caracteres que no se ven: escríbela '
+                                  'otra vez.')
+        return contrasena
+
     def _de_serie(self, tipo, datos):
-        """Al pasar de SNMP a la API (o al revés; uno nuevo es de SNMP hasta que se elige otro tipo), el puerto y la
-        espera que siguen con los de serie de la clase de antes pasan a los de la nueva (DE_SERIE)."""
+        """Al cambiar de clase (de SNMP a la API, de la del cortafuegos a la de Proxmox VE...; uno nuevo es de SNMP
+        hasta que se elige otro tipo), el puerto y la espera que siguen con los de serie de la clase de antes pasan a
+        los de la nueva (DE_SERIE)."""
         antes = clase(self.instance.tipo) if self.instance.pk else 'snmp'
         if not tipo or clase(tipo) == antes:
             return
@@ -130,12 +228,42 @@ class PerfilAccesoFormulario(FormularioBase):
             if datos.get(campo) == de_antes:
                 datos[campo] = de_ahora
 
+    def _se_queda(self, datos):
+        """¿Puede quedarse el perfil con los secretos que ya tenía, si no se escriben otros? Solo si sigue siendo del
+        mismo tipo (la clave de API del cortafuegos no es el secreto del token de Proxmox VE, ni al revés) y, en uno de
+        hipervisor, del mismo servidor: lo que se guardó para un sistema no se manda a otro sin volver a escribirlo."""
+        from escaner.api_https import normaliza_servidor
+        tipo = datos.get('tipo')
+        if not self.instance.pk or tipo != self.instance.tipo:
+            return False
+        if tipo not in DE_HIPERVISOR:
+            return True
+        try:
+            return normaliza_servidor(datos.get('servidor')) == self.instance.servidor
+        except ValueError:
+            return False                # el error ya está en su campo (PerfilAcceso.clean)
+
+    def _no_se_queda(self, secreto):
+        """¿Tenía ese secreto y, con el tipo o el servidor de ahora, no se puede quedar con él (_se_queda)?"""
+        return bool(getattr(self.instance, secreto)) and not self.se_quedan
+
+    @staticmethod
+    def _otra_vez(secreto):
+        """El error de un secreto de hipervisor que hay que volver a escribir porque ha cambiado el tipo o el
+        servidor."""
+        que = 'el secreto del token' if secreto == 'clave_api' else 'la contraseña'
+        return (f'Escribe {que} otra vez: con otro tipo de perfil o con otro servidor, lo que tenía guardado no se '
+                'manda sin volver a escribirlo.')
+
     def _valor(self, secreto, campo, datos):
-        """El secreto con el que va a quedar el perfil: lo escrito o, si se deja vacío, lo que ya tenía. None (con el
-        error en su campo) si lo que tenía no se puede leer con la clave del .env: hay que volver a escribirlo."""
+        """El secreto con el que va a quedar el perfil: lo escrito o, si se deja vacío, lo que ya tenía (si se puede
+        quedar con él: _se_queda; si no, ''). None (con el error en su campo) si lo que tenía no se puede leer con la
+        clave del .env: hay que volver a escribirlo."""
         escrito = datos.get(campo) or ''
         if escrito or not getattr(self.instance, secreto):
             return escrito
+        if not self.se_quedan:
+            return ''
         try:
             return self.instance.lee(secreto)
         except (cifrado.SinClave, cifrado.NoSeDescifra):
@@ -145,10 +273,12 @@ class PerfilAccesoFormulario(FormularioBase):
 
     def save(self, commit=True):
         perfil = super().save(commit=False)
-        for secreto, campo in CAMPO_SECRETO.items():
-            escrito = self.cleaned_data.get(campo)
+        for secreto in SECRETOS:
+            escrito = self.cleaned_data.get(campo_del_secreto(secreto, perfil.tipo))
             if escrito and perfil.usa(secreto):
                 perfil.pon(secreto, escrito)
+            elif not self.se_quedan:
+                setattr(perfil, secreto, '')        # la de otro tipo u otro servidor no se queda
         if commit:
             perfil.save()
             self._save_m2m()

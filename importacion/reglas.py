@@ -1275,12 +1275,14 @@ def _en_gb(texto):
 PENDIENTES['sistema_operativo'] = (SistemaOperativo, 'nombre', 'el sistema operativo')
 
 
-def perfil_de_acceso(regla, l, campo='perfil_de_acceso'):
+def perfil_de_acceso(regla, l, campo='perfil_de_acceso', no_vale=None):
     """El perfil de acceso que nombra la celda, por su nombre (sin mayúsculas), o None. Los perfiles no van en
     el Excel (sus claves no salen de la instalación: NO_SE_IMPORTA): uno que no existe es un error de la celda en una
     hoja suelta; en una importación todo o nada (importa_global, sobrescribir, fusionar, el Excel entero de la web), un
     aviso y la celda no cuenta (vacía en lo nuevo; en lo que ya está, no cambia), para que el libro de una instalación
-    se pueda cargar en otra con los perfiles aún sin crear. Lo usan la hoja «Máquinas» y la de los clústeres."""
+    se pueda cargar en otra con los perfiles aún sin crear. Lo usan la hoja «Máquinas» y la de los clústeres.
+    no_vale(perfil) = por qué ese perfil no vale en esa hoja ('' si vale): igual que uno que no existe, con su motivo
+    (un Excel de antes de los perfiles de hipervisor puede traer un clúster con uno de SNMP)."""
     from descubrimiento.models import PerfilAcceso
     if l.vacia(campo) or campo in l.borrar:
         return None
@@ -1291,9 +1293,15 @@ def perfil_de_acceso(regla, l, campo='perfil_de_acceso'):
         for p in PerfilAcceso.objects.order_by('pk'):
             regla._perfiles.setdefault(p.nombre.lower(), p)
     perfil = regla._perfiles.get(nombre.lower())
-    if perfil is not None:
+    motivo = no_vale(perfil) if perfil is not None and no_vale is not None else ''
+    if perfil is not None and not motivo:
         return perfil
-    if getattr(regla.a, 'todo_o_nada', regla.a.grande):
+    todo_o_nada = getattr(regla.a, 'todo_o_nada', regla.a.grande)
+    if motivo and todo_o_nada:
+        l.aviso(f'{l.titulo(campo)}: {motivo}: se deja vacío.')
+    elif motivo:
+        l.error(campo, motivo)
+    elif todo_o_nada:
         l.aviso(f'{l.titulo(campo)}: no existe el perfil de acceso «{nombre}» (los perfiles no van en el Excel): se '
                 'deja vacío. Créalo en la web (Descubrimiento → Perfiles de acceso) y ponlo después.')
     else:
@@ -1311,6 +1319,23 @@ def permiso_del_perfil(regla, l):
     from descubrimiento.probar import PERMISO
     regla.permiso(l, PERMISO, f'poner o cambiar el perfil de acceso («{l.titulo("perfil_de_acceso")}»: solo quien '
                               'puede cambiar los perfiles de acceso)')
+
+
+def no_vale_en_una_maquina(perfil):
+    """Por qué un perfil no vale en la hoja «Máquinas» ('' si vale): el de un hipervisor va en el clúster
+    (Maquina.clean)."""
+    if not perfil.es_hipervisor:
+        return ''
+    return f'«{perfil}» es de la {perfil.get_tipo_display()}: va en el clúster, no en una máquina'
+
+
+def no_vale_en_un_cluster(perfil):
+    """Por qué un perfil no vale en la hoja de los clústeres ('' si vale): solo los de la API de un hipervisor
+    (Cluster.clean; la plataforma la mira él)."""
+    if perfil.es_hipervisor:
+        return ''
+    return (f'«{perfil}» es de {perfil.get_tipo_display()}: un clúster se lee con uno de la API de vCenter o de '
+            'Proxmox VE')
 
 
 def macs_de(valor):
@@ -1412,7 +1437,7 @@ class ReglaMaquina(Regla):
                         + (f'«{host.cluster}»' if host.cluster_id else 'ninguno') + '): no se pone «'
                         f'{cluster}».')
             cluster = host.cluster
-        perfil = perfil_de_acceso(self, l)
+        perfil = perfil_de_acceso(self, l, no_vale=no_vale_en_una_maquina)
         # quién responde de ella: la persona (Regla.contacto, como en todas las columnas que nombran a una) y el
         # departamento (personas.grupos.busca); lo que crea una hoja anterior del mismo libro, Pendiente
         responsable = self.contacto(l, 'responsable')

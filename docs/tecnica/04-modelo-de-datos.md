@@ -56,7 +56,7 @@ flowchart TB
 | `perifericos` | TipoPeriferico, Periferico | Monitores, impresoras, teléfonos... y a qué máquina están conectados |
 | `prestamos` | Prestamo, LineaMovil | Lo que se presta y a quién, y las líneas móviles |
 | `descubrimiento` | PerfilAcceso, EquipoDescubierto, WebEncontrada | Las credenciales para leer los equipos y las colas de lo encontrado que no está en el inventario: los equipos y las webs de los puertos abiertos (las apps encontradas) |
-| `escaner` | Avistamiento, Aviso, IPEnConflicto, ConflictoRevisado, EstadoSegmento, LecturaSNMP | Lo que ve el escáner y lo que lee el SNMP: quién responde, los avisos, los conflictos y cómo va cada segmento y cada equipo |
+| `escaner` | Avistamiento, Aviso, IPEnConflicto, ConflictoRevisado, EstadoSegmento, LecturaSNMP, LecturaCluster, VirtualLeida | Lo que ve el escáner y lo que lee el SNMP o la API: quién responde, los avisos, los conflictos y cómo va cada segmento, cada equipo y cada clúster |
 | `importacion` | Importacion, Tarea | Los Excel subidos y la cola de tareas en segundo plano |
 
 En los esquemas de abajo, cada caja es una tabla con el nombre de su modelo. Las patas de las líneas dicen cuántos:
@@ -374,6 +374,9 @@ erDiagram
     PerfilAcceso |o--o{ Cluster : "lo lee"
     Maquina ||--o| LecturaSNMP : "su última lectura"
     PerfilAcceso |o--o{ LecturaSNMP : "con este perfil"
+    Cluster ||--o| LecturaCluster : "su última lectura por la API"
+    Cluster ||--o{ VirtualLeida : "sus virtuales en la API"
+    Maquina ||--o| VirtualLeida : "su ID en la API"
     DireccionIP |o--o{ EquipoDescubierto : "su IP"
     Maquina |o--o{ EquipoDescubierto : "lo vio"
     Maquina |o--o{ EquipoDescubierto : "es esta máquina"
@@ -383,12 +386,20 @@ erDiagram
     Aplicacion |o--o{ WebEncontrada : "dada de alta como"
     Despliegue |o--o{ WebEncontrada : "con su despliegue"
     PerfilAcceso {
-        text tipo "SNMP v2c, SNMP v3 o API"
+        text tipo "SNMP v2c, SNMP v3 o la API de un cortafuegos o un hipervisor"
         text comunidad "cifrada"
         text clave_autenticacion "cifrada"
         text clave_cifrado "cifrada"
-        text clave_api "cifrada"
+        text clave_api "cifrada (también el secreto del token de Proxmox VE)"
+        text contrasena "cifrada (la de vCenter)"
+        text servidor "el de la API de un hipervisor"
         text huella_tls
+    }
+    VirtualLeida {
+        text id_externo "VMID o UUID de instancia"
+        text host "el nombre que le da la API"
+        json macs "las de la última lectura entera"
+        bool encendida_vista
     }
     EquipoDescubierto {
         macaddr mac UK
@@ -411,6 +422,11 @@ erDiagram
     }
 ```
 
+- **VirtualLeida** guarda, de cada máquina virtual que se ha casado con la API de su hipervisor, su ID allí (el VMID
+  de Proxmox VE o el UUID de instancia de vCenter): con él se la encuentra en la siguiente lectura aunque cambie de
+  nombre. Guarda también sus MACs (con ellas se sabe si un VMID que se vuelve a usar es otra virtual) y cuándo se vio
+  y se vio encendida (una MAC de una máquina que otro clúster sigue viendo no se le quita). Es de la lectura, no de
+  una persona: se borra con su clúster y no tiene historial.
 - **Avistamiento**, **IPEnConflicto** y **ConflictoRevisado** no apuntan a ninguna otra tabla: guardan IPs y MACs
   tal cual, porque lo que ve la red puede no estar en el inventario.
 - Las **credenciales de los perfiles** se guardan cifradas con la clave del servidor (Fernet) y no salen nunca en

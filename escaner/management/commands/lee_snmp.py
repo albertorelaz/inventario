@@ -1,12 +1,17 @@
 """
 La lectura SNMP periódica (escaner/snmp/ronda.py): lee todos los equipos con un perfil de acceso de SNMP (y los
 cortafuegos con uno de su API) y guarda lo leído (sus puertos, sus vecinos, su tabla de MACs, su tabla ARP...) y el
-estado de cada uno (la página «Lecturas SNMP»). La lanza el contenedor lecturas cada «Minutos entre consultas SNMP» de
-Ajustes (manage.py lecturas_snmp); también se puede lanzar a mano, en ese contenedor o en el de la web (los dos llevan
-la clave de cifrado de las credenciales de los perfiles; el descubrimiento, no):
+estado de cada uno (la página «Lecturas SNMP»). Antes, en la misma ronda, los clústeres con un perfil de la API de
+Proxmox VE o de vCenter (escaner/hipervisores/ronda.py): sus hosts y sus máquinas virtuales. La lanza el contenedor
+lecturas cada «Minutos entre consultas SNMP» de Ajustes (manage.py lecturas_snmp); también se puede lanzar a mano, en
+ese contenedor o en el de la web (los dos llevan la clave de cifrado de las credenciales de los perfiles; el
+descubrimiento, no):
 
     docker compose exec lecturas python manage.py lee_snmp
     docker compose exec lecturas python manage.py lee_snmp --equipo sw-planta1 --simular
+    docker compose exec lecturas python manage.py lee_snmp --cluster "Proxmox CPD" --simular
+
+Con --equipo solo se lee esa máquina, y con --cluster solo ese clúster (con los dos, los dos); sin ninguno, todo.
 
 Dice lo leído de cada equipo y sus errores: los de la configuración (sin perfil, credenciales o clave de API que no
 valen, un tipo de perfil que no se puede usar: ronda.de_configuracion), como avisos («AVISO: ...»); los demás (no
@@ -21,6 +26,10 @@ sin --equipo, la puerta de enlace y la VLAN que cambiarían en cada segmento y q
 enrutan: red/snmp.py) y, al final, lo que se daría de alta o se quitaría en el catálogo de software: para verlo antes
 de la primera ronda.
 
+De cada clúster dice lo leído (sus hosts y sus virtuales), lo que ha cambiado en el inventario (o, con --simular, lo
+que cambiaría: el anfitrión, el clúster, las vCPU, la memoria, el disco o si está Activa o Apagada de cada máquina) y
+sus avisos (los hosts que no están en el inventario, las virtuales que ya no se ven...).
+
 Cada equipo va en una sola línea: un salto de línea u otro carácter de control en lo que dice el equipo (en un aviso,
 en el texto de un error) sale escrito como en Python («\\n», «\\x1b»: ronda.Equipo.texto), y no parte la línea ni
 llega a la terminal o al syslog como si lo hubiera escrito la aplicación. Los nombres de los puertos del aviso de un
@@ -29,6 +38,7 @@ MLT ya llegan como se guardan, sin saltos de línea ni espacios de más (lectura
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
+from escaner.hipervisores import ronda as ronda_clusteres
 from escaner.snmp import ronda
 
 YA_EN_MARCHA = 'Ya hay una lectura SNMP en marcha en otro proceso: no se lanza otra.'
@@ -38,19 +48,22 @@ SIN_PUERTAS = ('Puertas de enlace: con --equipo no se simulan (son de la ronda e
 
 
 class Command(BaseCommand):
-    help = ('Lee por SNMP (o por la API de un cortafuegos) los equipos con perfil de acceso y guarda lo leído (solo '
-            'lee: nunca escribe en los equipos).')
+    help = ('Lee por SNMP (o por la API de un cortafuegos) los equipos con perfil de acceso, y por la API de Proxmox '
+            'VE o de vCenter los clústeres con perfil, y guarda lo leído (solo lee: nunca escribe en los equipos).')
 
     def add_arguments(self, parser):
         parser.add_argument('--equipo', metavar='NOMBRE',
                             help='Solo esa máquina (por su nombre). No borra el estado de las demás.')
+        parser.add_argument('--cluster', metavar='NOMBRE',
+                            help='Solo ese clúster (por su nombre), por la API de su hipervisor. No borra el estado de '
+                                 'los demás.')
         parser.add_argument('--simular', action='store_true',
                             help='Lee y no guarda nada: dice lo que cambiaría en cada máquina (también su software) '
                                  'y lo que se daría de alta o se quitaría en los catálogos.')
 
-    def handle(self, equipo=None, simular=False, **opciones):
+    def handle(self, equipo=None, cluster=None, simular=False, **opciones):
         if simular:
-            self.lee(equipo, simular)
+            self.todo(equipo, cluster, simular)
             return
         with connection.cursor() as cursor:
             cursor.execute('SELECT pg_try_advisory_lock(%s)', [ronda.CANDADO])
@@ -59,10 +72,58 @@ class Command(BaseCommand):
             self.stdout.write(YA_EN_MARCHA)
             return
         try:
-            self.lee(equipo, simular)
+            self.todo(equipo, cluster, simular)
         finally:
             with connection.cursor() as cursor:
                 cursor.execute('SELECT pg_advisory_unlock(%s)', [ronda.CANDADO])
+
+    def todo(self, equipo, cluster, simular):
+        """Los clústeres (salvo con solo --equipo) y después las máquinas (salvo con solo --cluster): así el Visto por
+        última vez y Activa o Apagada del final de la ronda de las máquinas (vivas.al_dia) ya cuentan con lo que la API
+        del hipervisor ha visto encendido."""
+        if cluster or not equipo:
+            self.clusteres(cluster, simular)
+        if equipo or not cluster:
+            self.lee(equipo, simular)
+        elif not simular:
+            from escaner.vivas import al_dia
+            vivas = al_dia()
+            if vivas.texto():
+                self.stdout.write(vivas.texto())
+                for linea in vivas.lineas():
+                    self.stdout.write(linea)
+
+    def clusteres(self, nombre, simular):
+        """Los clústeres por la API de su hipervisor (todos, o el de ese nombre)."""
+        clusteres = None
+        if nombre:
+            clusteres = list(ronda_clusteres.que_leer().filter(nombre__iexact=nombre.strip()))
+            if not clusteres:
+                raise CommandError(f'«{nombre}» no se lee por la API de un hipervisor: no hay un clúster con ese '
+                                   'nombre que tenga un perfil de acceso de la API de Proxmox VE o de vCenter y no '
+                                   'esté retirado.')
+        elif not ronda_clusteres.que_leer().exists():
+            if not simular:
+                ronda_clusteres.Ronda().ejecuta()       # solo borra el estado de los que ya no se leen
+            return
+        leidos = ronda_clusteres.Ronda(simular=simular).ejecuta(clusteres=clusteres)
+        for x in leidos:
+            linea = x.texto()
+            if x.error and x.configuracion:
+                self.stdout.write(self.style.WARNING(f'AVISO: {linea}'))
+            else:
+                self.stdout.write(self.style.ERROR(linea) if x.error else linea)
+            for detalle in x.lineas():
+                self.stdout.write(detalle)
+        avisos = sum(1 for x in leidos if x.error and x.configuracion)
+        malos = sum(1 for x in leidos if x.error) - avisos
+        n = len(leidos)
+        cierre = f'{n} clúster{"es" if n != 1 else ""} leído{"s" if n != 1 else ""}'
+        partes = ([f'{malos} con error'] if malos else []) + (
+            [f'{avisos} con un aviso de configuración'] if avisos else [])
+        cierre += f', {" y ".join(partes)}' if partes else ', sin errores'
+        cierre += ' (simulado: no se ha guardado nada).' if simular else '.'
+        self.stdout.write(cierre)
 
     def lee(self, equipo, simular):
         maquinas = None

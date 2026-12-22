@@ -70,7 +70,7 @@ en `127.0.0.1` (nadie de fuera del servidor lo alcanza).
 | `web` | La aplicación web: gunicorn sirve Django | la de la aplicación | 10001, sin root | la de los contenedores | 8000, sin publicar y solo para el proxy (TLS 1.3, los dos con certificado) | siempre |
 | `tareas` | La cola de las importaciones grandes, «Sobrescribir» y «Fusionar» el Excel entero, una cada vez; y la limpieza diaria a las 00:00 UTC | la de la aplicación | 10001 | la de los contenedores | ninguno | siempre |
 | `descubrimiento` | La escucha de ARP, el escáner cada 5 minutos y el escaneo de puertos cada 3 horas; entra en la base con su propia cuenta (`escaner`), que solo escribe lo que apunta el escáner | la de la aplicación | root, con el permiso NET_RAW | la del servidor | ninguno | con el perfil `descubrimiento` |
-| `lecturas` | La lectura SNMP (y por API) de los equipos con perfil de acceso, cada 60 minutos | la de la aplicación | 10001 | la de los contenedores | ninguno | con el perfil `descubrimiento` |
+| `lecturas` | La lectura SNMP (y por API) de los equipos con perfil de acceso y la de los clústeres por la API de Proxmox VE o vCenter, cada 60 minutos | la de la aplicación | 10001 | la de los contenedores | ninguno | con el perfil `descubrimiento` |
 | `proxy` | El HTTPS: certificado, protocolos, cabeceras y límite de intentos al entrar; el 80 manda a https (al puerto HTTPS publicado) | la del proxy (nginx sin root) | 101 | la de los contenedores | 80 y 443 | siempre |
 | `redireccion` | Dos puertos más que solo mandan a https (al puerto HTTPS publicado), para quien entra por otro puerto | la del proxy | 101 | la de los contenedores | 8443 y 8444 | con el perfil `redireccion` |
 
@@ -294,7 +294,8 @@ el tema claro u oscuro, y el mapa y el diagrama de la red), sin ningún script d
 | `descubrimiento` | Los segmentos marcados «Escanear» | ARP, ping y, a las IPs registradas que no contestan, 7 puertos TCP comunes | Ver quién responde y con qué MAC | Cada 5 minutos |
 | `descubrimiento` | Las IPs de esos segmentos | Conectar y cerrar en unos 200 puertos TCP comunes (o los de Ajustes); DNS inverso; el certificado de los puertos HTTPS | Puertos abiertos, nombre DNS, certificados | Cada 3 horas |
 | `lecturas` | Los equipos con perfil de acceso | SNMP v2c o v3 (UDP 161); la API HTTPS de los cortafuegos | Puertos, MACs, vecinos, tabla ARP, software | Cada 60 minutos |
-| `web` | Un equipo | SNMP o la API de un cortafuegos | El botón «Probar» de un perfil de acceso | A mano |
+| `lecturas` | El servidor de la API de los clústeres con perfil: un nodo de Proxmox VE (TCP 8006) o vCenter (TCP 443) | HTTPS con el certificado comprobado: solo GET (y, en vCenter, abrir y cerrar su sesión) | Los hosts y las máquinas virtuales, con su host, sus vCPU, su memoria, su disco y si están encendidas | Cada 60 minutos |
+| `web` | Un equipo, o el servidor de la API de un hipervisor | SNMP, la API de un cortafuegos o la de Proxmox VE o vCenter | El botón «Probar» de un perfil de acceso | A mano |
 | `web` | El directorio del dominio | LDAPS (636) o LDAP con StartTLS (389), siempre cifrado | Entrar con una cuenta del dominio | Si se activa |
 | El servidor | El registro de imágenes (ghcr.io) | HTTPS | Descargar las imágenes al actualizar (sin internet: se llevan en un fichero) | Al actualizar |
 | `copia_bd.sh` | La base | `pg_dump` dentro del contenedor | La copia diaria, cifrada | 02:30 |

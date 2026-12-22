@@ -21,6 +21,11 @@ corte. Si su certificado no se acepta, lo dice con la huella que presenta.
   (donde_api(), como la lectura periódica y «Obtener la clave de API»): su nombre o una IP pública los puede poner
   quien edita la máquina, y con ellos decidiría adónde va la clave.
 
+Un perfil de la API de un hipervisor (Proxmox VE o vCenter: escaner/hipervisores) no lee un equipo: lee su servidor
+(el del perfil, que solo cambia la administración) con una lectura ligera, sin el detalle de cada virtual
+(prueba_hipervisor()), con la espera corta y el plazo de la API, y enseña su versión, su clúster (o los de vCenter),
+sus hosts y cuántas virtuales y plantillas tiene. Tampoco guarda nada.
+
 Mientras se escribe, las credenciales solo van a un equipo del inventario (ip_del_destino): una IP de alguno de sus
 segmentos o una IP registrada, nunca una del propio servidor (bucle local), de enlace local, de multidifusión, sin
 especificar o reservada. Un nombre se resuelve una vez y se lee esa IP (no se vuelve a preguntar al DNS). Así nadie
@@ -214,6 +219,66 @@ class Resultado:
     zonas: list = field(default_factory=list)       # por la API: las zonas de sus interfaces
 
 
+@dataclass
+class ResultadoHipervisor:
+    """Lo que se ha leído de la API de un hipervisor (o por qué no se ha podido)."""
+    equipo: str                     # el servidor del perfil
+    error: str = ''
+    huella: str = ''                # la del certificado que presenta, si no se ha aceptado
+    api: str = ''                   # «Proxmox VE» o «vCenter»
+    version: str = ''
+    nombre: str = ''                # el del clúster de Proxmox VE (o su nodo, si va solo)
+    clusteres: list = field(default_factory=list)   # vCenter: los nombres de sus clústeres
+    hosts: list = field(default_factory=list)       # sus nombres, los MAS_HOSTS primeros
+    n_hosts: int = 0
+    virtuales: int = 0
+    encendidas: int = 0
+    plantillas: int = 0
+    avisos: list = field(default_factory=list)
+    en_inventario: list = field(default_factory=list)   # los clústeres del inventario con este perfil
+    por_hipervisor: bool = True
+
+
+MAS_HOSTS = 50                      # los nombres de los hosts que enseña la prueba
+
+
+def prueba_hipervisor(perfil):
+    """Lee la API del hipervisor del perfil (su servidor) sin guardar nada: un ResultadoHipervisor. Con la espera
+    corta propia de la API y su plazo (la página nunca se corta); los errores nunca llevan el secreto."""
+    from escaner.hipervisores.acceso import NOMBRES, ErrorHipervisor
+    from escaner.hipervisores.ronda import LECTORES
+    from maquinas.models import Cluster
+    r = ResultadoHipervisor(perfil.servidor or '—', api=NOMBRES.get(perfil.tipo, ''),
+                            en_inventario=list(Cluster.objects.filter(perfil_de_acceso=perfil).order_by('nombre')))
+    try:
+        acceso = perfil.acceso_hipervisor()
+    except (cifrado.SinClave, cifrado.NoSeDescifra):
+        r.error = (cifrado.problema() or perfil.aviso_claves()
+                   or 'No se puede leer su secreto: hay que volver a escribirlo (Editar).')
+        return r
+    acceso = replace(acceso, espera=float(ESPERA_API), reintentos=REINTENTOS_API, plazo=float(PLAZO_API))
+    try:
+        acceso.comprueba()
+    except ErrorHipervisor as e:
+        r.error = f'El perfil no vale para leer: {frase(e)} Corrígelo (Editar).'
+        return r
+    try:
+        lectura = LECTORES[perfil.tipo](acceso, ligera=True)
+    except ErrorHipervisor as e:
+        r.error, r.huella = f'{r.equipo}: {frase(e)}', e.huella
+        return r
+    except OSError as e:            # la red del servidor no llega (sin ruta, sin red...)
+        r.error = f'{r.equipo}: no se llega desde el servidor ({e.strerror or e.__class__.__name__}).'
+        return r
+    nombres = sorted((h.nombre for h in lectura.hosts), key=str.lower)
+    r.version, r.nombre, r.clusteres = lectura.version, lectura.nombre, lectura.clusteres
+    r.hosts, r.n_hosts = nombres[:MAS_HOSTS], len(nombres)
+    r.virtuales, r.plantillas = len(lectura.virtuales), lectura.plantillas
+    r.encendidas = sum(1 for v in lectura.virtuales if v.encendida)
+    r.avisos = lectura.avisos
+    return r
+
+
 def frase(texto):
     """Con mayúscula y punto al final (si no acaba ya en uno, o en «?» o «!»)."""
     texto = str(texto).strip()
@@ -225,6 +290,8 @@ def prueba(perfil, equipo, corta=False, ip=None):
     """Lee el equipo (su IP o su nombre) con el perfil, sin guardar nada: un Resultado. corta = con la espera corta
     propia (las máquinas del perfil); ip = la IP en la que se lee (la de ip_del_destino), si no es la del equipo. Los
     errores nunca llevan la comunidad ni las claves (escaner/snmp/cliente.py)."""
+    if perfil.es_hipervisor:
+        return prueba_hipervisor(perfil)
     if perfil.tipo not in SE_LEEN:
         return Resultado(equipo, error=f'Un perfil «{perfil.get_tipo_display()}» todavía no se puede probar.')
     if perfil.es_api:

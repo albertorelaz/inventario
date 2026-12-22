@@ -11,6 +11,10 @@ Tablas del escáner de IPs:
 - LecturaSNMP: cómo le va a la lectura periódica con cada equipo (escaner/snmp/ronda.py), por SNMP o por la API de un
   cortafuegos: su última lectura, la última buena, su error y cuánto se leyó. Es interna: no se importa ni va en el
   Excel de todo el inventario, y la de una máquina que deja de leerse se borra al acabar la ronda siguiente.
+- LecturaCluster: lo mismo de cada clúster leído por la API de su hipervisor (escaner/hipervisores), con lo que hay que
+  mirar (los hosts que no están en el inventario, las virtuales que ya no se ven...).
+- VirtualLeida: con qué máquina virtual del inventario va cada una de la API de su hipervisor (por su ID estable: el
+  VMID de Proxmox VE en su clúster, el UUID de instancia de vCenter) y lo último que dijo de ella. También internas.
 Las IPs van como texto (inet) y no como referencia: el histórico se conserva aunque se borre la IP.
 """
 from django.db import models
@@ -143,7 +147,43 @@ class MetodoLectura(models.TextChoices):
     API = 'api', 'API'
 
 
-class LecturaSNMP(models.Model):
+class EstadoDeLectura:
+    """Lo que dice cómo fue una lectura periódica (LecturaSNMP, LecturaCluster): bien, error (de la red o del equipo:
+    puede arreglarse solo) o aviso de configuración (hay que corregirla), con lo que hay que corregir. Necesita los
+    campos error, configuracion y corregir."""
+    BIEN, ERROR, AVISO = 'bien', 'error', 'aviso'
+    ESTADOS = {BIEN: 'Bien', ERROR: 'Error', AVISO: 'Aviso de configuración'}
+    # qué corregir de un «Falta la clave de cifrado del servidor» con el servidor ya con la clave (sin_clave_de_antes):
+    # no poner otra (lo cifrado con la de ahora ya no se podría leer), sino esperar a la siguiente lectura
+    CLAVE_YA_PUESTA = ('espera a la siguiente lectura (el servidor ya tiene la clave); si sigue, mira que el '
+                       'contenedor lecturas esté en marcha')
+
+    @property
+    def estado(self):
+        if not self.error:
+            return self.BIEN
+        return self.AVISO if self.configuracion else self.ERROR
+
+    def texto_estado(self):
+        return self.ESTADOS[self.estado]
+
+    @property
+    def sin_clave_de_antes(self):
+        """Si su error es un «Falta la clave de cifrado del servidor» de una lectura hecha sin ella (en el
+        descubrimiento, que no la lleva, o antes de ponerla), con el servidor (el de esta página) ya con la clave."""
+        from descubrimiento import cifrado
+        return self.error.startswith(cifrado.FALTA_LA_CLAVE) and not cifrado.problema()
+
+    @property
+    def que_corregir(self):
+        """Lo que hay que corregir en un aviso de configuración (corregir, de cuando se leyó), dicho como es ahora: de
+        una lectura sin la clave del servidor, con el servidor ya con ella, esperar a la siguiente (CLAVE_YA_PUESTA)."""
+        if not self.configuracion:
+            return ''
+        return self.CLAVE_YA_PUESTA if self.sin_clave_de_antes else self.corregir
+
+
+class LecturaSNMP(EstadoDeLectura, models.Model):
     """El estado de la lectura periódica de un equipo (escaner/snmp/ronda.py), por SNMP o por la API de un cortafuegos
     (metodo). Sin historial: cambia en cada ronda. Los números son lo leído en la última lectura buena."""
     maquina = models.OneToOneField('maquinas.Maquina', models.CASCADE, related_name='lectura_snmp',
@@ -200,42 +240,8 @@ class LecturaSNMP(models.Model):
         verbose_name = 'lectura SNMP'
         verbose_name_plural = 'lecturas SNMP'
 
-    # su estado: bien, error (de la red o del equipo: puede arreglarse solo) o aviso de configuración (hay que
-    # corregirla)
-    BIEN, ERROR, AVISO = 'bien', 'error', 'aviso'
-    ESTADOS = {BIEN: 'Bien', ERROR: 'Error', AVISO: 'Aviso de configuración'}
-
     def __str__(self):
         return f'{self.maquina}: {self.texto_estado().lower()} {self.ultima:%d/%m/%Y %H:%M}'
-
-    @property
-    def estado(self):
-        if not self.error:
-            return self.BIEN
-        return self.AVISO if self.configuracion else self.ERROR
-
-    def texto_estado(self):
-        return self.ESTADOS[self.estado]
-
-    # qué corregir de un «Falta la clave de cifrado del servidor» con el servidor ya con la clave (sin_clave_de_antes):
-    # no poner otra (lo cifrado con la de ahora ya no se podría leer), sino esperar a la siguiente lectura
-    CLAVE_YA_PUESTA = ('espera a la siguiente lectura (el servidor ya tiene la clave); si sigue, mira que el '
-                       'contenedor lecturas esté en marcha')
-
-    @property
-    def sin_clave_de_antes(self):
-        """Si su error es un «Falta la clave de cifrado del servidor» de una lectura hecha sin ella (en el
-        descubrimiento, que no la lleva, o antes de ponerla), con el servidor (el de esta página) ya con la clave."""
-        from descubrimiento import cifrado
-        return self.error.startswith(cifrado.FALTA_LA_CLAVE) and not cifrado.problema()
-
-    @property
-    def que_corregir(self):
-        """Lo que hay que corregir en un aviso de configuración (corregir, de cuando se leyó), dicho como es ahora: de
-        una lectura sin la clave del servidor, con el servidor ya con ella, esperar a la siguiente (CLAVE_YA_PUESTA)."""
-        if not self.configuracion:
-            return ''
-        return self.CLAVE_YA_PUESTA if self.sin_clave_de_antes else self.corregir
 
     # por qué no ha cambiado la puerta de enlace de un segmento por este equipo (red/snmp.Resultado.por_maquina): en
     # corto, para la fila de Lecturas SNMP, y entero, para la ficha y lo exportado
@@ -300,3 +306,90 @@ class LecturaSNMP(models.Model):
     def texto_sin_cambiar(self):
         """sin_cambiar() en una línea, para exportar."""
         return ' '.join(f'{", ".join(s["red"] for s in g["segmentos"])}: {g["largo"]}.' for g in self.sin_cambiar())
+
+
+class LecturaCluster(EstadoDeLectura, models.Model):
+    """El estado de la lectura periódica de un clúster por la API de su hipervisor (escaner/hipervisores/ronda.py).
+    Sin historial: cambia en cada ronda. Los números y los avisos son los de la última lectura buena."""
+    cluster = models.OneToOneField('maquinas.Cluster', models.CASCADE, related_name='lectura_api',
+                                   verbose_name='clúster')
+    perfil = models.ForeignKey('descubrimiento.PerfilAcceso', models.SET_NULL, null=True, blank=True,
+                               related_name='lecturas_cluster', verbose_name='perfil de acceso')
+    ultima = models.DateTimeField('última lectura', help_text='El último intento, haya ido bien o no.')
+    ultima_buena = models.DateTimeField('última buena', null=True, blank=True)
+    error = models.TextField('error', blank=True, help_text='Vacío si la última lectura fue bien.')
+    configuracion = models.BooleanField('aviso de configuración', default=False,
+                                        help_text='El error es de la configuración, no de la red: hay que corregirla.')
+    corregir = models.CharField('qué corregir', max_length=200, blank=True, default='',
+                                help_text='En un aviso de configuración, lo que hay que corregir.')
+    segundos = models.FloatField('segundos', default=0, help_text='Lo que tardó la última lectura.')
+    version = models.CharField('versión', max_length=100, blank=True, help_text='La de la API, si la dice.')
+    nombre_api = models.CharField('nombre en la API', max_length=200, blank=True,
+                                  help_text='Cómo se llama el clúster en Proxmox VE o en vCenter.')
+    hosts = models.PositiveIntegerField('hosts', default=0)
+    hosts_casados = models.PositiveIntegerField('hosts en el inventario', default=0)
+    virtuales = models.PositiveIntegerField('virtuales', default=0, help_text='Sin contar las plantillas.')
+    casadas = models.PositiveIntegerField('virtuales en el inventario', default=0)
+    cambiadas = models.PositiveIntegerField('virtuales cambiadas', default=0,
+                                            help_text='Las que la última lectura buena ha cambiado en el inventario.')
+    a_la_cola = models.PositiveIntegerField('a la cola', default=0,
+                                            help_text='Las nuevas, propuestas en Equipos descubiertos.')
+    plantillas = models.PositiveIntegerField('plantillas', default=0)
+    # lo que hay que mirar, en frases: los hosts que no están en el inventario, las virtuales del clúster que ya no se
+    # ven en la API, las que no se han podido proponer, lo que la lectura no ha podido leer...
+    avisos = models.JSONField('avisos', default=list, blank=True)
+
+    NO_SE_IMPORTA = True        # la rellena la lectura: no va en el Excel de todo el inventario
+
+    class Meta:
+        ordering = ('cluster__nombre',)
+        verbose_name = 'lectura de clúster'
+        verbose_name_plural = 'lecturas de clústeres'
+
+    def __str__(self):
+        return f'{self.cluster}: {self.texto_estado().lower()} {self.ultima:%d/%m/%Y %H:%M}'
+
+    def lista_avisos(self):
+        return [str(a) for a in self.avisos] if isinstance(self.avisos, list) else []
+
+
+class VirtualLeida(models.Model):
+    """
+    Con qué máquina virtual del inventario va una de la API de su hipervisor, por su ID estable en ella (id_externo: el
+    VMID de Proxmox VE, único en su clúster; el UUID de instancia de vCenter), y lo último que dijo de ella. Así la
+    siguiente lectura la encuentra aunque cambie de nombre o de host. La pone escaner/hipervisores/aplica.py; sin
+    historial (cambia en cada ronda) y se borra con su máquina o su clúster.
+
+    encendida_vista: la última lectura que la vio encendida. Cuenta como «visto» (escaner/vivas.expresion_visto): una
+    virtual que el hipervisor dice encendida no pasa sola a Apagada por no responder a la red. vista y encendida_vista
+    dicen también si su clúster la sigue viendo (vista, la de su última lectura buena) y si estaba encendida: otro
+    clúster con una virtual con su misma MAC no le quita la máquina (aplica.py).
+    """
+    maquina = models.OneToOneField('maquinas.Maquina', models.CASCADE, related_name='virtual_leida',
+                                   verbose_name='máquina')
+    cluster = models.ForeignKey('maquinas.Cluster', models.CASCADE, related_name='virtuales_leidas',
+                                verbose_name='clúster')
+    id_externo = models.CharField('ID en la API', max_length=100,
+                                  help_text='El VMID en Proxmox VE; el UUID de instancia en vCenter.')
+    nombre = models.CharField('nombre en la API', max_length=200, blank=True)
+    host = models.CharField('host en la API', max_length=253, blank=True)
+    estado_api = models.CharField('estado en la API', max_length=30, blank=True)
+    vista = models.DateTimeField('vista', help_text='La última lectura en la que estaba.')
+    encendida_vista = models.DateTimeField('vista encendida', null=True, blank=True,
+                                           help_text='La última lectura en la que estaba encendida.')
+    # con db_default, como puertas_sin_cambiar: el código de antes puede seguir guardando enlaces con la base de después
+    macs = models.JSONField('MACs en la API', default=list, db_default=[], blank=True,
+                            help_text='Las de la última lectura que la leyó entera: con ellas se sabe si es la misma '
+                                      'virtual aunque cambie de nombre (Proxmox VE vuelve a usar el VMID de una '
+                                      'borrada).')
+
+    NO_SE_IMPORTA = True
+
+    class Meta:
+        ordering = ('cluster__nombre', 'nombre')
+        verbose_name = 'virtual leída'
+        verbose_name_plural = 'virtuales leídas'
+        constraints = [models.UniqueConstraint(fields=['cluster', 'id_externo'], name='virtualleida_id_unico')]
+
+    def __str__(self):
+        return f'{self.nombre or self.id_externo} ({self.cluster})'

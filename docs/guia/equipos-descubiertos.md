@@ -32,6 +32,11 @@ allí se dan de alta como aplicaciones.
   [SNMP](snmp.md#lo-que-guarda-de-cada-equipo-de-red).
 - **La tabla ARP de los cortafuegos** que se leen por su API (fuente «API: tabla ARP», «Visto por» el cortafuegos):
   igual que la de un router. Ver [La API de los cortafuegos](cortafuegos.md).
+- **Las máquinas virtuales de Proxmox VE y vCenter** que no están en el inventario (fuente «API de un hipervisor»,
+  «Visto por» su host): con la MAC de su primera tarjeta (también una administrada localmente: sale de su
+  configuración, no se la inventa), la IP que da su agente de dentro (si la da: una IP que no estaba registrada se da
+  de alta en Revisar, sin «Última respuesta», porque no ha respondido a nadie), su nombre y su sistema. Al darla de
+  alta, el formulario sale como máquina virtual alojada en ese host. Ver [Proxmox VE y vCenter](hipervisores.md).
 - **Un resultado de escaneo** que se importa (abajo).
 
 ## Cómo se apunta cada equipo
