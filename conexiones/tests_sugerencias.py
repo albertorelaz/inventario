@@ -271,9 +271,10 @@ class Pagina(Base):
         self.assertFalse(Enlace.objects.filter(equipo_a=pc3).exists())
 
     def test_dos_clics_a_la_vez(self):
-        """Las dos peticiones de un doble clic: cada enlace se comprueba y se guarda con sus dos máquinas bloqueadas,
+        """Las dos peticiones de un doble clic: cada enlace se comprueba y se guarda con el candado de sus dos máquinas,
         así la segunda espera a la primera y ve su enlace (aquí, ya creado después de calcular las sugerencias); si aun
-        así choca con la base, dice que ya está, sin un error de la aplicación."""
+        así choca con la base, dice que ya está, sin un error de la aplicación. Un candado propio, no las filas de las
+        máquinas (esperaría a quien las cambia, como una importación larga, o chocaría con él)."""
         from unittest import mock
 
         from . import vistas
@@ -289,8 +290,11 @@ class Pagina(Base):
         with mock.patch.object(vistas, '_las_que_siguen', return_value=([sin_puerto], 0)), \
                 CaptureQueriesContext(connection) as consultas:
             r = self.client.post(url, {'una': claves[0]}, follow=True)
-        self.assertTrue(any('FOR UPDATE' in c['sql'] and '"maquinas_maquina"' in c['sql']
-                            for c in consultas.captured_queries))
+        a, b = sorted((self.pc.pk, self.sin_gestion.pk))
+        self.assertIn(f"SELECT pg_advisory_xact_lock({vistas.CANDADO_ENLACE}::integer, hashtext('{a}-{b}'))",
+                      [c['sql'] for c in consultas.captured_queries])
+        self.assertFalse([c['sql'] for c in consultas.captured_queries
+                          if ' FOR ' in c['sql'] and '"maquinas_maquina"' in c['sql']])
         self.assertContains(r, 'No se ha creado')
         self.assertEqual(Enlace.objects.filter(equipo_a=self.pc).count(), 1)
         # el del puerto, aunque la comprobación no lo viera: la restricción de la base lo para

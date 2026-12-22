@@ -18,8 +18,9 @@ from nucleo.registros import limpia
 
 # Los candados de la base (pg_advisory_lock), uno por número: BLOQUEO = 7203101 (importacion/proceso.py, una
 # importación cada vez), TRABAJADOR = 7203102 (importacion/segundo_plano.py, un solo trabajador de las importaciones
-# en segundo plano), este, CANDADO = 7203104 (escaner/snmp/ronda.py, una lectura SNMP que guarda cada vez) y
-# CANDADO_MACRO_NAGIOS = 7203105 (descubrimiento/models.py, un perfil SNMP recibe su macro de Nagios cada vez).
+# en segundo plano), este, CANDADO = 7203104 (escaner/snmp/ronda.py, una lectura SNMP que guarda cada vez),
+# CANDADO_MACRO_NAGIOS = 7203105 (descubrimiento/models.py, un perfil SNMP recibe su macro de Nagios cada vez) y
+# CANDADO_ENLACE = 7203106 (conexiones/vistas.py, un enlace sugerido entre las mismas dos máquinas cada vez).
 LIMPIEZA = 7203103
 YA_EN_MARCHA = 'La limpieza diaria ya está en marcha en otro proceso: no se lanza otra.'
 
