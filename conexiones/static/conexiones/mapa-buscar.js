@@ -177,8 +177,8 @@
       {selector: 'node.sacada', style: {
         shape: 'round-rectangle', width: 'data(lado)', height: 'data(lado)', 'background-color': c.fondo,
         'border-width': 'data(borde)', 'border-color': 'data(colorBorde)', 'background-image': 'data(img)',
-        'background-fit': 'none',
-        'background-width': '70%', 'background-height': '70%', 'background-clip': 'none', label: 'data(etiqueta)',
+        'background-fit': 'none', 'background-image-containment': 'over', 'bounds-expansion': 'data(aire)',
+        'background-width': '144%', 'background-height': '144%', 'background-clip': 'none', label: 'data(etiqueta)',
         'text-wrap': 'wrap', 'text-max-width': MAXIMO, 'text-halign': 'right', 'text-valign': 'center',
         'text-margin-x': 'data(margen)', 'font-size': 'data(letra)', 'font-weight': 600, 'line-height': 1.2,
         color: c.texto, 'min-zoomed-font-size': 0, 'text-background-color': c.fondo, 'text-background-opacity': 0.92,
@@ -690,8 +690,8 @@
     // cada una encima de las de antes (data.capa)
     var enMapa = function (x, y) { return {x: (x - pan.x) / z, y: (y - pan.y) / z}; };
     var tamanos = [LADO, LADO, LADO_ICONO, LADO_PUNTO].map(function (lado, forma) {
-      var t = {lado: lado / z, letra: LETRA / z, borde: BORDE / z, margen: MARGEN / z, relleno: RELLENO / z,
-               halo: [HALO, HALO, HALO_ICONO, HALO_PUNTO][forma] / z};
+      var t = {lado: lado / z, aire: lado * 0.22 / z, letra: LETRA / z, borde: BORDE / z, margen: MARGEN / z,
+               relleno: RELLENO / z, halo: [HALO, HALO, HALO_ICONO, HALO_PUNTO][forma] / z};
       return {datos: t, firma: JSON.stringify(t)};
     });
     var capaFondo = 0, capaSacada = CAPA_SACADAS;
@@ -713,6 +713,7 @@
           var d = t.nodo.data();
           var datos = mapa.pinta({id: 'q' + t.h.pk, tipo: 'sacada', de: d.id, nombre: d.nombre,
                                   etiqueta: icono ? '' : t.etiquetas[b.forma], icono: d.icono, color: d.color,
+                                  figura: d.figura,
                                   capa: capaSacada++}, c);
           var clases = ['sacada'].concat(['mv', 'de-red', 'apagada', 'averiada'].filter(function (x) {
             return t.nodo.hasClass(x);

@@ -1,0 +1,20 @@
+{# la leyenda de los símbolos de las máquinas (conexiones/simbolos.py): un ejemplo con sus tres partes (m: simbolos.muestra; sus dibujos, en el sprite de la página) #}
+<div class="inv-sm">
+  <figure class="inv-sm-figura mb-0">
+    <svg class="inv-sm-dibujo inv-t-usuario" viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">
+      <rect x="10" y="12" width="44" height="44" rx="9" class="inv-sm-caja"/>
+      <use href="#inv-d-{{ m.g }}" x="20" y="22" width="24" height="24" class="inv-logo" style="{{ m.eg }}"/>
+      <circle cx="13" cy="15" r="9.5" class="inv-sm-insignia"/>
+      <use href="#inv-d-{{ m.i }}" x="6" y="8" width="14" height="14"/>
+      <circle cx="51" cy="15" r="9.5" class="inv-sm-insignia"/>
+      <use href="#inv-d-{{ m.d }}" x="45" y="9" width="12" height="12" class="inv-logo" style="{{ m.ed }}"/>
+    </svg>
+    <figcaption class="text-secondary small">{{ m.texto }}</figcaption>
+  </figure>
+  <ul class="list-unstyled mb-0 inv-sm-partes">
+    <li><b>En medio</b>, lo que es: el icono de su categoría, el mismo que en el menú. Si se sabe en qué <b>plataforma</b> funciona (Proxmox VE, VMware ESXi, Hyper-V, TrueNAS, pfSense, OPNsense, Synology DSM...), su logo.</li>
+    <li><b>Arriba a la izquierda</b>: lo que es, si en medio va su plataforma; si no, el logo de su <b>sistema operativo</b> (Windows, Debian, Ubuntu, Red Hat...).</li>
+    <li><b>Arriba a la derecha</b>: quién la <b>fabrica</b>, con su logo o, si no hay logo, con sus iniciales.</li>
+    <li class="text-secondary">Cómo se sabe la plataforma, por orden: su clúster, su sistema operativo, una aplicación desplegada en ella, su software instalado, un puerto abierto que el escáner reconoce (el 8006 de Proxmox) o el título de una web suya. {{ donde_motivo }}</li>
+  </ul>
+</div>

@@ -7,6 +7,7 @@
 
 {% block contenido %}
 <link rel="stylesheet" href="{% static 'conexiones/diagrama.css' %}">
+<link rel="stylesheet" href="{% static 'conexiones/simbolos.css' %}">
 {# los filtros: al cambiar uno, htmx pide la página y cambia solo el diagrama (y la dirección, para volver a ella) #}
 {# y, fuera de banda, el «Quitar filtros» (sin campos: no se pierde el foco del desplegable que se ha cambiado) #}
 <div class="card mb-3">
@@ -44,6 +45,8 @@
 </div>
 {# se vuelve a pedir sola cada pocos minutos (htmx): enseña lo último que ha dejado el SNMP #}
 <div id="diagrama-vivo" hx-get="{{ request.get_full_path }}" hx-trigger="every {{ refresco }}s" hx-select="#diagrama-vivo" hx-swap="outerHTML">
+  {# los dibujos de los símbolos de las máquinas, una vez (cada caja los usa con <use>): dentro de lo que cambia htmx #}
+  <svg class="inv-sprite" aria-hidden="true" focusable="false"><defs>{{ sprite }}</defs></svg>
   {% if errores_filtro %}
   <div class="alert alert-warning" role="alert" id="errores-filtro">
     <h4 class="alert-title">{% if errores_filtro|length == 1 %}Un filtro no vale{% else %}{{ errores_filtro|length }} filtros no valen{% endif %}</h4>
@@ -136,6 +139,16 @@
     {% endif %}
   </div></div>
   {% endfor %}
+
+  {% if diagramas %}
+  <section class="card mb-3" id="leyenda-simbolos" aria-labelledby="titulo-leyenda-simbolos">
+    <div class="card-header"><h3 class="card-title" id="titulo-leyenda-simbolos">Los iconos</h3></div>
+    <div class="card-body">
+      {% include 'conexiones/inc/simbolos_muestra.html' with m=muestra donde_motivo='En cada caja, al pasar el ratón: «Plataforma: Proxmox VE (puerto 8006 abierto)».' %}
+      <div class="inv-sl-grupos mt-3">{% include 'conexiones/inc/simbolos_lista.html' with grupos=leyenda_simbolos %}</div>
+    </div>
+  </section>
+  {% endif %}
 
   {% if sin_enlaces %}
   <section class="card mb-3" id="sin-enlaces" aria-labelledby="titulo-sin-enlaces">

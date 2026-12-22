@@ -8,12 +8,14 @@ inventado: nombres, fabricantes sin logo y redes de documentación (192.0.2.0/24
 solo están para ver que se reconocen.
 """
 import hashlib
+import json
 import re
 from pathlib import Path
 
 from django.conf import settings
 from django.contrib.staticfiles import finders
 from django.test import SimpleTestCase
+from django.urls import reverse
 
 from aplicaciones.models import Aplicacion, Despliegue, Software, SoftwareInstalado
 from descubrimiento.models import WebEncontrada
@@ -21,11 +23,12 @@ from escaner.puertos import SERVICIOS
 from maquinas.models import (CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo, Plataforma,
                              SistemaOperativo)
 from nucleo import iconos
-from nucleo.pruebas import PruebaWeb, inet
+from nucleo.pruebas import ConsultasFijas, PruebaWeb, inet
 from red.models import DireccionIP, EstadoPuerto, PuertoAbierto
 from ubicaciones.models import Sede, Ubicacion
 
 from . import simbolos
+from .models import Enlace, PuertoRed
 
 RAIZ = Path(settings.BASE_DIR)
 
@@ -311,4 +314,94 @@ class Eleccion(PruebaWeb):
         self.assertEqual(marcas['Dell']['n'], 3)
         self.assertEqual((marcas['Globex']['dibujo'], marcas['Globex']['letras']), ('', 'G'))
         self.assertTrue(marcas['Dell']['estilo'].startswith('--m:#'))
+
+
+class LasPaginas(PruebaWeb):
+    """Los dos mapas con sus símbolos: el de un PC con Proxmox (y por qué), los dibujos una vez, la leyenda y lo que
+    viene de los datos, escapado."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cat = {c.nombre: c for c in CategoriaMaquina.objects.all()}
+        sede = Sede.objects.create(nombre='Sede de las páginas')
+        sala = Ubicacion.objects.create(sede=sede, nombre='Sala de las páginas')
+        dell = Fabricante.objects.create(nombre='Dell Inc.')
+        raro = Fabricante.objects.create(nombre='<i>Globex</i> & Co')
+        cls.sw = Maquina.objects.create(nombre='sw-paginas', categoria=cat['Switch'], sede=sede, ubicacion=sala,
+                                        modelo=Modelo.objects.create(fabricante=raro, nombre='GX-1'))
+        cls.pc = Maquina.objects.create(nombre='pc-paginas', categoria=cat['Sobremesa'], sede=sede, ubicacion=sala,
+                                        modelo=Modelo.objects.create(fabricante=dell, nombre='OptiPlex de prueba'))
+        cls.pc.ip_principal = DireccionIP.objects.create(direccion=inet('192.0.2.80/24'), maquina=cls.pc)
+        cls.pc.save()
+        PuertoAbierto.objects.create(ip=cls.pc.ip_principal, puerto=8006, servicio='proxmox')
+        a = PuertoRed.objects.create(maquina=cls.sw, puerto='1', velocidad=1000)
+        b = PuertoRed.objects.create(maquina=cls.pc, puerto='eth0', velocidad=1000)
+        Enlace.objects.create(equipo_a=cls.sw, puerto_a=a, equipo_b=cls.pc, puerto_b=b)
+
+    def test_el_mapa(self):
+        html = self.abre(reverse('conexiones:mapa')).content.decode()
+        self.assertIn("conexiones/simbolos.css", html)
+        self.assertIn('<symbol id="inv-d-si-proxmox"', html)               # el ejemplo de la leyenda
+        self.assertIn('id="mapa-leyenda-simbolos"', html)
+        self.assertIn('Un PC de sobremesa con Proxmox VE, de Dell', html)
+        datos = json.loads(self.abre(reverse('conexiones:mapa_datos')).content)
+        nodos = {e['data'].get('nombre') or e['data'].get('label'): e['data'] for e in datos['elementos']
+                 if e['data'].get('tipo') == 'maquina'}
+        pc = next(d for n, d in nodos.items() if n and 'pc-paginas' in n)
+        self.assertEqual(pc['figura'], 'si-proxmox|ti-devices-pc|si-dell|')
+        self.assertIn('Proxmox VE (puerto 8006 abierto)', json.dumps(pc, ensure_ascii=False))
+        sw = next(d for n, d in nodos.items() if n and 'sw-paginas' in n)
+        self.assertEqual(sw['figura'], 'ti-topology-star-3|||IGI')      # solo letras: «i», «Globex», «i»
+        self.assertLessEqual({'si-proxmox', 'ti-devices-pc', 'si-dell', 'ti-topology-star-3'}, set(datos['dibujos']))
+        self.assertEqual(datos['dibujos']['si-dell']['r'], 1)
+        self.assertEqual(datos['dibujos']['ti-devices-pc']['r'], 0)
+        marcas = next(g for g in datos['leyenda'] if g['clave'] == 'marcas')['filas']
+        self.assertIn('<i>Globex</i> & Co', [f['nombre'] for f in marcas])      # tal cual: el script usa textContent
+        js = (RAIZ / 'conexiones' / 'static' / 'conexiones' / 'mapa.js').read_text(encoding='utf-8')
+        cuerpo = js[js.index('function leyenda(grupos)'):js.index('function pon(datos')]
+        self.assertNotIn('innerHTML', cuerpo)
+        self.assertIn('textContent', cuerpo)
+
+    def test_la_vista_de_cables(self):
+        html = self.abre(reverse('conexiones:diagrama')).content.decode()
+        self.assertIn("conexiones/simbolos.css", html)
+        self.assertEqual(html.count('<symbol id="inv-d-si-proxmox"'), 1)
+        self.assertRegex(html, r'<use href="#inv-f\d+" x="[\d.]+" y="[\d.]+"/>')
+        self.assertIn('Plataforma: Proxmox VE (puerto 8006 abierto)', html)
+        self.assertIn('id="leyenda-simbolos"', html)
+        self.assertNotIn('<i>Globex', html)
+        self.assertIn('&lt;i&gt;Globex&lt;/i&gt; &amp; Co', html)
+        self.assertIn('class="inv-sim-letras">IGI</text>', html)
+        self.assertNotIn('Fabricante: ', html)          # ya va en su modelo
+        # los números de los dibujos, con punto (la plantilla pondría coma decimal)
+        self.assertNotRegex(html, r'(?:width|height|x|y|viewBox)="[-\d. ]*,')
+        self.assertEqual(simbolos._en_leyenda('si-vmware')['alto'], '10.99')
+
+
+class NoCrecen(ConsultasFijas):
+    """Las consultas de los dos mapas no crecen con las máquinas con señales de plataforma."""
+
+    def test_los_dos_mapas(self):
+        cat = CategoriaMaquina.objects.get(nombre='Sobremesa')
+        sede = Sede.objects.create(nombre='Sede de las consultas')
+        sala = Ubicacion.objects.create(sede=sede, nombre='Sala de las consultas')
+        sw = Maquina.objects.create(nombre='sw-consultas', categoria=CategoriaMaquina.objects.get(nombre='Switch'),
+                                    sede=sede, ubicacion=sala)
+
+        def crea(desde, hasta):
+            for i in range(desde, hasta):
+                f = Fabricante.objects.create(nombre=f'Fabricante {i}')
+                m = Maquina.objects.create(nombre=f'pc-consultas-{i}', categoria=cat, sede=sede, ubicacion=sala,
+                                           modelo=Modelo.objects.create(fabricante=f, nombre=f'M{i}'),
+                                           sistema_operativo=SistemaOperativo.objects.create(
+                                               nombre=f'Ubuntu {i}', familia='linux'))
+                ip = DireccionIP.objects.create(direccion=inet(f'192.0.2.{100 + i}/24'), maquina=m)
+                p = PuertoAbierto.objects.create(ip=ip, puerto=8006, servicio='proxmox')
+                WebEncontrada.objects.create(puerto=p, titulo=f'Proxmox VE {i}')
+                SoftwareInstalado.objects.create(maquina=m, software=Software.objects.create(nombre=f'pfSense {i}'))
+                a = PuertoRed.objects.create(maquina=sw, puerto=str(i))
+                b = PuertoRed.objects.create(maquina=m, puerto='eth0')
+                Enlace.objects.create(equipo_a=sw, puerto_a=a, equipo_b=m, puerto_b=b)
+        self.no_crecen([reverse('conexiones:mapa_datos'), reverse('conexiones:diagrama')], crea)
 
