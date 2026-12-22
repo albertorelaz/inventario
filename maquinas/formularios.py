@@ -91,6 +91,11 @@ class MaquinaFormulario(FormularioBase):
                                          f'hipervisor). {self.fields["host"].help_text}').strip()
         self._cluster_del_anfitrion()
         self._categorias_de_su_tipo(seccion, url_todas)
+        # los perfiles de la API de un hipervisor van en el clúster, no en la máquina (Maquina.clean)
+        from descubrimiento.models import DE_HIPERVISOR
+        perfil = self.fields['perfil_de_acceso']
+        perfil.queryset = perfil.queryset.exclude(Q(tipo__in=DE_HIPERVISOR)
+                                                  & ~Q(pk=self.instance.perfil_de_acceso_id or 0))
         self.fields['modelo'].queryset = Modelo.objects.select_related('fabricante')
         self._software_a_mano()
         for gb, mb in self.EN_MB.items():
@@ -238,6 +243,14 @@ class ClusterFormulario(FormularioBase):
     class Meta:
         model = Cluster
         fields = ['nombre', 'plataforma', 'estado', 'sede', 'perfil_de_acceso', 'etiquetas', 'comentarios']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # solo los de la API de un hipervisor (y el que ya tiene, aunque no lo sea: se puede seguir editando y
+        # Cluster.clean dice por qué no vale)
+        from descubrimiento.models import DE_HIPERVISOR
+        campo = self.fields['perfil_de_acceso']
+        campo.queryset = campo.queryset.filter(Q(tipo__in=DE_HIPERVISOR) | Q(pk=self.instance.perfil_de_acceso_id or 0))
 
 
 class CategoriaMaquinaFormulario(FormularioBase):

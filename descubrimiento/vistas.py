@@ -23,14 +23,14 @@ from nucleo.ficha import url_de
 from nucleo.htmx import PREFIJO_VENTANA
 
 from . import cifrado, encontradas, probar, revision
-from .formularios import (CAMPO_SECRETO, AltaWebFormulario, AsociarFormulario, ClaveAPIFormulario,
+from .formularios import (CAMPOS_SECRETOS, AltaWebFormulario, AsociarFormulario, ClaveAPIFormulario,
                           DarDeAltaFormulario, IgnorarFormulario, ProbarFormulario)
 from .models import SE_LEEN, EquipoDescubierto, EstadoDescubierto, PerfilAcceso, WebEncontrada
 
 # si algo fallara al guardar, el informe del error no lleva lo escrito en la comunidad ni en las claves (tampoco en la
 # ventana de crear al vuelo, con los campos con el prefijo «ventana-»)
 SIN_SECRETOS = method_decorator(sensitive_post_parameters(
-    *CAMPO_SECRETO.values(), *(f'{PREFIJO_VENTANA}-{c}' for c in CAMPO_SECRETO.values())), name='dispatch')
+    *CAMPOS_SECRETOS, *(f'{PREFIJO_VENTANA}-{c}' for c in CAMPOS_SECRETOS)), name='dispatch')
 # la contraseña de la cuenta del cortafuegos, al obtener la clave de API: tampoco en el informe de un error
 SIN_CONTRASENA = method_decorator(sensitive_post_parameters('contrasena'), name='dispatch')
 registro = logging.getLogger('nucleo.auditoria')

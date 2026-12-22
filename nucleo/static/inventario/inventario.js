@@ -223,13 +223,16 @@
 
   // Los bloques que dependen del tipo elegido (data-inv-tipo: "Equipo físico" / "Máquina virtual" de una máquina, los de
   // SNMP o la API de un perfil de acceso), en cada formulario: el de la página y el de la ventana de crear al vuelo,
-  // cuyos campos llevan delante «ventana-» (data-inv-prefijo)
+  // cuyos campos llevan delante «ventana-» (data-inv-prefijo). Un bloque de varios tipos los lleva separados por
+  // espacios (el certificado HTTPS, en todos los perfiles de una API)
   function bloquesPorTipo(formulario) {
     var bloques = formulario.querySelectorAll('[data-inv-tipo]');
     var tipo = formulario.elements.namedItem((formulario.getAttribute('data-inv-prefijo') || '') + 'tipo');
     if (!bloques.length || !tipo || !tipo.addEventListener) { return; }
     var aplica = function () {
-      bloques.forEach(function (b) { b.hidden = b.getAttribute('data-inv-tipo') !== tipo.value; });
+      bloques.forEach(function (b) {
+        b.hidden = b.getAttribute('data-inv-tipo').split(' ').indexOf(tipo.value) === -1;
+      });
     };
     tipo.addEventListener('change', aplica);
     aplica();
