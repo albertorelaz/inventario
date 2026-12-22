@@ -22,12 +22,21 @@ vCenter: hipervisores/), con su certificado comprobado siempre antes de mandarle
 - Una Sesion manda varias peticiones al mismo equipo por la misma conexión (la de un hipervisor hace decenas en cada
   lectura): si el equipo la ha cerrado mientras tanto, se abre otra una vez, comprobando otra vez el certificado. Con
   otro plazo (Sesion.con_plazo), también la conexión que ya está abierta espera con el nuevo.
+- La IP a la que se conecta (Destino.comprueba_ip: la del servidor de un hipervisor, que puede ser un nombre y lo
+  resuelve el DNS) se mira nada más abrir la conexión, antes del saludo TLS y de mandar nada: nunca una del propio
+  servidor (bucle local), sin especificar, de enlace local, de multidifusión ni reservada (NO_SON_EQUIPOS), y una
+  pública solo con la huella del certificado en el perfil (como la API de un cortafuegos: probar.donde_api). Si no,
+  DestinoNoPermitido (o, la pública sin huella, CertificadoNoValido con la huella que presenta), y no se manda nada.
+  Las pruebas, con sus servidores de mentira en 127.0.0.1, la dejan pasar con bucle_local_en_pruebas(); nada de la
+  aplicación lo usa.
 
 Los errores (ErrorHTTPS) están en castellano y nunca llevan lo que se manda (las cabeceras ni el cuerpo).
 """
+import contextlib
 import hashlib
 import hmac
 import http.client
+import ipaddress
 import re
 import socket
 import ssl
@@ -46,10 +55,22 @@ LARGO_HUELLA = 32               # bytes de SHA-256
 NO_ES_HEX = re.compile(r'[^0-9a-f]')
 MAS_HUELLAS = 20                # las huellas de un perfil, como mucho (una por cortafuegos)
 SEPARA_HUELLAS = re.compile(r'[\r\n,;]+')
+# las IPs que no son de ningún equipo de la red (como descubrimiento/probar.PROHIBIDAS): (atributo de ipaddress, qué
+# es). Un destino que comprueba su IP (Destino.comprueba_ip) no se conecta a ellas
+NO_SON_EQUIPOS = (('is_loopback', 'de bucle local (el propio servidor)'), ('is_unspecified', 'sin especificar'),
+                  ('is_link_local', 'de enlace local'), ('is_multicast', 'de multidifusión'),
+                  ('is_reserved', 'reservada'))
+# solo las pruebas (bucle_local_en_pruebas): sus servidores de mentira escuchan en 127.0.0.1
+_bucle_local_en_pruebas = False
 
 
 class ErrorHTTPS(Exception):
     """El equipo no responde, no deja conectar o su certificado no vale (el texto dice por qué)."""
+
+
+class DestinoNoPermitido(ErrorHTTPS):
+    """La IP a la que se ha conectado no es la de un equipo de la red (Destino.comprueba_ip): no se le ha mandado
+    nada (ni el saludo TLS)."""
 
 
 class CertificadoNoValido(ErrorHTTPS):
@@ -149,6 +170,10 @@ class Destino:
     # qué hacer si el certificado es de otro equipo que también lee el perfil (en el error de la huella)
     otro_del_perfil: str = ('si es otro cortafuegos del perfil, añade la suya (una por línea) o dale su propio '
                             'perfil')
+    # la IP a la que se conecta se mira antes de mandar nada (_abre y _Conexion._conecta): la de un equipo de la red y,
+    # si es pública, solo con huella. La del servidor de un hipervisor (hipervisores/acceso.Acceso.destino), que puede
+    # ser un nombre: el DNS decide a qué IP va. La de un cortafuegos ya se elige antes (probar.donde_api)
+    comprueba_ip: bool = False
 
     def con_plazo(self, segundos):
         """El mismo destino con plazo: de aquí a esos segundos (None o 0: sin plazo)."""
@@ -219,10 +244,74 @@ def es_una_de(vista, huellas):
     return any([hmac.compare_digest(vista, h) for h in huellas])
 
 
+@contextlib.contextmanager
+def bucle_local_en_pruebas():
+    """Solo para las pruebas: mientras dura, un destino que comprueba su IP (Destino.comprueba_ip) puede estar en una
+    de bucle local, la de sus servidores de mentira (127.0.0.1). Las demás que no son de un equipo, igual que siempre.
+    Nada de la aplicación lo usa (escaner/tests_hipervisores.py lo comprueba)."""
+    global _bucle_local_en_pruebas
+    antes, _bucle_local_en_pruebas = _bucle_local_en_pruebas, True
+    try:
+        yield
+    finally:
+        _bucle_local_en_pruebas = antes
+
+
+def _ip_del_par(tcp):
+    """La IP del otro lado de una conexión (la IPv4 de una IPv6 de las que la llevan dentro, «::ffff:…»)."""
+    ip = ipaddress.ip_address(str(tcp.getpeername()[0]).split('%', 1)[0])
+    return ip.ipv4_mapped if getattr(ip, 'ipv4_mapped', None) else ip
+
+
+def no_es_de_un_equipo(ip):
+    """Qué es una IP que no es la de ningún equipo de la red (NO_SON_EQUIPOS: «de bucle local (el propio servidor)»,
+    «de enlace local»...); '' si lo es."""
+    for atributo, que in NO_SON_EQUIPOS:
+        if getattr(ip, atributo) and not (atributo == 'is_loopback' and _bucle_local_en_pruebas):
+            return que
+    return ''
+
+
+def _quien(destino, ip):
+    """«192.0.2.21» o «vcenter.example.org (en 192.0.2.21)»: el equipo del destino y la IP a la que se ha conectado."""
+    return str(ip) if destino.host == str(ip) else f'{destino.host} (en {ip})'
+
+
+def _abre(destino, espera):
+    """La conexión TCP con el equipo del destino (el saludo TLS va después). Con Destino.comprueba_ip, su IP se mira
+    nada más abrirla, antes del saludo y de mandar nada: si no es la de un equipo de la red, se cierra y
+    DestinoNoPermitido."""
+    tcp = socket.create_connection((destino.host, destino.puerto), timeout=espera)
+    if destino.comprueba_ip:
+        try:
+            ip = _ip_del_par(tcp)
+            que = no_es_de_un_equipo(ip)
+        except (OSError, ValueError):
+            tcp.close()
+            raise DestinoNoPermitido('no se sabe a qué IP se ha conectado: no se le ha mandado nada') from None
+        if que:
+            tcp.close()
+            raise DestinoNoPermitido(f'{_quien(destino, ip)} es una dirección {que}: ahí no se mandan las credenciales '
+                                     'del perfil. No se le ha mandado nada')
+    return tcp
+
+
+def _huella_en(tcp, host):
+    """La huella del certificado que presenta el equipo de una conexión TCP ya abierta ('' si no se puede leer): solo
+    el saludo TLS, sin mandar nada y sin fiarse de él; la conexión se cierra."""
+    try:
+        with contexto_para_la_huella().wrap_socket(tcp, server_hostname=host) as tls:
+            return huella_de(tls.getpeercert(binary_form=True) or b'')
+    except (OSError, ValueError):
+        return ''
+    finally:
+        tcp.close()
+
+
 class _Conexion(http.client.HTTPSConnection):
     """Una conexión HTTPS que, con huella, la compara nada más acabar el saludo TLS: si no es esa (ni ninguna de las del
     perfil, si son varias), se cierra sin haber mandado nada (http.client conecta al mandar la petición, y si connect()
-    falla no sale nada)."""
+    falla no sale nada). Con Destino.comprueba_ip, antes del saludo mira la IP a la que se ha conectado (_conecta)."""
 
     def __init__(self, destino):
         # el contexto, por las huellas que se van a comparar: una huella que solo son espacios o saltos de línea no es
@@ -232,6 +321,31 @@ class _Conexion(http.client.HTTPSConnection):
         super().__init__(destino.host, destino.puerto, timeout=destino.espera_ahora(), context=contexto)
         self._destino = destino
         self._huellas = huellas
+        # la conexión TCP de http.client (HTTPConnection.connect), con su IP comprobada antes del saludo TLS
+        self._create_connection = self._conecta
+
+    def _conecta(self, _direccion, espera, _origen=None):
+        """La conexión TCP (_abre). Con Destino.comprueba_ip y sin huella en el perfil, una IP pública no vale: para
+        ella, cualquiera puede tener un certificado de una autoridad de confianza. Se cierra sin mandar nada (solo el
+        saludo TLS para leer su huella) y CertificadoNoValido con la huella que presenta."""
+        tcp = _abre(self._destino, espera)
+        if not self._destino.comprueba_ip or self._huellas:
+            return tcp
+        try:
+            ip = _ip_del_par(tcp)
+        except (OSError, ValueError):
+            tcp.close()
+            raise DestinoNoPermitido('no se sabe a qué IP se ha conectado: no se le ha mandado nada') from None
+        if not ip.is_global:
+            return tcp
+        huella = _huella_en(tcp, self.host)
+        texto = (f'{_quien(self._destino, ip)} es una IP pública y el perfil no tiene la huella de su certificado: sin '
+                 'huella, solo se lee en una IP de la red de dentro (para una pública, cualquiera puede tener un '
+                 'certificado de una autoridad de confianza). No se le ha mandado nada')
+        if huella:
+            texto += (f'. La huella SHA-256 del certificado que presenta es {huella}: si es la suya (compárala con la '
+                      'de su consola), cópiala en «Huella SHA-256 del certificado» del perfil (Editar)')
+        raise CertificadoNoValido(texto, huella)
 
     def pon_destino(self, destino):
         """El mismo equipo con otro plazo (Sesion.con_plazo): también para el socket ya abierto, que esperaba con el de
@@ -263,13 +377,12 @@ class _Conexion(http.client.HTTPSConnection):
 
 def huella_presentada(destino):
     """La huella del certificado que presenta el equipo ('' si no se puede leer): solo el saludo TLS, sin mandar nada
-    y sin fiarse de él para nada más que para decirla."""
+    y sin fiarse de él para nada más que para decirla. Con Destino.comprueba_ip, solo de la IP de un equipo (_abre)."""
     try:
-        with socket.create_connection((destino.host, destino.puerto), timeout=destino.espera) as tcp:
-            with contexto_para_la_huella().wrap_socket(tcp, server_hostname=destino.host) as tls:
-                return huella_de(tls.getpeercert(binary_form=True) or b'')
-    except (OSError, ValueError):
+        tcp = _abre(destino, destino.espera)
+    except (OSError, ValueError, ErrorHTTPS):
         return ''
+    return _huella_en(tcp, destino.host)
 
 
 def _no_comprobado(destino, error):

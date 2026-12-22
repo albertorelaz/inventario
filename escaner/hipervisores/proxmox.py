@@ -120,7 +120,8 @@ class Cliente:
                                     'versión, el clúster, los nodos y las virtuales con su configuración)')
         try:
             estado, datos = self.transporte.pide('GET', ruta, None, self._cabeceras)
-        except api_https.CertificadoNoValido as e:
+        except (api_https.CertificadoNoValido, api_https.DestinoNoPermitido) as e:
+            # el certificado, o la IP a la que lleva el servidor: nunca es de una sola virtual, se para la lectura
             raise A.de_https(e, (self.acceso.secreto,)) from None
         except api_https.ErrorHTTPS as e:
             if opcional:

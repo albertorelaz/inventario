@@ -659,6 +659,8 @@ class PorLaRed(SimpleTestCase):
         _, _, cls.cert, cls.clave, der = _certificado('pve1.example.org', ip='127.0.0.1')
         cls.huella = api_https.huella_de(der)
         cls.huella_otra = api_https.huella_de(_certificado('otro.example.org')[4])
+        # el servidor de mentira está en 127.0.0.1, que en la aplicación no vale (IPDelServidor)
+        cls.enterClassContext(api_https.bucle_local_en_pruebas())
 
     def acceso(self, puerto, **datos):
         return acceso_pve(servidor='127.0.0.1', puerto=puerto, **datos)
@@ -717,6 +719,85 @@ class PorLaRed(SimpleTestCase):
         with api_https.Sesion(api_https.Destino('127.0.0.1', 1, '', 1.0, 0)) as s:
             with self.assertRaisesRegex(api_https.ErrorHTTPS, 'el método PUT no está entre los que la aplicación'):
                 s.pide('PUT', '/api2/json/nodes')
+
+
+class IPDelServidor(SimpleTestCase):
+    """La IP a la que lleva el servidor de un hipervisor (que puede ser un nombre: lo resuelve el DNS) se mira al abrir
+    la conexión, antes del saludo TLS y de mandar nada: ni del propio servidor, ni de enlace local, de multidifusión o
+    sin especificar; y una pública, solo con la huella del certificado en el perfil."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        _, _, cls.cert, cls.clave, der = _certificado('pve1.example.org', ip='127.0.0.1')
+        cls.huella = api_https.huella_de(der)
+
+    def test_un_nombre_que_lleva_al_propio_servidor_no_vale(self):
+        # pve1.example.org, en el DNS, apunta a 127.0.0.1 (el servidor del inventario): no se le manda nada, ni con la
+        # huella de su certificado
+        with proxmox_de_mentira(self.cert, self.clave) as (servidor, puerto):
+            bucle = [(2, 1, 6, '', ('127.0.0.1', puerto))]
+            for huella in ('', self.huella):
+                with self.subTest(huella=huella), mock.patch('socket.getaddrinfo', return_value=bucle):
+                    with self.assertRaises(A.ErrorHipervisor) as e:
+                        proxmox.lee(acceso_pve(puerto=puerto, huella=huella))
+                    self.assertIn('pve1.example.org (en 127.0.0.1) es una dirección de bucle local (el propio '
+                                  'servidor): ahí no se mandan las credenciales del perfil. No se le ha mandado nada',
+                                  str(e.exception))
+                    self.assertEqual((e.exception.corregir, e.exception.certificado), (A.PERFIL, ''))
+                    self.assertNotIn(SECRETO, str(e.exception))
+            # la de vCenter, igual (y su sesión ni se abre)
+            with mock.patch('socket.getaddrinfo', return_value=bucle):
+                with self.assertRaisesRegex(A.ErrorHipervisor, r'vcenter.example.org \(en 127.0.0.1\) es una '
+                                                               'dirección de bucle local'):
+                    vcenter.lee(acceso_vc(puerto=puerto), 'CPD Principal')
+        self.assertEqual(servidor.peticiones, [])
+
+    def test_las_que_no_son_de_un_equipo(self):
+        import ipaddress
+        for ip in ('127.0.0.1', '127.0.1.1', '::1', '0.0.0.0', '::', '169.254.169.254', 'fe80::1', '224.0.0.1',
+                   'ff02::1', '240.0.0.1'):
+            with self.subTest(ip):
+                self.assertTrue(api_https.no_es_de_un_equipo(ipaddress.ip_address(ip)))
+        for ip in ('192.0.2.21', '198.51.100.7', '10.20.0.5', '2001:db8::21'):
+            with self.subTest(ip):
+                self.assertEqual(api_https.no_es_de_un_equipo(ipaddress.ip_address(ip)), '')
+        # en las pruebas, la de bucle local vale (sus servidores de mentira); las demás, tampoco
+        with api_https.bucle_local_en_pruebas():
+            self.assertEqual(api_https.no_es_de_un_equipo(ipaddress.ip_address('127.0.0.1')), '')
+            self.assertTrue(api_https.no_es_de_un_equipo(ipaddress.ip_address('169.254.169.254')))
+        self.assertTrue(api_https.no_es_de_un_equipo(ipaddress.ip_address('127.0.0.1')))
+
+    def test_una_ip_publica_solo_con_huella(self):
+        import ipaddress
+        publica = ipaddress.ip_address('203.0.113.21')      # (de documentación: aquí, como si fuera pública)
+        es_publica = mock.patch.object(ipaddress.IPv4Address, 'is_global', new=property(lambda ip: True))
+        en_la_publica = mock.patch.object(api_https, '_ip_del_par', return_value=publica)
+        with api_https.bucle_local_en_pruebas(), proxmox_de_mentira(self.cert, self.clave) as (servidor, puerto), \
+                es_publica, en_la_publica:
+            # sin huella: no se manda nada, y el error dice la huella que presenta (para compararla y copiarla)
+            with self.assertRaises(A.ErrorHipervisor) as e:
+                proxmox.lee(acceso_pve(servidor='127.0.0.1', puerto=puerto))
+            self.assertIn('127.0.0.1 (en 203.0.113.21) es una IP pública y el perfil no tiene la huella de su '
+                          'certificado', str(e.exception))
+            self.assertIn(f'La huella SHA-256 del certificado que presenta es {self.huella}', str(e.exception))
+            self.assertEqual((e.exception.huella, e.exception.certificado), (self.huella, A.CERTIFICADO_SIN_COMPROBAR))
+            self.assertEqual(servidor.peticiones, [])
+            # con la huella del perfil, se lee
+            lec = proxmox.lee(acceso_pve(servidor='127.0.0.1', puerto=puerto, huella=self.huella))
+        self.assertEqual(len(lec.virtuales), 3)
+        self.assertTrue(servidor.peticiones)
+        # sin comprobar su IP (la de un cortafuegos, que se elige antes: probar.donde_api), no se mira
+        destino = api_https.Destino('127.0.0.1', 1, '', 1.0, 0)
+        self.assertFalse(destino.comprueba_ip)
+        self.assertTrue(acceso_pve().destino().comprueba_ip)
+
+    def test_lo_de_las_pruebas_no_lo_usa_la_aplicacion(self):
+        raiz = Path(__file__).resolve().parent.parent
+        usan = [str(f.relative_to(raiz)) for f in raiz.glob('*/**/*.py')
+                if not f.name.startswith('tests') and 'migrations' not in f.parts
+                and 'bucle_local_en_pruebas' in f.read_text(encoding='utf-8')]
+        self.assertEqual(usan, ['escaner/api_https.py'])
 
 
 class ConOtroPlazo(SimpleTestCase):

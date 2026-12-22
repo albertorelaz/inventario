@@ -190,7 +190,7 @@ motivo = "HTTPSConnection (en _Conexion, que usa Sesion): por HTTPS con el certi
 [[punto]]
 fichero = "escaner/api_https.py"
 que = "import socket"
-motivo = "La conexión que solo lee la huella del certificado para decirla (huella_presentada) y los errores de red (socket.gaierror)."
+motivo = "La conexión TCP con el equipo del destino (_abre: la de _Conexion y la que solo lee la huella del certificado para decirla, huella_presentada) y los errores de red (socket.gaierror)."
 
 [[punto]]
 fichero = "escaner/api_https.py"
@@ -211,9 +211,9 @@ motivo = "Con huella en el perfil (un certificado autofirmado): la cadena no se 
 
 [[punto]]
 fichero = "escaner/api_https.py"
-donde = "huella_presentada"
+donde = "_abre"
 que = "socket.create_connection()"
-motivo = "Cuando el certificado no se puede comprobar: solo el saludo TLS con ese cortafuegos o hipervisor (el mismo destino al que iba la petición) para decir su huella SHA-256 en el error, sin mandarle nada, y se cierra."
+motivo = "La conexión TCP con el cortafuegos o el hipervisor del destino, la única de api_https: la de _Conexion (que http.client usa en connect, antes del saludo TLS) y la de huella_presentada (cuando el certificado no se puede comprobar: solo el saludo TLS con el mismo destino para decir su huella SHA-256 en el error, sin mandarle nada, y se cierra). Con Destino.comprueba_ip (el servidor de un hipervisor) mira la IP a la que se ha conectado antes de nada: si es del propio servidor, de enlace local, de multidifusión, sin especificar o reservada, se cierra sin mandar nada."
 
 # --- la web
 

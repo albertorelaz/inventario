@@ -161,7 +161,8 @@ class Cliente:
             estado, datos = self._manda('GET', ruta, {'vmware-api-session-id': self._sesion,
                                                       'Accept': 'application/json'})
         except A.ErrorHipervisor as e:
-            if opcional and not e.certificado:
+            # el certificado o la IP a la que lleva el servidor (de la configuración) paran la lectura
+            if opcional and not e.certificado and not e.corregir:
                 if self._sin_tiempo(0):
                     raise _SinPlazo from None       # se ha acabado el plazo: lo que falta, sin leer
                 raise _Opcional(0) from None
