@@ -26,7 +26,7 @@ from django.core.management import call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management.base import CommandError
 from django.db import OperationalError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import Workbook, load_workbook
@@ -801,6 +801,8 @@ class RevisaNoGuarda(ConServidores):
         return ruta
 
 
+# las peticiones, por http: sin DEBUG (como en el CI) la web mandaría a https (SECURE_SSL_REDIRECT)
+@override_settings(SECURE_SSL_REDIRECT=False)
 class EnLaWeb(ConServidores):
     @classmethod
     def setUpTestData(cls):
