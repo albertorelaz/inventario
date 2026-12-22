@@ -8,7 +8,8 @@ Pruebas de los certificados leídos en los puertos TLS (escaner/certificados.py)
 - un autofirmado no se apunta, solo se cuenta; un puerto sin TLS no da nada;
 - se lee el puerto de un despliegue que responde (8080), y no se lee nada de una máquina excluida del descubrimiento;
 - con cada nombre del puerto en el saludo TLS (SNI): el de cada nombre se apunta y el mismo, una vez; también con los
-  nombres de sus webs encontradas por nombre; los que no valen no se piden; los topes;
+  nombres de sus webs encontradas por nombre; los que no valen no se piden; los topes (por puerto, por IP y por pasada);
+- uno mal hecho (que cryptography no sabe leer entero) no para el paso: se apunta sin sus otros nombres;
 - sondas.certificado, una vez de verdad, contra un servidor TLS en 127.0.0.1 (y contra uno sin TLS).
 La CA, sus certificados y el autofirmado se generan aquí con cryptography; la sonda va simulada salvo en la última.
 """
@@ -307,16 +308,54 @@ class PorNombre(ConEscaneo):
                                                                          ('10.20.0.11', 8443): der})
         self.assertEqual(len([n for _, p, n in llamadas if n and p == 443]), nombres.POR_PUERTO)
         self.assertEqual(e.certificados.sin_probar, 2 * (16 - nombres.POR_PUERTO))
-        self.assertIn(f'{2 * (16 - nombres.POR_PUERTO)} nombres sin probar (más de {nombres.POR_PUERTO} por puerto o '
-                      f'de {nombres.POR_RONDA} por pasada)', salida[-1])
+        self.assertIn(f'{2 * (16 - nombres.POR_PUERTO)} nombres sin probar (más de {nombres.POR_PUERTO} por puerto, '
+                      f'de {nombres.POR_IP_EN_RONDA} por IP o de {nombres.POR_RONDA} por pasada)', salida[-1])
         with mock.patch.object(nombres, 'POR_RONDA', 4):
             e, llamadas, _ = self.escanea({'10.20.0.11': {443, 8443}}, {('10.20.0.11', 443): der,
                                                                         ('10.20.0.11', 8443): der})
         self.assertEqual(len([n for _, _, n in llamadas if n]), 4)
         self.assertEqual(Certificado.objects.count(), 1)
+        # y por IP: los demás puertos de esa IP se quedan sin probar; los de otra IP, no
+        otro, _, _ = self.pki.servidor('web2.example.org', dns=['tienda.example.org'])
+        with mock.patch.object(nombres, 'POR_IP_EN_RONDA', 12):
+            e, llamadas, _ = self.escanea({'10.20.0.11': {443, 8443}, '10.20.0.12': {443}},
+                                          {('10.20.0.11', 443): der, ('10.20.0.11', 8443): der,
+                                           ('10.20.0.12', 443): otro})
+        self.assertEqual(len([n for ip, _, n in llamadas if n and ip == '10.20.0.11']), 12)
+        self.assertEqual([n for ip, _, n in llamadas if n and ip == '10.20.0.12'], ['tienda.example.org',
+                                                                                    'web2.example.org'])
+        self.assertEqual(e.certificados.sin_probar, 2 * (16 - nombres.POR_PUERTO) + 2 * nombres.POR_PUERTO - 12)
+
+
+class MalHecho(ConEscaneo):
+    def test_uno_mal_hecho_no_para_el_paso(self):
+        """Uno con dos veces la extensión de los otros nombres (o con un nombre x400Address) en un puerto: se apunta
+        sin sus otros nombres, y el de los demás puertos y nombres, como siempre."""
+        from .tests_nombres import mal_hecho
+        bueno, _, _ = self.pki.servidor('web2.example.org')
+        certs = {('10.20.0.11', 443): mal_hecho('duplicada', cn='web1.example.org'),
+                 ('10.20.0.11', 8443): mal_hecho('x400', cn='consola.example.org'), ('10.20.0.12', 443): bueno}
+        e, llamadas, salida = self.escanea({'10.20.0.11': {443, 8443}, '10.20.0.12': {443}}, certs)
+        self.assertEqual({c.nombre_comun: c.otros_nombres for c in Certificado.objects.all()}, {
+            'web1.example.org': [], 'consola.example.org': [], 'web2.example.org': []})
+        self.assertEqual(e.certificados.errores, [])
+        self.assertNotIn('No se pudieron leer los certificados', ' '.join(salida))
+        # con su nombre (el del inventario) también se ha pedido
+        self.assertIn(('10.20.0.11', 443, 'web1.example.org'), llamadas)
 
 
 class Analiza(SimpleTestCase):
+    def test_uno_mal_hecho(self):
+        """Lo que cryptography no sabe leer (sus extensiones, o ni cargarlo) no lanza: sin otros nombres, o None."""
+        from .tests_nombres import mal_hecho
+        for cual in ('duplicada', 'x400'):
+            with self.subTest(cual):
+                datos = certificados.analiza(mal_hecho(cual))
+                self.assertEqual((datos.nombre_comun, datos.otros_nombres, datos.emisor, datos.autofirmado),
+                                 ('web1.example.org', [], 'CA de pruebas', False))
+        der = mal_hecho('duplicada').replace(bytes.fromhex('a003020102'), bytes.fromhex('a003020107'), 1)
+        self.assertIsNone(certificados.analiza(der))
+
     def test_sin_cn_el_primer_nombre_dns_y_el_emisor_por_su_organizacion(self):
         k, kca = clave(), clave()
         der, _ = firma(x509.Name([]), k, nombre(o='CA Sin Nombre'), kca, dns=('Portal.example.org', 'otro.example.org'))

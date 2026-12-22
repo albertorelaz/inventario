@@ -4,13 +4,14 @@ en la misma IP, cada una con su certificado.
 - de verdad, contra servidores de pruebas en 127.0.0.1 que eligen el certificado por el nombre del saludo TLS (SNI) y
   la página por la cabecera Host (los certificados se hacen aquí): el nombre va en el saludo y en Host, la conexión
   siempre a la IP (el nombre no se busca en el DNS), las redirecciones al mismo nombre se siguen y a otro no, un nombre
-  que no vale no se pide, y uno que sin nombre no saluda;
+  que no vale no se pide, uno que sin nombre no saluda, y un certificado mal hecho no estropea la lectura;
 - en el escaneo de puertos, de verdad: cada web por su nombre con su fila y enlazada con su certificado (apuntado una
   vez), y la que enseña lo mismo que la de la IP, sin fila;
 - en el escaneo de puertos, con la lectura simulada: qué nombres se piden (los del inventario, los del certificado, el
-  comodín solo por los conocidos), cuáles no (los que no valen, de más), cuándo (con la de la IP; la que ya tiene fila,
-  con su tiempo), qué se apunta y qué no (sin nada distinto de la de la IP, en otro puerto, sin respuesta) y con qué en
-  el historial.
+  comodín solo por los conocidos que no son de otra máquina), cuáles no (los que no valen, de más: por puerto, con las
+  descartadas sin ocupar sitio y el del inventario siempre; por IP; por pasada), cuándo (con la de la IP; la que ya
+  tiene fila, con su tiempo), qué se apunta y qué no (sin nada distinto de la de la IP, en otro puerto, sin respuesta),
+  cuándo se ve la de un nombre (solo si enseña algo suyo) y con qué en el historial.
 """
 import hashlib
 import socket
@@ -27,7 +28,7 @@ from django.utils import timezone
 
 from aplicaciones.models import Aplicacion, Despliegue
 from certificados.models import Certificado
-from descubrimiento.models import WebEncontrada
+from descubrimiento.models import EstadoWeb, WebEncontrada
 from nucleo.historial import modelo_eventos
 from nucleo.models import Ajustes
 from nucleo.pruebas import inet, red
@@ -196,6 +197,25 @@ class PorSuNombreDeVerdad(SimpleTestCase):
                 lectura = webs.lee_una('127.0.0.1', s.puerto, nombre=nombre_)
                 self.assertEqual((lectura.codigo, lectura.error), (None, 'No se ha podido leer (ValueError).'))
         self.assertEqual(s.servidor.conexiones, 0)
+
+    def test_un_certificado_mal_hecho_no_estropea_la_lectura(self):
+        """Uno que cryptography no sabe leer entero (dos veces la misma extensión, un nombre x400Address): la web se
+        lee igual, con su huella; de sus nombres, lo que se entiende (el CN)."""
+        from .tests_nombres import mal_hecho_con_clave
+        for cual in ('duplicada', 'x400'):
+            with self.subTest(cual), tempfile.TemporaryDirectory() as carpeta:
+                der, k = mal_hecho_con_clave(cual)
+                pem, key = Path(carpeta, 'c.pem'), Path(carpeta, 'c.key')
+                pem.write_text(ssl.DER_cert_to_PEM_cert(der))
+                key.write_bytes(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                serialization.NoEncryption()))
+                contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                contexto.load_cert_chain(pem, key)
+                s = Servidor(self, {'/': pagina('Hola')}, tls=contexto)
+                lectura = webs.lee_una('127.0.0.1', s.puerto, https_primero=True)
+                self.assertEqual((lectura.codigo, lectura.titulo, lectura.huella, lectura.error),
+                                 (200, 'Hola', huella(der), ''))
+                self.assertEqual(lectura.nombres_certificado, ('web1.example.org',))
 
     def test_el_que_sin_nombre_no_saluda(self):
         s = self.sitios(sin_nombre_no_saluda=True)
@@ -389,7 +409,7 @@ class PorSuNombreEnElEscaneo(TestCase):
         self.assertEqual(self.web(443, 'web1.example.org').titulo, 'Inicio')
 
     def test_las_de_nombre_se_releen_con_su_tiempo(self):
-        self.escanea()
+        primera, _, _ = self.escanea()
         _, llamadas, _ = self.escanea()
         self.assertEqual(llamadas, [])          # nada toca
         # solo la de intranet toca: se relee ella sola (sin la de su IP, no se prueban nombres nuevos), aunque su
@@ -399,7 +419,7 @@ class PorSuNombreEnElEscaneo(TestCase):
         lecturas = self.lecturas()
         nueva = self.https('intranet.example.org', 'Intranet nueva', 'B' * 64)
         lecturas[('10.20.0.31', 443, 'intranet.example.org')] = nueva
-        e, llamadas, _ = self.escanea(lecturas)
+        releida, llamadas, _ = self.escanea(lecturas)
         self.assertEqual(llamadas, [('10.20.0.31', 443, True, 'intranet.example.org')])
         self.assertEqual(self.web(443, 'intranet.example.org').titulo, 'Intranet nueva')
         # si falla, se queda lo de antes, con el error
@@ -410,12 +430,39 @@ class PorSuNombreEnElEscaneo(TestCase):
         intranet = self.web(443, 'intranet.example.org')
         self.assertEqual((intranet.titulo, intranet.certificado, intranet.error),
                          ('Intranet nueva', self.cert_intranet, 'Lo que responde no es HTTP.'))
-        # y todas las del puerto se han visto ahora
-        self.assertEqual(WebEncontrada.objects.filter(puerto__puerto=443, ultima_vez=e.ahora).count(), 3)
+        # la de la IP se ha visto ahora (su puerto está abierto); las de un nombre, solo cuando se leen y enseñan algo
+        # suyo: intranet, la vez de antes; wiki, la primera
+        self.assertEqual(self.web(443).ultima_vez, e.ahora)
+        self.assertEqual(intranet.ultima_vez, releida.ahora)
+        self.assertEqual(self.web(443, 'wiki.example.org').ultima_vez, primera.ahora)
+
+    def test_la_de_un_nombre_sin_nada_suyo_deja_de_verse(self):
+        """Una que ya tiene su fila y ahora enseña lo mismo que la de la IP (el servidor ya no tiene esa web y enseña
+        la de por defecto): se queda lo de antes, con el porqué en su error, y no se ha visto (su puerto sí). Así,
+        pasados 30 días sin nada suyo, la limpieza la borra."""
+        primera, _, _ = self.escanea()
+        WebEncontrada.objects.update(leida=timezone.now() - timedelta(hours=21))
+        lecturas = self.lecturas()
+        lecturas[('10.20.0.31', 443, 'intranet.example.org')] = self.https('intranet.example.org', 'Inicio')
+        e, _, _ = self.escanea(lecturas)
+        intranet = self.web(443, 'intranet.example.org')
+        self.assertEqual((intranet.titulo, intranet.certificado, intranet.error, intranet.leida, intranet.ultima_vez),
+                         ('Intranet', self.cert_intranet, 'Por este nombre enseña lo mismo que la IP.', e.ahora,
+                          primera.ahora))
+        # wiki sigue enseñando lo suyo, y la de la IP se ve: vistas ahora
+        self.assertEqual({w.host for w in WebEncontrada.objects.filter(ultima_vez=e.ahora)}, {'', 'wiki.example.org'})
+        # si vuelve a enseñar lo suyo, vuelve a verse
+        WebEncontrada.objects.update(leida=timezone.now() - timedelta(hours=21))
+        e, _, _ = self.escanea()
+        intranet = self.web(443, 'intranet.example.org')
+        self.assertEqual((intranet.error, intranet.ultima_vez), ('', e.ahora))
 
     def test_el_comodin_solo_por_nombres_conocidos(self):
-        Aplicacion.objects.create(nombre='PORTAL', url='http://portal.example.org/')       # de otra máquina
+        Aplicacion.objects.create(nombre='PORTAL', url='http://portal.example.org/')       # de ninguna máquina
         Aplicacion.objects.create(nombre='OTRA', url='http://a.b.example.org/')
+        # la URL que va al nombre de otra máquina del inventario: a esta IP no se le manda
+        equipo('tienda', '02:00:00:00:05:02', '10.20.0.32/23', nombre_dns='tienda.example.org')
+        Aplicacion.objects.create(nombre='TIENDA', url='https://tienda.example.org/')
         comodines = ('*.example.org', '*.example.com')
         lecturas = {('10.20.0.31', 443): self.https('10.20.0.31', 'Inicio', nombres_certificado=comodines)}
         _, llamadas, _ = self.escanea(lecturas, abiertos={'10.20.0.31': {443}})
@@ -448,21 +495,66 @@ class PorSuNombreEnElEscaneo(TestCase):
         self.assertEqual(e.webs.sin_probar, 2 * 12)
         self.assertIn(f'Webs: 2 puertos web, 2 leídos, 2 responden, 2 nuevas, 20 lecturas por nombre (20 sin nada '
                       f'distinto de lo de su IP: no se apuntan), 24 nombres sin probar (más de '
-                      f'{nombres.POR_PUERTO} por puerto o de {nombres.POR_RONDA} por pasada)', salida)
+                      f'{nombres.POR_PUERTO} por puerto, de {nombres.POR_IP_EN_RONDA} por IP o de {nombres.POR_RONDA} '
+                      f'por pasada)', salida)
         # y por pasada
         WebEncontrada.objects.update(leida=timezone.now() - timedelta(hours=21))
         with mock.patch.object(nombres, 'POR_RONDA', 3):
             e, llamadas, _ = self.escanea(lecturas)
         self.assertEqual((len([ll for ll in llamadas if ll[3]]), e.webs.sin_probar), (3, 2 * 12 + 17))
+        # y por IP, primero las que ya tienen su fila (aquí, una en el 443)
+        abierto = self.web(443).puerto
+        ahora = timezone.now()
+        WebEncontrada.objects.create(puerto=abierto, host='n19.example.org', esquema='https', codigo=200,
+                                     url='https://n19.example.org/', primera_vez=ahora, ultima_vez=ahora)
+        WebEncontrada.objects.update(leida=timezone.now() - timedelta(hours=21))
+        with mock.patch.object(nombres, 'POR_IP_EN_RONDA', 5):
+            e, llamadas, _ = self.escanea(lecturas)
+        por_nombre = [ll for ll in llamadas if ll[3]]
+        self.assertEqual(len(por_nombre), 5)
+        self.assertIn(('10.20.0.31', 443, True, 'n19.example.org'), por_nombre)
+        self.assertEqual(e.webs.sin_probar, 2 * 12 + 20 - 5)
+
+    def test_un_puerto_con_muchas_filas(self):
+        """Un puerto con POR_PUERTO filas por nombre no deja sitio a los nombres nuevos de su certificado; las
+        descartadas no lo ocupan, y el que se apunta en el inventario (una aplicación desplegada en esa máquina) se
+        prueba siempre."""
+        abiertos = {'10.20.0.31': {443}}
+        self.escanea(abiertos=abiertos)             # intranet y wiki, por su nombre
+        abierto, ahora = self.web(443).puerto, timezone.now()
+        for i in range(8):
+            WebEncontrada.objects.create(puerto=abierto, host=f'n{i}.example.org', esquema='https', codigo=200,
+                                         url=f'https://n{i}.example.org/', estado=EstadoWeb.DESCARTADA,
+                                         primera_vez=ahora, ultima_vez=ahora)
+        nueva = Aplicacion.objects.create(nombre='NUEVA', url='https://nueva.example.org/')
+        Despliegue.objects.create(aplicacion=nueva, maquina=self.web1.maquina, puerto=443)
+        lecturas = self.lecturas()
+        lecturas[('10.20.0.31', 443)] = self.https('10.20.0.31', 'Inicio', nombres_certificado=(
+            'web1.example.org', 'intranet.example.org', 'tienda.example.org'))
+
+        def nuevos():
+            """Los nombres que se piden y no tienen fila."""
+            tienen = set(WebEncontrada.objects.values_list('host', flat=True))
+            WebEncontrada.objects.update(leida=timezone.now() - timedelta(hours=21))
+            e, llamadas, _ = self.escanea(lecturas, abiertos=abiertos)
+            return sorted({ll[3] for ll in llamadas} - tienen), e
+        # 10 filas, 8 descartadas: caben los del inventario (web1 y nueva) y el nuevo del certificado (tienda)
+        pedidos, e = nuevos()
+        self.assertEqual((pedidos, e.webs.sin_probar), (['nueva.example.org', 'tienda.example.org',
+                                                          'web1.example.org'], 0))
+        # sin descartar: solo los del inventario
+        WebEncontrada.objects.filter(estado=EstadoWeb.DESCARTADA).update(estado=EstadoWeb.NUEVA)
+        pedidos, e = nuevos()
+        self.assertEqual((pedidos, e.webs.sin_probar), (['nueva.example.org', 'web1.example.org'], 1))
 
     def test_si_no_se_puede_apuntar_lo_dice_con_su_nombre(self):
         from django.db import DatabaseError
         apunta = webs.apunta
 
-        def falla_por_nombre(objetivo, lectura, web, certificado_id, ahora, resultado, nombre=''):
+        def falla_por_nombre(objetivo, lectura, web, certificado_id, ahora, resultado, nombre='', sin_nada=''):
             if nombre:
                 raise DatabaseError('sin permiso')
-            return apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre)
+            return apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre, sin_nada)
         with mock.patch.object(webs, 'apunta', side_effect=falla_por_nombre):
             e, _, salida = self.escanea(abiertos={'10.20.0.31': {443}})
         self.assertEqual(sorted(e.webs.errores), [
