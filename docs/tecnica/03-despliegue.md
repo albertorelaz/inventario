@@ -293,7 +293,10 @@ sequenceDiagram
     S-->>A: estado de los contenedores
 ```
 
-- **La copia de antes** queda en `/root/backups/inventario_antes_actualizar_<fecha>.dump.gpg`.
+- **La copia de antes** queda en `/root/backups/inventario_antes_actualizar_<fecha>.dump.gpg`. Sin ella no sigue:
+  con el contenedor de la base parado, lo arranca (`docker start`, como `cambia_postgres.sh`) para hacerla; sin
+  contenedor pero con su volumen (`docker compose down`), para, porque no sabe con qué imagen leer esos datos. Solo
+  sin contenedor ni volumen es la primera instalación.
 - **Si cambia la versión de PostgreSQL** (como de la 17 a la 19), `cambia_postgres.sh` pasa los datos a una base
   nueva en una sola transacción, comprueba que cada tabla tiene las mismas filas y deja la de antes como estaba.
 - **Si la imagen de la base cambia de libc o de ICU** (como de la de Debian a la de Alpine), los datos sirven tal

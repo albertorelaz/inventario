@@ -110,8 +110,15 @@ if [ -z "$valor" ]; then
   # en un temporal que solo lee root (como el .env: 600) y que lo sustituye de una vez; el resto, igual
   ( umask 077
     if [ -n "$ultima" ]; then
-      # la línea vacía (la de env.ejemplo), en su sitio
-      sed -E "s/${VACIA}/INVENTARIO_CLAVE_CIFRADO=${CLAVE_NUEVA}/" .env > .env.nuevo
+      # la línea vacía (la de env.ejemplo), en su sitio. Línea a línea en bash, y no con sed: la clave iría en su línea
+      # de órdenes, y ps la enseña (como en pon_clave_bd, abajo)
+      while IFS= read -r l || [ -n "$l" ]; do
+        if [[ "$l" =~ $VACIA ]]; then
+          echo "INVENTARIO_CLAVE_CIFRADO=$CLAVE_NUEVA"
+        else
+          printf '%s\n' "$l"
+        fi
+      done < .env > .env.nuevo
     else
       { cat .env
         [ -z "$(tail -c1 .env)" ] || echo
@@ -179,11 +186,56 @@ pon_clave_bd INVENTARIO_BD_CLAVE_ESCANER 'del escáner (escaner)' 'del escáner 
 
 echo "== 2. Copia cifrada de la base antes de tocar nada"
 bash clave_copias.sh
-if docker compose ps --status running db | grep -q db; then
+# Hay base si está su contenedor (el del servicio db), en marcha o parado (docker compose stop, o se ha caído): parado,
+# se arranca, como hace cambia_postgres.sh, y se queda en marcha, como si no se hubiera parado. Sin contenedor (docker
+# compose down) sus datos siguen en su volumen, pero no se sabe con qué imagen leerlos (la del .env puede ser ya otra
+# versión de PostgreSQL): sin la copia no se sigue. Solo sin contenedor ni volumen es la primera instalación
+HAY_BASE=si
+if ! docker compose ps --status running db | grep -q db; then
+  # el nombre de esta instalación, el de sus contenedores y volúmenes (COMPOSE_PROJECT_NAME del .env, o «inventario»)
+  PROYECTO=$(docker compose config | sed -n 's/^name: //p')
+  if [ -z "$PROYECTO" ]; then
+    echo "No se sabe el nombre de esta instalación (docker compose config), ni si tiene base. No se ha tocado la base."
+    exit 1
+  fi
+  PARADA=$(docker ps -aq --filter "label=com.docker.compose.project=$PROYECTO" \
+             --filter label=com.docker.compose.service=db --filter label=com.docker.compose.oneoff=False | head -1)
+  if [ -n "$PARADA" ]; then
+    echo "   la base está parada: se arranca para la copia"
+    LISTA=
+    if docker start "$PARADA" >/dev/null; then
+      for _ in $(seq 60); do
+        if docker exec "$PARADA" pg_isready -q -U inventario -d inventario; then LISTA=si; break; fi
+        sleep 1
+      done
+    fi
+    if [ -z "$LISTA" ]; then
+      echo "No se ha podido arrancar la base para hacer la copia de antes de actualizar: mira por qué (docker compose"
+      echo "logs db) y vuelve a lanzar actualizar.sh. No se ha tocado la base."
+      exit 1
+    fi
+  else
+    # el de ahora (postgres) y el de antes de PostgreSQL 18 (datos), como en cambia_postgres.sh
+    VOLUMENES=
+    for volumen in postgres datos; do
+      nombre=$(docker volume ls -q --filter "label=com.docker.compose.project=$PROYECTO" \
+                 --filter "label=com.docker.compose.volume=$volumen")
+      [ -z "$nombre" ] || VOLUMENES="${VOLUMENES:+$VOLUMENES, }$nombre"
+    done
+    if [ -n "$VOLUMENES" ]; then
+      echo "La base no tiene contenedor (docker compose down), pero sus datos siguen en su volumen ($VOLUMENES): sin"
+      echo "él no se puede hacer la copia de antes de actualizar. Arráncala con la imagen con la que estaba (la"
+      echo "INVENTARIO_BD_IMAGEN del .env de antes: docker compose up -d db) y vuelve a lanzar actualizar.sh, que la"
+      echo "pasará a la nueva si es otra. No se ha tocado la base."
+      exit 1
+    fi
+    HAY_BASE=
+    echo "   (no hay base todavía: primera instalación)"
+  fi
+fi
+if [ -n "$HAY_BASE" ]; then
   [ -d "$COPIAS" ] || (umask 077 && mkdir -p "$COPIAS")
   bash copia_bd.sh "$COPIAS/${CARPETA}_antes_actualizar_$(date +%Y%m%d_%H%M%S).dump.gpg"
-else
-  echo "   (la base aún no está en marcha: primera instalación)"
 fi
 
 echo "== 3. Lo que usan los contenedores, que no son root (esta carpeta solo la ven root y docker)"

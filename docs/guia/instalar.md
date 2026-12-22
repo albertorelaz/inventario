@@ -213,7 +213,11 @@ Antes, por este orden:
 comprueba su huella (si no es la del `.env`, para sin arrancar nada y todo sigue como estaba), pasa la base a la
 versión de PostgreSQL de su imagen si es otra (abajo), rehace y comprueba sus índices si su imagen cambia de libc
 (de Debian a Alpine, abajo), pasa las migraciones, pone al día los grupos de permisos y arranca. Esa copia se queda
-en `/root/backups` y no se borra sola (ver [Copias de seguridad](copias.md)).
+en `/root/backups` y no se borra sola (ver [Copias de seguridad](copias.md)). Sin esa copia no sigue: si la base
+está parada (`docker compose stop`, o se ha caído), la arranca para hacerla, y si no arranca, para; si se quitó su
+contenedor (`docker compose down`) y sus datos siguen en su volumen, para y pide arrancarla antes con la imagen con la
+que estaba (`docker compose up -d db`, con la `INVENTARIO_BD_IMAGEN` de antes). Solo sin contenedor ni volumen la toma
+por la primera instalación.
 
 ### Si cambia la versión de PostgreSQL
 
