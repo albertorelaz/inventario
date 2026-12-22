@@ -9,8 +9,8 @@ cambia en las máquinas va firmado en el historial: «API», con el motivo «Le�
   ninguna, en los avisos: no se da de alta nada.
 - Cada virtual, con su máquina virtual: primero por su ID estable (VirtualLeida: el VMID de Proxmox VE en su clúster;
   el UUID de instancia de vCenter, también si viene de otro clúster de vCenter), después por su MAC (la de una sola
-  máquina virtual) y, si no, por su nombre o su nombre corto (de una sola). Una máquina, con una sola virtual por
-  lectura. En Proxmox VE un VMID se vuelve a usar al borrar una virtual: si el de antes iba con otro nombre y ninguna
+  máquina virtual) y, si no, por su nombre o su nombre corto (de una sola, y que no vaya ya con una virtual de otro
+  clúster). Una máquina, con una sola virtual por lectura. En Proxmox VE un VMID se vuelve a usar al borrar una virtual: si el de antes iba con otro nombre y ninguna
   de sus MACs es de la máquina, es otra virtual y no se usa ese enlace.
 - De cada una se pone al día lo que es de la API: el anfitrión y el clúster (si su host está en el inventario; si no,
   no se cambia el anfitrión, y a una sin anfitrión se le pone el clúster), las vCPU, la memoria y el disco (si los
@@ -251,11 +251,13 @@ class _Aplica:
                 self.contadas.add(id(v))
             elif maquina.pk not in self.usadas:
                 casa(v, maquina)
-        # 3. por su nombre (o su nombre corto), entre las virtuales sin retirar
+        # 3. por su nombre (o su nombre corto), entre las virtuales sin retirar que no van con una virtual de otro
+        #    clúster: dos clústeres con una virtual que se llama igual no se la quitan el uno al otro en cada ronda
         libres = [v for v in virtuales if id(v) not in self.contadas]
         if libres:
             candidatas = [m for m in Maquina.objects.filter(tipo='virtual').exclude(Maquina.RETIRADOS)
-                          .exclude(pk__in=self.usadas)]
+                          .exclude(pk__in=self.usadas)
+                          .filter(Q(virtual_leida__isnull=True) | Q(virtual_leida__cluster=self.cluster))]
             por_nombre, por_corto = {}, {}
             for m in candidatas:
                 por_nombre.setdefault(m.nombre.strip().lower(), []).append(m)

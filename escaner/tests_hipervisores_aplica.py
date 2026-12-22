@@ -255,6 +255,15 @@ class Aplica(ConCluster):
         self.assertEqual(eventos(self.m(self.web))[0]['accion'], eventos(self.web)[0]['accion'])
         self.assertEqual(len(eventos(self.m(self.web))), 1)
 
+    def test_por_su_nombre_no_se_quita_la_de_otro_cluster(self):
+        # db01 va con una virtual de otro clúster: aquí no casa por su nombre (si no, cada ronda se la quitarían)
+        otro = Cluster.objects.create(nombre='Proxmox Pruebas', plataforma='proxmox')
+        VirtualLeida.objects.create(maquina=self.db, cluster=otro, id_externo='555', nombre='db01', vista=self.ahora)
+        self.ronda(clusteres=[self.cluster])
+        self.assertEqual(VirtualLeida.objects.get(maquina=self.db).cluster, otro)
+        self.assertEqual((self.m(self.db).host, self.m(self.db).estado), (None, 'activa'))
+        self.assertEqual(LecturaCluster.objects.get(cluster=self.cluster).casadas, 1)
+
     def test_una_virtual_con_una_mac_de_dos_maquinas(self):
         otra = Maquina.objects.create(nombre='otra-vm', tipo='virtual')
         MAC.objects.create(direccion='02:00:00:00:01:10', maquina=otra)
