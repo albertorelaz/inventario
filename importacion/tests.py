@@ -698,6 +698,41 @@ class Importar(PruebaWeb):
         self.assertEqual(list(Maquina.objects.filter(nombre__in=['VDI-X', 'VDI-Y']).values_list('nombre', flat=True)),
                          ['VDI-Y'])
 
+    def test_un_fichero_con_corchetes_se_descarga_en_excel(self):
+        """El nombre del fichero va en el de la hoja de la descarga del resultado: lo que una hoja de Excel no puede
+        llevar ([ ] : * ? / \\, como en «inventario[1].xlsx», el de un adjunto abierto desde el correo) se cambia."""
+        from nucleo.descargas import titulo_de_hoja
+        self.assertEqual(titulo_de_hoja("'a:b*c?d/e\\f[g]'"), 'a-b-c-d-e-f-g-')
+        self.assertEqual(titulo_de_hoja('x' * 40), 'x' * 31)
+        self.assertEqual(titulo_de_hoja("''"), 'Datos')
+        r = self.sube(excel_con({'VDI': [['Nombre *'], ['VDI-CORCHETES']]}), nombre='inventario[1].xlsx')
+        self.assertEqual(r.status_code, 302)
+        importacion = Importacion.objects.order_by('-pk').first()
+        self.importa(importacion)
+        r = self.abre(reverse('importacion:resultado_descargar', args=[importacion.pk]))
+        self.assertEqual(load_workbook(io.BytesIO(r.content)).sheetnames, ['Resultado inventario-1-'])
+
+    def test_descartar_lo_que_se_acaba_de_importar_no_lo_descarta(self):
+        """Descartar mientras se importa (en la misma petición, sin cola: su fila bloqueada hasta que acaba) no deja
+        como descartada una importación hecha."""
+        importacion, _ = self.comprueba({'VDI': [['Nombre *'], ['VDI-A-LA-VEZ']]})
+
+        def acaba(i):          # la importación acaba justo entre lo que lee la vista y el descarte
+            Importacion.objects.filter(pk=i.pk).update(estado=Importacion.Estado.HECHA)
+            return False
+        with mock.patch('importacion.vistas.segundo_plano.importando', side_effect=acaba):
+            r = self.client.post(reverse('importacion:descartar', args=[importacion.pk]), follow=True)
+        self.assertContains(r, '«prueba.xlsx» ya se ha importado: no se ha descartado.')
+        importacion.refresh_from_db()
+        self.assertEqual(importacion.estado, Importacion.Estado.HECHA)
+        self.assertTrue(importacion.contenido)
+        # la que sigue sin importar, sí
+        otra, _ = self.comprueba({'VDI': [['Nombre *'], ['VDI-OTRA']]})
+        r = self.client.post(reverse('importacion:descartar', args=[otra.pk]), follow=True)
+        self.assertContains(r, 'Descartado «prueba.xlsx»: no se ha importado nada.')
+        otra.refresh_from_db()
+        self.assertEqual((otra.estado, bytes(otra.contenido)), (Importacion.Estado.DESCARTADA, b''))
+
     def test_ultimas_importaciones_en_la_pagina(self):
         importacion, _ = self.comprueba({'VDI': [['Nombre *'], ['VDI-X']]})
         self.importa(importacion)

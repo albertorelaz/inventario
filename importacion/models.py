@@ -155,11 +155,17 @@ class Importacion(models.Model):
 
     def descarta(self):
         """Se descarta: se borran su fichero y lo que salió de revisarlo, y lo suyo que estaba en la cola (o en marcha)
-        se para."""
+        se para. Solo si sigue comprobada (sin importar): con un UPDATE que lo mira a la vez, así una importación que
+        acaba mientras tanto (su fila está bloqueada hasta entonces) no pasa a descartada con lo suyo ya en el
+        inventario. Devuelve si se ha descartado."""
         with transaction.atomic():
+            n = type(self).objects.filter(pk=self.pk, estado=self.Estado.COMPROBADA).update(
+                estado=self.Estado.DESCARTADA, contenido=b'', revision={}, errores_excel=b'')
+            if not n:
+                return False
             self.estado, self.contenido, self.revision, self.errores_excel = self.Estado.DESCARTADA, b'', {}, b''
-            self.save(update_fields=['estado', 'contenido', 'revision', 'errores_excel'])
             Tarea.para_las_de([self.pk])
+        return True
 
     @classmethod
     def descarta_antiguas(cls, ahora=None):

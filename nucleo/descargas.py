@@ -40,6 +40,15 @@ SALTOS = '\x0b\x0c'              # el salto de línea manual de Word y el de pá
 # el ancho de cada columna del Excel: lo que ocupa su título o lo más largo de sus primeras MUESTRA_ANCHO filas (una
 # máquina con tres MACs, un nombre largo), entre ANCHO_MIN y ANCHO_MAX caracteres (lo más largo se lee en la celda)
 ANCHO_MIN, ANCHO_MAX, MUESTRA_ANCHO = 12, 50, 200
+# lo que no puede llevar el nombre de una hoja de Excel (openpyxl no la crea): llega con el nombre de un fichero subido,
+# como «inventario[1].xlsx» (el de un adjunto abierto desde el correo)
+NO_VALE_EN_UNA_HOJA = re.compile(r'[\[\]:*?/\\]')
+
+
+def titulo_de_hoja(texto):
+    """El nombre de una hoja de Excel: sin lo que no puede llevar (NO_VALE_EN_UNA_HOJA, cambiado por «-»), como mucho
+    31 caracteres y sin comillas simples a los lados; vacío, «Datos»."""
+    return NO_VALE_EN_UNA_HOJA.sub('-', para_excel(texto))[:31].strip("' ") or 'Datos'
 
 
 def para_excel(texto, salto='\n'):
@@ -94,7 +103,7 @@ def _xlsx(titulo, columnas, filas, aviso):
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
     wb = Workbook(write_only=True)
-    hoja = wb.create_sheet(titulo[:31])
+    hoja = wb.create_sheet(titulo_de_hoja(titulo))
     hoja.freeze_panes = 'A3' if aviso else 'A2'
     muestra = filas[:MUESTRA_ANCHO]
     for n, columna in enumerate(columnas):

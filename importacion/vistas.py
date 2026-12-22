@@ -648,8 +648,12 @@ def descartar(request, pk):
         messages.warning(request, SE_IMPORTA)
         return redirect(importacion)
     if importacion.estado == Importacion.Estado.COMPROBADA:
-        importacion.descarta()          # y para lo suyo que esté en la cola o revisándose
-        messages.success(request, f'Descartado «{importacion.fichero}»: no se ha importado nada.')
+        # y para lo suyo que esté en la cola o revisándose; si se ha importado mientras tanto, no
+        if importacion.descarta():
+            messages.success(request, f'Descartado «{importacion.fichero}»: no se ha importado nada.')
+        else:
+            messages.warning(request, f'«{importacion.fichero}» ya se ha importado: no se ha descartado.')
+            return redirect(importacion)
     return redirect('importacion:inicio')
 
 
