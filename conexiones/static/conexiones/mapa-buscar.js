@@ -174,17 +174,16 @@
       {selector: 'edge.hallada', style: {opacity: 1}},
       // su tamaño, fijo en la pantalla: en sus datos (lado, letra, borde...: ya divididos por el zoom; los pone coloca,
       // ver Tallas). Su texto es de una línea (su nombre y su IP, ya cortados) y no se parte: MAXIMO
-      {selector: 'node.sacada', style: {
+      {selector: 'node.sacada', style: Object.assign(mapa.fondo('144%'), {
         shape: 'round-rectangle', width: 'data(lado)', height: 'data(lado)', 'background-color': c.fondo,
-        'border-width': 'data(borde)', 'border-color': 'data(colorBorde)', 'background-image': 'data(img)',
-        'background-fit': 'none', 'background-image-containment': 'over', 'bounds-expansion': 'data(aire)',
-        'background-width': '144%', 'background-height': '144%', 'background-clip': 'none', label: 'data(etiqueta)',
+        'border-width': 'data(borde)', 'border-color': 'data(colorBorde)', 'bounds-expansion': 'data(aire)',
+        label: 'data(etiqueta)',
         'text-wrap': 'wrap', 'text-max-width': MAXIMO, 'text-halign': 'right', 'text-valign': 'center',
         'text-margin-x': 'data(margen)', 'font-size': 'data(letra)', 'font-weight': 600, 'line-height': 1.2,
         color: c.texto, 'min-zoomed-font-size': 0, 'text-background-color': c.fondo, 'text-background-opacity': 0.92,
         'text-background-padding': 'data(relleno)', 'text-background-shape': 'round-rectangle',
         'underlay-color': marca, 'underlay-opacity': 0.6, 'underlay-padding': 'data(halo)',
-        'underlay-shape': 'round-rectangle', 'z-index': 'data(capa)', 'z-compound-depth': 'top'}},
+        'underlay-shape': 'round-rectangle', 'z-index': 'data(capa)', 'z-compound-depth': 'top'})},
       {selector: 'node.sacada.de-red', style: {shape: 'round-hexagon'}},
       {selector: 'node.sacada.apagada', style: {'border-style': 'dashed'}},
       {selector: 'node.sacada.averiada', style: {'border-color': c.peligro}},

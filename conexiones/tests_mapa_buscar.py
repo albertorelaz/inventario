@@ -542,6 +542,38 @@ class LoSacado(SimpleTestCase):
         self.assertLessEqual(float(area), 4096 * 4096)
         self.assertLessEqual(float(area), int(lado) ** 2)
 
+    def test_el_png_lleva_todos_los_iconos(self):
+        """Cytoscape lee la imagen de un nodo al pintarlo en la pantalla y el PNG solo lleva las ya leídas: antes de
+        hacerlo se piden todas (con su caché) y se espera a que estén, un tiempo como mucho; y un segundo clic mientras
+        tanto no hace otro."""
+        base = codigo('conexiones/mapa.js')
+        desde = base.index('function leeImagenes(')
+        descarga = base[desde:base.index('// ------', desde)]
+        self.assertIn("r.getCachedImage(u, 'anonymous', lista);", descarga)
+        self.assertIn("img.addEventListener('error', lista);", descarga)
+        self.assertIn('Promise.race([Promise.all(esperas),', descarga)
+        self.assertIn('if (descargando) { return; }', descarga)
+        self.assertLess(descarga.index('leeImagenes().then('), descarga.index('enPng(escala, c)'))
+        self.assertRegex(base, r'var ESPERA_PNG = \d{4};')
+
+    def test_una_imagen_por_capa(self):
+        """La figura de un nodo va en capas compartidas (lo de en medio, cada insignia), no una imagen por combinación;
+        y las propiedades de la imagen, una por capa (si no, las demás capas irían con las de por defecto)."""
+        base = codigo('conexiones/mapa.js')
+        js = codigo('conexiones/mapa-buscar.js')
+        self.assertIn("var capas = [capa('g|' + partes[0], color, c, function (ctx) {", base)
+        self.assertIn("capas.push(capa('i|' + partes[1], color, c, function (ctx) {", base)
+        self.assertIn("capas.push(capa('d|' + partes[2] + '|' + partes[3], color, c, function (ctx) {", base)
+        self.assertIn("'background-image': 'data(img)', 'background-fit': porCapa('none'),", base)
+        self.assertIn("'background-image-containment': porCapa('over')", base)
+        self.assertEqual(base.count("'background-image': "), 1)
+        self.assertNotIn("'background-image'", js)
+        self.assertIn("mapa.fondo('144%')", js)
+        self.assertIn('tallaFondo(46 * AMPLIA)', base)
+        self.assertIn('tallaFondo(54 * AMPLIA)', base)
+        capas = int(re.search(r'CAPAS = (\d+);', base).group(1))
+        self.assertEqual(capas, 3)
+
     def test_cada_funcion_una_vez(self):
         """Dos funciones con el mismo nombre en un script: la de abajo sustituye a la de arriba en todo él, sin
         aviso."""
