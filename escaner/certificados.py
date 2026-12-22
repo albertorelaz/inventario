@@ -99,6 +99,13 @@ class Resultado:
             partes.append(f'{len(self.errores)} con error')
         return 'Certificados: ' + ', '.join(partes)
 
+    def suma(self, apuntado):
+        """Lo apuntado de un certificado (su Resultado), una vez guardado: lo que se deshace no se cuenta. Cada
+        certificado, una vez en cada lista (el mismo en dos máquinas, nuevo o al día en la primera)."""
+        self.nuevos += [c for c in apuntado.nuevos if c not in self.nuevos]
+        self.renovados += [c for c in apuntado.renovados if c not in self.renovados]
+        self.al_dia += [c for c in apuntado.al_dia if c not in self.al_dia and c not in self.nuevos]
+
 
 def _fecha_local(momento):
     """La fecha local; la de UTC si la local no cabe en un datetime («no caduca»: el 31/12/9999 a las 23:59:59 UTC,
@@ -236,13 +243,16 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
         if not o.maquina_id:
             resultado.sin_maquina += 1
             continue
+        apuntado = Resultado()
         try:
             # cada uno en lo suyo: uno que la base no admite (o que no se puede guardar) no deja la conexión a medias
             # ni para los demás
             with transaction.atomic():
-                apunta(datos, o.maquina, donde, resultado)
+                apunta(datos, o.maquina, donde, apuntado)
         except Exception as e:  # noqa: BLE001  también un error de la base: uno no para los demás
             resultado.errores.append((donde, _mensaje(e)))
+        else:       # se cuenta cuando su savepoint ha salido bien: el que se deshace no está apuntado
+            resultado.suma(apuntado)
     if resultado.no_valen or resultado.sin_probar:
         log.info('Certificados: %s nombres de los certificados no se piden porque no valen (%s) y %s nombres se quedan '
                  'sin probar (%s)', resultado.no_valen, ', '.join(resultado.ejemplos) or '-', resultado.sin_probar,
@@ -318,16 +328,19 @@ def apunta(datos, maquina, donde, resultado):
     """Apunta un certificado leído (no autofirmado) en la máquina de su IP."""
     from certificados.models import Certificado
     with pghistory.context(usuario=AUTOR, motivo=f'Leído en {donde}'):
+        intento = Resultado()
         try:
             with transaction.atomic():
-                _apunta(datos, maquina, resultado)
+                _apunta(datos, maquina, intento)
         except IntegrityError:
-            # otro lo ha apuntado a la vez: ya está, por su huella
+            # otro lo ha apuntado a la vez: ya está, por su huella (lo del intento, deshecho, no se cuenta)
             c = Certificado.objects.filter(huella=datos.huella).first()
             if c is None:
                 raise
+            intento = Resultado()
             with transaction.atomic():
-                _instalado_en(c, maquina, resultado)
+                _instalado_en(c, maquina, intento)
+    resultado.suma(intento)
 
 
 def _instalado_en(c, maquina, resultado):

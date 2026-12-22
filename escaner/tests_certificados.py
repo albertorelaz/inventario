@@ -472,6 +472,28 @@ class ConCaracteresDeControl(ConEscaneo):
         self.assertEqual(list(Certificado.objects.values_list('nombre_comun', flat=True)), ['web2.example.org'])
         self.assertIn(('https://10.20.0.11:443', 'PostgreSQL text fields cannot contain NUL (0x00) bytes'),
                       e.certificados.errores)
+        # el deshecho no se cuenta: ni nuevo ni puesto al día
+        self.assertEqual([c.nombre_comun for c in e.certificados.nuevos], ['web2.example.org'])
+        self.assertIn('2 leídos, 1 nuevos, 0 renovados', e.certificados.texto())
+
+    def test_uno_puesto_al_dia_y_deshecho_no_se_cuenta(self):
+        """El escrito a mano que recibe la huella y la máquina, si después falla su savepoint, no se cuenta como
+        puesto al día: se ha deshecho."""
+        from django.db import DataError
+        der, cert, _ = self.pki.servidor('web1.example.org', serie=0xBEEF)
+        a_mano = Certificado.objects.create(nombre_comun='web1.example.org', num_serie='be:ef',
+                                            caducidad=local(cert.not_valid_after_utc), emisor='Escrito a mano')
+        apunta = certificados.apunta
+
+        def y_falla(datos, *args, **kwargs):
+            apunta(datos, *args, **kwargs)
+            raise DataError('PostgreSQL text fields cannot contain NUL (0x00) bytes')
+        with mock.patch.object(certificados, 'apunta', side_effect=y_falla):
+            e, _, _ = self.escanea({'10.20.0.11': {443}}, {('10.20.0.11', 443): der})
+        a_mano.refresh_from_db()
+        self.assertEqual((a_mano.huella, list(a_mano.maquinas.all())), ('', []))
+        self.assertEqual((e.certificados.nuevos, e.certificados.al_dia), ([], []))
+        self.assertNotIn('puestos al día', e.certificados.texto())
 
 
 class Analiza(SimpleTestCase):
