@@ -560,6 +560,40 @@ class VCenter(ConCluster):
         self.assertEqual(leidos['Sala Dos'].error, '')
         self.assertIn('En vCenter se llama «CPD Principal»', leidos['Sala Dos'].texto())
 
+    def test_dos_clusteres_que_se_llaman_igual_sin_mirar_mayusculas(self):
+        # el inventario no deja ponerle el perfil a uno que se llama como otro que ya lo lleva (los dos leerían el
+        # mismo clúster de vCenter)
+        with self.assertRaises(ValidationError) as e:
+            Cluster(nombre='cpd  principal', plataforma='vmware', perfil_de_acceso=self.perfil_vc).full_clean()
+        self.assertIn('se llama igual sin mirar mayúsculas', str(e.exception.message_dict['perfil_de_acceso']))
+        Cluster(nombre='cpd principal', plataforma='vmware', perfil_de_acceso=self.perfil_vc,
+                estado='retirado').full_clean()
+        # si ya están (de antes, o sin pasar por el formulario): no se lee ninguno, y nada pasa del uno al otro
+        self.ronda(clusteres=[self.cpd])
+        buena = LecturaCluster.objects.get(cluster=self.cpd).ultima_buena
+        otro = Cluster.objects.create(nombre='cpd principal', plataforma='vmware', perfil_de_acceso=self.perfil_vc)
+        app02 = Maquina.objects.create(nombre='app02', tipo='virtual', host=self.esx02)
+        maquinas = (self.esx01, self.esx02, self.app01, app02)
+        antes = [(self.m(m).cluster_id, len(eventos(self.m(m)))) for m in maquinas]
+        for _ in range(3):
+            self.ahora += timezone.timedelta(minutes=15)
+            _, lector = self.ronda(clusteres=[self.cpd])
+            self.assertEqual(lector.llamadas, [])           # no se le manda nada a vCenter
+            self.ronda(clusteres=[otro])
+            self.ronda(clusteres=[otro, self.cpd])
+            self.assertEqual([(self.m(m).cluster_id, len(eventos(self.m(m)))) for m in maquinas], antes)
+        self.assertEqual(VirtualLeida.objects.get(maquina=self.app01).cluster, self.cpd)
+        for cluster, el_otro in ((self.cpd, otro), (otro, self.cpd)):
+            lec = LecturaCluster.objects.get(cluster=cluster)
+            self.assertEqual((lec.estado, lec.corregir), ('aviso', ronda.MISMO_NOMBRE))
+            self.assertIn(f'El clúster «{el_otro}» lleva el mismo perfil de vCenter y se llama igual sin mirar '
+                          'mayúsculas', lec.error)
+        self.assertEqual(LecturaCluster.objects.get(cluster=self.cpd).ultima_buena, buena)
+        # retirado uno, el otro se lee
+        Cluster.objects.filter(pk=otro.pk).update(estado='retirado')
+        leidos, _ = self.ronda(clusteres=[self.cpd])
+        self.assertEqual(leidos['CPD Principal'].error, '')
+
     def test_un_cluster_que_vcenter_no_tiene(self):
         Cluster.objects.filter(pk=self.cpd.pk).update(nombre='Otro')
         leidos, _ = self.ronda(clusteres=[Cluster.objects.get(pk=self.cpd.pk)])

@@ -67,8 +67,17 @@ CUENTA_RECHAZADA = ('rechaza el usuario o la contraseña (401): revisa el perfil
                     'bloqueada y su contraseña no haya caducado')
 SIN_PERMISO = ('no deja leer a la cuenta (403): le falta permiso. Dale el rol «Read-only» en la raíz de vCenter, '
                'propagado a los hijos')
+CLUSTER_IGUAL = ('pon al clúster del inventario el nombre que tiene en vCenter, con sus mayúsculas (o cámbiaselo en '
+                 'vCenter a uno de los que se llaman igual)')
 SIN_API = ('no tiene la API REST de vCenter (/api, de vCenter 7.0 U2 en adelante): ¿es un vCenter? Un ESXi suelto no '
            'la tiene: se lee a través de su vCenter')
+
+
+def clave_del_nombre(nombre):
+    """El nombre de un clúster como se compara con los de vCenter: sin mirar mayúsculas ni espacios de más. Dos
+    clústeres del inventario con el mismo perfil y la misma clave leerían el mismo de vCenter (ronda.prepara y
+    maquinas.models.Cluster.clean no lo dejan)."""
+    return ' '.join((nombre or '').split()).lower()
 
 
 def permitida(metodo, ruta):
@@ -267,14 +276,22 @@ class Cliente:
             lectura.avisos.append(self._sin_dentro)
 
     def _elige(self, clusteres, nombre, ligera, unico=True):
-        """El ID del clúster de vCenter que se lee: el que se llama `nombre` (sin mirar mayúsculas ni espacios de más)
-        o, si tiene uno solo, ese, salvo que el perfil lo tengan varios clústeres del inventario (no unico: cada uno
-        leería el mismo y se quitarían sus hosts y sus virtuales en cada ronda). Sin ninguno que valga,
+        """El ID del clúster de vCenter que se lee: el que se llama `nombre` (sin mirar mayúsculas ni espacios de más;
+        si vCenter tiene varios así, el que se llama exactamente igual, y si no hay uno, ErrorHipervisor: no se sabe
+        cuál es) o, si tiene uno solo, ese, salvo que el perfil lo tengan varios clústeres del inventario (no unico:
+        cada uno leería el mismo y se quitarían sus hosts y sus virtuales en cada ronda). Sin ninguno que valga,
         ErrorHipervisor (de la configuración) o, en una lectura ligera sin nombre, None (todo vCenter)."""
-        buscado = ' '.join((nombre or '').split()).lower()
-        for id_, n in clusteres.items():
-            if buscado and n.lower() == buscado:
-                return id_
+        buscado = clave_del_nombre(nombre)
+        iguales = [id_ for id_, n in clusteres.items() if buscado and clave_del_nombre(n) == buscado]
+        if len(iguales) > 1:
+            exactos = [id_ for id_ in iguales if clusteres[id_] == ' '.join(nombre.split())]
+            if len(exactos) == 1:
+                return exactos[0]
+            lista = ', '.join(f'«{clusteres[i]}»' for i in sorted(iguales, key=lambda i: clusteres[i]))
+            raise A.ErrorHipervisor(f'vCenter tiene {len(iguales)} clústeres que se llaman «{nombre}» sin mirar '
+                                    f'mayúsculas ({lista}): no se sabe cuál es este', corregir=CLUSTER_IGUAL)
+        if iguales:
+            return iguales[0]
         if len(clusteres) == 1 and (unico or not buscado):
             return next(iter(clusteres))
         if ligera and not buscado:

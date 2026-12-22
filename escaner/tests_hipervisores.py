@@ -421,6 +421,20 @@ class LoDeVCenter(SimpleTestCase):
         self.assertEqual(e.exception.corregir, A.CLUSTER_NO_ESTA)
         lec, _ = lee_vc(uno, cluster='cpd principal', unico=False)
         self.assertEqual((lec.nombre, lec.avisos), ('CPD Principal', []))
+        # dos de vCenter que se llaman igual sin mirar mayúsculas: el que se llama exactamente así o, si no, error
+        dos = {('GET', f'{V}/cluster'): (200, js([{'cluster': 'domain-c8', 'name': 'CPD Principal'},
+                                                 {'cluster': 'domain-c18', 'name': 'CPD PRINCIPAL'}]))}
+        lec, t = lee_vc(dos, cluster='CPD Principal')
+        self.assertIn(f'{V}/host?clusters=domain-c8', t.rutas)
+        vacio = {('GET', f'{V}/host?clusters=domain-c18'): (200, js([])),
+                 ('GET', f'{V}/vm?clusters=domain-c18'): (200, js([]))}
+        lec, t = lee_vc({**dos, **vacio}, cluster='CPD PRINCIPAL')
+        self.assertIn(f'{V}/host?clusters=domain-c18', t.rutas)
+        with self.assertRaises(A.ErrorHipervisor) as e:
+            lee_vc(dos, cluster='cpd principal')
+        self.assertIn('vCenter tiene 2 clústeres que se llaman «cpd principal» sin mirar mayúsculas («CPD PRINCIPAL», '
+                      '«CPD Principal»): no se sabe cuál es este', str(e.exception))
+        self.assertEqual(e.exception.corregir, vcenter.CLUSTER_IGUAL)
         # la ligera sin nombre (Probar): todo vCenter, sin el detalle
         lec, t = lee_vc(cluster='', ligera=True)
         self.assertEqual(([v.ref for v in lec.virtuales], len(lec.hosts)), (['vm-101', 'vm-201'], 2))

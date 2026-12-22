@@ -367,7 +367,8 @@ class Cluster(Base):
     def clean(self):
         """El perfil de acceso, de la API del hipervisor de su plataforma (vCenter en VMware, Proxmox VE en Proxmox);
         uno de Proxmox VE lee un clúster de Proxmox VE entero: no lo puede tener otro clúster sin retirar (vCenter, en
-        cambio, lleva varios clústeres: cada uno lee el suyo)."""
+        cambio, lleva varios clústeres: cada uno lee el que se llama como él, así que no dos que se llaman igual sin
+        mirar mayúsculas)."""
         from descubrimiento.models import DE_HIPERVISOR, PLATAFORMA_DE, TipoPerfil
         perfil = self.perfil_de_acceso if self.perfil_de_acceso_id else None
         if perfil is None:
@@ -385,6 +386,17 @@ class Cluster(Base):
             if otro is not None:
                 raise ValidationError({'perfil_de_acceso': f'Ya lo tiene el clúster «{otro}»: un perfil de Proxmox VE '
                                                            'lee un clúster entero, y dos se pisarían.'})
+        if perfil.tipo == TipoPerfil.VCENTER and self.estado != EstadoCluster.RETIRADO:
+            # cada uno lee el de vCenter que se llama como él, sin mirar mayúsculas: dos así leerían el mismo
+            from escaner.hipervisores.vcenter import clave_del_nombre
+            clave = clave_del_nombre(self.nombre)
+            otro = next((c for c in Cluster.objects.filter(perfil_de_acceso=perfil)
+                         .exclude(estado=EstadoCluster.RETIRADO).exclude(pk=self.pk)
+                         if clave_del_nombre(c.nombre) == clave), None)
+            if otro is not None:
+                raise ValidationError({'perfil_de_acceso': f'Ya lo tiene el clúster «{otro}», que se llama igual sin '
+                                                           'mirar mayúsculas: los dos leerían el mismo clúster de '
+                                                           'vCenter. Pon a cada uno el nombre del suyo en vCenter.'})
 
     def icono(self):
         """El logo de su plataforma (VMware, Proxmox), si tiene logo."""

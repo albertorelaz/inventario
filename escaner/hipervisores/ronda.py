@@ -31,6 +31,8 @@ LECTORES = {'proxmox': proxmox.lee, 'vcenter': vcenter.lee}
 CLAVE_DEL_SERVIDOR = 'pon la clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO, en el .env)'
 CLAVES_DEL_PERFIL = 'vuelve a escribir las claves del perfil (Editar)'
 PLATAFORMA = 'ponle al clúster un perfil de la API de su plataforma, o cambia su plataforma'
+MISMO_NOMBRE = ('cambia el nombre de uno de los clústeres del inventario por el que tiene en vCenter, o quítale el '
+                'perfil')
 
 
 def que_leer():
@@ -119,10 +121,22 @@ def prepara(cluster):
         leido.acceso = acceso
         leido.error, leido.corregir = f'El perfil «{perfil}» no vale para leer: {_frase(e)}', e.corregir or PERFIL
         return leido
+    otros = list(Cluster.objects.filter(perfil_de_acceso=perfil).exclude(estado=EstadoCluster.RETIRADO)
+                 .exclude(pk=cluster.pk).order_by('nombre'))
+    clave = vcenter.clave_del_nombre(cluster.nombre)
+    iguales = [c for c in otros if vcenter.clave_del_nombre(c.nombre) == clave]
+    if acceso.tipo == 'vcenter' and iguales:
+        # los dos leerían el mismo clúster de vCenter y se quitarían sus hosts y sus virtuales en cada ronda: no se lee
+        # ninguno (a cada uno le sale este error)
+        leido.acceso = acceso
+        leido.error = (f'El clúster «{iguales[0]}» lleva el mismo perfil de vCenter y se llama igual sin mirar '
+                       'mayúsculas: los dos leerían el mismo clúster de vCenter y se quitarían sus hosts y sus '
+                       'virtuales en cada ronda. No se lee ninguno de los dos.')
+        leido.corregir = MISMO_NOMBRE
+        return leido
     leido.configuracion = False
     leido.acceso = replace(acceso, plazo=float(PLAZO))
-    leido.unico = not (Cluster.objects.filter(perfil_de_acceso=perfil).exclude(estado=EstadoCluster.RETIRADO)
-                       .exclude(pk=cluster.pk).exists())
+    leido.unico = not otros
     return leido
 
 
