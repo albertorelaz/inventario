@@ -11,7 +11,8 @@ importacion.exportar, con las columnas de su plantilla, para poder volver a impo
   Excel, con el texto siempre como texto, los números como números y las fechas como fechas, y cada columna tan
   ancha como lo que lleva (ANCHO_MAX como mucho).
 - Las fechas con hora, en la hora local.
-- Lo que no cabe en un Excel (los caracteres de control: para_excel), fuera de sus celdas; en el CSV, tal cual.
+- Lo que no cabe en un Excel (los caracteres de control: para_excel), fuera de sus celdas; en el CSV, tal cual. Y del
+  nombre de la hoja, lo que Excel no admite en él (titulo_de_hoja).
 """
 import csv
 import io
@@ -37,6 +38,7 @@ TIPO_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 # línea manual es \x0b) o en un CSV
 NO_CABEN_EN_EXCEL = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f]')
 SALTOS = '\x0b\x0c'              # el salto de línea manual de Word y el de página: un salto de línea
+NO_VALEN_EN_HOJA = re.compile(r'[\[\]:*?/\\]')       # en el nombre de una hoja de Excel (titulo_de_hoja)
 # el ancho de cada columna del Excel: lo que ocupa su título o lo más largo de sus primeras MUESTRA_ANCHO filas (una
 # máquina con tres MACs, un nombre largo), entre ANCHO_MIN y ANCHO_MAX caracteres (lo más largo se lee en la celda)
 ANCHO_MIN, ANCHO_MAX, MUESTRA_ANCHO = 12, 50, 200
@@ -89,12 +91,20 @@ def _csv(columnas, filas, aviso):
     return ('﻿' + salida.getvalue()).encode('utf-8')
 
 
+def titulo_de_hoja(titulo):
+    """El nombre de una hoja de Excel: sin lo que no admite (NO_VALEN_EN_HOJA, que openpyxl rechaza, ni caracteres de
+    control), como mucho 31 caracteres y sin apóstrofo al principio ni al final. El nombre de una descarga puede llevar
+    el de un fichero subido («servidores [dic].csv»)."""
+    limpio = ' '.join(NO_VALEN_EN_HOJA.sub(' ', para_excel(titulo, ' ')).split())
+    return limpio[:31].strip("' ") or 'Hoja'
+
+
 def _xlsx(titulo, columnas, filas, aviso):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
     wb = Workbook(write_only=True)
-    hoja = wb.create_sheet(titulo[:31])
+    hoja = wb.create_sheet(titulo_de_hoja(titulo))
     hoja.freeze_panes = 'A3' if aviso else 'A2'
     muestra = filas[:MUESTRA_ANCHO]
     for n, columna in enumerate(columnas):

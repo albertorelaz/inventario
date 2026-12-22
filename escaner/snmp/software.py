@@ -29,7 +29,8 @@ despliegues).
 Lo mismo apunta el software de una auditoría (importacion/auditoria.py), con su Fuente: cada programa casa igual con el
 catálogo y lo que no está se da de alta igual (alta automática), pero se apunta con origen Auditoría, lo firma quien
 importa, y lo de una auditoría anterior que ya no trae se quita en el momento (reemplaza), no a los días. Cada fuente
-solo pone al día y quita lo suyo: la lectura SNMP no toca lo de una auditoría, ni la auditoría lo de la lectura.
+solo pone al día y quita lo suyo: la lectura SNMP no toca lo de una auditoría, ni la auditoría lo de la lectura (lo de
+un servidor que ya no se audita, porque ha pasado a leerse por SNMP, lo quita importa_auditoria --quitar).
 """
 import re
 import unicodedata
@@ -343,9 +344,10 @@ SNMP = Fuente()
 
 
 # ---------------------------------------------------------------------------------------------------- el plan
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Programa:
-    """Un programa leído: su texto (limpio) y su nombre y su versión (nombre_y_version())."""
+    """Un programa leído: su texto (limpio) y su nombre y su versión (nombre_y_version()). Sin __dict__ (slots): una
+    auditoría tiene en memoria los de todas las máquinas de su fichero mientras lo lee."""
     texto: str
     nombre: str
     version: str
@@ -353,10 +355,17 @@ class Programa:
     @property
     def clave(self):
         """Lo que lo identifica en el catálogo (la restricción software_unico): nombre y versión sin mayúsculas."""
-        return self.nombre.lower(), self.version.lower()
+        return _minusculas(self.nombre), _minusculas(self.version)
 
     def __str__(self):
         return f'{self.nombre} {self.version}'.strip()
+
+
+def _minusculas(texto):
+    """El texto en minúsculas: el mismo, si ya lo está (sin otra copia en memoria: una auditoría guarda la clave de cada
+    programa de cada máquina mientras lee el fichero, y casi todos van ya en minúsculas)."""
+    minusculas = texto.lower()
+    return texto if minusculas == texto else minusculas
 
 
 # una fila del software instalado de la máquina, con el nombre y la versión de su Software, si lo dio de alta la lectura

@@ -23,12 +23,13 @@ from django.db import OperationalError
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from aplicaciones.models import OrigenSoftware, Software, SoftwareInstalado
 from escaner.snmp import software
 from escaner.snmp.software import aplica_plan, planifica
 from maquinas.models import CategoriaMaquina, EstadoMaquina, Maquina
+from nucleo import descargas
 from nucleo.historial import eventos
 from nucleo.models import Ajustes, Nota
 
@@ -166,6 +167,62 @@ class Lee(TestCase):
                 self.assertRaisesMessage(lectura.FicheroInvalido, 'ocupa más de'):
             lee(contenido)
 
+    def test_las_filas_vacias_tambien_cuentan_en_la_pagina(self):
+        """Con máximo de filas con datos (la página), como mucho el doble leídas, contando las vacías: un fichero con
+        miles de filas vacías (o un Excel con una celda en la fila 1.048.576) no se lee entero."""
+        vacias = csv_de('srv-ejemplo;bash;5.2', *([''] * 9), 'srv-ejemplo;curl;7.88')     # la última, la 12
+        with self.assertRaisesMessage(lectura.FicheroInvalido, 'Llega más allá de la fila 11'):
+            lee(vacias, max_filas=5)
+        self.assertEqual(lee(vacias, max_filas=6).filas, 2)
+        self.assertEqual(lee(vacias, grande=True, max_filas=5).filas, 2)                 # la orden, sin tope
+        libro = Workbook()
+        ws = libro.active
+        ws.append(['Máquina', 'Software', 'Versión'])
+        ws.append(['srv-ejemplo', 'bash', '5.2'])
+        ws.cell(row=1048576, column=1, value=' ')
+        salida = io.BytesIO()
+        libro.save(salida)
+        with self.assertRaisesMessage(lectura.FicheroInvalido, 'Llega más allá de la fila 11'):
+            lee(salida.getvalue(), 'auditoria.xlsx', max_filas=5)
+
+    def test_de_un_excel_solo_las_columnas_de_la_cabecera_y_una_mas(self):
+        """Una celda suelta en la última columna (XFD) no hace leer 16.384 valores por fila; una de más justo después de
+        la cabecera sigue siendo un error de la fila."""
+        libro = Workbook()
+        ws = libro.active
+        ws.append(['Máquina', 'Software', 'Versión'])
+        ws.append(['srv-ejemplo', 'bash', '5.2'])
+        ws.append(['srv-ejemplo', 'curl', '7.88', 'de más'])
+        for fila in range(4, 54):
+            ws.cell(row=fila, column=16384, value=' ')
+        salida = io.BytesIO()
+        libro.save(salida)
+        filas = list(auditoria._filas_excel(salida.getvalue(), False))
+        self.assertEqual(len(filas), 53)
+        self.assertEqual({len(f) for f in filas[1:]}, {4})
+        leido = lee(salida.getvalue(), 'auditoria.xlsx')
+        self.assertEqual((leido.filas, [m.numero for m in leido.malas]), (2, [3]))
+        self.assertIn('más columnas que la cabecera', leido.malas[0].motivo)
+
+    def test_lo_leido_ocupa_poco(self):
+        """De cada programa se guarda su clave mientras se lee el fichero: sin __dict__ y, lo que ya va en minúsculas,
+        sin otra copia."""
+        p = lee(csv_de('srv-ejemplo;openssl;3.0.15-1~deb12u1')).maquinas['srv-ejemplo'].programas[0]
+        self.assertFalse(hasattr(p, '__dict__'))
+        self.assertIs(p.clave[0], p.nombre)
+        self.assertIs(p.clave[1], p.version)
+        self.assertEqual(software.Programa('Bash', 'Bash', '5.2').clave, ('bash', '5.2'))
+
+    def test_filas_con_errores_que_no_se_sabe_de_que_maquina_son(self):
+        """Sin la máquina, o con columnas de más y la máquina que no es la primera columna: no cuentan en ninguna (la
+        revisión no quita nada de ninguna máquina del fichero); con la máquina en la primera, en la suya."""
+        leido = lee(csv_de('srv-ejemplo;bash;5.2', ';openssl;3.0', 'srv-ejemplo2;nombre;con;punto y coma;1.0'))
+        self.assertEqual((leido.malas_total, leido.sin_maquina, leido.maquinas['srv-ejemplo'].errores,
+                          leido.maquinas['srv-ejemplo2'].errores), (2, 1, 0, 1))
+        leido = lee(csv_de('bash;5.2;srv-ejemplo', 'openssl;3.0;x;srv-ejemplo', cabecera='Software;Versión;Máquina'))
+        self.assertEqual((leido.malas_total, leido.sin_maquina, list(leido.maquinas)), (1, 1, ['srv-ejemplo']))
+        self.assertEqual(leido.maquinas['srv-ejemplo'].filas, 1)
+
 
 class ConServidores(TestCase):
     @classmethod
@@ -292,6 +349,20 @@ class Reemplaza(ConServidores):
         # y el catálogo de la lectura (libc6) sigue: está en una máquina
         self.assertTrue(Software.objects.filter(nombre='libc6', automatico=True).exists())
 
+    def test_avisa_si_la_lee_tambien_el_snmp(self):
+        """En Windows, el SNMP solo da el nombre («7-Zip 23.01 (x64)», sin la versión aparte) y la auditoría trae el
+        nombre y la versión: son dos del catálogo y la máquina los tiene los dos, uno de cada origen. La revisión lo
+        avisa en las máquinas que tienen algo apuntado por la lectura SNMP."""
+        aplica_plan(planifica(self.srv, ['7-Zip 23.01 (x64)', 'Microsoft Edge'], timezone.now()))
+        revision, _ = importa(csv_de('srv-ejemplo;7-Zip 23.01 (x64);23.01', 'srv-ejemplo2;bash;5.2'))
+        uno, otro = revision.maquinas
+        self.assertEqual((uno.maquina, uno.del_snmp, otro.del_snmp), (self.srv, 2, 0))
+        self.assertIn('La lee también el SNMP (2 programas apuntados por la lectura): lo que los dos escriben de otra '
+                      'forma sale dos veces', ' '.join(auditoria.avisos(uno)))
+        self.assertNotIn('SNMP', ' '.join(auditoria.avisos(otro)))
+        self.assertEqual(self.instalados(), {('7-Zip 23.01 (x64)', '', AUTOMATICO), ('Microsoft Edge', '', AUTOMATICO),
+                                             ('7-Zip 23.01 (x64)', '23.01', AUDITORIA)})
+
     def test_lo_que_tiene_algo_de_una_persona_no_se_quita(self):
         importa(csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo;openssl;3.0', 'srv-ejemplo;nginx;1.22'), DIA1)
         SoftwareInstalado.objects.filter(pk=self.instalacion('openssl', '3.0').pk).update(comentarios='Lo usa la web')
@@ -318,6 +389,36 @@ class Reemplaza(ConServidores):
                                              ('curl', '7.88', AUDITORIA)})
         self.assertEqual(hecho.quitados, 0)
         self.assertIn('1 fila con errores: no se quita nada', ' '.join(auditoria.avisos(revision.maquinas[0])))
+
+    def test_una_fila_con_errores_sin_maquina_segura_no_deja_quitar_nada(self):
+        """Si no se sabe de qué máquina es una fila con errores, puede ser de cualquiera: no se quita nada de ninguna
+        (sin la máquina, como un Excel que solo la pone en la primera fila de cada una; o movida por un «;» sin
+        comillas, con la máquina en otra columna que la primera)."""
+        for segundo in (csv_de('srv-ejemplo;bash;5.2', ';openssl;3.0', 'srv-ejemplo2;bash;5.2'),
+                        csv_de('bash;5.2;srv-ejemplo', 'openssl;3.0;x;srv-ejemplo', 'bash;5.2;srv-ejemplo2',
+                               cabecera='Software;Versión;Máquina')):
+            with self.subTest(segundo.splitlines()[2]):
+                SoftwareInstalado.objects.all().delete()
+                importa(csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo;openssl;3.0', 'srv-ejemplo2;bash;5.2',
+                               'srv-ejemplo2;curl;7.88'), DIA1)
+                revision, hecho = importa(segundo, DIA2)
+                self.assertEqual(hecho.quitados, 0)
+                self.assertEqual(self.instalados(), {('bash', '5.2', AUDITORIA), ('openssl', '3.0', AUDITORIA)})
+                self.assertEqual(self.instalados(self.srv2), {('bash', '5.2', AUDITORIA), ('curl', '7.88', AUDITORIA)})
+                self.assertEqual(revision.no_estan, [])         # ni sale como una máquina «x» que no está
+                self.assertEqual(revision.sin_importar, 1)
+                for d in revision.maquinas:
+                    self.assertIn('Filas con errores que no se sabe de qué máquina son (sin la máquina, o con columnas '
+                                  'de más): 1. No se quita nada de ninguna máquina', ' '.join(auditoria.avisos(d)))
+        # con la máquina en la primera columna, las columnas de más son de esa máquina: las demás quitan lo suyo
+        SoftwareInstalado.objects.all().delete()
+        importa(csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo;openssl;3.0', 'srv-ejemplo2;bash;5.2',
+                       'srv-ejemplo2;curl;7.88'), DIA1)
+        revision, hecho = importa(csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo;openssl;3;0', 'srv-ejemplo2;bash;5.2'),
+                                  DIA2)
+        self.assertEqual(self.instalados(), {('bash', '5.2', AUDITORIA), ('openssl', '3.0', AUDITORIA)})
+        self.assertEqual(self.instalados(self.srv2), {('bash', '5.2', AUDITORIA)})
+        self.assertEqual(hecho.quitados, 1)
 
     def test_maquinas_que_no_estan_o_retiradas(self):
         Maquina.objects.filter(pk=self.srv2.pk).update(estado=EstadoMaquina.RETIRADA)
@@ -397,11 +498,43 @@ class RevisaNoGuarda(ConServidores):
         self.assertEqual(self.instalacion('bash', '5.2').desde, DIA1)
         self.assertEqual(eventos(self.instalacion('bash', '5.2'))[0]['motivo'], 'Auditoría del 02/11/2026')
         manana = (timezone.localdate() + timedelta(days=1)).strftime('%d/%m/%Y')
-        for mal, dice in ((['--fecha', '31/02/2026'], 'no es un día'), (['--fecha', manana], 'aún no ha llegado')):
+        for mal, dice in ((['--fecha', '31/02/2026'], 'no es un día'), (['--fecha', manana], 'aún no ha llegado'),
+                          (['--fecha', '01/01/0001'], 'Es de antes de 2000: revisa el año.'),
+                          (['--fecha', '0202-12-01'], 'revisa el año')):
             with self.subTest(mal), self.assertRaisesMessage(CommandError, dice):
                 call_command('importa_auditoria', ruta, *mal, stdout=io.StringIO())
         with self.assertRaisesMessage(CommandError, 'le falta «Versión»'):
             call_command('importa_auditoria', self.fichero(b'Maquina;Software\n'), stdout=io.StringIO())
+        with self.assertRaisesMessage(CommandError, 'Falta el fichero de la auditoría'):
+            call_command('importa_auditoria', stdout=io.StringIO())
+
+    def test_la_orden_quita_lo_de_las_auditorias_de_una_maquina(self):
+        """--quitar: un servidor que ya no se audita (lo lee el SNMP, que no toca lo de las auditorías) se queda sin lo
+        de las auditorías, salvo lo que tiene algo de una persona; lo demás de la máquina y las otras máquinas,
+        igual."""
+        importa(csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo;openssl;3.0', 'srv-ejemplo;nginx;1.22',
+                       'srv-ejemplo2;bash;5.2'), DIA1)
+        aplica_plan(planifica(self.srv, ['bash 5.3'], timezone.now()))
+        SoftwareInstalado.objects.filter(pk=self.instalacion('nginx', '1.22').pk).update(comentarios='La usa la web')
+        openssl = self.instalacion('openssl', '3.0')
+        salida = io.StringIO()
+        call_command('importa_auditoria', '--quitar', 'SRV-EJEMPLO', '--simular', stdout=salida)
+        self.assertIn('«srv-ejemplo»: se quitarían 2 del software de las auditorías; 1 no se quita: tienen '
+                      'comentarios', salida.getvalue())
+        self.assertIn('Catálogo de software: se quitarían 1 que ya no estarían en ninguna máquina.', salida.getvalue())
+        self.assertEqual(len(self.instalados()), 4)
+        salida = io.StringIO()
+        call_command('importa_auditoria', '--quitar', 'srv-ejemplo', stdout=salida)
+        self.assertIn('«srv-ejemplo»: quitados 2 del software de las auditorías; 1 no se quita', salida.getvalue())
+        self.assertEqual(self.instalados(), {('nginx', '1.22', AUDITORIA), ('bash', '5.3', AUTOMATICO)})
+        self.assertEqual(self.instalados(self.srv2), {('bash', '5.2', AUDITORIA)})
+        self.assertEqual(eventos(openssl)[0]['motivo'], auditoria.SIN_AUDITORIAS)
+        self.assertFalse(Software.objects.filter(nombre='openssl').exists())        # ya en ninguna: del catálogo
+        for mal, dice in ((['--quitar', 'srv-nueva'], 'No están en el inventario, o están retiradas: «srv-nueva»'),
+                          ([self.fichero(csv_de('srv-ejemplo;bash;5.2')), '--quitar', 'srv-ejemplo'],
+                           'O el fichero de una auditoría o --quitar')):
+            with self.subTest(mal), self.assertRaisesMessage(CommandError, dice):
+                call_command('importa_auditoria', *mal, stdout=io.StringIO())
 
     def fichero(self, contenido):
         carpeta = tempfile.mkdtemp()
@@ -532,6 +665,11 @@ class EnLaWeb(ConServidores):
         self.assertContains(r, 'le falta «Versión»', status_code=400)
         r = self.sube(csv_de('srv-ejemplo;bash;5.2'), fecha=timezone.localdate() + timedelta(days=1), codigo=400)
         self.assertContains(r, 'aún no ha llegado', status_code=400)
+        # un año mal escrito: antes, la revisión fallaba siempre (la fecha se salía de lo que cabe al restarle días)
+        for fecha in (date(1, 1, 1), date(202, 12, 1), date(1999, 12, 31)):
+            with self.subTest(fecha):
+                r = self.sube(csv_de('srv-ejemplo;bash;5.2'), fecha=fecha, codigo=400)
+                self.assertContains(r, 'Es de antes de 2000: revisa el año.', status_code=400)
         r = self.sube(csv_de('srv-ejemplo;bash;5.2'), nombre='auditoria.txt', codigo=400)
         self.assertContains(r, 'Tiene que ser un CSV o un Excel .xlsx.', status_code=400)
         with mock.patch.object(auditoria, 'MAX_FILAS_WEB', 1):
@@ -553,6 +691,41 @@ class EnLaWeb(ConServidores):
         self.assertRedirects(r, reverse('importacion:auditoria'))
         i.refresh_from_db()
         self.assertEqual((i.estado, bytes(i.contenido)), (Importacion.Estado.DESCARTADA, b''))
+
+    def test_descartar_mientras_se_importa_no_la_descarta(self):
+        """Se importa en la petición, con su fila bloqueada: el descarte que llega a la vez espera y, ya importada, no
+        la toca (antes la dejaba «Descartada» con el software ya guardado)."""
+        self.sube(csv_de('srv-ejemplo;bash;5.2'))
+        i = Importacion.objects.get()
+        huella = self.client.get(i.get_absolute_url()).context['huella']
+
+        def se_importa_entretanto(importacion):
+            # lo que ve el descarte al acabar de esperar: la importación ya guardada
+            auditoria.importa(Importacion.objects.get(pk=importacion.pk), huella)
+            return False
+        with mock.patch('importacion.vistas.segundo_plano.importando', side_effect=se_importa_entretanto):
+            r = self.client.post(reverse('importacion:descartar', args=[i.pk]), follow=True)
+        self.assertContains(r, 'Este fichero ya se importó o se descartó.')
+        i.refresh_from_db()
+        self.assertEqual(i.estado, Importacion.Estado.HECHA)
+        self.assertEqual(self.instalados(), {('bash', '5.2', AUDITORIA)})
+        # y el de una ya descartada, tampoco
+        i = Importacion.objects.create(fichero='otra.csv', contenido=b'x', usuario=self.admin,
+                                       entidad=Importacion.AUDITORIA, modo=Importacion.Modo.REEMPLAZAR,
+                                       fecha_auditoria=DIA1)
+        self.assertTrue(i.descarta())
+        self.assertFalse(Importacion.objects.get(pk=i.pk).descarta())
+
+    def test_descargar_con_un_nombre_que_no_cabe_en_una_hoja(self):
+        """El nombre de la hoja sale del fichero subido: lo que Excel no admite en él ([]:*?/\\) se quita."""
+        self.sube(csv_de('srv-ejemplo;bash;5.2'), nombre="'servidores [dic]: *?.csv")
+        i = Importacion.objects.get()
+        d = self.client.get(reverse('importacion:auditoria_descargar', args=[i.pk]))
+        self.assertEqual(d.status_code, 200)
+        self.assertEqual(load_workbook(io.BytesIO(d.content)).sheetnames, ["Auditoria 'servidores dic"])
+        self.assertEqual(descargas.titulo_de_hoja("'Hoja [1]/2'"), 'Hoja 1 2')
+        self.assertEqual(descargas.titulo_de_hoja('x' * 40), 'x' * 31)
+        self.assertEqual(descargas.titulo_de_hoja('[]\x07'), 'Hoja')
 
     def test_quien_puede(self):
         url = reverse('importacion:auditoria')

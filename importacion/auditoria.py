@@ -26,9 +26,12 @@ En cada máquina del fichero, el software de la auditoría se reemplaza por el d
   (comentarios, campos personalizados o notas), como en la lectura SNMP;
 - lo apuntado a mano, importado o por la lectura SNMP no se toca nunca, y si ya está así no se apunta otra vez.
 Una máquina con alguna fila con errores en el fichero, o con más de TOPE_SOFTWARE programas, no pierde nada (como una
-lectura SNMP que no se ha podido leer entera): se apunta lo que se puede y no se quita nada. Las máquinas que no salen
-en el fichero no se tocan. Las filas repetidas (la misma máquina, el mismo nombre y la misma versión, sin mirar
-mayúsculas) cuentan una vez.
+lectura SNMP que no se ha podido leer entera): se apunta lo que se puede y no se quita nada. Una fila con errores que no
+se sabe de qué máquina es (sin la máquina, o con columnas de más y la máquina no en la primera columna: un «;» sin
+comillas la ha movido) puede ser de cualquiera: entonces no se quita nada de ninguna. Las máquinas que no salen en el
+fichero no se tocan. Las filas repetidas (la misma máquina, el mismo nombre y la misma versión, sin mirar mayúsculas)
+cuentan una vez. La lectura SNMP no toca lo de las auditorías: el de un servidor que ya no se audita (ha pasado a
+leerse por SNMP) lo quita importa_auditoria --quitar (quita_auditorias).
 
 revisa() dice lo que se haría sin escribir nada (la página lo enseña antes de importar, vistas_auditoria.py, y lo
 mismo dice importa_auditoria --simular); importa() lo hace todo en una transacción, con el candado de las
@@ -36,9 +39,11 @@ importaciones (proceso.bloquea), firmado con el motivo «Auditoría del dd/mm/aa
 (su huella). Al acabar, como al acabar una ronda SNMP, se quita del catálogo lo que tenía alta automática y ya no está
 en ninguna máquina (software.quita_huerfanos), con el mismo motivo.
 
-Límites: en la web, el fichero de siempre (lectura.MAX_BYTES) y como mucho MAX_FILAS_WEB filas con datos (la revisión y
-la importación se hacen dentro de la petición, que gunicorn corta a los 60 s); la orden, hasta lectura.MAX_BYTES_GRANDE
-y sin máximo de filas, leyéndolo fila a fila.
+Límites: en la web, el fichero de siempre (lectura.MAX_BYTES), como mucho MAX_FILAS_WEB filas con datos y el doble
+leídas, contando las vacías (la revisión y la importación se hacen dentro de la petición, que gunicorn corta a los 60 s:
+un fichero hecho para hacer daño tiene que seguir costando poco); la orden, hasta lectura.MAX_BYTES_GRANDE y sin máximo
+de filas, leyéndolo fila a fila (con todo lo leído en memoria: la guía dice cuánta). De un Excel se leen solo las
+columnas de la cabecera y una más. El día de la auditoría, uno que ya ha llegado y no de antes de PRIMER_DIA.
 """
 import csv
 import hashlib
@@ -65,6 +70,7 @@ MAX_FILAS_WEB = 20000               # filas con datos de un fichero subido por l
 MAX_MALAS = 1000                    # las filas con errores que se recuerdan (de las demás, cuántas)
 MAX_REPETIDAS = 1000                # lo mismo, de las repetidas
 HORA = time(12)                     # la «Última vez visto» de lo que trae: el día de la auditoría, a esta hora
+PRIMER_DIA = date(2000, 1, 1)       # el día de una auditoría, no antes: uno de antes es un año mal escrito («0202»)
 
 
 def motivo(fecha):
@@ -87,6 +93,16 @@ class Auditoria(Fuente):
 
     def motivo(self, paso, m, dias=None):
         return motivo(self.fecha)
+
+
+def por_que_no_vale(fecha):
+    """Por qué no vale ese día como el de una auditoría ('' si vale): uno que aún no ha llegado, o de antes de
+    PRIMER_DIA (la página y la orden)."""
+    if fecha > timezone.localdate():
+        return 'Es un día que aún no ha llegado.'
+    if fecha < PRIMER_DIA:
+        return f'Es de antes de {PRIMER_DIA.year}: revisa el año.'
+    return ''
 
 
 def momento(fecha):
@@ -124,21 +140,25 @@ class DeLaMaquina:
 @dataclass
 class Leido:
     """Lo leído del fichero: cada máquina (DeLaMaquina, por su nombre sin mayúsculas), las filas con errores (como mucho
-    MAX_MALAS; malas_total, todas), las repetidas ([(fila, la de antes)], como mucho MAX_REPETIDAS) y cuántas filas con
-    datos tiene."""
+    MAX_MALAS; malas_total, todas; sin_maquina, las que no se sabe de qué máquina son), las repetidas ([(fila, la de
+    antes)], como mucho MAX_REPETIDAS) y cuántas filas con datos tiene."""
     maquinas: dict = field(default_factory=dict)
     malas: list = field(default_factory=list)
     malas_total: int = 0
+    sin_maquina: int = 0
     repetidas: list = field(default_factory=list)
     repetidas_total: int = 0
     filas: int = 0
 
-    def mala(self, numero, maquina, nombre, version, por):
+    def mala(self, numero, maquina, nombre, version, por, de_la_maquina=None):
+        """Una fila con errores: cuenta en su máquina (de_la_maquina, DeLaMaquina) o, si no se sabe cuál es (sin la
+        máquina, o movida por columnas de más), en sin_maquina, que no deja quitar nada de ninguna."""
         self.malas_total += 1
         if len(self.malas) < MAX_MALAS:
             self.malas.append(Mala(numero, maquina, f'{nombre} {version}'.strip(), por))
-        de_la_maquina = self.maquinas.get(maquina.lower()) if maquina else None
-        if de_la_maquina is not None:
+        if de_la_maquina is None:
+            self.sin_maquina += 1
+        else:
             de_la_maquina.errores += 1
 
 
@@ -210,7 +230,9 @@ def _filas_csv(binario):
 
 
 def _filas_excel(contenido, grande):
-    """Las filas de la única hoja del Excel (la cabecera, la primera), con los límites de lectura.abre."""
+    """Las filas de la única hoja del Excel (la cabecera, la primera), con los límites de lectura.abre. De las de
+    debajo, solo las columnas de la cabecera y una más (para ver si una fila trae de más), como lectura._hoja: una celda
+    suelta en la columna XFD no hace leer 16.384 valores por fila."""
     libro = lectura.abre(contenido, grande)
     try:
         hojas = libro.worksheets
@@ -220,7 +242,12 @@ def _filas_excel(contenido, grande):
                                           f'{", ".join(CABECERAS)} (tiene {len(hojas)}: {nombres}).')
         ws = hojas[0]
         ws.reset_dimensions()                       # no se cree el tamaño que dice tener la hoja
-        yield from ws.iter_rows(values_only=True)
+        cabecera = next(ws.iter_rows(max_row=1, values_only=True), None) or ()
+        yield cabecera
+        ancho = len(cabecera)
+        while ancho and vacio(cabecera[ancho - 1]):
+            ancho -= 1
+        yield from ws.iter_rows(min_row=2, max_col=ancho + 1, values_only=True)
     except lectura.FicheroInvalido:
         raise
     except Exception as e:      # noqa: BLE001  openpyxl lee la hoja al recorrerla: sus errores salen aquí
@@ -256,8 +283,15 @@ def _lee(filas, max_filas):
         raise lectura.FicheroInvalido(f'Está vacío: la primera fila tiene que ser la cabecera «{";".join(CABECERAS)}».')
     columnas = _columnas(cabecera)
     ancho = max(columnas.values()) + 1
+    # las filas que se leen, contando las vacías (un Excel puede llevar celdas vacías hasta la fila 1.048.576): con
+    # máximo de filas con datos, como mucho el doble, para que leer uno hecho para hacer daño siga costando poco
+    tope = None if max_filas is None else 2 * max_filas + 1
     leido = Leido()
     for numero, valores in enumerate(filas, start=2):
+        if tope is not None and numero > tope:
+            raise lectura.FicheroInvalido(
+                f'Llega más allá de la fila {tope}: borra las filas vacías (también las del final) o divídelo por '
+                'máquinas.')
         valores = tuple(valores or ())
         if all(vacio(v) for v in valores):
             continue                                # las filas vacías (y las del final de un Excel)
@@ -269,22 +303,29 @@ def _lee(filas, max_filas):
                 'orden importa_auditoria.')
         maquina, nombre, version = (_limpio(valores[columnas[c]]) if columnas[c] < len(valores) else ''
                                     for c in CAMPOS)
-        if maquina and len(maquina) <= LARGO_MAQUINA and maquina.lower() not in leido.maquinas:
-            leido.maquinas[maquina.lower()] = DeLaMaquina(maquina, numero)
-        de_la_maquina = leido.maquinas.get(maquina.lower()) if maquina else None
-        if de_la_maquina is not None:
+        de_mas = valores[ancho:]
+        por = _por_que_no(maquina, nombre, version, de_mas)
+        # de qué máquina es la fila: la de su columna, si la trae y cabe; salvo si trae columnas de más y la máquina no
+        # va en la primera (un «;» sin comillas antes de ella la ha movido: la que pone puede ser otra)
+        movida = columnas['maquina'] > 0 and any(not vacio(v) for v in de_mas)
+        de_la_maquina = None
+        if maquina and len(maquina) <= LARGO_MAQUINA and not movida:
+            de_la_maquina = leido.maquinas.get(maquina.lower())
+            if de_la_maquina is None:
+                de_la_maquina = leido.maquinas[maquina.lower()] = DeLaMaquina(maquina, numero)
             de_la_maquina.filas += 1
-        por = _por_que_no(maquina, nombre, version, valores[ancho:])
         if por:
-            leido.mala(numero, maquina, nombre, version, por)
+            leido.mala(numero, maquina, nombre, version, por, de_la_maquina)
             continue
         p = Programa(f'{nombre} {version}'.strip(), nombre, version)
-        if p.clave in de_la_maquina.claves:
+        k = p.clave
+        antes = de_la_maquina.claves.get(k)
+        if antes is not None:
             leido.repetidas_total += 1
             if len(leido.repetidas) < MAX_REPETIDAS:
-                leido.repetidas.append((numero, de_la_maquina.claves[p.clave]))
+                leido.repetidas.append((numero, antes))
             continue
-        de_la_maquina.claves[p.clave] = numero
+        de_la_maquina.claves[k] = numero
         de_la_maquina.programas.append(p)
     return leido
 
@@ -310,7 +351,7 @@ def _por_que_no(maquina, nombre, version, de_mas):
 
 
 # ------------------------------------------------------------------------------------------------ revisarlo
-def _maquinas(nombres):
+def maquinas_por_nombre(nombres):
     """({nombre sin mayúsculas: Maquina} de las que no están retiradas, {lo mismo: Maquina} de las retiradas que se
     llaman así y no tienen otra en uso con su nombre), en una consulta: por Lower(nombre) (el índice del nombre único
     entre las que no están retiradas) y, los que Python y PostgreSQL pueden pasar distinto a minúsculas, también tal
@@ -333,11 +374,14 @@ def _maquinas(nombres):
 
 @dataclass
 class DeUna:
-    """Lo que se haría (o se ha hecho) en una máquina: lo que trae el fichero, su Plan (software.Plan) y, si ya tiene
-    software de una auditoría de un día posterior, ese día (esta la reemplaza igual: lo avisa la revisión)."""
+    """Lo que se haría (o se ha hecho) en una máquina: lo que trae el fichero, su Plan (software.Plan), si ya tiene
+    software de una auditoría de un día posterior, ese día (esta la reemplaza igual: lo avisa la revisión), y cuántos
+    programas le ha apuntado la lectura SNMP (lo que las dos escriben de otra forma sale dos veces: también se
+    avisa)."""
     leida: DeLaMaquina
     plan: object
     posterior: date = None
+    del_snmp: int = 0
 
     @property
     def maquina(self):
@@ -404,13 +448,13 @@ def revisa(leido, fecha, reglas=None):
     (software.planifica con la fuente Auditoria), las que no están y las retiradas, y lo que pasaría en el catálogo. No
     escribe nada: unas consultas por máquina (dos del plan) y cinco más. reglas: software.Reglas (sin ellas, las de
     ahora)."""
-    from django.db.models import Max
+    from django.db.models import Count, Max
 
     from aplicaciones.models import OrigenSoftware, SoftwareInstalado
     reglas = reglas or software.Reglas.actuales()
     fuente, visto = Auditoria(fecha), momento(fecha)
     revision = Revision(fecha, leido)
-    en_uso, retiradas = _maquinas([m.nombre for m in leido.maquinas.values()])
+    en_uso, retiradas = maquinas_por_nombre([m.nombre for m in leido.maquinas.values()])
     encontradas = []
     for leida in leido.maquinas.values():
         if leida.clave in en_uso:
@@ -419,14 +463,23 @@ def revisa(leido, fecha, reglas=None):
             revision.retiradas.append((leida, retiradas[leida.clave]))
         else:
             revision.no_estan.append(leida)
-    ultimas = dict(SoftwareInstalado.objects.filter(maquina__in=[m.pk for _, m in encontradas],
-                                                    origen=OrigenSoftware.AUDITORIA)
-                   .order_by().values('maquina').annotate(u=Max('ultima_vez')).values_list('maquina', 'u'))
+    # de cada máquina, el último día de lo suyo de las auditorías y cuántos programas le ha apuntado la lectura SNMP
+    ultimas, del_snmp = {}, {}
+    origenes = [OrigenSoftware.AUDITORIA, OrigenSoftware.AUTOMATICO]
+    filas = (SoftwareInstalado.objects.filter(maquina__in=[m.pk for _, m in encontradas], origen__in=origenes)
+             .order_by().values('maquina', 'origen').annotate(u=Max('ultima_vez'), n=Count('pk')))
+    for pk, origen, u, n in filas.values_list('maquina', 'origen', 'u', 'n'):
+        if origen == OrigenSoftware.AUDITORIA:
+            ultimas[pk] = u
+        else:
+            del_snmp[pk] = n
     for leida, maquina in sorted(encontradas, key=lambda x: (x[1].nombre.lower(), x[1].pk)):
-        plan = software.planifica(maquina, leida.programas, visto, reglas, fuente, con_errores=leida.errores)
+        # una fila con errores que no se sabe de qué máquina es puede ser de cualquiera: no se quita nada de ninguna
+        plan = software.planifica(maquina, leida.programas, visto, reglas, fuente,
+                                  con_errores=leida.errores + leido.sin_maquina)
         ultima = ultimas.get(maquina.pk)
         posterior = timezone.localdate(ultima) if ultima is not None and timezone.localdate(ultima) > fecha else None
-        revision.maquinas.append(DeUna(leida, plan, posterior))
+        revision.maquinas.append(DeUna(leida, plan, posterior, del_snmp.get(maquina.pk, 0)))
     revision.catalogo = software.huerfanos_previstos(revision.planes)
     return revision
 
@@ -521,6 +574,42 @@ def importa(importacion, huella=None, espera=True, puede_dar_de_alta=True):
     return hecho
 
 
+# ------------------------------------------------------------------------------------------------ dejar de auditarla
+# el motivo de lo que quita importa_auditoria --quitar (también del catálogo, al acabar)
+SIN_AUDITORIAS = 'Ya no se audita: se quita lo de las auditorías (importa_auditoria --quitar)'
+
+
+def lo_de_las_auditorias(maquinas):
+    """[(Maquina, [pk de lo de las auditorías que se quitaría], cuántos se quedan)] de esas máquinas: se quedan los que
+    tienen algo de una persona (comentarios, campos personalizados o notas), como en la lectura SNMP. Sin escribir
+    nada: una consulta por máquina."""
+    from django.db.models import BooleanField, ExpressionWrapper
+
+    from aplicaciones.models import OrigenSoftware, SoftwareInstalado
+    salida = []
+    for m in maquinas:
+        filas = list(SoftwareInstalado.objects.filter(maquina=m, origen=OrigenSoftware.AUDITORIA).annotate(
+            de_una_persona=ExpressionWrapper(software._de_una_persona(), output_field=BooleanField()))
+            .values_list('pk', 'de_una_persona'))
+        salida.append((m, [pk for pk, persona in filas if not persona], sum(persona for _, persona in filas)))
+    return salida
+
+
+def quita_auditorias(maquinas):
+    """Quita de esas máquinas lo apuntado por las auditorías (lo_de_las_auditorias()): para un servidor que ya no se
+    audita, porque ha pasado a leerse por SNMP (la lectura no toca lo de las auditorías, que se quedaría como estaba
+    el día de la última). Lo firma el contexto del historial en el que se llama. [(Maquina, quitados, se quedan)]."""
+    from aplicaciones.models import OrigenSoftware, SoftwareInstalado
+    salida = []
+    for m, pks, quedan in lo_de_las_auditorias(maquinas):
+        # otra vez de las auditorías, de esta máquina y sin nada de una persona: lo que alguien ha cambiado a la vez se
+        # queda
+        _, por_tabla = SoftwareInstalado.objects.filter(pk__in=pks, maquina=m, origen=OrigenSoftware.AUDITORIA).exclude(
+            software._de_una_persona()).delete()
+        salida.append((m, por_tabla.get('aplicaciones.SoftwareInstalado', 0), quedan))
+    return salida
+
+
 # ------------------------------------------------------------------------------------------------ contarlo
 EN_EL_RESULTADO = 200       # las filas con errores y las máquinas que no están que se guardan en el resultado
 
@@ -590,12 +679,16 @@ def lineas_de(d, hecho=None):
 
 
 def avisos(d):
-    """Lo que hay que saber de una máquina antes de importar: por qué no se quita nada, lo que no se apunta y si ya
-    tiene una auditoría posterior."""
+    """Lo que hay que saber de una máquina antes de importar: por qué no se quita nada, lo que no se apunta, si ya
+    tiene una auditoría posterior y si la lee también el SNMP."""
     p, salida = d.plan, []
-    if p.con_errores:
-        salida.append(f'{p.con_errores} fila{"s" if p.con_errores != 1 else ""} con errores: no se quita nada de la '
-                      'máquina hasta que el fichero la traiga entera y sin errores.')
+    suyas, sin_maquina = d.leida.errores, p.con_errores - d.leida.errores
+    if suyas:
+        salida.append(f'{suyas} fila{"s" if suyas != 1 else ""} con errores: no se quita nada de la máquina hasta que '
+                      'el fichero la traiga entera y sin errores.')
+    if sin_maquina:
+        salida.append(f'Filas con errores que no se sabe de qué máquina son (sin la máquina, o con columnas de más): '
+                      f'{sin_maquina}. No se quita nada de ninguna máquina del fichero hasta que venga sin ellas.')
     if p.cortada:
         salida.append(f'Trae {p.cortada} programas: se apuntan los {software.TOPE_SOFTWARE} primeros y no se quita '
                       'nada.')
@@ -610,6 +703,10 @@ def avisos(d):
     if d.posterior:
         salida.append(f'Ya tiene software de la auditoría del {d.posterior:%d/%m/%Y}, posterior a esta: lo de aquella '
                       'que esta no traiga se quita.')
+    if d.del_snmp:
+        salida.append(f'La lee también el SNMP ({d.del_snmp} programas apuntados por la lectura): lo que los dos '
+                      'escriben de otra forma sale dos veces, uno de cada origen (en Windows, casi todo: el SNMP no da '
+                      'la versión aparte). Si el SNMP la lee entera, no hace falta auditarla.')
     return salida
 
 

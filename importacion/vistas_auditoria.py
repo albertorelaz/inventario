@@ -73,8 +73,9 @@ class AuditoriaFormulario(forms.Form):
 
     def clean_fecha(self):
         fecha = self.cleaned_data['fecha']
-        if fecha > timezone.localdate():
-            raise forms.ValidationError('Es un día que aún no ha llegado.')
+        error = auditoria.por_que_no_vale(fecha)
+        if error:
+            raise forms.ValidationError(error)
         return fecha
 
 

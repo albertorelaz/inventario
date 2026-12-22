@@ -657,7 +657,10 @@ def descartar(request, pk):
         messages.warning(request, SE_IMPORTA)
         return redirect(importacion)
     if importacion.estado == Importacion.Estado.COMPROBADA:
-        importacion.descarta()          # y para lo suyo que esté en la cola o revisándose
+        if not importacion.descarta():  # y para lo suyo que esté en la cola o revisándose
+            # se ha importado entretanto (la de una auditoría, en la petición): ya no se descarta
+            messages.warning(request, proceso.por_que_no(None))
+            return redirect(importacion)
         messages.success(request, f'Descartado «{importacion.fichero}»: no se ha importado nada.')
     return redirect('importacion:auditoria' if importacion.es_auditoria else 'importacion:inicio')
 
