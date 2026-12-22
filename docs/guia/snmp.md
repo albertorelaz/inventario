@@ -69,10 +69,19 @@ administración (quien puede cambiar los perfiles de acceso) decide a qué equip
 - **Un clúster no tiene nada que confirmar.** Se lee por la API de su hipervisor en el **servidor de su perfil**
   (vCenter o un nodo de Proxmox VE), con el puerto y la huella del certificado del perfil: nada del clúster ni de sus
   máquinas (su nombre, sus hosts, sus IPs), que cambian también otros, dice adónde va el secreto. Y el perfil solo lo
-  edita la administración: con otro servidor (u otro tipo), el secreto o la contraseña se vuelven a escribir. Así que
-  quien no puede cambiar los perfiles no lleva el secreto a otro sitio ni por el clúster ni por el perfil
-  ([Proxmox VE y vCenter](hipervisores.md#en-el-inventario)). Un perfil de hipervisor no se pone en una máquina: la
-  leería en su IP principal o su nombre.
+  edita la administración: con otro servidor (u otro tipo), con una huella del certificado nueva o sin ninguna, el
+  secreto o la contraseña se vuelven a escribir. Además, al conectar y antes de mandar nada, se mira la IP a la que
+  lleva de verdad el servidor del perfil (si es un nombre, la decide el DNS): si es la del propio servidor del
+  inventario o una que no es de un equipo (de enlace local, de multidifusión, reservada...), no se le manda nada, y
+  una IP pública solo con la huella del certificado en el perfil. Así que quien no puede cambiar los perfiles no lleva
+  el secreto a otro sitio ni por el clúster ni por el perfil ([Proxmox VE y vCenter](hipervisores.md#en-el-inventario)).
+  Un perfil de hipervisor no se pone en una máquina: la leería en su IP principal o su nombre.
+- **Lo guardado no va a otro certificado sin volver a escribirlo.** En un perfil de una API (la del cortafuegos, la de
+  Proxmox VE o la de vCenter), al añadir una huella del certificado o al quitarlas todas: el secreto de Proxmox VE o
+  la contraseña de vCenter hay que volver a escribirlos (el formulario lo pide), y la clave de API del cortafuegos, si
+  no se escribe otra vez en el mismo **Editar**, se borra, con un aviso (se vuelve a obtener con **Obtener la clave de
+  API**: [La API de los cortafuegos](cortafuegos.md#en-el-inventario)). Quitar una huella de varias, o cambiar el
+  puerto, no lo pide.
 
 ### Probar un perfil
 

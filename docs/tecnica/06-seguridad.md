@@ -124,11 +124,15 @@ Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos es
   el historial y en el registro de la aplicación ([la guía](../guia/snmp.md#quién-decide-adónde-van-las-claves)). Los
   cortafuegos de la API sin la huella de su certificado, además, solo en su IP principal de la red de dentro. Los
   clústeres que se leen por la API de Proxmox VE o vCenter no guardan un destino: van al servidor, el puerto y la
-  huella de su propio perfil, que solo edita la administración (con otro servidor o de otro tipo, el secreto se vuelve
-  a escribir: el guardado no se manda a otro sitio), y nada de lo que cambian los demás en el clúster o en sus
-  máquinas lo cambia; el perfil de un hipervisor no va en una máquina (la leería en su IP principal o su nombre).
-  Lo comprueban la ronda, «Probar» y `lee_snmp --cluster` por igual (escaner/hipervisores/ronda.prepara y
-  descubrimiento/probar.prueba_hipervisor).
+  huella de su propio perfil, que solo edita la administración (con otro servidor o de otro tipo, con una huella del
+  certificado nueva o sin ninguna, el secreto se vuelve a escribir: el guardado no se manda a otro sitio ni a otro
+  certificado), y nada de lo que cambian los demás en el clúster o en sus máquinas lo cambia; el perfil de un
+  hipervisor no va en una máquina (la leería en su IP principal o su nombre). Al conectar, antes de mandar nada, se
+  mira además la IP a la que lleva de verdad el servidor del perfil (un nombre lo resuelve el DNS): ni la del propio
+  servidor ni una que no es de un equipo, y una pública solo con la huella en el perfil (abajo, «Adónde van las
+  credenciales de una API»). Lo comprueban la ronda, «Probar» y `lee_snmp --cluster` por igual
+  (escaner/hipervisores/ronda.prepara, descubrimiento/probar.prueba_hipervisor y, al conectar,
+  escaner/api_https.Destino.comprueba_ip).
 - **La aplicación entra en la base con su propia cuenta**, `aplicacion`, que no es superusuario: no puede crear bases
   ni cuentas, ni ejecutar órdenes en el contenedor de la base, ni cambiar su configuración, ni saltarse los permisos.
   Es la dueña de la base del inventario, así que las migraciones siguen cambiando las tablas. El superusuario de la

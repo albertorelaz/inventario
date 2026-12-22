@@ -174,8 +174,10 @@ que se llama exactamente como el del inventario.
    ir en varios (uno por clúster de vCenter). Un perfil de hipervisor no se pone en las máquinas, solo en los clústeres.
    El perfil de un clúster solo lo pone, lo cambia o lo quita la administración (a los demás el campo les sale sin
    poder tocarlo, y en la importación es un error de la fila), como el de una máquina; pero, al contrario que el de
-   una máquina, no hay un destino que confirmar en Lecturas SNMP: se lee siempre en el servidor del perfil, y lo que
-   otros cambian en el clúster o en sus hosts no lo lleva a otro sitio ([Quién decide adónde van las
+   una máquina, no hay un destino que confirmar en Lecturas SNMP: se lee siempre en el servidor del perfil (con la IP
+   a la que lleva mirada antes de mandar nada, en cada lectura: punto 1), y lo que otros cambian en el clúster o en
+   sus hosts no lo lleva a otro sitio. Con otro servidor, otro tipo, una huella del certificado nueva o sin ninguna,
+   el secreto o la contraseña del perfil se vuelven a escribir ([Quién decide adónde van las
    claves](snmp.md#quién-decide-adónde-van-las-claves)).
 4. **Los hosts**: que cada nodo de Proxmox VE o host de vCenter esté en el inventario como máquina física de una
    categoría de tipo Servidor (como «Hipervisor»), con su IP o con el nombre que le da el hipervisor. Los que no están,
