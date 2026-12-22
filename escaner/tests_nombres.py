@@ -20,7 +20,6 @@ from cryptography import x509
 from django.test import SimpleTestCase, TestCase
 
 from aplicaciones.models import Aplicacion, Despliegue
-from maquinas.models import Maquina
 from nucleo.pruebas import inet
 from red.models import DireccionIP
 
@@ -78,7 +77,8 @@ class Valido(SimpleTestCase):
                 self.assertEqual(nombres.valido(texto), '')
 
     def test_los_de_un_certificado_completos(self):
-        """De un certificado, solo nombres completos: «localhost», «router», «switch» son los de serie de los equipos."""
+        """De un certificado, solo nombres completos: «localhost», «router» o «switch» son los de serie de los
+        equipos."""
         self.assertEqual(nombres.valido('router', de_certificado=True), '')
         self.assertEqual(nombres.valido('router.example.org', de_certificado=True), 'router.example.org')
 

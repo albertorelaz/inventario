@@ -30,8 +30,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 POR_PUERTO = 10         # nombres por puerto, como mucho (también los que ya tienen su fila, que van los primeros)
-POR_RONDA = 1000        # lecturas por nombre en cada pasada, como mucho (las webs y los certificados, cada uno las suyas)
-POR_IP = 4              # lecturas por nombre a la vez a una misma IP: un servidor con muchas webs no las recibe de golpe
+POR_RONDA = 1000        # lecturas por nombre en cada pasada, como mucho (las webs y los certificados, las suyas)
+POR_IP = 4              # lecturas por nombre a la vez a una misma IP: un servidor con muchas webs no las recibe juntas
 LARGO = 253             # el de un nombre DNS entero (sin el punto del final)
 LARGO_LEIDO = 1024      # lo que se mira de un texto que llega de un certificado: más largo, no es un nombre
 
@@ -153,8 +153,8 @@ class Conocidos:
                     self._desplegadas[maquina].add(hosts[aplicacion])
 
     def de(self, ip):
-        """Los nombres del inventario de una DireccionIP, en orden: su nombre DNS, el de su máquina (si es un nombre DNS)
-        y los de las URLs de las aplicaciones de su máquina o de esos nombres."""
+        """Los nombres del inventario de una DireccionIP, en orden: su nombre DNS, el de su máquina (si es un nombre
+        DNS) y los de las URLs de las aplicaciones de su máquina o de esos nombres."""
         maquina = ip.maquina if ip.maquina_id else None
         propios = [ip.nombre_dns, maquina.nombre if maquina is not None else '']
         salida = [valido(ip.nombre_dns)]
@@ -211,8 +211,8 @@ def para(inventario=(), certificado=(), ya=(), urls=(), tope=POR_PUERTO):
 
 # -------------------------------------------------------------------------------------------------- a la vez
 def a_la_vez(trabajos, lee, simultaneas, ip_de):
-    """[(trabajo, lee(trabajo))] de todos, en su orden: `simultaneas` a la vez y, a una misma IP (ip_de(trabajo)), POR_IP
-    como mucho. Se reparten intercalando las IPs, para que los hilos no se queden esperando a la misma."""
+    """[(trabajo, lee(trabajo))] de todos, en su orden: `simultaneas` a la vez y, a una misma IP (ip_de(trabajo)),
+    POR_IP como mucho. Se reparten intercalando las IPs, para que los hilos no se queden esperando a la misma."""
     if not trabajos:
         return []
     turnos = {ip: threading.BoundedSemaphore(POR_IP) for ip in {ip_de(t) for t in trabajos}}

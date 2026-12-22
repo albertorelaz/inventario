@@ -7,6 +7,8 @@ Pruebas de los certificados leídos en los puertos TLS (escaner/certificados.py)
 - la renovación retira el anterior de origen Escáner de esa máquina, y nunca uno escrito a mano;
 - un autofirmado no se apunta, solo se cuenta; un puerto sin TLS no da nada;
 - se lee el puerto de un despliegue que responde (8080), y no se lee nada de una máquina excluida del descubrimiento;
+- con cada nombre del puerto en el saludo TLS (SNI): el de cada nombre se apunta y el mismo, una vez; también con los
+  nombres de sus webs encontradas por nombre; los que no valen no se piden; los topes;
 - sondas.certificado, una vez de verdad, contra un servidor TLS en 127.0.0.1 (y contra uno sin TLS).
 La CA, sus certificados y el autofirmado se generan aquí con cryptography; la sonda va simulada salvo en la última.
 """
@@ -35,7 +37,7 @@ from nucleo.models import Ajustes
 from nucleo.pruebas import red
 from red.models import Segmento
 
-from . import certificados, sondas, webs
+from . import certificados, nombres, sondas, webs
 from .puertos import EscaneoPuertos
 from .tests import equipo
 
@@ -104,18 +106,19 @@ class ConEscaneo(TestCase):
         cls.m1, cls.m2 = cls.web1.maquina, cls.web2.maquina
 
     def escanea(self, abiertos, certs):
-        """abiertos = {ip: {puertos}}; certs = {(ip, puerto): DER}. Devuelve (escaneo, llamadas a la sonda, salida)."""
+        """abiertos = {ip: {puertos}}; certs = {(ip, puerto): DER} (el que enseña con cualquier nombre o sin él) o
+        {(ip, puerto, nombre): DER} (el de ese nombre). Devuelve (escaneo, llamadas a la sonda, salida)."""
         llamadas, salida = [], []
 
         def sonda(ip, puerto, nombre=None, espera=5):
             llamadas.append((ip, puerto, nombre))
-            return certs.get((ip, puerto))
+            return certs.get((ip, puerto, nombre), certs.get((ip, puerto)))
         with mock.patch.object(sondas, 'abiertos', side_effect=lambda o: {ip: set(abiertos.get(ip, ())) for ip in o}), \
                 mock.patch.object(sondas, 'nombres_dns', return_value={}), \
                 mock.patch.object(sondas, 'certificado', side_effect=sonda), \
                 mock.patch.object(webs, 'lee', return_value=webs.Resultado()):       # sin leer las webs
             e = EscaneoPuertos(salida=salida.append).ejecuta(Ajustes.actuales())
-        return e, sorted(llamadas), salida
+        return e, sorted(llamadas, key=lambda ll: (ll[0], ll[1], ll[2] or '')), salida
 
 
 class Lectura(ConEscaneo):
@@ -123,7 +126,9 @@ class Lectura(ConEscaneo):
         der, cert, _ = self.pki.servidor('Intranet.example.org', serie=0x0A1B2C3D,
                                           dns=('intranet.example.org', 'www.example.org'), ips=('10.20.0.11',))
         e, llamadas, salida = self.escanea({'10.20.0.11': {22, 443}}, {('10.20.0.11', 443): der})
-        self.assertEqual(llamadas, [('10.20.0.11', 443, 'web1.example.org')])     # SNI = su nombre DNS; el 22 no
+        # a la IP sin nombre y después con los suyos: el de la IP (del inventario) y los del certificado; el 22, no
+        self.assertEqual(llamadas, [('10.20.0.11', 443, None), ('10.20.0.11', 443, 'intranet.example.org'),
+                                    ('10.20.0.11', 443, 'web1.example.org'), ('10.20.0.11', 443, 'www.example.org')])
         c = Certificado.objects.get()
         self.assertEqual((c.nombre_comun, c.otros_nombres, c.emisor), (
             'intranet.example.org', ['www.example.org', '10.20.0.11'], 'CA de pruebas'))
@@ -135,8 +140,9 @@ class Lectura(ConEscaneo):
         eventos = modelo_eventos(Certificado).objects.filter(pgh_obj_id=c.pk).select_related('pgh_context')
         self.assertEqual({(ev.pgh_context.metadata['usuario'], ev.pgh_context.metadata['motivo']) for ev in eventos},
                          {('Escáner', 'Leído en https://10.20.0.11:443')})
-        self.assertIn('Certificados: 1 puertos TLS, 1 leídos, 1 nuevos, 0 renovados, 0 autofirmados (no se apuntan)',
-                      salida)
+        # el mismo con los cuatro: uno, apuntado una vez
+        self.assertIn('Certificados: 1 puertos TLS, 1 leídos, 1 nuevos, 0 renovados, 0 autofirmados (no se apuntan), '
+                      '3 lecturas por nombre', salida)
         self.assertEqual(len(e.certificados.nuevos), 1)
         # la segunda vez, nada cambia
         e, _, _ = self.escanea({'10.20.0.11': {443}}, {('10.20.0.11', 443): der})
@@ -195,7 +201,8 @@ class Lectura(ConEscaneo):
 
     def test_un_puerto_sin_tls_no_da_nada(self):
         e, llamadas, _ = self.escanea({'10.20.0.11': {443}}, {})
-        self.assertEqual(llamadas, [('10.20.0.11', 443, 'web1.example.org')])
+        # también con su nombre: hay servidores que sin nombre no saludan
+        self.assertEqual(llamadas, [('10.20.0.11', 443, None), ('10.20.0.11', 443, 'web1.example.org')])
         self.assertFalse(Certificado.objects.exists())
         self.assertEqual((e.certificados.puertos, e.certificados.leidos), (1, 0))
 
@@ -204,7 +211,8 @@ class Lectura(ConEscaneo):
         Despliegue.objects.create(aplicacion=Aplicacion.objects.create(nombre='GESTION'), maquina=self.m1, puerto=8080)
         _, llamadas, _ = self.escanea({'10.20.0.11': {8080}, '10.20.0.12': {8080}},
                                       {('10.20.0.11', 8080): der, ('10.20.0.12', 8080): der})
-        self.assertEqual(llamadas, [('10.20.0.11', 8080, 'web1.example.org')])     # el 8080 de web2, no
+        self.assertEqual(llamadas, [('10.20.0.11', 8080, None), ('10.20.0.11', 8080, 'tomcat.example.org'),
+                                    ('10.20.0.11', 8080, 'web1.example.org')])     # el 8080 de web2, no
         self.assertEqual(list(Certificado.objects.get().maquinas.all()), [self.m1])
 
     def test_un_cerrado_o_que_no_se_ve_ahora_no_se_lee(self):
@@ -224,7 +232,7 @@ class Lectura(ConEscaneo):
         DireccionIP.objects.create(direccion=inet('10.20.0.40/23'), estado='revisar')
         der, _, _ = self.pki.servidor('desconocido.example.org')
         e, llamadas, _ = self.escanea({'10.20.0.40': {443}}, {('10.20.0.40', 443): der})
-        self.assertEqual(len(llamadas), 1)
+        self.assertEqual(llamadas, [('10.20.0.40', 443, None), ('10.20.0.40', 443, 'desconocido.example.org')])
         self.assertFalse(Certificado.objects.exists())
         self.assertEqual(e.certificados.sin_maquina, 1)
 
@@ -242,6 +250,70 @@ class Lectura(ConEscaneo):
         e, llamadas, salida = self.escanea({'10.20.0.11': {22}}, {})
         self.assertEqual(llamadas, [])
         self.assertFalse(any(s.startswith('Certificados') for s in salida))
+
+
+class PorNombre(ConEscaneo):
+    """Con cada nombre del puerto en el saludo TLS (SNI): un servidor con varias webs enseña el certificado de cada una
+    solo a quien la pide por su nombre."""
+
+    def test_cada_nombre_su_certificado_y_el_mismo_una_vez(self):
+        dns = ('web1.example.org', 'intranet.example.org', 'tienda.example.org')
+        de_la_ip, _, _ = self.pki.servidor('web1.example.org', dns=dns)
+        intranet, _, _ = self.pki.servidor('intranet.example.org')
+        certs = {('10.20.0.11', 443): de_la_ip, ('10.20.0.11', 443, 'intranet.example.org'): intranet}
+        e, llamadas, salida = self.escanea({'10.20.0.11': {443}}, certs)
+        self.assertEqual([n for _, _, n in llamadas], [None, 'intranet.example.org', 'tienda.example.org',
+                                                       'web1.example.org'])
+        certs = {c.nombre_comun: c for c in Certificado.objects.all()}
+        self.assertEqual(set(certs), {'web1.example.org', 'intranet.example.org'})      # el de la IP, una vez
+        for c in certs.values():
+            self.assertEqual(list(c.maquinas.all()), [self.m1])
+        eventos = modelo_eventos(Certificado).objects.filter(pgh_obj_id=certs['intranet.example.org'].pk)
+        self.assertEqual({ev.pgh_context.metadata['motivo'] for ev in eventos.select_related('pgh_context')},
+                         {'Leído en https://10.20.0.11:443 (intranet.example.org)'})
+        self.assertEqual((e.certificados.leidos, len(e.certificados.nuevos), e.certificados.por_nombre), (2, 2, 3))
+        self.assertIn('Certificados: 1 puertos TLS, 2 leídos, 2 nuevos, 0 renovados, 0 autofirmados (no se apuntan), '
+                      '3 lecturas por nombre', salida)
+        # la segunda vez, nada nuevo
+        e, _, _ = self.escanea({'10.20.0.11': {443}}, certs)
+        self.assertEqual((Certificado.objects.count(), e.certificados.nuevos), (2, []))
+
+    def test_los_de_sus_webs_encontradas_por_nombre(self):
+        """Los nombres de las webs ya encontradas por su nombre en ese puerto también: cada una, con su certificado
+        (aunque el nombre ya no salga en el inventario ni en el certificado de la IP)."""
+        from descubrimiento.models import WebEncontrada
+        from red.models import PuertoAbierto
+        abierto = PuertoAbierto.objects.create(ip=self.web1, puerto=443, servicio='https')
+        WebEncontrada.objects.create(puerto=abierto, host='tienda.example.org', primera_vez=AHORA, ultima_vez=AHORA)
+        tienda, _, _ = self.pki.servidor('tienda.example.org')
+        _, llamadas, _ = self.escanea({'10.20.0.11': {443}}, {('10.20.0.11', 443, 'tienda.example.org'): tienda})
+        self.assertEqual([n for _, _, n in llamadas], [None, 'tienda.example.org', 'web1.example.org'])
+        self.assertEqual(Certificado.objects.get().nombre_comun, 'tienda.example.org')
+
+    def test_los_nombres_que_no_valen_no_se_piden(self):
+        hostiles = ('localhost', 'router', '10.20.0.11', 'a' * 64 + '.example.org', '-x.example.org',
+                    'x_y.example.org', '*.org', 'a*.example.org', 'xn--zzzz.example.org', 'app.localhost')
+        der, _, _ = self.pki.servidor('Intranet.Example.org.', dns=hostiles)
+        with self.assertLogs('escaner.certificados', 'INFO') as log:
+            e, llamadas, _ = self.escanea({'10.20.0.11': {443}}, {('10.20.0.11', 443): der})
+        self.assertEqual([n for _, _, n in llamadas], [None, 'intranet.example.org', 'web1.example.org'])
+        self.assertEqual(e.certificados.no_valen, len(hostiles))
+        self.assertIn(f'{len(hostiles)} nombres de los certificados no se piden porque no valen', log.output[0])
+
+    def test_los_topes(self):
+        muchos = [f'n{i:02d}.example.org' for i in range(15)]
+        der, _, _ = self.pki.servidor('web1.example.org', dns=muchos)
+        e, llamadas, salida = self.escanea({'10.20.0.11': {443, 8443}}, {('10.20.0.11', 443): der,
+                                                                         ('10.20.0.11', 8443): der})
+        self.assertEqual(len([n for _, p, n in llamadas if n and p == 443]), nombres.POR_PUERTO)
+        self.assertEqual(e.certificados.sin_probar, 2 * (16 - nombres.POR_PUERTO))
+        self.assertIn(f'{2 * (16 - nombres.POR_PUERTO)} nombres sin probar (más de {nombres.POR_PUERTO} por puerto o '
+                      f'de {nombres.POR_RONDA} por pasada)', salida[-1])
+        with mock.patch.object(nombres, 'POR_RONDA', 4):
+            e, llamadas, _ = self.escanea({'10.20.0.11': {443, 8443}}, {('10.20.0.11', 443): der,
+                                                                        ('10.20.0.11', 8443): der})
+        self.assertEqual(len([n for _, _, n in llamadas if n]), 4)
+        self.assertEqual(Certificado.objects.count(), 1)
 
 
 class Analiza(SimpleTestCase):

@@ -295,13 +295,13 @@ motivo = "Lee el certificado que enseña un puerto TLS de la red escaneada (cert
 fichero = "escaner/sondas.py"
 donde = "certificado"
 que = "ssl.SSLContext()"
-motivo = "El saludo TLS con un puerto abierto de la red escaneada, para leer su certificado y su caducidad. No comprueba la cadena (se lee también el de una CA interna) y no envía nada después del saludo."
+motivo = "El saludo TLS con un puerto abierto de la red escaneada, para leer su certificado y su caducidad: sin nombre y con cada nombre que se le conoce en el SNI (escaner/nombres.py), porque un servidor con varias webs enseña el de cada una solo a quien la pide por su nombre. No comprueba la cadena (se lee también el de una CA interna) y no envía nada después del saludo."
 
 [[punto]]
 fichero = "escaner/sondas.py"
 donde = "certificado"
 que = "socket.create_connection()"
-motivo = "La conexión TCP a ese puerto (una IP del inventario y un puerto que el escaneo de puertos ya vio abierto), con su espera."
+motivo = "La conexión TCP a ese puerto (una IP del inventario y un puerto que el escaneo de puertos ya vio abierto), con su espera. Siempre a la IP: el nombre del SNI no se busca en el DNS."
 
 # --- las webs de los puertos web que lee el escáner, la lista «Apps encontradas» (contenedor descubrimiento)
 
@@ -324,13 +324,13 @@ motivo = "HTTPResponse (en _pide): lee la línea de estado y las cabeceras de la
 fichero = "escaner/webs.py"
 donde = "_pide"
 que = "socket.create_connection()"
-motivo = "La conexión a un puerto web abierto de una IP que escanea el escaneo de puertos (o a otro puerto de la misma IP, si la web redirige a él), directa (sin proxy) y con su espera. Nunca a otra máquina: una redirección a otra solo se apunta."
+motivo = "La conexión a un puerto web abierto de una IP que escanea el escaneo de puertos (o a otro puerto de la misma IP, si la web redirige a él), directa (sin proxy) y con su espera. Siempre a la IP: cuando la web se pide por un nombre (escaner/nombres.py), el nombre solo va en el saludo TLS y en Host, y no se busca en el DNS. Nunca a otra máquina: una redirección a otra (o a otro nombre) solo se apunta."
 
 [[punto]]
 fichero = "escaner/webs.py"
 donde = "_contexto"
 que = "ssl.SSLContext()"
-motivo = "El saludo TLS con esa web. No comprueba la cadena ni el nombre (se pide a la IP, como un navegador con https://IP) porque no se le manda nada que no pueda ver cualquiera: solo se lee su página y la huella de su certificado."
+motivo = "El saludo TLS con esa web. No comprueba la cadena ni el nombre (se pide a la IP, como un navegador con https://IP, o con un nombre en el SNI para que el servidor enseñe esa web) porque no se le manda nada que no pueda ver cualquiera: solo se lee su página y la huella de su certificado."
 
 [[punto]]
 fichero = "escaner/webs.py"

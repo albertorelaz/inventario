@@ -6,6 +6,12 @@ excluidas del descubrimiento, nunca), y solo los puertos que acaba de ver abiert
 - el puerto de los despliegues de su máquina que responden «Sí»: un Tomcat en el 8080 con TLS también se lee.
 Se lee el certificado sin comprobar su cadena (sondas.certificado), y de él el CN (o el primer nombre DNS de sus
 otros nombres), sus otros nombres (SAN, DNS e IP), el emisor, las fechas (locales), el nº de serie y la huella SHA-256.
+Primero a la IP, sin nombre (el que ve quien pide https://IP, como la fila de la IP de «Apps encontradas»), y después
+con cada nombre que se le conoce a ese puerto (escaner/nombres.py: los de sus webs ya encontradas por nombre, los del
+inventario y los del certificado que acaba de enseñar), en el saludo TLS (SNI): un servidor con varias webs enseña el
+de cada una solo a quien la pide por su nombre, y así cada web de «Apps encontradas» queda enlazada con el suyo. A la
+misma IP siempre (el nombre no se busca en el DNS), y como mucho nombres.POR_PUERTO por puerto y nombres.POR_RONDA en
+la pasada. El mismo certificado (la misma huella) leído con varios nombres o en varios puertos se apunta una vez.
 
 Qué se hace con cada uno:
 - un autofirmado (el emisor es el propio sujeto: switches, iDRAC, impresoras) no se apunta, solo se cuenta;
@@ -16,9 +22,11 @@ Qué se hace con cada uno:
 - renovación: si esa máquina tiene uno de origen Escáner, no retirado, con el mismo CN y una caducidad anterior,
   el nuevo lo sustituye y así lo retira. Uno escrito a mano no se retira nunca solo.
 Una IP sin máquina (en Revisar) no da de alta nada: el certificado se cuenta en «sin máquina».
-Todo queda en el historial firmado «Escáner», con «Leído en https://ip:puerto».
+Todo queda en el historial firmado «Escáner», con «Leído en https://ip:puerto» (y el nombre, si se leyó con uno).
 """
 import hashlib
+import logging
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import timezone as tz
@@ -30,9 +38,10 @@ from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 
-from . import sondas
+from . import nombres, sondas
 
 AUTOR = 'Escáner'
+log = logging.getLogger(__name__)
 # los servicios (de escaner/puertos.SERVICIOS) y los números de puerto en los que se busca un certificado
 SERVICIOS_TLS = frozenset({'https', 'https-alt', 'proxmox', 'winrm-https'})
 PUERTOS_TLS = frozenset({443, 4443, 7443, 8006, 8443, 9443, 10443})
@@ -63,6 +72,10 @@ class Resultado:
     autofirmados: int = 0
     sin_maquina: int = 0
     errores: list = field(default_factory=list)         # (dónde, por qué)
+    por_nombre: int = 0         # lecturas con un nombre (SNI): escaner/nombres.py
+    sin_probar: int = 0         # nombres que no se prueban: más de POR_PUERTO en su puerto o de POR_RONDA en la pasada
+    no_valen: int = 0           # nombres de los certificados que no se pueden pedir
+    ejemplos: list = field(default_factory=list)        # unos pocos de esos, limpios, para el log
 
     def texto(self):
         partes = [f'{self.puertos} puertos TLS', f'{self.leidos} leídos', f'{len(self.nuevos)} nuevos', f'{len(self.renovados)} renovados',
@@ -71,6 +84,11 @@ class Resultado:
             partes.append(f'{len(self.al_dia)} puestos al día')
         if self.sin_maquina:
             partes.append(f'{self.sin_maquina} en IPs sin máquina (no se apuntan)')
+        if self.por_nombre:
+            partes.append(f'{self.por_nombre} lecturas por nombre')
+        if self.sin_probar:
+            partes.append(f'{self.sin_probar} nombres sin probar (más de {nombres.POR_PUERTO} por puerto o de '
+                          f'{nombres.POR_RONDA} por pasada)')
         if self.errores:
             partes.append(f'{len(self.errores)} con error')
         return 'Certificados: ' + ', '.join(partes)
@@ -145,9 +163,9 @@ def que_leer(ips, abiertos=None):
 
 
 def lee(ips, ahora=None, abiertos=None, sonda=None):
-    """Lee y apunta los certificados de los puertos TLS de esas IPs (ver el principio del módulo). Devuelve un
-    Resultado. Las lecturas van a la vez (SIMULTANEAS) y fuera de cualquier transacción; cada certificado se apunta
-    en la suya."""
+    """Lee y apunta los certificados de los puertos TLS de esas IPs (ver el principio del módulo): a la IP y con cada
+    nombre de cada puerto. Devuelve un Resultado. Las lecturas van a la vez (SIMULTANEAS; con nombre, nombres.POR_IP
+    como mucho a una misma IP) y fuera de cualquier transacción; cada certificado se apunta en la suya."""
     ahora = ahora or timezone.now()
     sonda = sonda or sondas.certificado
     objetivos = que_leer(ips, abiertos)
@@ -156,14 +174,19 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
         return resultado
 
     def una(t):
-        ip, puerto, o = t
-        return t, sonda(ip, puerto, nombre=(o.nombre_dns or None), espera=ESPERA)
+        ip, puerto, _, nombre = t
+        return sonda(ip, puerto, nombre=nombre or None, espera=ESPERA)
 
-    with ThreadPoolExecutor(max_workers=min(SIMULTANEAS, len(objetivos))) as hilos:
-        leidas = list(hilos.map(una, objetivos))
+    a_la_ip = [(ip, puerto, o, '') for ip, puerto, o in objetivos]
+    with ThreadPoolExecutor(max_workers=min(SIMULTANEAS, len(a_la_ip))) as hilos:
+        leidas = list(zip(a_la_ip, hilos.map(una, a_la_ip)))
+    trabajos = que_leer_por_nombre(leidas, resultado)
+    resultado.por_nombre = len(trabajos)
+    leidas += nombres.a_la_vez(trabajos, una, SIMULTANEAS, ip_de=lambda t: t[0])
 
     huellas = set()
-    for (ip, puerto, o), der in leidas:
+    vistos = set()          # (huella, IP): el mismo certificado con varios nombres o en varios puertos, una vez
+    for (ip, puerto, o, nombre), der in leidas:
         datos = analiza(der) if der else None
         if datos is None:
             continue
@@ -172,17 +195,50 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
             resultado.leidos += 1
             if datos.autofirmado:
                 resultado.autofirmados += 1
-        if datos.autofirmado:
+        if datos.autofirmado or (datos.huella, o.pk) in vistos:
             continue
+        vistos.add((datos.huella, o.pk))
         if not o.maquina_id:
             resultado.sin_maquina += 1
             continue
-        donde = f'https://{ip}:{puerto}'
+        donde = f'https://{ip}:{puerto}' + (f' ({nombre})' if nombre else '')
         try:
             apunta(datos, o.maquina, donde, resultado)
         except (ValidationError, IntegrityError) as e:
             resultado.errores.append((donde, _mensaje(e)))
+    if resultado.no_valen or resultado.sin_probar:
+        log.info('Certificados: %s nombres de los certificados no se piden porque no valen (%s) y %s nombres se quedan '
+                 'sin probar (más de %s por puerto o de %s por pasada)', resultado.no_valen,
+                 ', '.join(resultado.ejemplos) or '-', resultado.sin_probar, nombres.POR_PUERTO, nombres.POR_RONDA)
     return resultado
+
+
+def que_leer_por_nombre(leidas, resultado):
+    """[(ip, puerto, DireccionIP, nombre)] de lo que se lee con nombre (escaner/nombres.py), con lo leído a la IP
+    (leidas: [((ip, puerto, DireccionIP, ''), DER o None)]): de cada puerto, los nombres de sus webs ya encontradas por
+    nombre (para que cada una siga enlazada con el suyo), los de su IP en el inventario y los del certificado que acaba
+    de enseñar a la IP. También si no ha enseñado ninguno: hay servidores que sin nombre no saludan. Como mucho
+    nombres.POR_PUERTO por puerto y nombres.POR_RONDA en total: lo que no cabe se cuenta en el resultado."""
+    from descubrimiento.models import WebEncontrada
+    direcciones = {o.pk: o for (_, _, o, _), _ in leidas}
+    conocidos = nombres.Conocidos(list(direcciones.values()))
+    con_fila = defaultdict(list)
+    for ip_id, puerto, host in (WebEncontrada.objects.filter(puerto__ip_id__in=direcciones).exclude(host='')
+                                .values_list('puerto__ip_id', 'puerto__puerto', 'host')):
+        con_fila[(ip_id, puerto)].append(host)
+    trabajos = []
+    for (ip, puerto, o, _), der in leidas:
+        lista = nombres.para(conocidos.de(o), nombres.del_certificado(der) if der else (),
+                             sorted(con_fila.get((o.pk, puerto), ())), conocidos.urls)
+        resultado.no_valen += lista.no_valen
+        resultado.sin_probar += lista.no_caben
+        if lista.ejemplo and len(resultado.ejemplos) < 5:
+            resultado.ejemplos.append(lista.ejemplo)
+        trabajos += [(ip, puerto, o, nombre) for nombre in lista.nombres]
+    if len(trabajos) > nombres.POR_RONDA:
+        resultado.sin_probar += len(trabajos) - nombres.POR_RONDA
+        trabajos = trabajos[:nombres.POR_RONDA]
+    return trabajos
 
 
 def _mensaje(e):
