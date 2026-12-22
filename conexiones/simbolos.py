@@ -122,7 +122,7 @@ SOBRE_EL_PRODUCTO = frozenset(('wiki', 'docs', 'documentation', 'documentacion',
 # la cabecera Server de una plataforma, que no empieza por su nombre -> la plataforma
 SERVIDORES = (('pve api daemon', 'proxmox'),)
 # lo que puede seguir al nombre de una plataforma y no cambia de qué producto es: su versión («Proxmox 8», «7u3»)
-VERSION = re.compile(r'v?\d[a-z\d]*')
+VERSION = re.compile(r'v?[0-9][a-z0-9]*')
 # los trozos del título de una web: «pve1 - Proxmox Virtual Environment», «Login | OPNsense», «Tower/Login»
 TROZOS_TITULO = re.compile(r'\s+[-–—]\s+|\s*[|·•»:/]\s*')
 # lo que separa las palabras sueltas de un trozo del título: todo menos letras, números y lo que va dentro de un
@@ -295,7 +295,7 @@ RE_D = re.compile(r'[MmLlHhVvCcSsQqTtAaZz0-9eE.,\s+-]+')
 RE_ETIQUETA = re.compile(r'<(/?)([a-zA-Z]+)((?:\s+[a-zA-Z][\w:-]*="[^"<>]*")*)\s*(/?)>')
 RE_ATRIBUTO = re.compile(r'\s+([a-zA-Z][\w:-]*)="([^"<>]*)"')
 RE_TEXTO_TITULO = re.compile(r'[^<>]*')
-_NUMERO_SVG = r'\d+(?:\.\d+)?'
+_NUMERO_SVG = r'[0-9]+(?:\.[0-9]+)?'
 _COLOR_SVG = re.compile(r'none|currentColor|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}')
 # lo único que vale en un SVG de Tabler o de Simple Icons: atributo -> lo que puede llevar. Del <svg>, su tamaño, su
 # viewBox, sus colores y trazos (sin url() ni style), su class y su role; de un <path>, su d, su trazo y su relleno
@@ -385,7 +385,7 @@ def dibujo(nombre):
 # lo que ocupa un dibujo: los logos que son un rótulo (VMware, QNAP, Netgear: muy anchos para su alto) van en una
 # píldora en vez de en un círculo, y en la leyenda, recortados y más anchos; si no, no se leerían
 _ORDEN = re.compile(r'[\s,]*([MmLlHhVvCcSsQqTtAaZz])')
-_NUMERO = re.compile(r'[\s,]*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)')
+_NUMERO = re.compile(r'[\s,]*([-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)')
 _BANDERA = re.compile(r'[\s,]*([01])')
 _CUANTOS = {'m': 2, 'l': 2, 'h': 1, 'v': 1, 'c': 6, 's': 4, 'q': 4, 't': 2, 'a': 7, 'z': 0}
 ANCHO = 2.4                 # desde qué proporción (ancho / alto) un logo es un rótulo
