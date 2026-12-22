@@ -18,9 +18,19 @@ filas (indice, a_su_maquina y en_el_inventario).
 
 Lo de arriba es de las pedidas a la IP. Una leída por un nombre (WebEncontrada.host: un servidor con varias webs en la
 misma IP) es una web de las varias que puede haber en ese puerto: un despliegue en la máquina o el puerto abierto no
-dicen cuál de ellas es. Así que está en el inventario solo si la URL de acceso de una aplicación va a su nombre (con un
-nombre corto por el largo, igual que arriba) y a uno de sus puertos (el suyo, el de su última respuesta o el de adónde
-redirige, si es su misma máquina o su mismo nombre).
+dicen cuál de ellas es. Así que está en el inventario solo si la URL de acceso de una aplicación va a su nombre y a uno
+de sus puertos (el suyo, el de su última respuesta o el de adónde redirige, si es su misma máquina o su mismo nombre),
+y esa aplicación no es de otra máquina: el nombre puede venir del certificado, que lo ha escrito cualquiera, y una
+copia de una aplicación en otra máquina no es esa aplicación. Una aplicación es de las máquinas que tienen el nombre
+de su URL (el nombre DNS de una de sus IPs o el suyo; una IP sin máquina, la IP) y de aquellas en las que está
+desplegada. Vale si es de su misma máquina (o de su IP; con un nombre corto por el largo, igual que arriba) o, si no es
+de ninguna (la de un proxy inverso, por ejemplo), si es el mismo nombre (no uno corto por el largo).
+
+Y la pedida a la IP de un puerto con webs leídas por un nombre no casa con las aplicaciones de esas (ajenas: con la
+que se dio de alta cada una y con las que casa por su URL): son otras webs de ese puerto, no la que enseña a la IP.
+Así, dar de alta una de las leídas por un nombre (que crea su despliegue en la máquina y ese puerto) no saca de «Por
+revisar» la web de la IP. Estas dos, las leídas por un nombre y las de la IP de su puerto, se calculan en Python
+(_casan), también en la consulta (_calculadas): unas pocas consultas, con cualquier número de filas.
 
 La situación de cada una (el filtro «Estado» de la lista): por revisar (nueva, ha respondido como web y no está en el
 inventario), ya en el inventario (nueva y lo está), sin web (nueva y nunca ha respondido como web), dada de alta o
@@ -141,19 +151,41 @@ class NombresDeUrls:
         return salida
 
 
+def sitios_de(nombres):
+    """
+    {nombre: {('maquina', id) o ('ip', id de la IP)}} de esos nombres de máquina (en minúsculas, como los de las URLs):
+    las máquinas que lo tienen (el nombre DNS de una de sus IPs o el suyo, mismo_nombre) o, si es el nombre DNS de una
+    IP sin máquina, esa IP. El que no es de ninguna no sale. Dos consultas como mucho, con cualquier número de nombres.
+    """
+    from maquinas.models import Maquina
+    from red.models import DireccionIP
+    nombres = NombresDeUrls(list(nombres))
+    destinos = defaultdict(set)
+    if nombres.exactos:
+        for pk, maquina, nombre in nombres.busca(DireccionIP.objects.all(), 'nombre_dns').values_list(
+                'pk', 'maquina_id', 'nombre_dns'):
+            for h in nombres.de(nombre):
+                destinos[h].add(('maquina', maquina) if maquina is not None else ('ip', pk))
+        for pk, nombre in nombres.busca(Maquina.objects.all(), 'nombre').values_list('pk', 'nombre'):
+            for h in nombres.de(nombre):
+                destinos[h].add(('maquina', pk))
+    return dict(destinos)
+
+
 def indice(peticion=None):
     """
     Adónde van las URLs de acceso de las aplicaciones: {('ip', id de la IP) o ('maquina', id) o ('nombre', nombre):
     {puerto: {ids de las aplicaciones}}}. Una URL a una IP va a esa IP; una a un nombre, a la máquina que lo tiene (el
     nombre DNS de una de sus IPs o el suyo) o, si es el de una IP sin máquina, a esa IP, y también a ese nombre (el de
-    las webs leídas por un nombre). Como mucho cuatro consultas, con cualquier número de aplicaciones. Con la petición,
-    se calcula una vez por petición (la lista lo pide al filtrar y al pintar).
+    las webs leídas por un nombre). De cada nombre, además, ('sitios', nombre): frozenset de esas máquinas e IPs
+    (sitios_de; vacío si no es de ninguna), para saber si es de la máquina de una leída por un nombre. Como mucho
+    cuatro consultas, con cualquier número de aplicaciones. Con la petición, se calcula una vez por petición (la lista
+    lo pide al filtrar y al pintar).
     """
     if peticion is not None and hasattr(peticion, '_indice_de_las_urls'):
         return peticion._indice_de_las_urls
     from aplicaciones.models import Aplicacion
     from certificados.models import como_ip
-    from maquinas.models import Maquina
     from red.models import DireccionIP
     por_host = defaultdict(lambda: defaultdict(set))
     for pk, url in Aplicacion.objects.exclude(url='').values_list('pk', 'url'):
@@ -169,23 +201,19 @@ def indice(peticion=None):
         for pk, direccion in DireccionIP.objects.filter(condicion).values_list('pk', 'direccion'):
             if direccion.ip in ips:
                 destinos[ips[direccion.ip]].add(('ip', pk))
-    nombres = NombresDeUrls([h for h in por_host if como_ip(h) is None])
-    if nombres.exactos:
-        for pk, maquina, nombre in nombres.busca(DireccionIP.objects.all(), 'nombre_dns').values_list(
-                'pk', 'maquina_id', 'nombre_dns'):
-            for h in nombres.de(nombre):
-                destinos[h].add(('maquina', maquina) if maquina is not None else ('ip', pk))
-        for pk, nombre in nombres.busca(Maquina.objects.all(), 'nombre').values_list('pk', 'nombre'):
-            for h in nombres.de(nombre):
-                destinos[h].add(('maquina', pk))
+    nombres = [h for h in por_host if como_ip(h) is None]
+    de_los_nombres = sitios_de(nombres)
+    for h, sitios in de_los_nombres.items():
+        destinos[h] |= sitios
     resultado = defaultdict(lambda: defaultdict(set))
     for host, sitios in destinos.items():
         for sitio in sitios:
             for puerto, aplicaciones in por_host[host].items():
                 resultado[sitio][puerto] |= aplicaciones
     resultado = {sitio: dict(puertos) for sitio, puertos in resultado.items()}
-    for host in nombres.exactos:
+    for host in nombres:
         resultado[('nombre', host)] = dict(por_host[host])
+        resultado[('sitios', host)] = frozenset(de_los_nombres.get(host, ()))
     if peticion is not None:
         peticion._indice_de_las_urls = resultado
     return resultado
@@ -257,13 +285,14 @@ def _puerto_redirige(consulta):
 
 
 def _de_las_urls(indice_urls):
-    """La condición de las webs a las que va la URL de acceso de alguna aplicación (None si a ninguna), por puertos:
-    unas pocas condiciones aunque las aplicaciones sean muchas. Las pedidas a la IP, por su IP o su máquina; las
-    leídas por un nombre, por ese nombre (con las columnas _host y _host_corto de con_situacion)."""
-    por_puerto = defaultdict(lambda: {'ip': set(), 'maquina': set(), 'nombre': set()})
+    """La condición de las pedidas a la IP a las que va la URL de acceso de alguna aplicación (None si a ninguna), por
+    su IP o su máquina y por puertos: unas pocas condiciones aunque las aplicaciones sean muchas. (Las leídas por un
+    nombre, en _calculadas.)"""
+    por_puerto = defaultdict(lambda: {'ip': set(), 'maquina': set()})
     for (que, pk), puertos in indice_urls.items():
-        for puerto in puertos:
-            por_puerto[puerto][que].add(pk)
+        if que in ('ip', 'maquina'):
+            for puerto in puertos:
+                por_puerto[puerto][que].add(pk)
     condicion = None
     for puerto, sitios in sorted(por_puerto.items()):
         donde = Q()
@@ -271,21 +300,29 @@ def _de_las_urls(indice_urls):
             donde |= Q(host='', puerto__ip_id__in=sorted(sitios['ip']))
         if sitios['maquina']:
             donde |= Q(host='', puerto__ip__maquina_id__in=sorted(sitios['maquina']))
-        if sitios['nombre']:
-            n = NombresDeUrls(sitios['nombre'])
-            donde |= ~Q(host='') & (Q(_host__in=n.formas) | Q(_host_corto__in=n.cortos))
         c = (Q(puerto__puerto=puerto) | Q(_puerto_final=puerto) | Q(_puerto_redirige=puerto)) & donde
         condicion = c if condicion is None else condicion | c
     return condicion
 
 
+def _calculadas(consulta, indice_urls):
+    """{pk: en el inventario} de las de la consulta que se calculan en Python (_casan), no en la consulta: las leídas
+    por un nombre (hay que saber de qué máquina es cada nombre) y las de la IP de un puerto con alguna de esas (sin las
+    aplicaciones de ellas, ajenas). Una consulta, y las de _casan si hay alguna, con cualquier número de filas."""
+    hay_por_nombre = WebEncontrada.objects.filter(puerto_id=OuterRef('puerto_id')).exclude(host='')
+    webs = (consulta.filter(~Q(host='') | Exists(hay_por_nombre)).select_related('puerto__ip__maquina')
+            .prefetch_related(None).order_by())
+    return {pk: bool(suyas) for pk, suyas in _casan(webs, indice_urls).items()}
+
+
 def con_situacion(consulta, indice_urls=None):
-    """Las webs con en_inventario (True o False: ver el principio), calculado en la misma consulta."""
+    """Las webs con en_inventario (True o False: ver el principio), calculado en la misma consulta (las de _calculadas,
+    antes, por su pk)."""
     from aplicaciones.models import Despliegue
     if indice_urls is None:
         indice_urls = indice()
-    consulta = consulta.annotate(_puerto_final=_puerto_final(), _puerto_redirige=_puerto_redirige(consulta),
-                                 _host=Lower('host'), _host_corto=_primera_parte(Lower('host')))
+    calculadas = _calculadas(consulta, indice_urls)
+    consulta = consulta.annotate(_puerto_final=_puerto_final(), _puerto_redirige=_puerto_redirige(consulta))
     despliegue = Despliegue.objects.filter(Q(puerto=OuterRef('puerto__puerto')) | Q(puerto=OuterRef('_puerto_final'))
                                            | Q(puerto=OuterRef('_puerto_redirige')),
                                            maquina_id=OuterRef('puerto__ip__maquina_id'))
@@ -294,7 +331,9 @@ def con_situacion(consulta, indice_urls=None):
     urls = _de_las_urls(indice_urls)
     if urls is not None:
         condicion |= urls
-    return consulta.annotate(en_inventario=Case(When(condicion, then=Value(True)), default=Value(False),
+    casos = [When(pk__in=sorted(pk for pk, en in calculadas.items() if en is valor), then=Value(valor))
+             for valor in (True, False) if valor in calculadas.values()]
+    return consulta.annotate(en_inventario=Case(*casos, When(condicion, then=Value(True)), default=Value(False),
                                                 output_field=models.BooleanField()))
 
 
@@ -335,40 +374,74 @@ def situacion(web, en_inventario):
     return Situacion.EN_EL_INVENTARIO if en_inventario else Situacion.POR_REVISAR
 
 
-def en_el_inventario(webs, indice_urls=None):
-    """
-    {pk de cada una de esas webs: [(aplicación, por qué)]}: las aplicaciones del inventario con las que casa (ver el
-    principio), cada una una vez y por nombre; por qué: «su despliegue en «srv-web»», «su URL de acceso» o «su puerto
-    abierto» (la leída por un nombre, solo «su URL de acceso»). Las webs llevan su puerto con su IP (select_related).
-    Unas pocas consultas para todas.
-    """
-    from aplicaciones.models import Aplicacion, Despliegue
+def _por_su_nombre(webs, puertos, indice_urls):
+    """{pk de cada una de esas leídas por un nombre: {aplicación: 'su URL de acceso'}}: las de las URLs que van a su
+    nombre y a uno de sus puertos (puertos: {pk: puertos}), si la aplicación no es de otra máquina (ver el principio):
+    es de su máquina o de su IP (por el nombre de la URL, sitios de indice, o por un despliegue) o, si no es de ninguna,
+    su URL va al mismo nombre. Una consulta como mucho (los despliegues de esas aplicaciones), con cualquier número."""
+    from aplicaciones.models import Despliegue
+    from certificados.models import nombre_para_comparar
+    urls_por_nombre = NombresDeUrls([h for que, h in indice_urls if que == 'nombre'])
+    candidatas = {}         # pk -> [(aplicación, nombre de su URL, ¿el mismo?)]
+    for w in webs:
+        nombre = nombre_para_comparar(w.host)
+        candidatas[w.pk] = [(a, h, h == nombre) for h in sorted(urls_por_nombre.de(nombre))
+                            for puerto in sorted(puertos[w.pk])
+                            for a in sorted(indice_urls.get(('nombre', h), {}).get(puerto, ()))]
+    desplegadas = defaultdict(set)          # aplicación -> {('maquina', id)}: donde está desplegada
+    aplicaciones = {a for lista in candidatas.values() for a, _, _ in lista}
+    if aplicaciones:
+        for a, maquina in (Despliegue.objects.filter(aplicacion_id__in=aplicaciones, maquina__isnull=False)
+                           .values_list('aplicacion_id', 'maquina_id')):
+            desplegadas[a].add(('maquina', maquina))
+    salida = {}
+    for w in webs:
+        ip = w.puerto.ip
+        suyos = {('ip', ip.pk)} | ({('maquina', ip.maquina_id)} if ip.maquina_id is not None else set())
+        suyas = {}
+        for a, h, mismo in candidatas[w.pk]:
+            de = indice_urls.get(('sitios', h), frozenset()) | desplegadas[a]
+            if de & suyos or (not de and mismo):
+                suyas.setdefault(a, 'su URL de acceso')
+        salida[w.pk] = suyas
+    return salida
+
+
+def _casan(webs, indice_urls):
+    """{pk de cada una de esas webs: {id de la aplicación: por qué}}: lo de en_el_inventario, sin leer las aplicaciones.
+    De las pedidas a la IP, lee también las leídas por un nombre de sus puertos (aunque no sean de esas webs): sus
+    aplicaciones (ajenas) no son las de la de la IP. Unas pocas consultas para todas."""
+    from aplicaciones.models import Despliegue
     webs = list(webs)
     if not webs:
         return {}
-    if indice_urls is None:
-        indice_urls = indice()
-    redirigen = a_su_maquina(webs)
-    puertos = {w.pk: {w.puerto.puerto, puerto_final(w), redirigen.get(w.pk)} - {None} for w in webs}
+    de_la_ip = {w.puerto_id for w in webs if not w.host}
+    vistas = {w.pk for w in webs}
+    hermanas = []           # las leídas por un nombre de esos puertos que no son de esas webs
+    if de_la_ip:
+        hermanas = [w for w in WebEncontrada.objects.filter(puerto_id__in=de_la_ip).exclude(host='')
+                    .select_related('puerto__ip__maquina') if w.pk not in vistas]
+    todas = webs + hermanas
+    redirigen = a_su_maquina(todas)
+    puertos = {w.pk: {w.puerto.puerto, puerto_final(w), redirigen.get(w.pk)} - {None} for w in todas}
+    por_web = _por_su_nombre([w for w in todas if w.host], puertos, indice_urls)
+    # las aplicaciones de las leídas por un nombre de cada puerto: con la que se dio de alta cada una y con las que casa
+    ajenas = defaultdict(set)
+    for w in todas:
+        if w.host:
+            ajenas[w.puerto_id] |= set(por_web[w.pk]) | ({w.aplicacion_id} if w.aplicacion_id else set())
     maquinas = {w.puerto.ip.maquina_id for w in webs if not w.host} - {None}
-    urls_por_nombre = NombresDeUrls([h for que, h in indice_urls if que == 'nombre'])
     desplegadas = defaultdict(set)          # (máquina, puerto) -> {aplicaciones}
     if maquinas:
         for maquina, puerto, aplicacion in (Despliegue.objects.filter(
-                maquina_id__in=maquinas, puerto__in={p for s in puertos.values() for p in s})
+                maquina_id__in=maquinas, puerto__in={p for w in webs for p in puertos[w.pk]})
                 .values_list('maquina_id', 'puerto', 'aplicacion_id')):
             desplegadas[(maquina, puerto)].add(aplicacion)
-    por_web = {}
     for w in webs:
+        if w.host:
+            continue
         ip = w.puerto.ip
         suyas = {}
-        if w.host:          # leída por un nombre: solo la URL que va a él
-            for puerto in sorted(puertos[w.pk]):
-                for h in sorted(urls_por_nombre.de(w.host)):
-                    for a in sorted(indice_urls.get(('nombre', h), {}).get(puerto, ())):
-                        suyas.setdefault(a, 'su URL de acceso')
-            por_web[w.pk] = suyas
-            continue
         for puerto in sorted(puertos[w.pk]):
             for a in sorted(desplegadas.get((ip.maquina_id, puerto), ())):
                 suyas.setdefault(a, f'su despliegue en «{ip.maquina}»')
@@ -378,7 +451,24 @@ def en_el_inventario(webs, indice_urls=None):
             for puerto in sorted(puertos[w.pk]):
                 for a in sorted(indice_urls.get(sitio, {}).get(puerto, ())):
                     suyas.setdefault(a, 'su URL de acceso')
-        por_web[w.pk] = suyas
+        por_web[w.pk] = {a: por_que for a, por_que in suyas.items() if a not in ajenas[w.puerto_id]}
+    return {w.pk: por_web[w.pk] for w in webs}
+
+
+def en_el_inventario(webs, indice_urls=None):
+    """
+    {pk de cada una de esas webs: [(aplicación, por qué)]}: las aplicaciones del inventario con las que casa (ver el
+    principio), cada una una vez y por nombre; por qué: «su despliegue en «srv-web»», «su URL de acceso» o «su puerto
+    abierto» (la leída por un nombre, solo «su URL de acceso»). Las webs llevan su puerto con su IP (select_related).
+    Unas pocas consultas para todas.
+    """
+    from aplicaciones.models import Aplicacion
+    webs = list(webs)
+    if not webs:
+        return {}
+    if indice_urls is None:
+        indice_urls = indice()
+    por_web = _casan(webs, indice_urls)
     todas = {a for suyas in por_web.values() for a in suyas}
     aplicaciones = Aplicacion.objects.in_bulk(todas) if todas else {}
     return {pk: sorted(((aplicaciones[a], por_que) for a, por_que in suyas.items() if a in aplicaciones),

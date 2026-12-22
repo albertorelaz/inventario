@@ -1,7 +1,8 @@
 """
 Las apps encontradas leídas por un nombre (WebEncontrada.host: un servidor con varias webs en la misma IP) en la
-aplicación: si ya están en el inventario (solo por la URL de acceso que va a su nombre; el despliegue y el puerto
-abierto no dicen cuál de las webs del puerto es), en la lista (el buscador, la columna «Nombre», la exportación), su
+aplicación: si ya están en el inventario (solo por la URL de acceso que va a su nombre, y si la aplicación no es de
+otra máquina; el despliegue y el puerto abierto no dicen cuál de las webs del puerto es), la de la IP de su puerto (no
+es una de esas: tampoco después de dar una de alta), en la lista (el buscador, la columna «Nombre», la exportación), su
 ficha, el alta (la URL con su nombre), descartarla y volver a mostrarla (sin tocar las demás del puerto), la tarjeta de
 la máquina, la limpieza y la migración (las de antes, las de la IP). Lo que lee el escáner, en
 escaner/tests_webs_nombres.py.
@@ -14,7 +15,7 @@ from django.db import IntegrityError, transaction
 from django.urls import reverse
 from django.utils import timezone
 
-from aplicaciones.models import Aplicacion
+from aplicaciones.models import Aplicacion, Despliegue
 from maquinas.pruebas import DesdeLaMigracion
 from nucleo.ficha import url_de
 from nucleo.historial import modelo_eventos
@@ -47,18 +48,20 @@ class YaEnElInventario(PruebaWeb):
     def test_solo_por_la_url_a_su_nombre(self):
         d = self.d
         de_la_ip = web(d.ip_vm, 443, 'https', titulo='Inicio')
+        # sola en su puerto, la de la IP, como siempre (por el despliegue de WIKI en su máquina y su puerto)
+        self.comprueba(de_la_ip, [('WIKI', 'su despliegue en «srv-web»')])
         wiki = por_nombre(de_la_ip, 'wiki.example.org', titulo='Wiki')
         intranet = por_nombre(de_la_ip, 'intranet.example.org', titulo='Intranet')
-        # la de la IP, como siempre (por el despliegue de WIKI en su máquina y su puerto)
-        self.comprueba(de_la_ip, [('WIKI', 'su despliegue en «srv-web»')])
         # la de wiki.example.org, por su URL; la de intranet, no: el despliegue no dice cuál de las tres es
         self.comprueba(wiki, [('WIKI', 'su URL de acceso')])
         self.comprueba(intranet, [])
-        self.assertEqual(set(encontradas.por_revisar()), {intranet})
-        # una aplicación con la URL de intranet: ya está; la de la IP, igual que antes
+        # y la de la IP ya no: WIKI es la que se lee por su nombre, otra web del puerto que la de la IP
+        self.comprueba(de_la_ip, [])
+        self.assertEqual(set(encontradas.por_revisar()), {de_la_ip, intranet})
+        # una aplicación con la URL de intranet: ya está
         Aplicacion.objects.create(nombre='Intranet', url='https://Intranet.Example.org/inicio')
         self.comprueba(intranet, [('Intranet', 'su URL de acceso')])
-        self.comprueba(de_la_ip, [('WIKI', 'su despliegue en «srv-web»')])
+        self.comprueba(de_la_ip, [])
         # a otro puerto, no
         Aplicacion.objects.create(nombre='Otra', url='https://otra.example.org:8443/')
         self.comprueba(por_nombre(de_la_ip, 'otra.example.org'), [])
@@ -69,14 +72,62 @@ class YaEnElInventario(PruebaWeb):
         self.comprueba(de_la_ip, [('PORTAL', 'su puerto abierto')])
         self.comprueba(por_nombre(de_la_ip, 'panel.example.org', url='http://panel.example.org:8080/'), [])
 
-    def test_el_nombre_corto_por_el_largo(self):
-        de_la_ip = web(self.d.ip_pc, 80)
+    def test_el_nombre_corto_por_el_largo_solo_si_es_de_su_maquina(self):
+        """Un nombre corto vale por el largo (y al revés) solo si el de la URL es de su máquina: el de la web puede
+        venir del certificado, y «tienda» no dice de qué dominio es."""
+        d = self.d
+        de_la_ip = web(d.ip_pc, 80)
         Aplicacion.objects.create(nombre='Tienda', url='http://tienda/')
         Aplicacion.objects.create(nombre='Foro', url='http://foro.example.org/')
-        self.comprueba(por_nombre(de_la_ip, 'tienda.example.org'), [('Tienda', 'su URL de acceso')])
-        self.comprueba(por_nombre(de_la_ip, 'foro'), [('Foro', 'su URL de acceso')])
+        Aplicacion.objects.create(nombre='Portada', url='http://oficinapc042/')       # el nombre DNS de su IP
+        self.comprueba(por_nombre(de_la_ip, 'tienda.example.org'), [])
+        self.comprueba(por_nombre(de_la_ip, 'tienda.otra.example.com'), [])
+        self.comprueba(por_nombre(de_la_ip, 'foro'), [])
+        self.comprueba(por_nombre(de_la_ip, 'foro.example.org'), [('Foro', 'su URL de acceso')])
+        self.comprueba(por_nombre(de_la_ip, 'oficinapc042.example.org'), [('Portada', 'su URL de acceso')])
+        # en otra máquina, el nombre de esta no vale
+        self.comprueba(por_nombre(web(d.ip_vm, 80), 'oficinapc042.example.org'), [])
         # uno que solo empieza igual, no
         self.comprueba(por_nombre(de_la_ip, 'tienda2.example.org'), [])
+
+    def test_la_aplicacion_de_otra_maquina_no_vale(self):
+        """El nombre de una web puede venir del certificado, que lo ha escrito cualquiera: la que se lee con el nombre
+        de WIKI (desplegada en srv-web) en otra máquina no es WIKI (una copia, otra web), y queda por revisar."""
+        d = self.d
+        en_su_maquina = por_nombre(web(d.ip_vm, 443, 'https'), 'wiki.example.org')
+        en_otra = por_nombre(web(d.ip_pc, 443, 'https'), 'wiki.example.org')
+        self.comprueba(en_su_maquina, [('WIKI', 'su URL de acceso')])
+        self.comprueba(en_otra, [])
+        self.assertIn(en_otra, encontradas.por_revisar())
+        # tampoco si es el nombre de otra máquina (aunque la aplicación no esté desplegada en ninguna)
+        Aplicacion.objects.create(nombre='Panel', url='https://srv-web.example.org/')
+        self.comprueba(por_nombre(en_otra, 'srv-web.example.org'), [])
+        self.comprueba(por_nombre(en_su_maquina, 'srv-web.example.org'), [('Panel', 'su URL de acceso')])
+        # una que no es de ninguna máquina del inventario (la de un proxy inverso, por ejemplo), en cualquiera
+        Aplicacion.objects.create(nombre='Tras el proxy', url='https://portal.example.org/')
+        self.comprueba(por_nombre(en_otra, 'portal.example.org'), [('Tras el proxy', 'su URL de acceso')])
+
+    def test_dar_de_alta_una_por_su_nombre_no_saca_de_revisar_la_de_la_ip(self):
+        """Dar de alta la leída por un nombre crea su despliegue en la máquina y ese puerto: la de la IP (la web por
+        defecto del servidor, otra) sigue por revisar."""
+        d = self.d
+        de_la_ip = web(d.ip_pc, 8443, 'https', titulo='Por defecto')
+        b = por_nombre(de_la_ip, 'b.example.org', url='https://b.example.org:8443/', titulo='B')
+        self.assertEqual(set(encontradas.por_revisar()), {de_la_ip, b})
+        url = url_de(WebEncontrada, 'alta', b.pk)
+        form = self.abre(url).context['form']
+        datos = {k: v for k, v in ((n, form[n].value()) for n in form.fields) if v not in (None, '', [])}
+        self.assertEqual(self.client.post(url, datos).status_code, 302)
+        self.assertTrue(Despliegue.objects.filter(aplicacion__nombre='B', maquina=d.pc, puerto=8443).exists())
+        self.comprueba(de_la_ip, [])
+        self.assertEqual(set(encontradas.por_revisar()), {de_la_ip})
+        # y tampoco la que casa por su URL con una de esas (aunque vaya al nombre de su máquina)
+        de_la_ip_443 = web(d.ip_pc, 443, 'https', titulo='Por defecto')
+        Aplicacion.objects.create(nombre='Intranet', url='https://oficinapc042.example.org/')
+        self.comprueba(de_la_ip_443, [('Intranet', 'su URL de acceso')])
+        propia = por_nombre(de_la_ip_443, 'oficinapc042.example.org', titulo='Intranet')
+        self.comprueba(propia, [('Intranet', 'su URL de acceso')])
+        self.comprueba(de_la_ip_443, [])
 
     def test_la_que_redirige_a_su_nombre_en_otro_puerto(self):
         """Adónde redirige (lo que el escáner no ha seguido) a su mismo nombre en otro puerto: también vale ese."""
@@ -94,10 +145,15 @@ class YaEnElInventario(PruebaWeb):
         de_la_ip = web(d.ip_vm, 443, 'https')
         filas = [de_la_ip, por_nombre(de_la_ip, 'wiki.example.org'), por_nombre(de_la_ip, 'intranet.example.org'),
                  por_nombre(de_la_ip, 'wiki', titulo='Corto')]
+        otra = web(d.ip_vm, 8443, 'https')          # sola en su puerto: por la consulta
+        Aplicacion.objects.create(nombre='Otra', url='https://10.20.0.145:8443/')
+        filas.append(otra)
         consulta = {w.pk: w.en_inventario for w in encontradas.con_situacion(WebEncontrada.objects.all())}
         python = encontradas.en_el_inventario(WebEncontrada.objects.select_related('puerto__ip__maquina'))
         self.assertEqual(consulta, {w.pk: bool(python[w.pk]) for w in filas})
-        self.assertEqual(consulta, {filas[0].pk: True, filas[1].pk: True, filas[2].pk: False, filas[3].pk: True})
+        # la de la IP, no (WIKI es la de wiki.example.org); el nombre corto, sí (WIKI está desplegada en su máquina)
+        self.assertEqual(consulta, {filas[0].pk: False, filas[1].pk: True, filas[2].pk: False, filas[3].pk: True,
+                                    otra.pk: True})
 
 
 class EnLaAplicacion(PruebaWeb):
