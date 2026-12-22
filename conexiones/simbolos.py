@@ -71,11 +71,14 @@ def _logo(clave, nombre, dibujo, color, *palabras, firmas=()):
 
 # las plataformas: su logo va en grande. Primero las más concretas («proxmox backup» antes que «proxmox»). Las firmas,
 # las de las que tienen programas que no son ellas con el mismo nombre delante («Proxmox Mail Gateway», «VMware
-# Workstation», «Synology Drive», «QNAP Qfinder»)
+# Workstation», «Synology Drive», «QNAP Qfinder»). De Proxmox, solo el paquete de cada producto: los demás con su
+# nombre delante van también en los otros («proxmox-backup-file-restore» y «proxmox-backup-restore-image», en todo
+# Proxmox VE; «pve-xtermjs» y «pve-firmware», en Proxmox Backup Server y en Proxmox Mail Gateway)
 PLATAFORMAS = (
-    _logo('proxmox-backup', 'Proxmox Backup Server', 'si-proxmox', 'E57000', 'proxmox backup'),
+    _logo('proxmox-backup', 'Proxmox Backup Server', 'si-proxmox', 'E57000', 'proxmox backup',
+          firmas=('proxmox backup server',)),
     _logo('proxmox', 'Proxmox VE', 'si-proxmox', 'E57000', 'proxmox', 'pve ',
-          firmas=('proxmox ve', 'proxmox virtual environment', 'pve')),
+          firmas=('proxmox ve', 'proxmox virtual environment', 'pve manager')),
     _logo('esxi', 'VMware ESXi', 'si-vmware', '607078', 'esxi', 'vsphere hypervisor',
           firmas=('vmware esxi', 'esxi', 'vmware vsphere hypervisor', 'vsphere hypervisor')),
     _logo('vmware', 'VMware', 'si-vmware', '607078', 'vmware', 'vsphere', 'vcenter',
@@ -93,7 +96,8 @@ PLATAFORMAS = (
     _logo('opnsense', 'OPNsense', 'si-opnsense', 'E44A20', 'opnsense'),
     _logo('openwrt', 'OpenWrt', 'si-openwrt', '00B5E2', 'openwrt'),
     _logo('synology', 'Synology DSM', 'si-synology', 'B5B5B6', 'synology', 'diskstation', 'rackstation',
-          firmas=('synology dsm', 'synology diskstation', 'synology rackstation', 'diskstation', 'rackstation')),
+          firmas=('synology dsm', 'synology diskstation', 'synology rackstation', 'synology nas', 'diskstation',
+                  'rackstation')),
     _logo('qnap', 'QNAP QTS', 'si-qnap', '0C2E82', 'qnap', 'qts ', 'quts',
           firmas=('qnap qts', 'qnap quts', 'qts', 'quts')),
 )
@@ -110,6 +114,11 @@ NO_ES_EL_PRODUCTO = frozenset((
     'fusion', 'horizon', 'remote', 'viewer', 'plugin', 'plug', 'connector', 'exporter', 'sdk', 'cli', 'powercli',
     'converter', 'assistant', 'uploader', 'explorer', 'helper', 'scripts', 'wiki', 'docs', 'documentation',
     'documentacion', 'manual', 'guide', 'guia', 'tutorial', 'forum', 'foro'))
+# las de una página que habla de una plataforma: un título con una de ellas suelta no es la plataforma, aunque otro
+# de sus trozos lo sea («Wiki - Proxmox VE»). Las demás de NO_ES_EL_PRODUCTO, solo en su trozo; y estas, si van
+# pegadas a otras: es el nombre de la máquina («NAS-CLIENTES - Synology DiskStation», «TrueNAS - nas-docs»)
+SOBRE_EL_PRODUCTO = frozenset(('wiki', 'docs', 'documentation', 'documentacion', 'manual', 'guide', 'guia', 'tutorial',
+                               'forum', 'foro'))
 # la cabecera Server de una plataforma, que no empieza por su nombre -> la plataforma
 SERVIDORES = (('pve api daemon', 'proxmox'),)
 # lo que puede seguir al nombre de una plataforma y no cambia de qué producto es: su versión («Proxmox 8», «7u3»)
@@ -650,15 +659,16 @@ def es_el_producto(texto, catalogo=PLATAFORMAS):
 def de_la_web(texto, cabecera=False):
     """La plataforma de una web: la que es uno de los trozos de su título («pve1 - Proxmox Virtual Environment», «Login
     | OPNsense», «TrueNAS - nas-01»), o su cabecera Server («pve-api-daemon/3.0»: SERVIDORES); no la de un título que
-    solo la nombra («Wiki interna - Guía de Proxmox»). None si no."""
-    palabras = normaliza(texto).split()
+    solo la nombra («Wiki interna - Guía de Proxmox»: SOBRE_EL_PRODUCTO). None si no."""
+    texto = str(texto or '')
     if cabecera:
+        palabras = normaliza(texto).split()
         propia = next((_PLATAFORMA[clave] for firma, clave in SERVIDORES
                        if palabras[:len(firma.split())] == firma.split()), None)
         return propia or es_el_producto(texto)
-    if NO_ES_EL_PRODUCTO.intersection(palabras):
+    if SOBRE_EL_PRODUCTO.intersection(normaliza(suelta).strip() for suelta in texto.split()):
         return None
-    return next((x for x in map(es_el_producto, TROZOS_TITULO.split(str(texto or ''))) if x), None)
+    return next((x for x in map(es_el_producto, TROZOS_TITULO.split(texto)) if x), None)
 
 
 def _regex_bd(catalogo):

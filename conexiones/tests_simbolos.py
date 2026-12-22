@@ -182,12 +182,13 @@ class Catalogo(SimpleTestCase):
         for texto, clave in (('Proxmox VE 8.2', 'proxmox'), ('proxmox-ve', 'proxmox'), ('pve-manager', 'proxmox'),
                              ('Proxmox', 'proxmox'), ('Proxmox Virtual Environment', 'proxmox'),
                              ('proxmox-backup-server', 'proxmox-backup'), ('Proxmox Backup Server 3', 'proxmox-backup'),
-                             ('proxmox-backup', 'proxmox-backup'), ('VMware ESXi 8.0 Update 2', 'esxi'),
+                             ('proxmox-backup', 'proxmox-backup'), ('Proxmox Backup 3', 'proxmox-backup'),
+                             ('PVE 8', 'proxmox'), ('VMware ESXi 8.0 Update 2', 'esxi'),
                              ('VMware vCenter Server 8', 'vmware'), ('VMware', 'vmware'),
                              ('Hyper-V Server 2019', 'hyperv'),
                              ('Microsoft-Hyper-V-All', 'hyperv'), ('Hyper-V', 'hyperv'), ('TrueNAS SCALE', 'truenas'),
                              ('Unraid OS', 'unraid'), ('OPNsense de pruebas', 'opnsense'),
-                             ('Synology DSM 7.2', 'synology'),
+                             ('Synology DSM 7.2', 'synology'), ('Synology NAS', 'synology'),
                              ('QTS 5.1', 'qnap'), ('k3s', 'kubernetes')):
             with self.subTest(texto=texto):
                 self.assertEqual(es(texto), clave)
@@ -196,7 +197,14 @@ class Catalogo(SimpleTestCase):
                       'hyperv-daemons', 'hypervkvpd', 'hyperv-tools', 'Microsoft-Hyper-V-Management-Clients',
                       'Hyper-V Manager', 'Synology Drive Client', 'Synology Assistant', 'Synology Active Backup for '
                       'Business Agent', 'proxmox-backup-client', 'Proxmox Mail Gateway', 'QNAP Qfinder Pro',
-                      'Nutanix Guest Tools', 'Documentación de Proxmox VE', 'kubernetes-client', 'Copias', ''):
+                      'Nutanix Guest Tools', 'Documentación de Proxmox VE', 'kubernetes-client', 'Copias', '',
+                      # los paquetes de Proxmox que van en más de uno de sus productos: los de Proxmox Backup Server
+                      # que instala todo Proxmox VE, y los de Proxmox VE que instalan los otros dos
+                      'proxmox-backup-file-restore', 'proxmox-backup-restore-image', 'pve-xtermjs', 'pve-firmware',
+                      'pve-kernel-6.8', 'libpve-common-perl', 'proxmox-kernel-6.8',
+                      # una aplicación también tiene que empezar por ella: «Copias de VMware» no es un VMware, y
+                      # «Cortafuegos pfSense» tampoco cuenta (la guía lo dice: el nombre, o el software sobre el que va)
+                      'Cortafuegos pfSense', 'Copias de VMware'):
             with self.subTest(texto=texto):
                 self.assertIsNone(es(texto))
 
@@ -208,12 +216,21 @@ class Catalogo(SimpleTestCase):
         for texto, clave in (('pve1 - Proxmox Virtual Environment', 'proxmox'), ('TrueNAS - nas-01', 'truenas'),
                              ('pfSense - Login', 'pfsense'), ('Login | OPNsense', 'opnsense'),
                              ('nas01 - Synology DiskStation', 'synology'), ('VMware ESXi', 'esxi'),
-                             ('OpenWrt - LuCI', 'openwrt')):
+                             ('OpenWrt - LuCI', 'openwrt'),
+                             # el de DSM 7 («NAS01&nbsp;-&nbsp;Synology&nbsp;NAS», como lo guarda escaner.webs)
+                             ('NAS01 - Synology NAS', 'synology'), ('NAS01\xa0-\xa0Synology\xa0NAS', 'synology'),
+                             # una palabra de NO_ES_EL_PRODUCTO en el nombre de la máquina no quita lo que es el
+                             # otro trozo
+                             ('NAS-CLIENTES - Synology DiskStation', 'synology'), ('TrueNAS - nas-docs', 'truenas'),
+                             ('fw-remote.example.org - Login | OPNsense', 'opnsense'),
+                             ('backup-agent - Proxmox Backup Server', 'proxmox-backup'),
+                             ('pve-clientes - Proxmox Virtual Environment', 'proxmox')):
             with self.subTest(texto=texto):
                 self.assertEqual(web(texto), clave)
         self.assertEqual(web('pve-api-daemon/3.0', cabecera=True), 'proxmox')
         for texto in ('Wiki interna - Guía de Proxmox', 'Panel de inicio: enlaces a Proxmox y TrueNAS',
-                      'Proxmox VE Helper-Scripts', 'Wiki - Proxmox VE', 'Monitorización de VMware', 'nginx', ''):
+                      'Proxmox VE Helper-Scripts', 'Wiki - Proxmox VE', 'Proxmox VE - Admin Guide',
+                      'Monitorización de VMware', 'Synology Drive - nas01', 'router-01 - Synology Router', 'nginx', ''):
             with self.subTest(texto=texto):
                 self.assertIsNone(web(texto))
         self.assertIsNone(web('nginx/1.26', cabecera=True))
@@ -340,6 +357,22 @@ class Eleccion(PruebaWeb):
                 tipo='virtual')
         self.assertEqual(s.texto_plataforma, 'Proxmox VE (sistema operativo «Proxmox VE 8.2»)')
 
+    def test_los_paquetes_de_proxmox(self):
+        """Lo que lee SNMP de un Proxmox VE (por orden alfabético, el del primero que se apunta) trae paquetes de
+        Proxmox Backup Server, y un Proxmox Mail Gateway, paquetes de Proxmox VE: cada uno, por el suyo."""
+        def con(nombre, *programas):
+            m = self.maquina(nombre, 'Hipervisor')
+            for programa in programas:
+                SoftwareInstalado.objects.create(maquina=m, software=Software.objects.get_or_create(nombre=programa)[0])
+            return self.de(m)
+        s = con('pve-paquetes', 'libpve-common-perl', 'proxmox-backup-client', 'proxmox-backup-file-restore',
+                'proxmox-backup-restore-image', 'proxmox-ve', 'pve-manager', 'pve-xtermjs')
+        self.assertEqual(s.texto_plataforma, 'Proxmox VE (software instalado «proxmox-ve»)')
+        s = con('pmg-paquetes', 'proxmox-mailgateway', 'pve-firmware', 'pve-xtermjs')
+        self.assertIsNone(s.plataforma)
+        s = con('pbs-paquetes', 'proxmox-backup-client', 'proxmox-backup-server', 'pve-xtermjs')
+        self.assertEqual(s.texto_plataforma, 'Proxmox Backup Server (software instalado «proxmox-backup-server»)')
+
     def test_las_webs(self):
         """De una web cuenta la que es la plataforma (un trozo de su título, su cabecera Server), no un título que solo
         la nombra; y una descartada en «Apps encontradas», nada."""
@@ -354,6 +387,13 @@ class Eleccion(PruebaWeb):
         web.estado = EstadoWeb.DESCARTADA
         web.save()
         self.assertIsNone(self.de(m).plataforma)
+        # un NAS de Synology con DSM 7: su título es la única señal que pone el escáner
+        nas = self.maquina('nas-dsm7', 'NAS', fabricante='Synology Inc.')
+        p5001 = PuertoAbierto.objects.create(ip=nas.ip_principal, puerto=5001, servicio='https')
+        WebEncontrada.objects.create(puerto=p5001, titulo='NAS01 - Synology NAS')
+        s = self.de(nas)
+        self.assertEqual(s.texto_plataforma, 'Synology DSM (web «NAS01 - Synology NAS» en el puerto 5001)')
+        self.assertEqual(s.grande, 'si-synology')
         p8006 = PuertoAbierto.objects.create(ip=m.ip_principal, puerto=8007, servicio='https')
         WebEncontrada.objects.create(puerto=p8006, titulo='', servidor='pve-api-daemon/3.0')
         self.assertEqual(self.de(m).texto_plataforma, 'Proxmox VE (web «pve-api-daemon/3.0» en el puerto 8007)')

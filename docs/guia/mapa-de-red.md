@@ -74,11 +74,14 @@ orden; manda lo primero que la nombra:
 6. una web encontrada en ella: su título o lo que dice su cabecera Server («TrueNAS - nas-01», «pve-api-daemon»).
 
 Cuenta lo que **es** la plataforma, no lo que solo la nombra: un nombre que empieza por ella («Proxmox VE 8.2»,
-«proxmox-ve», «VMware ESXi 8.0») o un trozo del título de una web que es ella («pve1 - Proxmox Virtual Environment»).
-No cuentan los agentes y las herramientas de las máquinas virtuales (VMware Tools, hyperv-daemons), los clientes y
-los programas de escritorio (Synology Drive Client, proxmox-backup-client, VMware Workstation o Horizon), ni una web
-cuyo título solo la menciona («Wiki interna - Guía de Proxmox»). Una virtual solo es un hipervisor (Proxmox VE, ESXi,
-Hyper-V...) si lo dice su sistema operativo: el resto de lo que lo nombra es de su anfitrión.
+«proxmox-ve», «VMware ESXi 8.0») o un trozo del título de una web que es ella («pve1 - Proxmox Virtual Environment»,
+«NAS01 - Synology NAS»). El de una aplicación, también: «pfSense» cuenta y «Cortafuegos pfSense» no (con ese nombre,
+pon pfSense como el software sobre el que va su despliegue). No cuentan los agentes y las herramientas de las
+máquinas virtuales (VMware Tools, hyperv-daemons), los clientes y los programas de escritorio (Synology Drive Client,
+proxmox-backup-client, VMware Workstation o Horizon), los paquetes de un producto de Proxmox que instalan también los
+otros (de Proxmox cuentan proxmox-ve, pve-manager y proxmox-backup-server), ni una web cuyo título solo la menciona
+(«Wiki interna - Guía de Proxmox»). Una virtual solo es un hipervisor (Proxmox VE, ESXi, Hyper-V...) si lo dice su
+sistema operativo: el resto de lo que lo nombra es de su anfitrión.
 
 El panel de la máquina dice la plataforma y por qué: «Proxmox VE (puerto 8006 abierto)». Si no es la buena, corrige
 el dato del que sale: el sistema operativo de su ficha, su software, el puerto... Si sale de una web, descártala en
