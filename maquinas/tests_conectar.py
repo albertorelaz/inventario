@@ -120,9 +120,19 @@ class BotonConectar(PruebaWeb):
         self.assertEqual(tipos, ['rdp', 'ssh'])
 
     def test_sin_ip_principal_o_retirada_no_hay_boton(self):
+        # una retirada, ni por su IP principal ni por sus accesos (pueden ser ya de otro equipo), ni su .rdp
+        rdp = Acceso.objects.create(maquina=self.pc, tipo='rdp', direccion='192.0.2.21')
+        ssh = Acceso.objects.create(maquina=self.pc, tipo='ssh', direccion='admin@192.0.2.21')
+        self.abre(reverse('maquinas:acceso_rdp', args=[rdp.pk]))
         self.pc.estado = 'retirada'
         self.pc.save()
         self.assertIsNone(self.principal(self.pc))
+        r = self.abre(self.pc.get_absolute_url())
+        self.assertEqual(r.context['conectar'].opciones, [])
+        self.assertNotContains(r, reverse('maquinas:acceso_rdp', args=[rdp.pk]))
+        self.assertNotContains(r, f'href="ssh://{ssh.direccion}"')
+        self.abre(reverse('maquinas:acceso_rdp', args=[rdp.pk]), 404)
+        self.abre(reverse('maquinas:maquina_rdp', args=[self.pc.pk]), 404)
         sin_ip = Maquina.objects.create(nombre='PC-SIN-IP', categoria=self.pc.categoria, sede=self.d.sede)
         self.assertIsNone(self.principal(sin_ip))
         self.abre(reverse('maquinas:maquina_rdp', args=[sin_ip.pk]), 404)

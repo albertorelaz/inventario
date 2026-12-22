@@ -434,8 +434,9 @@ Si no tiene un acceso de ese tipo, sale de su **IP principal**:
   cómo se entra.
 
 El botón es el escritorio remoto si lo hay; si no, SSH; si no, la web. Sin IP principal ni accesos (una impresora sin
-puertos abiertos, por ejemplo), o si está retirada, no sale. Lo ve quien ve la máquina; el `.rdp` de un acceso, quien
-ve los accesos.
+puertos abiertos, por ejemplo), o si está retirada, no sale: de una retirada, ni con sus accesos ni con su IP
+principal (pueden ser ya de otro equipo), y su `.rdp` tampoco se descarga. Lo ve quien ve la máquina; el `.rdp` de
+un acceso, quien ve los accesos.
 
 ## Los estados
 

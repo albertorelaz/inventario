@@ -473,7 +473,8 @@ catálogo. Quitados de la máquina: 2 que no se ven desde hace más de 7 días.�
   catálogo escritos a mano, y **Ver la lista** abre la de su software instalado, con la búsqueda y la columna Última
   vez visto.
 - En **Aplicaciones → Software**, la búsqueda encuentra un programa y su ficha dice en cuántas máquinas está
-  («Instalado en»), con las 20 primeras y el enlace a todas.
+  («Instalado en»), con las 20 primeras y el enlace a todas; solo a quien ve el software instalado y las máquinas (a
+  un grupo hecho a mano que solo ve el catálogo, la tarjeta no le sale).
 - En **Lecturas SNMP**, la columna Software cuenta los programas apuntados en la última lectura buena y lleva a la
   lista de esa máquina; al pasar por encima, dice cuándo se leyó entera su tabla por última vez.
 - Antes de que se apunte nada, `manage.py snmp IP --software` dice lo que se daría de alta y lo que se apuntaría y se

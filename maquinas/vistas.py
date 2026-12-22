@@ -16,7 +16,7 @@ from nucleo.vistas import ConAvisos, Editar, Ficha, Lista, Nuevo, PestanaLista
 
 from . import virtualizacion as virt
 from . import conectar, filtros, tablas
-from .models import MAC, SECCIONES, Acceso, CategoriaMaquina, Maquina
+from .models import MAC, SECCIONES, Acceso, CategoriaMaquina, EstadoMaquina, Maquina
 
 TITULOS = {'fisica': 'Equipos físicos', 'virtual': 'Máquinas virtuales'}
 # en la ficha, en GB (el campo dice su unidad en la base, MB)
@@ -169,21 +169,27 @@ def ips_del_acceso(request):
 @login_required
 @permission_required('maquinas.view_maquina', raise_exception=True)
 def maquina_rdp(request, pk):
-    """El fichero .rdp para conectar por escritorio remoto con la IP principal de la máquina (maquinas/conectar.py)."""
+    """El fichero .rdp para conectar por escritorio remoto con la IP principal de la máquina (maquinas/conectar.py). De
+    una retirada, no (como el botón Conectar): su IP puede ser ya de otro equipo."""
     m = get_object_or_404(Maquina.objects.select_related('ip_principal'), pk=pk)
     if not m.ip_principal_id:
         raise Http404('La máquina no tiene IP principal.')
+    if m.estado == EstadoMaquina.RETIRADA:
+        raise Http404('La máquina está retirada.')
     return conectar.descarga_rdp(conectar.Destino(str(m.ip_principal.direccion.ip)), m.nombre)
 
 
 @login_required
 @permission_required('maquinas.view_acceso', raise_exception=True)
 def acceso_rdp(request, pk):
-    """El fichero .rdp de un acceso de escritorio remoto, con su equipo, su puerto y su usuario si los dice."""
+    """El fichero .rdp de un acceso de escritorio remoto, con su equipo, su puerto y su usuario si los dice. De una
+    máquina retirada, no (como el botón Conectar)."""
     a = get_object_or_404(Acceso.objects.select_related('maquina'), pk=pk)
     d = conectar.destino(a.direccion, 'rdp') if a.tipo == 'rdp' else None
     if d is None:
         raise Http404('Ese acceso no es un escritorio remoto que se pueda abrir.')
+    if a.maquina.estado == EstadoMaquina.RETIRADA:
+        raise Http404('La máquina está retirada.')
     return conectar.descarga_rdp(d, a.maquina.nombre)
 
 

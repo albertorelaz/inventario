@@ -200,11 +200,13 @@ def que_abrir(maquina, abiertos, con_accesos=False):
 
 def opciones(maquina, accesos, ver_accesos=True):
     """Las formas de conectar con la máquina (Conectar), y la url_conectar de cada acceso de RDP o SSH (la tarjeta
-    «Accesos» la enlaza). Las de sus accesos primero; de su IP principal, solo las que no tengan ya un acceso."""
+    «Accesos» la enlaza). Las de sus accesos primero; de su IP principal, solo las que no tengan ya un acceso. Una
+    retirada, ninguna: su IP o su nombre pueden ser ya de otro equipo."""
     lista = []
+    retirada = maquina.estado == EstadoMaquina.RETIRADA
     for a in accesos:
         a.url_conectar = ''
-        if not ver_accesos:
+        if not ver_accesos or retirada:
             continue
         if a.es_enlace:
             lista.append(Opcion('web', a.get_tipo_display(), a.direccion, a.direccion, origen='acceso'))
@@ -218,7 +220,7 @@ def opciones(maquina, accesos, ver_accesos=True):
                 lista.append(Opcion('ssh', 'SSH', donde_ssh(d), url, comando_ssh(d), 'acceso'))
             a.url_conectar = url
     ip = maquina.ip_principal if maquina.ip_principal_id else None
-    if ip is not None and maquina.estado != EstadoMaquina.RETIRADA:
+    if ip is not None and not retirada:
         tiene = {o.tipo for o in lista}
         rdp, ssh, web = que_abrir(maquina, _abiertos(ip), con_accesos=bool(tiene & set(PUERTO)))
         d = Destino(str(ip.direccion.ip))

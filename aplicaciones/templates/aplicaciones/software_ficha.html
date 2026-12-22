@@ -15,6 +15,7 @@
     Sin soporte del fabricante desde el {{ object.fin_soporte|date:"d/m/Y" }}{% if n_instalaciones %}: está en {{ n_instalaciones }} máquina{{ n_instalaciones|pluralize }}{% endif %}.
   </div>
 {% endif %}
+{% if ve_instalaciones %}
 <div class="card mb-3">
   <div class="card-header">
     <h3 class="card-title">Instalado en</h3>
@@ -39,4 +40,5 @@
     <div class="card-footer small"><a href="{% url 'aplicaciones:softwareinstalado_lista' %}?software={{ object.pk }}">Ver las {{ n_instalaciones }}</a></div>
   {% endif %}
 </div>
+{% endif %}
 {% endblock %}
