@@ -14,7 +14,8 @@ Su puerto es el suyo y también, si manda a otro de su misma máquina, ese: el d
 escáner ha seguido la redirección a otro puerto de su IP: de http a https) y el de adónde redirige, si es su IP o uno de
 los nombres de su máquina (a_su_maquina). La que solo manda a la web de una aplicación no queda por revisar. Que esté en
 el inventario no se guarda: se calcula al pintar la lista, con unas pocas consultas, las mismas con cualquier número de
-filas (indice, a_su_maquina y en_el_inventario).
+filas (indice, a_su_maquina y en_el_inventario), y solo de las nuevas que han respondido como web (a las demás no les
+dice nada: su situación es su estado).
 
 Lo de arriba es de las pedidas a la IP. Una leída por un nombre (WebEncontrada.host: un servidor con varias webs en la
 misma IP) es una web de las varias que puede haber en ese puerto: un despliegue en la máquina o el puerto abierto no
@@ -322,12 +323,15 @@ def _calculadas(consulta, indice_urls):
 
 def con_situacion(consulta, indice_urls=None):
     """Las webs con en_inventario (True o False: ver el principio), calculado en la misma consulta (las de _calculadas,
-    antes, por su pk)."""
+    antes, por su pk). Solo dice algo de las nuevas que han respondido como web (las demás, False: su situación es su
+    estado), y solo esas se leen antes (las de _calculadas y a_su_maquina): con una consulta ya filtrada, solo las que
+    quedan. Para unas pocas filas ya leídas (las que se enseñan), pon_situacion."""
     from aplicaciones.models import Despliegue
     if indice_urls is None:
         indice_urls = indice()
-    calculadas = _calculadas(consulta, indice_urls)
-    consulta = consulta.annotate(_puerto_final=_puerto_final(), _puerto_redirige=_puerto_redirige(consulta))
+    importan = consulta.filter(_NUEVA_CON_WEB)
+    calculadas = _calculadas(importan, indice_urls)
+    consulta = consulta.annotate(_puerto_final=_puerto_final(), _puerto_redirige=_puerto_redirige(importan))
     despliegue = Despliegue.objects.filter(Q(puerto=OuterRef('puerto__puerto')) | Q(puerto=OuterRef('_puerto_final'))
                                            | Q(puerto=OuterRef('_puerto_redirige')),
                                            maquina_id=OuterRef('puerto__ip__maquina_id'))
@@ -369,6 +373,18 @@ def por_revisar(peticion=None):
     """Las que hay que revisar (la lista sin filtros y la línea de Inicio)."""
     return filtra(WebEncontrada.objects.all(), [Situacion.POR_REVISAR], indice(peticion))
 
+
+def pon_situacion(webs, indice_urls=None):
+    """A cada una de esas webs (ya leídas, con su puerto y su IP: select_related) le pone su en_inventario, como
+    con_situacion, en Python (en_el_inventario): para las pocas que se enseñan (el buscador de arriba), sin
+    calcularlo de ninguna otra. Unas pocas consultas, ninguna sin webs."""
+    webs = list(webs)
+    if not webs:
+        return webs
+    casan = _casan(webs, indice() if indice_urls is None else indice_urls)
+    for w in webs:
+        w.en_inventario = bool(casan.get(w.pk))
+    return webs
 
 
 def situacion(web, en_inventario):
