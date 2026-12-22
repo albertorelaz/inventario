@@ -344,7 +344,9 @@ alguien lo confirma; uno que deja de responder pasa a «Cerrado», pero solo si 
 se cierra nada). De paso, apunta el nombre DNS de cada IP (por DNS inverso), crea en la máquina el acceso que
 corresponde a un puerto de gestión (web, SSH, RDP...), lee el certificado de los puertos HTTPS y pide la página de
 inicio de los puertos web (las apps encontradas: ver el descubrimiento, abajo). Los dos últimos pasos van fuera de la
-transacción del escaneo: si fallan, los puertos ya están guardados y el resultado lo dice.
+transacción del escaneo: si fallan, los puertos ya están guardados y el resultado lo dice. Los dos piden cada puerto a
+la IP y, después, con los nombres que se le conocen (`escaner/nombres.py`, abajo): un servidor con varias webs en la
+misma IP enseña cada una, con su certificado, solo a quien la pide por su nombre.
 
 **Los avisos** son lo que una persona debería mirar. Cada uno lo revisa una persona, y uno igual no se repite mientras
 está sin revisar, ni en los 7 días siguientes:
@@ -361,7 +363,8 @@ está sin revisar, ni en los 7 días siguientes:
 
 **Dónde está.** En `escaner/`: `motor.py` (la pasada), `sondas.py` (ARP, ping, puertos, DNS y certificados: no tocan
 la base), `altas.py` (qué IP se da de alta y cómo), `conflictos.py`, `escucha.py` (la escucha de ARP), `puertos.py`,
-`certificados.py`, `webs.py` (la página de inicio de los puertos web), `vivas.py` (Visto y Apagada), `parametros.py`
+`certificados.py`, `webs.py` (la página de inicio de los puertos web), `nombres.py` (los nombres con los que se piden
+las webs y sus certificados), `vivas.py` (Visto y Apagada), `parametros.py`
 (los plazos) y `periodicas.py` (el reloj: cada tarea en su propio proceso y en punto, y nunca dos pasadas de la misma
 tarea a la vez). Se lanza con `manage.py descubrimiento`.
 
@@ -435,21 +438,39 @@ flowchart LR
   los demás, con el otro esquema una vez si la respuesta dice que era ese. La petición la escribe a mano (sin
   `urllib` ni `requests`, que podrían leer un proxy o credenciales del entorno): Host, un User-Agent y las cabeceras
   de cualquier GET (Accept, `Accept-Encoding: identity` y `Connection: close`), sin cookies ni credenciales; 5 segundos
-  por operación, 20 por puerto y 256 KB como mucho; TLS sin comprobar la cadena ni mandar nombre (SNI). Solo sigue las
-  redirecciones a la misma IP y a uno de los puertos web que acaba de ver abiertos en ella (3 como mucho): a otro
-  puerto (uno cerrado, el 9100 de una impresora) no se conecta. Adónde redirige se apunta con el nombre en ASCII y
-  limpio (una IPv6 con zona, «%», no se entiende) y 500 caracteres como mucho. 20 lecturas a la vez, fuera de
-  cualquier transacción; cada web se apunta en la suya. Una leída bien no se relee en 20 horas (una que falló, en 2).
-- **Lo que guarda** (WebEncontrada, una fila por puerto abierto): el código, la URL final, el título (con las
-  entidades traducidas, sin caracteres de control y recortado), el servidor, el tipo, adónde redirige y el
-  certificado (el de Certificados con la huella del que enseña). Es texto de la red: se enseña siempre escapado y
-  solo la URL es un enlace, si es http o https.
+  por operación, 20 por puerto y 256 KB como mucho; TLS sin comprobar la cadena. Solo sigue las redirecciones a la
+  misma IP y a uno de los puertos web que acaba de ver abiertos en ella (3 como mucho): a otro puerto (uno cerrado, el
+  9100 de una impresora) no se conecta. Adónde redirige se apunta con el nombre en ASCII y limpio (una IPv6 con zona,
+  «%», no se entiende) y 500 caracteres como mucho. 20 lecturas a la vez, fuera de cualquier transacción; cada web se
+  apunta en la suya. Una leída bien no se relee en 20 horas (una que falló, en 2).
+- **Por su nombre** (`escaner/nombres.py`): después de la de la IP, cada puerto se pide con sus nombres: los que ya
+  tienen fila en él, los del inventario (el nombre DNS de la IP, el de su máquina si tiene algún punto, los de las URLs
+  de las aplicaciones desplegadas en ella o que van a esos nombres) y los del certificado que enseña a la IP (CN y SAN
+  DNS; un comodín solo vale por los nombres conocidos que cubre por una parte). El nombre va en el SNI y en Host; la
+  conexión, siempre a la misma IP (no se resuelve: `create_connection` recibe la IP). Cada nombre se comprueba antes
+  (`valido`): ASCII (IDNA, el de otras letras en «xn--» que vuelve igual), partes LDH de 1 a 63, 253 en total,
+  minúsculas, sin el punto del final; nada que parezca una IP (también en hexadecimal o con la última parte en
+  cifras), ni «localhost», ni caracteres de control, invisibles o de formato. Topes: 10 por puerto (los que ya tienen
+  fila, siempre los primeros), 1000 por pasada, 4 a la vez por IP; lo que no vale o no cabe se cuenta en el resultado
+  y en el log. Los nuevos, solo con la de la IP recién leída (si responde HTTP o falla su saludo TLS); los que tienen
+  fila, con su RELEER. Una redirección al mismo nombre (o a la IP) se sigue con las reglas de siempre; a otro nombre,
+  se apunta. Una nueva solo se guarda si responde, acaba en su propio puerto y no enseña lo mismo que la de la IP
+  (`sin_nada_propio`: esquema, código, ruta, título, servidor, tipo, adónde redirige y huella, sin el nombre ni la IP
+  en las URLs), para que un servidor de una sola web no dé una fila por nombre. El paso de los certificados hace lo
+  mismo con el SNI (sin la condición de respuesta: hay servidores que sin nombre no saludan) y apunta cada huella una
+  vez, así que cada web queda enlazada con el suyo.
+- **Lo que guarda** (WebEncontrada, una fila por puerto abierto y nombre: `host` vacío es la de la IP; única por
+  puerto y host): el código, la URL final, el título (con las entidades traducidas, sin caracteres de control y
+  recortado), el servidor, el tipo, adónde redirige y el certificado (el de Certificados con la huella del que
+  enseña). Es texto de la red: se enseña siempre escapado y solo la URL es un enlace, si es http o https. El nombre lo
+  ha comprobado el escáner.
 - **Ya en el inventario** se calcula, no se guarda (`encontradas.py`): un despliegue en la máquina de la IP con su
   puerto, su puerto abierto con aplicación, o la URL de acceso de una aplicación que va a su IP o a un nombre de su
   máquina con su puerto; su puerto, también el del final de las redirecciones que se siguen y el de adónde redirige si
-  es su IP o un nombre de su máquina (`a_su_maquina`). Con unas pocas consultas, las mismas para cualquier número de
-  filas, en la lista (una anotación con `Exists` y las condiciones de las URLs, para filtrar) y en la tabla (las
-  aplicaciones de cada fila).
+  es su IP o un nombre de su máquina (`a_su_maquina`). Una leída por un nombre, solo por la URL que va a ese nombre
+  (el despliegue y el puerto abierto no dicen cuál de las webs del puerto es). Con unas pocas consultas, las mismas
+  para cualquier número de filas, en la lista (una anotación con `Exists` y las condiciones de las URLs, para filtrar)
+  y en la tabla (las aplicaciones de cada fila).
 - **Revisar**: «Dar de alta como aplicación» abre el formulario de la aplicación relleno con lo leído y, si la IP es de
   una máquina, crea también su despliegue, todo en una transacción con la web bloqueada; «Descartar» y «Volver a
   mostrar» van por POST. Si se borra la aplicación, sus webs vuelven a nuevas (una señal). La limpieza diaria borra
@@ -743,7 +764,8 @@ flowchart RL
 ```
 
 **Dónde está.** En `aplicaciones/` (`impacto.py`, `grafo.py`, `fichas.py`), `licencias/` y `certificados/`; la
-caducidad, en `nucleo/caducidad.py`; la lectura de certificados, en `escaner/certificados.py`.
+caducidad, en `nucleo/caducidad.py`; la lectura de certificados, en `escaner/certificados.py` (a la IP y con cada
+nombre del puerto en el SNI: `escaner/nombres.py`).
 
 ## 9. Personas, lugares y préstamos
 

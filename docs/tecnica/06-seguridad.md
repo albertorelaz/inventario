@@ -243,7 +243,11 @@ mucho; a otro puerto, uno cerrado o el de una impresora, no se conecta). La peti
 sin cookies, usuarios, contraseñas ni cabeceras de autenticación, y sin proxy aunque el contenedor tuviera uno. Cada
 paso espera 5 segundos como mucho y de la página se leen 256 KB como mucho. El certificado
 del HTTPS no se comprueba, porque no se manda nada que proteger: solo se apunta su huella, para enlazarlo con el que ya
-está en el inventario. Lo que responde una web lo decide quien la controla, así que no es de fiar: se guarda limpio y
+está en el inventario. Para ver las varias webs de un mismo servidor, cada puerto se pide también con los nombres que
+se le conocen (del inventario y de su certificado), en el SNI y en Host: la conexión va siempre a la misma IP, el
+nombre no se busca en el DNS, y cada nombre se comprueba antes de usarlo (lo que trae un certificado lo ha escrito
+cualquiera: nada de caracteres de control, invisibles o que parezcan una IP, 253 como mucho), con un tope de 10 por
+puerto, 1000 por pasada y 4 a la vez por IP. Lo que responde una web lo decide quien la controla, así que no es de fiar: se guarda limpio y
 recortado (el título, el servidor, adónde redirige), sale siempre escapado, solo se enlaza si es http o https (en otra
 pestaña y con `rel="noopener noreferrer"`), y el HTML de la página no se guarda, ni se ejecuta ni se muestra.
 

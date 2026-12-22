@@ -53,7 +53,7 @@ Lo que encuentra «Buscar» en la lista; el buscador de arriba encuentra lo mism
 | **Proveedores** | Nombre, soporte, nº de cliente, web y etiquetas |
 | **Accesos** | La URL o dirección, descripción y máquina |
 | **Equipos descubiertos** | Nombre, sistema, fabricante y modelo detectados, nº de serie, su IP, su MAC y el fabricante de la MAC |
-| **Apps encontradas** | Título, URL (también con su puerto: «192.0.2.10:8080») y adónde redirige, servidor (lo que dice la web de sí misma), su IP (por su principio), el nombre DNS de la IP y el nombre de la máquina. Lo que ha escrito la web sale como texto ([Apps encontradas](apps-encontradas.md)) |
+| **Apps encontradas** | Título, URL (también con su puerto: «192.0.2.10:8080») y adónde redirige, el nombre con el que se leyó (la de un servidor con varias webs en la misma IP), servidor (lo que dice la web de sí misma), su IP (por su principio), el nombre DNS de la IP y el nombre de la máquina. Lo que ha escrito la web sale como texto ([Apps encontradas](apps-encontradas.md)) |
 | **MACs** y **MACs vistas** | La MAC, su fabricante, descripción y máquina; la MAC, su fabricante, switch, puerto, comentarios y la máquina dueña de la MAC |
 | **Puertos de red** | Puerto, descripción, máquina y comentarios |
 | **Catálogos** | Clústeres: nombre y etiquetas. Categorías: nombre y descripción. Fabricantes: nombre y sus otros textos. Modelos: nombre, part number y fabricante. Sistemas operativos: nombre, sus otros textos y versión. Tipos de periférico: nombre, plural y comentarios |

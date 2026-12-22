@@ -37,8 +37,8 @@ MACs y dominios de mentira.
 - [Equipos descubiertos](equipos-descubiertos.md). La cola de lo que ve la red y no está en el inventario: cómo se
   apunta cada equipo, cómo se revisa (dar de alta, asociar o ignorar), lo que se calcula y cuándo desaparece.
 - [Apps encontradas](apps-encontradas.md). Las webs de los puertos abiertos de la red interna: qué lee el escáner de
-  cada una (y qué no), cuáles ya están en el inventario y cómo se revisan (darlas de alta como aplicación, con su
-  despliegue, o descartarlas).
+  cada una (y qué no, también las varias webs de un mismo servidor, por su nombre), cuáles ya están en el inventario y
+  cómo se revisan (darlas de alta como aplicación, con su despliegue, o descartarlas).
 - [Periféricos](perifericos.md). El nº de inventario (único, también frente a las máquinas), la pantalla y las
   conexiones (campos personalizados), quién tiene cada periférico (responsable, departamento y máquina a la que está
   conectado), su fecha de baja y su última verificación; el formulario con su sede, los filtros (Garantía, «Sin
