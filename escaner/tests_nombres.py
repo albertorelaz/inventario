@@ -3,16 +3,18 @@ Pruebas de los nombres con los que se pide cada web y su certificado (escaner/no
 - valido: lo que vale (en minúsculas, sin el punto del final, el de otras letras en «xn--») y lo que no (muy largo, con
   caracteres de control o invisibles, los de cambiar el sentido de la escritura, espacios, lo que parece una IP, partes
   vacías, «_», «localhost», «xn--» mal escrito); los de un certificado, solo completos y en ASCII;
-- los comodines: solo «*.» delante de un nombre completo, y cubren una sola parte;
+- los comodines: solo «*.» delante de un nombre completo; no se piden ni añaden nombres;
 - los nombres de un certificado (CN y SAN DNS, sin las IPs ni los correos), y de uno mal hecho (dos veces la misma
   extensión, un nombre x400Address), lo que se entiende, sin lanzar;
-- los de un puerto (para): en su orden, sin repetir, el comodín solo por nombres conocidos (también con miles de
-  comodines, deprisa), los topes (los que ya tienen su fila, siempre; los del inventario, aunque el puerto tenga muchas
-  filas; las descartadas no cuentan; de un certificado, POR_CERTIFICADO) y lo que no vale, contado;
+- los de un puerto (para): en su orden, sin repetir, el comodín sin añadir nada (también con miles de comodines,
+  deprisa), los topes (los que ya tienen su fila, siempre; los del inventario, aunque el puerto tenga muchas filas; las
+  descartadas no cuentan; de un certificado, POR_CERTIFICADO) y lo que no vale, contado; los de las aplicaciones
+  desplegadas en el puerto, primero, y los demás por turnos, los que hace más que no se piden primero;
 - los topes de una pasada (topes): por IP y en total, primero los que ya tienen su fila;
-- los del inventario de una IP (Conocidos): su nombre DNS, el de su máquina si es un nombre DNS, los de las URLs de sus
-  aplicaciones y los de las que van a uno de esos nombres (también con el nombre corto); para un comodín, los de las
-  URLs que no son de otra máquina;
+- los del inventario de una IP (Conocidos): su nombre DNS, el de su máquina si es un nombre DNS, los de las URLs de las
+  aplicaciones desplegadas en ella y los de las que van a uno de esos nombres (o a su forma corta; no a uno largo que
+  empieza por el corto, que no dice de qué dominio es); nunca los de otra máquina ni los de ninguna; los de cada puerto;
+- cuándo se pide cada nombre (probados_en y apunta_probados): los que dejan de ser del puerto se olvidan;
 - a_la_vez: todas, en su orden, y nunca más de POR_IP a la vez a una misma IP.
 """
 import ipaddress
@@ -107,11 +109,6 @@ class Comodines(SimpleTestCase):
             with self.subTest(repr(texto)):
                 self.assertEqual(nombres.comodin(texto), '')
 
-    def test_cubre_una_sola_parte(self):
-        self.assertTrue(nombres.cubre('example.org', 'wiki.example.org'))
-        self.assertFalse(nombres.cubre('example.org', 'example.org'))
-        self.assertFalse(nombres.cubre('example.org', 'a.wiki.example.org'))
-        self.assertFalse(nombres.cubre('example.org', 'wikiexample.org'))
 
 
 def mal_hecho(cual, cn='web1.example.org'):
@@ -177,26 +174,25 @@ class Para(SimpleTestCase):
                                      'www.example.org'])
         self.assertEqual((n.no_valen, n.no_caben), (0, 0))
 
-    def test_el_comodin_solo_por_nombres_conocidos_que_cubre(self):
-        n = nombres.para(inventario=['web1.example.org'], certificado=['*.example.org', '*.example.com'],
-                         urls=['wiki.example.org', 'a.b.example.org', 'example.org', 'portal.example.com',
-                               'otra.example.net'])
-        # el propio también (ya iba), los de las URLs que cubre; nunca «*.example.org» tal cual
-        self.assertEqual(n.nombres, ['web1.example.org', 'portal.example.com', 'wiki.example.org'])
+    def test_el_comodin_no_anade_nombres(self):
+        """Un comodín no se pide, ni se completa con otros nombres (ni siquiera los de las aplicaciones del
+        inventario): los que cubre de su IP son los del inventario, que ya van. Tampoco cuenta como uno que no vale."""
+        n = nombres.para(inventario=['web1.example.org', 'wiki.example.org'],
+                         certificado=['*.example.org', '*.example.com', 'tienda.example.com'])
+        self.assertEqual(n.nombres, ['web1.example.org', 'wiki.example.org', 'tienda.example.com'])
+        self.assertEqual((n.no_valen, n.no_caben), (0, 0))
 
     def test_de_un_certificado_solo_se_miran_unos_pocos(self):
-        """Un certificado de ~100 KB con miles de comodines y un inventario con miles de URLs: de un certificado solo
-        se miran POR_CERTIFICADO (los demás se cuentan), y lo que cubren se busca de una pasada por las URLs."""
-        urls = [f'app{i}.example.org' for i in range(3000)]
+        """Un certificado de ~100 KB con miles de comodines: de un certificado solo se miran POR_CERTIFICADO (los demás
+        se cuentan, sin mirarlos)."""
         comodines = [f'*.n{i}.example.org' for i in range(5000)] + ['*.example.org'] * 1000
         with mock.patch.object(nombres, 'valido', wraps=nombres.valido) as mirados:
-            n = nombres.para(certificado=comodines, urls=urls)
+            n = nombres.para(certificado=comodines)
         self.assertEqual(mirados.call_count, 2 * nombres.POR_CERTIFICADO)      # como nombre y como comodín
         self.assertEqual((n.nombres, n.no_caben), ([], len(comodines) - nombres.POR_CERTIFICADO))
         # los que caben en los que se miran, sí
-        n = nombres.para(certificado=['*.example.org', *comodines], urls=urls)
-        self.assertEqual(len(n.nombres), nombres.POR_PUERTO)
-        self.assertEqual(n.no_caben, len(urls) - nombres.POR_PUERTO + len(comodines) + 1 - nombres.POR_CERTIFICADO)
+        n = nombres.para(certificado=['wiki.example.org', *comodines])
+        self.assertEqual((n.nombres, n.no_caben), (['wiki.example.org'], len(comodines) + 1 - nombres.POR_CERTIFICADO))
 
     def test_lo_que_no_vale_se_cuenta(self):
         hostiles = ['localhost', 'router', '192.0.2.10', 'a' * 300 + '.example.org', 'wi\u200bki.example.org',
@@ -243,6 +239,32 @@ class Para(SimpleTestCase):
         n = nombres.para(certificado=nuevos, ya=ya, descartadas=ya[:2])
         self.assertEqual((n.nombres, n.no_caben), (ya + nuevos[:2], 1))
 
+    def test_primero_los_de_su_puerto(self):
+        """Los de las aplicaciones desplegadas en ese puerto van los primeros, aunque los demás no quepan."""
+        inventario = [f'a{i}.example.org' for i in range(10)] + ['wiki.example.org', 'zz.example.org']
+        n = nombres.para(inventario=inventario, preferidos=['zz.example.org', 'wiki.example.org', 'otra.example.org'])
+        self.assertEqual(n.nombres, ['zz.example.org', 'wiki.example.org', *inventario[:8]])
+        self.assertEqual((n.no_caben, n.candidatos), (2, inventario))
+
+    def test_los_demas_por_turnos(self):
+        """Los que no caben se turnan: primero los que no se han pedido nunca y luego los que hace más que no se piden
+        (a la par, los del inventario antes). Así, en unas pocas lecturas se piden todos."""
+        inventario = [f'i{i:02d}.example.org' for i in range(14)]
+        certificado = [f'c{i:02d}.example.org' for i in range(6)]
+        probados, pedidos = {}, []
+        for vez in range(3):
+            n = nombres.para(inventario=inventario, certificado=certificado, probados=probados)
+            pedidos.append(n.nombres)
+            probados.update({nombre: vez for nombre in n.nombres})
+        self.assertEqual(pedidos[0], inventario[:10])
+        self.assertEqual(pedidos[1], inventario[10:] + certificado)         # los que no se habían pedido nunca
+        self.assertEqual(pedidos[2], inventario[:10])                       # y otra vez los que hace más
+        self.assertEqual({x for p in pedidos[:2] for x in p}, {*inventario, *certificado})
+        # los de su puerto, siempre, y los demás por turnos en lo que queda
+        n = nombres.para(inventario=inventario, preferidos=inventario[5:7],
+                         probados={x: 1 for x in inventario[:12]})
+        self.assertEqual(n.nombres, inventario[5:7] + inventario[12:] + inventario[:5] + inventario[7:8])
+
 
 class Topes(SimpleTestCase):
     def test_por_ip_y_en_total_primero_los_de_releer(self):
@@ -281,6 +303,11 @@ class ConocidosDelInventario(TestCase):
         # una de otra máquina (de nombre web9.example.org), sin desplegar en ninguna
         equipo('web9.example.org', '02:00:00:00:03:09', '10.20.0.49/23')
         Aplicacion.objects.create(nombre='De otra', url='https://web9.example.org/')
+        # una máquina de nombre corto, «web», y una URL que empieza por él (de otro dominio, de ninguna máquina); y la
+        # forma corta del nombre DNS de web1
+        cls.web = equipo('web', '02:00:00:00:03:04', '10.20.0.44/23')
+        Aplicacion.objects.create(nombre='Web de otro dominio', url='https://web.example.net/')
+        Aplicacion.objects.create(nombre='Corta', url='http://srv41/')
 
     def conocidos(self):
         ips = list(DireccionIP.objects.select_related('maquina').order_by('direccion'))
@@ -289,32 +316,82 @@ class ConocidosDelInventario(TestCase):
     def test_los_de_cada_ip(self):
         c, ips = self.conocidos()
         # su nombre DNS, el de su máquina (es un nombre DNS) y los de las URLs de lo desplegado y de las que van a ellos
-        self.assertEqual(c.de(ips['10.20.0.41']), ['srv41.example.org', 'web1.example.org', 'wiki.example.org'])
+        # (y la de una URL a la forma corta de su nombre DNS)
+        self.assertEqual(c.de(ips['10.20.0.41']), ['srv41.example.org', 'web1.example.org', 'srv41',
+                                                   'wiki.example.org'])
         # un nombre corto de máquina no se pide; la URL que va a él, sí (con ese nombre)
         self.assertEqual(c.de(ips['10.20.0.42']), ['srv-web'])
         self.assertEqual(c.de(ips['10.20.0.43']), ['suelta.example.org'])
+        self.assertEqual(c.de(ips['10.20.0.49']), ['web9.example.org'])
         # las de todas las aplicaciones; ni IPs ni lo que no vale
         self.assertEqual(c.urls, {'wiki.example.org', 'srv41.example.org', 'srv-web', 'portal.example.org',
-                                  'web9.example.org'})
+                                  'web9.example.org', 'web.example.net', 'srv41'})
 
-    def test_los_de_un_comodin_no_son_de_otra_maquina(self):
-        """Un comodín del certificado de una IP solo se completa con los nombres de las URLs que no son de ninguna
-        máquina (los de un proxy inverso) o son de la suya: a un equipo no se le mandan los nombres de las demás."""
+    def test_nunca_los_de_otra_maquina_ni_los_de_ninguna(self):
+        """A un equipo solo se le mandan los nombres que el inventario pone en él: ni los de las demás máquinas ni los
+        de las aplicaciones que no son de ninguna (portal.example.org). Un nombre largo que empieza por el corto de su
+        máquina tampoco («web» no dice de qué dominio es: web.example.net)."""
         c, ips = self.conocidos()
-        # portal.example.org no es de ninguna; wiki.example.org es de web1 (está desplegada en ella)
-        libres = {'portal.example.org'}
-        self.assertEqual(c.comodin(ips['10.20.0.41']), libres | {'srv41.example.org', 'wiki.example.org'})
-        self.assertEqual(c.comodin(ips['10.20.0.42']), libres | {'srv-web'})
-        self.assertEqual(c.comodin(ips['10.20.0.43']), libres)
-        self.assertEqual(c.comodin(ips['10.20.0.49']), libres | {'web9.example.org'})
+        todos = {n for o in ips.values() for n in c.de(o)}
+        self.assertNotIn('portal.example.org', todos)
+        self.assertEqual(c.de(ips['10.20.0.44']), [])
+        # desplegada en ella, sí
+        Despliegue.objects.create(aplicacion=Aplicacion.objects.get(nombre='Web de otro dominio'),
+                                  maquina=self.web.maquina, puerto=8080)
+        c, ips = self.conocidos()
+        self.assertEqual(c.de(ips['10.20.0.44']), ['web.example.net'])
+        self.assertEqual((c.del_puerto(ips['10.20.0.44'], 8080), c.del_puerto(ips['10.20.0.44'], 443)),
+                         (['web.example.net'], []))
+
+    def test_los_de_cada_puerto(self):
+        c, ips = self.conocidos()
+        # WIKI está desplegada en web1 sin puerto: es de la máquina, de ningún puerto
+        self.assertEqual(c.del_puerto(ips['10.20.0.41'], 8443), [])
+        Despliegue.objects.filter(aplicacion__nombre='WIKI').update(puerto=8443)
+        c, ips = self.conocidos()
+        self.assertEqual(c.del_puerto(ips['10.20.0.41'], 8443), ['wiki.example.org'])
+        self.assertEqual(c.del_puerto(ips['10.20.0.43'], 8443), [])            # una IP sin máquina
 
     def test_con_pocas_consultas(self):
         ips = list(DireccionIP.objects.select_related('maquina'))
-        with self.assertNumQueries(4):
+        with self.assertNumQueries(2):
             c = nombres.Conocidos(ips)
             for o in ips:
                 c.de(o)
-                c.comodin(o)
+                c.del_puerto(o, 443)
+
+
+class Probados(TestCase):
+    """Cuándo se ha pedido cada nombre nuevo de un puerto (descubrimiento.NombresProbados), en cada paso."""
+
+    def test_se_apuntan_y_se_olvidan_los_que_ya_no_son_del_puerto(self):
+        from datetime import datetime, timedelta
+        from datetime import timezone as tz
+
+        from descubrimiento.models import NombresProbados
+        from red.models import PuertoAbierto
+        abierto = PuertoAbierto.objects.create(ip=equipo('web1', '02:00:00:00:03:11', '10.20.0.51/23'), puerto=443)
+        antes = datetime(2026, 1, 1, tzinfo=tz.utc)
+        self.assertEqual(nombres.probados_en([abierto.pk], 'webs'), {})
+        nombres.apunta_probados('webs', {abierto.pk: ['a.example.org', 'b.example.org']},
+                                {abierto.pk: ['a.example.org', 'b.example.org', 'c.example.org']}, {}, antes)
+        en_ms = int(antes.timestamp() * 1000)
+        probados = nombres.probados_en([abierto.pk], 'webs')
+        self.assertEqual(probados, {abierto.pk: {'a.example.org': en_ms, 'b.example.org': en_ms}})
+        self.assertEqual(nombres.probados_en([abierto.pk], 'certificados'), {})       # cada paso, los suyos
+        # otra vez: c ahora, y b ya no es del puerto (se olvida); a se queda como estaba
+        despues = antes + timedelta(hours=20)
+        nombres.apunta_probados('webs', {abierto.pk: ['c.example.org']},
+                                {abierto.pk: ['a.example.org', 'c.example.org']}, probados, despues)
+        self.assertEqual(NombresProbados.objects.get().probados,
+                         {'a.example.org': en_ms, 'c.example.org': int(despues.timestamp() * 1000)})
+        # si nada cambia, no se escribe nada
+        probados = nombres.probados_en([abierto.pk], 'webs')
+        with self.assertNumQueries(0):
+            nombres.apunta_probados('webs', {}, {abierto.pk: ['a.example.org', 'c.example.org']}, probados, despues)
+        # y se borra con su puerto
+        abierto.delete()
+        self.assertFalse(NombresProbados.objects.exists())
 
 
 class ALaVez(SimpleTestCase):

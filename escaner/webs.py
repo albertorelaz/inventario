@@ -18,9 +18,11 @@ del descubrimiento, nunca) y esos puertos: nada de internet.
   certificado que enseña a la IP), el nombre en el saludo TLS (SNI) y en Host. A la misma IP, siempre: el nombre no se
   busca en el DNS. Igual que a la IP: los mismos límites, las mismas cabeceras y las mismas redirecciones. Los nombres
   nuevos se prueban cuando se lee la de la IP (y si responde como web o su saludo TLS no sale: hay servidores que sin
-  nombre no saludan), y solo se apunta la que enseña algo suyo (sin_nada_propio): con el mismo código, la misma ruta,
-  el mismo título y el mismo certificado que la de la IP, es la misma web. Una que ya tiene su fila se relee como las
-  demás (RELEER) y, si ya no enseña nada suyo, se queda lo de antes, con el porqué en su error.
+  nombre no saludan), por turnos si no caben todos, y solo se apunta la que enseña algo suyo (sin_nada_propio): con el
+  mismo código, la misma ruta, el mismo título y el mismo certificado que la de la IP (la leída en esa pasada o, si no
+  toca leerla, lo último que se leyó bien de ella), es la misma web. Una que ya tiene su fila se relee como las demás
+  (RELEER; si su última lectura falló, REINTENTAR) y, si ya no enseña nada suyo, se queda lo de antes, con el porqué en
+  su error.
 - Redirecciones: solo se siguen las que van a la misma IP (o al mismo nombre con el que se está pidiendo, que es la
   misma IP: no se busca en el DNS) y a uno de los puertos web que se acaban de ver abiertos en ella (otro esquema, otra
   ruta o uno de esos puertos), REDIRECCIONES como mucho. La que va a otra máquina u otro nombre, o a otro puerto de la
@@ -31,9 +33,9 @@ del descubrimiento, nunca) y esos puertos: nada de internet.
 - Lo que se apunta, una fila por puerto (y nombre): el código HTTP, la URL de la última respuesta (sin lo que va detrás
   de «?», «;» o «#»: puede llevar una sesión), el título (con las entidades traducidas, sin caracteres de control ni
   espacios de más, recortado), la cabecera Server, el tipo de contenido, adónde redirige (si no se sigue: su URL, con
-  un nombre de máquina limpio y LARGO_URL como mucho), el último error y cuándo se vio y se leyó; en HTTPS, el
-  certificado de Certificados con la huella del que presenta (los apunta el paso de los certificados, justo antes, a la
-  IP y con cada nombre). Si una lectura falla, se queda lo de la última que salió bien, con el error.
+  un nombre de máquina limpio y LARGO_URL como mucho), el último error y cuándo se vio y se leyó; en HTTPS, la huella
+  del certificado que presenta y el de Certificados con esa huella (los apunta el paso de los certificados, justo antes,
+  a la IP y con cada nombre). Si una lectura falla, se queda lo de la última que salió bien, con el error.
 - Cuándo se vio (ultima_vez, con la que la limpieza borra las que no se ven): la de la IP, cada vez que se ve su puerto
   abierto, se lea o no; la leída por un nombre, solo cuando se lee y enseña algo suyo (que su puerto esté abierto no
   dice que ese nombre siga teniendo su web). Así la de un nombre que ya no tiene web deja de verse y se borra.
@@ -93,6 +95,11 @@ CABECERAS = 64 * 1024       # y de la línea de estado y las cabeceras de cada r
 REDIRECCIONES = 3           # las que se siguen, como mucho
 RELEER = timedelta(hours=20)        # una web leída bien no se vuelve a leer antes (una vez al día, más o menos)
 REINTENTAR = timedelta(hours=2)     # ni una que falló (con la frecuencia de siempre, en el siguiente escaneo)
+# lo que dice el error de la leída por un nombre que ha respondido sin nada suyo (sin_nada_propio): se ha leído bien,
+# así que se relee como las leídas bien (RELEER)
+LO_MISMO_QUE_LA_IP = 'Por este nombre enseña lo mismo que la IP.'
+EN_OTRO_PUERTO = 'Por este nombre acaba en otro puerto.'
+LEIDA_SIN_NADA_SUYO = frozenset({LO_MISMO_QUE_LA_IP, EN_OTRO_PUERTO})
 AGENTE = 'inventario (lectura de webs)'
 LARGO_TITULO = 200
 LARGO_SERVIDOR = 200
@@ -683,10 +690,12 @@ def que_leer(ips, abiertos=None):
 
 
 def toca(web, ahora):
-    """¿Se lee ahora? Una que no estaba, sí; si no, si se leyó bien hace RELEER o más, o falló hace REINTENTAR."""
+    """¿Se lee ahora? Una que no estaba, sí; si no, si se leyó bien hace RELEER o más (también la de un nombre que ha
+    respondido sin nada suyo: LEIDA_SIN_NADA_SUYO), o falló hace REINTENTAR."""
     if web is None or web.leida is None:
         return True
-    return ahora - web.leida >= (REINTENTAR if web.error else RELEER)
+    fallo = web.error and web.error not in LEIDA_SIN_NADA_SUYO
+    return ahora - web.leida >= (REINTENTAR if fallo else RELEER)
 
 
 def lee(ips, ahora=None, abiertos=None, lector=None):
@@ -740,7 +749,8 @@ def lee(ips, ahora=None, abiertos=None, lector=None):
         _apunta(t, lectura, ya.get((t.abierto.pk, '')), por_huella.get(lectura.huella), ahora, resultado)
     for (t, nombre, _), lectura in por_nombres:
         web = ya.get((t.abierto.pk, nombre))
-        por_que = sin_nada_propio(lectura, de_la_ip.get(t.abierto.pk), t, nombre)
+        por_que = sin_nada_propio(lectura, la_de_la_ip(de_la_ip.get(t.abierto.pk), ya.get((t.abierto.pk, ''))), t,
+                                  nombre)
         if web is None and por_que:
             resultado.sin_nada_propio += 1
             continue
@@ -758,36 +768,41 @@ def que_leer_por_nombre(objetivos, de_la_ip, ya, ahora, resultado):
     - los nombres que ya tienen su fila en el puerto, si toca leerla (toca), como cualquier otra;
     - y, de los puertos que se acaban de leer a la IP (de_la_ip: {id del PuertoAbierto: Lectura}), los nombres nuevos
       (los del inventario y los del certificado que ha enseñado), si ha respondido como web o su saludo TLS no ha salido
-      (hay servidores que sin nombre no saludan). Uno que no responde ni eso no tiene web que pedir por nombre.
+      (hay servidores que sin nombre no saludan). Uno que no responde ni eso no tiene web que pedir por nombre. Primero
+      los de las aplicaciones desplegadas en ese puerto y los demás por turnos (nombres.para): se apunta cuándo se pide
+      cada uno (nombres.apunta_probados).
     Por el esquema con el que ha respondido el puerto a la IP, si se sabe, para no repetir el cambio de esquema.
     Con los topes de nombres.para (por puerto) y nombres.topes (por IP y por pasada): lo que no cabe se cuenta en el
     resultado (y lo que no vale de los certificados).
     """
-    from descubrimiento.models import EstadoWeb
+    from descubrimiento.models import EstadoWeb, PasoNombres
     # los nombres del inventario, solo si hay alguna recién leída a la IP (si no, solo se releen los que tienen fila)
     conocidos = nombres.Conocidos([t.abierto.ip for t in objetivos]) if de_la_ip else None
+    probados = nombres.probados_en(de_la_ip, PasoNombres.WEBS)
     con_fila, descartadas = defaultdict(list), defaultdict(list)
     for (pk, host), web in ya.items():
         if host:
             con_fila[pk].append(host)
             if web.estado == EstadoWeb.DESCARTADA:
                 descartadas[pk].append(host)
-    trabajos = []
+    trabajos, candidatos = [], {}
     for t in objetivos:
         pk = t.abierto.pk
         tienen = sorted(con_fila.get(pk, ()))
         lectura = de_la_ip.get(pk)
         if lectura is not None and (lectura.codigo is not None or lectura.fallo_tls):
             lista = nombres.para(conocidos.de(t.abierto.ip), lectura.nombres_certificado, tienen,
-                                 conocidos.comodin(t.abierto.ip), descartadas=descartadas.get(pk, ()))
+                                 descartadas=descartadas.get(pk, ()),
+                                 preferidos=conocidos.del_puerto(t.abierto.ip, t.puerto), probados=probados.get(pk))
             resultado.no_valen += lista.no_valen
             resultado.sin_probar += lista.no_caben
             if lista.ejemplo and len(resultado.ejemplos) < 5:
                 resultado.ejemplos.append(lista.ejemplo)
-            candidatos = lista.nombres
+            candidatos[pk] = lista.candidatos
+            nuevos = lista.nombres
         else:
-            candidatos = tienen
-        for nombre in candidatos:
+            nuevos = tienen
+        for nombre in nuevos:
             web = ya.get((pk, nombre))
             if web is not None and not toca(web, ahora):
                 continue
@@ -797,7 +812,22 @@ def que_leer_por_nombre(objetivos, de_la_ip, ya, ahora, resultado):
     trabajos, no_caben = nombres.topes(trabajos, ip_de=lambda trabajo: trabajo[0].ip,
                                        releer=lambda trabajo: (trabajo[0].abierto.pk, trabajo[1]) in ya)
     resultado.sin_probar += no_caben
+    pedidos = defaultdict(list)
+    for t, nombre, _ in trabajos:
+        if (t.abierto.pk, nombre) not in ya:
+            pedidos[t.abierto.pk].append(nombre)
+    nombres.apunta_probados(PasoNombres.WEBS, pedidos, candidatos, probados, ahora)
     return trabajos
+
+
+def la_de_la_ip(leida, fila):
+    """Con qué se compara la leída por un nombre en un puerto (sin_nada_propio): la de su IP leída en esta pasada
+    (leida) si ha respondido o, si no (no tocaba leerla, o ahora no responde), lo último que se leyó bien de ella
+    (fila: su WebEncontrada, como estaba antes de esta pasada), si alguna vez respondió. None si no hay con qué."""
+    if (leida is None or leida.codigo is None) and fila is not None and fila.esquema:
+        return Lectura(esquema=fila.esquema, codigo=fila.codigo, url=fila.url, titulo=fila.titulo,
+                       servidor=fila.servidor, tipo=fila.tipo, redirige_a=fila.redirige_a, huella=fila.huella)
+    return leida
 
 
 def _lo_que_se_ve(lectura, ip, nombre):
@@ -831,16 +861,18 @@ def sin_nada_propio(por_nombre, de_la_ip, objetivo, nombre):
     - si no ha respondido como web: ese nombre no tiene web (la fila de la IP ya dice qué pasa en el puerto);
     - si ha acabado en otro puerto de su IP, siguiendo una redirección (de http a https): es la web de ese puerto, que
       se pide también por su nombre;
-    - o si enseña lo mismo que la de su IP en ese puerto, leída en esta pasada (el mismo esquema, código, ruta, título,
-      servidor, tipo, adónde redirige y certificado): es la misma web, la que el servidor enseña con cualquier nombre.
-      Así un servidor con una sola web no llena la lista con una fila por cada nombre que se le conoce."""
+    - o si enseña lo mismo que la de su IP en ese puerto (de_la_ip: la_de_la_ip, la leída en esta pasada o lo último que
+      se leyó bien de ella; el mismo esquema, código, ruta, título, servidor, tipo, adónde redirige y certificado): es
+      la misma web, la que el servidor enseña con cualquier nombre. Así un servidor con una sola web no llena la lista
+      con una fila por cada nombre que se le conoce, y la de un nombre que deja de tener su web deja de verse aunque la
+      de la IP no se lea en la misma pasada."""
     if por_nombre.codigo is None:
         return por_nombre.error or 'No responde como web.'
     if _puerto_de(por_nombre.url) != objetivo.puerto:
-        return 'Por este nombre acaba en otro puerto.'
+        return EN_OTRO_PUERTO
     if de_la_ip is not None and (_lo_que_se_ve(por_nombre, objetivo.ip, nombre)
                                  == _lo_que_se_ve(de_la_ip, objetivo.ip, '')):
-        return 'Por este nombre enseña lo mismo que la IP.'
+        return LO_MISMO_QUE_LA_IP
     return ''
 
 
@@ -853,7 +885,7 @@ def _apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre='',
 
 
 # lo que pone cada lectura que responde (si falla, se queda lo de la anterior)
-LEIDO = ('esquema', 'codigo', 'url', 'titulo', 'servidor', 'tipo', 'redirige_a', 'certificado_id')
+LEIDO = ('esquema', 'codigo', 'url', 'titulo', 'servidor', 'tipo', 'redirige_a', 'certificado_id', 'huella')
 
 
 def apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre='', sin_nada=''):
@@ -870,7 +902,7 @@ def apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre='', 
     if lectura.codigo is not None:
         valores = {'esquema': lectura.esquema, 'codigo': lectura.codigo, 'url': lectura.url,
                    'titulo': lectura.titulo, 'servidor': lectura.servidor, 'tipo': lectura.tipo,
-                   'redirige_a': lectura.redirige_a, 'certificado_id': certificado_id}
+                   'redirige_a': lectura.redirige_a, 'certificado_id': certificado_id, 'huella': lectura.huella}
     with pghistory.context(usuario=AUTOR, motivo=f'Leída en {objetivo.donde(nombre)}'), transaction.atomic():
         if web is None:
             try:

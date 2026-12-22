@@ -12,6 +12,7 @@ Pruebas de los certificados leídos en los puertos TLS (escaner/certificados.py)
 - uno mal hecho (que cryptography no sabe leer entero) no para el paso: se apunta sin sus otros nombres;
 - uno con caracteres de control en sus nombres (un NUL en el CN), de un servidor TLS de verdad en 127.0.0.1: se apunta
   sin ellos y el de otra IP (127.0.0.2), también; y uno que la base no admite se salta, sin parar el paso;
+- los nombres nuevos de un puerto, por turnos (los de lo desplegado en él, primero);
 - sondas.certificado, una vez de verdad, contra un servidor TLS en 127.0.0.1 (y contra uno sin TLS).
 La CA, sus certificados y el autofirmado se generan aquí con cryptography; la sonda va simulada salvo en la última.
 """
@@ -302,6 +303,26 @@ class PorNombre(ConEscaneo):
         self.assertEqual([n for _, _, n in llamadas], [None, 'intranet.example.org', 'web1.example.org'])
         self.assertEqual(e.certificados.no_valen, len(hostiles))
         self.assertIn(f'{len(hostiles)} nombres de los certificados no se piden porque no valen', log.output[0])
+
+    def test_los_nombres_nuevos_se_turnan(self):
+        """Con más nombres de los que caben en un puerto: primero los de las aplicaciones desplegadas en él (WIKI y ZZ
+        en el 443, aunque las del 8080 vayan antes por orden), y los demás por turnos: en unas pocas pasadas se piden
+        todos en el 443."""
+        for i in range(10):
+            a = Aplicacion.objects.create(nombre=f'A{i}', url=f'http://a{i}.example.org:8080/')
+            Despliegue.objects.create(aplicacion=a, maquina=self.m1, puerto=8080)
+        for nombre_ in ('WIKI', 'ZZ'):
+            a = Aplicacion.objects.create(nombre=nombre_, url=f'https://{nombre_.lower()}.example.org/')
+            Despliegue.objects.create(aplicacion=a, maquina=self.m1, puerto=443)
+        der, _, _ = self.pki.servidor('web1.example.org')
+        todos = {'web1.example.org', 'wiki.example.org', 'zz.example.org', *(f'a{i}.example.org' for i in range(10))}
+        pedidos = []
+        for _ in range(2):
+            _, llamadas, _ = self.escanea({'10.20.0.11': {443}}, {('10.20.0.11', 443): der})
+            pedidos.append({n for _, _, n in llamadas if n})
+        self.assertTrue({'wiki.example.org', 'zz.example.org'} <= pedidos[0])
+        self.assertEqual(len(pedidos[0]), nombres.POR_PUERTO)
+        self.assertEqual(pedidos[0] | pedidos[1], todos)
 
     def test_los_topes(self):
         muchos = [f'n{i:02d}.example.org' for i in range(15)]

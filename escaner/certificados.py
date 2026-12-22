@@ -8,12 +8,13 @@ Se lee el certificado sin comprobar su cadena (sondas.certificado), y de él el 
 otros nombres), sus otros nombres (SAN, DNS e IP), el emisor, las fechas (locales), el nº de serie y la huella SHA-256.
 Lo ha escrito cualquiera: sus textos se guardan sin caracteres de control ni invisibles (un CN con un NUL no se puede
 guardar) y recortados, y uno que no se entiende o no se puede apuntar se salta (con su error en el resultado), sin parar
-el paso. Primero a la IP, sin nombre (el que ve quien pide https://IP, como la fila de la IP de «Apps encontradas»), y después
-con cada nombre que se le conoce a ese puerto (escaner/nombres.py: los de sus webs ya encontradas por nombre, los del
-inventario y los del certificado que acaba de enseñar), en el saludo TLS (SNI): un servidor con varias webs enseña el
-de cada una solo a quien la pide por su nombre, y así cada web de «Apps encontradas» queda enlazada con el suyo. A la
-misma IP siempre (el nombre no se busca en el DNS), con los topes de nombres.py (por puerto, por IP y por pasada). El
-mismo certificado (la misma huella) leído con varios nombres o en varios puertos se apunta una vez.
+el paso. Primero a la IP, sin nombre (el que ve quien pide https://IP, como la fila de la IP de «Apps encontradas»), y
+después con cada nombre que se le conoce a ese puerto (escaner/nombres.py: los de sus webs ya encontradas por nombre,
+los del inventario y los del certificado que acaba de enseñar; los nuevos, por turnos si no caben todos), en el saludo
+TLS (SNI): un servidor con varias webs enseña el de cada una solo a quien la pide por su nombre, y así cada web de «Apps
+encontradas» queda enlazada con el suyo. A la misma IP siempre (el nombre no se busca en el DNS), con los topes de
+nombres.py (por puerto, por IP y por pasada). El mismo certificado (la misma huella) leído con varios nombres o en
+varios puertos se apunta una vez.
 
 Qué se hace con cada uno:
 - un autofirmado (el emisor es el propio sujeto: switches, iDRAC, impresoras) no se apunta, solo se cuenta;
@@ -197,7 +198,7 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
     a_la_ip = [(ip, puerto, o, '') for ip, puerto, o in objetivos]
     with ThreadPoolExecutor(max_workers=min(SIMULTANEAS, len(a_la_ip))) as hilos:
         leidas = list(zip(a_la_ip, hilos.map(una, a_la_ip)))
-    trabajos = que_leer_por_nombre(leidas, resultado)
+    trabajos = que_leer_por_nombre(leidas, resultado, ahora)
     resultado.por_nombre = len(trabajos)
     leidas += nombres.a_la_vez(trabajos, una, SIMULTANEAS, ip_de=lambda t: t[0])
 
@@ -233,13 +234,16 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
     return resultado
 
 
-def que_leer_por_nombre(leidas, resultado):
+def que_leer_por_nombre(leidas, resultado, ahora):
     """[(ip, puerto, DireccionIP, nombre)] de lo que se lee con nombre (escaner/nombres.py), con lo leído a la IP
     (leidas: [((ip, puerto, DireccionIP, ''), DER o None)]): de cada puerto, los nombres de sus webs ya encontradas por
-    nombre (para que cada una siga enlazada con el suyo), los de su IP en el inventario y los del certificado que acaba
-    de enseñar a la IP. También si no ha enseñado ninguno: hay servidores que sin nombre no saludan. Con los topes de
-    nombres.para (por puerto) y nombres.topes (por IP y por pasada): lo que no cabe se cuenta en el resultado."""
-    from descubrimiento.models import EstadoWeb, WebEncontrada
+    nombre (para que cada una siga enlazada con el suyo) y los nuevos: los de su IP en el inventario y los del
+    certificado que acaba de enseñar a la IP, primero los de las aplicaciones desplegadas en ese puerto y los demás por
+    turnos (se apunta cuándo se pide cada uno: nombres.apunta_probados). También si no ha enseñado ninguno: hay
+    servidores que sin nombre no saludan. Con los topes de nombres.para (por puerto) y nombres.topes (por IP y por
+    pasada): lo que no cabe se cuenta en el resultado."""
+    from descubrimiento.models import EstadoWeb, PasoNombres, WebEncontrada
+    from red.models import Protocolo, PuertoAbierto
     direcciones = {o.pk: o for (_, _, o, _), _ in leidas}
     conocidos = nombres.Conocidos(list(direcciones.values()))
     con_fila, descartadas = defaultdict(list), defaultdict(list)
@@ -248,19 +252,30 @@ def que_leer_por_nombre(leidas, resultado):
         con_fila[(ip_id, puerto)].append(host)
         if estado == EstadoWeb.DESCARTADA:
             descartadas[(ip_id, puerto)].append(host)
-    trabajos = []
+    abiertos = {(ip_id, puerto): pk for pk, ip_id, puerto in PuertoAbierto.objects.filter(
+        ip_id__in=direcciones, protocolo=Protocolo.TCP).values_list('pk', 'ip_id', 'puerto')}
+    probados = nombres.probados_en(abiertos.values(), PasoNombres.CERTIFICADOS)
+    trabajos, candidatos = [], {}
     for (ip, puerto, o, _), der in leidas:
+        abierto = abiertos.get((o.pk, puerto))
         lista = nombres.para(conocidos.de(o), nombres.del_certificado(der) if der else (),
-                             sorted(con_fila.get((o.pk, puerto), ())), conocidos.comodin(o),
-                             descartadas=descartadas.get((o.pk, puerto), ()))
+                             sorted(con_fila.get((o.pk, puerto), ())), descartadas=descartadas.get((o.pk, puerto), ()),
+                             preferidos=conocidos.del_puerto(o, puerto), probados=probados.get(abierto))
         resultado.no_valen += lista.no_valen
         resultado.sin_probar += lista.no_caben
         if lista.ejemplo and len(resultado.ejemplos) < 5:
             resultado.ejemplos.append(lista.ejemplo)
+        if abierto is not None:
+            candidatos[abierto] = lista.candidatos
         trabajos += [(ip, puerto, o, nombre) for nombre in lista.nombres]
     trabajos, no_caben = nombres.topes(trabajos, ip_de=lambda t: t[0],
                                        releer=lambda t: t[3] in con_fila.get((t[2].pk, t[1]), ()))
     resultado.sin_probar += no_caben
+    pedidos = defaultdict(list)
+    for _, puerto, o, nombre in trabajos:
+        if (o.pk, puerto) in abiertos and nombre not in con_fila.get((o.pk, puerto), ()):
+            pedidos[abiertos[(o.pk, puerto)]].append(nombre)
+    nombres.apunta_probados(PasoNombres.CERTIFICADOS, pedidos, candidatos, probados, ahora)
     return trabajos
 
 
