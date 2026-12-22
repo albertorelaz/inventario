@@ -450,6 +450,7 @@ class WebEncontradaFicha(vistas.Ficha):
         ctx = super().get_context_data(**kwargs)
         o, u = self.object, self.request.user
         ctx['en_el_inventario'] = encontradas.en_el_inventario([o]).get(o.pk, [])
+        ctx['sin_desplegar'] = encontradas.sin_desplegar(o)
         situacion = encontradas.situacion(o, bool(ctx['en_el_inventario']))
         ctx['situacion'] = {'valor': situacion, 'texto': situacion.label, 'color': encontradas.COLORES[situacion]}
         # los botones de la revisión: cambiar apps encontradas y, para dar de alta, crear aplicaciones y despliegues
@@ -504,7 +505,8 @@ class WebEncontradaAlta(RevisionWeb, generic.FormView):
         ctx = super().get_context_data(**kwargs)
         web = self.web
         ctx.update({'object': web, 'titulo': f'Dar de alta «{web}» como aplicación', 'volver': web.get_absolute_url(),
-                    'en_el_inventario': encontradas.en_el_inventario([web]).get(web.pk, [])})
+                    'en_el_inventario': encontradas.en_el_inventario([web]).get(web.pk, []),
+                    'sin_desplegar': encontradas.sin_desplegar(web)})
         return ctx
 
     def form_valid(self, form):
