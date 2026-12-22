@@ -194,5 +194,5 @@ El detalle, en [Limitaciones y próximos pasos](09-limitaciones.md).
 | Pruebas automáticas | unas 3.600 (52.000 líneas), contra PostgreSQL 19 y un directorio LDAP de verdad |
 | Exámenes de seguridad antes de publicar | 15 (11 del código y la configuración, 3 de las imágenes y 1 de la web arrancada) |
 | Dependencias de Python | 15 directas, 25 en total, todas con su versión exacta y su huella |
-| Librerías en el navegador | 3 (Tabler, htmx y Cytoscape.js) y una fuente de iconos, servidas por la propia aplicación |
+| Librerías en el navegador | 3 (Tabler, htmx y Cytoscape.js), una fuente de iconos y los dibujos de los iconos de los mapas (de Tabler Icons y de Simple Icons), servidos por la propia aplicación |
 | Contenedores en el servidor | 7: 4 siempre en marcha y 3 que se encienden en el `.env` (el descubrimiento con su lectura SNMP, y la redirección de puertos) |

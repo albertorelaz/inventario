@@ -15,7 +15,10 @@
    - Los filtros vuelven a pedir los datos (y cambian la dirección); cada pocos minutos se vuelven a leer solos sin
      cambiar el zoom ni lo que se mira.
    - Tema claro y oscuro: los colores salen de las variables de Tabler y se cambian al cambiar el tema. Los iconos de
-     los nodos son los de Tabler Icons, pintados una vez en un canvas.
+     los nodos (su figura: el icono de la máquina o el logo de su plataforma, y sus insignias), pintados una vez en un
+     canvas con los trazos que llegan con los datos (dibujos); los iconos propios que no vienen dibujados, con la
+     fuente de Tabler Icons. Debajo del mapa, la leyenda de lo que sale (los iconos, las plataformas, los sistemas y
+     los fabricantes), también con los datos.
    - Otros scripts del mapa (el buscador: mapa-buscar.js) se enganchan con window.inventarioMapa.extiende: ponen sus
      reglas de estilo y se les avisa al llegar los datos, al pararse el zoom, al cambiar de tamaño el mapa, al elegir
      una red, al cambiar «Ver redes» y con Esc. */
@@ -53,19 +56,20 @@
   // el color de una variable de Tabler, en rgb(): Tabler las da en oklch() y en light-dark() (el de claro o el de
   // oscuro), y Cytoscape no los entiende (pinta de gris lo de colores y de negro el fondo de los nombres), ni mezcla.
   // El navegador lo resuelve en un elemento de la página (con su tema) y lo pasa a rgb al pintarlo en un canvas. Sin
-  // la variable, o si el canvas no lo entiende, defecto
-  var muestra = null, pixel = null;
+  // la variable, o si el canvas no lo entiende, defecto. El elemento, «testigo»: «muestra» es la función que enseña el
+  // panel de lo pulsado (con el mismo nombre, esta variable la tapaba y pulsar algo fallaba)
+  var testigo = null, pixel = null;
   function variable(nombre, defecto) {
     if (!getComputedStyle(document.body).getPropertyValue(nombre).trim()) { return defecto; }
-    if (!muestra) {
-      muestra = document.createElement('span');
-      muestra.setAttribute('aria-hidden', 'true');
+    if (!testigo) {
+      testigo = document.createElement('span');
+      testigo.setAttribute('aria-hidden', 'true');
       pixel = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
     }
-    if (!muestra.isConnected) { document.body.appendChild(muestra); }
-    muestra.style.color = 'var(' + nombre + ')';
+    if (!testigo.isConnected) { document.body.appendChild(testigo); }
+    testigo.style.color = 'var(' + nombre + ')';
     pixel.fillStyle = '#010203';
-    pixel.fillStyle = getComputedStyle(muestra).color;
+    pixel.fillStyle = getComputedStyle(testigo).color;
     if (pixel.fillStyle === '#010203') { return defecto; }
     pixel.clearRect(0, 0, 1, 1);
     pixel.fillRect(0, 0, 1, 1);
@@ -101,11 +105,27 @@
   }
 
   // ---------------------------------------------------------------------------------------------- iconos
-  // el carácter de cada icono de Tabler (lo dice su ::before) y, por icono y color, su imagen en un canvas, con una
-  // dirección corta (blob:, unos 60 caracteres) y no en data: (miles): Cytoscape recorre letra a letra el valor de
-  // cada propiedad cada vez que calcula el estilo de un elemento (para su caché), y con la imagen en data: calcular
-  // el de un nodo tardaba unas seis veces más (la Content-Security-Policy deja blob: en img-src)
-  var caracteres = {}, imagenes = {};
+  // La figura de una máquina (data.figura, de conexiones/simbolos.py: «grande|izquierda|derecha|iniciales»): en medio,
+  // el icono de su categoría o el logo de su plataforma; arriba a la izquierda, una insignia con el icono de la máquina
+  // (si en medio va su plataforma) o con el logo de su sistema operativo; arriba a la derecha, la de su fabricante (su
+  // logo o sus iniciales). Los trazos de cada dibujo llegan una vez con los datos (dibujos: los de Tabler, de líneas;
+  // los de Simple Icons, de relleno, con el color de su marca para cada tema) y se pintan con Path2D. Un icono que no
+  // llega dibujado (el propio de una categoría), con su carácter de Tabler Icons (lo dice su ::before).
+  // La figura va en capas (data.img: hasta CAPAS imágenes, una encima de otra): lo de en medio, los aros de sus
+  // insignias (del color del nodo) y lo de dentro de cada insignia, cada cosa en su imagen, compartida por todos los
+  // nodos que la llevan. Así hay una imagen por icono, por sistema y por fabricante (de cada tema; lo que no tiene el
+  // color de su marca, también de cada color), unas pocas de aros por color, y no una por combinación: con cien
+  // fabricantes y diez sistemas, unas decenas.
+  // Cada capa se pinta una vez en un canvas, en una dirección corta (blob:, unos 60 caracteres) y no en data: (miles):
+  // Cytoscape recorre letra a letra el valor de cada propiedad cada vez que calcula el estilo de un elemento (para su
+  // caché), y con la imagen en data: calcular el de un nodo tardaba unas seis veces más (la Content-Security-Policy
+  // deja blob: en img-src). Cada capa es AMPLIA veces el nodo, centrada: las insignias montan sobre su borde (se
+  // pintan encima de él: background-image-containment over).
+  var AMPLIA = 1.4, LIENZO = 168, CAPAS = 4;
+  var NODO = LIENZO / AMPLIA;               // el nodo, en px del lienzo
+  var GRANDE = 0.66, INSIGNIA = 0.23;       // el icono de en medio y el radio de una insignia, en veces el nodo
+  var ROTULO = 0.92, PILDORA = 3;           // un rótulo en medio (en veces el nodo) y su píldora (en veces el radio)
+  var caracteres = {}, imagenes = {}, dibujos = {};
 
   function caracter(icono) {
     if (!(icono in caracteres)) {
@@ -120,21 +140,157 @@
     return caracteres[icono];
   }
 
-  function imagen(icono, color) {
-    var clave = icono + '|' + color;
-    if (!(clave in imagenes)) {
-      var letra = caracter(icono || 'ti-point');
-      var lienzo = document.createElement('canvas');
-      lienzo.width = lienzo.height = 96;
-      var ctx = lienzo.getContext('2d');
+  // el color de un dibujo: el de su marca en este tema o, sin marca (los iconos de Tabler), el que se le da
+  function colorDe(nombre, color, c) {
+    var d = dibujos[nombre];
+    return (d && (c.oscuro ? d.o : d.c)) ? '#' + (c.oscuro ? d.o : d.c) : color;
+  }
+
+  // un dibujo centrado en (x, y), de lado px: los de Tabler (líneas de 2 en 24) dejan su margen; los logos de Simple
+  // Icons llenan su cuadro y van un poco más pequeños, para que se vean del mismo tamaño; un rótulo (d.f: su franja,
+  // y y alto en el cuadro de 24), con su franja centrada en (x, y) y todo su ancho en lado
+  function dibuja(ctx, nombre, x, y, lado, color, c, rotulo) {
+    var d = dibujos[nombre];
+    ctx.save();
+    if (rotulo && d && d.f) {
+      ctx.translate(x - lado / 2, y - (d.f[0] + d.f[1] / 2) * lado / 24);
+      ctx.scale(lado / 24, lado / 24);
+      ctx.fillStyle = colorDe(nombre, color, c);
+      d.d.forEach(function (trazo) { ctx.fill(new Path2D(trazo)); });
+      ctx.restore();
+      return;
+    }
+    if (!d) {
       ctx.fillStyle = color;
-      ctx.font = '76px "tabler-icons"';
+      ctx.font = Math.round(lado * 1.15) + 'px "tabler-icons"';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(letra, 48, 50);
+      ctx.fillText(caracter(nombre || 'ti-point'), x, y + lado * 0.03);
+      ctx.restore();
+      return;
+    }
+    var talla = d.r ? lado * 0.82 : lado;
+    ctx.translate(x - talla / 2, y - talla / 2);
+    ctx.scale(talla / 24, talla / 24);
+    color = colorDe(nombre, color, c);
+    d.d.forEach(function (trazo) {
+      var camino = new Path2D(trazo);
+      if (d.r) {
+        ctx.fillStyle = color;
+        ctx.fill(camino);
+      } else {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.lineCap = ctx.lineJoin = 'round';
+        ctx.stroke(camino);
+      }
+    });
+    ctx.restore();
+  }
+
+  // una insignia: un círculo del fondo con un aro del color del nodo y, dentro, un dibujo o unas iniciales; un rótulo,
+  // en una píldora con el borde derecho donde el del círculo. Su forma: 'p' (la píldora), 'o' (un círculo) o 'g' (un
+  // círculo gris, el de unas iniciales). Van en dos capas: el aro, del color del nodo, y lo de dentro, del de su marca
+  // (o, sin marca, del nodo) o del de la letra: así lo de dentro de cada logo es uno para todos los tipos de máquina
+  function forma(nombre, pildora) {
+    return pildora && dibujos[nombre] && dibujos[nombre].f ? 'p' : (nombre ? 'o' : 'g');
+  }
+
+  function aro(ctx, x, y, r, color, c, cual) {
+    var ancho = r * PILDORA, alto = r * 1.6;
+    ctx.save();
+    ctx.beginPath();
+    if (cual === 'p') {
+      ctx.roundRect(x + r - ancho, y - alto / 2, ancho, alto, alto / 2);
+    } else {
+      ctx.arc(x, y, r, 0, 2 * Math.PI);
+    }
+    ctx.fillStyle = cual === 'g' ? mezcla(c.suave, c.fondo, c.oscuro ? 0.3 : 0.16) : c.fondo;
+    ctx.fill();
+    ctx.lineWidth = NODO * 0.034;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function dentro(ctx, x, y, r, color, c, nombre, letras, cual) {
+    var d = dibujos[nombre], ancho = r * PILDORA;
+    if (cual === 'p') {
+      dibuja(ctx, nombre, x + r - ancho / 2, y, ancho - r * 0.8, color, c, true);
+    } else if (nombre) {
+      dibuja(ctx, nombre, x, y, r * (d && d.r ? 1.36 : 1.42), color, c);
+    } else {
+      ctx.save();
+      ctx.fillStyle = c.texto;
+      ctx.font = '700 ' + Math.round(r * [1.15, 1.15, 0.92, 0.72][Math.min(letras.length, 3)]) + 'px ' + c.letra;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(letras, x, y + r * 0.06);
+      ctx.restore();
+    }
+  }
+
+  // una capa de una figura (su clave, con el color y el tema): la que ya hay o, la primera vez, pintada en un canvas
+  function capa(clave, color, c, pinta) {
+    clave += '|' + color + '|' + (c.oscuro ? 'o' : 'c');
+    if (!(clave in imagenes)) {
+      var lienzo = document.createElement('canvas');
+      lienzo.width = lienzo.height = LIENZO;
+      pinta(lienzo.getContext('2d'));
       imagenes[clave] = enBlob(lienzo.toDataURL('image/png'));
     }
     return imagenes[clave];
+  }
+
+  // las capas de la figura de un nodo (sin figura: su icono), con el color de su tipo: lo de en medio y, encima, los
+  // aros de sus insignias y lo de dentro de la de la izquierda y de la de la derecha, si las lleva. La clave de cada
+  // una, con el color con el que se pinta (colorDe: el de su marca, si lo tiene), no con el del nodo
+  function imagen(datos, color, c) {
+    var partes = (datos.figura || (datos.icono || 'ti-point') + '|||').split('|');
+    var medio = LIENZO / 2, r = NODO * INSIGNIA, esquina = NODO / 2 - r * 0.45;
+    var izq = partes[1] ? 'o' : '', der = partes[2] || partes[3] ? forma(partes[2], true) : '';
+    var capas = [capa('g|' + partes[0], colorDe(partes[0], color, c), c, function (ctx) {
+      var rotulo = dibujos[partes[0]] && dibujos[partes[0]].f;
+      dibuja(ctx, partes[0], medio, medio, NODO * (rotulo ? ROTULO : GRANDE), color, c, true);
+    })];
+    if (izq || der) {
+      capas.push(capa('a|' + izq + '|' + der, color, c, function (ctx) {
+        if (izq) { aro(ctx, medio - esquina, medio - esquina, r, color, c, izq); }
+        if (der) { aro(ctx, medio + esquina, medio - esquina, r, color, c, der); }
+      }));
+    }
+    if (izq) {
+      capas.push(capa('i|' + partes[1], colorDe(partes[1], color, c), c, function (ctx) {
+        dentro(ctx, medio - esquina, medio - esquina, r, color, c, partes[1], '', izq);
+      }));
+    }
+    if (der) {
+      // unas iniciales, del color de la letra (el del tema): sin color en su clave
+      capas.push(capa('d|' + partes[2] + '|' + partes[3], partes[2] ? colorDe(partes[2], color, c) : '', c,
+                      function (ctx) {
+                        dentro(ctx, medio + esquina, medio - esquina, r, color, c, partes[2], partes[3], der);
+                      }));
+    }
+    return capas;
+  }
+
+  // las propiedades de la imagen de un nodo: sus capas (data.img), cada una centrada, de AMPLIA veces el nodo (o de
+  // tamano: '144%', o en px para el hexágono, más ancho que alto) y encima de su borde. Cytoscape pide cada propiedad
+  // de las capas una vez por capa: si no, las que no son la primera irían con las de por defecto
+  function porCapa(valor) {
+    var lista = [];
+    for (var i = 0; i < CAPAS; i++) { lista.push(valor); }
+    return lista;
+  }
+
+  function tallaFondo(tamano) {
+    return {'background-width': porCapa(tamano), 'background-height': porCapa(tamano)};
+  }
+
+  function fondo(tamano) {
+    return Object.assign({'background-image': 'data(img)', 'background-fit': porCapa('none'),
+                          'background-clip': porCapa('none'), 'background-image-containment': porCapa('over')},
+                         tallaFondo(tamano || AMPLIA * 100 + '%'));
   }
 
   // una imagen en data: como blob: (la misma imagen; si el navegador no puede, se queda en data:)
@@ -195,7 +351,7 @@
       if (datos.tipo === 'l3' && datos.red) { sitioDelNombre(datos); }
     } else if (/^(maquina|grupo|lejano|sacada)$/.test(datos.tipo)) {
       datos.colorBorde = c.tipos[datos.color] || c.tipos.otro;
-      datos.img = imagen(datos.icono, datos.colorBorde);
+      datos.img = imagen(datos, datos.colorBorde, c);
       if (datos.tipo === 'lejano' && !datos.halo) { datos.halo = 10; }
     }
     return datos;
@@ -234,34 +390,36 @@
                                          'text-wrap': 'wrap', 'text-max-width': 'data(ancho)',
                                          'font-size': 'data(letra)', 'font-weight': 600, 'text-valign': 'center',
                                          'text-halign': 'center', 'line-height': 1.3, 'min-zoomed-font-size': 4}},
-      {selector: 'node.maquina, node.grupo', style: {
+      {selector: 'node.maquina, node.grupo', style: Object.assign({
         shape: 'round-rectangle', width: 46, height: 46, 'background-color': c.fondo, 'border-width': 2,
-        'border-color': 'data(colorBorde)', 'background-image': 'data(img)', 'background-fit': 'none',
-        'background-width': '68%', 'background-height': '68%', 'background-clip': 'none', label: 'data(etiqueta)',
+        'border-color': 'data(colorBorde)', 'bounds-expansion': 10, label: 'data(etiqueta)',
         'text-wrap': 'wrap', 'text-max-width': 182, 'text-valign': 'bottom',
         'text-halign': 'center', 'text-margin-y': 5, 'font-size': 14, 'line-height': 1.25,
         'text-background-color': c.fondo, 'text-background-opacity': 0.8, 'text-background-padding': 1,
-        'text-background-shape': 'round-rectangle'}},
+        'text-background-shape': 'round-rectangle'}, fondo())},
       // de lejos, las pasarelas y los hipervisores: su tamaño y su letra los pone letraDeLejos
-      {selector: 'node.lejano', style: {
+      {selector: 'node.lejano', style: Object.assign({
         shape: 'round-rectangle', width: 46, height: 46, 'background-color': c.fondo, 'border-width': 3,
-        'border-color': 'data(colorBorde)', 'background-image': 'data(img)', 'background-fit': 'none',
-        'background-width': '68%', 'background-height': '68%', 'background-clip': 'none', label: 'data(etiqueta)',
+        'border-color': 'data(colorBorde)', 'bounds-expansion': 10, label: 'data(etiqueta)',
         'text-wrap': 'wrap', 'text-max-width': 'data(ancho)', 'text-valign': 'bottom', 'text-halign': 'center',
         'font-size': 14, 'font-weight': 600, 'line-height': 1.2, 'min-zoomed-font-size': 4,
         'text-background-color': c.fondo, 'text-background-opacity': 0.85, 'text-background-padding': 1,
-        'text-background-shape': 'round-rectangle'}},
+        'text-background-shape': 'round-rectangle'}, fondo())},
       {selector: 'node.lejano.de-red', style: {shape: 'round-hexagon'}},
       {selector: 'node.lejano.hipervisor', style: {'border-style': 'double', 'border-width': 6}},
-      {selector: 'node.maquina.mv', style: {width: 38, height: 38, 'font-size': 13, 'text-max-width': 168}},
-      {selector: 'node.maquina.de-red', style: {shape: 'round-hexagon', width: 52, 'border-width': 3}},
+      {selector: 'node.maquina.mv', style: {width: 38, height: 38, 'font-size': 13, 'text-max-width': 168,
+                                            'bounds-expansion': 8}},
+      // el hexágono es más ancho que alto: la imagen, cuadrada (en px, del alto)
+      {selector: 'node.maquina.de-red', style: Object.assign({shape: 'round-hexagon', width: 52, 'border-width': 3},
+                                                             tallaFondo(46 * AMPLIA))},
       {selector: 'node.maquina.apagada', style: {'border-style': 'dashed', opacity: 0.65}},
       {selector: 'node.maquina.averiada', style: {'border-color': c.peligro}},
       {selector: 'node.grupo', style: {width: 58, height: 58, 'border-width': 7, 'border-style': 'double',
-                                       'font-size': 15, 'font-weight': 600}},
-      {selector: 'node.maquina.medio', style: {width: 54, height: 54, 'font-size': 17, 'text-max-width': 236}},
-      {selector: 'node.maquina.de-red.medio', style: {width: 60}},
-      {selector: 'node.grupo.medio', style: {width: 66, height: 66, 'font-size': 18}},
+                                       'font-size': 15, 'font-weight': 600, 'bounds-expansion': 13}},
+      {selector: 'node.maquina.medio', style: {width: 54, height: 54, 'font-size': 17, 'text-max-width': 236,
+                                               'bounds-expansion': 12}},
+      {selector: 'node.maquina.de-red.medio', style: Object.assign({width: 60}, tallaFondo(54 * AMPLIA))},
+      {selector: 'node.grupo.medio', style: {width: 66, height: 66, 'font-size': 18, 'bounds-expansion': 15}},
       {selector: 'node.caja.medio', style: {'font-size': 15}},
       {selector: 'node.insignia', style: {shape: 'round-rectangle', width: 64, height: 24, 'background-color': c.primario,
                                           'border-width': 0, label: 'data(etiqueta)', color: '#ffffff',
@@ -414,7 +572,8 @@
       if (!lejos) { return; }
       porNivel.l.nodes('.lejano').forEach(function (n) {
         var lado = Math.min(n.data('tope') || 46, LADO_LEJOS / z);
-        n.style({width: lado, height: lado, 'font-size': Math.min(lado * 0.42, (LETRA_LEJOS - 1) / z)});
+        n.style({width: lado, height: lado, 'font-size': Math.min(lado * 0.42, (LETRA_LEJOS - 1) / z),
+                 'bounds-expansion': lado * 0.22});
         // un dato, solo si cambia: cambiarlo vuelve a calcular todo su estilo (y el de las ubicaciones de encima)
         var halo = Math.round(lado * 0.22);
         if (n.data('halo') !== halo) { n.data('halo', halo); }
@@ -639,6 +798,8 @@
       fila(dl, 'Otras IPs', otras.map(function (i) {
         return i.ip + (i.segmento ? ' (' + i.segmento + ')' : '');
       }).join(', '));
+      fila(dl, 'Plataforma', info.plataforma);
+      fila(dl, 'Sistema operativo', info.sistema);
       fila(dl, 'Fabricante', info.fabricante);
       fila(dl, 'Modelo', info.modelo);
       fila(dl, 'Nº de serie', info.serie);
@@ -904,10 +1065,86 @@
     document.getElementById('mapa-leido').textContent = 'Leído a las ' + datos.leido + '.';
   }
 
+  // ---------------------------------------------------------------------------------------------- la leyenda
+  // de los iconos: lo que sale en el mapa, por grupos (datos.leyenda: los iconos de cada categoría, las plataformas,
+  // los sistemas operativos y los fabricantes), cada uno con su dibujo (con sus trazos, como el mapa; los logos, con el
+  // color de su marca en cada tema: simbolos.css), su nombre y cuántas. Todo con textContent y atributos, nunca HTML
+  var SVG = 'http://www.w3.org/2000/svg';
+  function svgDe(nombre) {
+    var d = dibujos[nombre];
+    var svg = document.createElementNS(SVG, 'svg');
+    // un rótulo, recortado a su franja y más ancho (como en la leyenda de la vista de cables: simbolos._en_leyenda)
+    svg.setAttribute('viewBox', d.f ? '0 ' + d.f[0] + ' 24 ' + d.f[1] : '0 0 24 24');
+    var ancho = d.f ? Math.min(56, Math.round(12 * 24 / d.f[1])) : 16;
+    svg.setAttribute('width', ancho);
+    svg.setAttribute('height', d.f ? Math.round(ancho * d.f[1] / 24 * 100) / 100 : 16);
+    svg.setAttribute('aria-hidden', 'true');
+    var g = document.createElementNS(SVG, 'g');
+    if (d.r) {
+      g.setAttribute('fill', 'currentColor');
+    } else {
+      [['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '2'], ['stroke-linecap', 'round'],
+       ['stroke-linejoin', 'round']].forEach(function (a) { g.setAttribute(a[0], a[1]); });
+    }
+    d.d.forEach(function (trazo) {
+      var p = document.createElementNS(SVG, 'path');
+      p.setAttribute('d', trazo);
+      g.appendChild(p);
+    });
+    svg.appendChild(g);
+    if (d.c) {
+      svg.classList.add('inv-logo');
+      svg.style.setProperty('--m', '#' + d.c);
+      svg.style.setProperty('--mo', '#' + d.o);
+    }
+    return svg;
+  }
+
+  function leyenda(grupos) {
+    var caja = document.getElementById('mapa-leyenda-simbolos');
+    if (!caja) { return; }
+    caja.replaceChildren();
+    (Array.isArray(grupos) ? grupos : []).forEach(function (g) {
+      if (!(g.filas || []).length) { return; }
+      var div = document.createElement('div');
+      div.className = 'inv-sl-grupo';
+      var h = document.createElement('h5');
+      h.className = 'inv-sl-titulo';
+      h.textContent = g.titulo;
+      div.appendChild(h);
+      g.filas.forEach(function (f) {
+        var span = document.createElement('span');
+        span.className = 'inv-sl' + (f.tipo ? ' inv-t-' + f.tipo : '');
+        var dibujo;
+        if (f.dibujo && dibujos[f.dibujo]) {
+          dibujo = svgDe(f.dibujo);
+        } else if (f.dibujo) {
+          dibujo = document.createElement('i');
+          dibujo.className = 'ti ' + f.dibujo;
+          dibujo.setAttribute('aria-hidden', 'true');
+        } else {
+          dibujo = document.createElement('span');
+          dibujo.className = 'inv-sl-letras';
+          dibujo.setAttribute('aria-hidden', 'true');
+          dibujo.textContent = f.letras || '';
+        }
+        span.appendChild(dibujo);
+        span.appendChild(document.createTextNode(f.nombre + ' '));
+        var n = document.createElement('span');
+        n.className = 'text-secondary';
+        n.textContent = '(' + f.n + ')';
+        span.appendChild(n);
+        div.appendChild(span);
+      });
+      caja.appendChild(div);
+    });
+  }
+
   function pon(datos, ajustar) {
     var c = colores();
     var seleccionado = cy.elements(':selected').map(function (e) { return e.id(); })[0];
     umbrales = datos.niveles || umbrales;
+    dibujos = datos.dibujos || {};
     var elementos = (datos.elementos || []).map(function (e) { pinta(e.data, c); return e; });
     cy.batch(function () {
       cy.elements().remove();
@@ -928,6 +1165,7 @@
     aplicaResalte();
     vacio.hidden = elementos.some(function (e) { return e.data.tipo === 'maquina'; });
     cifras(datos);
+    leyenda(datos.leyenda);
     var antes = seleccionado ? cy.getElementById(seleccionado) : null;
     if (antes && antes.nonempty()) { antes.select(); muestra(antes); } else { oculta(); }
     avisa('datos');
@@ -975,24 +1213,61 @@
     }
   }
 
-  function descarga() {
-    var c = colores();
-    var caja = cy.elements().boundingBox();
-    var ancho = Math.max(1, Math.ceil(caja.w)), alto = Math.max(1, Math.ceil(caja.h));
-    var escala = Math.min(2, LADO_PNG / ancho, LADO_PNG / alto);
-    var blob = enPng(escala, c) || enPng(Math.min(escala, Math.sqrt(AREA_PNG / (ancho * alto))), c);
-    if (!blob) {
-      document.getElementById('mapa-leido').textContent = 'No se ha podido hacer la imagen del mapa en este navegador.';
-      return;
-    }
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = 'mapa-de-red.png';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  // Las imágenes de los nodos: Cytoscape lee la de un nodo la primera vez que lo pinta en la pantalla, y en el PNG solo
+  // pone las que ya tiene leídas (no las espera): lo que aún no se ha visto (fuera de la pantalla, o de cerca cuando se
+  // mira de lejos) saldría sin su icono. Antes de hacerlo, se le piden todas, con su misma caché (getCachedImage, como
+  // al pintar un nodo), y se espera a que estén; luego, otra vez con las que lleven entonces los nodos (si mientras
+  // tanto ha cambiado el tema, recolorea les ha puesto otras), hasta que estén todas o hasta ESPERA_PNG ms después de
+  // pulsar (luego, con las que haya)
+  var ESPERA_PNG = 5000;
+  function leeImagenes(hasta) {
+    var r = cy.renderer(), urls = {}, faltan = false;
+    cy.nodes().forEach(function (n) {
+      (n.pstyle('background-image').value || []).forEach(function (u) {
+        if (u && u !== 'none') { urls[u] = true; }
+      });
+    });
+    var esperas = Object.keys(urls).map(function (u) {
+      return new Promise(function (lista) {
+        var img = r.getCachedImage(u, 'anonymous', lista);
+        if (img.complete) { lista(); } else { faltan = true; img.addEventListener('error', lista); }
+      });
+    });
+    var queda = hasta - window.performance.now();
+    if (!faltan || queda <= 0) { return Promise.resolve(); }
+    return Promise.race([Promise.all(esperas), new Promise(function (lista) { window.setTimeout(lista, queda); })])
+      .then(function () { return leeImagenes(hasta); });
+  }
+
+  // Un clic mientras se hace no hace otro. Tampoco uno que llega justo después: cy.png no suelta el hilo, y el segundo
+  // clic de un doble clic espera a que acabe y llega ya sin nada en marcha (si las imágenes ya estaban, todo en el
+  // mismo turno). Se mira cuándo se pulsó (ev.timeStamp, del mismo reloj que performance.now()): antes de que acabara
+  // la anterior, nada
+  var descargando = false, descargado = 0;
+  function descarga(cuando) {
+    if (descargando || (cuando && cuando < descargado)) { return; }
+    descargando = true;
+    var acaba = function () { descargando = false; descargado = window.performance.now(); };
+    leeImagenes(window.performance.now() + ESPERA_PNG).then(function () {
+      var c = colores();
+      var caja = cy.elements().boundingBox();
+      var ancho = Math.max(1, Math.ceil(caja.w)), alto = Math.max(1, Math.ceil(caja.h));
+      var escala = Math.min(2, LADO_PNG / ancho, LADO_PNG / alto);
+      var blob = enPng(escala, c) || enPng(Math.min(escala, Math.sqrt(AREA_PNG / (ancho * alto))), c);
+      if (!blob) {
+        document.getElementById('mapa-leido').textContent =
+          'No se ha podido hacer la imagen del mapa en este navegador.';
+        return;
+      }
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'mapa-de-red.png';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+    }).then(acaba, acaba);
   }
 
   // ---------------------------------------------------------------------------------------------- arranque
@@ -1029,7 +1304,7 @@
     if (accion === 'ajustar') { ajusta(); }
     else if (accion === 'acercar') { zoomA(cy.zoom() * PASO); }
     else if (accion === 'alejar') { zoomA(cy.zoom() / PASO); }
-    else if (accion === 'png') { descarga(); }
+    else if (accion === 'png') { descarga(ev.timeStamp); }
     else if (accion === 'cerrar') { cy.elements(':selected').unselect(); oculta(); }
     else if (boton.dataset.mapaNivel) {
       // al centro de lo que se mira, con el zoom del medio de ese nivel
@@ -1101,6 +1376,8 @@
     colores: colores,
     variable: variable,
     pinta: pinta,
+    // las propiedades de la imagen de un nodo (sus capas: data.img), de ese tamaño ('144%')
+    fondo: fondo,
     // el zoom y el desplazamiento para ver todo el mapa (como «ver todo»)
     todo: function () { return cy ? todoElMapa() : null; },
     // el mapa con ese zoom y ese desplazamiento ({zoom, pan}), ya con su nivel y con lo de lejos de su tamaño (sin

@@ -435,8 +435,11 @@ class LaPagina(ConBuscador):
         oscuro."""
         base = codigo('conexiones/mapa.js')
         cuerpo = funcion(base, 'function variable(nombre, defecto)')
-        self.assertIn("muestra.style.color = 'var(' + nombre + ')';", cuerpo)
-        self.assertIn('pixel.fillStyle = getComputedStyle(muestra).color;', cuerpo)
+        self.assertIn("testigo.style.color = 'var(' + nombre + ')';", cuerpo)
+        self.assertIn('pixel.fillStyle = getComputedStyle(testigo).color;', cuerpo)
+        # el elemento no se llama como la función que enseña el panel de lo pulsado: la tapaba y pulsar algo fallaba
+        self.assertIn('\n  function muestra(e) {\n', base)
+        self.assertNotRegex(base, r'\bvar muestra\b|\bmuestra = ')
         self.assertIn("if (pixel.fillStyle === '#010203') { return defecto; }", cuerpo)
         self.assertIn('var p = pixel.getImageData(0, 0, 1, 1).data;', cuerpo)
         self.assertIn('\n    variable: variable,\n', base)
@@ -538,6 +541,63 @@ class LoSacado(SimpleTestCase):
         # lo que aguanta Safari en un teléfono: 4096 × 4096
         self.assertLessEqual(float(area), 4096 * 4096)
         self.assertLessEqual(float(area), int(lado) ** 2)
+
+    def test_el_png_lleva_todos_los_iconos(self):
+        """Cytoscape lee la imagen de un nodo al pintarlo en la pantalla y el PNG solo lleva las ya leídas: antes de
+        hacerlo se piden todas (con su caché) y se espera a que estén, un tiempo como mucho; y otra vez con las que
+        lleven los nodos entonces (un cambio de tema mientras tanto les pone otras), dentro del mismo tiempo."""
+        base = codigo('conexiones/mapa.js')
+        desde = base.index('function leeImagenes(')
+        descarga = base[desde:base.index('// ------', desde)]
+        self.assertIn("r.getCachedImage(u, 'anonymous', lista);", descarga)
+        self.assertIn("img.addEventListener('error', lista);", descarga)
+        self.assertIn('Promise.race([Promise.all(esperas),', descarga)
+        # hasta que no falte ninguna de las que llevan ahora o se acabe el tiempo, que cuenta desde que se pulsó
+        self.assertIn('if (!faltan || queda <= 0) { return Promise.resolve(); }', descarga)
+        self.assertIn('.then(function () { return leeImagenes(hasta); });', descarga)
+        self.assertIn('leeImagenes(window.performance.now() + ESPERA_PNG).then(', descarga)
+        self.assertLess(descarga.index('leeImagenes(window.performance.now()'), descarga.index('enPng(escala, c)'))
+        self.assertRegex(base, r'var ESPERA_PNG = \d{4};')
+
+    def test_un_doble_clic_hace_un_png(self):
+        """Un segundo clic mientras se hace el PNG no hace otro, tampoco con las imágenes ya leídas: entonces cy.png va
+        en el mismo turno que el primer clic y el segundo llega cuando ya ha acabado. Cuenta cuándo se pulsó (su
+        timeStamp), no si hay uno en marcha al llegar, y se apunta cuándo acaba al final, después de cy.png."""
+        base = codigo('conexiones/mapa.js')
+        desde = base.index('function descarga(')
+        descarga = base[desde:base.index('// ------', desde)]
+        self.assertIn("else if (accion === 'png') { descarga(ev.timeStamp); }", base)
+        self.assertIn('if (descargando || (cuando && cuando < descargado)) { return; }', descarga)
+        self.assertIn('var acaba = function () { descargando = false; descargado = window.performance.now(); };',
+                      descarga)
+        self.assertLess(descarga.index('enPng(escala, c)'), descarga.index('}).then(acaba, acaba);'))
+        self.assertEqual(descarga.count('descargando = false'), 1)
+
+    def test_una_imagen_por_capa(self):
+        """La figura de un nodo va en capas compartidas (lo de en medio, los aros de sus insignias y lo de dentro de
+        cada una), no una imagen por combinación; y las propiedades de la imagen, una por capa (si no, las demás capas
+        irían con las de por defecto). Solo los aros llevan siempre el color del nodo: un logo con el de su marca y
+        unas iniciales son una imagen para todos los tipos de máquina."""
+        base = codigo('conexiones/mapa.js')
+        js = codigo('conexiones/mapa-buscar.js')
+        self.assertIn("var capas = [capa('g|' + partes[0], colorDe(partes[0], color, c), c, function (ctx) {", base)
+        self.assertIn("capas.push(capa('a|' + izq + '|' + der, color, c, function (ctx) {", base)
+        self.assertIn("capas.push(capa('i|' + partes[1], colorDe(partes[1], color, c), c, function (ctx) {", base)
+        self.assertIn("capas.push(capa('d|' + partes[2] + '|' + partes[3], "
+                      "partes[2] ? colorDe(partes[2], color, c) : '', c,", base)
+        # el aro (con el color del nodo) solo en aro(); lo de dentro, sin él
+        dentro = base[base.index('function dentro('):base.index('function capa(')]
+        self.assertNotIn('strokeStyle', dentro)
+        self.assertEqual(base.count('ctx.lineWidth = NODO * 0.034;'), 1)
+        self.assertIn("'background-image': 'data(img)', 'background-fit': porCapa('none'),", base)
+        self.assertIn("'background-image-containment': porCapa('over')", base)
+        self.assertEqual(base.count("'background-image': "), 1)
+        self.assertNotIn("'background-image'", js)
+        self.assertIn("mapa.fondo('144%')", js)
+        self.assertIn('tallaFondo(46 * AMPLIA)', base)
+        self.assertIn('tallaFondo(54 * AMPLIA)', base)
+        capas = int(re.search(r'CAPAS = (\d+);', base).group(1))
+        self.assertEqual(capas, 4)
 
     def test_cada_funcion_una_vez(self):
         """Dos funciones con el mismo nombre en un script: la de abajo sustituye a la de arriba en todo él, sin

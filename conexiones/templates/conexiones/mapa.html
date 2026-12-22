@@ -8,6 +8,9 @@
 {% block contenido %}
 <link rel="stylesheet" href="{% static 'conexiones/mapa.css' %}">
 <link rel="stylesheet" href="{% static 'conexiones/mapa-buscar.css' %}">
+<link rel="stylesheet" href="{% static 'conexiones/simbolos.css' %}">
+{# los dibujos del ejemplo de la leyenda de los iconos (los del mapa llegan con sus datos) #}
+<svg class="inv-sprite" aria-hidden="true" focusable="false"><defs>{{ sprite }}</defs></svg>
 {# los filtros: al cambiar uno, el script vuelve a pedir los datos (y cambia la dirección); sin JavaScript, el botón #}
 <div class="card mb-3">
   <div class="card-body py-3">
@@ -158,6 +161,12 @@
           <li><span class="badge" data-mapa-nivel-ley="n">Cerca</span> Todo abierto: las virtuales dentro de su hipervisor, cada máquina y los cables.</li>
         </ul>
         <p class="text-secondary small mb-0 mt-2">Pulsa cualquier cosa para ver sus datos y abrir su ficha. Los equipos y sus cables con más detalle (velocidades, uplinks lentos, alrededor de una máquina), en la <a href="{% url 'conexiones:diagrama' %}">vista de cables</a>.</p>
+      </div>
+      <div class="col-12">
+        <h4 class="mb-2">Los iconos</h4>
+        {% include 'conexiones/inc/simbolos_muestra.html' with m=muestra donde_motivo='Pulsa una máquina y su panel dice cuál y por qué: «Proxmox VE (puerto 8006 abierto)».' %}
+        {# lo que sale en este mapa, por grupos: lo escribe el script con los datos (dibujos y leyenda) #}
+        <div class="inv-sl-grupos mt-3" id="mapa-leyenda-simbolos"></div>
       </div>
     </div>
   </div>

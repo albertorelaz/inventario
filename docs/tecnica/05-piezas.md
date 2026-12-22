@@ -570,6 +570,22 @@ cables, y la **vista de cables** dibuja un equipo con todo lo que tiene conectad
   switches»); en medio, sus máquinas por categoría; de cerca, todo, con las virtuales dentro de su hipervisor y los
   cables puerto a puerto. Las redes se encienden con una casilla. **La vista de cables** la dibuja el servidor como una
   imagen SVG, en un tiempo que crece en línea con el número de equipos y cables.
+- **Los iconos de las máquinas** (los dos mapas) dicen qué es cada una (el icono de su categoría), su plataforma
+  (Proxmox VE, VMware ESXi, TrueNAS, pfSense...: su logo en grande), su sistema operativo y su fabricante (su logo o sus
+  iniciales). La plataforma sale de lo que ya está en el inventario, en este orden: el clúster (no retirado) de una
+  física, el sistema operativo, una aplicación desplegada (no retirada), el software instalado, un puerto abierto que
+  reconoce el escáner (el 8006 de Proxmox; solo de una física de servidores o sin categoría) y el título o la cabecera
+  Server de una web encontrada (no descartada). Cuenta lo que es la plataforma (el nombre empieza por ella; de una web,
+  un trozo de su título), no lo que la nombra (clientes, agentes de virtuales, una wiki): en una virtual, un hipervisor
+  solo por su sistema operativo. Cada fuente se lee solo si quien mira tiene permiso para ver su tabla (y el sistema
+  operativo, para ver las máquinas): ni el logo ni el porqué dicen lo que su cuenta no puede ver. Todo con cuatro
+  consultas como mucho, sean cuantas sean las máquinas, y solo al dibujar (el buscador del mapa no las hace). Los
+  dibujos (SVG de Tabler Icons, MIT, y de Simple Icons, CC0) van en el repositorio con su versión exacta y su huella, y
+  `lee_svg` solo acepta de ellos lo que sabe que es seguro (el `<svg>` con unos atributos, `<title>` y `<path d>`); el
+  servidor manda solo los trazos que se usan: el mapa los pinta en un canvas, en capas compartidas (lo de en medio,
+  los aros de las insignias, del color del nodo, y lo de dentro de cada una: una imagen por icono, no por combinación
+  ni por color), y la vista de cables los pone una vez en la página (`<symbol>`) y cada caja los usa. El PNG del mapa
+  espera a tener todas las imágenes (también si el tema cambia mientras), y un doble clic hace uno solo.
 - **Lo que deja de verse se va.** Los enlaces de LLDP/CDP y los puertos leídos por SNMP que no se ven en 30 días se
   borran, y las MACs vistas, a los 365 días. Lo apuntado a mano no se borra nunca.
 - **Enlaces sugeridos.** Los cables que seguramente hay y no están apuntados se deducen al pedirlos, con unas pocas
@@ -606,7 +622,9 @@ flowchart LR
 
 **Dónde está.** En `conexiones/`: `models.py` (puertos, MACs vistas y enlaces), `snmp.py` (lo que guarda la lectura
 SNMP), `conectada.py`, `equipos.py` (qué cuenta como equipo de red), `mapa.py`, `diagrama.py` (la vista de cables),
-`sugerencias.py` (los enlaces sugeridos) y `limpiezas.py`. El dibujo del mapa, en `conexiones/static/`.
+`simbolos.py` (los iconos de las máquinas), `sugerencias.py` (los enlaces sugeridos) y `limpiezas.py`. El dibujo del
+mapa, en `conexiones/static/`; los dibujos de los iconos, en `conexiones/static/conexiones/iconos/` (con
+`LICENCIAS.md`), y el script que los baja y comprueba, `docker/vendor/iconos.py`.
 
 ## 7. Importar y exportar
 

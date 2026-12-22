@@ -57,6 +57,7 @@ Cada paso es lineal en lo que coloca: cientos de máquinas se colocan en miliseg
 Se lee con un número fijo de consultas, sean cuantas sean las máquinas (lee). El permiso es el del diagrama de los
 cables (ver los enlaces); el enlace a la ficha de cada cosa, solo si se puede ver.
 """
+import functools
 import ipaddress
 import math
 from collections import Counter, defaultdict
@@ -69,6 +70,7 @@ from django.utils import timezone
 
 from nucleo import iconos
 
+from . import simbolos
 from .diagrama import abrevia_puerto, corta, texto_segmento, texto_velocidad, velocidad_enlace
 
 # los niveles: por debajo de MEDIO, lejos; desde CERCA, cerca (el zoom de Cytoscape: 1 es el tamaño real). Con la
@@ -311,8 +313,8 @@ def lee(filtro=None):
     # las virtuales cuyo anfitrión está en una ubicación oculta, tampoco (aunque la suya salga): van con él
     consulta = (con_sede().exclude(Maquina.RETIRADOS).filter(donde)
                 .exclude(host__ubicacion__in=list(escondidas), host__estado__in=vivo))
-    maquinas = {m.pk: m for m in consulta.select_related('categoria', 'modelo__fabricante', 'ip_principal')
-                .order_by('nombre', 'pk')}
+    maquinas = {m.pk: m for m in consulta.select_related('categoria', 'modelo__fabricante', 'ip_principal',
+                                                         'sistema_operativo', 'cluster').order_by('nombre', 'pk')}
     sin_ubicacion = 0 if filtro.get('sin_ubicacion') else con_sede().exclude(Maquina.RETIRADOS).filter(sin).count()
     ips = list(DireccionIP.objects.filter(maquina__in=consulta.values('pk')).order_by('direccion')
                .values_list('maquina_id', 'direccion', 'vrf_id'))
@@ -453,6 +455,7 @@ class _Grupo:
         salida.nodo(ident, MEDIO, 'grupo', x + self.w / 2, y + self.h / 2 - CELDA[1] / 4, caja,
                     etiqueta='\n'.join(x for x in (f'{nombre} ×{n}', modelos.pop() if len(modelos) == 1 else '') if x),
                     icono=self.mapa.icono(primera), color=self.mapa.color(primera), nombre=f'{nombre} ×{n}',
+                    figura=self.mapa.figura(*self.maquinas),
                     miembros=[{'nombre': m.nombre, 'ip': self.mapa.ip(m), 'url': self.mapa.url(m)}
                               for m in self.maquinas])
 
@@ -542,6 +545,8 @@ class Mapa:
     def __init__(self, datos, usuario=None, filtro=None):
         puede = usuario.has_perm if usuario is not None else (lambda permiso: False)
         self.d, self.filtro = datos, filtro or {}
+        # de qué puede salir la plataforma de cada máquina (y su sistema operativo): lo que puede ver el usuario
+        self.fuentes = simbolos.fuentes_de(usuario)
         self.ver = {clave: puede(permiso) for clave, permiso in (
             ('maquina', 'maquinas.view_maquina'), ('ubicacion', 'ubicaciones.view_ubicacion'),
             ('sede', 'ubicaciones.view_sede'), ('segmento', 'red.view_segmento'), ('enlace', 'conexiones.view_enlace'))}
@@ -553,6 +558,7 @@ class Mapa:
         self.redes = []             # las del desplegable «Redes» (lista_redes)
         # si de lejos, con todo el mapa en una pantalla normal, las redes se leen (coloca_redes), y con qué letra (px)
         self.redes_caben, self.letra_redes = True, None
+        self.dibujos = set()        # los de los símbolos de lo que sale (van una vez en los datos)
 
     # -------------------------------------------------------------- lo de cada máquina
     def url(self, m):
@@ -570,8 +576,26 @@ class Mapa:
 
     @staticmethod
     def icono(m):
-        """El de su categoría (los logos de las plataformas no son de Tabler: el de la categoría)."""
+        """El de su categoría: el de su símbolo, y el que pinta el mapa si no lo trae dibujado (uno propio)."""
         return iconos.de_categoria(m.categoria if m.categoria_id else None, m.tipo)
+
+    @functools.cached_property
+    def por_maquina(self):
+        """{máquina: su Simbolo} (simbolos.de_maquinas), con lo que puede ver el usuario. Se lee la primera vez que
+        hace falta: el buscador (mapa_buscar.fuera_del_mapa) lee el mapa sin dibujarlo, y no lo necesita."""
+        return simbolos.de_maquinas(self.d.maquinas.values(), self.fuentes)
+
+    def simbolo(self, *maquinas):
+        """El Simbolo de una máquina o el común de varias («NAS ×7»)."""
+        lista = [self.por_maquina.get(m.pk) or simbolos.simbolo(m, (), self.fuentes) for m in maquinas]
+        return lista[0] if len(lista) == 1 else simbolos.comun(lista)
+
+    def figura(self, *maquinas):
+        """Lo que pinta el mapa de una o de varias (Simbolo.figura), apuntando los dibujos que usa (van una vez en
+        los datos: dibujos)."""
+        s = self.simbolo(*maquinas)
+        self.dibujos.update(s.dibujos())
+        return s.figura
 
     def color(self, m):
         """El color del nodo, por el tipo de su categoría (las virtuales, el suyo)."""
@@ -588,18 +612,20 @@ class Mapa:
                                   (m.estado, m.estado != 'activa')) if si]
         salida.nodo(f'm{m.pk}', niveles, 'maquina', x, y, padre, ' '.join(clases),
                     etiqueta='\n'.join(t for t in (corta(m.nombre, LETRAS_NOMBRE), self.ip(m), modelo) if t),
-                    nombre=m.nombre, icono=self.icono(m), color=self.color(m), info=info)
+                    nombre=m.nombre, icono=self.icono(m), color=self.color(m), figura=self.figura(m), info=info)
 
     def describe(self, m, ips):
         """Lo que dice el panel de una máquina (el navegador lo escribe como texto)."""
         ubicacion = self.d.ubicaciones.get(m.ubicacion_id) if m.ubicacion_id else None
         sede = self.d.sedes.get(m.sede_calculada, ('', False))[0] if m.sede_calculada else ''
+        s = self.simbolo(m)
         return {
             'categoria': m.categoria.nombre if m.categoria_id else '', 'tipo': m.get_tipo_display(),
             'estado': m.get_estado_display(), 'ip': self.ip(m),
             'ips': [{'ip': ip, 'segmento': str(s.red) if s else '', 'red': s.pk if s else None} for ip, s in ips],
             'fabricante': m.modelo.fabricante.nombre if m.modelo_id else '',
             'modelo': m.modelo.nombre if m.modelo_id else '',
+            'plataforma': s.texto_plataforma, 'sistema': s.sistema_texto,
             'ubicacion': self.texto_ubicacion.get(ubicacion.pk, '') if ubicacion else '', 'sede': sede,
             'url': self.url(m)}
 
@@ -658,7 +684,7 @@ class Mapa:
             clases = ['de-red' if m.categoria_id in self.d.de_red else '',
                       'pasarela' if varios is None and m.pk in self.pasarelas else 'hipervisor']
             comun = {'icono': self.icono(m), 'color': self.color(m), 'tope': round(lado, 1),
-                     'ancho': round(celda_w * 0.95)}
+                     'ancho': round(celda_w * 0.95), 'figura': self.figura(*(varios or [m]))}
             if varios is None:
                 salida.nodo(f'f{m.pk}', LEJOS, 'lejano', cx, cy, padre, ' '.join(c for c in clases if c),
                             etiqueta='\n'.join(t for t in (corta(m.nombre, LETRAS_NOMBRE), self.ip(m)) if t),
@@ -1141,7 +1167,12 @@ def datos(filtro=None, usuario=None):
         'ocultas': sum(1 for pk in lectura.ocultas if lectura.ubicaciones[pk].estado != 'retirada'),
         'sin_ubicacion': lectura.sin_ubicacion,
     }
+    # los iconos y los logos: cada dibujo una vez, y la leyenda de lo que sale
+    leyenda = simbolos.leyenda((mapa.simbolo(m), m.categoria.nombre if m.categoria_id else '')
+                               for m in lectura.maquinas.values())
+    mapa.dibujos.update(f['dibujo'] for grupo in leyenda for f in grupo['filas'] if f['svg'])
     return {'elementos': salida.elementos, 'niveles': NIVELES, 'cifras': cifras, 'errores': errores,
+            'dibujos': simbolos.tabla(mapa.dibujos), 'leyenda': leyenda,
             'redes': mapa.redes, 'redes_caben': mapa.redes_caben,
             'tamano': {'ancho': round(ancho), 'alto': round(alto)},
             'leido': timezone.localtime().strftime('%H:%M')}

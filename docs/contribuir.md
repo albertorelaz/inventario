@@ -105,6 +105,12 @@ push a `main`). En las de Dependabot, además:
     while read -r f; do curl -fsSL $cdn/$f | sha256sum | sed "s|-\$|tabler-icons/$f|"; done \
     > docker/vendor/fuentes-iconos.sha256
   ```
+
+  Y los dibujos de los iconos de los mapas, que van en el repositorio (`conexiones/static/conexiones/iconos/`): la
+  versión de Tabler Icons en `conexiones/simbolos.py` (`VERSION_TABLER`, la batería falla si no es la del
+  `Dockerfile`) y su huella de npm (`integrity`) en `docker/vendor/iconos.py`; después, `python docker/vendor/iconos.py`
+  los vuelve a bajar, los comprueba y rehace `huellas.sha256`. Lo mismo para cambiar de versión de Simple Icons o
+  añadir un logo (en `simbolos.py`): solo se copian los que no traen otra licencia.
 - las acciones del pipeline (`.github/workflows`): `pipeline.sh` no las ejecuta; mirar su nota de versión y, al
   fusionar, que el push a `main` salga en verde;
 - las imágenes base y las herramientas de los exámenes: la etapa `imagenes` construye y examina las nuevas.

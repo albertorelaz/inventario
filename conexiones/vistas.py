@@ -116,7 +116,9 @@ def mapa(request):
     que pide los datos a mapa_datos y los dibuja con Cytoscape.js (static/conexiones/mapa.js). La red resaltada
     (?red=, el desplegable «Redes») la lee el script de la dirección: no cambia los datos."""
     from . import mapa as m
+    from . import simbolos
     valores, errores = m.MapaFiltro(request.GET or None).valores()
+    muestra = simbolos.muestra()
     filtros = request.GET.copy()
     filtros.pop('red', None)
     consulta = filtros.urlencode()
@@ -126,7 +128,8 @@ def mapa(request):
         'errores_filtro': errores, 'hay_filtros': any(valores.values()),
         'url_datos': reverse('conexiones:mapa_datos') + (f'?{consulta}' if consulta else ''),
         'refresco': m.REFRESCO, 'refresco_minutos': m.REFRESCO // 60, 'niveles': m.NIVELES,
-        'url_ubicaciones_ocultas': reverse('ubicaciones:ubicacion_lista') + '?en_mapa=false'})
+        'url_ubicaciones_ocultas': reverse('ubicaciones:ubicacion_lista') + '?en_mapa=false',
+        'muestra': muestra, 'sprite': simbolos.sprite(muestra['dibujos'])})
 
 
 @login_required
