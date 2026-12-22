@@ -18,7 +18,8 @@ cambia en las máquinas va firmado en el historial: «API», con el motivo «Le�
   o su nombre corto (de una sola, y que no vaya ya con una virtual de otro clúster). Una máquina, con una sola virtual
   por lectura. En Proxmox VE un VMID se vuelve a usar al borrar una virtual: si el de antes iba con otro nombre y
   ninguna de sus MACs es de la máquina ni de las que tenía en la lectura anterior (VirtualLeida.macs), es otra virtual
-  y no se usa ese enlace; sin su configuración no se sabe, y esa máquina no cambia en esta lectura.
+  y no se usa ese enlace; sin su configuración no se sabe: no se casa ni se olvida (esa máquina no cambia en esta
+  lectura, queda reservada, y ninguna otra virtual se la lleva por su MAC ni por su nombre).
 - Una virtual que no se ha leído entera (Virtual.completa: sin su configuración o su detalle, porque no se ha podido o
   porque se ha acabado el plazo) no tiene sus MACs ni su disco: el disco no cambia y no va a la cola. Una de vCenter
   sin su detalle no tiene su UUID: se busca su enlace por el nombre que tenía en la API en este clúster, y su enlace
@@ -126,7 +127,7 @@ class _Aplica:
         self.api = NOMBRES[PLATAFORMA_TIPO.get(lectura.plataforma, PROXMOX)]
         self.motivo = f'Leído por la API de {self.api} en «{cluster}»'[:500]
         self.r = Resultado(hosts=len(lectura.hosts), virtuales=len(lectura.virtuales))
-        self.usadas = set()             # las máquinas ya casadas con una virtual en esta lectura
+        self.usadas = set()             # las máquinas ya casadas con una virtual en esta lectura (o reservadas: _duda)
         self.dudosas = set()            # las que siguen con su enlace sin saber si es su virtual (no cambian)
         self.contadas = set()           # las virtuales de la API que no van a la cola (casadas o con aviso)
         self._cambio = {}               # el Cambio de cada máquina (pk): una línea por máquina
@@ -318,8 +319,7 @@ class _Aplica:
             if self.lectura.plataforma == 'proxmox':
                 mismo = self._mismo_vmid(v, e, de_mac)
                 if mismo is None:           # sin su configuración no se sabe: ni se usa ni se borra
-                    self.contadas.add(id(v))
-                    self.dudosas.add(e.maquina_id)
+                    self._duda(v, e)
                     continue
                 if not mismo:
                     continue
@@ -372,6 +372,14 @@ class _Aplica:
                     casa(v, maquina)
         self.r.casadas = len(casadas)
         return casadas
+
+    def _duda(self, virtual, enlace):
+        """No se sabe si la virtual es la del enlace (sin su configuración o su detalle): no se casa ni se olvida. Su
+        máquina queda reservada en esta lectura (ninguna otra virtual se la lleva por su MAC ni por su nombre), no
+        cambia y no se dice que ya no está; la virtual no va a la cola."""
+        self.contadas.add(id(virtual))
+        self.dudosas.add(enlace.maquina_id)
+        self.usadas.add(enlace.maquina_id)
 
     def _de_otro_cluster(self, maquina, virtual):
         """El enlace de la máquina con una virtual de otro clúster sin retirar cuya lectura la sigue viendo (estaba en

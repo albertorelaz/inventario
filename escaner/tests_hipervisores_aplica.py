@@ -280,6 +280,32 @@ class Aplica(ConCluster):
         self.assertFalse(any('«db01.example.org»' in a for a in avisos), avisos)
         self.assertFalse(EquipoDescubierto.objects.filter(nombre='otro-nombre').exists())
 
+    def test_la_que_no_se_sabe_si_es_ella_no_se_la_lleva_otra(self):
+        # web01 se renombra y su configuración no se lee: no se sabe si es ella (su VMID se vuelve a usar al borrarla),
+        # y su máquina queda reservada: otra que se llama como ella (o con su MAC) no se la lleva en esa lectura
+        self.ronda()
+        antes = self.m(self.web)
+        for otra in ({'vmid': 300, 'name': 'web01', 'node': 'pve2', 'type': 'qemu', 'status': 'stopped', 'maxcpu': 16,
+                      'maxmem': 64 * 1024 ** 3},
+                     {'vmid': 301, 'name': 'copia', 'node': 'pve2', 'type': 'qemu', 'status': 'stopped', 'maxcpu': 16}):
+            with self.subTest(otra['name']):
+                recursos = pve([{'vmid': 100, 'name': 'web01-vieja', 'node': 'pve1', 'type': 'qemu',
+                                 'status': 'running', 'maxcpu': 4, 'maxmem': 8 * 1024 ** 3}, otra])
+                self.ahora += timezone.timedelta(minutes=15)
+                leidos, _ = self.ronda({f'{P}/cluster/resources?type=vm': recursos,
+                                        f'{P}/nodes/pve1/qemu/100/config': (500, b''),
+                                        f'{P}/nodes/pve2/qemu/300/config': (500, b''),
+                                        f'{P}/nodes/pve2/qemu/301/config': pve({'net0': 'virtio=02:00:00:00:01:00'})})
+                web = self.m(self.web)
+                self.assertEqual((web.cpu, web.memoria_mb, web.host, web.estado),
+                                 (antes.cpu, antes.memoria_mb, antes.host, antes.estado), leidos['Proxmox CPD'].texto())
+                e = VirtualLeida.objects.get(maquina=self.web)
+                self.assertEqual((e.id_externo, e.nombre), ('100', 'web01'))
+                self.assertFalse(VirtualLeida.objects.filter(id_externo__in=['300', '301']).exists())
+                # ni se dice que ya no está
+                avisos = LecturaCluster.objects.get().avisos
+                self.assertFalse(any('no están en la API' in a and '«web01»' in a for a in avisos), avisos)
+
     def test_sin_su_configuracion_el_disco_no_cambia(self):
         self.ronda()
         self.assertEqual(self.m(self.web).disco_mb, 32 * 1024 + 512)
