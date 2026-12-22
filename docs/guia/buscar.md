@@ -20,8 +20,9 @@ lista) y el de arriba, además, algo más (ver [Lo que el buscador de arriba bus
   las IPs, las MACs, las webs, los correos, los comentarios ni las rutas. El principio de una IP («10.20.1») no se
   busca así: encontraría cifras sueltas en números de serie o de teléfono.
 - **IPs y MACs**: las IPs, por su principio («10.20.1»); las MACs, por un trozo escrito de cualquier forma
-  («02:00:5e», «02-00-5E», «0200.5e01») de al menos 4 cifras (en las máquinas y las IPs, 6 si va sin separadores:
-  «2024» o «cafe» no son una MAC); y el **fabricante de una MAC**, por su nombre (ver
+  («02:00:5e», «02-00-5E», «0200.5e01») de al menos 4 cifras (en las listas de máquinas y de IPs, 6 si va sin
+  separadores: «2024» o «cafe» no son una MAC; en el grupo «IPs vistas con esa MAC» de la búsqueda de arriba, 4
+  bastan, como en las tablas de MACs: ver abajo); y el **fabricante de una MAC**, por su nombre (ver
   [Máquinas](maquinas.md#la-lista-y-sus-filtros)).
 - **IMEI**: también escrito a trozos, con espacios, guiones o puntos («35 123456 789012 3», «123.456»).
 - **Nunca se busca en un secreto**: ni las claves de los perfiles de acceso, ni dónde está la clave de una licencia o
@@ -68,7 +69,10 @@ buscador de arriba.
   lopez», a «Ana García López». Salen primero las que más se parecen. Las personas que ya no están también salen (lo
   dice su detalle), y las máquinas retiradas también.
 - Una **IP registrada** va directa a su ficha; una que no lo está encuentra el segmento que la contiene.
-- Una **MAC** encuentra, en su propio grupo, las IPs que respondieron con ella (una que también se encuentra por su
-  nombre DNS o su descripción sale en los dos grupos).
+- Una **MAC** encuentra, en su propio grupo («IPs vistas con esa MAC»), las IPs que respondieron con ella (una que
+  también se encuentra por su nombre DNS o su descripción sale en los dos grupos). Ahí basta un trozo de 4 cifras
+  hexadecimales, también sin separadores, como en las tablas de MACs: «0050» o «cafe» sacan ese grupo con las IPs
+  cuya MAC vista las lleva (con «5056», todas las virtuales de VMware), aunque en la lista de IPs no se busquen en la
+  MAC.
 - Cada tabla sale solo a quien puede verla, con sus 25 primeras filas; «Ver todos en la lista» abre su lista con lo
   mismo en «Buscar».
