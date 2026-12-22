@@ -27,7 +27,9 @@ administración los crea, los cambia, los borra y los prueba.
 - **Lo que deja de usarse se borra.** Al pasar un perfil a SNMP v3 se borra su comunidad; a v2c, su usuario y lo de
   v3; y la clave de una autenticación o un cifrado que se pone en «Ninguno», también.
 - Los cortafuegos que no dan su tabla ARP por SNMP se leen por su API, con el tipo «API XML del cortafuegos
-  (PAN-OS)»: ver [La API de los cortafuegos](cortafuegos.md).
+  (PAN-OS)»: ver [La API de los cortafuegos](cortafuegos.md). En esos perfiles (y en los de Proxmox VE y vCenter:
+  [Proxmox VE y vCenter](hipervisores.md#en-el-inventario)), al añadir una huella del certificado o al quitarlas todas,
+  la clave guardada no se queda sin volver a escribirla.
 - Los clústeres de Proxmox VE y de vCenter se leen por su API, con los tipos «API de Proxmox VE» y «API de vCenter»
   (el perfil va en el clúster, no en las máquinas): ver [Proxmox VE y vCenter](hipervisores.md).
 - No se importan (las claves no van en un Excel) ni van en el Excel de todo el inventario (exporta_global): en otra

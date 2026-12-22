@@ -388,9 +388,16 @@ erDiagram
     }
     VirtualLeida {
         text id_externo "VMID o UUID de instancia"
+        text ref "el ID de vCenter (vm-101)"
         text host "el nombre que le da la API"
         json macs "las de la última lectura entera"
         bool encendida_vista
+    }
+    LecturaCluster {
+        timestamp ultima_buena
+        json avisos
+        json hosts_leidos "los de la última lectura buena"
+        json detalles_pedidos "cuándo se pidió el detalle de cada virtual"
     }
     EquipoDescubierto {
         macaddr mac UK
@@ -415,9 +422,14 @@ erDiagram
 
 - **VirtualLeida** guarda, de cada máquina virtual que se ha casado con la API de su hipervisor, su ID allí (el VMID
   de Proxmox VE o el UUID de instancia de vCenter): con él se la encuentra en la siguiente lectura aunque cambie de
-  nombre. Guarda también sus MACs (con ellas se sabe si un VMID que se vuelve a usar es otra virtual) y cuándo se vio
-  y se vio encendida (una MAC de una máquina que otro clúster sigue viendo no se le quita). Es de la lectura, no de
-  una persona: se borra con su clúster y no tiene historial.
+  nombre. Guarda también sus MACs (con ellas se sabe si un VMID que se vuelve a usar es otra virtual), su ID de
+  vCenter (`ref`, «vm-101»: con él se la encuentra en una lectura que no ha leído su detalle, y no por su nombre) y
+  cuándo se vio y se vio encendida (una MAC de una máquina que otro clúster sigue viendo no se le quita). Es de la
+  lectura, no de una persona: se borra con su clúster y no tiene historial.
+- **LecturaCluster** guarda cómo fue la última lectura de cada clúster por la API y, de la última buena, sus hosts
+  (`hosts_leidos`, con el nombre y la IP que da la API: un clúster no se lleva la máquina de un host que otro sigue
+  dando) y cuándo se pidió la configuración o el detalle de cada virtual (`detalles_pedidos`: si el plazo no llega
+  para todas, la lectura siguiente empieza por las que faltan). Tampoco tiene historial.
 - **Avistamiento**, **IPEnConflicto** y **ConflictoRevisado** no apuntan a ninguna otra tabla: guardan IPs y MACs
   tal cual, porque lo que ve la red puede no estar en el inventario.
 - Las **credenciales de los perfiles** se guardan cifradas con la clave del servidor (Fernet) y no salen nunca en

@@ -17,7 +17,7 @@ bastionado está preparado y probado, pero todavía no está aplicado en el serv
 | El mapa de la red | Segmentos, IPs, MACs, qué hay en cada puerto, puertos abiertos, versiones y certificados: lo más valioso para quien quiera moverse por la red |
 | Los datos de personas | Nombre, usuario, correo, teléfono, cargo y departamento, y qué tiene asignado cada una (RGPD) |
 | Los secretos del servidor | La clave que firma las sesiones, la de la base, la que cifra las credenciales, la clave privada del certificado HTTPS y las de los certificados entre el proxy y la aplicación |
-| Las credenciales de los perfiles de acceso | Las de SNMP y la API de los cortafuegos: cifradas, nunca se enseñan, y de solo lectura |
+| Las credenciales de los perfiles de acceso | Las de SNMP y las de la API de los cortafuegos y los hipervisores: cifradas, nunca se enseñan, y de solo lectura |
 | Las copias de la base | Todo el inventario: van cifradas y la clave para abrirlas no está en el servidor |
 
 | Amenaza | Qué la para |
@@ -178,6 +178,7 @@ flowchart LR
 | Las copias de la base | Cifradas con GPG con una clave pública; la privada, para abrirlas, solo la lee root y pide una contraseña que no se guarda en el servidor |
 | La conexión con el directorio | Siempre cifrada (LDAPS o StartTLS), con TLS 1.2 o más y comprobando el certificado del servidor |
 | La API de los cortafuegos | HTTPS, comprobando su certificado o, si es autofirmado, su huella SHA-256; la clave va en una cabecera, nunca en la dirección |
+| La API de Proxmox VE y de vCenter | Lo mismo: HTTPS con su certificado o su huella; antes de mandar nada, la IP a la que se ha llegado no puede ser del propio servidor ni una que no es de un equipo, y una pública solo con la huella en el perfil |
 | SNMP | v3 con autenticación y cifrado (authPriv), lo recomendado; v2c también se puede usar, pero su comunidad viaja sin cifrar |
 | Las claves de las licencias y las claves privadas de los certificados | No se guardan: el inventario solo apunta dónde están |
 
@@ -236,6 +237,23 @@ Un caso aparte es **la clave de API de un cortafuegos**: el cortafuegos no permi
 ella se podría pedir cualquier operación. Por eso va en una cuenta propia con el mínimo de permisos
 ([la guía](../guia/cortafuegos.md#en-el-cortafuegos-una-cuenta-solo-para-esto)), cifrada como las demás y solo en el
 contenedor que la necesita.
+
+**Adónde van las credenciales de una API** (la de los cortafuegos, la de Proxmox VE y la de vCenter). Lo decide solo
+la administración, en el perfil, y se comprueba al conectar, no solo al guardar:
+
+- **El certificado, siempre.** Sin huella en el perfil, con las autoridades del sistema; con ella, solo el de esa
+  huella. Si no se puede comprobar, no se manda nada y el error dice la huella que presenta, para compararla.
+- **La IP a la que se llega de verdad.** En Proxmox VE y vCenter, después de conectar y antes de mandar nada, se mira
+  la IP del otro lado: si es de bucle local (el propio servidor), sin especificar, de enlace local, de multidifusión
+  o reservada, no se manda nada, aunque el nombre del perfil lleve ahí por un DNS que ha cambiado. Si es una IP
+  pública, solo con la huella del certificado en el perfil (como un cortafuegos sin huella, que solo se lee en una IP
+  de la red de dentro): para una IP pública, cualquiera puede tener un certificado de una autoridad de confianza. Las
+  pruebas, con sus servidores de mentira en 127.0.0.1, lo permiten con una función que solo usan ellas (y una prueba
+  comprueba que nada de la aplicación la llama).
+- **Lo guardado no va a otro sitio sin volver a escribirlo.** Al cambiar el servidor o el tipo del perfil, al añadir
+  una huella o al quitarlas todas, el secreto de Proxmox VE o la contraseña de vCenter hay que volver a escribirlos; la
+  clave de API de un cortafuegos, sin escribirla otra vez, se borra (y se avisa: se vuelve a obtener con la huella
+  nueva). Quitar una huella de varias o cambiar el puerto no lo pide.
 
 **Las webs de la red** ([Apps encontradas](../guia/apps-encontradas.md)) se leen con lo mínimo: un GET de «/» a los
 puertos web que el escáner acaba de ver abiertos, y las redirecciones a la misma IP y a uno de esos puertos (3 como

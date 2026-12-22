@@ -94,6 +94,11 @@ y se saca otra con **Obtener la clave de API**.
    certificado que tenga una de ellas. Si se leen con el perfil más cortafuegos que huellas tiene, su ficha lo avisa:
    el que no tenga la suya falla en cada ronda con «no es el de la huella del perfil». Para que cada cortafuegos solo
    acepte su certificado, dale a cada uno su propio perfil.
+
+   **Al añadir una huella, o al quitarlas todas, la clave de API se borra** si no la vuelves a escribir en el mismo
+   **Editar**: la guardada no se manda a otro certificado sin que lo decidas. Al guardar, un aviso lo dice; con la
+   huella nueva ya guardada, se vuelve a sacar con **Obtener la clave de API** (o se pega en **Editar**). Quitar una
+   huella de varias, o cambiar el puerto, la deja como estaba.
 3. **La máquina del cortafuegos**: en su formulario (Administración), **Perfil de acceso** = ese perfil. Se lee en su
    IP principal (la de la gestión a la que llega el servidor) o, si no tiene y el perfil lleva la huella, por su
    nombre.

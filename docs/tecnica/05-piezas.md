@@ -531,16 +531,22 @@ flowchart TB
 - **Los clústeres de Proxmox VE y vCenter**, en la misma ronda y antes que los equipos: los de un perfil de la API de
   su hipervisor (el perfil va en el clúster y dice dónde está la API). Se leen los hosts y las máquinas virtuales (sin
   las plantillas), con su host, sus vCPU, su memoria, sus discos, sus MACs y, si lo da el agente de dentro, sus IPs.
-  Cada host casa con su máquina física (por su IP o su nombre; por su nombre, no con una de otro clúster que también
-  se lee por su API) y cada virtual con su máquina por su ID en la API (guardado de la lectura anterior), su MAC o su
-  nombre, en ese orden; por su MAC, no con una máquina que va con una virtual que otro clúster sigue viendo (salvo
-  que esa esté apagada y esta encendida), para que dos clústeres no se la quiten en cada ronda. Se ponen al día el
-  anfitrión, el clúster, las vCPU, la memoria, el disco y Activa o Apagada, firmados «API» en el historial, y nada más.
-  Las virtuales nuevas van a la cola de descubiertos (no se da de alta ninguna máquina) y las que ya no están salen
-  como aviso (nunca se borran). Cada clúster tiene su plazo: si se acaba leyendo la configuración (o el detalle) de
-  las virtuales, lo leído vale y las que faltan no cambian sus MACs ni su disco. Todo lo de un clúster se guarda o no,
-  en una transacción; `lee_snmp --simular` lo hace en una que se deshace. Cada clúster deja su lectura
-  (`LecturaCluster`) con su error o su aviso de configuración.
+  Cada host casa con su máquina física (por su IP o su nombre; no con una de otro clúster que también se lee por su
+  API y cuya última lectura buena la sigue dando como host: cuando deja de darla, sí) y cada virtual con su máquina
+  por su ID en la API (guardado de la lectura anterior; en vCenter, sin su detalle, por su ID de vCenter), su MAC o
+  su nombre, en ese orden; por su MAC, no con una máquina que va con una virtual que otro clúster sigue viendo (salvo
+  que esa esté apagada y esta encendida), y por su nombre, no con una que ya va con otra virtual, para que dos
+  clústeres no se la quiten en cada ronda y una virtual nueva que se llama como una borrada no se quede con su
+  máquina. Si no se sabe si una virtual es la de su enlace (sin su configuración), esa máquina queda reservada esa
+  vuelta y no cambia. Se ponen al día el anfitrión, el clúster, las vCPU, la memoria, el disco y Activa o Apagada,
+  firmados «API» en el historial, y nada más. Las virtuales nuevas van a la cola de descubiertos (no se da de alta
+  ninguna máquina) y las que ya no están salen como aviso (nunca se borran). Dos clústeres del inventario con el
+  mismo perfil de vCenter que se llaman igual sin mirar mayúsculas no se leen (leerían el mismo). Cada clúster tiene
+  su plazo: si se acaba leyendo la configuración (o el detalle) de las virtuales, lo leído vale y las que faltan no
+  cambian sus MACs ni su disco; la lectura siguiente empieza por las que nunca se han pedido y luego por las que hace
+  más (con N por ronda, todas en ceil(total / N) rondas). Todo lo de un clúster se guarda o no, en una transacción;
+  `lee_snmp --simular` lo hace en una que se deshace. Cada clúster deja su lectura (`LecturaCluster`) con su error o
+  su aviso de configuración, sus hosts y cuándo se pidió el detalle de cada virtual.
 - **El software instalado** que se lee por SNMP se compara con el catálogo de software: lo que casa con uno escrito a
   mano se apunta con él, y lo demás, con el de su nombre y su versión, que se da de alta en el catálogo si no está
   («alta automática»). Lo automático que ahora casa con otro escrito a mano pasa a ese en la misma fila; lo que deja
@@ -556,8 +562,10 @@ flowchart TB
   huella SHA-256, si es autofirmado).
 - A la API de Proxmox VE y a la de vCenter solo se les mandan GET de una lista cerrada de rutas de lectura (y, en
   vCenter, abrir y cerrar su sesión): todo lo que sale pasa por una sola función de cada cliente, que no deja otra
-  cosa, y una prueba lo comprueba. Las respuestas se leen con tope de tamaño y JSON estricto, sin seguir
-  redirecciones, y sus textos se limpian y se cortan antes de guardarlos.
+  cosa, y una prueba lo comprueba. Antes de mandar nada se mira la IP a la que se ha conectado de verdad (no la del
+  propio servidor ni una que no es de un equipo; una pública, solo con la huella del certificado en el perfil). Las
+  respuestas se leen con tope de tamaño y JSON estricto, sin seguir redirecciones, y sus textos se limpian y se
+  cortan antes de guardarlos.
 - Lo recomendable, además, es que el usuario SNMP de cada equipo sea de solo lectura: entonces ni con otro programa se
   podría escribir. El detalle, en [Seguridad](06-seguridad.md#la-red-en-solo-lectura).
 
