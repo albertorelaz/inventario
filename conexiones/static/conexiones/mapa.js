@@ -111,15 +111,17 @@
   // logo o sus iniciales). Los trazos de cada dibujo llegan una vez con los datos (dibujos: los de Tabler, de líneas;
   // los de Simple Icons, de relleno, con el color de su marca para cada tema) y se pintan con Path2D. Un icono que no
   // llega dibujado (el propio de una categoría), con su carácter de Tabler Icons (lo dice su ::before).
-  // La figura va en capas (data.img: hasta CAPAS imágenes, una encima de otra): lo de en medio y cada insignia, cada
-  // una en su imagen, compartida por todos los nodos que la llevan. Así hay una imagen por icono, por sistema y por
-  // fabricante (de cada color y tema), y no una por combinación: con cien fabricantes y diez sistemas, unas decenas.
+  // La figura va en capas (data.img: hasta CAPAS imágenes, una encima de otra): lo de en medio, los aros de sus
+  // insignias (del color del nodo) y lo de dentro de cada insignia, cada cosa en su imagen, compartida por todos los
+  // nodos que la llevan. Así hay una imagen por icono, por sistema y por fabricante (de cada tema; lo que no tiene el
+  // color de su marca, también de cada color), unas pocas de aros por color, y no una por combinación: con cien
+  // fabricantes y diez sistemas, unas decenas.
   // Cada capa se pinta una vez en un canvas, en una dirección corta (blob:, unos 60 caracteres) y no en data: (miles):
   // Cytoscape recorre letra a letra el valor de cada propiedad cada vez que calcula el estilo de un elemento (para su
   // caché), y con la imagen en data: calcular el de un nodo tardaba unas seis veces más (la Content-Security-Policy
   // deja blob: en img-src). Cada capa es AMPLIA veces el nodo, centrada: las insignias montan sobre su borde (se
   // pintan encima de él: background-image-containment over).
-  var AMPLIA = 1.4, LIENZO = 168, CAPAS = 3;
+  var AMPLIA = 1.4, LIENZO = 168, CAPAS = 4;
   var NODO = LIENZO / AMPLIA;               // el nodo, en px del lienzo
   var GRANDE = 0.66, INSIGNIA = 0.23;       // el icono de en medio y el radio de una insignia, en veces el nodo
   var ROTULO = 0.92, PILDORA = 3;           // un rótulo en medio (en veces el nodo) y su píldora (en veces el radio)
@@ -186,25 +188,34 @@
     ctx.restore();
   }
 
-  // una insignia: un círculo del fondo con un aro del color del nodo y, dentro, un dibujo o unas iniciales; un rótulo
-  // (pildora: sí), en una píldora con el borde derecho donde el del círculo
-  function insignia(ctx, x, y, r, color, c, nombre, letras, pildora) {
-    var d = dibujos[nombre], ancho = r * PILDORA, alto = r * 1.6;
+  // una insignia: un círculo del fondo con un aro del color del nodo y, dentro, un dibujo o unas iniciales; un rótulo,
+  // en una píldora con el borde derecho donde el del círculo. Su forma: 'p' (la píldora), 'o' (un círculo) o 'g' (un
+  // círculo gris, el de unas iniciales). Van en dos capas: el aro, del color del nodo, y lo de dentro, del de su marca
+  // (o, sin marca, del nodo) o del de la letra: así lo de dentro de cada logo es uno para todos los tipos de máquina
+  function forma(nombre, pildora) {
+    return pildora && dibujos[nombre] && dibujos[nombre].f ? 'p' : (nombre ? 'o' : 'g');
+  }
+
+  function aro(ctx, x, y, r, color, c, cual) {
+    var ancho = r * PILDORA, alto = r * 1.6;
     ctx.save();
     ctx.beginPath();
-    if (pildora && d && d.f) {
+    if (cual === 'p') {
       ctx.roundRect(x + r - ancho, y - alto / 2, ancho, alto, alto / 2);
     } else {
-      pildora = false;
       ctx.arc(x, y, r, 0, 2 * Math.PI);
     }
-    ctx.fillStyle = nombre ? c.fondo : mezcla(c.suave, c.fondo, c.oscuro ? 0.3 : 0.16);
+    ctx.fillStyle = cual === 'g' ? mezcla(c.suave, c.fondo, c.oscuro ? 0.3 : 0.16) : c.fondo;
     ctx.fill();
     ctx.lineWidth = NODO * 0.034;
     ctx.strokeStyle = color;
     ctx.stroke();
     ctx.restore();
-    if (pildora) {
+  }
+
+  function dentro(ctx, x, y, r, color, c, nombre, letras, cual) {
+    var d = dibujos[nombre], ancho = r * PILDORA;
+    if (cual === 'p') {
       dibuja(ctx, nombre, x + r - ancho / 2, y, ancho - r * 0.8, color, c, true);
     } else if (nombre) {
       dibuja(ctx, nombre, x, y, r * (d && d.r ? 1.36 : 1.42), color, c);
@@ -231,24 +242,34 @@
     return imagenes[clave];
   }
 
-  // las capas de la figura de un nodo (sin figura: su icono), con el color de su tipo: lo de en medio y, encima, la
-  // insignia de la izquierda y la de la derecha, si las lleva
+  // las capas de la figura de un nodo (sin figura: su icono), con el color de su tipo: lo de en medio y, encima, los
+  // aros de sus insignias y lo de dentro de la de la izquierda y de la de la derecha, si las lleva. La clave de cada
+  // una, con el color con el que se pinta (colorDe: el de su marca, si lo tiene), no con el del nodo
   function imagen(datos, color, c) {
     var partes = (datos.figura || (datos.icono || 'ti-point') + '|||').split('|');
     var medio = LIENZO / 2, r = NODO * INSIGNIA, esquina = NODO / 2 - r * 0.45;
-    var capas = [capa('g|' + partes[0], color, c, function (ctx) {
+    var izq = partes[1] ? 'o' : '', der = partes[2] || partes[3] ? forma(partes[2], true) : '';
+    var capas = [capa('g|' + partes[0], colorDe(partes[0], color, c), c, function (ctx) {
       var rotulo = dibujos[partes[0]] && dibujos[partes[0]].f;
       dibuja(ctx, partes[0], medio, medio, NODO * (rotulo ? ROTULO : GRANDE), color, c, true);
     })];
-    if (partes[1]) {
-      capas.push(capa('i|' + partes[1], color, c, function (ctx) {
-        insignia(ctx, medio - esquina, medio - esquina, r, color, c, partes[1], '');
+    if (izq || der) {
+      capas.push(capa('a|' + izq + '|' + der, color, c, function (ctx) {
+        if (izq) { aro(ctx, medio - esquina, medio - esquina, r, color, c, izq); }
+        if (der) { aro(ctx, medio + esquina, medio - esquina, r, color, c, der); }
       }));
     }
-    if (partes[2] || partes[3]) {
-      capas.push(capa('d|' + partes[2] + '|' + partes[3], color, c, function (ctx) {
-        insignia(ctx, medio + esquina, medio - esquina, r, color, c, partes[2], partes[3], true);
+    if (izq) {
+      capas.push(capa('i|' + partes[1], colorDe(partes[1], color, c), c, function (ctx) {
+        dentro(ctx, medio - esquina, medio - esquina, r, color, c, partes[1], '', izq);
       }));
+    }
+    if (der) {
+      // unas iniciales, del color de la letra (el del tema): sin color en su clave
+      capas.push(capa('d|' + partes[2] + '|' + partes[3], partes[2] ? colorDe(partes[2], color, c) : '', c,
+                      function (ctx) {
+                        dentro(ctx, medio + esquina, medio - esquina, r, color, c, partes[2], partes[3], der);
+                      }));
     }
     return capas;
   }

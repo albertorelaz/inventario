@@ -574,13 +574,21 @@ class LoSacado(SimpleTestCase):
         self.assertEqual(descarga.count('descargando = false'), 1)
 
     def test_una_imagen_por_capa(self):
-        """La figura de un nodo va en capas compartidas (lo de en medio, cada insignia), no una imagen por combinación;
-        y las propiedades de la imagen, una por capa (si no, las demás capas irían con las de por defecto)."""
+        """La figura de un nodo va en capas compartidas (lo de en medio, los aros de sus insignias y lo de dentro de
+        cada una), no una imagen por combinación; y las propiedades de la imagen, una por capa (si no, las demás capas
+        irían con las de por defecto). Solo los aros llevan siempre el color del nodo: un logo con el de su marca y
+        unas iniciales son una imagen para todos los tipos de máquina."""
         base = codigo('conexiones/mapa.js')
         js = codigo('conexiones/mapa-buscar.js')
-        self.assertIn("var capas = [capa('g|' + partes[0], color, c, function (ctx) {", base)
-        self.assertIn("capas.push(capa('i|' + partes[1], color, c, function (ctx) {", base)
-        self.assertIn("capas.push(capa('d|' + partes[2] + '|' + partes[3], color, c, function (ctx) {", base)
+        self.assertIn("var capas = [capa('g|' + partes[0], colorDe(partes[0], color, c), c, function (ctx) {", base)
+        self.assertIn("capas.push(capa('a|' + izq + '|' + der, color, c, function (ctx) {", base)
+        self.assertIn("capas.push(capa('i|' + partes[1], colorDe(partes[1], color, c), c, function (ctx) {", base)
+        self.assertIn("capas.push(capa('d|' + partes[2] + '|' + partes[3], "
+                      "partes[2] ? colorDe(partes[2], color, c) : '', c,", base)
+        # el aro (con el color del nodo) solo en aro(); lo de dentro, sin él
+        dentro = base[base.index('function dentro('):base.index('function capa(')]
+        self.assertNotIn('strokeStyle', dentro)
+        self.assertEqual(base.count('ctx.lineWidth = NODO * 0.034;'), 1)
         self.assertIn("'background-image': 'data(img)', 'background-fit': porCapa('none'),", base)
         self.assertIn("'background-image-containment': porCapa('over')", base)
         self.assertEqual(base.count("'background-image': "), 1)
@@ -589,7 +597,7 @@ class LoSacado(SimpleTestCase):
         self.assertIn('tallaFondo(46 * AMPLIA)', base)
         self.assertIn('tallaFondo(54 * AMPLIA)', base)
         capas = int(re.search(r'CAPAS = (\d+);', base).group(1))
-        self.assertEqual(capas, 3)
+        self.assertEqual(capas, 4)
 
     def test_cada_funcion_una_vez(self):
         """Dos funciones con el mismo nombre en un script: la de abajo sustituye a la de arriba en todo él, sin
