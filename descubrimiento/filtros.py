@@ -117,6 +117,14 @@ class WebEncontradaFiltro(FiltroBase):
     def prepara_busqueda(cls, queryset):
         return queryset.annotate(texto_ip=Func(F('puerto__ip__direccion'), function='host', output_field=CharField()))
 
+    def filter_queryset(self, queryset):
+        """Los filtros en su orden, menos el estado, que va el último: así si ya están en el inventario se calcula
+        solo de las filas que dejan los demás (encontradas.con_situacion)."""
+        datos = self.form.cleaned_data
+        for nombre in [*(n for n in datos if n != 'estado'), *(['estado'] if 'estado' in datos else [])]:
+            queryset = self.filters[nombre].filter(queryset, datos[nombre])
+        return queryset
+
     def filtra_estado(self, queryset, nombre, situaciones):
         return encontradas.filtra(queryset, situaciones, encontradas.indice(self.request))
 

@@ -609,8 +609,10 @@ class Rendimiento(ConsultasFijas):
                 web(d.ip_vm, 8000 + i, redirige_a=f'https://srv-web.example.org:{8800 + i}/')
                 Aplicacion.objects.create(nombre=f'App {i}', url=f'http://10.20.0.145:{9100 + i}/')
                 de_la_ip = web(d.ip_vm, 9100 + i)
-                # y en ese puerto, dos leídas por su nombre: una va a la URL de una aplicación, la otra por revisar
-                Aplicacion.objects.create(nombre=f'Sitio {i}', url=f'http://sitio{i}.example.org:{9100 + i}/')
+                # y en ese puerto, dos leídas por su nombre: una va a la URL de una aplicación desplegada en su
+                # máquina, la otra por revisar
+                sitio = Aplicacion.objects.create(nombre=f'Sitio {i}', url=f'http://sitio{i}.example.org:{9100 + i}/')
+                Despliegue.objects.create(aplicacion=sitio, maquina=d.vm)
                 for nombre_ in (f'sitio{i}.example.org', f'otro{i}.example.org'):
                     WebEncontrada.objects.create(puerto=de_la_ip.puerto, host=nombre_, esquema='http', codigo=200,
                                                  url=f'http://{nombre_}:{9100 + i}/')

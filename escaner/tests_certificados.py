@@ -10,6 +10,9 @@ Pruebas de los certificados leídos en los puertos TLS (escaner/certificados.py)
 - con cada nombre del puerto en el saludo TLS (SNI): el de cada nombre se apunta y el mismo, una vez; también con los
   nombres de sus webs encontradas por nombre; los que no valen no se piden; los topes (por puerto, por IP y por pasada);
 - uno mal hecho (que cryptography no sabe leer entero) no para el paso: se apunta sin sus otros nombres;
+- uno con caracteres de control en sus nombres (un NUL en el CN), de un servidor TLS de verdad en 127.0.0.1: se apunta
+  sin ellos y el de otra IP (127.0.0.2), también; y uno que la base no admite se salta, sin parar el paso;
+- los nombres nuevos de un puerto, por turnos (los de lo desplegado en él, primero);
 - sondas.certificado, una vez de verdad, contra un servidor TLS en 127.0.0.1 (y contra uno sin TLS).
 La CA, sus certificados y el autofirmado se generan aquí con cryptography; la sonda va simulada salvo en la última.
 """
@@ -333,6 +336,26 @@ class PorNombre(ConEscaneo):
         self.assertEqual(e.certificados.no_valen, len(hostiles))
         self.assertIn(f'{len(hostiles)} nombres de los certificados no se piden porque no valen', log.output[0])
 
+    def test_los_nombres_nuevos_se_turnan(self):
+        """Con más nombres de los que caben en un puerto: primero los de las aplicaciones desplegadas en él (WIKI y ZZ
+        en el 443, aunque las del 8080 vayan antes por orden), y los demás por turnos: en unas pocas pasadas se piden
+        todos en el 443."""
+        for i in range(10):
+            a = Aplicacion.objects.create(nombre=f'A{i}', url=f'http://a{i}.example.org:8080/')
+            Despliegue.objects.create(aplicacion=a, maquina=self.m1, puerto=8080)
+        for nombre_ in ('WIKI', 'ZZ'):
+            a = Aplicacion.objects.create(nombre=nombre_, url=f'https://{nombre_.lower()}.example.org/')
+            Despliegue.objects.create(aplicacion=a, maquina=self.m1, puerto=443)
+        der, _, _ = self.pki.servidor('web1.example.org')
+        todos = {'web1.example.org', 'wiki.example.org', 'zz.example.org', *(f'a{i}.example.org' for i in range(10))}
+        pedidos = []
+        for _ in range(2):
+            _, llamadas, _ = self.escanea({'10.20.0.11': {443}}, {('10.20.0.11', 443): der})
+            pedidos.append({n for _, _, n in llamadas if n})
+        self.assertTrue({'wiki.example.org', 'zz.example.org'} <= pedidos[0])
+        self.assertEqual(len(pedidos[0]), nombres.POR_PUERTO)
+        self.assertEqual(pedidos[0] | pedidos[1], todos)
+
     def test_los_topes(self):
         muchos = [f'n{i:02d}.example.org' for i in range(15)]
         der, _, _ = self.pki.servidor('web1.example.org', dns=muchos)
@@ -376,7 +399,92 @@ class MalHecho(ConEscaneo):
         self.assertIn(('10.20.0.11', 443, 'web1.example.org'), llamadas)
 
 
+class ConCaracteresDeControl(ConEscaneo):
+    """Un certificado lo escribe cualquiera: uno con un NUL (o con otros caracteres de control) en sus nombres no se
+    puede guardar tal cual, y uno que la base no admite no para el paso de los certificados de las demás IPs."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        Segmento.objects.create(red=red('127.0.0.0/8'), escanear=True)
+        cls.local1 = equipo('local1', '02:00:00:00:01:11', '127.0.0.1/8')
+        cls.local2 = equipo('local2', '02:00:00:00:01:12', '127.0.0.2/8')
+
+    def servidor(self, der, k, ip):
+        """Un servidor TLS de verdad en esa IP (de 127.0.0.0/8) que enseña ese certificado."""
+        from .tests_webs import Servidor
+        with tempfile.TemporaryDirectory() as carpeta:
+            pem, key = Path(carpeta, 'c.pem'), Path(carpeta, 'c.key')
+            pem.write_text(ssl.DER_cert_to_PEM_cert(der))
+            key.write_bytes(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                            serialization.NoEncryption()))
+            contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            contexto.load_cert_chain(pem, key)
+        return Servidor(self, {'/': b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n'}, tls=contexto, ip=ip)
+
+    def escanea_de_verdad(self, servidores):
+        """El escaneo de puertos con la sonda de verdad contra esos servidores ({ip: Servidor}); las webs, sin leer."""
+        salida = []
+        abiertos = {ip: {s.puerto} for ip, s in servidores.items()}
+        with mock.patch.object(sondas, 'abiertos', side_effect=lambda o: {ip: abiertos.get(ip, set()) for ip in o}), \
+                mock.patch.object(sondas, 'nombres_dns', return_value={}), \
+                mock.patch.object(certificados, 'PUERTOS_TLS',
+                                  certificados.PUERTOS_TLS | {s.puerto for s in servidores.values()}), \
+                mock.patch.object(webs, 'lee', return_value=webs.Resultado()):
+            e = EscaneoPuertos(salida=salida.append).ejecuta(Ajustes.actuales())
+        return e, salida
+
+    def test_un_nul_en_el_cn_no_para_el_paso(self):
+        k = clave()
+        malo, _ = firma(nombre('web1\x00.example.org'), k, self.pki.sujeto_ca, self.pki.clave_ca,
+                        dns=('a\x00b.example.org', 'otro\x1b.example.org'))
+        k2 = clave()
+        bueno, _ = firma(nombre('local2.example.org'), k2, self.pki.sujeto_ca, self.pki.clave_ca)
+        servidores = {'127.0.0.1': self.servidor(malo, k, '127.0.0.1'),
+                      '127.0.0.2': self.servidor(bueno, k2, '127.0.0.2')}
+        e, salida = self.escanea_de_verdad(servidores)
+        self.assertNotIn('No se pudieron leer los certificados', ' '.join(salida))
+        self.assertEqual(e.certificados.errores, [])
+        # los dos, el malo sin los caracteres de control (y en su máquina), y el bueno de la otra IP
+        apuntados = {c.nombre_comun: c for c in Certificado.objects.prefetch_related('maquinas')}
+        self.assertEqual(set(apuntados), {'web1.example.org', 'local2.example.org'})
+        self.assertEqual(apuntados['web1.example.org'].otros_nombres, ['ab.example.org', 'otro.example.org'])
+        self.assertEqual([m.nombre for m in apuntados['web1.example.org'].maquinas.all()], ['local1'])
+        self.assertEqual([m.nombre for m in apuntados['local2.example.org'].maquinas.all()], ['local2'])
+        self.assertEqual(apuntados['local2.example.org'].huella, hashlib.sha256(bueno).hexdigest().upper())
+
+    def test_uno_que_la_base_no_admite_se_salta(self):
+        """Si apuntar uno falla en la base (DataError, o cualquier DatabaseError), se cuenta en los errores de su IP y
+        los demás se apuntan: cada uno en lo suyo (un savepoint), sin dejar la conexión a medias."""
+        from django.db import DataError
+        bueno1, _, _ = self.pki.servidor('web1.example.org')
+        bueno2, _, _ = self.pki.servidor('web2.example.org')
+        apunta = certificados.apunta
+
+        def falla_en_web1(datos, *args, **kwargs):
+            apunta(datos, *args, **kwargs)
+            if datos.nombre_comun == 'web1.example.org':
+                raise DataError('PostgreSQL text fields cannot contain NUL (0x00) bytes')
+        with mock.patch.object(certificados, 'apunta', side_effect=falla_en_web1):
+            e, _, salida = self.escanea({'10.20.0.11': {443}, '10.20.0.12': {443}},
+                                        {('10.20.0.11', 443): bueno1, ('10.20.0.12', 443): bueno2})
+        self.assertNotIn('No se pudieron leer los certificados', ' '.join(salida))
+        self.assertEqual(list(Certificado.objects.values_list('nombre_comun', flat=True)), ['web2.example.org'])
+        self.assertIn(('https://10.20.0.11:443', 'PostgreSQL text fields cannot contain NUL (0x00) bytes'),
+                      e.certificados.errores)
+
+
 class Analiza(SimpleTestCase):
+    def test_sin_caracteres_de_control(self):
+        """Los nombres y el emisor, sin caracteres de control ni invisibles (un NUL no se puede guardar) y recortados;
+        uno que se queda en nada no cuenta."""
+        k, kca = clave(), clave()
+        der, _ = firma(nombre('  web1\x00.example.org\r\n'), k, nombre('CA\x07 de\u200b pruebas'), kca,
+                       dns=('a\x00b.example.org', '\x00', 'c\x1b.example.org'))
+        datos = certificados.analiza(der)
+        self.assertEqual((datos.nombre_comun, datos.otros_nombres, datos.emisor),
+                         ('web1.example.org', ['ab.example.org', 'c.example.org'], 'CA de pruebas'))
+
     def test_uno_mal_hecho(self):
         """Lo que cryptography no sabe leer (sus extensiones, o ni cargarlo) no lanza: sin otros nombres, o None."""
         from .tests_nombres import mal_hecho

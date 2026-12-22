@@ -66,15 +66,18 @@
       {% else %}
         <p class="mb-0">Ninguna aplicación del inventario va a esta web.</p>
       {% endif %}
+      {% include 'descubrimiento/inc/sin_desplegar.html' %}
       <div class="text-secondary small mt-2">
         {% if object.host %}
           Leída por su nombre: es una de las webs que puede haber en ese puerto, así que una aplicación va a ella solo
           si su URL de acceso va a ese nombre y a su puerto (un despliegue o el puerto abierto no dicen cuál de ellas
-          es). Si la web manda a otro puerto de su misma máquina, también vale ese.
+          es) y además está desplegada en esta máquina (o el nombre de su URL es el de esta máquina). Si la web manda a
+          otro puerto de su misma máquina, también vale ese.
         {% else %}
           Una aplicación va a ella si tiene un despliegue en la máquina de su IP con su puerto, si el puerto abierto dice
           que es suyo o si su URL de acceso va a su IP (o a un nombre de su máquina) y a su puerto. Si la web manda a
-          otro puerto de su misma máquina, también vale ese.
+          otro puerto de su misma máquina, también vale ese. Si en ese puerto hay webs leídas por su nombre, las
+          aplicaciones de esas no cuentan, salvo las de la que se lee por el nombre al que manda esta.
         {% endif %}
         Se calcula al abrir la página: no se guarda.
       </div>

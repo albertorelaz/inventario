@@ -6,12 +6,15 @@ excluidas del descubrimiento, nunca), y solo los puertos que acaba de ver abiert
 - el puerto de los despliegues de su máquina que responden «Sí»: un Tomcat en el 8080 con TLS también se lee.
 Se lee el certificado sin comprobar su cadena (sondas.certificado), y de él el CN (o el primer nombre DNS de sus
 otros nombres), sus otros nombres (SAN, DNS e IP), el emisor, las fechas (locales), el nº de serie y la huella SHA-256.
-Primero a la IP, sin nombre (el que ve quien pide https://IP, como la fila de la IP de «Apps encontradas»), y después
-con cada nombre que se le conoce a ese puerto (escaner/nombres.py: los de sus webs ya encontradas por nombre, los del
-inventario y los del certificado que acaba de enseñar), en el saludo TLS (SNI): un servidor con varias webs enseña el
-de cada una solo a quien la pide por su nombre, y así cada web de «Apps encontradas» queda enlazada con el suyo. A la
-misma IP siempre (el nombre no se busca en el DNS), con los topes de nombres.py (por puerto, por IP y por pasada). El
-mismo certificado (la misma huella) leído con varios nombres o en varios puertos se apunta una vez.
+Lo ha escrito cualquiera: sus textos se guardan sin caracteres de control ni invisibles (un CN con un NUL no se puede
+guardar) y recortados, y uno que no se entiende o no se puede apuntar se salta (con su error en el resultado), sin parar
+el paso. Primero a la IP, sin nombre (el que ve quien pide https://IP, como la fila de la IP de «Apps encontradas»), y
+después con cada nombre que se le conoce a ese puerto (escaner/nombres.py: los de sus webs ya encontradas por nombre,
+los del inventario y los del certificado que acaba de enseñar; los nuevos, por turnos si no caben todos), en el saludo
+TLS (SNI): un servidor con varias webs enseña el de cada una solo a quien la pide por su nombre, y así cada web de «Apps
+encontradas» queda enlazada con el suyo. A la misma IP siempre (el nombre no se busca en el DNS), con los topes de
+nombres.py (por puerto, por IP y por pasada). El mismo certificado (la misma huella) leído con varios nombres o en
+varios puertos se apunta una vez.
 
 Qué se hace con cada uno:
 - un autofirmado (el emisor es el propio sujeto: switches, iDRAC, impresoras) no se apunta, solo se cuenta;
@@ -29,7 +32,7 @@ falla con uno (al leerlo o al apuntarlo) se apunta en sus errores y se sigue con
 """
 import hashlib
 import logging
-import re
+import unicodedata
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -51,8 +54,6 @@ SERVICIOS_TLS = frozenset({'https', 'https-alt', 'proxmox', 'winrm-https'})
 PUERTOS_TLS = frozenset({443, 4443, 7443, 8006, 8443, 9443, 10443})
 SIMULTANEAS = 20            # lecturas a la vez
 ESPERA = 5                  # segundos por lectura
-# los caracteres de control de un nombre (un NUL no cabe en la base): fuera
-CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 
 
 @dataclass
@@ -109,6 +110,12 @@ def _fecha_local(momento):
         return momento.date()
 
 
+def _texto(valor):
+    """Un texto de un certificado, para guardarlo: sin caracteres de control ni invisibles (los de las categorías C de
+    Unicode: un NUL, los de cambiar el sentido de la escritura, los de anchura cero...) y sin espacios a los lados."""
+    return ''.join(c for c in str(valor) if unicodedata.category(c)[0] != 'C').strip()
+
+
 def analiza(der):
     """Leido de un certificado en DER, o None si no se entiende o no tiene ningún nombre. Nunca lanza: lo ha escrito
     cualquiera, y uno mal hecho no para el paso de los certificados. Si lo que no se entiende son sus extensiones (dos
@@ -134,11 +141,11 @@ def _analiza(der):
             valores = nombre.get_attributes_for_oid(oid)
         except ValueError:
             return ''
-        return CONTROL.sub('', str(valores[0].value)).strip() if valores else ''
+        return _texto(valores[0].value) if valores else ''
 
     try:
         san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-        dns = [d for n in san.get_values_for_type(x509.DNSName) if (d := CONTROL.sub('', n).strip().lower())]
+        dns = [n for n in (_texto(n).lower() for n in san.get_values_for_type(x509.DNSName)) if n]
         ips = [str(i) for i in san.get_values_for_type(x509.IPAddress)]
     except Exception:       # noqa: BLE001 — sin ellos (ExtensionNotFound) o mal hechos: como sin ellos
         dns, ips = [], []
@@ -200,7 +207,7 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
     a_la_ip = [(ip, puerto, o, '') for ip, puerto, o in objetivos]
     with ThreadPoolExecutor(max_workers=min(SIMULTANEAS, len(a_la_ip))) as hilos:
         leidas = list(zip(a_la_ip, hilos.map(una, a_la_ip)))
-    trabajos = que_leer_por_nombre(leidas, resultado)
+    trabajos = que_leer_por_nombre(leidas, resultado, ahora)
     resultado.por_nombre = len(trabajos)
     leidas += nombres.a_la_vez(trabajos, una, SIMULTANEAS, ip_de=lambda t: t[0])
 
@@ -230,7 +237,10 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
             resultado.sin_maquina += 1
             continue
         try:
-            apunta(datos, o.maquina, donde, resultado)
+            # cada uno en lo suyo: uno que la base no admite (o que no se puede guardar) no deja la conexión a medias
+            # ni para los demás
+            with transaction.atomic():
+                apunta(datos, o.maquina, donde, resultado)
         except Exception as e:  # noqa: BLE001  también un error de la base: uno no para los demás
             resultado.errores.append((donde, _mensaje(e)))
     if resultado.no_valen or resultado.sin_probar:
@@ -240,13 +250,16 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
     return resultado
 
 
-def que_leer_por_nombre(leidas, resultado):
+def que_leer_por_nombre(leidas, resultado, ahora):
     """[(ip, puerto, DireccionIP, nombre)] de lo que se lee con nombre (escaner/nombres.py), con lo leído a la IP
     (leidas: [((ip, puerto, DireccionIP, ''), DER o None)]): de cada puerto, los nombres de sus webs ya encontradas por
-    nombre (para que cada una siga enlazada con el suyo), los de su IP en el inventario y los del certificado que acaba
-    de enseñar a la IP. También si no ha enseñado ninguno: hay servidores que sin nombre no saludan. Con los topes de
-    nombres.para (por puerto) y nombres.topes (por IP y por pasada): lo que no cabe se cuenta en el resultado."""
-    from descubrimiento.models import EstadoWeb, WebEncontrada
+    nombre (para que cada una siga enlazada con el suyo) y los nuevos: los de su IP en el inventario y los del
+    certificado que acaba de enseñar a la IP, primero los de las aplicaciones desplegadas en ese puerto y los demás por
+    turnos (se apunta cuándo se pide cada uno: nombres.apunta_probados). También si no ha enseñado ninguno: hay
+    servidores que sin nombre no saludan. Con los topes de nombres.para (por puerto) y nombres.topes (por IP y por
+    pasada): lo que no cabe se cuenta en el resultado."""
+    from descubrimiento.models import EstadoWeb, PasoNombres, WebEncontrada
+    from red.models import Protocolo, PuertoAbierto
     direcciones = {o.pk: o for (_, _, o, _), _ in leidas}
     conocidos = nombres.Conocidos(list(direcciones.values()))
     con_fila, descartadas = defaultdict(list), defaultdict(list)
@@ -255,26 +268,40 @@ def que_leer_por_nombre(leidas, resultado):
         con_fila[(ip_id, puerto)].append(host)
         if estado == EstadoWeb.DESCARTADA:
             descartadas[(ip_id, puerto)].append(host)
-    trabajos = []
+    abiertos = {(ip_id, puerto): pk for pk, ip_id, puerto in PuertoAbierto.objects.filter(
+        ip_id__in=direcciones, protocolo=Protocolo.TCP).values_list('pk', 'ip_id', 'puerto')}
+    probados = nombres.probados_en(abiertos.values(), PasoNombres.CERTIFICADOS)
+    trabajos, candidatos = [], {}
     for (ip, puerto, o, _), der in leidas:
+        abierto = abiertos.get((o.pk, puerto))
         lista = nombres.para(conocidos.de(o), nombres.del_certificado(der) if der else (),
-                             sorted(con_fila.get((o.pk, puerto), ())), conocidos.comodin(o),
-                             descartadas=descartadas.get((o.pk, puerto), ()))
+                             sorted(con_fila.get((o.pk, puerto), ())), descartadas=descartadas.get((o.pk, puerto), ()),
+                             preferidos=conocidos.del_puerto(o, puerto), probados=probados.get(abierto))
         resultado.no_valen += lista.no_valen
         resultado.sin_probar += lista.no_caben
         if lista.ejemplo and len(resultado.ejemplos) < 5:
             resultado.ejemplos.append(lista.ejemplo)
+        if abierto is not None:
+            candidatos[abierto] = lista.candidatos
         trabajos += [(ip, puerto, o, nombre) for nombre in lista.nombres]
     trabajos, no_caben = nombres.topes(trabajos, ip_de=lambda t: t[0],
                                        releer=lambda t: t[3] in con_fila.get((t[2].pk, t[1]), ()))
     resultado.sin_probar += no_caben
+    pedidos = defaultdict(list)
+    for _, puerto, o, nombre in trabajos:
+        if (o.pk, puerto) in abiertos and nombre not in con_fila.get((o.pk, puerto), ()):
+            pedidos[abiertos[(o.pk, puerto)]].append(nombre)
+    nombres.apunta_probados(PasoNombres.CERTIFICADOS, pedidos, candidatos, probados, ahora)
     return trabajos
 
 
 def _mensaje(e):
+    """El texto de un error al apuntar un certificado, para el resultado y el log: limpio y corto (puede llevar algo
+    del certificado)."""
+    from .webs import limpio
     if isinstance(e, ValidationError):
-        return '; '.join(e.messages)
-    return str(e).splitlines()[0] if str(e) else type(e).__name__
+        return limpio('; '.join(e.messages), 300)
+    return limpio(str(e).splitlines()[0] if str(e) else type(e).__name__, 300)
 
 
 def _ya_esta(datos):

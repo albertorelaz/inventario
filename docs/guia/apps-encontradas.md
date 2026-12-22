@@ -48,14 +48,13 @@ Un servidor puede tener varias webs en la misma IP y el mismo puerto: `intranet.
 defecto; cada una de las demás, solo a quien la pide por su nombre. Por eso, además de a la IP, el escáner pide cada
 puerto web con los nombres que conoce de él:
 
-- **Los del inventario**: el nombre DNS de la IP, el de su máquina si es un nombre completo (con algún punto: un nombre
-  como `srv-web` no se pide) y los de la URL de acceso de las aplicaciones desplegadas en esa máquina o que van a uno
-  de esos nombres.
+- **Los del inventario**, solo los que el inventario pone en esa IP: el nombre DNS de la IP, el de su máquina si es un
+  nombre completo (con algún punto: un nombre como `srv-web` no se pide) y los de la URL de acceso de las aplicaciones
+  desplegadas en esa máquina o que van a uno de esos nombres (o a su forma corta: `https://srv41` en la de
+  `srv41.example.org`; no al revés, porque `web` no dice de qué dominio es). A un equipo nunca se le mandan los nombres
+  de otra máquina ni los de una aplicación que no está desplegada en ninguna.
 - **Los de su certificado**: el que enseña ese puerto a quien pide la IP (su nombre y sus otros nombres). Un nombre con
-  comodín (`*.example.org`) no se pide tal cual: vale por los nombres que ya conoce el inventario y que cubre
-  (`wiki.example.org`, si es la URL de una aplicación; no `a.wiki.example.org`), salvo los de otra máquina: a un equipo
-  no se le mandan los nombres de las demás (su nombre DNS, el de la máquina o la URL de una aplicación desplegada en
-  ella).
+  comodín (`*.example.org`) no se pide ni se completa con otros: los que cubre de esa IP ya van en los del inventario.
 - **Los de las webs que ya se han encontrado por su nombre** en ese puerto, para volver a leerlas.
 
 Cómo los pide:
@@ -68,21 +67,26 @@ Cómo los pide:
 - **Solo nombres que valen**: lo que trae un certificado lo ha escrito cualquiera. No se pide lo que no es un nombre
   normal: con caracteres raros o invisibles, espacios, partes vacías, demasiado largo, que parece una IP, `localhost`...
   Los nombres con otras letras (`bücher.example.org`) se piden como lo hace un navegador (`xn--bcher-kva.example.org`).
-- **Pocos**: de cada puerto, las webs ya encontradas por su nombre y, de los nuevos, los del inventario (siempre, 10
-  como mucho) y los del certificado mientras el puerto tenga menos de 10 (las descartadas no cuentan); de un
-  certificado se miran sus 200 primeros nombres. En cada escaneo, 30 lecturas por nombre a una misma IP y 1000 en
-  total (primero las de las webs ya encontradas), y 4 a la vez a una misma IP. Lo que se queda fuera lo cuenta el
-  resultado del escaneo.
+- **Pocos, y por turnos**: de cada puerto, las webs ya encontradas por su nombre y, de los nuevos, 10 como mucho cada
+  vez: primero los de las aplicaciones desplegadas en ese puerto, y después los demás del inventario y los del
+  certificado (estos, mientras el puerto tenga menos de 10; las descartadas no cuentan) por turnos: primero los que no
+  se han pedido nunca y luego los que hace más que no se piden. Así, si no caben todos, en unas pocas lecturas se
+  prueban todos. De un certificado se miran sus 200 primeros nombres. En cada escaneo, 30 lecturas por nombre a una
+  misma IP y 1000 en total (primero las de las webs ya encontradas), y 4 a la vez a una misma IP. Lo que se queda
+  fuera lo cuenta el resultado del escaneo.
 - **Cuándo**: los nombres nuevos se prueban cuando se lee la web de la IP (si responde como web, o si no saluda sin
-  nombre: hay servidores que sin nombre cortan). Una web ya encontrada por su nombre se vuelve a leer como las demás.
+  nombre: hay servidores que sin nombre cortan). Una web ya encontrada por su nombre se vuelve a leer como las demás:
+  a las 20 horas si se leyó bien (también si enseñaba lo mismo que la de la IP), a las 2 si falló.
 
 **Una fila más solo si es otra web**: la leída por un nombre tiene su fila si responde y enseña algo distinto de la de
-la IP en ese mismo puerto (otro título, otro código, otra página, otro servidor, otro certificado...). Si da lo mismo
-que la de la IP, no responde o acaba en otro puerto (de `http://` a `https://`, que ya se lee por su cuenta), no se
-apunta: así un servidor con una sola web no llena la lista con una fila por cada nombre suyo. La fila lleva el nombre
-en su URL y su ficha dice con qué nombre se leyó. Si una que ya tiene su fila deja de enseñar algo suyo (el servidor
-ya no tiene esa web y enseña la de por defecto), se queda lo de antes, con el porqué en el último error, y no cuenta
-como vista: si sigue así, la limpieza la borra (abajo, [Cuándo desaparece](#cuándo-desaparece)).
+la IP en ese mismo puerto (otro título, otro código, otra página, otro servidor, otro certificado...). Se compara con
+la de la IP leída en el mismo escaneo o, si esa no toca (cada una se lee con su tiempo) o ahora no responde, con lo
+último que se leyó bien de ella. Si da lo mismo que la de la IP, no responde o acaba en otro puerto (de `http://` a
+`https://`, que ya se lee por su cuenta), no se apunta: así un servidor con una sola web no llena la lista con una
+fila por cada nombre suyo. La fila lleva el nombre en su URL y su ficha dice con qué nombre se leyó. Si una que ya
+tiene su fila deja de enseñar algo suyo (el servidor ya no tiene esa web y enseña la de por defecto), se queda lo de
+antes, con el porqué en el último error, y no cuenta como vista: si sigue así, la limpieza la borra (abajo, [Cuándo
+desaparece](#cuándo-desaparece)).
 
 **Su certificado**: el escaneo de puertos lee también el certificado de cada nombre (ver [El
 escáner](escaner.md#los-certificados-de-los-puertos-https)) y cada web sale con el suyo. El mismo certificado leído
@@ -144,15 +148,25 @@ la web deja de estar por revisar.
 Lo de arriba es de la web pedida a la IP. Una **leída por su nombre** es una de las varias webs que puede haber en ese
 puerto, y un despliegue o el puerto abierto no dicen cuál de ellas es. Así que está en el inventario solo si la **URL
 de acceso** de una aplicación va a ese nombre y a su puerto (o al de «Redirige a» si manda a su mismo nombre o a su
-máquina), y esa aplicación no es de otra máquina: su nombre puede venir del certificado, que lo ha escrito
-cualquiera, y una copia de una aplicación en otro equipo no es esa aplicación. Vale si la aplicación es de su máquina
-(el nombre de la URL es de ella, o la aplicación está desplegada en ella; entonces el nombre corto vale por el largo)
-o si no es de ninguna máquina del inventario (la de un proxy inverso, por ejemplo) y la URL va a ese mismo nombre.
+máquina) **y** el inventario pone esa aplicación en su máquina: está **desplegada en ella** (en cualquier puerto) o el
+nombre de la URL es uno de los de su máquina (el nombre DNS de una de sus IPs o el de la máquina; en una IP sin
+máquina, su nombre DNS). Entonces el nombre corto vale por el largo. Su nombre puede venir del certificado, que lo ha
+escrito cualquiera, y una copia de una aplicación en otro equipo no es esa aplicación: si la aplicación está
+desplegada en otra máquina, o en ninguna, la web sigue por revisar, y su ficha lo dice («La URL de acceso de «A» va a
+este nombre, pero no está desplegada en «proxy01»…»).
+
+**Detrás de un proxy inverso**: si `a.example.org` es la aplicación A, desplegada en el servidor que hay detrás
+(`srv-web`, puerto 8080), y el proxy (`proxy01`) la sirve en su 443 con ese nombre, el escáner la lee en la IP del
+proxy. Para que esa web cuente como ya en el inventario, añade a la aplicación A también su **despliegue en el proxy**
+(`proxy01`, puerto 443, con la función «Proxy inverso», por ejemplo). El aviso de la ficha lleva a eso.
 
 Y la **pedida a la IP** de un puerto con webs leídas por su nombre no cuenta con las aplicaciones de esas (con la que
 se dio de alta cada una y las que van a ellas por su URL): son otras webs de ese puerto, no la que enseña a la IP. Así,
 dar de alta una leída por su nombre, que crea su despliegue en la máquina y ese puerto, no saca de «Por revisar» la
-web por defecto del servidor.
+web por defecto del servidor. Salvo una: la leída por el nombre al que manda la de la IP (su «Redirige a» o la URL del
+final, a ese nombre y a uno de sus puertos). La web de la IP que solo redirige a `https://wiki.example.org/` lleva a
+esa, así que cuenta con lo suyo: su despliegue, y las aplicaciones de la leída por ese nombre («redirige a su URL de
+acceso»).
 
 ## Cómo se revisa
 

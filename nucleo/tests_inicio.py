@@ -139,6 +139,22 @@ class AppsEncontradas(EnInicio):
         self.assertEqual(linea['url'], url_de(WebEncontrada, 'lista'))
         self.assertEqual(sorted(w.numero for w in self.filas(linea['url'])), [8081, 8082])
 
+    def test_no_lee_las_que_no_pueden_estar_por_revisar(self):
+        """Para contar las por revisar, si ya están en el inventario se calcula solo de las nuevas que han respondido
+        como web: las descartadas y las dadas de alta (aquí, leídas por un nombre, que se calculan en Python) no se
+        leen."""
+        from .pruebas import filas_leidas
+        d = self.d
+        web(d.ip_vm, 8081)                                   # por revisar
+        for i, estado in enumerate((EstadoWeb.DESCARTADA, EstadoWeb.DADA_DE_ALTA)):
+            de_la_ip = web(d.ip_vm, 8090 + i, estado=estado)
+            for n in range(20):
+                WebEncontrada.objects.create(puerto=de_la_ip.puerto, host=f'n{n}.example.org', esquema='http',
+                                             codigo=200, url=f'http://n{n}.example.org:{8090 + i}/', estado=estado)
+        with filas_leidas('descubrimiento_webencontrada') as filas:
+            self.assertEqual(self.lineas()[APPS_ENCONTRADAS]['n'], 1)
+        self.assertLessEqual(filas['descubrimiento_webencontrada'], 1)         # la cuenta
+
 
 class SinSoporte(EnInicio):
     @classmethod

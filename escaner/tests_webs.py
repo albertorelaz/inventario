@@ -93,19 +93,19 @@ def contexto_tls(carpeta):
 
 
 class Servidor:
-    """Un servidor de pruebas en 127.0.0.1, cada conexión en su hilo. responde(petición, servidor) da los bytes de la
-    respuesta o una función que recibe la conexión (para lo que no es una respuesta normal); si es un dict, {ruta:
-    bytes o función(puerto)}. tls: el contexto de servidor (las conexiones van con TLS). antes(conexión): lo que se
-    hace nada más aceptar, antes del saludo TLS (True: ya está, se cierra). Lo que llega y no es HTTP (un saludo TLS
-    en un servidor sin TLS), sin_http(conexión, primeros bytes)."""
+    """Un servidor de pruebas en 127.0.0.1 (o en otra IP de 127.0.0.0/8: ip), cada conexión en su hilo.
+    responde(petición, servidor) da los bytes de la respuesta o una función que recibe la conexión (para lo que no es
+    una respuesta normal); si es un dict, {ruta: bytes o función(puerto)}. tls: el contexto de servidor (las conexiones
+    van con TLS). antes(conexión): lo que se hace nada más aceptar, antes del saludo TLS (True: ya está, se cierra). Lo
+    que llega y no es HTTP (un saludo TLS en un servidor sin TLS), sin_http(conexión, primeros bytes)."""
 
-    def __init__(self, prueba, responde, tls=None, antes=None, sin_http=None):
+    def __init__(self, prueba, responde, tls=None, antes=None, sin_http=None, ip='127.0.0.1'):
         self.responde, self.tls, self.antes, self.sin_http = responde, tls, antes, sin_http
         self.peticiones = []
         self.conexiones = 0
         self.sni = []
         self.basta = threading.Event()
-        self.escucha = socket.create_server(('127.0.0.1', 0))
+        self.escucha = socket.create_server((ip, 0))
         self.puerto = self.escucha.getsockname()[1]
         if tls is not None:
             tls.sni_callback = lambda s, nombre_, c: self.sni.append(nombre_)

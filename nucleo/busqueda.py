@@ -7,7 +7,7 @@ nombre)... De más, por parecido en los nombres de máquina ("pc042" encuentra O
 lopez" encuentra a «Ana García López»), la red que contiene una IP y las IPs que respondieron con una MAC. Si la
 búsqueda es una IP registrada, va directa a su ficha. Cada grupo solo sale a quien puede ver su tabla y es una sola
 consulta (las LIMITE primeras filas y una más), crezca lo que crezca la tabla; el de las apps encontradas, también unas
-pocas para saber si ya están en el inventario (como su lista), siempre las mismas.
+pocas para saber si las que salen ya están en el inventario (como su lista), siempre las mismas y solo si sale alguna.
 """
 import ipaddress
 import re
@@ -58,7 +58,7 @@ def buscar(request):
     from aplicaciones.models import Aplicacion, Software
     from certificados.models import Certificado
     from conexiones.models import MacVista, PuertoRed
-    from descubrimiento.encontradas import con_situacion, insignia
+    from descubrimiento.encontradas import insignia, pon_situacion
     from descubrimiento.models import EquipoDescubierto, WebEncontrada
     from licencias.models import Licencia
     from maquinas.models import MAC, Acceso, CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo, SistemaOperativo
@@ -76,10 +76,12 @@ def buscar(request):
     def puede(modelo):
         return usuario.has_perm(permiso(modelo, 'view'))
 
-    def grupo(modelo, consulta, detalle=lambda o: '', titulo=None, estado=None):
+    def grupo(modelo, consulta, detalle=lambda o: '', titulo=None, estado=None, prepara=None):
         objetos = list(consulta[:LIMITE + 1])
         if not objetos:
             return
+        if prepara is not None:
+            prepara(objetos[:LIMITE])
         estado = estado or (lambda o: badge_estado(o) if hasattr(o, 'get_estado_display') else '')
         grupos.append({
             'titulo': titulo or capfirst(modelo._meta.verbose_name_plural),
@@ -90,15 +92,17 @@ def buscar(request):
             'url_lista': url_de(modelo, 'lista'),
         })
 
-    def anade(modelo, detalle=lambda o: '', relacionados=None, consulta=None, ademas=None, titulo=None, estado=None):
+    def anade(modelo, detalle=lambda o: '', relacionados=None, consulta=None, ademas=None, titulo=None, estado=None,
+              prepara=None):
         """El grupo de una tabla: lo que encuentra su lista (busca), con lo que pinta cada fila leído en la misma
         consulta (`relacionados`; por defecto, los RELACIONADOS de la tabla) y, de más, lo de `ademas`. `estado`: lo
-        que pinta el estado de cada fila (por defecto, el de su campo estado)."""
+        que pinta el estado de cada fila (por defecto, el de su campo estado); `prepara`: lo que hay que calcular antes
+        de pintarlas, con las filas que salen."""
         if not puede(modelo):
             return
         if consulta is None:
             consulta = modelo.objects.select_related(*(modelo.RELACIONADOS if relacionados is None else relacionados))
-        grupo(modelo, busca(modelo, q, consulta, ademas), detalle, titulo, estado)
+        grupo(modelo, busca(modelo, q, consulta, ademas), detalle, titulo, estado, prepara)
 
     def juntos(*textos):
         return ' · '.join(str(x) for x in textos if x)
@@ -152,14 +156,14 @@ def buscar(request):
                                                   o.modelo_detectado), ('ip',))
         # apps encontradas: lo de su lista (el título, la URL y adónde redirige, el nombre con el que se ha leído, el
         # servidor, su IP por el principio, el nombre DNS de la IP y el nombre de la máquina), cada una con su
-        # situación, como en la lista (por revisar, ya en el inventario...: con_situacion, con unas pocas consultas
-        # más, siempre las mismas). Lo leído de la red va como texto (la plantilla lo escapa); de detalle, la URL si
-        # el título va delante, adónde redirige, la máquina y el servidor
-        if puede(WebEncontrada):
-            anade(WebEncontrada,
-                  lambda o: juntos(o.url if o.titulo else '', f'redirige a {o.redirige_a}' if o.redirige_a else '',
-                                   o.maquina, o.servidor),
-                  consulta=con_situacion(WebEncontrada.objects.select_related('puerto__ip__maquina')), estado=insignia)
+        # situación, como en la lista (por revisar, ya en el inventario...: pon_situacion, solo de las que salen, con
+        # unas pocas consultas más, siempre las mismas). Lo leído de la red va como texto (la plantilla lo escapa); de
+        # detalle, la URL si el título va delante, adónde redirige, la máquina y el servidor
+        anade(WebEncontrada,
+              lambda o: juntos(o.url if o.titulo else '', f'redirige a {o.redirige_a}' if o.redirige_a else '',
+                               o.maquina, o.servidor),
+              consulta=WebEncontrada.objects.select_related('puerto__ip__maquina'), estado=insignia,
+              prepara=pon_situacion)
 
         # licencias y certificados (también por sus otros nombres, su nº de serie o su huella)
         anade(Licencia, lambda o: juntos(o.fabricante, o.contrato, o.falta()), ('fabricante',))

@@ -652,7 +652,7 @@ class Esquema(models.TextChoices):
 
 # cuándo se vio y se leyó por última vez cambian en cada pasada, y el error de la última lectura va y viene (un equipo
 # apagado un rato): no cuentan como cambio en el historial
-@seguir('ultima_vez', 'leida', 'error')
+@seguir('ultima_vez', 'leida', 'error', 'huella')
 class WebEncontrada(Base):
     """
     Una web (una página HTTP o HTTPS) que el escáner ha encontrado en un puerto abierto de la red: la cola de «Apps
@@ -685,6 +685,9 @@ class WebEncontrada(Base):
     certificado = models.ForeignKey('certificados.Certificado', models.SET_NULL, null=True, blank=True,
                                     related_name='webs_encontradas', verbose_name='certificado',
                                     help_text='El que enseña su HTTPS, si está en Certificados.')
+    # la huella SHA-256 de ese certificado, esté o no en Certificados (un autofirmado no se apunta): para comparar con
+    # ella lo que enseña la misma web leída por un nombre (escaner/webs.py: sin_nada_propio), también en otra pasada
+    huella = models.CharField('huella SHA-256 de su certificado', max_length=64, blank=True)
     error = models.CharField('último error', max_length=200, blank=True,
                              help_text='Si la última lectura falló (lo demás es de la última que salió bien).')
     primera_vez = models.DateTimeField('primera vez vista', default=timezone.now)
@@ -707,8 +710,9 @@ class WebEncontrada(Base):
     RELACIONADOS = ('puerto__ip__maquina', 'certificado', 'aplicacion', 'despliegue__aplicacion',
                     'despliegue__maquina', 'revisada_por')
     RELACIONADO_COMO = {'aplicacion': 'dadas de alta como ella'}
-    # el estado sale arriba, con la situación (encontradas.Situacion: por revisar, ya en el inventario...)
-    NO_FICHA = ('estado',)
+    # el estado sale arriba, con la situación (encontradas.Situacion: por revisar, ya en el inventario...); la huella,
+    # con su certificado
+    NO_FICHA = ('estado', 'huella')
     NO_SE_IMPORTA = True            # la llena el escáner: solo se exporta
     # al exportar (la importación no las lee): lo que ha leído el escáner y la revisión; el estado, con la situación
     SOLO_EXPORTACION = [
@@ -813,6 +817,33 @@ class WebEncontrada(Base):
 
     def html_revisada_por(self):
         return self.revisada_por_texto()
+
+
+class PasoNombres(models.TextChoices):
+    WEBS = 'webs', 'Webs'
+    CERTIFICADOS = 'certificados', 'Certificados'
+
+
+class NombresProbados(models.Model):
+    """
+    Cuándo se ha pedido por última vez cada nombre nuevo de un puerto (uno que aún no tiene su fila en «Apps
+    encontradas»), en las webs o en los certificados: los nombres de un puerto se turnan, primero los que hace más que
+    no se piden, para que todos se prueben aunque sean más de los que caben en cada lectura (escaner/nombres.py). Lo
+    escribe el escáner, una fila por puerto y paso; los nombres que dejan de ser de ese puerto se olvidan. No se enseña
+    ni se sigue en el historial, y se borra con su puerto.
+    """
+    puerto = models.ForeignKey('red.PuertoAbierto', models.CASCADE, related_name='+', verbose_name='puerto')
+    paso = models.CharField('paso', max_length=12, choices=PasoNombres.choices)
+    probados = models.JSONField('probados', default=dict, blank=True,
+                                help_text='Cada nombre y cuándo se pidió (milisegundos desde 1970, en UTC).')
+
+    class Meta:
+        verbose_name = 'nombres probados'
+        verbose_name_plural = 'nombres probados'
+        constraints = [models.UniqueConstraint(fields=['puerto', 'paso'], name='nombresprobados_puerto_paso_unico')]
+
+    def __str__(self):
+        return f'{self.puerto_id} ({self.paso})'
 
 
 def _texto_de_la_red(texto):

@@ -8,34 +8,39 @@ saludo TLS y en Host.
 
 De dónde salen los nombres de un puerto de una IP (Conocidos y para):
 - los que ya tienen su fila en ese puerto (las webs que ya se han encontrado por su nombre), los primeros;
-- del inventario: el nombre DNS de la IP, el de su máquina si es un nombre DNS (con algún punto: «srv-web» o
-  «OFICINAPC042» son nombres del inventario, no del DNS), y el de las URLs de acceso de las aplicaciones desplegadas
-  en esa máquina o que van a uno de esos dos nombres (con un nombre corto por el largo, como «Ya en el inventario»);
+- del inventario, solo los que el inventario pone en esa IP o en su máquina: el nombre DNS de la IP, el de su máquina
+  si es un nombre DNS (con algún punto: «srv-web» o «OFICINAPC042» son nombres del inventario, no del DNS), los de las
+  URLs de acceso de las aplicaciones desplegadas en esa máquina y los de las URLs que van a uno de esos dos nombres (el
+  mismo o su forma corta: «srv-web» por «srv-web.example.org»; no al revés, que «web» no dice de qué dominio es). A un
+  equipo no se le mandan los nombres de las demás máquinas ni los de las aplicaciones que no son suyas;
 - del certificado que enseña ese mismo puerto a quien lo pide a la IP: su CN y sus otros nombres (SAN) DNS, solo los
   completos (con algún punto: «localhost», «router»... son los de serie de los equipos), y POR_CERTIFICADO como mucho
-  (los demás no se miran). Un comodín («*.example.org») no se pide nunca: vale por los nombres que ya se conocen y que
-  cubre por una sola parte, como en los navegadores: los de arriba y los de las URLs de las aplicaciones del
-  inventario que no son de otra máquina (Conocidos.comodin: los de ninguna, para ver las webs de un proxy inverso, y
-  los de la suya; un nombre es de las máquinas que lo tienen y de las que tienen desplegada su aplicación). A un equipo
-  no se le mandan los nombres de las demás máquinas del inventario.
+  (los demás no se miran). Un comodín («*.example.org») no se pide nunca ni se completa con otros nombres: los que
+  cubre de esa IP son los del inventario, que ya se piden.
 Cada nombre se comprueba (valido) antes de usarlo, porque el del certificado lo ha escrito cualquiera: en ASCII (el de
 otras letras, como lo pide un navegador: «xn--...»; un certificado solo puede traerlo así), solo letras, cifras y «-»,
 en partes de 63 como mucho y 253 en total, en minúsculas, sin el punto del final y sin repetir. Nada que parezca una IP
 (a la IP ya se pide), ni «localhost», ni caracteres de control, invisibles o espacios.
 
-Los topes: de los nombres nuevos de un puerto, POR_PUERTO como mucho. Los del inventario caben siempre (hasta
-POR_PUERTO), aunque el puerto ya tenga muchas filas: así se prueba el que se apunta en el inventario. Los del
-certificado, solo en lo que dejan libre las filas que ya tiene el puerto (las descartadas no cuentan: descartarlas libra
-su sitio) y los del inventario. Los que ya tienen su fila se releen siempre. En cada pasada (topes), POR_IP_EN_RONDA
-lecturas por nombre a una misma IP, primero las de los que ya tienen su fila, y POR_RONDA en total; a una misma IP,
-POR_IP a la vez. Lo que no vale o no cabe se cuenta.
+Los topes: de los nombres nuevos de un puerto (los que no tienen su fila), POR_PUERTO en cada lectura. Primero los de
+las aplicaciones desplegadas en ese puerto (Conocidos.del_puerto) y después, por turnos, los demás: primero los que no
+se han pedido nunca y luego los que hace más que no se piden (cuándo se pidió cada uno en cada puerto, en
+descubrimiento.NombresProbados: probados_en y apunta_probados). Así se prueban todos, aunque sean más que POR_PUERTO, en
+unas pocas lecturas (con N nombres, en las N / POR_PUERTO primeras, más o menos). Los del certificado, solo en lo que
+dejan libre las filas que ya tiene el puerto (las descartadas no cuentan: descartarlas libra su sitio). Los que ya
+tienen su fila se releen siempre. En cada pasada (topes), POR_IP_EN_RONDA lecturas por nombre a una misma IP, primero
+las de los que ya tienen su fila, y POR_RONDA en total; a una misma IP, POR_IP a la vez. Lo que no vale o no cabe se
+cuenta.
 """
+import logging
 import re
 import threading
 import unicodedata
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+log = logging.getLogger(__name__)
 
 POR_PUERTO = 10         # nombres nuevos por puerto, como mucho (los que ya tienen su fila se releen siempre)
 POR_CERTIFICADO = 200   # nombres de un certificado que se miran, como mucho: los demás se cuentan, sin mirarlos
@@ -109,12 +114,6 @@ def comodin(texto):
     return valido(texto[2:], de_certificado=True)
 
 
-def cubre(base, nombre):
-    """¿Lo cubre el comodín de esa base? «*.example.org» cubre «intranet.example.org», no «example.org» ni
-    «a.intranet.example.org» (como Certificado.cubre)."""
-    return nombre.partition('.')[2] == base
-
-
 def del_certificado(der):
     """Los nombres DNS de un certificado (en DER), tal cual (sin comprobar): sus CN y sus otros nombres (SAN) DNS. []
     si no se entiende. Nunca lanza: el certificado lo ha escrito cualquiera, y uno mal hecho (dos veces la misma
@@ -141,64 +140,49 @@ def del_certificado(der):
 
 # ------------------------------------------------------------------------------------------------- del inventario
 class Conocidos:
-    """Los nombres que el inventario conoce de las IPs de una pasada (de) y los de las URLs de acceso de las
-    aplicaciones (urls, todas; comodin, las que puede completar un comodín del certificado de una IP). Todo de una vez:
-    cuatro consultas como mucho, con cualquier número de IPs y de aplicaciones."""
+    """Los nombres que el inventario pone en las IPs de una pasada (de) y en cada uno de sus puertos (del_puerto): los
+    de las URLs de acceso de las aplicaciones (urls, todas) que van a ellas. Todo de una vez: dos consultas como mucho,
+    con cualquier número de IPs y de aplicaciones."""
 
     def __init__(self, direcciones):
         """direcciones: las DireccionIP de la pasada, con su máquina."""
         from aplicaciones.models import Aplicacion, Despliegue
-        from descubrimiento.encontradas import NombresDeUrls, de_la_url, sitios_de
+        from descubrimiento.encontradas import de_la_url
         hosts = {}              # aplicación -> el nombre de su URL de acceso (no una IP: esa ya se pide)
         for pk, url in Aplicacion.objects.exclude(url='').values_list('pk', 'url'):
             host = valido(de_la_url(url)[0])
             if host:
                 hosts[pk] = host
         self.urls = frozenset(hosts.values())
-        self._urls = NombresDeUrls(list(self.urls))
         maquinas = {o.maquina_id for o in direcciones if o.maquina_id}
         self._desplegadas = defaultdict(set)        # máquina -> los nombres de las aplicaciones desplegadas en ella
-        # de quién es cada nombre (como en «Ya en el inventario»): de las máquinas que lo tienen (o de la IP sin
-        # máquina que lo tiene) y de aquellas en las que está desplegada su aplicación
-        de_quien = defaultdict(set)
-        if hosts:
-            for maquina, aplicacion in (Despliegue.objects.filter(aplicacion_id__in=list(hosts), maquina__isnull=False)
-                                        .values_list('maquina_id', 'aplicacion_id')):
-                de_quien[hosts[aplicacion]].add(('maquina', maquina))
-                if maquina in maquinas:
+        self._en_el_puerto = defaultdict(set)       # (máquina, puerto) -> los de las desplegadas en ese puerto
+        if hosts and maquinas:
+            for maquina, puerto, aplicacion in (Despliegue.objects.filter(maquina_id__in=maquinas)
+                                                .values_list('maquina_id', 'puerto', 'aplicacion_id')):
+                if aplicacion in hosts:
                     self._desplegadas[maquina].add(hosts[aplicacion])
-            for h, sitios in sitios_de(self.urls).items():
-                de_quien[h] |= sitios
-        self._libres = frozenset(h for h in self.urls if not de_quien.get(h))         # los de ninguna
-        self._de_sitio = defaultdict(set)           # ('maquina', id) o ('ip', id) -> sus nombres
-        for h, de in de_quien.items():
-            for sitio in de:
-                self._de_sitio[sitio].add(h)
+                    if puerto:
+                        self._en_el_puerto[(maquina, puerto)].add(hosts[aplicacion])
 
     def de(self, ip):
         """Los nombres del inventario de una DireccionIP, en orden: su nombre DNS, el de su máquina (si es un nombre
-        DNS) y los de las URLs de las aplicaciones de su máquina o de esos nombres."""
+        DNS) y, por orden, los de las URLs de las aplicaciones desplegadas en su máquina y los de las que van a uno de
+        esos dos nombres (el mismo o su forma corta)."""
         maquina = ip.maquina if ip.maquina_id else None
-        propios = [ip.nombre_dns, maquina.nombre if maquina is not None else '']
-        salida = [valido(ip.nombre_dns)]
-        completo = valido(propios[1])
-        if '.' in completo:
-            salida.append(completo)
+        propios = [valido(ip.nombre_dns), valido(maquina.nombre) if maquina is not None else '']
+        salida = [propios[0]] + ([propios[1]] if '.' in propios[1] else [])
         de_urls = set(self._desplegadas.get(ip.maquina_id, ()))
         for nombre in propios:
-            if nombre:
-                de_urls |= self._urls.de(nombre)
+            corto = nombre.split('.', 1)[0]
+            de_urls |= {nombre, corto} & self.urls
         salida += sorted(de_urls)
         return list(dict.fromkeys(n for n in salida if n))
 
-    def comodin(self, ip):
-        """Los nombres de las URLs de las aplicaciones que puede completar un comodín del certificado de una IP
-        (DireccionIP): los que no son de ninguna máquina del inventario (ni es el suyo ni está desplegada en ella: los
-        de un proxy inverso) y los de la suya (o de esa IP). Nunca los de otra máquina: no se le mandan."""
-        suyos = self._de_sitio.get(('ip', ip.pk), set())
-        if ip.maquina_id is not None:
-            suyos = suyos | self._de_sitio.get(('maquina', ip.maquina_id), set())
-        return self._libres | suyos
+    def del_puerto(self, ip, puerto):
+        """Los nombres de las URLs de las aplicaciones desplegadas en ese puerto de la máquina de una DireccionIP (los
+        primeros que se piden en él), por orden."""
+        return sorted(self._en_el_puerto.get((ip.maquina_id, puerto), ())) if ip.maquina_id else []
 
 
 # --------------------------------------------------------------------------------------------- los de un puerto
@@ -206,48 +190,93 @@ class Conocidos:
 class Nombres:
     """Los nombres con los que se pide un puerto (para) y lo que se ha quedado fuera: no_valen (los del certificado que
     no son un nombre que se pueda pedir; ejemplo, el primero, limpio) y no_caben (más de POR_PUERTO, y los del
-    certificado de más de POR_CERTIFICADO)."""
+    certificado de más de POR_CERTIFICADO). candidatos: todos los nombres nuevos (sin fila) que podían pedirse, los que
+    entran y los que no (para apunta_probados)."""
     nombres: list
     no_valen: int = 0
     no_caben: int = 0
     ejemplo: str = ''
+    candidatos: list = field(default_factory=list)
 
 
-def para(inventario=(), certificado=(), ya=(), urls=(), tope=POR_PUERTO, descartadas=()):
+def para(inventario=(), certificado=(), ya=(), tope=POR_PUERTO, descartadas=(), preferidos=(), probados=None):
     """
-    Los nombres de un puerto (Nombres), sin repetir y en este orden: los que ya tienen su fila en él (ya: todos), los
-    nuevos de su IP en el inventario (inventario: Conocidos.de) y los nuevos de su certificado (certificado: los de
-    del_certificado, tal cual; POR_CERTIFICADO como mucho). Los del inventario, hasta `tope`; los del certificado, en lo
-    que dejen libre de `tope` las filas que ya tiene (sin las descartadas: descartadas, sus nombres) y los del
-    inventario. Un comodín del certificado vale por los nombres conocidos que cubre: los de su IP y los de las URLs de
-    las aplicaciones que no son de otra máquina (urls: Conocidos.comodin).
+    Los nombres de un puerto (Nombres), sin repetir y en este orden: los que ya tienen su fila en él (ya: todos) y, de
+    los nuevos, `tope` como mucho: primero los de las aplicaciones desplegadas en ese puerto (preferidos: de los del
+    inventario, Conocidos.del_puerto) y después, por turnos, los demás de su IP en el inventario (inventario:
+    Conocidos.de) y los de su certificado (certificado: los de del_certificado, tal cual; POR_CERTIFICADO como mucho):
+    los que no se han pedido nunca y luego los que hace más que no se piden (probados: {nombre: cuándo se pidió}); a la
+    par, los del inventario antes. Los del certificado, solo en lo que dejen libre de `tope` las filas que ya tiene (sin
+    las descartadas: descartadas, sus nombres). Un comodín del certificado no añade nada: los nombres que cubre de esa
+    IP son los del inventario.
     """
     from .webs import limpio
+    probados = probados or {}
     salida = Nombres(nombres=list(dict.fromkeys(n for n in map(valido, ya) if n)))
     certificado = list(certificado)
     sin_mirar = max(0, len(certificado) - POR_CERTIFICADO)
-    exactos, bases = [], set()
+    exactos = []
     for texto in certificado[:POR_CERTIFICADO]:
         nombre = valido(texto, de_certificado=True)
-        base = '' if nombre else comodin(texto)
         if nombre:
             exactos.append(nombre)
-        elif base:
-            bases.add(base)
-        else:
+        elif not comodin(texto):
             salida.no_valen += 1
             salida.ejemplo = salida.ejemplo or limpio(repr(texto), 80)
-    # lo que cubre cada comodín (cubre): una pasada por los conocidos, con cualquier número de comodines
-    cubiertos = sorted({n for n in {*inventario, *urls} if n.partition('.')[2] in bases}) if bases else []
     del_inventario = [n for n in dict.fromkeys(inventario) if n not in salida.nombres]
-    del_certificado_ = [n for n in dict.fromkeys([*exactos, *cubiertos])
-                        if n not in salida.nombres and n not in del_inventario]
+    del_certificado_ = [n for n in dict.fromkeys(exactos) if n not in salida.nombres and n not in del_inventario]
     cuentan = len(set(salida.nombres) - {valido(n) for n in descartadas})
-    entran = del_inventario[:tope]
-    cabe = max(0, tope - cuentan - len(entran))
-    salida.nombres += entran + del_certificado_[:cabe]
-    salida.no_caben = (len(del_inventario) - len(entran)) + max(0, len(del_certificado_) - cabe) + sin_mirar
+    elegidos = [n for n in dict.fromkeys(preferidos) if n in del_inventario][:tope]
+    # los demás, por turnos: los que no se han pedido nunca (-1) y los que hace más; a la par, en su orden
+    turno = sorted([*((n, 0) for n in del_inventario), *((n, 1) for n in del_certificado_)],
+                   key=lambda par: (probados.get(par[0], -1), par[1]))
+    for nombre, del_cert in turno:
+        if len(elegidos) >= tope:
+            break
+        # los del certificado, en lo que dejan libre las filas que ya tiene el puerto
+        if nombre not in elegidos and not (del_cert and len(elegidos) + cuentan >= tope):
+            elegidos.append(nombre)
+    salida.nombres += elegidos
+    salida.candidatos = del_inventario + del_certificado_
+    salida.no_caben = len(salida.candidatos) - len(elegidos) + sin_mirar
     return salida
+
+
+def probados_en(puertos, paso):
+    """{id del PuertoAbierto: {nombre: cuándo se pidió (en milisegundos)}}: los nombres nuevos que ya se han pedido en
+    esos puertos (ids) en ese paso ('webs' o 'certificados'). Una consulta."""
+    from descubrimiento.models import NombresProbados
+    if not puertos:
+        return {}
+    return {pk: dict(p) for pk, p in NombresProbados.objects.filter(puerto_id__in=list(puertos), paso=paso)
+            .values_list('puerto_id', 'probados')}
+
+
+def apunta_probados(paso, pedidos, candidatos, antes, ahora):
+    """Apunta que los nombres nuevos de cada puerto que se piden en esta pasada (pedidos: {id del PuertoAbierto:
+    [nombres]}) se han pedido ahora, con los de antes (antes: probados_en) que siguen siendo nombres del puerto
+    (candidatos: {id: Nombres.candidatos}); los que ya no lo son, se olvidan. Una consulta, solo si algo cambia. Si no
+    se puede (la base no deja), lo dice en el log y sigue: lo peor es que los nombres se turnan peor."""
+    from django.db import DatabaseError, transaction
+
+    from descubrimiento.models import NombresProbados
+    momento = int(ahora.timestamp() * 1000)
+    filas = []
+    for pk, lista in candidatos.items():
+        anteriores = antes.get(pk, {})
+        ahora_ = {n: anteriores[n] for n in lista if n in anteriores}
+        ahora_.update({n: momento for n in pedidos.get(pk, ())})
+        if ahora_ != anteriores:
+            filas.append(NombresProbados(puerto_id=pk, paso=paso, probados=ahora_))
+    if not filas:
+        return
+    try:
+        with transaction.atomic():
+            NombresProbados.objects.bulk_create(filas, update_conflicts=True, unique_fields=['puerto', 'paso'],
+                                                update_fields=['probados'])
+    except DatabaseError as e:
+        log.warning('%s: no se ha podido apuntar cuándo se ha pedido cada nombre (%s)', paso.capitalize(),
+                    str(e).splitlines()[0] if str(e) else type(e).__name__)
 
 
 def que_topes():

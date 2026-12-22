@@ -386,15 +386,18 @@ class BusquedasRaras(ConDatos):
 
     def test_una_busqueda_muy_larga_no_pasa_de_unas_palabras(self):
         """Cientos de palabras (o la misma repetida) no son cientos de condiciones: de lo escrito cuenta su principio y,
-        de sus palabras, MAX_PALABRAS sin repetir. Las mismas consultas y, como mucho, el SQL de unas pocas palabras."""
+        de sus palabras, MAX_PALABRAS sin repetir. Las mismas consultas que la búsqueda corta que encuentra lo mismo
+        (las apps encontradas que salen piden unas pocas más) y, como mucho, el SQL de unas pocas palabras."""
         def consultas(q):
             with CaptureQueriesContext(connection) as capturadas:
                 self.busca(q)
             return len(capturadas), sum(len(c['sql']) for c in capturadas)
 
-        n_corta, sql_corta = consultas(' '.join(f'qzlarga{i}' for i in range(MAX_PALABRAS)))
-        for q in (' '.join(f'qzlarga{i}' for i in range(600)), ' '.join(['qz'] * 1000)):
+        for q, corta in ((' '.join(f'qzlarga{i}' for i in range(600)),
+                          ' '.join(f'qzlarga{i}' for i in range(MAX_PALABRAS))),
+                         (' '.join(['qz'] * 1000), ' '.join(['qz'] * MAX_PALABRAS))):
             with self.subTest(q=q[:20]):
+                n_corta, sql_corta = consultas(corta)
                 n, sql = consultas(q)
                 self.assertEqual(n, n_corta)
                 self.assertLessEqual(sql, sql_corta * 1.2)
@@ -491,6 +494,31 @@ class AppsEncontradas(ConDatos):
                 fila = filas[web.get_absolute_url()]
                 self.assertEqual((fila['texto'], fila['detalle']), (texto, detalle))
                 self.assertEqual(fila['estado'], f'<span class="badge bg-{color}-lt">{situacion}</span>')
+
+
+    def test_la_situacion_solo_de_las_que_salen(self):
+        """Si ya están en el inventario se calcula solo de las que salen: una búsqueda que no encuentra ninguna no lee
+        ninguna, por muchas que haya leídas por un nombre (que se calculan en Python), y una que encuentra una lee esa
+        (y las leídas por un nombre de su puerto, que pueden ser de otra aplicación)."""
+        from nucleo.pruebas import filas_leidas
+        Despliegue.objects.create(aplicacion=self.aplicacion, maquina=self.maquina, puerto=8443)
+        abierto = PuertoAbierto.objects.create(ip=self.ip, puerto=8090)
+        de_la_ip = WebEncontrada.objects.create(puerto=abierto, esquema='http', codigo=200,
+                                                url='http://10.77.3.5:8090/', titulo='Qzpuerta')
+        for i in range(30):
+            WebEncontrada.objects.create(puerto=abierto, host=f'qznombre{i}.example.org', esquema='http', codigo=200,
+                                         url=f'http://qznombre{i}.example.org:8090/', titulo=f'Qznombre {i}')
+        with filas_leidas('descubrimiento_webencontrada') as filas:
+            self.assertNotIn('Apps encontradas', [g['titulo'] for g in self.busca('qzninguna').context['grupos']])
+        self.assertEqual(filas['descubrimiento_webencontrada'], 0)
+        with filas_leidas('descubrimiento_webencontrada') as filas:
+            fila = self.filas('qzportal')[self.web.get_absolute_url()]
+        self.assertIn('Ya en el inventario', fila['estado'])
+        self.assertEqual(filas['descubrimiento_webencontrada'], 1)
+        with filas_leidas('descubrimiento_webencontrada') as filas:
+            fila = self.filas('qzpuerta')[de_la_ip.get_absolute_url()]
+        self.assertIn('Por revisar', fila['estado'])
+        self.assertEqual(filas['descubrimiento_webencontrada'], 1 + 30)
 
 
 class ConsultasDelBuscadorCompleto(ConsultasFijas):
