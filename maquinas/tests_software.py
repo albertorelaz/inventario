@@ -97,7 +97,7 @@ class ElFormulario(Cambios):
         self.assertLessEqual({java, ssl, self.d.tomcat}, opciones)
         self.assertEqual(sorted(getattr(s, 'pk', s) for s in formulario['software'].value()),
                          sorted([ssl.pk, self.d.tomcat.pk]))
-        self.assertIn('Lo que apunta la lectura SNMP no sale marcado ni se quita al guardar',
+        self.assertIn('Lo que apuntan la lectura SNMP y las auditorías no sale marcado ni se quita al guardar',
                       formulario.fields['software'].help_text)
         # sin marcar nada se quita lo que apuntó una persona; lo de la lectura se queda como estaba
         datos = {'tipo': 'fisica', 'nombre': 'srv-ejemplo', 'estado': 'activa'}
@@ -190,15 +190,15 @@ class ConMuchos(Cambios):
         r = self.abre(self.url)
         self.assertEqual([str(i.software) for i in r.context['software_instalado']], ['Tomcat 9.0.85'])
         self.assertEqual(r.context['n_software'], 22)
-        self.assertContains(r, '22 programas en total. Aquí solo salen los del catálogo escritos a mano: lo que dio de '
-                               'alta la lectura SNMP está en la lista.')
+        self.assertContains(r, '22 programas en total. Aquí solo salen los del catálogo escritos a mano: las altas '
+                               'automáticas (de la lectura SNMP o de una auditoría) están en la lista.')
         self.assertContains(r, f'<a href="{self.lista}">Ver la lista</a>', html=True)
         # sin ninguno escrito a mano, que todos los dio de alta la lectura, en lugar de «Sin software del catálogo»
         self.srv.software_instalado.filter(software=self.d.tomcat).delete()
         r = self.abre(self.url)
         self.assertEqual((r.context['software_instalado'], r.context['n_software']), ([], 21))
-        self.assertContains(r, '21 programas en total. La lectura SNMP los dio de alta a todos en el catálogo: están '
-                               'en la lista.')
+        self.assertContains(r, '21 programas en total. Todos son altas automáticas del catálogo (de la lectura SNMP o '
+                               'de una auditoría): están en la lista.')
         self.assertNotContains(r, 'Sin software del catálogo')
         # el enlace, solo para quien ve el software instalado
         usuario = get_user_model().objects.create_user('ve.maquinas', '', None)

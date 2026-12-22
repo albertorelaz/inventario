@@ -193,7 +193,7 @@ class LoQueCuentaLaGuia(SimpleTestCase):
         self.assertIn(f'Como mucho, {software.TOPE_SOFTWARE:_} programas por lectura'.replace('_', '.'), snmp)
         for motivo in ('Leído por SNMP en «srv-ejemplo»: no estaba en el catálogo',
                        f'El SNMP no lo ve en «srv-ejemplo» desde hace más de {dias.default} días',
-                       'Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP)'):
+                       'Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP o una auditoría)'):
             with self.subTest(motivo):
                 self.assertIn(motivo, snmp)
         self.assertIn('Alta automática', snmp)

@@ -421,9 +421,9 @@ catálogo. Quitados de la máquina: 2 que no se ven desde hace más de 7 días.�
 ### El catálogo de software
 
 - Al acabar cada ronda, se quita del catálogo lo que dio de alta la lectura y ya no está en ninguna máquina, firmado
-  «SNMP» («Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP)»). No se quita si alguien le ha
-  puesto algo: licencia, fabricante, fin de soporte, comentarios, campos personalizados, etiquetas o notas, o si lo
-  usa un despliegue.
+  «SNMP» («Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP o una auditoría)»). No se quita si
+  alguien le ha puesto algo: licencia, fabricante, fin de soporte, comentarios, campos personalizados, etiquetas o
+  notas, o si lo usa un despliegue.
 - Su nombre y su versión no se cambian en el formulario: son los que lee, y así lo reconoce. Para llamarlo de otra
   forma, escribe en el catálogo uno que case con lo leído: en la siguiente lectura entera las máquinas pasan a ese (con
   su «Desde», sus comentarios y sus notas) y el de la lectura se va del catálogo al acabar la ronda.

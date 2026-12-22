@@ -25,6 +25,11 @@ planifica() dice lo que se haría (dos consultas, sin escribir: lo usan lee_snmp
 Al acabar cada ronda, quita_huerfanos() quita del catálogo lo que dio de alta la lectura y ya no está en ninguna
 máquina ni tiene nada de una persona (licencia, fabricante, fin de soporte, comentarios, campos, etiquetas, notas ni
 despliegues).
+
+Lo mismo apunta el software de una auditoría (importacion/auditoria.py), con su Fuente: cada programa casa igual con el
+catálogo y lo que no está se da de alta igual (alta automática), pero se apunta con origen Auditoría, lo firma quien
+importa, y lo de una auditoría anterior que ya no trae se quita en el momento (reemplaza), no a los días. Cada fuente
+solo pone al día y quita lo suyo: la lectura SNMP no toca lo de una auditoría, ni la auditoría lo de la lectura.
 """
 import re
 import unicodedata
@@ -298,6 +303,45 @@ class Reglas:
         return self._memo[texto]
 
 
+# ---------------------------------------------------------------------------------------------------- de dónde sale
+def _dias(dias):
+    return '1 día' if dias == 1 else f'{dias} días'
+
+
+class Fuente:
+    """De dónde sale el software que se apunta en una máquina: la lectura SNMP (SNMP, la de siempre) o, con su subclase,
+    el fichero de una auditoría (importacion/auditoria.py). Dice con qué origen se apunta (solo se pone al día y se
+    quita lo de ese origen), quién firma el historial (autor; '' : nadie aparte, el del contexto en el que se llama, la
+    cuenta que importa), si lo que no trae se quita ya (reemplaza: la auditoría trae el software entero de la máquina)
+    o cuando pasan los días de Ajustes sin verlo (la lectura SNMP), y el motivo de cada paso."""
+    origen = 'automatico'           # OrigenSoftware.AUTOMATICO (sin cargar los modelos con el módulo)
+    reemplaza = False
+    # lo que apunta, en las frases («como mucho 10000 programas apuntados por la lectura en una máquina»)
+    quien_apunta = 'la lectura'
+
+    @property
+    def autor(self):
+        from conexiones.snmp import AUTOR
+        return AUTOR
+
+    def firma(self, motivo):
+        """El pghistory.context de un paso: su motivo y, si la fuente lo dice, quién lo firma."""
+        import pghistory
+        return pghistory.context(**({'usuario': self.autor} if self.autor else {}), motivo=motivo)
+
+    def motivo(self, paso, m, dias=DIAS_SIN_VER):
+        """Por qué se hace cada paso en la máquina m: 'altas' (en el catálogo), 'nuevos', 'pasan' y 'reemplazados' (a
+        uno del catálogo escrito a mano), 'viejos' (lo que no se ve) y 'en_la_lista' («Programas que no se apuntan»)."""
+        ahora_casa = f'Leído por SNMP en «{m}»: ahora casa con uno del catálogo escrito a mano'
+        return {'altas': f'Leído por SNMP en «{m}»: no estaba en el catálogo', 'nuevos': f'Leído por SNMP en «{m}»',
+                'pasan': ahora_casa, 'reemplazados': ahora_casa,
+                'viejos': f'El SNMP no lo ve en «{m}» desde hace más de {_dias(dias)}',
+                'en_la_lista': f'Está en «Programas que no se apuntan» de Ajustes (leído por SNMP en «{m}»)'}[paso]
+
+
+SNMP = Fuente()
+
+
 # ---------------------------------------------------------------------------------------------------- el plan
 @dataclass(frozen=True)
 class Programa:
@@ -378,10 +422,6 @@ def _otro_escrito_a_mano(plan):
     return otro
 
 
-def _dias(dias):
-    return '1 día' if dias == 1 else f'{dias} días'
-
-
 def _y(partes):
     """'a', 'a y b', 'a, b y c'."""
     return f'{", ".join(partes[:-1])} y {partes[-1]}' if len(partes) > 1 else ''.join(partes)
@@ -411,19 +451,23 @@ class Plan:
     altas: list = field(default_factory=list)           # [Programa] que se darían de alta en el catálogo
     instalar: list = field(default_factory=list)        # [software_id] no instalados aún (sin los de altas)
     al_dia: list = field(default_factory=list)          # [pk de SoftwareInstalado] automáticos que se ven
-    de_otro_origen: list = field(default_factory=list)  # [pk de SoftwareInstalado] a mano o importados que se ven
-    viejos: list = field(default_factory=list)          # [Fila] automáticos sin ver desde hace más de dias
-    en_la_lista: list = field(default_factory=list)     # [Fila] automáticos de «Programas que no se apuntan»
-    reemplazados: list = field(default_factory=list)    # [Fila] automáticos que ahora casan con uno escrito a mano
+    # [pk de SoftwareInstalado] que se ven y son de otro origen (a mano, importados o de la otra fuente): no se tocan
+    de_otro_origen: list = field(default_factory=list)
+    # las de abajo son filas de la fuente (en la lectura SNMP, las automáticas; en una auditoría, las suyas)
+    viejos: list = field(default_factory=list)          # [Fila] sin ver desde hace más de dias (o que ya no trae)
+    en_la_lista: list = field(default_factory=list)     # [Fila] de «Programas que no se apuntan»
+    reemplazados: list = field(default_factory=list)    # [Fila] que ahora casan con uno escrito a mano
     pasan: list = field(default_factory=list)           # [(Fila, Software)] lo mismo, a uno que la máquina no tiene
     se_quedan: list = field(default_factory=list)       # [Fila] que se quitarían, con algo de una persona
-    sin_hueco: int = 0              # los que no se apuntan: la máquina llegaría a TOPE_AUTOMATICOS automáticos
+    sin_hueco: int = 0              # los que no se apuntan: la máquina llegaría a TOPE_AUTOMATICOS de la fuente
+    fuente: Fuente = SNMP
+    con_errores: int = 0            # lo de la máquina que no se ha podido leer (las filas con errores de una auditoría)
 
     @property
     def buena(self):
         """Si la tabla se ha leído entera, y así puede quitar de la máquina lo que no trae: con algún programa que se
-        entienda y sin pasar de TOPE_SOFTWARE."""
-        return bool(self.programas or self.saltados) and not self.cortada
+        entienda, sin pasar de TOPE_SOFTWARE y sin nada suyo que no se haya podido leer."""
+        return bool(self.programas or self.saltados) and not self.cortada and not self.con_errores
 
     @property
     def nuevos(self):
@@ -447,7 +491,7 @@ class Plan:
             return ''
         texto = f'Software: se apuntarían {self.nuevos} y se pondrían al día {len(self.al_dia)}'
         if self.de_otro_origen:
-            texto += f', {len(self.de_otro_origen)} ya apuntados a mano o importados'
+            texto += f', {len(self.de_otro_origen)} {DE_OTRO_ORIGEN}'
         if self.altas:
             texto += f'; se darían de alta en el catálogo {len(self.altas)}: {_lista(self.altas, 10)}'
         texto += '.'
@@ -464,18 +508,21 @@ class Plan:
             texto += (f' La máquina da {self.cortada} programas: se apuntarían los {TOPE_SOFTWARE} primeros y no se '
                       'quitaría ninguno.')
         if self.sin_hueco:
-            texto += f' {self.sin_hueco} sin apuntar: {motivo_sin_hueco()}.'
+            texto += f' {self.sin_hueco} sin apuntar: {motivo_sin_hueco(self.fuente)}.'
         return texto
 
 
 # por qué no se quita lo que se quitaría
 QUEDAN = 'tienen comentarios, campos personalizados o notas de una persona'
+# lo que ya estaba en la máquina con otro origen (Plan.de_otro_origen: a mano, importado o de la otra fuente): no se
+# toca
+DE_OTRO_ORIGEN = 'ya apuntados con otro origen'
 
 
-def motivo_sin_hueco():
+def motivo_sin_hueco(fuente=SNMP):
     """Por qué no se apunta lo que no cabe en la máquina (TOPE_AUTOMATICOS)."""
-    return (f'como mucho {TOPE_AUTOMATICOS} programas apuntados por la lectura en una máquina (se apuntan cuando se '
-            'quiten los que ya no se ven)')
+    return (f'como mucho {TOPE_AUTOMATICOS} programas apuntados por {fuente.quien_apunta} en una máquina (se apuntan '
+            'cuando se quiten los que ya no se ven)')
 
 
 def _partes_quitadas(viejos, en_la_lista, reemplazados, dias):
@@ -485,30 +532,35 @@ def _partes_quitadas(viejos, en_la_lista, reemplazados, dias):
     return [p for p in partes if p]
 
 
-def planifica(maquina, leidos, ahora=None, reglas=None):
+def planifica(maquina, leidos, ahora=None, reglas=None, fuente=SNMP, con_errores=0):
     """
-    El Plan del software leído de una máquina (lectura.SoftwareLeido o textos): qué se apunta, qué se da de alta en el
-    catálogo, qué pasa a otro del catálogo y qué se quita de la máquina (ver arriba). No escribe nada: como mucho dos
-    consultas, la del catálogo por el nombre de lo que no casa con uno escrito a mano (_en_el_catalogo()) y la del
-    software de la máquina. maquina None (manage.py snmp sin máquina): sin la segunda. reglas: Reglas (sin ellas, las
-    de ahora).
+    El Plan del software leído de una máquina (lectura.SoftwareLeido, textos o Programa ya partidos, los de una
+    auditoría): qué se apunta, qué se da de alta en el catálogo, qué pasa a otro del catálogo y qué se quita de la
+    máquina (ver arriba). No escribe nada: como mucho dos consultas, la del catálogo por el nombre de lo que no casa
+    con uno escrito a mano (_en_el_catalogo()) y la del software de la máquina. maquina None (manage.py snmp sin
+    máquina): sin la segunda. reglas: Reglas (sin ellas, las de ahora). fuente: la de lo leído (la lectura SNMP o una
+    auditoría: Fuente); ahora, el momento en que se vio (el de la lectura o el día de la auditoría). con_errores: lo de
+    la máquina que no se ha podido leer (entonces no se quita nada: Plan.buena).
     """
     from django.db.models import BooleanField, ExpressionWrapper
 
-    from aplicaciones.models import OrigenSoftware, SoftwareInstalado
+    from aplicaciones.models import SoftwareInstalado
     ahora = ahora or timezone.now()
     reglas = reglas or Reglas.actuales()
-    plan = Plan(maquina, ahora, reglas.dias)
-    textos = [getattr(s, 'nombre', s) for s in leidos]
-    plan.leidos = len(textos)
+    plan = Plan(maquina, ahora, reglas.dias, fuente=fuente, con_errores=con_errores)
+    leidos = list(leidos)
+    plan.leidos = len(leidos)
     candidatos, claves = [], set()
-    for texto in textos:
-        t = _limpio(texto)
-        partido = _partido(t)
-        if partido is None:
-            plan.no_se_entienden += 1
-            continue
-        p = Programa(t, *partido)
+    for leido in leidos:
+        if isinstance(leido, Programa):
+            p = leido                   # ya partido y limpio (el de una auditoría trae su nombre y su versión aparte)
+        else:
+            t = _limpio(getattr(leido, 'nombre', leido))
+            partido = _partido(t)
+            if partido is None:
+                plan.no_se_entienden += 1
+                continue
+            p = Programa(t, *partido)
         if p.clave in claves:
             continue
         claves.add(p.clave)
@@ -544,16 +596,16 @@ def planifica(maquina, leidos, ahora=None, reglas=None):
         .values_list('pk', 'software_id', 'origen', 'ultima_vez', 'creado', 'software__nombre', 'software__version',
                      'software__automatico', 'de_una_persona'))]
     instalados = {f.software_id for f in filas}
-    automaticos = sum(f.origen == OrigenSoftware.AUTOMATICO for f in filas)
+    suyos = sum(f.origen == fuente.origen for f in filas)
     limite = ahora - timedelta(days=plan.dias)
     otro_escrito_a_mano = _otro_escrito_a_mano(plan)
     # los que tienen algo de una persona, antes: si dos pasarían al mismo, pasa el que lo tiene (y el otro se quita)
     for f in sorted(filas, key=lambda f: not f.de_una_persona):
-        automatico = f.origen == OrigenSoftware.AUTOMATICO
+        suyo = f.origen == fuente.origen        # solo se pone al día y se quita lo de la fuente
         if f.software_id in vistos:
-            (plan.al_dia if automatico else plan.de_otro_origen).append(f.pk)
+            (plan.al_dia if suyo else plan.de_otro_origen).append(f.pk)
             continue
-        if not (automatico and plan.buena):
+        if not (suyo and plan.buena):
             continue
         if reglas.no_se_apuntan.salta(f.nombre):
             lista = plan.en_la_lista
@@ -566,15 +618,15 @@ def planifica(maquina, leidos, ahora=None, reglas=None):
                 continue
             if otro is not None:
                 lista = plan.reemplazados       # la máquina ya lo tiene
-            elif (f.ultima_vez or f.creado) < limite:
-                lista = plan.viejos
+            elif fuente.reemplaza or (f.ultima_vez or f.creado) < limite:
+                lista = plan.viejos             # la auditoría ya no lo trae, o el SNMP no lo ve desde hace días
             else:
                 continue
         (plan.se_quedan if f.de_una_persona else lista).append(f)
     plan.instalar = sorted(vistos - instalados)
     # un agente que da cada vez programas distintos no llena la máquina ni el catálogo: lo que no cabe no se apunta,
     # primero lo que se daría de alta en el catálogo
-    hueco = max(0, TOPE_AUTOMATICOS - automaticos + len(plan.a_quitar()))
+    hueco = max(0, TOPE_AUTOMATICOS - suyos + len(plan.a_quitar()))
     if plan.nuevos > hueco:
         plan.sin_hueco = plan.nuevos - hueco
         caben = min(len(plan.instalar), hueco)
@@ -588,10 +640,10 @@ class Apuntado:
     """Lo que ha hecho aplica_plan() con el software leído de una máquina."""
     plan: Plan
     altas: int = 0                  # dados de alta en el catálogo (con alta automática)
-    nuevos: int = 0                 # apuntados ahora, con origen Automático (también si a la vez se apuntó a mano)
-    al_dia: int = 0                 # automáticos que ya estaban: su «Última vez visto»
-    de_otro_origen: int = 0         # ya estaban a mano o importados: no se tocan
-    pasados: int = 0                # automáticos que han pasado a otro del catálogo escrito a mano, en la misma fila
+    nuevos: int = 0                 # apuntados ahora, con el origen de la fuente (también si a la vez se apuntó a mano)
+    al_dia: int = 0                 # de la fuente, que ya estaban: su «Última vez visto»
+    de_otro_origen: int = 0         # ya estaban con otro origen (a mano, importados, de la otra fuente): no se tocan
+    pasados: int = 0                # de la fuente, que han pasado a otro del catálogo escrito a mano, en la misma fila
     quitados: dict = field(default_factory=lambda: {'viejos': 0, 'en_la_lista': 0, 'reemplazados': 0})
     sin_apuntar: list = field(default_factory=list)     # [Programa] que chocan en el catálogo y no se apuntan
 
@@ -614,7 +666,7 @@ class Apuntado:
             return ''
         texto = f'Software: {self.nuevos} apuntados y {self.al_dia} puestos al día'
         if self.de_otro_origen:
-            texto += f', {self.de_otro_origen} ya apuntados a mano o importados'
+            texto += f', {self.de_otro_origen} {DE_OTRO_ORIGEN}'
         if self.altas:
             texto += f'; {self.altas} dados de alta en el catálogo'
         texto += '.'
@@ -632,7 +684,7 @@ class Apuntado:
             texto += (f' La máquina da {self.plan.cortada} programas: se apuntan los {TOPE_SOFTWARE} primeros y no se '
                       'quita ninguno.')
         if self.plan.sin_hueco:
-            texto += f' {self.plan.sin_hueco} sin apuntar: {motivo_sin_hueco()}.'
+            texto += f' {self.plan.sin_hueco} sin apuntar: {motivo_sin_hueco(self.plan.fuente)}.'
         if self.sin_apuntar:
             texto += (f' {len(self.sin_apuntar)} sin apuntar: chocan en el catálogo con otro que solo cambia en '
                       f'mayúsculas ({_lista(self.sin_apuntar, 3)}).')
@@ -640,21 +692,20 @@ class Apuntado:
 
 
 def aplica_plan(plan):
-    """Lo que dice el Plan de una máquina, en una transacción: cada paso firmado «SNMP» con su motivo, en su propio
-    pghistory.context (lo que pone el contexto dura hasta el final de la transacción). Devuelve un Apuntado."""
-    import pghistory
+    """Lo que dice el Plan de una máquina, en una transacción: cada paso firmado por su fuente (la lectura SNMP: «SNMP»)
+    con su motivo, en su propio pghistory.context (lo que pone el contexto dura hasta el final de la transacción; dentro
+    de otro, el de una petición web, se junta con él). Devuelve un Apuntado."""
     from django.db import IntegrityError, transaction
     from django.db.models import BigIntegerField, Case, F, Q, Value, When
 
-    from aplicaciones.models import OrigenSoftware, Software, SoftwareInstalado
-    from conexiones.snmp import AUTOR
+    from aplicaciones.models import Software, SoftwareInstalado
     assert plan.maquina is not None, 'el plan de una máquina'
-    m, ahora = plan.maquina, plan.ahora
+    m, ahora, fuente = plan.maquina, plan.ahora, plan.fuente
     r = Apuntado(plan)
     with transaction.atomic():
         instalar = list(plan.instalar)
         if plan.altas:
-            with pghistory.context(usuario=AUTOR, motivo=f'Leído por SNMP en «{m}»: no estaba en el catálogo'):
+            with fuente.firma(fuente.motivo('altas', m)):
                 # si a la vez una persona o una importación crea el mismo, se queda el suyo (y se usa ese)
                 Software.objects.bulk_create([Software(nombre=p.nombre, version=p.version, automatico=True)
                                               for p in plan.altas], ignore_conflicts=True, batch_size=LOTE)
@@ -672,47 +723,45 @@ def aplica_plan(plan):
             r.al_dia = SoftwareInstalado.objects.filter(pk__in=plan.al_dia).update(ultima_vez=ahora)
         r.de_otro_origen = len(plan.de_otro_origen)
         if plan.pasan:
-            with pghistory.context(usuario=AUTOR,
-                                   motivo=f'Leído por SNMP en «{m}»: ahora casa con uno del catálogo escrito a mano'):
+            with fuente.firma(fuente.motivo('pasan', m)):
                 try:
                     with transaction.atomic():
-                        # por su pk y, otra vez, con el mismo software, automático y de esta máquina; si a la vez
+                        # por su pk y, otra vez, con el mismo software, de la fuente y de esta máquina; si a la vez
                         # alguien le ha apuntado el otro a la máquina, no pasa ninguno (en la ronda siguiente, se
-                        # quitan)
+                        # quitan). Cambiado ahora (ahora es cuando se vio: el día de una auditoría puede ser otro)
                         r.pasados = SoftwareInstalado.objects.filter(
                             reduce(or_, (Q(pk=f.pk, software_id=f.software_id) for f, _ in plan.pasan)),
-                            maquina=m, origen=OrigenSoftware.AUTOMATICO).update(
+                            maquina=m, origen=fuente.origen).update(
                             software_id=Case(*(When(pk=f.pk, then=Value(s.pk)) for f, s in plan.pasan),
                                              default=F('software_id'), output_field=BigIntegerField()),
-                            ultima_vez=ahora, modificado=ahora)
+                            ultima_vez=ahora, modificado=timezone.now())
                 except IntegrityError:
                     r.pasados = 0
         nuevos = sorted(set(instalar))
         if nuevos:
-            with pghistory.context(usuario=AUTOR, motivo=f'Leído por SNMP en «{m}»'):
+            with fuente.firma(fuente.motivo('nuevos', m)):
                 # si a la vez alguien lo apunta a mano, se queda el suyo; el resumen lo cuenta igual entre los apuntados
                 # (saber cuántos han entrado de verdad costaría otra consulta por máquina y ronda, para un caso rarísimo)
                 SoftwareInstalado.objects.bulk_create(
-                    [SoftwareInstalado(maquina=m, software_id=pk, origen=OrigenSoftware.AUTOMATICO,
+                    [SoftwareInstalado(maquina=m, software_id=pk, origen=fuente.origen,
                                        desde=timezone.localdate(ahora), ultima_vez=ahora) for pk in nuevos],
                     ignore_conflicts=True, batch_size=LOTE)
             r.nuevos = len(nuevos)
         if plan.buena:
             limite = ahora - timedelta(days=plan.dias)
-            pasos = [('viejos', plan.viejos, Q(ultima_vez__lt=limite) | Q(ultima_vez=None, creado__lt=limite),
-                      f'El SNMP no lo ve en «{m}» desde hace más de {_dias(plan.dias)}'),
-                     ('en_la_lista', plan.en_la_lista, Q(),
-                      f'Está en «Programas que no se apuntan» de Ajustes (leído por SNMP en «{m}»)'),
-                     ('reemplazados', plan.reemplazados, Q(),
-                      f'Leído por SNMP en «{m}»: ahora casa con uno del catálogo escrito a mano')]
-            for clave, filas, extra, motivo in pasos:
+            # lo que no se ve: el SNMP, otra vez con los días (lo que otra lectura ha visto a la vez se queda); una
+            # auditoría, todo lo suyo que no trae
+            sin_ver = Q() if fuente.reemplaza else Q(ultima_vez__lt=limite) | Q(ultima_vez=None, creado__lt=limite)
+            pasos = [('viejos', plan.viejos, sin_ver), ('en_la_lista', plan.en_la_lista, Q()),
+                     ('reemplazados', plan.reemplazados, Q())]
+            for clave, filas, extra in pasos:
                 if not filas:
                     continue
-                with pghistory.context(usuario=AUTOR, motivo=motivo):
-                    # por su pk y, otra vez, automático, de esta máquina y sin nada de una persona: lo que una persona
-                    # ha cambiado a la vez no se quita
+                with fuente.firma(fuente.motivo(clave, m, plan.dias)):
+                    # por su pk y, otra vez, de la fuente, de esta máquina y sin nada de una persona: lo que una
+                    # persona ha cambiado a la vez no se quita
                     _, por_tabla = SoftwareInstalado.objects.filter(
-                        extra, pk__in=[f.pk for f in filas], maquina=m, origen=OrigenSoftware.AUTOMATICO).exclude(
+                        extra, pk__in=[f.pk for f in filas], maquina=m, origen=fuente.origen).exclude(
                         _de_una_persona()).delete()
                 r.quitados[clave] = por_tabla.get('aplicaciones.SoftwareInstalado', 0)
     return r
@@ -753,10 +802,11 @@ class ResultadoCatalogo:
 
 
 def huerfanos(sin=(), con=()):
-    """Los Software que dio de alta la lectura y ya no están en ninguna máquina ni tienen nada de una persona: ni
-    licencia, fabricante, fin de soporte, comentarios, campos personalizados, etiquetas ni notas, ni nada que los use
-    (un despliegue sobre él...). sin: pks de SoftwareInstalado que no cuentan (los que se quitarían); con: pks de
-    Software que no son huérfanos (los que se apuntarían). Un QuerySet, en una sola consulta."""
+    """Los Software con alta automática (los dio de alta la lectura SNMP o una auditoría) que ya no están en ninguna
+    máquina, con ningún origen, ni tienen nada de una persona: ni licencia, fabricante, fin de soporte, comentarios,
+    campos personalizados, etiquetas ni notas, ni nada que los use (un despliegue sobre él...). sin: pks de
+    SoftwareInstalado que no cuentan (los que se quitarían); con: pks de Software que no son huérfanos (los que se
+    apuntarían). Un QuerySet, en una sola consulta."""
     from django.db.models import Exists, OuterRef
 
     from aplicaciones.models import Software, SoftwareInstalado
@@ -780,19 +830,21 @@ def huerfanos(sin=(), con=()):
                                        notas.object_id_field_name: OuterRef('pk')}))).exclude(pk__in=list(con))
 
 
-def quita_huerfanos(altas=0):
-    """Al acabar una ronda que guarda (con su candado): quita del catálogo los huérfanos (huerfanos()), firmado «SNMP».
-    Si falla (lo protege algo que se ha añadido a la vez, o una importación le apunta una instalación al mismo
-    tiempo y PostgreSQL lo para al confirmar), no quita ninguno y se dice: se intenta en la ronda siguiente. altas: lo
-    dado de alta en la ronda, para el texto. Devuelve un ResultadoCatalogo."""
-    import pghistory
+# por qué se quita del catálogo un huérfano, al acabar una ronda SNMP
+YA_EN_NINGUNA = 'Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP o una auditoría)'
+
+
+def quita_huerfanos(altas=0, fuente=SNMP, motivo=YA_EN_NINGUNA):
+    """Al acabar una ronda que guarda (con su candado) o una auditoría: quita del catálogo los huérfanos (huerfanos()),
+    firmado por la fuente («SNMP»; la de una auditoría, quien importa) con su motivo. Si falla (lo protege algo que se
+    ha añadido a la vez, o una importación le apunta una instalación al mismo tiempo y PostgreSQL lo para al
+    confirmar), no quita ninguno y se dice: se intenta en la ronda (o la auditoría) siguiente. altas: lo dado de alta
+    en la ronda, para el texto. Devuelve un ResultadoCatalogo."""
     from django.db import transaction
 
-    from conexiones.snmp import AUTOR
     r = ResultadoCatalogo(altas=altas)
     try:
-        with transaction.atomic(), pghistory.context(
-                usuario=AUTOR, motivo='Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP)'):
+        with transaction.atomic(), fuente.firma(motivo):
             _, por_tabla = huerfanos().delete()
         r.quitados = por_tabla.get('aplicaciones.Software', 0)
     except Exception as e:  # noqa: BLE001  ProtectedError, RestrictedError o IntegrityError: no para la ronda

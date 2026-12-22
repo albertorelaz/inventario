@@ -121,8 +121,8 @@ class SnmpSoftware(TestCase):
     def test_por_su_nombre(self):
         SoftwareInstalado.objects.create(maquina=self.srv, software=self.tomcat)
         texto, _ = self.lanza('--software', host='SRV-EJEMPLO')
-        self.assertIn('En «srv-ejemplo»: se apuntarían 1 y se pondrían al día 1; 1 ya están apuntados a mano o '
-                      'importados.', texto)
+        self.assertIn('En «srv-ejemplo»: se apuntarían 1 y se pondrían al día 1; 1 ya están apuntados con otro '
+                      'origen.', texto)
 
     def test_sin_maquina_o_de_red_solo_el_catalogo(self):
         texto, _ = self.lanza('--software', host='192.0.2.99')
