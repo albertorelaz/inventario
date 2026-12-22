@@ -334,11 +334,19 @@ Al actualizar el inventario, el sistema operativo que cada máquina tenía escri
 El software de una máquina es el del catálogo de Aplicaciones → Software («Tomcat 9.0.85»: su nombre y su versión). En
 el formulario se marca lo que apunta una persona, entre lo del catálogo escrito a mano: lo que se marca queda «A
 mano», desde hoy, y lo que se desmarca se quita de su software instalado; lo que ya tenía se queda como estaba. Lo que
-apuntó la [lectura SNMP](snmp.md#el-software-instalado-de-los-servidores) («Automático») ni sale marcado ni se quita
-al guardar: en un servidor son cientos. Para apuntar a mano uno que dio de alta la lectura, ábrelo en el catálogo y
-usa **+ Máquina** en «Instalado en». Cada alta y cada baja salen en el historial de su software instalado. Marcar y
-desmarcar piden los permisos de añadir y de quitar software instalado (como su lista y la importación): en un grupo
-hecho a mano sin ninguno de los dos, el campo sale sin poder tocarlo; con uno solo, al guardar solo se hace eso.
+apuntó la [lectura SNMP](snmp.md#el-software-instalado-de-los-servidores) («Automático») o una
+[auditoría](importar-y-exportar.md#el-software-de-una-auditoría) («Auditoría») ni sale marcado ni se quita al
+guardar: en un servidor son cientos. Para apuntar a mano uno que dio de alta la lectura o una auditoría, ábrelo en el
+catálogo y usa **+ Máquina** en «Instalado en». Cada alta y cada baja salen en el historial de su software instalado.
+Marcar y desmarcar piden los permisos de añadir y de quitar software instalado (como su lista y la importación): en
+un grupo hecho a mano sin ninguno de los dos, el campo sale sin poder tocarlo; con uno solo, al guardar solo se hace
+eso.
+
+El software de un servidor llega solo de dos sitios: la lectura SNMP, si tiene agente SNMP, y el fichero de una
+auditoría, si no lo tiene (ver [SNMP o auditoría](snmp.md#snmp-o-auditoría)). La auditoría se importa en
+**Administración → Software de la auditoría**: en cada máquina que trae, lo de la auditoría anterior que ya no está se
+quita y lo nuevo se apunta desde el día de la auditoría; lo apuntado a mano, importado o por la lectura SNMP no se
+toca.
 
 La ficha lleva la tarjeta **Software**, con cuántos tiene, el origen de cada uno y desde cuándo está, primero lo que ya
 no tiene soporte del fabricante (lo que lleva más tiempo sin él). Enseña como mucho 20: con más, solo los del catálogo
@@ -353,7 +361,8 @@ lista.
   **Solo añade**: en una máquina que ya está, se le añade lo que no tiene (con origen «Importación») y nunca se quita
   nada («(borrar)» no vale: se quita en su ficha o en Software instalado). Para dar de alta software que aún no está
   en el catálogo, la hoja «Software instalado» (Máquina, Software y Versión) lo crea.
-- **Al exportar** sale igual, sin lo que dio de alta la lectura SNMP (está entero en la hoja «Software instalado»), y
+- **Al exportar** sale igual, sin lo que dio de alta la lectura SNMP o una auditoría (está entero en la hoja «Software
+  instalado»), y
   vuelve como «Ya está». En el Excel global va vacía: el software de cada máquina viaja en la hoja «Software
   instalado», con su origen y desde cuándo.
 

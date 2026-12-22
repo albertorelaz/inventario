@@ -11,7 +11,8 @@ importacion.exportar, con las columnas de su plantilla, para poder volver a impo
   Excel, con el texto siempre como texto, los números como números y las fechas como fechas, y cada columna tan
   ancha como lo que lleva (ANCHO_MAX como mucho).
 - Las fechas con hora, en la hora local.
-- Lo que no cabe en un Excel (los caracteres de control: para_excel), fuera de sus celdas; en el CSV, tal cual.
+- Lo que no cabe en un Excel (los caracteres de control: para_excel), fuera de sus celdas; en el CSV, tal cual. Y del
+  nombre de la hoja, lo que Excel no admite en él (titulo_de_hoja).
 """
 import csv
 import io
@@ -37,18 +38,12 @@ TIPO_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 # línea manual es \x0b) o en un CSV
 NO_CABEN_EN_EXCEL = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f]')
 SALTOS = '\x0b\x0c'              # el salto de línea manual de Word y el de página: un salto de línea
+# lo que no puede llevar el nombre de una hoja de Excel (openpyxl no la crea): llega con el nombre de un fichero subido,
+# como «inventario[1].xlsx» (el de un adjunto abierto desde el correo). Ver titulo_de_hoja
+NO_VALEN_EN_HOJA = re.compile(r'[\[\]:*?/\\]')
 # el ancho de cada columna del Excel: lo que ocupa su título o lo más largo de sus primeras MUESTRA_ANCHO filas (una
 # máquina con tres MACs, un nombre largo), entre ANCHO_MIN y ANCHO_MAX caracteres (lo más largo se lee en la celda)
 ANCHO_MIN, ANCHO_MAX, MUESTRA_ANCHO = 12, 50, 200
-# lo que no puede llevar el nombre de una hoja de Excel (openpyxl no la crea): llega con el nombre de un fichero subido,
-# como «inventario[1].xlsx» (el de un adjunto abierto desde el correo)
-NO_VALE_EN_UNA_HOJA = re.compile(r'[\[\]:*?/\\]')
-
-
-def titulo_de_hoja(texto):
-    """El nombre de una hoja de Excel: sin lo que no puede llevar (NO_VALE_EN_UNA_HOJA, cambiado por «-»), como mucho
-    31 caracteres y sin comillas simples a los lados; vacío, «Datos»."""
-    return NO_VALE_EN_UNA_HOJA.sub('-', para_excel(texto))[:31].strip("' ") or 'Datos'
 
 
 def para_excel(texto, salto='\n'):
@@ -96,6 +91,14 @@ def _csv(columnas, filas, aviso):
     for fila in filas:
         escritor.writerow([_texto(v) for v in fila])
     return ('﻿' + salida.getvalue()).encode('utf-8')
+
+
+def titulo_de_hoja(titulo):
+    """El nombre de una hoja de Excel: sin lo que no admite (NO_VALEN_EN_HOJA, que openpyxl rechaza, ni caracteres de
+    control), como mucho 31 caracteres y sin apóstrofo al principio ni al final. El nombre de una descarga puede llevar
+    el de un fichero subido («servidores [dic].csv», «inventario[1].xlsx»); vacío, «Hoja»."""
+    limpio = ' '.join(NO_VALEN_EN_HOJA.sub(' ', para_excel(titulo, ' ')).split())
+    return limpio[:31].strip("' ") or 'Hoja'
 
 
 def _xlsx(titulo, columnas, filas, aviso):

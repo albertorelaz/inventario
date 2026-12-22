@@ -82,6 +82,10 @@ OTRAS = {
     'importacion:progreso': 'importar', 'importacion:revision_descargar': 'importar',
     'importacion:revisar': 'post', 'importacion:parar': 'post',
     'importacion:resultado_descargar': 'importar',
+    # el software de una auditoría: «Uso diario» sí (apunta y quita software instalado); dar de alta en el catálogo lo
+    # que no está, aparte (importacion/tests_auditoria.py)
+    'importacion:auditoria': 'importar', 'importacion:auditoria_revision': 'importar',
+    'importacion:auditoria_descargar': 'importar', 'importacion:auditoria_importar': 'post',
     'escaner:aviso_revisar': 'post', 'escaner:avisos_revisar': 'post', 'escaner:conflicto_revisar': 'post',
     # confirmar adónde se leen las credenciales de una máquina (descubrimiento/tests_destino.py)
     'escaner:confirmar_destino': 'post',
@@ -233,6 +237,7 @@ class PermisosDeCadaPagina(ConGrupos):
                 'importacion:errores': [1],
                 'importacion:progreso': [1], 'importacion:revision_descargar': [1],
                 'importacion:resultado_descargar': [1],
+                'importacion:auditoria_revision': [1], 'importacion:auditoria_descargar': [1],
                 'descubrimiento:perfilacceso_probar': [d.perfil.pk],
                 'descubrimiento:perfilacceso_clave_api': [d.perfil.pk],
                 **{f'descubrimiento:equipodescubierto_{a}': [self.descubierto.pk]
@@ -250,7 +255,8 @@ class PermisosDeCadaPagina(ConGrupos):
                     esperado = 200 if puede else 403
                     if puede and nombre in ('importacion:revision', 'importacion:errores',
                                             'importacion:progreso', 'importacion:revision_descargar',
-                                            'importacion:resultado_descargar'):
+                                            'importacion:resultado_descargar', 'importacion:auditoria_revision',
+                                            'importacion:auditoria_descargar'):
                         esperado = 404              # entra, pero esa importación no es suya (no hay ninguna)
                     self.assertEqual(self.client.get(url).status_code, esperado)
 
@@ -278,6 +284,7 @@ class PermisosDeCadaPagina(ConGrupos):
                                 (reverse('importacion:modo', args=[1]), {'modo': 'sobrescribir'}, 403),
                                 (reverse('importacion:revisar', args=[1]), {}, 403),
                                 (reverse('importacion:parar', args=[1]), {}, 403),
+                                (reverse('importacion:auditoria_importar', args=[1]), {'huella': 'x'}, 403),
                                 (reverse('licencias:asignacionlicencia_liberar',
                                          args=[AsignacionLicencia.objects.order_by('pk').first().pk]), {}, 403),
                                 (reverse('licencias:liberar_sus_licencias', args=[d.lucia.pk]), {}, 403),

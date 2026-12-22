@@ -27,6 +27,7 @@ La instalación crea dos grupos (y los pone al día en cada actualización, con 
 | [Préstamos](prestamos.md) de máquinas y periféricos a las personas: prestar, cambiar, devolver y borrar | — | Sí | Sí |
 | [Líneas móviles](lineas-moviles.md): añadir, cambiar y borrar (un operador nuevo es un proveedor: lo da de alta la administración) | — | Sí | Sí |
 | Aplicaciones y sus despliegues, el software instalado en cada máquina, licencias y sus asignaciones, certificados y periféricos | — | Sí | Sí |
+| Importar el [software de una auditoría](importar-y-exportar.md#el-software-de-una-auditoría) (si trae programas que no están en el catálogo, solo la administración) | — | Sí | Sí |
 | Puertos de red de cada equipo (switch, router, firewall...) y los enlaces (cables) entre equipos | — | Sí | Sí |
 | Marcar avisos y conflictos del escáner como revisados | — | Sí | Sí |
 | Equipos descubiertos: revisarlos (darlos de alta, asociarlos o ignorarlos), corregir lo detectado e importar resultados de escaneo (no se añaden a mano; borrarlos, solo la administración) | — | Sí | Sí |
@@ -66,6 +67,12 @@ Alguien de «Uso diario» puede importar máquinas, pero no segmentos, y le da e
 nuevo, un acceso (lo que se escribe en «URL de la aplicación» o «URL de gestión») o un software que no está en el
 catálogo (en la plantilla del software de cada máquina); un fabricante o un modelo nuevos sí los crea. «Solo lectura»
 no importa nada.
+
+**El [software de una auditoría](importar-y-exportar.md#el-software-de-una-auditoría)** (Administración → Software de
+la auditoría) lo importa quien puede importar y además dar de alta, cambiar y quitar el software instalado de las
+máquinas: «Uso diario» y los superusuarios. Si el fichero trae programas que no están en el catálogo de software, hace
+falta también poder darlos de alta en él, y «Uso diario» no puede: su revisión dice «No se puede importar». Un
+fichero solo con programas que ya están en el catálogo sí lo importa.
 
 Los grupos se pueden cambiar en Administración → Usuarios y permisos → Grupos, o crear otros, pero cada actualización
 vuelve a dejar «Solo lectura» y «Uso diario» como están aquí. Si quieres otra combinación, crea un grupo con otro
@@ -123,6 +130,7 @@ factor](doble-factor.md).
 ## Quién ve qué en el menú
 
 Cada opción del menú sale solo si la cuenta puede ver esa página. Importar CSV o Excel sale a quien puede dar de alta
-algo del inventario; Usuarios y permisos, a quien tiene «Es staff»; Campos personalizados y Ajustes, a quien puede
-cambiarlos. La lista de
+algo del inventario; Software de la auditoría, a quien además puede dar de alta, cambiar y quitar el software instalado
+de las máquinas (ver arriba); Usuarios y permisos, a quien tiene «Es staff»; Campos personalizados y Ajustes, a quien
+puede cambiarlos. La lista de
 [Primeros pasos](primeros-pasos.md) de Inicio solo la ve quien puede cambiar los Ajustes.

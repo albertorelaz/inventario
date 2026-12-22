@@ -1,0 +1,180 @@
+{% extends 'base.html' %}
+
+{% block subtitulo %}<div class="text-secondary mt-1">Auditoría del {{ importacion.fecha_auditoria|date:"d/m/Y" }} · subida el {{ importacion.subida|date:"d/m/Y H:i" }}{% if importacion.usuario %} por {{ importacion.usuario.get_full_name|default:importacion.usuario.username }}{% endif %} · <span class="badge bg-{{ importacion.color }}-lt">{{ importacion.get_estado_display }}</span></div>{% endblock %}
+
+{% block acciones %}
+  <a href="{% url 'importacion:auditoria' %}" class="btn"><i class="ti ti-arrow-left" aria-hidden="true"></i> Software de la auditoría</a>
+{% endblock %}
+
+{% block contenido %}
+{% if importacion.estado == 'descartada' %}
+  <div class="alert alert-secondary">Descartada: no se importó nada.</div>
+
+{% elif error %}
+  <div class="alert alert-danger d-flex flex-wrap gap-2 align-items-center">
+    <span>{{ error }}</span>
+    <form method="post" action="{% url 'importacion:descartar' importacion.pk %}" class="ms-auto">
+      {% csrf_token %}
+      <button class="btn btn-ghost-secondary">Descartar</button>
+    </form>
+  </div>
+
+{% elif r %}
+  <div class="card mb-3" id="lo-que-se-haria">
+    <div class="card-body">
+      <h3 class="card-title">Lo que se haría</h3>
+      <p class="mb-2">{{ resumen }}</p>
+      <div class="small text-secondary mb-3">
+        {{ r.leido.filas }} fila{{ r.leido.filas|pluralize }} con datos de {{ r.leido.maquinas|length }} máquina{{ r.leido.maquinas|length|pluralize }}{% if r.no_estan %} · {{ r.no_estan|length }} no están en el inventario{% endif %}{% if r.retiradas %} · {{ r.retiradas|length }} retirada{{ r.retiradas|length|pluralize }}{% endif %}{% if r.leido.malas_total %} · {{ r.leido.malas_total }} fila{{ r.leido.malas_total|pluralize }} con errores{% endif %}{% if r.leido.repetidas_total %} · {{ r.leido.repetidas_total }} repetida{{ r.leido.repetidas_total|pluralize }} (cuentan una vez){% endif %}.
+        Nada de esto se ha guardado aún.
+      </div>
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        {% if not r.maquinas %}
+          <button class="btn btn-primary" disabled><i class="ti ti-database-import" aria-hidden="true"></i> No hay nada que importar: ninguna máquina del fichero está en el inventario</button>
+        {% elif sin_permiso %}
+          <button class="btn btn-primary" disabled title="{{ sin_altas }}"><i class="ti ti-database-import" aria-hidden="true"></i> No se puede importar</button>
+          <span class="small text-warning">{{ sin_altas }}</span>
+        {% else %}
+          <form method="post" action="{% url 'importacion:auditoria_importar' importacion.pk %}"
+                data-inv-confirma="¿Importar el software de la auditoría en {{ r.maquinas|length }} máquina{{ r.maquinas|length|pluralize }}?">
+            {% csrf_token %}
+            <input type="hidden" name="huella" value="{{ huella }}">
+            <button class="btn btn-primary"><i class="ti ti-database-import" aria-hidden="true"></i> Importar en {{ r.maquinas|length }} máquina{{ r.maquinas|length|pluralize }}</button>
+          </form>
+        {% endif %}
+        <a href="{% url 'importacion:auditoria_descargar' importacion.pk %}?formato=xlsx" class="btn"><i class="ti ti-download" aria-hidden="true"></i> Descargar el detalle (Excel)</a>
+        <a href="{% url 'importacion:auditoria_descargar' importacion.pk %}?formato=csv" class="btn">CSV</a>
+        <form method="post" action="{% url 'importacion:descartar' importacion.pk %}" class="ms-auto">
+          {% csrf_token %}
+          <button class="btn btn-ghost-secondary">Descartar</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  {% if maquinas %}
+  <div class="card mb-3" id="maquinas">
+    <div class="card-header"><h3 class="card-title">Por máquina</h3></div>
+    <div class="list-group list-group-flush">
+      {% for m in maquinas %}
+      <div class="list-group-item">
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+          <a href="{{ m.d.maquina.get_absolute_url }}" class="fw-bold">{{ m.d.maquina.nombre }}</a>
+          <span class="badge bg-green-lt" title="Se apuntarían">+{{ m.n_apuntar }}</span>
+          <span class="badge bg-red-lt" title="Se quitarían">−{{ m.n_quitar }}</span>
+          <span class="badge bg-secondary-lt" title="Ya están: se pone al día su «Última vez visto»">={{ m.plan.al_dia|length }}</span>
+          {% if m.plan.de_otro_origen %}<span class="badge bg-azure-lt" title="Ya están apuntados a mano, importados o por la lectura SNMP: no se tocan">{{ m.plan.de_otro_origen|length }} con otro origen</span>{% endif %}
+          {% if m.n_altas %}<span class="badge bg-yellow-lt" title="Se darían de alta en el catálogo (altas automáticas)">{{ m.n_altas }} nuevo{{ m.n_altas|pluralize }} en el catálogo</span>{% endif %}
+        </div>
+        {% for a in m.avisos %}<div class="small text-warning mt-1">{{ a }}</div>{% endfor %}
+        {% if m.apuntar or m.quitar or m.pasan %}
+        <details class="mt-1">
+          <summary class="small text-secondary">Qué programas</summary>
+          <div class="row small mt-1">
+            {% if m.apuntar %}
+            <div class="col-md-6">
+              <div class="fw-bold">Se apuntarían</div>
+              <ul class="mb-1">{% for nombre in m.apuntar %}<li>{{ nombre }}</li>{% endfor %}</ul>
+              {% if m.mas_apuntar %}<div class="text-secondary">Y {{ m.mas_apuntar }} más: en el detalle.</div>{% endif %}
+            </div>
+            {% endif %}
+            {% if m.quitar or m.pasan %}
+            <div class="col-md-6">
+              {% if m.quitar %}
+              <div class="fw-bold">Se quitarían</div>
+              <ul class="mb-1">{% for nombre, por in m.quitar %}<li>{{ nombre }} <span class="text-secondary">({{ por }})</span></li>{% endfor %}</ul>
+              {% if m.mas_quitar %}<div class="text-secondary">Y {{ m.mas_quitar }} más: en el detalle.</div>{% endif %}
+              {% endif %}
+              {% if m.pasan %}
+              <div class="fw-bold">Pasarían a uno del catálogo escrito a mano</div>
+              <ul class="mb-1">{% for antes, despues in m.pasan %}<li>{{ antes }} → «{{ despues }}»</li>{% endfor %}</ul>
+              {% endif %}
+            </div>
+            {% endif %}
+          </div>
+        </details>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% if mas_maquinas %}<div class="card-footer small text-secondary">Y {{ mas_maquinas }} máquinas más: en el detalle.</div>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if no_estan %}
+  <div class="card mb-3" id="no-estan">
+    <div class="card-header"><h3 class="card-title">No están en el inventario ({{ r.no_estan|length }}): no se importan</h3></div>
+    <div class="table-responsive">
+      <table class="table table-sm table-vcenter card-table">
+        <thead><tr><th>Máquina</th><th>Filas</th><th>La primera</th></tr></thead>
+        <tbody>{% for m in no_estan %}<tr><td>{{ m.nombre }}</td><td>{{ m.filas }}</td><td>{{ m.primera }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    <div class="card-footer small text-secondary">Si es una que está con otro nombre, cámbialo en el fichero (o en el inventario) y vuelve a subirlo.</div>
+  </div>
+  {% endif %}
+
+  {% if retiradas %}
+  <div class="card mb-3" id="retiradas">
+    <div class="card-header"><h3 class="card-title">Retiradas ({{ r.retiradas|length }}): no se tocan</h3></div>
+    <div class="table-responsive">
+      <table class="table table-sm table-vcenter card-table">
+        <thead><tr><th>Máquina</th><th>Filas</th><th>La primera</th></tr></thead>
+        <tbody>{% for m, maquina in retiradas %}<tr><td><a href="{{ maquina.get_absolute_url }}">{{ m.nombre }}</a></td><td>{{ m.filas }}</td><td>{{ m.primera }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if malas %}
+  <div class="card mb-3" id="filas-con-errores">
+    <div class="card-header"><h3 class="card-title">Filas con errores ({{ r.leido.malas_total }}): no se importan</h3></div>
+    <div class="card-body small text-secondary pb-0">{% for motivo, veces in motivos_malas %}{{ veces }}: {{ motivo }}{% if not forloop.last %} · {% endif %}{% endfor %}</div>
+    <div class="table-responsive">
+      <table class="table table-sm table-vcenter card-table">
+        <thead><tr><th>Fila</th><th>Máquina</th><th>Software</th><th>Por qué</th></tr></thead>
+        <tbody>{% for m in malas %}<tr><td>{{ m.numero }}</td><td>{{ m.maquina|default:"—" }}</td><td>{{ m.programa|default:"—" }}</td><td>{{ m.motivo }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% if r.leido.malas_total > malas|length %}<div class="card-footer small text-secondary">Aquí salen las {{ malas|length }} primeras; las demás, en el detalle.</div>{% endif %}
+  </div>
+  {% endif %}
+
+{% elif hecha %}
+  <div class="alert alert-success" id="lo-hecho">{{ lo_hecho }}</div>
+  <div class="d-flex flex-wrap gap-2 mb-3">
+    <a href="{% url 'importacion:auditoria_descargar' importacion.pk %}?formato=xlsx" class="btn btn-sm"><i class="ti ti-download" aria-hidden="true"></i> Descargar el resultado (Excel)</a>
+    <a href="{% url 'importacion:auditoria_descargar' importacion.pk %}?formato=csv" class="btn btn-sm">CSV</a>
+  </div>
+  {% if maquinas_hechas %}
+  <div class="card mb-3" id="maquinas-hechas">
+    <div class="card-header"><h3 class="card-title">Por máquina</h3></div>
+    <div class="table-responsive">
+      <table class="table table-sm table-vcenter card-table">
+        <thead><tr><th>Máquina</th><th>Apuntados</th><th>Quitados</th><th>Ya estaban</th><th>Con otro origen</th><th>No se quitan</th></tr></thead>
+        <tbody>
+          {% for m in maquinas_hechas %}
+          <tr><td><a href="{% url 'maquinas:maquina' m.pk %}">{{ m.nombre }}</a></td><td>{{ m.nuevos }}</td><td>{{ m.quitados }}</td><td>{{ m.al_dia }}</td><td>{{ m.de_otro_origen }}</td><td>{{ m.se_quedan }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+  {% if hecha.no_estan or hecha.retiradas or hecha.malas %}
+  <div class="card mb-3" id="sin-importar">
+    <div class="card-header"><h3 class="card-title">No se importó</h3></div>
+    <div class="table-responsive">
+      <table class="table table-sm table-vcenter card-table">
+        <thead><tr><th>Máquina</th><th>Qué</th><th>Detalle</th></tr></thead>
+        <tbody>
+          {% for m in hecha.no_estan %}<tr><td>{{ m.nombre }}</td><td>No está en el inventario</td><td>{{ m.filas }} filas, desde la {{ m.primera }}</td></tr>{% endfor %}
+          {% for m in hecha.retiradas %}<tr><td>{{ m.nombre }}</td><td>Está retirada</td><td>{{ m.filas }} filas, desde la {{ m.primera }}</td></tr>{% endfor %}
+          {% for m in hecha.malas %}<tr><td>{{ m.maquina|default:"—" }}</td><td>Fila {{ m.fila }}{% if m.programa %} ({{ m.programa }}){% endif %}</td><td>{{ m.motivo }}</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+{% endif %}
+{% endblock %}

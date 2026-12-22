@@ -196,8 +196,9 @@ def acceso_rdp(request, pk):
 def software_de(maquina):
     """El software instalado en la máquina para su tarjeta «Software», (filas, cuántos tiene, el pie): primero el que ya
     no tiene soporte (el que lleva más tiempo sin él), después el resto por su nombre y versión, como mucho
-    SOFTWARE_EN_LA_FICHA. Si tiene más, solo los del catálogo escritos a mano (lo que dio de alta la lectura SNMP, en la
-    lista de su software instalado), y el pie dice cuáles salen (pie_del_software); si no, el pie va vacío."""
+    SOFTWARE_EN_LA_FICHA. Si tiene más, solo los del catálogo escritos a mano (lo que dio de alta la lectura SNMP o una
+    auditoría, en la lista de su software instalado), y el pie dice cuáles salen (pie_del_software); si no, el pie va
+    vacío."""
     from django.db.models import Case, Count, F, Q, When
     from django.db.models.functions import Lower
     cuantos = maquina.software_instalado.aggregate(n=Count('pk'),
@@ -216,15 +217,16 @@ def software_de(maquina):
 
 def pie_del_software(salen, n, automaticos):
     """El pie de la tarjeta «Software» cuando no salen todos: cuántos tiene y cuáles salen (salen, de n). Lo que no sale
-    se lo achaca a la lectura SNMP solo si es lo que dio de alta ella (automaticos)."""
+    lo achaca a las altas automáticas (de la lectura SNMP o de una auditoría) solo si es lo que son (automaticos)."""
     texto = f'{n} programas en total.'
     if not salen:
-        return f'{texto} La lectura SNMP los dio de alta a todos en el catálogo: están en la lista.'
+        return (f'{texto} Todos son altas automáticas del catálogo (de la lectura SNMP o de una auditoría): están en '
+                'la lista.')
     if not automaticos:
         return f'{texto} Aquí salen los {salen} primeros.'
     if salen == n - automaticos:
-        return (f'{texto} Aquí solo salen los del catálogo escritos a mano: lo que dio de alta la lectura SNMP está en '
-                'la lista.')
+        return (f'{texto} Aquí solo salen los del catálogo escritos a mano: las altas automáticas (de la lectura SNMP '
+                'o de una auditoría) están en la lista.')
     return f'{texto} Aquí salen los {salen} primeros del catálogo escrito a mano.'
 
 

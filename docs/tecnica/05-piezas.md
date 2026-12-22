@@ -532,6 +532,14 @@ flowchart TB
   («alta automática»). Lo automático que ahora casa con otro escrito a mano pasa a ese en la misma fila; lo que deja
   de verse se quita de la máquina pasados los días de Ajustes (salvo lo que tiene comentarios, campos o notas de una
   persona), y lo que ya no está en ninguna máquina, del catálogo.
+- **El software de los servidores sin agente SNMP** llega del fichero de una auditoría (Administración → Software de
+  la auditoría, o `importa_auditoria` en el servidor: `importacion/auditoria.py`). Casa con el catálogo con el mismo
+  código que la lectura (`escaner/snmp/software.py`, con otra «fuente»: origen Auditoría, firmado por quien importa y
+  con el motivo «Auditoría del dd/mm/aaaa»), pero en cada máquina del fichero reemplaza a la auditoría anterior: lo
+  que ya no trae se quita en el momento, no a los días. Se revisa entero antes de guardar nada y se importa en una
+  transacción, con el bloqueo de las importaciones. Cada fuente solo pone al día y quita lo suyo: lo de un servidor
+  que ya no se audita (ha pasado a leerse por SNMP) lo quita `importa_auditoria --quitar`. Una máquina con filas con
+  errores no pierde nada, y si una fila con errores no dice con seguridad de qué máquina es, ninguna.
 
 **Por qué no puede cambiar nada en los equipos.** La lectura es de solo lectura por construcción, no por promesa:
 
@@ -720,7 +728,8 @@ de los formularios), `exportar.py`, `segundo_plano.py` (la cola de tareas), `gua
   falla»** (qué otras dejan de funcionar y a cuántas personas afecta) y la de una máquina, **«Si se para»**. Un gráfico
   dibuja las dependencias.
 - **Software instalado** en cada máquina, contra un catálogo de software; la lectura SNMP apunta lo que encuentra (y
-  lo da de alta en el catálogo si no está) y quita lo que deja de ver.
+  lo da de alta en el catálogo si no está) y quita lo que deja de ver. En los servidores sin agente SNMP, lo mismo con
+  el fichero de una auditoría, que se importa a mano.
 - **Licencias**, asignadas a personas o a máquinas, con sus fechas, su coste anual y su caducidad.
 - **Certificados**, con su caducidad, dónde están puestos y cuál sustituye a cuál; el escaneo de puertos lee los de
   los puertos HTTPS.

@@ -128,8 +128,8 @@ class EnImportaGlobal(Cambios):
         catalogo, = (f for h in analisis.hojas if h.titulo == 'Software' for f in h.filas)
         self.assertIn('Alta automática: «Quizá» no es Sí ni No; se guarda No.', catalogo.avisos)
         en_la_vm, en_el_pc = (f for h in analisis.hojas if h.titulo == 'Software instalado' for f in h.filas)
-        self.assertIn('Origen: «Inventado» no es ninguno de estos: A mano, Importación, Automático; se guarda '
-                      'Importación.', en_la_vm.avisos)
+        self.assertIn('Origen: «Inventado» no es ninguno de estos: A mano, Importación, Automático, Auditoría; se '
+                      'guarda Importación.', en_la_vm.avisos)
         self.assertIn('Última vez visto: «ayer» no es una fecha (dd/mm/aaaa, con la hora si se sabe: dd/mm/aaaa '
                       'hh:mm); se guarda vacía.', en_la_vm.avisos)
         self.assertIn('Última vez visto: 29/03/2026 02:30 no existe en la hora de aquí: es la hora que se salta al '

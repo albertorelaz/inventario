@@ -700,17 +700,18 @@ class Importar(PruebaWeb):
 
     def test_un_fichero_con_corchetes_se_descarga_en_excel(self):
         """El nombre del fichero va en el de la hoja de la descarga del resultado: lo que una hoja de Excel no puede
-        llevar ([ ] : * ? / \\, como en «inventario[1].xlsx», el de un adjunto abierto desde el correo) se cambia."""
+        llevar ([ ] : * ? / \\, como en «inventario[1].xlsx», el de un adjunto abierto desde el correo) se cambia por un
+        espacio (nucleo.descargas.titulo_de_hoja; sus casos, también en tests_auditoria)."""
         from nucleo.descargas import titulo_de_hoja
-        self.assertEqual(titulo_de_hoja("'a:b*c?d/e\\f[g]'"), 'a-b-c-d-e-f-g-')
+        self.assertEqual(titulo_de_hoja("'a:b*c?d/e\\f[g]'"), 'a b c d e f g')
         self.assertEqual(titulo_de_hoja('x' * 40), 'x' * 31)
-        self.assertEqual(titulo_de_hoja("''"), 'Datos')
+        self.assertEqual(titulo_de_hoja("''"), 'Hoja')
         r = self.sube(excel_con({'VDI': [['Nombre *'], ['VDI-CORCHETES']]}), nombre='inventario[1].xlsx')
         self.assertEqual(r.status_code, 302)
         importacion = Importacion.objects.order_by('-pk').first()
         self.importa(importacion)
         r = self.abre(reverse('importacion:resultado_descargar', args=[importacion.pk]))
-        self.assertEqual(load_workbook(io.BytesIO(r.content)).sheetnames, ['Resultado inventario-1-'])
+        self.assertEqual(load_workbook(io.BytesIO(r.content)).sheetnames, ['Resultado inventario 1'])
 
     def test_descartar_lo_que_se_acaba_de_importar_no_lo_descarta(self):
         """Descartar mientras se importa (en la misma petición, sin cola: su fila bloqueada hasta que acaba) no deja
@@ -722,7 +723,7 @@ class Importar(PruebaWeb):
             return False
         with mock.patch('importacion.vistas.segundo_plano.importando', side_effect=acaba):
             r = self.client.post(reverse('importacion:descartar', args=[importacion.pk]), follow=True)
-        self.assertContains(r, '«prueba.xlsx» ya se ha importado: no se ha descartado.')
+        self.assertContains(r, 'Este fichero ya se importó o se descartó.')
         importacion.refresh_from_db()
         self.assertEqual(importacion.estado, Importacion.Estado.HECHA)
         self.assertTrue(importacion.contenido)

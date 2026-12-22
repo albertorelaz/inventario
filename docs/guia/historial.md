@@ -16,8 +16,9 @@ Cada ficha tiene la pestaña **Historial**: sus cambios y sus notas, del más re
 - **Qué**: Alta, Cambio o Baja.
 - **Detalle**: cada dato que cambió, con el valor de antes tachado y el nuevo. En el alta, los datos con los que se
   creó. Arriba, el motivo, si lo tiene: el del escáner («Asignada → Candidata a liberar. Lleva 45 días sin
-  responder...») o «Importación (nombre del fichero)», que enlaza con el resultado de esa importación si puedes
-  abrirla (las tuyas; un superusuario, todas).
+  responder...»), «Importación (nombre del fichero)» o «Auditoría del 01/12/2026» (el [software de una
+  auditoría](importar-y-exportar.md#el-software-de-una-auditoría)), que enlazan con el resultado de esa importación si
+  puedes abrirla (las tuyas; un superusuario, todas).
 
 Se enseñan los 500 cambios más recientes; si hay más, lo dice arriba y la descarga los lleva todos.
 

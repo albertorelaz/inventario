@@ -5,7 +5,7 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils.html import format_html
 
-from aplicaciones.models import OrigenSoftware, Software, SoftwareInstalado
+from aplicaciones.models import LEIDOS, Software, SoftwareInstalado
 from nucleo.filtros import un_id
 from nucleo.formularios import FormularioBase
 from nucleo.selector_icono import SelectorIcono
@@ -125,20 +125,21 @@ class MaquinaFormulario(FormularioBase):
 
     def _software_a_mano(self):
         """El software, del catálogo escrito a mano («Nombre versión»), y marcado lo que apuntó una persona (a mano o
-        importado). Lo que apuntó la lectura SNMP ni sale marcado ni se toca al guardar (_guarda_software): en un
-        servidor son cientos y pasarían del tope de campos de un formulario."""
+        importado). Lo que apuntó la lectura SNMP o una auditoría (LEIDOS) ni sale marcado ni se toca al guardar
+        (_guarda_software): en un servidor son cientos y pasarían del tope de campos de un formulario."""
         suyos = []
         if self.instance.pk:
             suyos = list(SoftwareInstalado.objects.filter(maquina=self.instance)
-                         .exclude(origen=OrigenSoftware.AUTOMATICO).values_list('software_id', flat=True))
+                         .exclude(origen__in=LEIDOS).values_list('software_id', flat=True))
             if not self.is_bound:
                 self.initial['software'] = suyos
         campo = self.fields['software']
         campo.queryset = Software.objects.filter(Q(automatico=False) | Q(pk__in=suyos)).order_by('nombre', 'version')
         campo.help_text = ('Del catálogo escrito a mano (Aplicaciones → Software), lo que apunta una persona: lo que '
                            'se marca queda «A mano», desde hoy, y lo que se desmarca se quita de su software '
-                           'instalado. Lo que apunta la lectura SNMP no sale marcado ni se quita al guardar: está en '
-                           'su software instalado (la lista a la que lleva la tarjeta «Software» de la ficha).')
+                           'instalado. Lo que apuntan la lectura SNMP y las auditorías no sale marcado ni se quita al '
+                           'guardar: está en su software instalado (la lista a la que lleva la tarjeta «Software» de '
+                           'la ficha).')
         # añadir y quitar software instalado tienen sus permisos, como en su lista y en la importación: sin ninguno de
         # los dos, el campo no se puede tocar; con uno, al guardar solo se hace eso (_guarda_software)
         if self.usuario is not None and not (self.puede_software('add') or self.puede_software('delete')):
@@ -179,11 +180,11 @@ class MaquinaFormulario(FormularioBase):
     def _guarda_software(self, ids):
         """Lo marcado (ids): se quita lo que apuntó una persona y ya no está marcado, y se añade lo que no tenía («A
         mano», desde hoy: lo que pone SoftwareInstalado por defecto), cada uno con su historial. Lo que ya tenía se
-        queda como estaba, y lo que apuntó la lectura SNMP no se toca. Quitar y añadir, cada uno con su permiso
-        (puede_software): sin el suyo, no se hace."""
+        queda como estaba, y lo que apuntaron la lectura SNMP o una auditoría no se toca. Quitar y añadir, cada uno con
+        su permiso (puede_software): sin el suyo, no se hace."""
         m = self.instance
         if self.puede_software('delete'):
-            (SoftwareInstalado.objects.filter(maquina=m).exclude(origen=OrigenSoftware.AUTOMATICO)
+            (SoftwareInstalado.objects.filter(maquina=m).exclude(origen__in=LEIDOS)
              .exclude(software_id__in=ids).delete())
         if self.puede_software('add'):
             ya = set(SoftwareInstalado.objects.filter(maquina=m, software_id__in=ids)

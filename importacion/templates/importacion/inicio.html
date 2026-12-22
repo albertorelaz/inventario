@@ -75,6 +75,18 @@
   </div>
 </div>
 
+{% if puede_auditar %}
+<div class="card mb-3" id="software-de-la-auditoria">
+  <div class="card-body d-flex flex-wrap gap-2 align-items-center">
+    <div class="me-auto">
+      <h3 class="card-title mb-1">Software de la auditoría</h3>
+      <div class="text-secondary small">El software instalado de los servidores sin agente SNMP, desde el fichero de una auditoría (<code>Máquina;Software;Versión</code>): en cada máquina del fichero reemplaza al de la auditoría anterior.</div>
+    </div>
+    <a href="{% url 'importacion:auditoria' %}" class="btn"><i class="ti ti-file-search" aria-hidden="true"></i> Software de la auditoría</a>
+  </div>
+</div>
+{% endif %}
+
 {% if recientes %}
 <div class="card mb-3">
   <div class="card-header">
