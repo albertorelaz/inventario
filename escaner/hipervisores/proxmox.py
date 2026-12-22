@@ -295,7 +295,7 @@ def _virtual(r):
 
 
 def _partes(valor):
-    """{clave: valor} de una línea de la configuración («virtio=BC:24:11:00:00:01,bridge=vmbr0,firewall=1»); lo que
+    """{clave: valor} de una línea de la configuración («virtio=00:00:5E:00:53:01,bridge=vmbr0,firewall=1»); lo que
     va sin «=» (el volumen de un disco: «local-lvm:vm-100-disk-0»), con la clave ''."""
     salida = {}
     for trozo in A.texto(valor, 1000).split(','):

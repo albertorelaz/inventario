@@ -229,7 +229,7 @@ def numero(valor, minimo=0, maximo=2 ** 63 - 1):
 
 
 def mac(valor):
-    """La MAC (aa:bb:cc:dd:ee:ff) de un texto de la API; '' si no es una MAC o es la de todo ceros."""
+    """La MAC (en minúsculas, con dos puntos) de un texto de la API; '' si no es una MAC o es la de todo ceros."""
     if not isinstance(valor, str) or len(valor) > 40:
         return ''
     return L.mac(valor)
