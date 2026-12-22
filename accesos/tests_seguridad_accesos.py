@@ -243,3 +243,31 @@ class Sesion(TestCase):
         sesion.save()
         self.assertEqual(self.client.get('/').status_code, 200)
         self.assertAlmostEqual(self.client.session[ENTRADA], timezone.now().timestamp(), delta=60)
+
+    def test_la_limpieza_diaria_borra_las_caducadas(self):
+        """Django no borra solo las sesiones caducadas de la base: lo hace la limpieza diaria (accesos/limpiezas.py)."""
+        import io
+
+        from django.contrib.sessions.models import Session
+        from django.core.management import call_command
+
+        from nucleo import registros
+
+        from .limpiezas import LIMPIEZAS, sesiones_caducadas
+        pepa = get_user_model().objects.create_user('pepa', '', CLAVE)
+        self.client.force_login(pepa)
+        viva = self.client.session.session_key
+        ahora = timezone.now()
+        for n in range(3):
+            Session.objects.create(session_key=f'caducada{n:032d}', session_data='', expire_date=ahora - timedelta(n))
+        self.assertEqual(sesiones_caducadas(ahora + timedelta(seconds=1))[0], 3)
+        self.assertEqual(list(Session.objects.values_list('session_key', flat=True)), [viva])
+        self.assertEqual(self.client.get('/').status_code, 200)        # la que sigue viva, sirve
+        # la encuentra la limpieza diaria
+        self.assertIn(sesiones_caducadas, [r.funcion for r in registros.limpiezas()])
+        self.assertEqual(LIMPIEZAS, [sesiones_caducadas])
+        Session.objects.create(session_key='caducada' + 'x' * 32, session_data='', expire_date=ahora - timedelta(1))
+        salida = io.StringIO()
+        call_command('limpieza_diaria', stdout=salida, no_color=True)
+        self.assertIn('Sesiones caducadas (se borran: ya no sirven para entrar): 1 fila', salida.getvalue())
+        self.assertEqual(list(Session.objects.values_list('session_key', flat=True)), [viva])

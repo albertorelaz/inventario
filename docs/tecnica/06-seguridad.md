@@ -85,7 +85,8 @@ Lo que la aplicación hace en el navegador, en concreto:
 - **Nada en la caché**: lo que ve quien ha entrado (listas, fichas, descargas) no se guarda en el navegador. En un puesto
   compartido, el siguiente no lo ve con «Atrás».
 - **Cookies** solo por HTTPS, la de la sesión sin acceso desde JavaScript, y la sesión caduca a los 60 minutos sin usarla,
-  al cerrar el navegador y, siempre, a las 12 horas.
+  al cerrar el navegador y, siempre, a las 12 horas. Las caducadas las borra de la base la limpieza diaria
+  (accesos/limpiezas.py): no se quedan en ella ni en las copias.
 - **Ninguna redirección a otra web**: los enlaces de «volver» solo llevan a páginas de la propia aplicación.
 - **La IP de quien se conecta** solo se toma de la cabecera del proxy si la petición viene del proxy: quien llegara
   directo a la aplicación no podría hacerse pasar por otra IP.
