@@ -32,7 +32,8 @@ consultas SNMP» de Ajustes). En cada lectura:
 2. **Por su MAC**, si es de una sola máquina virtual del inventario. Si es de un equipo físico, o de varias máquinas,
    no se toca nada y lo dice en los avisos.
 3. **Por su nombre**, o por su nombre corto (`db01` casa con `db01.example.org`), si hay una sola máquina virtual sin
-   retirar con ese nombre.
+   retirar con ese nombre y no va ya con una virtual de otro clúster (dos clústeres con una virtual que se llama igual
+   no se quitan la máquina el uno al otro).
 
 **Lo que cambia en cada máquina virtual**, y solo eso:
 
