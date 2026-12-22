@@ -125,6 +125,11 @@ SERVIDORES = (('pve api daemon', 'proxmox'),)
 VERSION = re.compile(r'v?\d[a-z\d]*')
 # los trozos del título de una web: «pve1 - Proxmox Virtual Environment», «Login | OPNsense», «Tower/Login»
 TROZOS_TITULO = re.compile(r'\s+[-–—]\s+|\s*[|·•»:/]\s*')
+# lo que separa las palabras sueltas de un trozo del título: todo menos letras, números y lo que va dentro de un
+# nombre de máquina (guiones, puntos, guiones bajos: «nas-docs», «docs.example.org» son una sola, y no van sueltas)
+SUELTAS = re.compile(r'[^\w.-]+')
+# el nombre de un programa con su extensión, que es esa palabra («Wiki.js», el título de cada página de su wiki)
+CON_EXTENSION = re.compile(r'([^\W_]+)\.js', re.I)
 
 # los sistemas operativos generales y los firmwares de red: su logo va en una insignia. Primero los más concretos
 # («windows server» antes que «windows», «cisco ios» antes que «ios»); Linux, al final
@@ -666,9 +671,23 @@ def de_la_web(texto, cabecera=False):
         propia = next((_PLATAFORMA[clave] for firma, clave in SERVIDORES
                        if palabras[:len(firma.split())] == firma.split()), None)
         return propia or es_el_producto(texto)
-    if SOBRE_EL_PRODUCTO.intersection(normaliza(suelta).strip() for suelta in texto.split()):
+    if _habla_de_ella(texto):
         return None
     return next((x for x in map(es_el_producto, TROZOS_TITULO.split(texto)) if x), None)
+
+
+def _habla_de_ella(titulo):
+    """Si el título de una web tiene una palabra de SOBRE_EL_PRODUCTO suelta en alguno de sus trozos: separada de
+    las demás por espacios, por los separadores del título o por otros signos («Wiki - Proxmox VE», «Wiki:Proxmox VE»,
+    «Docs|Proxmox VE», «Proxmox VE | Wiki.js»), no pegada a otras con un guion o un punto, que es el nombre de una
+    máquina («TrueNAS - nas-docs», «docs.example.org - Proxmox VE»)."""
+    for trozo in TROZOS_TITULO.split(unicodedata.normalize('NFKC', titulo)):
+        for suelta in SUELTAS.split(trozo):
+            suelta = suelta.strip('.-_')
+            programa = CON_EXTENSION.fullmatch(suelta)
+            if normaliza(programa[1] if programa else suelta).strip() in SOBRE_EL_PRODUCTO:
+                return True
+    return False
 
 
 def _regex_bd(catalogo):

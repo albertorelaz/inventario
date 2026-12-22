@@ -80,7 +80,8 @@ pon pfSense como el software sobre el que va su despliegue). No cuentan los agen
 máquinas virtuales (VMware Tools, hyperv-daemons), los clientes y los programas de escritorio (Synology Drive Client,
 proxmox-backup-client, VMware Workstation o Horizon), los paquetes de un producto de Proxmox que instalan también los
 otros (de Proxmox cuentan proxmox-ve, pve-manager y proxmox-backup-server), ni una web cuyo título solo la menciona
-(«Wiki interna - Guía de Proxmox»). Una virtual solo es un hipervisor (Proxmox VE, ESXi, Hyper-V...) si lo dice su
+(«Wiki interna - Guía de Proxmox», «Proxmox VE | Wiki.js»; en cambio «TrueNAS - nas-docs» sí es un TrueNAS: «docs»
+va dentro del nombre de la máquina). Una virtual solo es un hipervisor (Proxmox VE, ESXi, Hyper-V...) si lo dice su
 sistema operativo: el resto de lo que lo nombra es de su anfitrión.
 
 El panel de la máquina dice la plataforma y por qué: «Proxmox VE (puerto 8006 abierto)». Si no es la buena, corrige

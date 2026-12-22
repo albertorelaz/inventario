@@ -235,6 +235,27 @@ class Catalogo(SimpleTestCase):
                 self.assertIsNone(web(texto))
         self.assertIsNone(web('nginx/1.26', cabecera=True))
 
+    def test_una_web_que_habla_de_ella_aunque_vaya_pegada_a_un_signo(self):
+        """La palabra de una página que habla de la plataforma cuenta suelta en cualquier trozo del título, también
+        pegada a un separador sin espacios o con su extensión («Wiki.js», el título de cada página de esa wiki); la de
+        un nombre de máquina, no."""
+        def web(texto):
+            x = simbolos.de_la_web(texto)
+            return x.clave if x else None
+        for texto in ('Wiki:Proxmox VE', 'Wiki/Proxmox VE', 'Docs|Proxmox VE', 'Proxmox VE | Wiki.js',
+                      'Proxmox VE|Wiki.js', 'Proxmox VE - wiki.JS', 'Proxmox VE·Docs', 'Proxmox VE (Wiki)',
+                      'Proxmox VE, manual', 'Guía:Proxmox VE', 'Proxmox VE » Documentación', 'Proxmox VE – Foro',
+                      'Wiki\xa0-\xa0Proxmox VE', 'Wiki–Proxmox VE', 'TrueNAS - Docs.'):
+            with self.subTest(texto=texto):
+                self.assertIsNone(web(texto))
+        # pegadas a otras con un guion, un punto o un guion bajo: el nombre de una máquina, no veta
+        for texto, clave in (('TrueNAS - nas-docs', 'truenas'), ('pve-clientes - Proxmox VE', 'proxmox'),
+                             ('docs.example.org - Proxmox VE', 'proxmox'), ('Proxmox VE - wiki-01', 'proxmox'),
+                             ('wiki_01 | Proxmox VE', 'proxmox'), ('Proxmox VE - wiki.example.org', 'proxmox'),
+                             ('nas-docs:TrueNAS', 'truenas'), ('pve-wiki/Proxmox VE', 'proxmox')):
+            with self.subTest(texto=texto):
+                self.assertEqual(web(texto), clave)
+
     def test_iniciales(self):
         self.assertEqual(simbolos.iniciales('APC'), 'APC')
         self.assertEqual(simbolos.iniciales('Globex Corporation'), 'G')
