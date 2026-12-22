@@ -584,7 +584,8 @@ cables, y la **vista de cables** dibuja un equipo con todo lo que tiene conectad
   `lee_svg` solo acepta de ellos lo que sabe que es seguro (el `<svg>` con unos atributos, `<title>` y `<path d>`); el
   servidor manda solo los trazos que se usan: el mapa los pinta en un canvas, en capas compartidas (lo de en medio y
   cada insignia: una imagen por icono, no por combinación), y la vista de cables los pone una vez en la página
-  (`<symbol>`) y cada caja los usa.
+  (`<symbol>`) y cada caja los usa. El PNG del mapa espera a tener todas las imágenes (también si el tema cambia
+  mientras), y un doble clic hace uno solo.
 - **Lo que deja de verse se va.** Los enlaces de LLDP/CDP y los puertos leídos por SNMP que no se ven en 30 días se
   borran, y las MACs vistas, a los 365 días. Lo apuntado a mano no se borra nunca.
 - **Enlaces sugeridos.** Los cables que seguramente hay y no están apuntados se deducen al pedirlos, con unas pocas

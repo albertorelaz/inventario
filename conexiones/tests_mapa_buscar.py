@@ -544,17 +544,34 @@ class LoSacado(SimpleTestCase):
 
     def test_el_png_lleva_todos_los_iconos(self):
         """Cytoscape lee la imagen de un nodo al pintarlo en la pantalla y el PNG solo lleva las ya leídas: antes de
-        hacerlo se piden todas (con su caché) y se espera a que estén, un tiempo como mucho; y un segundo clic mientras
-        tanto no hace otro."""
+        hacerlo se piden todas (con su caché) y se espera a que estén, un tiempo como mucho; y otra vez con las que
+        lleven los nodos entonces (un cambio de tema mientras tanto les pone otras), dentro del mismo tiempo."""
         base = codigo('conexiones/mapa.js')
         desde = base.index('function leeImagenes(')
         descarga = base[desde:base.index('// ------', desde)]
         self.assertIn("r.getCachedImage(u, 'anonymous', lista);", descarga)
         self.assertIn("img.addEventListener('error', lista);", descarga)
         self.assertIn('Promise.race([Promise.all(esperas),', descarga)
-        self.assertIn('if (descargando) { return; }', descarga)
-        self.assertLess(descarga.index('leeImagenes().then('), descarga.index('enPng(escala, c)'))
+        # hasta que no falte ninguna de las que llevan ahora o se acabe el tiempo, que cuenta desde que se pulsó
+        self.assertIn('if (!faltan || queda <= 0) { return Promise.resolve(); }', descarga)
+        self.assertIn('.then(function () { return leeImagenes(hasta); });', descarga)
+        self.assertIn('leeImagenes(window.performance.now() + ESPERA_PNG).then(', descarga)
+        self.assertLess(descarga.index('leeImagenes(window.performance.now()'), descarga.index('enPng(escala, c)'))
         self.assertRegex(base, r'var ESPERA_PNG = \d{4};')
+
+    def test_un_doble_clic_hace_un_png(self):
+        """Un segundo clic mientras se hace el PNG no hace otro, tampoco con las imágenes ya leídas: entonces cy.png va
+        en el mismo turno que el primer clic y el segundo llega cuando ya ha acabado. Cuenta cuándo se pulsó (su
+        timeStamp), no si hay uno en marcha al llegar, y se apunta cuándo acaba al final, después de cy.png."""
+        base = codigo('conexiones/mapa.js')
+        desde = base.index('function descarga(')
+        descarga = base[desde:base.index('// ------', desde)]
+        self.assertIn("else if (accion === 'png') { descarga(ev.timeStamp); }", base)
+        self.assertIn('if (descargando || (cuando && cuando < descargado)) { return; }', descarga)
+        self.assertIn('var acaba = function () { descargando = false; descargado = window.performance.now(); };',
+                      descarga)
+        self.assertLess(descarga.index('enPng(escala, c)'), descarga.index('}).then(acaba, acaba);'))
+        self.assertEqual(descarga.count('descargando = false'), 1)
 
     def test_una_imagen_por_capa(self):
         """La figura de un nodo va en capas compartidas (lo de en medio, cada insignia), no una imagen por combinación;

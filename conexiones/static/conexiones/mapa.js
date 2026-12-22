@@ -1195,10 +1195,12 @@
   // Las imágenes de los nodos: Cytoscape lee la de un nodo la primera vez que lo pinta en la pantalla, y en el PNG solo
   // pone las que ya tiene leídas (no las espera): lo que aún no se ha visto (fuera de la pantalla, o de cerca cuando se
   // mira de lejos) saldría sin su icono. Antes de hacerlo, se le piden todas, con su misma caché (getCachedImage, como
-  // al pintar un nodo), y se espera a que estén: ESPERA_PNG ms como mucho (luego, con las que haya)
+  // al pintar un nodo), y se espera a que estén; luego, otra vez con las que lleven entonces los nodos (si mientras
+  // tanto ha cambiado el tema, recolorea les ha puesto otras), hasta que estén todas o hasta ESPERA_PNG ms después de
+  // pulsar (luego, con las que haya)
   var ESPERA_PNG = 5000;
-  function leeImagenes() {
-    var r = cy.renderer(), urls = {};
+  function leeImagenes(hasta) {
+    var r = cy.renderer(), urls = {}, faltan = false;
     cy.nodes().forEach(function (n) {
       (n.pstyle('background-image').value || []).forEach(function (u) {
         if (u && u !== 'none') { urls[u] = true; }
@@ -1207,18 +1209,25 @@
     var esperas = Object.keys(urls).map(function (u) {
       return new Promise(function (lista) {
         var img = r.getCachedImage(u, 'anonymous', lista);
-        if (img.complete) { lista(); } else { img.addEventListener('error', lista); }
+        if (img.complete) { lista(); } else { faltan = true; img.addEventListener('error', lista); }
       });
     });
-    return Promise.race([Promise.all(esperas),
-                         new Promise(function (lista) { window.setTimeout(lista, ESPERA_PNG); })]);
+    var queda = hasta - window.performance.now();
+    if (!faltan || queda <= 0) { return Promise.resolve(); }
+    return Promise.race([Promise.all(esperas), new Promise(function (lista) { window.setTimeout(lista, queda); })])
+      .then(function () { return leeImagenes(hasta); });
   }
 
-  var descargando = false;
-  function descarga() {
-    if (descargando) { return; }
+  // Un clic mientras se hace no hace otro. Tampoco uno que llega justo después: cy.png no suelta el hilo, y el segundo
+  // clic de un doble clic espera a que acabe y llega ya sin nada en marcha (si las imágenes ya estaban, todo en el
+  // mismo turno). Se mira cuándo se pulsó (ev.timeStamp, del mismo reloj que performance.now()): antes de que acabara
+  // la anterior, nada
+  var descargando = false, descargado = 0;
+  function descarga(cuando) {
+    if (descargando || (cuando && cuando < descargado)) { return; }
     descargando = true;
-    leeImagenes().then(function () {
+    var acaba = function () { descargando = false; descargado = window.performance.now(); };
+    leeImagenes(window.performance.now() + ESPERA_PNG).then(function () {
       var c = colores();
       var caja = cy.elements().boundingBox();
       var ancho = Math.max(1, Math.ceil(caja.w)), alto = Math.max(1, Math.ceil(caja.h));
@@ -1237,7 +1246,7 @@
       a.click();
       a.remove();
       window.setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
-    }).then(function () { descargando = false; }, function () { descargando = false; });
+    }).then(acaba, acaba);
   }
 
   // ---------------------------------------------------------------------------------------------- arranque
@@ -1274,7 +1283,7 @@
     if (accion === 'ajustar') { ajusta(); }
     else if (accion === 'acercar') { zoomA(cy.zoom() * PASO); }
     else if (accion === 'alejar') { zoomA(cy.zoom() / PASO); }
-    else if (accion === 'png') { descarga(); }
+    else if (accion === 'png') { descarga(ev.timeStamp); }
     else if (accion === 'cerrar') { cy.elements(':selected').unselect(); oculta(); }
     else if (boton.dataset.mapaNivel) {
       // al centro de lo que se mira, con el zoom del medio de ese nivel
