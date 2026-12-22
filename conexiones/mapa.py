@@ -57,6 +57,7 @@ Cada paso es lineal en lo que coloca: cientos de máquinas se colocan en miliseg
 Se lee con un número fijo de consultas, sean cuantas sean las máquinas (lee). El permiso es el del diagrama de los
 cables (ver los enlaces); el enlace a la ficha de cada cosa, solo si se puede ver.
 """
+import functools
 import ipaddress
 import math
 from collections import Counter, defaultdict
@@ -233,7 +234,6 @@ class Lectura:
     sin_ubicacion: int = 0
     en_el_mapa: set = field(default_factory=set)        # las ubicaciones que salen
     ocultas: dict = field(default_factory=dict)         # las que no salen por su marca o la de una de arriba (ocultas)
-    simbolos: dict = field(default_factory=dict)        # {máquina: su Simbolo} (conexiones/simbolos.py)
 
 
 def ocultas(filas):
@@ -334,7 +334,7 @@ def lee(filtro=None):
         enlaces = [e for e in enlaces if e.equipo_a_id in maquinas or e.equipo_b_id in maquinas]
     return Lectura(sedes=sedes, ubicaciones=ubicaciones, maquinas=maquinas, ips=ips, segmentos=segmentos,
                    enlaces=enlaces, de_red=set(categorias_de_red()), sin_ubicacion=sin_ubicacion, en_el_mapa=salen,
-                   ocultas=escondidas, simbolos=simbolos.de_maquinas(maquinas.values()))
+                   ocultas=escondidas)
 
 
 class Segmentos:
@@ -545,6 +545,8 @@ class Mapa:
     def __init__(self, datos, usuario=None, filtro=None):
         puede = usuario.has_perm if usuario is not None else (lambda permiso: False)
         self.d, self.filtro = datos, filtro or {}
+        # de qué puede salir la plataforma de cada máquina (y su sistema operativo): lo que puede ver el usuario
+        self.fuentes = simbolos.fuentes_de(usuario)
         self.ver = {clave: puede(permiso) for clave, permiso in (
             ('maquina', 'maquinas.view_maquina'), ('ubicacion', 'ubicaciones.view_ubicacion'),
             ('sede', 'ubicaciones.view_sede'), ('segmento', 'red.view_segmento'), ('enlace', 'conexiones.view_enlace'))}
@@ -577,9 +579,15 @@ class Mapa:
         """El de su categoría: el de su símbolo, y el que pinta el mapa si no lo trae dibujado (uno propio)."""
         return iconos.de_categoria(m.categoria if m.categoria_id else None, m.tipo)
 
+    @functools.cached_property
+    def por_maquina(self):
+        """{máquina: su Simbolo} (simbolos.de_maquinas), con lo que puede ver el usuario. Se lee la primera vez que
+        hace falta: el buscador (mapa_buscar.fuera_del_mapa) lee el mapa sin dibujarlo, y no lo necesita."""
+        return simbolos.de_maquinas(self.d.maquinas.values(), self.fuentes)
+
     def simbolo(self, *maquinas):
         """El Simbolo de una máquina o el común de varias («NAS ×7»)."""
-        lista = [self.d.simbolos.get(m.pk) or simbolos.simbolo(m) for m in maquinas]
+        lista = [self.por_maquina.get(m.pk) or simbolos.simbolo(m, (), self.fuentes) for m in maquinas]
         return lista[0] if len(lista) == 1 else simbolos.comun(lista)
 
     def figura(self, *maquinas):

@@ -45,7 +45,7 @@ import itertools
 import math
 import re
 from collections import Counter, defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import urlencode
 
 from django import forms
@@ -56,7 +56,7 @@ from django.utils import timezone
 
 from . import simbolos
 
-ANCHO_MIN = 210             # cabe el icono (ICONO) y, a su derecha, un nombre de LETRAS
+ANCHO_MIN = 214             # cabe el icono (ICONO) y, a su derecha (con aire tras sus insignias), un nombre de LETRAS
 ALTO = 54                   # tres líneas: el nombre; «Categoría · IP»; «48 puertos · 30 conectados»
 ANCHO_PUERTO = 58           # lo que ocupa cada punta en el borde de una caja: cabe «Gi1/0/48»
 SEP_X = 28
@@ -1305,7 +1305,6 @@ class Lectura:
     retirados: int = 0
     en_segmento: set = None
     dentro: set = None
-    simbolos: dict = field(default_factory=dict)        # {máquina: su Simbolo} (conexiones/simbolos.py)
 
 
 def del_segmento(segmento):
@@ -1374,8 +1373,7 @@ def lee(filtro=None):
         enlaces=enlaces, maquinas=por_pk, de_red={pk for pk, m in por_pk.items() if m.categoria_id in red},
         puertos={c['maquina']: (c['total'], c['conectados']) for c in cuentas},
         sedes=dict(Sede.objects.values_list('pk', 'nombre')), ubicaciones=ubicaciones,
-        sin_enlaces=sueltos, retirados=retirados, en_segmento=en_segmento, dentro=dentro,
-        simbolos=simbolos.de_maquinas(por_pk.values()))
+        sin_enlaces=sueltos, retirados=retirados, en_segmento=en_segmento, dentro=dentro)
 
 
 # ------------------------------------------------------------------------------------------------ la página
@@ -1398,14 +1396,30 @@ class _Pagina:
         self.ver_sede = puede('ubicaciones.view_sede')
         self.ahora = timezone.now()
         self._maquinas = {}
+        # el símbolo de cada máquina (conexiones/simbolos.py), con lo que puede ver el usuario
+        self.fuentes = simbolos.fuentes_de(usuario)
+        self.simbolos = simbolos.de_maquinas(datos.maquinas.values(), self.fuentes)
         self.dibujos = set()        # los de los símbolos dibujados: van una vez en la página (simbolos.sprite)
         self.figuras = {}           # {figura: su id}: cada una, un <g> en la página (simbolos.figuras)
         self.leyenda = {}           # {máquina: (Simbolo, categoría)} de las dibujadas, para la leyenda de los iconos
 
-    def simbolo(self, m, s):
-        """El símbolo de una máquina en la plantilla: el id de su figura (f: la de una caja; r: la de una fila de
-        un racimo), que va una vez en la página (simbolos.figuras: con cientos de switches iguales, una). Un icono
-        propio que no va dibujado, con el de su tipo."""
+    def simbolo(self, m):
+        return self.simbolos.get(m.pk) or simbolos.simbolo(m, (), self.fuentes)
+
+    def figura(self, m, fila=False):
+        """El id de la figura de una máquina dibujada, en una caja o en una fila de un racimo (fila: solo lo de en
+        medio; simbolos.de_fila), que va una vez en la página (simbolos.figuras: con cientos de switches iguales,
+        una). La apunta en la leyenda tal como se dibuja: solo lo dibujado (una sección con demasiados equipos no
+        dibuja nada) y, si sale en una caja, lo de la caja. Un icono propio que no va dibujado, con el de su tipo (en
+        la leyenda también)."""
+        s = self.simbolo(m)
+        if simbolos.dibujo(s.base) is None:
+            s = replace(s, base=simbolos.de_tipo(s.tipo))
+        if fila:
+            s = simbolos.de_fila(s)
+        if not fila or m.pk not in self.leyenda:
+            self.leyenda[m.pk] = (s, m.categoria.nombre if m.categoria_id else '')
+
         def pieza(nombre):
             if not nombre:
                 return '', ''
@@ -1413,11 +1427,9 @@ class _Pagina:
                 nombre = simbolos.de_tipo(s.tipo)
             self.dibujos.add(nombre)
             return nombre, simbolos.estilo(nombre)
-        grande = pieza(s.grande)
-        figura = (s.tipo, grande, pieza(s.izquierda), pieza(s.derecha), s.letras)
-        self.leyenda[m.pk] = (s, m.categoria.nombre if m.categoria_id else '')
-        return {'f': self.figuras.setdefault(figura, f'inv-f{len(self.figuras)}'),
-                'r': self.figuras.setdefault((s.tipo, grande), f'inv-f{len(self.figuras)}')}
+        figura = ((s.tipo, pieza(s.grande)) if fila else
+                  (s.tipo, pieza(s.grande), pieza(s.izquierda), pieza(s.derecha), s.letras))
+        return self.figuras.setdefault(figura, f'inv-f{len(self.figuras)}')
 
     def maquina(self, m):
         """Lo que se dice de una máquina en su caja, en su title y en la lista."""
@@ -1435,7 +1447,7 @@ class _Pagina:
         visto = getattr(m, 'visto_por_ultima_vez', None)        # lo pone b-maq
         lectura = getattr(getattr(m, 'lectura_snmp', None), 'ultima_buena', None)    # red-auto
         retirada = getattr(m, 'es_retirada', False)             # solo se dibuja con «Con las retiradas»
-        s = d.simbolos.get(m.pk) or simbolos.simbolo(m)
+        s = self.simbolo(m)
         lineas = [m.nombre, ' · '.join(x for x in (categoria, m.get_estado_display()) if x),
                   'Retirada (sale por «Con las retiradas»)' if retirada else '',
                   f'Sede: {_texto_sede(sede, d.sedes)}' if sede is not None else 'Sin sede',
@@ -1451,7 +1463,7 @@ class _Pagina:
             'estado': m.estado, 'estado_texto': m.get_estado_display(),
             'detalle': corta(' · '.join(x for x in (categoria, ip) if x) or m.get_tipo_display(), LETRAS + 4),
             'puertos': puertos.replace(', ', ' · '),
-            'titulo': '\n'.join(x for x in lineas if x), 'retirada': retirada, 'simbolo': self.simbolo(m, s),
+            'titulo': '\n'.join(x for x in lineas if x), 'retirada': retirada,
             'etiqueta': ', '.join(x for x in (m.nombre, categoria, m.get_estado_display().lower(),
                                               'retirada' if retirada else '') if x)}
         self._maquinas[m.pk] = info
@@ -1601,10 +1613,12 @@ def _dibujo(nodos, aristas, de_enlace, pagina, motivo, ruta_sin, raiz):
     grupos = _grupos(list(nodos.values()), pagina, ruta_sin)
     col = coloca(list(nodos.values()), aristas, raiz=raiz, grupos=grupos)
 
-    def caja(pk, fuera):
-        """La de una máquina en esta sección (una copia: la que no entra va atenuada, con el motivo)."""
+    def caja(pk, fuera, fila=False):
+        """La de una máquina en esta sección (una copia: la que no entra va atenuada, con el motivo), con su figura
+        (la de una caja o la de una fila de un racimo)."""
         info = dict(pagina.maquina(datos.maquinas[pk]))
         info['fuera'], info['otra'], info['actual'] = fuera, '', pk == raiz
+        info['figura'] = pagina.figura(datos.maquinas[pk], fila)
         if fuera:
             info['otra'] = motivo(pk)[1]
             info['titulo'] += f'\nAtenuada ({_minuscula(info["otra"])})'
@@ -1615,7 +1629,7 @@ def _dibujo(nodos, aristas, de_enlace, pagina, motivo, ruta_sin, raiz):
     for pk, (x, y, ancho, alto) in col.cajas.items():
         c = caja(pk, nodos[pk].fuera)
         x0, y0 = float(x), float(y)
-        c.update({'x': x, 'y': y, 'ancho': ancho, 'alto': alto, 'tx': _n(x0 + ICONO + 16), 'ty': _n(y0 + 17),
+        c.update({'x': x, 'y': y, 'ancho': ancho, 'alto': alto, 'tx': _n(x0 + ICONO + 20), 'ty': _n(y0 + 17),
                   'ty2': _n(y0 + 32), 'ty3': _n(y0 + 46), 'linea3': c['otra'] if c['fuera'] else c['puertos'],
                   'fx': _n(x0 + 8), 'fy': _n(y0 + (ALTO - ICONO) / 2)})
         cajas.append(c)
@@ -1637,7 +1651,7 @@ def _dibujo(nodos, aristas, de_enlace, pagina, motivo, ruta_sin, raiz):
             e = de_enlace[clave_arista]
             del_padre, de_la_hoja = ((e['puerto_a'], e['puerto_b']) if e['a']['pk'] == r.padre
                                      else (e['puerto_b'], e['puerto_a']))
-            c = caja(clave_nodo, nodos[clave_nodo].fuera)
+            c = caja(clave_nodo, nodos[clave_nodo].fuera, fila=True)
             c.update({'x': _n(fx + FILA_CAJA), 'y': _n(fy), 'ancho': _n(FILA_CAJA_ANCHO), 'alto': _n(FILA_ALTO),
                       'tx': _n(fx + FILA_CAJA + FILA_ICONO + 10), 'ty': _n(fy + 13), 'ty2': _n(fy + 25),
                       'ix': _n(fx + FILA_CAJA + 5), 'iy': _n(fy + (FILA_ALTO - FILA_ICONO) / 2),
@@ -1810,11 +1824,13 @@ def de_pagina(filtro=None, usuario=None):
                     if usuario is not None and puede_importar(usuario, 'conexiones.Enlace') else None)
     # el formulario, con lo que vale (lo que no, ya no sale: se dice arriba)
     mostrado = DiagramaFiltro(initial={c: v for c, v in valores.items() if v is not None})
-    # la leyenda de los símbolos (lo dibujado y el ejemplo) y sus dibujos, una vez en la página
-    leyenda = simbolos.leyenda(pagina.leyenda.values())
+    # la leyenda de los símbolos (lo dibujado y el ejemplo) y sus dibujos, una vez en la página; sin nada dibujado
+    # (secciones con demasiados equipos), sin leyenda
+    leyenda = simbolos.leyenda(pagina.leyenda.values()) if pagina.leyenda else []
     pagina.dibujos.update(f['dibujo'] for grupo in leyenda for f in grupo['filas'] if f['svg'])
     muestra = simbolos.muestra()
-    pagina.dibujos.update(muestra['dibujos'])
+    if leyenda:
+        pagina.dibujos.update(muestra['dibujos'])
     return {
         'diagramas': secciones, 'lentos': sorted(lentos.values(), key=lambda e: e['texto'].lower()),
         'sin_enlaces': sin_enlaces, 'retirados': datos.retirados,

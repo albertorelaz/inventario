@@ -7,22 +7,30 @@ qué es cada una, en qué plataforma funciona y quién la fabrica.
 - La plataforma (Proxmox VE, VMware ESXi, Hyper-V, TrueNAS, pfSense, Synology DSM...): si se sabe, su logo va en grande
   y el icono de la máquina pasa a una insignia pequeña, arriba a la izquierda (así no se pierde lo que es). Sale de lo
   que ya hay en el inventario, por este orden, y manda la primera que la nombra:
-    1. el clúster de una física (el de un hipervisor);
+    1. el clúster de una física (el de un hipervisor), si no está retirado;
     2. su sistema operativo;
-    3. una aplicación desplegada en ella (o el software sobre el que va el despliegue);
+    3. una aplicación desplegada en ella (o el software sobre el que va el despliegue), si no está retirada;
     4. su software instalado;
-    5. un puerto abierto que el escáner reconoce (el 8006, «proxmox»: escaner/puertos.SERVICIOS);
-    6. el título o la cabecera Server de una web encontrada en ella.
+    5. un puerto abierto que el escáner reconoce (el 8006, «proxmox»: escaner/puertos.SERVICIOS), solo de una física
+       de servidores o aún sin categoría (un PC con VMware Workstation abre el 902 y no es un hipervisor);
+    6. el título o la cabecera Server de una web encontrada en ella, si no está descartada.
+  De una aplicación, un software o una web solo cuenta lo que es la plataforma, no lo que solo la nombra: su nombre (o
+  un trozo del título de la web) empieza por la plataforma («Proxmox VE 8», «pve-manager», «pve1 - Proxmox Virtual
+  Environment») y no es un agente, un cliente o una página sobre ella («VMware Tools», «proxmox-backup-client»,
+  «Synology Drive Client», «Wiki - Guía de Proxmox»: es_el_producto, de_la_web). Una máquina virtual solo lleva un
+  hipervisor (Proxmox VE, VMware, Hyper-V, Nutanix) si lo dice su sistema operativo: lo demás es de su anfitrión.
   Lo que la delata va en la ficha del mapa y en el title de la vista de cables: «Proxmox VE (puerto 8006 abierto)».
+  Solo con lo que puede ver quien mira (PERMISOS): sin ver el software instalado, ni su logo ni su nombre.
 - El sistema operativo general (Windows, Debian, Ubuntu, Red Hat...), si no hay plataforma: su logo en la insignia de
   arriba a la izquierda (el icono de la máquina sigue en grande: un mapa con cien PCs con Windows no se llena de
-  logos de Windows). Solo sale del sistema operativo de la máquina (su nombre o, si no se reconoce, su familia).
+  logos de Windows). Solo sale del sistema operativo de la máquina (su nombre o, si no se reconoce, su familia), y
+  solo a quien puede ver las máquinas.
 - El fabricante de su modelo: una insignia arriba a la derecha con su logo, o con sus iniciales si no hay logo
   (con licencia) de esa marca. Si es el mismo logo que el de la plataforma o el del sistema (un Synology con DSM, un
   Cisco con IOS), no se repite.
 
-Todo se calcula con un número fijo de consultas, sean cuantas sean las máquinas (de_maquinas: cuatro, además de lo
-que ya leen el mapa y la vista de cables con select_related).
+Todo se calcula con un número fijo de consultas, sean cuantas sean las máquinas (de_maquinas: cuatro como mucho,
+además de lo que ya leen el mapa y la vista de cables con select_related).
 
 Los dibujos son SVG de Tabler Icons (MIT) y de Simple Icons (CC0, solo los que no traen otra licencia), copiados tal
 cual de npm con su versión exacta en static/conexiones/iconos, con su huella (huellas.sha256) y la nota de sus
@@ -34,7 +42,7 @@ import functools
 import re
 import unicodedata
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 CARPETA = Path(__file__).resolve().parent / 'static' / 'conexiones' / 'iconos'
@@ -47,26 +55,35 @@ class Logo:
     """Una plataforma, un sistema operativo o una marca: su nombre, su dibujo (ti-... de Tabler, si-... de Simple
     Icons; '' si no hay ninguno con licencia), el color de la marca y las palabras que la nombran. Cada palabra vale
     al principio de una palabra del texto («windows» casa con «Windows10»); con un espacio al final, solo entera
-    («hp »: no casa con «HPE»)."""
+    («hp »: no casa con «HPE»). De una plataforma, además, sus firmas: los nombres del producto en sí, con los que
+    empieza el nombre de su software («Proxmox VE 8», «pve-manager»; es_el_producto). Sin firmas, sus palabras."""
     clave: str
     nombre: str
     dibujo: str
     color: str
     palabras: tuple
+    firmas: tuple = ()
 
 
-def _logo(clave, nombre, dibujo, color, *palabras):
-    return Logo(clave, nombre, dibujo, color, palabras)
+def _logo(clave, nombre, dibujo, color, *palabras, firmas=()):
+    return Logo(clave, nombre, dibujo, color, palabras, firmas)
 
 
-# las plataformas: su logo va en grande. Primero las más concretas («proxmox backup» antes que «proxmox»)
+# las plataformas: su logo va en grande. Primero las más concretas («proxmox backup» antes que «proxmox»). Las firmas,
+# las de las que tienen programas que no son ellas con el mismo nombre delante («Proxmox Mail Gateway», «VMware
+# Workstation», «Synology Drive», «QNAP Qfinder»)
 PLATAFORMAS = (
     _logo('proxmox-backup', 'Proxmox Backup Server', 'si-proxmox', 'E57000', 'proxmox backup'),
-    _logo('proxmox', 'Proxmox VE', 'si-proxmox', 'E57000', 'proxmox', 'pve '),
-    _logo('esxi', 'VMware ESXi', 'si-vmware', '607078', 'esxi', 'vsphere hypervisor'),
-    _logo('vmware', 'VMware', 'si-vmware', '607078', 'vmware', 'vsphere', 'vcenter'),
-    _logo('hyperv', 'Hyper-V', 'ti-brand-windows', '0078D4', 'hyper v', 'hyperv'),
-    _logo('nutanix', 'Nutanix', 'si-nutanix', '024DA1', 'nutanix', 'ahv '),
+    _logo('proxmox', 'Proxmox VE', 'si-proxmox', 'E57000', 'proxmox', 'pve ',
+          firmas=('proxmox ve', 'proxmox virtual environment', 'pve')),
+    _logo('esxi', 'VMware ESXi', 'si-vmware', '607078', 'esxi', 'vsphere hypervisor',
+          firmas=('vmware esxi', 'esxi', 'vmware vsphere hypervisor', 'vsphere hypervisor')),
+    _logo('vmware', 'VMware', 'si-vmware', '607078', 'vmware', 'vsphere', 'vcenter',
+          firmas=('vmware vcenter', 'vmware vsphere', 'vcenter', 'vsphere')),
+    _logo('hyperv', 'Hyper-V', 'ti-brand-windows', '0078D4', 'hyper v', 'hyperv',
+          firmas=('hyper v server', 'microsoft hyper v')),
+    _logo('nutanix', 'Nutanix', 'si-nutanix', '024DA1', 'nutanix', 'ahv ',
+          firmas=('nutanix aos', 'nutanix ahv', 'nutanix acropolis', 'ahv')),
     _logo('kubernetes', 'Kubernetes', 'si-kubernetes', '326CE5', 'kubernetes', 'k8s ', 'k3s '),
     _logo('truenas', 'TrueNAS', 'si-truenas', '0095D5', 'truenas'),
     _logo('freenas', 'FreeNAS', 'si-freenas', '343434', 'freenas'),
@@ -75,9 +92,30 @@ PLATAFORMAS = (
     _logo('pfsense', 'pfSense', 'si-pfsense', '212121', 'pfsense'),
     _logo('opnsense', 'OPNsense', 'si-opnsense', 'E44A20', 'opnsense'),
     _logo('openwrt', 'OpenWrt', 'si-openwrt', '00B5E2', 'openwrt'),
-    _logo('synology', 'Synology DSM', 'si-synology', 'B5B5B6', 'synology', 'diskstation', 'rackstation'),
-    _logo('qnap', 'QNAP QTS', 'si-qnap', '0C2E82', 'qnap', 'qts ', 'quts'),
+    _logo('synology', 'Synology DSM', 'si-synology', 'B5B5B6', 'synology', 'diskstation', 'rackstation',
+          firmas=('synology dsm', 'synology diskstation', 'synology rackstation', 'diskstation', 'rackstation')),
+    _logo('qnap', 'QNAP QTS', 'si-qnap', '0C2E82', 'qnap', 'qts ', 'quts',
+          firmas=('qnap qts', 'qnap quts', 'qts', 'quts')),
 )
+# las que son un hipervisor: una máquina virtual solo las lleva si lo dice su sistema operativo (una virtualización
+# anidada); su software («VMware Tools», «hyperv-daemons»), sus puertos y sus webs son los de su anfitrión
+HIPERVISORES = frozenset(('proxmox', 'esxi', 'vmware', 'hyperv', 'nutanix'))
+# las palabras de lo que acompaña o usa una plataforma sin serlo: los agentes y las herramientas de las máquinas
+# virtuales («VMware Tools», «hyperv-daemons»), los clientes («proxmox-backup-client», «Synology Drive Client»), los
+# programas de escritorio («VMware Workstation», «VMware Horizon Client») y las páginas que hablan de ella («Wiki -
+# Proxmox VE», «Proxmox VE Helper-Scripts»). Un nombre con una de ellas no es la plataforma
+NO_ES_EL_PRODUCTO = frozenset((
+    'client', 'clients', 'cliente', 'clientes', 'agent', 'agente', 'tools', 'tool', 'herramientas', 'utilities',
+    'daemon', 'daemons', 'guest', 'invitado', 'drive', 'driver', 'drivers', 'additions', 'workstation', 'player',
+    'fusion', 'horizon', 'remote', 'viewer', 'plugin', 'plug', 'connector', 'exporter', 'sdk', 'cli', 'powercli',
+    'converter', 'assistant', 'uploader', 'explorer', 'helper', 'scripts', 'wiki', 'docs', 'documentation',
+    'documentacion', 'manual', 'guide', 'guia', 'tutorial', 'forum', 'foro'))
+# la cabecera Server de una plataforma, que no empieza por su nombre -> la plataforma
+SERVIDORES = (('pve api daemon', 'proxmox'),)
+# lo que puede seguir al nombre de una plataforma y no cambia de qué producto es: su versión («Proxmox 8», «7u3»)
+VERSION = re.compile(r'v?\d[a-z\d]*')
+# los trozos del título de una web: «pve1 - Proxmox Virtual Environment», «Login | OPNsense», «Tower/Login»
+TROZOS_TITULO = re.compile(r'\s+[-–—]\s+|\s*[|·•»:/]\s*')
 
 # los sistemas operativos generales y los firmwares de red: su logo va en una insignia. Primero los más concretos
 # («windows server» antes que «windows», «cisco ios» antes que «ios»); Linux, al final
@@ -191,6 +229,15 @@ POR_CLUSTER = {'proxmox': 'proxmox', 'vmware': 'vmware', 'hyperv': 'hyperv', 'nu
 
 # de dónde sale la plataforma, de más a menos fuerte
 FUENTES = ('cluster', 'sistema', 'despliegue', 'software', 'puerto', 'web')
+# el permiso para ver cada una: lo que no puede ver quien mira no cuenta (ni su logo, que también lo delataría: el de
+# Proxmox de un puerto dice que el 8006 está abierto). El sistema operativo es un dato de la máquina (como su número de
+# serie): sin ver las máquinas, ni su logo ni su nombre
+PERMISOS = {'cluster': 'maquinas.view_cluster', 'sistema': 'maquinas.view_maquina',
+            'despliegue': 'aplicaciones.view_despliegue', 'software': 'aplicaciones.view_softwareinstalado',
+            'puerto': 'red.view_puertoabierto', 'web': 'descubrimiento.view_webencontrada'}
+# las categorías de las que vale un puerto abierto (como el clúster, solo de una física): las de servidores y las
+# que aún no tienen ('otro'); un PC con VMware Workstation (el 902) no es un hipervisor
+TIPOS_CON_PUERTO = ('servidor', 'otro')
 
 _PLATAFORMA = {p.clave: p for p in PLATAFORMAS}
 _SISTEMA = {s.clave: s for s in SISTEMAS}
@@ -504,12 +551,9 @@ def figuras(idents):
                 uso(pieza, _n(x + INSIGNIA * 0.4), _n(arriba), _n(lado))]
     salida = []
     for clave, ident in idents.items():
-        if len(clave) == 2:             # una fila de un racimo (un rótulo, algo más ancho: le cabe a la izquierda)
+        if len(clave) == 2:             # una fila de un racimo: solo lo de en medio (nunca un rótulo: de_fila)
             tipo, grande = clave
-            franja = rotulo(grande[0])
-            dibujo_ = uso(grande, -4, _n(FILA / 2 - (franja[0] + franja[1] / 2) * (FILA + 6) / 24), FILA + 6) \
-                if franja else uso(grande, 0, 0, FILA)
-            salida.append(format_html('<g id="{}" class="inv-t-{}">{}</g>', ident, tipo, dibujo_))
+            salida.append(format_html('<g id="{}" class="inv-t-{}">{}</g>', ident, tipo, uso(grande, 0, 0, FILA)))
             continue
         tipo, grande, izquierda, derecha, letras = clave
         partes = [format_html('<rect width="{}" height="{}" rx="8" class="inv-sim-fondo"/>', LADO, LADO)]
@@ -525,9 +569,11 @@ def figuras(idents):
                 partes += [format_html('<circle cx="{}" cy="3" r="{}" class="inv-sim-insignia"/>', cx, INSIGNIA),
                            uso(pieza, _n(cx - dentro / 2), _n(3 - dentro / 2), dentro)]
             elif texto:
+                # la letra, más pequeña cuantas más (como en el mapa): «HPE» o «ATEN» caben dentro del aro
                 partes += [format_html('<circle cx="{}" cy="3" r="{}" class="inv-sim-insignia inv-sim-sin-logo"/>',
                                        cx, INSIGNIA),
-                           format_html('<text x="{}" y="6" class="inv-sim-letras">{}</text>', cx, texto)]
+                           format_html('<text x="{}" y="3" class="inv-sim-letras inv-sim-letras-{}">{}</text>', cx,
+                                       min(len(texto), 4), texto)]
         salida.append(format_html('<g id="{}" class="inv-t-{}">{}</g>', ident, tipo,
                                   format_html_join('', '{}', ((p,) for p in partes))))
     return mark_safe(''.join(salida))
@@ -568,11 +614,51 @@ def normaliza(texto):
 
 
 def reconoce(texto, catalogo):
-    """El primer Logo del catálogo que nombra el texto, o None."""
+    """El primer Logo del catálogo que nombra el texto (en cualquier sitio), o None. Para lo que se escribe para decir
+    qué es (el sistema operativo de una máquina, un fabricante)."""
     texto = normaliza(texto)
     if texto == '  ':
         return None
     return next((x for x in catalogo if any(f' {p}' in texto for p in x.palabras)), None)
+
+
+def _es(palabras, logo):
+    """Si unas palabras (normaliza) son el producto de una plataforma: empiezan por una de sus firmas (palabras
+    enteras: «Proxmox VE 8», «pve-manager», «TrueNAS SCALE») o son una de sus palabras, sola o con su versión
+    («Proxmox», «VMware 8»)."""
+    for firma in logo.firmas or logo.palabras:
+        firma = firma.split()
+        if palabras[:len(firma)] == firma:
+            return True
+    for palabra in logo.palabras:
+        palabra = palabra.split()
+        if palabras[:len(palabra)] == palabra and all(VERSION.fullmatch(p) for p in palabras[len(palabra):]):
+            return True
+    return False
+
+
+def es_el_producto(texto, catalogo=PLATAFORMAS):
+    """La plataforma que ES un software o una aplicación (su nombre empieza por ella: _es), no la que solo nombra
+    («VMware Tools», «proxmox-backup-client», «Synology Drive Client», «Guía de Proxmox»: NO_ES_EL_PRODUCTO), o
+    None."""
+    palabras = normaliza(texto).split()
+    if not palabras or NO_ES_EL_PRODUCTO.intersection(palabras):
+        return None
+    return next((x for x in catalogo if _es(palabras, x)), None)
+
+
+def de_la_web(texto, cabecera=False):
+    """La plataforma de una web: la que es uno de los trozos de su título («pve1 - Proxmox Virtual Environment», «Login
+    | OPNsense», «TrueNAS - nas-01»), o su cabecera Server («pve-api-daemon/3.0»: SERVIDORES); no la de un título que
+    solo la nombra («Wiki interna - Guía de Proxmox»). None si no."""
+    palabras = normaliza(texto).split()
+    if cabecera:
+        propia = next((_PLATAFORMA[clave] for firma, clave in SERVIDORES
+                       if palabras[:len(firma.split())] == firma.split()), None)
+        return propia or es_el_producto(texto)
+    if NO_ES_EL_PRODUCTO.intersection(palabras):
+        return None
+    return next((x for x in map(es_el_producto, TROZOS_TITULO.split(str(texto or ''))) if x), None)
 
 
 def _regex_bd(catalogo):
@@ -680,19 +766,30 @@ def _marca(fabricante):
     return reconoce(fabricante.nombre, MARCAS) or reconoce(getattr(fabricante, 'textos', ''), MARCAS)
 
 
-def simbolo(m, senales=()):
+def fuentes_de(usuario):
+    """Las fuentes de la plataforma (FUENTES) que puede ver el usuario (PERMISOS); sin usuario, ninguna."""
+    if usuario is None:
+        return frozenset()
+    return frozenset(fuente for fuente in FUENTES if usuario.has_perm(PERMISOS[fuente]))
+
+
+def simbolo(m, senales=(), fuentes=frozenset()):
     """El Simbolo de una máquina (con su categoría, su modelo con su fabricante, su sistema operativo y su clúster ya
-    leídos), con las señales de las otras tablas: [(fuente, texto, motivo)] (de_maquinas)."""
+    leídos), con las señales de las otras tablas: [(fuente, Logo, motivo)] (senales). Solo con lo de las fuentes que
+    puede ver quien mira (fuentes_de): sin ninguna, su icono y su fabricante."""
+    from maquinas.models import EstadoCluster
     from nucleo import iconos
     virtual = m.tipo == 'virtual'
     categoria = m.categoria if m.categoria_id else None
     base = iconos.de_categoria(categoria, m.tipo)
     tipo = 'virtual' if virtual else ((categoria.tipo if categoria else '') or 'otro')
     candidatas = []
-    if not virtual and m.cluster_id and POR_CLUSTER.get(m.cluster.plataforma):
+    # el clúster, solo de una física (el de una virtual es el de su anfitrión) y si no está retirado
+    if ('cluster' in fuentes and not virtual and m.cluster_id and m.cluster.estado != EstadoCluster.RETIRADO
+            and POR_CLUSTER.get(m.cluster.plataforma)):
         candidatas.append(('cluster', _PLATAFORMA[POR_CLUSTER[m.cluster.plataforma]],
                            f'clúster «{corta(m.cluster.nombre)}»'))
-    so = m.sistema_operativo if m.sistema_operativo_id else None
+    so = m.sistema_operativo if m.sistema_operativo_id and 'sistema' in fuentes else None
     sistema = None
     if so is not None:
         plataforma = reconoce(so.nombre, PLATAFORMAS)
@@ -700,10 +797,12 @@ def simbolo(m, senales=()):
             candidatas.append(('sistema', plataforma, f'sistema operativo «{corta(so.nombre)}»'))
         else:
             sistema = reconoce(so.nombre, SISTEMAS) or _SISTEMA.get(POR_FAMILIA.get(so.familia, ''))
-    for fuente, texto, motivo in senales:
-        plataforma = _PLATAFORMA.get(texto) if fuente == 'puerto' else reconoce(texto, PLATAFORMAS)
-        if plataforma:
-            candidatas.append((fuente, plataforma, motivo))
+    for fuente, plataforma, motivo in senales:
+        if fuente not in fuentes or (virtual and plataforma.clave in HIPERVISORES):
+            continue
+        if fuente == 'puerto' and (virtual or tipo not in TIPOS_CON_PUERTO):
+            continue
+        candidatas.append((fuente, plataforma, motivo))
     plataforma, motivo = None, ''
     if candidatas:
         _, plataforma, motivo = min(candidatas, key=lambda c: FUENTES.index(c[0]))
@@ -713,51 +812,62 @@ def simbolo(m, senales=()):
                    fabricante=fabricante.nombre if fabricante is not None else '')
 
 
-def senales(pks):
-    """{máquina: [(fuente, texto, motivo)]} de las otras tablas, en cuatro consultas (sean cuantas sean): sus
-    despliegues, su software instalado, sus puertos abiertos (que el escáner reconoce) y sus webs encontradas. Solo
-    lo que puede nombrar una plataforma (la base filtra con _regex_bd)."""
+def senales(pks, fuentes):
+    """{máquina: [(fuente, Logo de su plataforma, motivo)]} de las otras tablas, en cuatro consultas como mucho (sean
+    cuantas sean, y solo las de las fuentes que se pueden ver): sus despliegues (de aplicaciones que no están
+    retiradas), su software instalado, sus puertos abiertos (que el escáner reconoce) y sus webs encontradas (las no
+    descartadas). La base solo devuelve lo que puede nombrar una plataforma (_regex_bd); de eso, cuenta lo que es ella
+    (es_el_producto, de_la_web), no lo que solo la nombra."""
     from django.db.models import Q
 
-    from aplicaciones.models import Despliegue, SoftwareInstalado
-    from descubrimiento.models import WebEncontrada
+    from aplicaciones.models import Despliegue, EstadoAplicacion, SoftwareInstalado
+    from descubrimiento.models import EstadoWeb, WebEncontrada
     from red.models import EstadoPuerto, PuertoAbierto
     salida = defaultdict(list)
     pks = sorted(set(pks))
     if not pks:
         return salida
     patron = _regex_bd(PLATAFORMAS)
-    for pk, aplicacion, sobre in (Despliegue.objects.filter(maquina__in=pks)
-                                  .filter(Q(aplicacion__nombre__iregex=patron) | Q(sobre__nombre__iregex=patron))
-                                  .order_by('pk').values_list('maquina_id', 'aplicacion__nombre', 'sobre__nombre')):
-        for texto in (aplicacion, sobre):
-            if texto:
-                salida[pk].append(('despliegue', texto, f'aplicación desplegada «{corta(texto)}»'))
-    for pk, nombre in (SoftwareInstalado.objects.filter(maquina__in=pks, software__nombre__iregex=patron)
-                       .order_by('pk').values_list('maquina_id', 'software__nombre')):
-        salida[pk].append(('software', nombre, f'software instalado «{corta(nombre)}»'))
-    for pk, puerto, servicio in (PuertoAbierto.objects.filter(ip__maquina__in=pks, servicio__in=POR_SERVICIO)
-                                 .exclude(estado=EstadoPuerto.CERRADO).order_by('puerto', 'pk')
-                                 .values_list('ip__maquina_id', 'puerto', 'servicio')):
-        salida[pk].append(('puerto', POR_SERVICIO[servicio], f'puerto {puerto} abierto'))
-    for pk, puerto, titulo, servidor in (WebEncontrada.objects.filter(puerto__ip__maquina__in=pks)
-                                         .exclude(puerto__estado=EstadoPuerto.CERRADO)
-                                         .filter(Q(titulo__iregex=patron) | Q(servidor__iregex=patron))
-                                         .order_by('puerto__puerto', 'pk')
-                                         .values_list('puerto__ip__maquina_id', 'puerto__puerto', 'titulo',
-                                                      'servidor')):
-        for texto in (titulo, servidor):
-            if texto:
-                salida[pk].append(('web', texto, f'web «{corta(texto)}» en el puerto {puerto}'))
+
+    def apunta(pk, fuente, plataforma, motivo):
+        if plataforma is not None:
+            salida[pk].append((fuente, plataforma, motivo))
+    if 'despliegue' in fuentes:
+        for pk, aplicacion, sobre in (Despliegue.objects.filter(maquina__in=pks)
+                                      .exclude(aplicacion__estado=EstadoAplicacion.RETIRADA)
+                                      .filter(Q(aplicacion__nombre__iregex=patron) | Q(sobre__nombre__iregex=patron))
+                                      .order_by('pk').values_list('maquina_id', 'aplicacion__nombre', 'sobre__nombre')):
+            for texto in (aplicacion, sobre):
+                apunta(pk, 'despliegue', es_el_producto(texto), f'aplicación desplegada «{corta(texto)}»')
+    if 'software' in fuentes:
+        for pk, nombre in (SoftwareInstalado.objects.filter(maquina__in=pks, software__nombre__iregex=patron)
+                           .order_by('pk').values_list('maquina_id', 'software__nombre')):
+            apunta(pk, 'software', es_el_producto(nombre), f'software instalado «{corta(nombre)}»')
+    if 'puerto' in fuentes:
+        for pk, puerto, servicio in (PuertoAbierto.objects.filter(ip__maquina__in=pks, servicio__in=POR_SERVICIO)
+                                     .exclude(estado=EstadoPuerto.CERRADO).order_by('puerto', 'pk')
+                                     .values_list('ip__maquina_id', 'puerto', 'servicio')):
+            apunta(pk, 'puerto', _PLATAFORMA[POR_SERVICIO[servicio]], f'puerto {puerto} abierto')
+    if 'web' in fuentes:
+        for pk, puerto, titulo, servidor in (WebEncontrada.objects.filter(puerto__ip__maquina__in=pks)
+                                             .exclude(puerto__estado=EstadoPuerto.CERRADO)
+                                             .exclude(estado=EstadoWeb.DESCARTADA)
+                                             .filter(Q(titulo__iregex=patron) | Q(servidor__iregex=patron))
+                                             .order_by('puerto__puerto', 'pk')
+                                             .values_list('puerto__ip__maquina_id', 'puerto__puerto', 'titulo',
+                                                          'servidor')):
+            for texto, cabecera in ((titulo, False), (servidor, True)):
+                if texto:
+                    apunta(pk, 'web', de_la_web(texto, cabecera), f'web «{corta(texto)}» en el puerto {puerto}')
     return salida
 
 
-def de_maquinas(maquinas):
+def de_maquinas(maquinas, fuentes):
     """{pk: Simbolo} de las máquinas (con select_related de categoria, modelo__fabricante, sistema_operativo y cluster),
-    con las cuatro consultas de senales()."""
+    con las cuatro consultas de senales() como mucho, y solo con lo que puede ver quien mira (fuentes: fuentes_de)."""
     maquinas = list(maquinas)
-    otras = senales(m.pk for m in maquinas)
-    return {m.pk: simbolo(m, otras.get(m.pk, ())) for m in maquinas}
+    otras = senales((m.pk for m in maquinas), fuentes)
+    return {m.pk: simbolo(m, otras.get(m.pk, ()), fuentes) for m in maquinas}
 
 
 def comun(simbolos):
@@ -774,6 +884,15 @@ def comun(simbolos):
     return Simbolo(base=primero.base, tipo=primero.tipo, plataforma=plataforma,
                    motivo=primero.motivo if plataforma and len({s.motivo for s in simbolos}) == 1 else '',
                    sistema=sistema, marca=marca, fabricante=fabricantes.pop() if len(fabricantes) == 1 else '')
+
+
+def de_fila(s):
+    """Lo que se dibuja de una máquina en una fila de un racimo de la vista de cables: solo lo de en medio, sin
+    insignias (ni su sistema operativo ni su fabricante). Un logo que es un rótulo (VMware, Synology, QNAP...), que en
+    una fila no se leería, deja su sitio al icono de la máquina; su plataforma sigue en su title."""
+    plataforma = s.plataforma if s.plataforma and not rotulo(s.plataforma.dibujo) else None
+    return replace(s, plataforma=plataforma, motivo=s.motivo if plataforma else '', sistema=None, marca=None,
+                   fabricante='')
 
 
 def _en_leyenda(nombre):

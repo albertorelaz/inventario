@@ -63,15 +63,30 @@ oscuro.
 **Cómo se sabe la plataforma.** Con lo que ya está en el inventario (no se pregunta nada a la máquina), por este
 orden; manda lo primero que la nombra:
 
-1. su clúster (solo de una máquina física: el hipervisor de un clúster de Proxmox o de VMware);
+1. su clúster (solo de una máquina física, y si el clúster no está retirado: el hipervisor de un clúster de Proxmox o
+   de VMware);
 2. su sistema operativo («VMware ESXi 8.0», «pfSense 2.7», «Synology DSM 7.2»);
-3. una aplicación desplegada en ella, o el software sobre el que va ese despliegue;
-4. su software instalado («Proxmox Backup Server»);
-5. un puerto abierto que el escáner reconoce: el 8006 (Proxmox VE), el 902 (VMware) o el 2179 (Hyper-V);
-6. una web encontrada en ella: su título o lo que dice su cabecera Server («TrueNAS»).
+3. una aplicación desplegada en ella (si la aplicación no está retirada), o el software sobre el que va ese despliegue;
+4. su software instalado («proxmox-ve», «Proxmox Backup Server»);
+5. un puerto abierto que el escáner reconoce: el 8006 (Proxmox VE), el 902 (VMware) o el 2179 (Hyper-V). Solo de una
+   máquina física de servidores (Servidor, Hipervisor... o aún sin categoría): un PC con VMware Workstation también
+   abre el 902;
+6. una web encontrada en ella: su título o lo que dice su cabecera Server («TrueNAS - nas-01», «pve-api-daemon»).
+
+Cuenta lo que **es** la plataforma, no lo que solo la nombra: un nombre que empieza por ella («Proxmox VE 8.2»,
+«proxmox-ve», «VMware ESXi 8.0») o un trozo del título de una web que es ella («pve1 - Proxmox Virtual Environment»).
+No cuentan los agentes y las herramientas de las máquinas virtuales (VMware Tools, hyperv-daemons), los clientes y
+los programas de escritorio (Synology Drive Client, proxmox-backup-client, VMware Workstation o Horizon), ni una web
+cuyo título solo la menciona («Wiki interna - Guía de Proxmox»). Una virtual solo es un hipervisor (Proxmox VE, ESXi,
+Hyper-V...) si lo dice su sistema operativo: el resto de lo que lo nombra es de su anfitrión.
 
 El panel de la máquina dice la plataforma y por qué: «Proxmox VE (puerto 8006 abierto)». Si no es la buena, corrige
-el dato del que sale (el sistema operativo de su ficha, su software, el puerto...).
+el dato del que sale: el sistema operativo de su ficha, su software, el puerto... Si sale de una web, descártala en
+**Apps encontradas**: una web descartada ya no cuenta.
+
+Cada uno ve solo lo que puede ver: la plataforma sale solo de lo que deja ver su cuenta (los clústeres, el software
+instalado, los despliegues, los puertos, las webs encontradas), y el sistema operativo, solo si puede ver las
+máquinas. Sin esos permisos, en el mapa salen el icono de su categoría y el de su fabricante, sin el porqué.
 
 La leyenda de debajo del mapa trae un ejemplo y todo lo que sale en el mapa, por grupos: los iconos de cada
 categoría, las plataformas, los sistemas operativos y los fabricantes, cada uno con cuántas máquinas lo llevan. Los

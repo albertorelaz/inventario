@@ -11,16 +11,19 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from unittest.mock import patch
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.contrib.staticfiles import finders
 from django.test import SimpleTestCase
 from django.urls import reverse
 
-from aplicaciones.models import Aplicacion, Despliegue, Software, SoftwareInstalado
-from descubrimiento.models import WebEncontrada
+from aplicaciones.models import Aplicacion, Despliegue, EstadoAplicacion, Software, SoftwareInstalado
+from descubrimiento.models import EstadoWeb, WebEncontrada
 from escaner.puertos import SERVICIOS
-from maquinas.models import (CategoriaMaquina, Cluster, Fabricante, Maquina, Modelo, Plataforma,
+from maquinas.models import (CategoriaMaquina, Cluster, EstadoCluster, Fabricante, Maquina, Modelo, Plataforma,
                              SistemaOperativo)
 from nucleo import iconos
 from nucleo.pruebas import ConsultasFijas, PruebaWeb, inet
@@ -32,6 +35,15 @@ from .models import Enlace, PuertoRed
 
 GUIA = Path(settings.BASE_DIR) / 'docs' / 'guia'
 RAIZ = Path(settings.BASE_DIR)
+
+
+def usuario(*permisos):
+    """Una cuenta sin grupo con solo esos permisos (su codename: view_enlace...)."""
+    modelo = get_user_model()
+    u = modelo.objects.create_user(f'solo-{modelo.objects.count()}-' + '.'.join(p.split('_')[-1] for p in permisos),
+                                   '', None)
+    u.user_permissions.add(*Permission.objects.filter(codename__in=permisos))
+    return u
 
 
 class Catalogo(SimpleTestCase):
@@ -136,6 +148,9 @@ class Catalogo(SimpleTestCase):
         self.assertEqual(SERVICIOS[8006], 'proxmox')
         self.assertLessEqual(set(simbolos.POR_CLUSTER), set(Plataforma.values))
         self.assertEqual(simbolos.FUENTES, ('cluster', 'sistema', 'despliegue', 'software', 'puerto', 'web'))
+        self.assertEqual(set(simbolos.PERMISOS), set(simbolos.FUENTES))
+        self.assertLessEqual(simbolos.HIPERVISORES, {p.clave for p in simbolos.PLATAFORMAS})
+        self.assertEqual(simbolos.fuentes_de(None), frozenset())
 
     def test_reconoce(self):
         r = simbolos.reconoce
@@ -154,8 +169,54 @@ class Catalogo(SimpleTestCase):
         self.assertIsNone(r('', simbolos.MARCAS))
         # la expresión para la base de datos: más amplia, nunca menos
         patron = re.compile(simbolos._regex_bd(simbolos.PLATAFORMAS), re.I)
-        for texto in ('Proxmox VE', 'Hyper-V', 'TrueNAS SCALE', 'pfSense', 'Synology DSM'):
+        for texto in ('Proxmox VE', 'Hyper-V', 'TrueNAS SCALE', 'pfSense', 'Synology DSM', 'pve-api-daemon/3.0',
+                      'pve1 - Proxmox Virtual Environment', 'proxmox-backup-server', 'Login | OPNsense'):
             self.assertTrue(patron.search(texto), texto)
+
+    def test_lo_que_es_la_plataforma_y_lo_que_solo_la_nombra(self):
+        """De un software o una aplicación, la plataforma que es (su nombre empieza por ella), no la que solo nombra:
+        los agentes y herramientas de las virtuales, los clientes y los programas de escritorio no son ella."""
+        def es(texto):
+            x = simbolos.es_el_producto(texto)
+            return x.clave if x else None
+        for texto, clave in (('Proxmox VE 8.2', 'proxmox'), ('proxmox-ve', 'proxmox'), ('pve-manager', 'proxmox'),
+                             ('Proxmox', 'proxmox'), ('Proxmox Virtual Environment', 'proxmox'),
+                             ('proxmox-backup-server', 'proxmox-backup'), ('Proxmox Backup Server 3', 'proxmox-backup'),
+                             ('proxmox-backup', 'proxmox-backup'), ('VMware ESXi 8.0 Update 2', 'esxi'),
+                             ('VMware vCenter Server 8', 'vmware'), ('VMware', 'vmware'),
+                             ('Hyper-V Server 2019', 'hyperv'),
+                             ('Microsoft-Hyper-V-All', 'hyperv'), ('Hyper-V', 'hyperv'), ('TrueNAS SCALE', 'truenas'),
+                             ('Unraid OS', 'unraid'), ('OPNsense de pruebas', 'opnsense'),
+                             ('Synology DSM 7.2', 'synology'),
+                             ('QTS 5.1', 'qnap'), ('k3s', 'kubernetes')):
+            with self.subTest(texto=texto):
+                self.assertEqual(es(texto), clave)
+        for texto in ('VMware Tools', 'open-vm-tools', 'VMware Horizon Client', 'VMware Remote Console',
+                      'VMware Workstation 17 Pro', 'VMware Player', 'VMware vSphere Client', 'VMware PowerCLI',
+                      'hyperv-daemons', 'hypervkvpd', 'hyperv-tools', 'Microsoft-Hyper-V-Management-Clients',
+                      'Hyper-V Manager', 'Synology Drive Client', 'Synology Assistant', 'Synology Active Backup for '
+                      'Business Agent', 'proxmox-backup-client', 'Proxmox Mail Gateway', 'QNAP Qfinder Pro',
+                      'Nutanix Guest Tools', 'Documentación de Proxmox VE', 'kubernetes-client', 'Copias', ''):
+            with self.subTest(texto=texto):
+                self.assertIsNone(es(texto))
+
+    def test_la_plataforma_de_una_web(self):
+        """De una web, la que es un trozo de su título o su cabecera Server, no la de un título que solo la nombra."""
+        def web(texto, cabecera=False):
+            x = simbolos.de_la_web(texto, cabecera)
+            return x.clave if x else None
+        for texto, clave in (('pve1 - Proxmox Virtual Environment', 'proxmox'), ('TrueNAS - nas-01', 'truenas'),
+                             ('pfSense - Login', 'pfsense'), ('Login | OPNsense', 'opnsense'),
+                             ('nas01 - Synology DiskStation', 'synology'), ('VMware ESXi', 'esxi'),
+                             ('OpenWrt - LuCI', 'openwrt')):
+            with self.subTest(texto=texto):
+                self.assertEqual(web(texto), clave)
+        self.assertEqual(web('pve-api-daemon/3.0', cabecera=True), 'proxmox')
+        for texto in ('Wiki interna - Guía de Proxmox', 'Panel de inicio: enlaces a Proxmox y TrueNAS',
+                      'Proxmox VE Helper-Scripts', 'Wiki - Proxmox VE', 'Monitorización de VMware', 'nginx', ''):
+            with self.subTest(texto=texto):
+                self.assertIsNone(web(texto))
+        self.assertIsNone(web('nginx/1.26', cabecera=True))
 
     def test_iniciales(self):
         self.assertEqual(simbolos.iniciales('APC'), 'APC')
@@ -203,9 +264,11 @@ class Eleccion(PruebaWeb):
         m.save()
         return m
 
-    def de(self, *maquinas):
+    def de(self, *maquinas, usuario=None):
+        """Sus símbolos, como los ve el usuario (sin usuario, un superusuario: todo)."""
         leidas = Maquina.objects.select_related('categoria', 'modelo__fabricante', 'sistema_operativo', 'cluster')
-        s = simbolos.de_maquinas(leidas.filter(pk__in=[m.pk for m in maquinas]))
+        s = simbolos.de_maquinas(leidas.filter(pk__in=[m.pk for m in maquinas]),
+                                 simbolos.fuentes_de(usuario or self.admin))
         return s[maquinas[0].pk] if len(maquinas) == 1 else [s[m.pk] for m in maquinas]
 
     def test_un_pc_de_sobremesa(self):
@@ -218,15 +281,112 @@ class Eleccion(PruebaWeb):
 
     def test_un_pc_de_sobremesa_con_proxmox(self):
         pc = self.maquina('pc-pve', fabricante='Dell Inc.')
-        PuertoAbierto.objects.create(ip=pc.ip_principal, puerto=8006, servicio='proxmox')
+        SoftwareInstalado.objects.create(maquina=pc, software=Software.objects.create(nombre='proxmox-ve'))
         s = self.de(pc)
         self.assertEqual((s.grande, s.izquierda, s.derecha), ('si-proxmox', 'ti-devices-pc', 'si-dell'))
-        self.assertEqual(s.texto_plataforma, 'Proxmox VE (puerto 8006 abierto)')
+        self.assertEqual(s.texto_plataforma, 'Proxmox VE (software instalado «proxmox-ve»)')
         self.assertEqual(s.figura, 'si-proxmox|ti-devices-pc|si-dell|')
-        self.assertEqual(s.lineas(), ['Plataforma: Proxmox VE (puerto 8006 abierto)'])
+        self.assertEqual(s.lineas(), ['Plataforma: Proxmox VE (software instalado «proxmox-ve»)'])
+
+    def test_un_puerto_solo_de_un_servidor_fisico(self):
+        """Un puerto abierto solo dice la plataforma de una física de servidores (o aún sin categoría), como el
+        clúster: un PC con VMware Workstation abre el 902, y una virtual con el 8006 (un Proxmox Mail Gateway) no es un
+        Proxmox VE."""
+        srv = self.maquina('srv-pve', 'Servidor')
+        PuertoAbierto.objects.create(ip=srv.ip_principal, puerto=8006, servicio='proxmox')
+        self.assertEqual(self.de(srv).texto_plataforma, 'Proxmox VE (puerto 8006 abierto)')
+        sin = self.maquina('sin-categoria-pve', categoria=None)
+        PuertoAbierto.objects.create(ip=sin.ip_principal, puerto=8006, servicio='proxmox')
+        self.assertEqual(self.de(sin).plataforma.clave, 'proxmox')
+        pc = self.maquina('pc-workstation', so='Windows 11 Pro', familia='windows')
+        PuertoAbierto.objects.create(ip=pc.ip_principal, puerto=902, servicio='vmware-auth')
+        s = self.de(pc)
+        self.assertIsNone(s.plataforma)
+        self.assertEqual(s.figura, 'ti-devices-pc|ti-brand-windows||')
+        mv = self.maquina('mv-pmg', 'Servidor', so='Debian 12', tipo='virtual')
+        PuertoAbierto.objects.create(ip=mv.ip_principal, puerto=8006, servicio='proxmox')
+        self.assertEqual(self.de(mv).figura, 'ti-box|ti-brand-debian||')
         # un puerto cerrado ya no dice nada
-        PuertoAbierto.objects.filter(ip=pc.ip_principal).update(estado=EstadoPuerto.CERRADO)
-        self.assertIsNone(self.de(pc).plataforma)
+        PuertoAbierto.objects.filter(ip=srv.ip_principal).update(estado=EstadoPuerto.CERRADO)
+        self.assertIsNone(self.de(srv).plataforma)
+
+    def test_un_agente_o_un_cliente_no_es_la_plataforma(self):
+        """El software de una plataforma que no es ella (el agente de una virtual, un cliente) no la pone en medio ni
+        le quita su sistema operativo."""
+        def con(nombre, programa, *args, **campos):
+            m = self.maquina(nombre, *args, **campos)
+            SoftwareInstalado.objects.create(maquina=m, software=Software.objects.get_or_create(nombre=programa)[0])
+            return self.de(m)
+        s = con('mv-windows', 'VMware Tools', 'Servidor', so='Windows Server 2022', familia='windows', tipo='virtual')
+        self.assertEqual((s.figura, s.plataforma), ('ti-box|ti-brand-windows||', None))
+        s = con('mv-rocky', 'hyperv-daemons', 'Servidor', so='Rocky Linux 9', tipo='virtual')
+        self.assertEqual((s.figura, s.plataforma), ('ti-box|si-linux||', None))
+        s = con('mv-debian', 'hypervkvpd', 'Servidor', so='Debian 12', tipo='virtual')
+        self.assertEqual((s.figura, s.plataforma), ('ti-box|ti-brand-debian||', None))
+        s = con('pc-drive', 'Synology Drive Client', fabricante='Dell Inc.', so='Windows 11 Pro', familia='windows')
+        self.assertEqual((s.figura, s.plataforma), ('ti-devices-pc|ti-brand-windows|si-dell|', None))
+        for i, programa in enumerate(('VMware Horizon Client', 'VMware Workstation 17 Pro', 'VMware Remote Console')):
+            s = con(f'pc-cliente-{i}', programa, so='Windows 11 Pro', familia='windows')
+            self.assertIsNone(s.plataforma, programa)
+        s = con('srv-cliente-pbs', 'proxmox-backup-client', 'Servidor', so='Debian 12')
+        self.assertEqual((s.figura, s.plataforma), ('ti-server|ti-brand-debian||', None))
+        # lo que sí es ella, aunque sea una virtual: un TrueNAS o un Proxmox Backup Server virtuales
+        s = con('mv-pbs', 'proxmox-backup-server', 'Servidor', so='Debian 12', tipo='virtual')
+        self.assertEqual(s.texto_plataforma, 'Proxmox Backup Server (software instalado «proxmox-backup-server»)')
+        # un hipervisor, en una virtual, solo si lo dice su sistema operativo (anidado): su software es del anfitrión
+        s = con('mv-pve', 'proxmox-ve', 'Servidor', tipo='virtual')
+        self.assertIsNone(s.plataforma)
+        s = con('mv-pve-anidado', 'proxmox-ve', 'Servidor', so='Proxmox VE 8.2', familia='hipervisor',
+                tipo='virtual')
+        self.assertEqual(s.texto_plataforma, 'Proxmox VE (sistema operativo «Proxmox VE 8.2»)')
+
+    def test_las_webs(self):
+        """De una web cuenta la que es la plataforma (un trozo de su título, su cabecera Server), no un título que solo
+        la nombra; y una descartada en «Apps encontradas», nada."""
+        m = self.maquina('srv-wiki', 'Servidor', so='Debian 12')
+        p = PuertoAbierto.objects.create(ip=m.ip_principal, puerto=443, servicio='https')
+        web = WebEncontrada.objects.create(puerto=p, titulo='Wiki interna - Guía de Proxmox', servidor='nginx')
+        self.assertEqual((self.de(m).figura, self.de(m).plataforma), ('ti-server|ti-brand-debian||', None))
+        web.titulo = 'pve1 - Proxmox Virtual Environment'
+        web.save()
+        self.assertEqual(self.de(m).texto_plataforma,
+                         'Proxmox VE (web «pve1 - Proxmox Virtual Environment» en el puerto 443)')
+        web.estado = EstadoWeb.DESCARTADA
+        web.save()
+        self.assertIsNone(self.de(m).plataforma)
+        p8006 = PuertoAbierto.objects.create(ip=m.ip_principal, puerto=8007, servicio='https')
+        WebEncontrada.objects.create(puerto=p8006, titulo='', servidor='pve-api-daemon/3.0')
+        self.assertEqual(self.de(m).texto_plataforma, 'Proxmox VE (web «pve-api-daemon/3.0» en el puerto 8007)')
+
+    def test_lo_retirado_no_cuenta(self):
+        """Un clúster retirado y el despliegue de una aplicación retirada no dicen la plataforma."""
+        viejo = Cluster.objects.create(nombre='cl-viejo', plataforma=Plataforma.VMWARE, estado=EstadoCluster.RETIRADO)
+        host = self.maquina('host-reinstalado', 'Hipervisor', so='Proxmox VE 8', familia='hipervisor', cluster=viejo)
+        self.assertEqual(self.de(host).texto_plataforma, 'Proxmox VE (sistema operativo «Proxmox VE 8»)')
+        srv = self.maquina('srv-migrado', 'Servidor')
+        Despliegue.objects.create(maquina=srv, aplicacion=Aplicacion.objects.create(
+            nombre='Proxmox VE', estado=EstadoAplicacion.RETIRADA))
+        PuertoAbierto.objects.create(ip=srv.ip_principal, puerto=902, servicio='vmware-auth')
+        self.assertEqual(self.de(srv).texto_plataforma, 'VMware (puerto 902 abierto)')
+
+    def test_solo_lo_que_puede_ver_quien_mira(self):
+        """Cada fuente, solo a quien puede ver su tabla (PERMISOS); el sistema operativo, a quien puede ver las
+        máquinas. Sin poder ver nada de eso, su icono y su fabricante."""
+        cl = Cluster.objects.create(nombre='cl-secreto', plataforma=Plataforma.PROXMOX)
+        host = self.maquina('pve-permisos', 'Hipervisor', fabricante='Dell Inc.', so='Debian 12', cluster=cl)
+        srv = self.maquina('srv-permisos', 'Servidor', so='Windows Server 2022', familia='windows')
+        SoftwareInstalado.objects.create(maquina=srv, software=Software.objects.create(nombre='TrueNAS de prueba'))
+        solo = usuario('view_enlace')
+        s_host, s_srv = self.de(host, srv, usuario=solo)
+        self.assertEqual((s_host.figura, s_host.lineas()), ('ti-server-2||si-dell|', []))
+        self.assertEqual((s_srv.figura, s_srv.lineas()), ('ti-server|||', []))
+        s_host, s_srv = self.de(host, srv, usuario=usuario('view_enlace', 'view_maquina'))
+        self.assertEqual((s_host.figura, s_host.sistema_texto), ('ti-server-2|ti-brand-debian|si-dell|', 'Debian 12'))
+        self.assertIsNone(s_srv.plataforma)
+        s_host, s_srv = self.de(host, srv, usuario=usuario('view_enlace', 'view_cluster', 'view_softwareinstalado'))
+        self.assertEqual(s_host.texto_plataforma, 'Proxmox VE (clúster «cl-secreto»)')
+        self.assertEqual(s_srv.texto_plataforma, 'TrueNAS (software instalado «TrueNAS de prueba»)')
+        self.assertEqual(s_srv.sistema_texto, '')
 
     def test_el_orden_de_las_senales(self):
         m = self.maquina('srv-orden', 'Servidor')
@@ -308,10 +468,15 @@ class Eleccion(PruebaWeb):
         leidas = list(Maquina.objects.select_related('categoria', 'modelo__fabricante', 'sistema_operativo',
                                                      'cluster').filter(pk__in=[m.pk for m in maquinas]))
         with self.assertNumQueries(4):
-            todos = simbolos.de_maquinas(leidas)
+            todos = simbolos.de_maquinas(leidas, simbolos.fuentes_de(self.admin))
         self.assertEqual({s.grande for s in todos.values()}, {'si-proxmox'})
         with self.assertNumQueries(0):
-            self.assertEqual(simbolos.de_maquinas([]), {})
+            self.assertEqual(simbolos.de_maquinas([], simbolos.FUENTES), {})
+        # lo que no puede ver quien mira, ni se lee
+        with self.assertNumQueries(1):
+            simbolos.de_maquinas(leidas, frozenset({'software'}))
+        with self.assertNumQueries(0):
+            simbolos.de_maquinas(leidas, frozenset())
 
     def test_la_leyenda(self):
         pcs = [self.maquina(f'pc-l{i}', fabricante='Dell Inc.', so='Windows 11 Pro', familia='windows')
@@ -348,10 +513,12 @@ class LasPaginas(PruebaWeb):
         cls.sw = Maquina.objects.create(nombre='sw-paginas', categoria=cat['Switch'], sede=sede, ubicacion=sala,
                                         modelo=Modelo.objects.create(fabricante=raro, nombre='GX-1'))
         cls.pc = Maquina.objects.create(nombre='pc-paginas', categoria=cat['Sobremesa'], sede=sede, ubicacion=sala,
-                                        modelo=Modelo.objects.create(fabricante=dell, nombre='OptiPlex de prueba'))
+                                        modelo=Modelo.objects.create(fabricante=dell, nombre='OptiPlex de prueba'),
+                                        sistema_operativo=SistemaOperativo.objects.create(
+                                            nombre='Debian de las páginas', familia='linux'))
         cls.pc.ip_principal = DireccionIP.objects.create(direccion=inet('192.0.2.80/24'), maquina=cls.pc)
         cls.pc.save()
-        PuertoAbierto.objects.create(ip=cls.pc.ip_principal, puerto=8006, servicio='proxmox')
+        SoftwareInstalado.objects.create(maquina=cls.pc, software=Software.objects.create(nombre='proxmox-ve'))
         a = PuertoRed.objects.create(maquina=cls.sw, puerto='1', velocidad=1000)
         b = PuertoRed.objects.create(maquina=cls.pc, puerto='eth0', velocidad=1000)
         Enlace.objects.create(equipo_a=cls.sw, puerto_a=a, equipo_b=cls.pc, puerto_b=b)
@@ -367,7 +534,8 @@ class LasPaginas(PruebaWeb):
                  if e['data'].get('tipo') == 'maquina'}
         pc = next(d for n, d in nodos.items() if n and 'pc-paginas' in n)
         self.assertEqual(pc['figura'], 'si-proxmox|ti-devices-pc|si-dell|')
-        self.assertIn('Proxmox VE (puerto 8006 abierto)', json.dumps(pc, ensure_ascii=False))
+        self.assertEqual((pc['info']['plataforma'], pc['info']['sistema']),
+                         ('Proxmox VE (software instalado «proxmox-ve»)', 'Debian de las páginas'))
         sw = next(d for n, d in nodos.items() if n and 'sw-paginas' in n)
         self.assertEqual(sw['figura'], 'ti-topology-star-3|||IGI')      # solo letras: «i», «Globex», «i»
         self.assertLessEqual({'si-proxmox', 'ti-devices-pc', 'si-dell', 'ti-topology-star-3'}, set(datos['dibujos']))
@@ -385,15 +553,110 @@ class LasPaginas(PruebaWeb):
         self.assertIn("conexiones/simbolos.css", html)
         self.assertEqual(html.count('<symbol id="inv-d-si-proxmox"'), 1)
         self.assertRegex(html, r'<use href="#inv-f\d+" x="[\d.]+" y="[\d.]+"/>')
-        self.assertIn('Plataforma: Proxmox VE (puerto 8006 abierto)', html)
+        self.assertIn('Plataforma: Proxmox VE (software instalado «proxmox-ve»)\n'
+                      'Sistema operativo: Debian de las páginas', html)
         self.assertIn('id="leyenda-simbolos"', html)
         self.assertNotIn('<i>Globex', html)
         self.assertIn('&lt;i&gt;Globex&lt;/i&gt; &amp; Co', html)
-        self.assertIn('class="inv-sim-letras">IGI</text>', html)
+        # las iniciales, más pequeñas cuantas más letras (simbolos.css): caben en su insignia
+        self.assertIn('<text x="31" y="3" class="inv-sim-letras inv-sim-letras-3">IGI</text>', html)
+        css = (RAIZ / 'conexiones' / 'static' / 'conexiones' / 'simbolos.css').read_text(encoding='utf-8')
+        self.assertIn('.inv-sim-letras-3 { font-size: 6.25px; }', css)
+        self.assertIn('.inv-sim-letras-4 { font-size: 5px; }', css)
         self.assertNotIn('Fabricante: ', html)          # ya va en su modelo
         # los números de los dibujos, con punto (la plantilla pondría coma decimal)
         self.assertNotRegex(html, r'(?:width|height|x|y|viewBox)="[-\d. ]*,')
         self.assertEqual(simbolos._en_leyenda('si-vmware')['alto'], '10.99')
+
+    def test_lo_que_no_puede_ver_no_sale(self):
+        """Quien solo puede ver los enlaces no ve en el mapa (sus datos y el panel) ni en la vista de cables la
+        plataforma que sale de lo que no puede ver (el software instalado: ni su logo ni su nombre) ni el sistema
+        operativo de las máquinas; con los permisos, sí."""
+        def mira(quien):
+            self.client.force_login(quien)
+            datos = json.loads(self.abre(reverse('conexiones:mapa_datos')).content)
+            pc = next(e['data'] for e in datos['elementos'] if e['data'].get('nombre') == 'pc-paginas')
+            return pc, datos, self.abre(reverse('conexiones:diagrama')).content.decode()
+        pc, datos, html = mira(usuario('view_enlace'))
+        self.assertEqual((pc['figura'], pc['info']['plataforma'], pc['info']['sistema']),
+                         ('ti-devices-pc||si-dell|', '', ''))
+        self.assertNotIn('si-proxmox', datos['dibujos'])
+        for texto in ('proxmox-ve', 'Debian de las páginas'):
+            self.assertNotIn(texto, json.dumps(datos, ensure_ascii=False))
+            self.assertNotIn(texto, html)
+        self.assertNotIn('\nPlataforma: ', html)             # en el title de su caja (el ejemplo de la leyenda, sí)
+        self.assertNotIn('\nSistema operativo: ', html)
+        pc, datos, html = mira(usuario('view_enlace', 'view_softwareinstalado', 'view_maquina'))
+        self.assertEqual((pc['figura'], pc['info']['sistema']), ('si-proxmox|ti-devices-pc|si-dell|',
+                                                                  'Debian de las páginas'))
+        self.assertIn('Plataforma: Proxmox VE (software instalado «proxmox-ve»)', html)
+
+    def test_el_buscador_no_lee_los_simbolos(self):
+        """Lo que no sale en el mapa (mapa_buscar.fuera_del_mapa) lee el mapa sin dibujarlo: sin las consultas de los
+        símbolos."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from .mapa_buscar import fuera_del_mapa
+        with CaptureQueriesContext(connection) as consultas:
+            fuera_del_mapa({'q': 'pc-paginas'}, self.admin)
+        sql = ' '.join(c['sql'] for c in consultas.captured_queries)
+        for tabla in ('aplicaciones_despliegue', 'aplicaciones_softwareinstalado', 'red_puertoabierto',
+                      'descubrimiento_webencontrada'):
+            self.assertNotIn(tabla, sql)
+
+
+class LaVistaDeCables(PruebaWeb):
+    """Lo dibujado en la vista de cables y su leyenda: lo mismo (un icono propio que no va dibujado, con el de su
+    tipo; en las filas de un racimo, solo lo de en medio y sin rótulos), y nada de lo que no se dibuja."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cat = {c.nombre: c for c in CategoriaMaquina.objects.all()}
+        pantalla = CategoriaMaquina.objects.create(nombre='Pantalla', tipo='usuario', icono_propio='ti-device-tv')
+        sede = Sede.objects.create(nombre='Sede de la vista de cables')
+        sala = Ubicacion.objects.create(sede=sede, nombre='Sala de la vista de cables')
+        sw = Maquina.objects.create(nombre='sw-cables', categoria=cat['Switch'], sede=sede, ubicacion=sala)
+        dsm = SistemaOperativo.objects.create(nombre='Synology DSM 7.2', familia='firmware')
+        synology = Fabricante.objects.create(nombre='Synology Inc.')
+        maquinas = [Maquina.objects.create(nombre=f'nas-cables-{i}', categoria=cat['NAS'], sede=sede, ubicacion=sala,
+                                           sistema_operativo=dsm,
+                                           modelo=Modelo.objects.create(fabricante=synology, nombre=f'DS-{i}'))
+                    for i in range(3)]
+        maquinas += [Maquina.objects.create(nombre=f'pantalla-{i}', categoria=pantalla, sede=sede, ubicacion=sala)
+                     for i in range(2)]
+        for i, m in enumerate(maquinas):
+            Enlace.objects.create(equipo_a=sw, puerto_a=PuertoRed.objects.create(maquina=sw, puerto=str(i)),
+                                  equipo_b=m, puerto_b=PuertoRed.objects.create(maquina=m, puerto='eth0'))
+
+    def test_lo_dibujado_y_su_leyenda(self):
+        html = self.abre(reverse('conexiones:diagrama')).content.decode()
+        figuras = dict(re.findall(r'<g id="(inv-f\d+)" class="inv-t-\w+">(.*?)</g>', html))
+        # los NAS, en las filas de un racimo: el icono del NAS, no el rótulo de Synology (no se leería)
+        filas = re.findall(r'<use href="#(inv-f\d+)" x="[\d.]+" y="[\d.]+"/>\s*<text[^>]*>nas-cables-0<', html)
+        self.assertTrue(filas)
+        self.assertEqual(figuras[filas[0]], '<use href="#inv-d-ti-database" x="0" y="0" width="18" height="18"/>')
+        self.assertIn('Plataforma: Synology DSM (sistema operativo «Synology DSM 7.2»)', html)
+        # la pantalla (un icono propio que no va dibujado): en su fila y en la leyenda, el de su tipo (el menú sí
+        # lleva el suyo, con la fuente de iconos)
+        leyenda = html[html.index('id="leyenda-simbolos"'):]
+        self.assertNotIn('ti-device-tv', leyenda)
+        self.assertNotIn('ti-device-tv', html[html.index('<svg class="inv-sprite"'):html.index('</defs></svg>')])
+        self.assertRegex(leyenda, r'<use href="#inv-d-ti-device-desktop" width="24" height="24"/></svg>Pantalla ')
+        # lo que no se dibuja en una fila (las insignias), tampoco en la leyenda; lo de en medio, sí
+        self.assertNotIn('Synology DSM <span', leyenda)
+        self.assertRegex(leyenda, r'</svg>NAS <span class="text-secondary">\(3\)</span>')
+        self.assertNotIn('Fabricantes', leyenda)
+
+    def test_sin_nada_dibujado_sin_leyenda(self):
+        """Una sección con demasiados equipos no dibuja nada: ni sus figuras van en la página ni sale la leyenda."""
+        with patch('conexiones.diagrama.TOPE_NODOS', 2):
+            html = self.abre(reverse('conexiones:diagrama')).content.decode()
+        self.assertIn('demasiados para dibujarlos', html)
+        self.assertNotIn('<g id="inv-f', html)
+        self.assertNotIn('id="leyenda-simbolos"', html)
+        self.assertNotIn('<symbol id="inv-d-', html)
 
 
 class NoCrecen(ConsultasFijas):

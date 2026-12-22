@@ -18,7 +18,12 @@
   stroke: color-mix(in srgb, currentColor 40%, transparent); stroke-width: 1; }
 .inv-sim-insignia { fill: var(--tblr-bg-surface); stroke: currentColor; stroke-width: 1.25; }
 .inv-sim-sin-logo { fill: color-mix(in srgb, var(--tblr-secondary) 18%, var(--tblr-bg-surface)); }
-.inv-sim-letras { font-size: 8px; font-weight: 700; fill: var(--tblr-body-color); text-anchor: middle; }
+/* las iniciales de un fabricante sin logo, centradas en su insignia (de radio 9) y más pequeñas cuantas más letras
+   (como en el mapa): «HPE» y «ATEN» caben dentro del aro */
+.inv-sim-letras { font-size: 8px; font-weight: 700; fill: var(--tblr-body-color); text-anchor: middle;
+  dominant-baseline: central; }
+.inv-sim-letras-3 { font-size: 6.25px; }
+.inv-sim-letras-4 { font-size: 5px; }
 
 /* la leyenda: el ejemplo, con sus partes al lado, y lo que sale dibujado, por grupos */
 .inv-sm { display: flex; gap: 1rem; align-items: flex-start; }

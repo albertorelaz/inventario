@@ -48,7 +48,7 @@
       {% if c.url %}<a href="{{ c.url }}" class="inv-caja inv-red-nodo{% if c.fuera %} inv-fuera{% endif %}{% if c.actual %} inv-actual{% endif %}" data-clave="{{ c.clave }}" style="--c: var(--tblr-{{ c.color }})" aria-label="{{ c.etiqueta }}">{% else %}<g class="inv-caja inv-red-nodo{% if c.fuera %} inv-fuera{% endif %}{% if c.actual %} inv-actual{% endif %}" data-clave="{{ c.clave }}" style="--c: var(--tblr-{{ c.color }})" role="img" aria-label="{{ c.etiqueta }}">{% endif %}
         <title>{{ c.titulo }}</title>
         <rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.ancho }}" height="{{ c.alto }}" rx="6" class="inv-fondo"/>
-        <use href="#{{ c.simbolo.f }}" x="{{ c.fx }}" y="{{ c.fy }}"/>
+        <use href="#{{ c.figura }}" x="{{ c.fx }}" y="{{ c.fy }}"/>
         <text x="{{ c.tx }}" y="{{ c.ty }}" class="inv-nombre">{{ c.corto }}</text>
         <text x="{{ c.tx }}" y="{{ c.ty2 }}" class="inv-detalle">{{ c.detalle }}</text>
         {% if c.linea3 %}<text x="{{ c.tx }}" y="{{ c.ty3 }}" class="inv-detalle">{{ c.linea3 }}</text>{% endif %}
@@ -65,7 +65,7 @@
       {% if c.url %}<a href="{{ c.url }}" class="inv-caja inv-maquina inv-red-nodo{% if c.fuera %} inv-fuera{% endif %}" data-clave="{{ c.clave }}" style="--c: var(--tblr-{{ c.color }})" aria-label="{{ c.etiqueta }}">{% else %}<g class="inv-caja inv-maquina inv-red-nodo{% if c.fuera %} inv-fuera{% endif %}" data-clave="{{ c.clave }}" style="--c: var(--tblr-{{ c.color }})" role="img" aria-label="{{ c.etiqueta }}">{% endif %}
         <title>{{ c.titulo }}</title>
         <rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.ancho }}" height="{{ c.alto }}" rx="4" class="inv-fondo"/>
-        <use href="#{{ c.simbolo.r }}" x="{{ c.ix }}" y="{{ c.iy }}"/>
+        <use href="#{{ c.figura }}" x="{{ c.ix }}" y="{{ c.iy }}"/>
         <text x="{{ c.tx }}" y="{{ c.ty }}" class="inv-nombre">{{ c.corto }}</text>
         <text x="{{ c.tx }}" y="{{ c.ty2 }}" class="inv-detalle">{{ c.detalle }}</text>
       {% if c.url %}</a>{% else %}</g>{% endif %}
