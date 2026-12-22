@@ -427,9 +427,10 @@ catálogo. Quitados de la máquina: 2 que no se ven desde hace más de 7 días.�
 
 - Al acabar cada ronda, se quita del catálogo lo que dio de alta la lectura o una auditoría y ya no está en ninguna
   máquina, con ningún origen, firmado «SNMP» («Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP
-  o una auditoría)»); al acabar una auditoría, lo mismo, con su motivo. No se quita si alguien le ha
-  puesto algo: licencia, fabricante, fin de soporte, comentarios, campos personalizados, etiquetas o notas, o si lo
-  usa un despliegue.
+  o una auditoría)»); al acabar una auditoría (o `importa_auditoria --quitar`), lo mismo, con su motivo, firmado
+  «Limpieza automática» y no por quien importa (puede no tener permiso para quitar nada del catálogo, y lo que se queda
+  huérfano puede ser de cualquier máquina). No se quita si alguien le ha puesto algo: licencia, fabricante, fin de
+  soporte, comentarios, campos personalizados, etiquetas o notas, o si lo usa un despliegue.
 - Su nombre y su versión no se cambian en el formulario: son los que lee, y así lo reconoce. Para llamarlo de otra
   forma, escribe en el catálogo uno que case con lo leído: en la siguiente lectura entera las máquinas pasan a ese (con
   su «Desde», sus comentarios y sus notas) y el de la lectura se va del catálogo al acabar la ronda.
