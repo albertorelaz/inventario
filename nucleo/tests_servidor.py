@@ -414,14 +414,17 @@ class Compose(SimpleTestCase):
         for servicio in ('proxy', 'redireccion'):
             for clave in (superusuario, aplicacion, escaner):
                 self.assertNotIn(clave, json.dumps(configuracion[servicio]))
-        for falta, variable in (('', 'APLICACION'), (f'INVENTARIO_BD_CLAVE_APLICACION={aplicacion}\n', 'ESCANER'),
-                                ('INVENTARIO_BD_CLAVE_APLICACION=\nINVENTARIO_BD_CLAVE_ESCANER=' + escaner, 'APLICACION'),
-                                (claves + 'INVENTARIO_BD_CLAVE_ESCANER=\n', 'ESCANER')):
+        # sin ninguna de las dos, docker compose dice la primera que encuentra, y cuál es depende de su versión
+        for falta, variables in (('', ('APLICACION', 'ESCANER')),
+                                 (f'INVENTARIO_BD_CLAVE_APLICACION={aplicacion}\n', ('ESCANER',)),
+                                 ('INVENTARIO_BD_CLAVE_APLICACION=\nINVENTARIO_BD_CLAVE_ESCANER=' + escaner,
+                                  ('APLICACION',)),
+                                 (claves + 'INVENTARIO_BD_CLAVE_ESCANER=\n', ('ESCANER',))):
             with self.subTest(falta=falta):
                 (carpeta / '.env').write_text(env + falta)
                 r = subprocess.run(orden, cwd=carpeta, capture_output=True, text=True, env=entorno, check=False)
                 self.assertNotEqual(r.returncode, 0)
-                self.assertIn(f'falta INVENTARIO_BD_CLAVE_{variable} en .env', r.stderr)
+                self.assertTrue(any(f'falta INVENTARIO_BD_CLAVE_{v} en .env' in r.stderr for v in variables), r.stderr)
 
 
 class Tareas(SimpleTestCase):

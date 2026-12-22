@@ -15,6 +15,7 @@ en la misma IP, cada una con su certificado.
   lo último que se leyó de ella en otra pasada; en otro puerto; sin respuesta), cuándo se ve la de un nombre (solo si
   enseña algo suyo, así que la que deja de tenerlo se acaba borrando) y con qué en el historial.
 """
+import contextlib
 import hashlib
 import socket
 import ssl
@@ -202,17 +203,28 @@ class PorSuNombreDeVerdad(SimpleTestCase):
 
     def test_un_certificado_mal_hecho_no_estropea_la_lectura(self):
         """Uno que cryptography no sabe leer entero (dos veces la misma extensión, un nombre x400Address): la web se
-        lee igual, con su huella; de sus nombres, lo que se entiende (el CN)."""
+        lee igual, con su huella; de sus nombres, lo que se entiende (el CN). Un OpenSSL más estricto no deja servir
+        el de la extensión repetida: entonces el servidor enseña uno bueno y la lectura recibe el mal hecho."""
+        from .tests_certificados import firma, nombre
         from .tests_nombres import mal_hecho_con_clave
         for cual in ('duplicada', 'x400'):
-            with self.subTest(cual), tempfile.TemporaryDirectory() as carpeta:
+            with self.subTest(cual), tempfile.TemporaryDirectory() as carpeta, contextlib.ExitStack() as pila:
                 der, k = mal_hecho_con_clave(cual)
                 pem, key = Path(carpeta, 'c.pem'), Path(carpeta, 'c.key')
                 pem.write_text(ssl.DER_cert_to_PEM_cert(der))
                 key.write_bytes(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                                 serialization.NoEncryption()))
                 contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-                contexto.load_cert_chain(pem, key)
+                try:
+                    contexto.load_cert_chain(pem, key)
+                except ssl.SSLError:
+                    bueno, _ = firma(nombre('web1.example.org'), k, nombre('CA de pruebas'), k)
+                    pem.write_text(ssl.DER_cert_to_PEM_cert(bueno))
+                    contexto.load_cert_chain(pem, key)
+                    original = ssl.SSLSocket.getpeercert
+                    pila.enter_context(mock.patch.object(
+                        ssl.SSLSocket, 'getpeercert', autospec=True,
+                        side_effect=lambda sock, binary_form=False: der if binary_form else original(sock)))
                 s = Servidor(self, {'/': pagina('Hola')}, tls=contexto)
                 lectura = webs.lee_una('127.0.0.1', s.puerto, https_primero=True)
                 self.assertEqual((lectura.codigo, lectura.titulo, lectura.huella, lectura.error),
