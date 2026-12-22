@@ -717,3 +717,22 @@ class PorLaRed(SimpleTestCase):
         with api_https.Sesion(api_https.Destino('127.0.0.1', 1, '', 1.0, 0)) as s:
             with self.assertRaisesRegex(api_https.ErrorHTTPS, 'el método PUT no está entre los que la aplicación'):
                 s.pide('PUT', '/api2/json/nodes')
+
+
+class ConOtroPlazo(SimpleTestCase):
+    """Sesion.con_plazo llega también a la conexión que ya está abierta: el DELETE de la sesión de vCenter sale aunque
+    se haya acabado el plazo de la lectura, sin reintentos."""
+
+    def test_la_conexion_abierta_espera_con_el_nuevo(self):
+        _, _, cert, clave, der = _certificado('pve1.example.org', ip='127.0.0.1')
+        cabeceras = {'Authorization': f'PVEAPIToken={TOKEN}={SECRETO}'}
+        with proxmox_de_mentira(cert, clave) as (servidor, puerto):
+            destino = api_https.Destino('127.0.0.1', puerto, api_https.huella_de(der), 5.0, 0).con_plazo(0.5)
+            with api_https.Sesion(destino) as s:
+                self.assertEqual(s.pide('GET', f'{P}/version', None, cabeceras)[0], 200)
+                time.sleep(0.6)                 # se acaba el plazo de la lectura con la conexión abierta
+                s.con_plazo(5)                  # como vcenter.Cliente._cierra
+                s.pide('DELETE', '/api/session', None, cabeceras)
+        self.assertEqual([(p['metodo'], p['ruta']) for p in servidor.peticiones],
+                         [('GET', f'{P}/version'), ('DELETE', '/api/session')])
+        self.assertEqual(len({p['conexion'] for p in servidor.peticiones}), 1)      # por la misma conexión

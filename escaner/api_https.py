@@ -20,7 +20,8 @@ vCenter: hipervisores/), con su certificado comprobado siempre antes de mandarle
   (y el POST de las órdenes de lectura de PAN-OS). Una redirección no se sigue nunca (http.client no lo hace): llega
   como su estado HTTP, y quien llama la da por error.
 - Una Sesion manda varias peticiones al mismo equipo por la misma conexión (la de un hipervisor hace decenas en cada
-  lectura): si el equipo la ha cerrado mientras tanto, se abre otra una vez, comprobando otra vez el certificado.
+  lectura): si el equipo la ha cerrado mientras tanto, se abre otra una vez, comprobando otra vez el certificado. Con
+  otro plazo (Sesion.con_plazo), también la conexión que ya está abierta espera con el nuevo.
 
 Los errores (ErrorHTTPS) están en castellano y nunca llevan lo que se manda (las cabeceras ni el cuerpo).
 """
@@ -232,6 +233,17 @@ class _Conexion(http.client.HTTPSConnection):
         self._destino = destino
         self._huellas = huellas
 
+    def pon_destino(self, destino):
+        """El mismo equipo con otro plazo (Sesion.con_plazo): también para el socket ya abierto, que esperaba con el de
+        antes."""
+        self._destino = destino
+        self.timeout = destino.espera_ahora()
+        if self.sock is not None:
+            if isinstance(self.sock, _SocketConPlazo):
+                self.sock.destino = destino
+            if self.timeout > 0:
+                self.sock.settimeout(self.timeout)
+
     def connect(self):
         super().connect()
         if isinstance(self.sock, _SocketConPlazo):
@@ -325,8 +337,11 @@ class Sesion:
 
     def con_plazo(self, segundos):
         """Lo que se pida desde ahora, con otro plazo: de aquí a esos segundos (para cerrar lo abierto aunque se haya
-        acabado el de la lectura: escaner/hipervisores/vcenter.py)."""
+        acabado el de la lectura: escaner/hipervisores/vcenter.py). También por la conexión que ya está abierta: su
+        socket deja de esperar con el plazo de antes."""
         self.destino = self.destino.con_plazo(segundos)
+        if self._conexion is not None:
+            self._conexion.pon_destino(self.destino)
 
     def pide(self, metodo, ruta, cuerpo=None, cabeceras=None):
         """Manda una petición (un método de METODOS) a https://host:puerto/ruta con ese cuerpo y esas cabeceras (que
