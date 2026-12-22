@@ -59,7 +59,8 @@ class PerfilAccesoNuevo(ConAvisoDeClave, vistas.Nuevo):
 
 
 @SIN_SECRETOS
-class PerfilAccesoEditar(ConAvisoDeClave, vistas.Editar):
+class PerfilAccesoEditar(ConAvisoDeClave, vistas.ConAvisos, vistas.Editar):
+    # el aviso de la clave de API del cortafuegos que se borra al cambiar sus huellas (PerfilAccesoFormulario.avisos)
     template_name = 'descubrimiento/perfilacceso_formulario.html'
 
 

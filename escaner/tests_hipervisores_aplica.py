@@ -718,6 +718,44 @@ class ElPerfil(ConCluster):
         self.assertIn('Escribe la contraseña otra vez', ' '.join(r.context['form'].errors['nueva_contrasena']))
         self.assertNotIn(CONTRASENA, r.content.decode())
 
+    def test_con_una_huella_nueva_o_sin_ninguna_el_secreto_se_vuelve_a_escribir(self):
+        # con una huella nueva, el secreto iría a quien presente ese certificado; sin ninguna, a quien valide la cadena
+        # del sistema: las dos cosas piden volver a escribirlo. Quitar una de varias, o cambiar el puerto, no
+        otra = ':'.join(['CD'] * 32)
+        editar = url_de(PerfilAcceso, 'editar', self.perfil.pk)
+        datos = {'nombre': 'Proxmox CPD', 'tipo': 'proxmox', 'puerto': '8006', 'espera': '10', 'reintentos': '1',
+                 'id_token': TOKEN, 'servidor': 'pve1.example.org'}
+        for huellas in (otra, f'{HUELLA}\n{otra}', ''):
+            with self.subTest(huellas=huellas):
+                r = self.client.post(editar, {**datos, 'huella_tls': huellas})
+                self.assertEqual(r.status_code, 200)
+                self.assertIn('Escribe el secreto del token otra vez: con otro tipo de perfil, otro servidor, una '
+                              'huella del certificado nueva o sin ninguna',
+                              ' '.join(r.context['form'].errors['nuevo_secreto_token']))
+                p = PerfilAcceso.objects.get(pk=self.perfil.pk)
+                self.assertEqual((p.huella_tls, p.lee('clave_api')), (HUELLA, SECRETO))
+        r = self.client.post(editar, {**datos, 'huella_tls': f'{HUELLA}\n{otra}', 'nuevo_secreto_token': 'otro-1'})
+        self.assertEqual(r.status_code, 302, r.context and r.context['form'].errors)
+        p = PerfilAcceso.objects.get(pk=self.perfil.pk)
+        self.assertEqual((p.huellas, p.lee('clave_api')), ((HUELLA, otra), 'otro-1'))
+        # una de las dos fuera, y otro puerto: se queda con el que tenía
+        r = self.client.post(editar, {**datos, 'puerto': '8007', 'huella_tls': otra})
+        self.assertEqual(r.status_code, 302, r.context and r.context['form'].errors)
+        p = PerfilAcceso.objects.get(pk=self.perfil.pk)
+        self.assertEqual((p.puerto, p.huella_tls, p.lee('clave_api')), (8007, otra, 'otro-1'))
+        # en vCenter (sin huella), la contraseña al ponerle la primera
+        editar = url_de(PerfilAcceso, 'editar', self.perfil_vc.pk)
+        datos = {'nombre': 'vCenter', 'tipo': 'vcenter', 'puerto': '443', 'espera': '10', 'reintentos': '1',
+                 'cuenta': CUENTA, 'servidor': 'vcenter.example.org'}
+        r = self.client.post(editar, {**datos, 'huella_tls': HUELLA})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('Escribe la contraseña otra vez', ' '.join(r.context['form'].errors['nueva_contrasena']))
+        self.assertNotIn(CONTRASENA, r.content.decode())
+        self.assertEqual(PerfilAcceso.objects.get(pk=self.perfil_vc.pk).huella_tls, '')
+        r = self.client.post(editar, {**datos, 'puerto': '8443'})
+        self.assertEqual(r.status_code, 302, r.context and r.context['form'].errors)
+        self.assertEqual(PerfilAcceso.objects.get(pk=self.perfil_vc.pk).lee('contrasena'), CONTRASENA)
+
     def test_la_migracion_quita_a_los_clusteres_los_perfiles_de_otro_tipo(self):
         # antes, un clúster podía llevar uno de SNMP (el formulario y el Excel no miraban su tipo): con él no se podía
         # guardar ni el clúster ni el perfil
