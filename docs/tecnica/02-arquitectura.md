@@ -275,9 +275,12 @@ pruebas. El detalle de cada uno, en [Qué hace cada pieza](05-piezas.md).
 | Tabler Icons | 3.55.0 | Los iconos, como fuente: el navegador solo baja los trozos que usa la página |
 | [htmx](https://htmx.org) | 2.0.11 | Cambiar una parte de la página sin recargarla (filtros, pestañas, listas dentro de una ficha, la ventana de crear al vuelo) |
 | [Cytoscape.js](https://js.cytoscape.org) | 3.35.0 | Dibujar el mapa de la red |
+| Tabler Icons (SVG) y [Simple Icons](https://simpleicons.org) | 3.55.0 y 16.41.0 | Los iconos y los logos de las máquinas en los dos mapas: solo los que se usan, como trazos dentro de la página |
 
 Se descargan **al construir la imagen**, con su versión exacta, y la construcción falla si la huella (SHA-256) de
-algún fichero no es la esperada. Después las sirve la propia aplicación: **el navegador nunca va a internet**, y la
+algún fichero no es la esperada. Los dibujos de los iconos de los mapas no: van en el repositorio
+(`conexiones/static/conexiones/iconos/`, con su huella y la nota de sus licencias), copiados tal cual por
+`docker/vendor/iconos.py`. Después las sirve la propia aplicación: **el navegador nunca va a internet**, y la
 política de contenido no le dejaría. Además hay unas 2.800 líneas propias de JavaScript y CSS (las de toda la aplicación,
 el tema claro u oscuro, y el mapa y el diagrama de la red), sin ningún script dentro del HTML.
 

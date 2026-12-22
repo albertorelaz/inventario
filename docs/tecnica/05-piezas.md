@@ -570,6 +570,14 @@ cables, y la **vista de cables** dibuja un equipo con todo lo que tiene conectad
   switches»); en medio, sus máquinas por categoría; de cerca, todo, con las virtuales dentro de su hipervisor y los
   cables puerto a puerto. Las redes se encienden con una casilla. **La vista de cables** la dibuja el servidor como una
   imagen SVG, en un tiempo que crece en línea con el número de equipos y cables.
+- **Los iconos de las máquinas** (los dos mapas) dicen qué es cada una (el icono de su categoría), su plataforma
+  (Proxmox VE, VMware ESXi, TrueNAS, pfSense...: su logo en grande), su sistema operativo y su fabricante (su logo o sus
+  iniciales). La plataforma sale de lo que ya está en el inventario, en este orden: el clúster de una física, el
+  sistema operativo, una aplicación desplegada, el software instalado, un puerto abierto que reconoce el escáner (el
+  8006 de Proxmox) y el título o la cabecera Server de una web encontrada. Todo con cuatro consultas, sean cuantas sean
+  las máquinas. Los dibujos (SVG de Tabler Icons, MIT, y de Simple Icons, CC0) van en el repositorio con su versión
+  exacta y su huella; el servidor manda solo los trazos que se usan: el mapa los pinta en un canvas y la vista de
+  cables los pone una vez en la página (`<symbol>`) y cada caja los usa.
 - **Lo que deja de verse se va.** Los enlaces de LLDP/CDP y los puertos leídos por SNMP que no se ven en 30 días se
   borran, y las MACs vistas, a los 365 días. Lo apuntado a mano no se borra nunca.
 - **Enlaces sugeridos.** Los cables que seguramente hay y no están apuntados se deducen al pedirlos, con unas pocas
@@ -606,7 +614,9 @@ flowchart LR
 
 **Dónde está.** En `conexiones/`: `models.py` (puertos, MACs vistas y enlaces), `snmp.py` (lo que guarda la lectura
 SNMP), `conectada.py`, `equipos.py` (qué cuenta como equipo de red), `mapa.py`, `diagrama.py` (la vista de cables),
-`sugerencias.py` (los enlaces sugeridos) y `limpiezas.py`. El dibujo del mapa, en `conexiones/static/`.
+`simbolos.py` (los iconos de las máquinas), `sugerencias.py` (los enlaces sugeridos) y `limpiezas.py`. El dibujo del
+mapa, en `conexiones/static/`; los dibujos de los iconos, en `conexiones/static/conexiones/iconos/` (con
+`LICENCIAS.md`), y el script que los baja y comprueba, `docker/vendor/iconos.py`.
 
 ## 7. Importar y exportar
 

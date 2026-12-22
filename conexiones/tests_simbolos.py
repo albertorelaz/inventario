@@ -30,6 +30,7 @@ from ubicaciones.models import Sede, Ubicacion
 from . import simbolos
 from .models import Enlace, PuertoRed
 
+GUIA = Path(settings.BASE_DIR) / 'docs' / 'guia'
 RAIZ = Path(settings.BASE_DIR)
 
 
@@ -405,3 +406,18 @@ class NoCrecen(ConsultasFijas):
                 Enlace.objects.create(equipo_a=sw, puerto_a=a, equipo_b=m, puerto_b=b)
         self.no_crecen([reverse('conexiones:mapa_datos'), reverse('conexiones:diagrama')], crea)
 
+
+class LaGuia(SimpleTestCase):
+    """La guía de los dos mapas cuenta los iconos y el orden de las señales como el código."""
+
+    def test_la_guia(self):
+        for pagina in ('mapa-de-red.md', 'diagrama-de-red.md'):
+            texto = (GUIA / pagina).read_text(encoding='utf-8')
+            with self.subTest(pagina=pagina):
+                for frase in ('Proxmox', '8006', 'iniciales', 'sistema operativo', 'clúster'):
+                    self.assertIn(frase, texto)
+                orden = texto[texto.index('su clúster'):]
+                orden = [orden.find(x) for x in ('su clúster', 'su sistema operativo', 'una aplicación desplegada',
+                                                 'su software instalado', 'un puerto abierto', 'una web')]
+                self.assertNotIn(-1, orden)
+                self.assertEqual(orden, sorted(orden))

@@ -37,6 +37,47 @@ Para encontrar una máquina en el mapa (por su nombre, una IP, una MAC, su model
 - Las máquinas **sin ubicación** (ni anfitrión con ella) no salen: con la casilla **«Con las máquinas sin
   ubicación»**, van en un recuadro aparte.
 
+## Los iconos de cada máquina
+
+Cada máquina sale en un cuadro del color de su tipo (verde las de usuario, azul los servidores, naranja los equipos de
+red, morado los dispositivos, celeste las máquinas virtuales) con hasta tres dibujos:
+
+- **En medio, lo que es**: el icono de su categoría, el mismo que en el menú (un PC de sobremesa, un portátil, un
+  switch, una impresora...); las virtuales, el de máquina virtual. Si se sabe en qué **plataforma** funciona (Proxmox
+  VE, VMware ESXi, Hyper-V, Nutanix, Kubernetes, TrueNAS, Unraid, openmediavault, pfSense, OPNsense, OpenWrt, Synology
+  DSM o QNAP QTS), en medio va **su logo**, y lo que es pasa a la insignia de arriba a la izquierda: un PC de sobremesa
+  con Proxmox sale con el logo de Proxmox en grande y el icono del PC arriba a la izquierda.
+- **Arriba a la izquierda, su sistema operativo** (si no hay plataforma): el logo de Windows, Ubuntu, Debian, Red Hat,
+  macOS, Cisco IOS, FortiOS... Sale del sistema operativo de su ficha: de su nombre o, si no se reconoce, de su
+  familia (Linux, Windows...). Lo de en medio sigue siendo lo que es: con cien PCs con Windows, el mapa no se llena de
+  logos de Windows.
+- **Arriba a la derecha, quién la fabrica** (el fabricante de su modelo): su logo (Dell, HP, Lenovo, Cisco,
+  Ubiquiti, Synology...) o, si no hay un logo que se pueda usar, sus **iniciales** en un círculo gris («APC», «HPE»).
+  Un logo que ya sale no se repite: un NAS de Synology con DSM lleva el logo solo en medio. Los logos que son un
+  rótulo (VMware, Lenovo, QNAP...) van en una píldora, más ancha, para que se lean.
+
+Un grupo («NAS ×7») lleva la plataforma, el sistema operativo y el fabricante solo si son los de todas sus máquinas.
+Cada logo va con el color de su marca, más claro o más oscuro si hace falta para que se vea en el tema claro y en el
+oscuro.
+
+**Cómo se sabe la plataforma.** Con lo que ya está en el inventario (no se pregunta nada a la máquina), por este
+orden; manda lo primero que la nombra:
+
+1. su clúster (solo de una máquina física: el hipervisor de un clúster de Proxmox o de VMware);
+2. su sistema operativo («VMware ESXi 8.0», «pfSense 2.7», «Synology DSM 7.2»);
+3. una aplicación desplegada en ella, o el software sobre el que va ese despliegue;
+4. su software instalado («Proxmox Backup Server»);
+5. un puerto abierto que el escáner reconoce: el 8006 (Proxmox VE), el 902 (VMware) o el 2179 (Hyper-V);
+6. una web encontrada en ella: su título o lo que dice su cabecera Server («TrueNAS»).
+
+El panel de la máquina dice la plataforma y por qué: «Proxmox VE (puerto 8006 abierto)». Si no es la buena, corrige
+el dato del que sale (el sistema operativo de su ficha, su software, el puerto...).
+
+La leyenda de debajo del mapa trae un ejemplo y todo lo que sale en el mapa, por grupos: los iconos de cada
+categoría, las plataformas, los sistemas operativos y los fabricantes, cada uno con cuántas máquinas lo llevan. Los
+logos van dentro de la aplicación (no se piden a internet) y solo sirven para reconocer cada producto: de dónde salen y
+su licencia, en `conexiones/static/conexiones/iconos/LICENCIAS.md`.
+
 ## Los tres niveles al acercarse
 
 El nivel cambia solo con el zoom (la rueda del ratón, el pellizco o los botones), y se ve en los botones **Lejos**,
@@ -91,6 +132,7 @@ que se está.
 
 Pulsa cualquier cosa (una máquina, un grupo, una ubicación, una línea y, con **Ver redes**, una red) y el panel de la
 derecha dice sus datos: de una máquina, su categoría, sus IPs y sus redes (cada una, un enlace que la resalta), su
+plataforma y por qué (ver [Los iconos de cada máquina](#los-iconos-de-cada-máquina)), su sistema operativo, su
 fabricante y modelo, su número de serie y sus MACs (a quien puede verlos), su estado, su ubicación, su anfitrión o sus
 máquinas virtuales, qué redes une (si es una pasarela), cuántos cables tiene y los que van a máquinas fuera del mapa;
 de un grupo, sus máquinas una a una; de una red, su VRF, su VLAN, cuántas máquinas tiene en el mapa y el enlace que
