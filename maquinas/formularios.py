@@ -26,6 +26,9 @@ def _perfil_solo_de_la_administracion(formulario, usuario):
         return
     campo = formulario.fields['perfil_de_acceso']
     campo.disabled = True
+    # un campo sin poder tocarlo toma su valor de los iniciales: no cuentan los de la URL («Añadir» desde la lista
+    # filtrada por un perfil: nucleo/vistas.Nuevo.get_initial), solo el que ya tiene
+    formulario.initial['perfil_de_acceso'] = formulario.instance.perfil_de_acceso_id
     campo.help_text = f'{campo.help_text} Solo lo pone o lo cambia quien puede cambiar los perfiles de acceso.'.strip()
 
 

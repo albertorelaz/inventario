@@ -689,8 +689,9 @@ class Maquina(Base):
         historial guarda la de antes, como en las personas). Solo cuando cambia el estado de una máquina ya
         guardada: lo que se da de alta ya retirado entra como viene (no se inventa una fecha). El nombre y el nº de
         inventario, sin espacios a los lados (son su clave: _claves()); el nº de serie, también, y vacío si es de
-        relleno (_serie()). Al poner o cambiar su perfil de acceso (solo lo hace quien puede cambiar los perfiles: el
-        formulario y la importación lo comprueban), su destino de ahora queda confirmado; al quitarlo, ninguno
+        relleno (_serie()). Al ponerle perfil de acceso (solo lo hace quien puede cambiar los perfiles: el formulario
+        y la importación lo comprueban), su destino de ahora queda confirmado; al cambiárselo, también, si el de antes
+        lo estaba (uno que cambió otro sigue por confirmar); al quitarlo, ninguno
         (descubrimiento/probar.comprueba_destino)."""
         from .catalogo import serie_util
         campos = kwargs.get('update_fields')
@@ -704,20 +705,27 @@ class Maquina(Base):
                 kwargs['update_fields'] = campos = {*campos, 'cluster'}
         antes = None
         if self.pk and (campos is None or {'estado', 'perfil_de_acceso'} & set(campos)):
-            antes = Maquina.objects.filter(pk=self.pk).values('estado', 'perfil_de_acceso_id').first()
+            antes = Maquina.objects.select_related('ip_principal').filter(pk=self.pk).first()
         if antes is not None and (campos is None or 'estado' in campos):
             retirada = EstadoMaquina.RETIRADA
-            if antes['estado'] != self.estado and retirada in (antes['estado'], self.estado):
+            if antes.estado != self.estado and retirada in (antes.estado, self.estado):
                 if self.estado == retirada:
                     self.fecha_baja = self.fecha_baja or timezone.localdate()
                 else:
                     self.fecha_baja = None
                 if campos is not None:
                     kwargs['update_fields'] = {*kwargs['update_fields'], 'fecha_baja'}
-        if (campos is None or 'perfil_de_acceso' in campos) and (
-                self.perfil_de_acceso_id != (antes['perfil_de_acceso_id'] if antes is not None else None)):
-            from descubrimiento.probar import donde
-            self.destino_confirmado = donde(self) if self.perfil_de_acceso_id else ''
+        perfil_antes = antes.perfil_de_acceso_id if antes is not None else None
+        if (campos is None or 'perfil_de_acceso' in campos) and self.perfil_de_acceso_id != perfil_antes:
+            from descubrimiento.probar import destino_por_confirmar, donde
+            if not self.perfil_de_acceso_id:
+                self.destino_confirmado = ''
+            elif perfil_antes is None or destino_por_confirmar(antes) is None:
+                self.destino_confirmado = donde(self)
+            else:
+                # el de antes estaba por confirmar (lo cambió otro): cambiarle el perfil no lo confirma, sigue
+                # esperando a que alguien lo mire (Lecturas SNMP)
+                self.destino_confirmado = antes.destino_confirmado
             if campos is not None:
                 kwargs['update_fields'] = {*kwargs['update_fields'], 'destino_confirmado'}
         super().save(*args, **kwargs)

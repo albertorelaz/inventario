@@ -741,6 +741,7 @@ class _Lector:
 
     # ------------------------------------------------------------------ SNMP
     def _snmp(self):
+        from descubrimiento.probar import destino_por_confirmar
         # cada perfil guarda su primera macro (PerfilAcceso.macro_nagios, la recibe al guardarse): borrar o cambiar
         # otro perfil no la mueve
         perfiles = list(PerfilAcceso.objects.filter(tipo__in=('snmp_v2c', 'snmp_v3'))
@@ -803,6 +804,13 @@ class _Lector:
             if m.perfil_de_acceso_id not in de_perfil:
                 continue
             comando, args, lista = de_perfil[m.perfil_de_acceso_id]
+            if destino_por_confirmar(m) is not None:
+                # su IP principal o su nombre han cambiado sin la administración: como la lectura del inventario
+                # (descubrimiento/probar.comprueba_destino), Nagios no le manda la comunidad ni las claves hasta que se
+                # confirme en Lecturas SNMP
+                if self.eleccion.snmp:
+                    self.revisa['snmp_por_confirmar'].append(m.nombre)
+                continue
             # check_snmp le pone el puerto detrás («IP:161»): una IPv6, entre corchetes («[IPv6]:161»)
             donde = escapa.macro('HOSTADDRESS')
             if ':' in self.equipos[m.pk].direccion:

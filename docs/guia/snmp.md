@@ -48,13 +48,15 @@ administración (quien puede cambiar los perfiles de acceso) decide a qué equip
   Una fila que dice el que ya tiene, como lo exportado, no cambia nada y no da error.
 - **El destino queda confirmado.** Al ponerle el perfil, el sitio en el que se lee en ese momento (su IP principal o,
   si no tiene, su nombre) queda como su **destino confirmado**; lo mismo al darla de alta con su perfil y su IP
-  principal en una importación, y cuando la administración le cambia la IP principal o el nombre en su formulario (si
-  el de antes estaba confirmado). Las que ya tenían perfil al actualizar se quedan con el de ese momento.
+  principal en una importación o desde un equipo descubierto («Dar de alta»), y cuando la administración le cambia el
+  perfil (en su formulario o con una importación) o la IP principal o el nombre en su formulario, si el de antes
+  estaba confirmado: uno que cambió otro sigue por confirmar aunque se le cambie el perfil (se confirma aparte,
+  mirándolo). Las que ya tenían perfil al actualizar se quedan con el de ese momento.
 - **Si su destino cambia sin la administración, no se le manda nada.** La IP principal y el nombre los cambia también
   quien edita las máquinas o las IPs (también la dirección de su IP principal, en la ficha de la IP), el escáner o una
   importación. Hasta que alguien de la administración lo confirme, la lectura periódica no le manda las claves (sale
   como **Aviso de configuración**: «Ha cambiado adónde se lee: ahora sería 10.20.0.60 (antes, 10.20.0.50)… No se le
-  ha mandado nada.») y **Probar** tampoco.
+  ha mandado nada.»), **Probar** tampoco, y la [exportación a Nagios](nagios.md) la deja sin su servicio SNMP.
 - **Confirmarlo**: arriba en **Lecturas SNMP**, **Destinos por confirmar** dice cada uno, con el confirmado y el de
   ahora. Compruébalo (que ese equipo es el suyo) y pulsa **Confirmar** (solo la administración; los demás lo ven sin
   el botón). Si ha vuelto a cambiar desde que abriste la página, no confirma nada y lo dice. Queda en el historial de

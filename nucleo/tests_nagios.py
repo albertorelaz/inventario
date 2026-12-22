@@ -1229,6 +1229,7 @@ class SNMP(ConLaRedDeEjemplo):
         from red.models import DireccionIP
         m = self.d['gestion-ejemplo']
         DireccionIP.objects.filter(pk=m.ip_principal_id).update(direccion=inet('2001:db8::50/64'))
+        m.refresh_from_db()         # su perfil, en la IP de ahora: su destino confirmado (si no, Nagios no la lee)
         m.perfil_de_acceso = self.d['v2c']
         m.save()
         x = inventario.lee()
@@ -1337,6 +1338,21 @@ class SNMP(ConLaRedDeEjemplo):
     def test_la_lectura_que_falla_se_revisa(self):
         self.assertEqual(self.x.revisa['snmp_falla'], ['sw-cpd-3'])
         self.assertNotIn('Sin respuesta de prueba', str(self.x))
+
+    def test_sin_snmp_si_su_destino_esta_por_confirmar(self):
+        """Si su IP principal ha cambiado sin la administración (descubrimiento/probar.destino_por_confirmar), Nagios
+        tampoco le manda la comunidad ni las claves: sale en «Revisa» hasta que se confirme."""
+        from red.models import DireccionIP
+        m = self.d['sw-cpd-1']
+        self.assertEqual(self.x.revisa.get('snmp_por_confirmar', []), [])
+        self.assertIn('SNMP', ordenes(self.x, 'inv-sw-cpd-1'))
+        DireccionIP.objects.filter(pk=m.ip_principal_id).update(direccion=inet('192.0.2.99/24'))
+        x = inventario.lee()
+        self.assertNotIn('SNMP', ordenes(x, 'inv-sw-cpd-1'))
+        self.assertEqual(x.revisa['snmp_por_confirmar'], ['sw-cpd-1'])
+        self.assertIn('Sin SNMP porque ha cambiado adónde se leen y no lo ha confirmado la administración (1): se '
+                      'confirma en Lecturas SNMP, «Destinos por confirmar».\n  - sw-cpd-1',
+                      escribe.leeme(x, CUANDO))
 
     def test_sin_leer_las_claves(self):
         from descubrimiento.models import PerfilAcceso

@@ -63,6 +63,8 @@ REVISA = (
     ('tcp_sin_puerto', 'Solo responden a puertos TCP, pero no se sabe a cuál', 'van con ping'),
     ('dns_sin_nombre', 'Servidores DNS sin un nombre que preguntarles', 'su 53 va solo por UDP y no se vigila sin él'),
     ('snmp_falla', 'La última lectura SNMP del inventario falló', ''),
+    ('snmp_por_confirmar', 'Sin SNMP porque ha cambiado adónde se leen y no lo ha confirmado la administración',
+     'se confirma en Lecturas SNMP, «Destinos por confirmar»'),
     ('ciclos', 'Padres quitados para no hacer un ciclo', ''),
 )
 
