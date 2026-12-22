@@ -10,7 +10,8 @@ lee_snmp, con su candado y cada «Minutos entre consultas SNMP» de Ajustes).
   colgada. Lo leído se guarda después, de uno en uno (aplica.aplica: todo o nada): si uno falla, se queda con su
   error y los demás siguen.
 - Cada clúster deja su LecturaCluster: la última lectura, el error (o el aviso de configuración, con lo que hay que
-  corregir) o, si fue bien, la última buena, cuánto se leyó y sus avisos. Al acabar una ronda entera se borran las
+  corregir) o, si fue bien, la última buena, cuánto se leyó, sus avisos y sus hosts (con ellos, otro clúster no se
+  lleva la máquina de uno que este sigue dando: aplica.py). Al acabar una ronda entera se borran las
   de los clústeres que ya no se leen, y los enlaces (VirtualLeida) de sus virtuales.
 - simular: lee y no guarda nada (aplica en una transacción que se deshace): dice lo que cambiaría.
 """
@@ -183,7 +184,8 @@ class Ronda:
             datos.update(ultima_buena=ahora, version=lec.version[:100], nombre_api=lec.nombre[:200],
                          hosts=len(lec.hosts), hosts_casados=r.hosts_casados, virtuales=len(lec.virtuales),
                          casadas=r.casadas, cambiadas=r.cambiadas, a_la_cola=len(r.a_la_cola),
-                         plantillas=lec.plantillas, avisos=[*lec.avisos, *r.avisos])
+                         plantillas=lec.plantillas, avisos=[*lec.avisos, *r.avisos],
+                         hosts_leidos=[{'nombre': h.nombre[:253], 'ip': h.ip} for h in lec.hosts])
         LecturaCluster.objects.update_or_create(cluster=leido.cluster, defaults=datos)
 
     def _simula(self, leido, ahora):

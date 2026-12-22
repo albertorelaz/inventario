@@ -360,13 +360,54 @@ class EntreClusteres(ConCluster):
         self.assertEqual((self.m(self.pve2).cluster, self.m(self.db).cluster), (self.cluster, self.cluster))
         self.assertEqual((len(eventos(self.m(self.pve2))), len(eventos(self.m(self.db)))), antes)
         avisos = LecturaCluster.objects.get(cluster=lab).avisos
-        self.assertTrue(any('El host «pve2» se llama como «PVE2», que es del clúster «Proxmox CPD»' in a
+        self.assertTrue(any('El host «pve2» se llama como «PVE2», que es del clúster «Proxmox CPD» (que también se lee '
+                            'por su API y en su última lectura buena la sigue dando como host)' in a
                             for a in avisos), avisos)
-        # por su IP, sí (la de la API es la suya): ha pasado de verdad a ese clúster
+        # tampoco por su IP, mientras «Proxmox CPD» lo siga dando
         DireccionIP.objects.create(direccion=ipaddress.ip_interface('198.51.100.22/24'), maquina=self.pve2,
                                    estado='asignada')
         self.ronda(del_lab, clusteres=[lab])
+        self.assertEqual(self.m(self.pve2).cluster, self.cluster)
+        self.assertTrue(any('El host «pve2» tiene la IP de «PVE2» (198.51.100.22), que es del clúster «Proxmox CPD»'
+                            in a for a in LecturaCluster.objects.get(cluster=lab).avisos))
+        # ha pasado de verdad a Lab: «Proxmox CPD» ya no lo da, y en la siguiente lectura de Lab pasa a él
+        sin_pve2 = {f'{P}/nodes': pve([{'node': 'pve1', 'status': 'online'}])}
+        self.ronda(sin_pve2, clusteres=[self.cluster])
+        self.ronda(del_lab, clusteres=[lab])
         self.assertEqual(self.m(self.pve2).cluster, lab)
+
+    def test_dos_sedes_que_repiten_las_ips_de_sus_nodos(self):
+        # Sede2, otro clúster de Proxmox VE, da a su nodo la IP de corosync que en el inventario es de pve1 (la de
+        # «Proxmox CPD»): por su IP no se lo lleva mientras «Proxmox CPD» lo siga dando. Su nodo, por su nombre, sí
+        perfil = PerfilAcceso(nombre='Sede2', tipo='proxmox', servidor='sede2.example.org', puerto=8006, espera=10,
+                              usuario=TOKEN)
+        perfil.pon('clave_api', SECRETO)
+        perfil.save()
+        sede2 = Cluster.objects.create(nombre='Sede2', plataforma='proxmox', perfil_de_acceso=perfil)
+        nodo = Maquina.objects.create(nombre='sede2-n1', categoria=self.hipervisor)
+        de_sede2 = {f'{P}/cluster/status': pve([{'type': 'cluster', 'name': 'sede2'},
+                                                {'type': 'node', 'name': 'sede2-n1', 'ip': '192.0.2.11'}]),
+                    f'{P}/nodes': pve([{'node': 'sede2-n1', 'status': 'online'}]),
+                    f'{P}/cluster/resources?type=vm': pve([])}
+        historia = []
+        for _ in range(3):
+            self.ahora += timezone.timedelta(minutes=15)
+            self.ronda(clusteres=[self.cluster])
+            self.ronda(de_sede2, clusteres=[sede2])
+            historia.append((self.m(self.pve1).cluster, self.m(self.web).cluster, self.m(nodo).cluster,
+                             len(eventos(self.m(self.pve1))), len(eventos(self.m(self.web)))))
+        self.assertEqual({h[:3] for h in historia}, {(self.cluster, self.cluster, sede2)})
+        self.assertEqual(historia[1][3:], historia[2][3:])          # ni deja historial en cada ronda
+        # sin su máquina en el inventario: su IP lleva a pve1, que «Proxmox CPD» sigue dando; un aviso, y nada cambia
+        Maquina.objects.filter(pk=nodo.pk).update(nombre='otro-nombre', cluster=None)
+        for _ in range(2):
+            self.ahora += timezone.timedelta(minutes=15)
+            self.ronda(clusteres=[self.cluster])
+            self.ronda(de_sede2, clusteres=[sede2])
+        self.assertEqual((self.m(self.pve1).cluster, len(eventos(self.m(self.pve1)))), (self.cluster, historia[2][3]))
+        avisos = LecturaCluster.objects.get(cluster=sede2).avisos
+        self.assertTrue(any('El host «sede2-n1» tiene la IP de «nodo-a.example.org» (192.0.2.11), que es del clúster '
+                            '«Proxmox CPD»' in a for a in avisos), avisos)
 
 
 class LaRonda(ConCluster):
@@ -559,6 +600,47 @@ class VCenter(ConCluster):
         leidos, _ = self.ronda(uno, clusteres=[sala])
         self.assertEqual(leidos['Sala Dos'].error, '')
         self.assertIn('En vCenter se llama «CPD Principal»', leidos['Sala Dos'].texto())
+
+    def test_un_host_que_pasa_a_otro_cluster_del_mismo_vcenter(self):
+        # esx01 (añadido a vCenter por su nombre: la API no da su IP) pasa de «CPD Principal» a «Laboratorio», con
+        # app01: «Laboratorio» se lo lleva en cuanto «CPD Principal» deja de darlo (en la misma ronda si «CPD
+        # Principal» se lee antes; si no, en la siguiente)
+        lab = Cluster.objects.create(nombre='Laboratorio', plataforma='vmware', perfil_de_acceso=self.perfil_vc)
+        vacio_c9 = {('GET', f'{V}/host?clusters=domain-c9'): (200, js([])),
+                    ('GET', f'{V}/vm?clusters=domain-c9'): (200, js([]))}
+        self.ronda(vacio_c9, clusteres=[self.cpd, lab])
+        self.assertEqual((self.m(self.esx01).cluster, self.m(self.app01).cluster), (self.cpd, self.cpd))
+        self.assertEqual(LecturaCluster.objects.get(cluster=self.cpd).hosts_leidos,
+                         [{'nombre': 'esx01.example.org', 'ip': ''}, {'nombre': '198.51.100.12', 'ip': '198.51.100.12'}])
+        movido = {('GET', f'{V}/host?clusters=domain-c8'): (200, js([
+                      {'host': 'host-12', 'name': '198.51.100.12', 'connection_state': 'CONNECTED'}])),
+                  ('GET', f'{V}/vm?clusters=domain-c8'): (200, js([
+                      {'vm': 'vm-102', 'name': 'app02', 'power_state': 'POWERED_OFF'}])),
+                  ('GET', f'{V}/host?clusters=domain-c9'): (200, js([
+                      {'host': 'host-11', 'name': 'esx01.example.org', 'connection_state': 'CONNECTED'}])),
+                  ('GET', f'{V}/vm?clusters=domain-c9'): (200, js([
+                      {'vm': 'vm-101', 'name': 'app01', 'power_state': 'POWERED_ON', 'cpu_count': 2,
+                       'memory_size_MiB': 4096}])),
+                  ('GET', f'{V}/vm?hosts=host-11'): (200, js([{'vm': 'vm-101'}]))}
+        # «Laboratorio» se lee antes: «CPD Principal» todavía lo daba en su última lectura buena (un aviso), y en la
+        # ronda siguiente, ya no
+        self.ahora += timezone.timedelta(minutes=15)
+        self.ronda(movido, clusteres=[lab, self.cpd])
+        self.assertEqual(self.m(self.esx01).cluster, self.cpd)
+        self.assertTrue(any('El host «esx01.example.org» se llama como «ESX01.example.org», que es del clúster «CPD '
+                            'Principal»' in a for a in LecturaCluster.objects.get(cluster=lab).avisos))
+        for _ in range(2):
+            self.ahora += timezone.timedelta(minutes=15)
+            self.ronda(movido, clusteres=[lab, self.cpd])
+            self.assertEqual((self.m(self.esx01).cluster, self.m(self.app01).cluster,
+                              VirtualLeida.objects.get(maquina=self.app01).cluster), (lab, lab, lab))
+            self.assertEqual(self.m(self.app01).host, self.esx01)
+        self.assertFalse(any('ESX01' in a for a in LecturaCluster.objects.get(cluster=lab).avisos))
+        self.assertFalse(any('aplicacion-uno' in a for a in LecturaCluster.objects.get(cluster=self.cpd).avisos))
+        # vuelve a «CPD Principal»: si el que lo deja de dar se lee antes, en la misma ronda
+        self.ahora += timezone.timedelta(minutes=15)
+        self.ronda(vacio_c9, clusteres=[lab, self.cpd])
+        self.assertEqual((self.m(self.esx01).cluster, self.m(self.app01).cluster), (self.cpd, self.cpd))
 
     def test_dos_clusteres_que_se_llaman_igual_sin_mirar_mayusculas(self):
         # el inventario no deja ponerle el perfil a uno que se llama como otro que ya lo lleva (los dos leerían el

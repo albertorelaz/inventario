@@ -4,11 +4,13 @@ cambia en las máquinas va firmado en el historial: «API», con el motivo «Le�
 (o de vCenter). Simulando, lo mismo en una transacción que se deshace: dice lo que cambiaría y no guarda nada.
 
 - Los hosts: cada uno, con su máquina física sin retirar, por su IP (la que da la API), por su nombre o por su nombre
-  corto (lo de antes del primer punto, en los dos lados), si es una sola. Por su nombre, no una que es de otro clúster
-  que también se lee por su API (dos clústeres con un nodo «pve2» se la quitarían en cada ronda): esa, solo por su IP,
-  y si no, un aviso. Solo se usa la de una categoría de tipo Servidor (como pide «Alojada en»); a esa se le pone el
-  clúster, y lo llevan sus virtuales (cada una, en lo que cambia). Los que no casan con ninguna, en los avisos: no se
-  da de alta nada.
+  corto (lo de antes del primer punto, en los dos lados), si es una sola. Ni por su IP ni por su nombre, una que es de
+  otro clúster que también se lee por su API y cuya última lectura buena la sigue dando como host
+  (LecturaCluster.hosts_leidos: por su nombre, su nombre corto o una de sus IPs): dos clústeres con un nodo «pve2», o
+  dos sedes que repiten las IPs de sus nodos, se la quitarían en cada ronda. Con esa, un aviso; cuando el otro deja de
+  darla (el host ha pasado de verdad a este clúster), sí. Solo se usa la de una categoría de tipo Servidor (como pide
+  «Alojada en»); a esa se le pone el clúster, y lo llevan sus virtuales (cada una, en lo que cambia). Los que no casan
+  con ninguna, en los avisos: no se da de alta nada.
 - Cada virtual, con su máquina virtual: primero por su ID estable (VirtualLeida: el VMID de Proxmox VE en su clúster;
   el UUID de instancia de vCenter, también si viene de otro clúster de vCenter), después por su MAC (la de una sola
   máquina virtual, que no vaya ya con una virtual de otro clúster que su lectura sigue viendo, salvo que esta esté
@@ -157,6 +159,39 @@ class _Aplica:
         return dict(Cluster.objects.filter(perfil_de_acceso__tipo__in=list(DE_HIPERVISOR))
                     .exclude(estado=EstadoCluster.RETIRADO).exclude(pk=self.cluster.pk).values_list('pk', 'nombre'))
 
+    def _de_otro_que_las_ve(self, fisicas):
+        """{pk: nombre del clúster} de las máquinas físicas de otro clúster sin retirar que también se lee por su API y
+        cuya última lectura buena las sigue dando como host (por su nombre, su nombre corto o una de sus IPs): esas no
+        se las lleva este. Si ese clúster tuvo una lectura buena sin guardar sus hosts (de antes de guardarlos), no se
+        sabe: tampoco."""
+        from red.models import DireccionIP
+
+        from ..models import LecturaCluster
+        ajenos = self._ajenos()
+        suyas = [m for m in fisicas if m.cluster_id in ajenos]
+        if not suyas:
+            return {}
+        lecturas = {x.cluster_id: x for x in LecturaCluster.objects.filter(cluster__in={m.cluster_id for m in suyas})
+                    .only('cluster_id', 'ultima_buena', 'hosts', 'hosts_leidos')}
+        ips = {}
+        for ip in DireccionIP.objects.filter(maquina__in=[m.pk for m in suyas]).only('direccion', 'maquina_id'):
+            ips.setdefault(ip.maquina_id, set()).add(str(ip.direccion.ip))
+        salida = {}
+        for m in suyas:
+            lectura = lecturas.get(m.cluster_id)
+            if lectura is None or lectura.ultima_buena is None:
+                continue                # nunca se ha leído bien: no la está dando
+            leidos = [h for h in lectura.hosts_leidos if isinstance(h, dict)] if isinstance(
+                lectura.hosts_leidos, list) else []
+            if not leidos and lectura.hosts:
+                salida[m.pk] = ajenos[m.cluster_id]         # leída antes de guardar sus hosts: no se sabe
+                continue
+            nombre, corto, suyas_ips = m.nombre.strip().lower(), _corto(m.nombre), ips.get(m.pk, set())
+            if any(str(h.get('ip') or '') in suyas_ips or str(h.get('nombre') or '').strip().lower() == nombre
+                   or _corto(str(h.get('nombre') or '')) == corto for h in leidos):
+                salida[m.pk] = ajenos[m.cluster_id]
+        return salida
+
     def _hosts(self):
         """{Host.id: su máquina física} de los hosts que casan con una que puede alojar virtuales, con el clúster
         puesto."""
@@ -165,11 +200,11 @@ class _Aplica:
         fisicas = list(Maquina.objects.filter(tipo='fisica').exclude(Maquina.RETIRADOS).select_related('categoria')
                        .only('pk', 'nombre', 'tipo', 'estado', 'cluster_id', 'excluir_descubrimiento',
                              'categoria__tipo'))
-        # por su nombre, no la de otro clúster que se lee por su API (esa, solo por su IP)
-        ajenos = self._ajenos()
+        # ni por su IP ni por su nombre, la de otro clúster que la sigue dando como host
+        vistas = self._de_otro_que_las_ve(fisicas)
         por_nombre, por_corto = {}, {}
         for m in fisicas:
-            if m.cluster_id not in ajenos:
+            if m.pk not in vistas:
                 por_nombre.setdefault(m.nombre.strip().lower(), []).append(m)
                 por_corto.setdefault(_corto(m.nombre), []).append(m)
         por_pk = {m.pk: m for m in fisicas}
@@ -182,16 +217,24 @@ class _Aplica:
                     de_ip.setdefault(str(ip.direccion.ip), set()).add(ip.maquina_id)
         salida, sin_casar, no_sirven, de_otro = {}, [], [], []
         for host in self.lectura.hosts:
-            maquina = None
-            if host.ip and len(de_ip.get(host.ip, ())) == 1:
-                maquina = por_pk[next(iter(de_ip[host.ip]))]
+            maquina = otra = None
+            de_su_ip = de_ip.get(host.ip, ()) if host.ip else ()
+            if len(de_su_ip) == 1:
+                pk = next(iter(de_su_ip))
+                if pk in vistas:
+                    otra = (por_pk[pk], f'tiene la IP de «{por_pk[pk]}» ({host.ip})')
+                else:
+                    maquina = por_pk[pk]
+            # por su nombre (si su IP es la de una de otro clúster, puede ser otra máquina: dos sedes que repiten las
+            # IPs de sus nodos)
             maquina = (maquina or _unica(por_nombre.get(host.nombre.lower(), []))
                        or _unica(por_corto.get(_corto(host.nombre), [])))
             if maquina is None:
-                otra = next((m for m in fisicas if m.cluster_id in ajenos and (
-                    m.nombre.strip().lower() == host.nombre.lower() or _corto(m.nombre) == _corto(host.nombre))), None)
+                otra = otra or next(((m, f'se llama como «{m}»') for m in fisicas if m.pk in vistas and (
+                    m.nombre.strip().lower() == host.nombre.lower() or _corto(m.nombre) == _corto(host.nombre))),
+                    None)
                 if otra is not None:
-                    de_otro.append((host.nombre, otra, ajenos[otra.cluster_id]))
+                    de_otro.append((host.nombre, *otra, vistas[otra[0].pk]))
                 else:
                     sin_casar.append(host.nombre)
                 continue
@@ -210,11 +253,13 @@ class _Aplica:
         for nombre, maquina in no_sirven:
             self.r.avisos.append(f'El host «{nombre}» casa con «{maquina}», que no es de una categoría de tipo '
                                  'Servidor: no se le ponen virtuales.')
-        for nombre, maquina, cluster in de_otro:
-            self.r.avisos.append(f'El host «{nombre}» se llama como «{maquina}», que es del clúster «{cluster}» (que '
-                                 'también se lee por su API): por su nombre no se cambia de clúster, y sus virtuales '
-                                 'no cambian de anfitrión. Si es esa máquina y ha pasado a este clúster, apunta en '
-                                 'ella la IP que le da la API o quítale el clúster de antes.')
+        for nombre, _maquina, como, cluster in de_otro:
+            self.r.avisos.append(f'El host «{nombre}» {como}, que es del clúster «{cluster}» (que también se lee por su '
+                                 'API y en su última lectura buena la sigue dando como host): no se cambia de clúster, '
+                                 'y sus virtuales no cambian de anfitrión. Si ha pasado de verdad a este clúster, '
+                                 f'cambiará en cuanto «{cluster}» deje de darla; si no es esa máquina (dos clústeres '
+                                 'con un nodo que se llama igual o con la misma IP), da de alta la suya con el nombre '
+                                 'que le da la API.')
         return salida
 
     def _cluster_del_host(self, maquina):

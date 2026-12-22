@@ -338,6 +338,10 @@ class LecturaCluster(EstadoDeLectura, models.Model):
     # lo que hay que mirar, en frases: los hosts que no están en el inventario, las virtuales del clúster que ya no se
     # ven en la API, las que no se han podido proponer, lo que la lectura no ha podido leer...
     avisos = models.JSONField('avisos', default=list, blank=True)
+    # los hosts de la última lectura buena ([{nombre, ip}]: la IP, si la da la API): otro clúster no se lleva la máquina
+    # de uno que este sigue dando (escaner/hipervisores/aplica.py). Con db_default, como VirtualLeida.macs
+    hosts_leidos = models.JSONField('hosts leídos', default=list, db_default=[], blank=True,
+                                    help_text='Los de la última lectura buena, con su nombre y su IP en la API.')
 
     NO_SE_IMPORTA = True        # la rellena la lectura: no va en el Excel de todo el inventario
 
