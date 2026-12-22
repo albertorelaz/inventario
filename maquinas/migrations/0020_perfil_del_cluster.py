@@ -6,8 +6,10 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
 
+    # solo cambia la ayuda del campo: basta el PerfilAcceso de descubrimiento 0002 (como en maquinas 0016), y las
+    # pruebas de las migraciones de descubrimiento (descubrimiento/tests_api.py) pueden volver atrás sin deshacer esta
     dependencies = [
-        ("descubrimiento", "0007_perfiles_de_hipervisor"),
+        ("descubrimiento", "0002_initial"),
         ("maquinas", "0019_serie_unica"),
     ]
 

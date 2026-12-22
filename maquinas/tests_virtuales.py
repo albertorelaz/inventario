@@ -245,9 +245,13 @@ class PerfilesDeAcceso(Cambios):
         self.assertEqual(Maquina.objects.get(pk=self.d.vm.pk).perfil_de_acceso, self.perfil)
 
     def test_en_importa_global_aviso_y_vacio(self):
+        # un clúster se lee con un perfil de la API de su hipervisor (Cluster.clean), no con uno de SNMP
+        from descubrimiento.models import PerfilAcceso
+        proxmox = PerfilAcceso.objects.create(nombre='Proxmox de planta', tipo='proxmox', servidor='pve1.example.org',
+                                              puerto=8006, espera=10, reintentos=1, usuario='inventario@pve!lectura')
         analisis = proceso.Analisis(excel_con({
             'Clústeres': [['Nombre *', 'Plataforma *', 'Perfil de acceso'], ['Nube global', 'Azure', 'Inventado'],
-                          ['Con perfil', 'Proxmox VE', 'Switches de planta']],
+                          ['Con perfil', 'Proxmox VE', 'Proxmox de planta']],
             'Máquinas': [['Nombre *', 'Perfil de acceso'], ['PC-GLOBAL', 'Inventado'],
                          ['PC-GLOBAL-2', 'Switches de planta']]}), grande=True)
         analisis.sin_errores()
@@ -257,7 +261,7 @@ class PerfilesDeAcceso(Cambios):
         self.assertIsNone(Cluster.objects.get(nombre='Nube global').perfil_de_acceso)
         self.assertIsNone(Maquina.objects.get(nombre='PC-GLOBAL').perfil_de_acceso)
         # el que sí está (se crea a mano en la nueva antes de importar), por su nombre
-        self.assertEqual(Cluster.objects.get(nombre='Con perfil').perfil_de_acceso, self.perfil)
+        self.assertEqual(Cluster.objects.get(nombre='Con perfil').perfil_de_acceso, proxmox)
         self.assertEqual(Maquina.objects.get(nombre='PC-GLOBAL-2').perfil_de_acceso, self.perfil)
 
 
