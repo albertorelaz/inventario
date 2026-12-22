@@ -3,7 +3,11 @@ Adónde manda la lectura las credenciales de un perfil de acceso: el perfil de u
 lo cambia o lo quita quien puede cambiar los perfiles (en el formulario, a los demás les sale sin poder tocarlo; en la
 importación, es un error de la fila), y el destino de una máquina (su IP principal o, si no tiene, su nombre) que cambia
 otro no recibe nada, ni de la lectura periódica ni de «Probar», hasta que él lo confirma en Lecturas SNMP
-(Maquina.destino_confirmado, probar.comprueba_destino). Todo inventado.
+(Maquina.destino_confirmado, probar.comprueba_destino).
+
+El de un clúster (la API de vCenter o de Proxmox VE) no se confirma: su destino es el servidor, el puerto y la huella de
+su propio perfil, que solo cambia la administración (y con otro servidor, el secreto se vuelve a escribir); nada del
+clúster ni de sus máquinas, que sí cambian otros, dice adónde se lee. Todo inventado.
 """
 from unittest import mock
 
@@ -11,6 +15,7 @@ from django.contrib.auth.models import Permission
 from django.test import override_settings
 from django.urls import reverse
 
+from escaner.hipervisores import ronda as ronda_api
 from escaner.snmp import ronda
 from importacion.tests_cambios import Cambios
 from maquinas.models import Cluster, Maquina
@@ -23,6 +28,9 @@ from .models import PerfilAcceso
 
 CLAVE = 'clave-del-servidor-para-las-pruebas-1'
 COMUNIDAD = 'comunidad-de-prueba-1'
+CUENTA_VC = 'lectura@vsphere.example.org'
+CONTRASENA_VC = 'contrasena-de-pruebas-vc-1'
+HUELLA_VC = ':'.join(['CD'] * 32)
 
 
 def enviado(formulario):
@@ -50,6 +58,11 @@ class ConUnSwitch(Cambios):
             cls.perfil = PerfilAcceso(nombre='Routers', tipo='snmp_v2c', espera=2, reintentos=1)
             cls.perfil.pon('comunidad', COMUNIDAD)
             cls.perfil.save()
+            # el de un clúster: el de vCenter (el clúster de los datos de prueba es de VMware), con su servidor
+            cls.perfil_vc = PerfilAcceso(nombre='vCenter CPD', tipo='vcenter', servidor='vcenter.example.org',
+                                         puerto=443, huella_tls=HUELLA_VC, espera=10, reintentos=1, usuario=CUENTA_VC)
+            cls.perfil_vc.pon('contrasena', CONTRASENA_VC)
+            cls.perfil_vc.save()
         # un switch con perfil en su IP principal, confirmada (como si lo hubiera dejado así la administración)
         cls.sw = Maquina.objects.create(nombre='sw-planta3', perfil_de_acceso=cls.perfil)
         cls.ip_sw = DireccionIP.objects.create(direccion=inet('10.20.0.50/23'), maquina=cls.sw)
@@ -96,12 +109,15 @@ class ElPerfilSoloLoPoneLaAdministracion(ConUnSwitch):
         self.assertIsNone(Maquina.objects.get(nombre='pc-de-diario.example.org').perfil_de_acceso)
         self.assertTrue(self.abre(url_de(Cluster, 'editar', self.d.cluster.pk)).context['form']
                         .fields['perfil_de_acceso'].disabled)
-        self.edita(self.d.cluster, perfil_de_acceso=self.perfil.pk)
+        self.edita(self.d.cluster, perfil_de_acceso=self.perfil_vc.pk)
         self.assertIsNone(self.d.cluster.perfil_de_acceso)
-        # la administración, sí
-        self.edita(self.d.cluster, self.admin, perfil_de_acceso=self.perfil.pk)
-        self.assertEqual(self.d.cluster.perfil_de_acceso, self.perfil)
-        self.edita(self.d.pc, perfil_de_acceso=self.perfil.pk)
+        # la administración, sí (en un clúster, uno de la API de su hipervisor)
+        self.edita(self.d.cluster, self.admin, perfil_de_acceso=self.perfil_vc.pk)
+        self.assertEqual(self.d.cluster.perfil_de_acceso, self.perfil_vc)
+        # y quitarlo, tampoco quien no puede cambiar los perfiles
+        self.edita(self.d.cluster, self.diario, perfil_de_acceso='')
+        self.assertEqual(self.d.cluster.perfil_de_acceso, self.perfil_vc)
+        self.edita(self.d.pc, self.admin, perfil_de_acceso=self.perfil.pk)
         self.assertEqual(self.d.pc.perfil_de_acceso, self.perfil)
 
     def test_en_la_importacion(self):
@@ -119,11 +135,16 @@ class ElPerfilSoloLoPoneLaAdministracion(ConUnSwitch):
         _, analisis = self.sube({'Máquinas': [['Nombre *', 'Perfil de acceso'], [self.sw.nombre, '(borrar)']]})
         self.assertIn(no_puede, self.filas(analisis)[0].errores)
         _, analisis = self.sube({'Clústeres': [['Nombre *', 'Plataforma *', 'Perfil de acceso'],
-                                               ['Nube nueva', 'Azure', self.perfil.nombre],
-                                               [self.d.cluster.nombre, 'VMware', self.perfil.nombre]]})
+                                               ['Nube nueva', 'VMware', self.perfil_vc.nombre],
+                                               [self.d.cluster.nombre, 'VMware', self.perfil_vc.nombre]]})
         for fila in self.filas(analisis):
             self.assertEqual(fila.estado, 'error')
             self.assertIn(no_puede, fila.errores)
+        # ni quitárselo a uno que lo tiene
+        Cluster.objects.filter(pk=self.d.cluster.pk).update(perfil_de_acceso=self.perfil_vc)
+        _, analisis = self.sube({'Clústeres': [['Nombre *', 'Plataforma *', 'Perfil de acceso'],
+                                               [self.d.cluster.nombre, 'VMware', '(borrar)']]})
+        self.assertIn(no_puede, self.filas(analisis)[0].errores)
         # la administración: el de la máquina nueva, con la IP principal de su fila, queda confirmado
         self.client.force_login(self.admin)
         importacion, analisis = self.sube({'Máquinas': [['Nombre *', 'IP principal', 'Perfil de acceso'],
@@ -205,3 +226,87 @@ class ElDestinoQueCambiaOtro(ConUnSwitch):
         self.edita(self.sw, self.diario, ip_principal=self.ip_sw.pk)
         self.edita(self.sw, self.admin, comentarios='Revisado.')
         self.assertEqual(probar.destino_por_confirmar(self.sw), '10.20.0.50')
+
+
+class ElDeUnClusterVaAlServidorDeSuPerfil(ConUnSwitch):
+    """Un clúster se lee en el servidor de su perfil de vCenter o de Proxmox VE (el que lo pone es la administración,
+    y solo ella cambia el perfil): lo que cambian los demás en el clúster o en sus máquinas no lleva el secreto a otro
+    sitio, y no hay nada que confirmar."""
+
+    def setUp(self):
+        super().setUp()
+        Cluster.objects.filter(pk=self.d.cluster.pk).update(perfil_de_acceso=self.perfil_vc)
+        # uno de sus hosts, con su IP principal
+        self.host = self.d.esxi
+        ip = DireccionIP.objects.create(direccion=inet('10.20.0.90/23'), maquina=self.host)
+        Maquina.objects.filter(pk=self.host.pk).update(ip_principal=ip, cluster=self.d.cluster)
+
+    def acceso(self):
+        with override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE):
+            leido = ronda_api.prepara(Cluster.objects.select_related('perfil_de_acceso').get(pk=self.d.cluster.pk))
+        self.assertEqual(leido.error, '')
+        a = leido.acceso
+        return a.servidor, a.puerto, a.huella, a.usuario, a.secreto
+
+    def test_lo_que_cambian_otros_en_el_cluster_o_sus_maquinas_no_lo_lleva_a_otro_sitio(self):
+        de_su_perfil = ('vcenter.example.org', 443, HUELLA_VC, CUENTA_VC, CONTRASENA_VC)
+        self.assertEqual(self.acceso(), de_su_perfil)
+        # quien edita los clústeres y las máquinas: su nombre y sus comentarios, otra IP y otro nombre a su host
+        self.edita(self.d.cluster, self.diario, nombre='VMware CPD', comentarios='Cambiado por Uso diario.')
+        self.edita(self.host, self.diario, ip_principal='', nombre='atacante.example.org')
+        DireccionIP.objects.filter(maquina=self.host).update(direccion=inet('10.20.0.91/23'))
+        self.assertEqual(self.acceso(), de_su_perfil)
+        # y la ronda manda lo suyo solo ahí
+        llamadas = []
+
+        def lector(acceso, cluster, unico=True):
+            llamadas.append((acceso.servidor, acceso.puerto, acceso.huella))
+            raise ronda_api.ErrorHipervisor('no responde')
+        with override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE):
+            ronda_api.Ronda(lector=lector).ejecuta(clusteres=[Cluster.objects.select_related('perfil_de_acceso')
+                                                              .get(pk=self.d.cluster.pk)])
+        self.assertEqual(llamadas, [('vcenter.example.org', 443, HUELLA_VC)])
+        # nada por confirmar: ni el clúster ni su host salen en «Destinos por confirmar»
+        self.client.force_login(self.admin)
+        self.assertNotContains(self.abre(reverse('escaner:lecturas_snmp')), 'Destinos por confirmar')
+
+    def test_su_perfil_y_su_prueba_solo_la_administracion(self):
+        self.client.force_login(self.diario)
+        # ni editar el perfil (su servidor) ni probarlo, que le manda el secreto
+        self.assertEqual(self.client.get(url_de(PerfilAcceso, 'editar', self.perfil_vc.pk)).status_code, 403)
+        probar_url = url_de(PerfilAcceso, 'probar', self.perfil_vc.pk)
+        lector = mock.Mock(side_effect=ronda_api.ErrorHipervisor('no responde'))
+        with mock.patch.dict(ronda_api.LECTORES, {'vcenter': lector}):
+            self.assertEqual(self.client.post(probar_url).status_code, 403)
+            lector.assert_not_called()
+            # la administración: en el servidor de su perfil
+            self.client.force_login(self.admin)
+            with override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE):
+                self.client.post(probar_url)
+        (acceso,), _ = lector.call_args
+        self.assertEqual((acceso.servidor, acceso.puerto, acceso.huella), ('vcenter.example.org', 443, HUELLA_VC))
+        # «Obtener la clave de API» es de los cortafuegos: con este perfil no se manda nada a nadie
+        with mock.patch('escaner.api_panos.pide_clave') as pide_clave:
+            r = self.client.post(url_de(PerfilAcceso, 'clave_api', self.perfil_vc.pk),
+                                 {'maquina': self.host.pk, 'usuario': 'admin', 'contrasena': 'x'}, follow=True)
+        pide_clave.assert_not_called()
+        self.assertContains(r, 'no es un perfil de la API de un cortafuegos')
+
+    def test_una_maquina_no_lo_lleva(self):
+        """Un perfil de hipervisor en una máquina la leería en su IP principal o su nombre (que cambian otros): no se
+        puede poner, ni la administración, ni en el formulario ni en la importación."""
+        from django.core.exceptions import ValidationError
+        self.client.force_login(self.admin)
+        form = self.abre(url_de(Maquina, 'editar', self.host.pk)).context['form']
+        self.assertNotIn(self.perfil_vc, form.fields['perfil_de_acceso'].queryset)
+        maquina = Maquina.objects.get(pk=self.host.pk)
+        maquina.perfil_de_acceso = self.perfil_vc
+        with self.assertRaises(ValidationError):
+            maquina.full_clean()
+        _, analisis = self.sube({'Máquinas': [['Nombre *', 'Perfil de acceso'], ['pc-nuevo', self.perfil_vc.nombre],
+                                              [self.host.nombre, self.perfil_vc.nombre]]})
+        nueva, ya_esta = self.filas(analisis)
+        self.assertEqual(nueva.estado, 'error')
+        self.assertIn('va en el clúster, no en una máquina', ' '.join(nueva.errores))
+        # en la que ya está, la celda no cuenta: no cambia nada
+        self.assertEqual((ya_esta.estado, ya_esta.cambios), ('existe', []))

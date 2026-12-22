@@ -17,7 +17,7 @@ bastionado está preparado y probado, pero todavía no está aplicado en el serv
 | El mapa de la red | Segmentos, IPs, MACs, qué hay en cada puerto, puertos abiertos, versiones y certificados: lo más valioso para quien quiera moverse por la red |
 | Los datos de personas | Nombre, usuario, correo, teléfono, cargo y departamento, y qué tiene asignado cada una (RGPD) |
 | Los secretos del servidor | La clave que firma las sesiones, la de la base, la que cifra las credenciales, la clave privada del certificado HTTPS y las de los certificados entre el proxy y la aplicación |
-| Las credenciales de los perfiles de acceso | Las de SNMP y la API de los cortafuegos: cifradas, nunca se enseñan, y de solo lectura |
+| Las credenciales de los perfiles de acceso | Las de SNMP, la API de los cortafuegos y la de Proxmox VE o vCenter: cifradas, nunca se enseñan, y de solo lectura |
 | Las copias de la base | Todo el inventario: van cifradas y la clave para abrirlas no está en el servidor |
 
 | Amenaza | Qué la para |
@@ -122,7 +122,13 @@ Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos es
   sin ella (quien edita las máquinas o las IPs, el escáner, una importación), ni la lectura periódica ni «Probar» le
   mandan nada hasta que alguien de la administración lo confirma en Lecturas SNMP, solo el destino que vio, y queda en
   el historial y en el registro de la aplicación ([la guía](../guia/snmp.md#quién-decide-adónde-van-las-claves)). Los
-  cortafuegos de la API sin la huella de su certificado, además, solo en su IP principal de la red de dentro.
+  cortafuegos de la API sin la huella de su certificado, además, solo en su IP principal de la red de dentro. Los
+  clústeres que se leen por la API de Proxmox VE o vCenter no guardan un destino: van al servidor, el puerto y la
+  huella de su propio perfil, que solo edita la administración (con otro servidor o de otro tipo, el secreto se vuelve
+  a escribir: el guardado no se manda a otro sitio), y nada de lo que cambian los demás en el clúster o en sus
+  máquinas lo cambia; el perfil de un hipervisor no va en una máquina (la leería en su IP principal o su nombre).
+  Lo comprueban la ronda, «Probar» y `lee_snmp --cluster` por igual (escaner/hipervisores/ronda.prepara y
+  descubrimiento/probar.prueba_hipervisor).
 - **La aplicación entra en la base con su propia cuenta**, `aplicacion`, que no es superusuario: no puede crear bases
   ni cuentas, ni ejecutar órdenes en el contenedor de la base, ni cambiar su configuración, ni saltarse los permisos.
   Es la dueña de la base del inventario, así que las migraciones siguen cambiando las tablas. El superusuario de la

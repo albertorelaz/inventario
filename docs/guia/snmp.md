@@ -64,6 +64,13 @@ administración (quien puede cambiar los perfiles de acceso) decide a qué equip
   el botón). Si ha vuelto a cambiar desde que abriste la página, no confirma nada y lo dice. Queda en el historial de
   la máquina («Destino confirmado») y en el registro de la aplicación, con quién lo confirmó. Si el destino nuevo no es
   el suyo, corrígelo en su ficha (o quítale el perfil) en vez de confirmarlo.
+- **Un clúster no tiene nada que confirmar.** Se lee por la API de su hipervisor en el **servidor de su perfil**
+  (vCenter o un nodo de Proxmox VE), con el puerto y la huella del certificado del perfil: nada del clúster ni de sus
+  máquinas (su nombre, sus hosts, sus IPs), que cambian también otros, dice adónde va el secreto. Y el perfil solo lo
+  edita la administración: con otro servidor (u otro tipo), el secreto o la contraseña se vuelven a escribir. Así que
+  quien no puede cambiar los perfiles no lleva el secreto a otro sitio ni por el clúster ni por el perfil
+  ([Proxmox VE y vCenter](hipervisores.md#en-el-inventario)). Un perfil de hipervisor no se pone en una máquina: la
+  leería en su IP principal o su nombre.
 
 ### Probar un perfil
 
