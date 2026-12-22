@@ -375,8 +375,8 @@ class DarDeAltaFormulario(MaquinaFormulario):
     SIN_CREAR = (*MaquinaFormulario.SIN_CREAR, 'modelo')
 
     def __init__(self, *args, usuario=None, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.usuario = usuario
+        # quién lo usa, también para MaquinaFormulario: el perfil de acceso, solo la administración
+        super().__init__(*args, usuario=usuario, **kwargs)
         self.nuevo = None                   # importacion.reglas.Nuevo: lo que se crea al guardar
         self.modelo_del_catalogo = None     # el modelo escrito, que sí estaba en el catálogo
         self.avisos = []

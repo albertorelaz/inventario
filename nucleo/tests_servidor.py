@@ -867,6 +867,7 @@ case "$(basename "$0") $*" in
   "docker compose ps --status running db") [ -z "$EN_MARCHA" ] || echo "inventario-prueba-db-1  postgres:19  Up  db" ;;
   "docker ps -aq --filter label=com.docker.compose.project=inventario-prueba "*service=db*) echo $PARADA ;;
   "docker volume ls -q --filter label=com.docker.compose.project=inventario-prueba "*volume=postgres) echo $VOLUMEN ;;
+  "docker volume ls -q --filter label=com.docker.compose.project=inventario-prueba "*volume=datos) echo $DATOS ;;
   "docker run --rm --entrypoint postgres "*" --version") echo "postgres (PostgreSQL) 19.0 (Debian 19.0-1.pgdg13+1)" ;;
   "systemctl is-active --quiet inventario-copia.timer") [ -n "$TIMER_ACTIVO" ] ;;
   "docker image inspect --format {{.Id}} "*) [ -z "$ID_ANTES" ] || echo "$ID_ANTES" ;;
@@ -914,7 +915,8 @@ class Actualizar(SimpleTestCase):
         # huella
         self.entorno = {**os.environ, 'PATH': f'{self.carpeta / "bin"}:{os.environ["PATH"]}',
                         'REGISTRO': str(self.registro), 'COPIAS': str(self.copias), 'ACTIVOS': 'db web proxy',
-                        'EN_MARCHA': '', 'PARADA': '', 'VOLUMEN': '', 'TIMER_ACTIVO': '', 'FALLA': '', 'ID_ANTES': '',
+                        'EN_MARCHA': '', 'PARADA': '', 'VOLUMEN': '', 'DATOS': '', 'TIMER_ACTIVO': '', 'FALLA': '',
+                        'ID_ANTES': '',
                         'YA_ESTA': '1',
                         'COMPROBACION': '0', 'IMAGEN_DB': self.BD, 'IMAGEN_WEB': self.APP, 'IMAGEN_PROXY': self.PROXY}
 
@@ -1040,13 +1042,30 @@ class Actualizar(SimpleTestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn('No se ha podido arrancar la base para hacer la copia de antes de actualizar', r.stdout)
         self.assertEqual(self.llamadas(), [*antes, 'docker start c0ffee'])
-        # sin contenedor, con su volumen: no sigue
+        # sin contenedor, con su volumen: no sigue, y dice cómo arrancarla como estaba (con la imagen de otra versión,
+        # o una de antes de la 18 con el compose.yaml de ahora, arrancaría vacía)
         r = self.lanza(VOLUMEN='inventario-prueba_postgres')
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn('La base no tiene contenedor (docker compose down), pero sus datos siguen en su volumen '
                       '(inventario-prueba_postgres)', r.stdout)
+        self.assertIn('- Si era PostgreSQL 18 o posterior (el volumen inventario-prueba_postgres), con la '
+                      'INVENTARIO_BD_IMAGEN del .env de antes', r.stdout)
+        self.assertNotIn('17 o anterior', r.stdout)
+        self.assertIn("select count(*) from maquinas_maquina' tiene que dar tus máquinas", r.stdout)
         self.assertIn('No se ha tocado la base.', r.stdout)
         self.assertEqual(self.llamadas(), [*antes, *volumenes])
+        r = self.lanza(DATOS='inventario-prueba_datos')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('siguen en su volumen (inventario-prueba_datos)', r.stdout)
+        self.assertIn('- Si era PostgreSQL 17 o anterior (el volumen inventario-prueba_datos), con los ficheros de '
+                      'docker/servidor de antes (su\n  compose.yaml) y la INVENTARIO_BD_IMAGEN del .env de antes: '
+                      'docker compose up -d db. Con el compose.yaml\n  de ahora arrancaría una base vacía.', r.stdout)
+        self.assertNotIn('18 o posterior', r.stdout)
+        self.assertEqual(self.llamadas(), [*antes, *volumenes])
+        r = self.lanza(VOLUMEN='inventario-prueba_postgres', DATOS='inventario-prueba_datos')
+        self.assertIn('(inventario-prueba_postgres, inventario-prueba_datos)', r.stdout)
+        self.assertIn('17 o anterior', r.stdout)
+        self.assertIn('18 o posterior', r.stdout)
         # sin nada: la primera instalación
         r = self.lanza()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

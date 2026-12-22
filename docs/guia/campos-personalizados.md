@@ -20,7 +20,8 @@ programar. Están en Administración → Campos personalizados (lo ven los super
 | **Columna en la lista** | Sale como columna en la página de su tabla |
 | **Se puede filtrar** | Sale entre los filtros de la lista: el texto busca lo que contiene; la lista y el Sí/no, uno de sus valores |
 
-El tipo impide valores equivocados: un número tiene que ser un número; una fecha, una fecha; una URL, una URL.
+El tipo impide valores equivocados: un número tiene que ser un número (como mucho 20 cifras enteras y 10
+decimales, también al importar); una fecha, una fecha; una URL, una URL.
 
 La lista de campos personalizados se filtra por **Tabla**, **Solo para la categoría**, **Solo para el tipo de
 periférico** y **Tipo de dato**: por ejemplo, los de Periféricos, o los que solo llevan los monitores. La ficha de una

@@ -117,10 +117,12 @@ Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos es
 - **Adónde van las credenciales de un perfil lo decide la administración.** Quien no puede ver sus claves tampoco
   puede mandarlas a un equipo suyo para leerlas (la comunidad de SNMP v2c viaja en claro; con v3, lo que viaja permite
   atacar las claves sin conexión): el perfil de una máquina o de un clúster solo lo pone, lo cambia o lo quita quien
-  puede cambiar los perfiles (el formulario no deja a los demás y la importación lo comprueba fila a fila), y cada
-  máquina guarda su **destino confirmado** (su IP principal o su nombre, como lo dejó la administración). Si cambia
-  sin ella (quien edita las máquinas o las IPs, el escáner, una importación), ni la lectura periódica ni «Probar» le
-  mandan nada hasta que alguien de la administración lo confirma en Lecturas SNMP, solo el destino que vio, y queda en
+  puede cambiar los perfiles (el formulario no deja a los demás, ni con lo que trae la URL de «Añadir» ni en
+  «Dar de alta» un equipo descubierto, y la importación lo comprueba fila a fila), y cada máquina guarda su **destino
+  confirmado** (su IP principal o su nombre, como lo dejó la administración). Si cambia sin ella (quien edita las
+  máquinas o las IPs, el escáner, una importación), ni la lectura periódica ni «Probar» le mandan nada, la
+  exportación a Nagios la deja sin su servicio SNMP, y cambiarle el perfil no lo confirma: hasta que alguien de la
+  administración lo confirma en Lecturas SNMP, solo el destino que vio, y queda en
   el historial y en el registro de la aplicación ([la guía](../guia/snmp.md#quién-decide-adónde-van-las-claves)). Los
   cortafuegos de la API sin la huella de su certificado, además, solo en su IP principal de la red de dentro. Los
   clústeres que se leen por la API de Proxmox VE o vCenter no guardan un destino: van al servidor, el puerto y la

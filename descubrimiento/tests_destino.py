@@ -120,6 +120,57 @@ class ElPerfilSoloLoPoneLaAdministracion(ConUnSwitch):
         self.edita(self.d.pc, self.admin, perfil_de_acceso=self.perfil.pk)
         self.assertEqual(self.d.pc.perfil_de_acceso, self.perfil)
 
+    def test_lo_que_trae_la_url_al_anadir(self):
+        """«Añadir» desde la lista filtrada por un perfil lleva ?perfil_de_acceso= (Nuevo.get_initial): a quien no puede
+        cambiar los perfiles no le sirve para ponerlo (el campo, sin poder tocarlo, sale vacío y se guarda vacío)."""
+        self.client.force_login(self.diario)
+        lista = self.abre(f'{url_de(Maquina, "lista")}?perfil_de_acceso={self.perfil.pk}')
+        url = f'{reverse("maquinas:maquina_nuevo")}?perfil_de_acceso={self.perfil.pk}'
+        self.assertContains(lista, url.replace('&', '&amp;'))
+        form = self.abre(url).context['form']
+        self.assertTrue(form.fields['perfil_de_acceso'].disabled)
+        self.assertIsNone(form['perfil_de_acceso'].value())
+        r = self.client.post(url, {'nombre': 'atacante.example.org', 'tipo': 'fisica', 'estado': 'activa'})
+        self.assertEqual(r.status_code, 302)
+        m = Maquina.objects.get(nombre='atacante.example.org')
+        self.assertEqual((m.perfil_de_acceso, m.destino_confirmado), (None, ''))
+        url_cluster = f'{url_de(Cluster, "nuevo")}?perfil_de_acceso={self.perfil.pk}'
+        r = self.client.post(url_cluster, {'nombre': 'Nube de diario', 'plataforma': 'azure', 'estado': 'activo'})
+        self.assertEqual(r.status_code, 302)
+        self.assertIsNone(Cluster.objects.get(nombre='Nube de diario').perfil_de_acceso)
+        # a la administración sí le sale puesto
+        self.client.force_login(self.admin)
+        self.assertEqual(self.abre(url).context['form']['perfil_de_acceso'].value(), str(self.perfil.pk))
+        self.assertEqual(self.abre(url_cluster).context['form']['perfil_de_acceso'].value(), str(self.perfil.pk))
+
+    def test_al_dar_de_alta_un_equipo_descubierto(self):
+        """«Dar de alta» un equipo descubierto es el formulario de la máquina: el perfil, igual. A la administración,
+        su destino queda confirmado en la IP principal que recibe al darla de alta."""
+        from .apuntar import apunta
+        from .models import EquipoDescubierto
+        equipo = apunta(fuente='escaner', mac='00:00:5e:00:53:21', ip='10.20.0.200', nombre='impresora-planta2').equipo
+        url = url_de(EquipoDescubierto, 'alta', equipo.pk)
+        self.client.force_login(self.diario)
+        form = self.abre(url).context['form']
+        self.assertTrue(form.fields['perfil_de_acceso'].disabled)
+        r = self.client.post(url, {**enviado(form), 'nombre': '10.20.0.200', 'perfil_de_acceso': self.perfil.pk})
+        self.assertEqual(r.status_code, 302, r.context['form'].errors if r.context else r)
+        m = Maquina.objects.select_related('ip_principal').get(nombre='10.20.0.200')
+        self.assertEqual((str(m.ip_principal), m.perfil_de_acceso, m.destino_confirmado), ('10.20.0.200', None, ''))
+        # la administración
+        m.delete()
+        equipo = apunta(fuente='escaner', mac='00:00:5e:00:53:22', ip='10.20.0.200', nombre='impresora-planta2').equipo
+        url = url_de(EquipoDescubierto, 'alta', equipo.pk)
+        self.client.force_login(self.admin)
+        form = self.abre(url).context['form']
+        self.assertFalse(form.fields['perfil_de_acceso'].disabled)
+        r = self.client.post(url, {**enviado(form), 'perfil_de_acceso': self.perfil.pk})
+        self.assertEqual(r.status_code, 302, r.context['form'].errors if r.context else r)
+        m = Maquina.objects.select_related('ip_principal').get(nombre='impresora-planta2')
+        self.assertEqual((str(m.ip_principal), m.perfil_de_acceso, m.destino_confirmado),
+                         ('10.20.0.200', self.perfil, '10.20.0.200'))
+        self.assertIsNone(probar.destino_por_confirmar(m))
+
     def test_en_la_importacion(self):
         self.client.force_login(self.diario)
         _, analisis = self.sube({'Máquinas': [['Nombre *', 'Perfil de acceso'],
@@ -218,6 +269,31 @@ class ElDestinoQueCambiaOtro(ConUnSwitch):
         self.assertEqual(self.lectura().error, '')
         DireccionIP.objects.filter(pk=self.ip_sw.pk).update(direccion=inet('10.20.0.80/23'))
         self.assertIn('ahora sería 10.20.0.80', self.lectura().error)
+
+    def test_cambiarle_el_perfil_no_confirma_el_que_cambio_otro(self):
+        """Uno que cambió otro sigue por confirmar aunque la administración le cambie el perfil (en su formulario o con
+        una importación): se confirma aparte, mirándolo. Si estaba confirmado, con el perfil nuevo sigue estándolo."""
+        with override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE):
+            otro = PerfilAcceso(nombre='Routers v2', tipo='snmp_v2c', espera=2, reintentos=1)
+            otro.pon('comunidad', COMUNIDAD)
+            otro.save()
+        self.edita(self.sw, self.diario, ip_principal=self.otra_ip.pk)
+        self.edita(self.sw, self.admin, perfil_de_acceso=otro.pk)
+        self.assertEqual((self.sw.perfil_de_acceso, self.sw.destino_confirmado), (otro, '10.20.0.50'))
+        self.assertEqual(probar.destino_por_confirmar(self.sw), '10.20.0.60')
+        self.assertIn('ahora sería 10.20.0.60 (antes, 10.20.0.50)', self.lectura().error)
+        importacion, analisis = self.sube({'Máquinas': [['Nombre *', 'Perfil de acceso'],
+                                                        [self.sw.nombre, self.perfil.nombre]]})
+        self.assertEqual(self.filas(analisis)[0].estado, 'cambia')
+        self.importa(importacion)
+        self.sw.refresh_from_db()
+        self.assertEqual((self.sw.perfil_de_acceso, self.sw.destino_confirmado), (self.perfil, '10.20.0.50'))
+        self.assertIn('ahora sería 10.20.0.60 (antes, 10.20.0.50)', self.lectura().error)
+        # confirmado, el perfil nuevo lo deja como está
+        probar.confirma_destino(self.sw)
+        self.edita(self.sw, self.admin, perfil_de_acceso=otro.pk)
+        self.assertEqual((self.sw.perfil_de_acceso, self.sw.destino_confirmado), (otro, '10.20.0.60'))
+        self.assertEqual(self.lectura().error, '')
 
     def test_lo_que_cambia_la_administracion_en_su_formulario(self):
         self.edita(self.sw, self.admin, ip_principal=self.otra_ip.pk)

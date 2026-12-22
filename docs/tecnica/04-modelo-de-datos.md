@@ -450,9 +450,9 @@ erDiagram
 - Las **credenciales de los perfiles** se guardan cifradas con la clave del servidor (Fernet) y no salen nunca en
   pantalla, en el Excel ni en el historial: solo la fecha en que se escribieron.
 - **Maquina.destino_confirmado**: adónde puede mandar la lectura las credenciales de su perfil (su IP principal o su
-  nombre), como lo dejó quien puede cambiar los perfiles. Se pone al poner o cambiar el perfil (Maquina.save) y con
-  «Confirmar» en Lecturas SNMP; no se edita, no se importa ni se exporta. Si no coincide con el de ahora, no se le
-  manda nada (descubrimiento/probar.comprueba_destino).
+  nombre), como lo dejó quien puede cambiar los perfiles. Se pone al poner el perfil, al cambiarlo si el de antes
+  estaba confirmado (Maquina.save) y con «Confirmar» en Lecturas SNMP; no se edita, no se importa ni se exporta. Si no
+  coincide con el de ahora, no se le manda nada (descubrimiento/probar.comprueba_destino), tampoco desde Nagios.
 - **Nada entra solo en el inventario.** Un equipo descubierto se da de alta, se asocia a una máquina que ya existe o
   se ignora:
 

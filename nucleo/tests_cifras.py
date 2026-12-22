@@ -97,3 +97,30 @@ class PaginasConCifrasRaras(PruebaWeb):
         servidor = self.d.categorias['Servidor']
         r = self.abre(url_de(Maquina, 'nuevo') + f'?etiquetas={self.d.etiqueta.pk}&categoria={servidor.pk}')
         self.assertEqual(r.context['form'].tipo_elegido(), servidor.tipo)
+
+
+class NumerosConTope(SimpleTestCase):
+    def test_cada_filtro_numerico_tiene_su_tope_de_cifras(self):
+        """El NumberFilter que pone django-filter (un DecimalField con un tope de 1e50 y nada más) deja pasar
+        «-1e1500000», y pasarlo a int() tarda minutos: todos los filtros numéricos de las listas, con su tope de
+        cifras (nucleo.filtros.entero), también los que salen de Meta.fields."""
+        import importlib
+
+        import django_filters as df
+        from django.apps import apps
+
+        from .filtros import FiltroBase
+        for app in apps.get_app_configs():
+            if (RAIZ / app.label / 'filtros.py').exists():
+                importlib.import_module(f'{app.name}.filtros')
+        clases, pendientes = [], [FiltroBase]
+        while pendientes:
+            clase = pendientes.pop()
+            clases.append(clase)
+            pendientes += clase.__subclasses__()
+        numericos = [(clase.__name__, nombre, filtro) for clase in clases
+                     for nombre, filtro in clase.base_filters.items() if isinstance(filtro, df.NumberFilter)]
+        self.assertIn('PuertoAbiertoFiltro', {clase for clase, _, _ in numericos})
+        for clase, nombre, filtro in numericos:
+            with self.subTest(filtro=clase, campo=nombre):
+                self.assertIsNotNone(filtro.extra.get('max_digits'))

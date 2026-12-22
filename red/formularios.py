@@ -1,4 +1,5 @@
 from django import forms
+from django.core.exceptions import ValidationError
 
 from nucleo.formularios import FormularioBase
 
@@ -45,7 +46,10 @@ class SegmentoNuevoFormulario(SegmentoFormulario):
         if eleccion in ('si', 'no'):
             datos['en_menu'] = eleccion == 'si'
         else:
-            red = datos.get('red')
+            try:
+                red = Segmento._meta.get_field('red').to_python(datos.get('red'))
+            except ValidationError:
+                red = None      # no es una red («²», «abc»): lo dice la validación de la fila, sin buscar con ella
             dentro = red is not None and Segmento.objects.filter(
                 red__dentro_de_estricto=str(red), vrf=datos.get('vrf')).exists()
             datos['en_menu'] = not dentro

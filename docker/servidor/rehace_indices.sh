@@ -14,8 +14,8 @@
 # PostgreSQL (cambia_postgres.sh), sus datos ya los ha cargado la imagen nueva: no hace nada. A mano, sin opciones (en
 # la carpeta de la instalación), lo hace siempre, con la base en marcha y su imagen, que tiene que ser la del .env
 # (cambiarla es cosa de actualizar.sh): sirve para comprobar la base cuando se quiera.
-#   1. La copia cifrada de la base antes de tocar nada (copia_bd.sh, en /root/backups; también desde actualizar.sh, que
-#      no la ha hecho si la base estaba parada o sin su contenedor)
+#   1. La copia cifrada de la base antes de tocar nada (copia_bd.sh, en /root/backups; también desde actualizar.sh,
+#      aunque él ya ha hecho la suya en su paso 2: esta es la de justo antes de rehacerlos)
 #   2. Para lo que escribe en la base (web, tareas, lecturas y descubrimiento, los que estén en marcha; el proxy sigue)
 #   3. Con --si-cambia, arranca la base con la imagen del .env, sobre el mismo volumen: sin copiar ni tocar los datos
 #   4. REINDEX DATABASE y, ya rehechos sus índices, la versión de cada intercalación de ICU al día (ALTER COLLATION …
