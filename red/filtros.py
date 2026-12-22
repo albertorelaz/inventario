@@ -11,7 +11,7 @@ from escaner.parametros import Plazos
 from maquinas.filtros import trozo_de_mac_buscado
 from maquinas.models import Maquina
 from nucleo.fabricantes import condicion_fabricante
-from nucleo.filtros import FiltroBase, alguna, oculto, si_no
+from nucleo.filtros import FiltroBase, alguna, entero, oculto, si_no
 
 from .models import VRF, DireccionIP, PuertoAbierto, Rango, Segmento, actividades
 
@@ -127,6 +127,9 @@ class PuertoAbiertoFiltro(FiltroBase):
     maquina = oculto('ip__maquina', 'Máquina')
     aplicacion = oculto('aplicacion', 'Aplicación')
     segmento = df.ModelChoiceFilter(queryset=Segmento.objects.all(), method='filtra_segmento', label='Segmento')
+    # con tope de cifras (nucleo.filtros.entero), no el NumberFilter que pondría django-filter: «-1e1500000» tardaría
+    # minutos en pasarse a int()
+    puerto = entero(5, label='Puerto')
 
     class Meta:
         model = PuertoAbierto
