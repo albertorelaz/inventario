@@ -188,8 +188,9 @@ echo "== 2. Copia cifrada de la base antes de tocar nada"
 bash clave_copias.sh
 # Hay base si está su contenedor (el del servicio db), en marcha o parado (docker compose stop, o se ha caído): parado,
 # se arranca, como hace cambia_postgres.sh, y se queda en marcha, como si no se hubiera parado. Sin contenedor (docker
-# compose down) sus datos siguen en su volumen, pero no se sabe con qué imagen leerlos (la del .env puede ser ya otra
-# versión de PostgreSQL): sin la copia no se sigue. Solo sin contenedor ni volumen es la primera instalación
+# compose down) sus datos siguen en su volumen, pero no se sabe con qué imagen ni con qué compose.yaml leerlos (los de
+# ahora pueden ser ya de otra versión de PostgreSQL): sin la copia no se sigue, y se dice cómo arrancarla como estaba.
+# Solo sin contenedor ni volumen es la primera instalación
 HAY_BASE=si
 if ! docker compose ps --status running db | grep -q db; then
   # el nombre de esta instalación, el de sus contenedores y volúmenes (COMPOSE_PROJECT_NAME del .env, o «inventario»)
@@ -216,17 +217,29 @@ if ! docker compose ps --status running db | grep -q db; then
     fi
   else
     # el de ahora (postgres) y el de antes de PostgreSQL 18 (datos), como en cambia_postgres.sh
-    VOLUMENES=
-    for volumen in postgres datos; do
-      nombre=$(docker volume ls -q --filter "label=com.docker.compose.project=$PROYECTO" \
-                 --filter "label=com.docker.compose.volume=$volumen")
-      [ -z "$nombre" ] || VOLUMENES="${VOLUMENES:+$VOLUMENES, }$nombre"
-    done
-    if [ -n "$VOLUMENES" ]; then
-      echo "La base no tiene contenedor (docker compose down), pero sus datos siguen en su volumen ($VOLUMENES): sin"
-      echo "él no se puede hacer la copia de antes de actualizar. Arráncala con la imagen con la que estaba (la"
-      echo "INVENTARIO_BD_IMAGEN del .env de antes: docker compose up -d db) y vuelve a lanzar actualizar.sh, que la"
-      echo "pasará a la nueva si es otra. No se ha tocado la base."
+    POSTGRES=$(docker volume ls -q --filter "label=com.docker.compose.project=$PROYECTO" \
+                 --filter label=com.docker.compose.volume=postgres)
+    DATOS=$(docker volume ls -q --filter "label=com.docker.compose.project=$PROYECTO" \
+              --filter label=com.docker.compose.volume=datos)
+    if [ -n "$POSTGRES$DATOS" ]; then
+      # arrancada con otra configuración (la imagen de otra versión de PostgreSQL o, una de antes de la 18, con este
+      # compose.yaml, que no monta su volumen donde ella guarda los datos), la base arranca vacía: la copia y lo demás
+      # serían de esa base vacía, y los datos de verdad se quedarían en su volumen sin que nadie los vea
+      echo "La base no tiene contenedor (docker compose down), pero sus datos siguen en su volumen" \
+           "(${POSTGRES}${POSTGRES:+${DATOS:+, }}${DATOS}): sin él no se puede hacer la copia de antes de actualizar."
+      echo "Arráncala como estaba y vuelve a lanzar actualizar.sh, que la pasará a la nueva si es otra:"
+      if [ -n "$DATOS" ]; then
+        echo "- Si era PostgreSQL 17 o anterior (el volumen $DATOS), con los ficheros de docker/servidor de antes (su"
+        echo "  compose.yaml) y la INVENTARIO_BD_IMAGEN del .env de antes: docker compose up -d db. Con el compose.yaml"
+        echo "  de ahora arrancaría una base vacía."
+      fi
+      if [ -n "$POSTGRES" ]; then
+        echo "- Si era PostgreSQL 18 o posterior (el volumen $POSTGRES), con la INVENTARIO_BD_IMAGEN del .env de antes:"
+        echo "  docker compose up -d db. Con la imagen de otra versión arrancaría una base vacía."
+      fi
+      echo "Antes de volver a lanzarlo, mira que tiene tus datos: docker compose exec db psql -U inventario -d"
+      echo "inventario -tAc 'select count(*) from maquinas_maquina' tiene que dar tus máquinas, no 0 ni un error."
+      echo "No se ha tocado la base."
       exit 1
     fi
     HAY_BASE=
