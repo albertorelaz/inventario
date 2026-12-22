@@ -270,6 +270,37 @@ class Pagina(Base):
         self.assertTrue(Enlace.objects.filter(equipo_a=pc2, puerto_b=self.puertos['Gi1/0/2']).exists())
         self.assertFalse(Enlace.objects.filter(equipo_a=pc3).exists())
 
+    def test_dos_clics_a_la_vez(self):
+        """Las dos peticiones de un doble clic: cada enlace se comprueba y se guarda con sus dos máquinas bloqueadas,
+        así la segunda espera a la primera y ve su enlace (aquí, ya creado después de calcular las sugerencias); si aun
+        así choca con la base, dice que ya está, sin un error de la aplicación."""
+        from unittest import mock
+
+        from . import vistas
+        pc2 = self.maquina('pc-planta-31', ubicacion=self.planta, macs=1)
+        self.ve(self.gestionado, self.puertos['Gi1/0/2'], pc2.macs.get().direccion)
+        claves = [self.clave(self.pc), self.clave(pc2)]
+        sin_puerto, con_puerto = vistas._las_que_siguen(claves)[0]
+        # la otra petición ya los ha creado
+        Enlace.objects.create(equipo_a=self.pc, equipo_b=self.sin_gestion, origen=OrigenEnlace.SUGERENCIA)
+        Enlace.objects.create(equipo_a=pc2, equipo_b=self.gestionado, puerto_b=self.puertos['Gi1/0/2'],
+                              origen=OrigenEnlace.SUGERENCIA)
+        url = reverse('conexiones:sugerencias_crear')
+        with mock.patch.object(vistas, '_las_que_siguen', return_value=([sin_puerto], 0)), \
+                CaptureQueriesContext(connection) as consultas:
+            r = self.client.post(url, {'una': claves[0]}, follow=True)
+        self.assertTrue(any('FOR UPDATE' in c['sql'] and '"maquinas_maquina"' in c['sql']
+                            for c in consultas.captured_queries))
+        self.assertContains(r, 'No se ha creado')
+        self.assertEqual(Enlace.objects.filter(equipo_a=self.pc).count(), 1)
+        # el del puerto, aunque la comprobación no lo viera: la restricción de la base lo para
+        with mock.patch.object(vistas, '_las_que_siguen', return_value=([con_puerto], 0)), \
+                mock.patch.object(Enlace, 'full_clean'):
+            r = self.client.post(url, {'una': claves[1]}, follow=True)
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'ya está (lo acaba de crear otra petición)')
+        self.assertEqual(Enlace.objects.filter(equipo_a=pc2).count(), 1)
+
     def test_descartar_y_volver_a_sacarlas(self):
         clave = self.clave(self.pc)
         r = self.client.post(reverse('conexiones:sugerencias_descartar'), {'una': clave}, follow=True)

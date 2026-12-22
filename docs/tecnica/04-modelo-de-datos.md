@@ -208,7 +208,7 @@ erDiagram
     }
     Enlace {
         text medio "cobre, fibra, inalámbrica o virtual"
-        text origen "a mano, plantilla o LLDP/CDP"
+        text origen "a mano, plantilla, LLDP/CDP o sugerencia aceptada"
     }
 ```
 
@@ -252,7 +252,11 @@ flowchart LR
   enlazado si nadie lo apunta a mano.
 - Si LLDP dice otra cosa que un enlace apuntado a mano, gana LLDP y queda un aviso: el cable puede haber cambiado de
   sitio.
-- Un puerto, en un solo enlace; y un enlace une dos equipos distintos. Lo dice la base.
+- Un puerto, en un solo enlace; y un enlace une dos equipos distintos. La base no deja repetir un puerto en la misma
+  columna (dos enlaces con el mismo puerto A, o con el mismo puerto B) ni un enlace de un equipo consigo mismo; que
+  un puerto no esté como A en un enlace y como B en otro lo comprueba Enlace.clean(), que pasan el formulario, la
+  importación y las sugerencias aceptadas; la lectura SNMP, antes de poner un puerto en un enlace de LLDP/CDP, lo
+  quita de los demás (conexiones/snmp.py).
 
 ## La organización: sedes, ubicaciones y personas
 

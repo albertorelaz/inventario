@@ -6,7 +6,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
@@ -232,7 +232,12 @@ def _ya_no(n):
 @permission_required('conexiones.add_enlace', raise_exception=True)
 def sugerencias_crear(request):
     """Crea los enlaces sugeridos que llegan (con origen «Sugerencia aceptada»), cada uno comprobado como en su
-    formulario: uno que ya no vale (su puerto ya está en otro enlace) no se crea y se dice por qué."""
+    formulario: uno que ya no vale (su puerto ya está en otro enlace) no se crea y se dice por qué. Cada uno, con sus
+    dos máquinas bloqueadas mientras se comprueba y se guarda: un doble clic (dos peticiones a la vez) no lo crea dos
+    veces (los enlaces sin puerto, de «Misma ubicación», no tienen una restricción en la base que lo pare) ni da un
+    error de la aplicación (los de un puerto, sí: la segunda choca con ella y dice que ya está)."""
+    from maquinas.models import Maquina
+
     from .models import Enlace, OrigenEnlace
     claves = _claves(request)
     if claves is None:
@@ -248,10 +253,15 @@ def sugerencias_crear(request):
         motivo = f'Enlace sugerido aceptado ({", ".join(s.criterios_texto).lower()})'
         try:
             with transaction.atomic(), pghistory.context(motivo=motivo):
+                # en el orden de su id, como cualquier otra petición: dos a la vez no se esperan la una a la otra
+                list(Maquina.objects.select_for_update().filter(pk__in=(s.equipo.pk, s.otro.pk)).order_by('pk')
+                     .values_list('pk', flat=True))
                 enlace.full_clean()
                 enlace.save()
         except ValidationError as e:
             errores.append(f'«{enlace}»: {" ".join(e.messages)}')
+        except IntegrityError:
+            errores.append(f'«{enlace}»: ya está (lo acaba de crear otra petición).')
         else:
             creados.append(enlace)
     if creados:
