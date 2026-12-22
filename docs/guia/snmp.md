@@ -36,7 +36,8 @@ administración los crea, los cambia, los borra y los prueba.
   existe es un error de la celda en una hoja suelta («créalo antes»); en el Excel entero (con importa_global, al
   sobrescribir o fusionar, o con varias hojas en la web) es un aviso y la celda se queda vacía, para que el libro de
   una instalación se pueda cargar en otra con los perfiles aún sin crear. Si se crean antes en la nueva, con el mismo
-  nombre, se vuelven a enlazar solos.
+  nombre, se vuelven a enlazar solos. Un clúster solo lleva uno de Proxmox VE o de vCenter, y una máquina, uno que no
+  sea de esos: otro (un Excel de antes, con un clúster con uno de SNMP) cuenta igual que uno que no existe.
 
 ### Probar un perfil
 
