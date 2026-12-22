@@ -726,6 +726,17 @@ class Importar(PruebaWeb):
         importacion.refresh_from_db()
         self.assertEqual(importacion.estado, Importacion.Estado.HECHA)
         self.assertTrue(importacion.contenido)
+        # la que ha descartado otra petición mientras tanto (un doble clic): lo dice, sin decir que se ha importado
+        doble, _ = self.comprueba({'VDI': [['Nombre *'], ['VDI-DOBLE']]})
+
+        def descartada(i):
+            Importacion.objects.filter(pk=i.pk).update(estado=Importacion.Estado.DESCARTADA, contenido=b'')
+            return False
+        with mock.patch('importacion.vistas.segundo_plano.importando', side_effect=descartada):
+            r = self.client.post(reverse('importacion:descartar', args=[doble.pk]), follow=True)
+        self.assertRedirects(r, reverse('importacion:inicio'))
+        self.assertContains(r, '«prueba.xlsx» ya estaba descartado: no se ha importado nada.')
+        self.assertNotContains(r, 'ya se ha importado')
         # la que sigue sin importar, sí
         otra, _ = self.comprueba({'VDI': [['Nombre *'], ['VDI-OTRA']]})
         r = self.client.post(reverse('importacion:descartar', args=[otra.pk]), follow=True)

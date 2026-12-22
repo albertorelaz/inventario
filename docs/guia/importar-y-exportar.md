@@ -627,7 +627,8 @@ columnas que trae la hoja:
   por qué. Corrígelas allí y súbelo otra vez (la columna «Errores» no se lee). Si era todo o nada, no se ha importado
   ninguna: corrígelas en tu fichero y súbelo entero.
 - **Descartar** olvida el fichero sin importar nada. Si mientras tanto se ha importado (desde otra pestaña, o la
-  cola acaba de hacerlo), no lo descarta: dice «ya se ha importado» y enseña su resultado.
+  cola acaba de hacerlo), no lo descarta: dice «ya se ha importado» y enseña su resultado. Si ya lo había
+  descartado otra petición (un doble clic, otra pestaña), dice «ya estaba descartado».
 
 Después de importar, la página enseña cada alta y cada cambio (con lo que cambió) con su enlace, y cada error con su
 motivo. Cada alta y cada cambio quedan en el [registro de cambios](historial.md) con tu usuario y el motivo
