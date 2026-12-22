@@ -5,6 +5,9 @@ Quién importa («quien puede añadir (y cambiar) la entidad»), sin la marca «
 - cada fila, el permiso de lo que hace: dar de alta (add_, o el permiso_alta de su regla) las nuevas y cambiar
   (change_) las que cambian en «Altas y cambios» (Regla.revisa).
 Qué importaciones ve cada uno no cambia: las suyas; un superusuario, todas (vistas.visibles).
+El software de una auditoría (Importar → «Software de la auditoría», auditoria.py): quien importa y puede dar de alta,
+cambiar y quitar el software instalado de las máquinas (puede_auditar); y, si trae programas que no están en el
+catálogo, también dar de alta software en él, como al importarlo con su plantilla.
 """
 from django.apps import apps
 
@@ -50,3 +53,14 @@ def puede_importar(usuario, modelo=None):
     if modelo:
         return se_importa(modelo) and usuario.has_perm(permiso_alta(modelo))
     return any(usuario.has_perm(permiso_alta(m)) for m in sorted(importables()))
+
+
+# lo que hace falta, además de poder importar, para el software de una auditoría: apunta, pone al día y quita
+PERMISOS_AUDITORIA = ('aplicaciones.add_softwareinstalado', 'aplicaciones.change_softwareinstalado',
+                      'aplicaciones.delete_softwareinstalado')
+
+
+def puede_auditar(usuario):
+    """¿Puede importar el software de una auditoría? (Dar de alta en el catálogo lo que no está, aparte:
+    auditoria.py.)"""
+    return puede_importar(usuario) and usuario.has_perms(PERMISOS_AUDITORIA)

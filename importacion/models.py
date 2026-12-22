@@ -16,6 +16,9 @@ Entidad: de qué plantilla son sus hojas, su clave, o «varias» si son de más 
 global (un Excel con más de una hoja de plantilla, todo o nada). Se apuntan al subirla y se ponen al día al importarla
 (con lo que de verdad se ha leído).
 
+El software de una auditoría (auditoria.py) también se sube y se guarda aquí, con su propia página: entidad AUDITORIA,
+modo «Reemplazar por máquina» y el día de la auditoría (fecha_auditoria). No va por las plantillas ni por la cola.
+
 En segundo plano: lo que no cabe en una petición se revisa y se importa en la cola de tareas (Tarea), que atiende un
 proceso aparte. La importación lo dice (en_segundo_plano) y guarda lo que sale de revisarla (revision, revisada y el
 Excel de las filas con errores, errores_excel), que es lo que enseña su página; al importarla o descartarla se vacía,
@@ -39,10 +42,15 @@ class Importacion(models.Model):
         ALTAS = 'altas', 'Solo altas'
         CAMBIOS = 'cambios', 'Altas y cambios'
         SOBRESCRIBIR = 'sobrescribir', 'Sobrescribir'
+        # el de una auditoría (auditoria.py): el software de cada máquina del fichero se reemplaza por el suyo
+        REEMPLAZAR = 'reemplazar', 'Reemplazar por máquina'
 
     COLORES = {'comprobada': 'yellow', 'hecha': 'green', 'descartada': 'secondary'}
     DIAS_SIN_IMPORTAR = 30
     VARIAS = 'varias'           # entidad de las de más de una plantilla
+    AUDITORIA = 'software-auditoria'        # entidad del software de una auditoría (no es una plantilla)
+    # los modos de lo que va por las plantillas (los que se eligen en su revisión)
+    MODOS_DE_PLANTILLA = (Modo.ALTAS, Modo.CAMBIOS, Modo.SOBRESCRIBIR)
 
     fichero = models.CharField('fichero', max_length=255)
     # un CSV es una sola hoja: la plantilla que se eligió al subirlo (vacía en los Excel)
@@ -59,7 +67,8 @@ class Importacion(models.Model):
     estado = models.CharField('estado', max_length=12, choices=Estado.choices, default=Estado.COMPROBADA)
     modo = models.CharField('modo', max_length=12, choices=Modo.choices, default=Modo.ALTAS,
                             help_text='Solo altas: lo que ya está no se toca. Altas y cambios: también se cambia. '
-                                      'Sobrescribir: se borra el inventario y se carga el Excel.')
+                                      'Sobrescribir: se borra el inventario y se carga el Excel. Reemplazar por '
+                                      'máquina: el software de una auditoría reemplaza al de la anterior.')
     importada = models.DateTimeField('importada', null=True, blank=True)
     resultado = models.JSONField('resultado', default=dict, blank=True)
     # {hoja: [cabeceras]}: las que no son de la plantilla y se marcaron «ignorar» en la revisión
@@ -78,6 +87,8 @@ class Importacion(models.Model):
                                 help_text='Lo que salió de revisarla en segundo plano (o por qué no se pudo).')
     revisada = models.DateTimeField('revisada', null=True, blank=True)
     errores_excel = models.BinaryField('Excel de las filas con errores', default=b'', editable=False)
+    # solo la de una auditoría: el día en que se hizo (el «Desde» de lo que apunta y su «Última vez visto»)
+    fecha_auditoria = models.DateField('fecha de la auditoría', null=True, blank=True)
 
     NO_SE_IMPORTA = True        # la rellena la propia aplicación: solo se exporta
     # lo que pesa: las listas y las exportaciones no lo leen (defer)
@@ -92,7 +103,14 @@ class Importacion(models.Model):
         return f'{self.fichero} ({self.subida:%d/%m/%Y %H:%M})'
 
     def get_absolute_url(self):
+        if self.es_auditoria:
+            return reverse('importacion:auditoria_revision', args=[self.pk])
         return reverse('importacion:revision', args=[self.pk])
+
+    @property
+    def es_auditoria(self):
+        """¿Es el software de una auditoría (auditoria.py), con su propia página, y no un fichero de plantillas?"""
+        return self.entidad == self.AUDITORIA
 
     @property
     def color(self):
@@ -141,7 +159,9 @@ class Importacion(models.Model):
         r = self.lo_importado
         partes = [f'{r.get("creadas", 0)} alta{"s" if r.get("creadas", 0) != 1 else ""}']
         if borradas := self.borradas:
-            partes.insert(0, f'{borradas} borrada{"s" if borradas != 1 else ""}')
+            # las de una auditoría, después de las altas: lo que quita de las máquinas
+            partes.insert(len(partes) if self.es_auditoria else 0,
+                          f'{borradas} {"quitada" if self.es_auditoria else "borrada"}{"s" if borradas != 1 else ""}')
         for clave, una, varias in (('cambiadas', 'cambio', 'cambios'), ('completadas', 'completada', 'completadas'),
                                    ('existentes', 'ya estaba', 'ya estaban'), ('errores', 'con errores', 'con errores')):
             if r.get(clave):
@@ -150,7 +170,7 @@ class Importacion(models.Model):
 
     @property
     def borradas(self):
-        """Las filas que borró al sobrescribir (0 si no sobrescribió)."""
+        """Las filas que borró al sobrescribir, o las del software instalado que quitó una auditoría (0 si ninguna)."""
         return sum(n for _, n in (self.lo_importado.get('borradas') or ()))
 
     def descarta(self):
@@ -248,9 +268,12 @@ class Tarea(models.Model):
 
 
 def entidad_texto(entidad):
-    """Cómo se ve una entidad (Importacion.entidad): el nombre de la hoja de su plantilla, «Varias» o la clave."""
+    """Cómo se ve una entidad (Importacion.entidad): el nombre de la hoja de su plantilla, «Varias», «Software de la
+    auditoría» o la clave."""
     if entidad == Importacion.VARIAS:
         return 'Varias'
+    if entidad == Importacion.AUDITORIA:
+        return 'Software de la auditoría'
     from .plantillas import por_clave
     p = por_clave(entidad)
     return p.hoja if p is not None else entidad
