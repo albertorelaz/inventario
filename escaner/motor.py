@@ -428,9 +428,9 @@ class Pasada:
             self._a_la_cola(guardadas)
             saltadas = set()        # las que alguien ha cambiado a mano durante la pasada (o su cambio falla): ni uno más
             for o, antes, despues, texto in self.cambios:
-                self.actualizar.pop(o.pk, None)
                 if o.pk in saltadas:
-                    continue
+                    continue        # (sin sacarla de actualizar: su última respuesta y su MAC vista van igual)
+                self.actualizar.pop(o.pk, None)
                 resumen = f'{NOMBRES.get(antes, antes)} → {NOMBRES.get(despues, despues)}. {texto}'
                 try:
                     with transaction.atomic(), pghistory.context(usuario=AUTOR, motivo=resumen[:500], pasada=self.id_pasada):
