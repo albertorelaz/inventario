@@ -621,7 +621,8 @@ class Proxy(SimpleTestCase):
         conf = (RAIZ / 'docker/proxy/nginx.conf').read_text(encoding='utf-8')
         regla = re.search(r'location ~ (\S+) \{\s*limit_req zone=entrar', conf).group(1)
         for url in (reverse('login'), reverse('segundo_factor'), reverse('doble_factor_activar'),
-                    reverse('doble_factor_quitar'), '/admin/login/'):
+                    reverse('doble_factor_quitar'), '/admin/login/', reverse('password_change'),
+                    '/admin/password_change/'):
             with self.subTest(url):
                 self.assertRegex(url, regla)
         self.assertNotRegex('/maquinas/', regla)

@@ -89,7 +89,9 @@ Administración → Usuarios y permisos → Usuarios → Añadir usuario:
    - **Es superusuario**: puede hacerlo todo, también crear cuentas y cambiar los Ajustes. Dásela a pocas personas.
 
 Cada persona cambia su contraseña en el menú de su nombre, arriba a la derecha: **Cambiar mi contraseña**. Las cuentas
-del dominio la cambian en el dominio. La sesión dura 12 horas.
+del dominio la cambian en el dominio. La sesión dura 12 horas. Allí se pide la contraseña de ahora, y cada vez que no
+es la buena cuenta como un intento fallido de entrar: con varios seguidos, la cuenta se bloquea un rato, como al
+entrar, y no se puede cambiar (así, quien se encuentre una sesión abierta de otro no puede probar contraseñas).
 
 ### La cuenta de cada persona
 

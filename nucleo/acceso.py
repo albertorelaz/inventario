@@ -17,6 +17,8 @@ Con el doble factor (accesos/doble_factor.py), la contraseña buena aún no deja
 otra página (accesos/vistas.py). Vale igual para las cuentas del dominio. El admin de Django no tiene página de entrar
 propia: /admin/login/ manda aquí (config/urls.py), para que nadie entre por ella solo con la contraseña.
 """
+import logging
+
 from django import forms
 from django.conf import settings
 from django.contrib import messages
@@ -32,6 +34,7 @@ from .proxy import viene_del_proxy
 
 # el candado de PostgreSQL del primer acceso: dos peticiones a la vez no crean dos cuentas
 CANDADO_PRIMER_ACCESO = 7_314_001
+registro_acceso = logging.getLogger('nucleo.acceso')
 
 
 def ip_cliente(request):
@@ -125,7 +128,10 @@ def avisa_del_ultimo_acceso(request, anterior, fallidos):
 
 class CambiarContrasena(PasswordChangeView):
     """Cambiar mi contraseña. Las cuentas del dominio (entra_con_ldap) no tienen contraseña del inventario: la suya se
-    cambia en el dominio, así que van a Inicio con un aviso. Las demás, como la de Django."""
+    cambia en el dominio, así que van a Inicio con un aviso. Las demás, como la de Django, pero la contraseña actual
+    mala es un intento fallido de entrar: se apunta y cuenta para el mismo bloqueo (accesos/senales.py), y con la cuenta
+    bloqueada no se mira. Así, con una sesión abierta ajena (sin la contraseña), tampoco se pueden probar contraseñas
+    sin fin; el proxy, además, limita esta página como la de entrar (docker/proxy/nginx.conf)."""
 
     def dispatch(self, request, *args, **kwargs):
         # primero is_authenticated: AnonymousUser no tiene has_usable_password (y va a la página de entrar)
@@ -134,6 +140,26 @@ class CambiarContrasena(PasswordChangeView):
                                    'no aquí.')
             return redirect('inicio')
         return super().dispatch(request, *args, **kwargs)
+
+    def _falla(self, motivo):
+        from django.contrib.auth.signals import user_login_failed
+        usuario = self.request.user.get_username()
+        registro_acceso.warning('%s: usuario=%r ip=%s', motivo, usuario, ip_cliente(self.request))
+        user_login_failed.send(sender=__name__, credentials={'username': usuario}, request=self.request)
+
+    def post(self, request, *args, **kwargs):
+        from accesos import bloqueo
+        if bloqueo.bloqueado(request.user.get_username(), ip_cliente(request)):
+            self._falla('Cambio de contraseña rechazado (bloqueado)')
+            messages.error(request, f'Demasiados intentos fallidos: espera {bloqueo.minutos()} minutos y vuelve a '
+                                    'probar.')
+            return redirect('password_change')
+        return super().post(request, *args, **kwargs)
+
+    def form_invalid(self, form):
+        if form.has_error('old_password', 'password_incorrect'):
+            self._falla('Contraseña actual mala al cambiarla')
+        return super().form_invalid(form)
 
 
 class PrimerAccesoFormulario(forms.Form):

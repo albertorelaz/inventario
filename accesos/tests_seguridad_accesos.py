@@ -98,6 +98,44 @@ class Bloqueo(TestCase):
         self.assertContains(self.entra(CLAVE, HTTP_X_FORWARDED_FOR='198.51.100.7'), 'Demasiados intentos')
         self.assertEqual(self.entra(CLAVE, HTTP_X_FORWARDED_FOR='198.51.100.8').status_code, 302)
 
+    def test_con_una_sesion_ajena_tampoco_se_prueban_contrasenas_al_cambiarla(self):
+        """Cambiar mi contraseña pide la actual: cada una mala se apunta como un intento fallido de entrar y cuenta para
+        el mismo bloqueo; bloqueada, ni la buena la cambia. La del admin de Django manda a esta."""
+        self.client.force_login(self.pepa)
+        url, nueva = reverse('password_change'), 'otra-clave-de-prueba-larga'
+
+        def cambia(actual):
+            return self.client.post(url, {'old_password': actual, 'new_password1': nueva, 'new_password2': nueva},
+                                    REMOTE_ADDR='192.0.2.7')
+        with self.assertLogs('nucleo.acceso', 'WARNING') as registro:
+            for _ in range(5):
+                r = cambia('mala')
+                self.assertEqual(r.status_code, 200)
+                self.assertTrue(r.context['form'].has_error('old_password', 'password_incorrect'))
+        self.assertIn("Contraseña actual mala al cambiarla: usuario='pepa' ip=192.0.2.7", '\n'.join(registro.output))
+        self.assertEqual(Acceso.objects.filter(usuario='pepa', ip='192.0.2.7', correcto=False).count(), 5)
+        self.assertTrue(bloqueo.bloqueado('pepa', '192.0.2.7'))
+        with self.assertLogs('nucleo.acceso', 'WARNING') as registro:
+            r = cambia(CLAVE)
+        self.assertRedirects(r, url, fetch_redirect_response=False)
+        self.assertIn('Cambio de contraseña rechazado (bloqueado)', '\n'.join(registro.output))
+        self.assertIn('Demasiados intentos fallidos: espera 15 minutos',
+                      ' '.join(str(m) for m in get_messages(r.wsgi_request)))
+        self.pepa.refresh_from_db()
+        self.assertTrue(self.pepa.check_password(CLAVE))
+        self.assertEqual(Acceso.objects.filter(correcto=False).count(), 6)
+        # pasado el bloqueo, la buena la cambia (y no apunta ningún fallo)
+        Acceso.objects.update(fecha=timezone.now() - timedelta(minutes=16))
+        self.assertRedirects(cambia(CLAVE), reverse('password_change_done'), fetch_redirect_response=False)
+        self.pepa.refresh_from_db()
+        self.assertTrue(self.pepa.check_password(nueva))
+        self.assertEqual(Acceso.objects.filter(correcto=False).count(), 6)
+        # la del admin
+        self.pepa.is_staff = True
+        self.pepa.save()
+        self.client.force_login(self.pepa)
+        self.assertRedirects(self.client.get('/admin/password_change/'), url, fetch_redirect_response=False)
+
     def test_lo_viejo_se_borra_solo(self):
         Acceso.objects.create(usuario='pepa', ip='192.0.2.1', fecha=timezone.now() - timedelta(DIAS_QUE_SE_GUARDA + 1))
         self.entra('mala')
