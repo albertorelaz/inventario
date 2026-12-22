@@ -8,7 +8,6 @@ Quién: quien puede importar y cambiar el software instalado de las máquinas (p
 catálogo lo que no está pide además poder dar de alta software (como al importarlo con su plantilla). Cada uno ve las
 suyas; un superusuario, todas (vistas.visibles).
 """
-import io
 import logging
 import os
 from functools import wraps
@@ -93,21 +92,24 @@ def _pagina(request, formulario, estado=200):
 @quien_audita
 def inicio(request):
     """La página para subir el fichero (GET) y la subida (POST): lo lee entero (si no se puede leer, si su cabecera no
-    es la de la auditoría o si pasa de los límites, lo dice aquí), lo guarda y lleva a su revisión."""
+    es la de la auditoría o si pasa de los límites, lo dice aquí), guarda lo leído (no el fichero: así se lee una sola
+    vez) y lleva a su revisión."""
     if request.method != 'POST':
         return _pagina(request, AuditoriaFormulario(initial={'fecha': timezone.localdate()}))
     formulario = AuditoriaFormulario(request.POST, request.FILES)
     if not formulario.is_valid():
         return _pagina(request, formulario, 400)
     fichero = formulario.cleaned_data['fichero']
-    contenido = fichero.read()
+    fichero.seek(0)
     try:
-        auditoria.lee(io.BytesIO(contenido), fichero.name)
+        leido = auditoria.lee(fichero, fichero.name)       # un CSV, poco a poco: sin cargarlo entero en memoria
     except lectura.FicheroInvalido as e:
         formulario.add_error('fichero', str(e))
         return _pagina(request, formulario, 400)
+    # no el fichero, sino lo leído de él (auditoria.guarda): la revisión, su descarga y la importación no lo leen otra
+    # vez
     importacion = Importacion.objects.create(
-        fichero=os.path.basename(fichero.name)[:255], contenido=contenido, usuario=request.user,
+        fichero=os.path.basename(fichero.name)[:255], contenido=auditoria.guarda(leido), usuario=request.user,
         entidad=Importacion.AUDITORIA, modo=Importacion.Modo.REEMPLAZAR,
         fecha_auditoria=formulario.cleaned_data['fecha'])
     return redirect(importacion)
@@ -130,8 +132,7 @@ def revision(request, pk):
         contexto['maquinas_hechas'] = hecha.get('maquinas', [])[:MAQUINAS_EN_LA_PAGINA]
     elif importacion.estado == Importacion.Estado.COMPROBADA:
         try:
-            r = auditoria.revisa_fichero(io.BytesIO(bytes(importacion.contenido)), importacion.fichero,
-                                         importacion.fecha_auditoria)
+            r = auditoria.revisa_guardado(importacion)
         except lectura.FicheroInvalido as e:
             contexto['error'] = str(e)
         else:
@@ -199,8 +200,7 @@ def descargar(request, pk):
         filas = auditoria.detalle_hecho(importacion.resultado or {})
     else:
         try:
-            r = auditoria.revisa_fichero(io.BytesIO(bytes(importacion.contenido)), importacion.fichero,
-                                         importacion.fecha_auditoria)
+            r = auditoria.revisa_guardado(importacion)
         except lectura.FicheroInvalido as e:
             messages.error(request, str(e))
             return redirect(importacion)

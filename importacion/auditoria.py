@@ -27,30 +27,41 @@ En cada máquina del fichero, el software de la auditoría se reemplaza por el d
 - lo apuntado a mano, importado o por la lectura SNMP no se toca nunca, y si ya está así no se apunta otra vez.
 Una máquina con alguna fila con errores en el fichero, o con más de TOPE_SOFTWARE programas, no pierde nada (como una
 lectura SNMP que no se ha podido leer entera): se apunta lo que se puede y no se quita nada. Una fila con errores que no
-se sabe de qué máquina es (sin la máquina, o con columnas de más y la máquina no en la primera columna: un «;» sin
-comillas la ha movido) puede ser de cualquiera: entonces no se quita nada de ninguna. Las máquinas que no salen en el
-fichero no se tocan. Las filas repetidas (la misma máquina, el mismo nombre y la misma versión, sin mirar mayúsculas)
-cuentan una vez. La lectura SNMP no toca lo de las auditorías: el de un servidor que ya no se audita (ha pasado a
-leerse por SNMP) lo quita importa_auditoria --quitar (quita_auditorias).
+se sabe de qué máquina es puede ser de cualquiera: entonces no se quita nada de ninguna. Son las que no traen la
+máquina, las de un CSV con columnas de más y la máquina no en la primera columna (un «;» sin comillas la ha movido; en
+un Excel las columnas no se mueven: es un error de su máquina) y las de un CSV que siguen en otra línea (una comilla
+sin cerrar, como la de un fichero cortado a media fila, se lleva lo que viene detrás, que puede ser de otra máquina).
+Las máquinas que no salen en el fichero no se tocan. Las filas repetidas (la misma máquina, el mismo nombre y la
+misma versión, sin mirar mayúsculas) cuentan una vez. La lectura SNMP no toca lo de las auditorías: el de un servidor
+que ya no se audita (ha pasado a leerse por SNMP, o se ha retirado) lo quita importa_auditoria --quitar
+(quita_auditorias).
 
+El fichero se lee una vez (lee()): la página guarda lo leído (guarda(), comprimido, en Importacion.contenido, no el
+fichero), y su revisión, su descarga y la importación salen de ahí (revisa_guardado()), sin leerlo otra vez.
 revisa() dice lo que se haría sin escribir nada (la página lo enseña antes de importar, vistas_auditoria.py, y lo
 mismo dice importa_auditoria --simular); importa() lo hace todo en una transacción, con el candado de las
 importaciones (proceso.bloquea), firmado con el motivo «Auditoría del dd/mm/aaaa», solo si sale lo mismo que se revisó
 (su huella). Al acabar, como al acabar una ronda SNMP, se quita del catálogo lo que tenía alta automática y ya no está
-en ninguna máquina (software.quita_huerfanos), con el mismo motivo.
+en ninguna máquina (software.quita_huerfanos), con el mismo motivo y firmado «Limpieza automática», no por quien
+importa (limpia_el_catalogo()).
 
 Límites: en la web, el fichero de siempre (lectura.MAX_BYTES), como mucho MAX_FILAS_WEB filas con datos y el doble
 leídas, contando las vacías (la revisión y la importación se hacen dentro de la petición, que gunicorn corta a los 60 s:
 un fichero hecho para hacer daño tiene que seguir costando poco); la orden, hasta lectura.MAX_BYTES_GRANDE y sin máximo
-de filas, leyéndolo fila a fila (con todo lo leído en memoria: la guía dice cuánta). De un Excel se leen solo las
-columnas de la cabecera y una más. El día de la auditoría, uno que ya ha llegado y no de antes de PRIMER_DIA.
+de filas, leyéndolo fila a fila (con todo lo leído en memoria: la guía dice cuánta; de una máquina, como mucho
+max_programas() programas, y de los demás, cuántos). Una línea de un CSV, como mucho LARGO_LINEA caracteres. De un
+Excel se leen solo las columnas de la cabecera y una más, y no se abre si tiene escritas muchas más celdas que filas
+(_comprueba_celdas()). El día de la auditoría, uno que ya ha llegado y no de antes de PRIMER_DIA.
 """
 import csv
 import hashlib
 import io
 import itertools
 import json
+import zipfile
+import zlib
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 
@@ -58,7 +69,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from escaner.snmp import software
-from escaner.snmp.software import LARGO_NOMBRE, LARGO_VERSION, Fuente, Programa
+from escaner.snmp.software import LARGO_NOMBRE, LARGO_VERSION, Fuente, ProgramaPartido
 
 from . import lectura
 from .valores import clave, texto, vacio
@@ -68,9 +79,24 @@ CAMPOS = ('maquina', 'nombre', 'version')
 LARGO_MAQUINA = 150                 # el de Maquina.nombre
 MAX_FILAS_WEB = 20000               # filas con datos de un fichero subido por la página (medido: ver la guía)
 MAX_MALAS = 1000                    # las filas con errores que se recuerdan (de las demás, cuántas)
-MAX_REPETIDAS = 1000                # lo mismo, de las repetidas
 HORA = time(12)                     # la «Última vez visto» de lo que trae: el día de la auditoría, a esta hora
 PRIMER_DIA = date(2000, 1, 1)       # el día de una auditoría, no antes: uno de antes es un año mal escrito («0202»)
+LARGO_LINEA = 10000                 # caracteres de una línea de un CSV, como mucho (una fila de verdad, menos de 600)
+# celdas escritas en un Excel, como mucho: CELDAS_POR_FILA por fila (las tres columnas y alguna vacía con formato) y
+# MARGEN_CELDAS más (una cabecera con formato hasta la columna Z en un fichero de pocas filas)
+CELDAS_POR_FILA, MARGEN_CELDAS = 10, 100000
+MAX_COMPARTIDOS = 200000            # los nombres y versiones distintos que se guardan una sola vez al leer el fichero
+TROZO = 1 << 20                     # lo que se descomprime de una vez de cada parte de un Excel para contar sus celdas
+# cómo empieza una celda (<c>) y una fila (<row>) en la hoja de un Excel, también con el prefijo de su espacio de
+# nombres («<x:c »): «<» o «:», la etiqueta y un espacio, un «/» o un «>» (con prefijo, también cuenta la de cierre,
+# «</x:c>»: salen de más, nunca de menos)
+_CELDA = tuple(a + b'c' + b for a in (b'<', b':') for b in (b' ', b'\t', b'\n', b'\r', b'/', b'>'))
+_FILA = tuple(a + b'row' + b for a in (b'<', b':') for b in (b' ', b'\t', b'\n', b'\r', b'/', b'>'))
+
+
+def miles(n):
+    """Un número con el punto de los miles: 10000 → «10.000»."""
+    return f'{n:,}'.replace(',', '.')
 
 
 def motivo(fecha):
@@ -114,7 +140,8 @@ def momento(fecha):
 # ------------------------------------------------------------------------------------------------ leer el fichero
 @dataclass
 class Mala:
-    """Una fila que no se apunta: su número (la 1 es la cabecera), su máquina y su programa tal cual, y por qué."""
+    """Una fila que no se apunta: su número (la 1 es la cabecera; en un CSV, la línea en la que empieza), su máquina y
+    su programa tal cual, y por qué."""
     numero: int
     maquina: str
     programa: str
@@ -123,36 +150,42 @@ class Mala:
 
 @dataclass
 class DeLaMaquina:
-    """Lo que trae el fichero de una máquina: su nombre (como sale la primera vez), sus programas sin repetir, en qué
-    filas sale y cuántas tienen errores."""
+    """Lo que trae el fichero de una máquina: su nombre (como sale la primera vez), sus programas sin repetir (como
+    mucho max_programas(); de los de después, cuántas filas: sin_guardar), en qué filas sale y cuántas tienen
+    errores."""
     nombre: str
     primera: int
-    programas: list = field(default_factory=list)       # [software.Programa]
-    claves: dict = field(default_factory=dict)          # {Programa.clave: su fila}, para las repetidas
+    # {software.ProgramaPartido: None}, en el orden del fichero: un dict, para ver si ya está sin otra copia de su clave
+    vistos: dict = field(default_factory=dict)
     filas: int = 0
     errores: int = 0
+    sin_guardar: int = 0
 
     @property
     def clave(self):
         return self.nombre.lower()
 
+    @property
+    def programas(self):
+        return list(self.vistos)
+
 
 @dataclass
 class Leido:
     """Lo leído del fichero: cada máquina (DeLaMaquina, por su nombre sin mayúsculas), las filas con errores (como mucho
-    MAX_MALAS; malas_total, todas; sin_maquina, las que no se sabe de qué máquina son), las repetidas ([(fila, la de
-    antes)], como mucho MAX_REPETIDAS) y cuántas filas con datos tiene."""
+    MAX_MALAS; malas_total, todas; sin_maquina, las que no se sabe de qué máquina son), cuántas repetidas y cuántas
+    filas con datos tiene."""
     maquinas: dict = field(default_factory=dict)
     malas: list = field(default_factory=list)
     malas_total: int = 0
     sin_maquina: int = 0
-    repetidas: list = field(default_factory=list)
     repetidas_total: int = 0
     filas: int = 0
 
     def mala(self, numero, maquina, nombre, version, por, de_la_maquina=None):
         """Una fila con errores: cuenta en su máquina (de_la_maquina, DeLaMaquina) o, si no se sabe cuál es (sin la
-        máquina, o movida por columnas de más), en sin_maquina, que no deja quitar nada de ninguna."""
+        máquina, movida por columnas de más o con filas de otra dentro), en sin_maquina, que no deja quitar nada de
+        ninguna."""
         self.malas_total += 1
         if len(self.malas) < MAX_MALAS:
             self.malas.append(Mala(numero, maquina, f'{nombre} {version}'.strip(), por))
@@ -160,6 +193,14 @@ class Leido:
             self.sin_maquina += 1
         else:
             de_la_maquina.errores += 1
+
+
+def max_programas():
+    """Los programas que se guardan de una máquina al leer el fichero: el doble de los que se apuntan de una vez
+    (software.TOPE_SOFTWARE, sin contar los de «Programas que no se apuntan»). Con más, la lista de la máquina está
+    cortada (no se quita nada de ella) y lo de después no ocupa memoria: un fichero con un millón de filas de una misma
+    máquina se lee con poco."""
+    return 2 * software.TOPE_SOFTWARE
 
 
 def _limpio(valor):
@@ -215,25 +256,90 @@ class _Junto(io.RawIOBase):
         return n
 
 
+def _lineas(texto_):
+    """Las líneas del CSV (texto_: el fichero en texto, con newline=''), de una en una y sin leer más de LARGO_LINEA
+    caracteres de cada una: una línea más larga no es de una auditoría (lectura.FicheroInvalido), y leerla entera (20
+    millones de «;» son 20 millones de celdas vacías) costaría cientos de MB."""
+    for numero in itertools.count(1):
+        linea = texto_.readline(LARGO_LINEA + 1)
+        if not linea:
+            return
+        if len(linea) > LARGO_LINEA:
+            raise lectura.FicheroInvalido(
+                f'La línea {numero} pasa de {miles(LARGO_LINEA)} caracteres: no parece un fichero de la auditoría (una '
+                'fila por programa).')
+        yield linea
+
+
 def _filas_csv(binario):
-    """Las filas del CSV (la cabecera, la primera), como listas de textos, leído poco a poco: UTF-8, con BOM o sin él.
-    El separador, el que más sale en la cabecera (lectura.separador): «;» o, si la cabecera lo dice, «,» o el
-    tabulador. Uno en UTF-16 (el de Out-File de PowerShell 5) no se lee: se dice cómo guardarlo."""
+    """(línea en la que empieza, valores, cuántas líneas ocupa) de cada fila del CSV (la cabecera, la primera), leído
+    poco a poco: UTF-8, con BOM o sin él, y sin líneas de más de LARGO_LINEA caracteres. El separador, el que más sale
+    en la cabecera (lectura.separador): «;» o, si la cabecera lo dice, «,» o el tabulador. Uno en UTF-16 (el de Out-File
+    de PowerShell 5) no se lee: se dice cómo guardarlo. Una fila ocupa más de una línea si una comilla se abre y no se
+    cierra en ella: el lector de CSV se lleva lo de las líneas siguientes (_lee no la apunta en ninguna máquina)."""
     texto_ = io.TextIOWrapper(io.BufferedReader(binario), encoding='utf-8-sig', newline='')
+    lector, leidas = None, 0
     try:
-        primera = texto_.readline()
-        yield from csv.reader(itertools.chain([primera], texto_), delimiter=lectura.separador(primera))
+        lineas = _lineas(texto_)
+        primera = next(lineas, '')
+        lector = csv.reader(itertools.chain([primera], lineas), delimiter=lectura.separador(primera))
+        for valores in lector:
+            yield leidas + 1, valores, lector.line_num - leidas
+            leidas = lector.line_num
     except UnicodeDecodeError:
         raise lectura.FicheroInvalido('No está en UTF-8: guárdalo en UTF-8 (con BOM o sin él).') from None
     except csv.Error as e:
-        raise lectura.FicheroInvalido(f'No se puede leer el CSV: {e}.') from None
+        raise lectura.FicheroInvalido(f'No se puede leer el CSV (la fila que empieza en la línea {leidas + 1}): {e}. '
+                                      'Mira si tiene una comilla («"») sin cerrar.') from None
 
 
-def _filas_excel(contenido, grande):
-    """Las filas de la única hoja del Excel (la cabecera, la primera), con los límites de lectura.abre. De las de
-    debajo, solo las columnas de la cabecera y una más (para ver si una fila trae de más), como lectura._hoja: una celda
-    suelta en la columna XFD no hace leer 16.384 valores por fila."""
-    libro = lectura.abre(contenido, grande)
+def _cuenta(datos, etiquetas):
+    return sum(datos.count(e) for e in etiquetas)
+
+
+def _cuenta_etiquetas(z):
+    """(celdas, filas) escritas en las partes .xml de un Excel (z: su ZipFile): sus <c> y sus <row>, con su prefijo si
+    lo llevan, contadas descomprimiéndolas poco a poco y buscando su principio como bytes, sin entender el XML (un
+    millón de celdas se cuentan en unas centésimas: openpyxl tarda segundos)."""
+    celdas = filas = 0
+    for parte in z.infolist():
+        if not parte.filename.lower().endswith('.xml'):
+            continue
+        with z.open(parte) as f:
+            resto = b''                 # el final del trozo anterior: una etiqueta puede quedar partida entre dos
+            while trozo := f.read(TROZO):
+                junto = resto + trozo
+                # sin contar otra vez las que ya estaban enteras en lo de antes
+                celdas += _cuenta(junto, _CELDA) - _cuenta(resto, _CELDA)
+                filas += _cuenta(junto, _FILA) - _cuenta(resto, _FILA)
+                resto = junto[-5:]
+    return celdas, filas
+
+
+def _comprueba_celdas(tope):
+    """La función que le pasa _filas_excel a lectura.abre para mirar el Excel (su ZipFile) antes de abrirlo con
+    openpyxl: lanza lectura.FicheroInvalido si tiene escritas muchas más celdas que filas (como mucho CELDAS_POR_FILA
+    por fila, sin pasar del tope de filas que se leen, o None, y MARGEN_CELDAS más). openpyxl lee todas las celdas de
+    una fila antes de quedarse con las primeras columnas (y, si la hoja no dice su tamaño, la recorre entera ya al
+    abrirla): uno de 33 KB con seis millones de celdas vacías tardaba más de 20 s en cada lectura."""
+    def comprueba(z):
+        try:
+            celdas, filas = _cuenta_etiquetas(z)
+        except (zipfile.BadZipFile, OSError, EOFError, RuntimeError, NotImplementedError, zlib.error) as e:
+            raise lectura.FicheroInvalido(f'No se puede leer el Excel: {e}') from None
+        if celdas > CELDAS_POR_FILA * min(filas, tope or filas) + MARGEN_CELDAS:
+            raise lectura.FicheroInvalido(
+                f'El Excel tiene {miles(celdas)} celdas escritas en {miles(filas)} filas: borra las columnas que no '
+                f'son {", ".join(f"«{c}»" for c in CABECERAS)} (también las vacías con formato) o guárdalo como CSV.')
+    return comprueba
+
+
+def _filas_excel(contenido, grande, tope):
+    """(número, valores, 1) de cada fila de la única hoja del Excel (la cabecera, la primera), con los límites de
+    lectura.abre y sin muchas más celdas que filas (_comprueba_celdas; tope: las filas que se leen como mucho, o None).
+    De las de debajo, solo las columnas de la cabecera y una más (para ver si una fila trae de más), como lectura._hoja:
+    una celda suelta en la columna XFD no hace leer 16.384 valores por fila."""
+    libro = lectura.abre(contenido, grande, _comprueba_celdas(tope))
     try:
         hojas = libro.worksheets
         if len(hojas) != 1:
@@ -243,11 +349,12 @@ def _filas_excel(contenido, grande):
         ws = hojas[0]
         ws.reset_dimensions()                       # no se cree el tamaño que dice tener la hoja
         cabecera = next(ws.iter_rows(max_row=1, values_only=True), None) or ()
-        yield cabecera
+        yield 1, cabecera, 1
         ancho = len(cabecera)
         while ancho and vacio(cabecera[ancho - 1]):
             ancho -= 1
-        yield from ws.iter_rows(min_row=2, max_col=ancho + 1, values_only=True)
+        for numero, valores in enumerate(ws.iter_rows(min_row=2, max_col=ancho + 1, values_only=True), start=2):
+            yield numero, valores, 1
     except lectura.FicheroInvalido:
         raise
     except Exception as e:      # noqa: BLE001  openpyxl lee la hoja al recorrerla: sus errores salen aquí
@@ -264,35 +371,38 @@ def lee(binario, nombre='', grande=False, max_filas=None):
     necesita). Lanza lectura.FicheroInvalido si no se puede leer, si su cabecera no es la de la auditoría o si pasa de
     un límite."""
     maximo = lectura.MAX_BYTES_GRANDE if grande else lectura.MAX_BYTES
+    max_filas = None if grande else max_filas or MAX_FILAS_WEB
+    # las filas que se leen, contando las vacías (un Excel puede llevar celdas vacías hasta la fila 1.048.576): con
+    # máximo de filas con datos, como mucho el doble, para que leer uno hecho para hacer daño siga costando poco
+    tope = None if max_filas is None else 2 * max_filas + 1
     inicio = binario.read(4)
-    if (nombre or '').lower().endswith('.xlsx') or inicio[:2] == b'PK':
-        filas = _filas_excel(inicio + binario.read(maximo + 1 - len(inicio)), grande)
+    es_csv = not ((nombre or '').lower().endswith('.xlsx') or inicio[:2] == b'PK')
+    if not es_csv:
+        filas = _filas_excel(inicio + binario.read(maximo + 1 - len(inicio)), grande, tope)
     elif inicio[:2] in (b'\xff\xfe', b'\xfe\xff'):
         raise lectura.FicheroInvalido('Está en UTF-16: guárdalo en UTF-8 (en PowerShell, con -Encoding utf8).')
     else:
         filas = _filas_csv(_Junto(inicio, binario, maximo))
     try:
-        return _lee(filas, None if grande else max_filas or MAX_FILAS_WEB)
+        return _lee(filas, max_filas, tope, es_csv)
     finally:
         filas.close()
 
 
-def _lee(filas, max_filas):
-    cabecera = next(filas, None)
+def _lee(filas, max_filas, tope, es_csv):
+    _, cabecera, _ = next(filas, (1, None, 1))
     if not cabecera or all(vacio(v) for v in cabecera):
         raise lectura.FicheroInvalido(f'Está vacío: la primera fila tiene que ser la cabecera «{";".join(CABECERAS)}».')
     columnas = _columnas(cabecera)
     ancho = max(columnas.values()) + 1
-    # las filas que se leen, contando las vacías (un Excel puede llevar celdas vacías hasta la fila 1.048.576): con
-    # máximo de filas con datos, como mucho el doble, para que leer uno hecho para hacer daño siga costando poco
-    tope = None if max_filas is None else 2 * max_filas + 1
-    leido = Leido()
-    for numero, valores in enumerate(filas, start=2):
+    leido, tope_programas = Leido(), max_programas()
+    # los nombres y las versiones que se repiten (los mismos paquetes en muchos servidores), una vez en memoria
+    compartidos = {}
+    for numero, valores, lineas in filas:
         if tope is not None and numero > tope:
             raise lectura.FicheroInvalido(
                 f'Llega más allá de la fila {tope}: borra las filas vacías (también las del final) o divídelo por '
                 'máquinas.')
-        valores = tuple(valores or ())
         if all(vacio(v) for v in valores):
             continue                                # las filas vacías (y las del final de un Excel)
         leido.filas += 1
@@ -303,11 +413,14 @@ def _lee(filas, max_filas):
                 'orden importa_auditoria.')
         maquina, nombre, version = (_limpio(valores[columnas[c]]) if columnas[c] < len(valores) else ''
                                     for c in CAMPOS)
-        de_mas = valores[ancho:]
-        por = _por_que_no(maquina, nombre, version, de_mas)
-        # de qué máquina es la fila: la de su columna, si la trae y cabe; salvo si trae columnas de más y la máquina no
-        # va en la primera (un «;» sin comillas antes de ella la ha movido: la que pone puede ser otra)
-        movida = columnas['maquina'] > 0 and any(not vacio(v) for v in de_mas)
+        # las de un CSV son textos: juntas, sin mirarlas de una en una (una fila puede traer miles de «;» de más)
+        de_mas = bool(''.join(valores[ancho:]).strip()) if es_csv else any(not vacio(v) for v in valores[ancho:])
+        por = _por_que_no(maquina, nombre, version, de_mas, es_csv, numero, lineas)
+        # de qué máquina es la fila: la de su columna, si la trae y cabe; salvo si en un CSV trae columnas de más y la
+        # máquina no va en la primera (un «;» sin comillas antes de ella la ha movido: la que pone puede ser otra) o si
+        # ocupa más de una línea (una comilla sin cerrar se ha llevado lo que venía detrás, de esta máquina o de otra).
+        # En un Excel las columnas no se mueven
+        movida = lineas > 1 or (es_csv and de_mas and columnas['maquina'] > 0)
         de_la_maquina = None
         if maquina and len(maquina) <= LARGO_MAQUINA and not movida:
             de_la_maquina = leido.maquinas.get(maquina.lower())
@@ -317,24 +430,36 @@ def _lee(filas, max_filas):
         if por:
             leido.mala(numero, maquina, nombre, version, por, de_la_maquina)
             continue
-        p = Programa(f'{nombre} {version}'.strip(), nombre, version)
-        k = p.clave
-        antes = de_la_maquina.claves.get(k)
-        if antes is not None:
-            leido.repetidas_total += 1
-            if len(leido.repetidas) < MAX_REPETIDAS:
-                leido.repetidas.append((numero, antes))
+        nombre, version = compartidos.get(nombre, nombre), compartidos.get(version, version)
+        if len(compartidos) < MAX_COMPARTIDOS:
+            compartidos.setdefault(nombre, nombre)
+            compartidos.setdefault(version, version)
+        p = ProgramaPartido(nombre, version)
+        vistos = de_la_maquina.vistos
+        if len(vistos) >= tope_programas:
+            if p in vistos:
+                leido.repetidas_total += 1
+            else:
+                de_la_maquina.sin_guardar += 1      # ya no se guarda: la lista de la máquina está cortada
             continue
-        de_la_maquina.claves[k] = numero
-        de_la_maquina.programas.append(p)
+        antes = len(vistos)
+        vistos.setdefault(p)
+        if len(vistos) == antes:
+            leido.repetidas_total += 1
     return leido
 
 
-def _por_que_no(maquina, nombre, version, de_mas):
-    """Por qué no vale una fila ('' si vale): falta la máquina o el nombre, no caben, el nombre no tiene ni una letra
-    ni una cifra, o trae más columnas que la cabecera (un «;» sin comillas dentro de un nombre)."""
-    if any(not vacio(v) for v in de_mas):
+def _por_que_no(maquina, nombre, version, de_mas, es_csv=True, numero=0, lineas=1):
+    """Por qué no vale una fila ('' si vale): ocupa más de una línea del CSV (una comilla sin cerrar), trae más
+    columnas que la cabecera (en un CSV, un «;» sin comillas dentro de un nombre), falta la máquina o el nombre, no
+    caben, o el nombre no tiene ni una letra ni una cifra."""
+    if lineas > 1:
+        return (f'Ocupa las líneas {numero} a {numero + lineas - 1}: una comilla («"») sin cerrar (o un salto de línea '
+                'dentro de una celda) se ha llevado lo que venía detrás, que puede ser de otra máquina.')
+    if de_mas and es_csv:
         return 'Tiene más columnas que la cabecera: si el nombre lleva «;», tiene que ir entre comillas.'
+    if de_mas:
+        return 'Tiene algo en una columna sin cabecera: bórralo.'
     if not maquina:
         return 'Falta la máquina.'
     if len(maquina) > LARGO_MAQUINA:
@@ -475,8 +600,8 @@ def revisa(leido, fecha, reglas=None):
             del_snmp[pk] = n
     for leida, maquina in sorted(encontradas, key=lambda x: (x[1].nombre.lower(), x[1].pk)):
         # una fila con errores que no se sabe de qué máquina es puede ser de cualquiera: no se quita nada de ninguna
-        plan = software.planifica(maquina, leida.programas, visto, reglas, fuente,
-                                  con_errores=leida.errores + leido.sin_maquina)
+        plan = software.planifica(maquina, leida.vistos, visto, reglas, fuente,
+                                  con_errores=leida.errores + leido.sin_maquina, sin_guardar=leida.sin_guardar)
         ultima = ultimas.get(maquina.pk)
         posterior = timezone.localdate(ultima) if ultima is not None and timezone.localdate(ultima) > fecha else None
         revision.maquinas.append(DeUna(leida, plan, posterior, del_snmp.get(maquina.pk, 0)))
@@ -487,6 +612,50 @@ def revisa(leido, fecha, reglas=None):
 def revisa_fichero(binario, nombre, fecha, grande=False, max_filas=None):
     """lee() y revisa(): la Revision de un fichero de auditoría."""
     return revisa(lee(binario, nombre, grande, max_filas), fecha)
+
+
+# ------------------------------------------------------------------------------------------------ guardarlo leído
+# lo que guarda una Importacion de una auditoría en vez de su fichero: lo leído de él (guarda()), para no leerlo otra
+# vez en cada visita a la revisión, en cada descarga ni al importarlo (con el candado de las importaciones)
+GUARDADO = b'auditoria-leida 1\n'
+NO_SE_LEE = 'Lo guardado de este fichero no se puede leer: descártalo y vuelve a subirlo.'
+
+
+def guarda(leido):
+    """Lo Leido de un fichero, en bytes (un JSON comprimido, tras GUARDADO): lo que se guarda al subirlo, una fracción
+    de lo que ocupa el fichero. carga() lo devuelve igual."""
+    datos = {
+        'filas': leido.filas, 'malas_total': leido.malas_total, 'sin_maquina': leido.sin_maquina,
+        'repetidas_total': leido.repetidas_total,
+        'malas': [[m.numero, m.maquina, m.programa, m.motivo] for m in leido.malas],
+        'maquinas': [[m.nombre, m.primera, m.filas, m.errores, m.sin_guardar,
+                      [t for p in m.vistos for t in (p.nombre, p.version)]] for m in leido.maquinas.values()],
+    }
+    return GUARDADO + zlib.compress(json.dumps(datos, ensure_ascii=False, separators=(',', ':')).encode())
+
+
+def carga(guardado):
+    """Lo Leido que guardó guarda(). Lanza lectura.FicheroInvalido (NO_SE_LEE) si no es eso."""
+    guardado = bytes(guardado or b'')
+    if not guardado.startswith(GUARDADO):
+        raise lectura.FicheroInvalido(NO_SE_LEE)
+    try:
+        datos = json.loads(zlib.decompress(guardado[len(GUARDADO):]))
+        leido = Leido(filas=datos['filas'], malas_total=datos['malas_total'], sin_maquina=datos['sin_maquina'],
+                      repetidas_total=datos['repetidas_total'], malas=[Mala(*m) for m in datos['malas']])
+        for nombre, primera, filas, errores, sin_guardar, textos in datos['maquinas']:
+            m = DeLaMaquina(nombre, primera, filas=filas, errores=errores, sin_guardar=sin_guardar)
+            m.vistos = dict.fromkeys(ProgramaPartido(*textos[i:i + 2]) for i in range(0, len(textos), 2))
+            leido.maquinas[m.clave] = m
+    except (zlib.error, ValueError, KeyError, TypeError):
+        raise lectura.FicheroInvalido(NO_SE_LEE) from None
+    return leido
+
+
+def revisa_guardado(importacion):
+    """La Revision de lo que guarda una Importacion de una auditoría (lo leído de su fichero al subirlo, carga()), con
+    el inventario de ahora: la página, su descarga y la importación."""
+    return revisa(carga(importacion.contenido), importacion.fecha_auditoria)
 
 
 # ------------------------------------------------------------------------------------------------ importarlo
@@ -522,12 +691,53 @@ def aplica(revision):
     return hecho
 
 
-def quita_del_catalogo(hecho):
+def quita_del_catalogo(hecho, importacion=None):
     """Ya guardada la auditoría, como al acabar una ronda SNMP: quita del catálogo lo que tenía alta automática y ya no
-    está en ninguna máquina, con el motivo de la auditoría (si falla, no se quita nada y se intenta la próxima vez)."""
+    está en ninguna máquina, con el motivo de la auditoría (limpia_el_catalogo(): firmado «Limpieza automática», no por
+    quien importa; si falla, no se quita nada y se intenta la próxima vez). importacion: su pk, para el historial."""
     fecha = hecho.revision.fecha
-    hecho.catalogo = software.quita_huerfanos(hecho.altas, Auditoria(fecha), motivo(fecha))
+    hecho.catalogo = limpia_el_catalogo(motivo(fecha), hecho.altas, importacion)
     return hecho.catalogo
+
+
+# quién firma en el historial lo que se quita del catálogo al acabar una auditoría (o importa_auditoria --quitar)
+AUTOR_LIMPIEZA = 'Limpieza automática'
+
+
+class _Limpieza(Fuente):
+    autor = AUTOR_LIMPIEZA
+
+
+@contextmanager
+def _contexto_propio(**datos):
+    """Un contexto del historial solo para lo de dentro, aunque ya haya otro (el de la petición web, con quien importa):
+    pghistory junta los anidados en uno solo, y lo de dentro pisaría lo de fuera también en lo de antes (como dice
+    descubrimiento/apuntar.con_motivo), o lo de fuera firmaría lo de dentro. pghistory no da otra forma: se cambia el
+    suyo (runtime._tracker) mientras dura, y su gancho de las consultas, que ya está puesto, lee el que haya."""
+    import uuid
+
+    import pghistory
+    from pghistory.runtime import Context, _tracker
+    fuera = getattr(_tracker, 'value', None)
+    if fuera is None:
+        with pghistory.context(**datos):
+            yield
+        return
+    _tracker.value = Context(id=uuid.uuid4(), metadata=dict(datos))
+    try:
+        yield
+    finally:
+        _tracker.value = fuera
+
+
+def limpia_el_catalogo(motivo_, altas=0, importacion=None):
+    """Quita del catálogo lo que tenía alta automática y ya no está en ninguna máquina (software.quita_huerfanos), como
+    lo hace la lectura SNMP al acabar una ronda (firmado «SNMP»): firmado «Limpieza automática» (AUTOR_LIMPIEZA), en su
+    propio contexto del historial, con ese motivo y, si se dice, la importación. No lo firma quien importa: no lo ha
+    quitado él (lo que se queda huérfano puede ser de cualquier máquina, también de la lectura SNMP), y puede no tener
+    permiso para quitar nada del catálogo («Uso diario»). altas: las dadas de alta, para el resultado."""
+    with _contexto_propio(**({'importacion': importacion} if importacion else {})):
+        return software.quita_huerfanos(altas, _Limpieza(), motivo_)
 
 
 SIN_ALTAS = 'Para importarlo hace falta poder dar de alta software en el catálogo: trae programas que no están en él.'
@@ -554,7 +764,8 @@ def importa(importacion, huella=None, espera=True, puede_dar_de_alta=True):
             return None
         fecha = importacion.fecha_auditoria
         with pghistory.context(motivo=motivo(fecha), importacion=importacion.pk):
-            revision = revisa_fichero(io.BytesIO(bytes(importacion.contenido)), importacion.fichero, fecha)
+            # lo leído del fichero al subirlo (sin leerlo otra vez), con el inventario de ahora: lo mismo que se revisó
+            revision = revisa_guardado(importacion)
             if huella is not None and revision.huella() != huella:
                 raise Cambiada
             if not puede_dar_de_alta and any(p.altas for p in revision.planes):
@@ -566,8 +777,7 @@ def importa(importacion, huella=None, espera=True, puede_dar_de_alta=True):
         importacion.contenido = b''         # lleva los nombres de las máquinas y su software: no se guarda más
         importacion.save()
     # fuera de la transacción de la auditoría: si no se puede (algo lo protege a la vez), la auditoría ya está guardada
-    with pghistory.context(motivo=motivo(fecha), importacion=importacion.pk):
-        catalogo = quita_del_catalogo(hecho)
+    catalogo = quita_del_catalogo(hecho, importacion.pk)
     importacion.resultado['auditoria']['catalogo'] = {'altas': catalogo.altas, 'quitados': catalogo.quitados,
                                                      'error': catalogo.error}
     type(importacion).objects.filter(pk=importacion.pk).update(resultado=importacion.resultado)
@@ -687,11 +897,13 @@ def avisos(d):
         salida.append(f'{suyas} fila{"s" if suyas != 1 else ""} con errores: no se quita nada de la máquina hasta que '
                       'el fichero la traiga entera y sin errores.')
     if sin_maquina:
-        salida.append(f'Filas con errores que no se sabe de qué máquina son (sin la máquina, o con columnas de más): '
-                      f'{sin_maquina}. No se quita nada de ninguna máquina del fichero hasta que venga sin ellas.')
+        salida.append(f'Filas con errores que no se sabe de qué máquina son (sin la máquina, con columnas de más o que '
+                      f'siguen en otra línea): {sin_maquina}. No se quita nada de ninguna máquina del fichero hasta '
+                      'que venga sin ellas.')
     if p.cortada:
-        salida.append(f'Trae {p.cortada} programas: se apuntan los {software.TOPE_SOFTWARE} primeros y no se quita '
-                      'nada.')
+        # de más allá de los que se guardan al leerlo no se sabe si alguno se repite: más de esos
+        trae = f'más de {miles(max_programas())}' if d.leida.sin_guardar else p.cortada
+        salida.append(f'Trae {trae} programas: se apuntan los {software.TOPE_SOFTWARE} primeros y no se quita nada.')
     if p.se_quedan:
         salida.append(f'{len(p.se_quedan)} no se quita{"n" if len(p.se_quedan) != 1 else ""}: '
                       f'{software.QUEDAN}.')

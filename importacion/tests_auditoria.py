@@ -9,9 +9,15 @@ inventados: máquinas de ejemplo y programas públicos o inventados.
 """
 import io
 import os
+import re
 import shutil
+import subprocess
 import tempfile
+import tracemalloc
+import zipfile
+import zlib
 from datetime import date, datetime, time, timedelta
+from pathlib import Path
 from unittest import mock
 
 from django.contrib.auth import get_user_model
@@ -62,6 +68,37 @@ def excel_de(*filas, cabecera=('Máquina', 'Software', 'Versión'), hojas=1):
 
 def lee(contenido, nombre='auditoria.csv', **kw):
     return auditoria.lee(io.BytesIO(contenido), nombre, **kw)
+
+
+CABECERA_XML = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet '
+                'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">'
+                '<c r="A1" t="inlineStr"><is><t>Máquina</t></is></c>'
+                '<c r="B1" t="inlineStr"><is><t>Software</t></is></c>'
+                '<c r="C1" t="inlineStr"><is><t>Versión</t></is></c></row>').encode()
+
+
+def excel_a_mano(*filas_xml):
+    """Un .xlsx con la hoja escrita a mano (la cabecera y, debajo, el XML de cada fila tal cual), como uno hecho para
+    hacer daño: lo demás, el de openpyxl."""
+    salida = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(excel_de())) as libro, zipfile.ZipFile(salida, 'w', zipfile.ZIP_DEFLATED) as z:
+        for parte in libro.infolist():
+            if parte.filename == 'xl/worksheets/sheet1.xml':
+                z.writestr(parte.filename, CABECERA_XML + b''.join(filas_xml) + b'</sheetData></worksheet>')
+            else:
+                z.writestr(parte, libro.read(parte.filename))
+    return salida.getvalue()
+
+
+def ocupa(funcion):
+    """Lo más que ocupa en memoria lo que reserva Python mientras se hace funcion() (tracemalloc), en bytes."""
+    tracemalloc.start()
+    try:
+        funcion()
+    finally:
+        pico = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+    return pico
 
 
 def importa(contenido, fecha=DIA1, nombre='auditoria.csv'):
@@ -139,7 +176,7 @@ class Lee(TestCase):
         leido = lee(csv_de('srv-ejemplo;bash;5.2', 'SRV-EJEMPLO;BASH;5.2', 'srv-ejemplo;bash;5.3'))
         self.assertEqual([(p.nombre, p.version) for p in leido.maquinas['srv-ejemplo'].programas],
                          [('bash', '5.2'), ('bash', '5.3')])
-        self.assertEqual((leido.repetidas_total, leido.repetidas), (1, [(3, 2)]))
+        self.assertEqual(leido.repetidas_total, 1)
 
     def test_espacios_y_caracteres_de_control(self):
         leido = lee(csv_de('  srv-ejemplo ; Programa\x07  de   ejemplo ;  2.0 '))
@@ -197,21 +234,41 @@ class Lee(TestCase):
             ws.cell(row=fila, column=16384, value=' ')
         salida = io.BytesIO()
         libro.save(salida)
-        filas = list(auditoria._filas_excel(salida.getvalue(), False))
+        filas = [valores for _, valores, _ in auditoria._filas_excel(salida.getvalue(), False, None)]
         self.assertEqual(len(filas), 53)
         self.assertEqual({len(f) for f in filas[1:]}, {4})
         leido = lee(salida.getvalue(), 'auditoria.xlsx')
         self.assertEqual((leido.filas, [m.numero for m in leido.malas]), (2, [3]))
-        self.assertIn('más columnas que la cabecera', leido.malas[0].motivo)
+        self.assertEqual(leido.malas[0].motivo, 'Tiene algo en una columna sin cabecera: bórralo.')
 
     def test_lo_leido_ocupa_poco(self):
-        """De cada programa se guarda su clave mientras se lee el fichero: sin __dict__ y, lo que ya va en minúsculas,
-        sin otra copia."""
-        p = lee(csv_de('srv-ejemplo;openssl;3.0.15-1~deb12u1')).maquinas['srv-ejemplo'].programas[0]
+        """De cada programa se guardan su nombre y su versión, sin __dict__, sin su texto ni su clave aparte (su clave,
+        lo que ya va en minúsculas, sin otra copia), y los nombres y versiones que se repiten en varias máquinas, una
+        vez."""
+        leido = lee(csv_de('srv-ejemplo;openssl;3.0.15-1~deb12u1', 'srv-ejemplo2;openssl;3.0.15-1~deb12u1',
+                           'srv-ejemplo;Bash;5.2', 'srv-ejemplo;BASH;5.2'))
+        p, otro = leido.maquinas['srv-ejemplo'].programas[0], leido.maquinas['srv-ejemplo2'].programas[0]
         self.assertFalse(hasattr(p, '__dict__'))
+        self.assertEqual(type(p).__slots__, ('nombre', 'version'))
         self.assertIs(p.clave[0], p.nombre)
         self.assertIs(p.clave[1], p.version)
+        self.assertIs(otro.nombre, p.nombre)
+        self.assertIs(otro.version, p.version)
+        self.assertEqual((p.texto, str(p)), ('openssl 3.0.15-1~deb12u1', 'openssl 3.0.15-1~deb12u1'))
+        self.assertEqual(leido.repetidas_total, 1)
         self.assertEqual(software.Programa('Bash', 'Bash', '5.2').clave, ('bash', '5.2'))
+        self.assertEqual(software.ProgramaPartido('Bash', '5.2'), software.ProgramaPartido('BASH', '5.2'))
+
+    def test_de_una_maquina_se_guardan_como_mucho_el_doble_de_los_que_se_apuntan(self):
+        """Un fichero con un millón de filas de una máquina no las tiene todas en memoria: de una máquina se guardan
+        como mucho max_programas() (el doble de software.TOPE_SOFTWARE); de las demás, cuántas."""
+        with mock.patch.object(software, 'TOPE_SOFTWARE', 2):
+            leido = lee(csv_de(*(f'srv-ejemplo;programa-{n};1.0' for n in range(7)), 'srv-ejemplo;programa-1;1.0',
+                               'srv-ejemplo2;bash;5.2'))
+        m = leido.maquinas['srv-ejemplo']
+        self.assertEqual(([p.nombre for p in m.programas], m.sin_guardar, leido.repetidas_total),
+                         ([f'programa-{n}' for n in range(4)], 3, 1))
+        self.assertEqual(leido.maquinas['srv-ejemplo2'].sin_guardar, 0)
 
     def test_filas_con_errores_que_no_se_sabe_de_que_maquina_son(self):
         """Sin la máquina, o con columnas de más y la máquina que no es la primera columna: no cuentan en ninguna (la
@@ -222,6 +279,94 @@ class Lee(TestCase):
         leido = lee(csv_de('bash;5.2;srv-ejemplo', 'openssl;3.0;x;srv-ejemplo', cabecera='Software;Versión;Máquina'))
         self.assertEqual((leido.malas_total, leido.sin_maquina, list(leido.maquinas)), (1, 1, ['srv-ejemplo']))
         self.assertEqual(leido.maquinas['srv-ejemplo'].filas, 1)
+
+    def test_en_un_excel_las_columnas_no_se_mueven(self):
+        """En un Excel, algo en la columna de al lado de la cabecera es un error de la fila de su máquina, aunque la
+        Máquina no sea la primera columna (no hay un «;» que la mueva): no deja a las demás sin quitar lo suyo."""
+        leido = lee(excel_de(('bash', '5.2', 'srv-ejemplo'), ('openssl', '3.0', 'srv-ejemplo', 'una nota'),
+                             ('bash', '5.2', 'srv-ejemplo2'), cabecera=('Software', 'Versión', 'Máquina')),
+                    'auditoria.xlsx')
+        self.assertEqual((leido.malas_total, leido.sin_maquina, leido.maquinas['srv-ejemplo'].errores,
+                          leido.maquinas['srv-ejemplo2'].errores), (1, 0, 1, 0))
+        self.assertEqual((leido.malas[0].numero, leido.malas[0].maquina, leido.malas[0].motivo),
+                         (3, 'srv-ejemplo', 'Tiene algo en una columna sin cabecera: bórralo.'))
+
+    def test_una_fila_que_sigue_en_otra_linea(self):
+        """Una comilla que no se cierra en su línea se lleva lo que viene detrás (aquí, la fila de srv-ejemplo2): la
+        fila ocupa dos líneas, no se sabe de qué máquina es lo que lleva y lo dice con las líneas; las de después siguen
+        con su número de línea."""
+        leido = lee(csv_de('srv-ejemplo;"Herramienta;1.0', 'srv-ejemplo2;Otra;2.0"', 'srv-ejemplo2;bash;5.2',
+                           'srv-ejemplo;bash;5.2;de más'))
+        self.assertEqual((leido.malas_total, leido.sin_maquina), (2, 1))
+        cortada, de_mas = leido.malas
+        self.assertEqual((cortada.numero, cortada.maquina), (2, 'srv-ejemplo'))
+        self.assertIn('Ocupa las líneas 2 a 3: una comilla («"») sin cerrar', cortada.motivo)
+        self.assertEqual(de_mas.numero, 5)
+        self.assertEqual([p.nombre for p in leido.maquinas['srv-ejemplo2'].programas], ['bash'])
+        self.assertEqual((leido.maquinas['srv-ejemplo2'].primera, leido.maquinas['srv-ejemplo'].errores), (4, 1))
+        # una que no se cierra nunca: hasta el final del fichero, una sola fila
+        leido = lee(csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo;"Herramienta', 'srv-ejemplo2;bash;5.2'))
+        self.assertEqual((leido.sin_maquina, leido.malas[0].numero), (1, 3))
+        self.assertIn('Ocupa las líneas 3 a 4', leido.malas[0].motivo)
+
+    def test_una_linea_larguisima_no_se_lee_entera(self):
+        """Una fila seguida de millones de «;» (en una línea) costaba cientos de MB: una línea de más de LARGO_LINEA
+        caracteres no es de una auditoría, y se dice sin leerla entera."""
+        larga = io.BytesIO(b'Maquina;Software;Version\nsrv-ejemplo;bash;5.2' + b';' * 5_000_000 + b'\nsrv;x;1\n')
+        error = []
+
+        def lee_la_larga():
+            try:
+                auditoria.lee(larga, 'auditoria.csv', grande=True)
+            except lectura.FicheroInvalido as e:
+                error.append(str(e))
+        self.assertLess(ocupa(lee_la_larga), 1024 * 1024)
+        self.assertEqual(error, [('La línea 2 pasa de 10.000 caracteres: no parece un fichero de la auditoría (una '
+                                  'fila por programa).')])
+        with self.assertRaisesMessage(lectura.FicheroInvalido, 'La línea 1 pasa de 10.000 caracteres'):
+            lee(b'Maquina;Software;Version' + b';' * auditoria.LARGO_LINEA)
+        # una de menos, con columnas vacías de más, vale (como las que deja Excel)
+        cabe = csv_de('srv-ejemplo;bash;5.2' + ';' * (auditoria.LARGO_LINEA - 30))
+        self.assertEqual((lee(cabe).filas, lee(cabe).malas_total), (1, 0))
+
+    def test_un_excel_con_millones_de_celdas_no_se_abre(self):
+        """openpyxl lee todas las celdas de una fila antes de quedarse con las primeras columnas: uno de 33 KB con
+        seis millones de celdas vacías tardaba más de 20 s en cada lectura. Se cuentan antes, sin abrirlo."""
+        relleno = b'<c/>' * 40000
+        malo = excel_a_mano(*(b'<row r="%d">%s</row>' % (n, relleno) for n in range(2, 5)))
+        self.assertLess(len(malo), 50000)
+        with mock.patch.object(lectura, 'load_workbook', side_effect=AssertionError('no se abre')):
+            for grande in (False, True):
+                with self.subTest(grande=grande), self.assertRaisesMessage(
+                        lectura.FicheroInvalido, 'El Excel tiene 120.003 celdas escritas en 4 filas: borra las '
+                                                 'columnas que no son «Máquina», «Software», «Versión»'):
+                    lee(malo, 'auditoria.xlsx', grande=grande)
+        # también con un prefijo en las etiquetas y con espacios dentro
+        con_prefijo = excel_a_mano(b'<x:row r="2">' + b'<x:c\n/>' * 120000 + b'</x:row>')
+        with self.assertRaisesMessage(lectura.FicheroInvalido, 'celdas escritas'):
+            lee(con_prefijo, 'auditoria.xlsx')
+        with zipfile.ZipFile(io.BytesIO(malo)) as z:
+            self.assertEqual(auditoria._cuenta_etiquetas(z), (120003, 4))
+        # contadas igual aunque una etiqueta quede partida entre dos trozos de lo que se descomprime
+        poco = excel_a_mano(*(b'<row r="%d">%s</row>' % (n, b'<c r="A1"/><c>x</c>' * 10) for n in range(2, 12)))
+        with zipfile.ZipFile(io.BytesIO(poco)) as z:
+            for trozo in (3, 4, 5):
+                with self.subTest(trozo=trozo), mock.patch.object(auditoria, 'TROZO', trozo):
+                    self.assertEqual(auditoria._cuenta_etiquetas(z), (203, 11))
+        # uno de verdad, con columnas vacías con formato, sí se lee
+        libro = Workbook()
+        ws = libro.active
+        ws.append(['Máquina', 'Software', 'Versión'])
+        for fila in range(2, 202):
+            ws.append(['srv-ejemplo', f'programa-{fila}', '1.0'])
+            for columna in range(4, 14):
+                ws.cell(row=fila, column=columna).number_format = '@'
+        salida = io.BytesIO()
+        libro.save(salida)
+        self.assertEqual(lee(salida.getvalue(), 'auditoria.xlsx').filas, 200)
+        with mock.patch.object(auditoria, 'MARGEN_CELDAS', 0), \
+                self.assertRaisesMessage(lectura.FicheroInvalido, 'celdas escritas en 201 filas'):
+            lee(salida.getvalue(), 'auditoria.xlsx')
 
 
 class ConServidores(TestCase):
@@ -298,7 +443,8 @@ class Reemplaza(ConServidores):
         self.assertFalse(Software.objects.filter(nombre__in=['openssl', 'nginx']).exists())
         self.assertEqual((hecho.catalogo.quitados, hecho.catalogo.error), (2, ''))
         baja = eventos(openssl)[0]
-        self.assertEqual((baja['accion'], baja['motivo']), ('Baja', 'Auditoría del 01/12/2026'))
+        self.assertEqual((baja['accion'], baja['quien'], baja['motivo']),
+                         ('Baja', auditoria.AUTOR_LIMPIEZA, 'Auditoría del 01/12/2026'))
 
     def test_el_historial(self):
         importa(csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo;openssl;3.0'), DIA1)
@@ -408,8 +554,9 @@ class Reemplaza(ConServidores):
                 self.assertEqual(revision.no_estan, [])         # ni sale como una máquina «x» que no está
                 self.assertEqual(revision.sin_importar, 1)
                 for d in revision.maquinas:
-                    self.assertIn('Filas con errores que no se sabe de qué máquina son (sin la máquina, o con columnas '
-                                  'de más): 1. No se quita nada de ninguna máquina', ' '.join(auditoria.avisos(d)))
+                    self.assertIn('Filas con errores que no se sabe de qué máquina son (sin la máquina, con columnas '
+                                  'de más o que siguen en otra línea): 1. No se quita nada de ninguna máquina',
+                                  ' '.join(auditoria.avisos(d)))
         # con la máquina en la primera columna, las columnas de más son de esa máquina: las demás quitan lo suyo
         SoftwareInstalado.objects.all().delete()
         importa(csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo;openssl;3.0', 'srv-ejemplo2;bash;5.2',
@@ -419,6 +566,70 @@ class Reemplaza(ConServidores):
         self.assertEqual(self.instalados(), {('bash', '5.2', AUDITORIA), ('openssl', '3.0', AUDITORIA)})
         self.assertEqual(self.instalados(self.srv2), {('bash', '5.2', AUDITORIA)})
         self.assertEqual(hecho.quitados, 1)
+
+    def test_un_fichero_cortado_no_se_come_la_fila_de_otra_maquina(self):
+        """Un fichero de srv-ejemplo cortado a media fila, con una comilla sin cerrar, y después el de srv-ejemplo2: el
+        lector de CSV se llevaba la primera fila de srv-ejemplo2 dentro de la cortada, que contaba como error de
+        srv-ejemplo, y srv-ejemplo2 perdía ese programa como si ya no estuviera. Ahora la cortada ocupa dos líneas, no
+        se sabe de qué máquina es lo que lleva y no se quita nada de ninguna."""
+        importa(csv_de('"srv-ejemplo";"bash";"5.2"', '"srv-ejemplo2";"curl";"7.88"', '"srv-ejemplo2";"bash";"5.2"'),
+                DIA1)
+        cortado = csv_de('"srv-ejemplo";"bash";"5.2"', '"srv-ejemplo";"Notepad++ (64-bit x64',
+                         '"srv-ejemplo2";"curl";"7.88"', '"srv-ejemplo2";"bash";"5.2"',
+                         cabecera='"Máquina";"Software";"Versión"')
+        revision, hecho = importa(cortado, DIA2)
+        self.assertEqual(hecho.quitados, 0)
+        self.assertEqual(self.instalados(self.srv2), {('curl', '7.88', AUDITORIA), ('bash', '5.2', AUDITORIA)})
+        self.assertEqual([(m.numero, m.maquina) for m in revision.leido.malas], [(3, 'srv-ejemplo')])
+        self.assertIn('Ocupa las líneas 3 a 4', revision.leido.malas[0].motivo)
+        for d in revision.maquinas:
+            self.assertIn('que siguen en otra línea): 1. No se quita nada de ninguna máquina',
+                          ' '.join(auditoria.avisos(d)))
+
+    def test_con_la_receta_de_la_guia_para_juntar_servidores(self):
+        """La orden de la guía que junta los ficheros de cada servidor en uno, con el de srv-ejemplo cortado a media
+        fila y sin el salto de línea del final (una exportación que no acabó): cada fichero sigue en su línea (con tail,
+        la cortada se pegaba a la primera del siguiente en una sola línea, y srv-ejemplo2 perdía ese programa sin ningún
+        error suyo); la cortada se lleva la siguiente y no se quita nada de ninguna máquina."""
+        if not (shutil.which('sh') and shutil.which('awk')):
+            self.skipTest('sin sh o awk')
+        guia = (Path(__file__).resolve().parent.parent / 'docs' / 'guia' / 'importar-y-exportar.md').read_text('utf-8')
+        receta = re.search(r"`(\{ echo 'Máquina;Software;Versión'; [^`]*srv-\*\.csv; \} > auditoria\.csv)`", guia)
+        self.assertIsNotNone(receta, 'la orden para juntar los ficheros de cada servidor, en la guía')
+        importa(csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo2;curl;7.88', 'srv-ejemplo2;bash;5.2'), DIA1)
+        carpeta = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        cabecera = '"Máquina";"Software";"Versión"\r\n'
+        (carpeta / 'srv-ejemplo.csv').write_bytes(
+            ('\ufeff' + cabecera + '"srv-ejemplo";"bash";"5.2"\r\n"srv-ejemplo";"Notepad++ (64-bit x64').encode())
+        (carpeta / 'srv-ejemplo2.csv').write_bytes(
+            ('\ufeff' + cabecera + '"srv-ejemplo2";"curl";"7.88"\r\n"srv-ejemplo2";"bash";"5.2"\r\n').encode())
+        subprocess.run(['sh', '-c', receta.group(1)], cwd=carpeta, check=True, timeout=30)
+        junto = (carpeta / 'auditoria.csv').read_bytes()
+        self.assertEqual(len(junto.splitlines()), 5)
+        revision, hecho = importa(junto, DIA2)
+        self.assertEqual(hecho.quitados, 0)
+        self.assertEqual(self.instalados(self.srv2), {('curl', '7.88', AUDITORIA), ('bash', '5.2', AUDITORIA)})
+        self.assertEqual((revision.leido.sin_maquina, revision.leido.malas[0].numero), (1, 3))
+        # y con el fichero entero, se quita lo que ya no trae
+        (carpeta / 'srv-ejemplo.csv').write_bytes((cabecera + '"srv-ejemplo";"bash";"5.2"').encode())
+        (carpeta / 'srv-ejemplo2.csv').write_bytes((cabecera + '"srv-ejemplo2";"bash";"5.2"').encode())
+        subprocess.run(['sh', '-c', receta.group(1)], cwd=carpeta, check=True, timeout=30)
+        revision, hecho = importa((carpeta / 'auditoria.csv').read_bytes(), DIA2)
+        self.assertEqual((hecho.quitados, revision.leido.malas_total), (1, 0))
+        self.assertEqual(self.instalados(self.srv2), {('bash', '5.2', AUDITORIA)})
+
+    def test_en_un_excel_una_nota_al_lado_no_deja_sin_quitar_a_las_demas(self):
+        """Un Excel con la Máquina en la última columna y una nota en la de al lado: es un error de la fila de su
+        máquina (no se quita nada de ella), no de una que no se sabe (antes, no se quitaba nada de ninguna)."""
+        importa(csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo;openssl;3.0', 'srv-ejemplo2;bash;5.2',
+                       'srv-ejemplo2;curl;7.88'), DIA1)
+        excel = excel_de(('bash', '5.2', 'srv-ejemplo'), ('curl', '7.88', 'srv-ejemplo', 'revisar'),
+                         ('bash', '5.2', 'srv-ejemplo2'), cabecera=('Software', 'Versión', 'Máquina'))
+        revision, hecho = importa(excel, DIA2, 'auditoria.xlsx')
+        self.assertEqual(self.instalados(), {('bash', '5.2', AUDITORIA), ('openssl', '3.0', AUDITORIA)})
+        self.assertEqual(self.instalados(self.srv2), {('bash', '5.2', AUDITORIA)})
+        self.assertEqual((hecho.quitados, revision.leido.sin_maquina), (1, 0))
 
     def test_maquinas_que_no_estan_o_retiradas(self):
         Maquina.objects.filter(pk=self.srv2.pk).update(estado=EstadoMaquina.RETIRADA)
@@ -458,6 +669,21 @@ class Topes(ConServidores):
         self.assertEqual(revision.maquinas[0].plan.cortada, 3)
         # se apuntan los primeros y no se quita nada
         self.assertEqual(self.instalados(), {('viejo', '1', AUDITORIA), ('a', '1', AUDITORIA), ('b', '1', AUDITORIA)})
+
+
+    def test_mas_de_los_que_se_guardan_de_una_maquina(self):
+        """De una máquina con más programas de los que se guardan al leer el fichero (max_programas()), la lista está
+        cortada: se apuntan los primeros y no se quita nada."""
+        importa(csv_de('srv-ejemplo;viejo;1'), DIA1)
+        Ajustes.objects.filter(pk=Ajustes.actuales().pk).update(software_que_no_se_apunta='programa-0')
+        with mock.patch.object(software, 'TOPE_SOFTWARE', 2):
+            revision, hecho = importa(csv_de(*(f'srv-ejemplo;programa-{n};1' for n in range(6))), DIA2)
+            d = revision.maquinas[0]
+            self.assertIn('Trae más de 4 programas: se apuntan los 2 primeros y no se quita nada.',
+                          ' '.join(auditoria.avisos(d)))
+        self.assertEqual((d.leida.sin_guardar, d.plan.cortada, len(d.plan.saltados), hecho.quitados), (2, 5, 1, 0))
+        self.assertEqual(self.instalados(), {('viejo', '1', AUDITORIA), ('programa-1', '1', AUDITORIA),
+                                             ('programa-2', '1', AUDITORIA)})
 
 
 class RevisaNoGuarda(ConServidores):
@@ -530,11 +756,34 @@ class RevisaNoGuarda(ConServidores):
         self.assertEqual(self.instalados(self.srv2), {('bash', '5.2', AUDITORIA)})
         self.assertEqual(eventos(openssl)[0]['motivo'], auditoria.SIN_AUDITORIAS)
         self.assertFalse(Software.objects.filter(nombre='openssl').exists())        # ya en ninguna: del catálogo
-        for mal, dice in ((['--quitar', 'srv-nueva'], 'No están en el inventario, o están retiradas: «srv-nueva»'),
+        for mal, dice in ((['--quitar', 'srv-nueva'], 'No están en el inventario: «srv-nueva». No se ha quitado nada.'),
                           ([self.fichero(csv_de('srv-ejemplo;bash;5.2')), '--quitar', 'srv-ejemplo'],
-                           'O el fichero de una auditoría o --quitar')):
+                           'O el fichero de una auditoría o --quitar'),
+                          # --fecha no se ignoraba en silencio: con --quitar no se usa
+                          (['--quitar', 'srv-ejemplo2', '--fecha', '01/12/2026'],
+                           '--fecha es el día de la auditoría de un fichero: con --quitar no se usa')):
             with self.subTest(mal), self.assertRaisesMessage(CommandError, dice):
                 call_command('importa_auditoria', *mal, stdout=io.StringIO())
+        self.assertEqual(self.instalados(self.srv2), {('bash', '5.2', AUDITORIA)})
+        # lo del catálogo lo firma la limpieza automática, no quien lanza la orden
+        self.assertEqual(eventos(Software(pk=openssl.software_id))[0]['quien'], auditoria.AUTOR_LIMPIEZA)
+
+    def test_la_orden_quita_lo_de_las_auditorias_de_una_retirada(self):
+        """Una máquina retirada sigue en el inventario, con su historial: --quitar también le quita lo de las
+        auditorías (la auditoría ya no la toca); si hay otra en uso con su nombre, la de uso."""
+        importa(csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo2;bash;5.2', 'srv-ejemplo2;curl;7.88'), DIA1)
+        Maquina.objects.filter(pk=self.srv2.pk).update(estado=EstadoMaquina.RETIRADA)
+        salida = io.StringIO()
+        call_command('importa_auditoria', '--quitar', 'SRV-ejemplo2', stdout=salida)
+        self.assertIn('«srv-ejemplo2»: quitados 2 del software de las auditorías.', salida.getvalue())
+        self.assertEqual(self.instalados(self.srv2), set())
+        self.assertEqual(self.instalados(), {('bash', '5.2', AUDITORIA)})
+        self.assertFalse(Software.objects.filter(nombre='curl').exists())
+        Maquina.objects.filter(pk=self.srv.pk).update(estado=EstadoMaquina.RETIRADA)
+        en_uso = Maquina.objects.create(nombre='SRV-EJEMPLO', categoria=self.srv.categoria)
+        call_command('importa_auditoria', '--quitar', 'srv-ejemplo', '--simular', stdout=(salida := io.StringIO()))
+        self.assertIn('«SRV-EJEMPLO»: se quitarían 0', salida.getvalue())
+        self.assertNotEqual(en_uso.pk, self.srv.pk)
 
     def fichero(self, contenido):
         carpeta = tempfile.mkdtemp()
@@ -726,6 +975,66 @@ class EnLaWeb(ConServidores):
         self.assertEqual(descargas.titulo_de_hoja("'Hoja [1]/2'"), 'Hoja 1 2')
         self.assertEqual(descargas.titulo_de_hoja('x' * 40), 'x' * 31)
         self.assertEqual(descargas.titulo_de_hoja('[]\x07'), 'Hoja')
+
+    def test_el_fichero_se_lee_una_sola_vez(self):
+        """Se lee al subirlo y se guarda lo leído (no el fichero): la revisión, su descarga y la importación no lo leen
+        otra vez (uno hecho para hacer daño costaría cada vez), y se importa lo mismo que se revisó."""
+        importa(csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo;openssl;3.0'), DIA1)
+        fichero = csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo;curl;7.88', 'srv-nueva;bash;5.2', 'srv-ejemplo2;;1')
+        self.sube(fichero, fecha=DIA2)
+        i = Importacion.objects.get()
+        guardado = bytes(i.contenido)
+        self.assertTrue(guardado.startswith(auditoria.GUARDADO))
+        self.assertNotIn(b'srv-ejemplo;curl', guardado)
+        leido = auditoria.carga(guardado)
+        self.assertEqual((leido.filas, leido.malas_total, [m.numero for m in leido.malas], sorted(leido.maquinas)),
+                         (4, 1, [5], ['srv-ejemplo', 'srv-ejemplo2', 'srv-nueva']))
+        self.assertEqual([str(p) for p in leido.maquinas['srv-ejemplo'].programas], ['bash 5.2', 'curl 7.88'])
+        with mock.patch.object(auditoria, '_lee', side_effect=AssertionError('se lee otra vez')):
+            r = self.client.get(i.get_absolute_url())
+            self.assertContains(r, 'se apuntarían 1, se quitarían 1 y se quedan como están 1')
+            d = self.client.get(reverse('importacion:auditoria_descargar', args=[i.pk]) + '?formato=csv')
+            self.assertIn('srv-ejemplo;Se quita;openssl 3.0;Ya no está en la auditoría', d.content.decode('utf-8-sig'))
+            importar = reverse('importacion:auditoria_importar', args=[i.pk])
+            r = self.client.post(importar, {'huella': r.context['huella']}, follow=True)
+        self.assertContains(r, 'Importada la auditoría del 01/12/2026')
+        self.assertEqual(self.instalados(), {('bash', '5.2', AUDITORIA), ('curl', '7.88', AUDITORIA)})
+
+    def test_lo_guardado_que_no_se_puede_leer(self):
+        self.sube(csv_de('srv-ejemplo;bash;5.2'))
+        i = Importacion.objects.get()
+        Importacion.objects.filter(pk=i.pk).update(contenido=csv_de('srv-ejemplo;bash;5.2'))
+        r = self.client.get(i.get_absolute_url())
+        self.assertContains(r, auditoria.NO_SE_LEE)
+        r = self.client.post(reverse('importacion:auditoria_importar', args=[i.pk]), {'huella': ''}, follow=True)
+        self.assertContains(r, auditoria.NO_SE_LEE)
+        self.assertFalse(SoftwareInstalado.objects.exists())
+        for roto in (auditoria.GUARDADO + b'no es zlib', auditoria.GUARDADO + zlib.compress(b'[1]')):
+            with self.subTest(roto), self.assertRaisesMessage(lectura.FicheroInvalido, auditoria.NO_SE_LEE):
+                auditoria.carga(roto)
+
+    def test_la_limpieza_del_catalogo_no_la_firma_quien_importa(self):
+        """Lo que se queda huérfano en el catálogo al acabar lo quita la limpieza automática, como la lectura SNMP al
+        acabar una ronda: «Uso diario» no puede quitar nada del catálogo, y lo huérfano puede venir de cualquier
+        máquina. Lo de las máquinas sí lo firma quien importa."""
+        importa(csv_de('srv-ejemplo;bash;5.2', 'srv-ejemplo;openssl;3.0'), DIA1)
+        openssl = self.instalacion('openssl', '3.0')
+        self.client.force_login(self.diario)
+        self.assertFalse(self.diario.has_perm('aplicaciones.delete_software'))
+        self.sube(csv_de('srv-ejemplo;bash;5.2'), fecha=DIA2)
+        i = Importacion.objects.get()
+        r = self.client.get(i.get_absolute_url())
+        self.client.post(reverse('importacion:auditoria_importar', args=[i.pk]), {'huella': r.context['huella']})
+        self.assertFalse(Software.objects.filter(nombre='openssl').exists())
+        de_la_maquina = eventos(openssl)[0]
+        self.assertEqual((de_la_maquina['accion'], de_la_maquina['quien'], de_la_maquina['motivo']),
+                         ('Baja', 'uso.diario', 'Auditoría del 01/12/2026'))
+        del_catalogo = eventos(Software(pk=openssl.software_id))[0]
+        self.assertEqual((del_catalogo['accion'], del_catalogo['quien'], del_catalogo['motivo'],
+                          del_catalogo['importacion']),
+                         ('Baja', auditoria.AUTOR_LIMPIEZA, 'Auditoría del 01/12/2026', i.pk))
+        # y el alta de bash en la máquina, de antes, sigue firmada como estaba
+        self.assertEqual(eventos(self.instalacion('bash', '5.2'))[-1]['quien'], 'Sistema')
 
     def test_quien_puede(self):
         url = reverse('importacion:auditoria')

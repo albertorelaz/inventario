@@ -28,9 +28,10 @@ despliegues).
 
 Lo mismo apunta el software de una auditoría (importacion/auditoria.py), con su Fuente: cada programa casa igual con el
 catálogo y lo que no está se da de alta igual (alta automática), pero se apunta con origen Auditoría, lo firma quien
-importa, y lo de una auditoría anterior que ya no trae se quita en el momento (reemplaza), no a los días. Cada fuente
-solo pone al día y quita lo suyo: la lectura SNMP no toca lo de una auditoría, ni la auditoría lo de la lectura (lo de
-un servidor que ya no se audita, porque ha pasado a leerse por SNMP, lo quita importa_auditoria --quitar).
+importa (los huérfanos del catálogo, al acabar, «Limpieza automática»), y lo de una auditoría anterior que ya no trae
+se quita en el momento (reemplaza), no a los días. Cada fuente solo pone al día y quita lo suyo: la lectura SNMP no
+toca lo de una auditoría, ni la auditoría lo de la lectura (lo de un servidor que ya no se audita, porque ha pasado a
+leerse por SNMP, lo quita importa_auditoria --quitar).
 """
 import re
 import unicodedata
@@ -346,8 +347,8 @@ SNMP = Fuente()
 # ---------------------------------------------------------------------------------------------------- el plan
 @dataclass(frozen=True, slots=True)
 class Programa:
-    """Un programa leído: su texto (limpio) y su nombre y su versión (nombre_y_version()). Sin __dict__ (slots): una
-    auditoría tiene en memoria los de todas las máquinas de su fichero mientras lo lee."""
+    """Un programa leído: su texto (limpio) y su nombre y su versión (nombre_y_version()). Sin __dict__ (slots). Los de
+    una auditoría, que ya llegan partidos, son ProgramaPartido."""
     texto: str
     nombre: str
     version: str
@@ -362,10 +363,40 @@ class Programa:
 
 
 def _minusculas(texto):
-    """El texto en minúsculas: el mismo, si ya lo está (sin otra copia en memoria: una auditoría guarda la clave de cada
-    programa de cada máquina mientras lee el fichero, y casi todos van ya en minúsculas)."""
+    """El texto en minúsculas: el mismo, si ya lo está (sin otra copia en memoria: el plan guarda la clave de cada
+    programa, y casi todos van ya en minúsculas)."""
     minusculas = texto.lower()
     return texto if minusculas == texto else minusculas
+
+
+class ProgramaPartido:
+    """Un programa que llega ya partido en su nombre y su versión (el de una auditoría): para planifica(), lo mismo que
+    un Programa, pero ocupando menos, porque una auditoría tiene en memoria los de todas las máquinas de su fichero
+    mientras lo lee: sin __dict__, sin guardar su texto (es «nombre versión») y, para no repetirlo en una máquina,
+    igual a otro con su misma clave (sin una tupla por programa para buscarlo)."""
+    __slots__ = ('nombre', 'version')
+
+    def __init__(self, nombre, version):
+        self.nombre, self.version = nombre, version
+
+    @property
+    def texto(self):
+        return f'{self.nombre} {self.version}'.strip()
+
+    @property
+    def clave(self):
+        return _minusculas(self.nombre), _minusculas(self.version)
+
+    def __hash__(self):
+        return hash(self.clave)
+
+    def __eq__(self, otro):
+        return isinstance(otro, ProgramaPartido) and self.clave == otro.clave
+
+    def __repr__(self):
+        return f'ProgramaPartido({self.nombre!r}, {self.version!r})'
+
+    __str__ = texto.fget
 
 
 # una fila del software instalado de la máquina, con el nombre y la versión de su Software, si lo dio de alta la lectura
@@ -541,15 +572,17 @@ def _partes_quitadas(viejos, en_la_lista, reemplazados, dias):
     return [p for p in partes if p]
 
 
-def planifica(maquina, leidos, ahora=None, reglas=None, fuente=SNMP, con_errores=0):
+def planifica(maquina, leidos, ahora=None, reglas=None, fuente=SNMP, con_errores=0, sin_guardar=0):
     """
-    El Plan del software leído de una máquina (lectura.SoftwareLeido, textos o Programa ya partidos, los de una
-    auditoría): qué se apunta, qué se da de alta en el catálogo, qué pasa a otro del catálogo y qué se quita de la
-    máquina (ver arriba). No escribe nada: como mucho dos consultas, la del catálogo por el nombre de lo que no casa
-    con uno escrito a mano (_en_el_catalogo()) y la del software de la máquina. maquina None (manage.py snmp sin
+    El Plan del software leído de una máquina (lectura.SoftwareLeido, textos, o Programa o ProgramaPartido ya partidos,
+    los de una auditoría): qué se apunta, qué se da de alta en el catálogo, qué pasa a otro del catálogo y qué se quita
+    de la máquina (ver arriba). No escribe nada: como mucho dos consultas, la del catálogo por el nombre de lo que no
+    casa con uno escrito a mano (_en_el_catalogo()) y la del software de la máquina. maquina None (manage.py snmp sin
     máquina): sin la segunda. reglas: Reglas (sin ellas, las de ahora). fuente: la de lo leído (la lectura SNMP o una
     auditoría: Fuente); ahora, el momento en que se vio (el de la lectura o el día de la auditoría). con_errores: lo de
-    la máquina que no se ha podido leer (entonces no se quita nada: Plan.buena).
+    la máquina que no se ha podido leer (entonces no se quita nada: Plan.buena). sin_guardar: los programas que trae y
+    no se han guardado al leerlos, de más allá de un tope (los de una máquina de una auditoría): la lista está cortada,
+    como con más de TOPE_SOFTWARE (no se quita nada).
     """
     from django.db.models import BooleanField, ExpressionWrapper
 
@@ -558,10 +591,10 @@ def planifica(maquina, leidos, ahora=None, reglas=None, fuente=SNMP, con_errores
     reglas = reglas or Reglas.actuales()
     plan = Plan(maquina, ahora, reglas.dias, fuente=fuente, con_errores=con_errores)
     leidos = list(leidos)
-    plan.leidos = len(leidos)
+    plan.leidos = len(leidos) + sin_guardar
     candidatos, claves = [], set()
     for leido in leidos:
-        if isinstance(leido, Programa):
+        if isinstance(leido, (Programa, ProgramaPartido)):
             p = leido                   # ya partido y limpio (el de una auditoría trae su nombre y su versión aparte)
         else:
             t = _limpio(getattr(leido, 'nombre', leido))
@@ -574,8 +607,8 @@ def planifica(maquina, leidos, ahora=None, reglas=None, fuente=SNMP, con_errores
             continue
         claves.add(p.clave)
         (plan.saltados if reglas.no_se_apuntan.salta(p.nombre) else candidatos).append(p)
-    if len(candidatos) > TOPE_SOFTWARE:
-        plan.cortada = len(candidatos)
+    if len(candidatos) > TOPE_SOFTWARE or sin_guardar:
+        plan.cortada = len(candidatos) + sin_guardar
         candidatos = candidatos[:TOPE_SOFTWARE]
     resto = []
     for p in candidatos:
@@ -845,10 +878,10 @@ YA_EN_NINGUNA = 'Ya no está instalado en ninguna máquina (lo dio de alta la le
 
 def quita_huerfanos(altas=0, fuente=SNMP, motivo=YA_EN_NINGUNA):
     """Al acabar una ronda que guarda (con su candado) o una auditoría: quita del catálogo los huérfanos (huerfanos()),
-    firmado por la fuente («SNMP»; la de una auditoría, quien importa) con su motivo. Si falla (lo protege algo que se
-    ha añadido a la vez, o una importación le apunta una instalación al mismo tiempo y PostgreSQL lo para al
-    confirmar), no quita ninguno y se dice: se intenta en la ronda (o la auditoría) siguiente. altas: lo dado de alta
-    en la ronda, para el texto. Devuelve un ResultadoCatalogo."""
+    firmado por la fuente («SNMP»; al acabar una auditoría, «Limpieza automática»: auditoria.limpia_el_catalogo) con
+    su motivo. Si falla (lo protege algo que se ha añadido a la vez, o una importación le apunta una instalación al
+    mismo tiempo y PostgreSQL lo para al confirmar), no quita ninguno y se dice: se intenta en la ronda (o la auditoría)
+    siguiente. altas: lo dado de alta en la ronda, para el texto. Devuelve un ResultadoCatalogo."""
     from django.db import transaction
 
     r = ResultadoCatalogo(altas=altas)
@@ -868,7 +901,10 @@ def huerfanos_previstos(planes):
     # lo que pasa a otro tampoco cuenta para el suyo (el otro está escrito a mano: nunca es huérfano)
     sin = [f.pk for p in planes if p.buena for f in p.a_quitar()] + [f.pk for p in planes for f, _ in p.pasan]
     con = [pk for p in planes for pk in p.instalar]
-    altas = len({programa.clave for p in planes for programa in p.altas})
+    # sin repetir: los de una auditoría (ProgramaPartido) ya son iguales por su clave, sin hacer otra (con un millón de
+    # programas, cientos de MB)
+    altas = len({programa if isinstance(programa, ProgramaPartido) else programa.clave
+                 for p in planes for programa in p.altas})
     try:
         quitados = huerfanos(sin, con).count()
     except Exception as e:  # noqa: BLE001  la simulación no para la orden

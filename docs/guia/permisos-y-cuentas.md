@@ -72,7 +72,9 @@ no importa nada.
 la auditoría) lo importa quien puede importar y además dar de alta, cambiar y quitar el software instalado de las
 máquinas: «Uso diario» y los superusuarios. Si el fichero trae programas que no están en el catálogo de software, hace
 falta también poder darlos de alta en él, y «Uso diario» no puede: su revisión dice «No se puede importar». Un
-fichero solo con programas que ya están en el catálogo sí lo importa.
+fichero solo con programas que ya están en el catálogo sí lo importa. Lo que al acabar se quita del catálogo porque
+ya no está en ninguna máquina no lo quita quien importa (no hace falta poder quitar nada del catálogo): lo quita la
+limpieza automática, como al acabar una ronda SNMP, y el historial lo firma «Limpieza automática».
 
 Los grupos se pueden cambiar en Administración → Usuarios y permisos → Grupos, o crear otros, pero cada actualización
 vuelve a dejar «Solo lectura» y «Uso diario» como están aquí. Si quieres otra combinación, crea un grupo con otro
