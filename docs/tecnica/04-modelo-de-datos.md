@@ -389,6 +389,7 @@ erDiagram
     VirtualLeida {
         text id_externo "VMID o UUID de instancia"
         text host "el nombre que le da la API"
+        json macs "las de la última lectura entera"
         bool encendida_vista
     }
     EquipoDescubierto {
@@ -414,7 +415,9 @@ erDiagram
 
 - **VirtualLeida** guarda, de cada máquina virtual que se ha casado con la API de su hipervisor, su ID allí (el VMID
   de Proxmox VE o el UUID de instancia de vCenter): con él se la encuentra en la siguiente lectura aunque cambie de
-  nombre. Es de la lectura, no de una persona: se borra con su clúster y no tiene historial.
+  nombre. Guarda también sus MACs (con ellas se sabe si un VMID que se vuelve a usar es otra virtual) y cuándo se vio
+  y se vio encendida (una MAC de una máquina que otro clúster sigue viendo no se le quita). Es de la lectura, no de
+  una persona: se borra con su clúster y no tiene historial.
 - **Avistamiento**, **IPEnConflicto** y **ConflictoRevisado** no apuntan a ninguna otra tabla: guardan IPs y MACs
   tal cual, porque lo que ve la red puede no estar en el inventario.
 - Las **credenciales de los perfiles** se guardan cifradas con la clave del servidor (Fernet) y no salen nunca en

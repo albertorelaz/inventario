@@ -38,6 +38,9 @@ METODOS = ('GET', 'POST', 'DELETE')
 LARGO_SERVIDOR = 253            # el de un nombre DNS entero
 # un nombre DNS: etiquetas de letras, cifras y guiones (sin guion a los lados), separadas por puntos
 ETIQUETA = re.compile(r'^(?!-)[a-z0-9-]{1,63}(?<!-)$')
+# una etiqueta que es un número (decimal, octal o hexadecimal, como «0x7f»): un nombre hecho solo de ellas es una IPv4
+# mal escrita, que la resolución de nombres (inet_aton) lee como una IP («0x7f.1» es 127.0.0.1)
+NUMERO = re.compile(r'^(?:\d+|0x[0-9a-f]*)$')
 LARGO_HUELLA = 32               # bytes de SHA-256
 NO_ES_HEX = re.compile(r'[^0-9a-f]')
 MAS_HUELLAS = 20                # las huellas de un perfil, como mucho (una por cortafuegos)
@@ -125,7 +128,8 @@ def normaliza_servidor(texto):
     if len(nombre) > LARGO_SERVIDOR or not all(ETIQUETA.fullmatch(e) for e in nombre.split('.')):
         raise ValueError('no es un nombre DNS ni una IP: letras sin acentos, cifras, guiones y puntos '
                          '(vcenter.example.org) o una IP (192.0.2.21)')
-    if nombre.replace('.', '').isdigit():
+    if all(NUMERO.fullmatch(e) for e in nombre.split('.')):
+        # solo cifras (o «0x7f.1», que la resolución de nombres lee como 127.0.0.1): una IP mal escrita
         raise ValueError('no es una IP válida')
     return nombre
 
@@ -318,6 +322,11 @@ class Sesion:
         if self._conexion is not None:
             self._conexion.close()
         self._conexion, self._usada = None, False
+
+    def con_plazo(self, segundos):
+        """Lo que se pida desde ahora, con otro plazo: de aquí a esos segundos (para cerrar lo abierto aunque se haya
+        acabado el de la lectura: escaner/hipervisores/vcenter.py)."""
+        self.destino = self.destino.con_plazo(segundos)
 
     def pide(self, metodo, ruta, cuerpo=None, cabeceras=None):
         """Manda una petición (un método de METODOS) a https://host:puerto/ruta con ese cuerpo y esas cabeceras (que

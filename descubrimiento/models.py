@@ -64,13 +64,20 @@ def _enumera(partes):
     return partes[0] if len(partes) == 1 else f'{", ".join(partes[:-1])} y {partes[-1]}'
 
 
+# los nombres del propio servidor (el de bucle local: /etc/hosts y RFC 6761, también lo que acaba en «.localhost»)
+NOMBRES_LOCALES = ('localhost', 'localhost.localdomain', 'ip6-localhost', 'ip6-loopback')
+
+
 def _servidor_prohibido(servidor):
     """El servidor de la API de un hipervisor no puede ser una IP que no es de ningún equipo de la red (la del propio
-    servidor del inventario, de enlace local, de multidifusión...: descubrimiento/probar.PROHIBIDAS):
-    {campo: mensaje}."""
+    servidor del inventario, de enlace local, de multidifusión...: descubrimiento/probar.PROHIBIDAS) ni un nombre del
+    propio servidor (NOMBRES_LOCALES): {campo: mensaje}."""
     import ipaddress
 
     from .probar import PROHIBIDAS
+    if servidor in NOMBRES_LOCALES or servidor.endswith('.localhost'):
+        return {'servidor': f'{servidor} es el propio servidor del inventario: ahí no se mandan las credenciales del '
+                            'perfil.'}
     try:
         ip = ipaddress.ip_address(servidor)
     except ValueError:
@@ -262,6 +269,7 @@ class PerfilAcceso(Base):
         return huellas_de(self.huella_tls)
 
     def save(self, *args, **kwargs):
+        self._sin_la_clave_de_otro_tipo()
         self.olvida_lo_que_no_usa()
         if self.tipo not in VERSION_SNMP:
             self.macro_nagios = None
@@ -300,6 +308,16 @@ class PerfilAcceso(Base):
         if self.tipo != TipoPerfil.SNMP_V3:
             return False
         return bool(self.autenticacion if secreto == 'clave_autenticacion' else self.cifrado)
+
+    def _sin_la_clave_de_otro_tipo(self):
+        """La clave de API es la del cortafuegos o el secreto del token de Proxmox VE: al pasar de un tipo al otro, la
+        que tenía no se queda (no se manda a otro sistema), salvo que se haya escrito otra (pon). El formulario,
+        además, pide volver a escribirla (PerfilAccesoFormulario._se_queda)."""
+        if not self.pk or not self.clave_api:
+            return
+        antes = PerfilAcceso.objects.filter(pk=self.pk).values('tipo', 'clave_api').first()
+        if antes is not None and antes['tipo'] != self.tipo and antes['clave_api'] == self.clave_api:
+            self.clave_api = ''
 
     def olvida_lo_que_no_usa(self):
         """No se guardan credenciales que el perfil ya no usa: la comunidad, si no es SNMP v2c; el usuario, si es v2c

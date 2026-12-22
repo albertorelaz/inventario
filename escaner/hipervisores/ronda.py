@@ -60,6 +60,7 @@ class Leido:
     corregir: str = ''
     segundos: float = 0
     simulado: bool = False
+    unico: bool = True              # el único clúster sin retirar con su perfil (vcenter.lee: unico)
 
     @property
     def donde(self):
@@ -94,6 +95,7 @@ def prepara(cluster):
     """El Leido de un clúster, con su acceso o con el error (de configuración) que impide leerlo."""
     from descubrimiento import cifrado
     from descubrimiento.models import PLATAFORMA_DE
+    from maquinas.models import Cluster, EstadoCluster
     perfil = cluster.perfil_de_acceso
     leido = Leido(cluster, perfil, configuracion=True)      # lo que falle aquí es de la configuración
     if perfil is None or not perfil.es_hipervisor:
@@ -119,13 +121,15 @@ def prepara(cluster):
         return leido
     leido.configuracion = False
     leido.acceso = replace(acceso, plazo=float(PLAZO))
+    leido.unico = not (Cluster.objects.filter(perfil_de_acceso=perfil).exclude(estado=EstadoCluster.RETIRADO)
+                       .exclude(pk=cluster.pk).exists())
     return leido
 
 
 class Ronda:
-    """Una ronda de lectura de los clústeres. lector(acceso, cluster) devuelve una lectura.Lectura (el de verdad, el
-    de LECTORES por el tipo del perfil; en las pruebas, uno que devuelve lo que se quiera). No es asíncrono: cada
-    clúster va en un hilo."""
+    """Una ronda de lectura de los clústeres. lector(acceso, cluster, unico=) devuelve una lectura.Lectura (el de
+    verdad, el de LECTORES por el tipo del perfil; en las pruebas, uno que devuelve lo que se quiera). No es asíncrono:
+    cada clúster va en un hilo."""
 
     def __init__(self, simular=False, lector=None):
         self.simular = simular
@@ -135,7 +139,7 @@ class Ronda:
         empieza = time.monotonic()
         lector = self.lector or LECTORES[leido.acceso.tipo]
         try:
-            leido.lectura = lector(leido.acceso, leido.cluster.nombre)
+            leido.lectura = lector(leido.acceso, leido.cluster.nombre, unico=leido.unico)
             if leido.acceso.tipo == 'proxmox' and not leido.lectura.hosts:
                 raise ErrorHipervisor('no da ningún nodo: ¿tiene el token el rol PVEAuditor en «/»?',
                                       corregir=PERFIL)

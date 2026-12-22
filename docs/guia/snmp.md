@@ -37,7 +37,9 @@ administración los crea, los cambia, los borra y los prueba.
   sobrescribir o fusionar, o con varias hojas en la web) es un aviso y la celda se queda vacía, para que el libro de
   una instalación se pueda cargar en otra con los perfiles aún sin crear. Si se crean antes en la nueva, con el mismo
   nombre, se vuelven a enlazar solos. Un clúster solo lleva uno de Proxmox VE o de vCenter, y una máquina, uno que no
-  sea de esos: otro (un Excel de antes, con un clúster con uno de SNMP) cuenta igual que uno que no existe.
+  sea de esos: otro (un Excel de antes, con un clúster con uno de SNMP) cuenta igual que uno que no existe. Al
+  actualizar la aplicación, a un clúster que llevaba uno de SNMP o del cortafuegos se le quita (sale en su historial,
+  firmado «Migración»): no servía para nada y no dejaba guardar ni el clúster ni el perfil.
 
 ### Probar un perfil
 

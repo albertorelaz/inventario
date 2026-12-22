@@ -4,14 +4,23 @@ cambia en las máquinas va firmado en el historial: «API», con el motivo «Le�
 (o de vCenter). Simulando, lo mismo en una transacción que se deshace: dice lo que cambiaría y no guarda nada.
 
 - Los hosts: cada uno, con su máquina física sin retirar, por su IP (la que da la API), por su nombre o por su nombre
-  corto (lo de antes del primer punto, en los dos lados), si es una sola. Solo se usa la de una categoría de tipo
-  Servidor (como pide «Alojada en»); a esa se le pone el clúster, y lo llevan sus virtuales. Los que no casan con
-  ninguna, en los avisos: no se da de alta nada.
+  corto (lo de antes del primer punto, en los dos lados), si es una sola. Por su nombre, no una que es de otro clúster
+  que también se lee por su API (dos clústeres con un nodo «pve2» se la quitarían en cada ronda): esa, solo por su IP,
+  y si no, un aviso. Solo se usa la de una categoría de tipo Servidor (como pide «Alojada en»); a esa se le pone el
+  clúster, y lo llevan sus virtuales (cada una, en lo que cambia). Los que no casan con ninguna, en los avisos: no se
+  da de alta nada.
 - Cada virtual, con su máquina virtual: primero por su ID estable (VirtualLeida: el VMID de Proxmox VE en su clúster;
   el UUID de instancia de vCenter, también si viene de otro clúster de vCenter), después por su MAC (la de una sola
-  máquina virtual) y, si no, por su nombre o su nombre corto (de una sola, y que no vaya ya con una virtual de otro
-  clúster). Una máquina, con una sola virtual por lectura. En Proxmox VE un VMID se vuelve a usar al borrar una virtual: si el de antes iba con otro nombre y ninguna
-  de sus MACs es de la máquina, es otra virtual y no se usa ese enlace.
+  máquina virtual, que no vaya ya con una virtual de otro clúster que su lectura sigue viendo, salvo que esta esté
+  encendida y aquella no: la copia de otro CPD con la misma MAC no se la quita en cada ronda) y, si no, por su nombre
+  o su nombre corto (de una sola, y que no vaya ya con una virtual de otro clúster). Una máquina, con una sola virtual
+  por lectura. En Proxmox VE un VMID se vuelve a usar al borrar una virtual: si el de antes iba con otro nombre y
+  ninguna de sus MACs es de la máquina ni de las que tenía en la lectura anterior (VirtualLeida.macs), es otra virtual
+  y no se usa ese enlace; sin su configuración no se sabe, y esa máquina no cambia en esta lectura.
+- Una virtual que no se ha leído entera (Virtual.completa: sin su configuración o su detalle, porque no se ha podido o
+  porque se ha acabado el plazo) no tiene sus MACs ni su disco: el disco no cambia y no va a la cola. Una de vCenter
+  sin su detalle no tiene su UUID: se busca su enlace por el nombre que tenía en la API en este clúster, y su enlace
+  no cambia de ID (el de vCenter, «vm-101», se repite entre un vCenter y otro).
 - De cada una se pone al día lo que es de la API: el anfitrión y el clúster (si su host está en el inventario; si no,
   no se cambia el anfitrión, y a una sin anfitrión se le pone el clúster), las vCPU, la memoria y el disco (si los
   dice) y, en las de Maquina.LOS_TOCA_EL_ESCANER, Activa o Apagada según esté encendida o apagada (una en pausa o
@@ -30,15 +39,17 @@ from decimal import Decimal
 from functools import reduce
 
 import pghistory
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
 from .acceso import NOMBRES, PROXMOX
+from .lectura import MAS_NOMBRES
+from .lectura import nombres as _nombres
 
 AUTOR = 'API'                   # como la de los cortafuegos (escaner/snmp/aplica.API)
 FUENTE = 'api_hipervisor'       # descubrimiento.models.FuenteDescubierto.API_HIPERVISOR
-MAS_NOMBRES = 20                # los nombres de un aviso, como mucho (los demás, contados)
 PLATAFORMA_TIPO = {'proxmox': PROXMOX, 'vmware': 'vcenter'}
 
 
@@ -88,15 +99,6 @@ def _n(n, uno, varios):
     return f'{n} {uno if n == 1 else varios}'
 
 
-def _nombres(maquinas, total=None):
-    """«a», «b» y «c», en orden y sin repetir: los MAS_NOMBRES primeros y, del resto (hasta total, si se dice), cuántos
-    más son."""
-    lista = sorted({str(m) for m in maquinas}, key=str.lower)
-    total = max(total or 0, len(lista))
-    texto = ', '.join(f'«{n}»' for n in lista[:MAS_NOMBRES])
-    return texto + (f' y {total - min(len(lista), MAS_NOMBRES)} más' if total > MAS_NOMBRES else '')
-
-
 def _corto(nombre):
     """El nombre corto (lo de antes del primer punto), en minúsculas, salvo si es una IP."""
     nombre = (nombre or '').strip().lower()
@@ -123,7 +125,9 @@ class _Aplica:
         self.motivo = f'Leído por la API de {self.api} en «{cluster}»'[:500]
         self.r = Resultado(hosts=len(lectura.hosts), virtuales=len(lectura.virtuales))
         self.usadas = set()             # las máquinas ya casadas con una virtual en esta lectura
+        self.dudosas = set()            # las que siguen con su enlace sin saber si es su virtual (no cambian)
         self.contadas = set()           # las virtuales de la API que no van a la cola (casadas o con aviso)
+        self._cambio = {}               # el Cambio de cada máquina (pk): una línea por máquina
 
     def hace(self):
         with pghistory.context(usuario=AUTOR, motivo=self.motivo):
@@ -137,7 +141,22 @@ class _Aplica:
         self._desaparecidas()
         return self.r
 
+    def _anota(self, maquina, textos):
+        """Lo que cambia en una máquina, junto a lo que ya cambiaba en ella."""
+        cambio = self._cambio.get(maquina.pk)
+        if cambio is None:
+            cambio = self._cambio[maquina.pk] = Cambio(maquina)
+            self.r.cambios.append(cambio)
+        cambio.textos.extend(textos)
+
     # ------------------------------------------------------------------ los hosts
+    def _ajenos(self):
+        """{pk: nombre} de los demás clústeres sin retirar que se leen por la API de su hipervisor."""
+        from descubrimiento.models import DE_HIPERVISOR
+        from maquinas.models import Cluster, EstadoCluster
+        return dict(Cluster.objects.filter(perfil_de_acceso__tipo__in=list(DE_HIPERVISOR))
+                    .exclude(estado=EstadoCluster.RETIRADO).exclude(pk=self.cluster.pk).values_list('pk', 'nombre'))
+
     def _hosts(self):
         """{Host.id: su máquina física} de los hosts que casan con una que puede alojar virtuales, con el clúster
         puesto."""
@@ -146,10 +165,13 @@ class _Aplica:
         fisicas = list(Maquina.objects.filter(tipo='fisica').exclude(Maquina.RETIRADOS).select_related('categoria')
                        .only('pk', 'nombre', 'tipo', 'estado', 'cluster_id', 'excluir_descubrimiento',
                              'categoria__tipo'))
+        # por su nombre, no la de otro clúster que se lee por su API (esa, solo por su IP)
+        ajenos = self._ajenos()
         por_nombre, por_corto = {}, {}
         for m in fisicas:
-            por_nombre.setdefault(m.nombre.strip().lower(), []).append(m)
-            por_corto.setdefault(_corto(m.nombre), []).append(m)
+            if m.cluster_id not in ajenos:
+                por_nombre.setdefault(m.nombre.strip().lower(), []).append(m)
+                por_corto.setdefault(_corto(m.nombre), []).append(m)
         por_pk = {m.pk: m for m in fisicas}
         de_ip = {}
         ips = [h.ip for h in self.lectura.hosts if h.ip]
@@ -158,7 +180,7 @@ class _Aplica:
             for ip in DireccionIP.objects.filter(filtro, maquina__isnull=False).only('direccion', 'maquina_id'):
                 if ip.maquina_id in por_pk:
                     de_ip.setdefault(str(ip.direccion.ip), set()).add(ip.maquina_id)
-        salida, sin_casar, no_sirven = {}, [], []
+        salida, sin_casar, no_sirven, de_otro = {}, [], [], []
         for host in self.lectura.hosts:
             maquina = None
             if host.ip and len(de_ip.get(host.ip, ())) == 1:
@@ -166,7 +188,12 @@ class _Aplica:
             maquina = (maquina or _unica(por_nombre.get(host.nombre.lower(), []))
                        or _unica(por_corto.get(_corto(host.nombre), [])))
             if maquina is None:
-                sin_casar.append(host.nombre)
+                otra = next((m for m in fisicas if m.cluster_id in ajenos and (
+                    m.nombre.strip().lower() == host.nombre.lower() or _corto(m.nombre) == _corto(host.nombre))), None)
+                if otra is not None:
+                    de_otro.append((host.nombre, otra, ajenos[otra.cluster_id]))
+                else:
+                    sin_casar.append(host.nombre)
                 continue
             if maquina.tipo_categoria != TipoCategoria.SERVIDOR:
                 no_sirven.append((host.nombre, maquina))
@@ -183,17 +210,26 @@ class _Aplica:
         for nombre, maquina in no_sirven:
             self.r.avisos.append(f'El host «{nombre}» casa con «{maquina}», que no es de una categoría de tipo '
                                  'Servidor: no se le ponen virtuales.')
+        for nombre, maquina, cluster in de_otro:
+            self.r.avisos.append(f'El host «{nombre}» se llama como «{maquina}», que es del clúster «{cluster}» (que '
+                                 'también se lee por su API): por su nombre no se cambia de clúster, y sus virtuales '
+                                 'no cambian de anfitrión. Si es esa máquina y ha pasado a este clúster, apunta en '
+                                 'ella la IP que le da la API o quítale el clúster de antes.')
         return salida
 
     def _cluster_del_host(self, maquina):
-        """El clúster al host, y a sus virtuales alojadas (como Maquina.lleva_su_cluster_a_sus_virtuales)."""
+        """El clúster al host, y a sus virtuales alojadas (como Maquina.lleva_su_cluster_a_sus_virtuales), cada una en
+        lo que cambia (también simulando)."""
         from maquinas.models import Cluster, Maquina
         antes = Cluster.objects.filter(pk=maquina.cluster_id).first() if maquina.cluster_id else None
         Maquina.objects.filter(pk=maquina.pk).update(cluster=self.cluster, modificado=self.ahora)
         maquina.cluster_id = self.cluster.pk
-        self.r.cambios.append(Cambio(maquina, [f'clúster: {antes or "—"} → {self.cluster}']))
-        (Maquina.objects.filter(host=maquina, tipo='virtual').exclude(cluster=self.cluster)
-         .update(cluster=self.cluster, modificado=self.ahora))
+        self._anota(maquina, [f'clúster: {antes or "—"} → {self.cluster}'])
+        alojadas = list(Maquina.objects.filter(host=maquina, tipo='virtual').exclude(cluster=self.cluster)
+                        .select_related('cluster').only('pk', 'nombre', 'tipo', 'cluster__nombre').order_by('nombre'))
+        for virtual in alojadas:
+            self._anota(virtual, [f'clúster: {virtual.cluster or "—"} → {self.cluster} (el de su host)'])
+        Maquina.objects.filter(pk__in=[v.pk for v in alojadas]).update(cluster=self.cluster, modificado=self.ahora)
 
     # ------------------------------------------------------------------ las virtuales
     def _casa(self):
@@ -202,7 +238,7 @@ class _Aplica:
 
         from ..models import VirtualLeida
         virtuales = self.lectura.virtuales
-        ids = [v.id for v in virtuales]
+        ids = [v.id for v in virtuales if v.id]
         enlaces = {e.id_externo: e for e in VirtualLeida.objects.filter(cluster=self.cluster, id_externo__in=ids)
                    .select_related('maquina')}
         if self.lectura.plataforma == 'vmware':
@@ -210,9 +246,18 @@ class _Aplica:
             for e in (VirtualLeida.objects.filter(cluster__plataforma='vmware', id_externo__in=ids)
                       .exclude(cluster=self.cluster).select_related('maquina')):
                 enlaces.setdefault(e.id_externo, e)
+        # sin su ID estable (vCenter sin su detalle): su enlace de este clúster, por el nombre que tenía en la API
+        por_nombre_api = {}
+        if any(not v.id for v in virtuales):
+            for e in VirtualLeida.objects.filter(cluster=self.cluster).select_related('maquina'):
+                por_nombre_api.setdefault(e.nombre.strip().lower(), []).append(e)
         todas = [m for v in virtuales for m in v.macs]
         de_mac = {m.direccion: m.maquina for m in MAC.objects.filter(direccion__in=todas, maquina__isnull=False)
                   .select_related('maquina')}
+        # los enlaces con otro clúster de las máquinas de esas MACs (el paso 2 no se las quita si aún las ve)
+        self._de_otro = {e.maquina_id: e for e in VirtualLeida.objects
+                         .filter(maquina__in={m.pk for m in de_mac.values()}).exclude(cluster=self.cluster)
+                         .select_related('cluster', 'cluster__lectura_api')}
         casadas = []
 
         def casa(virtual, maquina):
@@ -220,13 +265,19 @@ class _Aplica:
             self.usadas.add(maquina.pk)
             self.contadas.add(id(virtual))
 
-        # 1. por su ID
-        for v in virtuales:
-            e = enlaces.get(v.id)
+        # 1. por su ID (y, las que no lo traen, por el nombre de su enlace)
+        for v in sorted(virtuales, key=lambda v: not v.id):
+            e = enlaces.get(v.id) if v.id else _unica(por_nombre_api.get(v.nombre.strip().lower(), []))
             if e is None or e.maquina_id in self.usadas:
                 continue
-            if self.lectura.plataforma == 'proxmox' and not self._mismo_vmid(v, e, de_mac):
-                continue
+            if self.lectura.plataforma == 'proxmox':
+                mismo = self._mismo_vmid(v, e, de_mac)
+                if mismo is None:           # sin su configuración no se sabe: ni se usa ni se borra
+                    self.contadas.add(id(v))
+                    self.dudosas.add(e.maquina_id)
+                    continue
+                if not mismo:
+                    continue
             casa(v, e.maquina)
         # 2. por su MAC
         for v in virtuales:
@@ -249,7 +300,14 @@ class _Aplica:
                 self.r.avisos.append(f'«{maquina}» está retirada y sigue en el clúster (la virtual «{v.nombre}»): no '
                                      'se cambia.')
                 self.contadas.add(id(v))
-            elif maquina.pk not in self.usadas:
+            elif maquina.pk in self.usadas:
+                continue
+            elif (otra := self._de_otro_cluster(maquina, v)) is not None:
+                self.r.avisos.append(f'La MAC de la virtual «{v.nombre}» es de «{maquina}», que va con la virtual '
+                                     f'«{otra.nombre}» del clúster «{otra.cluster}» (que la sigue viendo): no se '
+                                     'cambia ni se propone. ¿Es una copia con la misma MAC?')
+                self.contadas.add(id(v))
+            else:
                 casa(v, maquina)
         # 3. por su nombre (o su nombre corto), entre las virtuales sin retirar que no van con una virtual de otro
         #    clúster: dos clústeres con una virtual que se llama igual no se la quitan el uno al otro en cada ronda
@@ -270,10 +328,34 @@ class _Aplica:
         self.r.casadas = len(casadas)
         return casadas
 
+    def _de_otro_cluster(self, maquina, virtual):
+        """El enlace de la máquina con una virtual de otro clúster sin retirar cuya lectura la sigue viendo (estaba en
+        su última lectura buena), salvo que esta virtual esté encendida y aquella no (la que funciona es la de verdad):
+        con él, la MAC no le quita la máquina. None si no lo hay."""
+        from maquinas.models import EstadoCluster
+        e = self._de_otro.get(maquina.pk)
+        if e is None or e.cluster.estado == EstadoCluster.RETIRADO:
+            return None
+        try:
+            ultima_buena = e.cluster.lectura_api.ultima_buena
+        except ObjectDoesNotExist:
+            return None
+        if ultima_buena is None or e.vista < ultima_buena:
+            return None                 # su clúster ya no la ve: se ha movido (o es la copia que queda)
+        if virtual.encendida and e.encendida_vista != e.vista:
+            return None
+        return e
+
     def _mismo_vmid(self, virtual, enlace, de_mac):
         """¿Es la misma virtual de Proxmox VE que la del enlace? Su VMID se vuelve a usar al borrarla: si ahora se
-        llama de otra forma y ninguna de sus MACs es de la máquina del enlace, es otra (y el enlace ya no vale)."""
+        llama de otra forma y ninguna de sus MACs es de la máquina del enlace ni de las que tenía en la lectura
+        anterior, es otra (y el enlace ya no vale: False). None si no se sabe (sin su configuración, no se tienen sus
+        MACs)."""
         if enlace.nombre.strip().lower() == virtual.nombre.strip().lower():
+            return True
+        if not virtual.completa:
+            return None
+        if set(virtual.macs) & set(enlace.macs or ()):
             return True
         if any(de_mac.get(m) is not None and de_mac[m].pk == enlace.maquina_id for m in virtual.macs):
             return True
@@ -328,14 +410,20 @@ class _Aplica:
                 textos.append(f'estado: {maquina.get_estado_display()} → {estado.capitalize()} ({virtual.estado} en '
                               f'{self.api})')
         if textos:
-            self.r.cambios.append(Cambio(maquina, textos))
-        # el enlace: el ID de la API no lo puede tener otra (la de antes con ese ID ya no es esta virtual)
-        VirtualLeida.objects.filter(cluster=self.cluster, id_externo=virtual.id).exclude(maquina=maquina).delete()
-        datos = {'cluster': self.cluster, 'id_externo': virtual.id, 'nombre': virtual.nombre[:200],
-                 'host': (host.nombre if host is not None else self._nombre_host(virtual.host))[:253],
+            self._anota(maquina, textos)
+        visto = {'host': (host.nombre if host is not None else self._nombre_host(virtual.host))[:253],
                  'estado_api': virtual.estado[:30], 'vista': self.ahora}
         if virtual.encendida:
-            datos['encendida_vista'] = self.ahora
+            visto['encendida_vista'] = self.ahora
+        if not virtual.id:
+            # sin su ID estable (vCenter sin su detalle): su enlace no cambia de ID ni de clúster, solo lo visto
+            VirtualLeida.objects.filter(maquina=maquina, cluster=self.cluster).update(**visto)
+            return
+        # el enlace: el ID de la API no lo puede tener otra (la de antes con ese ID ya no es esta virtual)
+        VirtualLeida.objects.filter(cluster=self.cluster, id_externo=virtual.id).exclude(maquina=maquina).delete()
+        datos = {'cluster': self.cluster, 'id_externo': virtual.id, 'nombre': virtual.nombre[:200], **visto}
+        if virtual.completa:
+            datos['macs'] = virtual.macs
         VirtualLeida.objects.update_or_create(maquina=maquina, defaults=datos)
 
     def _nombre_host(self, id_):
@@ -348,8 +436,8 @@ class _Aplica:
         from descubrimiento.apuntar import apunta
         sin_proponer = []
         for v in self.lectura.virtuales:
-            if id(v) in self.contadas:
-                continue
+            if id(v) in self.contadas or not v.completa:
+                continue                # sin leerla entera no se sabe su MAC: ya lo dicen los avisos de la lectura
             mac = next(iter(v.macs), '')
             ip = v.ip_de(mac) if mac else ''
             if not mac and not ip:
@@ -372,7 +460,8 @@ class _Aplica:
         """Las virtuales sin retirar del clúster en el inventario (o enlazadas a él) que la API ya no da: un aviso."""
         from maquinas.models import Maquina
         ya_no = (Maquina.objects.filter(Q(cluster=self.cluster) | Q(virtual_leida__cluster=self.cluster),
-                                        tipo='virtual').exclude(Maquina.RETIRADOS).exclude(pk__in=self.usadas)
+                                        tipo='virtual').exclude(Maquina.RETIRADOS)
+                 .exclude(pk__in=self.usadas | self.dudosas)
                  .order_by('nombre').distinct())
         nombres = list(ya_no.values_list('nombre', flat=True)[:MAS_NOMBRES])
         if nombres:

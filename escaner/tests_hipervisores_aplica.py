@@ -16,6 +16,7 @@ que leería el cliente con las respuestas de tests_hipervisores.
 La clave del servidor, con override_settings (nunca la del entorno). IPs de documentación; MACs 02:…; nombres
 inventados (example.org).
 """
+import contextlib
 import io
 import ipaddress
 import logging
@@ -38,7 +39,7 @@ from .hipervisores import acceso as A
 from .hipervisores import aplica, proxmox, ronda, vcenter
 from .models import LecturaCluster, VirtualLeida
 from .tests_hipervisores import (CONTRASENA, CUENTA, P, PROXMOX, SECRETO, TOKEN, UUID_101, UUID_102, V, VCENTER,
-                                 Transporte, js, pve)
+                                 Transporte, js, lee_cortada, pve)
 
 CLAVE_SERVIDOR = 'clave-del-servidor-para-las-pruebas-1'
 HUELLA = ':'.join(['AB'] * 32)
@@ -54,11 +55,11 @@ class Lector:
         self.respuestas = respuestas
         self.llamadas = []
 
-    def __call__(self, acceso, cluster='', ligera=False):
+    def __call__(self, acceso, cluster='', ligera=False, unico=True):
         self.llamadas.append((acceso, cluster, ligera))
         lee = proxmox.lee if acceso.tipo == A.PROXMOX else vcenter.lee
         base = self.respuestas or (PROXMOX if acceso.tipo == A.PROXMOX else VCENTER)
-        return lee(acceso, cluster, ligera=ligera, transporte=Transporte(base, self.cambios))
+        return lee(acceso, cluster, ligera=ligera, transporte=Transporte(base, self.cambios), unico=unico)
 
 
 @override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE_SERVIDOR)
@@ -242,7 +243,8 @@ class Aplica(ConCluster):
         x = leidos['Proxmox CPD']
         self.assertTrue(x.simulado)
         textos = [c.texto() for c in x.resultado.cambios]
-        self.assertTrue(any(t.startswith('«web01»: host: PVE2 → nodo-a.example.org') for t in textos), textos)
+        # web01 lleva el clúster de su host (PVE2, que entra en él) y se mueve de host: una línea, con todo
+        self.assertIn('«web01»: clúster: — → Proxmox CPD (el de su host), host: PVE2 → nodo-a.example.org', textos[2])
         self.assertIn('4 máquinas cambiarían', x.texto())     # los dos hosts (su clúster), web01 y db01
         self.assertIn('1 nueva se propondría en la cola', x.texto())
         self.assertEqual(self.m(self.web).host, self.pve2)
@@ -254,6 +256,67 @@ class Aplica(ConCluster):
         self.assertFalse(DireccionIP.objects.filter(direccion__host_es='192.0.2.53').exists())
         self.assertEqual(eventos(self.m(self.web))[0]['accion'], eventos(self.web)[0]['accion'])
         self.assertEqual(len(eventos(self.m(self.web))), 1)
+
+    def test_renombrada_sin_su_mac_en_el_inventario_sigue_siendo_ella(self):
+        # db01 casó por su nombre (su MAC no está en el inventario): su enlace guarda las MACs que le dio la API
+        self.ronda()
+        self.assertEqual(VirtualLeida.objects.get(maquina=self.db).macs, ['02:00:00:00:01:01'])
+        # se renombra en Proxmox VE, con la misma MAC: sigue siendo ella (no es un VMID que se vuelve a usar)
+        recursos = pve([{'vmid': 101, 'name': 'db01-renombrada', 'node': 'pve2', 'type': 'qemu', 'status': 'stopped'}])
+        self.ahora += timezone.timedelta(minutes=15)
+        self.ronda({f'{P}/cluster/resources?type=vm': recursos})
+        e = VirtualLeida.objects.get(maquina=self.db)
+        self.assertEqual((e.id_externo, e.nombre), ('101', 'db01-renombrada'))
+        self.assertFalse(EquipoDescubierto.objects.filter(nombre='db01-renombrada').exists())
+        self.assertFalse(any('«db01.example.org»' in a for a in LecturaCluster.objects.get().avisos))
+        # otra vez renombrada, con su nodo caído: sin su configuración no se sabe si es ella; el enlace no se usa ni se
+        # borra, y no se dice que ya no está
+        nodos = pve([{'node': 'pve1', 'status': 'online'}, {'node': 'pve2', 'status': 'offline'}])
+        recursos = pve([{'vmid': 101, 'name': 'otro-nombre', 'node': 'pve2', 'type': 'qemu', 'status': 'unknown'}])
+        self.ahora += timezone.timedelta(minutes=15)
+        self.ronda({f'{P}/nodes': nodos, f'{P}/cluster/resources?type=vm': recursos})
+        self.assertEqual(VirtualLeida.objects.get(maquina=self.db).nombre, 'db01-renombrada')
+        avisos = LecturaCluster.objects.get().avisos
+        self.assertFalse(any('«db01.example.org»' in a for a in avisos), avisos)
+        self.assertFalse(EquipoDescubierto.objects.filter(nombre='otro-nombre').exists())
+
+    def test_sin_su_configuracion_el_disco_no_cambia(self):
+        self.ronda()
+        self.assertEqual(self.m(self.web).disco_mb, 32 * 1024 + 512)
+        antes = len(eventos(self.m(self.web)))
+        # su configuración no se puede leer: su disco no pasa al «maxdisk» de /cluster/resources (solo el de arranque)
+        self.ahora += timezone.timedelta(minutes=15)
+        self.ronda({f'{P}/nodes/pve1/qemu/100/config': (500, pve(None))})
+        self.assertEqual(self.m(self.web).disco_mb, 32 * 1024 + 512)
+        self.assertEqual(len(eventos(self.m(self.web))), antes)
+        self.assertEqual(VirtualLeida.objects.get(maquina=self.web).macs, ['02:00:00:00:01:00', '02:00:00:00:01:10'])
+
+    def test_si_se_acaba_el_plazo_se_guarda_lo_leido(self):
+        def lector(acceso, cluster, unico=True):
+            return lee_cortada(proxmox.Cliente, PROXMOX, f'{P}/nodes/pve2/qemu/101/config', acceso)[0]
+
+        leidos, _ = self.ronda(lector=lector)
+        lec = LecturaCluster.objects.get()
+        self.assertEqual(lec.estado, 'bien', leidos['Proxmox CPD'].texto())
+        self.assertTrue(any('Se ha acabado el plazo de la lectura' in a and '«db01»' in a for a in lec.avisos))
+        # web01, leída entera; db01, con lo de /cluster/resources (sin su disco); ct-dns, sin su MAC, no va a la cola
+        self.assertEqual((self.m(self.web).host, self.m(self.web).disco_mb), (self.pve1, 32 * 1024 + 512))
+        self.assertEqual((self.m(self.db).estado, self.m(self.db).host, self.m(self.db).disco_mb),
+                         ('apagada', self.pve2, None))
+        self.assertFalse(EquipoDescubierto.objects.exists())
+
+    def test_las_virtuales_de_un_host_que_entra_salen_en_lo_que_cambia(self):
+        # vm-x, alojada en pve1 y que la API no da, lleva el clúster de su host: lo dice, también simulando
+        vmx = Maquina.objects.create(nombre='vm-x', tipo='virtual', host=self.pve1)
+        leidos, _ = self.ronda(simular=True)
+        x = leidos['Proxmox CPD']
+        self.assertIn('«vm-x»: clúster: — → Proxmox CPD (el de su host)', [c.texto() for c in x.resultado.cambios])
+        self.assertIn('5 máquinas cambiarían', x.texto())
+        self.assertEqual(x.resultado.cambiadas, 3)          # vm-x, web01 y db01 (los hosts no cuentan)
+        self.assertIsNone(self.m(vmx).cluster)
+        self.ronda()
+        self.assertEqual(self.m(vmx).cluster, self.cluster)
+        self.assertEqual(LecturaCluster.objects.get().cambiadas, 3)
 
     def test_por_su_nombre_no_se_quita_la_de_otro_cluster(self):
         # db01 va con una virtual de otro clúster: aquí no casa por su nombre (si no, cada ronda se la quitarían)
@@ -270,6 +333,40 @@ class Aplica(ConCluster):
         self.ronda()
         self.assertTrue(any('son de varias máquinas' in a for a in LecturaCluster.objects.get().avisos))
         self.assertEqual(self.m(self.web).host, self.pve2)
+
+
+class EntreClusteres(ConCluster):
+    def test_un_nodo_que_se_llama_como_el_de_otro_cluster(self):
+        # otro clúster de Proxmox VE (su perfil, su servidor) con un nodo «pve2», con otra IP que no está en el
+        # inventario
+        perfil = PerfilAcceso(nombre='Lab', tipo='proxmox', servidor='lab.example.org', puerto=8006, espera=10,
+                              usuario=TOKEN)
+        perfil.pon('clave_api', SECRETO)
+        perfil.save()
+        lab = Cluster.objects.create(nombre='Lab', plataforma='proxmox', perfil_de_acceso=perfil)
+        self.ronda(clusteres=[self.cluster])
+        self.assertEqual((self.m(self.pve2).cluster, self.m(self.db).cluster), (self.cluster, self.cluster))
+        estado = pve([{'type': 'cluster', 'name': 'lab'},
+                      {'type': 'node', 'name': 'pve1', 'ip': '198.51.100.21'},
+                      {'type': 'node', 'name': 'pve2', 'ip': '198.51.100.22'}])
+        recursos = pve([{'vmid': 300, 'name': 'lab01', 'node': 'pve2', 'type': 'qemu', 'status': 'running'}])
+        del_lab = {f'{P}/cluster/status': estado, f'{P}/cluster/resources?type=vm': recursos}
+        antes = (len(eventos(self.m(self.pve2))), len(eventos(self.m(self.db))))
+        for _ in range(2):
+            self.ahora += timezone.timedelta(minutes=15)
+            self.ronda(del_lab, clusteres=[lab])
+            self.ronda(clusteres=[self.cluster])
+        # por su nombre no se lo lleva: ni PVE2 ni lo que aloja cambian de clúster en cada ronda
+        self.assertEqual((self.m(self.pve2).cluster, self.m(self.db).cluster), (self.cluster, self.cluster))
+        self.assertEqual((len(eventos(self.m(self.pve2))), len(eventos(self.m(self.db)))), antes)
+        avisos = LecturaCluster.objects.get(cluster=lab).avisos
+        self.assertTrue(any('El host «pve2» se llama como «PVE2», que es del clúster «Proxmox CPD»' in a
+                            for a in avisos), avisos)
+        # por su IP, sí (la de la API es la suya): ha pasado de verdad a ese clúster
+        DireccionIP.objects.create(direccion=ipaddress.ip_interface('198.51.100.22/24'), maquina=self.pve2,
+                                   estado='asignada')
+        self.ronda(del_lab, clusteres=[lab])
+        self.assertEqual(self.m(self.pve2).cluster, lab)
 
 
 class LaRonda(ConCluster):
@@ -379,6 +476,90 @@ class VCenter(ConCluster):
         self.assertEqual(VirtualLeida.objects.get(maquina=self.app01).cluster, lab)
         self.assertFalse(EquipoDescubierto.objects.filter(nombre='app01-movida').exists())
 
+    def test_sin_su_detalle_no_cambia_su_enlace(self):
+        self.ronda(clusteres=[self.cpd])
+        self.assertEqual(VirtualLeida.objects.get(maquina=self.app01).id_externo, UUID_101)
+        # su detalle no se puede leer: sigue con su máquina (por el nombre de su enlace) y lo de la lista, y su enlace
+        # no pasa a su ID de vCenter («vm-101», que se repite entre un vCenter y otro)
+        lista = js([{'vm': 'vm-101', 'name': 'app01', 'power_state': 'POWERED_OFF', 'cpu_count': 4,
+                     'memory_size_MiB': 8192}, {'vm': 'vm-102', 'name': 'app02', 'power_state': 'POWERED_OFF'}])
+        self.ahora += timezone.timedelta(minutes=15)
+        self.ronda({('GET', f'{V}/vm?clusters=domain-c8'): (200, lista), ('GET', f'{V}/vm/vm-101'): (500, b''),
+                    ('GET', f'{V}/vm/vm-102'): (500, b'')}, clusteres=[self.cpd])
+        app01 = self.m(self.app01)
+        self.assertEqual((app01.cpu, app01.memoria_mb, app01.estado, app01.disco_mb, app01.host),
+                         (4, 8192, 'apagada', 50 * 1024, self.esx01))
+        e = VirtualLeida.objects.get(maquina=self.app01)
+        self.assertEqual((e.id_externo, e.vista, e.estado_api), (UUID_101, self.ahora, 'POWERED_OFF'))
+        self.assertFalse(VirtualLeida.objects.filter(id_externo__startswith='vm-').exists())
+        avisos = LecturaCluster.objects.get(cluster=self.cpd).avisos
+        self.assertFalse(any('«aplicacion-uno»' in a for a in avisos), avisos)
+        self.assertTrue(any('No se ha podido leer el detalle de 2 virtuales' in a for a in avisos), avisos)
+        self.assertEqual(EquipoDescubierto.objects.filter(nombre='app02').count(), 1)       # la de la primera
+
+    def test_una_copia_con_la_misma_mac_en_otro_cluster(self):
+        # Laboratorio tiene una copia de app01 con su misma MAC (la de otro CPD, o una restaurada), apagada
+        lab = Cluster.objects.create(nombre='Laboratorio', plataforma='vmware', perfil_de_acceso=self.perfil_vc)
+        esx_lab = Maquina.objects.create(nombre='esx-lab.example.org', categoria=self.hipervisor)
+        copia = '5003a1b2-0000-4000-8000-000000000901'
+
+        def del_lab(estado):
+            return {('GET', f'{V}/host?clusters=domain-c9'): (200, js([{'host': 'host-21',
+                                                                        'name': 'esx-lab.example.org'}])),
+                    ('GET', f'{V}/vm?clusters=domain-c9'): (200, js([{'vm': 'vm-901', 'name': 'app01-copia',
+                                                                      'power_state': estado}])),
+                    ('GET', f'{V}/vm?hosts=host-21'): (200, js([{'vm': 'vm-901'}])),
+                    ('GET', f'{V}/vm/vm-901'): (200, js({'power_state': estado, 'identity': {'instance_uuid': copia},
+                                                         'nics': {'4000': {'mac_address': '02:00:00:00:03:01'}}}))}
+
+        def vuelta(del_cpd=None, lab_en=None):
+            self.ahora += timezone.timedelta(minutes=15)
+            self.ronda(del_cpd, clusteres=[self.cpd])
+            self.ronda(del_lab(lab_en or 'POWERED_OFF'), clusteres=[lab])
+
+        vuelta()
+        antes = len(eventos(self.m(self.app01)))
+        vuelta()
+        app01 = self.m(self.app01)
+        self.assertEqual((app01.host, app01.cluster, app01.estado), (self.esx01, self.cpd, 'activa'))
+        self.assertEqual(VirtualLeida.objects.get(maquina=self.app01).id_externo, UUID_101)
+        self.assertEqual(len(eventos(app01)), antes)
+        avisos = LecturaCluster.objects.get(cluster=lab).avisos
+        self.assertTrue(any('es de «aplicacion-uno», que va con la virtual «app01» del clúster «CPD Principal»' in a
+                            for a in avisos), avisos)
+        self.assertFalse(EquipoDescubierto.objects.filter(nombre='app01-copia').exists())
+        # se apaga la de CPD y se enciende la copia (el otro CPD toma el relevo): la máquina pasa a la copia, y la de
+        # antes, apagada, no se la vuelve a quitar
+        apagada = {('GET', f'{V}/vm?clusters=domain-c8'): (200, js([{'vm': 'vm-101', 'name': 'app01',
+                                                                       'power_state': 'POWERED_OFF'}])),
+                   ('GET', f'{V}/vm/vm-101'): (200, js({'power_state': 'POWERED_OFF',
+                                                        'identity': {'instance_uuid': UUID_101},
+                                                        'nics': {'4000': {'mac_address': '02:00:00:00:03:01'}}}))}
+        vuelta(apagada, 'POWERED_ON')
+        antes = len(eventos(self.m(self.app01)))
+        vuelta(apagada, 'POWERED_ON')
+        app01 = self.m(self.app01)
+        self.assertEqual((app01.host, app01.cluster, app01.estado), (esx_lab, lab, 'activa'))
+        self.assertEqual((VirtualLeida.objects.get(maquina=self.app01).cluster, len(eventos(app01))), (lab, antes))
+        self.assertTrue(any('que va con la virtual «app01-copia» del clúster «Laboratorio»' in a
+                            for a in LecturaCluster.objects.get(cluster=self.cpd).avisos))
+
+    def test_un_perfil_en_varios_clusteres_y_vcenter_con_uno_solo(self):
+        # Sala Dos lleva el mismo perfil, y vCenter solo tiene «CPD Principal»: no lee ese (se quitarían sus virtuales)
+        sala = Cluster.objects.create(nombre='Sala Dos', plataforma='vmware', perfil_de_acceso=self.perfil_vc)
+        uno = {('GET', f'{V}/cluster'): (200, js([{'cluster': 'domain-c8', 'name': 'CPD Principal'}]))}
+        leidos, _ = self.ronda(uno, clusteres=[self.cpd, sala])
+        self.assertEqual(leidos['CPD Principal'].error, '')
+        x = leidos['Sala Dos']
+        self.assertEqual((x.configuracion, x.corregir), (True, A.CLUSTER_NO_ESTA))
+        self.assertIn('el perfil lo tienen varios clústeres del inventario', x.error)
+        self.assertEqual((self.m(self.app01).cluster, self.m(self.esx01).cluster), (self.cpd, self.cpd))
+        # retirado el otro, el único con el perfil lee el único de vCenter, se llame como se llame
+        Cluster.objects.filter(pk=self.cpd.pk).update(estado='retirado')
+        leidos, _ = self.ronda(uno, clusteres=[sala])
+        self.assertEqual(leidos['Sala Dos'].error, '')
+        self.assertIn('En vCenter se llama «CPD Principal»', leidos['Sala Dos'].texto())
+
     def test_un_cluster_que_vcenter_no_tiene(self):
         Cluster.objects.filter(pk=self.cpd.pk).update(nombre='Otro')
         leidos, _ = self.ronda(clusteres=[Cluster.objects.get(pk=self.cpd.pk)])
@@ -400,7 +581,7 @@ class LaOrden(ConCluster):
         texto = self.lee_snmp('--cluster', 'proxmox cpd', '--simular')
         self.assertIn('Clúster «Proxmox CPD» (pve1.example.org), Proxmox VE 8.2.4', texto)
         self.assertIn('2 hosts y 3 virtuales leídas (y 2 plantillas, que no cuentan).', texto)
-        self.assertIn('  ~ «web01»: host: PVE2 → nodo-a.example.org', texto)
+        self.assertIn('  ~ «web01»: clúster: — → Proxmox CPD (el de su host), host: PVE2 → nodo-a.example.org', texto)
         self.assertIn('1 clúster leído, sin errores (simulado: no se ha guardado nada).', texto)
         self.assertNotIn(SECRETO, texto)
         self.assertFalse(LecturaCluster.objects.exists())
@@ -465,6 +646,12 @@ class ElPerfil(ConCluster):
                   'servidor', ''),
                  ({'id_token': TOKEN, 'nuevo_secreto_token': SECRETO, 'servidor': '127.0.0.1'},
                   'servidor', 'de bucle local'),
+                 ({'id_token': TOKEN, 'nuevo_secreto_token': SECRETO, 'servidor': 'LocalHost'},
+                  'servidor', 'localhost es el propio servidor'),
+                 ({'id_token': TOKEN, 'nuevo_secreto_token': SECRETO, 'servidor': 'pve.localhost'},
+                  'servidor', 'pve.localhost es el propio servidor'),
+                 ({'id_token': TOKEN, 'nuevo_secreto_token': SECRETO, 'servidor': '0x7f.1'},
+                  'servidor', 'No es una IP válida'),
                  ({'tipo': 'vcenter', 'cuenta': 'a:b', 'nueva_contrasena': CONTRASENA, 'servidor': 'vc.example.org'},
                   'cuenta', 'no lleva «:»')]
         for datos, campo, texto in casos:
@@ -475,6 +662,82 @@ class ElPerfil(ConCluster):
                 self.assertNotIn(SECRETO, r.content.decode())
                 self.assertNotIn(CONTRASENA, r.content.decode())
         self.assertFalse(PerfilAcceso.objects.filter(nombre='Nuevo').exists())
+
+    def test_al_cambiar_de_tipo_la_clave_no_pasa_al_nuevo(self):
+        # un perfil del cortafuegos con su clave, sin máquinas: a Proxmox VE, sin escribir el secreto, no se queda con
+        # ella (se mandaría al servidor del perfil)
+        perfil = PerfilAcceso(nombre='Cortafuegos', tipo='panos', puerto=443, espera=10)
+        perfil.pon('clave_api', 'CLAVE-DEL-CORTAFUEGOS-1')
+        perfil.save()
+        editar = url_de(PerfilAcceso, 'editar', perfil.pk)
+        datos = {'nombre': 'Cortafuegos', 'tipo': 'proxmox', 'puerto': '443', 'espera': '10', 'reintentos': '1',
+                 'id_token': TOKEN, 'servidor': 'otro.example.org'}
+        r = self.client.post(editar, datos)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('Escribe el secreto del token otra vez',
+                      ' '.join(r.context['form'].errors['nuevo_secreto_token']))
+        self.assertEqual(PerfilAcceso.objects.get(pk=perfil.pk).tipo, 'panos')
+        r = self.client.post(editar, {**datos, 'nuevo_secreto_token': SECRETO})
+        self.assertEqual(r.status_code, 302, r.context and r.context['form'].errors)
+        self.assertEqual(PerfilAcceso.objects.get(pk=perfil.pk).acceso_hipervisor().secreto, SECRETO)
+        # y al revés: al cortafuegos sin escribir la clave, se queda sin ninguna (no con el secreto del token)
+        r = self.client.post(editar, {'nombre': 'Cortafuegos', 'tipo': 'panos', 'puerto': '8006', 'espera': '10',
+                                      'reintentos': '1'})
+        self.assertEqual(r.status_code, 302, r.context and r.context['form'].errors)
+        perfil = PerfilAcceso.objects.get(pk=perfil.pk)
+        self.assertEqual((perfil.tipo, perfil.puerto, perfil.clave_api, perfil.clave_api_escrita), ('panos', 443, '',
+                                                                                                    None))
+        # también sin el formulario: la del tipo de antes no se queda; una escrita (pon), sí
+        perfil.pon('clave_api', 'CLAVE-DEL-CORTAFUEGOS-2')
+        perfil.save()
+        perfil.tipo, perfil.servidor, perfil.usuario = 'proxmox', 'otro.example.org', TOKEN
+        perfil.save()
+        self.assertEqual(PerfilAcceso.objects.get(pk=perfil.pk).clave_api, '')
+        perfil.pon('clave_api', SECRETO)
+        perfil.save()
+        self.assertEqual(PerfilAcceso.objects.get(pk=perfil.pk).lee('clave_api'), SECRETO)
+
+    def test_con_otro_servidor_el_secreto_se_vuelve_a_escribir(self):
+        editar = url_de(PerfilAcceso, 'editar', self.perfil.pk)
+        datos = {'nombre': 'Proxmox CPD', 'tipo': 'proxmox', 'puerto': '8006', 'espera': '10', 'reintentos': '1',
+                 'id_token': TOKEN, 'huella_tls': HUELLA}
+        r = self.client.post(editar, {**datos, 'servidor': 'otro.example.org'})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('Escribe el secreto del token otra vez',
+                      ' '.join(r.context['form'].errors['nuevo_secreto_token']))
+        self.assertEqual(PerfilAcceso.objects.get(pk=self.perfil.pk).servidor, 'pve1.example.org')
+        # el mismo, escrito de otra forma: se queda con el que tenía
+        r = self.client.post(editar, {**datos, 'servidor': ' PVE1.Example.org. '})
+        self.assertEqual(r.status_code, 302, r.context and r.context['form'].errors)
+        self.assertEqual(PerfilAcceso.objects.get(pk=self.perfil.pk).lee('clave_api'), SECRETO)
+        # en vCenter, la contraseña
+        r = self.client.post(url_de(PerfilAcceso, 'editar', self.perfil_vc.pk), {
+            'nombre': 'vCenter', 'tipo': 'vcenter', 'puerto': '443', 'espera': '10', 'reintentos': '1',
+            'cuenta': CUENTA, 'servidor': 'otro-vcenter.example.org'})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('Escribe la contraseña otra vez', ' '.join(r.context['form'].errors['nueva_contrasena']))
+        self.assertNotIn(CONTRASENA, r.content.decode())
+
+    def test_la_migracion_quita_a_los_clusteres_los_perfiles_de_otro_tipo(self):
+        # antes, un clúster podía llevar uno de SNMP (el formulario y el Excel no miraban su tipo): con él no se podía
+        # guardar ni el clúster ni el perfil
+        import importlib
+
+        from django.apps import apps
+        snmp = PerfilAcceso.objects.create(nombre='SNMP del clúster viejo', tipo='snmp_v2c')
+        viejo = Cluster.objects.create(nombre='CPD viejo', plataforma='vmware', perfil_de_acceso=snmp)
+        with self.assertRaises(ValidationError):
+            snmp.full_clean()
+        migracion = importlib.import_module('maquinas.migrations.0021_clusteres_sin_perfil_de_otro_tipo')
+        with contextlib.redirect_stdout(io.StringIO()):
+            migracion.quita_los_de_otro_tipo(apps, None)
+        viejo = Cluster.objects.get(pk=viejo.pk)
+        self.assertIsNone(viejo.perfil_de_acceso)
+        motivo = 'Un clúster solo se lee con un perfil de vCenter o de Proxmox VE: se le quita el de otro tipo'
+        self.assertEqual((eventos(viejo)[0]['quien'], eventos(viejo)[0]['motivo']), ('Migración', motivo))
+        self.assertEqual(Cluster.objects.get(pk=self.cluster.pk).perfil_de_acceso, self.perfil)
+        snmp.full_clean()
+        viejo.full_clean()
 
     def test_donde_se_puede_poner(self):
         snmp = PerfilAcceso.objects.create(nombre='Switches', tipo='snmp_v2c')

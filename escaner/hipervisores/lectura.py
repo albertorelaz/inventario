@@ -5,6 +5,17 @@ inventario. Todo llega ya limpio (acceso.texto, acceso.numero, acceso.mac).
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+MAS_NOMBRES = 20                # los nombres de un aviso, como mucho (los demás, contados)
+
+
+def nombres(lista, total=None):
+    """«a», «b» y «c», en orden y sin repetir: los MAS_NOMBRES primeros y, del resto (hasta total, si se dice), cuántos
+    más son. Para los avisos de la lectura y de lo que cambia en el inventario."""
+    lista = sorted({str(n) for n in lista}, key=str.lower)
+    total = max(total or 0, len(lista))
+    texto = ', '.join(f'«{n}»' for n in lista[:MAS_NOMBRES])
+    return texto + (f' y {total - min(len(lista), MAS_NOMBRES)} más' if total > MAS_NOMBRES else '')
+
 
 @dataclass
 class Host:
@@ -28,10 +39,13 @@ class Tarjeta:
 class Virtual:
     """
     Una máquina virtual (o un contenedor LXC de Proxmox VE): su ID estable en la API (el VMID en Proxmox VE, el UUID de
-    instancia en vCenter), su nombre, el ID del host en el que está (Host.id; '' si no se sabe), qué es («qemu»,
-    «lxc» o «vm»), si está encendida (None: ni encendida ni apagada, como una en pausa o suspendida) con el estado tal
-    como lo dice la API, sus vCPU, su memoria y su disco (en MB; None si no los dice), sus tarjetas de red y, si lo da
-    el agente de dentro, su sistema operativo y su nombre DNS.
+    instancia en vCenter; '' si no se sabe: en vCenter llega con su detalle), su nombre, el ID del host en el que está
+    (Host.id; '' si no se sabe), qué es («qemu», «lxc» o «vm»), si está encendida (None: ni encendida ni apagada, como
+    una en pausa o suspendida) con el estado tal como lo dice la API, sus vCPU, su memoria y su disco (en MB; None si no
+    los dice), sus tarjetas de red y, si lo da el agente de dentro, su sistema operativo y su nombre DNS.
+
+    completa: se ha leído su configuración (Proxmox VE) o su detalle (vCenter). Sin ella no tiene sus MACs ni su disco
+    y, en vCenter, tampoco su ID estable.
     """
     id: str
     nombre: str
@@ -46,6 +60,7 @@ class Virtual:
     sistema: str = ''
     nombre_dns: str = ''
     ref: str = ''               # vCenter: su ID de vCenter («vm-101»), con el que se pide su detalle
+    completa: bool = False
 
     @property
     def macs(self):

@@ -361,7 +361,9 @@ class VirtualLeida(models.Model):
     historial (cambia en cada ronda) y se borra con su máquina o su clúster.
 
     encendida_vista: la última lectura que la vio encendida. Cuenta como «visto» (escaner/vivas.expresion_visto): una
-    virtual que el hipervisor dice encendida no pasa sola a Apagada por no responder a la red.
+    virtual que el hipervisor dice encendida no pasa sola a Apagada por no responder a la red. vista y encendida_vista
+    dicen también si su clúster la sigue viendo (vista, la de su última lectura buena) y si estaba encendida: otro
+    clúster con una virtual con su misma MAC no le quita la máquina (aplica.py).
     """
     maquina = models.OneToOneField('maquinas.Maquina', models.CASCADE, related_name='virtual_leida',
                                    verbose_name='máquina')
@@ -375,6 +377,11 @@ class VirtualLeida(models.Model):
     vista = models.DateTimeField('vista', help_text='La última lectura en la que estaba.')
     encendida_vista = models.DateTimeField('vista encendida', null=True, blank=True,
                                            help_text='La última lectura en la que estaba encendida.')
+    # con db_default, como puertas_sin_cambiar: el código de antes puede seguir guardando enlaces con la base de después
+    macs = models.JSONField('MACs en la API', default=list, db_default=[], blank=True,
+                            help_text='Las de la última lectura que la leyó entera: con ellas se sabe si es la misma '
+                                      'virtual aunque cambie de nombre (Proxmox VE vuelve a usar el VMID de una '
+                                      'borrada).')
 
     NO_SE_IMPORTA = True
 

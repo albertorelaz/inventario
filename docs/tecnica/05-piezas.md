@@ -531,12 +531,16 @@ flowchart TB
 - **Los clústeres de Proxmox VE y vCenter**, en la misma ronda y antes que los equipos: los de un perfil de la API de
   su hipervisor (el perfil va en el clúster y dice dónde está la API). Se leen los hosts y las máquinas virtuales (sin
   las plantillas), con su host, sus vCPU, su memoria, sus discos, sus MACs y, si lo da el agente de dentro, sus IPs.
-  Cada host casa con su máquina física (por su IP o su nombre) y cada virtual con su máquina por su ID en la API
-  (guardado de la lectura anterior), su MAC o su nombre, en ese orden; se ponen al día el anfitrión, el clúster, las
-  vCPU, la memoria, el disco y Activa o Apagada, firmados «API» en el historial, y nada más. Las virtuales nuevas van
-  a la cola de descubiertos (no se da de alta ninguna máquina) y las que ya no están salen como aviso (nunca se borran).
-  Todo lo de un clúster se guarda o no, en una transacción; `lee_snmp --simular` lo hace en una que se deshace. Cada
-  clúster deja su lectura (`LecturaCluster`) con su error o su aviso de configuración.
+  Cada host casa con su máquina física (por su IP o su nombre; por su nombre, no con una de otro clúster que también
+  se lee por su API) y cada virtual con su máquina por su ID en la API (guardado de la lectura anterior), su MAC o su
+  nombre, en ese orden; por su MAC, no con una máquina que va con una virtual que otro clúster sigue viendo (salvo
+  que esa esté apagada y esta encendida), para que dos clústeres no se la quiten en cada ronda. Se ponen al día el
+  anfitrión, el clúster, las vCPU, la memoria, el disco y Activa o Apagada, firmados «API» en el historial, y nada más.
+  Las virtuales nuevas van a la cola de descubiertos (no se da de alta ninguna máquina) y las que ya no están salen
+  como aviso (nunca se borran). Cada clúster tiene su plazo: si se acaba leyendo la configuración (o el detalle) de
+  las virtuales, lo leído vale y las que faltan no cambian sus MACs ni su disco. Todo lo de un clúster se guarda o no,
+  en una transacción; `lee_snmp --simular` lo hace en una que se deshace. Cada clúster deja su lectura
+  (`LecturaCluster`) con su error o su aviso de configuración.
 - **El software instalado** que se lee por SNMP se compara con el catálogo de software: lo que casa con uno escrito a
   mano se apunta con él, y lo demás, con el de su nombre y su versión, que se da de alta en el catálogo si no está
   («alta automática»). Lo automático que ahora casa con otro escrito a mano pasa a ese en la misma fila; lo que deja

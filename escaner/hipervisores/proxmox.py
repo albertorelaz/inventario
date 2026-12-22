@@ -10,8 +10,11 @@ PVEAuditor, que solo ve).
   (/nodes) y las virtuales y los contenedores de todo el clúster (/cluster/resources?type=vm: su nodo, su estado, sus
   vCPU, su memoria y su disco). Las plantillas no son máquinas: se cuentan y no se leen.
 - De cada una, su configuración (/nodes/{nodo}/{qemu|lxc}/{vmid}/config): sus MACs (net0, net1...: «virtio=MAC,...»
-  en las QEMU, «hwaddr=MAC» en los LXC), el tamaño de sus discos y el tipo de sistema. Si la de una no se puede leer
-  (su nodo no responde), se queda con lo de /cluster/resources y la lectura sigue, con un aviso.
+  en las QEMU, «hwaddr=MAC» en los LXC), el tamaño de sus discos (el disco, solo de aquí: el «maxdisk» de
+  /cluster/resources es solo el de arranque) y el tipo de sistema. Si la de una no se puede leer (su nodo no responde),
+  se queda con lo de /cluster/resources, sin sus MACs ni su disco, y la lectura sigue, con un aviso. Si se acaba el
+  plazo de la lectura, las que faltan se quedan igual (con un aviso que las nombra) y lo leído vale: un clúster muy
+  grande no se queda sin leer.
 - Las IPs de dentro, solo de las encendidas y si se puede: el agente QEMU (agent/network-get-interfaces, solo si la
   virtual lo tiene activado) y las interfaces de los LXC. Que no responda, no esté instalado o el token no tenga
   permiso para eso es normal: esa virtual se queda sin IPs (y, sin permiso, las demás no se preguntan). Se dejan de
@@ -23,7 +26,7 @@ from decimal import Decimal
 
 from .. import api_https
 from . import acceso as A
-from .lectura import Host, Lectura, Tarjeta, Virtual
+from .lectura import Host, Lectura, Tarjeta, Virtual, nombres
 
 # lo único que se le pide (con GET): la ruta entera, sin nada más
 NODO = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*'
@@ -57,6 +60,8 @@ SISTEMA_LXC = {'debian': 'Debian', 'ubuntu': 'Ubuntu', 'centos': 'CentOS', 'fedo
 # lo que queda de plazo (segundos) por debajo de lo cual ya no se pregunta a los agentes: lo que falta es lo
 # imprescindible, la configuración de cada virtual
 RESERVA = 60
+# y por debajo de lo cual ya no se pide la configuración de otra virtual: no daría tiempo
+MARGEN = 1
 # lo que dice que el nodo de una virtual no responde: no ha respondido nada (0) o Proxmox VE no ha llegado a él (595 y
 # 596: los códigos de su proxy cuando el nodo no responde o corta)
 NODO_NO_RESPONDE = (0, 595, 596)
@@ -82,6 +87,11 @@ class _Opcional(Exception):
     def __init__(self, estado):
         super().__init__(estado)
         self.estado = estado
+
+
+class _SinPlazo(Exception):
+    """Una pregunta opcional, cortada porque se ha acabado el plazo de la lectura: lo que falta se queda sin leer, y lo
+    leído vale."""
 
 
 class Cliente:
@@ -113,9 +123,10 @@ class Cliente:
         except api_https.CertificadoNoValido as e:
             raise A.de_https(e, (self.acceso.secreto,)) from None
         except api_https.ErrorHTTPS as e:
-            queda = self.destino.queda()
-            if opcional and (queda is None or queda > 0):
-                raise _Opcional(0) from None        # no responde: sin plazo, sí es un error de la lectura entera
+            if opcional:
+                if self._sin_tiempo(0):
+                    raise _SinPlazo from None       # se ha acabado el plazo: lo que falta, sin leer
+                raise _Opcional(0) from None        # no responde (esa virtual, su nodo o su agente)
             raise A.de_https(e, (self.acceso.secreto,)) from None
         if estado == 401:
             raise A.ErrorHipervisor(TOKEN_RECHAZADO, corregir=A.TOKEN_NO_VALE)
@@ -162,18 +173,41 @@ class Cliente:
             if virtual is not None:
                 lectura.virtuales.append(virtual)
         if not ligera:
-            self._nodos_caidos = {h.id for h in lectura.hosts if h.conectado is False}
-            sin_configuracion = 0
-            for virtual in lectura.virtuales:
+            self._configuraciones(lectura)
+        return lectura
+
+    def _sin_tiempo(self, margen=MARGEN):
+        """¿Queda menos de `margen` segundos del plazo de la lectura?"""
+        queda = self.destino.queda()
+        return queda is not None and queda <= margen
+
+    def _configuraciones(self, lectura):
+        """La configuración de cada virtual (y lo que diga su agente), mientras quede plazo: las que faltan al
+        acabarse, sin ella (un aviso las nombra); lo leído vale."""
+        self._nodos_caidos = {h.id for h in lectura.hosts if h.conectado is False}
+        sin_configuracion, sin_tiempo = 0, []
+        for n, virtual in enumerate(lectura.virtuales):
+            if self._sin_tiempo():
+                sin_tiempo = lectura.virtuales[n:]
+                break
+            try:
                 if not self._configuracion(virtual):
                     sin_configuracion += 1
-            if sin_configuracion:
-                lectura.avisos.append(f'No se ha podido leer la configuración de {sin_configuracion} '
-                                      f'virtual{"es" if sin_configuracion != 1 else ""} (¿su nodo no responde?): se '
-                                      'quedan sin sus MACs.')
-            if self._sin_agente:
-                lectura.avisos.append(self._sin_agente)
-        return lectura
+            except _SinPlazo:
+                sin_tiempo = [v for v in lectura.virtuales[n:] if not v.completa]
+                break
+        if sin_configuracion:
+            lectura.avisos.append(f'No se ha podido leer la configuración de {sin_configuracion} '
+                                  f'virtual{"es" if sin_configuracion != 1 else ""} (¿su nodo no responde?): se '
+                                  'quedan sin sus MACs ni su disco en esta lectura.')
+        if sin_tiempo:
+            n = len(sin_tiempo)
+            lectura.avisos.append(f'Se ha acabado el plazo de la lectura ({self.acceso.plazo:g} s) antes de leer la '
+                                  f'configuración de {n} virtual{"es" if n != 1 else ""} '
+                                  f'({nombres((v.nombre for v in sin_tiempo), n)}): se quedan sin sus MACs ni su '
+                                  'disco en esta lectura. Lo demás se ha leído y se guarda.')
+        if self._sin_agente:
+            lectura.avisos.append(self._sin_agente)
 
     @staticmethod
     def _hosts(estado, nodos):
@@ -217,10 +251,9 @@ class Cliente:
             return False
         if not isinstance(config, dict):
             return False
+        virtual.completa = True
         virtual.tarjetas = _tarjetas(config)
-        disco = _disco(config, DISCO_QEMU if virtual.clase == 'qemu' else DISCO_LXC)
-        if disco is not None:
-            virtual.disco_mb = disco
+        virtual.disco_mb = _disco(config, DISCO_QEMU if virtual.clase == 'qemu' else DISCO_LXC)
         tipo = A.texto(config.get('ostype'), 20).lower()
         virtual.sistema = (SISTEMA_QEMU if virtual.clase == 'qemu' else SISTEMA_LXC).get(tipo, '')
         if virtual.clase == 'lxc':
@@ -281,17 +314,18 @@ def _mb(bytes_, maximo=MAS_MB):
 
 
 def _virtual(r):
-    """La Virtual de una fila de /cluster/resources (None si no trae un VMID y un nodo que valgan)."""
+    """La Virtual de una fila de /cluster/resources (None si no trae un VMID y un nodo que valgan). Sin su disco: el
+    «maxdisk» de aquí es solo el de arranque (en un LXC, su rootfs), y el disco es la suma de todos (_configuracion)."""
     vmid = A.numero(r.get('vmid'), 1, VMID_MAXIMO)
     nodo = A.texto(r.get('node'), 253)
     if vmid is None or not ES_NODO.fullmatch(nodo):
         return None
     estado = A.texto(r.get('status'), 30)
     cpu = A.numero(r.get('maxcpu'), 1, MAS_CPU)
-    memoria, disco = _mb(r.get('maxmem')), _mb(r.get('maxdisk'))
+    memoria = _mb(r.get('maxmem'))
     return Virtual(id=str(vmid), nombre=A.texto(r.get('name')) or f'VM {vmid}', host=nodo, clase=r['type'],
                    encendida={'running': True, 'stopped': False}.get(estado), estado=estado,
-                   cpu=Decimal(cpu) if cpu is not None else None, memoria_mb=memoria or None, disco_mb=disco or None)
+                   cpu=Decimal(cpu) if cpu is not None else None, memoria_mb=memoria or None)
 
 
 def _partes(valor):
@@ -383,7 +417,8 @@ def _ips_lxc(datos):
     return salida
 
 
-def lee(acceso, cluster='', ligera=False, transporte=None):
-    """Lee el clúster de Proxmox VE del acceso (cluster: el nombre del clúster del inventario, que en Proxmox VE no
-    hace falta: un perfil lee un clúster entero). Lo llama la ronda en un hilo (no es asíncrono)."""
+def lee(acceso, cluster='', ligera=False, transporte=None, unico=True):
+    """Lee el clúster de Proxmox VE del acceso (cluster y unico: el nombre del clúster del inventario y si es el único
+    con el perfil, que en Proxmox VE no hacen falta: un perfil lee un clúster entero y va en uno solo). Lo llama la
+    ronda en un hilo (no es asíncrono)."""
     return Cliente(acceso, transporte).lee(ligera=ligera)

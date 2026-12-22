@@ -19,6 +19,8 @@ DONDE_VA = (('comunidad', CAMPO_SECRETO['comunidad']), ('usuario', 'usuario'), (
             ('clave de autenticación', CAMPO_SECRETO['clave_autenticacion']),
             ('clave de cifrado', CAMPO_SECRETO['clave_cifrado']))
 SOLO_SE_ESCRIBE = 'Solo se escribe: no se vuelve a enseñar. Al editar, vacía = se queda la que había.'
+# el secreto de un perfil de hipervisor no se queda si cambian el tipo o el servidor (_se_queda)
+OTRO_SERVIDOR = 'Con otro servidor, o al cambiar el tipo del perfil, se vuelve a escribir.'
 
 
 class TiposMasAdelante(forms.Select):
@@ -70,11 +72,12 @@ class PerfilAccesoFormulario(FormularioBase):
     nueva_clave_cifrado = _secreto('clave de cifrado', f'Al menos {CLAVE_MINIMA} caracteres. {SOLO_SE_ESCRIBE}')
     nueva_clave_api = _secreto('clave de API', 'La de la cuenta de solo lectura del cortafuegos (o «Obtener la clave '
                                                f'de API», en la ficha del perfil). {SOLO_SE_ESCRIBE}', largo=1000)
-    nueva_contrasena = _secreto('contraseña', f'La de la cuenta de solo lectura de vCenter. {SOLO_SE_ESCRIBE}')
+    nueva_contrasena = _secreto('contraseña', f'La de la cuenta de solo lectura de vCenter. {SOLO_SE_ESCRIBE} '
+                                              f'{OTRO_SERVIDOR}')
     # el secreto del token de Proxmox VE se guarda en la clave de API (PerfilAcceso.usa), pero tiene su campo: va en
     # su bloque, junto al ID del token (campo_del_secreto)
     nuevo_secreto_token = _secreto('secreto del token', 'El que da Proxmox VE una sola vez, al crear el token '
-                                                        f'(«value»). {SOLO_SE_ESCRIBE}')
+                                                        f'(«value»). {SOLO_SE_ESCRIBE} {OTRO_SERVIDOR}')
     # el usuario de la API de Proxmox VE y de la de vCenter (se guardan en «usuario», como el de SNMP v3)
     id_token = forms.CharField(label='ID del token', required=False, max_length=100,
                                widget=forms.TextInput(attrs={'autocomplete': 'off', 'spellcheck': 'false'}),
@@ -116,6 +119,7 @@ class PerfilAccesoFormulario(FormularioBase):
             if self.instance.tipo == tipo and campo not in self.initial:
                 self.initial[campo] = self.instance.usuario
         self.fields['usuario'].help_text = 'SNMP v3.'
+        self.se_quedan = False          # si se queda con los secretos que tenía (clean: _se_queda)
 
     def clean(self):
         datos = super().clean()
@@ -123,6 +127,7 @@ class PerfilAccesoFormulario(FormularioBase):
         if motivo:
             raise ValidationError(motivo)       # sin la clave del .env no se guarda nada
         tipo = datos.get('tipo')
+        self.se_quedan = self._se_queda(datos)      # con lo de antes en la instancia (_post_clean la cambia)
         self._de_serie(tipo, datos)
         if tipo in DE_API:
             self._valor('clave_api', CAMPO_SECRETO['clave_api'], datos)     # la que había, si no se puede leer
@@ -196,7 +201,11 @@ class PerfilAccesoFormulario(FormularioBase):
             self.add_error('servidor', 'Falta: el nombre o la IP de vCenter, o de un nodo del clúster de Proxmox VE.')
         secreto = 'clave_api' if tipo == TipoPerfil.PROXMOX else 'contrasena'
         campo = campo_del_secreto(secreto, tipo)
-        if self._valor(secreto, campo, datos) == '':
+        if self._valor(secreto, campo, datos) != '':
+            return
+        if self._no_se_queda(secreto):
+            self.add_error(campo, self._otra_vez(secreto))
+        else:
             self.add_error(campo, 'Falta: ' + ('el secreto del token (lo da Proxmox VE una sola vez, al crearlo).'
                                                if tipo == TipoPerfil.PROXMOX else 'la contraseña de la cuenta.'))
 
@@ -219,12 +228,42 @@ class PerfilAccesoFormulario(FormularioBase):
             if datos.get(campo) == de_antes:
                 datos[campo] = de_ahora
 
+    def _se_queda(self, datos):
+        """¿Puede quedarse el perfil con los secretos que ya tenía, si no se escriben otros? Solo si sigue siendo del
+        mismo tipo (la clave de API del cortafuegos no es el secreto del token de Proxmox VE, ni al revés) y, en uno de
+        hipervisor, del mismo servidor: lo que se guardó para un sistema no se manda a otro sin volver a escribirlo."""
+        from escaner.api_https import normaliza_servidor
+        tipo = datos.get('tipo')
+        if not self.instance.pk or tipo != self.instance.tipo:
+            return False
+        if tipo not in DE_HIPERVISOR:
+            return True
+        try:
+            return normaliza_servidor(datos.get('servidor')) == self.instance.servidor
+        except ValueError:
+            return False                # el error ya está en su campo (PerfilAcceso.clean)
+
+    def _no_se_queda(self, secreto):
+        """¿Tenía ese secreto y, con el tipo o el servidor de ahora, no se puede quedar con él (_se_queda)?"""
+        return bool(getattr(self.instance, secreto)) and not self.se_quedan
+
+    @staticmethod
+    def _otra_vez(secreto):
+        """El error de un secreto de hipervisor que hay que volver a escribir porque ha cambiado el tipo o el
+        servidor."""
+        que = 'el secreto del token' if secreto == 'clave_api' else 'la contraseña'
+        return (f'Escribe {que} otra vez: con otro tipo de perfil o con otro servidor, lo que tenía guardado no se '
+                'manda sin volver a escribirlo.')
+
     def _valor(self, secreto, campo, datos):
-        """El secreto con el que va a quedar el perfil: lo escrito o, si se deja vacío, lo que ya tenía. None (con el
-        error en su campo) si lo que tenía no se puede leer con la clave del .env: hay que volver a escribirlo."""
+        """El secreto con el que va a quedar el perfil: lo escrito o, si se deja vacío, lo que ya tenía (si se puede
+        quedar con él: _se_queda; si no, ''). None (con el error en su campo) si lo que tenía no se puede leer con la
+        clave del .env: hay que volver a escribirlo."""
         escrito = datos.get(campo) or ''
         if escrito or not getattr(self.instance, secreto):
             return escrito
+        if not self.se_quedan:
+            return ''
         try:
             return self.instance.lee(secreto)
         except (cifrado.SinClave, cifrado.NoSeDescifra):
@@ -238,6 +277,8 @@ class PerfilAccesoFormulario(FormularioBase):
             escrito = self.cleaned_data.get(campo_del_secreto(secreto, perfil.tipo))
             if escrito and perfil.usa(secreto):
                 perfil.pon(secreto, escrito)
+            elif not self.se_quedan:
+                setattr(perfil, secreto, '')        # la de otro tipo u otro servidor no se queda
         if commit:
             perfil.save()
             self._save_m2m()

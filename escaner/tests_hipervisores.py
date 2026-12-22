@@ -21,6 +21,8 @@ import re
 import ssl
 import tempfile
 import threading
+import time
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -138,12 +140,16 @@ VCENTER = {
 
 class Transporte:
     """Lo que manda las peticiones, de mentira: contesta lo de `respuestas` ({ruta: bytes} o {(método, ruta): (estado,
-    bytes)}; lo que no está, 404) y apunta lo que se le pide."""
+    bytes)}; lo que no está, 404) y apunta lo que se le pide (y los plazos que se le ponen)."""
 
     def __init__(self, respuestas, cambios=None):
         self.respuestas = {**respuestas, **(cambios or {})}
         self.pedidas = []
         self.cerrado = 0
+        self.plazos = []
+
+    def con_plazo(self, segundos):
+        self.plazos.append(segundos)
 
     def pide(self, metodo, ruta, cuerpo, cabeceras):
         self.pedidas.append((metodo, ruta, cuerpo, dict(cabeceras or {})))
@@ -180,6 +186,29 @@ def lee_pve(cambios=None, **kwargs):
 def lee_vc(cambios=None, cluster='CPD Principal', **kwargs):
     t = Transporte(VCENTER, cambios)
     return vcenter.lee(acceso_vc(), cluster, transporte=t, **kwargs), t
+
+
+class SeAcabaElPlazo(Transporte):
+    """Un transporte que, al pedirle `ruta`, gasta el plazo de la lectura del cliente y no responde (como la
+    api_https.Sesion de verdad cuando se acaba: _fuera_de_plazo)."""
+
+    def __init__(self, respuestas, ruta, cambios=None):
+        super().__init__(respuestas, cambios)
+        self.ruta, self.cliente = ruta, None
+
+    def pide(self, metodo, ruta, cuerpo, cabeceras):
+        if ruta == self.ruta:
+            self.pedidas.append((metodo, ruta, cuerpo, dict(cabeceras or {})))
+            self.cliente.destino = replace(self.cliente.destino, hasta=time.monotonic() - 1)
+            raise api_https.ErrorHTTPS('no ha acabado de responder en el plazo de su lectura')
+        return super().pide(metodo, ruta, cuerpo, cabeceras)
+
+
+def lee_cortada(cliente_de, respuestas, ruta, acceso, **kwargs):
+    """Lo leído con un cliente (proxmox.Cliente o vcenter.Cliente) al que se le acaba el plazo al pedir `ruta`."""
+    t = SeAcabaElPlazo(respuestas, ruta)
+    cliente = t.cliente = cliente_de(replace(acceso, plazo=100.0), t)
+    return cliente.lee(**kwargs), t
 
 
 class LoDeProxmox(SimpleTestCase):
@@ -243,13 +272,30 @@ class LoDeProxmox(SimpleTestCase):
         estado = pve([{'node': 'pve1', 'status': 'online'}, {'node': 'pve2', 'status': 'offline'}])
         lec, t = lee_pve({f'{P}/nodes': estado})
         self.assertEqual([h.conectado for h in lec.hosts], [True, False])
-        # la de pve2 no se pregunta (esperaría para nada) y se queda con lo de /cluster/resources
+        # la de pve2 no se pregunta (esperaría para nada) y se queda con lo de /cluster/resources, sin su disco (su
+        # «maxdisk» es solo el de arranque: el disco es la suma de los de su configuración)
         self.assertNotIn(f'{P}/nodes/pve2/qemu/101/config', t.rutas)
-        self.assertEqual((lec.virtuales[1].macs, lec.virtuales[1].memoria_mb), ([], 4096))
+        self.assertEqual((lec.virtuales[1].macs, lec.virtuales[1].memoria_mb, lec.virtuales[1].disco_mb,
+                          lec.virtuales[1].completa), ([], 4096, None, False))
+        self.assertTrue(lec.virtuales[0].completa)
         self.assertIn('No se ha podido leer la configuración de 1 virtual', lec.avisos[0])
         # uno que no responde (595 del proxy de Proxmox VE): lo mismo
         lec, _ = lee_pve({f'{P}/nodes/pve2/qemu/101/config': (595, b'')})
         self.assertEqual(lec.virtuales[1].macs, [])
+
+    def test_si_se_acaba_el_plazo_lo_leido_vale(self):
+        # se acaba al pedir la configuración de db01: lo leído vale y las que faltan se quedan sin ella, con un aviso
+        lec, t = lee_cortada(proxmox.Cliente, PROXMOX, f'{P}/nodes/pve2/qemu/101/config', acceso_pve())
+        self.assertEqual([(v.nombre, v.completa) for v in lec.virtuales],
+                         [('web01', True), ('db01', False), ('ct-dns', False)])
+        self.assertEqual(lec.virtuales[0].macs, ['02:00:00:00:01:00', '02:00:00:00:01:10'])
+        self.assertEqual((lec.virtuales[2].memoria_mb, lec.virtuales[2].disco_mb, lec.virtuales[2].macs),
+                         (512, None, []))
+        self.assertNotIn(f'{P}/nodes/pve1/lxc/200/config', t.rutas)
+        aviso, = lec.avisos
+        self.assertIn('Se ha acabado el plazo de la lectura (100 s) antes de leer la configuración de 2 virtuales '
+                      '(«ct-dns», «db01»)', aviso)
+        self.assertEqual(t.cerrado, 1)
 
     def test_un_nodo_suelto_se_llama_como_el(self):
         lec, _ = lee_pve({f'{P}/cluster/status': pve([{'type': 'node', 'name': 'pve1', 'ip': '192.0.2.11'}]),
@@ -367,6 +413,14 @@ class LoDeVCenter(SimpleTestCase):
         lec, _ = lee_vc(uno, cluster='Otro nombre')
         self.assertEqual(lec.nombre, 'CPD Principal')
         self.assertIn('En vCenter se llama «CPD Principal»', lec.avisos[0])
+        # salvo que el perfil lo tengan varios clústeres del inventario: todos leerían ese y se quitarían sus virtuales
+        with self.assertRaises(A.ErrorHipervisor) as e:
+            lee_vc(uno, cluster='Otro nombre', unico=False)
+        self.assertIn('no tiene un clúster que se llame «Otro nombre»; tiene «CPD Principal» (el perfil lo tienen '
+                      'varios clústeres del inventario', str(e.exception))
+        self.assertEqual(e.exception.corregir, A.CLUSTER_NO_ESTA)
+        lec, _ = lee_vc(uno, cluster='cpd principal', unico=False)
+        self.assertEqual((lec.nombre, lec.avisos), ('CPD Principal', []))
         # la ligera sin nombre (Probar): todo vCenter, sin el detalle
         lec, t = lee_vc(cluster='', ligera=True)
         self.assertEqual(([v.ref for v in lec.virtuales], len(lec.hosts)), (['vm-101', 'vm-201'], 2))
@@ -379,10 +433,32 @@ class LoDeVCenter(SimpleTestCase):
                          ('Ubuntu', [], []))
         lec, _ = lee_vc({('GET', f'{V}/vm/vm-101/guest/identity'): (403, b'')})
         self.assertIn('La cuenta no puede leer lo que da VMware Tools (403)', lec.avisos[0])
-        # el detalle de una que no se puede leer: se queda con lo de la lista
+        # el detalle de una que no se puede leer: se queda con lo de la lista, sin su UUID (su ID de vCenter, «vm-102»,
+        # no es estable: se repite entre un vCenter y otro), y lo dice
         lec, _ = lee_vc({('GET', f'{V}/vm/vm-102'): (404, b'')})
-        self.assertEqual((lec.virtuales[1].id, lec.virtuales[1].memoria_mb, lec.virtuales[1].macs),
-                         ('vm-102', 2048, []))
+        app02 = lec.virtuales[1]
+        self.assertEqual((app02.id, app02.ref, app02.completa, app02.memoria_mb, app02.macs),
+                         ('', 'vm-102', False, 2048, []))
+        self.assertIn('No se ha podido leer el detalle de 1 virtual («app02»)', lec.avisos[0])
+
+    def test_si_se_acaba_el_plazo_lo_leido_vale_y_la_sesion_se_cierra(self):
+        lec, t = lee_cortada(vcenter.Cliente, VCENTER, f'{V}/vm/vm-102', acceso_vc(), cluster='CPD Principal')
+        self.assertEqual([(v.nombre, v.id, v.completa) for v in lec.virtuales],
+                         [('app01', UUID_101, True), ('app02', '', False), ('app03', '', False)])
+        self.assertNotIn(f'{V}/vm/vm-103', t.rutas)
+        self.assertEqual(len(lec.avisos), 1)
+        self.assertIn('Se ha acabado el plazo de la lectura (100 s) antes de leer el detalle de 2 virtuales '
+                      '(«app02», «app03»)', lec.avisos[0])
+        # la sesión se cierra con su propio plazo, aunque se haya acabado el de la lectura
+        self.assertEqual(t.pedidas[-1][:2], ('DELETE', '/api/session'))
+        self.assertEqual(t.plazos, [vcenter.CIERRE])
+
+    def test_la_sesion_https_con_otro_plazo(self):
+        sesion = api_https.Sesion(api_https.Destino('127.0.0.1', 1, '', 10.0, 0).con_plazo(0.001))
+        time.sleep(0.01)
+        self.assertLessEqual(sesion.destino.queda(), 0)
+        sesion.con_plazo(5)
+        self.assertGreater(sesion.destino.queda(), 4)
 
     def test_los_errores(self):
         casos = [
@@ -509,8 +585,9 @@ class JSONEstricto(SimpleTestCase):
         for escrito, guardado in (('PVE1.Example.org.', 'pve1.example.org'), (' 192.0.2.11 ', '192.0.2.11'),
                                   ('[2001:db8::11]', '2001:db8::11'), ('', '')):
             self.assertEqual(api_https.normaliza_servidor(escrito), guardado)
+        # una IPv4 mal escrita (la resolución de nombres lee «0x7f.1» como 127.0.0.1) no es un nombre
         for malo in ('https://pve1.example.org', 'pve1.example.org:8006', 'pve1.example.org/api2', 'con espacio',
-                     '-pve.example.org', 'a' * 300):
+                     '-pve.example.org', 'a' * 300, '0x7f.1', '0x7f000001', '127.1', '1.2.3.4.5'):
             with self.subTest(malo):
                 with self.assertRaises(ValueError):
                     api_https.normaliza_servidor(malo)
