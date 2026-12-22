@@ -435,8 +435,11 @@ class LaPagina(ConBuscador):
         oscuro."""
         base = codigo('conexiones/mapa.js')
         cuerpo = funcion(base, 'function variable(nombre, defecto)')
-        self.assertIn("muestra.style.color = 'var(' + nombre + ')';", cuerpo)
-        self.assertIn('pixel.fillStyle = getComputedStyle(muestra).color;', cuerpo)
+        self.assertIn("testigo.style.color = 'var(' + nombre + ')';", cuerpo)
+        self.assertIn('pixel.fillStyle = getComputedStyle(testigo).color;', cuerpo)
+        # el elemento no se llama como la función que enseña el panel de lo pulsado: la tapaba y pulsar algo fallaba
+        self.assertIn('\n  function muestra(e) {\n', base)
+        self.assertNotRegex(base, r'\bvar muestra\b|\bmuestra = ')
         self.assertIn("if (pixel.fillStyle === '#010203') { return defecto; }", cuerpo)
         self.assertIn('var p = pixel.getImageData(0, 0, 1, 1).data;', cuerpo)
         self.assertIn('\n    variable: variable,\n', base)

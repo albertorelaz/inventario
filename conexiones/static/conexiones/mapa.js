@@ -53,19 +53,20 @@
   // el color de una variable de Tabler, en rgb(): Tabler las da en oklch() y en light-dark() (el de claro o el de
   // oscuro), y Cytoscape no los entiende (pinta de gris lo de colores y de negro el fondo de los nombres), ni mezcla.
   // El navegador lo resuelve en un elemento de la página (con su tema) y lo pasa a rgb al pintarlo en un canvas. Sin
-  // la variable, o si el canvas no lo entiende, defecto
-  var muestra = null, pixel = null;
+  // la variable, o si el canvas no lo entiende, defecto. El elemento, «testigo»: «muestra» es la función que enseña el
+  // panel de lo pulsado (con el mismo nombre, esta variable la tapaba y pulsar algo fallaba)
+  var testigo = null, pixel = null;
   function variable(nombre, defecto) {
     if (!getComputedStyle(document.body).getPropertyValue(nombre).trim()) { return defecto; }
-    if (!muestra) {
-      muestra = document.createElement('span');
-      muestra.setAttribute('aria-hidden', 'true');
+    if (!testigo) {
+      testigo = document.createElement('span');
+      testigo.setAttribute('aria-hidden', 'true');
       pixel = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
     }
-    if (!muestra.isConnected) { document.body.appendChild(muestra); }
-    muestra.style.color = 'var(' + nombre + ')';
+    if (!testigo.isConnected) { document.body.appendChild(testigo); }
+    testigo.style.color = 'var(' + nombre + ')';
     pixel.fillStyle = '#010203';
-    pixel.fillStyle = getComputedStyle(muestra).color;
+    pixel.fillStyle = getComputedStyle(testigo).color;
     if (pixel.fillStyle === '#010203') { return defecto; }
     pixel.clearRect(0, 0, 1, 1);
     pixel.fillRect(0, 0, 1, 1);
