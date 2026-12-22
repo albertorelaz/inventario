@@ -27,6 +27,7 @@ La instalación crea dos grupos (y los pone al día en cada actualización, con 
 | [Préstamos](prestamos.md) de máquinas y periféricos a las personas: prestar, cambiar, devolver y borrar | — | Sí | Sí |
 | [Líneas móviles](lineas-moviles.md): añadir, cambiar y borrar (un operador nuevo es un proveedor: lo da de alta la administración) | — | Sí | Sí |
 | Aplicaciones y sus despliegues, el software instalado en cada máquina, licencias y sus asignaciones, certificados y periféricos | — | Sí | Sí |
+| Importar el [software de una auditoría](importar-y-exportar.md#el-software-de-una-auditoría) (si trae programas que no están en el catálogo, solo la administración) | — | Sí | Sí |
 | Puertos de red de cada equipo (switch, router, firewall...) y los enlaces (cables) entre equipos | — | Sí | Sí |
 | Marcar avisos y conflictos del escáner como revisados | — | Sí | Sí |
 | Equipos descubiertos: revisarlos (darlos de alta, asociarlos o ignorarlos), corregir lo detectado e importar resultados de escaneo (no se añaden a mano; borrarlos, solo la administración) | — | Sí | Sí |
@@ -34,7 +35,7 @@ La instalación crea dos grupos (y los pone al día en cada actualización, con 
 | Añadir notas en el historial | — | Sí | Sí |
 | Accesos de las máquinas y puertos abiertos | — | — | Sí |
 | MACs vistas en los puertos de los switches (las rellenan el SNMP y las plantillas) | — | — | Sí |
-| Perfiles de acceso (cómo se lee cada equipo por SNMP): añadir, cambiar, borrar y probar | — | — | Sí |
+| Perfiles de acceso (cómo se lee cada equipo por SNMP): añadir, cambiar, borrar y probar; ponerle a una máquina o a un clúster el suyo, y confirmar adónde se leen | — | — | Sí |
 | Segmentos, rangos y VRF | — | — | Sí |
 | Fabricantes y modelos de equipo: añadirlos (los que crean de pasada la hoja de máquinas y «Dar de alta» un equipo descubierto) | — | Sí | Sí |
 | Catálogos: categorías de máquina, fabricantes y modelos (cambiarlos y borrarlos), sistemas operativos, proveedores, clústeres, sedes, ubicaciones, etiquetas y roles | — | — | Sí |
@@ -55,7 +56,10 @@ El aviso del software sin soporte del fabricante en la ficha de una máquina (el
 primero) solo sale a quien puede ver el catálogo del software: los dos grupos y los superusuarios.
 
 Los perfiles de acceso los ven los dos grupos, pero sus comunidades y claves no las enseña ninguna página: solo se
-escriben (ver [SNMP](snmp.md#perfiles-de-acceso)).
+escriben (ver [SNMP](snmp.md#perfiles-de-acceso)). Por lo mismo, el «Perfil de acceso» de una máquina o de un
+clúster solo lo pone o lo cambia la administración, y si «Uso diario» le cambia a una máquina con perfil la IP
+principal o el nombre, no se le manda nada hasta que la administración lo confirma ([Quién decide adónde van las
+claves](snmp.md#quién-decide-adónde-van-las-claves)).
 
 **Importar** lo puede hacer quien puede dar de alta algo del inventario (no hace falta la marca «Es staff»), y cada
 fila comprueba los permisos de quien importa: dar de alta lo nuevo y cambiar lo que cambia (en «Altas y cambios»).
@@ -63,6 +67,14 @@ Alguien de «Uso diario» puede importar máquinas, pero no segmentos, y le da e
 nuevo, un acceso (lo que se escribe en «URL de la aplicación» o «URL de gestión») o un software que no está en el
 catálogo (en la plantilla del software de cada máquina); un fabricante o un modelo nuevos sí los crea. «Solo lectura»
 no importa nada.
+
+**El [software de una auditoría](importar-y-exportar.md#el-software-de-una-auditoría)** (Administración → Software de
+la auditoría) lo importa quien puede importar y además dar de alta, cambiar y quitar el software instalado de las
+máquinas: «Uso diario» y los superusuarios. Si el fichero trae programas que no están en el catálogo de software, hace
+falta también poder darlos de alta en él, y «Uso diario» no puede: su revisión dice «No se puede importar». Un
+fichero solo con programas que ya están en el catálogo sí lo importa. Lo que al acabar se quita del catálogo porque
+ya no está en ninguna máquina no lo quita quien importa (no hace falta poder quitar nada del catálogo): lo quita la
+limpieza automática, como al acabar una ronda SNMP, y el historial lo firma «Limpieza automática».
 
 Los grupos se pueden cambiar en Administración → Usuarios y permisos → Grupos, o crear otros, pero cada actualización
 vuelve a dejar «Solo lectura» y «Uso diario» como están aquí. Si quieres otra combinación, crea un grupo con otro
@@ -86,7 +98,9 @@ Administración → Usuarios y permisos → Usuarios → Añadir usuario:
    - **Es superusuario**: puede hacerlo todo, también crear cuentas y cambiar los Ajustes. Dásela a pocas personas.
 
 Cada persona cambia su contraseña en el menú de su nombre, arriba a la derecha: **Cambiar mi contraseña**. Las cuentas
-del dominio la cambian en el dominio. La sesión dura 12 horas.
+del dominio la cambian en el dominio. La sesión dura 12 horas. Allí se pide la contraseña de ahora, y cada vez que no
+es la buena cuenta como un intento fallido de entrar: con varios seguidos, la cuenta se bloquea un rato, como al
+entrar, y no se puede cambiar (así, quien se encuentre una sesión abierta de otro no puede probar contraseñas).
 
 ### La cuenta de cada persona
 
@@ -118,6 +132,7 @@ factor](doble-factor.md).
 ## Quién ve qué en el menú
 
 Cada opción del menú sale solo si la cuenta puede ver esa página. Importar CSV o Excel sale a quien puede dar de alta
-algo del inventario; Usuarios y permisos, a quien tiene «Es staff»; Campos personalizados y Ajustes, a quien puede
-cambiarlos. La lista de
+algo del inventario; Software de la auditoría, a quien además puede dar de alta, cambiar y quitar el software instalado
+de las máquinas (ver arriba); Usuarios y permisos, a quien tiene «Es staff»; Campos personalizados y Ajustes, a quien
+puede cambiarlos. La lista de
 [Primeros pasos](primeros-pasos.md) de Inicio solo la ve quien puede cambiar los Ajustes.

@@ -17,11 +17,12 @@ lista) y el de arriba, además, algo más (ver [Lo que el buscador de arriba bus
   modelo «Zentro Gate 200F» y el «ZentroGate 100E»; «sw core» y «swcore» encuentran «SW-CORE». El espacio que no parte
   la línea (el de lo pegado de una hoja de cálculo) también es un espacio. Esto se mira en los
   campos de texto corto (nombres, modelos, part numbers, números de serie y de inventario, IMEI, descripciones), no en
-  las IPs, las MACs, las webs, los correos, los comentarios ni las rutas. El principio de una IP («10.20.1») no se
+  las IPs, las MACs, las webs, los correos, los comentarios ni las rutas. El principio de una IP («192.0.2») no se
   busca así: encontraría cifras sueltas en números de serie o de teléfono.
-- **IPs y MACs**: las IPs, por su principio («10.20.1»); las MACs, por un trozo escrito de cualquier forma
-  («02:00:5e», «02-00-5E», «0200.5e01») de al menos 4 cifras (en las máquinas y las IPs, 6 si va sin separadores:
-  «2024» o «cafe» no son una MAC); y el **fabricante de una MAC**, por su nombre (ver
+- **IPs y MACs**: las IPs, por su principio («192.0.2»); las MACs, por un trozo escrito de cualquier forma
+  («02:00:5e», «02-00-5E», «0200.5e01») de al menos 4 cifras (en las listas de máquinas y de IPs, 6 si va sin
+  separadores: «2024» o «cafe» no son una MAC; en el grupo «IPs vistas con esa MAC» de la búsqueda de arriba, 4
+  bastan, como en las tablas de MACs: ver abajo); y el **fabricante de una MAC**, por su nombre (ver
   [Máquinas](maquinas.md#la-lista-y-sus-filtros)).
 - **IMEI**: también escrito a trozos, con espacios, guiones o puntos («35 123456 789012 3», «123.456»).
 - **Nunca se busca en un secreto**: ni las claves de los perfiles de acceso, ni dónde está la clave de una licencia o
@@ -38,7 +39,7 @@ Lo que encuentra «Buscar» en la lista; el buscador de arriba encuentra lo mism
 | --- | --- |
 | **Máquinas** | Nombre, descripción, números de serie y de inventario, los dos IMEI, usuario admin, sistema operativo (y su versión), responsable (nombre, login, código y correo), modelo (nombre y part number) y su fabricante, categoría, proveedor, departamento, sede, ubicación (su ruta y su sede), clúster, anfitrión, etiquetas, sus IPs, sus MACs y el fabricante de sus MACs |
 | **Direcciones IP** | La dirección, nombre DNS, descripción, nombre de la reserva DHCP, máquina, etiquetas, la MAC vista y la de la reserva (un trozo) y el fabricante de la MAC vista |
-| **Segmentos** | La red («10.20.» o «10.20.0.0/16»), la VLAN (el número), descripción y etiquetas |
+| **Segmentos** | La red («192.0.2.» o «192.0.2.0/24»), la VLAN (el número), descripción y etiquetas |
 | **Rangos** y **VRF** | Descripción y servidor DHCP; nombre, RD y descripción |
 | **Personas** | Nombre, login, código, correo, teléfono, cargo, descripción, empresa, sus grupos y etiquetas |
 | **Grupos de personas** | Nombre, descripción, su ruta (los grupos que lo contienen) y etiquetas |
@@ -53,7 +54,7 @@ Lo que encuentra «Buscar» en la lista; el buscador de arriba encuentra lo mism
 | **Proveedores** | Nombre, soporte, nº de cliente, web y etiquetas |
 | **Accesos** | La URL o dirección, descripción y máquina |
 | **Equipos descubiertos** | Nombre, sistema, fabricante y modelo detectados, nº de serie, su IP, su MAC y el fabricante de la MAC |
-| **Apps encontradas** | Título, URL (también con su puerto: «192.0.2.10:8080») y adónde redirige, servidor (lo que dice la web de sí misma), su IP (por su principio), el nombre DNS de la IP y el nombre de la máquina. Lo que ha escrito la web sale como texto ([Apps encontradas](apps-encontradas.md)) |
+| **Apps encontradas** | Título, URL (también con su puerto: «192.0.2.10:8080») y adónde redirige, el nombre con el que se leyó (la de un servidor con varias webs en la misma IP), servidor (lo que dice la web de sí misma), su IP (por su principio), el nombre DNS de la IP y el nombre de la máquina. Lo que ha escrito la web sale como texto ([Apps encontradas](apps-encontradas.md)) |
 | **MACs** y **MACs vistas** | La MAC, su fabricante, descripción y máquina; la MAC, su fabricante, switch, puerto, comentarios y la máquina dueña de la MAC |
 | **Puertos de red** | Puerto, descripción, máquina y comentarios |
 | **Catálogos** | Clústeres: nombre y etiquetas. Categorías: nombre y descripción. Fabricantes: nombre y sus otros textos. Modelos: nombre, part number y fabricante. Sistemas operativos: nombre, sus otros textos y versión. Tipos de periférico: nombre, plural y comentarios |
@@ -68,7 +69,10 @@ buscador de arriba.
   lopez», a «Ana García López». Salen primero las que más se parecen. Las personas que ya no están también salen (lo
   dice su detalle), y las máquinas retiradas también.
 - Una **IP registrada** va directa a su ficha; una que no lo está encuentra el segmento que la contiene.
-- Una **MAC** encuentra, en su propio grupo, las IPs que respondieron con ella (una que también se encuentra por su
-  nombre DNS o su descripción sale en los dos grupos).
+- Una **MAC** encuentra, en su propio grupo («IPs vistas con esa MAC»), las IPs que respondieron con ella (una que
+  también se encuentra por su nombre DNS o su descripción sale en los dos grupos). Ahí basta un trozo de 4 cifras
+  hexadecimales, también sin separadores, como en las tablas de MACs: «0050» o «cafe» sacan ese grupo con las IPs
+  cuya MAC vista las lleva (con «5056», todas las virtuales de VMware), aunque en la lista de IPs no se busquen en la
+  MAC.
 - Cada tabla sale solo a quien puede verla, con sus 25 primeras filas; «Ver todos en la lista» abre su lista con lo
   mismo en «Buscar».

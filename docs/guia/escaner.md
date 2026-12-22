@@ -25,8 +25,9 @@ Va en el contenedor `descubrimiento`, que solo arranca con `COMPOSE_PROFILES=des
   el nombre DNS de cada IP, los certificados de sus puertos HTTPS y sus webs (las
   [apps encontradas](apps-encontradas.md)).
 
-Además lanza la [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria) cada día a las 00:00 UTC, como el
-contenedor `tareas`: nunca corren dos a la vez.
+La [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria) no va aquí: la lanza el contenedor `tareas`, que
+está siempre en marcha. Este entra en la base con la cuenta del escáner, que solo puede escribir lo que apunta el
+escáner, y la limpieza borra de todo el inventario.
 
 La [lectura SNMP periódica](snmp.md#la-lectura-periódica) de los equipos con perfil de acceso no va aquí, sino en el
 contenedor `lecturas`, que arranca con el descubrimiento: necesita la clave de cifrado de los perfiles, y este
@@ -48,7 +49,7 @@ sus /24) no se recorre él mismo: se recorren sus subsegmentos.
 «Sin escanear (el escáner solo ve la tabla global)», también en IPs → Avisos del escáner, y el formulario y la
 importación lo avisan al marcarlo. Lo que guarda el escáner (el histórico, los avisos, los conflictos) va por la
 dirección, sin VRF, así que es de la tabla global: en una IP, un segmento o un rango de un VRF no se lee nunca (la
-10.0.0.5 de un VRF no enseña lo de la 10.0.0.5 global). Sus pestañas Histórico, Avisos, Conflictos de IP y Cambios
+192.0.2.5 de un VRF no enseña lo de la 192.0.2.5 global). Sus pestañas Histórico, Avisos, Conflictos de IP y Cambios
 del escáner salen vacías, con la nota «El escáner solo ve la tabla global», y la ocupación de un rango de un VRF solo
 cuenta sus IPs registradas.
 
@@ -357,8 +358,19 @@ IPs (las registradas de los segmentos con «Escanear», nunca las de máquinas e
 - además, el puerto de los despliegues de la máquina que responden «Sí» (ver arriba): un 8080 con TLS también se lee.
 
 Solo se lee el certificado del saludo TLS, sin comprobar su cadena, y no se envía nada más. Se usan los mismos puertos
-TCP que ya abren el escaneo de puertos y ¿Responde?, así que no hace falta otra regla en el cortafuegos. Si la IP
-tiene nombre DNS, se pide el certificado de ese nombre (un servidor con varios sitios enseña el suyo).
+TCP que ya abren el escaneo de puertos y ¿Responde?, así que no hace falta otra regla en el cortafuegos.
+
+Primero se pide sin nombre, como quien abre `https://IP`, y después con cada nombre que se conoce de ese puerto: un
+servidor con varias webs en la misma IP enseña el certificado de cada una solo a quien la pide por su nombre (en el
+saludo TLS: es lo que se llama SNI). Los nombres son los mismos con los que se piden las webs (ver [Varias webs en la
+misma IP](apps-encontradas.md#varias-webs-en-la-misma-ip)): los del inventario, los del certificado que acaba de
+enseñar y los de las webs que ya se han encontrado por su nombre en ese puerto. Siempre a la misma IP: el nombre no se
+busca en el DNS. Con los mismos topes que las webs: unos 10 nombres por puerto (los de las aplicaciones desplegadas en
+ese puerto primero, y los demás por turnos de un escaneo a otro), 30 por IP y 1000 en cada escaneo. Un certificado mal
+hecho (que no se puede leer entero) no para el paso: se apunta lo que se entiende de él. Sus textos se guardan sin
+caracteres de control ni invisibles (un nombre con un carácter nulo no se puede guardar tal cual), y uno que aun así
+no se puede apuntar sale con «!!» y el paso sigue con los demás. El mismo certificado leído con varios nombres (o en
+varios puertos) se apunta una vez.
 
 Qué hace con cada uno, en Certificados:
 
@@ -371,10 +383,15 @@ Qué hace con cada uno, en Certificados:
 | **Uno autofirmado** (el de muchos switches, iDRAC o impresoras) | No se apunta, solo se cuenta: llenaría la lista y las pendientes de Inicio de avisos de caducidad de equipos |
 | **Uno en una IP sin máquina** (en Revisar) | No se apunta: primero hay que saber qué equipo es |
 
-Lo que da de alta o cambia queda en su historial firmado «Escáner», con «Leído en https://IP:puerto». La línea
-«Certificados: …» del resultado de `manage.py puertos` dice cuántos puertos TLS ha mirado, cuántos certificados ha
-leído y cuántos son nuevos, renovados o autofirmados; uno que no se puede apuntar (por ejemplo, porque ya hay otro con
-el mismo CN, caducidad y nº de serie pero con otra huella) sale debajo con «!!» y el escaneo sigue.
+Lo que da de alta o cambia queda en su historial firmado «Escáner», con «Leído en https://IP:puerto» (y el nombre
+detrás, entre paréntesis, si se leyó con uno). La línea «Certificados: …» del resultado de `manage.py puertos` dice
+cuántos puertos TLS ha mirado, cuántos certificados ha leído, cuántos son nuevos, renovados o autofirmados, cuántas
+lecturas ha hecho con un nombre y, si los hay, cuántos nombres se han quedado sin probar por los topes; uno que no se
+puede apuntar (por ejemplo, porque ya hay otro con el mismo CN, caducidad y nº de serie pero con otra huella) sale
+debajo con «!!» y el escaneo sigue con los demás. Uno mal hecho (una extensión repetida, un tipo de nombre que no se
+conoce) se apunta sin sus otros nombres, y uno que no se entiende en absoluto se deja: ninguno para la lectura de los
+demás. Uno que «no caduca» (el 31/12/9999, como el de algunos equipos) se lee con esa caducidad, y los caracteres de
+control de sus nombres se quitan.
 
 ### Las webs de los puertos abiertos
 
@@ -384,18 +401,24 @@ números que suelen ser una web (81 a 85, 8082, 10443...). Por HTTPS en los puer
 GET y nada más: sin cookies, usuarios ni contraseñas, sin proxy, 5 segundos por paso y 256 KB de la página como mucho.
 Solo sigue las redirecciones a la misma IP y a uno de los puertos web que acaba de ver abiertos en ella; la que va a
 otra máquina o a otro puerto se apunta y no se sigue. Una web leída bien no se vuelve a pedir hasta pasadas 20 horas
-(una que falló, 2 horas).
+(una que falló, 2 horas). Además de a la IP, pide cada puerto con los nombres que conoce de él (solo los que el
+inventario pone en esa máquina y los de su certificado; de muchos, unos pocos en cada escaneo, por turnos), por si el
+servidor tiene varias webs en la misma IP: siempre a la misma IP, con el nombre solo en la petición (ver [Varias webs
+en la misma IP](apps-encontradas.md#varias-webs-en-la-misma-ip)).
 
 Lo que responde cada una (el código HTTP, el título, el servidor, adónde redirige, su certificado) se apunta en
-**Descubrimiento → Apps encontradas**, una fila por puerto, para darla de alta como aplicación o descartarla: ver
-[Apps encontradas](apps-encontradas.md). Solo se conecta a los puertos web que el escaneo de puertos acaba de ver
-abiertos (también al seguir una redirección), así que tampoco hace falta otra regla en el cortafuegos. Lo que apunta
-o cambia queda en su historial firmado «Escáner», con «Leída en http://IP:puerto».
+**Descubrimiento → Apps encontradas**, una fila por puerto (y una más por cada nombre que enseña otra web), para
+darla de alta como aplicación o descartarla: ver [Apps encontradas](apps-encontradas.md). Solo se conecta a los
+puertos web que el escaneo de puertos acaba de ver abiertos (también al seguir una redirección), así que tampoco hace
+falta otra regla en el cortafuegos. Lo que apunta o cambia queda en su historial firmado «Escáner», con «Leída en
+http://IP:puerto» (o «Leída en https://nombre (IP 192.0.2.10)»).
 
 La línea «Webs: …» del resultado de `manage.py puertos` dice cuántos puertos web ha visto, cuántos ha leído (los
-demás se leyeron hace poco), cuántos responden y cuántas webs son nuevas (las que responden por primera vez). Si una
-no se puede apuntar, sale debajo con «!!»; si la lectura entera falla, lo dice con «!!» (y va al log con su detalle),
-y el escaneo de puertos ya está guardado.
+demás se leyeron hace poco), cuántos responden y cuántas webs son nuevas (las que responden por primera vez); también
+cuántas lecturas ha hecho por un nombre (y cuántas no se apuntan porque enseñan lo mismo que la de la IP) y, si los
+hay, cuántos nombres se han quedado sin probar por los topes. Los nombres de los certificados que no valen se cuentan
+en el log, con unos ejemplos. Si una no se puede apuntar, sale debajo con «!!»; si la lectura entera falla, lo dice
+con «!!» (y va al log con su detalle), y el escaneo de puertos ya está guardado.
 
 ## Probarlo a mano
 

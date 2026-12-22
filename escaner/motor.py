@@ -426,17 +426,35 @@ class Pasada:
                 except Exception as e:  # noqa: BLE001
                     self.out(f'  !! No se pudo dar de alta {o.direccion}: {e}')
             self._a_la_cola(guardadas)
+            saltadas = set()        # las que alguien ha cambiado a mano durante la pasada (o su cambio falla): ni uno más
             for o, antes, despues, texto in self.cambios:
+                if o.pk in saltadas:
+                    continue        # (sin sacarla de actualizar: su última respuesta y su MAC vista van igual)
                 self.actualizar.pop(o.pk, None)
                 resumen = f'{NOMBRES.get(antes, antes)} → {NOMBRES.get(despues, despues)}. {texto}'
                 try:
                     with transaction.atomic(), pghistory.context(usuario=AUTOR, motivo=resumen[:500], pasada=self.id_pasada):
-                        # la máquina solo se escribe en las que enlaza (si no, pisaría la que alguien haya puesto
-                        # a mano durante la pasada)
+                        # el estado, solo si sigue siendo el que se leyó al empezar (la fila, bloqueada mientras): si
+                        # alguien lo ha cambiado a mano durante la pasada (Reservada, Rango DHCP...), no se pisa
+                        ahora_es = (DireccionIP.objects.select_for_update().filter(pk=o.pk)
+                                    .values_list('estado', flat=True).first())
+                        if ahora_es != antes:
+                            if ahora_es is not None:
+                                self.out(f'  !! {o.direccion} no pasa a {NOMBRES.get(despues, despues)}: durante la '
+                                         f'pasada ha pasado a {NOMBRES.get(ahora_es, ahora_es)}')
+                                o.estado = ahora_es
+                                self.actualizar[o.pk] = o       # su última respuesta y su MAC vista, sí
+                                saltadas.add(o.pk)
+                            continue
+                        # cada cambio con su estado (la misma IP puede cambiar dos veces en una pasada: Candidata →
+                        # Asignada → Conflicto de IP): el siguiente parte del que escribe este. La máquina solo se
+                        # escribe en las que enlaza (si no, pisaría la que alguien haya puesto a mano durante la pasada)
+                        o.estado = despues
                         o.save(update_fields=['estado', 'ultima_respuesta', 'visto_por', 'mac_vista', 'modificado']
                                + (['maquina'] if o.pk in self.enlazadas else []))
                 except Exception as e:  # noqa: BLE001
                     self.out(f'  !! No se pudo cambiar el estado de {o.direccion}: {e}')
+                    saltadas.add(o.pk)
             # la última respuesta y la MAC vista no van al historial (cambian en cada pasada)
             DireccionIP.objects.bulk_update(list(self.actualizar.values()), ['ultima_respuesta', 'visto_por', 'mac_vista'],
                                             batch_size=200)

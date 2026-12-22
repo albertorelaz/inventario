@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import vistas
+from . import vistas, vistas_auditoria
 
 app_name = 'importacion'
 
@@ -23,4 +23,9 @@ urlpatterns = [
     path('<int:pk>/parar/', vistas.parar, name='parar'),
     path('<int:pk>/revision/descargar/', vistas.revision_descargar, name='revision_descargar'),
     path('<int:pk>/resultado/descargar/', vistas.resultado_descargar, name='resultado_descargar'),
+    # el software instalado de las máquinas, del fichero de una auditoría
+    path('auditoria/', vistas_auditoria.inicio, name='auditoria'),
+    path('auditoria/<int:pk>/', vistas_auditoria.revision, name='auditoria_revision'),
+    path('auditoria/<int:pk>/importar/', vistas_auditoria.importar, name='auditoria_importar'),
+    path('auditoria/<int:pk>/descargar/', vistas_auditoria.descargar, name='auditoria_descargar'),
 ]

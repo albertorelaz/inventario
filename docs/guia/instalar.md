@@ -213,7 +213,14 @@ Antes, por este orden:
 comprueba su huella (si no es la del `.env`, para sin arrancar nada y todo sigue como estaba), pasa la base a la
 versión de PostgreSQL de su imagen si es otra (abajo), rehace y comprueba sus índices si su imagen cambia de libc
 (de Debian a Alpine, abajo), pasa las migraciones, pone al día los grupos de permisos y arranca. Esa copia se queda
-en `/root/backups` y no se borra sola (ver [Copias de seguridad](copias.md)).
+en `/root/backups` y no se borra sola (ver [Copias de seguridad](copias.md)). Sin esa copia no sigue: si la base
+está parada (`docker compose stop`, o se ha caído), la arranca para hacerla, y si no arranca, para; si se quitó su
+contenedor (`docker compose down`) y sus datos siguen en su volumen, para y pide arrancarla antes como estaba
+(`docker compose up -d db`) con la `INVENTARIO_BD_IMAGEN` de antes y, si era PostgreSQL 17 o anterior (el volumen
+`datos`), también con los ficheros de `docker/servidor` de antes (su `compose.yaml`). Con la imagen de otra versión, o
+una 17 con el `compose.yaml` de ahora, la base arrancaría vacía: la copia y la actualización serían de esa base vacía y
+tus datos se quedarían en su volumen sin usar. Antes de volver a lanzarlo, mira que tiene tus datos (el mensaje dice
+cómo). Solo sin contenedor ni volumen la toma por la primera instalación.
 
 ### Si cambia la versión de PostgreSQL
 
@@ -230,10 +237,9 @@ datos a la de la imagen él solo (`cambia_postgres.sh`, en su paso 5):
 - Si algo falla, quita lo que haya empezado de la base nueva, vuelve a arrancar lo que había parado y no sigue: todo
   queda como estaba, con la base de antes.
 
-Si la base no tiene contenedor (por ejemplo, después de un `docker compose down`), sus datos no se pueden leer: si no
-son ya de la versión de la imagen, `actualizar.sh` no sigue y dice qué hacer (con la configuración nueva arrancaría una
-base vacía). Lo mismo si el volumen nuevo ya tiene la carpeta de esa versión, de un intento anterior o de antes de
-volver atrás: dice cómo quitar solo esa carpeta.
+Si la base no tiene contenedor (por ejemplo, después de un `docker compose down`), `actualizar.sh` no llega aquí: para
+antes de la copia y dice cómo arrancarla como estaba (arriba). Si el volumen nuevo ya tiene la carpeta de esa versión,
+de un intento anterior o de antes de volver atrás, dice cómo quitar solo esa carpeta.
 
 También arranca `lecturas`, la lectura SNMP periódica, aunque se hubiera parado a mano: su primera ronda va sola la
 siguiente vez que toque («Minutos entre consultas SNMP»; con 60, a la siguiente en punto). Para mirar antes lo que
@@ -275,8 +281,8 @@ nombre repetido podría entrar. Así que, si los índices de la base no son de l
   en el `.env` las dos líneas `INVENTARIO_BD_IMAGEN` de antes; con la clave de la firma en el servidor, como se dice
   abajo, en «Volver atrás»).
 
-Si la base no tiene contenedor (después de un `docker compose down`), no se sabe con qué imagen estaba: la arranca con
-la nueva y, si no tiene nada apuntado, rehace sus índices igual.
+Si la base no tiene contenedor (después de un `docker compose down`), `actualizar.sh` para antes de la copia y pide
+arrancarla con la imagen con la que estaba (arriba); con ella en marcha, sigue como siempre.
 
 Las siguientes actualizaciones, con otra imagen de Alpine (con los parches del día), no rehacen nada: solo cuando
 cambia la versión de la libc o de ICU. Para comprobar los índices cuando se quiera, con la base en marcha con la imagen

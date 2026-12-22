@@ -1,0 +1,19 @@
+{# De una app encontrada leída por un nombre: las aplicaciones cuya URL de acceso va a ese nombre pero que no casan con ella porque no están desplegadas en su máquina (encontradas.sin_desplegar) #}
+{% if sin_desplegar %}
+  <div class="alert alert-info mt-2 mb-0" role="alert">
+    {% for aplicacion in sin_desplegar %}
+      <div>
+        La URL de acceso de <a href="{{ aplicacion.get_absolute_url }}">«{{ aplicacion }}»</a> va a este nombre, pero
+        {% if object.maquina %}no está desplegada en «{{ object.maquina }}»{% else %}la IP {{ object.ip_texto }} no es de ninguna máquina{% endif %}:
+        por eso sigue por revisar (el nombre puede venir del certificado, que lo escribe cualquiera, y la web puede ser
+        una copia).
+        {% if object.maquina %}
+          Si esta web es esa aplicación (la sirve esta máquina, como un proxy inverso), añade su despliegue en esta
+          máquina y pasa a «Ya en el inventario».
+        {% else %}
+          Si esta web es esa aplicación, apunta la IP en su máquina y añade allí su despliegue.
+        {% endif %}
+      </div>
+    {% endfor %}
+  </div>
+{% endif %}

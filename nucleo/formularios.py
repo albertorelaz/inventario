@@ -2,6 +2,21 @@ import json
 
 from django import forms
 
+from .filtros import un_id
+
+
+class NumeroRedondeado(forms.DecimalField):
+    """El número de un campo personalizado (CampoPersonalizado.redondea): los decimales de más se redondean en vez
+    de no valer, y las cifras enteras de más no valen. Sin decimal_places, el navegador tampoco los rechaza (step
+    «any»)."""
+
+    def to_python(self, value):
+        from .models import CampoPersonalizado
+        numero = super().to_python(value)
+        if numero is None or not numero.is_finite():
+            return numero       # validate() dice que no es un número
+        return CampoPersonalizado.redondea(numero)
+
 
 class FormularioBase(forms.ModelForm):
     """
@@ -83,7 +98,7 @@ class FormularioBase(forms.ModelForm):
                 puestas += self.data.getlist(self.add_prefix(nombre))
             ids = [str(getattr(e, 'pk', e)) for e in puestas]
             opciones = campo.iterator(campo)
-            opciones.queryset = Etiqueta.de_la_tabla(tabla, [i for i in ids if i.isdigit()])
+            opciones.queryset = Etiqueta.de_la_tabla(tabla, [i for i in ids if un_id(i) is not None])
             campo.widget.choices = opciones
 
     @staticmethod

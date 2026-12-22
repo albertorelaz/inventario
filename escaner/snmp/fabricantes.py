@@ -180,9 +180,9 @@ def _primero(leido, oids):
 # El modelo y la versión de cada fabricante, de su descripción y de lo leído. sysDescr es lo primero que se cambia en
 # un equipo (hay quien le pone su nombre): si no tiene la forma de la del fabricante, no cuenta.
 JUNOS_DESCRIPCION = re.compile(r'^Juniper Networks, Inc\. (\S+) .*\bkernel JUNOS ([^, ]+)')
-JUNOS_VERSION = re.compile(r'^\d+\.\d+[A-Z][\w.-]*$')       # 18.4R4, 15.1X53-D55.5, 22.2R3-S1.3-EVO
-JUNIPER_MODELO = re.compile(r'^(?:node\d+\s+)?Juniper ([A-Za-z]+\d\S*)')       # «Juniper EX3400-48T Switch»
-MODELO_SUELTO = re.compile(r'^[A-Za-z]+\d[\w+-]*$')                            # «QFX5130-32CD»
+JUNOS_VERSION = re.compile(r'^[0-9]+\.[0-9]+[A-Z][\w.-]*$')       # 18.4R4, 15.1X53-D55.5, 22.2R3-S1.3-EVO
+JUNIPER_MODELO = re.compile(r'^(?:node[0-9]+\s+)?Juniper ([A-Za-z]+[0-9]\S*)')       # «Juniper EX3400-48T Switch»
+MODELO_SUELTO = re.compile(r'^[A-Za-z]+[0-9][\w+-]*$')                            # «QFX5130-32CD»
 
 
 def _juniper(sistema, leido):
@@ -204,8 +204,8 @@ def _juniper(sistema, leido):
 
 
 # «Aruba JL635A 8325 GL.10.04.2000», «HPE ANW JL658A 6300M 24SFP+ 4SFP56 Swch FL.10.16.1006»
-AOS_CX_DESCRIPCION = re.compile(r'^(?:Aruba|HPE ANW|HPE Aruba Networking) ([A-Z0-9]+) .*?([A-Za-z]+\.\d+\.\d+\.\d+)$')
-AOS_CX_VERSION = re.compile(r'^(?:[A-Z]{2}|Virtual)\.\d+\.\d+\.\d+$')
+AOS_CX_DESCRIPCION = re.compile(r'^(?:Aruba|HPE ANW|HPE Aruba Networking) ([A-Z0-9]+) .*?([A-Za-z]+\.[0-9]+\.[0-9]+\.[0-9]+)$')
+AOS_CX_VERSION = re.compile(r'^(?:[A-Z]{2}|Virtual)\.[0-9]+\.[0-9]+\.[0-9]+$')
 
 
 def _aruba_cx(sistema, leido):
@@ -218,8 +218,8 @@ def _aruba_cx(sistema, leido):
 
 
 # «HP J9775A 2530-48G Switch, revision YA.16.11.0014, ROM ...», «HP 1820-8G Switch J9979A, PT.01.14, Linux ...»
-HP_NUMERO = re.compile(r'\b(J\d{4}[A-Z]|JL\d{3}[A-Z]|R\d[A-Z0-9]{3}[A-Z])\b')
-HP_REVISION = re.compile(r'(?:\brevision |, )([A-Z]{1,2}\.\d+\.\d+(?:\.\d+)?)\b')
+HP_NUMERO = re.compile(r'\b(J[0-9]{4}[A-Z]|JL[0-9]{3}[A-Z]|R[0-9][A-Z0-9]{3}[A-Z])\b')
+HP_REVISION = re.compile(r'(?:\brevision |, )([A-Z]{1,2}\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)\b')
 
 
 def _procurve(sistema, leido):
@@ -244,7 +244,7 @@ def _exos(sistema, leido):
 
 
 # «VSP-8404C (6.1.2.1)», «7520-48Y-8C-FabricEngine (9.0.4.0)», «VSP-4850GTS-PWR  (5.1.1.0)  HW Base: VSP 4850»
-VOSS_DESCRIPCION = re.compile(r'^([A-Za-z0-9][\w+-]*)\s+\((\d+\.\d+\.\d+\.\d+\w*)\)')
+VOSS_DESCRIPCION = re.compile(r'^([A-Za-z0-9][\w+-]*)\s+\(([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\w*)\)')
 
 
 def _voss(sistema, leido):
@@ -299,7 +299,7 @@ FAMILIAS = (
     # hpEtherSwitch (.11) y los ProCurve apilados (.8, «HP Stack»)
     # (con el mismo sysObjectID van los 1820, 1920S e Instant On, que llevan otro sistema: «PT.01.14»)
     Familia('ArubaOS-Switch', HP, ('1.3.6.1.4.1.11.2.3.7.11', '1.3.6.1.4.1.11.2.3.7.8'), serie=HP_SERIE,
-            version=HP_VERSION, sistema='ArubaOS-Switch', version_del_sistema=re.compile(r'^[A-Z]{1,2}\.1\d\.'),
+            version=HP_VERSION, sistema='ArubaOS-Switch', version_del_sistema=re.compile(r'^[A-Z]{1,2}\.1[0-9]\.'),
             extrae=_procurve),
     Familia('EXOS', EXTREME, ('1.3.6.1.4.1.1916',), descripcion=re.compile(r'^ExtremeXOS\b'), sistema='EXOS',
             pide=(EXTREME_ID,), extrae=_exos),
@@ -338,7 +338,7 @@ def _texto(valor):
 
 
 # «v7.2.5,build1517,230606 (GA.F)», «FortiGate-60F v7.4.13,build2933,...», «FortiWeb-400E 7.0.2,build0067,...»
-VERSION_FORTINET = re.compile(r'(?:^|[\s-])v?(\d+(?:\.\d+)+)\s*,\s*build\s*(\d+)', re.IGNORECASE)
+VERSION_FORTINET = re.compile(r'(?:^|[\s-])v?([0-9]+(?:\.[0-9]+)+)\s*,\s*build\s*([0-9]+)', re.IGNORECASE)
 
 
 def limpia_version(texto, familia=None):
@@ -364,11 +364,11 @@ MODELO_FORTINET = re.compile(r'^(forti\s*gate\s*rugged|forti\s*gate|forti\s*wifi
 # con alguna cifra más y los añadidos de Fortinet («200F», «60EPOE», «5001E1», «60F-3G4G», «50G-5G», «60E-DSLJ»,
 # «80F-2R-POE»), o una máquina virtual en mayúsculas («VM64», «VM64-KVM», «ARM64KVM»). No lo son un nombre
 # («Madrid-01», «DMZ-1», «VMware»), «01» ni un nº de serie («100FTK19000001», «60D4614037969»)
-CODIGO_DE_MODELO = re.compile(r'^(?:(?i:\d{2,4}[a-z]{1,4}\d?(?:-(?:3g4g|5g|poe|dslj|dsl|lte|bp|2r))*)|'
+CODIGO_DE_MODELO = re.compile(r'^(?:(?i:[0-9]{2,4}[a-z]{1,4}[0-9]?(?:-(?:3g4g|5g|poe|dslj|dsl|lte|bp|2r))*)|'
                               r'(?:VM|ARM64)[0-9A-Z]*(?:-[0-9A-Z]+)?)$')
 # el principio del nº de serie: la línea y el modelo, con H por cientos y K por miles (FGT5HD: 500D; FG5H1E: 501E;
 # FG1K5D: 1500D), o una máquina virtual (FGVM…: FortiGate VM; lo que sigue es su licencia, no un modelo)
-SERIE_FORTINET = re.compile(r'^(FGT|FGR|FG|FR|FWF|FFW|FWB|FV)(\dH\d?|\dK\d|\d{1,4})([A-Z])')
+SERIE_FORTINET = re.compile(r'^(FGT|FGR|FG|FR|FWF|FFW|FWB|FV)([0-9]H[0-9]?|[0-9]K[0-9]|[0-9]{1,4})([A-Z])')
 SERIE_VM = re.compile(r'^(FG|FV)VM')
 SERIES = {'FGT': 'FortiGate', 'FG': 'FortiGate', 'FGR': 'FortiGate Rugged', 'FR': 'FortiGate Rugged',
           'FWF': 'FortiWiFi', 'FFW': 'FortiFirewall', 'FWB': 'FortiWeb', 'FV': 'FortiWeb'}
@@ -383,7 +383,7 @@ def linea_y_codigo(texto):
         return None
     linea = LINEAS[re.sub(r'\s+', '', encaja[1]).lower()]
     codigo = encaja[2].replace('_', '-')
-    if not (re.search(r'\d', codigo) or codigo.lower().startswith('vm')):
+    if not (re.search(r'[0-9]', codigo) or codigo.lower().startswith('vm')):
         return None
     return linea, codigo
 
@@ -507,7 +507,7 @@ def textos_del_sistema(sistema):
     if (familia is None or not familia.sistema or not version
             or (familia.version_del_sistema is not None and not familia.version_del_sistema.match(version))):
         return []
-    sin_plataforma = re.match(r'^(?:[A-Z]{1,2}|Virtual)\.(\d+\.\d+.*)$', version)
+    sin_plataforma = re.match(r'^(?:[A-Z]{1,2}|Virtual)\.([0-9]+\.[0-9]+.*)$', version)
     return [f'{familia.sistema} {version}', *([f'{familia.sistema} {sin_plataforma[1]}'] if sin_plataforma else [])]
 
 
@@ -537,14 +537,14 @@ def _palabras_fortinet(texto):
     t = re.sub(r'\bfortigate rugged\b', 'fortigaterugged', t)
     t = re.sub(r'\b3g 4g\b', '3g4g', t)
     lineas = '|'.join(sorted(LINEAS, key=len, reverse=True))        # «fgt» antes que «fg»
-    t = re.sub(r'\b(' + lineas + r')(?=\d)', r'\1 ', t)
+    t = re.sub(r'\b(' + lineas + r')(?=[0-9])', r'\1 ', t)
     return re.sub(r' (' + '|'.join(ANADIDOS_FORTINET) + r')\b', r'\1', t)
 
 
 def _palabras_palo_alto(texto):
     """Lo mismo para un Palo Alto: «PA3220», «PA-3220» y «PA 3220» son «pa 3220»."""
     from maquinas.catalogo import normaliza_sistema
-    return re.sub(r'\bpa(?=\d)', 'pa ', normaliza_sistema(texto))
+    return re.sub(r'\bpa(?=[0-9])', 'pa ', normaliza_sistema(texto))
 
 
 @dataclass(frozen=True)
@@ -568,7 +568,7 @@ class CodigoDeModelo:
             return False
         if self.fabricante == PALO_ALTO:
             # un código sin cifras al final («pa vm») con un número detrás es otro modelo («PA-VM-300»)
-            return bool(re.search(r'\d$', self.codigo)) or not re.search(rf'(?:^| ){re.escape(self.codigo)} \d',
+            return bool(re.search(r'[0-9]$', self.codigo)) or not re.search(rf'(?:^| ){re.escape(self.codigo)} [0-9]',
                                                                           palabras)
         return all(self._de_su_linea(p) for p in palabras.split())
 
@@ -613,28 +613,28 @@ NO_SON_DE_UN_MODELO = {'chassis', 'chasis', 'stack', 'slot', 'module', 'modulo',
                        'hardware', 'board', 'cpu', 'port', 'puerto', 'fan', 'power', 'supply', 'psu', 'backplane',
                        'unknown', 'default', 'generic', 'none', 'null', 'switch', 'fabric', 'member', 'node', 'nodo'}
 # una revisión del hardware o una versión, no un modelo («V01», «Ver 2», «HW3»; «R740» sí es un modelo)
-REVISION = re.compile(r'^(?:v|r|rev|ver|version|hw)[\s._-]*\d{1,2}[a-z]?$', re.I)
+REVISION = re.compile(r'^(?:v|r|rev|ver|version|hw)[\s._-]*[0-9]{1,2}[a-z]?$', re.I)
 # una arquitectura (sin mayúsculas ni signos: «X86-64», «x86_64»), no un modelo
 ARQUITECTURAS = {'x86', 'x8664', 'x64', 'amd64', 'i386', 'i686', 'arm', 'arm64', 'aarch64', 'armv7', 'armv7l', 'armhf',
                  'ppc64', 'ppc64le', 's390x', 'mips', 'mips64', 'riscv64'}
 # el de un fabricante sin reglas propias (el de ENTITY-MIB): una referencia de una o dos palabras con letras y cifras,
 # sin puntos ni espacios de más («WS-C2960X-48FPD-L», «EX4300-48P», «PowerEdge R740»), de 3 a 40 letras
-FORMA_DE_MODELO = re.compile(r'^(?=.*\d)(?=.*[a-z])[0-9a-z][0-9a-z_+/()-]*(?: [0-9a-z][0-9a-z_+/()-]*)?$', re.I)
+FORMA_DE_MODELO = re.compile(r'^(?=.*[0-9])(?=.*[a-z])[0-9a-z][0-9a-z_+/()-]*(?: [0-9a-z][0-9a-z_+/()-]*)?$', re.I)
 LARGO_DE_MODELO = (3, 40)
-MODELO_PALO_ALTO = re.compile(r'^PA-(?:\d{3,4}[A-Z]{0,2}|VM)$', re.I)        # PA-220, PA-3220, PA-440R, PA-VM
+MODELO_PALO_ALTO = re.compile(r'^PA-(?:[0-9]{3,4}[A-Z]{0,2}|VM)$', re.I)        # PA-220, PA-3220, PA-440R, PA-VM
 # los que da el número de empresa del agente SNMP y no del equipo (net-snmp, en cualquier Linux)
 SOLO_EL_AGENTE = {'netsnmp'}
 # la rama de una versión: la mayor y la menor («7.4» de «7.4.11 build2878», «11.1» de «11.1.3-h1»), con la mayor de 1 a
 # 99 y la menor hasta 99 (no las de relleno: «0.0.0», «255.255.255»)
-RAMA = re.compile(r'^v?(\d{1,3})\.(\d{1,3})(?!\d)')
+RAMA = re.compile(r'^v?([0-9]{1,3})\.([0-9]{1,3})(?![0-9])')
 MAYOR, MENOR = range(1, 100), range(100)
 # la versión exacta: la mayor, la menor y la de mantenimiento («7.4.11» de «7.4.11 build2878»), con el hotfix de PAN-OS
 # («10.2.4-h3», que es otra versión que la 10.2.4: se publica y se instala aparte); sin el build (en Fortinet, cada
 # versión tiene el suyo) ni lo que vaya detrás de un espacio, una coma o un paréntesis. Con otra cosa pegada no se
 # sabe qué versión es («7.4.11.2», «10.2.4-h3.1», «11.1.0-b1»): ninguna, ni la de sin el hotfix
-VERSION_EXACTA = re.compile(r'^v?(\d{1,3})\.(\d{1,3})\.(\d{1,4})(?:-?h(\d{1,3})(?!\d))?(?=$|[\s,(])', re.I)
+VERSION_EXACTA = re.compile(r'^v?([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,4})(?:-?h([0-9]{1,3})(?![0-9]))?(?=$|[\s,(])', re.I)
 # el principio de una versión entera, para saber si lo que lleva detrás es lo que no se reconoce
-VERSION_ENTERA = re.compile(r'^v?\d{1,3}\.\d{1,3}\.\d{1,4}')
+VERSION_ENTERA = re.compile(r'^v?[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,4}')
 MANTENIMIENTO = range(1000)
 # los otros nombres con los que el catálogo puede llamar al sistema de una FAMILIA (version_del_nombre y
 # rama_del_nombre): la línea de los equipos que lo llevan («FortiGate 7.4.11» es FortiOS) y, solo en el sistema
@@ -644,7 +644,7 @@ OTROS_NOMBRES_DEL_SISTEMA = {'FortiOS': ('FortiGate', 'Fortinet'), 'PAN-OS': ('P
 # lo que puede ir detrás de una versión en un nombre del catálogo, ya sin mayúsculas ni signos: el build, con su fecha
 # («build2878», «b2878», «build 2878 250101»: el de «v7.4.11,build2878,250101») y la etiqueta de la versión o de la
 # rama («GA», «(GA.M)», «Mature», «Feature», «LTS»)
-BUILD = r'(?: (?:build ?|b)\d{1,6}(?: \d{6})?)?'
+BUILD = r'(?: (?:build ?|b)[0-9]{1,6}(?: [0-9]{6})?)?'
 ETIQUETAS = r'(?: (?:ga|m|f|mature|feature|lts))*'
 
 
@@ -748,7 +748,7 @@ def version_del_nombre(texto, sistema, otros=True):
     principio = _del_sistema(sistema, otros)
     if not principio:
         return None
-    encaja = re.search(principio + r'(\d{1,3}) (\d{1,3}) (\d{1,4})(?:(?: ?h ?| hotfix ?)(\d{1,3})(?: hotfix)?)?'
+    encaja = re.search(principio + r'([0-9]{1,3}) ([0-9]{1,3}) ([0-9]{1,4})(?:(?: ?h ?| hotfix ?)([0-9]{1,3})(?: hotfix)?)?'
                        + BUILD + ETIQUETAS + '$', normaliza_sistema(texto))
     return _version(*encaja.groups()) if encaja else None
 
@@ -758,12 +758,12 @@ def lleva_la_version(texto, version):
     («Cortafuegos 7.4.11 (sede)»)? No si es otra: «7.4.1» no es la 7.4.12 ni «10.2.4» la 10.2.4-h3 (ni al revés), y
     «7.4.11.2» tampoco. Para quedarse con el sistema operativo que ya tiene la máquina (catalogo.Altas)."""
     from maquinas.catalogo import normaliza_sistema
-    partes = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:-h(\d+))?', version or '')
+    partes = re.fullmatch(r'([0-9]+)\.([0-9]+)\.([0-9]+)(?:-h([0-9]+))?', version or '')
     if partes is None:
         return False
     numeros = ' '.join(rf'0*{int(n)}' for n in partes.groups()[:3])
     hotfix = rf'(?: ?h ?| hotfix ?)0*{int(partes[4])}' if partes[4] else ''
-    return bool(re.search(rf'(?:^| )v?{numeros}{hotfix}(?! ?\d)(?! ?h ?\d| hotfix)', normaliza_sistema(texto)))
+    return bool(re.search(rf'(?:^| )v?{numeros}{hotfix}(?! ?[0-9])(?! ?h ?[0-9]| hotfix)', normaliza_sistema(texto)))
 
 
 def rama_del_nombre(texto, sistema, otros=True):
@@ -779,7 +779,7 @@ def rama_del_nombre(texto, sistema, otros=True):
     if not principio:
         return None
     # sin mayúsculas, tildes ni signos: los puntos separan («fortios v7 2 x»)
-    encaja = re.search(principio + r'(\d{1,2}) (\d{1,2})(?: x)?' + ETIQUETAS + r'(?: rama)?$',
+    encaja = re.search(principio + r'([0-9]{1,2}) ([0-9]{1,2})(?: x)?' + ETIQUETAS + r'(?: rama)?$',
                        normaliza_sistema(texto))
     return f'{int(encaja[1])}.{int(encaja[2])}' if encaja else None
 
@@ -810,7 +810,7 @@ def modelo_nuevo(sistema):
     if REVISION.match(texto) or _clave(texto) in ARQUITECTURAS:
         return ''
     # cada palabra, también sin su número pegado («Chassis1» es «Chassis»)
-    if any(p.lower() in NO_SON_DE_UN_MODELO or re.sub(r'\d+$', '', p.lower()) in NO_SON_DE_UN_MODELO
+    if any(p.lower() in NO_SON_DE_UN_MODELO or re.sub(r'[0-9]+$', '', p.lower()) in NO_SON_DE_UN_MODELO
            for p in re.split(r'[\s_+/()-]+', texto)):
         return ''
     return texto

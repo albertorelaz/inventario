@@ -1,11 +1,13 @@
 """
 Cómo entra un equipo en la cola de equipos descubiertos: apunta(), a la que llaman el escáner, la tabla de MACs de los
-switches, la tabla ARP de los routers, sus vecinos LLDP/CDP y la plantilla Resultado de escaneo.
+switches, la tabla ARP de los routers, sus vecinos LLDP/CDP, las máquinas virtuales nuevas de la API de un hipervisor
+(escaner/hipervisores) y la plantilla Resultado de escaneo.
 
 - Una fila por equipo: por su MAC o, si no trae una que cuente, por su IP. Si ya está, se pone al día: la última vez
   que se vio, de dónde, la IP y lo detectado (lo vacío no borra lo que ya había).
 - una MAC administrada localmente (su segunda cifra es 2, 6, A o E: las aleatorias de los móviles) no cuenta,
-  salvo las de las máquinas virtuales QEMU/KVM (52:54:00); tampoco las de multidifusión ni la de todo ceros.
+  salvo las de las máquinas virtuales QEMU/KVM (52:54:00) y las que da la configuración de una máquina virtual (la API
+  de su hipervisor: mac_fija); tampoco las de multidifusión ni la de todo ceros.
 - una IP que no está registrada se da de alta como lo hace el escáner (escaner/altas.py), salvo si es de un rango
   DHCP o la de red o la de difusión de su segmento (o no cae en ningún segmento): entonces el equipo se apunta solo
   por su MAC y, sin una que cuente, no se apunta (y se dice por qué). Entra en «Revisar» o, si su MAC es de una sola
@@ -31,7 +33,7 @@ from django.utils import timezone
 
 from nucleo.campos import normaliza_mac
 
-from .models import CON_MAQUINA, DE_TABLA_ARP, DETECTADOS, EquipoDescubierto, EstadoDescubierto, FuenteDescubierto
+from .models import CON_MAQUINA, DETECTADOS, NO_RESPONDEN, EquipoDescubierto, EstadoDescubierto, FuenteDescubierto
 
 QEMU_KVM = '52:54:00'
 
@@ -111,12 +113,13 @@ def da_de_alta_la_ip(direccion, segmento, vrf, mac, fuente, ahora, visto_por=Non
     su máquina si su MAC es de una sola que no está excluida del descubrimiento; si no, en «Revisar».
     Una de la tabla ARP de un router o un cortafuegos (por SNMP o por su API) no cuenta como respuesta: el router guarda
     la entrada horas después de que el equipo se apague, así que la IP se queda sin «Última respuesta» (y el motivo
-    nombra al router)."""
+    nombra al router). Tampoco la de una máquina virtual que da la API de su hipervisor: la dice el agente de dentro,
+    no ha respondido a nadie (el motivo nombra al host)."""
     from escaner.altas import alta_de_ip
     from red.models import DireccionIP
     quien = FuenteDescubierto(fuente).label
     o, _ = alta_de_ip(direccion, segmento, [mac] if mac else [], ahora)
-    if fuente in DE_TABLA_ARP:
+    if fuente in NO_RESPONDEN:
         o.ultima_respuesta, o.visto_por = None, ''
         if visto_por is not None:
             quien = f'{quien} de «{visto_por}»'
@@ -156,8 +159,10 @@ def _ip(ip, vrf, apunte):
     return direccion, DireccionIP.objects.filter(direccion__host_es=str(direccion), vrf=vrf).first()
 
 
-def _mac(mac, apunte):
-    """(la MAC normalizada si cuenta o None, la MAC normalizada tal cual)."""
+def _mac(mac, apunte, fija=False):
+    """(la MAC normalizada si cuenta o None, la MAC normalizada tal cual). fija = la MAC sale de la configuración del
+    equipo (la de una máquina virtual que da su hipervisor), no de lo que se ve en la red: una administrada localmente
+    no es aleatoria y cuenta (las de multidifusión y la de todo ceros, no)."""
     if not mac:
         return None, None
     try:
@@ -165,6 +170,8 @@ def _mac(mac, apunte):
     except ValueError:
         apunte.avisos.append(f'«{mac}» no es una MAC: no se tiene en cuenta.')
         return None, None
+    if fija and normal != '00:00:00:00:00:00' and not int(normal[:2], 16) & 1:
+        return normal, normal
     if not cuenta(normal):
         apunte.avisos.append(f'La MAC {normal.upper()} es aleatoria, de multidifusión o vacía: no identifica al '
                              f'equipo.')
@@ -219,11 +226,11 @@ class Plan:
         return 'en Revisar'
 
 
-def mira(*, ip=None, mac=None, vrf=None):
-    """Lo que hará apunta() con ese equipo (los mismos ip, mac y vrf), sin guardar nada: un Plan."""
+def mira(*, ip=None, mac=None, vrf=None, mac_fija=False):
+    """Lo que hará apunta() con ese equipo (los mismos ip, mac, vrf y mac_fija), sin guardar nada: un Plan."""
     from maquinas.models import MAC
     plan = Plan()
-    plan.mac, plan.mac_vista = _mac(mac, plan)
+    plan.mac, plan.mac_vista = _mac(mac, plan, fija=mac_fija)
     plan.direccion, plan.registrada = _ip(ip, vrf, plan)
     if plan.mac is None and plan.direccion is None:
         plan.avisos.append('Sin una MAC que cuente ni una IP: no se apunta.')
@@ -265,13 +272,15 @@ def mira(*, ip=None, mac=None, vrf=None):
     return plan
 
 
-def apunta(*, fuente, ip=None, mac=None, visto_por=None, ahora=None, vrf=None, **detectado):
+def apunta(*, fuente, ip=None, mac=None, visto_por=None, ahora=None, vrf=None, mac_fija=False, **detectado):
     """
     Apunta en la cola un equipo visto en la red, o pone al día su fila. ip = una DireccionIP o un texto (en la VRF
-    vrf; vacía, la tabla global); mac = escrita de cualquier forma; fuente = un FuenteDescubierto; visto_por = la
-    máquina de cuya tabla sale (vacío: el propio servidor); ahora = cuándo se vio; detectado = lo que se sabe de él
-    (models.DETECTADOS: nombre, sistema_detectado, fabricante_detectado, modelo_detectado, num_serie). Devuelve un
-    Apunte. Lo que va a hacer lo dice antes mira(), sin guardar nada.
+    vrf; vacía, la tabla global); mac = escrita de cualquier forma; mac_fija = la MAC sale de su configuración (la de
+    una máquina virtual que da su hipervisor: una administrada localmente también cuenta); fuente = un
+    FuenteDescubierto; visto_por = la máquina de cuya tabla sale (vacío: el propio servidor; de una máquina virtual, su
+    host); ahora = cuándo se vio; detectado = lo que se sabe de él (models.DETECTADOS: nombre, sistema_detectado,
+    fabricante_detectado, modelo_detectado, num_serie). Devuelve un Apunte. Lo que va a hacer lo dice antes mira(), sin
+    guardar nada.
     """
     if fuente not in FuenteDescubierto.values:
         raise ValueError(f'fuente desconocida: {fuente!r}')
@@ -279,7 +288,7 @@ def apunta(*, fuente, ip=None, mac=None, visto_por=None, ahora=None, vrf=None, *
     if sobran:
         raise TypeError(f'apunta() no sabe qué es {", ".join(sorted(sobran))}')
     ahora = ahora or timezone.now()
-    plan = mira(ip=ip, mac=mac, vrf=vrf)
+    plan = mira(ip=ip, mac=mac, vrf=vrf, mac_fija=mac_fija)
     apunte = Apunte(avisos=plan.avisos)
     if plan.segmento is not None:
         apunte.ip = registrada = da_de_alta_la_ip(plan.direccion, plan.segmento, vrf, plan.mac_vista, fuente, ahora,

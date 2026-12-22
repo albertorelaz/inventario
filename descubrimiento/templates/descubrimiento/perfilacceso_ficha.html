@@ -3,8 +3,9 @@
 
 {% block subtitulo %}
   <div class="text-secondary mt-1">
-    {{ object.get_tipo_display }}{% if object.usuario %} · usuario {{ object.usuario }}{% endif %}
-    · puerto {{ object.puerto }}{% if object.es_api %} · {% with n=object.huellas|length %}{% if n > 1 %}certificado por sus {{ n }} huellas{% elif n %}certificado por su huella{% else %}certificado por la cadena del sistema{% endif %}{% endwith %}{% endif %}
+    {{ object.get_tipo_display }}{% if object.usuario %} · {% if object.tipo == 'proxmox' %}token{% else %}usuario{% endif %} {{ object.usuario }}{% endif %}
+    {% if object.servidor %} · en {{ object.servidor }}{% endif %}
+    · puerto {{ object.puerto }}{% if object.es_https %} · {% with n=object.huellas|length %}{% if n > 1 %}certificado por sus {{ n }} huellas{% elif n %}certificado por su huella{% else %}certificado por la cadena del sistema{% endif %}{% endwith %}{% endif %}
   </div>
 {% endblock %}
 
@@ -50,8 +51,49 @@
           si un cortafuegos no la acepta, necesita su propio perfil.
         </p>
       {% endif %}
+      {% if object.es_hipervisor %}
+        <p class="mt-2 mb-0">
+          Por la API de {% if object.tipo == 'proxmox' %}Proxmox VE{% else %}vCenter{% endif %} solo lee (peticiones GET{% if object.tipo == 'vcenter' %},
+          y abrir y cerrar su sesión{% endif %}), por HTTPS y con su certificado comprobado
+          {% if object.huella_tls %}(solo el de la huella de arriba){% else %}(con la cadena del sistema: si es
+          autofirmado, <b>Probar</b> dice su huella para copiarla aquí){% endif %}: sus hosts y sus máquinas virtuales,
+          que pone al día en el inventario (el anfitrión, el clúster, las vCPU, la memoria, el disco y si está Activa o
+          Apagada) o propone en la cola de equipos descubiertos. Lo explica la guía «Proxmox VE y vCenter».
+        </p>
+      {% endif %}
     </div>
   </div>
+  {% if object.es_hipervisor %}
+  <div class="card mb-3">
+    <div class="card-header">
+      <h3 class="card-title">Clústeres que se leen con este perfil ({{ clusteres_del_perfil|length }})</h3>
+      <div class="card-actions"><a href="{% url 'escaner:lecturas_snmp' %}">Lecturas SNMP</a></div>
+    </div>
+    <div class="list-group list-group-flush">
+      {% for c in clusteres_del_perfil %}
+        <a href="{{ c.get_absolute_url }}" class="list-group-item list-group-item-action">
+          {{ c }}
+          {% with l=c.lectura_api %}
+            {% if l %}
+              {% if l.error %}
+                <div class="small">{% include 'escaner/inc/estado_lectura.html' %}</div>
+                <div class="small text-secondary"><span title="{{ l.ultima|date:'d/m/Y H:i' }}">Lectura de {{ l.ultima|hace }}</span>{% if l.ultima_buena %}; la última buena, <span title="{{ l.ultima_buena|date:'d/m/Y H:i' }}">{{ l.ultima_buena|hace }}</span>{% endif %}.</div>
+              {% else %}
+                <div class="small text-secondary">leído {{ l.ultima_buena|hace }}: {{ l.hosts }} hosts y {{ l.virtuales }} virtuales</div>
+              {% endif %}
+            {% elif c.estado == 'retirado' %}
+              <div class="small text-secondary">retirado: no se lee</div>
+            {% else %}
+              <div class="small text-secondary">todavía sin leer</div>
+            {% endif %}
+          {% endwith %}
+        </a>
+      {% empty %}
+        <div class="list-group-item text-secondary">Ningún clúster tiene este perfil de acceso: se le pone en el clúster (Todo el inventario → Clústeres, Editar).</div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
   {% if se_lee %}
   <div class="card mb-3">
     <div class="card-header">

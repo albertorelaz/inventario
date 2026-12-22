@@ -86,8 +86,10 @@ def _con_webs():
 
 
 class WebEncontradaFiltro(FiltroBase):
-    # lo leído y los nombres de su IP y de su máquina; la IP (por el principio), en busca_palabra
-    BUSCAR_EN = ('titulo', 'url', 'servidor', 'redirige_a', 'puerto__ip__nombre_dns', 'puerto__ip__maquina__nombre')
+    # lo leído, el nombre con el que se ha leído y los nombres de su IP y de su máquina; la IP (por el principio), en
+    # busca_palabra
+    BUSCAR_EN = ('titulo', 'url', 'host', 'servidor', 'redirige_a', 'puerto__ip__nombre_dns',
+                 'puerto__ip__maquina__nombre')
     # los de la tarjeta «Relacionado» de un puerto abierto, un certificado, una aplicación y un despliegue
     OCULTOS = {'puerto': PuertoAbierto, 'certificado': Certificado, 'aplicacion': Aplicacion,
                'despliegue': Despliegue}
@@ -114,6 +116,14 @@ class WebEncontradaFiltro(FiltroBase):
     @classmethod
     def prepara_busqueda(cls, queryset):
         return queryset.annotate(texto_ip=Func(F('puerto__ip__direccion'), function='host', output_field=CharField()))
+
+    def filter_queryset(self, queryset):
+        """Los filtros en su orden, menos el estado, que va el último: así si ya están en el inventario se calcula
+        solo de las filas que dejan los demás (encontradas.con_situacion)."""
+        datos = self.form.cleaned_data
+        for nombre in [*(n for n in datos if n != 'estado'), *(['estado'] if 'estado' in datos else [])]:
+            queryset = self.filters[nombre].filter(queryset, datos[nombre])
+        return queryset
 
     def filtra_estado(self, queryset, nombre, situaciones):
         return encontradas.filtra(queryset, situaciones, encontradas.indice(self.request))

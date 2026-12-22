@@ -39,6 +39,22 @@ por LLDP/CDP, cuándo se vio por última vez (en su title y en la lista).
 - **El color de cada equipo es el de su estado** (Activa en verde, Apagada en gris...), el mismo que en la lista de
   las máquinas; la leyenda de debajo dice cuántos hay de cada uno. Cada caja dice su nombre, su categoría y su IP, y
   cuántos puertos tiene y cuántos están conectados; su title, el resto (sede, ubicación, modelo...).
+- **El icono de cada equipo**, a la izquierda de su caja, como en el
+  [mapa de red](mapa-de-red.md#los-iconos-de-cada-máquina): en medio, lo que es (el icono de su categoría) o, si se sabe, el logo de su **plataforma** (Proxmox VE, VMware
+  ESXi, Hyper-V, TrueNAS, pfSense, OPNsense, Synology DSM...), y entonces lo que es va arriba a la izquierda; arriba a
+  la izquierda, si no hay plataforma, el logo de su **sistema operativo** (Windows, Ubuntu, Debian, Cisco IOS...); y
+  arriba a la derecha, el logo de quien lo fabrica o, si no hay logo, sus **iniciales** («APC», «HPE»). En las listas
+  de las hojas, solo lo de en medio, y si el logo de su plataforma es un rótulo (VMware, Synology, QNAP), que ahí no
+  se leería, el icono de su categoría. Un icono propio de una categoría que no va dibujado sale con el de su tipo.
+  La plataforma sale, por este orden, de su clúster (de una máquina física, no retirado), de su sistema operativo,
+  de una aplicación desplegada en ella (no retirada), de su software instalado, de un puerto abierto que el escáner
+  reconoce (el 8006 de Proxmox, el 902 de VMware, el 2179 de Hyper-V; solo de una física de servidores o aún sin
+  categoría) o de una web encontrada en ella y no descartada (su título o su cabecera Server): manda lo primero que
+  es la plataforma, no lo que solo la nombra (un cliente, el agente de una virtual, una wiki que habla de ella; ver
+  [cómo se sabe la plataforma](mapa-de-red.md#los-iconos-de-cada-máquina)). Su title dice cuál y por qué:
+  «Plataforma: Proxmox VE (puerto 8006 abierto)», y también su sistema operativo; cada uno, solo si su cuenta puede
+  ver de dónde sale. La tarjeta **«Los iconos»**, debajo de las secciones, trae un ejemplo y lo que va dibujado, con
+  cuántos equipos lo llevan (lo de una sección con demasiados equipos para dibujarla, no).
 - **El grosor y la etiqueta, según la velocidad**: más fino por debajo de 1G, «1G», «10G» más grueso y «40G o más»
   el que más; un cable sin velocidad, fino y tenue. Los nombres largos de los puertos salen abreviados junto a cada
   punta (GigabitEthernet1/0/1 → Gi1/0/1); el nombre tal como lo da el equipo, en su title y en la lista.

@@ -21,4 +21,6 @@ RUN printf '@nginx https://nginx.org/packages/mainline/alpine/v%s/main\n' "$(cut
     && rm -f /etc/nginx/*.apk-new /etc/nginx/conf.d/*.apk-new \
     && nginx -v
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+# el puerto HTTPS publicado, para las redirecciones a https (lo lanza al arrancar el docker-entrypoint.sh de la imagen)
+COPY --chmod=755 puerto-https.sh /docker-entrypoint.d/40-puerto-https.sh
 USER 101

@@ -75,6 +75,35 @@ class ElFormulario(Cambios):
         self.assertEqual(Evento.objects.filter(maquina_id=srv.pk, software_id=self.d.tomcat.pk)
                          .values_list('pgh_label', flat=True).order_by('pgh_id')[::1], ['insert', 'delete'])
 
+    def test_cada_cosa_con_su_permiso(self):
+        """Marcar y desmarcar software añade y quita software instalado: cada cosa pide su permiso, como su lista y la
+        importación. Con un grupo hecho a mano que cambia las máquinas pero no el software instalado, el campo no se
+        puede tocar (lo enviado no cuenta); con solo uno de los dos, solo se hace eso."""
+        java = Software.objects.create(nombre='Java', version='21')
+        url = reverse('maquinas:maquina_editar', args=[self.d.vm.pk])
+        datos = {'tipo': 'virtual', 'nombre': self.d.vm.nombre, 'estado': 'activa', 'host': self.d.esxi.pk}
+
+        def cuenta(*codenames):
+            usuario = get_user_model().objects.create_user('_'.join(('maquinas', *codenames))[:150], '', None)
+            usuario.user_permissions.add(*Permission.objects.filter(
+                codename__in=('view_maquina', 'change_maquina', *codenames)))
+            self.client.force_login(usuario)
+
+        def guarda(software):
+            r = self.client.post(url, {**datos, 'software': [s.pk for s in software]})
+            self.assertEqual(r.status_code, 302, r.content.decode()[:2000])
+            return sorted(self.d.vm.software_instalado.values_list('software__nombre', flat=True))
+
+        cuenta()
+        self.assertTrue(self.abre(url).context['form'].fields['software'].disabled)
+        self.assertEqual(guarda([java]), ['Tomcat'])        # ni quita Tomcat ni añade Java
+        cuenta('add_softwareinstalado')
+        self.assertFalse(self.abre(url).context['form'].fields['software'].disabled)
+        self.assertEqual(guarda([java]), ['Java', 'Tomcat'])        # añade, no quita
+        cuenta('delete_softwareinstalado')
+        self.assertEqual(guarda([self.d.tomcat]), ['Tomcat'])       # quita, no añade
+        self.assertEqual(guarda([java]), [])
+
     def test_lo_ofrece_con_su_version(self):
         r = self.abre(reverse('maquinas:maquina_editar', args=[self.d.vm.pk]))
         campo = r.context['form']['software']
@@ -97,7 +126,7 @@ class ElFormulario(Cambios):
         self.assertLessEqual({java, ssl, self.d.tomcat}, opciones)
         self.assertEqual(sorted(getattr(s, 'pk', s) for s in formulario['software'].value()),
                          sorted([ssl.pk, self.d.tomcat.pk]))
-        self.assertIn('Lo que apunta la lectura SNMP no sale marcado ni se quita al guardar',
+        self.assertIn('Lo que apuntan la lectura SNMP y las auditorías no sale marcado ni se quita al guardar',
                       formulario.fields['software'].help_text)
         # sin marcar nada se quita lo que apuntó una persona; lo de la lectura se queda como estaba
         datos = {'tipo': 'fisica', 'nombre': 'srv-ejemplo', 'estado': 'activa'}
@@ -190,15 +219,15 @@ class ConMuchos(Cambios):
         r = self.abre(self.url)
         self.assertEqual([str(i.software) for i in r.context['software_instalado']], ['Tomcat 9.0.85'])
         self.assertEqual(r.context['n_software'], 22)
-        self.assertContains(r, '22 programas en total. Aquí solo salen los del catálogo escritos a mano: lo que dio de '
-                               'alta la lectura SNMP está en la lista.')
+        self.assertContains(r, '22 programas en total. Aquí solo salen los del catálogo escritos a mano: las altas '
+                               'automáticas (de la lectura SNMP o de una auditoría) están en la lista.')
         self.assertContains(r, f'<a href="{self.lista}">Ver la lista</a>', html=True)
         # sin ninguno escrito a mano, que todos los dio de alta la lectura, en lugar de «Sin software del catálogo»
         self.srv.software_instalado.filter(software=self.d.tomcat).delete()
         r = self.abre(self.url)
         self.assertEqual((r.context['software_instalado'], r.context['n_software']), ([], 21))
-        self.assertContains(r, '21 programas en total. La lectura SNMP los dio de alta a todos en el catálogo: están '
-                               'en la lista.')
+        self.assertContains(r, '21 programas en total. Todos son altas automáticas del catálogo (de la lectura SNMP o '
+                               'de una auditoría): están en la lista.')
         self.assertNotContains(r, 'Sin software del catálogo')
         # el enlace, solo para quien ve el software instalado
         usuario = get_user_model().objects.create_user('ve.maquinas', '', None)

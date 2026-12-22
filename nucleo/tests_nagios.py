@@ -1229,6 +1229,7 @@ class SNMP(ConLaRedDeEjemplo):
         from red.models import DireccionIP
         m = self.d['gestion-ejemplo']
         DireccionIP.objects.filter(pk=m.ip_principal_id).update(direccion=inet('2001:db8::50/64'))
+        m.refresh_from_db()         # su perfil, en la IP de ahora: su destino confirmado (si no, Nagios no la lee)
         m.perfil_de_acceso = self.d['v2c']
         m.save()
         x = inventario.lee()
@@ -1337,6 +1338,53 @@ class SNMP(ConLaRedDeEjemplo):
     def test_la_lectura_que_falla_se_revisa(self):
         self.assertEqual(self.x.revisa['snmp_falla'], ['sw-cpd-3'])
         self.assertNotIn('Sin respuesta de prueba', str(self.x))
+
+    def test_sin_snmp_si_su_destino_esta_por_confirmar(self):
+        """Si su IP principal ha cambiado sin la administración (descubrimiento/probar.destino_por_confirmar), Nagios
+        tampoco le manda la comunidad ni las claves: sale en «Revisa» hasta que se confirme."""
+        from red.models import DireccionIP
+        m = self.d['sw-cpd-1']
+        self.assertEqual(self.x.revisa.get('snmp_por_confirmar', []), [])
+        self.assertIn('SNMP', ordenes(self.x, 'inv-sw-cpd-1'))
+        DireccionIP.objects.filter(pk=m.ip_principal_id).update(direccion=inet('192.0.2.99/24'))
+        x = inventario.lee()
+        self.assertNotIn('SNMP', ordenes(x, 'inv-sw-cpd-1'))
+        self.assertEqual(x.revisa['snmp_por_confirmar'], ['sw-cpd-1'])
+        self.assertIn('Sin SNMP porque ha cambiado adónde se leen y no lo ha confirmado la administración (1): se '
+                      'confirma en Lecturas SNMP, «Destinos por confirmar».\n  - sw-cpd-1',
+                      escribe.leeme(x, CUANDO))
+
+    def test_sin_snmp_si_con_ip_dinamica_nagios_la_mira_por_un_nombre(self):
+        """Con su IP principal dinámica, Nagios la mira por un nombre (el DNS de la IP o el de la máquina) que cambia
+        quien edita la máquina o la IP, y que no es el destino confirmado (su IP): sin SNMP, y en «Revisa». La IP
+        sigue siendo la misma (destino_por_confirmar no ve nada)."""
+        from descubrimiento.probar import destino_por_confirmar
+        from maquinas.models import Maquina
+        from red.models import DireccionIP
+        m = self.d['sw-cpd-1']
+        self.assertIn('SNMP', ordenes(self.x, 'inv-sw-cpd-1'))
+        for nombre_dns, nombre in (('atacante.example.org', 'sw-cpd-1'), ('', 'atacante.example.org')):
+            with self.subTest(nombre_dns=nombre_dns, nombre=nombre):
+                DireccionIP.objects.filter(pk=m.ip_principal_id).update(estado='dhcp', nombre_dns=nombre_dns)
+                Maquina.objects.filter(pk=m.pk).update(nombre=nombre)
+                self.assertIsNone(destino_por_confirmar(Maquina.objects.get(pk=m.pk)))
+                x = inventario.lee()
+                e = next(e for e in x.equipos if e.maquina == m.pk)
+                self.assertEqual(e.direccion, 'atacante.example.org')
+                self.assertEqual(ordenes(x, e.nombre, 'snmp'), {})
+                self.assertEqual(x.revisa['snmp_por_confirmar'],
+                                 [f'{nombre} (con IP dinámica, Nagios la mira por atacante.example.org)'])
+                self.assertIn(f'«Destinos por confirmar».\n  - {nombre} (con IP dinámica, Nagios la mira por '
+                              'atacante.example.org)', escribe.leeme(x, CUANDO))
+                # las demás, con su destino confirmado, siguen con su SNMP
+                self.assertIn('SNMP', ordenes(x, 'inv-sw-cpd-3'))
+        # dinámica sin nombre: Nagios la mira por la IP, la confirmada, y lleva su SNMP
+        DireccionIP.objects.filter(pk=m.ip_principal_id).update(estado='dhcp', nombre_dns='')
+        Maquina.objects.filter(pk=m.pk).update(nombre='sw-cpd-1')
+        x = inventario.lee()
+        self.assertEqual(equipo(x, 'inv-sw-cpd-1').direccion, '192.0.2.2')
+        self.assertEqual(ordenes(x, 'inv-sw-cpd-1', 'snmp'), {'SNMP': 'inv-snmp-v2c!$HOSTADDRESS$!161!$USER201$'})
+        self.assertEqual(x.revisa.get('snmp_por_confirmar', []), [])
 
     def test_sin_leer_las_claves(self):
         from descubrimiento.models import PerfilAcceso

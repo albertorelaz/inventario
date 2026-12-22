@@ -16,6 +16,7 @@ ReglaGrupo se registra en importacion.reglas.REGLAS al arrancar la aplicación (
 """
 from importacion import valores as v
 from importacion.automaticas import ReglaFormulario
+from nucleo.filtros import un_id
 
 from . import grupos
 from .models import SEPARA_NIVELES, GrupoContactos, nombre_compuesto
@@ -56,8 +57,8 @@ class ReglaGrupo(ReglaFormulario):
         if 'padre' in pendientes:
             apuntado = self.a.pendientes[grupos.TIPO].get(v.clave(pendientes['padre'][1])) or {}
             arriba = apuntado.get('ruta') or pendientes['padre'][1]
-        elif str(datos.get('padre') or '').isdigit():
-            arriba = self.ruta(int(datos.get('padre')))
+        elif (padre := un_id(datos.get('padre'))) is not None:
+            arriba = self.ruta(padre)
         else:
             arriba = ''
         return f'{arriba}{SEPARA_NIVELES}{nombre}' if arriba else nombre

@@ -28,7 +28,8 @@ ENTRADAS = frozenset(str(Path(settings.BASE_DIR) / f) for f in (
 PRUEBAS = (
     'escaner.tests.ControlDeCalidad', 'escaner.tests.EscaneoDePuertos', 'escaner.tests.EscuchaARP',
     'escaner.tests.EstadoConflicto', 'escaner.tests.Reglas',
-    'escaner.tests_certificados.Lectura',
+    'escaner.tests_certificados.Lectura', 'escaner.tests_certificados.PorNombre',
+    'escaner.tests_certificados.MalHecho', 'escaner.tests_certificados.ConCaracteresDeControl',
     'escaner.tests_cola.LaPasada',
     'escaner.tests_conflictos.ConflictoQueNoApuntoElEscaner',
     'escaner.tests_dns.EnElEscaneoDePuertos',
@@ -37,6 +38,7 @@ PRUEBAS = (
     'escaner.tests_parametros.LaEscucha', 'escaner.tests_parametros.LaPasada',
     'escaner.tests_vivas.LoLlaman',
     'escaner.tests_webs.LecturaEnElEscaneo',
+    'escaner.tests_webs_nombres.DeVerdadEnElEscaneo', 'escaner.tests_webs_nombres.PorSuNombreEnElEscaneo',
     'red.tests_importar_ips.CandidataImportadaYElEscaner', 'red.tests_principal.EnElEscaner',
     'red.tests_puertos.EscaneoPropio', 'red.tests_puertos.Importar', 'red.tests_puertos_cambios.AltasYCambios',
     'red.tests_segmentos.MetodoDeEscaneo', 'red.tests_vrf.PuertosConVRF',

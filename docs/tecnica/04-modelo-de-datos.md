@@ -55,8 +55,8 @@ flowchart TB
 | `certificados` | Certificado | Los certificados, dónde están puestos y cuál sustituye a cuál |
 | `perifericos` | TipoPeriferico, Periferico | Monitores, impresoras, teléfonos... y a qué máquina están conectados |
 | `prestamos` | Prestamo, LineaMovil | Lo que se presta y a quién, y las líneas móviles |
-| `descubrimiento` | PerfilAcceso, EquipoDescubierto, WebEncontrada | Las credenciales para leer los equipos y las colas de lo encontrado que no está en el inventario: los equipos y las webs de los puertos abiertos (las apps encontradas) |
-| `escaner` | Avistamiento, Aviso, IPEnConflicto, ConflictoRevisado, EstadoSegmento, LecturaSNMP | Lo que ve el escáner y lo que lee el SNMP: quién responde, los avisos, los conflictos y cómo va cada segmento y cada equipo |
+| `descubrimiento` | PerfilAcceso, EquipoDescubierto, WebEncontrada, NombresProbados | Las credenciales para leer los equipos y las colas de lo encontrado que no está en el inventario: los equipos y las webs de los puertos abiertos (las apps encontradas), y cuándo ha pedido el escáner cada nombre nuevo de un puerto |
+| `escaner` | Avistamiento, Aviso, IPEnConflicto, ConflictoRevisado, EstadoSegmento, LecturaSNMP, LecturaCluster, VirtualLeida | Lo que ve el escáner y lo que lee el SNMP o la API: quién responde, los avisos, los conflictos y cómo va cada segmento, cada equipo y cada clúster |
 | `importacion` | Importacion, Tarea | Los Excel subidos y la cola de tareas en segundo plano |
 
 En los esquemas de abajo, cada caja es una tabla con el nombre de su modelo. Las patas de las líneas dicen cuántos:
@@ -208,7 +208,7 @@ erDiagram
     }
     Enlace {
         text medio "cobre, fibra, inalámbrica o virtual"
-        text origen "a mano, plantilla o LLDP/CDP"
+        text origen "a mano, plantilla, LLDP/CDP o sugerencia aceptada"
     }
 ```
 
@@ -252,7 +252,11 @@ flowchart LR
   enlazado si nadie lo apunta a mano.
 - Si LLDP dice otra cosa que un enlace apuntado a mano, gana LLDP y queda un aviso: el cable puede haber cambiado de
   sitio.
-- Un puerto, en un solo enlace; y un enlace une dos equipos distintos. Lo dice la base.
+- Un puerto, en un solo enlace; y un enlace une dos equipos distintos. La base no deja repetir un puerto en la misma
+  columna (dos enlaces con el mismo puerto A, o con el mismo puerto B) ni un enlace de un equipo consigo mismo; que
+  un puerto no esté como A en un enlace y como B en otro lo comprueba Enlace.clean(), que pasan el formulario, la
+  importación y las sugerencias aceptadas; la lectura SNMP, antes de poner un puerto en un enlace de LLDP/CDP, lo
+  quita de los demás (conexiones/snmp.py).
 
 ## La organización: sedes, ubicaciones y personas
 
@@ -279,7 +283,9 @@ erDiagram
 ```
 
 - Las **ubicaciones** van unas dentro de otras, hasta 10 niveles: edificio, planta, sala, armario. Los tipos de serie
-  son Edificio, Planta, Aula, Despacho, CPD, Sala SAI, Armario o rack, Puesto y Otro, y se pueden añadir más.
+  son Edificio, Planta, Aula, Despacho, CPD, Sala SAI, Armario o rack, Puesto y Otro, y se pueden añadir más. Todo lo
+  de una ubicación es de su sede: una que tiene algo dentro (otras ubicaciones, máquinas, periféricos o personas) no
+  cambia de sede (`Ubicacion.clean`).
 - Los **grupos de personas** (departamentos, equipos) también van en árbol, y una persona puede estar en varios.
 - Una **persona** puede tener cuenta en la aplicación (`User` de Django), o no: el inventario apunta a las personas
   aunque nunca entren.
@@ -318,8 +324,11 @@ erDiagram
 
 - Una **aplicación** es lo que la organización usa (la intranet, la nómina); un **despliegue** dice en qué máquina
   está y sobre qué software (un servidor web, una base de datos).
-- El **software instalado** lo apuntan una persona o la lectura SNMP, y se cruza con el catálogo. Lo que la lectura
-  ve y no está en el catálogo lo da de alta en él, y quita de la máquina lo automático que deja de ver.
+- El **software instalado** lo apuntan una persona, la lectura SNMP o el fichero de una auditoría, y se cruza con el
+  catálogo. Su **origen** dice quién: A mano, Importación, Automático (la lectura SNMP) o Auditoría. Lo que la lectura
+  o una auditoría ve y no está en el catálogo lo da de alta en él (alta automática). La lectura quita de la máquina lo
+  automático que deja de ver; una auditoría, lo de la auditoría anterior que ya no trae. Ninguna toca lo de otro
+  origen.
 - Una **asignación de licencia** va a una persona o a una máquina, nunca a las dos ni a ninguna; y la misma licencia
   no se puede asignar dos veces sin fecha de fin a la misma persona o máquina.
 - Un **certificado** se reconoce por su huella; cuando se renueva, el nuevo dice a cuál sustituye.
@@ -365,6 +374,9 @@ erDiagram
     PerfilAcceso |o--o{ Cluster : "lo lee"
     Maquina ||--o| LecturaSNMP : "su última lectura"
     PerfilAcceso |o--o{ LecturaSNMP : "con este perfil"
+    Cluster ||--o| LecturaCluster : "su última lectura por la API"
+    Cluster ||--o{ VirtualLeida : "sus virtuales en la API"
+    Maquina ||--o| VirtualLeida : "su ID en la API"
     DireccionIP |o--o{ EquipoDescubierto : "su IP"
     Maquina |o--o{ EquipoDescubierto : "lo vio"
     Maquina |o--o{ EquipoDescubierto : "es esta máquina"
@@ -373,13 +385,29 @@ erDiagram
     Certificado |o--o{ WebEncontrada : "el que enseña"
     Aplicacion |o--o{ WebEncontrada : "dada de alta como"
     Despliegue |o--o{ WebEncontrada : "con su despliegue"
+    PuertoAbierto ||--o{ NombresProbados : "cuándo se pidió cada nombre"
     PerfilAcceso {
-        text tipo "SNMP v2c, SNMP v3 o API"
+        text tipo "SNMP v2c, SNMP v3 o la API de un cortafuegos o un hipervisor"
         text comunidad "cifrada"
         text clave_autenticacion "cifrada"
         text clave_cifrado "cifrada"
-        text clave_api "cifrada"
+        text clave_api "cifrada (también el secreto del token de Proxmox VE)"
+        text contrasena "cifrada (la de vCenter)"
+        text servidor "el de la API de un hipervisor"
         text huella_tls
+    }
+    VirtualLeida {
+        text id_externo "VMID o UUID de instancia"
+        text ref "el ID de vCenter (vm-101)"
+        text host "el nombre que le da la API"
+        json macs "las de la última lectura entera"
+        bool encendida_vista
+    }
+    LecturaCluster {
+        timestamp ultima_buena
+        json avisos
+        json hosts_leidos "los de la última lectura buena"
+        json detalles_pedidos "cuándo se pidió el detalle de cada virtual"
     }
     EquipoDescubierto {
         macaddr mac UK
@@ -392,7 +420,12 @@ erDiagram
         text url "la de la última respuesta"
         text titulo "recortado y limpio"
         text redirige_a "otra máquina u otro puerto: no se sigue"
+        text huella "la del certificado que enseña"
         text estado "nueva, dada de alta o descartada"
+    }
+    NombresProbados {
+        text paso "webs o certificados"
+        jsonb probados "nombre: cuándo se pidió"
     }
     Avistamiento {
         inet ip
@@ -402,10 +435,24 @@ erDiagram
     }
 ```
 
+- **VirtualLeida** guarda, de cada máquina virtual que se ha casado con la API de su hipervisor, su ID allí (el VMID
+  de Proxmox VE o el UUID de instancia de vCenter): con él se la encuentra en la siguiente lectura aunque cambie de
+  nombre. Guarda también sus MACs (con ellas se sabe si un VMID que se vuelve a usar es otra virtual), su ID de
+  vCenter (`ref`, «vm-101»: con él se la encuentra en una lectura que no ha leído su detalle, y no por su nombre) y
+  cuándo se vio y se vio encendida (una MAC de una máquina que otro clúster sigue viendo no se le quita). Es de la
+  lectura, no de una persona: se borra con su clúster y no tiene historial.
+- **LecturaCluster** guarda cómo fue la última lectura de cada clúster por la API y, de la última buena, sus hosts
+  (`hosts_leidos`, con el nombre y la IP que da la API: un clúster no se lleva la máquina de un host que otro sigue
+  dando) y cuándo se pidió la configuración o el detalle de cada virtual (`detalles_pedidos`: si el plazo no llega
+  para todas, la lectura siguiente empieza por las que faltan). Tampoco tiene historial.
 - **Avistamiento**, **IPEnConflicto** y **ConflictoRevisado** no apuntan a ninguna otra tabla: guardan IPs y MACs
   tal cual, porque lo que ve la red puede no estar en el inventario.
 - Las **credenciales de los perfiles** se guardan cifradas con la clave del servidor (Fernet) y no salen nunca en
   pantalla, en el Excel ni en el historial: solo la fecha en que se escribieron.
+- **Maquina.destino_confirmado**: adónde puede mandar la lectura las credenciales de su perfil (su IP principal o su
+  nombre), como lo dejó quien puede cambiar los perfiles. Se pone al poner el perfil, al cambiarlo si el de antes
+  estaba confirmado (Maquina.save) y con «Confirmar» en Lecturas SNMP; no se edita, no se importa ni se exporta. Si no
+  coincide con el de ahora, no se le manda nada (descubrimiento/probar.comprueba_destino), tampoco desde Nagios.
 - **Nada entra solo en el inventario.** Un equipo descubierto se da de alta, se asocia a una máquina que ya existe o
   se ignora:
 
@@ -427,13 +474,20 @@ stateDiagram-v2
 Los dados de alta y los asociados no se borran nunca: quedan como la prueba de dónde salió cada máquina.
 
 Las **apps encontradas** (WebEncontrada) son la otra cola: las webs de los puertos web abiertos, una fila por puerto
-(PuertoAbierto), con lo que respondió su página de inicio. Lo leído lo escribe el escáner, con la cuenta `escaner` de
-la base, que solo puede cambiar esas columnas; el estado y la revisión, solo los botones de su ficha. Se da de alta
+(PuertoAbierto) y nombre (`host`: vacío, la pedida a la IP; con un nombre, cada otra web de un servidor con varias en
+la misma IP, leída con ese nombre en el SNI y en Host; la clave única es el puerto y el nombre), con lo que respondió
+su página de inicio. Lo leído lo escribe el escáner, con la cuenta `escaner` de la base, que solo puede cambiar esas
+columnas (el nombre solo lo pone al crearla); el estado y la revisión, solo los botones de su ficha. Se da de alta
 como aplicación (con su despliegue en la máquina de la IP, si la tiene: quedan enlazados en `aplicacion` y
 `despliegue`) o se descarta; las descartadas vuelven a nuevas con «Volver a mostrar», y las dadas de alta, si se borra
 su aplicación. Que ya esté en el inventario (un despliegue en su máquina y su puerto, su puerto abierto con
-aplicación, o la URL de acceso de una aplicación que va a ella) no se guarda: se calcula al pintar la lista, con unas
-pocas consultas (`descubrimiento/encontradas.py`).
+aplicación, o la URL de acceso de una aplicación que va a ella; la leída por un nombre, solo la URL que va a ese
+nombre de una aplicación desplegada en su máquina) no se guarda: se calcula al pintar la lista, con unas pocas
+consultas (`descubrimiento/encontradas.py`). La `huella` del certificado que enseña cada una se guarda aparte del
+certificado enlazado (que puede no estar en Certificados: un autofirmado), para comparar la leída por un nombre con lo
+último de la de su IP; no va al historial. **NombresProbados** guarda, por puerto abierto y paso (las webs o los
+certificados), cuándo pidió el escáner cada nombre nuevo, para turnarlos cuando no caben todos; se borra con su
+puerto, y solo lo escribe el escáner.
 
 ## Las reglas que pone la propia base de datos
 
@@ -469,9 +523,9 @@ aplicación sigue una de tres reglas, según la relación:
 ```mermaid
 flowchart LR
     borrar(["Borrar una fila"])
-    borrar --> protege["<b>No deja</b> · 34 relaciones<br/>una categoría con máquinas, un VRF con IPs,<br/>un host con virtuales, una máquina prestada"]
-    borrar --> arrastra["<b>Se lleva lo suyo</b> · 19<br/>los puertos y enlaces de una máquina,<br/>sus accesos, su software instalado"]
-    borrar --> vacia["<b>Deja el hueco</b> · 42<br/>si se borra una persona,<br/>sus máquinas se quedan sin responsable"]
+    borrar --> protege["<b>No deja</b> · 35 relaciones<br/>una categoría con máquinas, un VRF con IPs,<br/>un host con virtuales, una máquina prestada,<br/>una persona con licencias"]
+    borrar --> arrastra["<b>Se lleva lo suyo</b> · 22<br/>los puertos y enlaces de una máquina,<br/>sus accesos, su software instalado"]
+    borrar --> vacia["<b>Deja el hueco</b> · 43<br/>si se borra una persona,<br/>sus máquinas se quedan sin responsable"]
 
     classDef rojo fill:#FDECEA,stroke:#C62828,color:#4A0B0B
     classDef datos fill:#FFF4E5,stroke:#C77700,color:#3D2400
@@ -595,7 +649,7 @@ El registro de accesos no es parte del inventario: ni se exporta ni se importa.
 ## Lo que se borra solo
 
 La limpieza diaria quita lo que la red ya no ve y lo que nadie va a usar; el software automático lo quita la propia
-lectura SNMP. Lo que escribe una persona no lo toca.
+lectura SNMP, y el de una auditoría, la siguiente auditoría de esa máquina. Lo que escribe una persona no lo toca.
 
 | Qué | Cuándo se borra |
 |---|---|
@@ -611,7 +665,8 @@ lectura SNMP. Lo que escribe una persona no lo toca.
 | Tareas terminadas de la cola | 30 días |
 | Registro de accesos | 365 días |
 | Software instalado automático que ya no se ve | 7 días sin verse (se cambia en Ajustes), en una lectura entera de su máquina, si nadie le ha puesto comentarios, campos ni notas |
-| Software del catálogo que dio de alta la lectura | Al acabar cada ronda SNMP, si ya no está en ninguna máquina y nadie le ha puesto nada |
+| Software instalado de una auditoría que la siguiente ya no trae | Al importar esa auditoría, si la máquina viene en ella entera y sin errores, y nadie le ha puesto comentarios, campos ni notas |
+| Software del catálogo con alta automática (lo dio de alta la lectura o una auditoría) | Al acabar cada ronda SNMP y cada auditoría, si ya no está en ninguna máquina y nadie le ha puesto nada |
 
 ## El volumen
 

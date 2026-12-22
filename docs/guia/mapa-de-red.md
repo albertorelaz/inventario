@@ -3,7 +3,7 @@
 En **Conexiones → Mapa de red** se ve la red de un vistazo: cada ubicación con todo lo que tiene dentro (hipervisores
 y sus máquinas virtuales, NAS, switches, cortafuegos...) y cómo se une todo. Se acerca y se aleja como un mapa, y al
 acercarse se ve más: de lejos, cada ubicación con su resumen; más cerca, sus máquinas; muy cerca, cada máquina virtual
-y los cables. Las redes (los segmentos: el 10.10.10.0/24, el 192.168.1.0/24...) no se dibujan de entrada: el
+y los cables. Las redes (los segmentos: el 192.0.2.0/24, el 198.51.100.0/24...) no se dibujan de entrada: el
 desplegable **Redes** resalta las máquinas de una, y la casilla **Ver redes (nivel 3)** las dibuja (ver
 [Las redes](#las-redes)). Lo abre quien puede
 ver los enlaces (los dos grupos), lo mismo que la [vista de cables](diagrama-de-red.md). Para ver una ubicación o una sede
@@ -37,6 +37,66 @@ Para encontrar una máquina en el mapa (por su nombre, una IP, una MAC, su model
 - Las máquinas **sin ubicación** (ni anfitrión con ella) no salen: con la casilla **«Con las máquinas sin
   ubicación»**, van en un recuadro aparte.
 
+## Los iconos de cada máquina
+
+Cada máquina sale en un cuadro del color de su tipo (verde las de usuario, azul los servidores, naranja los equipos de
+red, morado los dispositivos, celeste las máquinas virtuales) con hasta tres dibujos:
+
+- **En medio, lo que es**: el icono de su categoría, el mismo que en el menú (un PC de sobremesa, un portátil, un
+  switch, una impresora...); las virtuales, el de máquina virtual. Si se sabe en qué **plataforma** funciona (Proxmox
+  VE, VMware ESXi, Hyper-V, Nutanix, Kubernetes, TrueNAS, Unraid, openmediavault, pfSense, OPNsense, OpenWrt, Synology
+  DSM o QNAP QTS), en medio va **su logo**, y lo que es pasa a la insignia de arriba a la izquierda: un PC de sobremesa
+  con Proxmox sale con el logo de Proxmox en grande y el icono del PC arriba a la izquierda.
+- **Arriba a la izquierda, su sistema operativo** (si no hay plataforma): el logo de Windows, Ubuntu, Debian, Red Hat,
+  macOS, Cisco IOS, FortiOS... Sale del sistema operativo de su ficha: de su nombre o, si no se reconoce, de su
+  familia (Linux, Windows...). Lo de en medio sigue siendo lo que es: con cien PCs con Windows, el mapa no se llena de
+  logos de Windows.
+- **Arriba a la derecha, quién la fabrica** (el fabricante de su modelo): su logo (Dell, HP, Lenovo, Cisco,
+  Ubiquiti, Synology...) o, si no hay un logo que se pueda usar, sus **iniciales** en un círculo gris («APC», «HPE»).
+  Un logo que ya sale no se repite: un NAS de Synology con DSM lleva el logo solo en medio. Los logos que son un
+  rótulo (VMware, Lenovo, QNAP...) van en una píldora, más ancha, para que se lean.
+
+Un grupo («NAS ×7») lleva la plataforma, el sistema operativo y el fabricante solo si son los de todas sus máquinas.
+Cada logo va con el color de su marca, más claro o más oscuro si hace falta para que se vea en el tema claro y en el
+oscuro.
+
+**Cómo se sabe la plataforma.** Con lo que ya está en el inventario (no se pregunta nada a la máquina), por este
+orden; manda lo primero que la nombra:
+
+1. su clúster (solo de una máquina física, y si el clúster no está retirado: el hipervisor de un clúster de Proxmox o
+   de VMware);
+2. su sistema operativo («VMware ESXi 8.0», «pfSense 2.7», «Synology DSM 7.2»);
+3. una aplicación desplegada en ella (si la aplicación no está retirada), o el software sobre el que va ese despliegue;
+4. su software instalado («proxmox-ve», «Proxmox Backup Server»);
+5. un puerto abierto que el escáner reconoce: el 8006 (Proxmox VE), el 902 (VMware) o el 2179 (Hyper-V). Solo de una
+   máquina física de servidores (Servidor, Hipervisor... o aún sin categoría): un PC con VMware Workstation también
+   abre el 902;
+6. una web encontrada en ella: su título o lo que dice su cabecera Server («TrueNAS - nas-01», «pve-api-daemon»).
+
+Cuenta lo que **es** la plataforma, no lo que solo la nombra: un nombre que empieza por ella («Proxmox VE 8.2»,
+«proxmox-ve», «VMware ESXi 8.0») o un trozo del título de una web que es ella («pve1 - Proxmox Virtual Environment»,
+«NAS01 - Synology NAS»). El de una aplicación, también: «pfSense» cuenta y «Cortafuegos pfSense» no (con ese nombre,
+pon pfSense como el software sobre el que va su despliegue). No cuentan los agentes y las herramientas de las
+máquinas virtuales (VMware Tools, hyperv-daemons), los clientes y los programas de escritorio (Synology Drive Client,
+proxmox-backup-client, VMware Workstation o Horizon), los paquetes de un producto de Proxmox que instalan también los
+otros (de Proxmox cuentan proxmox-ve, pve-manager y proxmox-backup-server), ni una web cuyo título solo la menciona
+(«Wiki interna - Guía de Proxmox», «Proxmox VE | Wiki.js»; en cambio «TrueNAS - nas-docs» sí es un TrueNAS: «docs»
+va dentro del nombre de la máquina). Una virtual solo es un hipervisor (Proxmox VE, ESXi, Hyper-V...) si lo dice su
+sistema operativo: el resto de lo que lo nombra es de su anfitrión.
+
+El panel de la máquina dice la plataforma y por qué: «Proxmox VE (puerto 8006 abierto)». Si no es la buena, corrige
+el dato del que sale: el sistema operativo de su ficha, su software, el puerto... Si sale de una web, descártala en
+**Apps encontradas**: una web descartada ya no cuenta.
+
+Cada uno ve solo lo que puede ver: la plataforma sale solo de lo que deja ver su cuenta (los clústeres, el software
+instalado, los despliegues, los puertos, las webs encontradas), y el sistema operativo, solo si puede ver las
+máquinas. Sin esos permisos, en el mapa salen el icono de su categoría y el de su fabricante, sin el porqué.
+
+La leyenda de debajo del mapa trae un ejemplo y todo lo que sale en el mapa, por grupos: los iconos de cada
+categoría, las plataformas, los sistemas operativos y los fabricantes, cada uno con cuántas máquinas lo llevan. Los
+logos van dentro de la aplicación (no se piden a internet) y solo sirven para reconocer cada producto: de dónde salen y
+su licencia, en `conexiones/static/conexiones/iconos/LICENCIAS.md`.
+
 ## Los tres niveles al acercarse
 
 El nivel cambia solo con el zoom (la rueda del ratón, el pellizco o los botones), y se ve en los botones **Lejos**,
@@ -56,14 +116,14 @@ diez redes, sus líneas cruzando el mapa no se entienden. Hay dos maneras de ver
 
 - **Redes** (el desplegable de encima del mapa): las redes del mapa, cada una con su color, su descripción y cuántas
   máquinas del mapa tienen una IP en ella («21 máquinas»). Al elegir una **se resaltan las máquinas con una IP en
-  ella** (con un halo de su color) y lo demás se atenúa; abajo a la izquierda del mapa lo dice: «Red 10.10.10.0/24 ·
+  ella** (con un halo de su color) y lo demás se atenúa; abajo a la izquierda del mapa lo dice: «Red 192.0.2.0/24 ·
   Servidores — 21 máquinas». En cada nivel, lo que se ve: de cerca, cada máquina; en el medio, la máquina, su grupo
   («NAS ×7») o el «+3 MV» del hipervisor de sus virtuales (el hipervisor no se resalta si él no está en la red); de
   lejos, el símbolo de la pasarela o del hipervisor y el recuadro de cada ubicación en la que tiene algo. **Ninguna**
   (o la × del aviso) lo quita. La red elegida va en la dirección de la página (`?red=`), como los filtros: se puede
   guardar o mandar. En el panel de una máquina, sus redes son enlaces: pulsar una la resalta.
 - **Ver redes (nivel 3)** (la casilla de encima del mapa, sin marcar de entrada; el navegador la recuerda): dibuja
-  cada red como una píldora **«Red 10.10.10.0/24»** (en el medio y de cerca, con su descripción y su VLAN), en una
+  cada red como una píldora **«Red 192.0.2.0/24»** (en el medio y de cerca, con su descripción y su VLAN), en una
   franja encima de todo el mapa, cada una sobre sus máquinas y sin pisar a otra ni los nombres de las sedes. Sus
   líneas (**nivel 3**, lo que se habla por IP) son finas, discontinuas y del color de su red: de lejos, de cada
   pasarela (un router o un cortafuegos con IPs en tres redes sale unido a las tres: es lo que las comunica) y, más
@@ -91,6 +151,7 @@ que se está.
 
 Pulsa cualquier cosa (una máquina, un grupo, una ubicación, una línea y, con **Ver redes**, una red) y el panel de la
 derecha dice sus datos: de una máquina, su categoría, sus IPs y sus redes (cada una, un enlace que la resalta), su
+plataforma y por qué (ver [Los iconos de cada máquina](#los-iconos-de-cada-máquina)), su sistema operativo, su
 fabricante y modelo, su número de serie y sus MACs (a quien puede verlos), su estado, su ubicación, su anfitrión o sus
 máquinas virtuales, qué redes une (si es una pasarela), cuántos cables tiene y los que van a máquinas fuera del mapa;
 de un grupo, sus máquinas una a una; de una red, su VRF, su VLAN, cuántas máquinas tiene en el mapa y el enlace que
@@ -143,10 +204,10 @@ Cómo busca:
 
 - Sin tildes ni mayúsculas y **sin separadores**: «forti gate», «fortigate» y «Forti-Gate» encuentran FortiGate.
 - Con **varias palabras, todas**, cada una en cualquiera de los campos: «globex nas», los NAS de Globex.
-- Las **IPs**, todas las de cada máquina (no solo la principal): una **IP entera** («10.10.10.2») encuentra esa y
-  ninguna más (no la 10.10.10.20); las **IPs, por su principio**, con un trozo: «10.10.10.», todo ese rango, y
-  «10.10», todas las que empiezan así; «10.10.10.0/24», las IPs de esa red. Un número con puntos solo se busca en las
-  IPs (así «10.1» no encuentra «PC-0101»); uno de hasta tres cifras («192»), en las IPs y en los textos.
+- Las **IPs**, todas las de cada máquina (no solo la principal): una **IP entera** («192.0.2.2») encuentra esa y
+  ninguna más (no la 192.0.2.20); las **IPs, por su principio**, con un trozo: «192.0.2.», todo ese rango, y
+  «192.0», todas las que empiezan así; «192.0.2.0/24», las IPs de esa red. Un número con puntos solo se busca en las
+  IPs (así «192.0» no encuentra «PC-1920»); uno de hasta tres cifras («192»), en las IPs y en los textos.
 - Las **MACs, escritas de cualquier forma** (00:11:22:33:44:55, 0011.2233.4455, 00-11-22-33-44-55 o sin separadores)
   y también por un trozo: con separadores, desde 4 cifras («44:55»); sin ellos, desde 6 («334455»).
 - Las MACs y el número de serie, solo a quien puede verlos (las MACs, con permiso para ver las MACs; el número de

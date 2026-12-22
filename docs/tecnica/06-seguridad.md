@@ -17,7 +17,7 @@ bastionado está preparado y probado, pero todavía no está aplicado en el serv
 | El mapa de la red | Segmentos, IPs, MACs, qué hay en cada puerto, puertos abiertos, versiones y certificados: lo más valioso para quien quiera moverse por la red |
 | Los datos de personas | Nombre, usuario, correo, teléfono, cargo y departamento, y qué tiene asignado cada una (RGPD) |
 | Los secretos del servidor | La clave que firma las sesiones, la de la base, la que cifra las credenciales, la clave privada del certificado HTTPS y las de los certificados entre el proxy y la aplicación |
-| Las credenciales de los perfiles de acceso | Las de SNMP y la API de los cortafuegos: cifradas, nunca se enseñan, y de solo lectura |
+| Las credenciales de los perfiles de acceso | Las de SNMP y las de la API de los cortafuegos y los hipervisores: cifradas, nunca se enseñan, y de solo lectura |
 | Las copias de la base | Todo el inventario: van cifradas y la clave para abrirlas no está en el servidor |
 
 | Amenaza | Qué la para |
@@ -85,7 +85,8 @@ Lo que la aplicación hace en el navegador, en concreto:
 - **Nada en la caché**: lo que ve quien ha entrado (listas, fichas, descargas) no se guarda en el navegador. En un puesto
   compartido, el siguiente no lo ve con «Atrás».
 - **Cookies** solo por HTTPS, la de la sesión sin acceso desde JavaScript, y la sesión caduca a los 60 minutos sin usarla,
-  al cerrar el navegador y, siempre, a las 12 horas.
+  al cerrar el navegador y, siempre, a las 12 horas. Las caducadas las borra de la base la limpieza diaria
+  (accesos/limpiezas.py): no se quedan en ella ni en las copias.
 - **Ninguna redirección a otra web**: los enlaces de «volver» solo llevan a páginas de la propia aplicación.
 - **La IP de quien se conecta** solo se toma de la cabecera del proxy si la petición viene del proxy: quien llegara
   directo a la aplicación no podría hacerse pasar por otra IP.
@@ -113,6 +114,27 @@ Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos es
   navegador; y al entrar, cada uno ve cuándo fue su último acceso y los intentos fallidos desde entonces.
 - **Ninguna página enseña una credencial**: ni las de los perfiles de acceso ni la de la cuenta de búsqueda del
   dominio, que solo se escriben.
+- **Adónde van las credenciales de un perfil lo decide la administración.** Quien no puede ver sus claves tampoco
+  puede mandarlas a un equipo suyo para leerlas (la comunidad de SNMP v2c viaja en claro; con v3, lo que viaja permite
+  atacar las claves sin conexión): el perfil de una máquina o de un clúster solo lo pone, lo cambia o lo quita quien
+  puede cambiar los perfiles (el formulario no deja a los demás, ni con lo que trae la URL de «Añadir» ni en
+  «Dar de alta» un equipo descubierto, y la importación lo comprueba fila a fila), y cada máquina guarda su **destino
+  confirmado** (su IP principal o su nombre, como lo dejó la administración). Si cambia sin ella (quien edita las
+  máquinas o las IPs, el escáner, una importación), ni la lectura periódica ni «Probar» le mandan nada, la
+  exportación a Nagios la deja sin su servicio SNMP, y cambiarle el perfil no lo confirma: hasta que alguien de la
+  administración lo confirma en Lecturas SNMP, solo el destino que vio, y queda en
+  el historial y en el registro de la aplicación ([la guía](../guia/snmp.md#quién-decide-adónde-van-las-claves)). Los
+  cortafuegos de la API sin la huella de su certificado, además, solo en su IP principal de la red de dentro. Los
+  clústeres que se leen por la API de Proxmox VE o vCenter no guardan un destino: van al servidor, el puerto y la
+  huella de su propio perfil, que solo edita la administración (con otro servidor o de otro tipo, con una huella del
+  certificado nueva o sin ninguna, el secreto se vuelve a escribir: el guardado no se manda a otro sitio ni a otro
+  certificado), y nada de lo que cambian los demás en el clúster o en sus máquinas lo cambia; el perfil de un
+  hipervisor no va en una máquina (la leería en su IP principal o su nombre). Al conectar, antes de mandar nada, se
+  mira además la IP a la que lleva de verdad el servidor del perfil (un nombre lo resuelve el DNS): ni la del propio
+  servidor ni una que no es de un equipo, y una pública solo con la huella en el perfil (abajo, «Adónde van las
+  credenciales de una API»). Lo comprueban la ronda, «Probar» y `lee_snmp --cluster` por igual
+  (escaner/hipervisores/ronda.prepara, descubrimiento/probar.prueba_hipervisor y, al conectar,
+  escaner/api_https.Destino.comprueba_ip).
 - **La aplicación entra en la base con su propia cuenta**, `aplicacion`, que no es superusuario: no puede crear bases
   ni cuentas, ni ejecutar órdenes en el contenedor de la base, ni cambiar su configuración, ni saltarse los permisos.
   Es la dueña de la base del inventario, así que las migraciones siguen cambiando las tablas. El superusuario de la
@@ -125,7 +147,8 @@ Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos es
   que va como root, en la red del servidor y leyendo lo que llega de la red: si alguien lo tomara, solo podría leer lo
   de la red y del inventario de equipos (nada de cuentas, sesiones, personas ni credenciales, ni cifradas) y escribir
   lo que apunta el escáner: sus avisos, lo que ve, los puertos abiertos, de las apps encontradas solo lo que lee de
-  cada web (no si está descartada o dada de alta) y, en las máquinas, solo el estado y cuándo se vieron. No puede
+  cada web (no si está descartada o dada de alta) y cuándo ha pedido cada nombre nuevo de un puerto y, en las
+  máquinas, solo el estado y cuándo se vieron. No puede
   borrar inventario ni cambiar los nombres o las notas. Esos permisos los da la aplicación al migrar
   (`nucleo/cuentas_bd.py`), y las pruebas del escáner se pasan otra vez con su cuenta, así que una tabla que le falte
   se ve antes de llegar al servidor.
@@ -178,6 +201,7 @@ flowchart LR
 | Las copias de la base | Cifradas con GPG con una clave pública; la privada, para abrirlas, solo la lee root y pide una contraseña que no se guarda en el servidor |
 | La conexión con el directorio | Siempre cifrada (LDAPS o StartTLS), con TLS 1.2 o más y comprobando el certificado del servidor |
 | La API de los cortafuegos | HTTPS, comprobando su certificado o, si es autofirmado, su huella SHA-256; la clave va en una cabecera, nunca en la dirección |
+| La API de Proxmox VE y de vCenter | Lo mismo: HTTPS con su certificado o su huella; antes de mandar nada, la IP a la que se ha llegado no puede ser del propio servidor ni una que no es de un equipo, y una pública solo con la huella en el perfil |
 | SNMP | v3 con autenticación y cifrado (authPriv), lo recomendado; v2c también se puede usar, pero su comunidad viaja sin cifrar |
 | Las claves de las licencias y las claves privadas de los certificados | No se guardan: el inventario solo apunta dónde están |
 
@@ -237,15 +261,44 @@ ella se podría pedir cualquier operación. Por eso va en una cuenta propia con 
 ([la guía](../guia/cortafuegos.md#en-el-cortafuegos-una-cuenta-solo-para-esto)), cifrada como las demás y solo en el
 contenedor que la necesita.
 
+**Adónde van las credenciales de una API** (la de los cortafuegos, la de Proxmox VE y la de vCenter). Lo decide solo
+la administración, en el perfil, y se comprueba al conectar, no solo al guardar:
+
+- **El certificado, siempre.** Sin huella en el perfil, con las autoridades del sistema; con ella, solo el de esa
+  huella. Si no se puede comprobar, no se manda nada y el error dice la huella que presenta, para compararla.
+- **La IP a la que se llega de verdad.** En Proxmox VE y vCenter, después de conectar y antes de mandar nada, se mira
+  la IP del otro lado: si es de bucle local (el propio servidor), sin especificar, de enlace local, de multidifusión
+  o reservada, no se manda nada, aunque el nombre del perfil lleve ahí por un DNS que ha cambiado. Si es una IP
+  pública, solo con la huella del certificado en el perfil (como un cortafuegos sin huella, que solo se lee en una IP
+  de la red de dentro): para una IP pública, cualquiera puede tener un certificado de una autoridad de confianza. Las
+  pruebas, con sus servidores de mentira en 127.0.0.1, lo permiten con una función que solo usan ellas (y una prueba
+  comprueba que nada de la aplicación la llama).
+- **Lo guardado no va a otro sitio sin volver a escribirlo.** Al cambiar el servidor o el tipo del perfil, al añadir
+  una huella o al quitarlas todas, el secreto de Proxmox VE o la contraseña de vCenter hay que volver a escribirlos; la
+  clave de API de un cortafuegos, sin escribirla otra vez, se borra (y se avisa: se vuelve a obtener con la huella
+  nueva). Quitar una huella de varias o cambiar el puerto no lo pide.
+
 **Las webs de la red** ([Apps encontradas](../guia/apps-encontradas.md)) se leen con lo mínimo: un GET de «/» a los
 puertos web que el escáner acaba de ver abiertos, y las redirecciones a la misma IP y a uno de esos puertos (3 como
 mucho; a otro puerto, uno cerrado o el de una impresora, no se conecta). La petición la escribe el propio escáner:
 sin cookies, usuarios, contraseñas ni cabeceras de autenticación, y sin proxy aunque el contenedor tuviera uno. Cada
 paso espera 5 segundos como mucho y de la página se leen 256 KB como mucho. El certificado
 del HTTPS no se comprueba, porque no se manda nada que proteger: solo se apunta su huella, para enlazarlo con el que ya
-está en el inventario. Lo que responde una web lo decide quien la controla, así que no es de fiar: se guarda limpio y
-recortado (el título, el servidor, adónde redirige), sale siempre escapado, solo se enlaza si es http o https (en otra
-pestaña y con `rel="noopener noreferrer"`), y el HTML de la página no se guarda, ni se ejecuta ni se muestra.
+está en el inventario. Para ver las varias webs de un mismo servidor, cada puerto se pide también con los nombres que
+se le conocen (del inventario y de su certificado), en el SNI y en Host: la conexión va siempre a la misma IP, el
+nombre no se busca en el DNS, y cada nombre se comprueba antes de usarlo (lo que trae un certificado lo ha escrito
+cualquiera: nada de caracteres de control, invisibles o que parezcan una IP, 253 como mucho), con un tope de unos 10
+nuevos por puerto en cada pasada, por turnos (de un certificado, sus 200 primeros nombres), 30 por IP y 1000 por
+pasada, y 4 a la vez por IP. A un equipo solo se le mandan los nombres que el inventario pone en él (los suyos y las
+URLs de las aplicaciones desplegadas en él) y los de su propio certificado: nunca los de otra máquina ni los de una
+aplicación sin desplegar, y un comodín del certificado (`*.example.org`) no se completa con ninguno, así que un equipo
+que lo enseñe no se entera de los nombres de las demás webs. Y una web leída con un nombre solo cuenta como ya en el
+inventario si esa aplicación está desplegada en esa máquina: una copia en otro equipo, con el mismo nombre en su
+certificado, sigue por revisar. Lo que responde una web lo decide quien la controla, así que no es de fiar: se guarda
+limpio y recortado (el título, el servidor, adónde redirige), sale siempre escapado, solo se enlaza si es http o https
+(en otra pestaña y con `rel="noopener noreferrer"`), y el HTML de la página no se guarda, ni se ejecuta ni se muestra.
+Lo mismo un certificado: sus nombres y su emisor se guardan sin caracteres de control ni invisibles, y uno que la base
+no admite se salta sin parar la lectura de los demás.
 
 ## Los exámenes
 

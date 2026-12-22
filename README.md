@@ -135,7 +135,7 @@ aplicación, en Ajustes → Dominio, y quien entra lo hace en «Solo lectura» h
 | `descubrimiento` | Escucha de ARP + escáner cada 5 min (o los de Ajustes) + escaneo de puertos (cuando toca). Red del servidor y solo el permiso NET_RAW. Entra en la base con su propia cuenta (`escaner`), que solo lee lo de la red y el inventario y solo escribe lo que apunta el escáner. Solo arranca con `COMPOSE_PROFILES=descubrimiento` |
 | `lecturas` | La lectura SNMP de los equipos con perfil de acceso (`manage.py lecturas_snmp`, que lanza `lee_snmp` cada «Minutos entre consultas SNMP» de Ajustes, una cada vez). Lleva la clave de cifrado de los perfiles, que `descubrimiento` no lleva: la imagen de `web`, sin root, sin puertos ni permisos especiales, en la red de los contenedores. Arranca con `descubrimiento` (`COMPOSE_PROFILES=descubrimiento`) |
 | `proxy` | nginx: HTTPS en el 443 con el certificado de `certs/`; el 80 manda a https |
-| `redireccion` | Dos puertos más del servidor (`PUERTO_REDIRECCION_1` y `PUERTO_REDIRECCION_2`) que solo mandan al 443, para quien entra por otro puerto. Solo arranca con `redireccion` en `COMPOSE_PROFILES` |
+| `redireccion` | Dos puertos más del servidor (`PUERTO_REDIRECCION_1` y `PUERTO_REDIRECCION_2`) que solo mandan a https (al puerto HTTPS publicado), para quien entra por otro puerto. Solo arranca con `redireccion` en `COMPOSE_PROFILES` |
 
 La primera cuenta: con la base sin usuarios, la página de entrada ofrece "Primer acceso" desde las IPs de
 `INVENTARIO_PRIMER_ACCESO`; también por consola con `docker compose exec web python manage.py createsuperuser`.
@@ -166,7 +166,7 @@ y en `docker/servidor/bastionado/`.
 | `INVENTARIO_IMAGEN_ID`, `INVENTARIO_PROXY_IMAGEN_ID`, `INVENTARIO_BD_IMAGEN_ID` | El id de cada una (`sha256:…`, el de `imagenes.sha256`): `actualizar.sh` no arranca otra ([La huella de las imágenes](docs/guia/huella-de-las-imagenes.md)) |
 | `INVENTARIO_HUELLA_OBLIGATORIA` | `si` (la de `env.ejemplo`; también `sí`, `yes`, `true` o `1`): sin huella ni id, `actualizar.sh` no arranca; `no` (o nada): avisa y sigue; otra cosa es un error |
 | `INVENTARIO_FIRMA_OBLIGATORIA` | `si` (también `sí`, `yes`, `true` o `1`): sin la clave de la firma de las huellas (`firma-imagenes.pub` en la carpeta de la instalación), `actualizar.sh` no arranca; `no` (o nada, como en `env.ejemplo`): sin la clave, avisa y sigue ([La firma de las huellas](docs/guia/huella-de-las-imagenes.md#la-firma-de-las-huellas)) |
-| `COMPOSE_PROFILES` | Los contenedores que no arrancan siempre: `descubrimiento` (el escáner y, con él, `lecturas`, la lectura SNMP periódica) y `redireccion` (los dos puertos que mandan al 443). Si se quita uno, `actualizar.sh` lo para |
+| `COMPOSE_PROFILES` | Los contenedores que no arrancan siempre: `descubrimiento` (el escáner y, con él, `lecturas`, la lectura SNMP periódica) y `redireccion` (los dos puertos que mandan a https). Si se quita uno, `actualizar.sh` lo para |
 | `COMPOSE_PROJECT_NAME` | Solo en una segunda instalación en el mismo servidor: otro nombre (sin él, comparte los contenedores y el volumen con la de `/srv/inventario`) |
 | `PUERTO_HTTP`, `PUERTO_HTTPS`, `PUERTO_BD`, `PUERTO_REDIRECCION_1`, `PUERTO_REDIRECCION_2` | Los puertos del servidor: 80, 443 y 5433 (la base, solo en 127.0.0.1) si no se dicen, otros en una segunda instalación; los de la redirección (perfil `redireccion`), 8443 y 8444 si no se dicen |
 | `INVENTARIO_DEBUG` | `1` solo para desarrollar |

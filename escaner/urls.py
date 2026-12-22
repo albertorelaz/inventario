@@ -11,6 +11,7 @@ urlpatterns = [
     path('conflictos/', vistas.conflictos, name='conflictos'),
     path('lecturas-snmp/', vistas.lecturas_snmp, name='lecturas_snmp'),
     path('lecturas-snmp/exportar/', vistas.lecturas_snmp_exportar, name='lecturas_snmp_exportar'),
+    path('lecturas-snmp/<int:pk>/confirmar-destino/', vistas.confirmar_destino, name='confirmar_destino'),
     path('avisos/<int:pk>/revisado/', vistas.revisar_aviso, name='aviso_revisar'),
     path('avisos/revisados/', vistas.revisar_avisos, name='avisos_revisar'),
     path('conflictos/revisado/', vistas.revisar_conflicto, name='conflicto_revisar'),

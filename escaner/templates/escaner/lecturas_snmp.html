@@ -3,8 +3,9 @@
 
 {% block subtitulo %}
   <div class="text-secondary mt-1">
-    Cómo va la lectura SNMP de cada equipo con perfil de acceso (y la de los cortafuegos por su API): cada «Minutos
-    entre consultas SNMP» de los Ajustes. La aplicación solo lee los equipos: nunca escribe en ellos.
+    Cómo va la lectura SNMP de cada equipo con perfil de acceso (la de los cortafuegos, por su API; la de los clústeres,
+    por la de Proxmox VE o vCenter): cada «Minutos entre consultas SNMP» de los Ajustes. La aplicación solo lee los
+    equipos: nunca escribe en ellos.
   </div>
 {% endblock %}
 
@@ -12,6 +13,74 @@
 
 {% block contenido %}
 {% include 'escaner/inc/descargas_aviso.html' %}
+{% if por_confirmar %}
+<div class="card mb-3 border-warning">
+  <div class="card-header">
+    <h3 class="card-title">Destinos por confirmar ({{ por_confirmar|length }})</h3>
+  </div>
+  <div class="card-body py-2 small">
+    Ha cambiado adónde se leen estos equipos (su IP principal o, si no tiene, su nombre) y no lo ha confirmado nadie
+    que pueda cambiar los perfiles de acceso: hasta que se confirme, la lectura no les manda las credenciales de su
+    perfil. Antes de confirmarlo, comprueba que el equipo de ese destino es el suyo.{% if not perms.descubrimiento.change_perfilacceso %} Solo lo confirma quien puede cambiar los perfiles de acceso.{% endif %}
+  </div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Equipo</th><th>Perfil de acceso</th><th>Confirmado</th><th>Ahora</th><th></th></tr></thead>
+      <tbody>
+        {% for m, ahora in por_confirmar %}
+          <tr>
+            <td>{% if perms.maquinas.view_maquina %}<a href="{{ m.get_absolute_url }}">{{ m }}</a>{% else %}{{ m }}{% endif %}</td>
+            <td><a href="{{ m.perfil_de_acceso.get_absolute_url }}">{{ m.perfil_de_acceso }}</a></td>
+            <td class="small">{{ m.destino_confirmado|default:"—" }}</td>
+            <td><b>{{ ahora }}</b></td>
+            <td class="text-end">{% if perms.descubrimiento.change_perfilacceso %}<form method="post" action="{% url 'escaner:confirmar_destino' m.pk %}" class="d-inline">{% csrf_token %}<input type="hidden" name="destino" value="{{ ahora }}"><button type="submit" class="btn btn-sm">Confirmar</button></form>{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% if lecturas_clusteres %}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Clústeres que se leen por la API de su hipervisor ({{ lecturas_clusteres|length }})</h3>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead>
+        <tr>
+          <th>Clúster</th><th>Perfil de acceso</th><th>Versión</th><th>Última lectura</th><th>Última buena</th><th>Estado</th>
+          <th class="text-end">Segundos</th><th class="text-end" title="Los que casan con una máquina física del inventario, de los que da la API">Hosts</th>
+          <th class="text-end" title="Las que casan con una máquina del inventario, de las que da la API (sin las plantillas)">Virtuales</th>
+          <th class="text-end" title="Las máquinas cambiadas en la última lectura buena">Cambiadas</th>
+          <th class="text-end" title="Las nuevas propuestas en la cola de equipos descubiertos en la última lectura buena">A la cola</th>
+          <th>Avisos</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for l in lecturas_clusteres %}
+          <tr>
+            <td>{% if perms.maquinas.view_cluster %}<a href="{{ l.cluster.get_absolute_url }}">{{ l.cluster }}</a>{% else %}{{ l.cluster }}{% endif %}</td>
+            <td>{% if l.perfil %}<a href="{{ l.perfil.get_absolute_url }}">{{ l.perfil }}</a>{% else %}—{% endif %}</td>
+            <td class="small">{{ l.version|default:'—' }}</td>
+            <td class="small" title="{{ l.ultima|date:'d/m/Y H:i' }}">{{ l.ultima|hace }}</td>
+            <td class="small">{% if l.ultima_buena %}<span title="{{ l.ultima_buena|date:'d/m/Y H:i' }}">{{ l.ultima_buena|hace }}</span>{% else %}<span class="text-secondary">nunca</span>{% endif %}</td>
+            <td class="small inv-estado-lectura">{% include 'escaner/inc/estado_lectura.html' %}</td>
+            <td class="text-end">{{ l.segundos|floatformat:1 }}</td>
+            <td class="text-end">{{ l.hosts_casados }} de {{ l.hosts }}</td>
+            <td class="text-end">{{ l.casadas }} de {{ l.virtuales }}</td>
+            <td class="text-end">{{ l.cambiadas }}</td>
+            <td class="text-end">{% if l.a_la_cola and perms.descubrimiento.view_equipodescubierto %}<a href="{% url 'descubrimiento:equipodescubierto_lista' %}">{{ l.a_la_cola }}</a>{% else %}{{ l.a_la_cola }}{% endif %}</td>
+            <td class="small">{% for a in l.lista_avisos %}<div class="text-warning text-break">{{ a }}</div>{% empty %}<span class="text-secondary">—</span>{% endfor %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-footer text-secondary small">Los números y los avisos son de la última lectura buena. Nunca se borra ni se da de alta una máquina sola: las nuevas van a la cola de equipos descubiertos y las que ya no están, a los avisos. Qué hacer con cada uno: en la guía, «Proxmox VE y vCenter».</div>
+</div>
+{% endif %}
 <div class="card">
   <div class="card-header">
     <h3 class="card-title">Equipos que se leen por SNMP o por API ({{ n }}){% if perfil %} con el perfil <a href="{{ perfil.get_absolute_url }}">{{ perfil }}</a>{% endif %}</h3>

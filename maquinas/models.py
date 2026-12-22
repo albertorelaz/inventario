@@ -343,11 +343,12 @@ class Cluster(Base):
     sede = models.ForeignKey('ubicaciones.Sede', models.SET_NULL, null=True, blank=True, related_name='clusteres',
                              verbose_name='sede')
     estado = models.CharField('estado', max_length=20, choices=EstadoCluster.choices, default=EstadoCluster.ACTIVO)
-    # Con qué se lee (la API de vCenter o de Proxmox, más adelante); sus claves no van en el Excel
+    # Con qué se lee (la API de vCenter o de Proxmox VE: escaner/hipervisores); sus claves no van en el Excel
     perfil_de_acceso = models.ForeignKey('descubrimiento.PerfilAcceso', models.SET_NULL, null=True, blank=True,
                                          related_name='clusteres', verbose_name='perfil de acceso',
-                                         help_text='Para leer el clúster por la API de vCenter o de Proxmox (más '
-                                                   'adelante).')
+                                         help_text='Para leer el clúster por la API de vCenter o de Proxmox VE (uno de '
+                                                   'esos tipos, el de su plataforma): sus hosts y sus máquinas '
+                                                   'virtuales se ponen al día solos.')
     etiquetas = models.ManyToManyField('nucleo.Etiqueta', blank=True, related_name='clusteres', verbose_name='etiquetas')
 
     URL = 'clusteres'
@@ -362,6 +363,40 @@ class Cluster(Base):
 
     def __str__(self):
         return self.nombre
+
+    def clean(self):
+        """El perfil de acceso, de la API del hipervisor de su plataforma (vCenter en VMware, Proxmox VE en Proxmox);
+        uno de Proxmox VE lee un clúster de Proxmox VE entero: no lo puede tener otro clúster sin retirar (vCenter, en
+        cambio, lleva varios clústeres: cada uno lee el que se llama como él, así que no dos que se llaman igual sin
+        mirar mayúsculas)."""
+        from descubrimiento.models import DE_HIPERVISOR, PLATAFORMA_DE, TipoPerfil
+        perfil = self.perfil_de_acceso if self.perfil_de_acceso_id else None
+        if perfil is None:
+            return
+        if perfil.tipo not in DE_HIPERVISOR:
+            raise ValidationError({'perfil_de_acceso': f'«{perfil}» es de {perfil.get_tipo_display()}: un clúster se '
+                                                       'lee con uno de la API de vCenter o de Proxmox VE.'})
+        if self.plataforma and self.plataforma != PLATAFORMA_DE[perfil.tipo]:
+            raise ValidationError({'perfil_de_acceso': f'«{perfil}» es de la {perfil.get_tipo_display()}: lee un '
+                                                       f'clúster de {Plataforma(PLATAFORMA_DE[perfil.tipo]).label}, '
+                                                       f'y este es de {self.get_plataforma_display()}.'})
+        if perfil.tipo == TipoPerfil.PROXMOX and self.estado != EstadoCluster.RETIRADO:
+            otro = (Cluster.objects.filter(perfil_de_acceso=perfil).exclude(estado=EstadoCluster.RETIRADO)
+                    .exclude(pk=self.pk).first())
+            if otro is not None:
+                raise ValidationError({'perfil_de_acceso': f'Ya lo tiene el clúster «{otro}»: un perfil de Proxmox VE '
+                                                           'lee un clúster entero, y dos se pisarían.'})
+        if perfil.tipo == TipoPerfil.VCENTER and self.estado != EstadoCluster.RETIRADO:
+            # cada uno lee el de vCenter que se llama como él, sin mirar mayúsculas: dos así leerían el mismo
+            from escaner.hipervisores.vcenter import clave_del_nombre
+            clave = clave_del_nombre(self.nombre)
+            otro = next((c for c in Cluster.objects.filter(perfil_de_acceso=perfil)
+                         .exclude(estado=EstadoCluster.RETIRADO).exclude(pk=self.pk)
+                         if clave_del_nombre(c.nombre) == clave), None)
+            if otro is not None:
+                raise ValidationError({'perfil_de_acceso': f'Ya lo tiene el clúster «{otro}», que se llama igual sin '
+                                                           'mirar mayúsculas: los dos leerían el mismo clúster de '
+                                                           'vCenter. Pon a cada uno el nombre del suyo en vCenter.'})
 
     def icono(self):
         """El logo de su plataforma (VMware, Proxmox), si tiene logo."""
@@ -421,7 +456,7 @@ def normaliza_imei(texto):
 
 def imei_valido(imei):
     """¿15 cifras con su dígito de control (Luhn)? El IMEI ya normalizado."""
-    if not re.fullmatch(r'\d{15}', imei or ''):
+    if not re.fullmatch(r'[0-9]{15}', imei or ''):
         return False
     suma = 0
     for i, cifra in enumerate(int(c) for c in reversed(imei)):
@@ -594,6 +629,14 @@ class Maquina(Base):
     perfil_de_acceso = models.ForeignKey('descubrimiento.PerfilAcceso', models.SET_NULL, null=True, blank=True,
                                          related_name='maquinas', verbose_name='perfil de acceso',
                                          help_text='Para leerla por SNMP (o por API). Sus claves están en el perfil.')
+    # adónde puede mandar la lectura las credenciales de su perfil (descubrimiento/probar.donde: su IP principal o, si
+    # no tiene, su nombre), como lo dejó quien puede cambiar los perfiles: si cambia sin él (quien edita las máquinas o
+    # las IPs, el escáner, una importación), no se le manda nada hasta que lo confirme (probar.comprueba_destino)
+    destino_confirmado = models.CharField(
+        'destino confirmado', max_length=150, blank=True, editable=False,
+        help_text='Adónde se le mandan las credenciales de su perfil de acceso (su IP principal o, si no tiene, su '
+                  'nombre), como lo dejó la administración. Si cambia, la lectura no se las manda hasta que se vuelva '
+                  'a confirmar (Lecturas SNMP).')
     excluir_descubrimiento = models.BooleanField(
         'excluir del descubrimiento', default=False,
         help_text='El escáner no hace ping ni busca puertos en sus IPs (solo escucha ARP), y el descubrimiento no la lee '
@@ -681,7 +724,10 @@ class Maquina(Base):
         historial guarda la de antes, como en las personas). Solo cuando cambia el estado de una máquina ya
         guardada: lo que se da de alta ya retirado entra como viene (no se inventa una fecha). El nombre y el nº de
         inventario, sin espacios a los lados (son su clave: _claves()); el nº de serie, también, y vacío si es de
-        relleno (_serie())."""
+        relleno (_serie()). Al ponerle perfil de acceso (solo lo hace quien puede cambiar los perfiles: el formulario
+        y la importación lo comprueban), su destino de ahora queda confirmado; al cambiárselo, también, si el de antes
+        lo estaba (uno que cambió otro sigue por confirmar); al quitarlo, ninguno
+        (descubrimiento/probar.comprueba_destino)."""
         from .catalogo import serie_util
         campos = kwargs.get('update_fields')
         self.nombre, self.num_inventario = (self.nombre or '').strip(), (self.num_inventario or '').strip()
@@ -692,16 +738,31 @@ class Maquina(Base):
             self.cluster_id = Maquina.objects.filter(pk=self.host_id).values_list('cluster_id', flat=True).first()
             if campos is not None:
                 kwargs['update_fields'] = campos = {*campos, 'cluster'}
-        if self.pk and (campos is None or 'estado' in campos):
-            antes = Maquina.objects.filter(pk=self.pk).values_list('estado', flat=True).first()
+        antes = None
+        if self.pk and (campos is None or {'estado', 'perfil_de_acceso'} & set(campos)):
+            antes = Maquina.objects.select_related('ip_principal').filter(pk=self.pk).first()
+        if antes is not None and (campos is None or 'estado' in campos):
             retirada = EstadoMaquina.RETIRADA
-            if antes is not None and antes != self.estado and retirada in (antes, self.estado):
+            if antes.estado != self.estado and retirada in (antes.estado, self.estado):
                 if self.estado == retirada:
                     self.fecha_baja = self.fecha_baja or timezone.localdate()
                 else:
                     self.fecha_baja = None
                 if campos is not None:
-                    kwargs['update_fields'] = {*campos, 'fecha_baja'}
+                    kwargs['update_fields'] = {*kwargs['update_fields'], 'fecha_baja'}
+        perfil_antes = antes.perfil_de_acceso_id if antes is not None else None
+        if (campos is None or 'perfil_de_acceso' in campos) and self.perfil_de_acceso_id != perfil_antes:
+            from descubrimiento.probar import destino_por_confirmar, donde
+            if not self.perfil_de_acceso_id:
+                self.destino_confirmado = ''
+            elif perfil_antes is None or destino_por_confirmar(antes) is None:
+                self.destino_confirmado = donde(self)
+            else:
+                # el de antes estaba por confirmar (lo cambió otro): cambiarle el perfil no lo confirma, sigue
+                # esperando a que alguien lo mire (Lecturas SNMP)
+                self.destino_confirmado = antes.destino_confirmado
+            if campos is not None:
+                kwargs['update_fields'] = {*kwargs['update_fields'], 'destino_confirmado'}
         super().save(*args, **kwargs)
         if self.tipo == TipoMaquina.FISICA and (campos is None or 'cluster' in campos):
             self.lleva_su_cluster_a_sus_virtuales()
@@ -796,6 +857,10 @@ class Maquina(Base):
             ip = self.ip_principal
             if not self.pk or ip.maquina_id != self.pk:
                 errores['ip_principal'] = 'Tiene que ser una IP de esta máquina.'
+        if self.perfil_de_acceso_id and self.perfil_de_acceso.es_hipervisor:
+            errores['perfil_de_acceso'] = (f'«{self.perfil_de_acceso}» es de la '
+                                           f'{self.perfil_de_acceso.get_tipo_display()}: va en el clúster (que lee sus '
+                                           'hosts y sus virtuales), no en una máquina.')
         if errores:
             raise ValidationError(errores)
 

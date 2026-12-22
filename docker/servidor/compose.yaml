@@ -41,7 +41,7 @@
 #                   servidor, como las de «Probar»). Con el descubrimiento: solo arranca si COMPOSE_PROFILES incluye
 #                   "descubrimiento".
 #   proxy           HTTPS en 443; 80 → https. En todas las IPs del servidor, o solo en IP_SERVICIO si se dice.
-#   redireccion     dos puertos más del servidor que solo mandan al 443 (la misma imagen que el proxy), para quien
+#   redireccion     dos puertos más del servidor que solo mandan a https (la misma imagen que el proxy), para quien
 #                   entra por otro puerto (un marcador, un enlace). Solo arranca si COMPOSE_PROFILES incluye
 #                   "redireccion". Los puertos del servidor, PUERTO_REDIRECCION_1 y PUERTO_REDIRECCION_2 (8443 y 8444
 #                   si no se dicen).
@@ -76,6 +76,8 @@ x-proxy: &proxy
   environment:
     # la zona horaria de sus registros, la del .env (la web y el descubrimiento la leen de él: env_file)
     TZ: ${TZ:-Europe/Madrid}
+    # el puerto HTTPS publicado (abajo): las redirecciones a https mandan a él, no siempre al 443 (puerto-https.sh)
+    PUERTO_HTTPS: ${PUERTO_HTTPS:-443}
   volumes:
     - ./certs:/etc/nginx/certs:ro
     # el certificado con el que entra en web, su clave y el de la autoridad interna, con el que comprueba el de web

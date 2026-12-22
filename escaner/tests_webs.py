@@ -93,19 +93,19 @@ def contexto_tls(carpeta):
 
 
 class Servidor:
-    """Un servidor de pruebas en 127.0.0.1, cada conexión en su hilo. responde(petición, servidor) da los bytes de la
-    respuesta o una función que recibe la conexión (para lo que no es una respuesta normal); si es un dict, {ruta:
-    bytes o función(puerto)}. tls: el contexto de servidor (las conexiones van con TLS). antes(conexión): lo que se
-    hace nada más aceptar, antes del saludo TLS (True: ya está, se cierra). Lo que llega y no es HTTP (un saludo TLS
-    en un servidor sin TLS), sin_http(conexión, primeros bytes)."""
+    """Un servidor de pruebas en 127.0.0.1 (o en otra IP de 127.0.0.0/8: ip), cada conexión en su hilo.
+    responde(petición, servidor) da los bytes de la respuesta o una función que recibe la conexión (para lo que no es
+    una respuesta normal); si es un dict, {ruta: bytes o función(puerto)}. tls: el contexto de servidor (las conexiones
+    van con TLS). antes(conexión): lo que se hace nada más aceptar, antes del saludo TLS (True: ya está, se cierra). Lo
+    que llega y no es HTTP (un saludo TLS en un servidor sin TLS), sin_http(conexión, primeros bytes)."""
 
-    def __init__(self, prueba, responde, tls=None, antes=None, sin_http=None):
+    def __init__(self, prueba, responde, tls=None, antes=None, sin_http=None, ip='127.0.0.1'):
         self.responde, self.tls, self.antes, self.sin_http = responde, tls, antes, sin_http
         self.peticiones = []
         self.conexiones = 0
         self.sni = []
         self.basta = threading.Event()
-        self.escucha = socket.create_server(('127.0.0.1', 0))
+        self.escucha = socket.create_server((ip, 0))
         self.puerto = self.escucha.getsockname()[1]
         if tls is not None:
             tls.sni_callback = lambda s, nombre_, c: self.sni.append(nombre_)
@@ -476,9 +476,22 @@ class AdondeRedirige(SimpleTestCase):
                 ('http://intranet.example.org/' + 'r' * 600, 'http://intranet.example.org/')):
             with self.subTest(location[:40]):
                 self.assertEqual(self.destino(location), apuntada)
-        # a la misma IP: lo que se pide (si es uno de sus puertos web abiertos)
-        self.assertEqual(self.destino('https://10.20.0.31:9100/x?y=1'), ('https', 9100, '/x?y=1'))
+        # a la misma IP: lo que se pide (si es uno de sus puertos web abiertos), a la IP (sin nombre)
+        self.assertEqual(self.destino('https://10.20.0.31:9100/x?y=1'), ('https', 9100, '/x?y=1', ''))
         self.assertEqual(webs._url('http', 'a' * 600, 80, '/x'), '')
+
+    def test_la_de_una_pedida_por_su_nombre(self):
+        """Pedida por un nombre, la que va a ese mismo nombre (o a la IP) es de la misma IP: se pide con él (el nombre
+        no se busca en el DNS). La que va a otro nombre, aunque sea de la misma máquina, se apunta y no se sigue."""
+        def destino(location, nombre='intranet.example.org'):
+            return webs._destino(self.IP, 'http', 80, '/', location, nombre)
+        self.assertEqual(destino('/entrar?x=1'), ('http', 80, '/entrar?x=1', 'intranet.example.org'))
+        self.assertEqual(destino('https://Intranet.Example.org./x'), ('https', 443, '/x', 'intranet.example.org'))
+        self.assertEqual(destino('https://10.20.0.31:8443/'), ('https', 8443, '/', ''))
+        self.assertEqual(destino('https://www.intranet.example.org/'), 'https://www.intranet.example.org/')
+        self.assertEqual(destino('https://otra.example.org/'), 'https://otra.example.org/')
+        # pedida a la IP, la que va a un nombre no se sigue, como siempre (no se sabe si es de esta IP)
+        self.assertEqual(self.destino('https://intranet.example.org/'), 'https://intranet.example.org/')
 
     def test_lo_que_no_se_entiende(self):
         for location in (
@@ -534,14 +547,17 @@ class LecturaEnElEscaneo(TestCase):
         }
 
     def escanea(self, abiertos=None, lecturas=None):
-        """Devuelve (escaneo, llamadas a lee_una, salida). lecturas = {(ip, puerto): Lectura}; la que no está, no
-        responde HTTP."""
+        """Devuelve (escaneo, llamadas a lee_una a la IP, salida); las de por nombre, en self.por_nombre. lecturas =
+        {(ip, puerto): Lectura} o, por nombre, {(ip, puerto, nombre): Lectura}; la que no está, no responde HTTP."""
         abiertos = self.ABIERTOS if abiertos is None else abiertos
         lecturas = self.lecturas() if lecturas is None else lecturas
-        llamadas, salida = [], []
+        llamadas, salida, por_nombre = [], [], []
         self.puertos_web = {}           # {(ip, puerto): los puertos a los que puede seguir una redirección}
 
-        def lector(ip, puerto, https_primero=False, puertos_web=frozenset()):
+        def lector(ip, puerto, https_primero=False, puertos_web=frozenset(), nombre=''):
+            if nombre:
+                por_nombre.append((ip, puerto, https_primero, nombre))
+                return lecturas.get((ip, puerto, nombre), webs.Lectura(error='Lo que responde no es HTTP.'))
             llamadas.append((ip, puerto, https_primero))
             self.puertos_web[(ip, puerto)] = puertos_web
             return lecturas.get((ip, puerto), webs.Lectura(error='Lo que responde no es HTTP.'))
@@ -550,10 +566,11 @@ class LecturaEnElEscaneo(TestCase):
                 mock.patch.object(sondas, 'certificado', return_value=None), \
                 mock.patch.object(webs, 'lee_una', side_effect=lector):
             e = EscaneoPuertos(salida=salida.append).ejecuta(Ajustes.actuales())
+        self.por_nombre = sorted(por_nombre)
         return e, sorted(llamadas), salida
 
-    def web(self, ip, puerto):
-        return WebEncontrada.objects.get(puerto__ip__direccion=inet(f'{ip}/23'), puerto__puerto=puerto)
+    def web(self, ip, puerto, host=''):
+        return WebEncontrada.objects.get(puerto__ip__direccion=inet(f'{ip}/23'), puerto__puerto=puerto, host=host)
 
     def hace(self, horas):
         """Como si todas se hubieran leído hace esas horas."""
@@ -584,7 +601,11 @@ class LecturaEnElEscaneo(TestCase):
         eventos = modelo_eventos(WebEncontrada).objects.filter(pgh_obj_id=https.pk).select_related('pgh_context')
         self.assertEqual({(ev.pgh_context.metadata['usuario'], ev.pgh_context.metadata['motivo']) for ev in eventos},
                          {('Escáner', 'Leída en https://10.20.0.31')})
-        self.assertIn('Webs: 4 puertos web, 4 leídos, 3 responden, 3 nuevas', salida)
+        # y por su nombre (el DNS de la IP), los que han respondido: ese nombre no responde (no se apunta)
+        self.assertEqual(self.por_nombre, [('10.20.0.31', 80, False, 'web1.example.org'),
+                                           ('10.20.0.31', 443, True, 'web1.example.org')])
+        self.assertIn('Webs: 4 puertos web, 4 leídos, 3 responden, 3 nuevas, 2 lecturas por nombre (2 sin nada '
+                      'distinto de lo de su IP: no se apuntan)', salida)
         self.assertEqual(len(e.webs.nuevas), 3)
 
     def test_no_relee_lo_leido_hace_poco(self):
@@ -635,7 +656,8 @@ class LecturaEnElEscaneo(TestCase):
                           web.certificado, web.error, web.leida, web.modificado >= e.ahora),
                          ('https', 302, 'https://10.20.0.31:8080/', 'Panel', 'ServidorDePruebas', 'text/html',
                           'https://web1.example.org/panel', self.cert, '', e.ahora, True))
-        self.assertIn('Webs: 4 puertos web, 4 leídos, 4 responden, 4 nuevas', salida)    # nuevas en la lista
+        self.assertIn('Webs: 4 puertos web, 4 leídos, 4 responden, 4 nuevas, 3 lecturas por nombre (3 sin nada '
+                      'distinto de lo de su IP: no se apuntan)', salida)    # nuevas en la lista
 
     def test_una_redireccion_que_no_se_entiende_no_impide_apuntarla(self):
         """Lo que llegaba tal cual a «Redirige a» (una IPv6 con una zona de 600 caracteres, que no cabe; caracteres de

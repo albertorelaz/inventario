@@ -6,7 +6,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
-from django.db import transaction
+from django.db import IntegrityError, connection, transaction
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
@@ -116,7 +116,9 @@ def mapa(request):
     que pide los datos a mapa_datos y los dibuja con Cytoscape.js (static/conexiones/mapa.js). La red resaltada
     (?red=, el desplegable «Redes») la lee el script de la dirección: no cambia los datos."""
     from . import mapa as m
+    from . import simbolos
     valores, errores = m.MapaFiltro(request.GET or None).valores()
+    muestra = simbolos.muestra()
     filtros = request.GET.copy()
     filtros.pop('red', None)
     consulta = filtros.urlencode()
@@ -126,7 +128,8 @@ def mapa(request):
         'errores_filtro': errores, 'hay_filtros': any(valores.values()),
         'url_datos': reverse('conexiones:mapa_datos') + (f'?{consulta}' if consulta else ''),
         'refresco': m.REFRESCO, 'refresco_minutos': m.REFRESCO // 60, 'niveles': m.NIVELES,
-        'url_ubicaciones_ocultas': reverse('ubicaciones:ubicacion_lista') + '?en_mapa=false'})
+        'url_ubicaciones_ocultas': reverse('ubicaciones:ubicacion_lista') + '?en_mapa=false',
+        'muestra': muestra, 'sprite': simbolos.sprite(muestra['dibujos'])})
 
 
 @login_required
@@ -227,12 +230,22 @@ def _ya_no(n):
             f'cambiado los datos.')
 
 
+# pg_advisory_xact_lock(CANDADO_ENLACE, hashtext('<id menor>-<id mayor>')): un enlace sugerido entre las mismas dos
+# máquinas cada vez (los demás candados de la base, en nucleo/management/commands/limpieza_diaria.py)
+CANDADO_ENLACE = 7203106
+
+
 @login_required
 @require_POST
 @permission_required('conexiones.add_enlace', raise_exception=True)
 def sugerencias_crear(request):
     """Crea los enlaces sugeridos que llegan (con origen «Sugerencia aceptada»), cada uno comprobado como en su
-    formulario: uno que ya no vale (su puerto ya está en otro enlace) no se crea y se dice por qué."""
+    formulario: uno que ya no vale (su puerto ya está en otro enlace) no se crea y se dice por qué. Cada uno, con el
+    candado de sus dos máquinas (CANDADO_ENLACE) mientras se comprueba y se guarda: un doble clic (dos peticiones a la
+    vez) no lo crea dos veces (los enlaces sin puerto, de «Misma ubicación», no tienen una restricción en la base que lo
+    pare) ni da un error de la aplicación (los de un puerto, sí: la segunda choca con ella y dice que ya está). Un
+    candado propio, no las filas de las máquinas: así no espera a quien las está cambiando (una importación larga) ni
+    choca con él."""
     from .models import Enlace, OrigenEnlace
     claves = _claves(request)
     if claves is None:
@@ -248,10 +261,15 @@ def sugerencias_crear(request):
         motivo = f'Enlace sugerido aceptado ({", ".join(s.criterios_texto).lower()})'
         try:
             with transaction.atomic(), pghistory.context(motivo=motivo):
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT pg_advisory_xact_lock(%s::integer, hashtext(%s))',
+                                   [CANDADO_ENLACE, '-'.join(str(pk) for pk in sorted((s.equipo.pk, s.otro.pk)))])
                 enlace.full_clean()
                 enlace.save()
         except ValidationError as e:
             errores.append(f'«{enlace}»: {" ".join(e.messages)}')
+        except IntegrityError:
+            errores.append(f'«{enlace}»: ya está (lo acaba de crear otra petición).')
         else:
             creados.append(enlace)
     if creados:

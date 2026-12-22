@@ -155,6 +155,15 @@ class EnElMenuEnElFormulario(ips.ConImportar):
         con_vrf()
         self.assertTrue(self.alta(red='10.20.0.0/17', vrf=self.d.vrf.pk, en_menu='').en_menu)
 
+    def test_lo_que_no_es_una_red_es_un_error_del_formulario(self):
+        """Automático busca los segmentos de dentro con la red escrita: una que no lo es («²», «abc») no llega a la
+        base (daba un error de la aplicación), lo dice el campo."""
+        for texto in ('²', '１２', '٣', 'abc', '10.20.0.1/23'):
+            with self.subTest(texto):
+                r = self.client.post(url_de(Segmento, 'nuevo'), {'estado': 'activo', 'red': texto, 'en_menu': ''})
+                self.assertEqual(r.status_code, 200)
+                self.assertTrue(r.context['form'].errors['red'])
+
     def test_si_y_no_escritos(self):
         self.assertTrue(self.alta(red='10.20.0.0/21', en_menu='si').en_menu)
         self.assertFalse(self.alta(red='10.62.0.0/24', en_menu='no').en_menu)

@@ -4,6 +4,7 @@ pasa con lo suyo cuando se borra a alguien.
 """
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import ProtectedError
 
 from aplicaciones.models import Aplicacion
 from licencias.models import AsignacionLicencia, Licencia
@@ -56,9 +57,12 @@ class Contactos(PruebaWeb):
     def test_al_borrar_una_persona(self):
         d = self.d
         pk = d.lucia.pk
+        # con licencias (aunque estén terminadas) no se borra: se perdería quién las tuvo (PROTECT)
+        with self.assertRaises(ProtectedError):
+            d.lucia.delete()
+        AsignacionLicencia.objects.filter(contacto_id=pk).delete()
         d.lucia.delete()
         self.assertIsNone(Periferico.objects.get(pk=d.monitor.pk).responsable)        # el monitor, sin responsable
-        self.assertFalse(AsignacionLicencia.objects.filter(contacto_id=pk).exists())   # su licencia queda libre
         self.assertIsNone(Maquina.objects.get(pk=d.pc.pk).responsable)              # su PC se queda sin responsable
         self.assertIsNone(Licencia.objects.get(pk=d.licencia_pronto.pk).responsable)  # y lo que tenía a su cargo, sin
         self.assertIsNone(Aplicacion.objects.get(pk=d.wiki.pk).responsable)           # responsable

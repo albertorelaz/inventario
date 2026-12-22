@@ -20,7 +20,9 @@ COPIABLES = {'nombre_dns', 'num_serie', 'num_inventario', 'huella', 'login', 'us
 
 # Lo que otras apps ponen en la ficha de una tabla que no es suya, sin tocar su modelo ni su plantilla:
 # 'app.Modelo' -> [función(obj)]. Las registra cada app en su ready() (los préstamos, en la máquina, el periférico y
-# la persona). Cada función devuelve None si en esa ficha no pone nada.
+# la persona). Cada función devuelve None si en esa ficha no pone nada. Lo que enseña de otra tabla solo lo ve quien
+# puede ver esa tabla: la función lleva su permiso en `funcion.permiso` ('prestamos.view_lineamovil') y, sin él, la
+# ficha no la pone (como las pestañas de pestanas_extra() con PERMISO_DE_PESTANA en el modelo).
 # - PESTANAS_DE_FUERA: (clave, texto, url, n), detrás de las de pestanas_extra() y delante de Historial.
 # - CAMPOS_DE_FUERA: (detrás de qué campo, {'campo', 'etiqueta', 'valor', 'vacio'}); si la ficha no tiene ese campo,
 #   al final de los datos, delante de los campos personalizados.
@@ -28,10 +30,13 @@ PESTANAS_DE_FUERA = defaultdict(list)
 CAMPOS_DE_FUERA = defaultdict(list)
 
 
-def _de_fuera(registro, obj):
-    """Lo que ponen las funciones de otras apps registradas para la tabla del objeto, sin las que no ponen nada."""
+def _de_fuera(registro, obj, usuario=None):
+    """Lo que ponen las funciones de otras apps registradas para la tabla del objeto, sin las que no ponen nada ni, con
+    `usuario`, las de una tabla que no puede ver (su `permiso`)."""
     salida = []
     for funcion in registro.get(obj._meta.concrete_model._meta.label, ()):
+        if usuario is not None and getattr(funcion, 'permiso', None) and not usuario.has_perm(funcion.permiso):
+            continue
         puesto = funcion(obj)
         if puesto is not None:
             salida.append(puesto)
@@ -170,7 +175,9 @@ def varios_html(obj, campo):
     return format_html_join(', ', '<a href="{}">{}</a>', ((o.get_absolute_url(), o) for o in objetos))
 
 
-def campos_ficha(obj):
+def campos_ficha(obj, usuario=None):
+    """Las filas de Datos: sus campos, los que ponen otras apps (con `usuario`, solo los de las tablas que puede ver)
+    y los personalizados."""
     from .ajustes import usa_vrf
     filas = []
     sin_vrf = not usa_vrf()
@@ -188,7 +195,7 @@ def campos_ficha(obj):
                       'vacio': valor is None})
     # las de otras apps, cada una detrás de su campo (y de las que ya se pusieron detrás de él) o, si no, al final
     detras = {}
-    for campo, fila in _de_fuera(CAMPOS_DE_FUERA, obj):
+    for campo, fila in _de_fuera(CAMPOS_DE_FUERA, obj, usuario):
         sitio = next((i + 1 for i, f in enumerate(filas) if f.get('campo') == campo), None)
         sitio = len(filas) if sitio is None else sitio + detras.get(campo, 0)
         detras[campo] = detras.get(campo, 0) + 1
@@ -238,9 +245,15 @@ def relacionados(obj, usuario):
     return salida
 
 
-def pestanas(obj, activa):
+def pestanas(obj, activa, usuario=None):
+    """Las pestañas de la ficha. Con `usuario`, sin las de una tabla que no puede ver: las de pestanas_extra() con su
+    permiso en PERMISO_DE_PESTANA del modelo ({clave: permiso}) y las de otras apps con el suyo (_de_fuera): ni su
+    número dice cuántas filas tiene de esa tabla."""
     lista = [{'clave': 'general', 'texto': 'General', 'url': obj.get_absolute_url(), 'n': None}]
-    for clave, texto, url, n in [*obj.pestanas_extra(), *_de_fuera(PESTANAS_DE_FUERA, obj)]:
+    permisos = getattr(obj, 'PERMISO_DE_PESTANA', {})
+    for clave, texto, url, n in [*obj.pestanas_extra(), *_de_fuera(PESTANAS_DE_FUERA, obj, usuario)]:
+        if usuario is not None and clave in permisos and not usuario.has_perm(permisos[clave]):
+            continue
         lista.append({'clave': clave, 'texto': texto, 'url': url, 'n': n})
     lista.append({'clave': 'historial', 'texto': 'Historial', 'url': url_de(type(obj), 'historial', obj.pk), 'n': None})
     for p in lista:

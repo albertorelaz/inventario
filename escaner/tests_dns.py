@@ -89,6 +89,24 @@ class EnElEscaneoDePuertos(TestCase):
         self.assertEqual(sorted(e.preguntadas), ['10.20.0.70', '10.20.0.71', '10.20.0.72'])
         self.assertEqual((self.nombre(self.fuera), self.nombre(self.delicado)), ('otra', 'rayos-x'))
 
+    def test_no_sale_en_los_cambios_del_escaner(self):
+        """«Cambios del escáner» (la pestaña del segmento, su General y el de la IP) son las altas y los cambios de
+        estado: el nombre DNS no cambia el estado y no sale (antes salía como un cambio a su estado de siempre, y
+        contaba para el tope de filas)."""
+        import pghistory
+
+        from red.general import _cambios_escaner
+
+        from .vistas import cambios_escaner
+        self.escanea({'10.20.0.70': 'srv.example.org'})
+        self.assertEqual(cambios_escaner({'pgh_obj_id': self.srv.pk}, 30), [])
+        self.assertEqual(_cambios_escaner({'pgh_obj_id': self.srv.pk}), [])
+        with pghistory.context(usuario='Escáner', motivo='Asignada → Candidata a liberar. Sin responder 45 días.'):
+            DireccionIP.objects.filter(pk=self.srv.pk).update(estado='candidata')
+        self.assertEqual([(c['antes'], c['despues'], c['motivo']) for c in cambios_escaner({'pgh_obj_id': self.srv.pk}, 30)],
+                         [('Asignada', 'Candidata a liberar', 'Sin responder 45 días.')])
+        self.assertEqual(len(_cambios_escaner({'pgh_obj_id': self.srv.pk})), 1)
+
     def test_un_nombre_demasiado_largo_se_corta(self):
         largo = 'a' * 300 + '.example.org'
         self.escanea({'10.20.0.72': largo})

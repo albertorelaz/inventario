@@ -1,0 +1,7 @@
+{# lo que sale dibujado, por grupos (grupos: simbolos.leyenda): cada icono o logo con su nombre y cuántas; sus dibujos, en el sprite de la página (uno propio que no va dibujado, con la fuente de iconos) #}
+{% for g in grupos %}{% if g.filas %}
+  <div class="inv-sl-grupo">
+    <h5 class="inv-sl-titulo">{{ g.titulo }}</h5>
+    {% for f in g.filas %}<span class="inv-sl{% if f.tipo %} inv-t-{{ f.tipo }}{% endif %}">{% if f.svg %}<svg width="{{ f.ancho }}" height="{{ f.alto }}" viewBox="{{ f.vista }}" aria-hidden="true"><use href="#inv-d-{{ f.dibujo }}" width="24" height="24"{% if f.estilo %} class="inv-logo" style="{{ f.estilo }}"{% endif %}/></svg>{% elif f.dibujo %}<i class="ti {{ f.dibujo }}" aria-hidden="true"></i>{% else %}<span class="inv-sl-letras" aria-hidden="true">{{ f.letras }}</span>{% endif %}{{ f.nombre }} <span class="text-secondary">({{ f.n }})</span></span>{% endfor %}
+  </div>
+{% endif %}{% endfor %}

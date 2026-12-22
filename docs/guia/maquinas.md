@@ -127,7 +127,7 @@ los filtros es ir a su lista (con sus columnas). En las IPs, la MAC vista sale p
 «Buscar» mira el nombre, la descripción, los números de serie y de inventario, los IMEI, el usuario admin, el sistema
 operativo (y su versión), el responsable, el modelo (y su part number), el fabricante del modelo, la categoría, el
 proveedor, el departamento, la sede, la ubicación (su ruta y su sede), el clúster, el anfitrión, las etiquetas, sus IPs
-(por el principio: «10.0.1») y sus MACs (un trozo, escrito como sea: «02:00:5e», «02-00-5E»; sin separadores, al menos
+(por el principio: «192.0.2») y sus MACs (un trozo, escrito como sea: «02:00:5e», «02-00-5E»; sin separadores, al menos
 6 cifras). Con varias palabras, cada una tiene que estar en alguno de esos sitios: «globex 7010» encuentra las del modelo
 GX-7010 del fabricante Globex. Da igual cómo se separe: «zentro gate», «zentro-gate» y «zentrogate» encuentran el
 modelo «Zentro Gate 200F» (ver [Buscar](buscar.md)). Los comentarios no se miran.
@@ -334,9 +334,19 @@ Al actualizar el inventario, el sistema operativo que cada máquina tenía escri
 El software de una máquina es el del catálogo de Aplicaciones → Software («Tomcat 9.0.85»: su nombre y su versión). En
 el formulario se marca lo que apunta una persona, entre lo del catálogo escrito a mano: lo que se marca queda «A
 mano», desde hoy, y lo que se desmarca se quita de su software instalado; lo que ya tenía se queda como estaba. Lo que
-apuntó la [lectura SNMP](snmp.md#el-software-instalado-de-los-servidores) («Automático») ni sale marcado ni se quita
-al guardar: en un servidor son cientos. Para apuntar a mano uno que dio de alta la lectura, ábrelo en el catálogo y
-usa **+ Máquina** en «Instalado en». Cada alta y cada baja salen en el historial de su software instalado.
+apuntó la [lectura SNMP](snmp.md#el-software-instalado-de-los-servidores) («Automático») o una
+[auditoría](importar-y-exportar.md#el-software-de-una-auditoría) («Auditoría») ni sale marcado ni se quita al
+guardar: en un servidor son cientos. Para apuntar a mano uno que dio de alta la lectura o una auditoría, ábrelo en el
+catálogo y usa **+ Máquina** en «Instalado en». Cada alta y cada baja salen en el historial de su software instalado.
+Marcar y desmarcar piden los permisos de añadir y de quitar software instalado (como su lista y la importación): en
+un grupo hecho a mano sin ninguno de los dos, el campo sale sin poder tocarlo; con uno solo, al guardar solo se hace
+eso.
+
+El software de un servidor llega solo de dos sitios: la lectura SNMP, si tiene agente SNMP, y el fichero de una
+auditoría, si no lo tiene (ver [SNMP o auditoría](snmp.md#snmp-o-auditoría)). La auditoría se importa en
+**Administración → Software de la auditoría**: en cada máquina que trae, lo de la auditoría anterior que ya no está se
+quita y lo nuevo se apunta desde el día de la auditoría; lo apuntado a mano, importado o por la lectura SNMP no se
+toca.
 
 La ficha lleva la tarjeta **Software**, con cuántos tiene, el origen de cada uno y desde cuándo está, primero lo que ya
 no tiene soporte del fabricante (lo que lleva más tiempo sin él). Enseña como mucho 20: con más, solo los del catálogo
@@ -351,7 +361,8 @@ lista.
   **Solo añade**: en una máquina que ya está, se le añade lo que no tiene (con origen «Importación») y nunca se quita
   nada («(borrar)» no vale: se quita en su ficha o en Software instalado). Para dar de alta software que aún no está
   en el catálogo, la hoja «Software instalado» (Máquina, Software y Versión) lo crea.
-- **Al exportar** sale igual, sin lo que dio de alta la lectura SNMP (está entero en la hoja «Software instalado»), y
+- **Al exportar** sale igual, sin lo que dio de alta la lectura SNMP o una auditoría (está entero en la hoja «Software
+  instalado»), y
   vuelve como «Ya está». En el Excel global va vacía: el software de cada máquina viaja en la hoja «Software
   instalado», con su origen y desde cuándo.
 
@@ -377,7 +388,10 @@ catálogo y se borra la nota.
 - **El tipo** (de usuario, servidor, comunicaciones y seguridad o dispositivo) es el de su categoría: sale en la ficha, en la lista (columna y
   filtro «Tipo») y, al exportar, en la columna «Tipo de categoría», que no se importa.
 - **El perfil de acceso** dice con qué se lee la máquina por SNMP (o por API): sus claves están en el perfil (ver
-  [SNMP](snmp.md#perfiles-de-acceso)). Los clústeres también llevan el suyo, y sus etiquetas.
+  [SNMP](snmp.md#perfiles-de-acceso)). Los clústeres también llevan el suyo, y sus etiquetas. Solo lo pone, lo cambia
+  o lo quita la administración (a los demás les sale sin poder tocarlo), y si su IP principal o su nombre cambian sin
+  ella, no se le manda nada hasta que lo confirma ([Quién decide adónde van las
+  claves](snmp.md#quién-decide-adónde-van-las-claves)).
 
 Al actualizar el inventario, la virtual alojada cuyo clúster no era el de su anfitrión pasa al de su anfitrión, con lo
 de antes en sus Comentarios («Su clúster era «Proxmox Planta»: ahora es el de su anfitrión «esx-cpd», «VMware CPD»
@@ -429,8 +443,9 @@ Si no tiene un acceso de ese tipo, sale de su **IP principal**:
   cómo se entra.
 
 El botón es el escritorio remoto si lo hay; si no, SSH; si no, la web. Sin IP principal ni accesos (una impresora sin
-puertos abiertos, por ejemplo), o si está retirada, no sale. Lo ve quien ve la máquina; el `.rdp` de un acceso, quien
-ve los accesos.
+puertos abiertos, por ejemplo), o si está retirada, no sale: de una retirada, ni con sus accesos ni con su IP
+principal (pueden ser ya de otro equipo), y su `.rdp` tampoco se descarga. Lo ve quien ve la máquina; el `.rdp` de
+un acceso, quien ve los accesos.
 
 ## Los estados
 

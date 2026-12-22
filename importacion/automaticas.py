@@ -39,6 +39,7 @@ from django.utils.datastructures import MultiValueDict
 from django.utils.html import strip_tags
 from django.utils.text import capfirst, slugify
 
+from nucleo.filtros import un_id
 from personas import busqueda, grupos
 
 from . import referencias
@@ -438,8 +439,8 @@ class ReglaFormulario(Regla):
         10.0.0.5 de dos VRF, una de cada máquina, no son ambiguas. Si no (la fila no lo dice o lo crea una hoja
         anterior), entre todos, y lo comprueba el formulario."""
         de_la_fila = (getattr(self.modelo, 'BUSCA_DENTRO', None) or {}).get(nombre)
-        pk = str((datos or {}).get(de_la_fila) or '') if de_la_fila else ''
-        return queryset.filter(**{f'{de_la_fila}_id': int(pk)}) if pk.isdigit() else queryset
+        pk = un_id((datos or {}).get(de_la_fila)) if de_la_fila else None
+        return queryset.filter(**{f'{de_la_fila}_id': pk}) if pk is not None else queryset
 
     def pendiente(self, modelo, texto):
         """Lo crea una hoja anterior de este mismo fichero: {'nombre': como lo escribe la fila que lo crea}."""
@@ -990,7 +991,13 @@ def valor_extra(campo, bruto):
     if tipo == 'si_no':
         return v.si_no(bruto)
     if tipo == 'numero':
-        return campo.a_guardar(v.decimal(bruto))
+        numero = v.decimal(bruto)
+        if numero is not None:      # como en el formulario: los decimales de más, redondeados; las cifras enteras de
+            try:                    # más (CampoPersonalizado.CIFRAS), error de la celda
+                numero = campo.redondea(numero)
+            except ValidationError as e:
+                raise v.Invalido(' '.join(e.messages)) from None
+        return campo.a_guardar(numero)
     if tipo == 'fecha':
         return v.fecha(bruto).isoformat()
     texto = v.texto(bruto)

@@ -7,6 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from nucleo.filtros import un_id
 from nucleo.htmx import dato, prefijo_de
 from nucleo.templatetags.inventario import campo
 from nucleo.vistas import Ficha, Lista
@@ -42,9 +43,9 @@ class PerifericoLista(Lista):
         # filtros como estaban; si ya no hay ninguno, a la lista sin ese filtro. Y los de antes con su nombre de hoy
         tipo = request.GET.get('tipo', '')
         de_antes = [f for f in FILTROS_DE_ANTES if f in request.GET]
-        if (tipo and not tipo.isdigit()) or de_antes:
+        if (tipo and un_id(tipo) is None) or de_antes:
             filtros = request.GET.copy()
-            if tipo and not tipo.isdigit():
+            if tipo and un_id(tipo) is None:
                 encontrado = del_tipo(tipo)
                 if encontrado is not None:
                     filtros['tipo'] = encontrado.pk
@@ -98,7 +99,7 @@ def ubicaciones_de_la_sede(request):
     ruta». En la ventana de crear al vuelo, los campos llegan con su prefijo (?prefijo=ventana, nucleo/htmx.py)."""
     p = prefijo_de(request)
     pk = request.GET.get('periferico', '')
-    periferico = (Periferico.objects.filter(pk=pk).first() if pk.isdigit() else None) or Periferico()
+    periferico = (Periferico.objects.filter(pk=pk).first() if un_id(pk) is not None else None) or Periferico()
     formulario = PerifericoFormulario(instance=periferico, prefix=p, initial={
         'sede': dato(request, 'sede', p) or None, 'ubicacion': dato(request, 'ubicacion', p) or None})
     return HttpResponse(campo(formulario['ubicacion']))
@@ -114,7 +115,7 @@ def marcar_verificados(request):
     verificados»."""
     pk = request.POST.get('periferico', '')
     if pk:
-        if not pk.isdigit():
+        if un_id(pk) is None:
             raise Http404('No existe ese periférico.')
         periferico = get_object_or_404(Periferico, pk=pk)
         consulta, volver, confirmado = Periferico.objects.filter(pk=periferico.pk), periferico.get_absolute_url(), True

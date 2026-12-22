@@ -1,6 +1,7 @@
 from django.contrib.auth.decorators import login_required, permission_required
 from django.http import HttpResponse
 
+from nucleo.filtros import un_id
 from nucleo.htmx import dato, prefijo_de
 from nucleo.templatetags.inventario import campo
 
@@ -17,7 +18,7 @@ def dentro_de(request):
     (?prefijo=ventana, nucleo/htmx.py)."""
     p = prefijo_de(request)
     pk = request.GET.get('ubicacion', '')
-    ubicacion = (Ubicacion.objects.filter(pk=pk).first() if pk.isdigit() else None) or Ubicacion()
+    ubicacion = (Ubicacion.objects.filter(pk=pk).first() if un_id(pk) is not None else None) or Ubicacion()
     formulario = UbicacionFormulario(instance=ubicacion, prefix=p, initial={
         'sede': dato(request, 'sede', p) or None, 'padre': dato(request, 'padre', p) or None})
     return HttpResponse(campo(formulario['padre']))

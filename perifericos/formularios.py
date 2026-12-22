@@ -3,6 +3,7 @@ from django.db.models import Q
 from django.urls import reverse
 
 from maquinas.models import Modelo
+from nucleo.filtros import un_id
 from nucleo.formularios import FormularioBase
 from nucleo.selector_icono import SelectorIcono
 from ubicaciones.models import Sede, Ubicacion
@@ -58,9 +59,9 @@ class PerifericoFormulario(FormularioBase):
             ubicacion = self._valor_inicial('ubicacion')
             ubicacion = getattr(ubicacion, 'pk', ubicacion)
             valor = (Ubicacion.objects.filter(pk=ubicacion).values_list('sede_id', flat=True).first()
-                     if str(ubicacion or '').isdigit() else None)
+                     if un_id(ubicacion) is not None else None)
         valor = getattr(valor, 'pk', valor)
-        return int(valor) if str(valor or '').isdigit() else None
+        return un_id(valor)
 
     def _la_sede(self):
         """La sede, sin las retiradas (salvo la de su ubicación, si lo está), con la de su ubicación como valor

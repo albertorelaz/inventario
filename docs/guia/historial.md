@@ -11,13 +11,15 @@ Cada ficha tiene la pestaña **Historial**: sus cambios y sus notas, del más re
 ![El historial de un segmento: el alta, un cambio y una nota](img/historial.png)
 
 - **Cuándo** y **Quién**: la cuenta que lo hizo en la web, «Escáner» si fue el escáner, «SNMP» si fue la [lectura
-  SNMP](snmp.md) (como el software que apunta y quita en los servidores), o «Sistema» si no se sabe (un script por
-  consola, o una cuenta que ya se borró).
+  SNMP](snmp.md) (como el software que apunta y quita en los servidores), «Limpieza automática» si es lo que se quita
+  del catálogo de software al acabar una [auditoría](importar-y-exportar.md#el-software-de-una-auditoría) porque ya
+  no está en ninguna máquina, o «Sistema» si no se sabe (un script por consola, o una cuenta que ya se borró).
 - **Qué**: Alta, Cambio o Baja.
 - **Detalle**: cada dato que cambió, con el valor de antes tachado y el nuevo. En el alta, los datos con los que se
   creó. Arriba, el motivo, si lo tiene: el del escáner («Asignada → Candidata a liberar. Lleva 45 días sin
-  responder...») o «Importación (nombre del fichero)», que enlaza con el resultado de esa importación si puedes
-  abrirla (las tuyas; un superusuario, todas).
+  responder...»), «Importación (nombre del fichero)» o «Auditoría del 01/12/2026» (el [software de una
+  auditoría](importar-y-exportar.md#el-software-de-una-auditoría)), que enlazan con el resultado de esa importación si
+  puedes abrirla (las tuyas; un superusuario, todas).
 
 Se enseñan los 500 cambios más recientes; si hay más, lo dice arriba y la descarga los lleva todos.
 

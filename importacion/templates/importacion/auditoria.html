@@ -1,0 +1,88 @@
+{% extends 'base.html' %}
+
+{% block subtitulo %}<div class="text-secondary mt-1">El software instalado de los servidores sin agente SNMP, desde el fichero de una auditoría.</div>{% endblock %}
+
+{% block acciones %}
+  <a href="{% url 'importacion:inicio' %}" class="btn"><i class="ti ti-table-import" aria-hidden="true"></i> Importar CSV o Excel</a>
+  <a href="{% url 'importacion:lista' %}?entidad=software-auditoria" class="btn"><i class="ti ti-history" aria-hidden="true"></i> Importaciones</a>
+{% endblock %}
+
+{% block contenido %}
+<div class="row row-cards mb-3">
+  <div class="col-lg-5">
+    <div class="card h-100">
+      <div class="card-body">
+        <h3 class="card-title">Subir el fichero</h3>
+        <form method="post" enctype="multipart/form-data" id="subir-auditoria">
+          {% csrf_token %}
+          <label class="form-label" for="{{ formulario.fichero.id_for_label }}">{{ formulario.fichero.label }}</label>
+          {{ formulario.fichero }}
+          {% for e in formulario.fichero.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
+          <label class="form-label mt-3" for="{{ formulario.fecha.id_for_label }}">{{ formulario.fecha.label }}</label>
+          {{ formulario.fecha }}
+          <div class="form-hint">{{ formulario.fecha.help_text }}</div>
+          {% for e in formulario.fecha.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
+          <button class="btn btn-primary mt-3"><i class="ti ti-upload" aria-hidden="true"></i> Comprobar</button>
+        </form>
+        <div class="text-secondary small mt-2">Comprobar no guarda nada: primero ves qué se haría en cada máquina. Lo que no se importa en {{ dias_sin_importar }} días se descarta solo.</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-7">
+    <div class="card h-100">
+      <div class="card-body">
+        <h3 class="card-title">El fichero</h3>
+        <p class="mb-2">Un CSV separado por <code>;</code>, en UTF-8 (con BOM o sin él), con esta cabecera y una fila por programa, con su nombre y su versión en columnas separadas y sin la arquitectura:</p>
+        <pre class="mb-2"><code>{{ cabecera }}
+srv-ejemplo;openssl;3.0.15-1~deb12u1
+srv-ejemplo;nginx;1.22.1-9
+srv-ejemplo2;Visor de PDF de ejemplo;24.1.0</code></pre>
+        <ul class="small text-secondary mb-0">
+          <li>Vale también un Excel .xlsx de una sola hoja con las mismas tres columnas.</li>
+          <li>La máquina, por su nombre en el inventario (sin mirar mayúsculas). La versión puede ir vacía.</li>
+          <li>Como mucho {{ max_filas }} filas y {{ mb }} MB. Uno más grande se importa en el servidor con la orden <code>importa_auditoria</code> (hasta {{ mb_orden }} MB).</li>
+          <li>La guía, en «Importar y exportar», dice cómo sacarlo de cada servidor.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-body">
+    <h3 class="card-title">Qué hace</h3>
+    <ul class="mb-0">
+      <li>Cada programa casa con el catálogo igual que lo que lee el SNMP: con el del catálogo escrito a mano que case; si no, con el que se llama igual y tiene la misma versión; si no, se da de alta en el catálogo como <strong>alta automática</strong> (no sale en los desplegables y se quita sola cuando ya no está en ninguna máquina).</li>
+      <li>En cada máquina del fichero, el software de la auditoría <strong>se reemplaza</strong>: lo nuevo se apunta con origen «Auditoría» y «Desde» el día de la auditoría; lo que ya estaba se queda y se pone al día su «Última vez visto»; lo de una auditoría anterior que ya no viene se quita.</li>
+      <li>Lo apuntado a mano, importado o por la lectura SNMP no se toca, y no se apunta otra vez. Lo que tiene comentarios, campos personalizados o notas no se quita solo.</li>
+      <li>Las máquinas que no vienen en el fichero no se tocan. Una máquina con alguna fila con errores no pierde nada: se apunta lo que se puede y no se quita nada.</li>
+      <li>Lo de «Programas que no se apuntan» de Ajustes no se apunta.</li>
+    </ul>
+  </div>
+</div>
+
+{% if recientes %}
+<div class="card mb-3">
+  <div class="card-header">
+    <h3 class="card-title">Últimas auditorías subidas</h3>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Fichero</th><th>Auditoría del</th><th>Subido</th><th>Por</th><th>Estado</th><th>Resultado</th></tr></thead>
+      <tbody>
+        {% for i in recientes %}
+        <tr>
+          <td><a href="{{ i.get_absolute_url }}">{{ i.fichero }}</a></td>
+          <td class="text-nowrap">{{ i.fecha_auditoria|date:"d/m/Y" }}</td>
+          <td class="text-nowrap">{{ i.subida|date:"d/m/Y H:i" }}</td>
+          <td>{% if i.usuario %}{{ i.usuario.get_full_name|default:i.usuario.username }}{% else %}—{% endif %}</td>
+          <td><span class="badge bg-{{ i.color }}-lt">{{ i.get_estado_display }}</span></td>
+          <td class="small text-secondary">{{ i.resumen }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

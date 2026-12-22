@@ -58,7 +58,7 @@ def interfaz_de_docker(nombre):
     """Los puentes y pares virtuales que crea Docker (docker0, br-<id>, veth…): sus redes son las de los contenedores
     del propio servidor, no la red que hay que vigilar; escuchar ARP o barrer por ellas solo da avisos de los
     contenedores (también de los de otra aplicación del mismo servidor)."""
-    return bool(re.fullmatch(r'docker\d*|br-[0-9a-f]{6,}|veth\w*', nombre))
+    return bool(re.fullmatch(r'docker[0-9]*|br-[0-9a-f]{6,}|veth\w*', nombre))
 
 
 def interfaces():
@@ -116,7 +116,7 @@ def arp(cidr, interfaz, ip_origen, reintentos=2, tiempo_max=90):
         partes = linea.split('\t')
         if len(partes) < 2:
             continue
-        fabricante = re.sub(r'\s*\(DUP: \d+\)$', '', partes[2]).strip() if len(partes) > 2 else ''
+        fabricante = re.sub(r'\s*\(DUP: [0-9]+\)$', '', partes[2]).strip() if len(partes) > 2 else ''
         if fabricante.startswith('(Unknown'):
             fabricante = ''
         vistos.append((partes[0], mac_limpia(partes[1]), fabricante[:100]))
@@ -230,8 +230,9 @@ def nombres_dns(ips, espera=2.0, simultaneas=20, tiempo_max=300):
 def certificado(ip, puerto, nombre=None, espera=5):
     """El certificado (en DER) que enseña un puerto TLS, o None si no hay TLS, no contesta o falla cualquier cosa: nunca
     lanza. Solo se mira el certificado: no se comprueba la cadena ni el nombre (se lee también el de una CA interna o
-    uno autofirmado) y no se envía nada después del saludo TLS. `nombre` va como SNI (el nombre DNS de la IP), porque un
-    servidor con varios sitios enseña el de ese nombre; sin él, el que dé por defecto."""
+    uno autofirmado) y no se envía nada después del saludo TLS. `nombre` va como SNI (uno de los de ese puerto:
+    escaner/nombres.py), porque un servidor con varios sitios enseña el de ese nombre; sin él, el que dé por defecto. La
+    conexión va siempre a la IP: el nombre no se busca en el DNS."""
     try:
         contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         contexto.check_hostname = False

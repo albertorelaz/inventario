@@ -110,8 +110,8 @@ una tabla nueva cuesta poco más que su modelo.
   página y, si no fue una persona, qué proceso («Escáner», «SNMP», una importación) y por qué. Está en
   [Modelo de datos](04-modelo-de-datos.md#el-historial-de-cambios).
 - **El buscador** busca en cada tabla como el «Buscar» de su propia lista, sin mirar tildes ni mayúsculas: una
-  consulta por tabla (en las apps encontradas, unas pocas más para saber si ya están en el inventario), con un tope de
-  resultados, y solo en las tablas que esa cuenta puede ver. Una IP registrada va directa a su ficha.
+  consulta por tabla (en las apps encontradas, unas pocas más para saber si las que salen ya están en el inventario,
+  solo de esas: `encontradas.pon_situacion`), con un tope de resultados, y solo en las tablas que esa cuenta puede ver. Una IP registrada va directa a su ficha.
 - **Inicio y las tarjetas de las fichas.** Cada módulo añade sus líneas a la tarjeta «Pendientes» de Inicio (los
   equipos descubiertos sin revisar, lo que caduca, las personas que se van...) y sus tarjetas a las fichas de los
   demás (la ficha de una máquina enseña «Si se para», que es de las aplicaciones), sin tocar la página del otro: cada
@@ -344,7 +344,9 @@ alguien lo confirma; uno que deja de responder pasa a «Cerrado», pero solo si 
 se cierra nada). De paso, apunta el nombre DNS de cada IP (por DNS inverso), crea en la máquina el acceso que
 corresponde a un puerto de gestión (web, SSH, RDP...), lee el certificado de los puertos HTTPS y pide la página de
 inicio de los puertos web (las apps encontradas: ver el descubrimiento, abajo). Los dos últimos pasos van fuera de la
-transacción del escaneo: si fallan, los puertos ya están guardados y el resultado lo dice.
+transacción del escaneo: si fallan, los puertos ya están guardados y el resultado lo dice. Los dos piden cada puerto a
+la IP y, después, con los nombres que se le conocen (`escaner/nombres.py`, abajo): un servidor con varias webs en la
+misma IP enseña cada una, con su certificado, solo a quien la pide por su nombre.
 
 **Los avisos** son lo que una persona debería mirar. Cada uno lo revisa una persona, y uno igual no se repite mientras
 está sin revisar, ni en los 7 días siguientes:
@@ -361,7 +363,8 @@ está sin revisar, ni en los 7 días siguientes:
 
 **Dónde está.** En `escaner/`: `motor.py` (la pasada), `sondas.py` (ARP, ping, puertos, DNS y certificados: no tocan
 la base), `altas.py` (qué IP se da de alta y cómo), `conflictos.py`, `escucha.py` (la escucha de ARP), `puertos.py`,
-`certificados.py`, `webs.py` (la página de inicio de los puertos web), `vivas.py` (Visto y Apagada), `parametros.py`
+`certificados.py`, `webs.py` (la página de inicio de los puertos web), `nombres.py` (los nombres con los que se piden
+las webs y sus certificados), `vivas.py` (Visto y Apagada), `parametros.py`
 (los plazos) y `periodicas.py` (el reloj: cada tarea en su propio proceso y en punto, y nunca dos pasadas de la misma
 tarea a la vez). Se lanza con `manage.py descubrimiento`.
 
@@ -435,21 +438,63 @@ flowchart LR
   los demás, con el otro esquema una vez si la respuesta dice que era ese. La petición la escribe a mano (sin
   `urllib` ni `requests`, que podrían leer un proxy o credenciales del entorno): Host, un User-Agent y las cabeceras
   de cualquier GET (Accept, `Accept-Encoding: identity` y `Connection: close`), sin cookies ni credenciales; 5 segundos
-  por operación, 20 por puerto y 256 KB como mucho; TLS sin comprobar la cadena ni mandar nombre (SNI). Solo sigue las
-  redirecciones a la misma IP y a uno de los puertos web que acaba de ver abiertos en ella (3 como mucho): a otro
-  puerto (uno cerrado, el 9100 de una impresora) no se conecta. Adónde redirige se apunta con el nombre en ASCII y
-  limpio (una IPv6 con zona, «%», no se entiende) y 500 caracteres como mucho. 20 lecturas a la vez, fuera de
-  cualquier transacción; cada web se apunta en la suya. Una leída bien no se relee en 20 horas (una que falló, en 2).
-- **Lo que guarda** (WebEncontrada, una fila por puerto abierto): el código, la URL final, el título (con las
-  entidades traducidas, sin caracteres de control y recortado), el servidor, el tipo, adónde redirige y el
-  certificado (el de Certificados con la huella del que enseña). Es texto de la red: se enseña siempre escapado y
-  solo la URL es un enlace, si es http o https.
+  por operación, 20 por puerto y 256 KB como mucho; TLS sin comprobar la cadena. Solo sigue las redirecciones a la
+  misma IP y a uno de los puertos web que acaba de ver abiertos en ella (3 como mucho): a otro puerto (uno cerrado, el
+  9100 de una impresora) no se conecta. Adónde redirige se apunta con el nombre en ASCII y limpio (una IPv6 con zona,
+  «%», no se entiende) y 500 caracteres como mucho. 20 lecturas a la vez, fuera de cualquier transacción; cada web se
+  apunta en la suya. Una leída bien no se relee en 20 horas (una que falló, en 2).
+- **Por su nombre** (`escaner/nombres.py`): después de la de la IP, cada puerto se pide con sus nombres: los que ya
+  tienen fila en él, los del inventario de esa IP (`Conocidos.de`: el nombre DNS de la IP, el de su máquina si tiene
+  algún punto, los de las URLs de las aplicaciones desplegadas en ella y los de las que van a esos nombres o a su forma
+  corta; nunca los de otra máquina ni los de una aplicación sin desplegar) y los del certificado que enseña a la IP (CN
+  y SAN DNS, de sus 200 primeros, `POR_CERTIFICADO`; un certificado que cryptography no lee entero, por una extensión
+  repetida o un nombre de tipo raro, da lo que se entienda, sin parar el paso; un comodín no se pide ni añade nombres).
+  El nombre va en el SNI y en Host; la
+  conexión, siempre a la misma IP (no se resuelve: `create_connection` recibe la IP). Cada nombre se comprueba antes
+  (`valido`): ASCII (IDNA, el de otras letras en «xn--» que vuelve igual), partes LDH de 1 a 63, 253 en total,
+  minúsculas, sin el punto del final; nada que parezca una IP (también en hexadecimal o con la última parte en
+  cifras), ni «localhost», ni caracteres de control, invisibles o de formato. Topes (`para` y `topes`): por puerto,
+  los que ya tienen fila (todos) y 10 nuevos: primero los de las aplicaciones desplegadas en ese puerto
+  (`Conocidos.del_puerto`) y después, por turnos, los demás del inventario y los del certificado (estos, en lo que
+  dejen libre de 10 las filas que no están descartadas), los que hace más que no se piden primero; cuándo se pidió
+  cada uno se guarda por puerto y paso (NombresProbados: `probados_en` y `apunta_probados`, que olvida los que ya no
+  son del puerto), así que con más de 10 se prueban todos en unas pocas pasadas. Por pasada, 30 por IP y 1000 en
+  total, primero los que ya tienen fila; 4 a la vez por IP. Lo que no vale o no cabe se cuenta en el resultado y en el
+  log. Los nuevos, solo con la de la IP recién leída (si responde HTTP o falla su saludo TLS); los que tienen fila,
+  con su RELEER (o REINTENTAR si falló; la que no enseña nada suyo se leyó bien: RELEER). `ultima_vez`: la de la IP,
+  cada vez que su puerto se ve abierto; la de un nombre, solo cuando se lee y enseña algo suyo. Una que tiene fila y
+  ahora no enseña nada suyo (`sin_nada_propio` da el porqué) se queda con lo de antes y ese porqué en `error`, sin
+  verse: así la limpieza la borra pasados sus días. Una redirección al mismo nombre (o a la IP) se sigue con las reglas
+  de siempre; a otro nombre, se apunta. Una nueva solo se guarda si responde, acaba en su propio puerto y no enseña lo
+  mismo que la de la IP (`sin_nada_propio`: esquema, código, ruta, título, servidor, tipo, adónde redirige y huella,
+  sin el nombre ni la IP en las URLs), para que un servidor de una sola web no dé una fila por nombre. La de la IP es
+  la leída en esa pasada o, si no toca o no responde, lo guardado de ella (`la_de_la_ip`, con `huella`), así que la
+  comparación vale aunque cada una se lea con su tiempo. El paso de los certificados hace lo mismo con el SNI (sin la
+  condición de respuesta: hay servidores que sin nombre no saludan) y apunta cada huella una vez, así que cada web
+  queda enlazada con el suyo. Sus textos (CN, SAN, emisor) se guardan sin caracteres de las categorías C de Unicode
+  (un NUL no cabe en un texto de PostgreSQL: `certificados._texto`, la única limpieza), y cada certificado se apunta
+  en su savepoint: uno que la base no admite (DatabaseError) o que falla por otra cosa se cuenta en los errores, una
+  vez por certificado e IP, y no para el paso.
+- **Lo que guarda** (WebEncontrada, una fila por puerto abierto y nombre: `host` vacío es la de la IP; única por
+  puerto y host): el código, la URL final, el título (con las entidades traducidas, sin caracteres de control y
+  recortado), el servidor, el tipo, adónde redirige, la huella del certificado que enseña y el de Certificados con esa
+  huella. Es texto de la red: se enseña siempre escapado y solo la URL es un enlace, si es http o https. El nombre lo
+  ha comprobado el escáner.
 - **Ya en el inventario** se calcula, no se guarda (`encontradas.py`): un despliegue en la máquina de la IP con su
   puerto, su puerto abierto con aplicación, o la URL de acceso de una aplicación que va a su IP o a un nombre de su
   máquina con su puerto; su puerto, también el del final de las redirecciones que se siguen y el de adónde redirige si
-  es su IP o un nombre de su máquina (`a_su_maquina`). Con unas pocas consultas, las mismas para cualquier número de
-  filas, en la lista (una anotación con `Exists` y las condiciones de las URLs, para filtrar) y en la tabla (las
-  aplicaciones de cada fila).
+  es su IP o un nombre de su máquina (`a_su_maquina`). Una leída por un nombre, solo por la URL que va a ese nombre
+  (el despliegue y el puerto abierto no dicen cuál de las webs del puerto es), y solo si el inventario pone la
+  aplicación en su máquina: desplegada en ella, en cualquier puerto, o el nombre de su URL es uno de los de su máquina
+  o su IP (`sitios_de`); entonces el nombre corto vale por el largo. Una aplicación cuya URL va a ese nombre pero no
+  está desplegada en su máquina (una copia, o la de un proxy inverso sin su despliegue en el proxy) no casa, y la
+  ficha lo dice (`sin_desplegar`). La de la IP de un puerto con leídas por un nombre no casa con las aplicaciones de
+  esas (con la que se dio de alta cada una y con las que casan por su URL), salvo con las de la del nombre al que
+  manda (adónde redirige o la URL final, a ese nombre y a uno de sus puertos: `_adonde_va`), con las que casa también.
+  Esas dos se calculan en Python (`_casan`), también para la consulta (`_calculadas`, por pk, solo de las nuevas que
+  han respondido como web; el filtro del estado va el último, así que solo de las que dejan los demás filtros); las
+  demás, en la consulta. Con unas pocas consultas, las mismas para cualquier número de filas, en la lista (una
+  anotación con `Exists` y las condiciones de las URLs, para filtrar) y en la tabla (las aplicaciones de cada fila).
 - **Revisar**: «Dar de alta como aplicación» abre el formulario de la aplicación relleno con lo leído y, si la IP es de
   una máquina, crea también su despliegue, todo en una transacción con la web bloqueada; «Descartar» y «Volver a
   mostrar» van por POST. Si se borra la aplicación, sus webs vuelven a nuevas (una señal). La limpieza diaria borra
@@ -462,12 +507,13 @@ máquina), `inicio.py` y `senales.py`.
 
 ## 5. La lectura de los equipos de red
 
-**Qué hace.** Cada hora lee los switches, routers y cortafuegos que tienen un perfil de acceso, y también los
-servidores con SNMP. De los equipos de red saca sus puertos (con su estado, su velocidad y sus VLAN), su tabla de MACs
-(qué equipo está detrás de cada puerto), sus vecinos LLDP/CDP (con qué otros equipos de red está cableado), su tabla
-ARP y sus propias direcciones; de los servidores, el software instalado; y de todos, sus datos de sistema (modelo,
-número de serie, sistema operativo, memoria). Lo leído alimenta las conexiones, la cola de descubiertos, los avisos U y L y las puertas de
-enlace de los segmentos.
+**Qué hace.** Cada hora lee los switches, routers y cortafuegos que tienen un perfil de acceso, los servidores con
+SNMP y los clústeres de Proxmox VE y vCenter con un perfil de su API. De los equipos de red saca sus puertos (con su
+estado, su velocidad y sus VLAN), su tabla de MACs (qué equipo está detrás de cada puerto), sus vecinos LLDP/CDP (con
+qué otros equipos de red está cableado), su tabla ARP y sus propias direcciones; de los servidores, el software
+instalado; de todos, sus datos de sistema (modelo, número de serie, sistema operativo, memoria); y de los clústeres,
+sus hosts y sus máquinas virtuales. Lo leído alimenta las conexiones, la cola de descubiertos, los avisos U y L, las
+puertas de enlace de los segmentos y las máquinas virtuales.
 
 **Cómo lo hace.** Va en el contenedor `lecturas`, que tiene la clave para descifrar las credenciales pero no la red
 del servidor ni root (por qué, en [Arquitectura](02-arquitectura.md#qué-lleva-cada-contenedor)). Una ronda:
@@ -527,11 +573,42 @@ flowchart TB
 - **Un fallo no para la ronda.** Cada equipo tiene su plazo y su resultado. Los errores de configuración (credenciales
   que el equipo no acepta, un perfil incompleto, un certificado que no es el esperado) no se arreglan solos: quedan como
   «Aviso de configuración» en la ficha de la máquina hasta que alguien los corrige.
+- **Los clústeres de Proxmox VE y vCenter**, en la misma ronda y antes que los equipos: los de un perfil de la API de
+  su hipervisor (el perfil va en el clúster y dice dónde está la API). Se leen los hosts y las máquinas virtuales (sin
+  las plantillas), con su host, sus vCPU, su memoria, sus discos, sus MACs y, si lo da el agente de dentro, sus IPs.
+  Cada host casa con su máquina física (por su IP o su nombre; no con una de otro clúster que también se lee por su
+  API y cuya última lectura buena la sigue dando como host: cuando deja de darla, sí) y cada virtual con su máquina
+  por su ID en la API (guardado de la lectura anterior; en vCenter, sin su detalle, por su ID de vCenter), su MAC o
+  su nombre, en ese orden; por su MAC, no con una máquina que va con una virtual que otro clúster sigue viendo (salvo
+  que esa esté apagada y esta encendida), y por su nombre, no con una que ya va con otra virtual, para que dos
+  clústeres no se la quiten en cada ronda y una virtual nueva que se llama como una borrada no se quede con su
+  máquina. Si no se sabe si una virtual es la de su enlace (sin su configuración), esa máquina queda reservada esa
+  vuelta y no cambia. Se ponen al día el anfitrión, el clúster, las vCPU, la memoria, el disco y Activa o Apagada,
+  firmados «API» en el historial, y nada más. Las virtuales nuevas van a la cola de descubiertos (no se da de alta
+  ninguna máquina) y las que ya no están salen como aviso (nunca se borran). Dos clústeres del inventario con el
+  mismo perfil de vCenter que se llaman igual sin mirar mayúsculas no se leen (leerían el mismo). Cada clúster tiene
+  su plazo: si se acaba leyendo la configuración (o el detalle) de las virtuales, lo leído vale y las que faltan no
+  cambian sus MACs ni su disco; la lectura siguiente empieza por las que nunca se han pedido y luego por las que hace
+  más (con N por ronda, todas en ceil(total / N) rondas). Todo lo de un clúster se guarda o no, en una transacción;
+  `lee_snmp --simular` lo hace en una que se deshace. Cada clúster deja su lectura (`LecturaCluster`) con su error o
+  su aviso de configuración, sus hosts y cuándo se pidió el detalle de cada virtual.
 - **El software instalado** que se lee por SNMP se compara con el catálogo de software: lo que casa con uno escrito a
   mano se apunta con él, y lo demás, con el de su nombre y su versión, que se da de alta en el catálogo si no está
   («alta automática»). Lo automático que ahora casa con otro escrito a mano pasa a ese en la misma fila; lo que deja
   de verse se quita de la máquina pasados los días de Ajustes (salvo lo que tiene comentarios, campos o notas de una
   persona), y lo que ya no está en ninguna máquina, del catálogo.
+- **El software de los servidores sin agente SNMP** llega del fichero de una auditoría (Administración → Software de
+  la auditoría, o `importa_auditoria` en el servidor: `importacion/auditoria.py`). Casa con el catálogo con el mismo
+  código que la lectura (`escaner/snmp/software.py`, con otra «fuente»: origen Auditoría, firmado por quien importa y
+  con el motivo «Auditoría del dd/mm/aaaa»), pero en cada máquina del fichero reemplaza a la auditoría anterior: lo
+  que ya no trae se quita en el momento, no a los días. Se revisa entero antes de guardar nada y se importa en una
+  transacción, con el bloqueo de las importaciones; lo que se queda huérfano en el catálogo al acabar se quita
+  firmado «Limpieza automática» (en su propio contexto del historial), no por quien importa. El fichero se lee una
+  vez, al subirlo: se guarda lo leído, comprimido, y la revisión, su descarga y la importación salen de ahí. Cada
+  fuente solo pone al día y quita lo suyo: lo de un servidor que ya no se audita (ha pasado a leerse por SNMP, o se ha
+  retirado) lo quita `importa_auditoria --quitar`. Una máquina con filas con errores no pierde nada, y si una fila
+  con errores no dice con seguridad de qué máquina es (sin la máquina, movida por un `;` de más, o que sigue en otra
+  línea por una comilla sin cerrar), ninguna.
 
 **Por qué no puede cambiar nada en los equipos.** La lectura es de solo lectura por construcción, no por promesa:
 
@@ -540,14 +617,23 @@ flowchart TB
 - A la API de los cortafuegos solo se le mandan tres consultas fijas (información del sistema, las interfaces y la
   tabla ARP). La clave va en una cabecera, nunca en la dirección, y el certificado del cortafuegos se comprueba (o su
   huella SHA-256, si es autofirmado).
+- A la API de Proxmox VE y a la de vCenter solo se les mandan GET de una lista cerrada de rutas de lectura (y, en
+  vCenter, abrir y cerrar su sesión): todo lo que sale pasa por una sola función de cada cliente, que no deja otra
+  cosa, y una prueba lo comprueba. Antes de mandar nada se mira la IP a la que se ha conectado de verdad (no la del
+  propio servidor ni una que no es de un equipo; una pública, solo con la huella del certificado en el perfil). Las
+  respuestas se leen con tope de tamaño y JSON estricto, sin seguir redirecciones, y sus textos se limpian y se
+  cortan antes de guardarlos.
 - Lo recomendable, además, es que el usuario SNMP de cada equipo sea de solo lectura: entonces ni con otro programa se
   podría escribir. El detalle, en [Seguridad](06-seguridad.md#la-red-en-solo-lectura).
 
 **Dónde está.** En `escaner/snmp/`: `ronda.py` (la ronda), `cliente.py` (las tres operaciones de leer), `lectura.py`
 (qué se lee), `fabricantes.py` (lo propio de cada fabricante), `aplica.py` (el orden de guardar), `catalogo.py` y
-`software.py`. La API de los cortafuegos, en `escaner/api_panos.py` y `escaner/api_https.py`. Lo que se guarda en las
-conexiones, en `conexiones/snmp.py`. Se lanza con `manage.py lecturas_snmp`. Las pruebas usan grabaciones de lo que
-contestan equipos de varios fabricantes (ficheros `.snmprec`): así se prueba la lectura sin tener los equipos.
+`software.py`. La API de los cortafuegos, en `escaner/api_panos.py` y `escaner/api_https.py`; la de Proxmox VE y
+vCenter, en `escaner/hipervisores/` (`proxmox.py` y `vcenter.py`, los clientes; `aplica.py`, lo que cambia en el
+inventario; `ronda.py`, su parte de la ronda). Lo que se guarda en las conexiones, en `conexiones/snmp.py`. Se lanza
+con `manage.py lecturas_snmp`. Las pruebas usan grabaciones de lo que contestan equipos de varios fabricantes (ficheros
+`.snmprec`): así se prueba la lectura sin tener los equipos; las de las API de los hipervisores, respuestas JSON
+inventadas y un servidor HTTPS de mentira en el propio equipo.
 
 ## 6. Las conexiones
 
@@ -570,6 +656,22 @@ cables, y la **vista de cables** dibuja un equipo con todo lo que tiene conectad
   switches»); en medio, sus máquinas por categoría; de cerca, todo, con las virtuales dentro de su hipervisor y los
   cables puerto a puerto. Las redes se encienden con una casilla. **La vista de cables** la dibuja el servidor como una
   imagen SVG, en un tiempo que crece en línea con el número de equipos y cables.
+- **Los iconos de las máquinas** (los dos mapas) dicen qué es cada una (el icono de su categoría), su plataforma
+  (Proxmox VE, VMware ESXi, TrueNAS, pfSense...: su logo en grande), su sistema operativo y su fabricante (su logo o sus
+  iniciales). La plataforma sale de lo que ya está en el inventario, en este orden: el clúster (no retirado) de una
+  física, el sistema operativo, una aplicación desplegada (no retirada), el software instalado, un puerto abierto que
+  reconoce el escáner (el 8006 de Proxmox; solo de una física de servidores o sin categoría) y el título o la cabecera
+  Server de una web encontrada (no descartada). Cuenta lo que es la plataforma (el nombre empieza por ella; de una web,
+  un trozo de su título), no lo que la nombra (clientes, agentes de virtuales, una wiki): en una virtual, un hipervisor
+  solo por su sistema operativo. Cada fuente se lee solo si quien mira tiene permiso para ver su tabla (y el sistema
+  operativo, para ver las máquinas): ni el logo ni el porqué dicen lo que su cuenta no puede ver. Todo con cuatro
+  consultas como mucho, sean cuantas sean las máquinas, y solo al dibujar (el buscador del mapa no las hace). Los
+  dibujos (SVG de Tabler Icons, MIT, y de Simple Icons, CC0) van en el repositorio con su versión exacta y su huella, y
+  `lee_svg` solo acepta de ellos lo que sabe que es seguro (el `<svg>` con unos atributos, `<title>` y `<path d>`); el
+  servidor manda solo los trazos que se usan: el mapa los pinta en un canvas, en capas compartidas (lo de en medio,
+  los aros de las insignias, del color del nodo, y lo de dentro de cada una: una imagen por icono, no por combinación
+  ni por color), y la vista de cables los pone una vez en la página (`<symbol>`) y cada caja los usa. El PNG del mapa
+  espera a tener todas las imágenes (también si el tema cambia mientras), y un doble clic hace uno solo.
 - **Lo que deja de verse se va.** Los enlaces de LLDP/CDP y los puertos leídos por SNMP que no se ven en 30 días se
   borran, y las MACs vistas, a los 365 días. Lo apuntado a mano no se borra nunca.
 - **Enlaces sugeridos.** Los cables que seguramente hay y no están apuntados se deducen al pedirlos, con unas pocas
@@ -606,7 +708,9 @@ flowchart LR
 
 **Dónde está.** En `conexiones/`: `models.py` (puertos, MACs vistas y enlaces), `snmp.py` (lo que guarda la lectura
 SNMP), `conectada.py`, `equipos.py` (qué cuenta como equipo de red), `mapa.py`, `diagrama.py` (la vista de cables),
-`sugerencias.py` (los enlaces sugeridos) y `limpiezas.py`. El dibujo del mapa, en `conexiones/static/`.
+`simbolos.py` (los iconos de las máquinas), `sugerencias.py` (los enlaces sugeridos) y `limpiezas.py`. El dibujo del
+mapa, en `conexiones/static/`; los dibujos de los iconos, en `conexiones/static/conexiones/iconos/` (con
+`LICENCIAS.md`), y el script que los baja y comprueba, `docker/vendor/iconos.py`.
 
 ## 7. Importar y exportar
 
@@ -702,7 +806,8 @@ de los formularios), `exportar.py`, `segundo_plano.py` (la cola de tareas), `gua
   falla»** (qué otras dejan de funcionar y a cuántas personas afecta) y la de una máquina, **«Si se para»**. Un gráfico
   dibuja las dependencias.
 - **Software instalado** en cada máquina, contra un catálogo de software; la lectura SNMP apunta lo que encuentra (y
-  lo da de alta en el catálogo si no está) y quita lo que deja de ver.
+  lo da de alta en el catálogo si no está) y quita lo que deja de ver. En los servidores sin agente SNMP, lo mismo con
+  el fichero de una auditoría, que se importa a mano.
 - **Licencias**, asignadas a personas o a máquinas, con sus fechas, su coste anual y su caducidad.
 - **Certificados**, con su caducidad, dónde están puestos y cuál sustituye a cuál; el escaneo de puertos lee los de
   los puertos HTTPS.
@@ -743,7 +848,8 @@ flowchart RL
 ```
 
 **Dónde está.** En `aplicaciones/` (`impacto.py`, `grafo.py`, `fichas.py`), `licencias/` y `certificados/`; la
-caducidad, en `nucleo/caducidad.py`; la lectura de certificados, en `escaner/certificados.py`.
+caducidad, en `nucleo/caducidad.py`; la lectura de certificados, en `escaner/certificados.py` (a la IP y con cada
+nombre del puerto en el SNI: `escaner/nombres.py`).
 
 ## 9. Personas, lugares y préstamos
 
@@ -881,7 +987,9 @@ flowchart TB
   esa IP 15 minutos; 20 fallos con un usuario desde cualquier IP lo bloquean también (contra un ataque repartido entre
   muchos equipos). Se bloquea igual exista o no la cuenta, para no decir qué usuarios existen, y se cuenta en la base,
   así los tres procesos de la web ven los mismos intentos. Delante, el proxy deja como mucho 10 intentos por minuto y
-  por IP.
+  por IP. Cuentan también la contraseña de ahora mala al cambiarla (Cambiar mi contraseña, también la del admin, que
+  manda ahí: nucleo/acceso.py CambiarContrasena) y los códigos del doble factor malos con la sesión abierta: con una
+  sesión ajena tampoco se prueban sin fin.
 - **Cada entrada, buena o mala, se apunta** (usuario, IP, navegador y hora) en la base, donde se guarda un año, y en
   el registro de la aplicación. La contraseña, nunca.
 - **Las cuentas del dominio van detrás de las locales**: se entra aunque el directorio no responda, y el dominio nunca

@@ -193,7 +193,7 @@ class LoQueCuentaLaGuia(SimpleTestCase):
         self.assertIn(f'Como mucho, {software.TOPE_SOFTWARE:_} programas por lectura'.replace('_', '.'), snmp)
         for motivo in ('Leído por SNMP en «srv-ejemplo»: no estaba en el catálogo',
                        f'El SNMP no lo ve en «srv-ejemplo» desde hace más de {dias.default} días',
-                       'Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP)'):
+                       'Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP o una auditoría)'):
             with self.subTest(motivo):
                 self.assertIn(motivo, snmp)
         self.assertIn('Alta automática', snmp)
@@ -355,6 +355,14 @@ class LoQueCuentaLaGuiaConLaBase(TestCase):
             self.assertFalse(puede(modelo), modelo)
         self.assertFalse(diario.permissions.filter(content_type__app_label='auth').exists())
         self.assertTrue(Permission.objects.filter(codename='change_ajustes').exists())
+        # el software de una auditoría: lo importa (importacion.permisos.PERMISOS_AUDITORIA), pero no da de alta en el
+        # catálogo de software lo que no está
+        from importacion.permisos import PERMISOS_AUDITORIA
+        for permiso in PERMISOS_AUDITORIA:
+            app, codename = permiso.split('.')
+            self.assertTrue(diario.permissions.filter(content_type__app_label=app, codename=codename).exists(), permiso)
+        self.assertFalse(puede('aplicaciones.software', 'add'))
+        self.assertIn('Importar el [software de una auditoría]', texto('permisos-y-cuentas.md'))
 
 
 # la imagen de Docker no lleva docs/ ni docker/ (.dockerignore): ahí no hay guía que comprobar

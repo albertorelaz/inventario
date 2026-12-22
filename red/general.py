@@ -77,13 +77,14 @@ def escaner_de(segmento, ahora=None, plazos=None):
 
 def _cambios_escaner(filtro, limite=10):
     """Últimos cambios de estado y altas que ha hecho el escáner (del historial de las IPs)."""
+    from escaner.vistas import ALTAS_Y_CAMBIOS_DE_ESTADO
     from nucleo.historial import modelo_eventos
 
     from .models import DireccionIP
     evento = modelo_eventos(DireccionIP)
     if evento is None:
         return []
-    filas = (evento.objects.filter(pgh_context__metadata__usuario='Escáner', **filtro)
+    filas = (evento.objects.filter(ALTAS_Y_CAMBIOS_DE_ESTADO, pgh_context__metadata__usuario='Escáner', **filtro)
              .select_related('pgh_context').order_by('-pgh_created_at')[:limite])
     ahora = timezone.now()
     return [{'ip': e.direccion.ip, 'id': e.pgh_obj_id, 'cuando': hace(e.pgh_created_at, ahora), 'momento': e.pgh_created_at,

@@ -95,6 +95,10 @@ Las que más protegen, porque fallan solas cuando alguien se olvida de algo:
   las órdenes) sigue siendo verdad. Si el código cambia, hay que cambiar la guía.
 - **El rendimiento.** Las páginas más usadas hacen las mismas consultas a la base con pocas filas que con muchas: una
   lista no se vuelve lenta al crecer el inventario.
+- **Solo cifras del 0 al 9.** `isdigit()` y el `\d` de las expresiones dan por cifras también «²» o las de otros
+  alfabetos, que `int()` no lee: una dirección con `?sede=²` acababa en un error 500. El código lee un id con
+  `nucleo.filtros.un_id()` y las cifras con `[0-9]`; un `isdigit()` sin `isascii()` o un `\d` nuevos hacen fallar las
+  pruebas (`nucleo/tests_cifras.py`).
 
 ## El pipeline
 

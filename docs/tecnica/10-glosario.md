@@ -49,12 +49,14 @@ y que el puerto 48 va al router.
 | Término | Qué es |
 |---|---|
 | **API (de un cortafuegos)** | La puerta que da un equipo para que otro programa le pregunte cosas. El inventario la usa para leer lo que un cortafuegos PAN-OS no da por SNMP, como su tabla ARP |
+| **API (de un hipervisor)** | La de Proxmox VE o la de vCenter. El inventario la usa, solo para leer, para poner al día las máquinas virtuales de cada clúster: en qué host están, sus vCPU, su memoria, su disco y si están encendidas |
 | **ARP** | El protocolo con el que un equipo pregunta «¿quién tiene esta IP?» dentro de su segmento, y el dueño contesta con su MAC. El escáner lo usa en los segmentos en los que está el servidor, y además escucha el que circula por la red |
 | **CDP** | Como LLDP, pero de Cisco |
 | **Cortafuegos** | El equipo que decide qué tráfico pasa entre redes. El perimetral separa las redes de la organización; el del servidor, lo que entra y sale de él |
 | **DHCP** | El servicio que reparte IPs a los equipos que las piden. Sus rangos se apuntan en el inventario para que el escáner no los trate como IPs fijas |
 | **DNS y DNS inverso** | El servicio que traduce nombres a IPs; el inverso, una IP a su nombre. El escaneo de puertos apunta el nombre de cada IP con el inverso |
 | **Enlace** | El cable entre dos equipos de red, con el puerto de cada uno. Sale solo de los vecinos LLDP o CDP, o se apunta a mano |
+| **Hipervisor, host y clúster** | El hipervisor es el programa que hace funcionar las máquinas virtuales (Proxmox VE, VMware ESXi); el host, el servidor físico en el que corre; el clúster, varios hosts que comparten sus virtuales, que pueden pasar de uno a otro. vCenter gestiona los ESXi y sus clústeres |
 | **IP, IPv4 e IPv6** | La dirección de un equipo en la red. IPv4 es la de cuatro números (192.0.2.25); IPv6, la larga, con letras y dos puntos. El escáner solo recorre IPv4 |
 | **LLDP** | El protocolo con el que un equipo de red anuncia a los de al lado quién es y por qué puerto sale. Es lo que permite saber qué cable va a dónde |
 | **MAC** | La dirección física de una tarjeta de red. La IP puede cambiar; la MAC es de la tarjeta. Las seis primeras cifras dicen el fabricante |
@@ -64,6 +66,7 @@ y que el puerto 48 va al router.
 | **Rango** | Un trozo de un segmento apartado para algo: el de un DHCP, el de las impresoras |
 | **Router** | El equipo que une segmentos distintos y lleva el tráfico de uno a otro |
 | **Segmento** | Una red (subred) de IPs seguidas, como 192.0.2.0/24: el /24 dice que son 256 direcciones. Un segmento grande puede agrupar otros |
+| **SNI** | El nombre de la web que un navegador manda al empezar una conexión HTTPS (en el saludo TLS), para que un servidor con varias webs en la misma IP sepa cuál enseñar y con qué certificado. El escáner lo usa para leer cada web de un servidor por su nombre, conectando siempre a la misma IP ([Apps encontradas](../guia/apps-encontradas.md#varias-webs-en-la-misma-ip)) |
 | **SNMP, v2c y v3** | El protocolo estándar para preguntar a un equipo de red por su estado y sus tablas. La v2c usa una contraseña compartida que viaja sin cifrar; la v3, usuario y contraseña, y puede ir cifrada. El inventario solo pregunta: nunca escribe |
 | **Switch** | El equipo que conecta los cables de una misma red y sabe qué MAC hay detrás de cada puerto |
 | **Tabla ARP** | La lista que tiene un router o un cortafuegos de qué MAC tiene cada IP de sus redes |
@@ -78,8 +81,10 @@ y que el puerto 48 va al router.
 | Término | Qué es |
 |---|---|
 | **Ajustes** | La página donde la administración cambia cómo trabaja el inventario: plazos, frecuencias, formatos, el dominio ([Ajustes y mantenimiento](05-piezas.md#10-ajustes-y-mantenimiento)) |
+| **Alta automática y origen del software** | Lo que la lectura SNMP o una auditoría da de alta en el catálogo de software al verlo instalado y no encontrarlo: se reconoce por su nombre y su versión tal cual y se quita solo cuando ya no está en ninguna máquina. El software de cada máquina lleva su origen: A mano, Importación, Automático (la lectura SNMP) o Auditoría |
 | **Apagada** | El estado al que pasa sola una máquina que lleva 24 horas sin verse (el plazo se cambia en Ajustes); vuelve a Activa cuando responde |
-| **App encontrada** | Una web de la red interna: un puerto web abierto que responde a la lectura del escaneo de puertos. Queda por revisar hasta que alguien la da de alta como aplicación o la descarta, salvo que ya esté en el inventario ([Apps encontradas](../guia/apps-encontradas.md)) |
+| **App encontrada** | Una web de la red interna: un puerto web abierto que responde a la lectura del escaneo de puertos, pedida a la IP o, en un servidor con varias webs en la misma IP, por su nombre (ver SNI). Queda por revisar hasta que alguien la da de alta como aplicación o la descarta, salvo que ya esté en el inventario ([Apps encontradas](../guia/apps-encontradas.md)) |
+| **Auditoría (software de una)** | El fichero `Máquina;Software;Versión` que saca el equipo de la auditoría en los servidores sin agente SNMP. Se importa en Administración → Software de la auditoría: en cada máquina que trae, reemplaza al de la auditoría anterior ([Importar y exportar](../guia/importar-y-exportar.md#el-software-de-una-auditoría)) |
 | **Aviso** | Algo que el escáner o la lectura SNMP ha visto y que tiene que mirar una persona. Cada tipo lleva una letra: una MAC en la IP de otra máquina, una IP nueva, un puerto nuevo, un equipo desconocido en un switch... ([El escáner y los avisos](05-piezas.md#3-el-escáner-y-los-avisos)) |
 | **Candidata a liberar** | Una IP asignada que lleva 45 días sin responder (los días se cambian en Ajustes): quizá se pueda liberar. Liberarla es cosa de una persona |
 | **Campos personalizados** | Campos que la administración añade a las fichas sin tocar el código: texto, número, fecha, lista de valores... |
@@ -95,11 +100,11 @@ y que el puerto 48 va al router.
 | **Ficha** | La página de una cosa (una máquina, una IP, una persona) con todos sus datos y su historial |
 | **Historial** | La lista de cambios de cada ficha: quién cambió qué y cuándo. Lo escribe la propia base de datos, venga el cambio de donde venga: la web, una importación o el escáner ([El historial de cambios](04-modelo-de-datos.md#el-historial-de-cambios)) |
 | **Importación y revisión** | Cargar datos desde un Excel. Antes de guardar nada, la revisión enseña qué se va a dar de alta, qué cambia y qué errores hay |
-| **Lectura SNMP** | La parte que cada hora pregunta a los switches, routers y cortafuegos con perfil de acceso por sus puertos, tablas y vecinos. Sale en «Lecturas SNMP» |
+| **Lectura SNMP** | La parte que cada hora pregunta a los switches, routers y cortafuegos con perfil de acceso por sus puertos, tablas y vecinos, y a la API de los clústeres con perfil por sus hosts y sus virtuales. Sale en «Lecturas SNMP» |
 | **Máquina** | Cualquier equipo con IP o que se quiera inventariar como tal: un PC, un servidor, un switch, una impresora |
 | **Pasada** | Una vuelta completa del escáner por todos los segmentos |
 | **Pendientes** | El resumen de Inicio con lo que tiene que mirar alguien: IPs a revisar, candidatas a liberar, conflictos, equipos descubiertos, renovaciones, garantías y préstamos vencidos |
-| **Perfil de acceso** | Las credenciales para leer equipos por SNMP o por la API de un cortafuegos, guardadas cifradas, con un botón «Probar» |
+| **Perfil de acceso** | Las credenciales para leer equipos por SNMP o por la API de un cortafuegos, o un clúster por la API de Proxmox VE o vCenter, guardadas cifradas, con un botón «Probar» |
 | **Periférico** | Lo de los puestos de trabajo que no se inventaría como máquina: monitores, cámaras, micrófonos, bases de conexión... |
 | **Plantilla** | El Excel vacío de una tabla, con sus columnas, para rellenar e importar |
 | **Préstamo** | Algo que se deja a una persona, con la fecha en que tiene que volver |

@@ -128,6 +128,17 @@ class LaMaquina(ConPuertos):
         self.assertContains(self.abre(url), 'Máquina: srv-web')
         self.assertEqual(self.filas(url_de(PuertoAbierto, 'lista') + f'?maquina={self.d.pc.pk}'), [self.confirmado])
 
+    def test_filtro_por_puerto(self):
+        """Con tope de cifras (nucleo.filtros.entero): «-1e1500000» no se pasa a int() (tardaría minutos), la lista
+        sale vacía; tampoco al exportar."""
+        lista = url_de(PuertoAbierto, 'lista')
+        self.assertEqual(self.filas(lista + '?puerto=3389'), [self.rdp])
+        for valor in ('-1e1500000', '1e-1500000', '123456', '22.5', 'NaN'):
+            with self.subTest(valor):
+                self.assertEqual(self.filas(f'{lista}?puerto={valor}'), [])
+        r = self.abre(reverse('red:puertoabierto_exportar') + '?puerto=-1e1500000&formato=csv')
+        self.assertEqual(len(r.content.decode('utf-8-sig').strip().splitlines()), 1)
+
     def test_columna_ordenable_por_su_nombre(self):
         lista = url_de(PuertoAbierto, 'lista')
         self.assertEqual([p.ip.maquina.nombre for p in self.filas(lista + '?sort=maquina')],

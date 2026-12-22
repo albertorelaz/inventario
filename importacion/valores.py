@@ -50,7 +50,7 @@ def entero(valor, minimo=0, maximo=None):
         return None
     if isinstance(valor, float) and valor.is_integer():
         valor = int(valor)
-    if isinstance(valor, str) and re.fullmatch(r'\d+', valor.strip().replace(' ', '')):
+    if isinstance(valor, str) and re.fullmatch(r'[0-9]+', valor.strip().replace(' ', '')):
         try:
             valor = int(valor.strip().replace(' ', ''))
         except ValueError:              # más de 4300 cifras: Python no lo convierte
@@ -64,7 +64,7 @@ def entero(valor, minimo=0, maximo=None):
 
 # con la coma de separador decimal, el punto separa los miles (1.250 o 12.500.000, no 0.250 ni 1.5); con el punto,
 # la coma (1,250 o 12,500,000)
-MILES = {',': re.compile(r'[1-9]\d{0,2}(\.\d{3})+'), '.': re.compile(r'[1-9]\d{0,2}(,\d{3})+')}
+MILES = {',': re.compile(r'[1-9][0-9]{0,2}(\.[0-9]{3})+'), '.': re.compile(r'[1-9][0-9]{0,2}(,[0-9]{3})+')}
 # la moneda de un importe que se escribió con ella (como lo escriben las fichas y los CSV): 1.250,50 €, 1,250.50 $,
 # 1.250,50 CHF o CHF 1.250,50
 MONEDA = re.compile(r'^(?:[€$£¥]|[A-Za-z]{3}(?![A-Za-z]))|(?:[€$£¥]|(?<![A-Za-z])[A-Za-z]{3})$')

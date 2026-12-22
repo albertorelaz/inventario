@@ -1,9 +1,10 @@
 """
 Menú por secciones. Cada opción: (texto, nombre de la URL,
-filtros, icono, permiso necesario, clave). El permiso puede ser también 'staff' (la marca «Es staff») o 'importar'
-(poder dar de alta alguna tabla que se importa). La opción marcada es la que mejor encaja con la página (misma dirección
-y los mismos filtros); en las fichas, la de su tipo de objeto (clave), o la que diga el propio objeto (clave_menu():
-un segmento, sus pestañas y sus IPs marcan su segmento).
+filtros, icono, permiso necesario, clave). El permiso puede ser también 'staff' (la marca «Es staff»), 'importar'
+(poder dar de alta alguna tabla que se importa) o 'auditoria' (poder importar el software de una auditoría). La
+opción marcada es la que mejor encaja con la página (misma dirección y los mismos filtros); en las fichas, la de su
+tipo de objeto (clave), o la que diga el propio objeto (clave_menu(): un segmento, sus pestañas y sus IPs marcan su
+segmento).
 Algunas opciones despliegan debajo una lista sacada de la base de datos (HIJOS: los segmentos, bajo "Segmentos"),
 que se puede plegar; el navegador recuerda si se plegó. Las secciones de máquinas (de usuario, servidores,
 comunicaciones y seguridad y dispositivos) salen de las categorías de máquina: una opción por categoría; la de
@@ -153,6 +154,9 @@ MENU = [
         ('Registro de cambios', 'nucleo:registro', '', 'ti-history', None, 'registro'),
         # quien puede dar de alta alguna tabla que se importa (importacion.permisos)
         ('Importar CSV o Excel', 'importacion:inicio', '', 'ti-table-import', 'importar', 'importacion'),
+        # el software instalado de los servidores, del fichero de una auditoría (importacion/auditoria.py)
+        ('Software de la auditoría', 'importacion:auditoria', '', 'ti-file-search', 'auditoria',
+         'importacion.auditoria'),
         ('Usuarios y permisos', 'admin:index', '', 'ti-users', 'staff', 'admin'),
         ('Campos personalizados', 'nucleo:campopersonalizado_lista', '', 'ti-forms', 'nucleo.change_campopersonalizado',
          'nucleo.campopersonalizado'),
@@ -199,6 +203,9 @@ def _puede(usuario, permiso):
     if permiso == 'importar':
         from importacion.permisos import puede_importar
         return puede_importar(usuario)
+    if permiso == 'auditoria':
+        from importacion.permisos import puede_auditar
+        return puede_auditar(usuario)
     return not permiso or usuario.has_perm(permiso)
 
 

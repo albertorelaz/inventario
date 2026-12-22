@@ -189,6 +189,8 @@ def da_de_alta(equipo, formulario, usuario):
     MAC o su IP ya son de otra máquina, si falta un permiso o si ya está revisado."""
     from importacion.reglas import crea_nuevo
     from maquinas.models import Fabricante, OrigenAlta
+
+    from .probar import PERMISO, confirma_destino
     with transaction.atomic(), pghistory.context(motivo=f'Dado de alta desde el descubrimiento («{equipo}»)'):
         equipo = _bloquea(equipo)
         if not se_revisa(equipo):
@@ -209,6 +211,10 @@ def da_de_alta(equipo, formulario, usuario):
         maquina.save()
         formulario.save_m2m()
         avisos += _lleva(equipo, maquina, mac)
+        if maquina.perfil_de_acceso_id and usuario.has_perm(PERMISO):
+            # su perfil lo ha puesto la administración (a los demás el formulario no los deja), con la IP principal que
+            # acaba de recibir: ese es su destino (Maquina.save confirmó el de antes de tenerla), como en la importación
+            confirma_destino(maquina)
         _marca(equipo, EstadoDescubierto.DADO_DE_ALTA, usuario, maquina)
     return maquina, avisos + formulario.avisos
 

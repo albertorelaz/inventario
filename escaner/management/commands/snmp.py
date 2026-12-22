@@ -172,7 +172,7 @@ class Command(BaseCommand):
 
         from escaner.snmp.software import QUEDAN, TOPE_SOFTWARE, motivo_sin_hueco
         escribe, m = self.stdout.write, plan.maquina.nombre
-        otros = f'; {len(plan.de_otro_origen)} ya están apuntados a mano o importados' if plan.de_otro_origen else ''
+        otros = f'; {len(plan.de_otro_origen)} ya están apuntados con otro origen' if plan.de_otro_origen else ''
         escribe('')
         escribe(una_linea(f'En «{m}»: se apuntarían {plan.nuevos} y se pondrían al día {len(plan.al_dia)}{otros}.'))
         if plan.sin_hueco:

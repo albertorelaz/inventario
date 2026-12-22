@@ -7,7 +7,9 @@ Pruebas de la plantilla «Campos personalizados» y de su lista:
 - cada campo se reconoce por su tabla y su nombre sin mayúsculas (CLAVE_NATURAL): en «Altas y cambios», la misma fila
   con otro tipo de periférico o con otra categoría es ese campo, que cambia (y su clave interna, no);
 - una tabla que no existe;
-- los filtros de la lista: Tabla, Solo para la categoría, Solo para el tipo de periférico y Tipo de dato.
+- los filtros de la lista: Tabla, Solo para la categoría, Solo para el tipo de periférico y Tipo de dato;
+- un número calculado en el Excel (0,1 + 0,2; 1/3, que llegan con 16 o 17 cifras) se importa redondeado a
+  CampoPersonalizado.DECIMALES decimales; uno de más de 20 cifras enteras es un error de la celda.
 Sin hojas de máquinas ni de periféricos: solo la de los campos. Todo con datos inventados.
 """
 import io
@@ -20,6 +22,7 @@ from importacion.automaticas import valores_de_lista
 from importacion.plantillas import por_clave
 from importacion.tests_cambios import Cambios
 from importacion.vistas import TIPO_XLSX
+from maquinas.models import Maquina
 from perifericos.models import TipoPeriferico
 
 from .models import CampoPersonalizado
@@ -216,3 +219,25 @@ class ElFormulario(ConCampos):
         r = self.client.post(reverse('nucleo:campopersonalizado_nuevo'), {'tabla': 'no.Existe', 'nombre': 'X',
                                                                           'tipo': 'texto'})
         self.assertIn('tabla', r.context['form'].errors)
+
+
+class UnNumeroDelExcel(ConCampos):
+    def test_los_decimales_de_mas_se_redondean(self):
+        cluster = self.d.cluster.nombre
+        importacion, analisis = self.sube({'Máquinas': [
+            ['Nombre *', 'Categoría', 'Clúster', 'Bahías'],
+            ['hv-suma', 'Hipervisor', cluster, 0.1 + 0.2],
+            ['hv-tercio', 'Hipervisor', cluster, 1 / 3],
+            ['hv-enorme', 'Hipervisor', cluster, 1e21]]})
+        filas = {f.texto: f for f in self.filas(analisis, 'Máquinas')}
+        self.assertEqual(filas['hv-suma'].errores, [])
+        self.assertEqual(filas['hv-tercio'].errores, [])
+        self.assertTrue(any('20 dígitos antes del punto decimal' in e for e in filas['hv-enorme'].errores),
+                        filas['hv-enorme'].errores)
+        importacion, _ = self.sube({'Máquinas': [
+            ['Nombre *', 'Categoría', 'Clúster', 'Bahías'],
+            ['hv-suma', 'Hipervisor', cluster, 0.1 + 0.2],
+            ['hv-tercio', 'Hipervisor', cluster, 1 / 3]]})
+        self.importa(importacion)
+        self.assertEqual(Maquina.objects.get(nombre='hv-suma').campos_extra, {'bahias': '0.3'})
+        self.assertEqual(Maquina.objects.get(nombre='hv-tercio').campos_extra, {'bahias': '0.3333333333'})

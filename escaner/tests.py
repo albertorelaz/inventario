@@ -374,6 +374,39 @@ class EstadoConflicto(TestCase):
         self.assertEqual(estado(self.ip), 'asignada')
         self.assertFalse(IPEnConflicto.objects.exists())
 
+    def test_de_candidata_a_conflicto_en_una_pasada(self):
+        """Una candidata que vuelve con su MAC (→ Asignada) y además está en conflicto (→ Conflicto de IP): los dos
+        cambios, cada uno con su estado en el historial, y sin «!!» (nadie la ha cambiado a mano)."""
+        DireccionIP.objects.filter(pk=self.ip.pk).update(estado='candidata')
+        p = pasada(arp=self.RED)
+        self.assertEqual(estado(self.ip), 'conflicto')
+        self.assertEqual([linea for linea in p.salida if '!!' in linea], [])
+        eventos = (eventos_de(self.ip).filter(pgh_context__metadata__usuario='Escáner').select_related('pgh_context')
+                   .order_by('pgh_id'))
+        self.assertEqual([(e.estado, e.pgh_context.metadata['motivo'].split('. ')[0]) for e in eventos],
+                         [('asignada', 'Candidata a liberar → Asignada'), ('conflicto', 'Asignada → Conflicto de IP')])
+        self.assertEqual(IPEnConflicto.objects.get(ip='10.20.0.70').estado_anterior, 'asignada')
+
+    def test_dos_cambios_y_alguien_la_cambia_a_mano_durante_la_pasada(self):
+        """Con los dos cambios (Candidata → Asignada → Conflicto de IP) y el estado puesto a mano entretanto
+        (Reservada): ninguno de los dos lo pisa, pero la última respuesta y la MAC vista de esta pasada sí se apuntan."""
+        DireccionIP.objects.filter(pk=self.ip.pk).update(estado='candidata', ultima_respuesta=None, mac_vista=None)
+        original = Pasada._guarda
+
+        def guarda(p):
+            with pghistory.context(usuario='admin'):
+                DireccionIP.objects.filter(pk=self.ip.pk).update(estado='reservada')
+            original(p)
+        with mock.patch.object(Pasada, '_guarda', guarda):
+            p = pasada(arp=self.RED)
+        self.assertEqual([c[0].pk for c in p.cambios], [self.ip.pk, self.ip.pk])
+        ip = DireccionIP.objects.get(pk=self.ip.pk)
+        self.assertEqual((ip.estado, ip.mac_vista), ('reservada', '02:00:00:00:00:70'))
+        self.assertIsNotNone(ip.ultima_respuesta)
+        self.assertEqual([linea for linea in p.salida if '!!' in linea],
+                         ['  !! 10.20.0.70/23 no pasa a Asignada: durante la pasada ha pasado a Reservada'])
+        self.assertFalse(eventos_de(ip).filter(pgh_context__metadata__usuario='Escáner').exists())
+
     def test_sale_a_revisar_si_responde_otra_mac(self):
         pasada(arp=self.RED)
         self.revisado()

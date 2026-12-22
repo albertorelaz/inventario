@@ -112,10 +112,10 @@ SOFTWARE_QUE_NO = {2, 3}                                  # hrSWInstalledType: s
 TIPOS_PUERTO = {6, 62, 69, 71, 117, 161}
 # los agregados que no van como 161: el Port-channel de los Cisco (53, el de las interfaces de VLAN) y el Trk de los
 # ProCurve (54): por su nombre
-AGREGADO = re.compile(r'^(?:po|port-channel|trk)\s*\d+$', re.IGNORECASE)
+AGREGADO = re.compile(r'^(?:po|port-channel|trk)\s*[0-9]+$', re.IGNORECASE)
 TIPOS_AGREGADO = {53, 54}
 # la unidad lógica de un puerto (ge-0/0/0.0 en Junos, Gi0/1.100 en Cisco): lo de antes del punto
-UNIDAD = re.compile(r'^(.+)\.\d+$')
+UNIDAD = re.compile(r'^(.+)\.[0-9]+$')
 
 # fabricante por el número de empresa de sysObjectID (1.3.6.1.4.1.<número>...). Los de Enterasys (5624) y los de
 # Nortel/Avaya (45, los BOSS; 2272, los VOSS) son hoy de Extreme Networks
@@ -246,7 +246,7 @@ class Lectura:
 # los caracteres de control (los de C0, salvo el tabulador y los saltos de línea, y los de C1): no son de un nombre ni
 # de una descripción, y alguno no cabe en la base de datos (el NUL) ni en un Excel
 CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]')
-CIFRAS = re.compile(r'^\d{1,20}$', re.ASCII)
+CIFRAS = re.compile(r'^[0-9]{1,20}$', re.ASCII)
 # un carácter de UTF-8 de más de un byte: el texto que lo tiene está en UTF-8 aunque algún otro byte no lo esté
 UTF8_LARGO = re.compile(rb'[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}')
 # el primer byte en UTF-8 de las letras con tilde, la ñ, «º», «ª», «¿» (C2 y C3) o «€», «–», «“» (E2): solo, al
@@ -386,7 +386,7 @@ def bits(valor, desde=0):
     return salida
 
 
-LISTA_DE_PUERTOS = re.compile(rb'^\d+(?:,\d+)*$')
+LISTA_DE_PUERTOS = re.compile(rb'^[0-9]+(?:,[0-9]+)*$')
 
 
 def _en_texto(*tablas, juniper=False):
@@ -484,7 +484,7 @@ def _pon_modos(interfaces, pvid, miembros, etiquetadas):
             i.sin_vlan = True
 
 
-SVI = re.compile(r'^(?:vlan(?:if)?|vl|irb)[ .]?(\d{1,4})$', re.IGNORECASE)
+SVI = re.compile(r'^(?:vlan(?:if)?|vl|irb)[ .]?([0-9]{1,4})$', re.IGNORECASE)
 
 
 def vlan_de_la_interfaz(nombre):

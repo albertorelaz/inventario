@@ -178,29 +178,30 @@ donde = "Cliente._sigue_en"
 que = "pysnmp.hlapi.v3arch.asyncio.next_cmd()"
 motivo = "SNMP GETNEXT: solo lee. Una petición, al mismo equipo y con las mismas credenciales que el recorrido, cuando este acaba con un noSuchName a media tabla: si lo que va detrás sigue en la tabla, el equipo la ha cortado y walk lo da como error."
 
-# --- la API XML de los cortafuegos, de solo lectura (escaner/api_panos.py): la lectura periódica (contenedor lecturas)
-#     y, en la web, «Probar» y «Obtener la clave de API». Todo lo que sale pasa por escaner/api_https.py
+# --- la API XML de los cortafuegos (escaner/api_panos.py) y la de Proxmox VE y vCenter (escaner/hipervisores), de solo
+#     lectura: la lectura periódica (contenedor lecturas) y, en la web, «Probar» y «Obtener la clave de API». Todo lo
+#     que sale pasa por escaner/api_https.py
 
 [[punto]]
 fichero = "escaner/api_https.py"
 que = "import http.client"
-motivo = "HTTPSConnection (en _Conexion): el POST a /api/ del cortafuegos de un perfil de API, por HTTPS con su certificado comprobado antes de mandar nada. Sin proxy; el cuerpo sale de api_panos._cuerpo, que solo deja las tres órdenes «show» de lectura (o pedir la clave de API)."
+motivo = "HTTPSConnection (en _Conexion, que usa Sesion): por HTTPS con el certificado comprobado antes de mandar nada, sin proxy ni redirecciones. El POST a /api/ del cortafuegos de un perfil de API, cuyo cuerpo sale de api_panos._cuerpo, que solo deja las tres órdenes «show» de lectura (o pedir la clave de API); y los GET a la API de Proxmox VE y de vCenter (más el POST y el DELETE de /api/session de vCenter, que abren y cierran su sesión), que solo dejan las rutas de lectura de proxmox.RUTAS y vcenter.RUTAS. Sesion no manda otros métodos que GET, POST y DELETE."
 
 [[punto]]
 fichero = "escaner/api_https.py"
 que = "import socket"
-motivo = "La conexión que solo lee la huella del certificado para decirla (huella_presentada) y los errores de red (socket.gaierror)."
+motivo = "La conexión TCP con el equipo del destino (_abre: la de _Conexion y la que solo lee la huella del certificado para decirla, huella_presentada) y los errores de red (socket.gaierror)."
 
 [[punto]]
 fichero = "escaner/api_https.py"
 que = "import ssl"
-motivo = "El TLS de la API del cortafuegos (abajo): la cadena del sistema o la huella SHA-256 del perfil, TLS 1.2 como mínimo."
+motivo = "El TLS de la API del cortafuegos o del hipervisor (abajo): la cadena del sistema o la huella SHA-256 del perfil, TLS 1.2 como mínimo."
 
 [[punto]]
 fichero = "escaner/api_https.py"
 donde = "contexto_con_cadena"
 que = "ssl.create_default_context()"
-motivo = "Sin huella en el perfil: se comprueban la cadena y el nombre (o la IP) del cortafuegos con las autoridades del sistema."
+motivo = "Sin huella en el perfil: se comprueban la cadena y el nombre (o la IP) del cortafuegos o del hipervisor con las autoridades del sistema."
 
 [[punto]]
 fichero = "escaner/api_https.py"
@@ -210,9 +211,9 @@ motivo = "Con huella en el perfil (un certificado autofirmado): la cadena no se 
 
 [[punto]]
 fichero = "escaner/api_https.py"
-donde = "huella_presentada"
+donde = "_abre"
 que = "socket.create_connection()"
-motivo = "Cuando el certificado no se puede comprobar: solo el saludo TLS con ese cortafuegos (el mismo destino al que iba la petición) para decir su huella SHA-256 en el error, sin mandarle nada, y se cierra."
+motivo = "La conexión TCP con el cortafuegos o el hipervisor del destino, la única de api_https: la de _Conexion (que http.client usa en connect, antes del saludo TLS) y la de huella_presentada (cuando el certificado no se puede comprobar: solo el saludo TLS con el mismo destino para decir su huella SHA-256 en el error, sin mandarle nada, y se cierra). Con Destino.comprueba_ip (el servidor de un hipervisor) mira la IP a la que se ha conectado antes de nada: si es del propio servidor, de enlace local, de multidifusión, sin especificar o reservada, se cierra sin mandar nada."
 
 # --- la web
 
@@ -295,13 +296,13 @@ motivo = "Lee el certificado que enseña un puerto TLS de la red escaneada (cert
 fichero = "escaner/sondas.py"
 donde = "certificado"
 que = "ssl.SSLContext()"
-motivo = "El saludo TLS con un puerto abierto de la red escaneada, para leer su certificado y su caducidad. No comprueba la cadena (se lee también el de una CA interna) y no envía nada después del saludo."
+motivo = "El saludo TLS con un puerto abierto de la red escaneada, para leer su certificado y su caducidad: sin nombre y con cada nombre que se le conoce en el SNI (escaner/nombres.py), porque un servidor con varias webs enseña el de cada una solo a quien la pide por su nombre. No comprueba la cadena (se lee también el de una CA interna) y no envía nada después del saludo."
 
 [[punto]]
 fichero = "escaner/sondas.py"
 donde = "certificado"
 que = "socket.create_connection()"
-motivo = "La conexión TCP a ese puerto (una IP del inventario y un puerto que el escaneo de puertos ya vio abierto), con su espera."
+motivo = "La conexión TCP a ese puerto (una IP del inventario y un puerto que el escaneo de puertos ya vio abierto), con su espera. Siempre a la IP: el nombre del SNI no se busca en el DNS."
 
 # --- las webs de los puertos web que lee el escáner, la lista «Apps encontradas» (contenedor descubrimiento)
 
@@ -324,13 +325,13 @@ motivo = "HTTPResponse (en _pide): lee la línea de estado y las cabeceras de la
 fichero = "escaner/webs.py"
 donde = "_pide"
 que = "socket.create_connection()"
-motivo = "La conexión a un puerto web abierto de una IP que escanea el escaneo de puertos (o a otro puerto de la misma IP, si la web redirige a él), directa (sin proxy) y con su espera. Nunca a otra máquina: una redirección a otra solo se apunta."
+motivo = "La conexión a un puerto web abierto de una IP que escanea el escaneo de puertos (o a otro puerto de la misma IP, si la web redirige a él), directa (sin proxy) y con su espera. Siempre a la IP: cuando la web se pide por un nombre (escaner/nombres.py), el nombre solo va en el saludo TLS y en Host, y no se busca en el DNS. Nunca a otra máquina: una redirección a otra (o a otro nombre) solo se apunta."
 
 [[punto]]
 fichero = "escaner/webs.py"
 donde = "_contexto"
 que = "ssl.SSLContext()"
-motivo = "El saludo TLS con esa web. No comprueba la cadena ni el nombre (se pide a la IP, como un navegador con https://IP) porque no se le manda nada que no pueda ver cualquiera: solo se lee su página y la huella de su certificado."
+motivo = "El saludo TLS con esa web. No comprueba la cadena ni el nombre (se pide a la IP, como un navegador con https://IP, o con un nombre en el SNI para que el servidor enseñe esa web) porque no se le manda nada que no pueda ver cualquiera: solo se lee su página y la huella de su certificado."
 
 [[punto]]
 fichero = "escaner/webs.py"

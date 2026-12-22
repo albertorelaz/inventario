@@ -27,7 +27,9 @@ La pestaña General tiene:
   «Mostrar vacíos» las enseña.
 
 Cada cuenta ve solo lo que le dejan sus permisos: una tarjeta, o una parte de ella, de una tabla que no puedes ver no
-sale. Con «Solo lectura» se ve todo ([Permisos y cuentas](permisos-y-cuentas.md)).
+sale. Tampoco una pestaña de otra tabla (con su número), ni una fila de Datos que pone otra (el «Móvil» de una
+persona sale de las líneas móviles), ni, en la lista de personas, la columna Máquinas a quien no ve las máquinas. Con
+«Solo lectura» se ve todo ([Permisos y cuentas](permisos-y-cuentas.md)).
 
 En las tarjetas, lo retirado no cuenta: ni las máquinas ni los periféricos retirados, ni las personas que ya no están
 (Activo quitado).
@@ -205,3 +207,6 @@ El botón **Liberar sus licencias (N)** de la tarjeta «Se va» termina de una v
 Las liberadas con una fecha de baja que aún no ha llegado siguen ocupando su puesto hasta ese día, pero ya no cuentan
 como algo que hay que recoger. El botón solo sale a quien puede cambiar asignaciones de licencias
 ([Permisos y cuentas](permisos-y-cuentas.md)), y solo en la ficha de una persona que ya no está o tiene fecha de baja.
+
+Una persona que se va no se borra si ha tenido préstamos o licencias, aunque estén devueltos o terminados: se perdería
+quién tuvo cada cosa. «Borrar» dice qué lo impide; dale su fecha de baja y libera sus licencias.

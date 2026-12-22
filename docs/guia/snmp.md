@@ -27,15 +27,63 @@ administración los crea, los cambia, los borra y los prueba.
 - **Lo que deja de usarse se borra.** Al pasar un perfil a SNMP v3 se borra su comunidad; a v2c, su usuario y lo de
   v3; y la clave de una autenticación o un cifrado que se pone en «Ninguno», también.
 - Los cortafuegos que no dan su tabla ARP por SNMP se leen por su API, con el tipo «API XML del cortafuegos
-  (PAN-OS)»: ver [La API de los cortafuegos](cortafuegos.md).
-- Las API de vCenter/ESXi y de Proxmox se ven en el tipo, pero todavía no se pueden elegir.
+  (PAN-OS)»: ver [La API de los cortafuegos](cortafuegos.md). En esos perfiles (y en los de Proxmox VE y vCenter:
+  [Proxmox VE y vCenter](hipervisores.md#en-el-inventario)), al añadir una huella del certificado o al quitarlas todas,
+  la clave guardada no se queda sin volver a escribirla.
+- Los clústeres de Proxmox VE y de vCenter se leen por su API, con los tipos «API de Proxmox VE» y «API de vCenter»
+  (el perfil va en el clúster, no en las máquinas): ver [Proxmox VE y vCenter](hipervisores.md).
 - No se importan (las claves no van en un Excel) ni van en el Excel de todo el inventario (exporta_global): en otra
   instalación se crean a mano. Se exportan sin la comunidad ni las claves.
 - Las máquinas y los clústeres llevan el suyo por su nombre (la columna «Perfil de acceso»). Al importar, uno que no
   existe es un error de la celda en una hoja suelta («créalo antes»); en el Excel entero (con importa_global, al
   sobrescribir o fusionar, o con varias hojas en la web) es un aviso y la celda se queda vacía, para que el libro de
   una instalación se pueda cargar en otra con los perfiles aún sin crear. Si se crean antes en la nueva, con el mismo
-  nombre, se vuelven a enlazar solos.
+  nombre, se vuelven a enlazar solos. Un clúster solo lleva uno de Proxmox VE o de vCenter, y una máquina, uno que no
+  sea de esos: otro (un Excel de antes, con un clúster con uno de SNMP) cuenta igual que uno que no existe. Al
+  actualizar la aplicación, a un clúster que llevaba uno de SNMP o del cortafuegos se le quita (sale en su historial,
+  firmado «Migración»): no servía para nada y no dejaba guardar ni el clúster ni el perfil.
+
+### Quién decide adónde van las claves
+
+Con el perfil de una máquina, la lectura le manda la comunidad o las claves (en claro con v2c), así que solo la
+administración (quien puede cambiar los perfiles de acceso) decide a qué equipo van:
+
+- **El perfil de una máquina o de un clúster solo lo pone, lo cambia o lo quita la administración.** A los demás (como
+  «Uso diario») el campo les sale sin poder tocarlo en el formulario (lo que manden no cuenta), y al importar, una
+  fila que lo pone, lo cambia o lo vacía es un error («No tienes permiso para poner o cambiar el perfil de acceso»).
+  Una fila que dice el que ya tiene, como lo exportado, no cambia nada y no da error.
+- **El destino queda confirmado.** Al ponerle el perfil, el sitio en el que se lee en ese momento (su IP principal o,
+  si no tiene, su nombre) queda como su **destino confirmado**; lo mismo al darla de alta con su perfil y su IP
+  principal en una importación o desde un equipo descubierto («Dar de alta»), y cuando la administración le cambia el
+  perfil (en su formulario o con una importación) o la IP principal o el nombre en su formulario, si el de antes
+  estaba confirmado: uno que cambió otro sigue por confirmar aunque se le cambie el perfil (se confirma aparte,
+  mirándolo). Las que ya tenían perfil al actualizar se quedan con el de ese momento.
+- **Si su destino cambia sin la administración, no se le manda nada.** La IP principal y el nombre los cambia también
+  quien edita las máquinas o las IPs (también la dirección de su IP principal, en la ficha de la IP), el escáner o una
+  importación. Hasta que alguien de la administración lo confirme, la lectura periódica no le manda las claves (sale
+  como **Aviso de configuración**: «Ha cambiado adónde se lee: ahora sería 192.0.2.60 (antes, 192.0.2.50)… No se le
+  ha mandado nada.»), **Probar** tampoco, y la [exportación a Nagios](nagios.md) la deja sin su servicio SNMP.
+- **Confirmarlo**: arriba en **Lecturas SNMP**, **Destinos por confirmar** dice cada uno, con el confirmado y el de
+  ahora. Compruébalo (que ese equipo es el suyo) y pulsa **Confirmar** (solo la administración; los demás lo ven sin
+  el botón). Si ha vuelto a cambiar desde que abriste la página, no confirma nada y lo dice. Queda en el historial de
+  la máquina («Destino confirmado») y en el registro de la aplicación, con quién lo confirmó. Si el destino nuevo no es
+  el suyo, corrígelo en su ficha (o quítale el perfil) en vez de confirmarlo.
+- **Un clúster no tiene nada que confirmar.** Se lee por la API de su hipervisor en el **servidor de su perfil**
+  (vCenter o un nodo de Proxmox VE), con el puerto y la huella del certificado del perfil: nada del clúster ni de sus
+  máquinas (su nombre, sus hosts, sus IPs), que cambian también otros, dice adónde va el secreto. Y el perfil solo lo
+  edita la administración: con otro servidor (u otro tipo), con una huella del certificado nueva o sin ninguna, el
+  secreto o la contraseña se vuelven a escribir. Además, al conectar y antes de mandar nada, se mira la IP a la que
+  lleva de verdad el servidor del perfil (si es un nombre, la decide el DNS): si es la del propio servidor del
+  inventario o una que no es de un equipo (de enlace local, de multidifusión, reservada...), no se le manda nada, y
+  una IP pública solo con la huella del certificado en el perfil. Así que quien no puede cambiar los perfiles no lleva
+  el secreto a otro sitio ni por el clúster ni por el perfil ([Proxmox VE y vCenter](hipervisores.md#en-el-inventario)).
+  Un perfil de hipervisor no se pone en una máquina: la leería en su IP principal o su nombre.
+- **Lo guardado no va a otro certificado sin volver a escribirlo.** En un perfil de una API (la del cortafuegos, la de
+  Proxmox VE o la de vCenter), al añadir una huella del certificado o al quitarlas todas: el secreto de Proxmox VE o
+  la contraseña de vCenter hay que volver a escribirlos (el formulario lo pide), y la clave de API del cortafuegos, si
+  no se escribe otra vez en el mismo **Editar**, se borra, con un aviso (se vuelve a obtener con **Obtener la clave de
+  API**: [La API de los cortafuegos](cortafuegos.md#en-el-inventario)). Quitar una huella de varias, o cambiar el
+  puerto, no lo pide.
 
 ### Probar un perfil
 
@@ -44,8 +92,9 @@ descripción, su fabricante, su modelo, su nº de serie, su versión, su memoria
 un Fortinet, también lo que no da por ENTITY-MIB ([Los Fortinet](#los-fortinet-y-otros-fabricantes)). No guarda nada
 ni escribe en el equipo: sirve para saber si el perfil vale para ese equipo antes de usarlo. Se elige una de las
 máquinas que se leen con ese perfil (el «Perfil de acceso» de su ficha: nadie manda las claves a un equipo cualquiera),
-y se lee en su IP principal o, si no tiene, por su nombre; se le mandan la comunidad o las claves del perfil (por eso
-solo lo puede hacer la administración).
+y se lee en su IP principal o, si no tiene, por su nombre, solo si es su destino confirmado ([Quién decide adónde van
+las claves](#quién-decide-adónde-van-las-claves)); se le mandan la comunidad o las claves del perfil (por eso solo lo
+puede hacer la administración).
 
 - Se lee con una espera corta propia (3 segundos y 1 reintento), aunque la del perfil sea más larga: la página se
   corta a los 60 segundos, y así el «no responde» llega siempre antes.
@@ -100,7 +149,7 @@ El equipo tiene que dejar consultar por SNMP desde la IP del servidor (UDP, puer
 - **Los vecinos** que anuncian por LLDP y CDP los equipos de al lado: en qué puerto está cada uno, con su nombre, su
   puerto y su IP. De dónde sale cada cable.
 - **La tabla ARP** de un router o un switch de capa 3: cuántas entradas tiene.
-- **Las direcciones del equipo**: sus propias IPs con su prefijo (10.20.0.1/24) y la interfaz en la que está cada
+- **Las direcciones del equipo**: sus propias IPs con su prefijo (192.0.2.1/24) y la interfaz en la que está cada
   una, por ejemplo la interfaz de VLAN de un switch de capa 3 (Vlan20). Solo IPv4, sin la de loopback (127.0.0.1).
   Salen de la tabla de direcciones de siempre (ipAddrTable) o, si el equipo no la tiene, de la nueva de IP-MIB
   (ipAddressTable), y en esa sin las de difusión. Si el equipo no dice el prefijo de una, sale sin él.
@@ -354,7 +403,8 @@ Si casan varios, gana el de nombre más largo y, con el mismo nombre, el de vers
 distinguen por las tildes), no se usa ninguno de los dos: el programa se apunta como si no casara con ninguno, con el
 del catálogo de su mismo nombre y versión o, si no está, dado de alta.
 
-Lo que dio de alta la lectura no casa así: solo con el mismo nombre y la misma versión.
+Lo que dio de alta la lectura (o una [auditoría](importar-y-exportar.md#el-software-de-una-auditoría)) no casa así:
+solo con el mismo nombre y la misma versión.
 
 ### Cómo se parte lo leído
 
@@ -386,8 +436,10 @@ Lo que se da de alta lleva el nombre y la versión que salen del texto leído:
   misma fila: sigue con su «Desde», sus comentarios y sus notas. Motivo: «Leído por SNMP en «srv-ejemplo»: ahora casa
   con uno del catálogo escrito a mano». Si la máquina ya tenía ese, el otro se quita (ver
   [Qué se quita](#qué-se-quita)).
-- Lo apuntado a mano o importado no se toca: sigue con su origen, aunque el SNMP también lo vea. En lo apuntado por la
-  lectura no se cambian la máquina ni el software en el formulario (son lo que lee); lo demás, sí.
+- Lo apuntado a mano, importado o por una [auditoría](importar-y-exportar.md#el-software-de-una-auditoría) no se
+  toca: sigue con su origen, aunque el SNMP también lo vea (la línea de la máquina lo cuenta como «ya apuntados con
+  otro origen»). En lo apuntado por la lectura o por una auditoría no se cambian la máquina ni el software en el
+  formulario (son lo que se lee); lo demás, sí.
 - Lo de «Programas que no se apuntan» de [Ajustes](ajustes.md#software-instalado) no se apunta, aunque esté en el
   catálogo (`fonts-*` y `*-doc` dejan fuera las fuentes y la documentación).
 - Como mucho, 5.000 programas por lectura: con más, se apuntan los 5.000 primeros, no se quita ninguno y la línea de
@@ -411,7 +463,9 @@ máquina no responde, da un error, da la tabla vacía o da más de 5.000 program
 - Lo que tiene algo de una persona (comentarios, campos personalizados o notas) no se quita solo: se queda hasta que
   alguien lo quite, y la línea de la máquina lo dice («1 no se quitan: tienen comentarios, campos personalizados o notas
   de una persona»).
-- Lo apuntado a mano o importado no se quita nunca, aunque ya no se vea.
+- Lo apuntado a mano o importado no se quita nunca, aunque ya no se vea. Lo de una auditoría lo quita la auditoría
+  siguiente de esa máquina, no la lectura (el de un servidor que ya no se audita, `importa_auditoria --quitar`: ver
+  [SNMP o auditoría](#snmp-o-auditoría)).
 - Una máquina retirada, excluida del descubrimiento o sin perfil de acceso no se lee: su software se queda como está.
 - La [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria) no toca el software: lo quita la propia lectura.
 
@@ -420,23 +474,56 @@ catálogo. Quitados de la máquina: 2 que no se ven desde hace más de 7 días.�
 
 ### El catálogo de software
 
-- Al acabar cada ronda, se quita del catálogo lo que dio de alta la lectura y ya no está en ninguna máquina, firmado
-  «SNMP» («Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP)»). No se quita si alguien le ha
-  puesto algo: licencia, fabricante, fin de soporte, comentarios, campos personalizados, etiquetas o notas, o si lo
-  usa un despliegue.
+- Al acabar cada ronda, se quita del catálogo lo que dio de alta la lectura o una auditoría y ya no está en ninguna
+  máquina, con ningún origen, firmado «SNMP» («Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP
+  o una auditoría)»); al acabar una auditoría (o `importa_auditoria --quitar`), lo mismo, con su motivo, firmado
+  «Limpieza automática» y no por quien importa (puede no tener permiso para quitar nada del catálogo, y lo que se queda
+  huérfano puede ser de cualquier máquina). No se quita si alguien le ha puesto algo: licencia, fabricante, fin de
+  soporte, comentarios, campos personalizados, etiquetas o notas, o si lo usa un despliegue.
 - Su nombre y su versión no se cambian en el formulario: son los que lee, y así lo reconoce. Para llamarlo de otra
   forma, escribe en el catálogo uno que case con lo leído: en la siguiente lectura entera las máquinas pasan a ese (con
   su «Desde», sus comentarios y sus notas) y el de la lectura se va del catálogo al acabar la ronda.
 - Los desplegables de software de los formularios (el del software instalado y el «Sobre» de un despliegue) enseñan
   solo el catálogo escrito a mano: lo que da de alta la lectura son miles. Para apuntar a mano uno de la lectura, ábrelo
   en el catálogo y usa **+ Máquina** en «Instalado en».
-- El filtro **Alta automática** de la lista del catálogo separa lo que dio de alta la lectura (Sí) de lo escrito a
-  mano o importado (No).
+- El filtro **Alta automática** de la lista del catálogo separa lo que dio de alta la lectura o una auditoría (Sí) de
+  lo escrito a mano o importado (No).
+
+### SNMP o auditoría
+
+El software de un servidor puede llegar de dos sitios, y los dos casan con el catálogo de la misma forma:
+
+- **La lectura SNMP**, para los servidores con agente SNMP: sola, en cada ronda, y lo que deja de verse se quita a los
+  días. Es lo normal: está siempre al día.
+- **El fichero de una [auditoría](importar-y-exportar.md#el-software-de-una-auditoría)**, para los que no tienen agente
+  SNMP o en los que no se quiere: cuando llega el fichero, se importa a mano, y en cada máquina que trae reemplaza a la
+  auditoría anterior. Está al día de la auditoría, no de hoy.
+
+Es una o la otra: un servidor que el SNMP lee entero no hace falta auditarlo. Si llegan las dos, cada una pone al día
+y quita solo lo suyo (origen «Automático» o «Auditoría»), y lo que la otra ya ha apuntado igual (el mismo del
+catálogo) no lo vuelve a apuntar: se queda con el origen de la primera que lo apuntó; si esa deja de verlo, lo quita, y
+la otra lo apunta la siguiente vez. Pero lo que escriben de otra forma sale dos veces, uno de cada origen:
+
+- en Linux, poco: los dos dan el nombre y la versión del paquete, salvo lo que el SNMP no sabe separar
+  (`postgresql-17_17.2-1` va entero como nombre, y la auditoría trae `postgresql-17` y `17.2-1`);
+- en Windows, casi todo: el SNMP solo da el nombre de «Programas y características» («7-Zip 23.01 (x64)», «Microsoft
+  Edge»), sin la versión aparte, y la auditoría trae el nombre y la versión. La revisión de la auditoría avisa en cada
+  máquina que ya tiene algo apuntado por la lectura SNMP.
+
+Uno del catálogo escrito a mano que case con los dos («7-Zip», «PostgreSQL 17») los junta, pero no a la vez: la lectura
+SNMP pasa a él en su siguiente lectura entera, y la auditoría en la siguiente auditoría de esa máquina; la segunda que
+llega ve que la máquina ya lo tiene y quita el suyo.
+
+**Un servidor que pasa de la auditoría al SNMP** (se le instala el agente): la lectura no toca lo de las auditorías,
+que se queda como estaba el día de la última, con sus versiones de entonces, aunque ya no esté instalado (y con sus
+avisos de fin de soporte). Cuando el SNMP ya lo lea, quítalo con
+[`importa_auditoria --quitar`](importar-y-exportar.md#desde-el-servidor-importa_auditoria).
 
 ### Lo que no se ve por SNMP
 
 - Solo sale lo que conoce el gestor de paquetes (dpkg, rpm) o la lista de programas de Windows. Un Tomcat
-  descomprimido a mano en `/opt` no sale: apúntalo a mano o con la hoja «Software instalado».
+  descomprimido a mano en `/opt` no sale: apúntalo a mano, con la hoja «Software instalado» o en el fichero de la
+  auditoría.
 - Un software del catálogo sin versión se lleva todos los paquetes que empiezan por su nombre, de cualquier versión.
 - Algunos programas de Windows llevan la versión en el nombre («… 2015-2022 …»): cada una es otro software del
   catálogo.
@@ -448,7 +535,8 @@ catálogo. Quitados de la máquina: 2 que no se ven desde hace más de 7 días.�
   catálogo escritos a mano, y **Ver la lista** abre la de su software instalado, con la búsqueda y la columna Última
   vez visto.
 - En **Aplicaciones → Software**, la búsqueda encuentra un programa y su ficha dice en cuántas máquinas está
-  («Instalado en»), con las 20 primeras y el enlace a todas.
+  («Instalado en»), con las 20 primeras y el enlace a todas; solo a quien ve el software instalado y las máquinas (a
+  un grupo hecho a mano que solo ve el catálogo, la tarjeta no le sale).
 - En **Lecturas SNMP**, la columna Software cuenta los programas apuntados en la última lectura buena y lleva a la
   lista de esa máquina; al pasar por encima, dice cuándo se leyó entera su tabla por última vez.
 - Antes de que se apunte nada, `manage.py snmp IP --software` dice lo que se daría de alta y lo que se apuntaría y se
@@ -579,10 +667,12 @@ Inc.») y el fin de soporte de las ramas («FortiOS 7.4»).
 
 **Cómo se activa.** Un equipo se lee cuando su máquina tiene un **perfil de acceso** de SNMP (v2c o v3), no está
 marcada «Excluir del descubrimiento» y no está retirada. Los cortafuegos con un perfil de su API van en la misma ronda
-([La API de los cortafuegos](cortafuegos.md#la-lectura-periódica)). No hay nada más que encender: el contenedor `lecturas`, que
-arranca con el descubrimiento (`COMPOSE_PROFILES=descubrimiento`), lanza `manage.py lee_snmp` cada «Minutos entre
-consultas SNMP», en punto (con 60, a las en punto de cada hora), una lectura cada vez. El perfil de acceso se elige en
-el formulario de la máquina (o en la columna «Perfil de acceso» de su hoja).
+([La API de los cortafuegos](cortafuegos.md#la-lectura-periódica)), y también, antes que los equipos, los clústeres
+con un perfil de la API de Proxmox VE o de vCenter ([Proxmox VE y vCenter](hipervisores.md#la-lectura-periódica)).
+No hay nada más que encender: el contenedor `lecturas`, que arranca con el descubrimiento
+(`COMPOSE_PROFILES=descubrimiento`), lanza `manage.py lee_snmp` cada «Minutos entre consultas SNMP», en punto (con 60,
+a las en punto de cada hora), una lectura cada vez. El perfil de acceso se elige en el formulario de la máquina (o en
+la columna «Perfil de acceso» de su hoja).
 
 **Por qué en su propio contenedor.** Para leer, hace falta descifrar la comunidad o las claves del perfil con la clave
 del servidor (`INVENTARIO_CLAVE_CIFRADO`). El contenedor del descubrimiento no la lleva a propósito: es root, usa la
@@ -597,7 +687,9 @@ arranca `lecturas`), la siguiente lectura pone el resultado de verdad.
 **Qué hace cada vez.**
 
 - Lee los equipos a la vez (8 como mucho), en su IP principal o, si no tiene, por su nombre, con la comunidad o las
-  claves de su perfil. Cada equipo tiene 5 minutos para acabar; si no, se deja para la siguiente.
+  claves de su perfil. Cada equipo tiene 5 minutos para acabar; si no, se deja para la siguiente. Al que ha cambiado
+  de destino sin que lo confirme la administración no le manda nada ([Quién decide adónde van las
+  claves](#quién-decide-adónde-van-las-claves)).
 - A los equipos de red (por su categoría, o los que ya tienen puertos apuntados) les lee el sistema, los puertos, la
   tabla de MACs, los vecinos, la tabla ARP y sus direcciones, y lo guarda como dice [Lo que guarda de cada equipo de
   red](#lo-que-guarda-de-cada-equipo-de-red). A los demás (los servidores), solo el sistema y el software instalado,
@@ -614,9 +706,11 @@ arranca `lecturas`), la siguiente lectura pone el resultado de verdad.
 que enseña los equipos que se leen con él, cada uno con lo que dijo su última lectura: «leído hace…» o su error, con
 de cuándo es esa lectura y la última buena; un «Falta la clave de cifrado del servidor» de una lectura sin la clave,
 con el servidor ya con ella, dice que es de antes y que la siguiente dirá cómo va, y en qué corregir, que se espere a
-ella). La ven quienes ven los perfiles de acceso (los dos grupos). Por cada equipo: su perfil, la última lectura, la
-última buena, su estado, lo que tardó y cuánto se leyó (puertos, MACs, vecinos, entradas ARP y programas apuntados)
-en la última buena. El estado es uno de tres:
+ella). La ven quienes ven los perfiles de acceso (los dos grupos). Arriba, si los hay, los **Destinos por
+confirmar**: los equipos que han cambiado de IP principal o de nombre sin la administración, con **Confirmar** (ver
+[Quién decide adónde van las claves](#quién-decide-adónde-van-las-claves)). Por cada equipo: su perfil, la última
+lectura, la última buena, su estado, lo que tardó y cuánto se leyó (puertos, MACs, vecinos, entradas ARP y programas
+apuntados) en la última buena. El estado es uno de tres:
 
 - **Bien**: la última lectura fue bien.
 - **Error** (en rojo): no responde, no acaba a tiempo, no se llega... Puede arreglarse solo en la ronda siguiente.
@@ -627,7 +721,7 @@ en la última buena. El estado es uno de tres:
   API, en [La API de los cortafuegos](cortafuegos.md)).
 
 Si en la última ronda entera **no se ha cambiado la puerta de enlace de algún segmento por ese equipo**, bajo su
-estado, en naranja, sale el segmento con el porqué en corto: «Puerta de enlace sin cambiar por él en 10.0.10.0/24: no
+estado, en naranja, sale el segmento con el porqué en corto: «Puerta de enlace sin cambiar por él en 198.51.100.0/24: no
 se ha podido leer y puede ser su router.» (una de sus direcciones está en el segmento o es su puerta de enlace) o «…:
 no se ha podido leer y aún no se saben sus direcciones.» (su última lectura buena no las guardó, como las de antes de
 actualizar; ver [Puerta de enlace y VLAN de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)). Cada segmento
@@ -656,9 +750,9 @@ API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)), cuándo se 
 hubo (con la última buena; si es un aviso de configuración, como tal y con qué corregir), cuánto se leyó en la última
 buena y **todas sus direcciones**, cada una con un enlace a su segmento. Si en la última ronda entera no se ha
 cambiado por ella la puerta de enlace de algún segmento, lo dice entero: cada segmento con lo leído que no se ha
-puesto y con lo que se queda («10.0.10.0/24: leída 10.0.10.2, VLAN 10; se queda como está (10.0.10.254, VLAN 10);
-también por «rt-sede-3».») y el porqué. La ven quienes ven los perfiles de acceso. En la ficha del perfil, cada equipo
-dice su estado.
+puesto y con lo que se queda («198.51.100.0/24: leída 198.51.100.2, VLAN 10; se queda como está (198.51.100.254,
+VLAN 10); también por «rt-sede-3».») y el porqué. La ven quienes ven los perfiles de acceso. En la ficha del perfil,
+cada equipo dice su estado.
 
 **A mano**, en el servidor, en `/srv/inventario`, desde el contenedor `lecturas` (o desde el de la web: los dos
 llevan la clave de cifrado; el del descubrimiento, no):
@@ -682,7 +776,8 @@ leído, lo guardado y, al final, lo que la lectura ha tenido que decir
 (una parte que no se ha podido leer, las MACs de un MLT de un VOSS...), como mucho unos 3.000 bytes de eso: si hay más
 (un VOSS con decenas de MLT), los que no caben se cuentan, «Y 25 avisos más (todos, al final de manage.py snmp).», y la
 línea llega entera al syslog interno (que corta las de más de 8 KB). Los **avisos** («AVISO: …») son los errores de la
-configuración, que no se arreglan solos en la ronda siguiente: sin perfil de acceso, un perfil al que le falta algo o
+configuración, que no se arreglan solos en la ronda siguiente: sin perfil de acceso, un destino sin confirmar, un
+perfil al que le falta algo o
 con un tipo que todavía no se puede usar, claves del perfil que no se pueden descifrar, un cortafuegos con el perfil sin
 huella que no tiene una IP principal de la red de dentro, credenciales de SNMP v3 o una clave de API que el equipo
 rechaza, y un certificado del cortafuegos que no es el de la huella del perfil o que no se puede comprobar. Su línea
@@ -707,6 +802,9 @@ configuración, con qué corregir):
   clave, sino que esperes a la siguiente lectura: **no pongas otra**, que lo cifrado con la de ahora dejaría de poderse
   leer. Si sigue, mira que el contenedor `lecturas` esté en marcha (`sudo docker compose ps lecturas`).
 - **El perfil no vale para leer**: le falta la comunidad, el usuario o una clave. Corrígelo en el perfil.
+- **Ha cambiado adónde se lee**: su IP principal o su nombre han cambiado y no lo ha confirmado la administración; no
+  se le ha mandado nada. Compruébalo y confírmalo en **Destinos por confirmar** (arriba en Lecturas SNMP), o corrige
+  su ficha (ver [Quién decide adónde van las claves](#quién-decide-adónde-van-las-claves)).
 - **No responde** y los demás de [Si falla](#si-falla): los mismos que en `manage.py snmp`. Pruébalo con **Probar** en
   el perfil o con `manage.py snmp`.
 - **No ha acabado de leerse en 300 s**: un equipo muy grande o muy lento. Sube la espera del perfil solo si hace falta;
@@ -722,8 +820,8 @@ Al acabar cada ronda entera (no con `--equipo`: con un equipo suelto no se sabr�
 segmento; con `--simular`, solo dice lo que cambiaría, abajo), la aplicación mira las direcciones de los equipos
 leídos **que enrutan** (también de uno leído cuyo resultado no se ha podido guardar: se ha leído, y sus direcciones
 cuentan). En cada segmento de la tabla global, IPv4 y que no agrupa a otros, las candidatas son las direcciones que
-caen dentro **con su mismo prefijo** (la 10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo distinto,
-no):
+caen dentro **con su mismo prefijo** (la 198.51.100.1/24 en el 198.51.100.0/24; una /32 de gestión o un prefijo
+distinto, no):
 
 - **Solo cuentan los equipos que enrutan.** Cada equipo lo dice por SNMP (ipForwarding, de IP-MIB: sí o no); un
   cortafuegos leído por su API enruta siempre. Así, la IP de gestión de un switch que no enruta no pasa a ser la
@@ -734,7 +832,7 @@ no):
 - **Una sola IP candidata** (aunque la tengan varios equipos): es su **puerta de enlace** y, si se sabe, su **VLAN**:
   la del nombre de su interfaz (Vlan10, Vl10, Vlanif30, irb.20...) o, si es un puerto de acceso, su VLAN de acceso.
   Son datos [auto]: lo escrito a mano se pisa. Sale en el historial del segmento firmado «SNMP», con el motivo «Leída
-  en «rt-sede» (antes 10.0.10.254, VLAN 110)». Si no se sabe la VLAN, se queda la que había.
+  en «rt-sede» (antes 198.51.100.254, VLAN 110)». Si no se sabe la VLAN, se queda la que había.
 - **Varias** (dos routers con HSRP o VRRP, cada uno con su IP): no se cambia nada, y la orden lo dice al final («2
   routers candidatos (...), no se cambia su puerta de enlace»). Se escribe a mano la IP virtual.
 - Si en la ronda **un equipo de red no se ha podido leer**, podría ser el otro router de un segmento (y el que sí se
@@ -742,12 +840,12 @@ no):
   tienen dentro una de **sus IPs del inventario** (las de su máquina), una de las **direcciones de su última lectura
   buena** (cada lectura buena las guarda) o tienen una de ellas de **puerta de enlace**. Los demás segmentos se ponen
   como siempre. La orden dice al final cuáles no se han cambiado y por qué equipo («No se cambia la puerta de enlace
-  de 10.0.10.0/24 y 10.0.20.0/24: no se ha podido leer «rt-sede-2», que puede ser su router.»); solo los segmentos en
-  los que algo cambiaría, no los que ya están como lo leído. Lo mismo queda en ese equipo, en **Lecturas SNMP** (bajo
-  su estado, mientras su última lectura falle) y en la tarjeta **Lectura periódica** de su ficha (cada segmento, con
-  lo leído que no se ha puesto y por qué), hasta la siguiente ronda entera en la que ya no frene ninguno: un
-  `--equipo` suelto no lo cambia. Uno cuya última lectura buena dijo que **no enruta** no es el router de nadie: sin
-  leer, no deja ningún segmento sin cambiar.
+  de 198.51.100.0/24 y 203.0.113.0/24: no se ha podido leer «rt-sede-2», que puede ser su router.»); solo los
+  segmentos en los que algo cambiaría, no los que ya están como lo leído. Lo mismo queda en ese equipo, en **Lecturas
+  SNMP** (bajo su estado, mientras su última lectura falle) y en la tarjeta **Lectura periódica** de su ficha (cada
+  segmento, con lo leído que no se ha puesto y por qué), hasta la siguiente ronda entera en la que ya no frene
+  ninguno: un `--equipo` suelto no lo cambia. Uno cuya última lectura buena dijo que **no enruta** no es el router de
+  nadie: sin leer, no deja ningún segmento sin cambiar.
 - **Al actualizar**, las lecturas que ya había no tienen guardadas sus direcciones (se guardan desde entonces, en
   cada lectura buena). De un equipo sin leer cuya última lectura buena es de hace **menos de 7 días** y no las
   guardó, no se sabe en qué otros segmentos está: además de los de sus IPs del inventario, esa ronda no se cambia por
@@ -774,7 +872,7 @@ no):
 
 **Para verlo antes** (antes de la primera ronda, o de dar un perfil de acceso a más equipos), `lee_snmp --simular`
 sin `--equipo` lee todos y dice, sin guardar nada, la puerta de enlace y la VLAN que cambiarían en cada segmento, con
-lo que tiene ahora («10.0.10.0/24: pasaría a 10.0.10.1, VLAN 10. Leída en «rt-sede» (antes 10.0.10.254, VLAN
+lo que tiene ahora («198.51.100.0/24: pasaría a 198.51.100.1, VLAN 10. Leída en «rt-sede» (antes 198.51.100.254, VLAN
 110).»), los que no se cambiarían y por qué, y al final qué equipos cuentan («Cuentan las direcciones de «rt-sede» y
 «fw-sede», que enrutan; no cuentan las de 12 equipos que no enrutan.»). Si un segmento pasaría a una IP que no es su
 puerta de enlace, es de un equipo que enruta y tiene ahí una dirección (un switch de nivel 3 con su IP de gestión en
@@ -804,16 +902,18 @@ equipos con perfil SNMP (o, si es más fácil, hacia los rangos que se escanean)
 salida, ábrela solo para eso; la aplicación no abre nada por su cuenta. Las preguntas de la lectura periódica (el
 contenedor `lecturas`) y las de **Probar** (la web) salen de contenedores de Docker, con la IP del servidor: pasan por
 la cadena de reenvío (forward), no por la de salida; las de `manage.py snmp` en el descubrimiento, por la de salida.
-Por ejemplo, con nftables y los equipos de red en 10.20.0.0/24:
+Por ejemplo, con nftables y los equipos de red en 192.0.2.0/24:
 
 ```
-nft add rule inet filter output ip daddr 10.20.0.0/24 udp dport 161 accept
-nft add rule inet filter forward ip daddr 10.20.0.0/24 udp dport 161 accept
+nft add rule inet filter output ip daddr 192.0.2.0/24 udp dport 161 accept
+nft add rule inet filter forward ip daddr 192.0.2.0/24 udp dport 161 accept
 ```
 
 Con el bastionado ([docs/bastionado.md](../bastionado.md)) ya está: `RANGOS_SNMP` y `PUERTOS_SNMP` de
 `bastionado.conf` (y, para la API de los cortafuegos, TCP 443 a los de `RANGOS_API`: ver [La API de los
-cortafuegos](cortafuegos.md#en-el-inventario)).
+cortafuegos](cortafuegos.md#en-el-inventario)). La API de Proxmox VE (TCP 8006) y la de vCenter (TCP 443) van por
+los mismos `RANGOS_API` y `PUERTOS_API`: añade la IP del servidor de cada una y el puerto 8006 ([Proxmox VE y
+vCenter](hipervisores.md#en-el-inventario)).
 
 Hacia dentro no hace falta nada: las respuestas de SNMP vuelven por la misma conexión.
 

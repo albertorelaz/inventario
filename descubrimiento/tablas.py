@@ -104,6 +104,8 @@ class WebEncontradaTabla(TablaBase):
     # lo leído de la red se pinta como texto (escapado); la URL solo se enlaza si es una web (http o https)
     titulo = tables.Column(linkify=lambda record: record.get_absolute_url(), empty_values=(), verbose_name='Título')
     url = tables.Column(empty_values=(), verbose_name='URL')
+    # el nombre con el que se ha leído (un servidor con varias webs en la misma IP); vacío, la pedida a la IP
+    host = tables.Column(verbose_name='Nombre')
     maquina = tables.Column(accessor='puerto__ip__maquina', linkify=True, verbose_name='Máquina',
                             order_by=('puerto__ip__maquina__nombre',))
     ip = tables.Column(accessor='puerto__ip', linkify=True, verbose_name='IP', order_by=('puerto__ip__direccion',))
@@ -118,12 +120,12 @@ class WebEncontradaTabla(TablaBase):
     tipo = tables.Column(verbose_name='Tipo de contenido')
     error = tables.Column(verbose_name='Último error')
 
-    OPCIONALES = ('ip', 'primera_vez', 'tipo', 'error')
+    OPCIONALES = ('host', 'ip', 'primera_vez', 'tipo', 'error')
 
     class Meta(TablaBase.Meta):
         model = WebEncontrada
-        fields = ('titulo', 'url', 'maquina', 'ip', 'puerto', 'codigo', 'servidor', 'certificado', 'ultima_vez',
-                  'estado', 'primera_vez', 'tipo', 'error')
+        fields = ('titulo', 'url', 'host', 'maquina', 'ip', 'puerto', 'codigo', 'servidor', 'certificado',
+                  'ultima_vez', 'estado', 'primera_vez', 'tipo', 'error')
 
     def precarga(self, registros):
         # las aplicaciones con las que casa cada una, para todas las filas a la vez (encontradas.en_el_inventario)

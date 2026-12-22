@@ -72,10 +72,10 @@
 
   // ---------------------------------------------------------------------------------------------- las reglas
   // las mismas que mapa_buscar.py (Palabra, Busqueda)
-  var RE_RED = /^(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/;
-  var RE_IP_ENTERA = /^(?:\d{1,3}\.){3}\d{1,3}$/;
-  var RE_PRINCIPIO_IP = /^\d{1,3}(?:\.\d{0,3}){1,3}$/;
-  var RE_NUMERO = /^\d{1,3}$/;
+  var RE_RED = /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}\/[0-9]{1,2}$/;
+  var RE_IP_ENTERA = /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/;
+  var RE_PRINCIPIO_IP = /^[0-9]{1,3}(?:\.[0-9]{0,3}){1,3}$/;
+  var RE_NUMERO = /^[0-9]{1,3}$/;
   var RE_IPV6 = /^[0-9a-f]*:[0-9a-f:]*$/;
   var RE_HEXA = /^[0-9a-f]+$/;
 
@@ -174,17 +174,16 @@
       {selector: 'edge.hallada', style: {opacity: 1}},
       // su tamaño, fijo en la pantalla: en sus datos (lado, letra, borde...: ya divididos por el zoom; los pone coloca,
       // ver Tallas). Su texto es de una línea (su nombre y su IP, ya cortados) y no se parte: MAXIMO
-      {selector: 'node.sacada', style: {
+      {selector: 'node.sacada', style: Object.assign(mapa.fondo('144%'), {
         shape: 'round-rectangle', width: 'data(lado)', height: 'data(lado)', 'background-color': c.fondo,
-        'border-width': 'data(borde)', 'border-color': 'data(colorBorde)', 'background-image': 'data(img)',
-        'background-fit': 'none',
-        'background-width': '70%', 'background-height': '70%', 'background-clip': 'none', label: 'data(etiqueta)',
+        'border-width': 'data(borde)', 'border-color': 'data(colorBorde)', 'bounds-expansion': 'data(aire)',
+        label: 'data(etiqueta)',
         'text-wrap': 'wrap', 'text-max-width': MAXIMO, 'text-halign': 'right', 'text-valign': 'center',
         'text-margin-x': 'data(margen)', 'font-size': 'data(letra)', 'font-weight': 600, 'line-height': 1.2,
         color: c.texto, 'min-zoomed-font-size': 0, 'text-background-color': c.fondo, 'text-background-opacity': 0.92,
         'text-background-padding': 'data(relleno)', 'text-background-shape': 'round-rectangle',
         'underlay-color': marca, 'underlay-opacity': 0.6, 'underlay-padding': 'data(halo)',
-        'underlay-shape': 'round-rectangle', 'z-index': 'data(capa)', 'z-compound-depth': 'top'}},
+        'underlay-shape': 'round-rectangle', 'z-index': 'data(capa)', 'z-compound-depth': 'top'})},
       {selector: 'node.sacada.de-red', style: {shape: 'round-hexagon'}},
       {selector: 'node.sacada.apagada', style: {'border-style': 'dashed'}},
       {selector: 'node.sacada.averiada', style: {'border-color': c.peligro}},
@@ -690,8 +689,8 @@
     // cada una encima de las de antes (data.capa)
     var enMapa = function (x, y) { return {x: (x - pan.x) / z, y: (y - pan.y) / z}; };
     var tamanos = [LADO, LADO, LADO_ICONO, LADO_PUNTO].map(function (lado, forma) {
-      var t = {lado: lado / z, letra: LETRA / z, borde: BORDE / z, margen: MARGEN / z, relleno: RELLENO / z,
-               halo: [HALO, HALO, HALO_ICONO, HALO_PUNTO][forma] / z};
+      var t = {lado: lado / z, aire: lado * 0.22 / z, letra: LETRA / z, borde: BORDE / z, margen: MARGEN / z,
+               relleno: RELLENO / z, halo: [HALO, HALO, HALO_ICONO, HALO_PUNTO][forma] / z};
       return {datos: t, firma: JSON.stringify(t)};
     });
     var capaFondo = 0, capaSacada = CAPA_SACADAS;
@@ -713,6 +712,7 @@
           var d = t.nodo.data();
           var datos = mapa.pinta({id: 'q' + t.h.pk, tipo: 'sacada', de: d.id, nombre: d.nombre,
                                   etiqueta: icono ? '' : t.etiquetas[b.forma], icono: d.icono, color: d.color,
+                                  figura: d.figura,
                                   capa: capaSacada++}, c);
           var clases = ['sacada'].concat(['mv', 'de-red', 'apagada', 'averiada'].filter(function (x) {
             return t.nodo.hasClass(x);

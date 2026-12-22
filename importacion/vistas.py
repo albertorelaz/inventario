@@ -61,7 +61,7 @@ from . import copia, excel, guardada, lectura, proceso, segundo_plano
 from .lista import COLUMNAS, FiltroImportaciones, TablaImportaciones, filas, ligeras
 from .models import Importacion, Tarea
 from .paginas import filtros_fijos, fijos_de_la_lista
-from .permisos import puede_importar
+from .permisos import puede_auditar, puede_importar
 from .plantillas import por_clave, secciones, todas
 from .sobrescribir import CONFIRMACION, confirmado
 
@@ -85,6 +85,12 @@ def visibles(usuario):
     fichero lleva datos de tablas que otra persona que importa quizá no puede ver (y la revisión los enseña)."""
     qs = Importacion.objects.all()
     return qs if usuario.is_superuser else qs.filter(usuario=usuario)
+
+
+def de_plantillas(usuario):
+    """Las visibles que van por las plantillas: sin el software de las auditorías, que tiene sus propias páginas
+    (vistas_auditoria.py) y no se revisa ni se importa por estas."""
+    return visibles(usuario).exclude(entidad=Importacion.AUDITORIA)
 
 
 class SubirFormulario(forms.Form):
@@ -137,7 +143,7 @@ class SubirFormulario(forms.Form):
             # (<clave>_<aaaammdd>.csv), aunque se le haya añadido algo
             nombre = os.path.basename(fichero.name).lower()
             encontrada = (re.search(r'plantilla_([a-z0-9-]+)', nombre)
-                          or re.match(r'([a-z0-9-]+)_\d{8}(?!\d)', nombre))
+                          or re.match(r'([a-z0-9-]+)_[0-9]{8}(?![0-9])', nombre))
             if encontrada and por_clave(encontrada.group(1)):
                 datos['plantilla'] = encontrada.group(1)
             else:
@@ -167,6 +173,7 @@ def _inicio(request, formulario, estado=200):
         'desde': desde, 'fijos': [(columnas[campo], texto) for campo, texto in fijos.items()],
         'dias_sin_importar': Importacion.DIAS_SIN_IMPORTAR, 'orden_hojas': orden_de_las_hojas(),
         'recientes': ligeras(visibles(request.user).select_related('usuario'))[:10],
+        'puede_auditar': puede_auditar(request.user),
         # cómo funciona, en el panel de ayuda de la derecha (nucleo/inc/ayuda.html)
         'ayuda': {'clave': 'importar', 'titulo': 'Cómo se importa', 'plantilla': 'importacion/inc/ayuda.html'},
     }, status=estado)
@@ -356,6 +363,8 @@ def _a_la_cola(request, importacion, porque, **campos):
 @quien_importa
 def revision(request, pk):
     importacion = get_object_or_404(visibles(request.user).select_related('usuario').defer('errores_excel'), pk=pk)
+    if importacion.es_auditoria:        # la suya (a la que lleva también el motivo de su historial)
+        return redirect(importacion)
     contexto = {'titulo': f'Importar «{importacion.fichero}»', 'menu_clave': 'importacion', 'importacion': importacion}
     # antes de revisar: al sobrescribir, la revisión vacía el inventario (y lo deshace)
     contexto['eleccion'] = eleccion(request, importacion)
@@ -413,7 +422,7 @@ def _guardada(contexto, importacion, tarea):
 def progreso(request, pk):
     """El panel de progreso de su tarea (lo pide la página cada 2 s). Si ya no hay nada en marcha, HX-Refresh: la página
     se vuelve a cargar, con lo que ha salido."""
-    importacion = get_object_or_404(visibles(request.user).defer(*Importacion.PESADOS), pk=pk)
+    importacion = get_object_or_404(de_plantillas(request.user).defer(*Importacion.PESADOS), pk=pk)
     if solo_admin(request, importacion):
         raise PermissionDenied(SOLO_ADMIN_REVISA)
     tarea = ultima_tarea(importacion)
@@ -428,7 +437,7 @@ def progreso(request, pk):
 @require_POST
 def revisar(request, pk):
     """Vuelve a revisarla en segundo plano (la revisión guardada sigue valiendo hasta que acabe la nueva)."""
-    importacion = get_object_or_404(visibles(request.user).defer(*Importacion.PESADOS), pk=pk,
+    importacion = get_object_or_404(de_plantillas(request.user).defer(*Importacion.PESADOS), pk=pk,
                                     estado=Importacion.Estado.COMPROBADA)
     if solo_admin(request, importacion):
         raise PermissionDenied(SOLO_ADMIN_REVISA)
@@ -446,7 +455,7 @@ def parar(request, pk):
     """Para sus tareas activas (la que está en marcha y la que espera detrás): la que aún está en cola no llega a
     empezar («Parada»); a la que está en marcha se le pide al proceso que la atiende (lo deshace todo). Las dos llevan
     la marca de parar: la que empezara entre tanto se para nada más empezar."""
-    importacion = get_object_or_404(visibles(request.user).defer(*Importacion.PESADOS), pk=pk)
+    importacion = get_object_or_404(de_plantillas(request.user).defer(*Importacion.PESADOS), pk=pk)
     tareas = Tarea.objects.filter(importacion_id=importacion.pk)
     if not tareas.filter(estado__in=Tarea.ACTIVAS).update(parar=True):
         messages.info(request, 'No hay nada en marcha que parar.')
@@ -467,9 +476,9 @@ def modo(request, pk):
     en un Excel de varias hojas) o «Sobrescribir» (solo un superusuario y en un Excel de varias hojas). La revisión se
     vuelve a hacer con él: en segundo plano si ya lo estaba o si ahora tiene que estarlo (Fusionar o Sobrescribir un
     Excel de varias hojas)."""
-    importacion = get_object_or_404(visibles(request.user), pk=pk, estado=Importacion.Estado.COMPROBADA)
+    importacion = get_object_or_404(de_plantillas(request.user), pk=pk, estado=Importacion.Estado.COMPROBADA)
     modo = request.POST.get('modo', '')
-    if modo not in Importacion.Modo.values:
+    if modo not in Importacion.MODOS_DE_PLANTILLA:
         return HttpResponse('Modo desconocido.', status=400)
     if modo == Importacion.Modo.SOBRESCRIBIR and not (importacion.es_global and request.user.is_superuser):
         raise PermissionDenied('Sobrescribir el inventario solo lo puede hacer un administrador, con un Excel de varias '
@@ -512,7 +521,7 @@ def importar(request, pk):
     «Fusionar» de un Excel de varias hojas) o si al momento choca con otra importación en marcha (Ocupada: no espera,
     se cortaría a los 60 s); si no, al momento, como siempre. La pide quien pulsa Importar, con la huella de la revisión
     que ha visto (si con su cuenta no sale lo mismo, Cambiada, y se revisa otra vez)."""
-    importacion = get_object_or_404(visibles(request.user).defer('errores_excel', 'revision'), pk=pk)
+    importacion = get_object_or_404(de_plantillas(request.user).defer('errores_excel', 'revision'), pk=pk)
     sobrescribe = importacion.modo == Importacion.Modo.SOBRESCRIBIR
     huella = request.POST.get('huella', '')
     if sobrescribe:
@@ -605,7 +614,7 @@ def resultado_en_la_pagina(resultado):
 def resultado_descargar(request, pk):
     """El resultado de una importación hecha en CSV o Excel (?formato=csv|xlsx): de cada hoja, sus altas, sus cambios
     (con lo que cambió), lo que completa y sus errores (con el motivo), también lo que no cabe en la página."""
-    importacion = get_object_or_404(visibles(request.user).defer(*Importacion.PESADOS), pk=pk,
+    importacion = get_object_or_404(de_plantillas(request.user).defer(*Importacion.PESADOS), pk=pk,
                                     estado=Importacion.Estado.HECHA)
 
     def filas_():
@@ -626,7 +635,7 @@ MAX_IGNORADAS = 200         # cabeceras marcadas «Ignorar» en una hoja (una ho
 def ignorar(request, pk):
     """Las cabeceras de una hoja que no son de la plantilla y se marcan «Ignorar» en la revisión: se guardan con la
     importación (las demás de la hoja dejan de estarlo) y la revisión se vuelve a hacer con ellas."""
-    importacion = get_object_or_404(visibles(request.user), pk=pk, estado=Importacion.Estado.COMPROBADA)
+    importacion = get_object_or_404(de_plantillas(request.user), pk=pk, estado=Importacion.Estado.COMPROBADA)
     hoja = request.POST.get('hoja', '')[:100]
     marcadas = sorted({c[:255] for c in request.POST.getlist('ignorar') if c.strip()})[:MAX_IGNORADAS]
     ignoradas = {k: v for k, v in (importacion.ignoradas or {}).items() if k != hoja}
@@ -648,9 +657,18 @@ def descartar(request, pk):
         messages.warning(request, SE_IMPORTA)
         return redirect(importacion)
     if importacion.estado == Importacion.Estado.COMPROBADA:
-        importacion.descarta()          # y para lo suyo que esté en la cola o revisándose
-        messages.success(request, f'Descartado «{importacion.fichero}»: no se ha importado nada.')
-    return redirect('importacion:inicio')
+        # y para lo suyo que esté en la cola o revisándose; si se ha importado mientras tanto, no
+        if importacion.descarta():
+            messages.success(request, f'Descartado «{importacion.fichero}»: no se ha importado nada.')
+        elif (Importacion.objects.filter(pk=importacion.pk).values_list('estado', flat=True).first()
+              == Importacion.Estado.HECHA):
+            # se ha importado entretanto: ya no se descarta
+            messages.warning(request, proceso.por_que_no(None))
+            return redirect(importacion)
+        else:
+            # la ha descartado otra petición (un doble clic, otra pestaña, la limpieza diaria)
+            messages.info(request, f'«{importacion.fichero}» ya estaba descartado: no se ha importado nada.')
+    return redirect('importacion:auditoria' if importacion.es_auditoria else 'importacion:inicio')
 
 
 ERRORES_OCUPADA = 'Hay otra importación en marcha: vuelve a descargar el Excel de los errores cuando acabe.'
@@ -658,7 +676,7 @@ ERRORES_OCUPADA = 'Hay otra importación en marcha: vuelve a descargar el Excel 
 
 @quien_importa
 def errores(request, pk):
-    importacion = get_object_or_404(visibles(request.user), pk=pk, estado=Importacion.Estado.COMPROBADA)
+    importacion = get_object_or_404(de_plantillas(request.user), pk=pk, estado=Importacion.Estado.COMPROBADA)
     if solo_admin(request, importacion):
         raise PermissionDenied(SOLO_ADMIN_REVISA)
     nombre = f'errores_{os.path.splitext(importacion.fichero)[0]}.xlsx'
@@ -684,7 +702,7 @@ REVISION_COLUMNAS = ['Hoja', 'Fila', 'Qué', 'Resultado', 'Detalle']
 def revision_descargar(request, pk):
     """La revisión guardada en CSV o Excel (?formato=csv|xlsx): las filas que dicen algo de cada hoja (errores, avisos,
     cambios), también las que no caben en la página."""
-    importacion = get_object_or_404(visibles(request.user).defer('contenido', 'errores_excel'), pk=pk,
+    importacion = get_object_or_404(de_plantillas(request.user).defer('contenido', 'errores_excel'), pk=pk,
                                     estado=Importacion.Estado.COMPROBADA)
     if solo_admin(request, importacion):
         raise PermissionDenied(SOLO_ADMIN_REVISA)

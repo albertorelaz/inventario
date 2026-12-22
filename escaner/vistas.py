@@ -1,6 +1,7 @@
 """
 Páginas del escáner: "Escáner y avisos" (estado por segmento y avisos), "Conflictos de IP", "Lecturas SNMP" (cómo va
-la lectura SNMP periódica de cada equipo; con el permiso de ver los perfiles de acceso), y las pestañas que el
+la lectura SNMP periódica de cada equipo; con el permiso de ver los perfiles de acceso; arriba, los destinos por
+confirmar, que solo confirma quien puede cambiar los perfiles: confirmar_destino), y las pestañas que el
 escáner añade a las fichas: Avisos, Conflictos de IP y Cambios del escáner en los segmentos; Histórico y Avisos
 en las IPs. Marcar algo como revisado solo lo quita de pendientes: nunca cambia la IP. Cada una ofrece en «Exportar»
 las descargas de lo suyo (exportar.py), con el aviso si se van a quedar cortas.
@@ -9,13 +10,15 @@ El escáner solo ve la tabla global: las pestañas de un segmento o una IP con V
 guardado con sus direcciones es de la global). Los plazos, los de Ajustes (parametros.py).
 """
 import ipaddress
+import logging
 from collections import Counter
 from datetime import timedelta
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
+from django.db import transaction
 from django.db.models import Count, F, Q
-from django.http import HttpResponseBadRequest, HttpResponseRedirect
+from django.http import Http404, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
@@ -32,10 +35,11 @@ from red.models import DireccionIP, Segmento
 
 from . import exportar
 from .conflictos import calcula
-from .models import Aviso, Avistamiento, ConflictoRevisado, EstadoSegmento, LecturaSNMP
+from .models import Aviso, Avistamiento, ConflictoRevisado, EstadoSegmento, LecturaCluster, LecturaSNMP
 from .parametros import Plazos
 
 DIAS_CAMBIOS = (7, 30, 90, 365)
+registro = logging.getLogger('nucleo.auditoria')
 # lo que explica cada página, en el panel de ayuda de la derecha (nucleo/inc/ayuda.html)
 AYUDA_AVISOS = {'clave': 'avisos', 'titulo': 'Avisos del escáner y estados de las IPs',
                 'plantilla': 'escaner/inc/leyenda_avisos.html'}
@@ -64,13 +68,18 @@ def _quien(request):
     return request.user.get_full_name() or request.user.username
 
 
+# de lo que firma el escáner en el historial de las IPs, solo las altas y los cambios de estado (su motivo empieza con
+# «Antes → Después»): no el nombre DNS que pone el escaneo de puertos («DNS inverso: antes …»)
+ALTAS_Y_CAMBIOS_DE_ESTADO = Q(pgh_label='insert') | Q(pgh_context__metadata__motivo__icontains=' → ')
+
+
 def cambios_escaner(filtro, dias):
     """Cambios de estado y altas del escáner (del historial de las IPs), del más reciente al más antiguo."""
     evento = modelo_eventos(DireccionIP)
     if evento is None:
         return []
     salida = []
-    filas = (evento.objects.filter(pgh_context__metadata__usuario='Escáner',
+    filas = (evento.objects.filter(ALTAS_Y_CAMBIOS_DE_ESTADO, pgh_context__metadata__usuario='Escáner',
                                    pgh_created_at__gte=timezone.now() - timedelta(days=dias), **filtro)
              .select_related('pgh_context').order_by('-pgh_created_at')[:1000])
     nombres = dict(DireccionIP._meta.get_field('estado').flatchoices)
@@ -168,6 +177,9 @@ def _lecturas(request):
 @permission_required('descubrimiento.view_perfilacceso', raise_exception=True)
 def lecturas_snmp(request):
     from descubrimiento.models import PerfilAcceso
+    from descubrimiento.probar import destino_por_confirmar
+
+    from .snmp.ronda import que_leer
     qs = _lecturas(request)
     n = qs.count()
     perfil = un_id(request.GET.get('perfil'))
@@ -186,10 +198,45 @@ def lecturas_snmp(request):
         'n': n, 'cortada': n > LECTURAS_EN_LA_PAGINA, 'tope': LECTURAS_EN_LA_PAGINA,
         'con_error': con_error, 'con_aviso': con_aviso,
         'n_con_error': cuantas['errores'], 'n_con_aviso': cuantas['avisos'],
+        # las que se leen y cuyo destino ha cambiado sin que lo confirme quien puede cambiar los perfiles: hasta
+        # entonces, la lectura no les manda nada (descubrimiento/probar.comprueba_destino)
+        'por_confirmar': [(m, ahora) for m in que_leer() if (ahora := destino_por_confirmar(m)) is not None],
         'perfil': PerfilAcceso.objects.filter(pk=perfil).first() if perfil is not None else None,
+        # los clústeres leídos por la API de su hipervisor (pocos: todos, sin filtros)
+        'lecturas_clusteres': list(LecturaCluster.objects.select_related('cluster', 'perfil')
+                                   .order_by('cluster__nombre', 'pk')),
         'exportaciones': [exportar.ofrece('Lecturas SNMP', reverse('escaner:lecturas_snmp_exportar'),
                                           descargas.hay_mas(n), **parametros)],
     })
+
+
+@login_required
+@require_POST
+@permission_required('descubrimiento.change_perfilacceso', raise_exception=True)
+def confirmar_destino(request, pk):
+    """«Confirmar» en «Destinos por confirmar» (Lecturas SNMP): quien puede cambiar los perfiles da por bueno el equipo
+    en el que ahora se leería la máquina (su IP principal o, si no tiene, su nombre: descubrimiento/probar.donde), que
+    cambió otro. Solo el que vio en la página (destino): si ha vuelto a cambiar, no se confirma nada. Queda en su
+    historial y en el registro de la aplicación (logger «nucleo.auditoria»): quién, qué máquina y qué destino."""
+    from descubrimiento.probar import confirma_destino, destino_por_confirmar
+    from maquinas.models import Maquina
+    with transaction.atomic():
+        maquina = Maquina.objects.select_for_update().filter(pk=pk).first()
+        if maquina is None:
+            raise Http404('No existe esa máquina.')
+        ahora, visto = destino_por_confirmar(maquina), request.POST.get('destino', '')
+        if ahora is None:
+            messages.info(request, f'El destino de «{maquina}» ya no está por confirmar.')
+        elif ahora != visto:
+            messages.error(request, f'El destino de «{maquina}» ha vuelto a cambiar: ahora es {ahora}. Míralo otra vez '
+                                    'antes de confirmarlo.')
+        else:
+            confirma_destino(maquina)
+            registro.info('Confirmar destino: usuario=%r maquina=%r (%s) destino=%r', request.user.get_username(),
+                          str(maquina), maquina.pk, ahora)
+            messages.success(request, f'Confirmado: «{maquina}» se lee en {ahora}. Se le mandarán las credenciales de '
+                                      'su perfil en la próxima lectura.')
+    return HttpResponseRedirect(reverse('escaner:lecturas_snmp'))
 
 
 @login_required

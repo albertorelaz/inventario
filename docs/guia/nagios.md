@@ -151,8 +151,10 @@ Y además:
 El LEEME.txt dice qué se ha quedado fuera de cada cosa («Lo que no va») y lo que conviene mirar en el inventario
 («Revisa»): las máquinas que el escáner da por apagadas, las IPs dinámicas sin nombre, la misma IP en dos VRF, las IPs
 principales «Candidata a liberar» o «Conflicto de IP», las que solo responden a puertos TCP que no se conocen, los
-servidores DNS sin un nombre que preguntarles (su 53 va solo por UDP), las que fallaron en la última lectura SNMP y
-los padres quitados para no hacer un ciclo.
+servidores DNS sin un nombre que preguntarles (su 53 va solo por UDP), las que fallaron en la última lectura SNMP,
+las que van sin SNMP porque su IP principal ha cambiado sin que lo confirme la administración (como la lectura del
+inventario, Nagios no les manda las claves hasta que se confirma: ver [Quién decide adónde van las
+claves](snmp.md#quién-decide-adónde-van-las-claves)) y los padres quitados para no hacer un ciclo.
 
 ## Elegir qué va a Nagios
 

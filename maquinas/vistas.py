@@ -9,13 +9,14 @@ from django.utils.html import format_html
 
 from escaner.fichas import avisos_de_maquina
 from nucleo.ficha import hace
+from nucleo.filtros import un_id
 from nucleo.htmx import dato, prefijo_de
 from nucleo.templatetags.inventario import campo
 from nucleo.vistas import ConAvisos, Editar, Ficha, Lista, Nuevo, PestanaLista
 
 from . import virtualizacion as virt
 from . import conectar, filtros, tablas
-from .models import MAC, SECCIONES, Acceso, CategoriaMaquina, Maquina
+from .models import MAC, SECCIONES, Acceso, CategoriaMaquina, EstadoMaquina, Maquina
 
 TITULOS = {'fisica': 'Equipos físicos', 'virtual': 'Máquinas virtuales'}
 # en la ficha, en GB (el campo dice su unidad en la base, MB)
@@ -76,7 +77,7 @@ class ConSeccion(ConAvisos):
         for clave in ('seccion', 'tipo_categoria'):
             if g.get(clave) in SECCIONES:
                 return g[clave]
-        if self.accion == 'add' and str(g.get('categoria', '')).isdigit():
+        if self.accion == 'add' and un_id(g.get('categoria')) is not None:
             categoria = CategoriaMaquina.objects.filter(pk=g['categoria']).first()
             return categoria.tipo if categoria else None
         return None
@@ -104,9 +105,14 @@ class MaquinaEditar(ConSeccion, Editar):
 
 
 class ClusterFicha(Ficha):
-    """La ficha del clúster con su diagrama: sus hosts y las virtuales de cada uno."""
+    """La ficha del clúster con su diagrama: sus hosts y las virtuales de cada uno; y, si se lee por la API de su
+    hipervisor, cómo fue su última lectura (escaner.LecturaCluster), para quien ve los perfiles de acceso."""
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        if self.request.user.has_perm('descubrimiento.view_perfilacceso'):
+            from escaner.models import LecturaCluster
+            ctx['lectura_api'] = LecturaCluster.objects.filter(cluster=self.object).select_related('perfil').first()
+            ctx['se_lee_por_api'] = bool(self.object.perfil_de_acceso_id and self.object.estado != 'retirado')
         if self.request.user.has_perm('maquinas.view_maquina'):
             dg = virt.de_cluster(self.object)
             ctx.update({'virtualizacion': dg, 'leyenda': virt.leyenda(dg['maquinas']),
@@ -147,7 +153,7 @@ def categorias_del_tipo(request):
     from .formularios import MaquinaFormulario
     p = prefijo_de(request)
     categoria = dato(request, 'categoria', p)
-    formulario = MaquinaFormulario(initial={'categoria': int(categoria) if categoria.isdigit() else None},
+    formulario = MaquinaFormulario(initial={'categoria': un_id(categoria)},
                                    seccion=dato(request, 'tipo_categoria', p), prefix=p)
     return HttpResponse(campo(formulario['categoria']))
 
@@ -168,29 +174,36 @@ def ips_del_acceso(request):
 @login_required
 @permission_required('maquinas.view_maquina', raise_exception=True)
 def maquina_rdp(request, pk):
-    """El fichero .rdp para conectar por escritorio remoto con la IP principal de la máquina (maquinas/conectar.py)."""
+    """El fichero .rdp para conectar por escritorio remoto con la IP principal de la máquina (maquinas/conectar.py). De
+    una retirada, no (como el botón Conectar): su IP puede ser ya de otro equipo."""
     m = get_object_or_404(Maquina.objects.select_related('ip_principal'), pk=pk)
     if not m.ip_principal_id:
         raise Http404('La máquina no tiene IP principal.')
+    if m.estado == EstadoMaquina.RETIRADA:
+        raise Http404('La máquina está retirada.')
     return conectar.descarga_rdp(conectar.Destino(str(m.ip_principal.direccion.ip)), m.nombre)
 
 
 @login_required
 @permission_required('maquinas.view_acceso', raise_exception=True)
 def acceso_rdp(request, pk):
-    """El fichero .rdp de un acceso de escritorio remoto, con su equipo, su puerto y su usuario si los dice."""
+    """El fichero .rdp de un acceso de escritorio remoto, con su equipo, su puerto y su usuario si los dice. De una
+    máquina retirada, no (como el botón Conectar)."""
     a = get_object_or_404(Acceso.objects.select_related('maquina'), pk=pk)
     d = conectar.destino(a.direccion, 'rdp') if a.tipo == 'rdp' else None
     if d is None:
         raise Http404('Ese acceso no es un escritorio remoto que se pueda abrir.')
+    if a.maquina.estado == EstadoMaquina.RETIRADA:
+        raise Http404('La máquina está retirada.')
     return conectar.descarga_rdp(d, a.maquina.nombre)
 
 
 def software_de(maquina):
     """El software instalado en la máquina para su tarjeta «Software», (filas, cuántos tiene, el pie): primero el que ya
     no tiene soporte (el que lleva más tiempo sin él), después el resto por su nombre y versión, como mucho
-    SOFTWARE_EN_LA_FICHA. Si tiene más, solo los del catálogo escritos a mano (lo que dio de alta la lectura SNMP, en la
-    lista de su software instalado), y el pie dice cuáles salen (pie_del_software); si no, el pie va vacío."""
+    SOFTWARE_EN_LA_FICHA. Si tiene más, solo los del catálogo escritos a mano (lo que dio de alta la lectura SNMP o una
+    auditoría, en la lista de su software instalado), y el pie dice cuáles salen (pie_del_software); si no, el pie va
+    vacío."""
     from django.db.models import Case, Count, F, Q, When
     from django.db.models.functions import Lower
     cuantos = maquina.software_instalado.aggregate(n=Count('pk'),
@@ -209,15 +222,16 @@ def software_de(maquina):
 
 def pie_del_software(salen, n, automaticos):
     """El pie de la tarjeta «Software» cuando no salen todos: cuántos tiene y cuáles salen (salen, de n). Lo que no sale
-    se lo achaca a la lectura SNMP solo si es lo que dio de alta ella (automaticos)."""
+    lo achaca a las altas automáticas (de la lectura SNMP o de una auditoría) solo si es lo que son (automaticos)."""
     texto = f'{n} programas en total.'
     if not salen:
-        return f'{texto} La lectura SNMP los dio de alta a todos en el catálogo: están en la lista.'
+        return (f'{texto} Todos son altas automáticas del catálogo (de la lectura SNMP o de una auditoría): están en '
+                'la lista.')
     if not automaticos:
         return f'{texto} Aquí salen los {salen} primeros.'
     if salen == n - automaticos:
-        return (f'{texto} Aquí solo salen los del catálogo escritos a mano: lo que dio de alta la lectura SNMP está en '
-                'la lista.')
+        return (f'{texto} Aquí solo salen los del catálogo escritos a mano: las altas automáticas (de la lectura SNMP '
+                'o de una auditoría) están en la lista.')
     return f'{texto} Aquí salen los {salen} primeros del catálogo escrito a mano.'
 
 

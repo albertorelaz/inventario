@@ -1,6 +1,33 @@
 {% extends 'nucleo/ficha.html' %}
+{% load inventario %}
 
 {% block contenido %}
+{% if lectura_api or se_lee_por_api %}
+<div class="card mb-3" id="lectura-api">
+  <div class="card-header">
+    <h3 class="card-title">Lectura por la API</h3>
+    <div class="card-actions small"><a href="{% url 'escaner:lecturas_snmp' %}">Lecturas SNMP</a></div>
+  </div>
+  <div class="card-body">
+    {% with l=lectura_api %}
+      {% if l %}
+        <div class="mb-2">{% include 'escaner/inc/estado_lectura.html' %}</div>
+        <div class="small text-secondary">
+          <span title="{{ l.ultima|date:'d/m/Y H:i' }}">Lectura de {{ l.ultima|hace }}</span>{% if l.ultima_buena %}; la última buena, <span title="{{ l.ultima_buena|date:'d/m/Y H:i' }}">{{ l.ultima_buena|hace }}</span>{% endif %}{% if l.perfil %}, con el perfil <a href="{{ l.perfil.get_absolute_url }}">{{ l.perfil }}</a>{% endif %}.
+        </div>
+        {% if l.ultima_buena %}
+          <div class="mt-2">
+            {% if l.version %}{{ l.version }}{% if l.nombre_api %} ({{ l.nombre_api }}){% endif %}: {% endif %}{{ l.hosts_casados }} de {{ l.hosts }} hosts y {{ l.casadas }} de {{ l.virtuales }} virtuales en el inventario{% if l.plantillas %} (y {{ l.plantillas }} plantilla{{ l.plantillas|pluralize }}, que no son máquinas){% endif %}; {{ l.cambiadas }} cambiada{{ l.cambiadas|pluralize }} y {{ l.a_la_cola }} nueva{{ l.a_la_cola|pluralize }} en la cola en la última buena.
+          </div>
+          {% for a in l.lista_avisos %}<div class="text-warning small mt-1 text-break">{{ a }}</div>{% endfor %}
+        {% endif %}
+      {% else %}
+        <div class="text-secondary">Todavía sin leer: se lee en la siguiente lectura (cada «Minutos entre consultas SNMP» de los Ajustes).</div>
+      {% endif %}
+    {% endwith %}
+  </div>
+</div>
+{% endif %}
 {% if virtualizacion %}
 <div class="card mb-3" id="diagrama">
   <div class="card-header">

@@ -741,6 +741,7 @@ class _Lector:
 
     # ------------------------------------------------------------------ SNMP
     def _snmp(self):
+        from descubrimiento.probar import destino_por_confirmar
         # cada perfil guarda su primera macro (PerfilAcceso.macro_nagios, la recibe al guardarse): borrar o cambiar
         # otro perfil no la mueve
         perfiles = list(PerfilAcceso.objects.filter(tipo__in=('snmp_v2c', 'snmp_v3'))
@@ -803,9 +804,20 @@ class _Lector:
             if m.perfil_de_acceso_id not in de_perfil:
                 continue
             comando, args, lista = de_perfil[m.perfil_de_acceso_id]
+            direccion = self.equipos[m.pk].direccion        # su $HOSTADDRESS$
+            if destino_por_confirmar(m) is not None or direccion != m.destino_confirmado:
+                # su IP principal o su nombre han cambiado sin la administración: como la lectura del inventario
+                # (descubrimiento/probar.comprueba_destino), Nagios no le manda la comunidad ni las claves hasta que se
+                # confirme en Lecturas SNMP. Con IP dinámica Nagios la mira por su nombre (_equipo), que cambia quien
+                # edita la máquina o la IP y no es el destino confirmado (su IP): tampoco
+                if self.eleccion.snmp:
+                    self.revisa['snmp_por_confirmar'].append(
+                        m.nombre if destino_por_confirmar(m) is not None
+                        else f'{m.nombre} (con IP dinámica, Nagios la mira por {direccion})')
+                continue
             # check_snmp le pone el puerto detrás («IP:161»): una IPv6, entre corchetes («[IPv6]:161»)
             donde = escapa.macro('HOSTADDRESS')
-            if ':' in self.equipos[m.pk].direccion:
+            if ':' in direccion:
                 donde = escapa.Macro(f'[{donde}]')
             orden = escapa.orden(comando, donde, *args)
             # sin SNMP en la ventana, cuenta igual para el 161 de sus despliegues (_puertos): no va aparte

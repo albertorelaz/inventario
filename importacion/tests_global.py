@@ -438,6 +438,11 @@ class IdaYVuelta(TestCase):
             v3.pon('clave_autenticacion', COMUNIDAD)
             v2c.save()
             v3.save()
+            # el de un clúster: de la API de su hipervisor (Cluster.clean)
+            pve = PerfilAcceso(nombre='Proxmox de planta', tipo='proxmox', servidor='pve1.example.org', puerto=8006,
+                               espera=10, reintentos=1, usuario='inventario@pve!lectura')
+            pve.pon('clave_api', COMUNIDAD)
+            pve.save()
         # equipos descubiertos con lo que pusieron el descubrimiento y la revisión (de dónde salió cada máquina):
         # uno asociado a su máquina (que ya tiene su MAC: apunta() no lo dejaría entrar), visto por un switch, con su
         # IP, un campo personalizado y quién lo revisó; uno ignorado con su motivo; y uno solo por su IP que volvió a
@@ -574,8 +579,8 @@ class IdaYVuelta(TestCase):
         # b-maq: el perfil de acceso de una máquina y el de un clúster, y las etiquetas de un clúster. Los perfiles
         # no van en el Excel: este se queda en la base vaciada, como el que se crea a mano en la nueva antes de importar
         # (se vuelven a enlazar por su nombre). Y una virtual alojada, en el clúster de su anfitrión
-        instalacion[PerfilAcceso].append(v2c.pk)
-        con_perfil = Cluster.objects.create(nombre='Clúster con perfil', plataforma='proxmox', perfil_de_acceso=v2c)
+        instalacion[PerfilAcceso].extend([v2c.pk, pve.pk])
+        con_perfil = Cluster.objects.create(nombre='Clúster con perfil', plataforma='proxmox', perfil_de_acceso=pve)
         con_perfil.etiquetas.set([Etiqueta.objects.create(nombre='Renovar en 2027', color='d63939')])
         hipervisor = Maquina.objects.create(nombre='PVE-CON-PERFIL', categoria=CategoriaMaquina.objects.get(
             nombre='Hipervisor'), cluster=con_perfil, perfil_de_acceso=v2c)
@@ -835,7 +840,7 @@ class IdaYVuelta(TestCase):
 
     def test_los_perfiles_de_acceso_no_van(self):
         self.assertIn('No van:\n', self.exportado.getvalue())
-        self.assertIn('\n  Perfiles de acceso: 2 (no se importan: en la nueva se crean a mano)\n',
+        self.assertIn('\n  Perfiles de acceso: 3 (no se importan: en la nueva se crean a mano)\n',
                       self.exportado.getvalue())
         libro = load_workbook(self.fichero, read_only=True)
         self.assertNotIn('Perfiles de acceso', libro.sheetnames)
@@ -845,9 +850,10 @@ class IdaYVuelta(TestCase):
         # los que se crean a mano en la nueva antes de importar (lo dice la guía) no la dan por «con datos»
         PerfilAcceso.objects.create(nombre='Creado en la nueva', tipo='snmp_v3', usuario='lector')
         self.importa()
-        # (y el de b-maq, que se queda en la base vaciada: IdaYVuelta.setUpTestData)
+        # (y los de b-maq, que se quedan en la base vaciada: IdaYVuelta.setUpTestData)
         self.assertEqual(sorted(PerfilAcceso.objects.values_list('nombre', flat=True)), ['Creado en la nueva',
-                                                                                        'Planta v2c'])
+                                                                                        'Planta v2c',
+                                                                                        'Proxmox de planta'])
 
     def test_los_equipos_descubiertos_vuelven(self):
         """La cola va en la hoja de su plantilla (Resultado de escaneo), con lo que pusieron el descubrimiento y la

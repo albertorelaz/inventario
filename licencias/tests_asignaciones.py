@@ -316,6 +316,21 @@ class Liberar(ConSuite):
         self.assertEqual(r.status_code, 302)
         self.assertFalse(AsignacionLicencia.objects.filter(pk=a.pk).exists())
 
+    def test_una_persona_con_licencias_no_se_borra(self):
+        """Ni con una terminada: borrarla se llevaba su histórico de licencias sin decir nada (PROTECT, como sus
+        préstamos). La página dice cuál lo impide."""
+        persona = Contacto.objects.create(nombre='Persona Que Se Va', login='persona.se.va')
+        terminada = self.asigna(desde=dias(-400), hasta=dias(-300), contacto=persona)
+        self.client.force_login(self.usuario_con_grupo('Uso diario'))
+        r = self.client.post(url_de(Contacto, 'borrar', persona.pk), follow=True)
+        self.assertContains(r, f'No se puede borrar: lo usan Asignación de licencia «{terminada}».')
+        self.assertTrue(Contacto.objects.filter(pk=persona.pk).exists())
+        self.assertTrue(AsignacionLicencia.objects.filter(pk=terminada.pk).exists())
+        # sin ella, sí
+        terminada.delete()
+        r = self.client.post(url_de(Contacto, 'borrar', persona.pk), follow=True)
+        self.assertContains(r, f'Se ha borrado «{persona}».')
+
 
 class FichaDeLaLicencia(ConSuite):
     def test_asignada_a_y_la_tuvieron_antes(self):

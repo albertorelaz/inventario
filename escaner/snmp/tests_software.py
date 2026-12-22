@@ -297,7 +297,7 @@ class Apunta(ConServidor):
             antes = instalado.desde
             instalado.refresh_from_db()
             self.assertEqual((instalado.origen, instalado.ultima_vez, instalado.desde), (origen, None, antes))
-        self.assertIn('2 ya apuntados a mano o importados', resumen.texto())
+        self.assertIn('2 ya apuntados con otro origen', resumen.texto())
 
     def test_lo_que_deja_de_verse(self):
         aplica_lectura(self.srv, leida('PostgreSQL 17', 'tomcat9_9.0.70-2_all'), self.ahora)
@@ -660,7 +660,8 @@ class Huerfanos(ConServidor):
         self.assertFalse(Software.objects.filter(pk=sw.pk).exists())
         baja = eventos(sw)[0]
         self.assertEqual((baja['accion'], baja['quien'], baja['motivo']),
-                         ('Baja', 'SNMP', 'Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP)'))
+                         ('Baja', 'SNMP',
+                          'Ya no está instalado en ninguna máquina (lo dio de alta la lectura SNMP o una auditoría)'))
         self.assertEqual(r.texto(),
                          'Catálogo de software: 2 dados de alta y 1 quitados que ya no estaban en ninguna máquina.')
         self.assertEqual(quita_huerfanos().texto(), '')

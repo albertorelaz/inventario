@@ -286,11 +286,11 @@ class Software(Base):
     licencia = models.ForeignKey('licencias.Licencia', models.SET_NULL, null=True, blank=True,
                                  related_name='software', verbose_name='licencia',
                                  help_text='Si es de pago: la licencia que lo cubre.')
-    # lo pone la lectura SNMP al darlo de alta (escaner/snmp/software.py) y nada lo quita. Con db_default: el código de
-    # antes, que no lo conoce, sigue creando software con la base ya migrada
+    # lo pone la lectura SNMP o la importación de una auditoría al darlo de alta (escaner/snmp/software.py) y nada lo
+    # quita. Con db_default: el código de antes, que no lo conoce, sigue creando software con la base ya migrada
     automatico = models.BooleanField('alta automática', default=False, db_default=False, editable=False,
-                                     help_text='Lo dio de alta la lectura SNMP al verlo instalado en un servidor: así lo '
-                                               'reconoce, por su nombre y su versión tal cual.')
+                                     help_text='Lo dio de alta la lectura SNMP o una auditoría al verlo instalado en '
+                                               'un servidor: así lo reconoce, por su nombre y su versión tal cual.')
     etiquetas = models.ManyToManyField('nucleo.Etiqueta', blank=True, related_name='software', verbose_name='etiquetas')
 
     URL = 'software'
@@ -320,7 +320,13 @@ class Software(Base):
 class OrigenSoftware(models.TextChoices):
     A_MANO = 'a_mano', 'A mano'
     IMPORTACION = 'importacion', 'Importación'
-    AUTOMATICO = 'automatico', 'Automático'
+    AUTOMATICO = 'automatico', 'Automático'         # la lectura SNMP
+    AUDITORIA = 'auditoria', 'Auditoría'            # el fichero de una auditoría (importacion/auditoria.py)
+
+
+# lo que apunta lo que se lee de la máquina (la lectura SNMP o una auditoría), no una persona: es lo que la máquina
+# tiene, así que no sale marcado en su formulario ni se quita al guardarlo, y no se cambia de máquina ni de software
+LEIDOS = (OrigenSoftware.AUTOMATICO, OrigenSoftware.AUDITORIA)
 
 
 @seguir('ultima_vez')
@@ -332,8 +338,9 @@ class SoftwareInstalado(Base):
     origen = models.CharField('origen', max_length=20, choices=OrigenSoftware.choices, default=OrigenSoftware.A_MANO,
                               editable=False)
     desde = models.DateField('desde', default=timezone.localdate)
-    # solo lo automático: la última lectura SNMP que lo vio (no cuenta como cambio en el historial). Con ella o, si está
-    # vacía, con «creado», se quita lo que deja de verse (escaner/snmp/software.py)
+    # solo lo leído (LEIDOS): la última lectura SNMP que lo vio, o el día de la última auditoría que lo traía (no cuenta
+    # como cambio en el historial). Con ella o, si está vacía, con «creado», se quita lo automático que deja de verse
+    # (escaner/snmp/software.py); lo de una auditoría se quita con la siguiente auditoría de la máquina que no lo trae
     ultima_vez = models.DateTimeField('última vez visto', null=True, blank=True, editable=False)
 
     URL = 'software-instalado'

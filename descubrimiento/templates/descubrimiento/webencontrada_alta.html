@@ -13,6 +13,7 @@
       <div class="mt-1">Dala de alta solo si es otra aplicación.</div>
     </div>
   {% endif %}
+  {% if sin_desplegar %}<div class="mb-3">{% include 'descubrimiento/inc/sin_desplegar.html' %}</div>{% endif %}
   <div class="alert alert-info" role="alert">
     <div class="fw-bold mb-1">Al guardar se crea la aplicación con lo que pongas aquí y además:</div>
     <ul class="mb-0">

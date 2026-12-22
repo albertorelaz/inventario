@@ -42,8 +42,8 @@ node "Servidor: Debian 13 con Docker" as Servidor {
   }
 }
 
-Personas --> Https : HTTPS\n(80 → 443)
-Personas ..> Extra : → 443
+Personas --> Https : HTTPS\n(80 → https)
+Personas ..> Extra : → https
 Https -- Proxy
 Extra -- Redireccion
 Proxy --> Web : 8000

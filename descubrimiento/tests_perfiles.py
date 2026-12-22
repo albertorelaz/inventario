@@ -1,8 +1,8 @@
 """
 Perfiles de acceso: cómo entra la aplicación a leer los equipos. La comunidad y las claves se guardan cifradas con la
 clave del servidor (INVENTARIO_CLAVE_CIFRADO) y no salen nunca en la ficha, la lista, el historial, lo exportado
-ni los errores; sin esa clave no se guarda ningún perfil; lo que el tipo deja sin usar se borra; los tipos de
-API se ven pero no se eligen; los ven los dos grupos y solo los cambia la administración; y la comprobación de
+ni los errores; sin esa clave no se guarda ningún perfil; lo que el tipo deja sin usar se borra; los ven los dos
+grupos y solo los cambia la administración; y la comprobación de
 datos lista los que ya no se pueden leer con la clave de ahora.
 
 La clave del servidor va siempre con override_settings: nunca la del entorno.
@@ -33,8 +33,9 @@ DE_CIFRADO = 'secreta-cifrado-1'
 # lo que no va en el informe de un error: la comunidad y las claves escritas, también con el prefijo «ventana-» (el
 # alta en la ventana de crear al vuelo, nucleo/crear.py)
 SIN_INFORME = {'nueva_comunidad', 'nueva_clave_autenticacion', 'nueva_clave_cifrado', 'nueva_clave_api',
+               'nueva_contrasena', 'nuevo_secreto_token',
                'ventana-nueva_comunidad', 'ventana-nueva_clave_autenticacion', 'ventana-nueva_clave_cifrado',
-               'ventana-nueva_clave_api'}
+               'ventana-nueva_clave_api', 'ventana-nueva_contrasena', 'ventana-nuevo_secreto_token'}
 
 
 @override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE)
@@ -79,9 +80,11 @@ class ConPerfiles(PruebaWeb):
         return self.client.post(url_de(PerfilAcceso, 'nuevo'), {**base, **datos})
 
     def editar(self, perfil, **datos):
+        # como el navegador: lo que no se escribe, como estaba (también la huella: sin ninguna, se pide la clave)
         base = {'nombre': perfil.nombre, 'tipo': perfil.tipo, 'usuario': perfil.usuario,
                 'autenticacion': perfil.autenticacion, 'cifrado': perfil.cifrado, 'puerto': perfil.puerto,
-                'espera': perfil.espera, 'reintentos': perfil.reintentos, 'comentarios': perfil.comentarios}
+                'espera': perfil.espera, 'reintentos': perfil.reintentos, 'comentarios': perfil.comentarios,
+                'huella_tls': perfil.huella_tls}
         return self.client.post(url_de(PerfilAcceso, 'editar', perfil.pk), {**base, **datos})
 
     def v2c(self):
@@ -248,17 +251,20 @@ class Paginas(ConPerfiles):
         self.assertIn('Ya hay un perfil de acceso con ese nombre', r.context['form'].errors['nombre'][0])
         self.assertNotIn(COMUNIDAD, r.content.decode())
 
-    def test_los_tipos_de_api_se_ven_pero_no_se_eligen(self):
+    def test_los_tipos_de_hipervisor_se_eligen_con_lo_suyo(self):
+        # ya no hay tipos «más adelante»: los de Proxmox VE y vCenter se eligen, y piden su usuario (con el nombre de
+        # cada uno), su secreto y el servidor de su API (escaner/tests_hipervisores_perfil.py, el resto)
         r = self.abre(url_de(PerfilAcceso, 'nuevo'))
         html = str(r.context['form']['tipo'])
-        self.assertInHTML('<option value="vcenter" disabled>API de vCenter/ESXi (más adelante)</option>', html)
-        self.assertInHTML('<option value="proxmox" disabled>API de Proxmox (más adelante)</option>', html)
+        self.assertInHTML('<option value="vcenter">API de vCenter</option>', html)
+        self.assertInHTML('<option value="proxmox">API de Proxmox VE</option>', html)
         self.assertInHTML('<option value="snmp_v2c" selected>SNMP v2c</option>', html)
-        for tipo in ('vcenter', 'proxmox'):
+        for tipo, campos in (('proxmox', {'id_token', 'nuevo_secreto_token', 'servidor'}),
+                             ('vcenter', {'cuenta', 'nueva_contrasena', 'servidor'})):
             with self.subTest(tipo):
-                r = self.alta(tipo=tipo, usuario='lector')
-                self.assertEqual(r.context['form'].errors['tipo'],
-                                 ['Ese tipo todavía no se puede elegir: llegará más adelante.'])
+                r = self.alta(tipo=tipo)
+                self.assertEqual(set(r.context['form'].errors), campos)
+                self.assertEqual(set(r.wsgi_request.sensitive_post_parameters), SIN_INFORME)
         self.assertFalse(PerfilAcceso.objects.filter(nombre='Routers').exists())
 
 

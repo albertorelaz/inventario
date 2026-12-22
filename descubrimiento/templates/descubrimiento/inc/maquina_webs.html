@@ -8,7 +8,7 @@
     {% for f in t.filas %}
       <div class="list-group-item d-flex align-items-center gap-2 py-2">
         <a href="{{ f.o.get_absolute_url }}" class="text-truncate">{% if f.o.titulo %}{{ f.o.titulo }}{% else %}{{ f.o.url|default:f.o }}{% endif %}</a>
-        <span class="small text-secondary text-nowrap">puerto {{ f.o.numero }}{% if f.o.codigo %} · {{ f.o.codigo }}{% endif %}</span>
+        <span class="small text-secondary text-nowrap">{% if f.o.host %}{{ f.o.host }} · {% endif %}puerto {{ f.o.numero }}{% if f.o.codigo %} · {{ f.o.codigo }}{% endif %}</span>
         <span class="ms-auto text-nowrap"><span class="badge bg-{{ f.color }}-lt">{{ f.situacion }}</span></span>
       </div>
     {% endfor %}
