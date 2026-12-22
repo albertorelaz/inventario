@@ -57,13 +57,16 @@ Si alguna comprobación falla, la orden acaba con error.
 borra queda en el [registro de cambios](historial.md) con el autor «Limpieza diaria». Si una falla, se deshace solo
 lo suyo, las demás se hacen igual y la orden acaba con error.
 
-**Cuándo**: se lanza sola cada día a las 00:00 UTC desde el contenedor `tareas`, que está siempre en marcha, y
-también desde el del descubrimiento si está (ver [El escáner](escaner.md#cómo-funciona)). Antes de empezar toma un
+**Cuándo**: se lanza sola cada día a las 00:00 UTC desde el contenedor `tareas`, que está siempre en marcha (el del
+descubrimiento no la lanza: ver [El escáner](escaner.md#cómo-funciona)). Antes de empezar toma un
 candado en la base de datos: si ya hay otra en marcha, dice «La limpieza diaria ya está en marcha en otro proceso: no
 se lanza otra.» y acaba sin error. Así nunca corren dos a la vez y no hace falta programarla con cron. Si una acaba
 antes de que empiece la otra, la segunda no encuentra nada que borrar. El candado se suelta al acabar, también si
 algo falla.
 
+- **Las sesiones caducadas**: las que llevan sin usarse más de lo que dura una sesión (60 minutos si no se cambia) y
+  ya no sirven para entrar, también las que se quedaron a medias en el segundo factor. Django no las borra solo: sin
+  esto, se quedarían en la base y en cada copia de seguridad.
 - **Importaciones sin importar de hace más de 30 días**: se descartan (se borra el fichero subido, que lleva datos
   personales; la importación sigue en la lista, como «Descartada»). La página de importar también lo hace al abrirse,
   por si la limpieza no está en marcha (ver [Importar y exportar](importar-y-exportar.md)).

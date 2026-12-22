@@ -26,10 +26,10 @@ from nucleo.busqueda import sin_tildes
 LIMITE_FUERA = 30           # en la nota, las primeras (por nombre); de las demás, cuántas
 VIVO = ('activa', 'apagada', 'averiada')
 
-RE_RED = re.compile(r'(?:\d{1,3}\.){3}\d{1,3}/\d{1,2}')
-RE_IP_ENTERA = re.compile(r'(?:\d{1,3}\.){3}\d{1,3}')
-RE_PRINCIPIO_IP = re.compile(r'\d{1,3}(?:\.\d{0,3}){1,3}')
-RE_NUMERO = re.compile(r'\d{1,3}')
+RE_RED = re.compile(r'(?:[0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}')
+RE_IP_ENTERA = re.compile(r'(?:[0-9]{1,3}\.){3}[0-9]{1,3}')
+RE_PRINCIPIO_IP = re.compile(r'[0-9]{1,3}(?:\.[0-9]{0,3}){1,3}')
+RE_NUMERO = re.compile(r'[0-9]{1,3}')
 RE_IPV6 = re.compile(r'[0-9a-f]*:[0-9a-f:]*')
 RE_SEPARADORES = re.compile(r'[:.\-]')
 RE_HEXA = re.compile(r'[0-9a-f]+')

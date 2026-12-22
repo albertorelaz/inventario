@@ -374,7 +374,8 @@ class Paginas(ConRed):
         self.assertEqual(self.filtra(VISTAS, 'mac=DD-01'), {self.del_pc})
         self.assertEqual(self.filtra(VISTAS, 'mac=zz'), set())
         self.assertEqual(self.filtra(VISTAS, 'vlan=10'), {self.del_pc, self.sin_puerto})
-        self.assertEqual(self.filtra(VISTAS, 'vlan=99999'), set())
+        # no es una VLAN: la lista, vacía (sin error)
+        self.assertEqual(list(self.abre(f'{VISTAS}?vlan=99999').context['table'].rows), [])
         self.assertEqual(self.filtra(VISTAS, 'origen=plantilla'), {self.del_telefono})
         self.assertEqual(self.filtra(VISTAS, 'sin_puerto=true'), {self.sin_puerto})
         self.assertEqual(self.filtra(VISTAS, 'q=oficinapc'), {self.del_pc})                   # por su máquina

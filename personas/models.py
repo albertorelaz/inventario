@@ -325,6 +325,10 @@ class Contacto(Base):
         return format_html('<a href="{}">{}</a>', u.get_absolute_url(),
                            str(u) if u.sede_id == self.sede_id else u.texto_completo())
 
+    # cada pestaña, solo para quien puede ver su tabla (nucleo.ficha.pestanas)
+    PERMISO_DE_PESTANA = {'maquinas': 'maquinas.view_maquina', 'licencias': 'licencias.view_asignacionlicencia',
+                          'perifericos': 'perifericos.view_periferico'}
+
     def pestanas_extra(self):
         # las que tiene a su cargo, también las retiradas (la lista, con todas)
         return [('maquinas', 'Máquinas', reverse('maquinas:maquina_lista') + f'?responsable={self.pk}&estado=todas',

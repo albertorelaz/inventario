@@ -25,8 +25,9 @@ Va en el contenedor `descubrimiento`, que solo arranca con `COMPOSE_PROFILES=des
   el nombre DNS de cada IP, los certificados de sus puertos HTTPS y sus webs (las
   [apps encontradas](apps-encontradas.md)).
 
-Además lanza la [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria) cada día a las 00:00 UTC, como el
-contenedor `tareas`: nunca corren dos a la vez.
+La [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria) no va aquí: la lanza el contenedor `tareas`, que
+está siempre en marcha. Este entra en la base con la cuenta del escáner, que solo puede escribir lo que apunta el
+escáner, y la limpieza borra de todo el inventario.
 
 La [lectura SNMP periódica](snmp.md#la-lectura-periódica) de los equipos con perfil de acceso no va aquí, sino en el
 contenedor `lecturas`, que arranca con el descubrimiento: necesita la clave de cifrado de los perfiles, y este
@@ -374,7 +375,9 @@ Qué hace con cada uno, en Certificados:
 Lo que da de alta o cambia queda en su historial firmado «Escáner», con «Leído en https://IP:puerto». La línea
 «Certificados: …» del resultado de `manage.py puertos` dice cuántos puertos TLS ha mirado, cuántos certificados ha
 leído y cuántos son nuevos, renovados o autofirmados; uno que no se puede apuntar (por ejemplo, porque ya hay otro con
-el mismo CN, caducidad y nº de serie pero con otra huella) sale debajo con «!!» y el escaneo sigue.
+el mismo CN, caducidad y nº de serie pero con otra huella) o que no se entiende (una extensión repetida) sale debajo
+con «!!» y el escaneo sigue con los demás. Uno que «no caduca» (el 31/12/9999, como el de algunos equipos) se lee con
+esa caducidad, y los caracteres de control de sus nombres se quitan.
 
 ### Las webs de los puertos abiertos
 

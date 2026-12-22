@@ -61,6 +61,8 @@ class Probar(PruebaWeb):
         # las máquinas que se leen con cada perfil: srv-web en su IP principal y esxi01 por su nombre (no tiene)
         d = cls.d
         Maquina.objects.filter(pk__in=[d.vm.pk, d.esxi.pk]).update(perfil_de_acceso=cls.perfil)
+        for m in Maquina.objects.filter(pk__in=[d.vm.pk, d.esxi.pk]):
+            probar.confirma_destino(m)      # como al ponérselo en su formulario (Maquina.save)
         cls.sw = Maquina.objects.create(nombre='sw-planta1.example.org', perfil_de_acceso=cls.v3)
 
     def url(self, perfil=None):
@@ -189,6 +191,7 @@ class Probar(PruebaWeb):
         # un perfil al que le falta la comunidad
         sin = PerfilAcceso.objects.create(nombre='Sin comunidad', tipo='snmp_v2c')
         Maquina.objects.filter(pk=self.d.pc.pk).update(perfil_de_acceso=sin)
+        probar.confirma_destino(Maquina.objects.get(pk=self.d.pc.pk))
         r, lee_ya = self.prueba({'maquina': self.d.pc.pk}, perfil=sin)
         self.assertEqual(r.context['resultado'].error, 'El perfil no vale para leer: Falta la comunidad. Corrígelo '
                                                        '(Editar).')

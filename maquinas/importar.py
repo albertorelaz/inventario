@@ -18,7 +18,7 @@ ReglaCategoriaMaquina y ReglaCluster se registran en importacion.reglas.REGLAS a
 """
 from importacion import valores as v
 from importacion.automaticas import ReglaFormulario
-from importacion.reglas import perfil_de_acceso
+from importacion.reglas import perfil_de_acceso, permiso_del_perfil
 
 from .models import CategoriaMaquina, TipoCategoria
 
@@ -56,3 +56,18 @@ class ReglaCluster(ReglaFormulario):
         if 'perfil_de_acceso' in self.columnas:
             perfil_de_acceso(self, l)       # el que no existe: error de la celda o, todo o nada, aviso y no cuenta
         return super().datos(l)
+
+    def comprueba(self, l):
+        # el perfil de uno nuevo, solo quien puede cambiar los perfiles (como en la web: ClusterFormulario)
+        resultado = super().comprueba(l)
+        objeto = l.r.datos.get('objeto')
+        if getattr(l.r, 'existente', None) is None and objeto is not None and objeto.perfil_de_acceso_id:
+            permiso_del_perfil(self, l)
+        return resultado
+
+    def cambios(self, l, existente, d):
+        # ponerlo, cambiarlo o quitarlo en uno que ya está, lo mismo
+        salida = super().cambios(l, existente, d)
+        if any(c.campo == 'perfil_de_acceso' for c in salida):
+            permiso_del_perfil(self, l)
+        return [] if l.r.errores else salida

@@ -137,7 +137,7 @@ class SubirFormulario(forms.Form):
             # (<clave>_<aaaammdd>.csv), aunque se le haya añadido algo
             nombre = os.path.basename(fichero.name).lower()
             encontrada = (re.search(r'plantilla_([a-z0-9-]+)', nombre)
-                          or re.match(r'([a-z0-9-]+)_\d{8}(?!\d)', nombre))
+                          or re.match(r'([a-z0-9-]+)_[0-9]{8}(?![0-9])', nombre))
             if encontrada and por_clave(encontrada.group(1)):
                 datos['plantilla'] = encontrada.group(1)
             else:
@@ -648,8 +648,12 @@ def descartar(request, pk):
         messages.warning(request, SE_IMPORTA)
         return redirect(importacion)
     if importacion.estado == Importacion.Estado.COMPROBADA:
-        importacion.descarta()          # y para lo suyo que esté en la cola o revisándose
-        messages.success(request, f'Descartado «{importacion.fichero}»: no se ha importado nada.')
+        # y para lo suyo que esté en la cola o revisándose; si se ha importado mientras tanto, no
+        if importacion.descarta():
+            messages.success(request, f'Descartado «{importacion.fichero}»: no se ha importado nada.')
+        else:
+            messages.warning(request, f'«{importacion.fichero}» ya se ha importado: no se ha descartado.')
+            return redirect(importacion)
     return redirect('importacion:inicio')
 
 

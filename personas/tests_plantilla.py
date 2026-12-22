@@ -22,6 +22,7 @@ from importacion import plantillas
 from importacion.models import Importacion
 from importacion.plantillas import por_clave
 from importacion.tests import excel_con
+from licencias.models import AsignacionLicencia
 from nucleo.ficha import url_de
 from nucleo.models import Etiqueta, Proveedor
 from ubicaciones.models import Sede, Ubicacion
@@ -292,6 +293,7 @@ class IdaYVuelta(ConExcel):
         self.assertEqual((por_nombre['Sin Nada'].existente.nombre, por_nombre['Sin Nada'].por), ('Sin Nada', 'el mismo ID'))
         self.assertEqual(resultado['creadas'], 0)
         # en una base sin ellas, vuelven igual
+        AsignacionLicencia.objects.filter(contacto__isnull=False).delete()      # si no, no se borran
         Contacto.objects.all().delete()
         libro = load_workbook(io.BytesIO(exportado))
         for celda, in libro['Personas'].iter_rows(min_row=2, max_col=1):

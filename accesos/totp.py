@@ -54,7 +54,7 @@ def paso_valido(secreto, texto, ultimo=None, ahora=None):
     """El paso del código si vale: el de ahora, el anterior o el siguiente, y después del último que se usó (ultimo).
     Si no vale, None. Compara sin dar pistas por el tiempo que tarda (compare_digest)."""
     texto = re.sub(r'\s', '', texto or '')
-    if not re.fullmatch(rf'\d{{{DIGITOS}}}', texto):
+    if not re.fullmatch(rf'[0-9]{{{DIGITOS}}}', texto):
         return None
     bytes_clave = clave(secreto)
     actual = paso(ahora)

@@ -237,10 +237,10 @@ class Ficha(Comun, generic.DetailView):
             'titulo': str(o),
             'url_editar': url_de(m, 'editar', o.pk),
             'url_borrar': url_de(m, 'borrar', o.pk),
-            'pestanas': pestanas(o, self.pestana),
+            'pestanas': pestanas(o, self.pestana, self.request.user),
         })
         if self.pestana == 'general':
-            ctx['campos'] = campos_ficha(o)
+            ctx['campos'] = campos_ficha(o, self.request.user)
             ctx['vacios'] = sum(1 for c in ctx['campos'] if c['vacio'])
             ctx['relacionados'] = relacionados(o, self.request.user)
             ctx['relacionados_vacios'] = sum(1 for r in ctx['relacionados'] if not r['n'])
@@ -403,6 +403,14 @@ class Formulario(Comun):
         if self.ventana:
             ctx['titulo'] = f'Añadir {crear.nombre(self.model)}'      # «Añadir IP»: el nombre corto (crear.NOMBRE)
         return ctx
+
+    def get_form_kwargs(self):
+        # el formulario que cambia según quién lo usa (CON_USUARIO: el perfil de acceso de una máquina, solo la
+        # administración) lo recibe
+        kwargs = super().get_form_kwargs()
+        if getattr(self.get_form_class(), 'CON_USUARIO', False):
+            kwargs['usuario'] = self.request.user
+        return kwargs
 
     def avisa(self, nivel, texto):
         """Lo que se dice al guardar: un mensaje en la página siguiente o, en la ventana de crear al vuelo, en la

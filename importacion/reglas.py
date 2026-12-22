@@ -440,7 +440,7 @@ class Lector:
                 self.error(None if campo == NON_FIELD_ERRORS else campo, mensaje)
 
 
-ID_EXPORTADO = re.compile(r'([a-z][a-z0-9_]*)-(\d{1,18})@([0-9a-f-]{32,36})', re.IGNORECASE)
+ID_EXPORTADO = re.compile(r'([a-z][a-z0-9_]*)-([0-9]{1,18})@([0-9a-f-]{32,36})', re.IGNORECASE)
 
 
 def texto_id(objeto, instalacion):
@@ -1304,6 +1304,15 @@ def perfil_de_acceso(regla, l, campo='perfil_de_acceso'):
     return None
 
 
+def permiso_del_perfil(regla, l):
+    """Poner, cambiar o quitar el perfil de acceso de una máquina o de un clúster pide el permiso de cambiar los
+    perfiles (descubrimiento.probar.PERMISO), como en la web: con él se decide a qué equipo manda la lectura sus
+    credenciales."""
+    from descubrimiento.probar import PERMISO
+    regla.permiso(l, PERMISO, f'poner o cambiar el perfil de acceso («{l.titulo("perfil_de_acceso")}»: solo quien '
+                              'puede cambiar los perfiles de acceso)')
+
+
 def macs_de(valor):
     """Las MACs de una celda, separadas por comas (o punto y coma, o una por línea), normalizadas y sin repetir:
     «02-AA-BB-CC-DD-01, 02:aa:bb:cc:dd:02» -> ['02:aa:bb:cc:dd:01', '02:aa:bb:cc:dd:02']."""
@@ -1474,6 +1483,8 @@ class ReglaMaquina(Regla):
             self.permiso(l, 'maquinas.add_acceso', f'añadir accesos («{l.titulo("acceso")}»)')
         if software:
             self.permiso(l, 'aplicaciones.add_softwareinstalado', 'añadir software a las máquinas')
+        if perfil is not None:
+            permiso_del_perfil(self, l)
         l.valida(objeto, excluir=[campo for campo, valor in (('host', host), ('sistema_operativo', so),
                                                              ('responsable', responsable), ('departamento', departamento))
                                   if isinstance(valor, Pendiente)])
@@ -1743,6 +1754,8 @@ class ReglaMaquina(Regla):
             for aviso in datos.get('avisos_mb', {}).get(c.campo, ()):
                 l.aviso(aviso)
         self._anade_software(l, datos, salida)
+        if any(c.campo == 'perfil_de_acceso' for c in salida):
+            permiso_del_perfil(self, l)
         con_valor = [campo for campo in l.con_valor() if campo not in l.con_error]
         if 'macs' in con_valor and 'macs' not in l.borrar:
             suyas = list(existente.macs.all())
@@ -1845,6 +1858,8 @@ class ReglaMaquina(Regla):
             elif not lo_mismo(escrito(d['ip']), escrito(suyos['ip'])):
                 l.aviso(f'{l.titulo("ip")}: no se cambia desde otra hoja (la pone la fila que la crea, la de la hoja '
                         f'«{antes.hoja}»).')
+        if any(c.campo == 'perfil_de_acceso' for c in salida):
+            permiso_del_perfil(self, l)
         return [] if l.r.errores else salida
 
     def completa(self, maquina, datos):
@@ -1993,6 +2008,11 @@ class ReglaMaquina(Regla):
         for s in d.get('software') or ():
             SoftwareInstalado.objects.get_or_create(maquina=objeto, software=s,
                                                     defaults={'origen': OrigenSoftware.IMPORTACION})
+        if objeto.perfil_de_acceso_id:
+            # su perfil lo ha puesto quien puede cambiar los perfiles (permiso_del_perfil), con la IP principal de la
+            # misma fila: ese es su destino (Maquina.save confirmó el de antes de ponerle la IP)
+            from descubrimiento.probar import confirma_destino
+            confirma_destino(objeto)
         return objeto
 
 
@@ -2679,7 +2699,7 @@ class AnteriorDeLaHoja:
 
 
 # «Sustituye a»: «CN», «CN (caduca dd/mm/aaaa)» (también «caduca el») o «CN (aaaa)», el año de su caducidad
-SUSTITUYE_A = re.compile(r'(?P<nombre>.+?)\s*\(\s*(?:caduca\s+(?:el\s+)?)?(?P<cuando>\d{1,2}/\d{1,2}/\d{4}|\d{4})\s*\)',
+SUSTITUYE_A = re.compile(r'(?P<nombre>.+?)\s*\(\s*(?:caduca\s+(?:el\s+)?)?(?P<cuando>[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}|[0-9]{4})\s*\)',
                          re.IGNORECASE)
 
 
@@ -3251,7 +3271,7 @@ def de_aqui(dia, hora):
 
 # un texto con su desfase o Z (o z) detrás de la hora: «2026-09-15T10:30:00+02:00», «… 08:30Z», «25/10/2026 02:30
 # +01:00»; con él valen las mismas formas que sin él (CON_DESFASE, detrás de CON_HORA)
-_DESFASE = re.compile(r'\d:\d\d(:\d\d(\.\d+)?)?\s*(Z|[+-]\d\d:?\d\d)$', re.IGNORECASE)
+_DESFASE = re.compile(r'[0-9]:[0-9][0-9](:[0-9][0-9](\.[0-9]+)?)?\s*(Z|[+-][0-9][0-9]:?[0-9][0-9])$', re.IGNORECASE)
 
 
 def con_desfase(valor):
@@ -3265,7 +3285,7 @@ def con_desfase(valor):
     texto = ' '.join(valor.split())
     if not _DESFASE.search(texto):
         return None
-    texto = re.sub(r'\s+(?=(Z|[+-]\d\d:?\d\d)$)', '', texto, flags=re.IGNORECASE)
+    texto = re.sub(r'\s+(?=(Z|[+-][0-9][0-9]:?[0-9][0-9])$)', '', texto, flags=re.IGNORECASE)
     if texto.endswith('z'):             # la z de ISO 8601 y RFC 3339 también va en minúscula
         texto = texto[:-1] + 'Z'
     for formato in CON_DESFASE:

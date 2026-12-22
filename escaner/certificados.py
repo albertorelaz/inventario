@@ -17,8 +17,11 @@ Qué se hace con cada uno:
   el nuevo lo sustituye y así lo retira. Uno escrito a mano no se retira nunca solo.
 Una IP sin máquina (en Revisar) no da de alta nada: el certificado se cuenta en «sin máquina».
 Todo queda en el historial firmado «Escáner», con «Leído en https://ip:puerto».
+Un certificado raro (una caducidad del año 9999, una extensión repetida, un NUL en un nombre) no para los demás: lo
+que falla con uno se apunta en sus errores y se sigue con el siguiente.
 """
 import hashlib
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import timezone as tz
@@ -38,6 +41,8 @@ SERVICIOS_TLS = frozenset({'https', 'https-alt', 'proxmox', 'winrm-https'})
 PUERTOS_TLS = frozenset({443, 4443, 7443, 8006, 8443, 9443, 10443})
 SIMULTANEAS = 20            # lecturas a la vez
 ESPERA = 5                  # segundos por lectura
+# los caracteres de control de un nombre (un NUL no cabe en la base): fuera
+CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 
 
 @dataclass
@@ -77,7 +82,13 @@ class Resultado:
 
 
 def _fecha_local(momento):
-    return timezone.localtime(momento.replace(tzinfo=tz.utc) if momento.tzinfo is None else momento).date()
+    """La fecha local; la de UTC si la local no cabe en un datetime («no caduca»: el 31/12/9999 a las 23:59:59 UTC,
+    que en Madrid ya es del año 10000)."""
+    momento = momento.replace(tzinfo=tz.utc) if momento.tzinfo is None else momento
+    try:
+        return timezone.localtime(momento).date()
+    except OverflowError:
+        return momento.date()
 
 
 def analiza(der):
@@ -96,13 +107,13 @@ def analiza(der):
             valores = nombre.get_attributes_for_oid(oid)
         except ValueError:
             return ''
-        return str(valores[0].value).strip() if valores else ''
+        return CONTROL.sub('', str(valores[0].value)).strip() if valores else ''
 
     try:
         san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-        dns = [n.strip().lower() for n in san.get_values_for_type(x509.DNSName) if n.strip()]
+        dns = [d for n in san.get_values_for_type(x509.DNSName) if (d := CONTROL.sub('', n).strip().lower())]
         ips = [str(i) for i in san.get_values_for_type(x509.IPAddress)]
-    except (x509.ExtensionNotFound, ValueError):
+    except (x509.ExtensionNotFound, x509.DuplicateExtension, ValueError):
         dns, ips = [], []
     cn = atributo(cert.subject, NameOID.COMMON_NAME).lower() or (dns[0] if dns else '')
     if not cn:
@@ -164,7 +175,12 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
 
     huellas = set()
     for (ip, puerto, o), der in leidas:
-        datos = analiza(der) if der else None
+        donde = f'https://{ip}:{puerto}'
+        try:
+            datos = analiza(der) if der else None
+        except Exception as e:  # noqa: BLE001  uno raro no para los demás
+            resultado.errores.append((donde, f'no se entiende el certificado: {_mensaje(e)}'))
+            continue
         if datos is None:
             continue
         if datos.huella not in huellas:
@@ -177,10 +193,9 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
         if not o.maquina_id:
             resultado.sin_maquina += 1
             continue
-        donde = f'https://{ip}:{puerto}'
         try:
             apunta(datos, o.maquina, donde, resultado)
-        except (ValidationError, IntegrityError) as e:
+        except Exception as e:  # noqa: BLE001  también un error de la base: uno no para los demás
             resultado.errores.append((donde, _mensaje(e)))
     return resultado
 

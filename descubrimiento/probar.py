@@ -13,7 +13,10 @@ corte. Si su certificado no se acepta, lo dice con la huella que presenta.
   IP o su nombre) y se lee con la espera y los reintentos del perfil; si con ellos la página se cortaría antes de saber
   que un equipo no responde, se dice antes de probar.
 - Cuando lo tengan, solo se eligen máquinas de ese perfil y se leen con una espera corta propia (ESPERA, REINTENTOS):
-  nadie manda las credenciales a un equipo cualquiera, y el «no responde» llega siempre antes de que se corte. Un
+  nadie manda las credenciales a un equipo cualquiera, y el «no responde» llega siempre antes de que se corte. Y solo
+  en el destino que dejó quien puede cambiar los perfiles (comprueba_destino, como la lectura periódica): el perfil de
+  una máquina solo lo pone o lo cambia él, pero su IP principal o su nombre los cambia también quien edita las
+  máquinas o las IPs. Un
   cortafuegos de un perfil de la API sin la huella de su certificado, solo en su IP principal de la red de dentro
   (donde_api(), como la lectura periódica y «Obtener la clave de API»): su nombre o una IP pública los puede poner
   quien edita la máquina, y con ellos decidiría adónde va la clave.
@@ -64,6 +67,38 @@ def maquinas_del_perfil(perfil):
 def donde(maquina):
     """Dónde se lee una máquina: en su IP principal o, si no tiene, por su nombre."""
     return str(maquina.ip_principal) if maquina.ip_principal_id else maquina.nombre
+
+
+def destino_por_confirmar(maquina):
+    """El destino de una máquina con perfil (donde()) si no es el que dejó quien puede cambiar los perfiles
+    (Maquina.destino_confirmado); None si lo es o si no tiene perfil. El perfil solo lo pone o lo cambia la
+    administración (el formulario y la importación lo comprueban), y al ponerlo su destino queda confirmado
+    (Maquina.save), pero la IP principal o el nombre los cambia también quien edita las máquinas o las IPs, el escáner
+    o una importación: así nadie que no pueda ver los perfiles decide adónde van sus credenciales."""
+    if not maquina.perfil_de_acceso_id:
+        return None
+    ahora = donde(maquina)
+    return ahora if ahora != maquina.destino_confirmado else None
+
+
+def comprueba_destino(maquina):
+    """donde(maquina), o DestinoNoValido si ha cambiado y nadie con PERMISO lo ha confirmado (destino_por_confirmar):
+    la lectura periódica y «Probar» no le mandan nada."""
+    ahora = destino_por_confirmar(maquina)
+    if ahora is None:
+        return donde(maquina)
+    antes = maquina.destino_confirmado
+    raise DestinoNoValido(
+        f'ha cambiado adónde se lee: ahora sería {ahora}' + (f' (antes, {antes})' if antes else '')
+        + ', y no lo ha confirmado nadie que pueda cambiar los perfiles de acceso. No se le ha mandado nada.')
+
+
+def confirma_destino(maquina):
+    """Su destino de ahora (donde()) queda confirmado, con su historial; sin perfil, ninguno. Solo quien puede cambiar
+    los perfiles: «Confirmar» en Lecturas SNMP, al guardar la máquina en su formulario o al darla de alta con una
+    importación."""
+    maquina.destino_confirmado = donde(maquina) if maquina.perfil_de_acceso_id else ''
+    type(maquina).objects.filter(pk=maquina.pk).update(destino_confirmado=maquina.destino_confirmado)
 
 
 def donde_api(maquina, perfil):

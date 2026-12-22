@@ -80,7 +80,7 @@ def ancla(compose, nombre):
 
 
 class Proxy(SimpleTestCase):
-    def test_los_puertos_de_la_redireccion_mandan_al_443(self):
+    def test_los_puertos_de_la_redireccion_mandan_a_https(self):
         """Un server en 8443 y 8444 que solo redirige, con el mismo certificado que el del 443."""
         bloques = bloques_server((PROXY / 'nginx.conf').read_text(encoding='utf-8'))
         principal = [b for b in bloques if 'listen 443 ssl default_server' in b]
@@ -90,8 +90,8 @@ class Proxy(SimpleTestCase):
         principal, redirige = principal[0], redirige[0]
         self.assertIn('listen 8444 ssl', redirige)
         self.assertIn('server_name _', redirige)
-        # $host va sin puerto: la redirección acaba en el 443
-        self.assertIn('return 301 https://$host$request_uri', redirige)
+        # al puerto HTTPS publicado, como la del 80 (test_las_redirecciones_al_puerto_https_publicado)
+        self.assertIn('return 301 https://$host$puerto_https$request_uri', redirige)
         # server_tokens y los ajustes de TLS van fuera de los server, para todos (tests_seguridad_proxy.py)
         for directiva in ('ssl_certificate ', 'ssl_certificate_key ', 'ssl_protocols ', 'server_tokens '):
             with self.subTest(directiva):
@@ -102,6 +102,50 @@ class Proxy(SimpleTestCase):
         for bloque in bloques:
             if bloque is not redirige:
                 self.assertFalse([d for d in bloque if re.match(r'listen 844[34]\b', d)])
+
+    def test_las_redirecciones_al_puerto_https_publicado(self):
+        """El 80 y los puertos de la redirección mandan a https en el puerto publicado (PUERTO_HTTPS): en una segunda
+        instalación (9443) o en el PC, no al 443 de otra. nginx no lee el entorno: puerto-https.sh, al arrancar, deja
+        «:<puerto>» en $puerto_https en un fichero de /tmp que incluyen; con el 443, nada."""
+        bloques = bloques_server((PROXY / 'nginx.conf').read_text(encoding='utf-8'))
+        redirigen = [b for b in bloques if any(d.startswith('return 301') for d in b)]
+        self.assertEqual(len(redirigen), 2)
+        self.assertIn('listen 80 default_server', redirigen[0])
+        for bloque in redirigen:
+            with self.subTest(bloque[0]):
+                pasos = [d for d in bloque if d.startswith(('set ', 'include ', 'return '))]
+                self.assertEqual(pasos, ['set $puerto_https ""', 'include /tmp/inventario/puerto_https*.conf',
+                                         'return 301 https://$host$puerto_https$request_uri'])
+        # la imagen lo lanza al arrancar, y compose.yaml le pasa el puerto (al proxy y a la redirección, por su ancla)
+        dockerfile = (PROXY / 'Dockerfile').read_text(encoding='utf-8')
+        self.assertIn('\nCOPY --chmod=755 puerto-https.sh /docker-entrypoint.d/40-puerto-https.sh\n', dockerfile)
+        compose = COMPOSE.read_text(encoding='utf-8')
+        self.assertIn('PUERTO_HTTPS: ${PUERTO_HTTPS:-443}', ancla(compose, 'proxy'))
+        self.assertIn('"${IP_SERVICIO:+${IP_SERVICIO}:}${PUERTO_HTTPS:-443}:443"', compose)
+        # lo que deja, con cada puerto (en otra carpeta: en el contenedor, /tmp/inventario)
+        script = (PROXY / 'puerto-https.sh').read_text(encoding='utf-8')
+        self.assertIn('\ndestino=/tmp/inventario\n', script)
+        carpeta = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        prueba = carpeta / 'puerto-https.sh'
+        prueba.write_text(script.replace('destino=/tmp/inventario', f'destino={carpeta}/inventario'))
+        fichero = carpeta / 'inventario' / 'puerto_https.conf'
+        for puerto, queda in (('9443', 'set $puerto_https ":9443";\n'), ('443', None), ('', None), (None, None),
+                              ('9443; return 302 https://example.org', None), ('70000', None), ('0443', None)):
+            with self.subTest(puerto=puerto):
+                fichero.unlink(missing_ok=True)
+                entorno = {k: v for k, v in os.environ.items() if k != 'PUERTO_HTTPS'}
+                if puerto is not None:
+                    entorno['PUERTO_HTTPS'] = puerto
+                r = subprocess.run(['sh', str(prueba)], capture_output=True, text=True, env=entorno)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (0, '', ''))
+                self.assertEqual(fichero.read_text() if fichero.exists() else None, queda)
+        # si no puede escribir, tampoco falla (el proxy no arrancaría)
+        fichero.parent.rmdir()
+        fichero.parent.write_text('no es una carpeta')
+        r = subprocess.run(['sh', str(prueba)], capture_output=True, text=True,
+                           env={**os.environ, 'PUERTO_HTTPS': '9443'})
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_la_aplicacion_con_tls_13_y_su_certificado(self):
         """Las dos location mandan a https://web:8000 (por la variable: el nombre se resuelve en cada petición), con
@@ -821,6 +865,8 @@ case "$(basename "$0") $*" in
   "docker compose config --services") printf '%s\n' $ACTIVOS ;;
   "docker compose config") echo "name: inventario-prueba" ;;
   "docker compose ps --status running db") [ -z "$EN_MARCHA" ] || echo "inventario-prueba-db-1  postgres:19  Up  db" ;;
+  "docker ps -aq --filter label=com.docker.compose.project=inventario-prueba "*service=db*) echo $PARADA ;;
+  "docker volume ls -q --filter label=com.docker.compose.project=inventario-prueba "*volume=postgres) echo $VOLUMEN ;;
   "docker run --rm --entrypoint postgres "*" --version") echo "postgres (PostgreSQL) 19.0 (Debian 19.0-1.pgdg13+1)" ;;
   "systemctl is-active --quiet inventario-copia.timer") [ -n "$TIMER_ACTIVO" ] ;;
   "docker image inspect --format {{.Id}} "*) [ -z "$ID_ANTES" ] || echo "$ID_ANTES" ;;
@@ -868,7 +914,8 @@ class Actualizar(SimpleTestCase):
         # huella
         self.entorno = {**os.environ, 'PATH': f'{self.carpeta / "bin"}:{os.environ["PATH"]}',
                         'REGISTRO': str(self.registro), 'COPIAS': str(self.copias), 'ACTIVOS': 'db web proxy',
-                        'EN_MARCHA': '', 'TIMER_ACTIVO': '', 'FALLA': '', 'ID_ANTES': '', 'YA_ESTA': '1',
+                        'EN_MARCHA': '', 'PARADA': '', 'VOLUMEN': '', 'TIMER_ACTIVO': '', 'FALLA': '', 'ID_ANTES': '',
+                        'YA_ESTA': '1',
                         'COMPROBACION': '0', 'IMAGEN_DB': self.BD, 'IMAGEN_WEB': self.APP, 'IMAGEN_PROXY': self.PROXY}
 
     def escribe_env(self, texto):
@@ -948,6 +995,65 @@ class Actualizar(SimpleTestCase):
                 self.assertEqual(self.env.read_text(), '\n'.join(lineas) + '\n')
                 self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
                 self.assertIn(AVISO, r.stdout)
+
+    def test_la_clave_nueva_no_va_en_ninguna_linea_de_ordenes(self):
+        """Como las contraseñas de la base (test_la_contrasena_de_la_base_vacia_se_rellena_en_su_sitio): ps enseña la
+        línea de órdenes de sed a cualquiera del servidor, y esta clave descifra las credenciales de la copia."""
+        ordenes = self.carpeta / 'ordenes'
+        for orden in ('sed', 'awk', 'grep', 'tr', 'tail', 'head', 'cat', 'cut', 'tee', 'mv', 'cp'):
+            if real := shutil.which(orden):
+                apunta = self.carpeta / 'bin' / orden
+                apunta.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{ordenes}"\nexec {real} "$@"\n')
+                apunta.chmod(0o755)
+        lineas = self.ENV.splitlines()
+        lineas.insert(2, 'INVENTARIO_CLAVE_CIFRADO=')
+        self.escribe_env('\n'.join(lineas) + '\n')
+        r = self.lanza()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        [clave] = self.claves()
+        self.assertRegex(clave, r'^[0-9a-f]{64}$')
+        lineas[2] = f'INVENTARIO_CLAVE_CIFRADO={clave}'
+        self.assertEqual(self.env.read_text(), '\n'.join(lineas) + '\n')
+        self.assertIn('.env', ordenes.read_text())
+        self.assertNotIn(clave, ordenes.read_text())
+
+    def test_la_copia_de_antes_tambien_con_la_base_parada(self):
+        """Con su contenedor parado (docker compose stop, o se ha caído), la arranca para la copia; si no arranca, o
+        está sin contenedor pero con su volumen (docker compose down), para sin tocar la base. Sin los dos, es la
+        primera instalación: sin copia."""
+        self.escribe_env(f'{self.ENV}INVENTARIO_CLAVE_CIFRADO={"0" * 64}\n')
+        buscar = ('docker ps -aq --filter label=com.docker.compose.project=inventario-prueba --filter '
+                  'label=com.docker.compose.service=db --filter label=com.docker.compose.oneoff=False')
+        volumenes = [f'docker volume ls -q --filter label=com.docker.compose.project=inventario-prueba --filter '
+                     f'label=com.docker.compose.volume={v}' for v in ('postgres', 'datos')]
+        antes = ['clave_copias.sh', 'docker compose ps --status running db', 'docker compose config', buscar]
+        r = self.lanza(PARADA='c0ffee')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('la base está parada: se arranca para la copia', r.stdout)
+        llamadas = self.llamadas()
+        self.assertEqual(llamadas[:6], [*antes, 'docker start c0ffee',
+                                        'docker exec c0ffee pg_isready -q -U inventario -d inventario'])
+        self.assertRegex(llamadas[6], r'^copia_bd\.sh .*/inventario-prueba_antes_actualizar_\d{8}_\d{6}\.dump\.gpg$')
+        self.assertIn('cambia_postgres.sh', llamadas)
+        # no arranca: no sigue
+        r = self.lanza(PARADA='c0ffee', FALLA='docker start c0ffee')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('No se ha podido arrancar la base para hacer la copia de antes de actualizar', r.stdout)
+        self.assertEqual(self.llamadas(), [*antes, 'docker start c0ffee'])
+        # sin contenedor, con su volumen: no sigue
+        r = self.lanza(VOLUMEN='inventario-prueba_postgres')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('La base no tiene contenedor (docker compose down), pero sus datos siguen en su volumen '
+                      '(inventario-prueba_postgres)', r.stdout)
+        self.assertIn('No se ha tocado la base.', r.stdout)
+        self.assertEqual(self.llamadas(), [*antes, *volumenes])
+        # sin nada: la primera instalación
+        r = self.lanza()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('(no hay base todavía: primera instalación)', r.stdout)
+        llamadas = self.llamadas()
+        self.assertEqual(llamadas[:6], [*antes, *volumenes])
+        self.assertFalse([c for c in llamadas if c.startswith(('copia_bd.sh', 'docker start'))])
 
     def test_la_que_ya_esta_no_se_cambia(self):
         corta = 'corta-de-31-caracteres-12345678'

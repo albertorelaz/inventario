@@ -551,7 +551,8 @@ No importan las mayúsculas ni la forma de escribir una MAC o una IP.
 - **Dice «…», y la lista filtrada desde la que se importa pone «…»**: la celda no es lo que fija la lista (ver
   [Desde una lista filtrada](#desde-una-lista-filtrada)).
 - **No tienes permiso para...**: quien importa no puede dar de alta eso (ver
-  [Permisos y cuentas](permisos-y-cuentas.md)).
+  [Permisos y cuentas](permisos-y-cuentas.md)). También poner, cambiar o vaciar el «Perfil de acceso» de una máquina
+  o de un clúster sin poder cambiar los perfiles ([SNMP](snmp.md#quién-decide-adónde-van-las-claves)).
 - Además, cada fila pasa las mismas comprobaciones que el formulario de la web.
 
 ### Los avisos
@@ -625,7 +626,8 @@ columnas que trae la hoja:
 - **Descargar las filas con errores** baja un Excel con esas filas tal como estaban y una columna «Errores» que dice
   por qué. Corrígelas allí y súbelo otra vez (la columna «Errores» no se lee). Si era todo o nada, no se ha importado
   ninguna: corrígelas en tu fichero y súbelo entero.
-- **Descartar** olvida el fichero sin importar nada.
+- **Descartar** olvida el fichero sin importar nada. Si mientras tanto se ha importado (desde otra pestaña, o la
+  cola acaba de hacerlo), no lo descarta: dice «ya se ha importado» y enseña su resultado.
 
 Después de importar, la página enseña cada alta y cada cambio (con lo que cambió) con su enlace, y cada error con su
 motivo. Cada alta y cada cambio quedan en el [registro de cambios](historial.md) con tu usuario y el motivo

@@ -37,6 +37,30 @@ administración los crea, los cambia, los borra y los prueba.
   una instalación se pueda cargar en otra con los perfiles aún sin crear. Si se crean antes en la nueva, con el mismo
   nombre, se vuelven a enlazar solos.
 
+### Quién decide adónde van las claves
+
+Con el perfil de una máquina, la lectura le manda la comunidad o las claves (en claro con v2c), así que solo la
+administración (quien puede cambiar los perfiles de acceso) decide a qué equipo van:
+
+- **El perfil de una máquina o de un clúster solo lo pone, lo cambia o lo quita la administración.** A los demás (como
+  «Uso diario») el campo les sale sin poder tocarlo en el formulario (lo que manden no cuenta), y al importar, una
+  fila que lo pone, lo cambia o lo vacía es un error («No tienes permiso para poner o cambiar el perfil de acceso»).
+  Una fila que dice el que ya tiene, como lo exportado, no cambia nada y no da error.
+- **El destino queda confirmado.** Al ponerle el perfil, el sitio en el que se lee en ese momento (su IP principal o,
+  si no tiene, su nombre) queda como su **destino confirmado**; lo mismo al darla de alta con su perfil y su IP
+  principal en una importación, y cuando la administración le cambia la IP principal o el nombre en su formulario (si
+  el de antes estaba confirmado). Las que ya tenían perfil al actualizar se quedan con el de ese momento.
+- **Si su destino cambia sin la administración, no se le manda nada.** La IP principal y el nombre los cambia también
+  quien edita las máquinas o las IPs (también la dirección de su IP principal, en la ficha de la IP), el escáner o una
+  importación. Hasta que alguien de la administración lo confirme, la lectura periódica no le manda las claves (sale
+  como **Aviso de configuración**: «Ha cambiado adónde se lee: ahora sería 10.20.0.60 (antes, 10.20.0.50)… No se le
+  ha mandado nada.») y **Probar** tampoco.
+- **Confirmarlo**: arriba en **Lecturas SNMP**, **Destinos por confirmar** dice cada uno, con el confirmado y el de
+  ahora. Compruébalo (que ese equipo es el suyo) y pulsa **Confirmar** (solo la administración; los demás lo ven sin
+  el botón). Si ha vuelto a cambiar desde que abriste la página, no confirma nada y lo dice. Queda en el historial de
+  la máquina («Destino confirmado») y en el registro de la aplicación, con quién lo confirmó. Si el destino nuevo no es
+  el suyo, corrígelo en su ficha (o quítale el perfil) en vez de confirmarlo.
+
 ### Probar un perfil
 
 En la ficha de un perfil, **Probar** (solo la administración) lee un equipo con él y enseña su nombre, su
@@ -44,8 +68,9 @@ descripción, su fabricante, su modelo, su nº de serie, su versión, su memoria
 un Fortinet, también lo que no da por ENTITY-MIB ([Los Fortinet](#los-fortinet-y-otros-fabricantes)). No guarda nada
 ni escribe en el equipo: sirve para saber si el perfil vale para ese equipo antes de usarlo. Se elige una de las
 máquinas que se leen con ese perfil (el «Perfil de acceso» de su ficha: nadie manda las claves a un equipo cualquiera),
-y se lee en su IP principal o, si no tiene, por su nombre; se le mandan la comunidad o las claves del perfil (por eso
-solo lo puede hacer la administración).
+y se lee en su IP principal o, si no tiene, por su nombre, solo si es su destino confirmado ([Quién decide adónde van
+las claves](#quién-decide-adónde-van-las-claves)); se le mandan la comunidad o las claves del perfil (por eso solo lo
+puede hacer la administración).
 
 - Se lee con una espera corta propia (3 segundos y 1 reintento), aunque la del perfil sea más larga: la página se
   corta a los 60 segundos, y así el «no responde» llega siempre antes.
@@ -448,7 +473,8 @@ catálogo. Quitados de la máquina: 2 que no se ven desde hace más de 7 días.�
   catálogo escritos a mano, y **Ver la lista** abre la de su software instalado, con la búsqueda y la columna Última
   vez visto.
 - En **Aplicaciones → Software**, la búsqueda encuentra un programa y su ficha dice en cuántas máquinas está
-  («Instalado en»), con las 20 primeras y el enlace a todas.
+  («Instalado en»), con las 20 primeras y el enlace a todas; solo a quien ve el software instalado y las máquinas (a
+  un grupo hecho a mano que solo ve el catálogo, la tarjeta no le sale).
 - En **Lecturas SNMP**, la columna Software cuenta los programas apuntados en la última lectura buena y lleva a la
   lista de esa máquina; al pasar por encima, dice cuándo se leyó entera su tabla por última vez.
 - Antes de que se apunte nada, `manage.py snmp IP --software` dice lo que se daría de alta y lo que se apuntaría y se
@@ -597,7 +623,9 @@ arranca `lecturas`), la siguiente lectura pone el resultado de verdad.
 **Qué hace cada vez.**
 
 - Lee los equipos a la vez (8 como mucho), en su IP principal o, si no tiene, por su nombre, con la comunidad o las
-  claves de su perfil. Cada equipo tiene 5 minutos para acabar; si no, se deja para la siguiente.
+  claves de su perfil. Cada equipo tiene 5 minutos para acabar; si no, se deja para la siguiente. Al que ha cambiado
+  de destino sin que lo confirme la administración no le manda nada ([Quién decide adónde van las
+  claves](#quién-decide-adónde-van-las-claves)).
 - A los equipos de red (por su categoría, o los que ya tienen puertos apuntados) les lee el sistema, los puertos, la
   tabla de MACs, los vecinos, la tabla ARP y sus direcciones, y lo guarda como dice [Lo que guarda de cada equipo de
   red](#lo-que-guarda-de-cada-equipo-de-red). A los demás (los servidores), solo el sistema y el software instalado,
@@ -614,9 +642,11 @@ arranca `lecturas`), la siguiente lectura pone el resultado de verdad.
 que enseña los equipos que se leen con él, cada uno con lo que dijo su última lectura: «leído hace…» o su error, con
 de cuándo es esa lectura y la última buena; un «Falta la clave de cifrado del servidor» de una lectura sin la clave,
 con el servidor ya con ella, dice que es de antes y que la siguiente dirá cómo va, y en qué corregir, que se espere a
-ella). La ven quienes ven los perfiles de acceso (los dos grupos). Por cada equipo: su perfil, la última lectura, la
-última buena, su estado, lo que tardó y cuánto se leyó (puertos, MACs, vecinos, entradas ARP y programas apuntados)
-en la última buena. El estado es uno de tres:
+ella). La ven quienes ven los perfiles de acceso (los dos grupos). Arriba, si los hay, los **Destinos por
+confirmar**: los equipos que han cambiado de IP principal o de nombre sin la administración, con **Confirmar** (ver
+[Quién decide adónde van las claves](#quién-decide-adónde-van-las-claves)). Por cada equipo: su perfil, la última
+lectura, la última buena, su estado, lo que tardó y cuánto se leyó (puertos, MACs, vecinos, entradas ARP y programas
+apuntados) en la última buena. El estado es uno de tres:
 
 - **Bien**: la última lectura fue bien.
 - **Error** (en rojo): no responde, no acaba a tiempo, no se llega... Puede arreglarse solo en la ronda siguiente.
@@ -682,7 +712,8 @@ leído, lo guardado y, al final, lo que la lectura ha tenido que decir
 (una parte que no se ha podido leer, las MACs de un MLT de un VOSS...), como mucho unos 3.000 bytes de eso: si hay más
 (un VOSS con decenas de MLT), los que no caben se cuentan, «Y 25 avisos más (todos, al final de manage.py snmp).», y la
 línea llega entera al syslog interno (que corta las de más de 8 KB). Los **avisos** («AVISO: …») son los errores de la
-configuración, que no se arreglan solos en la ronda siguiente: sin perfil de acceso, un perfil al que le falta algo o
+configuración, que no se arreglan solos en la ronda siguiente: sin perfil de acceso, un destino sin confirmar, un
+perfil al que le falta algo o
 con un tipo que todavía no se puede usar, claves del perfil que no se pueden descifrar, un cortafuegos con el perfil sin
 huella que no tiene una IP principal de la red de dentro, credenciales de SNMP v3 o una clave de API que el equipo
 rechaza, y un certificado del cortafuegos que no es el de la huella del perfil o que no se puede comprobar. Su línea
@@ -707,6 +738,9 @@ configuración, con qué corregir):
   clave, sino que esperes a la siguiente lectura: **no pongas otra**, que lo cifrado con la de ahora dejaría de poderse
   leer. Si sigue, mira que el contenedor `lecturas` esté en marcha (`sudo docker compose ps lecturas`).
 - **El perfil no vale para leer**: le falta la comunidad, el usuario o una clave. Corrígelo en el perfil.
+- **Ha cambiado adónde se lee**: su IP principal o su nombre han cambiado y no lo ha confirmado la administración; no
+  se le ha mandado nada. Compruébalo y confírmalo en **Destinos por confirmar** (arriba en Lecturas SNMP), o corrige
+  su ficha (ver [Quién decide adónde van las claves](#quién-decide-adónde-van-las-claves)).
 - **No responde** y los demás de [Si falla](#si-falla): los mismos que en `manage.py snmp`. Pruébalo con **Probar** en
   el perfil o con `manage.py snmp`.
 - **No ha acabado de leerse en 300 s**: un equipo muy grande o muy lento. Sube la espera del perfil solo si hace falta;

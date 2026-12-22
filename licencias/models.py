@@ -230,9 +230,10 @@ def _fecha(dia):
 class AsignacionLicencia(Base):
     """Una licencia dada a una persona o a una máquina (servidor, PC, firewall...), siempre a una de las dos, durante
     un periodo: Desde y Hasta (vacía, la sigue teniendo). Terminarla es poner Hasta (Liberar), no borrarla: queda el
-    histórico, y la misma persona o máquina puede tenerla en varios periodos que no se solapan."""
+    histórico, y la misma persona o máquina puede tenerla en varios periodos que no se solapan. Una persona con
+    asignaciones (también terminadas) no se borra (PROTECT, como sus préstamos): se perdería quién la tuvo."""
     licencia = models.ForeignKey(Licencia, models.CASCADE, related_name='asignaciones', verbose_name='licencia')
-    contacto = models.ForeignKey('personas.Contacto', models.CASCADE, null=True, blank=True,
+    contacto = models.ForeignKey('personas.Contacto', models.PROTECT, null=True, blank=True,
                                  related_name='asignaciones_licencia', verbose_name='persona')
     maquina = models.ForeignKey('maquinas.Maquina', models.CASCADE, null=True, blank=True,
                                 related_name='asignaciones_licencia', verbose_name='máquina',

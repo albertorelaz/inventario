@@ -881,7 +881,9 @@ flowchart TB
   esa IP 15 minutos; 20 fallos con un usuario desde cualquier IP lo bloquean también (contra un ataque repartido entre
   muchos equipos). Se bloquea igual exista o no la cuenta, para no decir qué usuarios existen, y se cuenta en la base,
   así los tres procesos de la web ven los mismos intentos. Delante, el proxy deja como mucho 10 intentos por minuto y
-  por IP.
+  por IP. Cuentan también la contraseña de ahora mala al cambiarla (Cambiar mi contraseña, también la del admin, que
+  manda ahí: nucleo/acceso.py CambiarContrasena) y los códigos del doble factor malos con la sesión abierta: con una
+  sesión ajena tampoco se prueban sin fin.
 - **Cada entrada, buena o mala, se apunta** (usuario, IP, navegador y hora) en la base, donde se guarda un año, y en
   el registro de la aplicación. La contraseña, nunca.
 - **Las cuentas del dominio van detrás de las locales**: se entra aunque el directorio no responda, y el dominio nunca

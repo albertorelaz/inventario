@@ -208,7 +208,7 @@ erDiagram
     }
     Enlace {
         text medio "cobre, fibra, inalámbrica o virtual"
-        text origen "a mano, plantilla o LLDP/CDP"
+        text origen "a mano, plantilla, LLDP/CDP o sugerencia aceptada"
     }
 ```
 
@@ -252,7 +252,11 @@ flowchart LR
   enlazado si nadie lo apunta a mano.
 - Si LLDP dice otra cosa que un enlace apuntado a mano, gana LLDP y queda un aviso: el cable puede haber cambiado de
   sitio.
-- Un puerto, en un solo enlace; y un enlace une dos equipos distintos. Lo dice la base.
+- Un puerto, en un solo enlace; y un enlace une dos equipos distintos. La base no deja repetir un puerto en la misma
+  columna (dos enlaces con el mismo puerto A, o con el mismo puerto B) ni un enlace de un equipo consigo mismo; que
+  un puerto no esté como A en un enlace y como B en otro lo comprueba Enlace.clean(), que pasan el formulario, la
+  importación y las sugerencias aceptadas; la lectura SNMP, antes de poner un puerto en un enlace de LLDP/CDP, lo
+  quita de los demás (conexiones/snmp.py).
 
 ## La organización: sedes, ubicaciones y personas
 
@@ -279,7 +283,9 @@ erDiagram
 ```
 
 - Las **ubicaciones** van unas dentro de otras, hasta 10 niveles: edificio, planta, sala, armario. Los tipos de serie
-  son Edificio, Planta, Aula, Despacho, CPD, Sala SAI, Armario o rack, Puesto y Otro, y se pueden añadir más.
+  son Edificio, Planta, Aula, Despacho, CPD, Sala SAI, Armario o rack, Puesto y Otro, y se pueden añadir más. Todo lo
+  de una ubicación es de su sede: una que tiene algo dentro (otras ubicaciones, máquinas, periféricos o personas) no
+  cambia de sede (`Ubicacion.clean`).
 - Los **grupos de personas** (departamentos, equipos) también van en árbol, y una persona puede estar en varios.
 - Una **persona** puede tener cuenta en la aplicación (`User` de Django), o no: el inventario apunta a las personas
   aunque nunca entren.
@@ -406,6 +412,10 @@ erDiagram
   tal cual, porque lo que ve la red puede no estar en el inventario.
 - Las **credenciales de los perfiles** se guardan cifradas con la clave del servidor (Fernet) y no salen nunca en
   pantalla, en el Excel ni en el historial: solo la fecha en que se escribieron.
+- **Maquina.destino_confirmado**: adónde puede mandar la lectura las credenciales de su perfil (su IP principal o su
+  nombre), como lo dejó quien puede cambiar los perfiles. Se pone al poner o cambiar el perfil (Maquina.save) y con
+  «Confirmar» en Lecturas SNMP; no se edita, no se importa ni se exporta. Si no coincide con el de ahora, no se le
+  manda nada (descubrimiento/probar.comprueba_destino).
 - **Nada entra solo en el inventario.** Un equipo descubierto se da de alta, se asocia a una máquina que ya existe o
   se ignora:
 
@@ -469,8 +479,8 @@ aplicación sigue una de tres reglas, según la relación:
 ```mermaid
 flowchart LR
     borrar(["Borrar una fila"])
-    borrar --> protege["<b>No deja</b> · 34 relaciones<br/>una categoría con máquinas, un VRF con IPs,<br/>un host con virtuales, una máquina prestada"]
-    borrar --> arrastra["<b>Se lleva lo suyo</b> · 19<br/>los puertos y enlaces de una máquina,<br/>sus accesos, su software instalado"]
+    borrar --> protege["<b>No deja</b> · 35 relaciones<br/>una categoría con máquinas, un VRF con IPs,<br/>un host con virtuales, una máquina prestada,<br/>una persona con licencias"]
+    borrar --> arrastra["<b>Se lleva lo suyo</b> · 18<br/>los puertos y enlaces de una máquina,<br/>sus accesos, su software instalado"]
     borrar --> vacia["<b>Deja el hueco</b> · 42<br/>si se borra una persona,<br/>sus máquinas se quedan sin responsable"]
 
     classDef rojo fill:#FDECEA,stroke:#C62828,color:#4A0B0B

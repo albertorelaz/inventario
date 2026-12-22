@@ -14,6 +14,7 @@ ReglaUbicacion se registra en importacion.reglas.REGLAS al arrancar la aplicaci√
 """
 from importacion import valores as v
 from importacion.automaticas import ReglaFormulario, etiqueta
+from nucleo.filtros import un_id
 
 from . import rutas
 from .models import SEPARA_NIVELES, SEPARA_SEDE, Sede, Ubicacion
@@ -30,7 +31,7 @@ class ReglaUbicacion(ReglaFormulario):
     def sede(self, datos):
         """La sede ya guardada que lleva la fila (None si no lleva o es una que crea el fichero)."""
         pk = str((datos or {}).get('sede') or '')
-        if not pk.isdigit():
+        if un_id(pk) is None:
             return None
         if pk not in self._sedes:
             self._sedes[pk] = Sede.objects.filter(pk=pk).first()
@@ -117,8 +118,8 @@ class ReglaUbicacion(ReglaFormulario):
             return None
         if 'padre' in pendientes:
             arriba = rutas.separa(pendientes['padre'][1])[1]
-        elif str(datos.get('padre') or '').isdigit():
-            arriba = self.ruta(int(datos.get('padre')))
+        elif (padre := un_id(datos.get('padre'))) is not None:
+            arriba = self.ruta(padre)
         else:
             arriba = ''
         return f'{nombre_sede}{SEPARA_SEDE}{arriba}{SEPARA_NIVELES if arriba else ""}{nombre}'

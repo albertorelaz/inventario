@@ -12,6 +12,7 @@ MACs inventadas, 02:...
 from datetime import timedelta
 from unittest import mock
 
+import pghistory
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import TestCase
@@ -25,7 +26,7 @@ from red.models import VRF, DireccionIP, Rango, Segmento
 from . import altas
 from .models import Aviso, EstadoSegmento
 from .motor import Pasada
-from .tests import equipo, pasada, servidor
+from .tests import equipo, eventos_de, pasada, servidor
 
 RED = '10.20.0.0/23'
 TARJETA = 'Los sin revisar de sus IPs y de sus MACs'     # el pie de la tarjeta de la ficha de la máquina
@@ -214,6 +215,23 @@ class SinPisarLoQueSeCambiaAMano(ConLasMacs):
             self.responden(('10.20.0.50', '020000000053'))       # una MAC que no es de nadie: pasa a Revisar
         ip = DireccionIP.objects.get(pk=self.ip_a.pk)
         self.assertEqual((ip.estado, ip.maquina), ('revisar', self.b))
+
+    def test_el_estado_que_se_pone_a_mano_durante_la_pasada(self):
+        """La pasada lee las IPs al empezar y guarda al final: el estado que alguien pone entretanto (Reservada) no lo
+        pisa el que decidió con lo que leyó (Revisar). Se dice con «!!»; la última respuesta sí se apunta."""
+        original = Pasada._guarda
+
+        def guarda(p):
+            with pghistory.context(usuario='admin'):
+                DireccionIP.objects.filter(pk=self.ip_a.pk).update(estado='reservada')
+            original(p)
+        with mock.patch.object(Pasada, '_guarda', guarda):
+            p = self.responden(('10.20.0.50', '020000000053'))       # una MAC que no es de nadie: pasaría a Revisar
+        ip = DireccionIP.objects.get(pk=self.ip_a.pk)
+        self.assertEqual((ip.estado, ip.mac_vista), ('reservada', '02:00:00:00:00:53'))
+        self.assertIsNotNone(ip.ultima_respuesta)
+        self.assertIn('  !! 10.20.0.50/23 no pasa a Revisar: durante la pasada ha pasado a Reservada', p.salida)
+        self.assertFalse(eventos_de(ip).filter(pgh_context__metadata__usuario='Escáner').exists())
 
 
 class Decisiones(TestCase):

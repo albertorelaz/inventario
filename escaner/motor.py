@@ -431,6 +431,17 @@ class Pasada:
                 resumen = f'{NOMBRES.get(antes, antes)} → {NOMBRES.get(despues, despues)}. {texto}'
                 try:
                     with transaction.atomic(), pghistory.context(usuario=AUTOR, motivo=resumen[:500], pasada=self.id_pasada):
+                        # el estado, solo si sigue siendo el que se leyó al empezar (la fila, bloqueada mientras): si
+                        # alguien lo ha cambiado a mano durante la pasada (Reservada, Rango DHCP...), no se pisa
+                        ahora_es = (DireccionIP.objects.select_for_update().filter(pk=o.pk)
+                                    .values_list('estado', flat=True).first())
+                        if ahora_es != antes:
+                            if ahora_es is not None:
+                                self.out(f'  !! {o.direccion} no pasa a {NOMBRES.get(despues, despues)}: durante la '
+                                         f'pasada ha pasado a {NOMBRES.get(ahora_es, ahora_es)}')
+                                o.estado = ahora_es
+                                self.actualizar[o.pk] = o       # su última respuesta y su MAC vista, sí
+                            continue
                         # la máquina solo se escribe en las que enlaza (si no, pisaría la que alguien haya puesto
                         # a mano durante la pasada)
                         o.save(update_fields=['estado', 'ultima_respuesta', 'visto_por', 'mac_vista', 'modificado']

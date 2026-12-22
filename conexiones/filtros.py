@@ -9,7 +9,7 @@ from maquinas.filtros import trozo_en_tabla_de_macs
 from maquinas.models import MAC, Maquina
 from nucleo.campos import RE_NO_HEX
 from nucleo.fabricantes import condicion_fabricante
-from nucleo.filtros import FiltroBase, contiene, oculto, si_no
+from nucleo.filtros import MAX_CIFRAS_ID, FiltroBase, contiene, entero, oculto, si_no
 
 from .campos import VLAN_MAXIMA, VLAN_MINIMA
 from .models import Enlace, MacVista, ModoPuerto, PuertoRed
@@ -19,12 +19,13 @@ NO_SE_SABE = 'no_se_sabe'           # el valor del filtro de los puertos sin mod
 
 
 def es_vlan(valor):
-    return valor == int(valor) and VLAN_MINIMA <= valor <= VLAN_MAXIMA
+    # primero el rango: int() de un número enorme tarda (nucleo.filtros.entero)
+    return VLAN_MINIMA <= valor <= VLAN_MAXIMA and valor == int(valor)
 
 
 def campo_vlan():
-    return df.NumberFilter(method='filtra_vlan', label='VLAN',
-                           widget=forms.NumberInput(attrs={'min': VLAN_MINIMA, 'max': VLAN_MAXIMA}))
+    return entero(len(str(VLAN_MAXIMA)), method='filtra_vlan', label='VLAN',
+                  widget=forms.NumberInput(attrs={'min': VLAN_MINIMA, 'max': VLAN_MAXIMA}))
 
 
 class PuertoRedFiltro(FiltroBase):
@@ -84,7 +85,7 @@ class MacVistaFiltro(FiltroBase):
     switch = oculto('switch', 'Switch')
     puerto = oculto('puerto', 'Puerto')
     # la máquina calculada (la dueña de la MAC)
-    maquina = df.NumberFilter(method='filtra_maquina', label='Máquina', widget=forms.HiddenInput)
+    maquina = entero(MAX_CIFRAS_ID, method='filtra_maquina', label='Máquina', widget=forms.HiddenInput)
     mac = df.CharFilter(method='filtra_mac', label='MAC',
                         widget=forms.TextInput(attrs={'placeholder': 'aa:bb:cc…', 'autocomplete': 'off'}))
     vlan = campo_vlan()
@@ -140,8 +141,8 @@ class EnlaceFiltro(FiltroBase):
     INICIALES = ('equipo_a', 'equipo_b', 'puerto_a', 'puerto_b')
 
     # en cualquiera de los dos extremos
-    maquina = df.NumberFilter(method='filtra_maquina', label='Máquina', widget=forms.HiddenInput)
-    puerto = df.NumberFilter(method='filtra_puerto', label='Puerto', widget=forms.HiddenInput)
+    maquina = entero(MAX_CIFRAS_ID, method='filtra_maquina', label='Máquina', widget=forms.HiddenInput)
+    puerto = entero(MAX_CIFRAS_ID, method='filtra_puerto', label='Puerto', widget=forms.HiddenInput)
     # los de un lado (la tarjeta «Relacionado» de la máquina y del puerto)
     equipo_a = oculto('equipo_a', 'Equipo A')
     equipo_b = oculto('equipo_b', 'Equipo B')

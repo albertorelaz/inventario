@@ -56,6 +56,23 @@ class Catalogo(PruebaWeb):
         r = self.abre(tomcat.get_absolute_url())
         self.assertContains(r, 'Sin soporte del fabricante desde el')
         self.assertContains(r, 'está en 1 máquina')
+        # a quien solo ve el catálogo (un grupo hecho a mano), ni sus máquinas ni cuántas son
+        from django.contrib.auth import get_user_model
+        from django.contrib.auth.models import Permission
+        catalogo = get_user_model().objects.create_user('solo.catalogo', '', None)
+        catalogo.user_permissions.add(Permission.objects.get(codename='view_software'))
+        self.client.force_login(catalogo)
+        r = self.abre(tomcat.get_absolute_url())
+        self.assertContains(r, 'Sin soporte del fabricante desde el')
+        for texto in ('Instalado en', 'está en 1 máquina', self.d.vm.nombre, self.d.vm.get_absolute_url()):
+            self.assertNotContains(r, texto)
+        catalogo.user_permissions.add(Permission.objects.get(codename='view_softwareinstalado'))
+        catalogo = get_user_model().objects.get(pk=catalogo.pk)      # sin la caché de sus permisos
+        self.client.force_login(catalogo)
+        self.assertNotContains(self.abre(tomcat.get_absolute_url()), self.d.vm.get_absolute_url())
+        catalogo.user_permissions.add(Permission.objects.get(codename='view_maquina'))
+        self.client.force_login(get_user_model().objects.get(pk=catalogo.pk))
+        self.assertContains(self.abre(tomcat.get_absolute_url()), self.d.vm.get_absolute_url())
 
     def test_lista_y_filtros(self):
         hoy = timezone.localdate()

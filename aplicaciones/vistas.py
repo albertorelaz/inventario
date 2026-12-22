@@ -44,7 +44,8 @@ class DespliegueLista(Lista):
 class SoftwareFicha(Ficha):
     """La ficha del software con las máquinas donde está instalado («¿dónde tenemos Tomcat 8?»): las primeras
     INSTALACIONES_EN_LA_FICHA por su nombre, cuántas son y el enlace a todas (un paquete de la lectura SNMP puede estar
-    en cientos de servidores)."""
+    en cientos de servidores). Solo a quien ve el software instalado y las máquinas, como en sus listas: a los demás
+    (un grupo hecho a mano que solo ve el catálogo), la tarjeta no sale."""
     INSTALACIONES_EN_LA_FICHA = 20
 
     def precarga(self):
@@ -52,6 +53,12 @@ class SoftwareFicha(Ficha):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        u = self.request.user
+        ctx['ve_instalaciones'] = (u.has_perm('aplicaciones.view_softwareinstalado')
+                                   and u.has_perm('maquinas.view_maquina'))
+        if not ctx['ve_instalaciones']:
+            ctx.update(instalaciones=[], n_instalaciones=0)
+            return ctx
         instalaciones = self.object.instalaciones
         ctx['instalaciones'] = list(instalaciones.select_related('maquina')
                                     .order_by('maquina__nombre')[:self.INSTALACIONES_EN_LA_FICHA])

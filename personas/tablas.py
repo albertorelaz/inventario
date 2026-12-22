@@ -28,7 +28,20 @@ class ContactoTabla(TablaBase):
         # cada uno por su ruta, ya leída con la fila (Contacto.PREFETCH)
         return format_html_join(', ', '<a href="{}">{}</a>', ((g.get_absolute_url(), g) for g in record.grupos.all())) or '—'
 
+    def _ve_maquinas(self):
+        """¿Puede la cuenta ver las máquinas? Si no, la columna Máquinas no sale (en la página) o sale vacía (al
+        exportar lo que se ve): no ve sus nombres en otra lista. Sin petición (desde el código), sí."""
+        request = getattr(self, 'request', None)
+        return request is None or request.user.has_perm('maquinas.view_maquina')
+
+    def before_render(self, request):
+        super().before_render(request)
+        if not self._ve_maquinas() and 'maquinas' in self.columns.names():
+            self.columns.hide('maquinas')
+
     def render_maquinas(self, record):
+        if not self._ve_maquinas():
+            return '—'
         # las que tiene a su cargo, sin las retiradas (ya leídas con la fila: Contacto.PREFETCH)
         maquinas = [m for m in record.maquinas.all() if m.estado != EstadoMaquina.RETIRADA]
         return format_html_join(', ', '<a href="{}">{}</a>', ((m.get_absolute_url(), m) for m in maquinas)) or '—'

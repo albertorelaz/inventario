@@ -421,7 +421,7 @@ def normaliza_imei(texto):
 
 def imei_valido(imei):
     """¿15 cifras con su dígito de control (Luhn)? El IMEI ya normalizado."""
-    if not re.fullmatch(r'\d{15}', imei or ''):
+    if not re.fullmatch(r'[0-9]{15}', imei or ''):
         return False
     suma = 0
     for i, cifra in enumerate(int(c) for c in reversed(imei)):
@@ -594,6 +594,14 @@ class Maquina(Base):
     perfil_de_acceso = models.ForeignKey('descubrimiento.PerfilAcceso', models.SET_NULL, null=True, blank=True,
                                          related_name='maquinas', verbose_name='perfil de acceso',
                                          help_text='Para leerla por SNMP (o por API). Sus claves están en el perfil.')
+    # adónde puede mandar la lectura las credenciales de su perfil (descubrimiento/probar.donde: su IP principal o, si
+    # no tiene, su nombre), como lo dejó quien puede cambiar los perfiles: si cambia sin él (quien edita las máquinas o
+    # las IPs, el escáner, una importación), no se le manda nada hasta que lo confirme (probar.comprueba_destino)
+    destino_confirmado = models.CharField(
+        'destino confirmado', max_length=150, blank=True, editable=False,
+        help_text='Adónde se le mandan las credenciales de su perfil de acceso (su IP principal o, si no tiene, su '
+                  'nombre), como lo dejó la administración. Si cambia, la lectura no se las manda hasta que se vuelva '
+                  'a confirmar (Lecturas SNMP).')
     excluir_descubrimiento = models.BooleanField(
         'excluir del descubrimiento', default=False,
         help_text='El escáner no hace ping ni busca puertos en sus IPs (solo escucha ARP), y el descubrimiento no la lee '
@@ -681,7 +689,9 @@ class Maquina(Base):
         historial guarda la de antes, como en las personas). Solo cuando cambia el estado de una máquina ya
         guardada: lo que se da de alta ya retirado entra como viene (no se inventa una fecha). El nombre y el nº de
         inventario, sin espacios a los lados (son su clave: _claves()); el nº de serie, también, y vacío si es de
-        relleno (_serie())."""
+        relleno (_serie()). Al poner o cambiar su perfil de acceso (solo lo hace quien puede cambiar los perfiles: el
+        formulario y la importación lo comprueban), su destino de ahora queda confirmado; al quitarlo, ninguno
+        (descubrimiento/probar.comprueba_destino)."""
         from .catalogo import serie_util
         campos = kwargs.get('update_fields')
         self.nombre, self.num_inventario = (self.nombre or '').strip(), (self.num_inventario or '').strip()
@@ -692,16 +702,24 @@ class Maquina(Base):
             self.cluster_id = Maquina.objects.filter(pk=self.host_id).values_list('cluster_id', flat=True).first()
             if campos is not None:
                 kwargs['update_fields'] = campos = {*campos, 'cluster'}
-        if self.pk and (campos is None or 'estado' in campos):
-            antes = Maquina.objects.filter(pk=self.pk).values_list('estado', flat=True).first()
+        antes = None
+        if self.pk and (campos is None or {'estado', 'perfil_de_acceso'} & set(campos)):
+            antes = Maquina.objects.filter(pk=self.pk).values('estado', 'perfil_de_acceso_id').first()
+        if antes is not None and (campos is None or 'estado' in campos):
             retirada = EstadoMaquina.RETIRADA
-            if antes is not None and antes != self.estado and retirada in (antes, self.estado):
+            if antes['estado'] != self.estado and retirada in (antes['estado'], self.estado):
                 if self.estado == retirada:
                     self.fecha_baja = self.fecha_baja or timezone.localdate()
                 else:
                     self.fecha_baja = None
                 if campos is not None:
-                    kwargs['update_fields'] = {*campos, 'fecha_baja'}
+                    kwargs['update_fields'] = {*kwargs['update_fields'], 'fecha_baja'}
+        if (campos is None or 'perfil_de_acceso' in campos) and (
+                self.perfil_de_acceso_id != (antes['perfil_de_acceso_id'] if antes is not None else None)):
+            from descubrimiento.probar import donde
+            self.destino_confirmado = donde(self) if self.perfil_de_acceso_id else ''
+            if campos is not None:
+                kwargs['update_fields'] = {*kwargs['update_fields'], 'destino_confirmado'}
         super().save(*args, **kwargs)
         if self.tipo == TipoMaquina.FISICA and (campos is None or 'cluster' in campos):
             self.lleva_su_cluster_a_sus_virtuales()

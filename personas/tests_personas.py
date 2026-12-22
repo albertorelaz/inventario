@@ -13,6 +13,7 @@ from django.db.models import ProtectedError
 from django.urls import reverse
 from django.utils import timezone
 
+from licencias.models import AsignacionLicencia
 from maquinas.formularios import MaquinaFormulario
 from nucleo.ficha import url_de
 from nucleo.menu import MENU
@@ -364,6 +365,7 @@ class PlantillaDeUsuarios(ConCSV):
         self.assertEqual({f.estado for f in filas}, {'existe'})
         self.assertEqual(resultado['creadas'], 0)
         # y en una base sin ellas (sin su ID, que sería el de una fila borrada), vuelven igual
+        AsignacionLicencia.objects.filter(contacto__in=[self.d.lucia, self.d.inigo]).delete()      # si no, no se borran
         Contacto.objects.filter(pk__in=[self.d.lucia.pk, self.d.inigo.pk]).delete()
         filas, resultado = self.importa_csv(sin_ids(texto), 'personas')
         self.assertEqual(resultado['creadas'], 2, [f.errores for f in filas])

@@ -58,7 +58,8 @@ class LosPuertosDelMltCreadosAMano(TestCase):
 
     def primera_ronda(self):
         """Le pone el perfil a sw-voss y lo lee la ronda: la salida de lee_snmp."""
-        Maquina.objects.filter(pk=self.sw.pk).update(perfil_de_acceso=self.perfil)
+        self.sw.perfil_de_acceso = self.perfil
+        self.sw.save()      # con su destino confirmado (Maquina.save)
 
         async def lee_equipo(host, credenciales, **partes):
             return await L.lee(voss(), **partes)

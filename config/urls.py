@@ -3,6 +3,7 @@ from django.contrib.auth import views as auth
 from django.shortcuts import redirect
 from django.urls import include, path, reverse
 from django.utils.http import urlencode
+from django.views.generic import RedirectView
 
 from accesos import vistas as doble_factor
 from nucleo.acceso import CambiarContrasena, Entrar, primer_acceso
@@ -40,6 +41,8 @@ urlpatterns = [
     path('cuentas/doble-factor/codigos/', doble_factor.otros_codigos, name='doble_factor_codigos'),
     path('cuentas/doble-factor/quitar/', doble_factor.quitar, name='doble_factor_quitar'),
     path('admin/login/', entrar_en_el_admin),
+    # la del admin, a la de arriba: la contraseña actual mala cuenta para el bloqueo (CambiarContrasena)
+    path('admin/password_change/', RedirectView.as_view(pattern_name='password_change')),
     path('admin/', admin.site.urls),
     path('red/', include('red.urls')),
     path('maquinas/', include('maquinas.urls')),
