@@ -2,15 +2,17 @@
 Las páginas del descubrimiento que cambian algo de las genéricas (nucleo/vistas.py): sin la clave de cifrado del
 servidor, la lista y el formulario de los perfiles de acceso lo dicen, y la ficha, también si sus claves ya no se
 pueden leer; la ficha enseña también los equipos que se leen con el perfil, con su lectura SNMP (o por la API); la
-administración prueba un perfil leyendo un equipo con él y, en uno de la API de un cortafuegos, obtiene su clave de API
-con el usuario y la contraseña de su cuenta (que no se guardan). La lista de equipos descubiertos abre los pendientes
-y su ficha enseña lo que se calcula, sus avisos del escáner y, si volvió a pendiente, con qué máquina se
-revisó. La de las apps encontradas abre las que hay que revisar, y su ficha dice si ya están en el inventario y lleva
-los botones para darlas de alta como aplicación, descartarlas o volver a mostrarlas.
+administración prueba un perfil leyendo un equipo con él (uno de la API de un hipervisor, leyendo su servidor) y, en
+uno de la API de un cortafuegos, obtiene su clave de API con el usuario y la contraseña de su cuenta (que no se
+guardan). La lista de equipos descubiertos abre los pendientes y su ficha enseña lo que se calcula, sus avisos del
+escáner y, si volvió a pendiente, con qué máquina se revisó. La de las apps encontradas abre las que hay que revisar,
+y su ficha dice si ya están en el inventario y lleva los botones para darlas de alta como aplicación, descartarlas o
+volver a mostrarlas.
 """
 import logging
 from functools import cached_property
 
+from django import forms
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect
 from django.utils.decorators import method_decorator
@@ -69,12 +71,17 @@ class PerfilAccesoFicha(ConAvisoDeClave, vistas.Ficha):
         # de API», los de la API
         administra = self.request.user.has_perm(probar.PERMISO)
         ctx['url_probar'] = (url_de(PerfilAcceso, 'probar', self.object.pk)
-                             if administra and self.object.tipo in SE_LEEN else '')
+                             if administra and (self.object.tipo in SE_LEEN or self.object.es_hipervisor) else '')
         ctx['url_clave_api'] = (url_de(PerfilAcceso, 'clave_api', self.object.pk)
                                 if administra and self.object.es_api else '')
         # los equipos que se leen con él (None mientras las máquinas no tengan su perfil de acceso) y su lectura SNMP
         maquinas = probar.maquinas_del_perfil(self.object)
         ctx['se_lee'] = self.object.tipo in SE_LEEN
+        if self.object.es_hipervisor:
+            # los clústeres que se leen con él, con su última lectura (escaner.LecturaCluster)
+            from maquinas.models import Cluster
+            ctx['clusteres_del_perfil'] = list(Cluster.objects.filter(perfil_de_acceso=self.object)
+                                               .select_related('lectura_api').order_by('nombre'))
         ctx['equipos_del_perfil'] = (None if maquinas is None else
                                      list(maquinas.select_related('lectura_snmp')[:EQUIPOS_EN_LA_FICHA]))
         ctx['n_equipos_del_perfil'] = None if maquinas is None else maquinas.count()
@@ -113,12 +120,23 @@ class PerfilAccesoProbar(ConAvisoDeClave, vistas.Comun, generic.FormView):
     def maquinas(self):
         return probar.maquinas_del_perfil(self.perfil)
 
+    def get_form_class(self):
+        # el de un hipervisor no tiene nada que elegir: se lee el servidor del perfil
+        return forms.Form if self.perfil.es_hipervisor else ProbarFormulario
+
     def get_form_kwargs(self):
-        return {**super().get_form_kwargs(), 'maquinas': self.maquinas}
+        kwargs = super().get_form_kwargs()
+        return kwargs if self.perfil.es_hipervisor else {**kwargs, 'maquinas': self.maquinas}
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         p = self.perfil
+        if p.es_hipervisor:
+            ctx.update({'object': p, 'titulo': f'Probar «{p}»', 'volver': p.get_absolute_url(),
+                        'aviso_claves': '' if ctx['sin_clave'] else p.aviso_claves(),
+                        'espera_corta': probar.ESPERA_API, 'reintentos_cortos': probar.REINTENTOS_API,
+                        'plazo': probar.PLAZO_API})
+            return ctx
         ctx.update({'object': p, 'titulo': f'Probar «{p}»', 'volver': p.get_absolute_url(),
                     'aviso_claves': '' if ctx['sin_clave'] else p.aviso_claves(),
                     'espera_corta': probar.ESPERA_API if p.es_api else probar.ESPERA,
@@ -128,7 +146,17 @@ class PerfilAccesoProbar(ConAvisoDeClave, vistas.Comun, generic.FormView):
                     'aviso_espera': probar.aviso_de_espera(p) if self.maquinas is None else ''})
         return ctx
 
+    def get_template_names(self):
+        if self.perfil.es_hipervisor:
+            return ['descubrimiento/perfilacceso_probar_hipervisor.html']
+        return super().get_template_names()
+
     def form_valid(self, form):
+        if self.perfil.es_hipervisor:
+            resultado = probar.prueba_hipervisor(self.perfil)
+            probar.apunta(self.request.user.get_username(), self.perfil, resultado.equipo, resultado.equipo,
+                          resultado)
+            return self.render_to_response(self.get_context_data(form=form, resultado=resultado))
         equipo, corta, ip = form.donde()
         if form.con_maquinas and self.perfil.es_api:
             try:            # sin la huella de su certificado, solo en su IP principal de la red de dentro

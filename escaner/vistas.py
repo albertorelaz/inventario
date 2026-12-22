@@ -32,7 +32,7 @@ from red.models import DireccionIP, Segmento
 
 from . import exportar
 from .conflictos import calcula
-from .models import Aviso, Avistamiento, ConflictoRevisado, EstadoSegmento, LecturaSNMP
+from .models import Aviso, Avistamiento, ConflictoRevisado, EstadoSegmento, LecturaCluster, LecturaSNMP
 from .parametros import Plazos
 
 DIAS_CAMBIOS = (7, 30, 90, 365)
@@ -187,6 +187,9 @@ def lecturas_snmp(request):
         'con_error': con_error, 'con_aviso': con_aviso,
         'n_con_error': cuantas['errores'], 'n_con_aviso': cuantas['avisos'],
         'perfil': PerfilAcceso.objects.filter(pk=perfil).first() if perfil is not None else None,
+        # los clústeres leídos por la API de su hipervisor (pocos: todos, sin filtros)
+        'lecturas_clusteres': list(LecturaCluster.objects.select_related('cluster', 'perfil')
+                                   .order_by('cluster__nombre', 'pk')),
         'exportaciones': [exportar.ofrece('Lecturas SNMP', reverse('escaner:lecturas_snmp_exportar'),
                                           descargas.hay_mas(n), **parametros)],
     })

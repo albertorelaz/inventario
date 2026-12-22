@@ -104,9 +104,14 @@ class MaquinaEditar(ConSeccion, Editar):
 
 
 class ClusterFicha(Ficha):
-    """La ficha del clúster con su diagrama: sus hosts y las virtuales de cada uno."""
+    """La ficha del clúster con su diagrama: sus hosts y las virtuales de cada uno; y, si se lee por la API de su
+    hipervisor, cómo fue su última lectura (escaner.LecturaCluster), para quien ve los perfiles de acceso."""
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        if self.request.user.has_perm('descubrimiento.view_perfilacceso'):
+            from escaner.models import LecturaCluster
+            ctx['lectura_api'] = LecturaCluster.objects.filter(cluster=self.object).select_related('perfil').first()
+            ctx['se_lee_por_api'] = bool(self.object.perfil_de_acceso_id and self.object.estado != 'retirado')
         if self.request.user.has_perm('maquinas.view_maquina'):
             dg = virt.de_cluster(self.object)
             ctx.update({'virtualizacion': dg, 'leyenda': virt.leyenda(dg['maquinas']),
