@@ -49,7 +49,7 @@ sus /24) no se recorre él mismo: se recorren sus subsegmentos.
 «Sin escanear (el escáner solo ve la tabla global)», también en IPs → Avisos del escáner, y el formulario y la
 importación lo avisan al marcarlo. Lo que guarda el escáner (el histórico, los avisos, los conflictos) va por la
 dirección, sin VRF, así que es de la tabla global: en una IP, un segmento o un rango de un VRF no se lee nunca (la
-10.0.0.5 de un VRF no enseña lo de la 10.0.0.5 global). Sus pestañas Histórico, Avisos, Conflictos de IP y Cambios
+192.0.2.5 de un VRF no enseña lo de la 192.0.2.5 global). Sus pestañas Histórico, Avisos, Conflictos de IP y Cambios
 del escáner salen vacías, con la nota «El escáner solo ve la tabla global», y la ocupación de un rango de un VRF solo
 cuenta sus IPs registradas.
 

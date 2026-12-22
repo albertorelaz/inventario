@@ -17,9 +17,9 @@ lista) y el de arriba, además, algo más (ver [Lo que el buscador de arriba bus
   modelo «Zentro Gate 200F» y el «ZentroGate 100E»; «sw core» y «swcore» encuentran «SW-CORE». El espacio que no parte
   la línea (el de lo pegado de una hoja de cálculo) también es un espacio. Esto se mira en los
   campos de texto corto (nombres, modelos, part numbers, números de serie y de inventario, IMEI, descripciones), no en
-  las IPs, las MACs, las webs, los correos, los comentarios ni las rutas. El principio de una IP («10.20.1») no se
+  las IPs, las MACs, las webs, los correos, los comentarios ni las rutas. El principio de una IP («192.0.2») no se
   busca así: encontraría cifras sueltas en números de serie o de teléfono.
-- **IPs y MACs**: las IPs, por su principio («10.20.1»); las MACs, por un trozo escrito de cualquier forma
+- **IPs y MACs**: las IPs, por su principio («192.0.2»); las MACs, por un trozo escrito de cualquier forma
   («02:00:5e», «02-00-5E», «0200.5e01») de al menos 4 cifras (en las listas de máquinas y de IPs, 6 si va sin
   separadores: «2024» o «cafe» no son una MAC; en el grupo «IPs vistas con esa MAC» de la búsqueda de arriba, 4
   bastan, como en las tablas de MACs: ver abajo); y el **fabricante de una MAC**, por su nombre (ver
@@ -39,7 +39,7 @@ Lo que encuentra «Buscar» en la lista; el buscador de arriba encuentra lo mism
 | --- | --- |
 | **Máquinas** | Nombre, descripción, números de serie y de inventario, los dos IMEI, usuario admin, sistema operativo (y su versión), responsable (nombre, login, código y correo), modelo (nombre y part number) y su fabricante, categoría, proveedor, departamento, sede, ubicación (su ruta y su sede), clúster, anfitrión, etiquetas, sus IPs, sus MACs y el fabricante de sus MACs |
 | **Direcciones IP** | La dirección, nombre DNS, descripción, nombre de la reserva DHCP, máquina, etiquetas, la MAC vista y la de la reserva (un trozo) y el fabricante de la MAC vista |
-| **Segmentos** | La red («10.20.» o «10.20.0.0/16»), la VLAN (el número), descripción y etiquetas |
+| **Segmentos** | La red («192.0.2.» o «192.0.2.0/24»), la VLAN (el número), descripción y etiquetas |
 | **Rangos** y **VRF** | Descripción y servidor DHCP; nombre, RD y descripción |
 | **Personas** | Nombre, login, código, correo, teléfono, cargo, descripción, empresa, sus grupos y etiquetas |
 | **Grupos de personas** | Nombre, descripción, su ruta (los grupos que lo contienen) y etiquetas |

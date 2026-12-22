@@ -127,7 +127,7 @@ los filtros es ir a su lista (con sus columnas). En las IPs, la MAC vista sale p
 «Buscar» mira el nombre, la descripción, los números de serie y de inventario, los IMEI, el usuario admin, el sistema
 operativo (y su versión), el responsable, el modelo (y su part number), el fabricante del modelo, la categoría, el
 proveedor, el departamento, la sede, la ubicación (su ruta y su sede), el clúster, el anfitrión, las etiquetas, sus IPs
-(por el principio: «10.0.1») y sus MACs (un trozo, escrito como sea: «02:00:5e», «02-00-5E»; sin separadores, al menos
+(por el principio: «192.0.2») y sus MACs (un trozo, escrito como sea: «02:00:5e», «02-00-5E»; sin separadores, al menos
 6 cifras). Con varias palabras, cada una tiene que estar en alguno de esos sitios: «globex 7010» encuentra las del modelo
 GX-7010 del fabricante Globex. Da igual cómo se separe: «zentro gate», «zentro-gate» y «zentrogate» encuentran el
 modelo «Zentro Gate 200F» (ver [Buscar](buscar.md)). Los comentarios no se miran.

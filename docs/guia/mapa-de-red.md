@@ -3,7 +3,7 @@
 En **Conexiones → Mapa de red** se ve la red de un vistazo: cada ubicación con todo lo que tiene dentro (hipervisores
 y sus máquinas virtuales, NAS, switches, cortafuegos...) y cómo se une todo. Se acerca y se aleja como un mapa, y al
 acercarse se ve más: de lejos, cada ubicación con su resumen; más cerca, sus máquinas; muy cerca, cada máquina virtual
-y los cables. Las redes (los segmentos: el 10.10.10.0/24, el 192.168.1.0/24...) no se dibujan de entrada: el
+y los cables. Las redes (los segmentos: el 192.0.2.0/24, el 198.51.100.0/24...) no se dibujan de entrada: el
 desplegable **Redes** resalta las máquinas de una, y la casilla **Ver redes (nivel 3)** las dibuja (ver
 [Las redes](#las-redes)). Lo abre quien puede
 ver los enlaces (los dos grupos), lo mismo que la [vista de cables](diagrama-de-red.md). Para ver una ubicación o una sede
@@ -116,14 +116,14 @@ diez redes, sus líneas cruzando el mapa no se entienden. Hay dos maneras de ver
 
 - **Redes** (el desplegable de encima del mapa): las redes del mapa, cada una con su color, su descripción y cuántas
   máquinas del mapa tienen una IP en ella («21 máquinas»). Al elegir una **se resaltan las máquinas con una IP en
-  ella** (con un halo de su color) y lo demás se atenúa; abajo a la izquierda del mapa lo dice: «Red 10.10.10.0/24 ·
+  ella** (con un halo de su color) y lo demás se atenúa; abajo a la izquierda del mapa lo dice: «Red 192.0.2.0/24 ·
   Servidores — 21 máquinas». En cada nivel, lo que se ve: de cerca, cada máquina; en el medio, la máquina, su grupo
   («NAS ×7») o el «+3 MV» del hipervisor de sus virtuales (el hipervisor no se resalta si él no está en la red); de
   lejos, el símbolo de la pasarela o del hipervisor y el recuadro de cada ubicación en la que tiene algo. **Ninguna**
   (o la × del aviso) lo quita. La red elegida va en la dirección de la página (`?red=`), como los filtros: se puede
   guardar o mandar. En el panel de una máquina, sus redes son enlaces: pulsar una la resalta.
 - **Ver redes (nivel 3)** (la casilla de encima del mapa, sin marcar de entrada; el navegador la recuerda): dibuja
-  cada red como una píldora **«Red 10.10.10.0/24»** (en el medio y de cerca, con su descripción y su VLAN), en una
+  cada red como una píldora **«Red 192.0.2.0/24»** (en el medio y de cerca, con su descripción y su VLAN), en una
   franja encima de todo el mapa, cada una sobre sus máquinas y sin pisar a otra ni los nombres de las sedes. Sus
   líneas (**nivel 3**, lo que se habla por IP) son finas, discontinuas y del color de su red: de lejos, de cada
   pasarela (un router o un cortafuegos con IPs en tres redes sale unido a las tres: es lo que las comunica) y, más
@@ -204,10 +204,10 @@ Cómo busca:
 
 - Sin tildes ni mayúsculas y **sin separadores**: «forti gate», «fortigate» y «Forti-Gate» encuentran FortiGate.
 - Con **varias palabras, todas**, cada una en cualquiera de los campos: «globex nas», los NAS de Globex.
-- Las **IPs**, todas las de cada máquina (no solo la principal): una **IP entera** («10.10.10.2») encuentra esa y
-  ninguna más (no la 10.10.10.20); las **IPs, por su principio**, con un trozo: «10.10.10.», todo ese rango, y
-  «10.10», todas las que empiezan así; «10.10.10.0/24», las IPs de esa red. Un número con puntos solo se busca en las
-  IPs (así «10.1» no encuentra «PC-0101»); uno de hasta tres cifras («192»), en las IPs y en los textos.
+- Las **IPs**, todas las de cada máquina (no solo la principal): una **IP entera** («192.0.2.2») encuentra esa y
+  ninguna más (no la 192.0.2.20); las **IPs, por su principio**, con un trozo: «192.0.2.», todo ese rango, y
+  «192.0», todas las que empiezan así; «192.0.2.0/24», las IPs de esa red. Un número con puntos solo se busca en las
+  IPs (así «192.0» no encuentra «PC-1920»); uno de hasta tres cifras («192»), en las IPs y en los textos.
 - Las **MACs, escritas de cualquier forma** (00:11:22:33:44:55, 0011.2233.4455, 00-11-22-33-44-55 o sin separadores)
   y también por un trozo: con separadores, desde 4 cifras («44:55»); sin ellos, desde 6 («334455»).
 - Las MACs y el número de serie, solo a quien puede verlos (las MACs, con permiso para ver las MACs; el número de

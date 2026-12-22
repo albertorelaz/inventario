@@ -61,7 +61,7 @@ administración (quien puede cambiar los perfiles de acceso) decide a qué equip
 - **Si su destino cambia sin la administración, no se le manda nada.** La IP principal y el nombre los cambia también
   quien edita las máquinas o las IPs (también la dirección de su IP principal, en la ficha de la IP), el escáner o una
   importación. Hasta que alguien de la administración lo confirme, la lectura periódica no le manda las claves (sale
-  como **Aviso de configuración**: «Ha cambiado adónde se lee: ahora sería 10.20.0.60 (antes, 10.20.0.50)… No se le
+  como **Aviso de configuración**: «Ha cambiado adónde se lee: ahora sería 192.0.2.60 (antes, 192.0.2.50)… No se le
   ha mandado nada.»), **Probar** tampoco, y la [exportación a Nagios](nagios.md) la deja sin su servicio SNMP.
 - **Confirmarlo**: arriba en **Lecturas SNMP**, **Destinos por confirmar** dice cada uno, con el confirmado y el de
   ahora. Compruébalo (que ese equipo es el suyo) y pulsa **Confirmar** (solo la administración; los demás lo ven sin
@@ -149,7 +149,7 @@ El equipo tiene que dejar consultar por SNMP desde la IP del servidor (UDP, puer
 - **Los vecinos** que anuncian por LLDP y CDP los equipos de al lado: en qué puerto está cada uno, con su nombre, su
   puerto y su IP. De dónde sale cada cable.
 - **La tabla ARP** de un router o un switch de capa 3: cuántas entradas tiene.
-- **Las direcciones del equipo**: sus propias IPs con su prefijo (10.20.0.1/24) y la interfaz en la que está cada
+- **Las direcciones del equipo**: sus propias IPs con su prefijo (192.0.2.1/24) y la interfaz en la que está cada
   una, por ejemplo la interfaz de VLAN de un switch de capa 3 (Vlan20). Solo IPv4, sin la de loopback (127.0.0.1).
   Salen de la tabla de direcciones de siempre (ipAddrTable) o, si el equipo no la tiene, de la nueva de IP-MIB
   (ipAddressTable), y en esa sin las de difusión. Si el equipo no dice el prefijo de una, sale sin él.
@@ -721,7 +721,7 @@ apuntados) en la última buena. El estado es uno de tres:
   API, en [La API de los cortafuegos](cortafuegos.md)).
 
 Si en la última ronda entera **no se ha cambiado la puerta de enlace de algún segmento por ese equipo**, bajo su
-estado, en naranja, sale el segmento con el porqué en corto: «Puerta de enlace sin cambiar por él en 10.0.10.0/24: no
+estado, en naranja, sale el segmento con el porqué en corto: «Puerta de enlace sin cambiar por él en 198.51.100.0/24: no
 se ha podido leer y puede ser su router.» (una de sus direcciones está en el segmento o es su puerta de enlace) o «…:
 no se ha podido leer y aún no se saben sus direcciones.» (su última lectura buena no las guardó, como las de antes de
 actualizar; ver [Puerta de enlace y VLAN de los segmentos](#puerta-de-enlace-y-vlan-de-los-segmentos)). Cada segmento
@@ -750,9 +750,9 @@ API de un cortafuegos ([La API de los cortafuegos](cortafuegos.md)), cuándo se 
 hubo (con la última buena; si es un aviso de configuración, como tal y con qué corregir), cuánto se leyó en la última
 buena y **todas sus direcciones**, cada una con un enlace a su segmento. Si en la última ronda entera no se ha
 cambiado por ella la puerta de enlace de algún segmento, lo dice entero: cada segmento con lo leído que no se ha
-puesto y con lo que se queda («10.0.10.0/24: leída 10.0.10.2, VLAN 10; se queda como está (10.0.10.254, VLAN 10);
-también por «rt-sede-3».») y el porqué. La ven quienes ven los perfiles de acceso. En la ficha del perfil, cada equipo
-dice su estado.
+puesto y con lo que se queda («198.51.100.0/24: leída 198.51.100.2, VLAN 10; se queda como está (198.51.100.254,
+VLAN 10); también por «rt-sede-3».») y el porqué. La ven quienes ven los perfiles de acceso. En la ficha del perfil,
+cada equipo dice su estado.
 
 **A mano**, en el servidor, en `/srv/inventario`, desde el contenedor `lecturas` (o desde el de la web: los dos
 llevan la clave de cifrado; el del descubrimiento, no):
@@ -820,8 +820,8 @@ Al acabar cada ronda entera (no con `--equipo`: con un equipo suelto no se sabr�
 segmento; con `--simular`, solo dice lo que cambiaría, abajo), la aplicación mira las direcciones de los equipos
 leídos **que enrutan** (también de uno leído cuyo resultado no se ha podido guardar: se ha leído, y sus direcciones
 cuentan). En cada segmento de la tabla global, IPv4 y que no agrupa a otros, las candidatas son las direcciones que
-caen dentro **con su mismo prefijo** (la 10.0.10.1/24 en el 10.0.10.0/24; una /32 de gestión o un prefijo distinto,
-no):
+caen dentro **con su mismo prefijo** (la 198.51.100.1/24 en el 198.51.100.0/24; una /32 de gestión o un prefijo
+distinto, no):
 
 - **Solo cuentan los equipos que enrutan.** Cada equipo lo dice por SNMP (ipForwarding, de IP-MIB: sí o no); un
   cortafuegos leído por su API enruta siempre. Así, la IP de gestión de un switch que no enruta no pasa a ser la
@@ -832,7 +832,7 @@ no):
 - **Una sola IP candidata** (aunque la tengan varios equipos): es su **puerta de enlace** y, si se sabe, su **VLAN**:
   la del nombre de su interfaz (Vlan10, Vl10, Vlanif30, irb.20...) o, si es un puerto de acceso, su VLAN de acceso.
   Son datos [auto]: lo escrito a mano se pisa. Sale en el historial del segmento firmado «SNMP», con el motivo «Leída
-  en «rt-sede» (antes 10.0.10.254, VLAN 110)». Si no se sabe la VLAN, se queda la que había.
+  en «rt-sede» (antes 198.51.100.254, VLAN 110)». Si no se sabe la VLAN, se queda la que había.
 - **Varias** (dos routers con HSRP o VRRP, cada uno con su IP): no se cambia nada, y la orden lo dice al final («2
   routers candidatos (...), no se cambia su puerta de enlace»). Se escribe a mano la IP virtual.
 - Si en la ronda **un equipo de red no se ha podido leer**, podría ser el otro router de un segmento (y el que sí se
@@ -840,12 +840,12 @@ no):
   tienen dentro una de **sus IPs del inventario** (las de su máquina), una de las **direcciones de su última lectura
   buena** (cada lectura buena las guarda) o tienen una de ellas de **puerta de enlace**. Los demás segmentos se ponen
   como siempre. La orden dice al final cuáles no se han cambiado y por qué equipo («No se cambia la puerta de enlace
-  de 10.0.10.0/24 y 10.0.20.0/24: no se ha podido leer «rt-sede-2», que puede ser su router.»); solo los segmentos en
-  los que algo cambiaría, no los que ya están como lo leído. Lo mismo queda en ese equipo, en **Lecturas SNMP** (bajo
-  su estado, mientras su última lectura falle) y en la tarjeta **Lectura periódica** de su ficha (cada segmento, con
-  lo leído que no se ha puesto y por qué), hasta la siguiente ronda entera en la que ya no frene ninguno: un
-  `--equipo` suelto no lo cambia. Uno cuya última lectura buena dijo que **no enruta** no es el router de nadie: sin
-  leer, no deja ningún segmento sin cambiar.
+  de 198.51.100.0/24 y 203.0.113.0/24: no se ha podido leer «rt-sede-2», que puede ser su router.»); solo los
+  segmentos en los que algo cambiaría, no los que ya están como lo leído. Lo mismo queda en ese equipo, en **Lecturas
+  SNMP** (bajo su estado, mientras su última lectura falle) y en la tarjeta **Lectura periódica** de su ficha (cada
+  segmento, con lo leído que no se ha puesto y por qué), hasta la siguiente ronda entera en la que ya no frene
+  ninguno: un `--equipo` suelto no lo cambia. Uno cuya última lectura buena dijo que **no enruta** no es el router de
+  nadie: sin leer, no deja ningún segmento sin cambiar.
 - **Al actualizar**, las lecturas que ya había no tienen guardadas sus direcciones (se guardan desde entonces, en
   cada lectura buena). De un equipo sin leer cuya última lectura buena es de hace **menos de 7 días** y no las
   guardó, no se sabe en qué otros segmentos está: además de los de sus IPs del inventario, esa ronda no se cambia por
@@ -872,7 +872,7 @@ no):
 
 **Para verlo antes** (antes de la primera ronda, o de dar un perfil de acceso a más equipos), `lee_snmp --simular`
 sin `--equipo` lee todos y dice, sin guardar nada, la puerta de enlace y la VLAN que cambiarían en cada segmento, con
-lo que tiene ahora («10.0.10.0/24: pasaría a 10.0.10.1, VLAN 10. Leída en «rt-sede» (antes 10.0.10.254, VLAN
+lo que tiene ahora («198.51.100.0/24: pasaría a 198.51.100.1, VLAN 10. Leída en «rt-sede» (antes 198.51.100.254, VLAN
 110).»), los que no se cambiarían y por qué, y al final qué equipos cuentan («Cuentan las direcciones de «rt-sede» y
 «fw-sede», que enrutan; no cuentan las de 12 equipos que no enrutan.»). Si un segmento pasaría a una IP que no es su
 puerta de enlace, es de un equipo que enruta y tiene ahí una dirección (un switch de nivel 3 con su IP de gestión en
@@ -902,11 +902,11 @@ equipos con perfil SNMP (o, si es más fácil, hacia los rangos que se escanean)
 salida, ábrela solo para eso; la aplicación no abre nada por su cuenta. Las preguntas de la lectura periódica (el
 contenedor `lecturas`) y las de **Probar** (la web) salen de contenedores de Docker, con la IP del servidor: pasan por
 la cadena de reenvío (forward), no por la de salida; las de `manage.py snmp` en el descubrimiento, por la de salida.
-Por ejemplo, con nftables y los equipos de red en 10.20.0.0/24:
+Por ejemplo, con nftables y los equipos de red en 192.0.2.0/24:
 
 ```
-nft add rule inet filter output ip daddr 10.20.0.0/24 udp dport 161 accept
-nft add rule inet filter forward ip daddr 10.20.0.0/24 udp dport 161 accept
+nft add rule inet filter output ip daddr 192.0.2.0/24 udp dport 161 accept
+nft add rule inet filter forward ip daddr 192.0.2.0/24 udp dport 161 accept
 ```
 
 Con el bastionado ([docs/bastionado.md](../bastionado.md)) ya está: `RANGOS_SNMP` y `PUERTOS_SNMP` de
