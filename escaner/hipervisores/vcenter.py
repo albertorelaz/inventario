@@ -16,7 +16,7 @@ través de su vCenter.
   discos, sus tarjetas con su MAC, si está encendida y su UUID de instancia, que es su ID estable). Los hosts que no
   están en un clúster no se leen. Una virtual sin su detalle (no se ha podido leer, o se ha acabado el plazo de la
   lectura antes) se queda con lo de la lista, sin su UUID, sus MACs ni su disco (Virtual.completa), con un aviso que la
-  nombra; lo leído vale.
+  nombra; lo leído vale (y su enlace se encuentra por su ID de vCenter, Virtual.ref).
 - Lo de dentro, solo de las encendidas y si se puede: el sistema y el nombre (guest/identity) y las IPs de cada tarjeta
   (guest/networking/interfaces), que da VMware Tools. Que no esté instalado o no responda es normal: esa virtual se
   queda sin ello. Se deja de preguntar si queda poco plazo (RESERVA) o si la cuenta no tiene permiso.

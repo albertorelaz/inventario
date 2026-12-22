@@ -545,10 +545,11 @@ class VCenter(ConCluster):
 
     def test_sin_su_detalle_no_cambia_su_enlace(self):
         self.ronda(clusteres=[self.cpd])
-        self.assertEqual(VirtualLeida.objects.get(maquina=self.app01).id_externo, UUID_101)
-        # su detalle no se puede leer: sigue con su máquina (por el nombre de su enlace) y lo de la lista, y su enlace
-        # no pasa a su ID de vCenter («vm-101», que se repite entre un vCenter y otro)
-        lista = js([{'vm': 'vm-101', 'name': 'app01', 'power_state': 'POWERED_OFF', 'cpu_count': 4,
+        e = VirtualLeida.objects.get(maquina=self.app01)
+        self.assertEqual((e.id_externo, e.ref), (UUID_101, 'vm-101'))
+        # su detalle no se puede leer: sigue con su máquina (por su ID de vCenter, aunque se haya renombrado) y lo de la
+        # lista, y su enlace no pasa a su ID de vCenter («vm-101», que se repite entre un vCenter y otro)
+        lista = js([{'vm': 'vm-101', 'name': 'app01-nueva', 'power_state': 'POWERED_OFF', 'cpu_count': 4,
                      'memory_size_MiB': 8192}, {'vm': 'vm-102', 'name': 'app02', 'power_state': 'POWERED_OFF'}])
         self.ahora += timezone.timedelta(minutes=15)
         self.ronda({('GET', f'{V}/vm?clusters=domain-c8'): (200, lista), ('GET', f'{V}/vm/vm-101'): (500, b''),
@@ -563,6 +564,57 @@ class VCenter(ConCluster):
         self.assertFalse(any('«aplicacion-uno»' in a for a in avisos), avisos)
         self.assertTrue(any('No se ha podido leer el detalle de 2 virtuales' in a for a in avisos), avisos)
         self.assertEqual(EquipoDescubierto.objects.filter(nombre='app02').count(), 1)       # la de la primera
+
+    def test_una_nueva_que_se_llama_como_una_borrada_no_es_ella(self):
+        # vm-101 (app01) se borra y se crea vm-150 con su mismo nombre (Terraform: destroy y create); su detalle no se
+        # lee en esta vuelta, ni en la siguiente: no es app01, que no cambia y sigue con su enlace
+        self.ronda(clusteres=[self.cpd])
+        antes = self.m(self.app01)
+        nueva = {('GET', f'{V}/vm?clusters=domain-c8'): (200, js([
+                     {'vm': 'vm-150', 'name': 'app01', 'power_state': 'POWERED_OFF', 'cpu_count': 8,
+                      'memory_size_MiB': 16384}])),
+                 ('GET', f'{V}/vm?hosts=host-11'): (200, js([])),
+                 ('GET', f'{V}/vm?hosts=host-12'): (200, js([{'vm': 'vm-150'}])),
+                 ('GET', f'{V}/vm/vm-150'): (500, b'')}
+        for _ in range(2):
+            self.ahora += timezone.timedelta(minutes=15)
+            self.ronda(nueva, clusteres=[self.cpd])
+            app01 = self.m(self.app01)
+            self.assertEqual((app01.cpu, app01.memoria_mb, app01.estado, app01.host),
+                             (antes.cpu, antes.memoria_mb, antes.estado, antes.host))
+            e = VirtualLeida.objects.get(maquina=self.app01)
+            self.assertEqual((e.id_externo, e.ref, e.nombre), (UUID_101, 'vm-101', 'app01'))
+            self.assertTrue(any('no está en la API: «aplicacion-uno»' in a
+                                for a in LecturaCluster.objects.get(cluster=self.cpd).avisos))
+        # con su detalle (otro UUID), tampoco: va a la cola, como nueva
+        con_detalle = {**nueva, ('GET', f'{V}/vm/vm-150'): (200, js({
+            'name': 'app01', 'power_state': 'POWERED_OFF', 'identity': {
+                'instance_uuid': '5003a1b2-0000-4000-8000-000000000150'},
+            'cpu': {'count': 8}, 'memory': {'size_MiB': 16384}, 'disks': {},
+            'nics': {'4000': {'mac_address': '02:00:00:00:01:50'}}}))}
+        self.ahora += timezone.timedelta(minutes=15)
+        self.ronda(con_detalle, clusteres=[self.cpd])
+        self.assertEqual(self.m(self.app01).cpu, antes.cpu)
+        self.assertEqual(VirtualLeida.objects.get(maquina=self.app01).id_externo, UUID_101)
+        self.assertTrue(EquipoDescubierto.objects.filter(nombre='app01').exists())
+
+    def test_un_enlace_de_antes_de_guardar_su_id_de_vcenter(self):
+        # el enlace sin su ID de vCenter (de antes de la migración): sin su detalle, por su nombre no se casa ni se
+        # olvida (no cambia, ni se dice que ya no está); con su detalle, por su UUID, y guarda ya su ID de vCenter
+        self.ronda(clusteres=[self.cpd])
+        VirtualLeida.objects.update(ref='')
+        antes = self.m(self.app01)
+        lista = js([{'vm': 'vm-101', 'name': 'app01', 'power_state': 'POWERED_ON', 'cpu_count': 8,
+                     'memory_size_MiB': 16384}])
+        self.ahora += timezone.timedelta(minutes=15)
+        self.ronda({('GET', f'{V}/vm?clusters=domain-c8'): (200, lista), ('GET', f'{V}/vm/vm-101'): (500, b'')},
+                   clusteres=[self.cpd])
+        self.assertEqual(self.m(self.app01).cpu, antes.cpu)
+        self.assertFalse(any('aplicacion-uno' in a for a in LecturaCluster.objects.get(cluster=self.cpd).avisos))
+        self.assertEqual(VirtualLeida.objects.get(maquina=self.app01).ref, '')
+        self.ahora += timezone.timedelta(minutes=15)
+        self.ronda(clusteres=[self.cpd])
+        self.assertEqual(VirtualLeida.objects.get(maquina=self.app01).ref, 'vm-101')
 
     def test_una_copia_con_la_misma_mac_en_otro_cluster(self):
         # Laboratorio tiene una copia de app01 con su misma MAC (la de otro CPD, o una restaurada), apagada

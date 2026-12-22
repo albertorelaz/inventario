@@ -15,15 +15,16 @@ cambia en las máquinas va firmado en el historial: «API», con el motivo «Le�
   el UUID de instancia de vCenter, también si viene de otro clúster de vCenter), después por su MAC (la de una sola
   máquina virtual, que no vaya ya con una virtual de otro clúster que su lectura sigue viendo, salvo que esta esté
   encendida y aquella no: la copia de otro CPD con la misma MAC no se la quita en cada ronda) y, si no, por su nombre
-  o su nombre corto (de una sola, y que no vaya ya con una virtual de otro clúster). Una máquina, con una sola virtual
-  por lectura. En Proxmox VE un VMID se vuelve a usar al borrar una virtual: si el de antes iba con otro nombre y
+  o su nombre corto (de una sola, y que no vaya ya con otra virtual, de este clúster o de otro: una nueva que se llama
+  como una borrada no es ella). Una máquina, con una sola virtual por lectura. En Proxmox VE un VMID se vuelve a usar al borrar una virtual: si el de antes iba con otro nombre y
   ninguna de sus MACs es de la máquina ni de las que tenía en la lectura anterior (VirtualLeida.macs), es otra virtual
   y no se usa ese enlace; sin su configuración no se sabe: no se casa ni se olvida (esa máquina no cambia en esta
   lectura, queda reservada, y ninguna otra virtual se la lleva por su MAC ni por su nombre).
 - Una virtual que no se ha leído entera (Virtual.completa: sin su configuración o su detalle, porque no se ha podido o
   porque se ha acabado el plazo) no tiene sus MACs ni su disco: el disco no cambia y no va a la cola. Una de vCenter
-  sin su detalle no tiene su UUID: se busca su enlace por el nombre que tenía en la API en este clúster, y su enlace
-  no cambia de ID (el de vCenter, «vm-101», se repite entre un vCenter y otro).
+  sin su detalle no tiene su UUID: se busca su enlace en este clúster por su ID de vCenter («vm-101», VirtualLeida.ref:
+  no por su nombre), y su enlace no cambia de ID (el de vCenter se repite entre un vCenter y otro). Un enlace de antes
+  de guardar ese ID, con su nombre en la API: no se sabe si es ella, no se casa ni se olvida.
 - De cada una se pone al día lo que es de la API: el anfitrión y el clúster (si su host está en el inventario; si no,
   no se cambia el anfitrión, y a una sin anfitrión se le pone el clúster), las vCPU, la memoria y el disco (si los
   dice) y, en las de Maquina.LOS_TOCA_EL_ESCANER, Activa o Apagada según esté encendida o apagada (una en pausa o
@@ -292,11 +293,16 @@ class _Aplica:
             for e in (VirtualLeida.objects.filter(cluster__plataforma='vmware', id_externo__in=ids)
                       .exclude(cluster=self.cluster).select_related('maquina')):
                 enlaces.setdefault(e.id_externo, e)
-        # sin su ID estable (vCenter sin su detalle): su enlace de este clúster, por el nombre que tenía en la API
-        por_nombre_api = {}
+        # sin su ID estable (vCenter sin su detalle): su enlace de este clúster, por su ID de vCenter (el moref). Los
+        # enlaces de antes de guardarlo (sin él), por el nombre que tenía en la API, solo para no tocarla: no se sabe
+        # si es ella (una nueva que se llama como una borrada no lo es)
+        por_ref, sin_ref = {}, {}
         if any(not v.id for v in virtuales):
             for e in VirtualLeida.objects.filter(cluster=self.cluster).select_related('maquina'):
-                por_nombre_api.setdefault(e.nombre.strip().lower(), []).append(e)
+                if e.ref:
+                    por_ref.setdefault(e.ref, []).append(e)
+                else:
+                    sin_ref.setdefault(e.nombre.strip().lower(), []).append(e)
         todas = [m for v in virtuales for m in v.macs]
         de_mac = {m.direccion: m.maquina for m in MAC.objects.filter(direccion__in=todas, maquina__isnull=False)
                   .select_related('maquina')}
@@ -311,9 +317,15 @@ class _Aplica:
             self.usadas.add(maquina.pk)
             self.contadas.add(id(virtual))
 
-        # 1. por su ID (y, las que no lo traen, por el nombre de su enlace)
+        # 1. por su ID (y, las que no lo traen, por su ID de vCenter)
         for v in sorted(virtuales, key=lambda v: not v.id):
-            e = enlaces.get(v.id) if v.id else _unica(por_nombre_api.get(v.nombre.strip().lower(), []))
+            if v.id:
+                e = enlaces.get(v.id)
+            elif (e := _unica(por_ref.get(v.ref, []) if v.ref else [])) is None:
+                antiguo = _unica(sin_ref.get(v.nombre.strip().lower(), []))
+                if antiguo is not None and antiguo.maquina_id not in self.usadas:
+                    self._duda(v, antiguo)
+                continue
             if e is None or e.maquina_id in self.usadas:
                 continue
             if self.lectura.plataforma == 'proxmox':
@@ -354,13 +366,13 @@ class _Aplica:
                 self.contadas.add(id(v))
             else:
                 casa(v, maquina)
-        # 3. por su nombre (o su nombre corto), entre las virtuales sin retirar que no van con una virtual de otro
-        #    clúster: dos clústeres con una virtual que se llama igual no se la quitan el uno al otro en cada ronda
+        # 3. por su nombre (o su nombre corto), entre las virtuales sin retirar que no van con otra virtual (de este
+        #    clúster o de otro): una nueva que se llama como una borrada no se lleva la máquina de aquella, y dos
+        #    clústeres con una virtual que se llama igual no se la quitan el uno al otro en cada ronda
         libres = [v for v in virtuales if id(v) not in self.contadas]
         if libres:
-            candidatas = [m for m in Maquina.objects.filter(tipo='virtual').exclude(Maquina.RETIRADOS)
-                          .exclude(pk__in=self.usadas)
-                          .filter(Q(virtual_leida__isnull=True) | Q(virtual_leida__cluster=self.cluster))]
+            candidatas = [m for m in Maquina.objects.filter(tipo='virtual', virtual_leida__isnull=True)
+                          .exclude(Maquina.RETIRADOS).exclude(pk__in=self.usadas)]
             por_nombre, por_corto = {}, {}
             for m in candidatas:
                 por_nombre.setdefault(m.nombre.strip().lower(), []).append(m)
@@ -469,12 +481,17 @@ class _Aplica:
         if virtual.encendida:
             visto['encendida_vista'] = self.ahora
         if not virtual.id:
-            # sin su ID estable (vCenter sin su detalle): su enlace no cambia de ID ni de clúster, solo lo visto
-            VirtualLeida.objects.filter(maquina=maquina, cluster=self.cluster).update(**visto)
+            # sin su ID estable (vCenter sin su detalle, encontrada por su ID de vCenter): su enlace no cambia de ID
+            # ni de clúster, solo lo visto
+            VirtualLeida.objects.filter(maquina=maquina, cluster=self.cluster).update(
+                nombre=virtual.nombre[:200], **visto)
             return
-        # el enlace: el ID de la API no lo puede tener otra (la de antes con ese ID ya no es esta virtual)
+        # el enlace: ni el ID de la API ni el de vCenter los puede tener otra (la de antes con ellos ya no es esta)
         VirtualLeida.objects.filter(cluster=self.cluster, id_externo=virtual.id).exclude(maquina=maquina).delete()
-        datos = {'cluster': self.cluster, 'id_externo': virtual.id, 'nombre': virtual.nombre[:200], **visto}
+        if virtual.ref:
+            VirtualLeida.objects.filter(cluster=self.cluster, ref=virtual.ref).exclude(maquina=maquina).update(ref='')
+        datos = {'cluster': self.cluster, 'id_externo': virtual.id, 'nombre': virtual.nombre[:200],
+                 'ref': virtual.ref[:80], **visto}
         if virtual.completa:
             datos['macs'] = virtual.macs
         VirtualLeida.objects.update_or_create(maquina=maquina, defaults=datos)
