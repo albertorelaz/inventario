@@ -328,6 +328,13 @@ class Lee(TestCase):
         # una de menos, con columnas vacías de más, vale (como las que deja Excel)
         cabe = csv_de('srv-ejemplo;bash;5.2' + ';' * (auditoria.LARGO_LINEA - 30))
         self.assertEqual((lee(cabe).filas, lee(cabe).malas_total), (1, 0))
+        # el tope es lo de la línea, sin contar su fin («\n» o «\r\n»): una de LARGO_LINEA justos vale
+        justa = 'srv-ejemplo;bash;5.2'.ljust(auditoria.LARGO_LINEA, ';')
+        for fin in ('\n', '\r\n'):
+            with self.subTest(fin=fin):
+                self.assertEqual(lee(fin.join(['Máquina;Software;Versión', justa, '']).encode()).filas, 1)
+                with self.assertRaisesMessage(lectura.FicheroInvalido, 'La línea 2 pasa de 10.000 caracteres'):
+                    lee(fin.join(['Máquina;Software;Versión', justa + ';', '']).encode())
 
     def test_un_excel_con_millones_de_celdas_no_se_abre(self):
         """openpyxl lee todas las celdas de una fila antes de quedarse con las primeras columnas: uno de 33 KB con

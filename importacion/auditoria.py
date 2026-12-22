@@ -261,10 +261,10 @@ def _lineas(texto_):
     caracteres de cada una: una línea más larga no es de una auditoría (lectura.FicheroInvalido), y leerla entera (20
     millones de «;» son 20 millones de celdas vacías) costaría cientos de MB."""
     for numero in itertools.count(1):
-        linea = texto_.readline(LARGO_LINEA + 1)
+        linea = texto_.readline(LARGO_LINEA + 2)        # lo de la línea y su fin («\r\n», dos caracteres)
         if not linea:
             return
-        if len(linea) > LARGO_LINEA:
+        if len(linea.rstrip('\r\n')) > LARGO_LINEA:      # el tope, sin contar el fin de línea
             raise lectura.FicheroInvalido(
                 f'La línea {numero} pasa de {miles(LARGO_LINEA)} caracteres: no parece un fichero de la auditoría (una '
                 'fila por programa).')
