@@ -735,8 +735,10 @@ srv-ejemplo2;Visor de PDF de ejemplo;24.1.0
 - Las filas vacías no cuentan, y las repetidas (la misma máquina, el mismo nombre y la misma versión, sin mirar
   mayúsculas) cuentan una vez.
 - Como mucho, **20.000 filas con datos y 20 MB** por fichero subido en la página (unos 100 servidores de 200
-  programas). Uno más grande se divide por máquinas (cada máquina, entera en un fichero) o se importa desde el
-  servidor con [`importa_auditoria`](#desde-el-servidor-importa_auditoria), hasta 50 MB.
+  programas), y que no llegue más allá de la fila 40.001 contando las vacías (en un Excel, también las vacías del
+  final que guardó con formato). Uno más grande se divide por máquinas (cada máquina, entera en un fichero) o se
+  importa desde el servidor con [`importa_auditoria`](#desde-el-servidor-importa_auditoria), hasta 50 MB. De un Excel
+  solo se leen las tres columnas y la de al lado.
 
 ### Cómo se saca en cada servidor
 
@@ -790,8 +792,8 @@ Varios servidores van en un mismo fichero con una sola cabecera: por ejemplo, en
 ### Subir, revisar e importar
 
 1. En **Software de la auditoría**, elige el fichero y el **día de la auditoría** (por defecto, hoy; no uno que aún no
-   ha llegado) y pulsa **Comprobar**. Si el fichero no se puede leer (otra codificación, otra cabecera, más filas de
-   las que caben), lo dice ahí mismo y no se guarda.
+   ha llegado ni de antes de 2000, que sería un año mal escrito) y pulsa **Comprobar**. Si el fichero no se puede
+   leer (otra codificación, otra cabecera, más filas de las que caben), lo dice ahí mismo y no se guarda.
 2. La revisión dice, **sin haber guardado nada**, lo que se haría: en cada máquina, cuántos programas se apuntarían,
    cuántos se quitarían y cuántos ya están (con sus nombres, los 20 primeros de cada cosa), cuántos se darían de alta
    en el catálogo, y por qué algo no se quita o no se apunta; después, las máquinas que no están en el inventario (con
@@ -809,7 +811,8 @@ importaciones](#las-importaciones), con la entidad «Software de la auditoría»
 
 **Quién**: quien puede importar y además dar de alta, cambiar y quitar el software instalado de las máquinas («Uso
 diario» puede). Si el fichero trae programas que no están en el catálogo, hace falta además poder dar de alta software
-en él, como al importarlo con su plantilla: sin ese permiso, la revisión lo dice y no deja importar.
+en él, como al importarlo con su plantilla: sin ese permiso, la revisión lo dice y no deja importar (ver [Permisos y
+cuentas](permisos-y-cuentas.md)).
 
 ### Qué hace en cada máquina
 
@@ -832,19 +835,27 @@ en él, como al importarlo con su plantilla: sin ese permiso, la revisión lo di
 - **Una máquina con alguna fila con errores no pierde nada**: se apunta lo que se puede y no se quita nada hasta que
   el fichero la traiga entera y sin errores. Lo mismo con más de 5.000 programas en una máquina (se apuntan los 5.000
   primeros).
+- **Si una fila con errores no dice con seguridad de qué máquina es, no se quita nada de ninguna máquina del
+  fichero**: una sin la máquina (un Excel que la pone solo en la primera fila de cada una) o una con columnas de más
+  cuando la Máquina no es la primera columna (un `;` sin comillas en el nombre la ha movido). Puede ser de cualquiera,
+  y quitarle a una lo que sí tiene sería peor que no quitar nada. La revisión lo dice en cada máquina.
 - **Las máquinas que no vienen en el fichero no se tocan**: un fichero con solo un servidor solo cambia ese.
 - Lo de **«Programas que no se apuntan»** de [Ajustes](ajustes.md#software-instalado) no se apunta, y lo de una
   auditoría anterior que ahora está en esa lista se quita.
 - Como mucho, 10.000 programas de las auditorías en una máquina: lo que no cabe no se apunta, y la revisión lo dice.
 - Si la máquina ya tiene software de una auditoría de un día posterior, la revisión lo avisa: importar una más antigua
   la reemplaza igual.
+- Si la máquina ya tiene software apuntado por la lectura SNMP, la revisión lo avisa: lo que los dos escriben de otra
+  forma sale dos veces, uno de cada origen, y en Windows es casi todo ([SNMP o auditoría](snmp.md#snmp-o-auditoría)).
+  Un servidor que el SNMP lee entero no hace falta auditarlo.
 - Al acabar, se quita del catálogo lo que tenía alta automática y ya no está en ninguna máquina, con el mismo motivo.
 
 ### Desde el servidor: importa_auditoria
 
 Para un fichero de más de 20.000 filas (hasta 50 MB), sin el máximo de filas de la página. `--simular` dice lo que haría
 en cada máquina y no guarda nada; sin él, lo hace todo en una transacción, como la página, firmado «Sistema» con el
-motivo «Auditoría del …». `--fecha` es el día de la auditoría (dd/mm/aaaa o aaaa-mm-dd; por defecto, hoy):
+motivo «Auditoría del …». `--fecha` es el día de la auditoría (dd/mm/aaaa o aaaa-mm-dd; por defecto, hoy; no de antes
+de 2000):
 
 ```sh
 sudo docker compose exec -T web python manage.py importa_auditoria --simular --fecha 01/12/2026 /dev/stdin < auditoria.csv
@@ -853,7 +864,20 @@ sudo docker compose exec -T web python manage.py importa_auditoria --fecha 01/12
 
 Medido con 20.000 filas (100 servidores de 200 programas): la revisión, un segundo; la importación, unos 8 s la
 primera vez y unos 20 s en la siguiente, si cambia casi todo (17.500 programas quitados y otros tantos apuntados), con
-unos 200 MB de memoria.
+unos 200 MB de memoria. Antes de revisarlo, lo lee entero en memoria: unos 7 bytes por cada byte del fichero (con 50
+MB, casi un millón de filas, unos 350 MB), y revisarlo e importarlo ocupa más. En un servidor con poca memoria libre,
+mejor varios ficheros más pequeños (cada máquina, entera en uno).
+
+**Un servidor que ya no se audita** (por ejemplo, porque se le ha instalado el agente SNMP): la lectura SNMP no quita
+lo de las auditorías, que se quedaría para siempre como estaba el día de la última, con las versiones de entonces.
+`--quitar` lo quita de esa máquina (sin fichero; se puede repetir, una vez por máquina), salvo lo que tiene algo de una
+persona, con el motivo «Ya no se audita: se quita lo de las auditorías» en el historial; al acabar, lo que ya no está en
+ninguna máquina se quita del catálogo. Con `--simular`, dice cuántos quitaría:
+
+```sh
+sudo docker compose exec -T web python manage.py importa_auditoria --simular --quitar srv-ejemplo
+sudo docker compose exec -T web python manage.py importa_auditoria --quitar srv-ejemplo
+```
 
 ## Exportar
 

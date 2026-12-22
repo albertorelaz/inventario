@@ -537,7 +537,9 @@ flowchart TB
   código que la lectura (`escaner/snmp/software.py`, con otra «fuente»: origen Auditoría, firmado por quien importa y
   con el motivo «Auditoría del dd/mm/aaaa»), pero en cada máquina del fichero reemplaza a la auditoría anterior: lo
   que ya no trae se quita en el momento, no a los días. Se revisa entero antes de guardar nada y se importa en una
-  transacción, con el bloqueo de las importaciones. Cada fuente solo pone al día y quita lo suyo.
+  transacción, con el bloqueo de las importaciones. Cada fuente solo pone al día y quita lo suyo: lo de un servidor
+  que ya no se audita (ha pasado a leerse por SNMP) lo quita `importa_auditoria --quitar`. Una máquina con filas con
+  errores no pierde nada, y si una fila con errores no dice con seguridad de qué máquina es, ninguna.
 
 **Por qué no puede cambiar nada en los equipos.** La lectura es de solo lectura por construcción, no por promesa:
 

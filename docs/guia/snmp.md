@@ -415,7 +415,8 @@ máquina no responde, da un error, da la tabla vacía o da más de 5.000 program
   alguien lo quite, y la línea de la máquina lo dice («1 no se quitan: tienen comentarios, campos personalizados o notas
   de una persona»).
 - Lo apuntado a mano o importado no se quita nunca, aunque ya no se vea. Lo de una auditoría lo quita la auditoría
-  siguiente de esa máquina, no la lectura.
+  siguiente de esa máquina, no la lectura (el de un servidor que ya no se audita, `importa_auditoria --quitar`: ver
+  [SNMP o auditoría](#snmp-o-auditoría)).
 - Una máquina retirada, excluida del descubrimiento o sin perfil de acceso no se lee: su software se queda como está.
 - La [limpieza diaria](comprobacion-de-datos.md#la-limpieza-diaria) no toca el software: lo quita la propia lectura.
 
@@ -448,12 +449,25 @@ El software de un servidor puede llegar de dos sitios, y los dos casan con el ca
   SNMP o en los que no se quiere: cuando llega el fichero, se importa a mano, y en cada máquina que trae reemplaza a la
   auditoría anterior. Está al día de la auditoría, no de hoy.
 
-Pueden convivir en un mismo servidor sin duplicarse: cada una pone al día y quita solo lo suyo (origen «Automático» o
-«Auditoría»), y lo que ya está apuntado con otro origen no lo vuelve a apuntar. Un programa que ven las dos se queda
-con el origen de la primera que lo apuntó; si esa deja de verlo, lo quita, y la otra lo apunta la siguiente vez. Si
-las dos lo escriben de otra forma (el SNMP no siempre sabe separar el nombre de la versión: `postgresql-17_17.2-1` va
-entero como nombre, y la auditoría trae `postgresql-17` y `17.2-1`), salen dos del catálogo: uno escrito a mano que
-case con los dos («PostgreSQL 17») los junta.
+Es una o la otra: un servidor que el SNMP lee entero no hace falta auditarlo. Si llegan las dos, cada una pone al día
+y quita solo lo suyo (origen «Automático» o «Auditoría»), y lo que la otra ya ha apuntado igual (el mismo del
+catálogo) no lo vuelve a apuntar: se queda con el origen de la primera que lo apuntó; si esa deja de verlo, lo quita, y
+la otra lo apunta la siguiente vez. Pero lo que escriben de otra forma sale dos veces, uno de cada origen:
+
+- en Linux, poco: los dos dan el nombre y la versión del paquete, salvo lo que el SNMP no sabe separar
+  (`postgresql-17_17.2-1` va entero como nombre, y la auditoría trae `postgresql-17` y `17.2-1`);
+- en Windows, casi todo: el SNMP solo da el nombre de «Programas y características» («7-Zip 23.01 (x64)», «Microsoft
+  Edge»), sin la versión aparte, y la auditoría trae el nombre y la versión. La revisión de la auditoría avisa en cada
+  máquina que ya tiene algo apuntado por la lectura SNMP.
+
+Uno del catálogo escrito a mano que case con los dos («7-Zip», «PostgreSQL 17») los junta, pero no a la vez: la lectura
+SNMP pasa a él en su siguiente lectura entera, y la auditoría en la siguiente auditoría de esa máquina; la segunda que
+llega ve que la máquina ya lo tiene y quita el suyo.
+
+**Un servidor que pasa de la auditoría al SNMP** (se le instala el agente): la lectura no toca lo de las auditorías,
+que se queda como estaba el día de la última, con sus versiones de entonces, aunque ya no esté instalado (y con sus
+avisos de fin de soporte). Cuando el SNMP ya lo lea, quítalo con
+[`importa_auditoria --quitar`](importar-y-exportar.md#desde-el-servidor-importa_auditoria).
 
 ### Lo que no se ve por SNMP
 
