@@ -102,6 +102,16 @@ class Modelos(PruebaWeb):
         Rango().clean()          # sin direcciones todavía: ya lo dirá el formulario
         self.assertEqual(str(Rango()), '')
 
+    def test_un_rango_de_una_ipv6_a_una_ipv4_es_un_error_del_formulario(self):
+        # (al revés que arriba: la base no puede construir ese rango para comprobar que no se solapa con otro)
+        from nucleo.ficha import url_de
+        url = url_de(Rango, 'nuevo')
+        r = self.client.post(url, {'inicio': '2001:db8::10', 'fin': '192.0.2.20', 'uso': 'dhcp'})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('misma versión', ' '.join(r.context['form'].errors['fin']))
+        with self.assertRaisesMessage(ValidationError, 'misma versión'):
+            Rango(inicio=inet('2001:db8::10/64'), fin=inet('192.0.2.20/24'), uso='dhcp').full_clean()
+
 
 class Ocupacion(PruebaWeb):
     def test_resumen(self):

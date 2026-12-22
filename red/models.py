@@ -382,7 +382,9 @@ class Rango(Base):
         if not (_es_ip(self.inicio) and _es_ip(self.fin)):
             return
         if self.inicio.version != self.fin.version:
-            raise ValidationError('El principio y el final tienen que ser de la misma versión (IPv4 o IPv6).')
+            # en su campo: así la restricción de que no se solapen (que construye el rango en la base) no se comprueba,
+            # y la base no falla con un rango de una IPv6 a una IPv4
+            raise ValidationError({'fin': 'El principio y el final tienen que ser de la misma versión (IPv4 o IPv6).'})
         if self.fin.ip < self.inicio.ip:
             raise ValidationError({'fin': 'La última dirección es anterior a la primera.'})
         del_inicio = (Segmento.objects.filter(red__contiene=str(self.inicio.ip), vrf_id=self.vrf_id)
