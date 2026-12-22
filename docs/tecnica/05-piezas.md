@@ -472,8 +472,9 @@ flowchart LR
   comparación vale aunque cada una se lea con su tiempo. El paso de los certificados hace lo mismo con el SNI (sin la
   condición de respuesta: hay servidores que sin nombre no saludan) y apunta cada huella una vez, así que cada web
   queda enlazada con el suyo. Sus textos (CN, SAN, emisor) se guardan sin caracteres de las categorías C de Unicode
-  (un NUL no cabe en un texto de PostgreSQL), y cada certificado se apunta en su savepoint: uno que la base no admite
-  (DatabaseError) se cuenta en los errores y no para el paso.
+  (un NUL no cabe en un texto de PostgreSQL: `certificados._texto`, la única limpieza), y cada certificado se apunta
+  en su savepoint: uno que la base no admite (DatabaseError) o que falla por otra cosa se cuenta en los errores, una
+  vez por certificado e IP, y no para el paso.
 - **Lo que guarda** (WebEncontrada, una fila por puerto abierto y nombre: `host` vacío es la de la IP; única por
   puerto y host): el código, la URL final, el título (con las entidades traducidas, sin caracteres de control y
   recortado), el servidor, el tipo, adónde redirige, la huella del certificado que enseña y el de Certificados con esa

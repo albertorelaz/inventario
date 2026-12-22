@@ -524,7 +524,7 @@ aplicación sigue una de tres reglas, según la relación:
 flowchart LR
     borrar(["Borrar una fila"])
     borrar --> protege["<b>No deja</b> · 35 relaciones<br/>una categoría con máquinas, un VRF con IPs,<br/>un host con virtuales, una máquina prestada,<br/>una persona con licencias"]
-    borrar --> arrastra["<b>Se lleva lo suyo</b> · 21<br/>los puertos y enlaces de una máquina,<br/>sus accesos, su software instalado"]
+    borrar --> arrastra["<b>Se lleva lo suyo</b> · 22<br/>los puertos y enlaces de una máquina,<br/>sus accesos, su software instalado"]
     borrar --> vacia["<b>Deja el hueco</b> · 43<br/>si se borra una persona,<br/>sus máquinas se quedan sin responsable"]
 
     classDef rojo fill:#FDECEA,stroke:#C62828,color:#4A0B0B
