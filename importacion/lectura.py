@@ -128,7 +128,10 @@ def en_mb(n):
     return -(-n // MB)
 
 
-def abre(contenido, grande=False):
+def abre(contenido, grande=False, antes=None):
+    """El libro de un Excel (openpyxl, de solo lectura), si no ocupa demasiado, ni el fichero ni lo que lleva dentro
+    descomprimido. antes: una función que mira el zip (su ZipFile) antes de abrirlo con openpyxl y lanza
+    FicheroInvalido si no vale (la del software de una auditoría cuenta sus celdas: auditoria._comprueba_celdas)."""
     maximo, descomprimido = (MAX_BYTES_GRANDE, MAX_DESCOMPRIMIDO_GRANDE) if grande else (MAX_BYTES, MAX_DESCOMPRIMIDO)
     if len(contenido) > maximo:
         raise FicheroInvalido(f'El fichero ocupa más de {en_mb(maximo)} MB.')
@@ -136,6 +139,8 @@ def abre(contenido, grande=False):
         with zipfile.ZipFile(io.BytesIO(contenido)) as z:
             if sum(i.file_size for i in z.infolist()) > descomprimido:
                 raise FicheroInvalido('El Excel es demasiado grande por dentro.')
+            if antes is not None:
+                antes(z)
     except zipfile.BadZipFile:
         raise FicheroInvalido('No es un Excel .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.') from None
     try:
