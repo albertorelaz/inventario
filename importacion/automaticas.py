@@ -986,15 +986,15 @@ def campo_de_tipo_texto(modelo):
 def valor_extra(campo, bruto):
     """El valor de una celda para un campo personalizado, como se guarda en campos_extra. Invalido si no vale."""
     from django.core.exceptions import ValidationError
-    from django.core.validators import DecimalValidator, EmailValidator, URLValidator
+    from django.core.validators import EmailValidator, URLValidator
     tipo = campo.tipo
     if tipo == 'si_no':
         return v.si_no(bruto)
     if tipo == 'numero':
         numero = v.decimal(bruto)
-        if numero is not None:      # con el tope de cifras del formulario (CampoPersonalizado.CIFRAS)
-            try:
-                DecimalValidator(campo.CIFRAS, campo.DECIMALES)(numero)
+        if numero is not None:      # como en el formulario: los decimales de más, redondeados; las cifras enteras de
+            try:                    # más (CampoPersonalizado.CIFRAS), error de la celda
+                numero = campo.redondea(numero)
             except ValidationError as e:
                 raise v.Invalido(' '.join(e.messages)) from None
         return campo.a_guardar(numero)

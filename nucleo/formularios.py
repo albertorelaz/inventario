@@ -5,6 +5,19 @@ from django import forms
 from .filtros import un_id
 
 
+class NumeroRedondeado(forms.DecimalField):
+    """El número de un campo personalizado (CampoPersonalizado.redondea): los decimales de más se redondean en vez
+    de no valer, y las cifras enteras de más no valen. Sin decimal_places, el navegador tampoco los rechaza (step
+    «any»)."""
+
+    def to_python(self, value):
+        from .models import CampoPersonalizado
+        numero = super().to_python(value)
+        if numero is None or not numero.is_finite():
+            return numero       # validate() dice que no es un número
+        return CampoPersonalizado.redondea(numero)
+
+
 class FormularioBase(forms.ModelForm):
     """
     Formulario de cualquier modelo. GRUPOS reparte los campos en bloques con título:

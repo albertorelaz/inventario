@@ -606,7 +606,8 @@ class CampoPersonalizado(Base):
     cada fila (campos_extra) y quedan en el historial. No enlaza con otras tablas: eso se programa.
     """
     # un número, con como mucho estas cifras, de ellas como mucho estos decimales (así, 20 enteras), en el formulario y
-    # al importar: sin tope, «1e999999» guardaba un millón de cifras y «1e1000000» daba un error de la aplicación
+    # al importar: sin tope, «1e999999» guardaba un millón de cifras y «1e1000000» daba un error de la aplicación. Las
+    # cifras enteras de más no valen; los decimales de más se redondean (redondea)
     CIFRAS, DECIMALES = 30, 10
 
     tabla = models.CharField('tabla', max_length=60, help_text='En qué tabla va.')
@@ -700,7 +701,8 @@ class CampoPersonalizado(Base):
         if self.tipo == TipoDato.TEXTO_LARGO:
             return forms.CharField(widget=forms.Textarea(attrs={'rows': 3}), **comun)
         if self.tipo == TipoDato.NUMERO:
-            return forms.DecimalField(max_digits=self.CIFRAS, decimal_places=self.DECIMALES, **comun)
+            from .formularios import NumeroRedondeado
+            return NumeroRedondeado(**comun)
         if self.tipo == TipoDato.SI_NO:
             return forms.BooleanField(**comun)
         if self.tipo == TipoDato.FECHA:
@@ -713,14 +715,32 @@ class CampoPersonalizado(Base):
             return forms.EmailField(**comun)
         return forms.CharField(max_length=300, **comun)
 
+    @classmethod
+    def redondea(cls, numero):
+        """Un número (Decimal) de un campo de tipo Número, con DECIMALES decimales: los de más se redondean (de un
+        Excel, 0,1 + 0,2 llega como 0.30000000000000004 y 1/3 como 0.3333333333333333), y el que no cabe en CIFRAS
+        cifras (más de CIFRAS - DECIMALES enteras) no vale: ValidationError."""
+        from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
+
+        from django.core.validators import DecimalValidator
+        try:
+            # con la precisión de CIFRAS cifras: si no caben, InvalidOperation sin llegar a escribirlas (1e999999)
+            return numero.quantize(Decimal(1).scaleb(-cls.DECIMALES), rounding=ROUND_HALF_UP,
+                                   context=Context(prec=cls.CIFRAS))
+        except InvalidOperation:
+            raise ValidationError(DecimalValidator.messages['max_whole_digits'], code='max_whole_digits',
+                                  params={'max': cls.CIFRAS - cls.DECIMALES}) from None
+
     def a_guardar(self, valor):
         """Del valor del formulario a lo que se guarda en campos_extra (None = no se guarda)."""
         from datetime import date
-        from decimal import Decimal
+        from decimal import Context, Decimal
         if valor in (None, ''):
             return None
         if isinstance(valor, Decimal):
-            return format(valor.normalize(), 'f')      # 100, no 1E+2; 1.50 -> 1.5
+            # 100, no 1E+2; 1.50 -> 1.5. Con la precisión de sus cifras: la de siempre (28) redondeaba las 30 de
+            # CIFRAS
+            return format(valor.normalize(Context(prec=max(len(valor.as_tuple().digits), 1))), 'f')
         if isinstance(valor, date):
             return valor.isoformat()
         return valor
@@ -735,6 +755,14 @@ class CampoPersonalizado(Base):
                 return date.fromisoformat(str(valor))
             except ValueError:
                 return None
+        if self.tipo == TipoDato.NUMERO:
+            # como se guardará: con los decimales de más ya redondeados (uno de antes del tope); el que no cabe, como
+            # está, y el formulario dice por qué no vale
+            from decimal import Decimal, InvalidOperation
+            try:
+                return self.a_guardar(self.redondea(Decimal(str(valor))))
+            except (InvalidOperation, ValueError, ValidationError):
+                return valor
         return valor
 
     def visible(self, valor):

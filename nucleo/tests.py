@@ -890,24 +890,58 @@ class CamposPersonalizados(PruebaWeb):
     def test_un_numero_con_tope_de_cifras(self):
         """Sin tope, «1e999999» guardaba un millón de cifras y «1e1000000» daba un error de la aplicación: en el
         formulario y al importar, como mucho CampoPersonalizado.CIFRAS cifras, DECIMALES de ellas decimales (20
-        enteras)."""
+        enteras). Las enteras de más no valen; los decimales de más se redondean (de un Excel, 0,1 + 0,2 llega como
+        0.30000000000000004 y 1/3 como 0.3333333333333333: no valían)."""
         from importacion.automaticas import valor_extra
         from importacion.valores import Invalido
         url = url_de(Maquina, 'editar', self.d.esxi.pk)
         datos = {'tipo': 'fisica', 'nombre': 'esxi01', 'estado': 'activa', 'categoria': self.d.categorias['Hipervisor'].pk,
                  'cluster': self.d.cluster.pk}
-        for valor in ('1e1000000', '1e999999', '1e20', '1e-11', '1' * 31):
+        # 99…9,99999999999 se redondea a 21 cifras enteras
+        for valor in ('1e1000000', '1e999999', '1e20', '1' * 21, '1' * 31, '9' * 20 + '.' + '9' * 11):
             with self.subTest(valor):
                 r = self.client.post(url, {**datos, 'extra_nucleos': valor})
                 self.assertEqual(r.status_code, 200)
                 self.assertIn('extra_nucleos', r.context['form'].errors)
                 with self.assertRaises(Invalido):
                     valor_extra(self.nucleos, valor)
-        r = self.client.post(url, {**datos, 'extra_nucleos': '1e19'})
+        for valor, guardado in (('1e19', '1' + '0' * 19), ('0.30000000000000004', '0.3'),
+                                ('0.3333333333333333', '0.3333333333'), ('0.66666666666666666', '0.6666666667'),
+                                ('1e-11', '0'), ('12345678901234567890.1234567891', '12345678901234567890.1234567891')):
+            with self.subTest(valor):
+                r = self.client.post(url, {**datos, 'extra_nucleos': valor})
+                self.assertEqual(r.status_code, 302, r.context['form'].errors if r.status_code == 200 else '')
+                self.d.esxi.refresh_from_db()
+                self.assertEqual(self.d.esxi.campos_extra['nucleos'], guardado)
+                self.assertEqual(valor_extra(self.nucleos, valor), guardado)
+        self.assertEqual(valor_extra(self.nucleos, '2,5'), '2.5')
+        self.assertEqual(valor_extra(self.nucleos, 0.1 + 0.2), '0.3')
+        self.assertEqual(valor_extra(self.nucleos, 1 / 3), '0.3333333333')
+
+    def test_un_numero_de_antes_del_tope_no_impide_guardar(self):
+        """Una máquina con un número de más de DECIMALES decimales (guardado antes del tope) se guarda cambiando otra
+        cosa: el formulario lo trae ya redondeado y lo guarda así; no da error en un campo que no se ha tocado."""
+        Maquina.objects.filter(pk=self.d.esxi.pk).update(campos_extra={'nucleos': '0.3333333333333333'})
+        url = url_de(Maquina, 'editar', self.d.esxi.pk)
+        form = self.abre(url).context['form']
+        self.assertEqual(form['extra_nucleos'].value(), '0.3333333333')
+        datos = {}
+        for campo in form:          # lo que manda el navegador sin tocar nada
+            valor = campo.value()
+            if valor not in (None, '', False, []):
+                datos[campo.html_name] = 'on' if valor is True else valor
+        datos['comentarios'] = 'Revisada'
+        r = self.client.post(url, datos)
         self.assertEqual(r.status_code, 302, r.context['form'].errors if r.status_code == 200 else '')
         self.d.esxi.refresh_from_db()
-        self.assertEqual(self.d.esxi.campos_extra['nucleos'], '1' + '0' * 19)
-        self.assertEqual(valor_extra(self.nucleos, '2,5'), '2.5')
+        self.assertEqual(self.d.esxi.comentarios, 'Revisada')
+        self.assertEqual(self.d.esxi.campos_extra['nucleos'], '0.3333333333')
+        # y con lo que había, tal cual (un navegador con la página de antes)
+        Maquina.objects.filter(pk=self.d.esxi.pk).update(campos_extra={'nucleos': '0.3333333333333333'})
+        r = self.client.post(url, {**datos, 'extra_nucleos': '0.3333333333333333', 'comentarios': 'Otra vez'})
+        self.assertEqual(r.status_code, 302, r.context['form'].errors if r.status_code == 200 else '')
+        self.d.esxi.refresh_from_db()
+        self.assertEqual(self.d.esxi.campos_extra['nucleos'], '0.3333333333')
 
     def test_valores_que_no_valen(self):
         r = self.client.post(url_de(Sede, 'nuevo'), {'nombre': 'Sede nueva', 'estado': 'activa',
