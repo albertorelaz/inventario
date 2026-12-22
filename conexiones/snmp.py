@@ -61,7 +61,7 @@ VELOCIDAD_MAXIMA = 10_000_000
 CORTOS = {'gigabitethernet': 'gi', 'tengigabitethernet': 'te', 'fastethernet': 'fa', 'ethernet': 'et',
           'twogigabitethernet': 'tw', 'fivegigabitethernet': 'fi', 'twentyfivegige': 'twe',
           'fortygigabitethernet': 'fo', 'hundredgige': 'hu', 'port-channel': 'po'}
-RE_PUERTO = re.compile(r'^([a-z][a-z-]*?)\s*(\d.*)$')
+RE_PUERTO = re.compile(r'^([a-z][a-z-]*?)\s*([0-9].*)$')
 RE_MAC = re.compile(r'^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$|^[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}$|^[0-9a-f]{12}$', re.I)
 
 
@@ -375,7 +375,7 @@ def _fisica(nombre):
     """El nombre de la interfaz física de una subinterfaz («ethernet1/2.20» → «ethernet1/2», «Gi0/0.100» → «Gi0/0»,
     «ae1.20» → «ae1»); '' si no lo es."""
     base, punto, numero = str(nombre or '').strip().rpartition('.')
-    return base if punto and base and numero.isdigit() else ''
+    return base if punto and base and numero.isascii() and numero.isdigit() else ''
 
 
 def _cuenta_en_arp(mac):

@@ -28,6 +28,7 @@ from django.utils.text import capfirst
 
 from . import descargas
 from .ficha import permiso, url_de
+from .filtros import un_id
 from .historial import (ACCIONES, Nombres, campos_de, carga_relacionados, diferencias, modelos_eventos,
                         nombres_de_fotos, quien, seguido)
 
@@ -120,7 +121,7 @@ class Filtros:
     def de_eventos(self):
         filtro = {'pgh_created_at__gte': self.desde}
         if self.autor.startswith('u'):
-            filtro['pgh_context__metadata__user'] = int(self.autor[1:]) if self.autor[1:].isdigit() else 0
+            filtro['pgh_context__metadata__user'] = un_id(self.autor[1:]) or 0
         elif self.autor:
             filtro['pgh_context__metadata__usuario'] = self.autor
         return filtro
@@ -137,7 +138,7 @@ class Filtros:
             tipos += tipos_sin_tabla()
         notas = Nota.objects.filter(tipo_objeto__in=tipos, creado__gte=self.desde)
         if self.autor.startswith('u'):
-            cuenta = self.usuarios.get(int(self.autor[1:]) if self.autor[1:].isdigit() else 0)
+            cuenta = self.usuarios.get(un_id(self.autor[1:]) or 0)
             notas = notas.filter(autor=cuenta.get_full_name() or cuenta.username) if cuenta else notas.none()
         elif self.autor:
             notas = notas.filter(autor=self.autor)

@@ -46,13 +46,13 @@ LOTE = 1000                 # filas por INSERT
 MEMORIA = 50000             # lo que recuerda Reglas de una ronda (nombres saltados, textos casados)
 # un paquete de Debian como lo da su agente: nombre_versión_arquitectura («openssh-server_1:9.2p1-2+deb12u3_amd64»)
 ARQ_DEB = ('amd64', 'i386', 'arm64', 'armhf', 'armel', 'all', 'ppc64el', 's390x', 'riscv64', 'mips64el', 'loong64')
-DEB = re.compile(r'([a-z0-9][a-z0-9+.-]+)_(\d[A-Za-z0-9.+~:-]*)_(?:' + '|'.join(ARQ_DEB) + r')', re.ASCII)
+DEB = re.compile(r'([a-z0-9][a-z0-9+.-]+)_([0-9][A-Za-z0-9.+~:-]*)_(?:' + '|'.join(ARQ_DEB) + r')', re.ASCII)
 # uno de RPM: nombre-versión-release y, si la lleva, su arquitectura («kernel-core-5.14.0-362.8.1.el9_3.x86_64»)
 ARQ_RPM = re.compile(r'\.(?:x86_64|i686|i586|i386|noarch|aarch64|ppc64le|ppc64|s390x|armv7hl|riscv64)$', re.ASCII)
-VERSION_RPM = re.compile(r'\d[A-Za-z0-9.+~^]*', re.ASCII)       # sin «_»: «postgresql-17_17.2-1» no es de RPM
-RELEASE_RPM = re.compile(r'\d[A-Za-z0-9.+~^_]*', re.ASCII)      # «el9_3» sí
+VERSION_RPM = re.compile(r'[0-9][A-Za-z0-9.+~^]*', re.ASCII)       # sin «_»: «postgresql-17_17.2-1» no es de RPM
+RELEASE_RPM = re.compile(r'[0-9][A-Za-z0-9.+~^_]*', re.ASCII)      # «el9_3» sí
 # lo demás (Windows, lo escrito a mano): la versión al final, con algún punto («7.0.11», «v2.4», «- 14.38.33130»)
-FINAL = re.compile(r'(.*?\S)(?:\s+-\s+|\s+)[vV]?(\d+(?:\.\d+)+)', re.ASCII)
+FINAL = re.compile(r'(.*?\S)(?:\s+-\s+|\s+)[vV]?([0-9]+(?:\.[0-9]+)+)', re.ASCII)
 LETRA = re.compile(r'[^\W\d_]')     # una letra (con tildes): Unicode, sin re.ASCII
 COMODINES = re.compile(r'\*+')
 

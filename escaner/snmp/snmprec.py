@@ -71,7 +71,7 @@ def valores(texto):
             continue
         oid, tipo, crudo = linea.split('|', 2)
         oid = oid.strip().lstrip('.')
-        if not oid or not all(p.isdigit() for p in oid.split('.')):
+        if not oid or not all(p.isascii() and p.isdigit() for p in oid.split('.')):
             continue
         v = valor(tipo.strip(), crudo)
         if v is not None:
@@ -85,6 +85,6 @@ def fuente(ruta):
     vlans = {}
     for otra in ruta.parent.glob(f'{ruta.stem}@*{ruta.suffix}'):
         vlan = otra.stem[len(ruta.stem) + 1:]
-        if vlan.isdigit():
+        if vlan.isascii() and vlan.isdigit():
             vlans[int(vlan)] = valores(otra.read_text(encoding='utf-8', errors='replace'))
     return FuenteFija(valores(ruta.read_text(encoding='utf-8', errors='replace')), vlans=vlans)

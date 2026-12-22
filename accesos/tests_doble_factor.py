@@ -59,6 +59,16 @@ class Totp(SimpleTestCase):
                 self.assertEqual(totp.codigo(secreto, totp.paso(segundos)), esperado[-6:])
                 self.assertEqual(totp.paso_valido(secreto, esperado[-6:], ahora=segundos), segundos // 30)
 
+    def test_solo_cifras_del_0_al_9(self):
+        """Las de otros alfabetos (las del teclado de ancho completo o el árabe) no valen: antes llegaban a
+        compare_digest, que no compara textos que no son ASCII (un error 500)."""
+        secreto = totp.nuevo_secreto()
+        bueno = totp.codigo(secreto, totp.paso())
+        for cifras in ('０１２３４５６７８９', '٠١٢٣٤٥٦٧٨٩'):
+            with self.subTest(cifras):
+                self.assertIsNone(totp.paso_valido(secreto, bueno.translate(str.maketrans('0123456789', cifras))))
+        self.assertIsNotNone(totp.paso_valido(secreto, bueno))
+
     def test_el_secreto_en_base32(self):
         secreto = totp.nuevo_secreto()
         self.assertRegex(secreto, r'^[A-Z2-7]{32}$')          # 160 bits, sin los = del final
@@ -235,6 +245,17 @@ class Alta(TestCase):
             self.assertTrue(doble_factor.activo(self.pepa))
         # el código bueno ni se ha mirado: aún vale
         self.assertEqual(doble_factor.comprueba(self.pepa, ahora(secreto))[0], doble_factor.MOVIL)
+
+    def test_un_codigo_con_cifras_de_otro_alfabeto_no_vale_y_cuenta(self):
+        secreto, _ = activa_para(self.pepa)
+        raro = ahora(secreto).translate(str.maketrans('0123456789', '０１２３４５６７８９'))
+        self.assertEqual(doble_factor.comprueba(self.pepa, raro)[0], None)
+        with self.assertLogs('nucleo.acceso', 'WARNING') as registro:
+            r = self.client.post(reverse('doble_factor_quitar'), {'codigo': raro})
+        self.assertRedirects(r, reverse('doble_factor'))
+        self.assertIn('Código del doble factor incorrecto al quitarlo', registro.output[0])
+        self.assertTrue(doble_factor.activo(self.pepa))
+        self.assertEqual(Acceso.objects.filter(usuario='pepa', correcto=False).count(), 1)
 
     def test_quitarlo_pide_un_codigo(self):
         secreto, _ = activa_para(self.pepa)

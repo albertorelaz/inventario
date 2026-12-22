@@ -267,7 +267,7 @@ def _con_prefijo(texto):
 def _tipo(nombre):
     if nombre.startswith('ethernet') and '.' not in nombre:
         return TIPO_ETHERNET
-    if re.fullmatch(r'ae\d+', nombre):
+    if re.fullmatch(r'ae[0-9]+', nombre):
         return TIPO_AGREGADO
     return 0
 

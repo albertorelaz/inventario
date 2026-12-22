@@ -168,7 +168,7 @@ def comprueba(usuario, texto, ahora=None):
         doble = DobleFactor.objects.select_for_update().filter(usuario=usuario, activo=True).first()
         if doble is None or not limpio:
             return None, 0
-        if re.fullmatch(rf'\d{{{totp.DIGITOS}}}', limpio):
+        if re.fullmatch(rf'[0-9]{{{totp.DIGITOS}}}', limpio):
             try:
                 secreto = cifrado.descifra(doble.secreto)
             except (cifrado.SinClave, cifrado.NoSeDescifra):

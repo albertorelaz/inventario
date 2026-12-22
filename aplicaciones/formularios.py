@@ -11,11 +11,13 @@ def solo_lo_escrito_a_mano(formulario, nombre):
     trae la URL (?software= desde la ficha de un software) o el que se ha enviado: lo que da de alta la lectura SNMP
     son miles. Es solo lo que se enseña, como en las etiquetas: se puede guardar cualquiera del catálogo."""
     from django.db.models import Q
+
+    from nucleo.filtros import un_id
     campo = formulario.fields[nombre]
     valores = [getattr(formulario.instance, f'{nombre}_id', None), formulario.initial.get(nombre)]
     if formulario.is_bound:
         valores.append(formulario.data.get(formulario.add_prefix(nombre)))
-    ids = [int(str(v)) for v in (getattr(v, 'pk', v) for v in valores) if str(v or '').isdigit()]
+    ids = [pk for v in valores if (pk := un_id(getattr(v, 'pk', v))) is not None]
     opciones = campo.iterator(campo)
     opciones.queryset = campo.queryset.filter(Q(automatico=False) | Q(pk__in=ids))
     campo.widget.choices = opciones

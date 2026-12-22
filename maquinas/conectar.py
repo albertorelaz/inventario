@@ -86,7 +86,7 @@ def destino(texto, esquema):
         if not EQUIPO.fullmatch(equipo):
             return None
     if puerto is not None:
-        if not puerto.isdigit() or not 1 <= int(puerto) <= 65535:
+        if not (puerto.isascii() and puerto.isdigit()) or len(puerto) > 5 or not 1 <= int(puerto) <= 65535:
             return None
         puerto = int(puerto)
     return Destino(equipo, puerto, usuario)

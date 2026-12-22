@@ -12,7 +12,7 @@ from nucleo.campos import VariasOpcionesField
 
 VLAN_MINIMA, VLAN_MAXIMA = 1, 4094
 SEPARA = re.compile(r'[,;\s]+')
-RANGO = re.compile(r'(\d+)(?:\s*-\s*(\d+))?')
+RANGO = re.compile(r'([0-9]+)(?:\s*-\s*([0-9]+))?')
 
 
 def rangos(numeros):

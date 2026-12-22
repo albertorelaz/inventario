@@ -9,6 +9,7 @@ from django.utils.html import format_html
 
 from escaner.fichas import avisos_de_maquina
 from nucleo.ficha import hace
+from nucleo.filtros import un_id
 from nucleo.htmx import dato, prefijo_de
 from nucleo.templatetags.inventario import campo
 from nucleo.vistas import ConAvisos, Editar, Ficha, Lista, Nuevo, PestanaLista
@@ -76,7 +77,7 @@ class ConSeccion(ConAvisos):
         for clave in ('seccion', 'tipo_categoria'):
             if g.get(clave) in SECCIONES:
                 return g[clave]
-        if self.accion == 'add' and str(g.get('categoria', '')).isdigit():
+        if self.accion == 'add' and un_id(g.get('categoria')) is not None:
             categoria = CategoriaMaquina.objects.filter(pk=g['categoria']).first()
             return categoria.tipo if categoria else None
         return None
@@ -147,7 +148,7 @@ def categorias_del_tipo(request):
     from .formularios import MaquinaFormulario
     p = prefijo_de(request)
     categoria = dato(request, 'categoria', p)
-    formulario = MaquinaFormulario(initial={'categoria': int(categoria) if categoria.isdigit() else None},
+    formulario = MaquinaFormulario(initial={'categoria': un_id(categoria)},
                                    seccion=dato(request, 'tipo_categoria', p), prefix=p)
     return HttpResponse(campo(formulario['categoria']))
 

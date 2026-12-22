@@ -1,5 +1,6 @@
 from django.urls import reverse
 
+from nucleo.filtros import un_id
 from nucleo.formularios import FormularioBase
 from nucleo.selector_icono import SelectorIcono
 
@@ -39,12 +40,12 @@ class UbicacionFormulario(FormularioBase):
         valor = self._valor_inicial('sede')
         if not valor and not self.is_bound and 'sede' not in self.initial:
             padre = self._valor_inicial('padre')
-            if str(padre or '').isdigit():
+            if un_id(padre) is not None:
                 valor = Ubicacion.objects.filter(pk=padre).values_list('sede_id', flat=True).first()
                 if valor:
                     self.initial['sede'] = valor
         valor = getattr(valor, 'pk', valor)
-        return int(valor) if str(valor or '').isdigit() else None
+        return un_id(valor)
 
     def _solo_las_de_su_sede(self):
         """«Dentro de» enseña solo las ubicaciones de la sede elegida, con su ruta (la sede ya se ve al lado);

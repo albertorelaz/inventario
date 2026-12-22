@@ -6,6 +6,7 @@ from django.urls import reverse
 from django.utils.html import format_html
 
 from aplicaciones.models import OrigenSoftware, Software, SoftwareInstalado
+from nucleo.filtros import un_id
 from nucleo.formularios import FormularioBase
 from nucleo.selector_icono import SelectorIcono
 from red.models import DireccionIP
@@ -157,7 +158,7 @@ class MaquinaFormulario(FormularioBase):
             return tipo
         categoria = self._valor_inicial('categoria')
         categoria = getattr(categoria, 'pk', categoria)
-        if str(categoria or '').isdigit():
+        if un_id(categoria) is not None:
             return CategoriaMaquina.objects.filter(pk=categoria).values_list('tipo', flat=True).first() or ''
         return ''
 
@@ -308,7 +309,7 @@ class AccesoFormulario(FormularioBase):
         campo = self.fields['ip']
         campo.queryset = DireccionIP.objects.filter(maquina__isnull=False).select_related('maquina')
         maquina = self._valor_inicial('maquina')
-        maquina = int(maquina) if str(maquina or '').isdigit() else None
+        maquina = un_id(maquina)
         opciones = campo.iterator(campo)
         opciones.queryset = campo.queryset.filter(maquina_id=maquina) if maquina else campo.queryset.none()
         campo.label_from_instance = lambda ip: str(ip.direccion.ip)

@@ -440,7 +440,7 @@ class Lector:
                 self.error(None if campo == NON_FIELD_ERRORS else campo, mensaje)
 
 
-ID_EXPORTADO = re.compile(r'([a-z][a-z0-9_]*)-(\d{1,18})@([0-9a-f-]{32,36})', re.IGNORECASE)
+ID_EXPORTADO = re.compile(r'([a-z][a-z0-9_]*)-([0-9]{1,18})@([0-9a-f-]{32,36})', re.IGNORECASE)
 
 
 def texto_id(objeto, instalacion):
@@ -2679,7 +2679,7 @@ class AnteriorDeLaHoja:
 
 
 # «Sustituye a»: «CN», «CN (caduca dd/mm/aaaa)» (también «caduca el») o «CN (aaaa)», el año de su caducidad
-SUSTITUYE_A = re.compile(r'(?P<nombre>.+?)\s*\(\s*(?:caduca\s+(?:el\s+)?)?(?P<cuando>\d{1,2}/\d{1,2}/\d{4}|\d{4})\s*\)',
+SUSTITUYE_A = re.compile(r'(?P<nombre>.+?)\s*\(\s*(?:caduca\s+(?:el\s+)?)?(?P<cuando>[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}|[0-9]{4})\s*\)',
                          re.IGNORECASE)
 
 
@@ -3251,7 +3251,7 @@ def de_aqui(dia, hora):
 
 # un texto con su desfase o Z (o z) detrás de la hora: «2026-09-15T10:30:00+02:00», «… 08:30Z», «25/10/2026 02:30
 # +01:00»; con él valen las mismas formas que sin él (CON_DESFASE, detrás de CON_HORA)
-_DESFASE = re.compile(r'\d:\d\d(:\d\d(\.\d+)?)?\s*(Z|[+-]\d\d:?\d\d)$', re.IGNORECASE)
+_DESFASE = re.compile(r'[0-9]:[0-9][0-9](:[0-9][0-9](\.[0-9]+)?)?\s*(Z|[+-][0-9][0-9]:?[0-9][0-9])$', re.IGNORECASE)
 
 
 def con_desfase(valor):
@@ -3265,7 +3265,7 @@ def con_desfase(valor):
     texto = ' '.join(valor.split())
     if not _DESFASE.search(texto):
         return None
-    texto = re.sub(r'\s+(?=(Z|[+-]\d\d:?\d\d)$)', '', texto, flags=re.IGNORECASE)
+    texto = re.sub(r'\s+(?=(Z|[+-][0-9][0-9]:?[0-9][0-9])$)', '', texto, flags=re.IGNORECASE)
     if texto.endswith('z'):             # la z de ISO 8601 y RFC 3339 también va en minúscula
         texto = texto[:-1] + 'Z'
     for formato in CON_DESFASE:

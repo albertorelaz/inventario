@@ -91,7 +91,7 @@ def renombrado(antes, despues):
     """¿despues es antes, sin los espacios de los lados, o con « (n)» detrás (lo que repetía otro)?"""
     if despues == antes or despues == (antes or '').strip():
         return True
-    m = re.match(r'^(.*) \((\d+)\)$', despues or '')
+    m = re.match(r'^(.*) \(([0-9]+)\)$', despues or '')
     return bool(m) and m.group(1) == (antes or '').strip()
 
 

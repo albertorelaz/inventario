@@ -2,6 +2,8 @@ import json
 
 from django import forms
 
+from .filtros import un_id
+
 
 class FormularioBase(forms.ModelForm):
     """
@@ -83,7 +85,7 @@ class FormularioBase(forms.ModelForm):
                 puestas += self.data.getlist(self.add_prefix(nombre))
             ids = [str(getattr(e, 'pk', e)) for e in puestas]
             opciones = campo.iterator(campo)
-            opciones.queryset = Etiqueta.de_la_tabla(tabla, [i for i in ids if i.isdigit()])
+            opciones.queryset = Etiqueta.de_la_tabla(tabla, [i for i in ids if un_id(i) is not None])
             campo.widget.choices = opciones
 
     @staticmethod

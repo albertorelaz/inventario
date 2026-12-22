@@ -421,7 +421,7 @@ def normaliza_imei(texto):
 
 def imei_valido(imei):
     """¿15 cifras con su dígito de control (Luhn)? El IMEI ya normalizado."""
-    if not re.fullmatch(r'\d{15}', imei or ''):
+    if not re.fullmatch(r'[0-9]{15}', imei or ''):
         return False
     suma = 0
     for i, cifra in enumerate(int(c) for c in reversed(imei)):

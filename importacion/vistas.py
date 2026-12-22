@@ -137,7 +137,7 @@ class SubirFormulario(forms.Form):
             # (<clave>_<aaaammdd>.csv), aunque se le haya añadido algo
             nombre = os.path.basename(fichero.name).lower()
             encontrada = (re.search(r'plantilla_([a-z0-9-]+)', nombre)
-                          or re.match(r'([a-z0-9-]+)_\d{8}(?!\d)', nombre))
+                          or re.match(r'([a-z0-9-]+)_[0-9]{8}(?![0-9])', nombre))
             if encontrada and por_clave(encontrada.group(1)):
                 datos['plantilla'] = encontrada.group(1)
             else:
