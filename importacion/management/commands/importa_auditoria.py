@@ -6,9 +6,13 @@ máquina y no guarda nada; sin él, lo hace todo en una transacción (si algo fa
 acabe otra importación en marcha, firmado en el historial por «Sistema» con el motivo «Auditoría del dd/mm/aaaa».
 --fecha: el día de la auditoría (por defecto, hoy).
 
---quitar MÁQUINA (sin fichero; se puede repetir): quita de esa máquina todo lo de las auditorías, para un servidor que
-ya no se audita porque ha pasado a leerse por SNMP (la lectura no toca lo de las auditorías: se quedaría como estaba el
-día de la última). Lo que tiene algo de una persona se queda, como siempre. Con el motivo auditoria.SIN_AUDITORIAS.
+--quitar MÁQUINA (sin fichero ni --fecha; se puede repetir): quita de esa máquina todo lo de las auditorías, para un
+servidor que ya no se audita porque ha pasado a leerse por SNMP (la lectura no toca lo de las auditorías: se quedaría
+como estaba el día de la última), o que se ha retirado (sigue en el inventario con su historial). Lo que tiene algo de
+una persona se queda, como siempre. Con el motivo auditoria.SIN_AUDITORIAS.
+
+Lo que se queda huérfano en el catálogo al acabar se quita firmado «Limpieza automática» (auditoria.limpia_el_catalogo),
+como lo firma «SNMP» la lectura.
 """
 import os
 from datetime import datetime
@@ -55,14 +59,17 @@ class Command(BaseCommand):
                                                          'defecto, hoy).')
         parser.add_argument('--simular', action='store_true', help='Dice lo que haría y no guarda nada.')
         parser.add_argument('--quitar', action='append', default=[], metavar='MÁQUINA',
-                            help='Sin fichero: quita de esa máquina todo el software de las auditorías (una que ya no '
-                                 'se audita: lo lee el SNMP). Se puede repetir.')
+                            help='Sin fichero ni --fecha: quita de esa máquina todo el software de las auditorías (una '
+                                 'que ya no se audita porque lo lee el SNMP, o retirada). Se puede repetir.')
 
     def handle(self, *args, **opciones):
         ruta = opciones['fichero']
         if opciones['quitar']:
             if ruta:
                 raise CommandError('O el fichero de una auditoría o --quitar, no los dos.')
+            if opciones['fecha']:
+                raise CommandError('--fecha es el día de la auditoría de un fichero: con --quitar no se usa (lo de las '
+                                   'auditorías se quita entero, sea del día que sea). No se ha quitado nada.')
             return self.quita(opciones['quitar'], opciones['simular'])
         if not ruta:
             raise CommandError('Falta el fichero de la auditoría (o --quitar con una máquina).')
@@ -73,19 +80,18 @@ class Command(BaseCommand):
         if os.path.isfile(ruta) and os.path.getsize(ruta) > lectura.MAX_BYTES_GRANDE:
             raise CommandError(f'El fichero ocupa más de {lectura.en_mb(lectura.MAX_BYTES_GRANDE)} MB.')
         try:
+            # leído antes de esperar al candado de las importaciones: no lo tiene mientras lee el fichero
+            with open(ruta, 'rb') as binario:
+                leido = auditoria.lee(binario, os.path.basename(ruta), grande=True)
             if opciones['simular']:
-                with open(ruta, 'rb') as binario:
-                    revision = auditoria.revisa_fichero(binario, os.path.basename(ruta), dia, grande=True)
-                self.cuenta(revision)
+                self.cuenta(auditoria.revisa(leido, dia))
                 self.stdout.write('Simulado: no se ha guardado nada.')
                 return
             with transaction.atomic(), pghistory.context(motivo=auditoria.motivo(dia)):
                 proceso.bloquea(espera=True)
-                with open(ruta, 'rb') as binario:
-                    revision = auditoria.revisa_fichero(binario, os.path.basename(ruta), dia, grande=True)
+                revision = auditoria.revisa(leido, dia)
                 hecho = auditoria.aplica(revision)
-            with pghistory.context(motivo=auditoria.motivo(dia)):
-                catalogo = auditoria.quita_del_catalogo(hecho)
+            catalogo = auditoria.quita_del_catalogo(hecho)
         except lectura.FicheroInvalido as e:
             raise CommandError(f'{e} No se ha guardado nada.') from None
         except (IntegrityError, OperationalError) as e:
@@ -129,15 +135,17 @@ class Command(BaseCommand):
             escribe(f'{leido.repetidas_total} filas repetidas (la misma máquina, nombre y versión): cuentan una vez.')
 
     def quita(self, nombres, simular):
-        """--quitar: lo de las auditorías de esas máquinas (en uso, por su nombre sin mirar mayúsculas), en una
-        transacción con el candado de las importaciones, y al acabar los huérfanos del catálogo."""
+        """--quitar: lo de las auditorías de esas máquinas (por su nombre sin mirar mayúsculas: la que está en uso o, si
+        no hay, la retirada), en una transacción con el candado de las importaciones, y al acabar los huérfanos del
+        catálogo."""
         nombres = [n.strip() for n in nombres]
-        en_uso, _ = auditoria.maquinas_por_nombre([n for n in nombres if n])
-        faltan = sorted({n for n in nombres if n.lower() not in en_uso}, key=str.lower)
+        en_uso, retiradas = auditoria.maquinas_por_nombre([n for n in nombres if n])
+        todas = {**retiradas, **en_uso}
+        faltan = sorted({n for n in nombres if n.lower() not in todas}, key=str.lower)
         if faltan:
-            raise CommandError(f'No están en el inventario, o están retiradas: {", ".join(f"«{n}»" for n in faltan)}. '
-                               'No se ha quitado nada.')
-        maquinas = list({en_uso[n.lower()].pk: en_uso[n.lower()] for n in nombres}.values())
+            raise CommandError(f'No están en el inventario: {", ".join(f"«{n}»" for n in faltan)}. No se ha quitado '
+                               'nada.')
+        maquinas = list({todas[n.lower()].pk: todas[n.lower()] for n in nombres}.values())
         if simular:
             previsto = auditoria.lo_de_las_auditorias(maquinas)
             for m, pks, quedan in previsto:
@@ -154,8 +162,7 @@ class Command(BaseCommand):
                 hecho = auditoria.quita_auditorias(maquinas)
         except (IntegrityError, OperationalError) as e:
             raise CommandError(CHOCA.format(e.__class__.__name__)) from None
-        with pghistory.context(motivo=auditoria.SIN_AUDITORIAS):
-            catalogo = software.quita_huerfanos(0, auditoria.Auditoria(timezone.localdate()), auditoria.SIN_AUDITORIAS)
+        catalogo = auditoria.limpia_el_catalogo(auditoria.SIN_AUDITORIAS)
         for m, quitados, quedan in hecho:
             self.linea(m, quitados, quedan, 'quitados')
         if catalogo.texto():

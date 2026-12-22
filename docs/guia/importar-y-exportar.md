@@ -787,7 +787,11 @@ sin tildes, que también vale. `Export-Csv` pone comillas en todas las celdas: s
 PowerShell 5 guardan en UTF-16, que no vale: la revisión lo dice.
 
 Varios servidores van en un mismo fichero con una sola cabecera: por ejemplo, en Linux,
-`{ echo 'Máquina;Software;Versión'; tail -q -n +2 srv-*.csv; } > auditoria.csv`.
+`{ echo 'Máquina;Software;Versión'; awk 'FNR > 1' srv-*.csv; } > auditoria.csv`. `awk` acaba cada línea, también la
+última de un fichero que no la acaba (con `tail`, esa se pegaría a la primera del siguiente servidor). Si el fichero de
+un servidor se cortó a medias, sácalo otra vez: una fila cortada con una comilla sin cerrar se lleva las líneas
+siguientes, que pueden ser de otro servidor; la revisión la da como fila con errores que no se sabe de qué máquina es,
+y entonces no se quita nada de ninguna.
 
 ### Subir, revisar e importar
 

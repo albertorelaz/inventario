@@ -17,7 +17,9 @@ global (un Excel con más de una hoja de plantilla, todo o nada). Se apuntan al 
 (con lo que de verdad se ha leído).
 
 El software de una auditoría (auditoria.py) también se sube y se guarda aquí, con su propia página: entidad AUDITORIA,
-modo «Reemplazar por máquina» y el día de la auditoría (fecha_auditoria). No va por las plantillas ni por la cola.
+modo «Reemplazar por máquina» y el día de la auditoría (fecha_auditoria). No va por las plantillas ni por la cola. De
+ella no se guarda el fichero sino lo leído de él (auditoria.guarda(): comprimido, en contenido), para no leerlo otra vez
+en cada vista; se borra igual al importarla o descartarla.
 
 En segundo plano: lo que no cabe en una petición se revisa y se importa en la cola de tareas (Tarea), que atiende un
 proceso aparte. La importación lo dice (en_segundo_plano) y guarda lo que sale de revisarla (revision, revisada y el
