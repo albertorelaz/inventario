@@ -279,7 +279,9 @@ erDiagram
 ```
 
 - Las **ubicaciones** van unas dentro de otras, hasta 10 niveles: edificio, planta, sala, armario. Los tipos de serie
-  son Edificio, Planta, Aula, Despacho, CPD, Sala SAI, Armario o rack, Puesto y Otro, y se pueden añadir más.
+  son Edificio, Planta, Aula, Despacho, CPD, Sala SAI, Armario o rack, Puesto y Otro, y se pueden añadir más. Todo lo
+  de una ubicación es de su sede: una que tiene algo dentro (otras ubicaciones, máquinas, periféricos o personas) no
+  cambia de sede (`Ubicacion.clean`).
 - Los **grupos de personas** (departamentos, equipos) también van en árbol, y una persona puede estar en varios.
 - Una **persona** puede tener cuenta en la aplicación (`User` de Django), o no: el inventario apunta a las personas
   aunque nunca entren.
@@ -469,8 +471,8 @@ aplicación sigue una de tres reglas, según la relación:
 ```mermaid
 flowchart LR
     borrar(["Borrar una fila"])
-    borrar --> protege["<b>No deja</b> · 34 relaciones<br/>una categoría con máquinas, un VRF con IPs,<br/>un host con virtuales, una máquina prestada"]
-    borrar --> arrastra["<b>Se lleva lo suyo</b> · 19<br/>los puertos y enlaces de una máquina,<br/>sus accesos, su software instalado"]
+    borrar --> protege["<b>No deja</b> · 35 relaciones<br/>una categoría con máquinas, un VRF con IPs,<br/>un host con virtuales, una máquina prestada,<br/>una persona con licencias"]
+    borrar --> arrastra["<b>Se lleva lo suyo</b> · 18<br/>los puertos y enlaces de una máquina,<br/>sus accesos, su software instalado"]
     borrar --> vacia["<b>Deja el hueco</b> · 42<br/>si se borra una persona,<br/>sus máquinas se quedan sin responsable"]
 
     classDef rojo fill:#FDECEA,stroke:#C62828,color:#4A0B0B

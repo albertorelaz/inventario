@@ -270,6 +270,26 @@ class Ubicacion(Base):
             niveles += 1
         return niveles
 
+    # lo que está en una ubicación (las ubicaciones de dentro, lo que tiene su ubicación en ella): sigue a su sede
+    DENTRO = (('hijas', 'ubicación', 'ubicaciones'), ('maquinas', 'máquina', 'máquinas'),
+              ('perifericos', 'periférico', 'periféricos'), ('personas', 'persona', 'personas'))
+
+    def _dentro_si_cambia_de_sede(self):
+        """Si la ubicación ya guardada cambia de sede, lo que tiene dentro («2 ubicaciones», «1 máquina»...): se
+        quedaría en la sede de antes, debajo de una de la otra (sin «Dónde está», fuera de lo que tiene dentro). Si no
+        cambia de sede o no tiene nada dentro, []."""
+        if not self.pk or not self.sede_id:
+            return []
+        antes = Ubicacion.objects.filter(pk=self.pk).values_list('sede_id', flat=True).first()
+        if antes is None or antes == self.sede_id:
+            return []
+        salida = []
+        for relacion, una, varias in self.DENTRO:
+            n = getattr(self, relacion).count()
+            if n:
+                salida.append(f'{n} {una if n == 1 else varias}')
+        return salida
+
     def clean(self):
         errores = {}
         nombre = (self.nombre or '').strip()
@@ -288,6 +308,10 @@ class Ubicacion(Base):
                 vistas.add(p.pk)
                 nivel += 1
                 p = p.padre if p.padre_id else None
+        if 'padre' not in errores and (dentro := self._dentro_si_cambia_de_sede()):
+            errores['sede'] = (f'No se puede cambiar de sede: tiene dentro {", ".join(dentro)}, que se quedarían en la '
+                               'otra. Llévalo antes a otro sitio, o crea la ubicación en la sede nueva y mueve allí lo '
+                               'que tiene dentro.')
         if 'padre' not in errores:
             # contando su sitio y lo más hondo de lo que tiene dentro (al moverla, sus hijas van con ella)
             if nivel > MAX_NIVELES:

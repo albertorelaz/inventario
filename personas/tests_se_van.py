@@ -113,6 +113,36 @@ class LoSuyo(ConPersonas):
         self.assertEqual(lo_suyo.de(self.d.lucia, self.peticion(nada)), [])
         self.assertFalse(lo_suyo.con_cosas(Contacto.objects.all(), self.peticion(nada)).exists())
 
+    def test_la_ficha_y_la_lista_sin_lo_de_otras_tablas_que_no_ve(self):
+        """Una cuenta que solo ve personas (un grupo «Recepción» hecho a mano) no ve sus líneas móviles (la fila
+        «Móvil» y la cabecera), ni cuántas máquinas, licencias, periféricos o préstamos tiene (las pestañas), ni los
+        nombres de sus máquinas en la lista de personas. Con los permisos, sí."""
+        LineaMovil.objects.create(numero=numero(401), extension='7401', persona=self.d.lucia)
+        url_lista = reverse('personas:contacto_lista')
+        r = self.abre(self.d.lucia.get_absolute_url())
+        self.assertIn('Móvil', [c['etiqueta'] for c in r.context['campos']])
+        self.assertIn(numero(401), r.context['movil'])
+        self.assertEqual([p['clave'] for p in r.context['pestanas']],
+                         ['general', 'maquinas', 'licencias', 'perifericos', 'prestamos', 'historial'])
+        self.assertContains(self.abre(f'{url_lista}?activo=todas'), self.d.pc.get_absolute_url())
+        self.client.force_login(self.cuenta('view_contacto'))
+        r = self.abre(self.d.lucia.get_absolute_url())
+        self.assertNotIn('Móvil', [c['etiqueta'] for c in r.context['campos']])
+        self.assertIsNone(r.context['movil'])
+        self.assertNotContains(r, numero(401))
+        self.assertEqual([p['clave'] for p in r.context['pestanas']], ['general', 'historial'])
+        r = self.abre(f'{url_lista}?activo=todas')
+        self.assertNotIn('maquinas', [c.name for c in r.context['table'].columns])
+        self.assertNotContains(r, self.d.pc.get_absolute_url())
+        exportado = self.abre(f'{url_lista}?activo=todas&exportar=csv').content.decode('utf-8-sig')
+        self.assertNotIn(str(self.d.pc), exportado)
+        # con permiso para cada una, cada una
+        self.client.force_login(self.cuenta('view_contacto', 'view_lineamovil', 'view_maquina', 'view_prestamo'))
+        r = self.abre(self.d.lucia.get_absolute_url())
+        self.assertIn(numero(401), r.context['movil'])
+        self.assertEqual([p['clave'] for p in r.context['pestanas']], ['general', 'maquinas', 'prestamos', 'historial'])
+        self.assertContains(self.abre(f'{url_lista}?activo=todas'), self.d.pc.get_absolute_url())
+
     def test_responsable_de(self):
         a_cargo = {c.clave: c for c in lo_suyo.responsable_de(self.d.lucia, self.peticion())}
         self.assertEqual(a_cargo['aplicaciones'].primeras, [self.d.wiki])

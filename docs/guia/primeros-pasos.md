@@ -26,8 +26,9 @@ cuentas.
 
 1. **Las sedes y sus ubicaciones** (CPD, plantas, armarios...). Una ubicación puede estar dentro de otra, hasta 10
    niveles: el Rack 1 dentro del CPD. Su nombre no se repite entre las que están en el mismo sitio (aunque cambien
-   las mayúsculas), pero sí en sitios distintos: un «Armario 1» en cada planta. Las plantillas de máquinas y
-   periféricos buscan la ubicación por su nombre, así que tienen que existir antes.
+   las mayúsculas), pero sí en sitios distintos: un «Armario 1» en cada planta. Una que ya tiene algo dentro no cambia
+   de sede (lo de dentro se quedaría en la otra). Las plantillas de máquinas y periféricos buscan la ubicación por su
+   nombre, así que tienen que existir antes.
 2. **Los segmentos**, con sus rangos (Catálogos → Rangos y DHCP): «DHCP dinámico» lo reparte el servidor DHCP (la
    máquina que lo reparte, el router, el cortafuegos o el servidor, se apunta en «Servidor DHCP» cuando ya esté dada
    de alta, o en el mismo Excel que ella); «Reservado» son IPs apartadas para algo, que nunca se proponen como libres.

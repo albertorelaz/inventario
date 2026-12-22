@@ -133,6 +133,42 @@ class Niveles(ConCSV):
         self.assertIn('aquí quedaría en el nivel 11', ' '.join(filas[0].errores))
 
 
+class CambiarDeSede(ConCSV):
+    """Una ubicación con algo dentro (otras ubicaciones, máquinas, periféricos, personas) no cambia de sede: lo de
+    dentro se quedaría en la de antes, debajo de una de la otra (sin «Dónde está», fuera de su lista)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        from ubicaciones.models import Sede
+        cls.norte = Sede.objects.create(nombre='Sede norte')
+
+    def edita(self, ubicacion, sede):
+        return self.client.post(url_de(Ubicacion, 'editar', ubicacion.pk), {
+            'sede': sede.pk, 'nombre': ubicacion.nombre, 'estado': 'activa'})
+
+    def test_con_ubicaciones_dentro_no(self):
+        edificio, planta = cadena(self.d.sede, 2, nombre='Edificio')
+        r = self.edita(edificio, self.norte)
+        self.assertContains(r, 'No se puede cambiar de sede: tiene dentro 1 ubicación, que se quedarían en la otra.')
+        self.assertEqual(Ubicacion.objects.get(pk=edificio.pk).sede, self.d.sede)
+        self.assertEqual(Ubicacion.objects.get(pk=planta.pk).sede, self.d.sede)
+
+    def test_con_maquinas_perifericos_o_personas_dentro_no(self):
+        # el CPD de los datos de ejemplo tiene el hipervisor, el PC, la impresora...
+        cpd = Ubicacion.objects.get(pk=self.d.cpd.pk)
+        cpd.sede = self.norte
+        with self.assertRaisesMessage(ValidationError, 'No se puede cambiar de sede: tiene dentro'):
+            cpd.full_clean()
+        self.assertEqual(self.edita(cpd, self.norte).status_code, 200)
+        self.assertEqual(Ubicacion.objects.get(pk=cpd.pk).sede, self.d.sede)
+
+    def test_vacia_si(self):
+        vacia = Ubicacion.objects.create(sede=self.d.sede, nombre='Almacén vacío')
+        self.assertEqual(self.edita(vacia, self.norte).status_code, 302)
+        self.assertEqual(Ubicacion.objects.get(pk=vacia.pk).sede, self.norte)
+
+
 class ResponsableDeLaUbicacion(ConCSV):
     @classmethod
     def setUpTestData(cls):

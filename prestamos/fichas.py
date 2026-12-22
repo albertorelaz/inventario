@@ -42,6 +42,9 @@ def pestana_prestamos(obj):
     return ('prestamos', 'Préstamos', url, cuentas['n'])
 
 
+pestana_prestamos.permiso = 'prestamos.view_prestamo'       # sin él, la ficha no la pone (nucleo.ficha._de_fuera)
+
+
 def fila_movil(contacto):
     """La fila «Móvil» de la ficha de una persona, detrás de «Teléfono»: el móvil sale de sus líneas móviles,
     no del Teléfono, que no cambia. Los números de las líneas que usa y no están de
@@ -53,3 +56,6 @@ def fila_movil(contacto):
          format_html(' <span class="text-secondary small">· ext. {}</span>', linea.extension) if linea.extension else '')
         for linea in lineas)) if lineas else None
     return ('telefono', {'campo': 'movil', 'etiqueta': 'Móvil', 'valor': valor, 'vacio': valor is None})
+
+
+fila_movil.permiso = 'prestamos.view_lineamovil'

@@ -237,10 +237,10 @@ class Ficha(Comun, generic.DetailView):
             'titulo': str(o),
             'url_editar': url_de(m, 'editar', o.pk),
             'url_borrar': url_de(m, 'borrar', o.pk),
-            'pestanas': pestanas(o, self.pestana),
+            'pestanas': pestanas(o, self.pestana, self.request.user),
         })
         if self.pestana == 'general':
-            ctx['campos'] = campos_ficha(o)
+            ctx['campos'] = campos_ficha(o, self.request.user)
             ctx['vacios'] = sum(1 for c in ctx['campos'] if c['vacio'])
             ctx['relacionados'] = relacionados(o, self.request.user)
             ctx['relacionados_vacios'] = sum(1 for r in ctx['relacionados'] if not r['n'])
