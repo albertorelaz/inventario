@@ -20,6 +20,9 @@ import contextlib
 import io
 import ipaddress
 import logging
+import math
+import time
+from dataclasses import replace
 from unittest import mock
 
 from django.core.exceptions import ValidationError
@@ -35,6 +38,7 @@ from nucleo.historial import eventos
 from nucleo.pruebas import PruebaWeb
 from red.models import DireccionIP, Segmento
 
+from . import api_https
 from .hipervisores import acceso as A
 from .hipervisores import aplica, proxmox, ronda, vcenter
 from .models import LecturaCluster, VirtualLeida
@@ -55,11 +59,12 @@ class Lector:
         self.respuestas = respuestas
         self.llamadas = []
 
-    def __call__(self, acceso, cluster='', ligera=False, unico=True):
+    def __call__(self, acceso, cluster='', ligera=False, unico=True, pedidos=None):
         self.llamadas.append((acceso, cluster, ligera))
         lee = proxmox.lee if acceso.tipo == A.PROXMOX else vcenter.lee
         base = self.respuestas or (PROXMOX if acceso.tipo == A.PROXMOX else VCENTER)
-        return lee(acceso, cluster, ligera=ligera, transporte=Transporte(base, self.cambios), unico=unico)
+        return lee(acceso, cluster, ligera=ligera, transporte=Transporte(base, self.cambios), unico=unico,
+                   pedidos=pedidos)
 
 
 @override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE_SERVIDOR)
@@ -318,8 +323,9 @@ class Aplica(ConCluster):
         self.assertEqual(VirtualLeida.objects.get(maquina=self.web).macs, ['02:00:00:00:01:00', '02:00:00:00:01:10'])
 
     def test_si_se_acaba_el_plazo_se_guarda_lo_leido(self):
-        def lector(acceso, cluster, unico=True):
-            return lee_cortada(proxmox.Cliente, PROXMOX, f'{P}/nodes/pve2/qemu/101/config', acceso)[0]
+        def lector(acceso, cluster, unico=True, pedidos=None):
+            return lee_cortada(proxmox.Cliente, PROXMOX, f'{P}/nodes/pve2/qemu/101/config', acceso,
+                               pedidos=pedidos)[0]
 
         leidos, _ = self.ronda(lector=lector)
         lec = LecturaCluster.objects.get()
@@ -330,6 +336,63 @@ class Aplica(ConCluster):
         self.assertEqual((self.m(self.db).estado, self.m(self.db).host, self.m(self.db).disco_mb),
                          ('apagada', self.pve2, None))
         self.assertFalse(EquipoDescubierto.objects.exists())
+
+    def test_un_cluster_grande_se_lee_entero_en_unas_rondas(self):
+        # el plazo solo llega para la configuración de N virtuales por ronda: cada ronda empieza por las que nunca se
+        # han pedido y luego por las que hace más, así que todas se leen en ceil(total / N) rondas (y no siempre las
+        # mismas primeras)
+        total, n = 7, 3
+        vmids = list(range(300, 300 + total))
+        respuestas = {**PROXMOX, f'{P}/cluster/resources?type=vm': pve([
+            {'vmid': i, 'name': f'vm{i}', 'node': 'pve1', 'type': 'qemu', 'status': 'stopped'} for i in vmids])}
+        for i in [*vmids, 307]:
+            respuestas[f'{P}/nodes/pve1/qemu/{i}/config'] = pve({'net0': f'virtio=02:00:00:00:0a:{i - 300:02x}'})
+        pedidas = []
+
+        class Cortado(Transporte):
+            # a la configuración n + 1 de la lectura se le acaba el plazo (como SeAcabaElPlazo)
+            def pide(self, metodo, ruta, cuerpo, cabeceras):
+                if ruta.endswith('/config'):
+                    if len(self.configuraciones) == n:
+                        self.cliente.destino = replace(self.cliente.destino, hasta=time.monotonic() - 1)
+                        raise api_https.ErrorHTTPS('no ha acabado de responder en el plazo de su lectura')
+                    self.configuraciones.append(int(ruta.split('/')[-2]))
+                return super().pide(metodo, ruta, cuerpo, cabeceras)
+
+        def lector(acceso, cluster, unico=True, pedidos=None):
+            t = Cortado(respuestas)
+            t.configuraciones = []
+            t.cliente = proxmox.Cliente(replace(acceso, plazo=100.0), t)
+            lectura = t.cliente.lee(pedidos=pedidos)
+            pedidas.append(t.configuraciones)
+            return lectura
+
+        for _ in range(math.ceil(total / n)):
+            self.ahora += timezone.timedelta(minutes=15)
+            leidos, _ = self.ronda(lector=lector)
+            self.assertEqual(leidos['Proxmox CPD'].error, '')
+        self.assertEqual(pedidas, [[300, 301, 302], [303, 304, 305], [306, 300, 301]])
+        self.assertEqual(sorted({i for p in pedidas for i in p}), vmids)
+        self.assertEqual(EquipoDescubierto.objects.filter(nombre__startswith='vm3').count(), total)
+        # la nueva, la primera; luego, las que hace más
+        respuestas[f'{P}/cluster/resources?type=vm'] = pve([
+            {'vmid': i, 'name': f'vm{i}', 'node': 'pve1', 'type': 'qemu', 'status': 'stopped'} for i in [*vmids, 307]])
+        self.ahora += timezone.timedelta(minutes=15)
+        self.ronda(lector=lector)
+        self.assertEqual(pedidas[-1], [307, 302, 303])
+        pedidos = LecturaCluster.objects.get().detalles_pedidos
+        self.assertEqual(set(pedidos), {str(i) for i in [*vmids, 307]})
+        # simulando, el orden es el mismo (las de la segunda ronda; luego, las de la tercera en el orden de la API) y
+        # no se apunta nada
+        self.ronda(lector=lector, simular=True)
+        self.assertEqual(pedidas[-1], [304, 305, 300])
+        self.assertEqual(LecturaCluster.objects.get().detalles_pedidos, pedidos)
+        # las que ya no están se olvidan
+        respuestas[f'{P}/cluster/resources?type=vm'] = pve([
+            {'vmid': 307, 'name': 'vm307', 'node': 'pve1', 'type': 'qemu', 'status': 'stopped'}])
+        self.ahora += timezone.timedelta(minutes=15)
+        self.ronda(lector=lector)
+        self.assertEqual(list(LecturaCluster.objects.get().detalles_pedidos), ['307'])
 
     def test_las_virtuales_de_un_host_que_entra_salen_en_lo_que_cambia(self):
         # vm-x, alojada en pve1 y que la API no da, lleva el clúster de su host: lo dice, también simulando
@@ -689,7 +752,8 @@ class VCenter(ConCluster):
         self.ronda(vacio_c9, clusteres=[self.cpd, lab])
         self.assertEqual((self.m(self.esx01).cluster, self.m(self.app01).cluster), (self.cpd, self.cpd))
         self.assertEqual(LecturaCluster.objects.get(cluster=self.cpd).hosts_leidos,
-                         [{'nombre': 'esx01.example.org', 'ip': ''}, {'nombre': '198.51.100.12', 'ip': '198.51.100.12'}])
+                         [{'nombre': 'esx01.example.org', 'ip': ''},
+                          {'nombre': '198.51.100.12', 'ip': '198.51.100.12'}])
         movido = {('GET', f'{V}/host?clusters=domain-c8'): (200, js([
                       {'host': 'host-12', 'name': '198.51.100.12', 'connection_state': 'CONNECTED'}])),
                   ('GET', f'{V}/vm?clusters=domain-c8'): (200, js([

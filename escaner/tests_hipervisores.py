@@ -440,6 +440,19 @@ class LoDeVCenter(SimpleTestCase):
         self.assertEqual(([v.ref for v in lec.virtuales], len(lec.hosts)), (['vm-101', 'vm-201'], 2))
         self.assertFalse(any(r.startswith(f'{V}/vm/') for r in t.rutas))
 
+    def test_el_detalle_primero_de_las_que_nunca_se_han_pedido(self):
+        # luego, las que hace más; lo pedido, en Lectura.pedidas (también la que no se ha podido leer)
+        lec, t = lee_vc({('GET', f'{V}/vm/vm-102'): (500, b'')}, pedidos={'vm-101': 200, 'vm-102': 100})
+        detalles = [r for r in t.rutas if r.count('/') == 4 and r.startswith(f'{V}/vm/')]
+        self.assertEqual(detalles, [f'{V}/vm/vm-103', f'{V}/vm/vm-102', f'{V}/vm/vm-101'])
+        self.assertEqual(lec.pedidas, ['vm-103', 'vm-102', 'vm-101'])
+        self.assertEqual([v.ref for v in lec.virtuales], ['vm-101', 'vm-102', 'vm-103'])      # en el orden de la API
+        lec, t = lee_pve(pedidos={'100': 5})
+        self.assertEqual([r for r in t.rutas if r.endswith('/config')],
+                         [f'{P}/nodes/pve2/qemu/101/config', f'{P}/nodes/pve1/lxc/200/config',
+                          f'{P}/nodes/pve1/qemu/100/config'])
+        self.assertEqual(lec.pedidas, ['101', '200', '100'])
+
     def test_sin_vmware_tools_o_sin_permiso_se_lee_igual(self):
         cambios = {('GET', f'{V}/vm/vm-101/guest/identity'): (503, js({'error_type': 'SERVICE_UNAVAILABLE'}))}
         lec, _ = lee_vc(cambios)

@@ -28,7 +28,7 @@ from decimal import Decimal
 
 from .. import api_https
 from . import acceso as A
-from .lectura import Host, Lectura, Tarjeta, Virtual, nombres
+from .lectura import Host, Lectura, Tarjeta, Virtual, en_orden, nombres
 
 ID = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,78}[A-Za-z0-9])?'
 ES_ID = re.compile(f'^{ID}$')
@@ -192,20 +192,21 @@ class Cliente:
         return A.json_de(datos, ruta.removeprefix('/api'))
 
     # ------------------------------------------------------------------ la lectura
-    def lee(self, cluster='', ligera=False, unico=True):
+    def lee(self, cluster='', ligera=False, unico=True, pedidos=None):
         """Lectura del clúster de vCenter que se llama `cluster` (sin mirar mayúsculas) o, si tiene uno solo y el
         clúster del inventario es el único con el perfil (unico), ese. ligera (para Probar): sin el detalle de cada
-        virtual; sin `cluster`, con varios, los hosts y las virtuales de todo vCenter."""
+        virtual; sin `cluster`, con varios, los hosts y las virtuales de todo vCenter. pedidos: cuándo se pidió el
+        detalle de cada virtual (lectura.en_orden)."""
         try:
             self._abre()
-            return self._lee(cluster, ligera, unico)
+            return self._lee(cluster, ligera, unico, pedidos)
         finally:
             try:
                 self._cierra()
             finally:
                 self.transporte.cierra()
 
-    def _lee(self, cluster, ligera, unico):
+    def _lee(self, cluster, ligera, unico, pedidos=None):
         lectura = Lectura('vmware', version='vCenter')
         clusteres = {}
         for c in A.lista(self._pide('/api/vcenter/cluster'), MAS_CLUSTERES, 'clústeres'):
@@ -237,7 +238,7 @@ class Cliente:
                     donde.setdefault(A.texto(v.get('vm'), 80), host.id)
         for virtual in lectura.virtuales:
             virtual.host = donde.get(virtual.ref, '')
-        self._detalles(lectura)
+        self._detalles(lectura, pedidos)
         return lectura
 
     def _sin_tiempo(self, margen=MARGEN):
@@ -245,19 +246,24 @@ class Cliente:
         queda = self.destino.queda()
         return queda is not None and queda <= margen
 
-    def _detalles(self, lectura):
-        """El detalle de cada virtual (y lo que dé VMware Tools), mientras quede plazo: las que faltan al acabarse, o
-        cuyo detalle no se puede leer, sin él (un aviso las nombra); lo leído vale."""
+    def _detalles(self, lectura, pedidos=None):
+        """El detalle de cada virtual (y lo que dé VMware Tools), mientras quede plazo, empezando por las que nunca
+        se han pedido y luego por las que hace más (lectura.en_orden): las que faltan al acabarse, o cuyo detalle no se
+        puede leer, sin él (un aviso las nombra; la siguiente ronda empieza por ellas); lo leído vale."""
         sin_tiempo = []
-        for n, virtual in enumerate(lectura.virtuales):
+        orden = en_orden(lectura.virtuales, pedidos)
+        for n, virtual in enumerate(orden):
             if self._sin_tiempo():
-                sin_tiempo = lectura.virtuales[n:]
+                sin_tiempo = orden[n:]
                 break
             try:
                 self._detalle(virtual)
             except _SinPlazo:
-                sin_tiempo = [v for v in lectura.virtuales[n:] if not v.completa]
+                if virtual.completa:
+                    lectura.pedidas.append(virtual.clave)
+                sin_tiempo = [v for v in orden[n:] if not v.completa]
                 break
+            lectura.pedidas.append(virtual.clave)
         cortadas = {id(v) for v in sin_tiempo}
         sin_detalle = [v for v in lectura.virtuales if not v.completa and id(v) not in cortadas]
         if sin_detalle:
@@ -464,7 +470,8 @@ def _ips(interfaces):
     return salida
 
 
-def lee(acceso, cluster='', ligera=False, transporte=None, unico=True):
-    """Lee el clúster de vCenter que se llama `cluster` (unico: si es el único clúster del inventario con el perfil).
-    Lo llama la ronda en un hilo (no es asíncrono)."""
-    return Cliente(acceso, transporte).lee(cluster, ligera=ligera, unico=unico)
+def lee(acceso, cluster='', ligera=False, transporte=None, unico=True, pedidos=None):
+    """Lee el clúster de vCenter que se llama `cluster` (unico: si es el único clúster del inventario con el perfil;
+    pedidos: cuándo se pidió el detalle de cada virtual, lectura.en_orden). Lo llama la ronda en un hilo (no es
+    asíncrono)."""
+    return Cliente(acceso, transporte).lee(cluster, ligera=ligera, unico=unico, pedidos=pedidos)

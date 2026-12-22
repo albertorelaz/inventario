@@ -7,8 +7,10 @@ lee_snmp, con su candado y cada «Minutos entre consultas SNMP» de Ajustes).
   otra), o el perfil no vale (le falta algo, es de otra plataforma), el clúster se queda con ese error, como aviso de
   configuración, y no se le manda nada.
 - Cada clúster se lee en un hilo (CONCURRENTES a la vez), con su plazo (PLAZO): su lectura acaba sola, no se queda
-  colgada. Lo leído se guarda después, de uno en uno (aplica.aplica: todo o nada): si uno falla, se queda con su
-  error y los demás siguen.
+  colgada. Si el plazo no llega para la configuración o el detalle de todas sus virtuales, la ronda siguiente empieza
+  por las que nunca se han pedido y luego por las que hace más (LecturaCluster.detalles_pedidos, lectura.en_orden):
+  con N por ronda, todas en ceil(total / N) rondas. Lo leído se guarda después, de uno en uno (aplica.aplica: todo o
+  nada): si uno falla, se queda con su error y los demás siguen.
 - Cada clúster deja su LecturaCluster: la última lectura, el error (o el aviso de configuración, con lo que hay que
   corregir) o, si fue bien, la última buena, cuánto se leyó, sus avisos y sus hosts (con ellos, otro clúster no se
   lleva la máquina de uno que este sigue dando: aplica.py). Al acabar una ronda entera se borran las
@@ -17,7 +19,7 @@ lee_snmp, con su candado y cada «Minutos entre consultas SNMP» de Ajustes).
 """
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from django.utils import timezone
 
@@ -64,6 +66,7 @@ class Leido:
     segundos: float = 0
     simulado: bool = False
     unico: bool = True              # el único clúster sin retirar con su perfil (vcenter.lee: unico)
+    pedidos: dict = field(default_factory=dict)     # LecturaCluster.detalles_pedidos (lectura.en_orden)
 
     @property
     def donde(self):
@@ -138,13 +141,35 @@ def prepara(cluster):
     leido.configuracion = False
     leido.acceso = replace(acceso, plazo=float(PLAZO))
     leido.unico = not otros
+    leido.pedidos = _pedidos(cluster)
     return leido
 
 
+def _pedidos(cluster):
+    """{Virtual.clave: segundos} de LecturaCluster.detalles_pedidos del clúster (lo que no vale, fuera)."""
+    from ..models import LecturaCluster
+    guardados = LecturaCluster.objects.filter(cluster=cluster).values_list('detalles_pedidos', flat=True).first()
+    if not isinstance(guardados, dict):
+        return {}
+    return {c: t for c, t in guardados.items() if isinstance(c, str) and isinstance(t, (int, float))}
+
+
+def _pedidos_ahora(antes, lectura, ahora):
+    """Los detalles_pedidos después de una lectura buena: los de antes de las virtuales que siguen, y ahora los que
+    se han pedido en esta."""
+    siguen = {v.clave for v in lectura.virtuales if v.clave}
+    salida = {c: t for c, t in antes.items() if c in siguen}
+    segundos = int(ahora.timestamp())
+    for clave in lectura.pedidas:
+        if clave in siguen:
+            salida[clave] = segundos
+    return salida
+
+
 class Ronda:
-    """Una ronda de lectura de los clústeres. lector(acceso, cluster, unico=) devuelve una lectura.Lectura (el de
-    verdad, el de LECTORES por el tipo del perfil; en las pruebas, uno que devuelve lo que se quiera). No es asíncrono:
-    cada clúster va en un hilo."""
+    """Una ronda de lectura de los clústeres. lector(acceso, cluster, unico=, pedidos=) devuelve una
+    lectura.Lectura (el de verdad, el de LECTORES por el tipo del perfil; en las pruebas, uno que devuelve lo que se
+    quiera). No es asíncrono: cada clúster va en un hilo."""
 
     def __init__(self, simular=False, lector=None):
         self.simular = simular
@@ -154,7 +179,7 @@ class Ronda:
         empieza = time.monotonic()
         lector = self.lector or LECTORES[leido.acceso.tipo]
         try:
-            leido.lectura = lector(leido.acceso, leido.cluster.nombre, unico=leido.unico)
+            leido.lectura = lector(leido.acceso, leido.cluster.nombre, unico=leido.unico, pedidos=leido.pedidos)
             if leido.acceso.tipo == 'proxmox' and not leido.lectura.hosts:
                 raise ErrorHipervisor('no da ningún nodo: ¿tiene el token el rol PVEAuditor en «/»?',
                                       corregir=PERFIL)
@@ -185,7 +210,8 @@ class Ronda:
                          hosts=len(lec.hosts), hosts_casados=r.hosts_casados, virtuales=len(lec.virtuales),
                          casadas=r.casadas, cambiadas=r.cambiadas, a_la_cola=len(r.a_la_cola),
                          plantillas=lec.plantillas, avisos=[*lec.avisos, *r.avisos],
-                         hosts_leidos=[{'nombre': h.nombre[:253], 'ip': h.ip} for h in lec.hosts])
+                         hosts_leidos=[{'nombre': h.nombre[:253], 'ip': h.ip} for h in lec.hosts],
+                         detalles_pedidos=_pedidos_ahora(leido.pedidos, lec, ahora))
         LecturaCluster.objects.update_or_create(cluster=leido.cluster, defaults=datos)
 
     def _simula(self, leido, ahora):

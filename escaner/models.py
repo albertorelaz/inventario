@@ -342,6 +342,12 @@ class LecturaCluster(EstadoDeLectura, models.Model):
     # de uno que este sigue dando (escaner/hipervisores/aplica.py). Con db_default, como VirtualLeida.macs
     hosts_leidos = models.JSONField('hosts leídos', default=list, db_default=[], blank=True,
                                     help_text='Los de la última lectura buena, con su nombre y su IP en la API.')
+    # {Virtual.clave: segundos}: cuándo se pidió por última vez la configuración o el detalle de cada virtual; la
+    # lectura siguiente empieza por las que nunca y luego por las que hace más (hipervisores/lectura.en_orden)
+    detalles_pedidos = models.JSONField('detalles pedidos', default=dict, db_default={}, blank=True,
+                                        help_text='Cuándo se pidió por última vez la configuración (Proxmox VE) o el '
+                                                  'detalle (vCenter) de cada virtual: si el plazo no llega para '
+                                                  'todas, la siguiente lectura empieza por las demás.')
 
     NO_SE_IMPORTA = True        # la rellena la lectura: no va en el Excel de todo el inventario
 
