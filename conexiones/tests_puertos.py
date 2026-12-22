@@ -6,6 +6,7 @@ no hace una consulta por fila. Su plantilla, en tests_plantillas.py.
 import pghistory
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.http import QueryDict
 from django.test import SimpleTestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -234,12 +235,36 @@ class Paginas(PruebaWeb):
         self.assertEqual([f.get_cell('modo') for f in r.context['table'].rows], ['—'])
         self.assertEqual(self.filtra('vlan=10'), {self.acceso, self.uplink, self.d.puerto_esxi})   # acceso o permitida
         self.assertEqual(self.filtra('vlan=3'), {self.uplink})
-        self.assertEqual(self.filtra('vlan=99999'), set())                       # no es una VLAN: nada (sin error)
+        # no es una VLAN: la lista, vacía (sin error)
+        self.assertEqual(list(self.abre(f'{LISTA}?vlan=99999').context['table'].rows), [])
+        self.assertEqual(self.filtra('vlan=1e1'), {self.acceso, self.uplink, self.d.puerto_esxi})
         self.assertEqual(self.filtra('q=puesto'), {self.acceso})
         self.assertEqual(self.filtra('q=sw-planta'), {self.acceso, self.uplink, self.apagado})
         # «Es enlace» también al exportar lo filtrado
         r = self.abre(reverse('conexiones:puertored_exportar') + f'?es_enlace=true&maquina={self.switch.pk}&formato=csv')
         self.assertEqual(len(r.content.decode('utf-8-sig').strip().splitlines()), 2)
+
+    def test_un_numero_enorme_no_se_calcula(self):
+        """«-1e1500000» pasa el tope de django-filter (1e50), y pasarlo a int() tarda minutos (el proceso de gunicorn
+        se corta): el formulario lo rechaza antes, por sus cifras (nucleo.filtros.entero), y la lista sale vacía."""
+        from maquinas.filtros import MaquinaFiltro
+
+        from .filtros import EnlaceFiltro, MacVistaFiltro, PuertoRedFiltro
+        filtros = ((PuertoRedFiltro, 'vlan'), (PuertoRedFiltro, 'maquina'), (MacVistaFiltro, 'vlan'),
+                   (MacVistaFiltro, 'maquina'), (MacVistaFiltro, 'puerto'), (EnlaceFiltro, 'maquina'),
+                   (EnlaceFiltro, 'puerto'), (EnlaceFiltro, 'equipo_a'), (MaquinaFiltro, 'responsable'))
+        for filtro, nombre in filtros:
+            for valor in ('-1e1500000', '1e1500000', '1e-1500000', '1234567890', '5.5', 'NaN'):
+                with self.subTest(filtro=filtro.__name__, nombre=nombre, valor=valor):
+                    datos = QueryDict(mutable=True)
+                    datos[nombre] = valor
+                    self.assertFalse(filtro(datos, queryset=filtro._meta.model.objects.all()).is_valid())
+        for url in (f'{LISTA}?vlan=-1e1500000', f'{LISTA}?maquina=1e1500000',
+                    reverse('conexiones:macvista_lista') + '?vlan=-1e1500000',
+                    reverse('conexiones:enlace_lista') + '?puerto=-1e1500000'):
+            with self.subTest(url):
+                self.assertEqual(list(self.abre(url).context['table'].rows), [])
+        self.assertEqual(self.filtra(f'maquina={self.switch.pk:04d}'), {self.acceso, self.uplink, self.apagado})
 
     def test_ficha_e_historial(self):
         r = self.abre(self.uplink.get_absolute_url())

@@ -657,9 +657,17 @@ def a_varios(filtro, modelo=None):
     return nuevo
 
 
+def entero(cifras, **kwargs):
+    """Un filtro por un número entero de como mucho `cifras` cifras. El NumberFilter de django-filter (un DecimalField
+    con un tope de 1e50 y nada más) deja pasar «-1e1500000» o «1e-1500000», y pasarlo a int() (el filtro, o la base al
+    buscar ese id) tarda minutos: el proceso de gunicorn se corta y la aplicación deja de atender. Con max_digits y
+    sin decimales, el formulario lo rechaza antes, solo mirando cuántas cifras tiene (y la lista sale vacía)."""
+    return df.NumberFilter(max_digits=cifras, decimal_places=0, **kwargs)
+
+
 def oculto(campo, etiqueta):
     """Filtro por el id de un objeto, sin desplegable (ver FiltroBase.OCULTOS)."""
-    return df.NumberFilter(field_name=campo, label=etiqueta, widget=forms.HiddenInput)
+    return entero(MAX_CIFRAS_ID, field_name=campo, label=etiqueta, widget=forms.HiddenInput)
 
 
 def si_no(etiqueta, **kwargs):
