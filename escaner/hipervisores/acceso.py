@@ -145,18 +145,23 @@ class Acceso:
         """El api_https.Destino de la API, con el plazo de la lectura entera (empieza a contar ahora)."""
         otro = ('si vCenter (o el nodo de Proxmox VE) ha cambiado de certificado, la de ahora es la que vale: solo se '
                 'guarda una por perfil de hipervisor salvo que añadas otra (una por línea)')
+        # el servidor puede ser un nombre: la IP a la que lleva el DNS se mira antes de mandarle nada (una del propio
+        # servidor o de enlace local no vale, y una pública solo con huella)
         return api_https.Destino(host=self.servidor, puerto=self.puerto or PUERTOS[self.tipo], huella=self.huella,
-                                 espera=self.espera, reintentos=self.reintentos,
-                                 otro_del_perfil=otro).con_plazo(self.plazo)
+                                 espera=self.espera, reintentos=self.reintentos, otro_del_perfil=otro,
+                                 comprueba_ip=True).con_plazo(self.plazo)
 
 
 def de_https(error, secretos=()):
     """El ErrorHipervisor de un api_https.ErrorHTTPS (con la huella y el tipo de problema del certificado, si es eso),
-    sin los secretos."""
+    sin los secretos. El servidor que lleva a una IP que no es de un equipo (api_https.DestinoNoPermitido) es de la
+    configuración: el perfil."""
     texto = str(error)
     for secreto in secretos:
         if secreto:
             texto = texto.replace(secreto, '…')
+    if isinstance(error, api_https.DestinoNoPermitido):
+        return ErrorHipervisor(texto, corregir=PERFIL)
     if isinstance(error, api_https.CertificadoNoValido):
         certificado = CERTIFICADO_OTRO if error.otro else CERTIFICADO_SIN_COMPROBAR
         return ErrorHipervisor(texto, huella=error.huella, certificado=certificado,

@@ -338,6 +338,16 @@ class LecturaCluster(EstadoDeLectura, models.Model):
     # lo que hay que mirar, en frases: los hosts que no están en el inventario, las virtuales del clúster que ya no se
     # ven en la API, las que no se han podido proponer, lo que la lectura no ha podido leer...
     avisos = models.JSONField('avisos', default=list, blank=True)
+    # los hosts de la última lectura buena ([{nombre, ip}]: la IP, si la da la API): otro clúster no se lleva la máquina
+    # de uno que este sigue dando (escaner/hipervisores/aplica.py). Con db_default, como VirtualLeida.macs
+    hosts_leidos = models.JSONField('hosts leídos', default=list, db_default=[], blank=True,
+                                    help_text='Los de la última lectura buena, con su nombre y su IP en la API.')
+    # {Virtual.clave: segundos}: cuándo se pidió por última vez la configuración o el detalle de cada virtual; la
+    # lectura siguiente empieza por las que nunca y luego por las que hace más (hipervisores/lectura.en_orden)
+    detalles_pedidos = models.JSONField('detalles pedidos', default=dict, db_default={}, blank=True,
+                                        help_text='Cuándo se pidió por última vez la configuración (Proxmox VE) o el '
+                                                  'detalle (vCenter) de cada virtual: si el plazo no llega para '
+                                                  'todas, la siguiente lectura empieza por las demás.')
 
     NO_SE_IMPORTA = True        # la rellena la lectura: no va en el Excel de todo el inventario
 
@@ -359,6 +369,10 @@ class VirtualLeida(models.Model):
     VMID de Proxmox VE, único en su clúster; el UUID de instancia de vCenter), y lo último que dijo de ella. Así la
     siguiente lectura la encuentra aunque cambie de nombre o de host. La pone escaner/hipervisores/aplica.py; sin
     historial (cambia en cada ronda) y se borra con su máquina o su clúster.
+
+    ref: en vCenter, su ID en él (el «moref», «vm-101»), que llega en la lista sin leer su detalle: con él la encuentra
+    una lectura que no ha podido leer su detalle (y no por su nombre: una nueva que se llama como una borrada no es
+    ella).
 
     encendida_vista: la última lectura que la vio encendida. Cuenta como «visto» (escaner/vivas.expresion_visto): una
     virtual que el hipervisor dice encendida no pasa sola a Apagada por no responder a la red. vista y encendida_vista
@@ -382,6 +396,9 @@ class VirtualLeida(models.Model):
                             help_text='Las de la última lectura que la leyó entera: con ellas se sabe si es la misma '
                                       'virtual aunque cambie de nombre (Proxmox VE vuelve a usar el VMID de una '
                                       'borrada).')
+    ref = models.CharField('ID de vCenter', max_length=80, blank=True, default='', db_default='',
+                           help_text='En vCenter, su ID en él («vm-101»): con él se encuentra en una lectura que no ha '
+                                     'leído su detalle (sin el UUID). Vacío en Proxmox VE.')
 
     NO_SE_IMPORTA = True
 

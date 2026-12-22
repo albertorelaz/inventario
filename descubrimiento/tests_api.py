@@ -126,6 +126,30 @@ class PerfilDeAPI(ConPerfiles):
         perfil.refresh_from_db()
         self.assertEqual((perfil.clave_api, perfil.puerto, perfil.espera), (guardada, 443, 10))
 
+    def test_con_una_huella_nueva_o_sin_ninguna_la_clave_no_se_queda(self):
+        # con una huella nueva (o sin ninguna) la clave iría a otro certificado: sin escribirla otra vez, se borra (y lo
+        # dice); se puede volver a obtener con la huella ya guardada. Quitar una de varias, o cambiar el puerto, no
+        from django.contrib.messages import get_messages
+        otra = ':'.join(['0F'] * 32)
+        perfil = self.api()
+        r = self.editar(perfil, huella_tls=f'{HUELLA}\n{otra}')
+        self.assertEqual(r.status_code, 302, r.context and r.context['form'].errors)
+        perfil.refresh_from_db()
+        self.assertEqual((perfil.huellas, perfil.clave_api, perfil.clave_api_escrita), ((HUELLA, otra), '', None))
+        self.assertTrue(any('Se ha borrado la clave de API que tenía guardada' in str(m)
+                            for m in get_messages(r.wsgi_request)))
+        self.abre(perfil.get_absolute_url())        # la página que enseña el aviso (ya no se vuelve a enseñar)
+        r = self.editar(perfil, huella_tls=f'{HUELLA}\n{otra}', nueva_clave_api=CLAVE_API)
+        self.assertEqual(r.status_code, 302, r.context and r.context['form'].errors)
+        r = self.editar(perfil, huella_tls=otra, puerto='8443')
+        self.assertEqual(r.status_code, 302, r.context and r.context['form'].errors)
+        perfil.refresh_from_db()
+        self.assertEqual((perfil.huella_tls, perfil.puerto, perfil.lee('clave_api')), (otra, 8443, CLAVE_API))
+        self.assertFalse(any('Se ha borrado' in str(m) for m in get_messages(r.wsgi_request)))
+        self.assertEqual(self.editar(perfil, huella_tls='').status_code, 302)
+        perfil.refresh_from_db()
+        self.assertEqual((perfil.huella_tls, perfil.clave_api), ('', ''))
+
     def test_una_huella_que_no_vale(self):
         r = self.alta(nombre='Cortafuegos', tipo='panos', huella_tls='AB:CD:EF')
         self.assertEqual(r.status_code, 200)

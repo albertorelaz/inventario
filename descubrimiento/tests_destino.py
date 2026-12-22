@@ -259,7 +259,7 @@ class ElDeUnClusterVaAlServidorDeSuPerfil(ConUnSwitch):
         # y la ronda manda lo suyo solo ahí
         llamadas = []
 
-        def lector(acceso, cluster, unico=True):
+        def lector(acceso, cluster, unico=True, pedidos=None):
             llamadas.append((acceso.servidor, acceso.puerto, acceso.huella))
             raise ronda_api.ErrorHipervisor('no responde')
         with override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE):

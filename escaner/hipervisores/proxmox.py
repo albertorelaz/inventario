@@ -26,7 +26,7 @@ from decimal import Decimal
 
 from .. import api_https
 from . import acceso as A
-from .lectura import Host, Lectura, Tarjeta, Virtual, nombres
+from .lectura import Host, Lectura, Tarjeta, Virtual, en_orden, nombres
 
 # lo único que se le pide (con GET): la ruta entera, sin nada más
 NODO = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*'
@@ -120,7 +120,8 @@ class Cliente:
                                     'versión, el clúster, los nodos y las virtuales con su configuración)')
         try:
             estado, datos = self.transporte.pide('GET', ruta, None, self._cabeceras)
-        except api_https.CertificadoNoValido as e:
+        except (api_https.CertificadoNoValido, api_https.DestinoNoPermitido) as e:
+            # el certificado, o la IP a la que lleva el servidor: nunca es de una sola virtual, se para la lectura
             raise A.de_https(e, (self.acceso.secreto,)) from None
         except api_https.ErrorHTTPS as e:
             if opcional:
@@ -146,14 +147,15 @@ class Cliente:
         return valor['data']
 
     # ------------------------------------------------------------------ la lectura
-    def lee(self, ligera=False):
-        """Lectura del clúster entero. ligera (para Probar): sin la configuración ni los agentes de cada virtual."""
+    def lee(self, ligera=False, pedidos=None):
+        """Lectura del clúster entero. ligera (para Probar): sin la configuración ni los agentes de cada virtual.
+        pedidos: cuándo se pidió la de cada una (lectura.en_orden)."""
         try:
-            return self._lee(ligera)
+            return self._lee(ligera, pedidos)
         finally:
             self.transporte.cierra()
 
-    def _lee(self, ligera):
+    def _lee(self, ligera, pedidos=None):
         version = self._pide('/api2/json/version')
         lectura = Lectura('proxmox')
         if isinstance(version, dict):
@@ -173,7 +175,7 @@ class Cliente:
             if virtual is not None:
                 lectura.virtuales.append(virtual)
         if not ligera:
-            self._configuraciones(lectura)
+            self._configuraciones(lectura, pedidos)
         return lectura
 
     def _sin_tiempo(self, margen=MARGEN):
@@ -181,21 +183,26 @@ class Cliente:
         queda = self.destino.queda()
         return queda is not None and queda <= margen
 
-    def _configuraciones(self, lectura):
-        """La configuración de cada virtual (y lo que diga su agente), mientras quede plazo: las que faltan al
-        acabarse, sin ella (un aviso las nombra); lo leído vale."""
+    def _configuraciones(self, lectura, pedidos=None):
+        """La configuración de cada virtual (y lo que diga su agente), mientras quede plazo, empezando por las que
+        nunca se han pedido y luego por las que hace más (lectura.en_orden): las que faltan al acabarse, sin ella (un
+        aviso las nombra; la siguiente ronda empieza por ellas); lo leído vale."""
         self._nodos_caidos = {h.id for h in lectura.hosts if h.conectado is False}
         sin_configuracion, sin_tiempo = 0, []
-        for n, virtual in enumerate(lectura.virtuales):
+        orden = en_orden(lectura.virtuales, pedidos)
+        for n, virtual in enumerate(orden):
             if self._sin_tiempo():
-                sin_tiempo = lectura.virtuales[n:]
+                sin_tiempo = orden[n:]
                 break
             try:
                 if not self._configuracion(virtual):
                     sin_configuracion += 1
             except _SinPlazo:
-                sin_tiempo = [v for v in lectura.virtuales[n:] if not v.completa]
+                if virtual.completa:
+                    lectura.pedidas.append(virtual.clave)
+                sin_tiempo = [v for v in orden[n:] if not v.completa]
                 break
+            lectura.pedidas.append(virtual.clave)
         if sin_configuracion:
             lectura.avisos.append(f'No se ha podido leer la configuración de {sin_configuracion} '
                                   f'virtual{"es" if sin_configuracion != 1 else ""} (¿su nodo no responde?): se '
@@ -417,8 +424,8 @@ def _ips_lxc(datos):
     return salida
 
 
-def lee(acceso, cluster='', ligera=False, transporte=None, unico=True):
+def lee(acceso, cluster='', ligera=False, transporte=None, unico=True, pedidos=None):
     """Lee el clúster de Proxmox VE del acceso (cluster y unico: el nombre del clúster del inventario y si es el único
-    con el perfil, que en Proxmox VE no hacen falta: un perfil lee un clúster entero y va en uno solo). Lo llama la
-    ronda en un hilo (no es asíncrono)."""
-    return Cliente(acceso, transporte).lee(ligera=ligera)
+    con el perfil, que en Proxmox VE no hacen falta: un perfil lee un clúster entero y va en uno solo; pedidos: cuándo
+    se pidió la configuración de cada virtual, lectura.en_orden). Lo llama la ronda en un hilo (no es asíncrono)."""
+    return Cliente(acceso, transporte).lee(ligera=ligera, pedidos=pedidos)

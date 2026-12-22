@@ -17,8 +17,8 @@ consultas SNMP» de Ajustes). En cada lectura:
 
 | Lee | Para qué |
 |---|---|
-| Proxmox VE: la versión, el clúster y sus nodos (con su IP y si están en línea) | Los **hosts**: cada nodo, con la máquina física del inventario que tiene su IP, su nombre o su nombre corto (lo de antes del primer punto). Por su nombre, solo una que no es ya de otro clúster que también se lee por su API (dos clústeres con un nodo `pve1` no se lo quitan el uno al otro: lo dice en los avisos, y por su IP sí casa). Esa máquina queda en el clúster (y sus virtuales, con él). Solo puede alojar virtuales una de una categoría de tipo **Servidor** (la de «Hipervisor», por ejemplo) |
-| vCenter: el clúster que se llama como el del inventario (sin mirar mayúsculas; si vCenter tiene uno solo y el perfil no lo lleva otro clúster del inventario, ese) y sus hosts | Lo mismo, con los hosts de ese clúster. Los hosts sueltos, fuera de un clúster de vCenter, no se leen |
+| Proxmox VE: la versión, el clúster y sus nodos (con su IP y si están en línea) | Los **hosts**: cada nodo, con la máquina física del inventario que tiene su IP, su nombre o su nombre corto (lo de antes del primer punto). No una que es de otro clúster que también se lee por su API y que en su última lectura buena la sigue dando como host (por su nombre o su IP): dos clústeres con un nodo `pve1`, o dos sedes que repiten las IPs de sus nodos, no se lo quitan el uno al otro (lo dice en los avisos). Cuando el otro clúster deja de darlo (el host ha pasado de verdad a este), sí. Esa máquina queda en el clúster (y sus virtuales, con él). Solo puede alojar virtuales una de una categoría de tipo **Servidor** (la de «Hipervisor», por ejemplo) |
+| vCenter: el clúster que se llama como el del inventario (sin mirar mayúsculas; si vCenter tiene uno solo y el perfil no lo lleva otro clúster del inventario, ese) y sus hosts | Lo mismo, con los hosts de ese clúster (un host que pasa de un clúster de vCenter a otro se sigue, aunque se añadiera a vCenter por su nombre y la API no dé su IP). Los hosts sueltos, fuera de un clúster de vCenter, no se leen |
 | Las máquinas virtuales y los contenedores (LXC), con su host, si están encendidas, sus vCPU y su memoria | Cada una, con su máquina del inventario (abajo). Las **plantillas** no son máquinas: se cuentan y no se leen |
 | La configuración de cada una (en vCenter, su detalle): sus tarjetas de red con su MAC, sus discos y el tipo de sistema (en vCenter, también su UUID) | Para casar cada virtual con su máquina por su MAC, su disco y el sistema para la cola |
 | Si se puede, lo que dice el agente de dentro (el agente QEMU de Proxmox VE, las interfaces de un LXC o VMware Tools): las IPs de cada tarjeta y el sistema | La IP con la que se propone en la cola una virtual nueva. Si no hay agente, no responde o la cuenta no tiene permiso para eso, esa virtual se queda sin IPs y la lectura sigue |
@@ -30,15 +30,17 @@ consultas SNMP» de Ajustes). En cada lectura:
    nombre en el hipervisor. Proxmox VE vuelve a usar el VMID de una virtual borrada: si la de ese VMID ahora se llama
    de otra forma y ninguna de sus MACs es de las que tenía en la última lectura (se guardan con su ID) ni de la
    máquina de antes, es otra virtual. Si esa vuelta no se ha podido leer su configuración, no se sabe: no se casa ni
-   se olvida. En vCenter, sin su detalle no hay UUID: sigue con la máquina con la que iba (por su nombre en la API) y
-   lo que se sabe de ella no cambia.
+   se olvida (esa máquina no cambia, no sale como que ya no está y ninguna otra virtual se la lleva esa vuelta). En
+   vCenter, sin su detalle no hay UUID: sigue con la máquina con la que iba por su ID de vCenter (`vm-101`, que también
+   se guarda; no por su nombre: una nueva que se llama como una borrada no es ella) y lo que se sabe de ella no cambia.
 2. **Por su MAC**, si es de una sola máquina virtual del inventario. Si es de un equipo físico, o de varias máquinas,
    no se toca nada y lo dice en los avisos. Tampoco si esa máquina va con una virtual de otro clúster que la sigue
    viendo (una copia con la misma MAC, como la réplica de otro CPD): lo dice en los avisos y cada una se queda como
    está. Si la de ese otro clúster está apagada y esta encendida, sí: la máquina pasa a la que está encendida.
 3. **Por su nombre**, o por su nombre corto (`db01` casa con `db01.example.org`), si hay una sola máquina virtual sin
-   retirar con ese nombre y no va ya con una virtual de otro clúster (dos clústeres con una virtual que se llama igual
-   no se quitan la máquina el uno al otro).
+   retirar con ese nombre y no va ya con otra virtual, de este clúster o de otro (una nueva que se llama como una
+   borrada va a la cola, y la borrada sale como que ya no está; dos clústeres con una virtual que se llama igual no se
+   quitan la máquina el uno al otro).
 
 **Lo que cambia en cada máquina virtual**, y solo eso:
 
@@ -128,7 +130,10 @@ cierran su propia sesión.
 **Cada clúster del inventario, con su nombre de vCenter.** Un perfil de vCenter vale para todos los clústeres de ese
 vCenter: cada clúster del inventario lee el de vCenter que se llama igual (sin mirar mayúsculas ni espacios de más).
 Si vCenter tiene un solo clúster y el perfil va en un solo clúster del inventario, ese, se llame como se llame. Si el
-perfil va en varios, cada uno tiene que llamarse como el suyo (si no, todos leerían el mismo).
+perfil va en varios, cada uno tiene que llamarse como el suyo (si no, todos leerían el mismo), y no puede haber dos que
+se llamen igual sin mirar mayúsculas («CPD Principal» y «cpd principal»): el clúster no deja ponerle el perfil, y si ya
+están, no se lee ninguno de los dos (los dos leerían el mismo de vCenter). Si es vCenter el que tiene dos así, vale el
+que se llama exactamente como el del inventario.
 
 ## En el inventario
 
@@ -139,19 +144,24 @@ perfil va en varios, cada uno tiene que llamarse como el suyo (si no, todos leer
    - **Servidor**: el nombre o la IP de vCenter, o de un nodo del clúster de Proxmox VE, sin `https://` ni el puerto
      (`pve1.example.org`, `192.0.2.11`). Va en el perfil, y no en el clúster, para que solo la administración decida
      adónde van el secreto y la contraseña. No vale una IP del propio servidor (ni `localhost`), de enlace local o de
-     multidifusión.
+     multidifusión. Tampoco un nombre que lleve a una así: al conectar, antes de mandar nada, se mira la IP a la que se
+     ha llegado de verdad, y si es de bucle local, sin especificar, de enlace local, de multidifusión o reservada, no
+     se le manda nada (en cada lectura, no solo al guardar el perfil). Si es una IP pública, solo con la huella del
+     certificado en el perfil (abajo): sin ella, solo se lee en una IP de la red de dentro.
    - El **puerto** (8006 en Proxmox VE, 443 en vCenter) y la **espera** (10 segundos por petición) se ponen solos si
      se dejan los de SNMP.
 
    El secreto y la contraseña se guardan **cifrados** con la clave del servidor, como la comunidad SNMP, y **solo se
    escriben**: no se vuelven a enseñar en la ficha, la lista, el historial ni lo exportado. Al editar, dejarlos vacíos
-   deja los que había, salvo si cambias el **servidor** o el **tipo** del perfil: entonces hay que volver a
-   escribirlos (lo guardado no se manda a otro sitio sin que lo escribas). La clave de un perfil del cortafuegos
-   tampoco pasa a uno de Proxmox VE, ni al revés.
+   deja los que había, salvo si cambias el **servidor** o el **tipo** del perfil, **añades una huella** del
+   certificado o **las quitas todas**: entonces hay que volver a escribirlos (lo guardado no se manda a otro sitio, ni
+   a otro certificado, sin que lo escribas). Quitar una huella de varias, o cambiar el puerto, no lo pide. La clave de
+   un perfil del cortafuegos tampoco pasa a uno de Proxmox VE, ni al revés.
 2. **La huella del certificado.** Proxmox VE y vCenter suelen tener un certificado autofirmado. La aplicación nunca
    deja de comprobarlo, como con la [API de los cortafuegos](cortafuegos.md#en-el-inventario): sin huella en el
    perfil, con las autoridades del sistema; con la **Huella SHA-256 del certificado**, solo el de esa huella. Si no lo
    puede comprobar, no le manda nada y el error (en **Probar** también) dice la huella del certificado que presenta.
+   Con un servidor en una IP pública, la huella es obligatoria.
    **Compárala** antes de copiarla: en Proxmox VE, en el nodo, Certificates (o
    `pvenode cert info --output-format json` en su consola); en vCenter, la del candado del navegador desde un PC de la
    administración. Con OpenSSL, desde un PC de la administración:
@@ -187,7 +197,9 @@ No hay nada más que encender: en cada ronda de la lectura periódica, antes que
 sin retirar con un perfil de su hipervisor (cuatro a la vez, con 5 minutos como mucho cada uno). Lo leído de cada
 clúster se guarda todo o nada. Si en esos 5 minutos no da tiempo a leer la configuración (o el detalle) de todas sus
 virtuales, lo leído vale: las que faltan se quedan esa vuelta sin sus MACs ni su disco (lo que se sabe de ellas no
-cambia) y lo dice en los avisos. Si no se ha podido leer ni la lista, la lectura queda con su error.
+cambia) y lo dice en los avisos. La vuelta siguiente empieza por las nuevas y luego por las que hace más que se
+leyeron, así que en un clúster grande se leen todas en unas pocas vueltas (si en cada una da tiempo a 300, las 1000 en
+cuatro). Si no se ha podido leer ni la lista, la lectura queda con su error.
 
 Cómo fue cada uno sale en **Lecturas SNMP** (IPs → Avisos del escáner, abajo a la derecha), en la tabla
 **Clústeres que se leen por la API de su hipervisor**: la versión, la última lectura y la última buena, su estado,
@@ -218,6 +230,10 @@ El error sale en Lecturas SNMP, en la ficha del clúster y en Probar. Ninguno ll
 | No deja leer a la cuenta (403) | Dale el rol Read-only en la raíz de vCenter, propagado a los hijos |
 | No tiene la API REST de vCenter | Ese servidor no es un vCenter 7.0 U2 o posterior (un ESXi suelto, por ejemplo) |
 | vCenter no tiene un clúster que se llame «…»; tiene «…» | Pon al clúster del inventario el nombre que tiene en vCenter (si el perfil lo tienen varios clústeres, cada uno el suyo) |
+| El clúster «…» lleva el mismo perfil de vCenter y se llama igual sin mirar mayúsculas | Dos clústeres del inventario leerían el mismo de vCenter: no se lee ninguno. Cambia el nombre de uno por el que tiene en vCenter, o quítale el perfil |
+| vCenter tiene 2 clústeres que se llaman «…» sin mirar mayúsculas | Pon al clúster del inventario el nombre del suyo con sus mayúsculas (o cámbiaselo en vCenter) |
+| … es una dirección de bucle local (el propio servidor), sin especificar, de enlace local, de multidifusión o reservada: ahí no se mandan las credenciales del perfil | El servidor del perfil lleva (por su nombre, o por un DNS que ha cambiado) al propio servidor del inventario o a una IP que no es de un equipo. No se le ha mandado nada. Revisa el servidor del perfil y el DNS |
+| … es una IP pública y el perfil no tiene la huella de su certificado | Sin huella, solo se lee en una IP de la red de dentro. No se le ha mandado nada. Compara la huella que dice y cópiala en el perfil |
 | No se puede comprobar su certificado (…). La huella SHA-256 del certificado que presenta es … | Un certificado autofirmado y el perfil sin huella. No se le ha mandado nada. Compara la huella y cópiala en el perfil |
 | El certificado que presenta no es el de la huella del perfil | Se renovó el certificado (o es otro equipo). No se le ha mandado nada. Compárala en su consola y, si es la suya, cámbiala en el perfil |
 | No responde en 10 s | El nombre o la IP, el puerto (8006 o 443), un cortafuegos en medio o `RANGOS_API` y `PUERTOS_API` del bastionado |
@@ -227,13 +243,15 @@ El error sale en Lecturas SNMP, en la ficha del clúster y en Probar. Ninguno ll
 | No da ningún nodo | El token no ve los nodos: dale el rol PVEAuditor en `/` |
 
 **Avisos que no son errores** (la lectura sigue y se guarda): los hosts que no están en el inventario, el host que se
-llama como el de otro clúster que también se lee por su API, las virtuales que ya no están en la API, las nuevas que
+llama como el de otro clúster que también se lee por su API (o tiene su IP) y que ese sigue dando, las virtuales que
+ya no están en la API, las nuevas que
 no se pueden proponer, las MACs de un equipo físico o de varias máquinas, la MAC de una máquina que va con una
 virtual de otro clúster, la configuración o el detalle de una virtual que no se ha podido leer (su nodo no responde),
 el tiempo que se acaba antes de leerlos todos y que el agente de dentro no responde o no tiene permiso.
 
 En la lectura periódica, el token o la cuenta que no valen, la falta de permiso, el certificado, el clúster que no
-está en vCenter y lo que le falta al perfil son de la configuración, no de la red: salen como **Aviso de
+está en vCenter (o que se llama como otro), la IP a la que lleva el servidor y lo que le falta al perfil son de la
+configuración, no de la red: salen como **Aviso de
 configuración**, con lo que hay que corregir, y `lee_snmp` los da como avisos («AVISO: …»). Mientras falla, el
 clúster se queda con lo de su última lectura buena.
 

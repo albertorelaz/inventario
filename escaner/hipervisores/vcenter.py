@@ -16,7 +16,7 @@ través de su vCenter.
   discos, sus tarjetas con su MAC, si está encendida y su UUID de instancia, que es su ID estable). Los hosts que no
   están en un clúster no se leen. Una virtual sin su detalle (no se ha podido leer, o se ha acabado el plazo de la
   lectura antes) se queda con lo de la lista, sin su UUID, sus MACs ni su disco (Virtual.completa), con un aviso que la
-  nombra; lo leído vale.
+  nombra; lo leído vale (y su enlace se encuentra por su ID de vCenter, Virtual.ref).
 - Lo de dentro, solo de las encendidas y si se puede: el sistema y el nombre (guest/identity) y las IPs de cada tarjeta
   (guest/networking/interfaces), que da VMware Tools. Que no esté instalado o no responda es normal: esa virtual se
   queda sin ello. Se deja de preguntar si queda poco plazo (RESERVA) o si la cuenta no tiene permiso.
@@ -28,7 +28,7 @@ from decimal import Decimal
 
 from .. import api_https
 from . import acceso as A
-from .lectura import Host, Lectura, Tarjeta, Virtual, nombres
+from .lectura import Host, Lectura, Tarjeta, Virtual, en_orden, nombres
 
 ID = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,78}[A-Za-z0-9])?'
 ES_ID = re.compile(f'^{ID}$')
@@ -67,8 +67,17 @@ CUENTA_RECHAZADA = ('rechaza el usuario o la contraseña (401): revisa el perfil
                     'bloqueada y su contraseña no haya caducado')
 SIN_PERMISO = ('no deja leer a la cuenta (403): le falta permiso. Dale el rol «Read-only» en la raíz de vCenter, '
                'propagado a los hijos')
+CLUSTER_IGUAL = ('pon al clúster del inventario el nombre que tiene en vCenter, con sus mayúsculas (o cámbiaselo en '
+                 'vCenter a uno de los que se llaman igual)')
 SIN_API = ('no tiene la API REST de vCenter (/api, de vCenter 7.0 U2 en adelante): ¿es un vCenter? Un ESXi suelto no '
            'la tiene: se lee a través de su vCenter')
+
+
+def clave_del_nombre(nombre):
+    """El nombre de un clúster como se compara con los de vCenter: sin mirar mayúsculas ni espacios de más. Dos
+    clústeres del inventario con el mismo perfil y la misma clave leerían el mismo de vCenter (ronda.prepara y
+    maquinas.models.Cluster.clean no lo dejan)."""
+    return ' '.join((nombre or '').split()).lower()
 
 
 def permitida(metodo, ruta):
@@ -161,7 +170,8 @@ class Cliente:
             estado, datos = self._manda('GET', ruta, {'vmware-api-session-id': self._sesion,
                                                       'Accept': 'application/json'})
         except A.ErrorHipervisor as e:
-            if opcional and not e.certificado:
+            # el certificado o la IP a la que lleva el servidor (de la configuración) paran la lectura
+            if opcional and not e.certificado and not e.corregir:
                 if self._sin_tiempo(0):
                     raise _SinPlazo from None       # se ha acabado el plazo: lo que falta, sin leer
                 raise _Opcional(0) from None
@@ -182,20 +192,21 @@ class Cliente:
         return A.json_de(datos, ruta.removeprefix('/api'))
 
     # ------------------------------------------------------------------ la lectura
-    def lee(self, cluster='', ligera=False, unico=True):
+    def lee(self, cluster='', ligera=False, unico=True, pedidos=None):
         """Lectura del clúster de vCenter que se llama `cluster` (sin mirar mayúsculas) o, si tiene uno solo y el
         clúster del inventario es el único con el perfil (unico), ese. ligera (para Probar): sin el detalle de cada
-        virtual; sin `cluster`, con varios, los hosts y las virtuales de todo vCenter."""
+        virtual; sin `cluster`, con varios, los hosts y las virtuales de todo vCenter. pedidos: cuándo se pidió el
+        detalle de cada virtual (lectura.en_orden)."""
         try:
             self._abre()
-            return self._lee(cluster, ligera, unico)
+            return self._lee(cluster, ligera, unico, pedidos)
         finally:
             try:
                 self._cierra()
             finally:
                 self.transporte.cierra()
 
-    def _lee(self, cluster, ligera, unico):
+    def _lee(self, cluster, ligera, unico, pedidos=None):
         lectura = Lectura('vmware', version='vCenter')
         clusteres = {}
         for c in A.lista(self._pide('/api/vcenter/cluster'), MAS_CLUSTERES, 'clústeres'):
@@ -227,7 +238,7 @@ class Cliente:
                     donde.setdefault(A.texto(v.get('vm'), 80), host.id)
         for virtual in lectura.virtuales:
             virtual.host = donde.get(virtual.ref, '')
-        self._detalles(lectura)
+        self._detalles(lectura, pedidos)
         return lectura
 
     def _sin_tiempo(self, margen=MARGEN):
@@ -235,19 +246,24 @@ class Cliente:
         queda = self.destino.queda()
         return queda is not None and queda <= margen
 
-    def _detalles(self, lectura):
-        """El detalle de cada virtual (y lo que dé VMware Tools), mientras quede plazo: las que faltan al acabarse, o
-        cuyo detalle no se puede leer, sin él (un aviso las nombra); lo leído vale."""
+    def _detalles(self, lectura, pedidos=None):
+        """El detalle de cada virtual (y lo que dé VMware Tools), mientras quede plazo, empezando por las que nunca
+        se han pedido y luego por las que hace más (lectura.en_orden): las que faltan al acabarse, o cuyo detalle no se
+        puede leer, sin él (un aviso las nombra; la siguiente ronda empieza por ellas); lo leído vale."""
         sin_tiempo = []
-        for n, virtual in enumerate(lectura.virtuales):
+        orden = en_orden(lectura.virtuales, pedidos)
+        for n, virtual in enumerate(orden):
             if self._sin_tiempo():
-                sin_tiempo = lectura.virtuales[n:]
+                sin_tiempo = orden[n:]
                 break
             try:
                 self._detalle(virtual)
             except _SinPlazo:
-                sin_tiempo = [v for v in lectura.virtuales[n:] if not v.completa]
+                if virtual.completa:
+                    lectura.pedidas.append(virtual.clave)
+                sin_tiempo = [v for v in orden[n:] if not v.completa]
                 break
+            lectura.pedidas.append(virtual.clave)
         cortadas = {id(v) for v in sin_tiempo}
         sin_detalle = [v for v in lectura.virtuales if not v.completa and id(v) not in cortadas]
         if sin_detalle:
@@ -266,14 +282,22 @@ class Cliente:
             lectura.avisos.append(self._sin_dentro)
 
     def _elige(self, clusteres, nombre, ligera, unico=True):
-        """El ID del clúster de vCenter que se lee: el que se llama `nombre` (sin mirar mayúsculas ni espacios de más)
-        o, si tiene uno solo, ese, salvo que el perfil lo tengan varios clústeres del inventario (no unico: cada uno
-        leería el mismo y se quitarían sus hosts y sus virtuales en cada ronda). Sin ninguno que valga,
+        """El ID del clúster de vCenter que se lee: el que se llama `nombre` (sin mirar mayúsculas ni espacios de más;
+        si vCenter tiene varios así, el que se llama exactamente igual, y si no hay uno, ErrorHipervisor: no se sabe
+        cuál es) o, si tiene uno solo, ese, salvo que el perfil lo tengan varios clústeres del inventario (no unico:
+        cada uno leería el mismo y se quitarían sus hosts y sus virtuales en cada ronda). Sin ninguno que valga,
         ErrorHipervisor (de la configuración) o, en una lectura ligera sin nombre, None (todo vCenter)."""
-        buscado = ' '.join((nombre or '').split()).lower()
-        for id_, n in clusteres.items():
-            if buscado and n.lower() == buscado:
-                return id_
+        buscado = clave_del_nombre(nombre)
+        iguales = [id_ for id_, n in clusteres.items() if buscado and clave_del_nombre(n) == buscado]
+        if len(iguales) > 1:
+            exactos = [id_ for id_ in iguales if clusteres[id_] == ' '.join(nombre.split())]
+            if len(exactos) == 1:
+                return exactos[0]
+            lista = ', '.join(f'«{clusteres[i]}»' for i in sorted(iguales, key=lambda i: clusteres[i]))
+            raise A.ErrorHipervisor(f'vCenter tiene {len(iguales)} clústeres que se llaman «{nombre}» sin mirar '
+                                    f'mayúsculas ({lista}): no se sabe cuál es este', corregir=CLUSTER_IGUAL)
+        if iguales:
+            return iguales[0]
         if len(clusteres) == 1 and (unico or not buscado):
             return next(iter(clusteres))
         if ligera and not buscado:
@@ -446,7 +470,8 @@ def _ips(interfaces):
     return salida
 
 
-def lee(acceso, cluster='', ligera=False, transporte=None, unico=True):
-    """Lee el clúster de vCenter que se llama `cluster` (unico: si es el único clúster del inventario con el perfil).
-    Lo llama la ronda en un hilo (no es asíncrono)."""
-    return Cliente(acceso, transporte).lee(cluster, ligera=ligera, unico=unico)
+def lee(acceso, cluster='', ligera=False, transporte=None, unico=True, pedidos=None):
+    """Lee el clúster de vCenter que se llama `cluster` (unico: si es el único clúster del inventario con el perfil;
+    pedidos: cuándo se pidió el detalle de cada virtual, lectura.en_orden). Lo llama la ronda en un hilo (no es
+    asíncrono)."""
+    return Cliente(acceso, transporte).lee(cluster, ligera=ligera, unico=unico, pedidos=pedidos)

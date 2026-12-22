@@ -63,6 +63,12 @@ class Virtual:
     completa: bool = False
 
     @property
+    def clave(self):
+        """Con qué se apunta cuándo se pidió su configuración o su detalle (LecturaCluster.detalles_pedidos): el ID
+        con el que se pide (el VMID en Proxmox VE, el de vCenter en vCenter), que ya se sabe antes de pedirlo."""
+        return self.ref or self.id
+
+    @property
     def macs(self):
         """Sus MACs, sin repetir, en su orden."""
         return list(dict.fromkeys(t.mac for t in self.tarjetas if t.mac))
@@ -79,7 +85,10 @@ class Virtual:
 class Lectura:
     """Lo leído de un clúster: la plataforma (como Cluster.plataforma: «proxmox» o «vmware»), la versión de la API (la
     que diga), el nombre del clúster en ella, sus hosts y sus virtuales (sin las plantillas, que solo se cuentan) y los
-    avisos de la lectura (lo que no se ha podido leer y no la para)."""
+    avisos de la lectura (lo que no se ha podido leer y no la para).
+
+    pedidas: las claves (Virtual.clave) de las virtuales cuya configuración o detalle se ha pedido en esta lectura (se
+    hayan podido leer o no): la ronda apunta cuándo, y la siguiente empieza por las otras (en_orden)."""
     plataforma: str
     version: str = ''
     nombre: str = ''
@@ -88,3 +97,13 @@ class Lectura:
     plantillas: int = 0
     avisos: list = field(default_factory=list)
     clusteres: list = field(default_factory=list)       # vCenter: los nombres de todos sus clústeres (para Probar)
+    pedidas: list = field(default_factory=list)
+
+
+def en_orden(virtuales, pedidos=None):
+    """Las virtuales en el orden en que se pide su configuración o su detalle: primero las que nunca se han pedido
+    (las nuevas, en el orden de la API), y luego las que hace más que se pidieron (pedidos: {Virtual.clave: segundos},
+    de LecturaCluster.detalles_pedidos). Así, en un clúster grande al que no le llega el plazo para todas, cada ronda
+    lee las que la anterior no leyó: con N por ronda, todas en ceil(total / N) rondas."""
+    pedidos = pedidos or {}
+    return sorted(virtuales, key=lambda v: (0, 0) if pedidos.get(v.clave) is None else (1, pedidos[v.clave]))

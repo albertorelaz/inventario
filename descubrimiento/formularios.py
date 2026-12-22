@@ -19,8 +19,12 @@ DONDE_VA = (('comunidad', CAMPO_SECRETO['comunidad']), ('usuario', 'usuario'), (
             ('clave de autenticación', CAMPO_SECRETO['clave_autenticacion']),
             ('clave de cifrado', CAMPO_SECRETO['clave_cifrado']))
 SOLO_SE_ESCRIBE = 'Solo se escribe: no se vuelve a enseñar. Al editar, vacía = se queda la que había.'
-# el secreto de un perfil de hipervisor no se queda si cambian el tipo o el servidor (_se_queda)
-OTRO_SERVIDOR = 'Con otro servidor, o al cambiar el tipo del perfil, se vuelve a escribir.'
+# el secreto de un perfil de hipervisor no se queda si cambian el tipo, el servidor o las huellas (_se_queda)
+OTRO_SERVIDOR = ('Con otro servidor, al cambiar el tipo del perfil, al añadir una huella del certificado o al '
+                 'quitarlas todas, se vuelve a escribir.')
+# y la clave de API del cortafuegos, si se añade una huella o se quitan todas (sin escribirla otra vez, se borra)
+OTRA_HUELLA = ('Al añadir una huella del certificado o al quitarlas todas, se vuelve a escribir (o a obtener): si no, '
+               'se borra.')
 
 
 class TiposMasAdelante(forms.Select):
@@ -71,7 +75,8 @@ class PerfilAccesoFormulario(FormularioBase):
                                          f'Al menos {CLAVE_MINIMA} caracteres. {SOLO_SE_ESCRIBE}')
     nueva_clave_cifrado = _secreto('clave de cifrado', f'Al menos {CLAVE_MINIMA} caracteres. {SOLO_SE_ESCRIBE}')
     nueva_clave_api = _secreto('clave de API', 'La de la cuenta de solo lectura del cortafuegos (o «Obtener la clave '
-                                               f'de API», en la ficha del perfil). {SOLO_SE_ESCRIBE}', largo=1000)
+                                               f'de API», en la ficha del perfil). {SOLO_SE_ESCRIBE} {OTRA_HUELLA}',
+                               largo=1000)
     nueva_contrasena = _secreto('contraseña', f'La de la cuenta de solo lectura de vCenter. {SOLO_SE_ESCRIBE} '
                                               f'{OTRO_SERVIDOR}')
     # el secreto del token de Proxmox VE se guarda en la clave de API (PerfilAcceso.usa), pero tiene su campo: va en
@@ -120,6 +125,7 @@ class PerfilAccesoFormulario(FormularioBase):
                 self.initial[campo] = self.instance.usuario
         self.fields['usuario'].help_text = 'SNMP v3.'
         self.se_quedan = False          # si se queda con los secretos que tenía (clean: _se_queda)
+        self.borrados = []              # los que tenía, usa y no se quedan sin volver a escribirlos (save)
 
     def clean(self):
         datos = super().clean()
@@ -230,11 +236,15 @@ class PerfilAccesoFormulario(FormularioBase):
 
     def _se_queda(self, datos):
         """¿Puede quedarse el perfil con los secretos que ya tenía, si no se escriben otros? Solo si sigue siendo del
-        mismo tipo (la clave de API del cortafuegos no es el secreto del token de Proxmox VE, ni al revés) y, en uno de
-        hipervisor, del mismo servidor: lo que se guardó para un sistema no se manda a otro sin volver a escribirlo."""
+        mismo tipo (la clave de API del cortafuegos no es el secreto del token de Proxmox VE, ni al revés); en los que
+        van por HTTPS (el cortafuegos y los hipervisores), si no se añade ninguna huella del certificado ni se quitan
+        todas (_mismas_huellas); y, en uno de hipervisor, del mismo servidor: lo que se guardó para un sistema no se
+        manda a otro (ni a otro certificado) sin volver a escribirlo. El puerto no cuenta."""
         from escaner.api_https import normaliza_servidor
         tipo = datos.get('tipo')
         if not self.instance.pk or tipo != self.instance.tipo:
+            return False
+        if (tipo in DE_API or tipo in DE_HIPERVISOR) and not self._mismas_huellas(datos):
             return False
         if tipo not in DE_HIPERVISOR:
             return True
@@ -243,17 +253,38 @@ class PerfilAccesoFormulario(FormularioBase):
         except ValueError:
             return False                # el error ya está en su campo (PerfilAcceso.clean)
 
+    def _mismas_huellas(self, datos):
+        """¿Se fía de los mismos certificados que antes, o de menos? Con una huella nueva, la clave iría a un equipo
+        que presente ese certificado; sin ninguna (antes tenía), a cualquiera que valide la cadena del sistema para su
+        nombre: las dos cosas piden volver a escribirla. Quitar una de varias (un cortafuegos que ya no está), no."""
+        from escaner.api_https import huellas_de
+        if 'huella_tls' not in datos:
+            return True                 # no vale lo escrito: el error ya está en su campo
+        antes, ahora = set(self.instance.huellas), set(huellas_de(datos.get('huella_tls')))
+        return not (ahora - antes) and (bool(ahora) or not antes)
+
     def _no_se_queda(self, secreto):
-        """¿Tenía ese secreto y, con el tipo o el servidor de ahora, no se puede quedar con él (_se_queda)?"""
+        """¿Tenía ese secreto y, con el tipo, el servidor o las huellas de ahora, no se puede quedar con él
+        (_se_queda)?"""
         return bool(getattr(self.instance, secreto)) and not self.se_quedan
 
     @staticmethod
     def _otra_vez(secreto):
-        """El error de un secreto de hipervisor que hay que volver a escribir porque ha cambiado el tipo o el
-        servidor."""
+        """El error de un secreto de hipervisor que hay que volver a escribir porque ha cambiado el tipo, el servidor o
+        las huellas del certificado."""
         que = 'el secreto del token' if secreto == 'clave_api' else 'la contraseña'
-        return (f'Escribe {que} otra vez: con otro tipo de perfil o con otro servidor, lo que tenía guardado no se '
-                'manda sin volver a escribirlo.')
+        return (f'Escribe {que} otra vez: con otro tipo de perfil, otro servidor, una huella del certificado nueva o '
+                'sin ninguna, lo que tenía guardado no se manda sin volver a escribirlo.')
+
+    def avisos(self):
+        """Lo que se ha guardado y conviene saber (nucleo/vistas.ConAvisos): la clave de API del cortafuegos que se ha
+        borrado (por añadir una huella o quitarlas todas, o por cambiar de tipo) sin volver a escribirla. La de un
+        hipervisor no llega aquí: el formulario pide escribirla."""
+        if 'clave_api' in self.borrados and self.instance.es_api:
+            return ['Se ha borrado la clave de API que tenía guardada: con una huella del certificado nueva, sin '
+                    'ninguna o con otro tipo de perfil, no se manda sin volver a escribirla. Escríbela (Editar) u '
+                    'obtenla otra vez (Obtener la clave de API).']
+        return []
 
     def _valor(self, secreto, campo, datos):
         """El secreto con el que va a quedar el perfil: lo escrito o, si se deja vacío, lo que ya tenía (si se puede
@@ -278,7 +309,9 @@ class PerfilAccesoFormulario(FormularioBase):
             if escrito and perfil.usa(secreto):
                 perfil.pon(secreto, escrito)
             elif not self.se_quedan:
-                setattr(perfil, secreto, '')        # la de otro tipo u otro servidor no se queda
+                if getattr(perfil, secreto) and perfil.usa(secreto):
+                    self.borrados.append(secreto)
+                setattr(perfil, secreto, '')        # la de otro tipo, otro servidor u otras huellas no se queda
         if commit:
             perfil.save()
             self._save_m2m()

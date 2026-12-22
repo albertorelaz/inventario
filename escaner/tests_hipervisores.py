@@ -421,10 +421,37 @@ class LoDeVCenter(SimpleTestCase):
         self.assertEqual(e.exception.corregir, A.CLUSTER_NO_ESTA)
         lec, _ = lee_vc(uno, cluster='cpd principal', unico=False)
         self.assertEqual((lec.nombre, lec.avisos), ('CPD Principal', []))
+        # dos de vCenter que se llaman igual sin mirar mayúsculas: el que se llama exactamente así o, si no, error
+        dos = {('GET', f'{V}/cluster'): (200, js([{'cluster': 'domain-c8', 'name': 'CPD Principal'},
+                                                 {'cluster': 'domain-c18', 'name': 'CPD PRINCIPAL'}]))}
+        lec, t = lee_vc(dos, cluster='CPD Principal')
+        self.assertIn(f'{V}/host?clusters=domain-c8', t.rutas)
+        vacio = {('GET', f'{V}/host?clusters=domain-c18'): (200, js([])),
+                 ('GET', f'{V}/vm?clusters=domain-c18'): (200, js([]))}
+        lec, t = lee_vc({**dos, **vacio}, cluster='CPD PRINCIPAL')
+        self.assertIn(f'{V}/host?clusters=domain-c18', t.rutas)
+        with self.assertRaises(A.ErrorHipervisor) as e:
+            lee_vc(dos, cluster='cpd principal')
+        self.assertIn('vCenter tiene 2 clústeres que se llaman «cpd principal» sin mirar mayúsculas («CPD PRINCIPAL», '
+                      '«CPD Principal»): no se sabe cuál es este', str(e.exception))
+        self.assertEqual(e.exception.corregir, vcenter.CLUSTER_IGUAL)
         # la ligera sin nombre (Probar): todo vCenter, sin el detalle
         lec, t = lee_vc(cluster='', ligera=True)
         self.assertEqual(([v.ref for v in lec.virtuales], len(lec.hosts)), (['vm-101', 'vm-201'], 2))
         self.assertFalse(any(r.startswith(f'{V}/vm/') for r in t.rutas))
+
+    def test_el_detalle_primero_de_las_que_nunca_se_han_pedido(self):
+        # luego, las que hace más; lo pedido, en Lectura.pedidas (también la que no se ha podido leer)
+        lec, t = lee_vc({('GET', f'{V}/vm/vm-102'): (500, b'')}, pedidos={'vm-101': 200, 'vm-102': 100})
+        detalles = [r for r in t.rutas if r.count('/') == 4 and r.startswith(f'{V}/vm/')]
+        self.assertEqual(detalles, [f'{V}/vm/vm-103', f'{V}/vm/vm-102', f'{V}/vm/vm-101'])
+        self.assertEqual(lec.pedidas, ['vm-103', 'vm-102', 'vm-101'])
+        self.assertEqual([v.ref for v in lec.virtuales], ['vm-101', 'vm-102', 'vm-103'])      # en el orden de la API
+        lec, t = lee_pve(pedidos={'100': 5})
+        self.assertEqual([r for r in t.rutas if r.endswith('/config')],
+                         [f'{P}/nodes/pve2/qemu/101/config', f'{P}/nodes/pve1/lxc/200/config',
+                          f'{P}/nodes/pve1/qemu/100/config'])
+        self.assertEqual(lec.pedidas, ['101', '200', '100'])
 
     def test_sin_vmware_tools_o_sin_permiso_se_lee_igual(self):
         cambios = {('GET', f'{V}/vm/vm-101/guest/identity'): (503, js({'error_type': 'SERVICE_UNAVAILABLE'}))}
@@ -659,6 +686,8 @@ class PorLaRed(SimpleTestCase):
         _, _, cls.cert, cls.clave, der = _certificado('pve1.example.org', ip='127.0.0.1')
         cls.huella = api_https.huella_de(der)
         cls.huella_otra = api_https.huella_de(_certificado('otro.example.org')[4])
+        # el servidor de mentira está en 127.0.0.1, que en la aplicación no vale (IPDelServidor)
+        cls.enterClassContext(api_https.bucle_local_en_pruebas())
 
     def acceso(self, puerto, **datos):
         return acceso_pve(servidor='127.0.0.1', puerto=puerto, **datos)
@@ -717,3 +746,101 @@ class PorLaRed(SimpleTestCase):
         with api_https.Sesion(api_https.Destino('127.0.0.1', 1, '', 1.0, 0)) as s:
             with self.assertRaisesRegex(api_https.ErrorHTTPS, 'el método PUT no está entre los que la aplicación'):
                 s.pide('PUT', '/api2/json/nodes')
+
+
+class IPDelServidor(SimpleTestCase):
+    """La IP a la que lleva el servidor de un hipervisor (que puede ser un nombre: lo resuelve el DNS) se mira al abrir
+    la conexión, antes del saludo TLS y de mandar nada: ni del propio servidor, ni de enlace local, de multidifusión o
+    sin especificar; y una pública, solo con la huella del certificado en el perfil."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        _, _, cls.cert, cls.clave, der = _certificado('pve1.example.org', ip='127.0.0.1')
+        cls.huella = api_https.huella_de(der)
+
+    def test_un_nombre_que_lleva_al_propio_servidor_no_vale(self):
+        # pve1.example.org, en el DNS, apunta a 127.0.0.1 (el servidor del inventario): no se le manda nada, ni con la
+        # huella de su certificado
+        with proxmox_de_mentira(self.cert, self.clave) as (servidor, puerto):
+            bucle = [(2, 1, 6, '', ('127.0.0.1', puerto))]
+            for huella in ('', self.huella):
+                with self.subTest(huella=huella), mock.patch('socket.getaddrinfo', return_value=bucle):
+                    with self.assertRaises(A.ErrorHipervisor) as e:
+                        proxmox.lee(acceso_pve(puerto=puerto, huella=huella))
+                    self.assertIn('pve1.example.org (en 127.0.0.1) es una dirección de bucle local (el propio '
+                                  'servidor): ahí no se mandan las credenciales del perfil. No se le ha mandado nada',
+                                  str(e.exception))
+                    self.assertEqual((e.exception.corregir, e.exception.certificado), (A.PERFIL, ''))
+                    self.assertNotIn(SECRETO, str(e.exception))
+            # la de vCenter, igual (y su sesión ni se abre)
+            with mock.patch('socket.getaddrinfo', return_value=bucle):
+                with self.assertRaisesRegex(A.ErrorHipervisor, r'vcenter.example.org \(en 127.0.0.1\) es una '
+                                                               'dirección de bucle local'):
+                    vcenter.lee(acceso_vc(puerto=puerto), 'CPD Principal')
+        self.assertEqual(servidor.peticiones, [])
+
+    def test_las_que_no_son_de_un_equipo(self):
+        import ipaddress
+        for ip in ('127.0.0.1', '127.0.1.1', '::1', '0.0.0.0', '::', '169.254.169.254', 'fe80::1', '224.0.0.1',
+                   'ff02::1', '240.0.0.1'):
+            with self.subTest(ip):
+                self.assertTrue(api_https.no_es_de_un_equipo(ipaddress.ip_address(ip)))
+        for ip in ('192.0.2.21', '198.51.100.7', '10.20.0.5', '2001:db8::21'):
+            with self.subTest(ip):
+                self.assertEqual(api_https.no_es_de_un_equipo(ipaddress.ip_address(ip)), '')
+        # en las pruebas, la de bucle local vale (sus servidores de mentira); las demás, tampoco
+        with api_https.bucle_local_en_pruebas():
+            self.assertEqual(api_https.no_es_de_un_equipo(ipaddress.ip_address('127.0.0.1')), '')
+            self.assertTrue(api_https.no_es_de_un_equipo(ipaddress.ip_address('169.254.169.254')))
+        self.assertTrue(api_https.no_es_de_un_equipo(ipaddress.ip_address('127.0.0.1')))
+
+    def test_una_ip_publica_solo_con_huella(self):
+        import ipaddress
+        publica = ipaddress.ip_address('203.0.113.21')      # (de documentación: aquí, como si fuera pública)
+        es_publica = mock.patch.object(ipaddress.IPv4Address, 'is_global', new=property(lambda ip: True))
+        en_la_publica = mock.patch.object(api_https, '_ip_del_par', return_value=publica)
+        with api_https.bucle_local_en_pruebas(), proxmox_de_mentira(self.cert, self.clave) as (servidor, puerto), \
+                es_publica, en_la_publica:
+            # sin huella: no se manda nada, y el error dice la huella que presenta (para compararla y copiarla)
+            with self.assertRaises(A.ErrorHipervisor) as e:
+                proxmox.lee(acceso_pve(servidor='127.0.0.1', puerto=puerto))
+            self.assertIn('127.0.0.1 (en 203.0.113.21) es una IP pública y el perfil no tiene la huella de su '
+                          'certificado', str(e.exception))
+            self.assertIn(f'La huella SHA-256 del certificado que presenta es {self.huella}', str(e.exception))
+            self.assertEqual((e.exception.huella, e.exception.certificado), (self.huella, A.CERTIFICADO_SIN_COMPROBAR))
+            self.assertEqual(servidor.peticiones, [])
+            # con la huella del perfil, se lee
+            lec = proxmox.lee(acceso_pve(servidor='127.0.0.1', puerto=puerto, huella=self.huella))
+        self.assertEqual(len(lec.virtuales), 3)
+        self.assertTrue(servidor.peticiones)
+        # sin comprobar su IP (la de un cortafuegos, que se elige antes: probar.donde_api), no se mira
+        destino = api_https.Destino('127.0.0.1', 1, '', 1.0, 0)
+        self.assertFalse(destino.comprueba_ip)
+        self.assertTrue(acceso_pve().destino().comprueba_ip)
+
+    def test_lo_de_las_pruebas_no_lo_usa_la_aplicacion(self):
+        raiz = Path(__file__).resolve().parent.parent
+        usan = [str(f.relative_to(raiz)) for f in raiz.glob('*/**/*.py')
+                if not f.name.startswith('tests') and 'migrations' not in f.parts
+                and 'bucle_local_en_pruebas' in f.read_text(encoding='utf-8')]
+        self.assertEqual(usan, ['escaner/api_https.py'])
+
+
+class ConOtroPlazo(SimpleTestCase):
+    """Sesion.con_plazo llega también a la conexión que ya está abierta: el DELETE de la sesión de vCenter sale aunque
+    se haya acabado el plazo de la lectura, sin reintentos."""
+
+    def test_la_conexion_abierta_espera_con_el_nuevo(self):
+        _, _, cert, clave, der = _certificado('pve1.example.org', ip='127.0.0.1')
+        cabeceras = {'Authorization': f'PVEAPIToken={TOKEN}={SECRETO}'}
+        with proxmox_de_mentira(cert, clave) as (servidor, puerto):
+            destino = api_https.Destino('127.0.0.1', puerto, api_https.huella_de(der), 5.0, 0).con_plazo(0.5)
+            with api_https.Sesion(destino) as s:
+                self.assertEqual(s.pide('GET', f'{P}/version', None, cabeceras)[0], 200)
+                time.sleep(0.6)                 # se acaba el plazo de la lectura con la conexión abierta
+                s.con_plazo(5)                  # como vcenter.Cliente._cierra
+                s.pide('DELETE', '/api/session', None, cabeceras)
+        self.assertEqual([(p['metodo'], p['ruta']) for p in servidor.peticiones],
+                         [('GET', f'{P}/version'), ('DELETE', '/api/session')])
+        self.assertEqual(len({p['conexion'] for p in servidor.peticiones}), 1)      # por la misma conexión
