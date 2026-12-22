@@ -285,7 +285,7 @@ el tema claro u oscuro, y el mapa y el diagrama de la red), sin ningún script d
 
 | Desde | Hacia | Cómo | Para qué | Cuándo |
 |---|---|---|---|---|
-| Los navegadores | `proxy` | HTTPS, 443 (el 80 manda al 443) | Usar la aplicación | Siempre |
+| Los navegadores | `proxy` | HTTPS, 443 (el 80 manda a https) | Usar la aplicación | Siempre |
 | `descubrimiento` | Los segmentos marcados «Escanear» | ARP, ping y, a las IPs registradas que no contestan, 7 puertos TCP comunes | Ver quién responde y con qué MAC | Cada 5 minutos |
 | `descubrimiento` | Las IPs de esos segmentos | Conectar y cerrar en unos 200 puertos TCP comunes (o los de Ajustes); DNS inverso; el certificado de los puertos HTTPS | Puertos abiertos, nombre DNS, certificados | Cada 3 horas |
 | `lecturas` | Los equipos con perfil de acceso | SNMP v2c o v3 (UDP 161); la API HTTPS de los cortafuegos | Puertos, MACs, vecinos, tabla ARP, software | Cada 60 minutos |
