@@ -2,7 +2,8 @@
 Las apps encontradas (WebEncontrada) en la aplicación: si ya están en el inventario (encontradas.py), la lista «Apps
 encontradas» con sus filtros, su ficha, darlas de alta como aplicación (con su despliegue), descartarlas y volver a
 mostrarlas, con sus permisos; lo que pasa al borrar la aplicación; la limpieza; la tarjeta de la máquina; y que lo que
-ha escrito la web sale siempre como texto. Lo que lee el escáner, en escaner/tests_webs.py.
+ha escrito la web sale siempre como texto. Lo que lee el escáner, en escaner/tests_webs.py; las leídas por un nombre,
+en tests_por_nombre.py.
 
 IPs y nombres de los datos de las pruebas (10.20.x, example.org).
 """
@@ -607,7 +608,12 @@ class Rendimiento(ConsultasFijas):
                 Aplicacion.objects.create(nombre=f'Adonde {i}', url=f'https://srv-web.example.org:{8800 + i}/')
                 web(d.ip_vm, 8000 + i, redirige_a=f'https://srv-web.example.org:{8800 + i}/')
                 Aplicacion.objects.create(nombre=f'App {i}', url=f'http://10.20.0.145:{9100 + i}/')
-                web(d.ip_vm, 9100 + i)
+                de_la_ip = web(d.ip_vm, 9100 + i)
+                # y en ese puerto, dos leídas por su nombre: una va a la URL de una aplicación, la otra por revisar
+                Aplicacion.objects.create(nombre=f'Sitio {i}', url=f'http://sitio{i}.example.org:{9100 + i}/')
+                for nombre_ in (f'sitio{i}.example.org', f'otro{i}.example.org'):
+                    WebEncontrada.objects.create(puerto=de_la_ip.puerto, host=nombre_, esquema='http', codigo=200,
+                                                 url=f'http://{nombre_}:{9100 + i}/')
                 Aplicacion.objects.create(nombre=f'Por nombre {i}', url=f'https://oficinapc042.example.org:{9200 + i}/')
                 web(d.ip_pc, 9200 + i, 'https')
                 Despliegue.objects.create(aplicacion=d.portal, maquina=d.vm, puerto=9300 + i, funcion=f'Parte {i}')
@@ -617,4 +623,4 @@ class Rendimiento(ConsultasFijas):
         self.no_crecen([lista, f'{lista}?estado=', f'{lista}?estado=en_el_inventario&q=10.20',
                         f'{lista}?estado=&exportar=csv', f'{url_de(WebEncontrada, "exportar")}?estado=&formato=csv',
                         d.vm.get_absolute_url()], crea)
-        self.assertEqual(encontradas.por_revisar().count(), 2 * self.N)
+        self.assertEqual(encontradas.por_revisar().count(), 4 * self.N)       # 2 por vuelta de crea, en 2 vueltas

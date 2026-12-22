@@ -150,11 +150,11 @@ def buscar(request):
                   titulo='IPs vistas con esa MAC')
         anade(EquipoDescubierto, lambda o: juntos(o.ip, o.mac.upper() if o.mac else '', o.fabricante_detectado,
                                                   o.modelo_detectado), ('ip',))
-        # apps encontradas: lo de su lista (el título, la URL y adónde redirige, el servidor, su IP por el principio,
-        # el nombre DNS de la IP y el nombre de la máquina), cada una con su situación, como en la lista (por revisar,
-        # ya en el inventario...: con_situacion, con unas pocas consultas más, siempre las mismas). Lo leído de la red
-        # va como texto (la plantilla lo escapa); de detalle, la URL si el título va delante, adónde redirige, la
-        # máquina y el servidor
+        # apps encontradas: lo de su lista (el título, la URL y adónde redirige, el nombre con el que se ha leído, el
+        # servidor, su IP por el principio, el nombre DNS de la IP y el nombre de la máquina), cada una con su
+        # situación, como en la lista (por revisar, ya en el inventario...: con_situacion, con unas pocas consultas
+        # más, siempre las mismas). Lo leído de la red va como texto (la plantilla lo escapa); de detalle, la URL si
+        # el título va delante, adónde redirige, la máquina y el servidor
         if puede(WebEncontrada):
             anade(WebEncontrada,
                   lambda o: juntos(o.url if o.titulo else '', f'redirige a {o.redirige_a}' if o.redirige_a else '',

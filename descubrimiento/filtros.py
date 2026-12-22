@@ -86,8 +86,10 @@ def _con_webs():
 
 
 class WebEncontradaFiltro(FiltroBase):
-    # lo leído y los nombres de su IP y de su máquina; la IP (por el principio), en busca_palabra
-    BUSCAR_EN = ('titulo', 'url', 'servidor', 'redirige_a', 'puerto__ip__nombre_dns', 'puerto__ip__maquina__nombre')
+    # lo leído, el nombre con el que se ha leído y los nombres de su IP y de su máquina; la IP (por el principio), en
+    # busca_palabra
+    BUSCAR_EN = ('titulo', 'url', 'host', 'servidor', 'redirige_a', 'puerto__ip__nombre_dns',
+                 'puerto__ip__maquina__nombre')
     # los de la tarjeta «Relacionado» de un puerto abierto, un certificado, una aplicación y un despliegue
     OCULTOS = {'puerto': PuertoAbierto, 'certificado': Certificado, 'aplicacion': Aplicacion,
                'despliegue': Despliegue}

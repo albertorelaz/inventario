@@ -519,14 +519,20 @@ class Esquema(models.TextChoices):
 class WebEncontrada(Base):
     """
     Una web (una página HTTP o HTTPS) que el escáner ha encontrado en un puerto abierto de la red: la cola de «Apps
-    encontradas», que una persona revisa. Una fila por puerto. La llena la lectura de las webs del escaneo de puertos
-    (escaner/webs.py), que pide «/» y apunta lo que responde; no se añade a mano. Todo lo que trae (el título, el
-    servidor, adónde redirige) lo ha escrito quien sea en la red: se guarda limpio y recortado, y se enseña como texto.
-    Nada entra solo en el inventario: se da de alta como aplicación (con su despliegue en la máquina de la IP) o se
+    encontradas», que una persona revisa. Una fila por puerto, la de su IP (host vacío: pedida a la IP) y, en un
+    servidor con varias webs en la misma IP, una más por cada nombre que enseña otra cosa (host: el nombre con el que
+    se ha pedido, en el saludo TLS y en la cabecera Host; escaner/nombres.py). La llena la lectura de las webs del
+    escaneo de puertos (escaner/webs.py), que pide «/» y apunta lo que responde; no se añade a mano. Todo lo que trae
+    (el título, el servidor, adónde redirige) lo ha escrito quien sea en la red: se guarda limpio y recortado, y se
+    enseña como texto. El nombre no: lo ha comprobado el escáner (solo letras, cifras, «-» y puntos, en ASCII). Nada
+    entra solo en el inventario: se da de alta como aplicación (con su despliegue en la máquina de la IP) o se
     descarta. Las nuevas que no se ven en 30 días y las descartadas que no se ven en 180 se borran; las dadas de alta,
     nunca (limpiezas.py).
     """
     puerto = models.ForeignKey('red.PuertoAbierto', models.CASCADE, related_name='webs', verbose_name='puerto')
+    host = models.CharField('nombre', max_length=253, blank=True,
+                            help_text='Con el que se ha pedido la web (en HTTPS, también en el saludo TLS), en la '
+                                      'misma IP. Vacío: pedida a la IP.')
     esquema = models.CharField('esquema', max_length=5, choices=Esquema.choices, blank=True,
                                help_text='Con el que ha respondido. Vacío: nunca ha respondido una web.')
     codigo = models.PositiveSmallIntegerField('código HTTP', null=True, blank=True,
@@ -569,7 +575,8 @@ class WebEncontrada(Base):
     NO_SE_IMPORTA = True            # la llena el escáner: solo se exporta
     # al exportar (la importación no las lee): lo que ha leído el escáner y la revisión; el estado, con la situación
     SOLO_EXPORTACION = [
-        ('IP', 'ip_texto'), ('Puerto', 'numero'), ('Máquina', 'maquina'), ('Título', 'titulo'), ('URL', 'url'),
+        ('IP', 'ip_texto'), ('Puerto', 'numero'), ('Nombre', 'host'), ('Máquina', 'maquina'), ('Título', 'titulo'),
+        ('URL', 'url'),
         ('Código HTTP', 'codigo'), ('Servidor', 'servidor'), ('Tipo de contenido', 'tipo'),
         ('Redirige a', 'redirige_a'), ('Certificado', 'certificado'), ('Último error', 'error'),
         ('Primera vez vista', 'primera_vez'), ('Última vez vista', 'ultima_vez'), ('Leída el', 'leida'),
@@ -582,8 +589,9 @@ class WebEncontrada(Base):
         verbose_name = 'app encontrada'
         verbose_name_plural = 'apps encontradas'
         constraints = [
-            models.UniqueConstraint(fields=['puerto'], name='webencontrada_puerto_unico',
-                                    violation_error_message='Ese puerto ya tiene su app encontrada.'),
+            # una por puerto y nombre: la de la IP (sin nombre) y una por cada nombre con el que se ha leído
+            models.UniqueConstraint(fields=['puerto', 'host'], name='webencontrada_puerto_host_unico',
+                                    violation_error_message='Ese puerto ya tiene su app encontrada con ese nombre.'),
         ]
 
     def __str__(self):
@@ -591,7 +599,7 @@ class WebEncontrada(Base):
             return self.titulo
         if self.url:
             return self.url
-        return f'{self.ip_texto}:{self.numero}' if self.puerto_id else f'App encontrada {self.pk}'
+        return f'{self.host or self.ip_texto}:{self.numero}' if self.puerto_id else f'App encontrada {self.pk}'
 
     @classmethod
     def para_exportar(cls, objetos):
@@ -611,6 +619,12 @@ class WebEncontrada(Base):
     @property
     def numero(self):
         return self.puerto.puerto
+
+    @property
+    def donde(self):
+        """Dónde se ha leído: «192.0.2.10:443» o, la leída por un nombre, «intranet.example.org en 192.0.2.10:443»."""
+        donde = f'{self.ip_texto}:{self.numero}'
+        return f'{self.host} en {donde}' if self.host else donde
 
     @property
     def maquina(self):

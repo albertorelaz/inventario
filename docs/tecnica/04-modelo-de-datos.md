@@ -440,13 +440,15 @@ stateDiagram-v2
 Los dados de alta y los asociados no se borran nunca: quedan como la prueba de dónde salió cada máquina.
 
 Las **apps encontradas** (WebEncontrada) son la otra cola: las webs de los puertos web abiertos, una fila por puerto
-(PuertoAbierto), con lo que respondió su página de inicio. Lo leído lo escribe el escáner, con la cuenta `escaner` de
-la base, que solo puede cambiar esas columnas; el estado y la revisión, solo los botones de su ficha. Se da de alta
+(PuertoAbierto) y nombre (`host`: vacío, la pedida a la IP; con un nombre, cada otra web de un servidor con varias en
+la misma IP, leída con ese nombre en el SNI y en Host; la clave única es el puerto y el nombre), con lo que respondió
+su página de inicio. Lo leído lo escribe el escáner, con la cuenta `escaner` de la base, que solo puede cambiar esas
+columnas (el nombre solo lo pone al crearla); el estado y la revisión, solo los botones de su ficha. Se da de alta
 como aplicación (con su despliegue en la máquina de la IP, si la tiene: quedan enlazados en `aplicacion` y
 `despliegue`) o se descarta; las descartadas vuelven a nuevas con «Volver a mostrar», y las dadas de alta, si se borra
 su aplicación. Que ya esté en el inventario (un despliegue en su máquina y su puerto, su puerto abierto con
-aplicación, o la URL de acceso de una aplicación que va a ella) no se guarda: se calcula al pintar la lista, con unas
-pocas consultas (`descubrimiento/encontradas.py`).
+aplicación, o la URL de acceso de una aplicación que va a ella; la leída por un nombre, solo la URL que va a ese
+nombre) no se guarda: se calcula al pintar la lista, con unas pocas consultas (`descubrimiento/encontradas.py`).
 
 ## Las reglas que pone la propia base de datos
 

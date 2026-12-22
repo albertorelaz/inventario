@@ -230,8 +230,9 @@ def nombres_dns(ips, espera=2.0, simultaneas=20, tiempo_max=300):
 def certificado(ip, puerto, nombre=None, espera=5):
     """El certificado (en DER) que enseña un puerto TLS, o None si no hay TLS, no contesta o falla cualquier cosa: nunca
     lanza. Solo se mira el certificado: no se comprueba la cadena ni el nombre (se lee también el de una CA interna o
-    uno autofirmado) y no se envía nada después del saludo TLS. `nombre` va como SNI (el nombre DNS de la IP), porque un
-    servidor con varios sitios enseña el de ese nombre; sin él, el que dé por defecto."""
+    uno autofirmado) y no se envía nada después del saludo TLS. `nombre` va como SNI (uno de los de ese puerto:
+    escaner/nombres.py), porque un servidor con varios sitios enseña el de ese nombre; sin él, el que dé por defecto. La
+    conexión va siempre a la IP: el nombre no se busca en el DNS."""
     try:
         contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         contexto.check_hostname = False
