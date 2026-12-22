@@ -3,9 +3,13 @@ Visto por última vez y Apagada automática de las máquinas (al_dia, al final d
 SNMP).
 
 - «Visto» (expresion_visto(), la única definición): lo último que se sabe de la máquina encendida. El máximo de la
-  última respuesta de sus IPs, la última vez que un switch ha visto una de sus MACs en su tabla de MACs y su última
-  lectura SNMP buena. Una entrada de la tabla ARP de un router no cuenta: el router la guarda horas y daría por viva una
-  máquina apagada.
+  última respuesta de sus IPs, la última vez que un switch ha visto una de sus MACs en su tabla de MACs, su última
+  lectura SNMP buena y, de una máquina virtual, la última vez que la API de su hipervisor la ha visto encendida
+  (VirtualLeida.encendida_vista: la que el hipervisor dice encendida no pasa a Apagada por no responder a la red). Una
+  entrada de la tabla ARP de un router no cuenta: el router la guarda horas y daría por viva una máquina apagada.
+- La API del hipervisor, además, pasa ella misma entre Activa y Apagada las virtuales que dice encendidas o apagadas
+  (escaner/hipervisores/aplica.py, con las mismas condiciones); una apagada por ella no vuelve a Activa aquí por lo que
+  respondió antes de apagarse.
 - Maquina.visto_por_ultima_vez: se escribe aquí y en ningún otro sitio, solo hacia delante y fuera del historial (la
   máquina lo deja fuera con @seguir).
 - Qué máquinas pasan solas entre Activa y Apagada: solo las de Maquina.LOS_TOCA_EL_ESCANER (Activas y Apagadas sin
@@ -54,15 +58,18 @@ def _macs_vistas(**filtro):
 
 def expresion_visto():
     """Para annotate de Maquina: la última vez que se ha visto (None si nunca). El máximo de la última respuesta de sus
-    IPs, la última vez vista de sus MACs en las tablas de MACs y su última lectura SNMP buena."""
+    IPs, la última vez vista de sus MACs en las tablas de MACs, su última lectura SNMP buena y la última vez que la API
+    de su hipervisor la ha visto encendida."""
     from red.models import DireccionIP
 
-    from .models import LecturaSNMP
+    from .models import LecturaSNMP, VirtualLeida
     ips = (DireccionIP.objects.filter(maquina_id=OuterRef('pk'), ultima_respuesta__isnull=False)
            .order_by('-ultima_respuesta').values('ultima_respuesta')[:1])
     snmp = LecturaSNMP.objects.filter(maquina_id=OuterRef('pk')).values('ultima_buena')[:1]
-    # GREATEST de PostgreSQL no mira los vacíos: vacío solo si los tres lo están
-    return Greatest(Subquery(ips), Subquery(_macs_vistas().values('ultima_vez')[:1]), Subquery(snmp))
+    encendida = VirtualLeida.objects.filter(maquina_id=OuterRef('pk')).values('encendida_vista')[:1]
+    # GREATEST de PostgreSQL no mira los vacíos: vacío solo si todos lo están
+    return Greatest(Subquery(ips), Subquery(_macs_vistas().values('ultima_vez')[:1]), Subquery(snmp),
+                    Subquery(encendida))
 
 
 def vistos(maquinas):
