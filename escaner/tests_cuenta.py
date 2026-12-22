@@ -29,7 +29,7 @@ PRUEBAS = (
     'escaner.tests.ControlDeCalidad', 'escaner.tests.EscaneoDePuertos', 'escaner.tests.EscuchaARP',
     'escaner.tests.EstadoConflicto', 'escaner.tests.Reglas',
     'escaner.tests_certificados.Lectura', 'escaner.tests_certificados.PorNombre',
-    'escaner.tests_certificados.MalHecho',
+    'escaner.tests_certificados.MalHecho', 'escaner.tests_certificados.ConCaracteresDeControl',
     'escaner.tests_cola.LaPasada',
     'escaner.tests_conflictos.ConflictoQueNoApuntoElEscaner',
     'escaner.tests_dns.EnElEscaneoDePuertos',

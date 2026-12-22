@@ -6,7 +6,9 @@ excluidas del descubrimiento, nunca), y solo los puertos que acaba de ver abiert
 - el puerto de los despliegues de su máquina que responden «Sí»: un Tomcat en el 8080 con TLS también se lee.
 Se lee el certificado sin comprobar su cadena (sondas.certificado), y de él el CN (o el primer nombre DNS de sus
 otros nombres), sus otros nombres (SAN, DNS e IP), el emisor, las fechas (locales), el nº de serie y la huella SHA-256.
-Primero a la IP, sin nombre (el que ve quien pide https://IP, como la fila de la IP de «Apps encontradas»), y después
+Lo ha escrito cualquiera: sus textos se guardan sin caracteres de control ni invisibles (un CN con un NUL no se puede
+guardar) y recortados, y uno que no se entiende o no se puede apuntar se salta (con su error en el resultado), sin parar
+el paso. Primero a la IP, sin nombre (el que ve quien pide https://IP, como la fila de la IP de «Apps encontradas»), y después
 con cada nombre que se le conoce a ese puerto (escaner/nombres.py: los de sus webs ya encontradas por nombre, los del
 inventario y los del certificado que acaba de enseñar), en el saludo TLS (SNI): un servidor con varias webs enseña el
 de cada una solo a quien la pide por su nombre, y así cada web de «Apps encontradas» queda enlazada con el suyo. A la
@@ -26,6 +28,7 @@ Todo queda en el historial firmado «Escáner», con «Leído en https://ip:puer
 """
 import hashlib
 import logging
+import unicodedata
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -33,7 +36,7 @@ from datetime import timezone as tz
 
 import pghistory
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
@@ -97,6 +100,12 @@ def _fecha_local(momento):
     return timezone.localtime(momento.replace(tzinfo=tz.utc) if momento.tzinfo is None else momento).date()
 
 
+def _texto(valor):
+    """Un texto de un certificado, para guardarlo: sin caracteres de control ni invisibles (los de las categorías C de
+    Unicode: un NUL, los de cambiar el sentido de la escritura, los de anchura cero...) y sin espacios a los lados."""
+    return ''.join(c for c in str(valor) if unicodedata.category(c)[0] != 'C').strip()
+
+
 def analiza(der):
     """Leido de un certificado en DER, o None si no se entiende o no tiene ningún nombre. Nunca lanza: lo ha escrito
     cualquiera, y uno mal hecho no para el paso de los certificados. Si lo que no se entiende son sus extensiones (dos
@@ -122,11 +131,11 @@ def _analiza(der):
             valores = nombre.get_attributes_for_oid(oid)
         except ValueError:
             return ''
-        return str(valores[0].value).strip() if valores else ''
+        return _texto(valores[0].value) if valores else ''
 
     try:
         san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-        dns = [n.strip().lower() for n in san.get_values_for_type(x509.DNSName) if n.strip()]
+        dns = [n for n in (_texto(n).lower() for n in san.get_values_for_type(x509.DNSName)) if n]
         ips = [str(i) for i in san.get_values_for_type(x509.IPAddress)]
     except Exception:       # noqa: BLE001 — sin ellos (ExtensionNotFound) o mal hechos: como sin ellos
         dns, ips = [], []
@@ -211,8 +220,11 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
             continue
         donde = f'https://{ip}:{puerto}' + (f' ({nombre})' if nombre else '')
         try:
-            apunta(datos, o.maquina, donde, resultado)
-        except (ValidationError, IntegrityError) as e:
+            # cada uno en lo suyo: uno que la base no admite (o que no se puede guardar) no deja la conexión a medias
+            # ni para los demás
+            with transaction.atomic():
+                apunta(datos, o.maquina, donde, resultado)
+        except (ValidationError, DatabaseError) as e:
             resultado.errores.append((donde, _mensaje(e)))
     if resultado.no_valen or resultado.sin_probar:
         log.info('Certificados: %s nombres de los certificados no se piden porque no valen (%s) y %s nombres se quedan '
@@ -253,9 +265,12 @@ def que_leer_por_nombre(leidas, resultado):
 
 
 def _mensaje(e):
+    """El texto de un error al apuntar un certificado, para el resultado y el log: limpio y corto (puede llevar algo
+    del certificado)."""
+    from .webs import limpio
     if isinstance(e, ValidationError):
-        return '; '.join(e.messages)
-    return str(e).splitlines()[0] if str(e) else type(e).__name__
+        return limpio('; '.join(e.messages), 300)
+    return limpio(str(e).splitlines()[0] if str(e) else type(e).__name__, 300)
 
 
 def _ya_esta(datos):
