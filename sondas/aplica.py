@@ -10,8 +10,11 @@ los avisos. Solo cambia lo que se lee: en vez de la red, el informe.
   (sondea). Los conflictos de IP, solo los de esos segmentos. Lo de las máquinas (vivas.al_dia) lo hace la pasada del
   central, para todas.
 - Un escaneo de puertos: EscaneoPuertosDeSonda, un escaner/puertos.EscaneoPuertos de las IPs que trae (registradas en
-  sus segmentos), con sus puertos abiertos y sus nombres DNS, y los certificados y las webs que leyó (lo que el central
-  pida y ella no haya leído, None: no se apunta). No toca «Último escaneo de puertos» de Ajustes (es del central).
+  sus segmentos), con sus puertos abiertos (de los de la lista y los que ya se les conocían, que la sonda también
+  prueba) y sus nombres DNS, y lo que identificó en cada puerto, los certificados y las webs que leyó (lo que el
+  central pida y ella no haya leído, None: no se apunta). Lo identificado se apunta con escaner/identificacion.py, como
+  lo del central (también el aviso «S · Servicio expuesto»). El central no se conecta nunca a esas IPs. No toca
+  «Último escaneo de puertos» de Ajustes (es del central).
 
 Todo, firmado «Sonda <nombre>» en el historial. Antes se vuelve a comprobar el informe con los segmentos de ahora
 (sondas/esquema.py): lo que ya no es de la sonda, fuera (se cuenta). Los de una sonda revocada y los que llevan más de
@@ -89,10 +92,13 @@ class EscaneoPuertosDeSonda(EscaneoPuertos):
         p = datos['puertos']
         self.lista = list(p['lista'])
         self.leidos = {x['ip']: set(x['abiertos']) for x in p['ips']}
+        self.conocidos_leidos = {x['ip']: set(x.get('conocidos', ())) for x in p['ips']}
+        self.identificaciones = {(i['ip'], i['puerto']): i['datos'] for i in p.get('identificaciones', ())}
         self.nombres_leidos = {x['ip']: x['nombre_dns'] for x in p['ips'] if x['nombre_dns']}
         self.ders = {(c['ip'], c['puerto'], c['nombre']): base64.b64decode(c['der']) if c['der'] else None
                      for c in p['certificados']}
         self.lecturas = {(w['ip'], w['puerto'], w['nombre']): esquema.lectura_de(w['lectura']) for w in p['webs']}
+        self.lector_servicios = self._identificado
         self.lector_certificados = self._certificado
         self.lector_webs = self._web
 
@@ -107,15 +113,16 @@ class EscaneoPuertosDeSonda(EscaneoPuertos):
         return self.lista
 
     def conocidos(self, ips):
-        """La sonda solo prueba los de su lista."""
-        return {ip: set() for ip in ips}
+        """Los que ya se le conocían a cada IP (fuera de la lista) y la sonda también ha probado."""
+        return {ip: set(self.conocidos_leidos.get(ip, ())) for ip in ips}
 
     def _lee(self, ips, puertos):
         return ({ip: self.leidos.get(ip, set()) & set(puertos.get(ip, ())) for ip in ips},
                 {ip: self.nombres_leidos[ip] for ip in ips if ip in self.nombres_leidos})
 
-    def _servicios(self, ips, abiertos):
-        """Qué hay en cada puerto lo pregunta la sonda en su red: el central no se conecta a sus IPs."""
+    def _identificado(self, ip, puerto):
+        """Lo que identificó la sonda en ese puerto (el dict de servicios.Identificado), o None si no le preguntó."""
+        return self.identificaciones.get((str(ip), int(puerto)))
 
     def _hecho(self, ajustes):
         """El último escaneo de Ajustes es el del central: el de cada sonda es su último informe de puertos."""

@@ -1,7 +1,8 @@
 """
 El informe de una sonda (sondas/esquema.py) y su token (sondas/tokens.py), sin base de datos: lo que no es del formato
 se rechaza entero, sin descomprimir de más ni repetir lo recibido; lo que es del formato pero de fuera de sus
-segmentos se quita y se cuenta; la identificación de cada puerto (opcional) solo con valores sencillos.
+segmentos se quita y se cuenta; lo identificado en cada puerto (opcional), solo con los campos de
+escaner/servicios.Identificado, de su tipo y con sus topes, limpio, y solo de los puertos abiertos que trae el informe.
 """
 import base64
 import copy
@@ -11,7 +12,7 @@ import zlib
 
 from django.test import SimpleTestCase
 
-from escaner import webs
+from escaner import servicios, webs
 
 from . import esquema, tokens
 from .esquema import EsquemaNoValido
@@ -41,6 +42,11 @@ def barrido(**cambia):
                  'vistos': [{'ip': '10.20.5.1', 'metodo': 'Ping', 'macs': []}], 'complemento': []}]}}
     datos.update(cambia)
     return datos
+
+
+def identificado(**cambia):
+    return {**servicios.Identificado(servicio='ssh', producto='OpenSSH', version='9.6p1',
+                                     detalle='SSH-2.0-OpenSSH_9.6p1').como_dict(), **cambia}
 
 
 def puertos(**cambia):
@@ -117,7 +123,7 @@ class ElFormato(SimpleTestCase):
         p['ips'].append({'ip': '10.30.0.1', 'abiertos': [22], 'nombre_dns': ''})
         p['certificados'].append({'ip': '10.30.0.1', 'puerto': 443, 'nombre': '', 'der': None})
         p['webs'].append({'ip': '10.30.0.1', 'puerto': 80, 'nombre': '', 'lectura': lectura()})
-        p['identificaciones'] = [{'ip': '10.30.0.1', 'puerto': 22, 'datos': {'producto': 'OpenSSH'}}]
+        p['identificaciones'] = [{'ip': '10.30.0.1', 'puerto': 22, 'datos': identificado()}]
         limpio, descartados = esquema.comprueba(datos, REDES)
         self.assertEqual(descartados, 4)
         esperado = puertos()['puertos']
@@ -195,22 +201,88 @@ class ElFormato(SimpleTestCase):
         self.assertFalse([c for c in fabricante if ord(c) < 32])
 
     def test_las_identificaciones(self):
-        """Opcionales: lo que diga la identificación del servicio de cada puerto (escaner/servicios.py, cuando esté),
-        solo con valores sencillos, poco anidado y pequeño. Se guardan con el informe; aún no se apuntan."""
+        """Opcionales: lo identificado en cada puerto (servicios.Identificado.como_dict), con sus campos y nada más, de
+        su tipo y con sus topes; se limpia otra vez. Lo que no es así rechaza el informe."""
         datos = puertos()
-        buena = {'producto': 'OpenSSH', 'version': '9.6', 'cpe': ['cpe:/a:openbsd:openssh:9.6'],
-                 'tls': {'versiones': ['1.2', '1.3'], 'activo': True}, 'confianza': 90, 'nada': None}
-        datos['puertos']['identificaciones'] = [{'ip': '10.20.0.10', 'puerto': 22, 'datos': buena}]
-        limpio, _ = esquema.comprueba(datos, REDES)
-        self.assertEqual(limpio['puertos']['identificaciones'], [{'ip': '10.20.0.10', 'puerto': 22, 'datos': buena}])
-        for que, malo in (('no es un objeto', ['OpenSSH']), ('una clave rara', {'Producto Nombre': 'x'}),
-                          ('un número con decimales', {'confianza': 0.9}),
-                          ('un número enorme', {'n': 2 ** 60}),
-                          ('anida de más', {'a': {'b': {'c': {'d': {'e': {'f': 1}}}}}}),
-                          ('demasiado grande', {'texto': ['x' * 150] * 40})):
+        tls = identificado(servicio='https', producto='nginx', tls=True, http=True, huella='ab' * 32)
+        datos['puertos']['identificaciones'] = [{'ip': '10.20.0.10', 'puerto': 22, 'datos': identificado()},
+                                                {'ip': '10.20.0.10', 'puerto': 443, 'datos': tls}]
+        limpio, descartados = esquema.comprueba(datos, REDES)
+        self.assertEqual(descartados, 0)
+        self.assertEqual(limpio['puertos']['identificaciones'],
+                         [{'ip': '10.20.0.10', 'puerto': 22, 'datos': identificado()},
+                          {'ip': '10.20.0.10', 'puerto': 443, 'datos': {**tls, 'huella': 'AB' * 32}}])
+        # los textos, limpios otra vez (sin control, bidi ni invisibles) y recortados; el servicio, una palabra
+        sucio = identificado(producto='Open\x00SSH\u202e\u200b', detalle='línea 1\r\nlínea 2\x1b[31m',
+                             servicio='SSH Server', version='9.6p1 (Debian)')
+        datos['puertos']['identificaciones'] = [{'ip': '10.20.0.10', 'puerto': 22, 'datos': sucio}]
+        d = esquema.comprueba(datos, REDES)[0]['puertos']['identificaciones'][0]['datos']
+        self.assertFalse([c for v in d.values() if isinstance(v, str) for c in v
+                          if ord(c) < 32 or c in '\u202e\u200b'])
+        self.assertEqual(d['producto'], 'Open SSH')
+        self.assertEqual(d['servicio'], servicios.Identificado.de_dict(sucio).servicio)
+        malos = {
+            'no es un objeto': ['OpenSSH'],
+            'le falta un campo': {k: v for k, v in identificado().items() if k != 'riesgo'},
+            'un campo de más': identificado(cpe='cpe:/a:openbsd:openssh'),
+            'un texto que es un número': identificado(producto=5),
+            'un sí o no que es un texto': identificado(tls='true'),
+            'un sí o no que es un número': identificado(http=1),
+            'un riesgo que no existe': identificado(riesgo='inventado'),
+            'una huella que no es SHA-256': identificado(huella='abc'),
+            'un detalle enorme': identificado(detalle='x' * (servicios.LARGO_DETALLE * 4 + 1)),
+            # cada texto en su tope, pero entre todos más de IDENTIFICACION bytes
+            'demasiado grande': identificado(**{k: '\U0001F600' * (n * 4)
+                                                for k, n in esquema.TEXTOS_IDENTIFICACION.items()}),
+        }
+        for que, malo in malos.items():
             with self.subTest(que):
                 otro = copy.deepcopy(datos)
                 otro['puertos']['identificaciones'][0]['datos'] = malo
+                with self.assertRaises(EsquemaNoValido) as e:
+                    esquema.comprueba(otro, REDES)
+                self.assertLess(len(str(e.exception)), 120)
+        with self.subTest('la más grande que puede mandar una sonda, sí'):
+            grande = servicios.Identificado(**{k: '\U0001F600' * (n + 10) for k, n in
+                                               esquema.TEXTOS_IDENTIFICACION.items()}, huella='A' * 64).limpio()
+            otro = copy.deepcopy(datos)
+            otro['puertos']['identificaciones'][0]['datos'] = grande.como_dict()
+            esquema.comprueba(otro, REDES)
+        with self.subTest('demasiadas'):
+            otro = copy.deepcopy(datos)
+            otro['puertos']['identificaciones'] = [{'ip': '10.20.0.10', 'puerto': 22, 'datos': identificado()}] * (
+                esquema.LECTURAS + 1)
+            with self.assertRaises(EsquemaNoValido):
+                esquema.comprueba(otro, REDES)
+
+    def test_solo_de_los_puertos_abiertos_del_informe(self):
+        """De una IP de fuera, de un puerto que el informe no trae abierto en esa IP (o abierto, pero que no se ha
+        mirado), o repetida: se quita y se cuenta. Los que ya se le conocían (conocidos) también se han mirado."""
+        datos = puertos()
+        p = datos['puertos']
+        p['ips'].append({'ip': '10.20.5.7', 'abiertos': [8009, 9999], 'nombre_dns': '', 'conocidos': [8009]})
+        uno = {'ip': '10.20.0.10', 'puerto': 22, 'datos': identificado()}
+        p['identificaciones'] = [
+            uno,
+            {**uno, 'datos': identificado(producto='otro')},           # repetida
+            {**uno, 'puerto': 80},                                      # de la lista, pero no está abierto
+            {**uno, 'ip': '10.20.0.11'},                                # una IP que no trae el informe
+            {**uno, 'ip': '10.30.0.1'},                                 # de fuera de sus segmentos
+            {**uno, 'ip': '10.20.5.7', 'puerto': 8009},                 # uno que se le conocía: vale
+            {**uno, 'ip': '10.20.5.7', 'puerto': 9999},                 # abierto, pero no se ha mirado
+        ]
+        limpio, descartados = esquema.comprueba(datos, REDES)
+        self.assertEqual(descartados, 5)
+        self.assertEqual([(i['ip'], i['puerto']) for i in limpio['puertos']['identificaciones']],
+                         [('10.20.0.10', 22), ('10.20.5.7', 8009)])
+        self.assertEqual(limpio['puertos']['identificaciones'][0]['datos'], identificado())
+        self.assertEqual(limpio['puertos']['ips'][1]['conocidos'], [8009])
+        self.assertNotIn('conocidos', limpio['puertos']['ips'][0])
+        # unos conocidos que no son puertos rechazan el informe
+        for malo in ([0], [70_000], ['22'], [True], 22):
+            with self.subTest(conocidos=malo):
+                otro = copy.deepcopy(datos)
+                otro['puertos']['ips'][1]['conocidos'] = malo
                 with self.assertRaises(EsquemaNoValido):
                     esquema.comprueba(otro, REDES)
 

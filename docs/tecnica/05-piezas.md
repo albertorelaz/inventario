@@ -353,7 +353,7 @@ misma IP enseña cada una, con su certificado, solo a quien la pide por su nombr
 - `escaner/servicios.py` **lee la red y no toca la base** (ni importa Django): `identifica(ip, puerto)` devuelve un
   `Identificado` (servicio, producto, versión, lo que contesta, riesgo, si habla TLS o HTTP, la huella del
   certificado), datos simples que van y vuelven en JSON (`como_dict()` / `de_dict()`, que vuelve a limpiar lo que
-  llega). Así lo puede usar una sonda en otro segmento que mande lo que ve. Por puerto: escucha lo que dice al conectar
+  llega). Así lo usa también la sonda de un segmento lejano (`sondas/lectura.py`), que manda lo que ve. Por puerto: escucha lo que dice al conectar
   (2 s) y, si calla, prueba los saludos por orden (primero los que tocan a ese número, `PISTAS`): TLS (y HTTP dentro),
   HTTP, AJP (CPing), JDWP, Java RMI, Redis (PING y HELLO), Memcached (version), MongoDB (isMaster, buildInfo y
   listDatabases solo con los nombres, para saber si pide usuario), AMQP (la cabecera del protocolo), MQTT (CONNECT sin
@@ -371,10 +371,14 @@ misma IP enseña cada una, con su certificado, solo a quien la pide por su nombr
   del número del puerto o el que se reconoció antes (no el de una persona). Con riesgo, un aviso **S** por puerto, con
   el prefijo «Puerto N/tcp » de los de P: no se repite (ni revisado) mientras siga el mismo riesgo; se cierra al dejar
   de estarlo, al cambiar de riesgo (y sale el nuevo) o al cerrarse el puerto (`PuertoAbierto.save()`, como los P).
-  Los de un VRF no dan aviso (los avisos llevan la IP sola).
+  Los de un VRF no dan aviso (los avisos llevan la IP sola). Lo de una sonda lo apunta igual, con el lector de su
+  informe en vez de `servicios.identifica` (`lee(..., sonda=...)`, firmado «Sonda <nombre>»); la sonda decide a qué
+  puertos preguntar con `toca` y lo que quedará de cada uno con `queda` (sin la base), con lo que le dice su
+  configuración.
 
 Lo que habla TLS o HTTP (`tls`, `http`) entra después en `certificados.que_leer` y `webs.que_leer`, en cualquier
-número; un puerto de los que suelen ser web en el que se reconoció otra cosa no se pide como web.
+número; un puerto de los que suelen ser web en el que se reconoció otra cosa no se pide como web. Lo deciden
+`certificados.es_tls` y `webs.como_web`, que no usan la base: la sonda elige con ellas lo mismo.
 
 **El escaneo amplio** (`EscaneoAmplio` en `escaner/puertos.py`, con `manage.py puertos --amplio`) es una tarea aparte
 («puertos amplio», que el reloj mira cada hora), apagada en Ajustes: todos los puertos (o los de Ajustes) de las
@@ -385,7 +389,8 @@ para, no vuelve a empezar en una hora), no lee el DNS y lo que encuentra lo apun
 identifica, con sus certificados y sus webs). Los dos guardan con el mismo cerrojo de PostgreSQL
 (`pg_advisory_xact_lock`) y un puerto solo se cierra si no se ha visto abierto después de empezar ese escaneo: el
 amplio, que tarda horas, no cierra lo que el de puertos vio entretanto. El de puertos prueba en cada IP, además de los
-comunes, los que tiene abiertos: lo que encuentra el amplio se vigila desde entonces.
+comunes, los que tiene abiertos: lo que encuentra el amplio se vigila desde entonces. Ninguno de los dos recorre los
+segmentos de una sonda; allí la sonda prueba los comunes y los que ya se conocen abiertos (el amplio no se hace).
 
 **Los avisos** son lo que una persona debería mirar. Cada uno lo revisa una persona, y uno igual no se repite mientras
 está sin revisar, ni en los 7 días siguientes:

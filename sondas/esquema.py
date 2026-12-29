@@ -18,13 +18,18 @@ formato pero no de los segmentos de la sonda (una IP o una red de fuera) no se a
                         "complemento": [{"ip": "192.0.2.20", "metodo": "Ping" | "Puerto 22"}]}]},
      "puertos": {                       (en los de tipo puertos)
          "lista": [22, 80, 443],        los puertos que se han mirado
-         "ips": [{"ip": "192.0.2.10", "abiertos": [22, 443], "nombre_dns": "srv.example.org"}],
+         "ips": [{"ip": "192.0.2.10", "abiertos": [22, 443], "nombre_dns": "srv.example.org",
+                  "conocidos": [8009]}],    (opcional) los que se le conocían, también mirados
          "certificados": [{"ip": "192.0.2.10", "puerto": 443, "nombre": "", "der": "<base64>" | null}],
          "webs": [{"ip": "192.0.2.10", "puerto": 443, "nombre": "", "lectura": {…los campos de webs.Lectura…}}],
-         "identificaciones": [{"ip": "192.0.2.10", "puerto": 443, "datos": {…}}]}}
+         "identificaciones": [{"ip": "192.0.2.10", "puerto": 443,      (opcional)
+                               "datos": {…los campos de escaner/servicios.Identificado…}}]}}
 
-«identificaciones» es opcional: lo que diga del servicio de cada puerto una identificación hecha en la sonda (un
-módulo sin base de datos, como los de escaner/). Se guarda con el informe y aún no se apunta en nada.
+«identificaciones» es lo que la sonda ha identificado en cada puerto abierto (escaner/servicios.py, a los que tocaba),
+y el central lo apunta como lo suyo (escaner/identificacion.py). Cada una con los campos de servicios.Identificado y
+nada más, cada uno de su tipo y con su tope (los de servicios.py): un riesgo que no es de servicios.RIESGOS o una
+huella que no es SHA-256 rechazan el informe, y los textos se limpian otra vez (Identificado.de_dict). Solo de los
+puertos que el informe trae abiertos en esa IP (y mirados): las demás, y las repetidas, se quitan y se cuentan.
 """
 import base64
 import binascii
@@ -34,8 +39,8 @@ import json
 import re
 import zlib
 
+from escaner import servicios, webs
 from escaner import sondas as red_local
-from escaner import webs
 from escaner.nombres import LARGO_LEIDO, POR_CERTIFICADO
 
 FORMATO = 1
@@ -53,8 +58,12 @@ IPS = 70_000
 PUERTOS = 20_000            # como lista_de_puertos (escaner/puertos.py)
 LECTURAS = 50_000           # certificados y webs, cada una
 DER = 64 * 1024             # bytes de un certificado
-IDENTIFICACION = 4096       # bytes del JSON de cada identificación
-PROFUNDIDAD = 4             # y su anidamiento
+IDENTIFICACION = 4096       # bytes del JSON de cada identificación (en UTF-8: la de la sonda, limpia, no pasa de 3.300)
+# los textos de una identificación (servicios.Identificado) y su largo, como mucho
+TEXTOS_IDENTIFICACION = {'servicio': servicios.LARGO_SERVICIO, 'producto': servicios.LARGO_PRODUCTO,
+                         'version': servicios.LARGO_VERSION, 'detalle': servicios.LARGO_DETALLE,
+                         'error': servicios.LARGO_ERROR}
+SINO_IDENTIFICACION = ('tls', 'http')
 
 _MAC = re.compile(r'[0-9A-F]{12}')
 _IPV4 = re.compile(r'[0-9]{1,3}(\.[0-9]{1,3}){3}')
@@ -62,7 +71,7 @@ _RED = re.compile(r'[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}')
 _INTERFAZ = re.compile(r'[A-Za-z0-9_.:@-]{1,32}')
 _HUELLA = re.compile(r'[0-9A-F]{64}')
 _FECHA = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})')
-_CLAVE = re.compile(r'[a-z0-9_]{1,64}')
+_HUELLA_IDENTIFICACION = re.compile(r'[0-9A-Fa-f]{64}')
 _ESQUEMAS = ('', 'http', 'https')
 METODOS_RED = ('arp', 'ping')
 METODOS_VISTO = ('ARP', 'Ping', 'Servidor del escáner')
@@ -311,15 +320,19 @@ def _puertos(valor, dentro):
     ips, vistas = [], set()
     for n, x in enumerate(_lista(valor['ips'], 'ips', IPS)):
         donde = f'IP {n + 1}'
-        _dict(x, donde, ('ip', 'abiertos', 'nombre_dns'))
+        _dict(x, donde, ('ip', 'abiertos', 'nombre_dns'), ('conocidos',))
         ip = _ip(x['ip'], donde)
         abiertos = sorted({_puerto(p, donde) for p in _lista(x['abiertos'], donde, PUERTOS)})
         nombre = _texto(x['nombre_dns'], donde, 253)
+        conocidos = None
+        if 'conocidos' in x:
+            conocidos = sorted({_puerto(p, donde) for p in _lista(x['conocidos'], donde, 65535)})
         if not dentro.ip(ip) or ip in vistas:
             dentro.quita()
             continue
         vistas.add(ip)
-        ips.append({'ip': ip, 'abiertos': abiertos, 'nombre_dns': nombre})
+        ips.append({'ip': ip, 'abiertos': abiertos, 'nombre_dns': nombre,
+                    **({'conocidos': conocidos} if conocidos is not None else {})})
     certificados = []
     for n, c in enumerate(_lista(valor['certificados'], 'certificados', LECTURAS)):
         donde = f'certificado {n + 1}'
@@ -352,15 +365,18 @@ def _puertos(valor, dentro):
         lecturas.append({'ip': ip, 'puerto': puerto, 'nombre': nombre, 'lectura': lectura})
     salida = {'lista': lista, 'ips': ips, 'certificados': certificados, 'webs': lecturas}
     if 'identificaciones' in valor:
-        salida['identificaciones'] = []
+        # solo de los puertos que trae abiertos (y mirados: los de la lista o los que se le conocían) en sus IPs
+        mirados = {x['ip']: set(x['abiertos']) & (set(lista) | set(x.get('conocidos', ()))) for x in ips}
+        salida['identificaciones'], hechas = [], set()
         for n, i in enumerate(_lista(valor['identificaciones'], 'identificaciones', LECTURAS)):
             donde = f'identificación {n + 1}'
             _dict(i, donde, ('ip', 'puerto', 'datos'))
             ip, puerto = _ip(i['ip'], donde), _puerto(i['puerto'], donde)
             datos = _identificacion(i['datos'], donde)
-            if not dentro.ip(ip):
+            if puerto not in mirados.get(ip, ()) or (ip, puerto) in hechas:
                 dentro.quita()
                 continue
+            hechas.add((ip, puerto))
             salida['identificaciones'].append({'ip': ip, 'puerto': puerto, 'datos': datos})
     return salida
 
@@ -395,30 +411,23 @@ def _lectura(valor, donde):
             'fallo_tls': _booleano(valor['fallo_tls'], donde)}
 
 
-def _identificacion(valor, donde, nivel=0):
-    """Lo que diga una identificación del servicio de un puerto: un objeto con claves cortas y valores sencillos
-    (textos, números, sí o no, listas y objetos así), poco anidado y de IDENTIFICACION bytes como mucho."""
-    if nivel == 0:
-        if not isinstance(valor, dict):
-            raise EsquemaNoValido(f'{donde}: no es un objeto')
-        if len(json.dumps(valor, ensure_ascii=False, allow_nan=False)) > IDENTIFICACION:
-            raise EsquemaNoValido(f'{donde}: demasiado grande')
-    if nivel > PROFUNDIDAD:
-        raise EsquemaNoValido(f'{donde}: anida de más')
-    if isinstance(valor, dict):
-        salida = {}
-        for clave, v in valor.items():
-            if not _CLAVE.fullmatch(clave):
-                raise EsquemaNoValido(f'{donde}: una clave que no vale')
-            salida[clave] = _identificacion(v, donde, nivel + 1)
-        return salida
-    if isinstance(valor, list):
-        return [_identificacion(v, donde, nivel + 1) for v in valor]
-    if isinstance(valor, str):
-        return _texto(valor, donde, LARGO_TEXTO)
-    if valor is None or isinstance(valor, bool) or (type(valor) is int and abs(valor) < 2 ** 53):
-        return valor
-    raise EsquemaNoValido(f'{donde}: un valor que no vale')
+def _identificacion(valor, donde):
+    """Lo identificado en un puerto: un servicios.Identificado en un dict (como_dict), con sus campos y nada más, cada
+    uno de su tipo y con su tope, y de IDENTIFICACION bytes como mucho. Se devuelve limpio otra vez
+    (Identificado.de_dict: sin caracteres de control ni invisibles, recortado)."""
+    _dict(valor, donde, (*TEXTOS_IDENTIFICACION, *SINO_IDENTIFICACION, 'riesgo', 'huella'))
+    if len(json.dumps(valor, ensure_ascii=False, allow_nan=False).encode()) > IDENTIFICACION:
+        raise EsquemaNoValido(f'{donde}: demasiado grande')
+    for campo, largo in TEXTOS_IDENTIFICACION.items():
+        _texto(valor[campo], donde, largo)
+    for campo in SINO_IDENTIFICACION:
+        _booleano(valor[campo], donde)
+    if valor['riesgo'] != '':
+        _de_las(valor['riesgo'], donde, tuple(servicios.RIESGOS))
+    huella = valor['huella']
+    if huella != '' and (not isinstance(huella, str) or not _HUELLA_IDENTIFICACION.fullmatch(huella)):
+        raise EsquemaNoValido(f'{donde}: la huella no vale')
+    return servicios.Identificado.de_dict(valor).como_dict()
 
 
 def lectura_de(d):

@@ -664,6 +664,18 @@ def lee_una(ip, puerto, https_primero=False, puertos_web=(), nombre=''):
 
 
 # ------------------------------------------------------------------------------------------------ en el escaneo
+def como_web(servicio, puerto, servicio_visto='', http=False, tls=False):
+    """None si el puerto no se lee como web; si se lee, True si se pide primero por HTTPS. Una web es la de un servicio
+    web o un puerto de PUERTOS_WEB y, en cualquier puerto, la que habla HTTP (escaner/identificacion.py); la que habla
+    otra cosa, aunque esté en un puerto web (SSH en el 8080, AJP en el 8009), no. Sin la base: lo usa también la sonda
+    remota (sondas/lectura.py), para elegir lo mismo."""
+    servicio = (servicio or '').strip().lower()
+    no_es_web = servicio_visto and servicio_visto != 'tls' and not http
+    if not (servicio in SERVICIOS_WEB or puerto in PUERTOS_WEB or http) or no_es_web:
+        return None
+    return servicio in certificados.SERVICIOS_TLS or puerto in HTTPS_PRIMERO or bool(tls)
+
+
 def que_leer(ips, abiertos=None):
     """[Objetivo] de lo que se lee. ips = {ip (texto): DireccionIP}, las que acaba de escanear el escaneo de puertos;
     abiertos = {ip: {puertos}}, los que acaba de ver abiertos (sin él, los TCP de esas IPs que no están Cerrados)."""
@@ -677,13 +689,9 @@ def que_leer(ips, abiertos=None):
         ip, o = por_id[p.ip_id]
         if abiertos is not None and p.puerto not in abiertos.get(ip, ()):
             continue
-        servicio = (p.servicio or '').strip().lower()
-        # o, en cualquier puerto, que hable HTTP (escaner/identificacion.py); el que habla otra cosa, aunque esté en
-        # un puerto web (SSH en el 8080, AJP en el 8009), no
-        no_es_web = p.servicio_visto and p.servicio_visto != 'tls' and not p.http
-        if (servicio in SERVICIOS_WEB or p.puerto in PUERTOS_WEB or p.http) and not no_es_web:
+        https = como_web(p.servicio, p.puerto, p.servicio_visto, p.http, p.tls)
+        if https is not None:
             p.ip = o
-            https = servicio in certificados.SERVICIOS_TLS or p.puerto in HTTPS_PRIMERO or p.tls
             salida.append(Objetivo(ip, p.puerto, p, https))
     # de cada IP, sus puertos web abiertos: a ellos (y a ningún otro) se sigue una redirección de una de sus webs
     por_ip = defaultdict(set)

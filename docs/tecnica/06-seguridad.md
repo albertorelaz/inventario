@@ -313,8 +313,10 @@ a SMB, LDAP o Kerberos solo el saludo TLS y el GET. Con límites: 3 s por operac
 por puerto, 20 puertos a la vez y 4 de cada IP, cada 20 horas como mucho. Lo que contesta lo escribe quien controla el
 equipo: se lee con topes (de un BSON o una tabla de AMQP que dice medir más de lo que llega, lo que llega), se guarda
 sin caracteres de control ni invisibles y recortado, y sale escapado. Lo que llega de otra máquina (una sonda) se
-vuelve a limpiar antes de apuntarlo (`Identificado.de_dict`). El escaneo amplio, que prueba todos los puertos, tiene
-su ritmo (300 conexiones por segundo, si no se cambia en Ajustes) para no cargar la red ni sus cortafuegos.
+comprueba con su formato (sus campos, de su tipo y con su tope; un riesgo que no existe rechaza el informe) y se vuelve
+a limpiar al recibirlo y al apuntarlo (`Identificado.de_dict`); solo de los puertos que su informe trae abiertos. El
+escaneo amplio, que prueba todos los puertos, tiene su ritmo (300 conexiones por segundo, si no se cambia en Ajustes)
+para no cargar la red ni sus cortafuegos.
 
 ## Las sondas
 
@@ -343,8 +345,13 @@ la aplicación. Lo que se ha hecho para que no sea una puerta de entrada:
 - **La ingesta va partida por privilegios.** La web, que tiene los secretos, solo comprueba y guarda el informe tal
   cual; lo apunta el descubrimiento con la cuenta `escaner` (que en las sondas solo puede leerlas, sin su token, y
   cambiar el estado de sus informes), con el mismo código que lo que lee el escáner: una sonda tomada puede lo mismo
-  que un equipo que mintiera al escáner en sus segmentos (IPs a «Revisar», puertos, avisos), y nada más. Todo queda
-  firmado «Sonda <nombre>» en el historial.
+  que un equipo que mintiera al escáner en sus segmentos (IPs a «Revisar», puertos, lo que hay en ellos, avisos), y
+  nada más. Todo queda firmado «Sonda <nombre>» en el historial.
+- **El central no se conecta a los segmentos de una sonda**: ni su escaneo de puertos (tampoco a los que ya se
+  conocen abiertos), ni el amplio, ni para saber qué hay en cada puerto, ni para leer sus certificados o sus webs. Lo
+  hace la sonda en su red, con las mismas reglas que el escáner (sin credenciales; a las impresoras y los equipos
+  industriales, nada), y el central lo apunta del informe. Una prueba lo comprueba con los sockets
+  (`sondas/tests_aplica.py`, `ElCentralNoSeConecta`).
 - **En la sonda, lo mínimo**: solo Docker en la máquina, y un contenedor con el disco de solo lectura, sin
   capacidades salvo NET_RAW, sin ganar privilegios y sin base, clave de cifrado ni credenciales; su token, en un
   fichero solo para root. La imagen es la del central, fijada por la misma huella del registro.

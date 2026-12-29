@@ -2,10 +2,12 @@
 
 Una sonda es una máquina pequeña en un segmento al que no llega el [escáner](escaner.md) del servidor: una sede
 lejana, una red detrás de un cortafuegos que no deja pasar el ARP ni el ping. Lee la red de ese segmento como la
-leería el escáner (quién responde y con qué MAC, los puertos abiertos, los nombres DNS, los certificados y las webs) y
-se lo manda al servidor central por HTTPS. El central lo apunta con el mismo código que lo que lee él: las IPs nuevas
-a «Revisar», las MACs, los puertos «Nuevo» y «Cerrado», los accesos, los certificados, las
-[apps encontradas](apps-encontradas.md), la [cola de equipos descubiertos](equipos-descubiertos.md) y los avisos.
+leería el escáner (quién responde y con qué MAC, los puertos abiertos, [qué hay en cada
+uno](escaner.md#qué-hay-en-cada-puerto), los nombres DNS, los certificados y las webs) y se lo manda al servidor
+central por HTTPS. El central lo apunta con el mismo código que lo que lee él: las IPs nuevas a «Revisar», las MACs,
+los puertos «Nuevo» y «Cerrado», lo que hay en cada puerto y sus [servicios expuestos](escaner.md#servicios-expuestos),
+los accesos, los certificados, las [apps encontradas](apps-encontradas.md), la
+[cola de equipos descubiertos](equipos-descubiertos.md) y los avisos.
 Cada cambio queda en el [historial](historial.md), firmado «Sonda» y su nombre (por ejemplo, «Sonda Almacén»).
 
 Se ven y se dan de alta en **Administración → Sondas**, solo la administración (los superusuarios): ningún grupo ve
@@ -15,15 +17,24 @@ esa página ([Permisos y cuentas](permisos-y-cuentas.md)).
 
 - **Una sonda por segmento** (o por sede: lee todos los segmentos que se le asignen y a los que llegue). Cada segmento
   es de una sonda como mucho.
-- **Un segmento de una sonda no lo recorre el escáner del servidor**: ni su barrido, ni el escaneo de puertos, ni sus
-  conflictos de IP. Mientras sea suyo, lo lee ella (también si está revocada: así no se pisan). Al quitárselo, o al
-  borrar la sonda, lo vuelve a recorrer el escáner del servidor. La ficha del segmento dice qué sonda lo escanea.
+- **Un segmento de una sonda no lo recorre el escáner del servidor**: ni su barrido, ni el escaneo de puertos (ni el
+  amplio), ni lo que hay en cada puerto, ni sus certificados, ni sus webs, ni sus conflictos de IP. El servidor no se
+  conecta a esas IPs: todo lo lee la sonda. Mientras sea suyo, lo lee ella (también si está revocada: así no se pisan).
+  Al quitárselo, o al borrar la sonda, lo vuelve a recorrer el escáner del servidor. La ficha del segmento dice qué
+  sonda lo escanea.
 - **La sonda habla con el central, nunca al revés.** Cada pasada pide su configuración (sus segmentos, los puertos
   que se miran, cada cuánto, los nombres con los que se piden las webs y la versión que tiene que llevar) y manda lo
   que ha leído. El central no se conecta nunca a la sonda, y la sonda no escucha en ningún puerto.
 - **Cada cuánto**: el barrido, cada «Minutos entre pasadas del escáner» de [Ajustes](ajustes.md#escáner) (5 si no se
   cambia); el escaneo de puertos, con la frecuencia del [escaneo de puertos](ajustes.md#escaneo-de-puertos) (cada 3
-  horas si no se cambia) y sus mismos puertos, como el del servidor.
+  horas si no se cambia) y sus mismos puertos, como el del servidor: los de la lista y, en cada IP, los que ya se le
+  conocen abiertos (aunque no sean de la lista), para ver si se cierran.
+- **Qué hay en cada puerto** lo pregunta la sonda, como el escáner del servidor y con sus mismas reglas: solo saludos y
+  preguntas de «¿quién eres?», nunca usuarios ni contraseñas, y a las impresoras y los equipos industriales nada. A un
+  puerto nuevo o que se acaba de abrir otra vez, en el momento; a los demás, cada 20 horas como mucho: la
+  configuración le dice cuándo se identificó cada uno la última vez, así que la sonda no guarda nada. Con lo que
+  reconoce elige, como el servidor, los certificados y las webs que lee (una web en un puerto raro también, un SSH en
+  el 8080 no). El central lo apunta en cada puerto con su aviso «S · Servicio expuesto», igual que lo suyo.
 - **El central lo apunta cada minuto**, en el contenedor `descubrimiento` (`manage.py informes_sondas`) y con la
   cuenta de la base del escáner, que solo puede escribir lo que apunta el escáner. La web solo comprueba el informe y
   lo guarda tal cual. Por eso, **sin `COMPOSE_PROFILES=descubrimiento` en el `.env` del central, los informes se quedan
@@ -33,7 +44,10 @@ esa página ([Permisos y cuentas](permisos-y-cuentas.md)).
 - **La hora es la del central**: lo que manda se apunta con la hora a la que llega, no con la del reloj de la sonda.
 - **Lo que no hace**: la escucha de ARP (la del escáner, siempre en marcha) solo la tiene el servidor; las lecturas
   por SNMP y por la API de los cortafuegos y de los hipervisores las hace el servidor, que es el que tiene sus
-  credenciales; y como el escáner, solo IPv4 y la tabla global (un segmento de un VRF no se le puede asignar).
+  credenciales; el [escaneo amplio](escaner.md#el-escaneo-amplio) (todos los puertos) no se hace en sus segmentos, ni
+  en la sonda ni desde el servidor: ahí solo se buscan los puertos de la lista y los que ya se conocen abiertos (los
+  de un escaneo importado, por ejemplo); y como el escáner, solo IPv4 y la tabla global (un segmento de un VRF no se
+  le puede asignar).
 
 ## Preparar la máquina
 
@@ -138,7 +152,9 @@ Antes de arrancarla comprueba que el id de la imagen cargada es el del central; 
 **Una sola regla: de la sonda al central, TCP 443.** El central no se conecta nunca a la sonda y la sonda no escucha
 en ningún puerto. Además:
 
-- de la sonda a sus segmentos, lo mismo que el escáner del servidor: ARP, ping y los puertos del escaneo de puertos;
+- de la sonda a sus segmentos, lo mismo que el escáner del servidor: ARP, ping, los puertos del escaneo de puertos (y
+  los que ya se les conocen abiertos) y, a los que encuentra abiertos, lo que hay en cada uno, sus certificados y sus
+  webs;
 - de la sonda al DNS, si el central se escribe por su nombre (o con su IP: `--servidor https://192.0.2.20`) y para el
   DNS inverso de las IPs que ve;
 - al instalarla y al actualizarla, de la sonda al registro de imágenes (TCP 443), o nada si la imagen llega con
@@ -209,12 +225,14 @@ del escáner; en el historial, firmado «Sonda» y su nombre.
   sin nada más).
 - **Lo que acepta el central**: una configuración cada 20 segundos y 12 informes cada 10 minutos por sonda, de 2 MB
   comprimidos como mucho (también lo corta el proxy, con su propio tope de peticiones), en un formato fijo: lo que no
-  es del formato se rechaza entero, sin apuntar nada. Solo lo de sus segmentos.
+  es del formato se rechaza entero, sin apuntar nada. Solo lo de sus segmentos. Lo que dice que hay en cada puerto,
+  con sus campos y sus topes (un riesgo que no existe rechaza el informe), limpio otra vez al llegar, y solo de los
+  puertos que el informe trae abiertos.
 - **La sonda no tiene nada que robar del central**: ni la base de datos, ni la clave de cifrado, ni credenciales SNMP o
   de API. Solo su token, en `config/.env` (solo para root). Su contenedor no escribe en ningún sitio más que en `/tmp`,
   y solo tiene el permiso de mandar paquetes de red (NET_RAW, para el ARP y el ping).
 - **Lo peor que puede hacer una sonda comprometida** (o quien tenga su token) es mandar datos falsos de sus propios
-  segmentos: IPs a «Revisar», puertos, avisos. Nunca de otros segmentos, y nunca cambia lo que solo cambia una persona
+  segmentos: IPs a «Revisar», puertos, lo que hay en ellos, avisos. Nunca de otros segmentos, y nunca cambia lo que solo cambia una persona
   (el escáner nunca borra ni libera una IP). Revócala y revisa su historial (firmado con su nombre).
 - **Lo apunta el descubrimiento, con la cuenta del escáner**, que solo puede escribir lo que apunta el escáner: un fallo
   al apuntar un informe no puede tocar el resto del inventario.

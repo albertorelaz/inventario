@@ -45,9 +45,11 @@ minutos) son un conflicto de IP. Las páginas enseñan siempre los de Ajustes.
 Los que tienen marcado **Escanear** (viene sin marcar), de IPv4 y sin VRF. Un segmento que agrupa otros (un /16 con
 sus /24) no se recorre él mismo: se recorren sus subsegmentos.
 
-**Los de una [sonda](sondas.md) no los recorre el escáner del servidor**: ni su barrido, ni sus puertos, ni sus
-conflictos de IP. Los lee la sonda, en el propio segmento, y lo que ve se apunta igual que lo del escáner, firmado
-«Sonda» y su nombre. Al quitárselo a la sonda (o al borrarla), lo vuelve a recorrer el escáner.
+**Los de una [sonda](sondas.md) no los recorre el escáner del servidor**: ni su barrido, ni sus puertos (tampoco los
+que ya se les conocen abiertos), ni lo que hay en cada puerto, ni sus certificados, ni sus webs, ni el [escaneo
+amplio](#el-escaneo-amplio), ni sus conflictos de IP: el servidor no se conecta a esas IPs. Los lee la sonda, en el
+propio segmento, y lo que ve se apunta igual que lo del escáner, firmado «Sonda» y su nombre. Al quitárselo a la sonda
+(o al borrarla), lo vuelve a recorrer el escáner.
 
 **El escáner solo ve la tabla global.** Un segmento de un VRF se puede marcar «Escanear», pero no se recorre: sale
 «Sin escanear (el escáner solo ve la tabla global)», también en IPs → Avisos del escáner, y el formulario y la
@@ -374,6 +376,10 @@ Lo que reconoce queda en el historial del puerto, firmado «Escáner», con «Id
 «Servicios: …» del resultado de `manage.py puertos` dice cuántos puertos ha preguntado, cuántos ha reconocido y
 cuántos están expuestos por primera vez.
 
+En los segmentos de una [sonda](sondas.md) pregunta la sonda, con las mismas reglas, los mismos topes y cada 20 horas
+(a uno nuevo o que se acaba de abrir, siempre), y el servidor lo apunta igual, con su aviso S, firmado «Sonda» y su
+nombre.
+
 **Los riesgos** (los que dan el aviso S):
 
 | Riesgo | Por qué |
@@ -414,6 +420,10 @@ amplio», en conexiones por segundo, 300 si no dices otro (de 10 a 5000). «Puer
 Lo que encuentra es como lo que encuentra el de puertos: entra Nuevo con su aviso P, se pregunta qué es (y, si
 habla TLS o HTTP, se lee) y a partir de ahí el de puertos lo vigila en cada pasada (prueba siempre los que tiene
 abiertos cada IP). No lee los nombres DNS: eso lo hace el de puertos.
+
+**No recorre los segmentos de una [sonda](sondas.md)**, y la sonda tampoco lo hace: en ellos solo se buscan los
+puertos de la lista y los que ya se conocen abiertos (por ejemplo, los de un escaneo importado). Ver
+[Limitaciones](../tecnica/09-limitaciones.md).
 
 Cuánto tarda: todas las IPs × todos los puertos ÷ el ritmo. Con el ritmo de 300 por segundo:
 

@@ -12,14 +12,18 @@ la clave de cifrado, ni nada de otros segmentos.
      "ips": [{"ip": "192.0.2.10", "nombres": [<sus nombres del inventario: nombres.Conocidos.de>],
               "preferidos": {"<puerto>": [<los de las aplicaciones desplegadas en él>]},
               "tls": [<puertos de sus despliegues que responden «Sí»>],
-              "puertos": [{"puerto": 443, "servicio": "https",
+              "puertos": [{"puerto": 443, "servicio": "https", "cerrado": false,
+                           "visto": "https", "tls": true, "http": true, "identificado": "<ISO>" | null,
                            "filas": [{"host": "", "estado": "nueva", "leida": "<ISO>" | null, "error": ""}],
                            "probados": {"webs": {"<nombre>": <ms>}, "certificados": {"<nombre>": <ms>}}}]}]}
 
 Los segmentos son los suyos con «Escanear», de la tabla global y que no agrupan otros (los demás no se recorren, como
 en el central). «ips», las registradas en ellos que se escanean en el escaneo de puertos (las de máquinas excluidas
 no), con lo que eligen los certificados y las webs que se leen por nombre (escaner/certificados.py y webs.py:
-elige_por_nombre).
+elige_por_nombre). De cada puerto TCP que se le conoce, si está Cerrado (los que no, la sonda los prueba también,
+como el central: EscaneoPuertos.conocidos) y lo identificado la última vez (servicio, TLS, HTTP y cuándo: la sonda
+solo pregunta qué hay en él si es nuevo, se acaba de abrir otra vez o hace escaner/identificacion.RELEER de la última,
+y elige con eso los certificados y las webs que lee, como el central).
 """
 import os
 from collections import defaultdict
@@ -57,7 +61,7 @@ def para(sonda, ahora=None):
     from escaner import nombres, parametros
     from escaner.puertos import lista_de_puertos
     from nucleo.models import Ajustes
-    from red.models import DireccionIP, Protocolo, PuertoAbierto
+    from red.models import DireccionIP, EstadoPuerto, Protocolo, PuertoAbierto
 
     ahora = ahora or timezone.now()
     ajustes = Ajustes.actuales()
@@ -97,9 +101,13 @@ def para(sonda, ahora=None):
                                 .values_list('maquina_id', 'puerto')):
             tls[maquina].add(puerto)
     puertos = defaultdict(dict)        # id de la IP -> {id del puerto: su dict}
-    for pk, ip_id, numero, servicio in (PuertoAbierto.objects.filter(ip_id__in=por_id, protocolo=Protocolo.TCP)
-                                        .values_list('pk', 'ip_id', 'puerto', 'servicio')):
-        puertos[ip_id][pk] = {'puerto': numero, 'servicio': servicio or '', 'filas': [],
+    for pk, ip_id, numero, servicio, estado, visto, tls_, http, identificado in (
+            PuertoAbierto.objects.filter(ip_id__in=por_id, protocolo=Protocolo.TCP)
+            .values_list('pk', 'ip_id', 'puerto', 'servicio', 'estado', 'servicio_visto', 'tls', 'http',
+                         'identificado')):
+        puertos[ip_id][pk] = {'puerto': numero, 'servicio': servicio or '', 'cerrado': estado == EstadoPuerto.CERRADO,
+                              'visto': visto or '', 'tls': bool(tls_), 'http': bool(http),
+                              'identificado': identificado.isoformat() if identificado else None, 'filas': [],
                               'probados': {'webs': {}, 'certificados': {}}}
     de_puerto = {pk: d for por_ip in puertos.values() for pk, d in por_ip.items()}
     for puerto_id, host, estado, leida, error in (WebEncontrada.objects.filter(puerto_id__in=de_puerto)

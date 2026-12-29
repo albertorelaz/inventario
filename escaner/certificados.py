@@ -169,6 +169,13 @@ def _analiza(der):
         huella=hashlib.sha256(der).hexdigest().upper(), autofirmado=cert.issuer == cert.subject)
 
 
+def es_tls(servicio, puerto, tls=False, desplegado=False):
+    """¿Se lee el certificado de este puerto? Su servicio, su número, que hable TLS (identificacion.py) o que lo diga
+    un despliegue de su máquina (ver el principio del módulo). Sin la base: lo usa también la sonda remota
+    (sondas/lectura.py), para elegir lo mismo."""
+    return (servicio or '').strip().lower() in SERVICIOS_TLS or puerto in PUERTOS_TLS or bool(tls) or desplegado
+
+
 def que_leer(ips, abiertos=None):
     """[(ip, puerto, DireccionIP)] de lo que se lee. ips = {ip (texto): DireccionIP}, las que acaba de escanear el
     escaneo de puertos; abiertos = {ip: {puertos}} los que acaba de ver abiertos (sin él, los TCP de esas IPs que no
@@ -191,8 +198,7 @@ def que_leer(ips, abiertos=None):
         ip, o = por_id[ip_id]
         if abiertos is not None and puerto not in abiertos.get(ip, ()):
             continue
-        if (servicio or '').strip().lower() in SERVICIOS_TLS or puerto in PUERTOS_TLS or tls \
-                or (o.maquina_id, puerto) in despliegues:
+        if es_tls(servicio, puerto, tls, (o.maquina_id, puerto) in despliegues):
             salida.append((ip, puerto, o))
     return sorted(set(salida), key=lambda t: (t[0], t[1]))
 

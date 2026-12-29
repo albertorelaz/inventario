@@ -93,7 +93,7 @@ reiniciar nada.
 |---|---|
 | **Frecuencia del escaneo de puertos** | Cada hora, Cada 3 horas (la de siempre), Cada 6 horas, Diaria o Semanal. El ping y el ARP siguen con sus pasadas (los minutos entre pasadas del escáner) |
 | **Puertos que busca el escáner** | Vacío: unos 260, los más comunes (servicios, gestión, bases de datos, aplicaciones, hipervisores...). O una lista con rangos, separados por comas: `1-1024, 3389, 8006`. Como mucho, 20.000 puertos |
-| **Escaneo amplio** | No (la de siempre), Cada día, Cada semana o Cada 30 días. Busca en todos los puertos TCP, no solo en los de arriba, para encontrar lo que se ha publicado en un puerto raro. Va aparte del escaneo de puertos y despacio |
+| **Escaneo amplio** | No (la de siempre), Cada día, Cada semana o Cada 30 días. Busca en todos los puertos TCP, no solo en los de arriba, para encontrar lo que se ha publicado en un puerto raro. Va aparte del escaneo de puertos y despacio. No recorre los segmentos de una [sonda](sondas.md) |
 | **Puertos del escaneo amplio** | Vacío: todos (1-65535). O una lista con rangos: `1-10000, 27017` |
 | **Ritmo del escaneo amplio** | Conexiones por segundo, como mucho, entre todas las IPs: 300 si no dices otro, de 10 a 5000. Con 50 IPs y todos los puertos, a 300 por segundo tarda unas 3 horas. Más rápido acaba antes, pero carga más la red y sus cortafuegos |
 

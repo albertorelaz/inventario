@@ -25,7 +25,9 @@ los puertos TCP, de tarde en tarde y a su ritmo; no está en marcha si en Ajuste
   Certificados, con Origen Escáner, instalados en la máquina de la IP.
 - Y las webs de sus puertos web (escaner/webs.py), en cualquier puerto que hable HTTP: la página de inicio de cada una
   (su título, su código HTTP...) se apunta en «Apps encontradas», para darla de alta como aplicación o descartarla.
-Todo queda en el historial firmado «Escáner».
+Todo queda en el historial firmado «Escáner». Lo que lee una sonda en sus segmentos (los puertos, lo que hay en cada
+uno, sus certificados y sus webs) lo apunta este mismo código con su informe (sondas/aplica.py), firmado «Sonda
+<nombre>»: el central no se conecta a esas IPs.
 """
 import logging
 from datetime import timedelta
@@ -185,8 +187,10 @@ class EscaneoPuertos:
     sonda) lo apunta igual, firmado «Sonda <nombre>»."""
     QUE = 'Escaneo de puertos'
     autor = AUTOR           # así firma en el historial
-    # quién lee los certificados y las webs (None: certificados.lee y webs.lee leen la red, con sondas.certificado y
-    # webs.lee_una); el de los informes de una sonda, lo que ella ha leído
+    # quién pregunta qué hay en cada puerto y quién lee los certificados y las webs (None: identificacion.lee,
+    # certificados.lee y webs.lee leen la red, con servicios.identifica, sondas.certificado y webs.lee_una); el de los
+    # informes de una sonda, lo que ella ha leído (el central no se conecta a sus IPs)
+    lector_servicios = None
     lector_certificados = None
     lector_webs = None
 
@@ -274,7 +278,8 @@ class EscaneoPuertos:
         from . import identificacion
         try:
             self.servicios = identificacion.lee(ips, self.ahora, abiertos=abiertos,
-                                                recien={p.pk for p in [*self.nuevos, *self.reabiertos]})
+                                                recien={p.pk for p in [*self.nuevos, *self.reabiertos]},
+                                                sonda=self.lector_servicios, autor=self.autor)
         except Exception as e:      # noqa: BLE001 — los puertos ya están guardados: se cuenta y se sigue
             log.exception('%s: no se pudo identificar qué hay en los puertos', self.QUE)
             self.out(f'  !! No se pudo identificar qué hay en los puertos: {type(e).__name__}: {e}')

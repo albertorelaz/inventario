@@ -6,14 +6,13 @@ sondas/esquema.py), que el central apunta con su mismo código (sondas/aplica.py
 - barrido(): cada segmento, como el paso 2 de escaner/motor.py (lee_red: ARP o, si no contesta nadie, ping) y el
   complemento de las registradas que no han contestado (completa_con y sondea). El central decide después si la pasada
   es buena (los equipos fijos) y qué cambia.
-- puertos(): los puertos abiertos y el DNS inverso de sus IPs (escaner/sondas.py), y los certificados y las webs de
-  esos puertos, primero a la IP y después por sus nombres, elegidos como los elige el central
-  (escaner/certificados.py y webs.py: elige_por_nombre). Lo que el central pida y la sonda no haya leído (porque algo ha
-  cambiado entre la configuración y el informe) se queda sin apuntar hasta el siguiente.
-
-IDENTIFICA: lo que identifica el servicio de cada puerto abierto, si lo hay (una función sin base de datos,
-identifica(ip, puerto) → un dict o None, como la que se está preparando para el escáner). Sin ella, el informe no
-lleva «identificaciones».
+- puertos(): los puertos abiertos y el DNS inverso de sus IPs (escaner/sondas.py), con los de la lista y, en cada IP,
+  los que ya se le conocen abiertos (como el central: EscaneoPuertos.conocidos); qué hay en cada puerto abierto
+  (escaner/servicios.py, a los que toca como en el central: escaner/identificacion.toca, con lo de la última vez que
+  trae la configuración y la hora del central); y los certificados y las webs de esos puertos, primero a la IP y
+  después por sus nombres, elegidos como los elige el central (escaner/certificados.es_tls, webs.como_web y
+  elige_por_nombre), con lo que acaba de identificar (identificacion.queda). Lo que el central pida y la sonda no haya
+  leído (porque algo ha cambiado entre la configuración y el informe) se queda sin apuntar hasta el siguiente.
 """
 import base64
 import ipaddress
@@ -24,14 +23,12 @@ from datetime import datetime, timedelta
 
 from django.utils import timezone
 
-from escaner import certificados, motor, nombres, webs
+from escaner import certificados, identificacion, motor, nombres, servicios, webs
 from escaner import sondas as red_local
 from escaner.puertos import SERVICIOS
 
 from . import esquema
 from .cliente import version
-
-IDENTIFICA = None
 
 
 class Reloj:
@@ -103,12 +100,24 @@ class _IP:
     tls: frozenset = frozenset()
     puertos: dict = field(default_factory=dict)        # número -> su dict de la configuración
 
+    def conocidos(self):
+        """Los que se le conocen abiertos (no Cerrados): se prueban también, como en el central."""
+        return {n for n, p in self.puertos.items() if not p.get('cerrado')}
+
 
 @dataclass
 class _Puerto:
     """Un PuertoAbierto, como lo lee webs.Objetivo: pk = (IP, número), ip = su _IP."""
     pk: tuple
     ip: _IP
+
+
+@dataclass
+class _Preguntado:
+    """Un PuertoAbierto, como lo leen identificacion.toca y a_la_vez: pk = (IP, número)."""
+    pk: tuple
+    puerto: int
+    identificado: datetime | None
 
 
 @dataclass
@@ -140,9 +149,10 @@ def _ips(config):
 
 
 def _servicio(o, numero):
-    """El servicio de un puerto, como queda en el central al apuntar el escaneo (el que tenía o el de su número)."""
+    """El servicio de un puerto, como queda en el central al apuntar el escaneo (el que tenía o el de su número), tal
+    cual: el que escribió una persona se queda al identificarlo (identificacion.servicio_para_la_lista)."""
     p = o.puertos.get(numero)
-    return ((p or {}).get('servicio') or SERVICIOS.get(numero, '')).strip().lower()
+    return (p or {}).get('servicio') or SERVICIOS.get(numero, '')
 
 
 def _fecha(texto):
@@ -152,11 +162,54 @@ def _fecha(texto):
         return None
 
 
-def lee_certificados(ips, abiertos):
-    """[(ip, puerto, nombre, DER o None)] de los puertos TLS abiertos: como certificados.lee, sin apuntar nada."""
+def como_quedan(ips, abiertos):
+    """{(ip, número): {servicio, servicio_visto, tls, http}} de cada puerto abierto, como queda en el central al
+    apuntar el escaneo, antes de identificarlo: lo de la configuración (el servicio, el de su número si no tiene)."""
+    salida = {}
+    for ip, o in ips.items():
+        for numero in abiertos.get(ip, ()):
+            p = o.puertos.get(numero) or {}
+            salida[(ip, numero)] = {'servicio': _servicio(o, numero), 'servicio_visto': p.get('visto') or '',
+                                    'tls': p.get('tls') is True, 'http': p.get('http') is True}
+    return salida
+
+
+def identifica(ips, abiertos, ahora):
+    """[(ip, puerto, servicios.Identificado)] de los puertos abiertos a los que toca preguntar: los nuevos, los que se
+    acaban de abrir otra vez, los que no se han identificado nunca y los que hace RELEER (identificacion.toca, con lo
+    que dice la configuración y la hora del central). Como identificacion.lee, con los mismos topes, sin apuntar
+    nada."""
+    objetivos, recien = [], set()
+    for ip, o in ips.items():
+        for numero in sorted(abiertos.get(ip, ())):
+            p = o.puertos.get(numero)
+            if p is None or p.get('cerrado'):
+                recien.add((ip, numero))
+            objetivos.append((ip, _Preguntado(pk=(ip, numero), puerto=numero,
+                                              identificado=_fecha((p or {}).get('identificado')))))
+    preguntar = [t for t in objetivos if identificacion.toca(t[1], ahora, recien)]
+    hechos = identificacion.a_la_vez(preguntar, lambda ip, puerto: servicios.identifica(ip, puerto))
+    return [(ip, p.puerto, identificado) for (ip, p), identificado in hechos]
+
+
+def con_lo_identificado(quedan, identificados):
+    """Lo de como_quedan, con lo que se acaba de identificar (identificacion.queda, como en el central)."""
+    for ip, numero, identificado in identificados:
+        actual = quedan.get((ip, numero))
+        nuevos = actual and identificacion.queda(actual['servicio'], actual['servicio_visto'], numero, identificado)
+        if nuevos:
+            actual.update({campo: nuevos[campo] for campo in ('servicio', 'servicio_visto', 'tls', 'http')})
+    return quedan
+
+
+def lee_certificados(ips, abiertos, quedan=None):
+    """[(ip, puerto, nombre, DER o None)] de los puertos TLS abiertos: como certificados.lee, sin apuntar nada.
+    quedan: lo de cada puerto (como_quedan, con lo identificado)."""
+    quedan = como_quedan(ips, abiertos) if quedan is None else quedan
     objetivos = sorted({(ip, puerto) for ip, o in ips.items() for puerto in abiertos.get(ip, ())
-                        if _servicio(o, puerto) in certificados.SERVICIOS_TLS or puerto in certificados.PUERTOS_TLS
-                        or puerto in o.tls})
+                        if (ip, puerto) in quedan
+                        and certificados.es_tls(quedan[(ip, puerto)]['servicio'], puerto, quedan[(ip, puerto)]['tls'],
+                                                puerto in o.tls)})
     if not objetivos:
         return []
 
@@ -182,15 +235,18 @@ def lee_certificados(ips, abiertos):
     return [(ip, puerto, nombre, der) for (ip, puerto, _, nombre), der in leidas]
 
 
-def lee_webs(ips, abiertos, ahora):
+def lee_webs(ips, abiertos, ahora, quedan=None):
     """[(ip, puerto, nombre, webs.Lectura)] de los puertos web abiertos: como webs.lee, sin apuntar nada (con la hora
-    del central: lo leído hace poco no se relee, como allí)."""
+    del central: lo leído hace poco no se relee, como allí). quedan: lo de cada puerto (como_quedan, con lo
+    identificado)."""
+    quedan = como_quedan(ips, abiertos) if quedan is None else quedan
     objetivos = []
     for ip, o in ips.items():
         for numero in abiertos.get(ip, ()):
-            servicio = _servicio(o, numero)
-            if servicio in webs.SERVICIOS_WEB or numero in webs.PUERTOS_WEB:
-                https = servicio in certificados.SERVICIOS_TLS or numero in webs.HTTPS_PRIMERO
+            q = quedan.get((ip, numero))
+            https = None if q is None else webs.como_web(q['servicio'], numero, q['servicio_visto'], q['http'],
+                                                          q['tls'])
+            if https is not None:
                 objetivos.append(webs.Objetivo(ip, numero, _Puerto(pk=(ip, numero), ip=o), https))
     por_ip = {}
     for t in objetivos:
@@ -233,38 +289,35 @@ def puertos(config, reloj=None, salida=print):
     reloj = reloj or Reloj(config)
     lista = sorted({int(p) for p in config.get('puertos', {}).get('lista', [])})
     ips = _ips(config)
-    abiertos = red_local.abiertos({ip: lista for ip in ips}) if ips and lista else {}
-    abiertos = {ip: set(p) & set(lista) for ip, p in abiertos.items()}
+    # en cada IP, también los que ya se le conocen abiertos (como el central): si se cierran, se ve
+    probados = {ip: sorted(set(lista) | o.conocidos()) for ip, o in ips.items()}
+    abiertos = red_local.abiertos(probados) if any(probados.values()) else {}
+    abiertos = {ip: set(p) & set(probados.get(ip, ())) for ip, p in abiertos.items()}
     nombres_dns = red_local.nombres_dns(list(ips)) if ips else {}
-    leidos = lee_certificados(ips, abiertos)
-    lecturas = lee_webs(ips, abiertos, reloj.ahora())
+    # qué hay en cada puerto, antes que los certificados y las webs (eligen con lo identificado), como en el central
+    identificados = identifica(ips, abiertos, reloj.ahora())
+    quedan = con_lo_identificado(como_quedan(ips, abiertos), identificados)
+    leidos = lee_certificados(ips, abiertos, quedan)
+    lecturas = lee_webs(ips, abiertos, reloj.ahora(), quedan)
+    de_las_ips = []
+    for ip in ips:
+        x = {'ip': ip, 'abiertos': sorted(abiertos.get(ip, ())), 'nombre_dns': (nombres_dns.get(ip) or '')[:253]}
+        conocidos = sorted(set(probados[ip]) - set(lista))
+        if conocidos:
+            x['conocidos'] = conocidos
+        de_las_ips.append(x)
     contenido = {
         'lista': lista,
-        'ips': [{'ip': ip, 'abiertos': sorted(abiertos.get(ip, ())), 'nombre_dns': (nombres_dns.get(ip) or '')[:253]}
-                for ip in ips],
+        'ips': de_las_ips,
         'certificados': [{'ip': ip, 'puerto': puerto, 'nombre': nombre,
                           'der': base64.b64encode(der).decode() if der and len(der) <= esquema.DER else None}
                          for ip, puerto, nombre, der in leidos],
         'webs': [{'ip': ip, 'puerto': puerto, 'nombre': nombre, 'lectura': esquema.de_lectura(lectura)}
                  for ip, puerto, nombre, lectura in lecturas],
+        'identificaciones': [{'ip': ip, 'puerto': puerto, 'datos': identificado.como_dict()}
+                             for ip, puerto, identificado in identificados],
     }
-    if IDENTIFICA is not None:
-        contenido['identificaciones'] = identifica(abiertos)
     n = sum(len(p) for p in abiertos.values())
-    salida(f'  {len(ips)} IPs, {len(lista)} puertos: {n} abiertos, {len(leidos)} lecturas de certificados, '
-           f'{len(lecturas)} de webs')
+    salida(f'  {len(ips)} IPs, {len(lista)} puertos: {n} abiertos, {len(identificados)} preguntados qué hay, '
+           f'{len(leidos)} lecturas de certificados, {len(lecturas)} de webs')
     return _informe('puertos', empezado, contenido)
-
-
-def identifica(abiertos):
-    """Lo que dice IDENTIFICA de cada puerto abierto (lo que falla o no dice nada, no va)."""
-    salida = []
-    for ip, numeros in sorted(abiertos.items()):
-        for numero in sorted(numeros):
-            try:
-                datos = IDENTIFICA(ip, numero)
-            except Exception:  # noqa: BLE001  una identificación que falla no para el informe
-                continue
-            if isinstance(datos, dict) and datos:
-                salida.append({'ip': ip, 'puerto': numero, 'datos': datos})
-    return salida

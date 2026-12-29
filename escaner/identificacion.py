@@ -21,8 +21,10 @@ lo que es peligroso tenerlo abierto.
   hay eso) se da por revisado; cuando el puerto se cierra, también (PuertoAbierto.save()). Como los de «puerto nuevo»,
   solo en la tabla global: el aviso lleva la dirección sin VRF.
 Cada puerto se apunta en su transacción, con su motivo en el historial («Identificado en 192.0.2.10:6379»), firmado
-«Escáner». La pregunta a la red va antes, fuera de toda transacción; para una sonda en otro sitio, apunta() con el
-servicios.Identificado que ella mande (o su como_dict()).
+«Escáner». La pregunta a la red va antes, fuera de toda transacción. Lo de una sonda remota (sondas/aplica.py) se
+apunta igual, con lo que ella preguntó en su red y mandó en su informe (lee() con su lector en vez de
+servicios.identifica, firmado «Sonda <nombre>»): el central no se conecta a sus IPs. La sonda decide qué preguntar con
+toca() y lo que quedará de cada puerto con queda(), que no usan la base.
 """
 import logging
 from collections import defaultdict
@@ -117,20 +119,22 @@ def _turnos(listas):
         i += 1
 
 
-def lee(ips, ahora=None, abiertos=None, recien=(), sonda=None):
+def lee(ips, ahora=None, abiertos=None, recien=(), sonda=None, autor=AUTOR):
     """Identifica y apunta los puertos abiertos de esas IPs que toca (ver el principio del módulo). recien: los pk de
     los nuevos y los recién abiertos otra vez. sonda(ip, puerto) da un servicios.Identificado (por defecto,
-    servicios.identifica). Devuelve un Resultado."""
+    servicios.identifica) o su dict; el de los informes de una sonda remota, lo que ella mandó, o None si no le
+    preguntó (no se apunta nada de ese puerto). autor: quien firma en el historial. Devuelve un Resultado."""
     ahora = ahora or timezone.now()
     sonda = sonda or servicios.identifica
     recien = frozenset(recien)
     objetivos = que_identificar(ips, abiertos)
     resultado = Resultado(puertos=len(objetivos))
     preguntar = [t for t in objetivos if toca(t[1], ahora, recien)]
-    resultado.preguntados = len(preguntar)
-    for (ip, p), identificado in a_la_vez(preguntar, sonda):
+    respuestas = [(t, identificado) for t, identificado in a_la_vez(preguntar, sonda) if identificado is not None]
+    resultado.preguntados = len(respuestas)
+    for (ip, p), identificado in respuestas:
         try:
-            if apunta(p, identificado, ahora, recien=p.pk in recien, resultado=resultado):
+            if apunta(p, identificado, ahora, recien=p.pk in recien, resultado=resultado, autor=autor):
                 resultado.reconocidos += 1
         except DatabaseError as e:
             # el puerto ya no está (se ha borrado su IP mientras se le preguntaba) o la base falla: se cuenta y se sigue
@@ -153,17 +157,35 @@ def servicio_para_la_lista(actual, visto_antes, puerto, nuevo):
     return nuevo
 
 
-def apunta(p, identificado, ahora=None, recien=False, resultado=None):
+def limpio(identificado):
+    """El servicios.Identificado de uno o de su como_dict() (quizá de otra máquina), limpio otra vez."""
+    if isinstance(identificado, dict):
+        return servicios.Identificado.de_dict(identificado)
+    return servicios.Identificado.de_dict(identificado.como_dict())
+
+
+def queda(servicio, servicio_visto, puerto, identificado):
+    """Lo que queda en un puerto (su servicio de la lista y lo identificado) con lo que se acaba de identificar, o
+    None si no se ha podido preguntar (se queda lo de antes). Sin la base: lo usa también la sonda remota, para elegir
+    como el central los certificados y las webs que lee (sondas/lectura.py)."""
+    identificado = limpio(identificado)
+    if identificado.error and not identificado.servicio and not identificado.detalle:
+        return None
+    return {'servicio_visto': identificado.servicio, 'producto': identificado.producto,
+            'version': identificado.version, 'detalle': identificado.detalle or identificado.error,
+            'riesgo': identificado.riesgo, 'tls': identificado.tls, 'http': identificado.http,
+            'servicio': servicio_para_la_lista(servicio, servicio_visto, puerto, identificado.servicio)}
+
+
+def apunta(p, identificado, ahora=None, recien=False, resultado=None, autor=AUTOR):
     """Apunta en el puerto p (un PuertoAbierto con su IP) lo que se ha identificado (un servicios.Identificado o su
-    como_dict(): se vuelve a limpiar), en su transacción, y da o cierra su aviso S. True si se ha reconocido."""
+    como_dict(): se vuelve a limpiar), en su transacción, y da o cierra su aviso S. True si se ha reconocido. autor:
+    quien firma en el historial y en los avisos que cierra."""
     from red.models import PuertoAbierto
     ahora = ahora or timezone.now()
-    if isinstance(identificado, dict):
-        identificado = servicios.Identificado.de_dict(identificado)
-    else:
-        identificado = servicios.Identificado.de_dict(identificado.como_dict())
+    identificado = limpio(identificado)
     o = p.ip
-    with transaction.atomic(), pghistory.context(usuario=AUTOR, motivo=f'Identificado en {o.direccion.ip}:{p.puerto}'):
+    with transaction.atomic(), pghistory.context(usuario=autor, motivo=f'Identificado en {o.direccion.ip}:{p.puerto}'):
         # el de ahora (una persona puede haberle cambiado el servicio mientras se le preguntaba), bloqueado: el
         # escaneo de puertos o el amplio pueden estar apuntando el mismo
         actual = PuertoAbierto.objects.select_for_update(of=('self',)).filter(pk=p.pk).first()
@@ -172,21 +194,16 @@ def apunta(p, identificado, ahora=None, recien=False, resultado=None):
         actual.ip = o
         riesgo_antes = actual.riesgo
         actual.identificado = ahora
-        if identificado.error and not identificado.servicio and not identificado.detalle:
+        nuevos = queda(actual.servicio, actual.servicio_visto, actual.puerto, identificado)
+        if nuevos is None:
             # no se ha podido preguntar: lo de antes se queda (y su aviso, si lo tiene)
             actual.save(update_fields=['identificado'])
         else:
-            visto_antes = actual.servicio_visto
-            nuevos = {'servicio_visto': identificado.servicio, 'producto': identificado.producto,
-                      'version': identificado.version, 'detalle': identificado.detalle or identificado.error,
-                      'riesgo': identificado.riesgo, 'tls': identificado.tls, 'http': identificado.http}
             for campo, valor in nuevos.items():
                 maximo = PuertoAbierto._meta.get_field(campo).max_length
                 setattr(actual, campo, valor[:maximo] if maximo else valor)
-            servicio = servicio_para_la_lista(actual.servicio, visto_antes, actual.puerto, identificado.servicio)
-            actual.servicio = servicio[:PuertoAbierto._meta.get_field('servicio').max_length]
-            actual.save(update_fields=['identificado', *nuevos, 'servicio', 'modificado'])
-            if avisa(actual, riesgo_antes, recien, ahora) is not None and resultado is not None:
+            actual.save(update_fields=['identificado', *nuevos, 'modificado'])
+            if avisa(actual, riesgo_antes, recien, ahora, autor) is not None and resultado is not None:
                 resultado.expuestos.append(actual)
     # lo de p, como ha quedado (lo usan quienes vienen después en el mismo escaneo)
     for campo in ('servicio', 'servicio_visto', 'producto', 'version', 'detalle', 'riesgo', 'tls', 'http',
@@ -206,7 +223,7 @@ def texto_del_aviso(p):
             f'{programa}. {servicios.explicacion_riesgo(p.riesgo)}')
 
 
-def avisa(p, riesgo_antes, recien, ahora):
+def avisa(p, riesgo_antes, recien, ahora, autor=AUTOR):
     """Da o cierra el aviso S del puerto p según su riesgo (ver el principio del módulo); el nuevo, o None."""
     from .models import Aviso
     o = p.ip
@@ -215,10 +232,10 @@ def avisa(p, riesgo_antes, recien, ahora):
     sin_revisar = Aviso.objects.filter(tipo='S', ip=str(o.direccion.ip), revisado__isnull=True,
                                        texto__startswith=f'Puerto {p.puerto}/{p.protocolo} ')
     if not p.riesgo:
-        sin_revisar.update(revisado=ahora, revisado_por=f'{AUTOR} (ya no está expuesto)')
+        sin_revisar.update(revisado=ahora, revisado_por=f'{autor} (ya no está expuesto)')
         return None
     if p.riesgo != riesgo_antes:
-        sin_revisar.update(revisado=ahora, revisado_por=f'{AUTOR} (ha cambiado lo que hay en el puerto)')
+        sin_revisar.update(revisado=ahora, revisado_por=f'{autor} (ha cambiado lo que hay en el puerto)')
     elif not recien or sin_revisar.exists():
         return None
     return Aviso.objects.create(tipo='S', ip=str(o.direccion.ip), texto=texto_del_aviso(p), creado=ahora)

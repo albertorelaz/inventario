@@ -328,7 +328,7 @@ flowchart LR
         db[("<b>db</b><br/>ReporteSonda")]
         descubrimiento["<b>descubrimiento</b><br/>informes_sondas<br/>cada minuto, cuenta escaner"]
     end
-    sonda -->|"ARP, ping, puertos,<br/>certificados y webs"| equipos2
+    sonda -->|"ARP, ping, puertos,<br/>qué hay en cada uno,<br/>certificados y webs"| equipos2
     sonda -->|"HTTPS 443: GET su configuración,<br/>POST su informe (gzip)"| proxy
     proxy --> web
     web -->|"cuenta aplicacion"| db
@@ -346,18 +346,25 @@ flowchart LR
 
 - **Siempre la sonda al central**, nunca al revés: la única regla de cortafuegos es de la sonda al 443 del central.
   Cada pasada pide su configuración (`GET /sondas/api/configuracion/`: sus segmentos, los puertos, cada cuánto, los
-  nombres de las webs y la imagen que tiene que llevar) y manda lo que ha leído (`POST /sondas/api/informe/`, JSON
-  comprimido con gzip, de un formato fijo: `sondas/esquema.py`).
+  nombres de las webs, lo que se sabe de cada puerto (si está cerrado y cuándo se identificó) y la imagen que tiene
+  que llevar) y manda lo que ha leído (`POST /sondas/api/informe/`, JSON comprimido con gzip, de un formato fijo:
+  `sondas/esquema.py`).
 - **Lee con el código del escáner, sin base**: `sondas/lectura.py` llama a las mismas funciones que la pasada y el
   escaneo de puertos (`escaner/motor.py`: `lee_red`, `completa_con` y `sondea`; `escaner/sondas.py`,
-  `certificados.py` y `webs.py`) con lo que le dice su configuración en vez de las filas de la base.
+  `servicios.py`, `certificados.py` y `webs.py`, y de `identificacion.py`, `toca` y `queda`, que no usan la base) con lo
+  que le dice su configuración en vez de las filas de la base: los mismos puertos (los de la lista y los que ya se
+  conocen abiertos), lo que hay en cada uno cuando toca (los nuevos y reabiertos en el momento, los demás cada 20
+  horas) y, con eso, los mismos certificados y webs.
 - **La ingesta va partida por privilegios**: la web (la cuenta `aplicacion`) solo comprueba el token y el formato y
   guarda el informe tal cual (`ReporteSonda`); lo apunta el descubrimiento (`manage.py informes_sondas`, cada minuto,
   con la cuenta `escaner`), con las mismas clases que el escáner (`sondas/aplica.py`: una `Pasada` y un
-  `EscaneoPuertos` que leen del informe en vez de la red), así que sale lo mismo que si el central hubiera leído esa
-  red, firmado «Sonda <nombre>» en el historial.
+  `EscaneoPuertos` que leen del informe en vez de la red: sus lectores de lo identificado, los certificados y las
+  webs), así que sale lo mismo que si el central hubiera leído esa red (también los avisos S), firmado «Sonda
+  <nombre>» en el historial.
 - **Un segmento es de una sonda como mucho**, y el escáner del central no recorre los segmentos de una sonda (ni sus
-  puertos ni sus conflictos de IP), para que no se pisen.
+  puertos, ni el escaneo amplio, ni lo que hay en cada puerto, ni sus certificados, ni sus webs, ni sus conflictos de
+  IP) ni se conecta a sus IPs, para que no se pisen. El escaneo amplio tampoco lo hace la sonda
+  ([Limitaciones](09-limitaciones.md)).
 - **Se actualiza a mano**, volviendo a lanzar `instalar.sh` con la imagen nueva (`docker compose pull` y `up -d`): que
   se actualizara sola pediría el socket de Docker dentro del contenedor, que es root en la máquina. La lista de Sondas
   avisa de las que no llevan la imagen del central.

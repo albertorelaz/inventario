@@ -45,6 +45,7 @@ PRUEBAS = (
     'red.tests_puertos.EscaneoPropio', 'red.tests_puertos.Importar', 'red.tests_puertos_cambios.AltasYCambios',
     'red.tests_segmentos.MetodoDeEscaneo', 'red.tests_vrf.PuertosConVRF',
     'sondas.tests_aplica.AlApuntar', 'sondas.tests_aplica.ElBarrido', 'sondas.tests_aplica.LosPuertos',
+    'sondas.tests_aplica.LaIdentificacion', 'sondas.tests_aplica.ElCentralNoSeConecta',
     'sondas.tests_sonda.DeLaSondaAlCentral',
 )
 
