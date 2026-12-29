@@ -15,7 +15,7 @@ class SegmentoFormulario(FormularioBase):
         model = Segmento
         fields = ['red', 'vrf', 'estado', 'descripcion', 'puerta_enlace', 'vlan', 'escanear', 'sede', 'en_menu',
                   'etiquetas', 'comentarios']
-        help_texts = {'red': 'Por ejemplo 10.20.0.0/23.'}
+        help_texts = {'red': 'Por ejemplo 192.0.2.0/24.'}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

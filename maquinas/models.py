@@ -975,7 +975,7 @@ class Acceso(Base):
     maquina = models.ForeignKey(Maquina, models.CASCADE, related_name='accesos', verbose_name='máquina')
     tipo = models.CharField('tipo de acceso', max_length=10, choices=TipoAcceso.choices)
     direccion = models.CharField('URL o dirección', max_length=300,
-                                 help_text='Con el protocolo y el puerto: https://10.20.0.5:8443, ssh://srv-web...')
+                                 help_text='Con el protocolo y el puerto: https://192.0.2.5:8443, ssh://srv-web...')
     ip = models.ForeignKey('red.DireccionIP', models.SET_NULL, null=True, blank=True, related_name='accesos',
                            verbose_name='IP', help_text='La IP del acceso, si es una de la máquina (la del iDRAC lo es).')
     descripcion = models.CharField('descripción', max_length=200, blank=True)

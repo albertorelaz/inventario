@@ -86,7 +86,7 @@ class CidrField(models.Field):
             try:
                 correcta = ipaddress.ip_network(texto, strict=False)
             except ValueError:
-                raise ValidationError('«%(valor)s» no es una red válida (por ejemplo 10.20.0.0/23).',
+                raise ValidationError('«%(valor)s» no es una red válida (por ejemplo 192.0.2.0/24).',
                                       code='invalid', params={'valor': value})
             raise ValidationError('«%(valor)s» tiene bits de equipo: ¿querías decir %(correcta)s?',
                                   code='invalid', params={'valor': value, 'correcta': correcta})
