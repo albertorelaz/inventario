@@ -215,7 +215,7 @@ MACS = Columna('MACs', 'macs', 'Las MACs de sus tarjetas de red, separadas por c
                solo_anade=True, alias=('MAC',))
 IP = Columna('IP principal', 'ip', 'Su dirección IP principal, con o sin máscara (sin máscara, se toma la de su segmento). '
              'Si ya estaba registrada sin máquina, se le asigna; si es suya, pasa a ser la principal; la de otra máquina '
-             'es un error. «(borrar)»: se queda sin IP principal (la IP sigue siendo suya).', 'IP', '10.20.0.171',
+             'es un error. «(borrar)»: se queda sin IP principal (la IP sigue siendo suya).', 'IP', '192.0.2.171',
              ancho=15, alias=('IP',))
 # solo con «Usa VRF» (Ajustes): sale y se lee solo entonces (plantillas.es_de_vrf)
 VRF_IP = Columna('VRF de la IP principal', 'vrf_ip', 'El VRF de su IP principal. Vacía: la tabla global.', 'Lista',
@@ -476,7 +476,7 @@ CERTIFICADOS = (
 
 IPS = (
     Columna('Dirección', 'direccion', 'Con o sin máscara: sin máscara, se toma la de su segmento. Con el VRF, sirve para saber '
-            'si ya está en el inventario.', 'IP', '10.20.0.77', obligatoria=True, ancho=16),
+            'si ya está en el inventario.', 'IP', '192.0.2.77', obligatoria=True, ancho=16),
     Columna('VRF', 'vrf', 'Vacía = la tabla global (lo normal).', 'Lista', '', lista='vrf', ancho=12),
     Columna('Estado', 'estado', 'Vacía = Asignada. «Conflicto de IP» se ignora: lo pone y lo quita el escáner.', 'Lista',
             'Reservada', lista='estado_ip', ancho=18),
@@ -505,7 +505,7 @@ IPS = (
 PUERTOS = (
     Columna('Dirección IP', 'ip', 'La IP donde está abierto, sin máscara; tiene que estar registrada (Direcciones IP, '
             'o la crea otra hoja de este mismo Excel). Con el VRF, el puerto y el protocolo, sirve para saber si ya '
-            'está en el inventario.', 'IP', '10.20.0.145', obligatoria=True),
+            'está en el inventario.', 'IP', '192.0.2.145', obligatoria=True),
     Columna('VRF', 'vrf', 'El de la IP. Vacía = la tabla global (lo normal).', 'Lista', '', lista='vrf', ancho=12),
     Columna('Puerto', 'puerto', 'De 1 a 65535.', 'Número entero', '443', obligatoria=True, ancho=9),
     Columna('Protocolo', 'protocolo', 'Vacía: TCP.', 'Lista', 'TCP', lista='opciones:red.PuertoAbierto.protocolo',
@@ -592,7 +592,7 @@ def _del_descubrimiento(titulo, campo, ayuda='', formato='Texto', ancho=16):
 RESULTADO_ESCANEO = (
     Columna('IP', 'ip', 'La dirección que ha respondido, con o sin máscara. Si no está registrada, se da de alta en '
             '«Revisar» (Asignada, si su MAC es de una máquina), salvo la de un rango DHCP y la de red o la de difusión '
-            'de su segmento. Lleva la IP, la MAC o las dos.', 'IP', '10.20.0.150', ancho=15),
+            'de su segmento. Lleva la IP, la MAC o las dos.', 'IP', '192.0.2.150', ancho=15),
     Columna('VRF', 'vrf', 'Vacía = la tabla global (lo normal). Con una VRF, la IP se busca en ella.', 'Lista', '',
             lista='vrf', ancho=12),
     Columna('MAC', 'mac', 'Escrita de cualquier forma. Es lo que reconoce al equipo: las aleatorias (las de los '
