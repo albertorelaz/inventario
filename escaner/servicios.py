@@ -622,10 +622,31 @@ def _respuesta_http(datos):
     return codigo, cabeceras, cuerpo
 
 
+# los niveles de un JSON, como mucho (más, y no se lee): se cuentan antes de leerlo (anida_de_mas)
+ANIDADO = 32
+_CADENA_JSON = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"', re.S)
+_LLAVE_JSON = re.compile(rb'[\[\]{}]')
+
+
+def anida_de_mas(datos, maximo=ANIDADO):
+    """¿Anida ese JSON (bytes) más de maximo niveles? Se cuenta antes de leerlo, sin recursión y sin contar lo que va
+    dentro de los textos: lo que hace json.loads con uno muy anidado (un RecursionError, o leerlo entero) depende de
+    la pila de cada máquina, así que no vale esperar a su error."""
+    nivel = 0
+    for llave in _LLAVE_JSON.finditer(_CADENA_JSON.sub(b'""', datos)):
+        if llave.group() in (b'[', b'{'):
+            nivel += 1
+            if nivel > maximo:
+                return True
+        else:
+            nivel -= 1
+    return False
+
+
 def _json(cuerpo):
     """El JSON de un cuerpo (un dict o una lista), o None."""
     texto = cuerpo.strip()
-    if not texto[:1] in (b'{', b'['):
+    if not texto[:1] in (b'{', b'[') or anida_de_mas(texto):
         return None
     try:
         valor = json.loads(texto.decode('utf-8', errors='replace'))

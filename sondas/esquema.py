@@ -64,6 +64,7 @@ IPS = 70_000
 PUERTOS = 20_000            # como lista_de_puertos (escaner/puertos.py)
 LECTURAS = 50_000           # certificados y webs, cada una
 DER = 64 * 1024             # bytes de un certificado
+ANIDADO = servicios.ANIDADO  # niveles del JSON, como mucho (un informe bueno lleva unos pocos)
 IDENTIFICACION = 4096       # bytes del JSON de cada identificación (en UTF-8: la de la sonda, limpia, no pasa de 3.300)
 # los textos de una identificación (servicios.Identificado) y su largo, como mucho
 TEXTOS_IDENTIFICACION = {'servicio': servicios.LARGO_SERVICIO, 'producto': servicios.LARGO_PRODUCTO,
@@ -125,6 +126,9 @@ def lee_json(datos):
         texto = datos.decode('utf-8')
     except UnicodeDecodeError:
         raise EsquemaNoValido('el informe no es UTF-8') from None
+    # contado antes de leerlo: con uno muy anidado, json.loads da un RecursionError o lo lee entero según la máquina
+    if servicios.anida_de_mas(datos, ANIDADO):
+        raise EsquemaNoValido('el informe anida de más')
     try:
         return json.loads(texto, object_pairs_hook=_sin_repetir, parse_constant=_sin_constantes)
     except RecursionError:

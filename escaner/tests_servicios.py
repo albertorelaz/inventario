@@ -597,6 +597,40 @@ class LoQueLlegaNoEsDeFiar(SimpleTestCase):
         _, _, cuerpo = servicios._respuesta_http(b'HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n' + bomba)
         self.assertLessEqual(len(cuerpo), servicios.CUERPO)
         self.assertIsNone(servicios._json(b'[' * 100000 + b']' * 100000))
+        # también donde json.loads lo leería entero (con mucha pila no da RecursionError): se cuenta antes de leerlo
+        self.assertIsNone(con_pila_grande(lambda: servicios._json(b'[' * 100000 + b']' * 100000)))
+
+    def test_lo_anidado_se_cuenta_antes_de_leerlo(self):
+        self.assertEqual(servicios._json(b'[' * servicios.ANIDADO + b']' * servicios.ANIDADO),
+                         json.loads('[' * servicios.ANIDADO + ']' * servicios.ANIDADO))
+        self.assertIsNone(servicios._json(b'[' * (servicios.ANIDADO + 1) + b']' * (servicios.ANIDADO + 1)))
+        # lo que va dentro de un texto no cuenta, tampoco con comillas escapadas
+        texto = b'{"a": "' + b'[' * 100 + b'\\"{{{' + b'"}'
+        self.assertEqual(servicios._json(texto), json.loads(texto))
+        self.assertFalse(servicios.anida_de_mas(b'{"a": [1, {"b": "]]]]"}], "c": {}}', maximo=3))
+        self.assertTrue(servicios.anida_de_mas(b'{"a": [1, {"b": [[]]}]}', maximo=4))
+
+
+def con_pila_grande(funcion):
+    """Lo que da funcion() en un hilo con 512 MB de pila: como en una máquina en la que json.loads lee entero un JSON
+    muy anidado, sin RecursionError (pasa en el CI)."""
+    salida = {}
+
+    def corre():
+        try:
+            salida['valor'] = funcion()
+        except BaseException as e:      # se vuelve a lanzar en el hilo de la prueba
+            salida['error'] = e
+    anterior = threading.stack_size(512 * 1024 * 1024)
+    try:
+        hilo = threading.Thread(target=corre)
+        hilo.start()
+        hilo.join()
+    finally:
+        threading.stack_size(anterior)
+    if 'error' in salida:
+        raise salida['error']
+    return salida['valor']
 
 
 def de_http(codigo, cuerpo=b'', cabeceras=None, puerto=8080, tls=False):
