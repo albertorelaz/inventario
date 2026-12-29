@@ -1,0 +1,23 @@
+{% extends 'nucleo/lista.html' %}
+{% comment %}«Apps encontradas»: la lista de siempre, con cuántas hay de cada categoría (con los demás filtros: al
+filtrar, htmx las cambia con la tabla, descubrimiento/inc/webencontrada_tabla.html) y «Descartar las de este filtro»
+(con una confirmación: descubrimiento/webencontrada_descartar_varias.html).{% endcomment %}
+
+{% block acciones %}
+  {% if puede_revisar %}
+    {# los filtros de la lista, los de ahora: al filtrar, htmx cambia la dirección sin repintar este botón (inventario.js los copia al enviar) #}
+    <form method="post" action="{% url 'descubrimiento:webencontrada_descartar_varias' %}" data-inv-filtros-actuales>
+      {% csrf_token %}
+      <input type="hidden" name="filtros" value="{{ filtros_actuales }}">
+      <button type="submit" class="btn" title="Descartar todas las que se ven con estos filtros (pide confirmación)">
+        <i class="ti ti-eye-off" aria-hidden="true"></i> Descartar las de este filtro
+      </button>
+    </form>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}
+
+{% block contenido %}
+{% include 'descubrimiento/inc/webencontrada_categorias.html' %}
+{% include 'nucleo/inc/lista_tarjeta.html' %}
+{% endblock %}

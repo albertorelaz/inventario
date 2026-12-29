@@ -41,9 +41,20 @@ del descubrimiento, nunca) y esos puertos: nada de internet.
 - Cuándo se vio (ultima_vez, con la que la limpieza borra las que no se ven): la de la IP, cada vez que se ve su puerto
   abierto, se lea o no; la leída por un nombre, solo cuando se lee y enseña algo suyo (que su puerto esté abierto no
   dice que ese nombre siga teniendo su web). Así la de un nombre que ya no tiene web deja de verse y se borra.
+- Qué es (escaner/huellas_web.py): con lo leído (el título, el servidor, las pistas del principio de su HTML, el
+  certificado, el puerto y el servicio) se apunta su categoría y su producto. Del HTML solo se guardan esas pistas (las
+  claves de huellas_web.MARCAS que salen en sus primeros PISTAS_HTML bytes), no el HTML.
+- La gestión remota de un servidor (un iDRAC, un iLO...) que se reconoce así, leída a la IP: además, sin credenciales
+  y solo con GET, lo poco que enseña a cualquiera de su servidor (huellas_web.EXTRA: la raíz de Redfish, el XML del
+  iLO), con GESTION_MAXIMO bytes y PLAZO_GESTION segundos como mucho, sin seguir redirecciones. Nunca a los puertos de
+  servicios.NO_SE_TOCAN ni a lo que no es gestión remota (una impresora, un autómata). De ahí su nº de serie, su
+  modelo y su nombre, con los que se asocia a su máquina (descubrimiento/gestion.py).
+- TLS (escaner/saludo_tls.py): si el saludo moderno no sale por lo que pide el equipo (TLS 1.0, una clave DH pequeña,
+  un certificado con una firma que ya no se acepta), se repite una vez con lo de antes, solo para leer; la web queda
+  con «Cifrado débil» (el protocolo y el cifrado) y, el puerto, con su aviso (C).
 Lo que llega de la red no es de fiar: se guarda limpio y recortado, y la web lo enseña como texto. El HTML no se
-ejecuta ni se pinta nunca: solo se busca su <title>. Todo queda en el historial firmado «Escáner», con «Leída en
-http://ip:puerto» (o «Leída en https://nombre (IP ip)»).
+ejecuta ni se pinta nunca: solo se busca su <title> y sus pistas. Todo queda en el historial firmado «Escáner», con
+«Leída en http://ip:puerto» (o «Leída en https://nombre (IP ip)»).
 """
 import codecs
 import hashlib
@@ -68,8 +79,9 @@ import pghistory
 from django.db import DatabaseError, IntegrityError, transaction
 from django.utils import timezone
 
-from . import certificados, nombres
+from . import certificados, clasificacion, huellas_web, nombres, saludo_tls
 from .puertos import SERVICIOS
+from .servicios import NO_SE_TOCAN
 
 AUTOR = 'Escáner'
 log = logging.getLogger(__name__)
@@ -93,6 +105,9 @@ SIMULTANEAS = 20            # lecturas a la vez (como los certificados)
 ESPERA = 5                  # segundos por operación: conectar, el saludo TLS, mandar la petición y cada lectura
 PLAZO = 20                  # segundos para todo lo de un puerto, con el otro esquema y las redirecciones
 MAXIMO = 256 * 1024         # bytes de la página, como mucho
+PISTAS_HTML = 16 * 1024     # y, aunque ya haya llegado el </title>, lo que se lee para las pistas (sin esperar: CORTA)
+CORTA = 0.3                 # segundos que se espera cada trozo después del </title>
+PLAZO_GESTION = 10          # segundos para lo que se pide además a una gestión remota (huellas_web.EXTRA)
 CABECERAS = 64 * 1024       # y de la línea de estado y las cabeceras de cada respuesta
 REDIRECCIONES = 3           # las que se siguen, como mucho
 RELEER = timedelta(hours=20)        # una web leída bien no se vuelve a leer antes (una vez al día, más o menos)
@@ -155,6 +170,14 @@ class Lectura:
     nombres_certificado: tuple = field(default=(), compare=False, repr=False)
     en_su_puerto: str = field(default='', compare=False, repr=False)
     fallo_tls: bool = field(default=False, compare=False, repr=False)
+    # para saber qué es (huellas_web.clasifica): el sujeto y el emisor de ese certificado, las pistas del HTML de la
+    # última respuesta, el protocolo y el cifrado si solo saludó con lo de antes (saludo_tls) y lo que ha dicho su
+    # gestión remota (huellas_web.junta)
+    sujeto: str = field(default='', compare=False, repr=False)
+    emisor: str = field(default='', compare=False, repr=False)
+    pistas: tuple = field(default=(), compare=False, repr=False)
+    cifrado_debil: str = field(default='', compare=False, repr=False)
+    gestion: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass
@@ -188,6 +211,7 @@ class Resultado:
     sin_probar: int = 0         # nombres que no se prueban: no caben en los topes (nombres.que_topes)
     no_valen: int = 0           # nombres de los certificados que no se pueden pedir (no son un nombre que vale)
     ejemplos: list = field(default_factory=list)    # unos pocos de esos, limpios, para el log
+    clasificadas: int = 0       # las de antes que se clasifican con lo guardado (clasificacion.pendientes)
 
     def texto(self):
         partes = [f'{self.puertos} puertos web', f'{self.leidas} leídos', f'{self.responden} responden',
@@ -200,6 +224,8 @@ class Resultado:
                 else ''))
         if self.sin_probar:
             partes.append(f'{self.sin_probar} nombres sin probar ({nombres.que_topes()})')
+        if self.clasificadas:
+            partes.append(f'{self.clasificadas} clasificadas con lo guardado')
         if self.errores:
             partes.append(f'{len(self.errores)} con error')
         return 'Webs: ' + ', '.join(partes)
@@ -434,6 +460,7 @@ class _Lector(io.RawIOBase):
         self._sock = sock
         self._plazo = plazo
         self.quedan = quedan
+        self.corta = None       # si se pone, cada lectura espera como mucho eso (lo de después del </title>)
 
     def readable(self):
         return True
@@ -442,7 +469,8 @@ class _Lector(io.RawIOBase):
         n = min(len(b), self.quedan)
         if n <= 0:
             return 0
-        self._sock.settimeout(self._plazo.ahora())
+        espera = self._plazo.ahora()
+        self._sock.settimeout(espera if self.corta is None else min(espera, self.corta))
         leidos = self._sock.recv_into(b, n)
         self.quedan -= leidos
         return leidos
@@ -467,25 +495,27 @@ class _Respuesta:
     cuerpo: bytes = b''
     huella: str = ''
     der: bytes = b''            # el certificado, en HTTPS
+    cifrado_debil: str = ''     # si solo ha saludado con lo de antes (saludo_tls)
 
 
-def _contexto():
+def _contexto(antiguo=False):
     """TLS sin comprobar el certificado ni su nombre: no se le manda nada que no pueda ver cualquiera y solo se lee lo
     que enseña (y la huella del certificado, para enlazarlo con el de Certificados). El nombre, si se pide por uno, va
-    en el saludo (SNI): solo para que el servidor sepa qué web enseñar."""
-    contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    contexto.check_hostname = False
-    contexto.verify_mode = ssl.CERT_NONE
-    contexto.set_alpn_protocols(['http/1.1'])
-    return contexto
+    en el saludo (SNI): solo para que el servidor sepa qué web enseñar. antiguo: el de un equipo viejo (saludo_tls),
+    solo después de que el moderno no salga."""
+    return saludo_tls.antiguo(alpn=True) if antiguo else saludo_tls.moderno(alpn=True)
 
 
-def _peticion(host, ruta):
+ACEPTA = 'text/html,application/xhtml+xml,*/*;q=0.8'
+ACEPTA_GESTION = 'application/json,text/xml,*/*;q=0.8'
+
+
+def _peticion(host, ruta, acepta=ACEPTA):
     """Lo que se manda, entero: un GET sin cookies ni credenciales."""
     if not _RUTA.fullmatch(ruta):
         raise ValueError('ruta no válida')
     return (f'GET {ruta} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {AGENTE}\r\n'
-            'Accept: text/html,application/xhtml+xml,*/*;q=0.8\r\nAccept-Encoding: identity\r\n'
+            f'Accept: {acepta}\r\nAccept-Encoding: identity\r\n'
             'Connection: close\r\n\r\n').encode('ascii')
 
 
@@ -512,21 +542,30 @@ def _por_que(e, plazo):
     return f'No se ha podido leer ({type(e).__name__}).'
 
 
-def _cuerpo(respuesta):
-    """El principio del cuerpo: hasta MAXIMO bytes o el final del <title>, lo que llegue antes. Si se corta o se acaba
-    el plazo, lo que haya llegado."""
+def _cuerpo(respuesta, lector=None, maximo=None, hasta_el_titulo=True):
+    """El principio del cuerpo: hasta MAXIMO bytes (o `maximo`) o el final del <title>, lo que llegue antes; tras el
+    </title>, hasta PISTAS_HTML bytes de lo que ya esté llegando (cada trozo espera CORTA como mucho: una página que no
+    se cierra nunca no hace esperar). hasta_el_titulo=False: todo, hasta `maximo` (lo de la gestión remota). Si se
+    corta o se acaba el plazo, lo que haya llegado."""
+    maximo = MAXIMO if maximo is None else maximo
     datos = bytearray()
+    titulo = False
     try:
-        while len(datos) < MAXIMO:
-            trozo = respuesta.read1(min(16384, MAXIMO - len(datos)))
+        while len(datos) < maximo:
+            trozo = respuesta.read1(min(16384, maximo - len(datos)))
             if not trozo:
                 break
             desde = max(0, len(datos) - 8)
             datos += trozo
-            if _CIERRE_BYTES.search(datos, desde):
+            if hasta_el_titulo and not titulo and _CIERRE_BYTES.search(datos, desde):
+                titulo = True
+                if lector is None:
+                    break
+                lector.corta = CORTA
+            if titulo and len(datos) >= PISTAS_HTML:
                 break
     except http.client.IncompleteRead as e:
-        datos += e.partial[:MAXIMO - len(datos)]
+        datos += e.partial[:maximo - len(datos)]
     except (OSError, http.client.HTTPException, ValueError):
         pass
     return bytes(datos)
@@ -547,30 +586,58 @@ def _descomprime(datos, codificacion):
     return b''
 
 
-def _pide(ip, puerto, esquema, ruta, plazo, nombre=''):
+def _saluda(ip, puerto, plazo, nombre):
+    """(conexión TLS ya saludada, cifrado débil): con el saludo moderno y, si no sale por lo que pide el equipo
+    (saludo_tls.vale_el_antiguo), una vez más, en otra conexión, con lo de antes (cifrado débil: su protocolo y su
+    cifrado). _Fallo si no sale ninguno (con el porqué del moderno)."""
+    primero = None
+    for antiguo in (False, True):
+        try:
+            tcp = socket.create_connection((str(ip), puerto), timeout=plazo.ahora())
+        except OSError as e:
+            otra = primero is not None
+            raise _Fallo(_por_que(primero or e, plazo), otro_esquema=otra, tls=otra) from None
+        sock = tcp
+        try:
+            sock = _contexto(antiguo).wrap_socket(tcp, server_hostname=nombre or None, do_handshake_on_connect=False)
+            sock.settimeout(plazo.ahora())
+            sock.do_handshake()
+        except (ssl.SSLError, ConnectionError) as e:
+            sock.close()
+            if not antiguo and saludo_tls.vale_el_antiguo(e):
+                primero = e
+                continue
+            raise _Fallo(_por_que(primero or e, plazo), otro_esquema=True, tls=True) from None
+        except OSError as e:
+            sock.close()
+            if primero is not None:
+                raise _Fallo(_por_que(primero, plazo), otro_esquema=True, tls=True) from None
+            raise _Fallo(_por_que(e, plazo)) from None
+        return sock, saludo_tls.cifrado_de(sock) if antiguo else ''
+    raise _Fallo(_por_que(primero, plazo), otro_esquema=True, tls=True)      # no llega: el antiguo responde o falla
+
+
+def _pide(ip, puerto, esquema, ruta, plazo, nombre='', acepta=ACEPTA, todo=False, maximo=None):
     """Una petición a la IP o, con `nombre`, por ese nombre (en el saludo TLS y en Host; la conexión, a la misma IP): la
-    _Respuesta, con el cuerpo solo si puede tener un <title> (no en una redirección). _Fallo si no responde HTTP."""
+    _Respuesta, con el cuerpo solo si puede tener un <title> (no en una redirección) o, con `todo`, cualquier cuerpo
+    (hasta `maximo` bytes). _Fallo si no responde HTTP."""
+    maximo = MAXIMO if maximo is None else maximo
+    huella, der, debil = '', b'', ''
+    if esquema == 'https':
+        sock, debil = _saluda(ip, puerto, plazo, nombre)
+        der = sock.getpeercert(binary_form=True) or b''
+        huella = hashlib.sha256(der).hexdigest().upper() if der else ''
+    else:
+        try:
+            sock = socket.create_connection((str(ip), puerto), timeout=plazo.ahora())
+        except OSError as e:
+            raise _Fallo(_por_que(e, plazo)) from None
     try:
-        tcp = socket.create_connection((str(ip), puerto), timeout=plazo.ahora())
-    except OSError as e:
-        raise _Fallo(_por_que(e, plazo)) from None
-    sock, huella, der = tcp, '', b''
-    try:
-        if esquema == 'https':
-            try:
-                sock = _contexto().wrap_socket(tcp, server_hostname=nombre or None, do_handshake_on_connect=False)
-                sock.settimeout(plazo.ahora())
-                sock.do_handshake()
-            except (ssl.SSLError, ConnectionError) as e:
-                raise _Fallo(_por_que(e, plazo), otro_esquema=True, tls=True) from None
-            except OSError as e:
-                raise _Fallo(_por_que(e, plazo)) from None
-            der = sock.getpeercert(binary_form=True) or b''
-            huella = hashlib.sha256(der).hexdigest().upper() if der else ''
+        lector = _Lector(sock, plazo, maximo + CABECERAS)
         try:
             sock.settimeout(plazo.ahora())
-            sock.sendall(_peticion(_host(nombre or ip, puerto, esquema), ruta))
-            respuesta = http.client.HTTPResponse(_Socket(_Lector(sock, plazo, MAXIMO + CABECERAS)), method='GET')
+            sock.sendall(_peticion(_host(nombre or ip, puerto, esquema), ruta, acepta))
+            respuesta = http.client.HTTPResponse(_Socket(lector), method='GET')
             respuesta.begin()
         except (http.client.HTTPException, ConnectionError) as e:
             raise _Fallo(_por_que(e, plazo), otro_esquema=esquema == 'http', der=der) from None
@@ -578,9 +645,12 @@ def _pide(ip, puerto, esquema, ruta, plazo, nombre=''):
             raise _Fallo(_por_que(e, plazo), der=der) from None
         r = _Respuesta(codigo=respuesta.status, servidor=respuesta.getheader('Server') or '',
                        tipo=respuesta.getheader('Content-Type') or '', location=respuesta.getheader('Location') or '',
-                       huella=huella, der=der)
-        if not (r.codigo in REDIRIGE and r.location) and _tipo(r.tipo) in CON_TITULO:
-            r.cuerpo = _descomprime(_cuerpo(respuesta), respuesta.getheader('Content-Encoding'))
+                       huella=huella, der=der, cifrado_debil=debil)
+        if todo:
+            r.cuerpo = _descomprime(_cuerpo(respuesta, maximo=maximo, hasta_el_titulo=False),
+                                    respuesta.getheader('Content-Encoding'))[:maximo]
+        elif not (r.codigo in REDIRIGE and r.location) and _tipo(r.tipo) in CON_TITULO:
+            r.cuerpo = _descomprime(_cuerpo(respuesta, lector), respuesta.getheader('Content-Encoding'))
         return r
     finally:
         sock.close()
@@ -595,6 +665,7 @@ def _sigue(ip, puerto, esquema, plazo, puertos_web, nombre=''):
     ruta, host, en_su_puerto = '/', nombre, esquema
     vistas = {(esquema, puerto, ruta, host)}
     del_certificado = ()            # los nombres del certificado de su propio puerto: el de la primera respuesta
+    sujeto = emisor = debil = ''    # y su sujeto y su emisor; el cifrado débil, el de cualquiera de las respuestas
     for salto in range(REDIRECCIONES + 1):
         try:
             r = _pide(ip, puerto, esquema, ruta, plazo, host)
@@ -606,10 +677,14 @@ def _sigue(ip, puerto, esquema, plazo, puertos_web, nombre=''):
             return lectura, salto == 0 and fallo.otro_esquema
         if salto == 0 and r.der:
             del_certificado = tuple(nombres.del_certificado(r.der))
+            sujeto, emisor = huellas_web.del_certificado(r.der)
+        debil = debil or r.cifrado_debil
         lectura = Lectura(esquema=esquema, codigo=r.codigo, url=_url(esquema, host or ip, puerto, ruta),
                           titulo=titulo_de(r.cuerpo, r.tipo) if r.cuerpo else '',
                           servidor=limpio(_de_cabecera(r.servidor), LARGO_SERVIDOR), tipo=_tipo(r.tipo),
-                          huella=r.huella, nombres_certificado=del_certificado, en_su_puerto=en_su_puerto)
+                          huella=r.huella, nombres_certificado=del_certificado, en_su_puerto=en_su_puerto,
+                          sujeto=sujeto, emisor=emisor, cifrado_debil=debil,
+                          pistas=huellas_web.pistas_del_html(_texto(r.cuerpo, r.tipo)) if r.cuerpo else ())
         if not (r.codigo in REDIRIGE and r.location):
             return lectura, salto == 0 and esquema == 'http' and r.codigo == 400
         destino = _destino(ip, esquema, puerto, ruta, r.location, host)
@@ -657,10 +732,54 @@ def lee_una(ip, puerto, https_primero=False, puertos_web=(), nombre=''):
                 # tampoco: si alguno de los dos no saludó por TLS, puede que sin nombre no salude (se prueba con ellos)
                 lectura.fallo_tls = lectura.fallo_tls or segunda.fallo_tls
                 lectura.nombres_certificado = lectura.nombres_certificado or segunda.nombres_certificado
+        if not nombre and lectura.codigo is not None:
+            try:
+                lectura.gestion = lee_gestion(ip, puerto, lectura)
+            except Exception:   # noqa: BLE001 — lo de la gestión remota es aparte: si falla, la web se apunta igual
+                lectura.gestion = {}
     except Exception as e:      # noqa: BLE001 — una lectura que falla no para las demás: se apunta su error
         lectura = Lectura(error=f'No se ha podido leer ({type(e).__name__}).')
     lectura.error = limpio(lectura.error, LARGO_ERROR)
     return lectura
+
+
+def datos_de_la_lectura(lectura, puerto=None, servicio='', nombres_dns=()):
+    """Los huellas_web.Datos de una Lectura (lo que se sabe al leerla)."""
+    return huellas_web.Datos(titulo=lectura.titulo, servidor=lectura.servidor, tipo=lectura.tipo,
+                             redirige_a=lectura.redirige_a, pistas=tuple(lectura.pistas), sujeto=lectura.sujeto,
+                             emisor=lectura.emisor, nombres_certificado=tuple(lectura.nombres_certificado),
+                             nombres=tuple(nombres_dns), puerto=puerto, servicio=servicio, gestion=lectura.gestion)
+
+
+def lee_gestion(ip, puerto, lectura):
+    """Si la web leída a la IP es la gestión remota de un servidor que se conoce (huellas_web: idrac, ilo, bmc), lo que
+    enseña de él a cualquiera (huellas_web.EXTRA: GET sin credenciales, sin seguir redirecciones), en el puerto y con
+    el esquema con los que ha respondido (es la misma IP), PLAZO_GESTION segundos para todo y GESTION_MAXIMO bytes de
+    cada respuesta: huellas_web.junta de lo que diga ({} si nada). Nunca a los puertos de NO_SE_TOCAN ni a lo que no
+    es gestión remota (una impresora, un autómata). Nunca lanza."""
+    try:
+        partes = urlsplit(lectura.url)
+        esquema, otro = partes.scheme, partes.port or DEFECTO.get(partes.scheme)
+    except ValueError:
+        return {}
+    rutas = huellas_web.extra(huellas_web.clasifica(datos_de_la_lectura(lectura, puerto)))
+    if not rutas or esquema not in DEFECTO or not otro or {puerto, otro} & NO_SE_TOCAN:
+        return {}
+    plazo = _Plazo(PLAZO_GESTION, ESPERA)
+    leidas = []
+    for ruta in rutas:
+        try:
+            r = _pide(ip, otro, esquema, ruta, plazo, acepta=ACEPTA_GESTION, todo=True,
+                      maximo=huellas_web.GESTION_MAXIMO)
+        except (_Fallo, TimeoutError, OSError, ValueError, http.client.HTTPException):
+            continue
+        if r.codigo != 200 or not r.cuerpo:
+            continue
+        if ruta == huellas_web.REDFISH:
+            leidas.append(('redfish', huellas_web.de_redfish(r.cuerpo)))
+        elif ruta == huellas_web.XMLDATA:
+            leidas.append(('xmldata', huellas_web.de_xmldata(r.cuerpo)))
+    return huellas_web.junta(leidas)
 
 
 # ------------------------------------------------------------------------------------------------ en el escaneo
@@ -778,6 +897,11 @@ def lee(ips, ahora=None, abiertos=None, lector=None, autor=AUTOR):
         log.info('Webs: %s nombres de los certificados no se piden porque no valen (%s) y %s nombres se quedan sin '
                  'probar (%s)', resultado.no_valen, ', '.join(resultado.ejemplos) or '-', resultado.sin_probar,
                  nombres.que_topes())
+    # las de antes de la clasificación (las que no se han leído desde entonces), con lo guardado
+    try:
+        resultado.clasificadas = clasificacion.pendientes(ahora, autor)
+    except DatabaseError as e:
+        resultado.errores.append(('Clasificar con lo guardado', str(e).splitlines()[0] if str(e) else type(e).__name__))
     return resultado
 
 
@@ -916,7 +1040,8 @@ def _apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre='',
         resultado.errores.append((objetivo.donde(nombre), str(e).splitlines()[0] if str(e) else type(e).__name__))
 
 
-# lo que pone cada lectura que responde (si falla, se queda lo de la anterior)
+# lo que pone cada lectura que responde (si falla, se queda lo de la anterior), con lo de qué es
+# (clasificacion.valores_de_la_lectura)
 LEIDO = ('esquema', 'codigo', 'url', 'titulo', 'servidor', 'tipo', 'redirige_a', 'certificado_id', 'huella')
 
 
@@ -924,8 +1049,9 @@ def apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre='', 
     """Apunta una lectura en la web de su puerto y su nombre ('': la de la IP; la crea si no estaba): solo lo leído,
     nunca su estado ni su revisión (una persona puede estar cambiándolos a la vez). sin_nada: la de un nombre que ya no
     enseña nada suyo (sin_nada_propio, el porqué): se queda lo de antes, con ese error, y no se ha visto ahora."""
+    from descubrimiento import gestion
     from descubrimiento.models import WebEncontrada
-    valores = {}
+    valores, clasificada = {}, {}
     if sin_nada and web is not None:
         with pghistory.context(usuario=autor, motivo=f'Leída en {objetivo.donde(nombre)}'), transaction.atomic():
             web.leida, web.error = ahora, limpio(sin_nada, LARGO_ERROR)
@@ -934,24 +1060,63 @@ def apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre='', 
     if lectura.codigo is not None:
         valores = {'esquema': lectura.esquema, 'codigo': lectura.codigo, 'url': lectura.url,
                    'titulo': lectura.titulo, 'servidor': lectura.servidor, 'tipo': lectura.tipo,
-                   'redirige_a': lectura.redirige_a, 'certificado_id': certificado_id, 'huella': lectura.huella}
+                   'redirige_a': lectura.redirige_a, 'certificado_id': certificado_id, 'huella': lectura.huella,
+                   **clasificacion.valores_de_la_lectura(lectura, web, objetivo.abierto, nombre)}
+        clasificada = {'clasificada': ahora}
     with pghistory.context(usuario=autor, motivo=f'Leída en {objetivo.donde(nombre)}'), transaction.atomic():
         if web is None:
             try:
                 with transaction.atomic():
                     web = WebEncontrada.objects.create(puerto=objetivo.abierto, host=nombre, primera_vez=ahora,
-                                                       ultima_vez=ahora, leida=ahora, error=lectura.error, **valores)
+                                                       ultima_vez=ahora, leida=ahora, error=lectura.error, **valores,
+                                                       **clasificada)
             except IntegrityError:
                 # otra pasada la ha apuntado a la vez
                 web = WebEncontrada.objects.get(puerto=objetivo.abierto, host=nombre)
             else:
                 if lectura.codigo is not None:
                     resultado.nuevas.append(web)
+                    gestion.asocia(web, ahora, autor)
+                    if not nombre:
+                        avisa_cifrado(objetivo, lectura, ahora, autor)
                 return
         cambian = [campo for campo, valor in valores.items() if getattr(web, campo) != valor]
         if valores and not web.esquema:
             resultado.nuevas.append(web)        # no había respondido nunca: ahora sale en la lista por revisar
-        for campo, valor in valores.items():
+        for campo, valor in {**valores, **clasificada}.items():
             setattr(web, campo, valor)
         web.leida, web.error, web.ultima_vez = ahora, lectura.error, ahora
-        web.save(update_fields=['leida', 'error', 'ultima_vez', *cambian, *(['modificado'] if cambian else [])])
+        web.save(update_fields=['leida', 'error', 'ultima_vez', *clasificada, *cambian,
+                                *(['modificado'] if cambian else [])])
+        if valores:
+            gestion.asocia(web, ahora, autor)
+            if not nombre:
+                avisa_cifrado(objetivo, lectura, ahora, autor)
+
+
+def texto_del_aviso(objetivo, cifrado):
+    """«Puerto 443/tcp en 192.0.2.10 (srv-web): cifrado débil (TLSv1 · ...)» (empieza como los de «puerto nuevo»: así
+    se cierra al cerrarse el puerto)."""
+    o = objetivo.abierto.ip
+    equipo = f' ({o.maquina})' if o.maquina_id else ''
+    return (f'Puerto {objetivo.puerto}/tcp en {o.direccion.ip}{equipo}: cifrado débil ({cifrado}). Solo saluda con TLS '
+            'de antes (un protocolo, un cifrado, una clave o un certificado que ya no se aceptan): lo que viaja se '
+            'puede leer o cambiar por el camino. Hay que actualizar su firmware o su configuración de TLS.')
+
+
+def avisa_cifrado(objetivo, lectura, ahora, autor=AUTOR):
+    """El aviso C de un puerto (solo de la tabla global, como los de «puerto nuevo»): se da si su web, leída a la IP en
+    su propio puerto, solo saluda con TLS de antes, y se cierra cuando ya saluda bien. El nuevo, o None."""
+    from .models import Aviso
+    o = objetivo.abierto.ip
+    if o.vrf_id is not None or lectura.esquema != 'https' or _puerto_de(lectura.url) != objetivo.puerto:
+        return None
+    abiertos = Aviso.objects.filter(tipo='C', ip=str(o.direccion.ip), revisado__isnull=True,
+                                    texto__startswith=f'Puerto {objetivo.puerto}/tcp ')
+    if not lectura.cifrado_debil:
+        abiertos.update(revisado=ahora, revisado_por=f'{autor} (ya saluda con TLS de hoy)')
+        return None
+    if abiertos.exists():
+        return None
+    return Aviso.objects.create(tipo='C', ip=str(o.direccion.ip), creado=ahora,
+                                texto=texto_del_aviso(objetivo, lectura.cifrado_debil))

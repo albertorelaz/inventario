@@ -16,9 +16,10 @@ Cómo pregunta, de uno en uno y cada uno en su conexión, hasta que uno se recon
   protocolo y se cierra sin elegir ninguna). Si el número del puerto apunta a uno que espera a que le hablen (PISTAS:
   Redis en el 6379, AJP en el 8009, HTTP en el 8080...), ese va antes.
 - Después, las preguntas de «¿quién eres?» de cada protocolo (SONDAS): TLS (sin comprobar el certificado ni mandar
-  nombre; dentro, un GET de «/»), HTTP (un GET de «/», como escaner/webs.py), AJP13 (CPing, que contesta CPong), JDWP
-  (su «JDWP-Handshake»), Java RMI (la cabecera JRMI), Redis (PING: +PONG es que no pide contraseña, y entonces HELLO
-  para saber su versión), Memcached («version»), MongoDB (isMaster y buildInfo; y listDatabases, con nameOnly, solo
+  nombre; primero el saludo moderno y, si no sale por lo que pide el equipo, con lo de antes, y entonces su detalle
+  dice «cifrado débil»: escaner/saludo_tls.py; dentro, un GET de «/»), HTTP (un GET de «/», como escaner/webs.py),
+  AJP13 (CPing, que contesta CPong), JDWP (su «JDWP-Handshake»), Java RMI (la cabecera JRMI), Redis (PING: +PONG es
+  que no pide contraseña, y entonces HELLO para saber su versión), Memcached («version»), MongoDB (isMaster y buildInfo; y listDatabases, con nameOnly, solo
   para saber si pide usuario: lo que contesta no se lee), AMQP (su cabecera: el servidor dice su producto y su
   versión), MQTT (un CONNECT sin usuario ni contraseña: si lo acepta, DISCONNECT en el momento), RDP (la petición de
   conexión X.224: qué seguridad elige), Zookeeper («srvr») y PostgreSQL (la petición de TLS).
@@ -47,6 +48,8 @@ import unicodedata
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields
+
+from . import saludo_tls
 
 ESPERA = 3                  # segundos por operación: conectar, el saludo TLS, mandar y cada lectura
 SALUDO = 2                  # lo que se espera a que hable primero el servidor (SSH, FTP, SMTP...)
@@ -858,14 +861,40 @@ def resumen_certificado(der):
         return ''
 
 
+def _saludo(ip, puerto, plazo, sock):
+    """(conexión TLS ya saludada, cifrado débil): con el saludo moderno y, si no sale por lo que pide el otro lado
+    (escaner/saludo_tls.py), una vez más, en otra conexión, con lo de antes (cifrado débil: su protocolo y su cifrado,
+    como en las webs y los certificados). Si tampoco, lanza el error del moderno."""
+    tls = saludo_tls.moderno().wrap_socket(sock, server_hostname=None, do_handshake_on_connect=False)
+    try:
+        tls.settimeout(plazo.ahora())
+        tls.do_handshake()
+        return tls, ''
+    except ssl.SSLError as e:
+        _cierra(tls)
+        if not saludo_tls.vale_el_antiguo(e):
+            raise
+        primero = e
+    try:
+        otro = _conecta(ip, puerto, plazo)
+    except (_NoConecta, OSError):
+        raise primero from None
+    tls = saludo_tls.antiguo().wrap_socket(otro, server_hostname=None, do_handshake_on_connect=False)
+    try:
+        tls.settimeout(plazo.ahora())
+        tls.do_handshake()
+    except (OSError, ValueError):
+        _cierra(tls)
+        raise primero from None
+    return tls, saludo_tls.cifrado_de(tls)
+
+
 def _sonda_tls(ip, puerto, plazo):
     sock = _conecta(ip, puerto, plazo)
-    tls = None
+    tls, debil = None, ''
     try:
         try:
-            tls = _contexto().wrap_socket(sock, server_hostname=None, do_handshake_on_connect=False)
-            tls.settimeout(plazo.ahora())
-            tls.do_handshake()
+            tls, debil = _saludo(ip, puerto, plazo, sock)
         except ssl.SSLError as e:
             razon = str(e.reason or e).upper()
             if any(n in razon for n in NO_ES_TLS):
@@ -887,7 +916,7 @@ def _sonda_tls(ip, puerto, plazo):
         elif res.servicio in ('ftp', 'smtp', 'pop3', 'imap'):
             res.servicio += 's'
         res.tls, res.huella = True, huella
-        extra = ', '.join(p for p in (version_tls, certificado) if p)
+        extra = ', '.join(p for p in (f'cifrado débil ({debil})' if debil else version_tls, certificado) if p)
         if extra:
             res.detalle = f'{res.detalle} · {extra}' if res.detalle else extra
         return res

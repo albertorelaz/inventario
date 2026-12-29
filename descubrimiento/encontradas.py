@@ -678,10 +678,10 @@ def da_de_alta(web, formulario, usuario):
     return aplicacion, despliegue
 
 
-def descarta(web, usuario):
+def descarta(web, usuario, motivo='Descartada en «Apps encontradas»'):
     """La descarta: no es una aplicación (o no interesa). Sigue en la lista, con «Estado: Descartada». NoSePuede si no
     se puede (se_descarta)."""
-    with transaction.atomic(), pghistory.context(motivo='Descartada en «Apps encontradas»'):
+    with transaction.atomic(), pghistory.context(motivo=motivo):
         web = _bloquea(web)
         if web.estado != EstadoWeb.NUEVA:
             raise NoSePuede(f'«{web}» ya está {web.get_estado_display().lower()}: solo se descarta una nueva.')

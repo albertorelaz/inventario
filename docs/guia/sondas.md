@@ -35,6 +35,12 @@ esa página ([Permisos y cuentas](permisos-y-cuentas.md)).
   configuración le dice cuándo se identificó cada uno la última vez, así que la sonda no guarda nada. Con lo que
   reconoce elige, como el servidor, los certificados y las webs que lee (una web en un puerto raro también, un SSH en
   el 8080 no). El central lo apunta en cada puerto con su aviso «S · Servicio expuesto», igual que lo suyo.
+- **Qué es cada web** también lo lee la sonda, con las mismas reglas que el servidor: las pistas de su HTML, el
+  certificado que enseña, si solo saluda con el TLS de antes (se reintenta una vez con lo de antes, como en el servidor)
+  y, de la gestión remota de un servidor (un iDRAC, un iLO), lo que publica sin entrar (la raíz de Redfish y el XML del
+  iLO, con sus mismos topes). El informe solo lleva lo que sale de ello, recortado (nunca la página): el central lo
+  clasifica, lo asocia a su máquina y da el aviso «C · Cifrado débil» sin conectarse (ver [Apps
+  encontradas](apps-encontradas.md#qué-es-cada-una)).
 - **El central lo apunta cada minuto**, en el contenedor `descubrimiento` (`manage.py informes_sondas`) y con la
   cuenta de la base del escáner, que solo puede escribir lo que apunta el escáner. La web solo comprueba el informe y
   lo guarda tal cual. Por eso, **sin `COMPOSE_PROFILES=descubrimiento` en el `.env` del central, los informes se quedan
@@ -181,7 +187,9 @@ y rehace el contenedor (`docker compose up -d`).
 
 No se actualiza sola: para eso el contenedor tendría que poder mandar a Docker, y quien manda a Docker es root en la
 máquina. Una sonda con otra versión sigue funcionando mientras el formato de sus informes sea el mismo; si no lo es, el
-central los rechaza («Rechazados») hasta que se actualice.
+central los rechaza («Rechazados») hasta que se actualice. **Primero el central y después las sondas**: un central al
+día acepta los informes de las sondas que aún no lo están (lo que les falta es opcional), pero uno sin actualizar
+rechaza lo que mandan las que ya lo están (lo de qué es cada web).
 
 ## Cambiar el token, revocarla y borrarla
 

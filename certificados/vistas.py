@@ -30,4 +30,14 @@ class CertificadoFicha(Ficha):
             campos.insert(len(campos) if sitio is None else sitio + 1,
                           {'campo': 'sustituido_por', 'etiqueta': 'Lo renueva', 'valor': valor, 'vacio': valor is None})
             ctx['vacios'] = sum(1 for c in campos if c['vacio'])
+            # «Cifrado débil»: las webs que lo enseñan y solo saludan con TLS de antes (escaner/webs.py), con su
+            # protocolo y su cifrado; para quien ve las apps encontradas
+            if self.request.user.has_perm('descubrimiento.view_webencontrada'):
+                debiles = list(self.object.webs_encontradas.exclude(cifrado_debil='').select_related('puerto__ip')
+                               .order_by('pk')[:10])
+                if debiles:
+                    valor = format_html_join(', ', '<a href="{}">{}</a> ({})', (
+                        (w.get_absolute_url(), w.url or w, w.cifrado_debil) for w in debiles))
+                    campos.append({'campo': 'cifrado_debil', 'etiqueta': 'Cifrado débil', 'valor': valor,
+                                   'vacio': False})
         return ctx

@@ -24,6 +24,7 @@ ENTRADAS = frozenset(str(Path(settings.BASE_DIR) / f) for f in (
     'escaner/motor.py', 'escaner/puertos.py', 'escaner/escucha.py',
     'escaner/management/commands/descubrimiento.py', 'escaner/management/commands/escaner.py',
     'escaner/management/commands/puertos.py', 'escaner/management/commands/escucha.py',
+    'escaner/management/commands/clasifica_webs.py',
     'sondas/aplica.py', 'sondas/management/commands/informes_sondas.py'))
 
 PRUEBAS = (
@@ -31,6 +32,7 @@ PRUEBAS = (
     'escaner.tests.EstadoConflicto', 'escaner.tests.Reglas',
     'escaner.tests_certificados.Lectura', 'escaner.tests_certificados.PorNombre',
     'escaner.tests_certificados.MalHecho', 'escaner.tests_certificados.ConCaracteresDeControl',
+    'escaner.tests_clasificacion.EnElEscaneo', 'escaner.tests_clasificacion.ElComando',
     'escaner.tests_cola.LaPasada',
     'escaner.tests_conflictos.ConflictoQueNoApuntoElEscaner',
     'escaner.tests_dns.EnElEscaneoDePuertos',

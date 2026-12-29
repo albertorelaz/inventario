@@ -193,6 +193,7 @@ baja los avisos (con el tipo elegido), el histórico de respuestas de todas las 
 | **E · Escáner sin visibilidad** | Se ha descartado una pasada de un segmento (ver arriba) | Si se repite, revisa la conexión del servidor o del segmento. Se cierra solo cuando el escáner vuelve a verlo |
 | **P · Puerto nuevo abierto** | El escaneo de puertos (o un resultado de escaneo que se importa) ve un puerto que no estaba, o uno cerrado que se abre otra vez | Mira qué es y confírmalo (ver [Puertos abiertos](#puertos-abiertos)). Se cierra solo al confirmarlo o al cerrarse el puerto |
 | **S · Servicio expuesto** | En un puerto abierto hay algo que cualquiera de la red puede usar sin contraseña (un Redis, un MongoDB, la API de Docker...) o que no debería estar a la vista (un depurador de Java, AJP): ver [Qué hay en cada puerto](#qué-hay-en-cada-puerto). Uno por puerto: no se repite en cada escaneo | Ciérralo en el cortafuegos del equipo o ponle contraseña. Se cierra solo cuando el escáner ve que ya no está expuesto o que el puerto se ha cerrado; confirmar el puerto no lo cierra |
+| **C · Cifrado débil** | La web de un puerto abierto (la pedida a su IP) solo saluda con el TLS de antes: TLS 1.0 o 1.1, un cifrado o una clave que ya no se aceptan (ver [Cifrado débil](apps-encontradas.md#cifrado-débil)). El aviso dice con qué protocolo y qué cifrado saludó. Uno por puerto: no se repite en cada escaneo | Actualiza el firmware del equipo o su configuración de TLS. Se cierra solo cuando el escáner ve que ya saluda con el TLS de hoy o que el puerto se ha cerrado; confirmar el puerto no lo cierra |
 | **U · Equipo desconocido en un puerto** | La tabla de MACs de un switch (por SNMP) tiene, en un puerto que no es un enlace, la MAC de un equipo que no es de ninguna máquina. Solo en los puertos con pocas MACs a la vez (las de «MACs por puerto sin avisar» de [Ajustes](ajustes.md), o menos): en uno con más, un punto de acceso o un hipervisor, no se avisa | Averigua qué es (el fabricante de la MAC, el switch y el puerto del aviso) y apúntalo en el inventario con su MAC, o desconéctalo |
 | **L · Enlace distinto del apuntado (LLDP/CDP)** | Un switch anuncia por LLDP/CDP un vecino distinto del apuntado a mano o por plantilla en ese enlace. Gana lo que anuncia el equipo: el enlace se cambia (pasa a ser de LLDP/CDP) y el cambio queda en su historial | Mira el historial del enlace: si lo apuntado era lo bueno, revisa el cableado; si no, nada |
 
@@ -481,7 +482,10 @@ IPs (las registradas de los segmentos con «Escanear», nunca las de máquinas e
 - además, el puerto de los despliegues de la máquina que responden «Sí» (ver arriba): un 8080 con TLS también se lee.
 
 Solo se lee el certificado del saludo TLS, sin comprobar su cadena, y no se envía nada más. Se usan los mismos puertos
-TCP que ya abren el escaneo de puertos y ¿Responde?, así que no hace falta otra regla en el cortafuegos.
+TCP que ya abren el escaneo de puertos y ¿Responde?, así que no hace falta otra regla en el cortafuegos. Si el equipo
+solo saluda con el TLS de antes (TLS 1.0, una clave DH pequeña...), se prueba una vez más con un saludo que acepta lo
+de antes: así también se lee el certificado de un equipo de hace años (lo mismo hacen las webs y la identificación del
+puerto, que lo dice con «cifrado débil»: ver [Cifrado débil](apps-encontradas.md#cifrado-débil)).
 
 Primero se pide sin nombre, como quien abre `https://IP`, y después con cada nombre que se conoce de ese puerto: un
 servidor con varias webs en la misma IP enseña el certificado de cada una solo a quien la pide por su nombre (en el
@@ -532,8 +536,13 @@ servidor tiene varias webs en la misma IP: siempre a la misma IP, con el nombre 
 en la misma IP](apps-encontradas.md#varias-webs-en-la-misma-ip)).
 
 Lo que responde cada una (el código HTTP, el título, el servidor, adónde redirige, su certificado) se apunta en
-**Descubrimiento → Apps encontradas**, una fila por puerto (y una más por cada nombre que enseña otra web), para
-darla de alta como aplicación o descartarla: ver [Apps encontradas](apps-encontradas.md). Solo se conecta a los
+**Descubrimiento → Apps encontradas**, una fila por puerto (y una más por cada nombre que enseña otra web), con qué
+es (su categoría y su producto: [Qué es cada una](apps-encontradas.md#qué-es-cada-una)), para darla de alta como
+aplicación o descartarla: ver [Apps encontradas](apps-encontradas.md). A la gestión remota de un servidor (un iDRAC, un
+iLO) se le pide además, sin entrar, lo que su fabricante publica para quien no ha entrado (la raíz de Redfish y, en un
+iLO, su XML), y si su nº de serie es el de una sola máquina, queda asociada a ella (ver [La gestión remota de los
+servidores](apps-encontradas.md#la-gestión-remota-de-los-servidores)). Una que solo saluda con el TLS de antes da el
+aviso C. Solo se conecta a los
 puertos web que el escaneo de puertos acaba de ver abiertos (también al seguir una redirección), así que tampoco hace
 falta otra regla en el cortafuegos. Lo que apunta o cambia queda en su historial firmado «Escáner», con «Leída en
 http://IP:puerto» (o «Leída en https://nombre (IP 192.0.2.10)»).
@@ -541,7 +550,8 @@ http://IP:puerto» (o «Leída en https://nombre (IP 192.0.2.10)»).
 La línea «Webs: …» del resultado de `manage.py puertos` dice cuántos puertos web ha visto, cuántos ha leído (los
 demás se leyeron hace poco), cuántos responden y cuántas webs son nuevas (las que responden por primera vez); también
 cuántas lecturas ha hecho por un nombre (y cuántas no se apuntan porque enseñan lo mismo que la de la IP) y, si los
-hay, cuántos nombres se han quedado sin probar por los topes. Los nombres de los certificados que no valen se cuentan
+hay, cuántos nombres se han quedado sin probar por los topes y cuántas de las de antes se han clasificado con lo
+guardado. Los nombres de los certificados que no valen se cuentan
 en el log, con unos ejemplos. Si una no se puede apuntar, sale debajo con «!!»; si la lectura entera falla, lo dice
 con «!!» (y va al log con su detalle), y el escaneo de puertos ya está guardado.
 

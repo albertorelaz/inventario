@@ -9,11 +9,12 @@ from certificados.models import Certificado
 from maquinas.filtros import trozo_en_tabla_de_macs
 from maquinas.models import Maquina
 from nucleo.fabricantes import condicion_fabricante
-from nucleo.filtros import FiltroBase, alguna, oculto
+from escaner.huellas_web import GESTION, SIN_CLASIFICAR
+from nucleo.filtros import FiltroBase, alguna, oculto, si_no
 from red.models import DireccionIP, PuertoAbierto, Segmento
 
 from . import encontradas
-from .models import DETECTADOS, EquipoDescubierto, PerfilAcceso, WebEncontrada
+from .models import CATEGORIAS_WEB, DETECTADOS, EquipoDescubierto, PerfilAcceso, WebEncontrada
 
 
 class PerfilAccesoFiltro(FiltroBase):
@@ -85,14 +86,28 @@ def _con_webs():
     return Maquina.objects.filter(pk__in=WebEncontrada.objects.values('puerto__ip__maquina'))
 
 
+# la categoría (escaner/huellas_web.py): «Sin clasificar» también son las que aún no se han clasificado
+CATEGORIAS = [(c, t) for c, t in CATEGORIAS_WEB]
+# cómo va su gestión remota: asociada a su máquina (por el escáner o por una persona) o sin asociar
+GESTIONES = [('asociada', 'Asociada a su máquina'), ('automatica', 'Asociada por el escáner'),
+             ('confirmada', 'Confirmada por una persona'), ('sin_asociar', 'Sin asociar')]
+
+
+def _productos():
+    """Los productos que hay (los del desplegable), en orden."""
+    return [(p, p) for p in WebEncontrada.objects.exclude(producto='').order_by('producto')
+            .values_list('producto', flat=True).distinct()]
+
+
 class WebEncontradaFiltro(FiltroBase):
     # lo leído, el nombre con el que se ha leído y los nombres de su IP y de su máquina; la IP (por el principio), en
     # busca_palabra
-    BUSCAR_EN = ('titulo', 'url', 'host', 'servidor', 'redirige_a', 'puerto__ip__nombre_dns',
-                 'puerto__ip__maquina__nombre')
-    # los de la tarjeta «Relacionado» de un puerto abierto, un certificado, una aplicación y un despliegue
+    BUSCAR_EN = ('titulo', 'url', 'host', 'servidor', 'redirige_a', 'producto', 'puerto__ip__nombre_dns',
+                 'puerto__ip__maquina__nombre', 'maquina_gestionada__nombre')
+    # los de la tarjeta «Relacionado» de un puerto abierto, un certificado, una aplicación, un despliegue y la máquina
+    # que gestiona (su gestión remota)
     OCULTOS = {'puerto': PuertoAbierto, 'certificado': Certificado, 'aplicacion': Aplicacion,
-               'despliegue': Despliegue}
+               'despliegue': Despliegue, 'maquina_gestionada': Maquina}
 
     # la situación (encontradas.Situacion): sin filtros, la lista abre las que hay que revisar
     estado = df.ChoiceFilter(label='Estado', choices=encontradas.Situacion.choices, method='filtra_estado',
@@ -100,14 +115,20 @@ class WebEncontradaFiltro(FiltroBase):
     maquina = df.ModelChoiceFilter(field_name='puerto__ip__maquina', label='Máquina', queryset=_con_webs(),
                                    empty_label='Todas')
     codigo = df.ChoiceFilter(label='Código HTTP', choices=CODIGOS, method='filtra_codigo', empty_label='Todos')
+    categoria = df.ChoiceFilter(label='Categoría', choices=CATEGORIAS, method='filtra_categoria', empty_label='Todas')
+    producto = df.ChoiceFilter(label='Producto', choices=_productos, empty_label='Todos')
+    gestion = df.ChoiceFilter(label='Gestión remota', choices=GESTIONES, method='filtra_gestion', empty_label='Todas')
+    cifrado_debil = si_no('Cifrado débil', method='filtra_cifrado')
     puerto = oculto('puerto', 'Puerto')
     certificado = oculto('certificado', 'Certificado')
     aplicacion = oculto('aplicacion', 'Aplicación')
     despliegue = oculto('despliegue', 'Despliegue')
+    maquina_gestionada = oculto('maquina_gestionada', 'Gestiona a')
 
     class Meta:
         model = WebEncontrada
-        fields = ['q', 'estado', 'maquina', 'codigo', 'puerto', 'certificado', 'aplicacion', 'despliegue']
+        fields = ['q', 'estado', 'maquina', 'codigo', 'categoria', 'producto', 'gestion', 'cifrado_debil', 'puerto',
+                  'certificado', 'aplicacion', 'despliegue', 'maquina_gestionada']
 
     @classmethod
     def busca_palabra(cls, palabra):
@@ -127,6 +148,25 @@ class WebEncontradaFiltro(FiltroBase):
 
     def filtra_estado(self, queryset, nombre, situaciones):
         return encontradas.filtra(queryset, situaciones, encontradas.indice(self.request))
+
+    def filtra_categoria(self, queryset, nombre, valores):
+        """Las de esas categorías; «Sin clasificar», también las que aún no se han clasificado."""
+        valores = list(valores)
+        if SIN_CLASIFICAR in valores:
+            valores.append('')
+        return queryset.filter(categoria__in=valores) if valores else queryset
+
+    def filtra_gestion(self, queryset, nombre, valores):
+        """Las gestiones remotas asociadas a su máquina (de una forma u otra) o sin asociar."""
+        condiciones = {'asociada': Q(maquina_gestionada__isnull=False), 'automatica': Q(gestion='automatica'),
+                       'confirmada': Q(gestion='confirmada'),
+                       'sin_asociar': Q(categoria=GESTION, maquina_gestionada__isnull=True)}
+        return alguna(queryset, (condiciones[v] for v in valores if v in condiciones))
+
+    def filtra_cifrado(self, queryset, nombre, valor):
+        if valor is None:
+            return queryset
+        return queryset.exclude(cifrado_debil='') if valor else queryset.filter(cifrado_debil='')
 
     def filtra_codigo(self, queryset, nombre, valores):
         """Las de esas familias de códigos (uno o varios), como la columna."""

@@ -296,14 +296,19 @@ def certificado(ip, puerto, nombre=None, espera=5):
     lanza. Solo se mira el certificado: no se comprueba la cadena ni el nombre (se lee también el de una CA interna o
     uno autofirmado) y no se envía nada después del saludo TLS. `nombre` va como SNI (uno de los de ese puerto:
     escaner/nombres.py), porque un servidor con varios sitios enseña el de ese nombre; sin él, el que dé por defecto. La
-    conexión va siempre a la IP: el nombre no se busca en el DNS."""
-    try:
-        contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        contexto.check_hostname = False
-        contexto.verify_mode = ssl.CERT_NONE
-        with socket.create_connection((str(ip), int(puerto)), timeout=espera) as conexion:
-            conexion.settimeout(espera)
-            with contexto.wrap_socket(conexion, server_hostname=nombre or None) as tls:
-                return tls.getpeercert(binary_form=True) or None
-    except Exception:       # noqa: BLE001 — una sonda: lo que falle es que no hay certificado que leer
-        return None
+    conexión va siempre a la IP: el nombre no se busca en el DNS. Si el saludo moderno no sale por lo que pide el equipo
+    (TLS 1.0, una clave DH pequeña...), una vez más con lo de antes (escaner/saludo_tls.py: solo para leer)."""
+    from . import saludo_tls
+    for antiguo in (False, True):
+        contexto = saludo_tls.antiguo() if antiguo else saludo_tls.moderno()
+        try:
+            with socket.create_connection((str(ip), int(puerto)), timeout=espera) as conexion:
+                conexion.settimeout(espera)
+                with contexto.wrap_socket(conexion, server_hostname=nombre or None) as tls:
+                    return tls.getpeercert(binary_form=True) or None
+        except ssl.SSLError as e:
+            if antiguo or not saludo_tls.vale_el_antiguo(e):
+                return None
+        except Exception:   # noqa: BLE001 — una sonda: lo que falle es que no hay certificado que leer
+            return None
+    return None

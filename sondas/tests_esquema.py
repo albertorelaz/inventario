@@ -185,6 +185,16 @@ class ElFormato(SimpleTestCase):
             'una huella que no vale': con(lambda d: d['puertos']['webs'][0]['lectura'].update(huella='abc'),
                                           puertos),
             'un código que no es': con(lambda d: d['puertos']['webs'][0]['lectura'].update(codigo='200'), puertos),
+            'unas pistas que no valen': con(lambda d: d['puertos']['webs'][0]['lectura'].update(pistas=['<x>']),
+                                            puertos),
+            'demasiadas pistas': con(lambda d: d['puertos']['webs'][0]['lectura'].update(
+                pistas=[f'p{i}' for i in range(100)]), puertos),
+            'una gestión remota con claves de más': con(lambda d: d['puertos']['webs'][0]['lectura'].update(
+                gestion={'num_serie': 'ABC1234', 'clave': 'x'}), puertos),
+            'una gestión remota con una fuente que no es': con(lambda d: d['puertos']['webs'][0]['lectura'].update(
+                gestion={'num_serie': 'ABC1234', 'fuentes': {'num_serie': 'inventada'}}), puertos),
+            'una gestión remota enorme': con(lambda d: d['puertos']['webs'][0]['lectura'].update(
+                gestion={'modelo': 'x' * 10_000}), puertos),
         }
         for que, datos in malos.items():
             with self.subTest(que):
@@ -293,6 +303,19 @@ class ElFormato(SimpleTestCase):
                                 en_su_puerto='https', fallo_tls=False)
         d = esquema.de_lectura(original)
         self.assertEqual(esquema.lectura_de(esquema._lectura(json.loads(json.dumps(d)), 'web')), original)
+
+    def test_lo_de_que_es_de_ida_y_vuelta(self):
+        """Lo que dice qué es (escaner/huellas_web.py) viaja limpio; el informe de una sonda sin ello también vale."""
+        gestion = {'num_serie': 'ABC1234', 'fabricante': 'Dell', 'fuentes': {'num_serie': 'redfish'}}
+        original = webs.Lectura(esquema='https', codigo=200, url='https://10.20.0.10/', titulo='iDRAC9',
+                                sujeto='CN=idrac-ABC1234', emisor='CN=idrac-ABC1234', pistas=('idrac',),
+                                cifrado_debil='TLSv1 · ECDHE-RSA-AES256-SHA', gestion=gestion)
+        vuelta = esquema.lectura_de(esquema._lectura(json.loads(json.dumps(esquema.de_lectura(original))), 'web'))
+        self.assertEqual((vuelta.sujeto, vuelta.emisor, vuelta.pistas, vuelta.cifrado_debil, vuelta.gestion),
+                         ('CN=idrac-ABC1234', 'CN=idrac-ABC1234', ('idrac',), 'TLSv1 · ECDHE-RSA-AES256-SHA', gestion))
+        de_antes = {k: v for k, v in esquema.de_lectura(original).items() if k not in esquema.LECTURA_OPCIONALES}
+        vuelta = esquema.lectura_de(esquema._lectura(de_antes, 'web'))
+        self.assertEqual((vuelta.titulo, vuelta.pistas, vuelta.gestion, vuelta.cifrado_debil), ('iDRAC9', (), {}, ''))
 
 
 class ElToken(SimpleTestCase):

@@ -682,8 +682,8 @@ class PuertoAbierto(Base):
             return
         # confirmado o cerrado: su aviso de «puerto nuevo» ya está visto (solo los hay en la tabla global: el de la
         # misma dirección en un VRF sería el de la global); cerrado, tampoco está expuesto: su aviso de «servicio
-        # expuesto», revisado (escaner/identificacion.py)
+        # expuesto» (escaner/identificacion.py) y el de «cifrado débil» (escaner/webs.py), revisados
         from escaner.models import Aviso
-        tipos = ['P', 'S'] if self.estado == EstadoPuerto.CERRADO else ['P']
+        tipos = ['P', 'S', 'C'] if self.estado == EstadoPuerto.CERRADO else ['P']
         Aviso.objects.filter(tipo__in=tipos, ip=str(self.ip.direccion.ip), revisado__isnull=True,
                              texto__startswith=f'Puerto {self.puerto}/{self.protocolo} ').update(revisado=timezone.now())

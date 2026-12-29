@@ -117,7 +117,8 @@ OTRAS = {
     # dar de alta una app encontrada (con su aplicación y su despliegue), descartarla y volver a mostrarla
     # (descubrimiento/tests_encontradas.py)
     'descubrimiento:webencontrada_alta': 'revisa', 'descubrimiento:webencontrada_descartar': 'post',
-    'descubrimiento:webencontrada_mostrar': 'post',
+    'descubrimiento:webencontrada_mostrar': 'post', 'descubrimiento:webencontrada_gestion': 'post',
+    'descubrimiento:webencontrada_descartar_varias': 'post',
     'descubrimiento:perfilacceso_probar': 'admin', 'descubrimiento:perfilacceso_clave_api': 'admin',
     'perifericos:ubicaciones_de_la_sede': 'inventario',
     'perifericos:marcar_verificados': 'post',
@@ -304,6 +305,10 @@ class PermisosDeCadaPagina(ConGrupos):
                                  403),
                                 (reverse('descubrimiento:webencontrada_descartar', args=[self.web.pk]), {}, 403),
                                 (reverse('descubrimiento:webencontrada_mostrar', args=[self.web.pk]), {}, 403),
+                                (reverse('descubrimiento:webencontrada_gestion', args=[self.web.pk]),
+                                 {'accion': 'confirmar', 'maquina': d.pc.pk}, 403),
+                                (reverse('descubrimiento:webencontrada_descartar_varias'),
+                                 {'filtros': '', 'confirmado': 'si'}, 403),
                                 (reverse('perifericos:marcar_verificados'), {'filtros': '', 'confirmado': 'si'}, 405),
                                 (reverse('conexiones:sugerencias_crear'), {'una': f'{d.pc.pk}-{d.pc.pk}-0'}, 405),
                                 (reverse('conexiones:sugerencias_descartar'), {'una': f'{d.pc.pk}-{d.pc.pk}-0'}, 405),
@@ -316,7 +321,7 @@ class PermisosDeCadaPagina(ConGrupos):
         d.aviso.refresh_from_db()
         self.assertIsNone(d.aviso.revisado)
         self.web.refresh_from_db()
-        self.assertEqual((self.web.estado, self.web.revisada_por), ('nueva', None))
+        self.assertEqual((self.web.estado, self.web.revisada_por, self.web.maquina_gestionada), ('nueva', None, None))
         self.assertFalse(MaquinaFueraDeNagios.objects.exists())
         self.assertFalse(PuertoFueraDeNagios.objects.exists())
 

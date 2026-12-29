@@ -104,7 +104,24 @@
         <a href="{{ a.get_absolute_url }}" class="ms-auto text-secondary" title="Ficha del acceso"><i class="ti ti-chevron-right" aria-hidden="true"></i></a>
       </div>
     {% empty %}
-      <div class="list-group-item text-secondary small">Sin accesos: web, SSH, RDP, iDRAC… (las contraseñas, en el gestor de contraseñas)</div>
+      {% if not gestion_remota %}<div class="list-group-item text-secondary small">Sin accesos: web, SSH, RDP, iDRAC… (las contraseñas, en el gestor de contraseñas)</div>{% endif %}
+    {% endfor %}
+    {# su gestión remota encontrada por el escáner («Apps encontradas»): la asociada y la que se sugiere #}
+    {% for w in gestion_remota %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        <span class="badge bg-purple-lt">Gestión remota</span>
+        <a href="{{ w.get_absolute_url }}">{{ w.producto|default:'Gestión remota' }}</a>
+        <span class="font-monospace small">{{ w.ip_texto }}</span>
+        <span class="text-secondary small">{{ w.get_gestion_display }}</span>
+      </div>
+    {% endfor %}
+    {% for w, s in gestion_sugerida %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        <span class="badge bg-secondary-lt">¿Gestión remota?</span>
+        <a href="{{ w.get_absolute_url }}#gestion-remota">{{ w.producto|default:'Gestión remota' }}</a>
+        <span class="font-monospace small">{{ w.ip_texto }}</span>
+        <span class="text-secondary small">{{ s.motivo }} Por confirmar.</span>
+      </div>
     {% endfor %}
   </div>
 </div>

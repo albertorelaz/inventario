@@ -296,13 +296,24 @@ motivo = "El TLS de gunicorn con el proxy (los certificados de certs-internos/):
 [[punto]]
 fichero = "escaner/sondas.py"
 que = "import ssl"
-motivo = "Lee el certificado que enseña un puerto TLS de la red escaneada (certificado)."
+motivo = "Lee el certificado que enseña un puerto TLS de la red escaneada (certificado): sus errores de saludo (ssl.SSLError), para saber si se prueba otra vez con el saludo de antes. Los contextos TLS los da escaner/saludo_tls.py."
 
 [[punto]]
-fichero = "escaner/sondas.py"
-donde = "certificado"
+fichero = "escaner/saludo_tls.py"
+que = "import ssl"
+motivo = "Los contextos TLS de cliente del escáner (webs, certificados, servicios): solo los crea, sin conectarse a nada."
+
+[[punto]]
+fichero = "escaner/saludo_tls.py"
+donde = "moderno"
 que = "ssl.SSLContext()"
-motivo = "El saludo TLS con un puerto abierto de la red escaneada, para leer su certificado y su caducidad: sin nombre y con cada nombre que se le conoce en el SNI (escaner/nombres.py), porque un servidor con varias webs enseña el de cada una solo a quien la pide por su nombre. No comprueba la cadena (se lee también el de una CA interna) y no envía nada después del saludo."
+motivo = "El saludo TLS de hoy con un puerto abierto de la red escaneada, para leer su página o su certificado: sin comprobar la cadena ni el nombre (se pide a la IP, o con un nombre en el SNI para que el servidor enseñe esa web) porque no se le manda nada que no pueda ver cualquiera."
+
+[[punto]]
+fichero = "escaner/saludo_tls.py"
+donde = "antiguo"
+que = "ssl.SSLContext()"
+motivo = "El saludo TLS de antes (TLS 1.0 como mínimo, @SECLEVEL=0, renegociación de antes), solo después de que el de hoy no salga por lo que pide el equipo (vale_el_antiguo: no si no es TLS o pide certificado de cliente), una vez y en otra conexión. Tampoco comprueba ni confía en nada, y dentro va lo mismo (el GET de «/» o nada): lo que se lee así se marca «cifrado débil» con el aviso C. Nunca en las lecturas con credenciales."
 
 [[punto]]
 fichero = "escaner/sondas.py"
@@ -320,7 +331,7 @@ motivo = "La conexión TCP a cada puerto web que el escaneo de puertos acaba de 
 [[punto]]
 fichero = "escaner/webs.py"
 que = "import ssl"
-motivo = "El TLS de los puertos HTTPS de la red escaneada, para leer su página de inicio (_contexto)."
+motivo = "El TLS de los puertos HTTPS de la red escaneada, para leer su página de inicio (_contexto y _saluda, con los contextos de escaner/saludo_tls.py)."
 
 [[punto]]
 fichero = "escaner/webs.py"
@@ -331,19 +342,19 @@ motivo = "HTTPResponse (en _pide): lee la línea de estado y las cabeceras de la
 fichero = "escaner/webs.py"
 donde = "_pide"
 que = "socket.create_connection()"
-motivo = "La conexión a un puerto web abierto de una IP que escanea el escaneo de puertos (o a otro puerto de la misma IP, si la web redirige a él), directa (sin proxy) y con su espera. Siempre a la IP: cuando la web se pide por un nombre (escaner/nombres.py), el nombre solo va en el saludo TLS y en Host, y no se busca en el DNS. Nunca a otra máquina: una redirección a otra (o a otro nombre) solo se apunta."
+motivo = "La conexión a un puerto web abierto de una IP que escanea el escaneo de puertos (o a otro puerto de la misma IP, si la web redirige a él), directa (sin proxy) y con su espera. Siempre a la IP: cuando la web se pide por un nombre (escaner/nombres.py), el nombre solo va en el saludo TLS y en Host, y no se busca en el DNS. Nunca a otra máquina: una redirección a otra (o a otro nombre) solo se apunta. A la gestión remota de un servidor (lee_gestion), también un GET a las raíces públicas que documenta su fabricante (/redfish/v1/ y, en un iLO, /xmldata?item=all), sin credenciales, con su tope de bytes y de tiempo, y nunca a los puertos de NO_SE_TOCAN."
 
 [[punto]]
 fichero = "escaner/webs.py"
-donde = "_contexto"
-que = "ssl.SSLContext()"
-motivo = "El saludo TLS con esa web. No comprueba la cadena ni el nombre (se pide a la IP, como un navegador con https://IP, o con un nombre en el SNI para que el servidor enseñe esa web) porque no se le manda nada que no pueda ver cualquiera: solo se lee su página y la huella de su certificado."
+donde = "_saluda"
+que = "socket.create_connection()"
+motivo = "La conexión a ese mismo puerto web, otra vez, solo si el saludo TLS de hoy no ha salido por lo que pide el equipo: para el saludo de antes (escaner/saludo_tls.py), una vez, con el mismo plazo. Siempre a la misma IP y puerto; el nombre, como en _pide, solo en el SNI y en Host."
 
 [[punto]]
 fichero = "escaner/webs.py"
 donde = "_pide"
 que = "http.client.HTTPResponse()"
-motivo = "La respuesta al GET de esa web: como mucho MAXIMO bytes de la página (y CABECERAS de las cabeceras), con el plazo de la lectura. El HTML no se ejecuta ni se pinta: solo se busca su <title>."
+motivo = "La respuesta al GET de esa web: como mucho MAXIMO bytes de la página (y CABECERAS de las cabeceras), con el plazo de la lectura. El HTML no se ejecuta ni se pinta: solo se busca su <title> y unas pistas de qué es (claves de una lista fija, escaner/huellas_web.py); de la gestión remota, su JSON o su XML (sin DTD ni entidades), como datos."
 
 # --- los informes de las sondas (sondas/): la web los recibe y el contenedor descubrimiento los apunta. La sonda no
 # abre nada por su cuenta: habla con el central por escaner/api_https.py y lee la red con escaner/sondas.py, webs.py y

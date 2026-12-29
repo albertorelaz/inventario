@@ -302,6 +302,30 @@ limpio y recortado (el título, el servidor, adónde redirige), sale siempre esc
 Lo mismo un certificado: sus nombres y su emisor se guardan sin caracteres de control ni invisibles, y uno que la base
 no admite se salta sin parar la lectura de los demás.
 
+**Qué es cada web** (`escaner/huellas_web.py`) sale de lo ya leído, sin pedir nada más: el título, el servidor, el
+certificado, unas pistas de los primeros 16 KB del HTML después del título (de él solo se guardan claves cortas de una
+lista fija, nunca el texto) y lo que vio el escaneo de puertos. Las reglas son una tabla de expresiones fijas, sin nada
+que venga de la red: lo que escribe una web solo puede hacer que se clasifique mal (por eso la confianza, y nada entra
+solo en el inventario por ello salvo una asociación por un nº de serie que tiene una sola máquina, que una persona
+puede deshacer y no se repite). **La gestión remota de un servidor** (un iDRAC, un iLO) recibe además, solo si ya se
+ha clasificado así, uno o dos GET a raíces que su fabricante documenta como públicas: `/redfish/v1/` (DMTF Redfish,
+DSP0266: la raíz del servicio es lo único que se sirve sin autenticar, «para identificar el equipo») y, en un iLO,
+`/xmldata?item=all` (HPE: «XML Reply», los datos para identificarlo, abierta por defecto y que se puede cerrar en el
+iLO). Con lo mismo que lo demás (sin cookies, usuarios ni cabeceras de sesión; nunca un POST), 64 KB de cada una, 10 s
+para todo, solo a la IP (no a la leída por un nombre) y nunca a un puerto de `NO_SE_TOCAN`. Lo que responde se lee
+como datos: JSON con su tope, y XML sin DTD ni entidades (uno que las lleve no se lee). En los segmentos de una sonda
+lo hace la sonda, y al informe solo van unos pocos textos con su tope (`sondas/esquema.py`).
+
+**El TLS de antes** (`escaner/saludo_tls.py`): si el saludo de hoy no sale por lo que pide el equipo (solo TLS 1.0, un
+cifrado o una clave DH que ya no se aceptan), las webs, los certificados y la identificación del puerto prueban una vez
+más, en otra conexión, con un saludo que acepta lo de antes (`@SECLEVEL=0`, TLS 1.0 como mínimo, renegociación de
+antes). No es menos seguro que el primero: ninguno de los dos comprueba el certificado ni confía en nada de lo que
+recibe, y dentro solo va lo que ya se manda (el GET de «/», o nada para leer un certificado). Lo que cambia es que un
+tercero en la red podría leer o cambiar esa conexión, que no lleva nada secreto. No se prueba si el primero falla por
+no ser TLS o porque pide un certificado de cliente, ni en las lecturas con credenciales (las APIs de los cortafuegos y
+los hipervisores, que comprueban su certificado). Lo que se ve así queda marcado «cifrado débil» con el aviso C: es
+algo que arreglar en el equipo.
+
 **Qué hay en cada puerto** ([la guía](../guia/escaner.md#qué-hay-en-cada-puerto)) se sabe con lo que cualquier
 programa manda al conectar: escuchar el saludo, el primer paso de cada protocolo (el CPing de AJP, la cabecera de
 AMQP, la petición de conexión de RDP, el SSLRequest de PostgreSQL...) y las preguntas de «¿quién eres?» que no
@@ -348,7 +372,8 @@ la aplicación. Lo que se ha hecho para que no sea una puerta de entrada:
   que un equipo que mintiera al escáner en sus segmentos (IPs a «Revisar», puertos, lo que hay en ellos, avisos), y
   nada más. Todo queda firmado «Sonda <nombre>» en el historial.
 - **El central no se conecta a los segmentos de una sonda**: ni su escaneo de puertos (tampoco a los que ya se
-  conocen abiertos), ni el amplio, ni para saber qué hay en cada puerto, ni para leer sus certificados o sus webs. Lo
+  conocen abiertos), ni el amplio, ni para saber qué hay en cada puerto, ni para leer sus certificados o sus webs
+  (tampoco lo que se lee sin entrar de la gestión remota de un servidor). Lo
   hace la sonda en su red, con las mismas reglas que el escáner (sin credenciales; a las impresoras y los equipos
   industriales, nada), y el central lo apunta del informe. Una prueba lo comprueba con los sockets
   (`sondas/tests_aplica.py`, `ElCentralNoSeConecta`).

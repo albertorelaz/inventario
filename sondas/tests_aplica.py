@@ -523,7 +523,9 @@ class ElCentralNoSeConecta(ComoLaSonda, TestCase):
 
     def test_ninguna_conexion_a_sus_ips(self):
         self.sonda_de(self.de_la_sonda)
-        # lo que manda la sonda (lo lee en su red: aquí, de mentira), con lo identificado, un certificado y una web
+        Maquina.objects.filter(nombre='srv-lejos').update(num_serie='ABC1234')
+        # lo que manda la sonda (lo lee en su red: aquí, de mentira), con lo identificado, un certificado y una web: la
+        # gestión remota de un servidor, con lo que ha dicho sin entrar (lo lee la sonda) y su cifrado débil
         config = self.configuracion()
         self.assertEqual([x['ip'] for x in config['ips']], ['10.20.0.81'])
         ajp = Identificado(servicio='ajp13', producto='AJP (Apache JServ Protocol)', riesgo='ajp', detalle='CPong.')
@@ -533,8 +535,11 @@ class ElCentralNoSeConecta(ComoLaSonda, TestCase):
                 mock.patch.object(red_local, 'nombres_dns', return_value={}), \
                 mock.patch.object(red_local, 'certificado', return_value=None), \
                 mock.patch.object(servicios, 'identifica', side_effect=lambda ip, puerto, **_: vistos[puerto]), \
-                mock.patch.object(webs, 'lee_una', return_value=webs.Lectura(esquema='https', codigo=200,
-                                                                            url='https://10.20.0.81/', titulo='Panel')):
+                mock.patch.object(webs, 'lee_una', return_value=webs.Lectura(
+                    esquema='https', codigo=200, url='https://10.20.0.81/', titulo='iDRAC9', pistas=('idrac',),
+                    sujeto='CN=idrac-ABC1234,OU=Remote Access Group,O=Dell Inc.', emisor='CN=idrac-ABC1234',
+                    cifrado_debil='TLSv1 · ECDHE-RSA-AES256-SHA',
+                    gestion={'num_serie': 'ABC1234', 'fabricante': 'Dell', 'fuentes': {'num_serie': 'redfish'}})):
             informe = lectura.puertos(config, salida=lambda _: None)
         # el que ya se le conoce, también
         self.assertEqual(abiertos.call_args.args[0], {'10.20.0.81': [22, 443, 8009]})
@@ -556,6 +561,15 @@ class ElCentralNoSeConecta(ComoLaSonda, TestCase):
         self.assertTrue(Aviso.objects.filter(tipo='S', ip='10.20.0.81', revisado__isnull=True).exists())
         self.assertTrue(WebEncontrada.objects.filter(puerto__ip=self.lejos, puerto__puerto=443).exists())
         self.assertTrue(PuertoAbierto.objects.get(ip=self.lejos, puerto=443).tls)
+        # qué es, con lo que leyó la sonda: la gestión remota de su máquina (por su nº de serie), con su cifrado débil
+        # y su aviso
+        w = WebEncontrada.objects.get(puerto__ip=self.lejos, puerto__puerto=443, host='')
+        self.assertEqual((w.categoria, w.producto, w.identificadores['num_serie'], w.maquina_gestionada.nombre,
+                          w.gestion, w.cifrado_debil, w.pistas),
+                         ('gestion_remota', 'iDRAC 9', 'ABC1234', 'srv-lejos', 'automatica',
+                          'TLSv1 · ECDHE-RSA-AES256-SHA', ['idrac']))
+        self.assertEqual(w.lectura_gestion['fuentes'], {'num_serie': 'redfish'})
+        self.assertTrue(Aviso.objects.filter(tipo='C', ip='10.20.0.81', revisado__isnull=True).exists())
 
 
 @override_settings(SECURE_SSL_REDIRECT=False)

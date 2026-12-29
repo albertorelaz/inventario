@@ -62,9 +62,10 @@ class Aviso(models.Model):
         U = 'U', 'Equipo desconocido en un puerto'
         L = 'L', 'Enlace distinto del apuntado (LLDP/CDP)'
         S = 'S', 'Servicio expuesto'
+        C = 'C', 'Cifrado débil'
 
     COLORES = {'A': 'yellow', 'B': 'yellow', 'D': 'red', 'E': 'red', 'P': 'orange', 'U': 'yellow', 'L': 'cyan',
-               'S': 'red'}
+               'S': 'red', 'C': 'orange'}
 
     tipo = models.CharField('tipo', max_length=1, choices=Tipo.choices)
     ip = models.GenericIPAddressField('IP', protocol='IPv4', null=True, blank=True, db_index=True)

@@ -55,7 +55,7 @@ flowchart TB
 | `certificados` | Certificado | Los certificados, dónde están puestos y cuál sustituye a cuál |
 | `perifericos` | TipoPeriferico, Periferico | Monitores, impresoras, teléfonos... y a qué máquina están conectados |
 | `prestamos` | Prestamo, LineaMovil | Lo que se presta y a quién, y las líneas móviles |
-| `descubrimiento` | PerfilAcceso, EquipoDescubierto, WebEncontrada, NombresProbados | Las credenciales para leer los equipos y las colas de lo encontrado que no está en el inventario: los equipos y las webs de los puertos abiertos (las apps encontradas), y cuándo ha pedido el escáner cada nombre nuevo de un puerto |
+| `descubrimiento` | PerfilAcceso, EquipoDescubierto, WebEncontrada, GestionDescartada, NombresProbados | Las credenciales para leer los equipos y las colas de lo encontrado que no está en el inventario: los equipos y las webs de los puertos abiertos (las apps encontradas, con qué es cada una y, la gestión remota de un servidor, su máquina y las descartadas), y cuándo ha pedido el escáner cada nombre nuevo de un puerto |
 | `escaner` | Avistamiento, Aviso, IPEnConflicto, ConflictoRevisado, EstadoSegmento, LecturaSNMP, LecturaCluster, VirtualLeida | Lo que ve el escáner y lo que lee el SNMP o la API: quién responde, los avisos, los conflictos y cómo va cada segmento, cada equipo y cada clúster |
 | `importacion` | Importacion, Tarea | Los Excel subidos y la cola de tareas en segundo plano |
 
@@ -400,6 +400,9 @@ erDiagram
     Certificado |o--o{ WebEncontrada : "el que enseña"
     Aplicacion |o--o{ WebEncontrada : "dada de alta como"
     Despliegue |o--o{ WebEncontrada : "con su despliegue"
+    Maquina |o--o{ WebEncontrada : "su gestión remota"
+    WebEncontrada ||--o{ GestionDescartada : "no es de esta máquina"
+    Maquina ||--o{ GestionDescartada : "descartada"
     PuertoAbierto ||--o{ NombresProbados : "cuándo se pidió cada nombre"
     PerfilAcceso {
         text tipo "SNMP v2c, SNMP v3 o la API de un cortafuegos o un hipervisor"
@@ -437,6 +440,12 @@ erDiagram
         text redirige_a "otra máquina u otro puerto: no se sigue"
         text huella "la del certificado que enseña"
         text estado "nueva, dada de alta o descartada"
+        text categoria "qué es: gestión remota, hipervisor..."
+        text producto "iDRAC 9, Proxmox VE..."
+        jsonb identificadores "nº de serie, modelo y nombre de su servidor"
+        jsonb pistas "las del HTML, para volver a clasificarla"
+        text cifrado_debil "si solo saluda con TLS de antes"
+        text gestion "asociada por el escáner o por una persona"
     }
     NombresProbados {
         text paso "webs o certificados"
@@ -500,7 +509,21 @@ aplicación, o la URL de acceso de una aplicación que va a ella; la leída por 
 nombre de una aplicación desplegada en su máquina) no se guarda: se calcula al pintar la lista, con unas pocas
 consultas (`descubrimiento/encontradas.py`). La `huella` del certificado que enseña cada una se guarda aparte del
 certificado enlazado (que puede no estar en Certificados: un autofirmado), para comparar la leída por un nombre con lo
-último de la de su IP; no va al historial. **NombresProbados** guarda, por puerto abierto y paso (las webs o los
+último de la de su IP; no va al historial.
+
+Qué es cada una (`escaner/huellas_web.py`, una tabla de reglas sin base de datos) lo apunta el escáner en cada lectura
+(`escaner/clasificacion.py`): `categoria` (vacía, aún sin clasificar), `producto`, `confianza` y, de la gestión remota
+de un servidor, `identificadores` (nº de serie, modelo, nombre del servidor y de la gestión remota, firmware, y de
+dónde sale cada uno). Para volver a clasificarlas sin leerlas (en cada escaneo de puertos, las que aún no lo están, y
+con `manage.py clasifica_webs`) se guarda lo que no estaba ya en la fila: sus `pistas` (claves cortas de qué marcas
+tenía su HTML, no el HTML), `certificado_visto` (el sujeto, el emisor y los nombres del que enseña, también uno
+autofirmado) y `lectura_gestion` (lo que dijo su gestión remota sin entrar); ni eso ni `clasificada` (cuándo) van al
+historial. `cifrado_debil` es el protocolo y el cifrado con los que saludó si solo lo hace con el TLS de antes.
+`maquina_gestionada` es el servidor del que es la gestión remota: la pone el escáner (`gestion` «automatica») si su nº
+de serie es el de una sola máquina, o una persona («confirmada», con `gestion_por`), con su porqué en `gestion_motivo`
+(`descubrimiento/gestion.py`). **GestionDescartada** apunta, por web y máquina, la que una persona dijo que no es: el
+escáner no la vuelve a asociar ni se vuelve a sugerir; se borra con la web o con la máquina. Las sugerencias (el nombre
+de su servidor, la máquina de su IP) no se guardan: se calculan al pintar. **NombresProbados** guarda, por puerto abierto y paso (las webs o los
 certificados), cuándo pidió el escáner cada nombre nuevo, para turnarlos cuando no caben todos; se borra con su
 puerto, y solo lo escribe el escáner.
 

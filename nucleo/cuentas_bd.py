@@ -44,7 +44,12 @@ ESCRIBE = (
     ('descubrimiento.EquipoDescubierto', ('INSERT', 'UPDATE'), ()),
     ('descubrimiento.WebEncontrada', ('INSERT',),          # lo leído (escaner/webs.py: apunta), no el estado
      ('esquema', 'codigo', 'url', 'titulo', 'servidor', 'tipo', 'redirige_a', 'certificado', 'huella', 'error',
-      'leida', 'ultima_vez', 'modificado')),
+      'leida', 'ultima_vez', 'modificado',
+      # qué es (escaner/clasificacion.py) y su máquina, si es la gestión remota de un servidor
+      # (descubrimiento/gestion.py)
+      'pistas', 'certificado_visto', 'lectura_gestion', 'cifrado_debil', 'categoria', 'producto', 'confianza',
+      'identificadores', 'clasificada', 'maquina_gestionada', 'gestion', 'gestion_motivo', 'gestion_por',
+      'gestion_el')),
     # cuándo se pidió cada nombre nuevo de un puerto (escaner/nombres.py: apunta_probados)
     ('descubrimiento.NombresProbados', ('INSERT', 'UPDATE'), ()),
     ('red.PuertoAbierto', ('INSERT', 'UPDATE'), ()),

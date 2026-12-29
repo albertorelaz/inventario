@@ -25,6 +25,12 @@ formato pero no de los segmentos de la sonda (una IP o una red de fuera) no se a
          "identificaciones": [{"ip": "192.0.2.10", "puerto": 443,      (opcional)
                                "datos": {…los campos de escaner/servicios.Identificado…}}]}}
 
+Cada lectura de una web lleva además (opcionales: una sonda de antes no las manda) lo que dice qué es
+(escaner/huellas_web.py): el sujeto y el emisor de su certificado, sus pistas (claves cortas: las de huellas_web.MARCAS
+que salen en su HTML; el HTML no viaja), su cifrado débil (si solo saludó con TLS de antes) y lo que ha dicho su
+gestión remota sin entrar (huellas_web.junta: unos pocos textos con su tope, y de dónde sale cada uno). Lo lee la
+sonda (escaner/webs.py, en sus segmentos: el central no se conecta a ellos).
+
 «identificaciones» es lo que la sonda ha identificado en cada puerto abierto (escaner/servicios.py, a los que tocaba),
 y el central lo apunta como lo suyo (escaner/identificacion.py). Cada una con los campos de servicios.Identificado y
 nada más, cada uno de su tipo y con su tope (los de servicios.py): un riesgo que no es de servicios.RIESGOS o una
@@ -39,7 +45,7 @@ import json
 import re
 import zlib
 
-from escaner import servicios, webs
+from escaner import huellas_web, saludo_tls, servicios, webs
 from escaner import sondas as red_local
 from escaner.nombres import LARGO_LEIDO, POR_CERTIFICADO
 
@@ -391,10 +397,26 @@ def _nombre(valor, donde):
     return valor
 
 
+LECTURA_OPCIONALES = ('sujeto', 'emisor', 'pistas', 'cifrado_debil', 'gestion')
+
+
+def _gestion(valor, donde):
+    """Lo que ha dicho una gestión remota (huellas_web.junta): solo sus claves, textos con su tope y sus fuentes."""
+    _dict(valor, donde, (), (*huellas_web.CLAVES_GESTION, 'fuentes'))
+    for clave in huellas_web.CLAVES_GESTION:
+        if clave in valor:
+            _texto(valor[clave], donde, huellas_web.LARGO_DATO)
+    fuentes = valor.get('fuentes', {})
+    _dict(fuentes, donde, (), huellas_web.CLAVES_GESTION)
+    for fuente in fuentes.values():
+        _de_las(fuente, donde, tuple(huellas_web.FUENTES))
+    return huellas_web.gestion_valida(valor)
+
+
 def _lectura(valor, donde):
     """Una webs.Lectura en un dict, con sus textos limpios y con sus topes (los de webs.py)."""
     _dict(valor, donde, ('esquema', 'codigo', 'url', 'titulo', 'servidor', 'tipo', 'redirige_a', 'huella', 'error',
-                         'nombres_certificado', 'en_su_puerto', 'fallo_tls'))
+                         'nombres_certificado', 'en_su_puerto', 'fallo_tls'), LECTURA_OPCIONALES)
     codigo = valor['codigo']
     if codigo is not None:
         _entero(codigo, donde, 100, 999)
@@ -402,13 +424,20 @@ def _lectura(valor, donde):
     if huella != '' and (not isinstance(huella, str) or not _HUELLA.fullmatch(huella)):
         raise EsquemaNoValido(f'{donde}: la huella no vale')
     nombres = [_texto(n, donde, LARGO_LEIDO) for n in _lista(valor['nombres_certificado'], donde, POR_CERTIFICADO)]
+    pistas = [_texto(p, donde, huellas_web.LARGO_PISTA) for p in _lista(valor.get('pistas', []), donde,
+                                                                          huellas_web.PISTAS)]
+    if list(huellas_web.pistas_validas(pistas)) != pistas:
+        raise EsquemaNoValido(f'{donde}: unas pistas que no valen')
     return {'esquema': _de_las(valor['esquema'], donde, _ESQUEMAS), 'codigo': codigo,
             'url': _texto(valor['url'], donde, webs.LARGO_URL), 'titulo': _texto(valor['titulo'], donde, webs.LARGO_TITULO),
             'servidor': _texto(valor['servidor'], donde, webs.LARGO_SERVIDOR), 'tipo': _texto(valor['tipo'], donde, 100),
             'redirige_a': _texto(valor['redirige_a'], donde, webs.LARGO_URL), 'huella': huella,
             'error': _texto(valor['error'], donde, webs.LARGO_ERROR), 'nombres_certificado': nombres,
             'en_su_puerto': _de_las(valor['en_su_puerto'], donde, _ESQUEMAS),
-            'fallo_tls': _booleano(valor['fallo_tls'], donde)}
+            'fallo_tls': _booleano(valor['fallo_tls'], donde),
+            'sujeto': _texto(valor.get('sujeto', ''), donde), 'emisor': _texto(valor.get('emisor', ''), donde),
+            'pistas': pistas, 'cifrado_debil': _texto(valor.get('cifrado_debil', ''), donde, saludo_tls.LARGO),
+            'gestion': _gestion(valor.get('gestion', {}), donde)}
 
 
 def _identificacion(valor, donde):
@@ -435,7 +464,9 @@ def lectura_de(d):
     return webs.Lectura(esquema=d['esquema'], codigo=d['codigo'], url=d['url'], titulo=d['titulo'],
                         servidor=d['servidor'], tipo=d['tipo'], redirige_a=d['redirige_a'], huella=d['huella'],
                         error=d['error'], nombres_certificado=tuple(d['nombres_certificado']),
-                        en_su_puerto=d['en_su_puerto'], fallo_tls=d['fallo_tls'])
+                        en_su_puerto=d['en_su_puerto'], fallo_tls=d['fallo_tls'], sujeto=d.get('sujeto', ''),
+                        emisor=d.get('emisor', ''), pistas=tuple(d.get('pistas', ())),
+                        cifrado_debil=d.get('cifrado_debil', ''), gestion=dict(d.get('gestion') or {}))
 
 
 def de_lectura(lectura):
@@ -444,4 +475,7 @@ def de_lectura(lectura):
             'servidor': lectura.servidor, 'tipo': lectura.tipo, 'redirige_a': lectura.redirige_a,
             'huella': lectura.huella, 'error': lectura.error,
             'nombres_certificado': [str(n) for n in lectura.nombres_certificado][:POR_CERTIFICADO],
-            'en_su_puerto': lectura.en_su_puerto, 'fallo_tls': bool(lectura.fallo_tls)}
+            'en_su_puerto': lectura.en_su_puerto, 'fallo_tls': bool(lectura.fallo_tls),
+            'sujeto': lectura.sujeto, 'emisor': lectura.emisor,
+            'pistas': list(huellas_web.pistas_validas(lectura.pistas)), 'cifrado_debil': lectura.cifrado_debil,
+            'gestion': huellas_web.gestion_valida(lectura.gestion)}
