@@ -13,10 +13,13 @@ de inicio de los puertos web que acaba de ver abiertos (ver [El escáner](escane
 - **Solo la red interna**: las mismas IPs que el escaneo de puertos (las registradas de los segmentos con «Escanear»;
   nunca las de las máquinas excluidas del descubrimiento) y solo los puertos web que ha visto abiertos, también al
   seguir una redirección. Nada de internet.
-- **Los puertos web**: los de un servicio web (http, https y los demás que se abren con el navegador) y unos números
+- **Los puertos web**: los de un servicio web (http, https y los demás que se abren con el navegador), unos números
   que suelen ser una web (81 a 85, 444, 7443, 8001, 8002, 8082, 8083, 8090, 8181, 10443, los de las consolas de
-  gestión de servidores...). No los de bases de datos, impresoras, correo ni APIs. En los puertos TLS (443, 8443...)
-  se pide por HTTPS; en los demás, por HTTP.
+  gestión de servidores...) y **cualquier puerto que habla HTTP**, sea cual sea su número: el escaneo de puertos
+  pregunta antes a cada puerto qué es (ver [Qué hay en cada puerto](escaner.md#qué-hay-en-cada-puerto)), así que una
+  web en el 31337 o la de un Jenkins en el 8081 también sale aquí. No los de bases de datos, impresoras ni correo, ni
+  uno de los que suelen ser una web en el que contesta otra cosa (un SSH en el 8080). En los puertos TLS (443,
+  8443... y los que «Habla TLS») se pide por HTTPS; en los demás, por HTTP.
 - **Pocas peticiones**: «/» (la página de inicio), como la pediría un navegador con `http://192.0.2.10:8080/`, con un
   nombre de programa que dice que es el inventario. Con el cambio de esquema y las redirecciones (abajo), 5 como mucho
   por puerto. Nunca manda cookies, usuarios ni contraseñas, ni pasa por un proxy.
@@ -101,6 +104,8 @@ con varios nombres se apunta una vez.
 - No entra en ninguna web: no rellena formularios, no sigue enlaces, no ejecuta su código ni guarda la página; del
   HTML solo busca el título.
 - No cambia nada del inventario por su cuenta: solo apunta lo leído en esta lista.
+- No avisa de nada: lo que está expuesto sin contraseña (la API de Docker, un Elasticsearch...) lo avisa el escaneo
+  de puertos con el aviso S, y está en [Servicios expuestos](escaner.md#servicios-expuestos).
 
 Lo que llega de la red lo ha escrito cualquiera: se guarda limpio y recortado (el título, como mucho 200 caracteres) y
 se enseña siempre como texto. Solo la URL de la web es un enlace, y solo si es `http://` o `https://`: se abre en otra

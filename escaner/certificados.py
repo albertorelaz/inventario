@@ -3,6 +3,7 @@ Los certificados que enseñan los puertos TLS (HTTPS) de las IPs que escanea el 
 lee() va después de su transacción). Solo se miran esas IPs, las de los segmentos con «Escanear» (las de las máquinas
 excluidas del descubrimiento, nunca), y solo los puertos que acaba de ver abiertos:
 - los de un servicio TLS (https, https-alt, proxmox, winrm-https) o con un número de PUERTOS_TLS;
+- los que hablan TLS, en cualquier puerto (lo ha visto la identificación de servicios: escaner/identificacion.py);
 - el puerto de los despliegues de su máquina que responden «Sí»: un Tomcat en el 8080 con TLS también se lee.
 Se lee el certificado sin comprobar su cadena (sondas.certificado), y de él el CN (o el primer nombre DNS de sus
 otros nombres), sus otros nombres (SAN, DNS e IP), el emisor, las fechas (locales), el nº de serie y la huella SHA-256.
@@ -178,7 +179,7 @@ def que_leer(ips, abiertos=None):
         return []
     por_id = {o.pk: (ip, o) for ip, o in ips.items()}
     filas = (PuertoAbierto.objects.filter(ip_id__in=por_id, protocolo=Protocolo.TCP)
-             .exclude(estado=EstadoPuerto.CERRADO).values_list('ip_id', 'puerto', 'servicio'))
+             .exclude(estado=EstadoPuerto.CERRADO).values_list('ip_id', 'puerto', 'servicio', 'tls'))
     maquinas = {o.maquina_id for o in ips.values() if o.maquina_id}
     despliegues = set()
     if maquinas:
@@ -186,11 +187,11 @@ def que_leer(ips, abiertos=None):
             maquina_id__in=maquinas, responde=Responde.SI.value, puerto__isnull=False)
             .values_list('maquina_id', 'puerto'))
     salida = []
-    for ip_id, puerto, servicio in filas:
+    for ip_id, puerto, servicio, tls in filas:
         ip, o = por_id[ip_id]
         if abiertos is not None and puerto not in abiertos.get(ip, ()):
             continue
-        if (servicio or '').strip().lower() in SERVICIOS_TLS or puerto in PUERTOS_TLS \
+        if (servicio or '').strip().lower() in SERVICIOS_TLS or puerto in PUERTOS_TLS or tls \
                 or (o.maquina_id, puerto) in despliegues:
             salida.append((ip, puerto, o))
     return sorted(set(salida), key=lambda t: (t[0], t[1]))

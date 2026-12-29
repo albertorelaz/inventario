@@ -4,12 +4,14 @@ Las webs de la red (la lista «Apps encontradas»: descubrimiento.WebEncontrada)
 puerto web que acaba de ver abierto. Solo esas IPs (las de los segmentos con «Escanear»; las de las máquinas excluidas
 del descubrimiento, nunca) y esos puertos: nada de internet.
 
-- Qué puertos: los TCP de un servicio web (SERVICIOS_WEB) o con un número de PUERTOS_WEB.
+- Qué puertos: los TCP de un servicio web (SERVICIOS_WEB) o con un número de PUERTOS_WEB, y cualquiera que hable HTTP
+  (lo ha visto la identificación de servicios, justo antes: escaner/identificacion.py); el que habla otra cosa (SSH en
+  el 8080, AJP en el 8009), no, aunque esté en un puerto web.
 - Cómo: un GET de «/» con Host = la IP (y el puerto, si no es el de siempre), un User-Agent que dice que es el
   inventario y las cabeceras de cualquier GET (Accept, Accept-Encoding: identity y Connection: close). Nada más: ni
   cookies ni credenciales de ningún tipo. Directo, sin proxy; ESPERA segundos por operación, PLAZO para todo lo de un
   puerto y, de la página, MAXIMO bytes como mucho (el <title> va al principio). Por HTTPS en los puertos TLS (los de
-  escaner/certificados y HTTPS_PRIMERO), sin comprobar el certificado y sin nombre (SNI): se pide a la IP, como un
+  escaner/certificados y HTTPS_PRIMERO, y los que hablan TLS), sin comprobar el certificado y sin nombre (SNI): se pide a la IP, como un
   navegador con https://IP. Por HTTP en los demás. Si lo que responde dice que era el otro (un 400 como el de «plain
   HTTP request sent to HTTPS port», algo que no es HTTP, un saludo TLS que no sale, una conexión cortada), se prueba el
   otro una vez.
@@ -676,9 +678,12 @@ def que_leer(ips, abiertos=None):
         if abiertos is not None and p.puerto not in abiertos.get(ip, ()):
             continue
         servicio = (p.servicio or '').strip().lower()
-        if servicio in SERVICIOS_WEB or p.puerto in PUERTOS_WEB:
+        # o, en cualquier puerto, que hable HTTP (escaner/identificacion.py); el que habla otra cosa, aunque esté en
+        # un puerto web (SSH en el 8080, AJP en el 8009), no
+        no_es_web = p.servicio_visto and p.servicio_visto != 'tls' and not p.http
+        if (servicio in SERVICIOS_WEB or p.puerto in PUERTOS_WEB or p.http) and not no_es_web:
             p.ip = o
-            https = servicio in certificados.SERVICIOS_TLS or p.puerto in HTTPS_PRIMERO
+            https = servicio in certificados.SERVICIOS_TLS or p.puerto in HTTPS_PRIMERO or p.tls
             salida.append(Objetivo(ip, p.puerto, p, https))
     # de cada IP, sus puertos web abiertos: a ellos (y a ningún otro) se sigue una redirección de una de sus webs
     por_ip = defaultdict(set)

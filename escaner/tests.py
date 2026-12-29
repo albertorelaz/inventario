@@ -28,7 +28,7 @@ from nucleo.pruebas import PruebaWeb, inet, red
 from nucleo.tests_id_en_la_direccion import RAROS
 from red.models import DireccionIP, Rango, Segmento
 
-from . import conflictos, periodicas, sondas, webs
+from . import conflictos, identificacion, periodicas, sondas, webs
 from .escucha import SONDA, USO, Escucha
 from .management.commands import descubrimiento
 from .models import Aviso, Avistamiento, ConflictoRevisado, EstadoSegmento, IPEnConflicto
@@ -881,6 +881,7 @@ class EscaneoDePuertos(TestCase):
         with mock.patch.object(sondas, 'abiertos', side_effect=simula), \
                 mock.patch.object(sondas, 'nombres_dns', return_value={}), \
                 mock.patch.object(sondas, 'certificado', return_value=None), \
+                mock.patch.object(identificacion, 'lee', return_value=identificacion.Resultado()), \
                 mock.patch.object(webs, 'lee', return_value=webs.Resultado()):
             e = EscaneoPuertos(salida=lambda *_: None).ejecuta(self.ajustes)
         e.llamadas = llamadas

@@ -63,6 +63,12 @@ que = ".open_connection()"
 motivo = "El escaneo de puertos: conecta y cierra, sin mandar nada, solo a los equipos de los segmentos marcados."
 
 [[punto]]
+fichero = "escaner/sondas.py"
+donde = "abiertos_a_ritmo.todo.trabajador"
+que = ".open_connection()"
+motivo = "El escaneo amplio (todos los puertos, apagado salvo que se encienda en Ajustes): conecta y cierra, sin mandar nada, a las mismas IPs que el escaneo de puertos, a su ritmo (300 por segundo si no se cambia)."
+
+[[punto]]
 fichero = "escaner/escucha.py"
 que = "import socket"
 motivo = "La escucha de ARP (abajo)."
@@ -338,6 +344,30 @@ fichero = "escaner/webs.py"
 donde = "_pide"
 que = "http.client.HTTPResponse()"
 motivo = "La respuesta al GET de esa web: como mucho MAXIMO bytes de la página (y CABECERAS de las cabeceras), con el plazo de la lectura. El HTML no se ejecuta ni se pinta: solo se busca su <title>."
+
+# --- qué hay en cada puerto abierto: la identificación de servicios del escaneo de puertos (contenedor descubrimiento)
+
+[[punto]]
+fichero = "escaner/servicios.py"
+que = "import socket"
+motivo = "La conexión TCP a cada puerto que el escaneo de puertos acaba de ver abierto, para saber qué servicio hay (_conecta)."
+
+[[punto]]
+fichero = "escaner/servicios.py"
+que = "import ssl"
+motivo = "El saludo TLS de esos puertos, para saber si hablan TLS y leer su certificado (_contexto)."
+
+[[punto]]
+fichero = "escaner/servicios.py"
+donde = "_conecta"
+que = "socket.create_connection()"
+motivo = "La conexión a un puerto abierto de una IP que escanea el escaneo de puertos, directa y con su espera. Solo manda saludos de protocolo y preguntas de solo lectura («¿quién eres?»): nunca usuarios ni contraseñas, nada que escriba; a las impresoras y a los protocolos industriales (NO_SE_TOCAN), nada. Lee como mucho MAXIMO bytes, y todo lo recibido se limpia."
+
+[[punto]]
+fichero = "escaner/servicios.py"
+donde = "_contexto"
+que = "ssl.SSLContext()"
+motivo = "El saludo TLS con ese puerto. No comprueba la cadena ni el nombre (se habla con la IP y no se le manda nada que no pueda ver cualquiera): solo se lee su certificado, su huella y, dentro, la respuesta a un GET de «/» o el saludo del servicio."
 
 # --- la cola de las importaciones (contenedor tareas)
 

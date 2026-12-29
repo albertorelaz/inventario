@@ -1734,7 +1734,8 @@ define host {
                 'miran sus URL)\n',
                 '    443 HTTPS: check_http con TLS (igual, con TLS)\n',
                 '    53 DNS: check_dns (si se sabe el nombre del equipo; si no, check_tcp si está abierto por TCP)\n',
-                '    465, 636, 2376, 3269, 4443, 5061, 5986, 6443, 7443, 8006, 8443, 9443 y 10443: check_tcp con TLS\n',
+                '    465, 636, 2376, 3269, 4443, 5061, 5671, 5986, 6443, 7443, 8006, 8443, 8883, 9443, 10250 y 10443: '
+                'check_tcp con TLS\n',
                 '  Los que llevan TLS piden el nombre de la máquina (SNI) si se sabe: el de su certificado o su nombre '
                 'DNS.\n',
                 '    123/udp NTP: check_ntp_time (aviso con 0,5 s de diferencia y crítico con 1 s)\n',

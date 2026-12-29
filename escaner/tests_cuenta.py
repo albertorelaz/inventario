@@ -33,6 +33,7 @@ PRUEBAS = (
     'escaner.tests_cola.LaPasada',
     'escaner.tests_conflictos.ConflictoQueNoApuntoElEscaner',
     'escaner.tests_dns.EnElEscaneoDePuertos',
+    'escaner.tests_identificacion.ElAmplio', 'escaner.tests_identificacion.EnElEscaneo',
     'escaner.tests_mac.AltaEnlazada', 'escaner.tests_mac.FichaDeLaMaquina', 'escaner.tests_mac.MacDeOtraMaquina',
     'escaner.tests_mac.RevisarQueSeEnlaza', 'escaner.tests_mac.SinPisarLoQueSeCambiaAMano',
     'escaner.tests_parametros.LaEscucha', 'escaner.tests_parametros.LaPasada',

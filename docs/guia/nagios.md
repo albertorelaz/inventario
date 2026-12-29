@@ -80,7 +80,7 @@ Los puertos más comunes y su comprobación (la lista entera, en el LEEME.txt):
 | 143 y 993 (IMAP e IMAPS) | `check_imap`; el 993, con TLS |
 | 389 y 3268 (LDAP) | `check_ldap` |
 | 123/udp (NTP) | `check_ntp_time` (aviso con 0,5 s de diferencia y crítico con 1 s) |
-| 465, 636 y 3269 (LDAPS), 2376, 4443, 5061, 5986, 6443, 7443, 8006, 8443, 9443 y 10443 | `check_tcp` con TLS |
+| 465, 636 y 3269 (LDAPS), 2376, 4443, 5061, 5671 (AMQPS), 5986, 6443, 7443, 8006, 8443, 8883 (MQTT con TLS), 9443, 10250 (kubelet) y 10443 | `check_tcp` con TLS |
 | Los demás, también el 8080, el 8000 y otros que suelen ser webs | `check_tcp`: que acepte conexiones |
 
 ## Los grupos

@@ -137,6 +137,15 @@ erDiagram
         macaddr mac_vista "la pone el escáner"
         timestamp ultima_respuesta "la pone el escáner"
     }
+    PuertoAbierto {
+        int puerto UK "único con su IP y protocolo"
+        text estado "Nuevo, Confirmado o Cerrado"
+        text servicio "el de una persona o el que supone el escáner"
+        text servicio_visto "lo identificado, lo pone el escáner"
+        text riesgo "da el aviso S"
+        bool tls
+        bool http
+    }
 ```
 
 - **Una IP no guarda a qué segmento pertenece: lo calcula la base.** PostgreSQL sabe si una dirección está dentro
@@ -147,6 +156,12 @@ erDiagram
   tabla global, que cuenta como un VRF más.
 - Las direcciones se guardan con los tipos de red de PostgreSQL (`inet`, `cidr`, `macaddr`): se ordenan como
   direcciones (`192.0.2.9` antes que `192.0.2.10`) y no como texto.
+- **Un puerto abierto guarda lo que el escáner ha visto en él**: lo que identificó (`servicio_visto`, `producto`,
+  `version`, `detalle`, `riesgo`, `tls`, `http` y cuándo, `identificado`). No se editan en el formulario y se exportan
+  como columnas de solo lectura («Ya está» al importar). El `servicio` sigue siendo el de la lista, que puede corregir
+  una persona; el escáner lo cambia por el identificado solo si era suyo. En el historial cuenta lo identificado, pero
+  no cuándo (`identificado`, como `ultima`, no da eventos) ni el `producto` como nombre del puerto
+  (`CAMPOS_NOMBRE_HISTORIAL`).
 
 El **estado de una IP** lo cambia una persona o el escáner, nunca los dos a lo loco: el escáner sube y baja lo que ve,
 pero liberar (borrar) una IP lo decide siempre una persona. Lo que hace el escáner con cada estado está en la guía,
@@ -617,7 +632,8 @@ puede ser solo de una categoría; en los periféricos, solo de un tipo. Más en 
 
 - **Ajustes**: una sola fila, que crea su migración con los valores de serie (los minutos entre lecturas SNMP, los
   días para dar una IP por candidata a liberar, el formato de los números, los días sin ver un programa para
-  quitarlo, los programas que no se apuntan...).
+  quitarlo, los programas que no se apuntan, el escaneo amplio y su ritmo...). Cuándo fue el último escaneo de puertos
+  y el último amplio los escribe el escáner, con su cuenta (`ultimo_escaneo_*`), y no dan eventos en el historial.
 - **Dominio**: la conexión al directorio para entrar con las cuentas del dominio. La contraseña de la cuenta de
   lectura va cifrada como las de los perfiles, y tampoco pasa al historial.
 - **Preferencias de lista**: las columnas que elige cada persona en cada lista.

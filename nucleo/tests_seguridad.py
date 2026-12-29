@@ -58,6 +58,8 @@ OTRAS = {
     'escaner:segmento_avisos_exportar': 'inventario', 'escaner:ip_avisos_exportar': 'inventario',
     'escaner:conflictos_revisados_exportar': 'inventario', 'escaner:ips_en_conflicto_exportar': 'inventario',
     'escaner:cobertura_exportar': 'inventario',
+    # Servicios expuestos: los puertos abiertos con riesgo, quien ve los puertos abiertos (escaner/tests_identificacion.py)
+    'red:servicios_expuestos': 'inventario',
     # las pestañas con la lista de otra tabla (nucleo.vistas.PestanaLista): ver la ficha y ver esa tabla
     'red:segmento_ips': 'inventario', 'red:direccionip_puertos': 'inventario', 'maquinas:maquina_ips': 'inventario',
     'maquinas:maquina_macs': 'inventario', 'maquinas:maquina_puertos': 'inventario',

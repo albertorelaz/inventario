@@ -23,7 +23,7 @@ from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
 
-from escaner import sondas, webs
+from escaner import identificacion, sondas, webs
 from escaner.models import Aviso
 from importacion import excel
 from importacion.plantillas import por_clave
@@ -337,20 +337,30 @@ class Importar(ConPuertos, ips.ConImportar):
     def test_exportar_y_volver_a_importar_es_todo_ya_esta(self):
         self.usa_vrf()
         PuertoAbierto.objects.create(ip=self.d.ip_vrf, puerto=443, comentarios='En la VRF de gestión')
+        # con lo que identificó el escáner (solo se exporta: al importar no se lee)
+        PuertoAbierto.objects.filter(pk=self.nuevo.pk).update(
+            servicio_visto='https', producto='nginx', version='1.24.0', detalle='HTTP 200, título «Inicio»',
+            riesgo='docker', tls=True, http=True, identificado=timezone.now())
         r = self.abre(url_de(PuertoAbierto, 'exportar') + '?formato=xlsx')
         hoja = load_workbook(io.BytesIO(r.content))['Puertos abiertos']
         cabeceras = [c.value for c in hoja[1]]
-        self.assertTrue({'Estado', 'VRF', 'Dirección IP *', 'Puerto *'} <= set(cabeceras))
+        self.assertTrue({'Estado', 'VRF', 'Dirección IP *', 'Puerto *', 'Producto', 'Riesgo', 'Habla TLS'}
+                        <= set(cabeceras))
+        fila = next(f for f in hoja.iter_rows(min_row=2, values_only=True) if f[cabeceras.index('Producto')])
+        self.assertEqual((fila[cabeceras.index('Versión')], fila[cabeceras.index('Riesgo')],
+                          fila[cabeceras.index('Habla TLS')]), ('1.24.0', 'API de Docker sin protección', 'Sí'))
         vrfs = {fila[cabeceras.index('VRF')] for fila in hoja.iter_rows(min_row=2, values_only=True)}
         self.assertEqual(vrfs, {None, 'Gestión'})
-        antes = {p.pk: (p.estado, p.ultima, p.servicio, p.descripcion) for p in PuertoAbierto.objects.all()}
+        def como_esta():
+            return {p.pk: (p.estado, p.ultima, p.servicio, p.descripcion, p.producto, p.riesgo, p.tls, p.identificado)
+                    for p in PuertoAbierto.objects.all()}
+        antes = como_esta()
         avisos = Aviso.objects.count()
         importacion, analisis = self.comprueba(contenido=r.content)
         filas = self.filas(analisis)
         self.assertEqual([(f.estado, f.avisos, f.errores) for f in filas], [('existe', [], [])] * len(antes))
         self.assertEqual(self.importa(importacion)['creadas'], 0)
-        self.assertEqual({p.pk: (p.estado, p.ultima, p.servicio, p.descripcion) for p in PuertoAbierto.objects.all()},
-                         antes)
+        self.assertEqual(como_esta(), antes)
         self.assertEqual(Aviso.objects.count(), avisos)
 
 
@@ -376,8 +386,9 @@ class Plantilla(ConPuertos):
         self.assertEqual(listas['opciones:red.PuertoAbierto.protocolo'], ['TCP', 'UDP'])
 
     def test_solo_exportacion(self):
-        self.assertEqual([t for t, _ in PuertoAbierto.SOLO_EXPORTACION], ['Máquina', 'Primera vez visto',
-                                                                        'Última vez visto'])
+        self.assertEqual([t for t, _ in PuertoAbierto.SOLO_EXPORTACION], [
+            'Máquina', 'Primera vez visto', 'Última vez visto', 'Servicio identificado', 'Producto', 'Versión',
+            'Lo que contesta', 'Riesgo', 'Habla TLS', 'Habla HTTP', 'Identificado'])
         with CaptureQueriesContext(connection) as consultas:
             maquinas = {str(p.maquina) for p in PuertoAbierto.para_exportar(PuertoAbierto.objects.all())}
         self.assertEqual(len(consultas), 1)                     # la máquina de todos, sin una consulta por fila
@@ -393,6 +404,7 @@ class EscaneoPropio(ConPuertos):
         with mock.patch.object(sondas, 'abiertos', side_effect=lambda o: {ip: abiertos.get(ip, set()) for ip in o}), \
                 mock.patch.object(sondas, 'nombres_dns', return_value={}), \
                 mock.patch.object(sondas, 'certificado', return_value=None), \
+                mock.patch.object(identificacion, 'lee', return_value=identificacion.Resultado()), \
                 mock.patch.object(webs, 'lee', return_value=webs.Resultado()):       # sin leer las webs
             EscaneoPuertos(salida=lambda *_: None).ejecuta(Ajustes.actuales())
         self.assertEqual(self.puerto(self.nuevo).servicio, 'https')

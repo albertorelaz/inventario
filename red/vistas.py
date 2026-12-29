@@ -1,10 +1,10 @@
 from django.utils.html import format_html
 
 from escaner.parametros import Plazos
-from nucleo.vistas import ConAvisos, Editar, Ficha, Nuevo, PestanaLista
+from nucleo.vistas import ConAvisos, Editar, Ficha, Lista, Nuevo, PestanaLista
 
 from . import filtros, general, ocupacion, tablas
-from .models import DireccionIP, PuertoAbierto, actividades
+from .models import DireccionIP, EstadoPuerto, PuertoAbierto, actividades
 
 
 def explicacion(estado, plazos=None):
@@ -80,6 +80,34 @@ class DireccionIPPuertos(PestanaLista):
     pestana = 'puertos'
     lista = (PuertoAbierto, tablas.PuertoAbiertoTabla, filtros.PuertoAbiertoFiltro)
     filtro = 'ip'
+
+
+class ServiciosExpuestos(Lista):
+    """«Servicios expuestos» (Descubrimiento): los puertos abiertos (no cerrados) con algo peligroso de tener abierto a
+    la red, según la identificación de servicios (su riesgo: escaner/identificacion.py). Es la lista de los puertos
+    abiertos, con el riesgo delante y lo que contesta cada uno; sus filtros son los de esa lista (el riesgo, el
+    segmento, el estado...) y «Exportar» lleva la de los puertos abiertos con «Expuesto»."""
+    model = PuertoAbierto
+    table_class = tablas.ServicioExpuestoTabla
+    filterset_class = filtros.ServicioExpuestoFiltro
+    titulo = 'Servicios expuestos'
+
+    def get_queryset(self):
+        return super().get_queryset().exclude(riesgo='').exclude(estado=EstadoPuerto.CERRADO)
+
+    def clave_menu(self):
+        return 'red.serviciosexpuestos'
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['titulo'] = self.titulo
+        if ctx.get('url_exportar'):
+            # lo mismo que se ve: los expuestos que no están cerrados (si no se ha elegido estado)
+            fijos = 'expuesto=true&' + ('' if self.request.GET.get('estado') else 'estado=nuevo&estado=confirmado&')
+            ruta, _, resto = ctx['url_exportar'].partition('?')
+            ctx['url_exportar'] = f'{ruta}?{fijos}{resto}'
+        ctx['puede_importar'] = False       # se importan en la lista de los puertos abiertos
+        return ctx
 
 
 class DireccionIPFicha(Ficha):

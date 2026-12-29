@@ -42,7 +42,7 @@ from nucleo.models import Ajustes
 from nucleo.pruebas import red
 from red.models import Segmento
 
-from . import certificados, nombres, sondas, webs
+from . import certificados, identificacion, nombres, sondas, webs
 from .puertos import EscaneoPuertos
 from .tests import equipo
 
@@ -121,6 +121,7 @@ class ConEscaneo(TestCase):
         with mock.patch.object(sondas, 'abiertos', side_effect=lambda o: {ip: set(abiertos.get(ip, ())) for ip in o}), \
                 mock.patch.object(sondas, 'nombres_dns', return_value={}), \
                 mock.patch.object(sondas, 'certificado', side_effect=sonda), \
+                mock.patch.object(identificacion, 'lee', return_value=identificacion.Resultado()), \
                 mock.patch.object(webs, 'lee', return_value=webs.Resultado()):       # sin leer las webs
             e = EscaneoPuertos(salida=salida.append).ejecuta(Ajustes.actuales())
         return e, sorted(llamadas, key=lambda ll: (ll[0], ll[1], ll[2] or '')), salida
@@ -430,6 +431,7 @@ class ConCaracteresDeControl(ConEscaneo):
                 mock.patch.object(sondas, 'nombres_dns', return_value={}), \
                 mock.patch.object(certificados, 'PUERTOS_TLS',
                                   certificados.PUERTOS_TLS | {s.puerto for s in servidores.values()}), \
+                mock.patch.object(identificacion, 'lee', return_value=identificacion.Resultado()), \
                 mock.patch.object(webs, 'lee', return_value=webs.Resultado()):
             e = EscaneoPuertos(salida=salida.append).ejecuta(Ajustes.actuales())
         return e, salida
