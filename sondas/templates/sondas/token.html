@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{# El token de una sonda, una sola vez (al darla de alta o cambiarlo), y cómo se instala (sondas/vistas.py) #}
+
+{% block migas %}<div class="page-pretitle"><a href="{% url 'sondas:lista' %}" class="text-reset">Sondas</a></div>{% endblock %}
+
+{% block contenido %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">El token</h3></div>
+  <div class="card-body">
+    <div class="alert alert-warning" role="alert">Cópialo ahora: <b>no se vuelve a enseñar</b> y no se guarda en ningún sitio (solo su huella). Si se pierde, «Cambiar el token» da otro y el de ahora deja de valer.</div>
+    <pre class="user-select-all mb-0" id="token">{{ token }}</pre>
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Instalarla</h3></div>
+  <div class="card-body">
+    <p>En la máquina de la sonda (con Docker y su plugin compose, nada más), en la carpeta con los ficheros de <code>docker/sonda</code> de esta misma versión:</p>
+<pre class="user-select-all">sudo bash instalar.sh --servidor {{ servidor }} --huella '&lt;huella SHA-256 del certificado de este servidor&gt;' \
+  --imagen '{% if imagen %}{{ imagen }}{% else %}&lt;INVENTARIO_IMAGEN del servidor&gt;{% endif %}'{% if imagen_id %} --imagen-id '{{ imagen_id }}'{% endif %}</pre>
+    <p class="mb-2">El script pide el token (no se ve al escribirlo ni queda en el historial de la consola) y lo deja en <code>/srv/sonda/config/.env</code>, que solo puede leer root.</p>
+    <p class="mb-2">La huella del certificado de este servidor la da, en el servidor, <code>sudo openssl x509 -in /srv/inventario/certs/inventario.crt -noout -fingerprint -sha256</code> (o el candado del navegador). Si el certificado lo firma la autoridad de la organización, en vez de la huella vale <code>--ca</code> con el fichero de esa autoridad.</p>
+    <p class="mb-0 text-secondary">En el cortafuegos, una sola regla: de la sonda a este servidor, TCP 443. Este servidor no se conecta nunca a la sonda.</p>
+  </div>
+</div>
+<a href="{{ sonda.get_absolute_url }}" class="btn btn-primary">Ya lo he copiado: ir a la sonda</a>
+{% endblock %}

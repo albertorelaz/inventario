@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+
+{% block migas %}<div class="page-pretitle"><a href="{% url 'sondas:lista' %}" class="text-reset">Sondas</a></div>{% endblock %}
+
+{% block contenido %}
+<div class="card inv-estrecha">
+  <div class="card-body">
+    <h3 class="card-title">¿Seguro que quieres borrar la sonda «{{ sonda.nombre }}»?</h3>
+    <p class="text-secondary">Su token deja de valer y se borran sus {{ informes }} informe{{ informes|pluralize }} (lo que ya se apuntó de ellos se queda en el inventario). {% if segmentos %}Sus segmentos ({% for s in segmentos %}{{ s.red }}{% if not forloop.last %}, {% endif %}{% endfor %}) los vuelve a recorrer el escáner de este servidor.{% endif %} Queda en el historial, pero no se puede deshacer.</p>
+    <form method="post" class="d-flex gap-2">
+      {% csrf_token %}
+      <a href="{{ sonda.get_absolute_url }}" class="btn">Cancelar</a>
+      <button type="submit" class="btn btn-danger"><i class="ti ti-trash" aria-hidden="true"></i> Borrar</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

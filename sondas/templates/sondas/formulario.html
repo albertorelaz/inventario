@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{# El alta y la edición de una sonda (sondas/vistas.py) #}
+
+{% block migas %}<div class="page-pretitle"><a href="{% url 'sondas:lista' %}" class="text-reset">Sondas</a></div>{% endblock %}
+
+{% block contenido %}
+<form method="post" novalidate class="inv-formulario">
+  {% csrf_token %}
+  {% if form.non_field_errors %}
+    <div class="alert alert-danger" role="alert">{% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}</div>
+  {% endif %}
+  <div class="card mb-3">
+    <div class="card-body">
+      {% if not sonda %}<p class="text-secondary">Al guardarla sale su token, una sola vez, con la orden para instalarla. El token no se guarda: si se pierde, se cambia por otro.</p>{% endif %}
+      <div class="row">
+        <div class="col-md-6 mb-3">{% include 'nucleo/inc/campo.html' with campo=form.nombre %}</div>
+        <div class="col-md-6 mb-3">{% include 'nucleo/inc/campo.html' with campo=form.descripcion %}</div>
+        <div class="col-12 mb-3">{% include 'nucleo/inc/campo.html' with campo=form.segmentos %}</div>
+      </div>
+    </div>
+  </div>
+  <div class="d-flex gap-2 justify-content-end mb-3 inv-formulario-botones">
+    <a href="{% if sonda %}{{ sonda.get_absolute_url }}{% else %}{% url 'sondas:lista' %}{% endif %}" class="btn btn-link">Cancelar</a>
+    <button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy" aria-hidden="true"></i> {% if sonda %}Guardar{% else %}Dar de alta{% endif %}</button>
+  </div>
+</form>
+{% endblock %}

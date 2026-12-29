@@ -339,6 +339,22 @@ donde = "_pide"
 que = "http.client.HTTPResponse()"
 motivo = "La respuesta al GET de esa web: como mucho MAXIMO bytes de la página (y CABECERAS de las cabeceras), con el plazo de la lectura. El HTML no se ejecuta ni se pinta: solo se busca su <title>."
 
+# --- los informes de las sondas (sondas/): la web los recibe y el contenedor descubrimiento los apunta. La sonda no
+# abre nada por su cuenta: habla con el central por escaner/api_https.py y lee la red con escaner/sondas.py, webs.py y
+# certificados.py (arriba)
+
+[[punto]]
+fichero = "sondas/esquema.py"
+donde = "_puertos"
+que = "base64.b64decode()"
+motivo = "El certificado (DER) que la sonda ha leído en un puerto TLS, que viene en base64 en su informe: se decodifica con validate=True y con un tope de tamaño (DER) para guardarlo como certificado (la huella y sus datos, con cryptography). Nunca se ejecuta."
+
+[[punto]]
+fichero = "sondas/aplica.py"
+donde = "EscaneoPuertosDeSonda.__init__"
+que = "base64.b64decode()"
+motivo = "El mismo certificado del informe guardado, ya comprobado por esquema.comprueba (justo antes, en apunta), para dárselo a certificados.lee como si lo hubiera leído el escáner. Nunca se ejecuta."
+
 # --- la cola de las importaciones (contenedor tareas)
 
 [[punto]]

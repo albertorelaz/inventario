@@ -45,6 +45,10 @@ minutos) son un conflicto de IP. Las páginas enseñan siempre los de Ajustes.
 Los que tienen marcado **Escanear** (viene sin marcar), de IPv4 y sin VRF. Un segmento que agrupa otros (un /16 con
 sus /24) no se recorre él mismo: se recorren sus subsegmentos.
 
+**Los de una [sonda](sondas.md) no los recorre el escáner del servidor**: ni su barrido, ni sus puertos, ni sus
+conflictos de IP. Los lee la sonda, en el propio segmento, y lo que ve se apunta igual que lo del escáner, firmado
+«Sonda» y su nombre. Al quitárselo a la sonda (o al borrarla), lo vuelve a recorrer el escáner.
+
 **El escáner solo ve la tabla global.** Un segmento de un VRF se puede marcar «Escanear», pero no se recorre: sale
 «Sin escanear (el escáner solo ve la tabla global)», también en IPs → Avisos del escáner, y el formulario y la
 importación lo avisan al marcarlo. Lo que guarda el escáner (el histórico, los avisos, los conflictos) va por la

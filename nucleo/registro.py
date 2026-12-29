@@ -149,10 +149,17 @@ class Filtros:
         return {
             'autor': self.autor, 'tipo': self.tipo, 'dias': self.dias, 'opciones_dias': OPCIONES_DIAS,
             'autores': [('Escáner', 'Escáner'), ('SNMP', 'SNMP')]
+                       # lo que apunta el descubrimiento de los informes de cada sonda (sondas/aplica.py)
+                       + [(s.autor, s.autor) for s in _sondas()]
                        + [(f'u{u.pk}', u.get_full_name() or u.username) for u in self.usuarios.values()],
             'tipos': [(seguido(m)._meta.label_lower, capfirst(seguido(m)._meta.verbose_name_plural))
                       for m in self.todas],
         }
+
+
+def _sondas():
+    from sondas.models import Sonda
+    return Sonda.objects.only('nombre').order_by('nombre')
 
 
 def importaciones_visibles(usuario, ids):

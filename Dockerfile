@@ -115,6 +115,7 @@ COPY perifericos/ perifericos/
 COPY personas/ personas/
 COPY prestamos/ prestamos/
 COPY red/ red/
+COPY sondas/ sondas/
 COPY ubicaciones/ ubicaciones/
 RUN INVENTARIO_SECRET_KEY=solo-para-construir python manage.py collectstatic --noinput >/dev/null
 USER inventario

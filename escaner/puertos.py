@@ -3,7 +3,7 @@ Escaneo de puertos (`manage.py puertos`; el descubrimiento lo lanza cada hora y 
 frecuencia de Ajustes: cada 3 horas por defecto).
 
 - Qué IPs: las registradas en los segmentos que se escanean (Escanear = Sí), salvo las de máquinas con «Excluir del
-  descubrimiento». Solo TCP.
+  descubrimiento» y las de los segmentos de una sonda (las escanea ella: sondas/). Solo TCP.
 - Qué puertos: los de Ajustes o, si está vacío, PUERTOS_COMUNES.
 - Un puerto que no estaba: «Nuevo», con un aviso hasta que alguien lo confirma. Uno cerrado que vuelve a abrirse,
   también. Uno que estaba abierto y ya no responde, «Cerrado», pero solo si la IP sigue viva (si el equipo está
@@ -118,6 +118,15 @@ def toca(ajustes, ahora=None):
 
 
 class EscaneoPuertos:
+    """Un escaneo de puertos de las IPs de los segmentos con «Escanear», menos las de las sondas: las escanea cada una
+    en su segmento, y el de sus informes (sondas/aplica.py: EscaneoPuertosDeSonda, este mismo con lo que ha leído la
+    sonda) lo apunta igual, firmado «Sonda <nombre>»."""
+    autor = AUTOR           # así firma en el historial
+    # quién lee los certificados y las webs (None: certificados.lee y webs.lee leen la red, con sondas.certificado y
+    # webs.lee_una); el de los informes de una sonda, lo que ella ha leído
+    lector_certificados = None
+    lector_webs = None
+
     def __init__(self, salida=print):
         self.out = salida
         self.ahora = timezone.now()
@@ -126,29 +135,49 @@ class EscaneoPuertos:
         self.certificados = None    # el Resultado de certificados.lee
         self.webs = None            # el de webs.lee
 
+    def _redes(self):
+        """(las redes que se escanean, las que no aunque estén dentro de una de ellas): las de los segmentos de la tabla
+        global con «Escanear», menos las de las sondas (también las de dentro de un segmento que agrupa otros)."""
+        from red.models import Segmento
+        redes = [s.red for s in Segmento.objects.filter(vrf__isnull=True, escanear=True) if s.red.version == 4]
+        de_sondas = [s.red for s in Segmento.objects.filter(vrf__isnull=True, sonda_asignada__isnull=False)
+                     if s.red.version == 4]
+        return redes, de_sondas
+
     def objetivos(self):
         """{ip (texto): DireccionIP} de lo que se escanea."""
-        from red.models import DireccionIP, Segmento
-        redes = [s.red for s in Segmento.objects.filter(vrf__isnull=True, escanear=True) if s.red.version == 4]
+        from red.models import DireccionIP
+        redes, fuera = self._redes()
         salida = {}
         for o in DireccionIP.objects.filter(vrf__isnull=True).select_related('maquina'):
             if o.direccion.version != 4 or (o.maquina_id and o.maquina.excluir_descubrimiento):
                 continue
-            if any(o.direccion.ip in r for r in redes):
+            if any(o.direccion.ip in r for r in redes) and not any(o.direccion.ip in r for r in fuera):
                 salida[str(o.direccion.ip)] = o
         return salida
 
+    def _lee(self, ips, puertos):
+        """Lo que se lee de la red: ({ip: {puertos abiertos}}, {ip: nombre por DNS inverso}). El de los informes de una
+        sonda, de su informe."""
+        return sondas.abiertos({ip: puertos for ip in ips}), sondas.nombres_dns(list(ips))
+
+    def _puertos_que_se_miran(self, ajustes):
+        return lista_de_puertos(ajustes.puertos_escaner)
+
+    def _hecho(self, ajustes):
+        """Apunta cuándo ha sido el último escaneo (el de una sonda no: cada una lleva su cuenta)."""
+        ajustes.ultimo_escaneo_puertos = self.ahora
+        ajustes.save(update_fields=['ultimo_escaneo_puertos'])
+
     def ejecuta(self, ajustes):
         ips = self.objetivos()
-        puertos = lista_de_puertos(ajustes.puertos_escaner)
-        abiertos = sondas.abiertos({ip: puertos for ip in ips})
-        nombres = sondas.nombres_dns(list(ips))
+        puertos = self._puertos_que_se_miran(ajustes)
+        abiertos, nombres = self._lee(ips, puertos)
         vivas_hace = self.ahora - timedelta(hours=max(1, ajustes.frecuencia_puertos))
         with transaction.atomic():
             self._nombres_dns(ips, nombres)
             self._puertos(ips, puertos, abiertos, vivas_hace)
-            ajustes.ultimo_escaneo_puertos = self.ahora
-            ajustes.save(update_fields=['ultimo_escaneo_puertos'])
+            self._hecho(ajustes)
         self.out(f'Escaneo de puertos: {len(ips)} IPs, {len(puertos)} puertos; {len(self.nuevos)} nuevos, '
                  f'{len(self.reabiertos)} reabiertos, {len(self.cerrados)} cerrados, {len(self.accesos)} accesos creados, '
                  f'{len(self.dns)} nombres DNS cambiados')
@@ -161,7 +190,8 @@ class EscaneoPuertos:
         escaneo de puertos ya está guardado y se dice en el resultado."""
         from . import certificados
         try:
-            self.certificados = certificados.lee(ips, self.ahora, abiertos=abiertos)
+            self.certificados = certificados.lee(ips, self.ahora, abiertos=abiertos, sonda=self.lector_certificados,
+                                                 autor=self.autor)
         except Exception as e:      # noqa: BLE001 — los puertos ya están guardados: se cuenta y se sigue
             self.out(f'  !! No se pudieron leer los certificados: {type(e).__name__}: {e}')
             return
@@ -176,7 +206,7 @@ class EscaneoPuertos:
         guardado y se dice en el resultado."""
         from . import webs
         try:
-            self.webs = webs.lee(ips, self.ahora, abiertos=abiertos)
+            self.webs = webs.lee(ips, self.ahora, abiertos=abiertos, lector=self.lector_webs, autor=self.autor)
         except Exception as e:      # noqa: BLE001 — los puertos ya están guardados: se cuenta y se sigue
             log.exception('Escaneo de puertos: no se pudieron leer las webs')      # con su traza, en el log
             self.out(f'  !! No se pudieron leer las webs: {type(e).__name__}: {e}')
@@ -197,14 +227,14 @@ class EscaneoPuertos:
                 continue
             antes = o.nombre_dns
             motivo = f'DNS inverso: antes {antes}.' if antes else 'DNS inverso: antes no tenía nombre.'
-            with pghistory.context(usuario=AUTOR, motivo=motivo):
+            with pghistory.context(usuario=self.autor, motivo=motivo):
                 o.nombre_dns = nuevo
                 o.save(update_fields=['nombre_dns', 'modificado'])
             self.dns.append((ip, antes, nuevo))
 
     def _puertos(self, ips, puertos, abiertos, vivas_hace):
         from red.models import EstadoPuerto, PuertoAbierto
-        with pghistory.context(usuario=AUTOR, motivo='Escaneo de puertos'):
+        with pghistory.context(usuario=self.autor, motivo='Escaneo de puertos'):
             for ip, o in ips.items():
                 vistos = abiertos.get(ip, set())
                 conocidos = {p.puerto: p for p in PuertoAbierto.objects.filter(ip=o, protocolo='tcp')}

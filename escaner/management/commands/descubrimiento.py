@@ -6,7 +6,8 @@ Descubrimiento: todas las herramientas que mantienen el inventario al día, en u
 - Las tareas periódicas (escaner/periodicas.py), cada una en su propio proceso para que un fallo no tire las demás:
   - el escáner, cada «Minutos entre pasadas del escáner» de Ajustes (5 si no se cambia), en punto (con 5: :00, :05,
     :10…); los minutos se vuelven a leer al programar cada pasada;
-  - el escaneo de puertos, que cada hora mira si le toca (según la frecuencia de Ajustes).
+  - el escaneo de puertos, que cada hora mira si le toca (según la frecuencia de Ajustes);
+  - los informes de las sondas, cada minuto: los apunta como si los hubiera leído el escáner (sondas/aplica.py).
   Si una pasada aún no ha acabado, la siguiente espera; si falla, se dice («La pasada de puertos ha fallado (código
   1)») y la siguiente va a su hora.
 
@@ -52,6 +53,8 @@ TAREAS = [
     ('escáner', ['escaner'], cada_escaner),
     # cada hora mira si toca, según la frecuencia de Ajustes (cada 3 horas por defecto)
     ('puertos', ['puertos'], 3600),
+    # lo que han mandado las sondas, con el mismo código que el escáner (sondas/aplica.py)
+    ('sondas', ['informes_sondas'], 60),
 ]
 ESCUCHA = ['escucha']
 RELANZAR = 30

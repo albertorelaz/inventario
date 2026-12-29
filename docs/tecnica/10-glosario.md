@@ -111,6 +111,7 @@ y que el puerto 48 va al router.
 | **Registro** | Dos listas: el registro de cambios de todo el inventario y el registro de entradas (quién entró, cuándo y desde qué IP, y los intentos fallidos) |
 | **Sede y ubicación** | Dónde está cada cosa: la sede es el edificio o el centro; la ubicación, el sitio dentro de ella |
 | **Sobrescribir y Fusionar** | Las dos formas de cargar el Excel global: Sobrescribir borra el inventario y carga el Excel; Fusionar añade lo nuevo y cambia lo que ya estaba. Antes de Sobrescribir se hace una copia de la base |
+| **Sonda** | Una máquina pequeña en un segmento al que no llega el escáner del servidor, con la misma imagen: lee la red de ese segmento y se lo manda al servidor central por HTTPS, que lo apunta como si lo hubiera leído él, firmado «Sonda» y su nombre ([Sondas](../guia/sondas.md)). No es lo mismo que la «sonda» de ARP, la pregunta con la que un equipo comprueba que nadie usa la IP que va a coger |
 | **Visto** | La última vez que una máquina respondió en la red |
 
 ## El servidor

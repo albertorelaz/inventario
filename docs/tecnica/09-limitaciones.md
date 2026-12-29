@@ -6,7 +6,8 @@ orden.** En pocas palabras:
 - **No configura ni vigila la red**: la lee y avisa dentro de la propia aplicación. Configurar equipos, monitorizar,
   repartir IPs o llevar tickets es cosa de otras herramientas.
 - **Tiene límites conocidos**: el escáner solo recorre IPv4 y la tabla global (sin VRF), lo que sabe de cada equipo
-  depende de lo que ese equipo publica y todo vive en un solo servidor.
+  depende de lo que ese equipo publica y todo vive en un solo servidor (las sondas solo leen la red de los segmentos
+  lejanos y se lo mandan).
 - **El riesgo que más pesa hoy es que el bastionado está sin aplicar.** Detrás va que las copias solo salen del
   servidor si alguien se las lleva.
 - **Lo siguiente**: llevar al servidor lo que ya está hecho (la cuenta propia del escáner y el historial solo para
@@ -137,6 +138,10 @@ flowchart LR
 | **El software de los servidores sin SNMP está al día de su auditoría** | Lo que se instala o se quita entre dos auditorías no se ve hasta la siguiente; un servidor que no viene en el fichero se queda como estaba | Un agente SNMP en el servidor, si se puede: la lectura lo pone al día cada hora. La lectura no quita lo de las auditorías de antes: se quita con `importa_auditoria --quitar` |
 | **El SNMP y la auditoría en un mismo servidor** | Lo que los dos escriben de otra forma sale dos veces, uno de cada origen; en Windows, casi todo (el SNMP no da la versión aparte) | Es uno o el otro: la revisión de la auditoría avisa en las máquinas que ya lee el SNMP ([SNMP o auditoría](../guia/snmp.md#snmp-o-auditoría)) |
 | **SonarQube Cloud gratuito: hasta 50.000 líneas** | Su plan gratuito analiza como mucho 50.000 líneas de código entre todos los proyectos privados de la organización. Si se pasan, rechaza el análisis («Number of lines exceeded») y su web se queda con el último que hizo | Sonar mira solo la aplicación (lo de `docker/` lo revisan los exámenes de seguridad), y en la organización no se dejan proyectos que ya no se usan: también cuentan. Si la aplicación llega al tope, hace falta un plan de pago |
+| **Las sondas: un segmento, de una sola** | Un segmento lo lee el escáner del servidor o una sonda, nunca los dos: mientras es de una sonda (también revocada), el servidor no lo recorre (ni sus puertos ni sus conflictos de IP). Las sondas no tienen la escucha de ARP (las «sondas» de ARP de un equipo que intenta coger una IP ocupada no se oyen en sus segmentos) ni leen por SNMP o por API (no tienen credenciales: eso lo sigue haciendo el servidor, si llega). Solo IPv4 y la tabla global, como el escáner | Quitarle el segmento a la sonda (o borrarla) lo devuelve al escáner del servidor. Lo de SNMP de esos segmentos, desde el servidor si el cortafuegos lo deja ([Sondas](../guia/sondas.md)) |
+| **Las sondas se actualizan a mano** | Tras actualizar el central, cada sonda sigue con su imagen hasta que se vuelve a lanzar `instalar.sh` con la nueva: actualizarse sola pediría el socket de Docker dentro del contenedor (root en la máquina). Si cambia el formato de los informes, el central rechaza los de las sondas sin actualizar | La lista de Sondas enseña «Otra: actualízala» y la sonda lo dice en su registro ([Actualizar](../guia/sondas.md#actualizar)) |
+| **Las sondas y el bastionado** | El bastionado del central solo deja entrar al 443 desde `REDES_USUARIOS`: las IPs de las sondas van ahí, porque aún no tiene una lista propia para ellas. La máquina de la sonda no lleva bastionado (solo Docker; la sonda no escucha en ningún puerto) | Añadir la IP de cada sonda (con /32) a `REDES_USUARIOS` ([El cortafuegos](../guia/sondas.md#el-cortafuegos)) |
+| **Los informes de las sondas se apuntan cada minuto** | Lo que lee una sonda llega al inventario en el minuto siguiente a mandarlo (20 informes por minuto como mucho), y solo con el descubrimiento del central en marcha (`COMPOSE_PROFILES=descubrimiento`): sin él se quedan por apuntar, y a los 50 el central no acepta más. Los que llevan más de 24 horas sin apuntar se descartan | La lista de Sondas enseña los que hay por apuntar |
 | **Solo en español** | Las pantallas, los mensajes y la documentación | — |
 
 ## Los riesgos conocidos

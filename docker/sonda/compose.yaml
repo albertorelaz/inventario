@@ -1,0 +1,52 @@
+# La sonda del inventario (docs/guia/sondas.md): una máquina pequeña (Debian 13, 1 vCPU y 1 GB) en un segmento al que
+# no llega el escáner del servidor central. En esa máquina solo hay Docker con su plugin compose: la sonda, la
+# repetición de sus pasadas (cada «Minutos entre pasadas del escáner» del central) y sus herramientas (arp-scan, fping,
+# ip) van en la imagen, la misma que la del central, y el contenedor arranca solo con la máquina (restart:
+# unless-stopped). Se actualiza volviendo a lanzar instalar.sh con la imagen nueva (docker compose pull y up -d). Ni
+# paquetes, ni servicios, ni cron en la máquina.
+# Va en /srv/sonda, con lo que deja instalar.sh (o a mano, con env.ejemplo y config.env.ejemplo):
+#   .env          la imagen, fijada por su huella del registro (INVENTARIO_IMAGEN=…@sha256:…) y su id
+#                 (INVENTARIO_IMAGEN_ID), las mismas que en el .env del central
+#   config/.env   adónde habla (INVENTARIO_SONDA_SERVIDOR), su token (INVENTARIO_SONDA_TOKEN) y cómo comprueba el
+#                 certificado del central (su huella, INVENTARIO_SONDA_HUELLA, o la autoridad que lo firma,
+#                 INVENTARIO_SONDA_CA=/config/ca.crt). Solo para root (600, en una carpeta 700)
+# Sin base de datos (INVENTARIO_MODO=sonda), sin la clave de cifrado del central y sin credenciales SNMP ni de API: lo
+# que lee se lo manda al central, por HTTPS al 443 (la sonda habla con él; el central no se conecta nunca a la sonda).
+# Arrancar o actualizar: sudo bash instalar.sh (docs/guia/sondas.md, «Actualizar»). Su registro: docker compose logs
+name: sonda
+
+services:
+  sonda:
+    image: ${INVENTARIO_IMAGEN:?falta INVENTARIO_IMAGEN en .env}
+    command: ["python", "manage.py", "sonda"]
+    restart: unless-stopped
+    # la red de la máquina, como el descubrimiento del central: ARP y ping en sus segmentos
+    network_mode: host
+    # root dentro del contenedor solo para mandar los paquetes de arp-scan y fping (NET_RAW); ninguna otra capacidad,
+    # sin poder ganar más y sin escribir en ningún sitio más que en /tmp
+    user: root
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    pids_limit: 128
+    mem_limit: 512m
+    # su registro, con tope (en la máquina no hay nada más que lo recorte)
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    env_file: [config/.env]
+    environment:
+      INVENTARIO_MODO: sonda
+      # no firma nada (no tiene páginas): una clave al azar en cada arranque (config/settings.py)
+      INVENTARIO_SECRET_KEY: aleatoria
+      # lo que dice al central de sí misma (su versión): la imagen que lleva
+      INVENTARIO_IMAGEN: ${INVENTARIO_IMAGEN}
+      INVENTARIO_IMAGEN_ID: ${INVENTARIO_IMAGEN_ID:-}
+    volumes:
+      # la autoridad del certificado del central, si se comprueba con ella (INVENTARIO_SONDA_CA): solo para leer
+      - ./config:/config:ro

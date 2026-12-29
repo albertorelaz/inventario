@@ -196,10 +196,12 @@ def que_leer(ips, abiertos=None):
     return sorted(set(salida), key=lambda t: (t[0], t[1]))
 
 
-def lee(ips, ahora=None, abiertos=None, sonda=None):
+def lee(ips, ahora=None, abiertos=None, sonda=None, autor=AUTOR):
     """Lee y apunta los certificados de los puertos TLS de esas IPs (ver el principio del módulo): a la IP y con cada
     nombre de cada puerto. Devuelve un Resultado. Las lecturas van a la vez (SIMULTANEAS; con nombre, nombres.POR_IP
-    como mucho a una misma IP) y fuera de cualquier transacción; cada certificado se apunta en la suya."""
+    como mucho a una misma IP) y fuera de cualquier transacción; cada certificado se apunta en la suya, firmado por
+    autor. sonda: la que lee cada uno (sondas.certificado); la de los informes de una sonda (sondas/aplica.py) da lo
+    que ella ha leído (None, lo que no ha leído o no enseña certificado)."""
     ahora = ahora or timezone.now()
     sonda = sonda or sondas.certificado
     objetivos = que_leer(ips, abiertos)
@@ -248,7 +250,9 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
             # cada uno en lo suyo: uno que la base no admite (o que no se puede guardar) no deja la conexión a medias
             # ni para los demás
             with transaction.atomic():
-                apunta(datos, o.maquina, donde, apuntado)
+                # el autor, solo si no es el de siempre (el de los informes de una sonda): apunta sigue admitiendo
+                # lo mismo que antes
+                apunta(datos, o.maquina, donde, apuntado, **({} if autor == AUTOR else {'autor': autor}))
         except Exception as e:  # noqa: BLE001  también un error de la base: uno no para los demás
             resultado.errores.append((donde, _mensaje(e)))
         else:       # se cuenta cuando su savepoint ha salido bien: el que se deshace no está apuntado
@@ -281,6 +285,21 @@ def que_leer_por_nombre(leidas, resultado, ahora):
     abiertos = {(ip_id, puerto): pk for pk, ip_id, puerto in PuertoAbierto.objects.filter(
         ip_id__in=direcciones, protocolo=Protocolo.TCP).values_list('pk', 'ip_id', 'puerto')}
     probados = nombres.probados_en(abiertos.values(), PasoNombres.CERTIFICADOS)
+    trabajos, candidatos = elige_por_nombre(leidas, resultado, conocidos, con_fila, descartadas, abiertos, probados)
+    pedidos = defaultdict(list)
+    for _, puerto, o, nombre in trabajos:
+        if (o.pk, puerto) in abiertos and nombre not in con_fila.get((o.pk, puerto), ()):
+            pedidos[abiertos[(o.pk, puerto)]].append(nombre)
+    nombres.apunta_probados(PasoNombres.CERTIFICADOS, pedidos, candidatos, probados, ahora)
+    return trabajos
+
+
+def elige_por_nombre(leidas, resultado, conocidos, con_fila, descartadas, abiertos, probados):
+    """Lo de que_leer_por_nombre sin la base: ([(ip, puerto, DireccionIP, nombre)], {id del puerto: candidatos}).
+    con_fila y descartadas: {(id de la IP, puerto): [hosts]} de sus webs por nombre (todas y las descartadas);
+    abiertos: {(id de la IP, puerto): id del puerto}; conocidos: los nombres del inventario (de y del_puerto, como
+    nombres.Conocidos); probados: nombres.probados_en. La sonda (sondas/lectura.py) elige así lo que lee, con lo que le
+    manda el servidor central en vez de las filas."""
     trabajos, candidatos = [], {}
     for (ip, puerto, o, _), der in leidas:
         abierto = abiertos.get((o.pk, puerto))
@@ -297,12 +316,7 @@ def que_leer_por_nombre(leidas, resultado, ahora):
     trabajos, no_caben = nombres.topes(trabajos, ip_de=lambda t: t[0],
                                        releer=lambda t: t[3] in con_fila.get((t[2].pk, t[1]), ()))
     resultado.sin_probar += no_caben
-    pedidos = defaultdict(list)
-    for _, puerto, o, nombre in trabajos:
-        if (o.pk, puerto) in abiertos and nombre not in con_fila.get((o.pk, puerto), ()):
-            pedidos[abiertos[(o.pk, puerto)]].append(nombre)
-    nombres.apunta_probados(PasoNombres.CERTIFICADOS, pedidos, candidatos, probados, ahora)
-    return trabajos
+    return trabajos, candidatos
 
 
 def _mensaje(e):
@@ -324,10 +338,10 @@ def _ya_esta(datos):
     return c
 
 
-def apunta(datos, maquina, donde, resultado):
+def apunta(datos, maquina, donde, resultado, autor=AUTOR):
     """Apunta un certificado leído (no autofirmado) en la máquina de su IP."""
     from certificados.models import Certificado
-    with pghistory.context(usuario=AUTOR, motivo=f'Leído en {donde}'):
+    with pghistory.context(usuario=autor, motivo=f'Leído en {donde}'):
         intento = Resultado()
         try:
             with transaction.atomic():

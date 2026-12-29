@@ -71,6 +71,8 @@ def _quien(request):
 # de lo que firma el escáner en el historial de las IPs, solo las altas y los cambios de estado (su motivo empieza con
 # «Antes → Después»): no el nombre DNS que pone el escaneo de puertos («DNS inverso: antes …»)
 ALTAS_Y_CAMBIOS_DE_ESTADO = Q(pgh_label='insert') | Q(pgh_context__metadata__motivo__icontains=' → ')
+# lo que firma el escáner: el del servidor y el de los informes de cada sonda («Sonda <nombre>»: sondas/aplica.py)
+DEL_ESCANER = Q(pgh_context__metadata__usuario='Escáner') | Q(pgh_context__metadata__usuario__startswith='Sonda ')
 
 
 def cambios_escaner(filtro, dias):
@@ -79,7 +81,7 @@ def cambios_escaner(filtro, dias):
     if evento is None:
         return []
     salida = []
-    filas = (evento.objects.filter(ALTAS_Y_CAMBIOS_DE_ESTADO, pgh_context__metadata__usuario='Escáner',
+    filas = (evento.objects.filter(ALTAS_Y_CAMBIOS_DE_ESTADO, DEL_ESCANER,
                                    pgh_created_at__gte=timezone.now() - timedelta(days=dias), **filtro)
              .select_related('pgh_context').order_by('-pgh_created_at')[:1000])
     nombres = dict(DireccionIP._meta.get_field('estado').flatchoices)

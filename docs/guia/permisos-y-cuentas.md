@@ -41,6 +41,7 @@ La instalación crea dos grupos (y los pone al día en cada actualización, con 
 | Catálogos: categorías de máquina, fabricantes y modelos (cambiarlos y borrarlos), sistemas operativos, proveedores, clústeres, sedes, ubicaciones, etiquetas y roles | — | — | Sí |
 | Campos personalizados y Ajustes | — | — | Sí |
 | Exportar a Nagios (la configuración con toda la red) | — | — | Sí |
+| [Sondas](sondas.md) (Administración → Sondas): verlas, darlas de alta, cambiar su token, revocarlas y borrarlas | — | — | Sí |
 | Cuentas de usuario | — | — | Sí |
 
 El botón **+** de los formularios, para crear lo que falta sin salir de ellos

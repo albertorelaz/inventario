@@ -20,6 +20,7 @@
         {% endif %}
         {% include 'red/inc/barra.html' with r=resumen %}
         <div class="text-secondary small mt-1">
+          {% if g.escaner.sonda %}<div>Lo escanea la sonda {% if perms.sondas.view_sonda %}<a href="{{ g.escaner.sonda.get_absolute_url }}">{{ g.escaner.sonda.nombre }}</a>{% else %}{{ g.escaner.sonda.nombre }}{% endif %}, no el escáner del servidor{% if g.escaner.sonda.revocada %} <span class="text-danger">(está revocada: no se apunta lo que mande)</span>{% endif %}.</div>{% endif %}
           {% if g.escaner.cubierto or g.escaner.solo_global %}Escáner: {{ g.escaner.metodo }}{% if g.escaner.ultimo_txt %} · última pasada buena {{ g.escaner.ultimo_txt }}{% endif %}{% if g.escaner.responden is not None %} · {{ g.escaner.responden }} responden{% endif %}{% if g.escaner.retrasado %} · <span class="text-danger">lleva más de {{ g.escaner.retrasado_txt }} sin pasar</span>{% endif %}{% endif %}
           {% if g.escaner.nota %}<div class="text-danger">{{ g.escaner.nota }}</div>{% endif %}
         </div>

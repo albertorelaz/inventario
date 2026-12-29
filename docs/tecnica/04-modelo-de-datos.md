@@ -489,6 +489,48 @@ certificado enlazado (que puede no estar en Certificados: un autofirmado), para 
 certificados), cuándo pidió el escáner cada nombre nuevo, para turnarlos cuando no caben todos; se borra con su
 puerto, y solo lo escribe el escáner.
 
+### Las sondas
+
+```mermaid
+erDiagram
+    Sonda ||--o{ SegmentoDeSonda : "lee"
+    Segmento ||--o| SegmentoDeSonda : "de una sonda como mucho"
+    Sonda ||--o| TokenSonda : "su token"
+    Sonda ||--o{ ReporteSonda : "sus informes"
+    Sonda {
+        text nombre "único: firma «Sonda <nombre>»"
+        datetime revocada
+        datetime ultima_conexion
+        inet ultima_ip
+        text version "la imagen que dice llevar"
+        int rechazados "informes que no eran del formato"
+    }
+    TokenSonda {
+        text huella "SHA-256 del token, única"
+        datetime creado
+    }
+    ReporteSonda {
+        text tipo "barrido o puertos"
+        datetime recibido
+        bytes contenido "el JSON comprimido, tal cual"
+        text estado "pendiente, aplicado, descartado o error"
+        int descartados "lo de fuera de sus segmentos"
+        text resumen "lo que ha apuntado"
+    }
+```
+
+Las [sondas](02-arquitectura.md#las-sondas-de-los-segmentos-lejanos) (`sondas/models.py`). **Sonda** es la máquina
+de un segmento lejano: su nombre (único, con el que firma en el historial), cuándo y desde dónde habló por última vez,
+la imagen que dice llevar y cuántos informes se le han rechazado. **SegmentoDeSonda** dice qué segmentos lee, con el
+segmento único: uno es de una sonda como mucho, y el escáner del central no recorre los que lo son. **TokenSonda**
+guarda solo la huella SHA-256 de su token (único, para buscarlo por ella): el token no se guarda en ningún sitio; al
+revocarla se borra. **ReporteSonda** es cada informe tal como llegó (comprimido, ya sin lo de fuera de sus
+segmentos), con su estado: lo guarda la web (pendiente) y lo apunta el descubrimiento, que solo puede cambiar su
+estado, cuándo se apuntó, lo descartado, sus errores y su resumen. Sonda va al historial (su alta, su nombre, cuándo
+se revoca o cambia su token; no cada conexión); SegmentoDeSonda, TokenSonda y ReporteSonda no (los segmentos de cada
+una se ven en su ficha y en el registro de la aplicación; el token no debe estar en ninguna parte, y lo que apunta
+cada informe ya va al historial de lo que cambia). La cuenta del escáner lee las sondas pero no su token.
+
 ## Las reglas que pone la propia base de datos
 
 La aplicación comprueba los datos antes de guardar, para dar un mensaje claro en el formulario. Pero la última
@@ -667,6 +709,7 @@ lectura SNMP, y el de una auditoría, la siguiente auditoría de esa máquina. L
 | Software instalado automático que ya no se ve | 7 días sin verse (se cambia en Ajustes), en una lectura entera de su máquina, si nadie le ha puesto comentarios, campos ni notas |
 | Software instalado de una auditoría que la siguiente ya no trae | Al importar esa auditoría, si la máquina viene en ella entera y sin errores, y nadie le ha puesto comentarios, campos ni notas |
 | Software del catálogo con alta automática (lo dio de alta la lectura o una auditoría) | Al acabar cada ronda SNMP y cada auditoría, si ya no está en ninguna máquina y nadie le ha puesto nada |
+| Informes de las sondas ya apuntados, descartados o con error | 30 días (lo que apuntaron se queda) |
 
 ## El volumen
 

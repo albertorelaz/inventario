@@ -30,6 +30,7 @@ bastionado está preparado y probado, pero todavía no está aplicado en el serv
 | Una librería o una imagen cambiadas (cadena de suministro) | Todo va fijado por su huella y se comprueba al construir y al instalar; la lista de las huellas de las imágenes va firmada por el pipeline |
 | Un texto del inventario que acaba en la configuración de Nagios | Los textos y las URL que van a los .cfg no llevan nada que la shell interprete, así que un nombre de máquina no puede lanzar una orden en el servidor de Nagios. Las claves de SNMP no van en el .zip; en el servidor de Nagios se ven con ps mientras se hace la comprobación, y el LEEME.txt lo dice ([Exportar a Nagios](../guia/nagios.md)) |
 | El robo de una copia | Va cifrada; sin la clave privada, que solo lee root, y su contraseña, que no se guarda en el servidor, no se abre |
+| Una sonda robada o tomada, o su token | La sonda no tiene base, ni la clave de cifrado, ni credenciales: solo su token, con el que solo se pide la configuración de sus segmentos y se mandan informes de ellos, que comprueba la web y apunta el descubrimiento con la cuenta del escáner. Se revoca en el acto ([Las sondas](#las-sondas)) |
 
 El análisis completo, contenedor a contenedor y con lo que no se puede evitar, en el
 [modelo de amenazas](../bastionado.md#modelo-de-amenazas).
@@ -299,6 +300,43 @@ limpio y recortado (el título, el servidor, adónde redirige), sale siempre esc
 (en otra pestaña y con `rel="noopener noreferrer"`), y el HTML de la página no se guarda, ni se ejecuta ni se muestra.
 Lo mismo un certificado: sus nombres y su emisor se guardan sin caracteres de control ni invisibles, y uno que la base
 no admite se salta sin parar la lectura de los demás.
+
+## Las sondas
+
+Una [sonda](02-arquitectura.md#las-sondas-de-los-segmentos-lejanos) es una máquina fuera del servidor que habla con
+la aplicación. Lo que se ha hecho para que no sea una puerta de entrada:
+
+- **Solo la sonda al central, por el proxy.** La sonda no escucha en ningún puerto y el central no se conecta nunca a
+  ella; la única regla del cortafuegos es de la sonda al 443 del central. La API va por el proxy, como el resto, con
+  su propia `location` (`/sondas/api/`): 30 peticiones por minuto por IP y 2 MB por petición como mucho.
+- **La sonda comprueba al central antes de mandar nada**: su certificado, por la huella que se le da al instalarla o
+  por la autoridad que lo firma; nunca solo con las autoridades públicas. Con otro certificado no manda el token.
+- **Un token por sonda**, de 256 bits al azar (`sondas/tokens.py`): se enseña una vez, al darla de alta o al cambiarlo,
+  y en la base solo queda su huella SHA-256 (con un token tan largo y al azar no hace falta un hash lento), que se
+  busca por su índice y se compara otra vez en tiempo constante. Sin token, con uno que no vale o con el de una sonda
+  revocada, la respuesta es la misma (401 sin nada más). Revocarla vale en el acto, y lo que tenga por apuntar se
+  descarta. La API no usa la sesión ni las cookies, así que no pide el token CSRF (es lo único de la aplicación que no
+  lo pide, y una prueba lo comprueba).
+- **Lo que llega no es de fiar**, aunque traiga un token bueno: una configuración cada 20 segundos y 12 informes cada
+  10 minutos por sonda (429), 50 sin apuntar como mucho (503), JSON comprimido con gzip de 2 MB como mucho y 16 MB sin
+  comprimir (se deja de descomprimir al pasar del tope), sin claves repetidas, ni NaN, ni más anidado que el formato,
+  y cada valor de su tipo y con su tope (`sondas/esquema.py`). Lo que no es del formato rechaza el informe entero, sin
+  apuntar nada y sin repetir lo recibido en la respuesta ni en el registro.
+- **Una sonda solo ve y solo toca lo suyo.** Su configuración solo trae lo de sus segmentos (ni credenciales, ni nada
+  de otros segmentos), y de lo que manda, lo que no es de sus segmentos se quita y se cuenta («Datos descartados»): al
+  recibirlo y otra vez al apuntarlo, con los segmentos de ese momento.
+- **La ingesta va partida por privilegios.** La web, que tiene los secretos, solo comprueba y guarda el informe tal
+  cual; lo apunta el descubrimiento con la cuenta `escaner` (que en las sondas solo puede leerlas, sin su token, y
+  cambiar el estado de sus informes), con el mismo código que lo que lee el escáner: una sonda tomada puede lo mismo
+  que un equipo que mintiera al escáner en sus segmentos (IPs a «Revisar», puertos, avisos), y nada más. Todo queda
+  firmado «Sonda <nombre>» en el historial.
+- **En la sonda, lo mínimo**: solo Docker en la máquina, y un contenedor con el disco de solo lectura, sin
+  capacidades salvo NET_RAW, sin ganar privilegios y sin base, clave de cifrado ni credenciales; su token, en un
+  fichero solo para root. La imagen es la del central, fijada por la misma huella del registro.
+
+Lo que no cubre: una sonda es tan de fiar como lo que ve en su red (como el escáner), y el bastionado del central
+todavía no tiene una lista propia para las IPs de las sondas (van en `REDES_USUARIOS`; ver
+[Limitaciones](09-limitaciones.md)).
 
 ## Los exámenes
 

@@ -17,8 +17,9 @@ administración en Ajustes → Dominio:
 - "Solo lectura": ver todo, sin cambiar nada.
 Los dos ven los perfiles de acceso (sus claves no las enseña ninguna página); los crea y cambia la administración.
 "Ver todo" es todo el inventario: los Ajustes (con lo que no va a Nagios) y los Campos personalizados son de
-administración (como en el menú) y ninguno de los dos grupos los ve. Tampoco lo que ya no existe: los permisos de una tabla que quitó una migración (las
-asignaciones de personas a máquinas y sus roles) siguen en la base hasta remove_stale_contenttypes, y no se dan.
+administración (como en el menú) y ninguno de los dos grupos los ve; las sondas (sondas/, que no está en APPS),
+tampoco. Tampoco lo que ya no existe: los permisos de una tabla que quitó una migración (las asignaciones de personas
+a máquinas y sus roles) siguen en la base hasta remove_stale_contenttypes, y no se dan.
 """
 from django.contrib.auth.models import Group, Permission
 from django.core.management.base import BaseCommand

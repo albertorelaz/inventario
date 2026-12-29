@@ -1,0 +1,71 @@
+{% extends 'base.html' %}
+{# La ficha de una sonda: cómo está, sus segmentos y sus últimos informes (sondas/vistas.py) #}
+
+{% block migas %}<div class="page-pretitle"><a href="{% url 'sondas:lista' %}" class="text-reset">Sondas</a></div>{% endblock %}
+{% block subtitulo %}{% if sonda.descripcion %}<div class="text-secondary mt-1">{{ sonda.descripcion }}</div>{% endif %}{% endblock %}
+
+{% block acciones %}
+  {% if puede_cambiar %}
+    <a href="{% url 'sondas:editar' sonda.pk %}" class="btn"><i class="ti ti-pencil" aria-hidden="true"></i> Editar</a>
+    <form method="post" action="{% url 'sondas:token' sonda.pk %}" class="d-inline">{% csrf_token %}<button type="submit" class="btn" title="El token de ahora deja de valer y sale uno nuevo, una sola vez"><i class="ti ti-key" aria-hidden="true"></i> Cambiar el token</button></form>
+    {% if not sonda.revocada %}<form method="post" action="{% url 'sondas:revocar' sonda.pk %}" class="d-inline">{% csrf_token %}<button type="submit" class="btn btn-outline-danger" title="Su token deja de valer en el acto"><i class="ti ti-ban" aria-hidden="true"></i> Revocar</button></form>{% endif %}
+  {% endif %}
+  {% if puede_borrar %}<a href="{% url 'sondas:borrar' sonda.pk %}" class="btn btn-outline-danger"><i class="ti ti-trash" aria-hidden="true"></i> Borrar</a>{% endif %}
+{% endblock %}
+
+{% block contenido %}
+<div class="row row-cards">
+  <div class="col-lg-5">
+    <div class="card mb-3">
+      <div class="card-header"><h3 class="card-title">Cómo está</h3><div class="card-actions"><span class="badge bg-{{ color }}-lt">{{ estado }}</span></div></div>
+      <div class="card-body">
+        {% if sonda.revocada %}<div class="alert alert-danger py-2">Revocada el {{ sonda.revocada|date:'d/m/Y H:i' }}: su token no vale y no se apunta nada de lo que mande. Para volver a usarla, «Cambiar el token». Sus segmentos siguen siendo suyos: el escáner de este servidor no los recorre mientras lo sean.</div>{% endif %}
+        <div class="datagrid">
+          <div class="datagrid-item"><div class="datagrid-title">Última conexión</div><div class="datagrid-content">{% if sonda.ultima_conexion %}{{ sonda.ultima_conexion|date:'d/m/Y H:i' }}{% if sonda.ultima_ip %} desde {{ sonda.ultima_ip }}{% endif %}{% else %}Aún no se ha conectado{% endif %}</div></div>
+          <div class="datagrid-item"><div class="datagrid-title">Último informe</div><div class="datagrid-content">{% if sonda.ultimo_informe %}{{ sonda.ultimo_informe|date:'d/m/Y H:i' }}{% else %}—{% endif %}</div></div>
+          <div class="datagrid-item"><div class="datagrid-title">Versión</div><div class="datagrid-content text-break">{% if sonda.version %}{{ sonda.version }}{% else %}—{% endif %}{% if al_dia is not None %}<div>{% if al_dia %}<span class="badge bg-green-lt">La del servidor</span>{% else %}<span class="badge bg-orange-lt">No es la del servidor: actualízala</span>{% endif %}</div>{% endif %}</div></div>
+          <div class="datagrid-item"><div class="datagrid-title">Por apuntar</div><div class="datagrid-content">{{ pendientes }}</div></div>
+          <div class="datagrid-item"><div class="datagrid-title">Datos descartados ({{ dias }} días)</div><div class="datagrid-content">{{ descartados }}</div></div>
+          <div class="datagrid-item"><div class="datagrid-title">Informes rechazados</div><div class="datagrid-content">{{ sonda.rechazados }}{% if sonda.ultimo_rechazo %}<div class="text-secondary small">El último: {{ sonda.ultimo_rechazo }}</div>{% endif %}</div></div>
+          <div class="datagrid-item"><div class="datagrid-title">Con error ({{ dias }} días)</div><div class="datagrid-content">{{ errores }}</div></div>
+          <div class="datagrid-item"><div class="datagrid-title">Token</div><div class="datagrid-content">{% if sonda.revocada %}Revocado{% elif sonda.token_creado %}Creado el {{ sonda.token_creado|date:'d/m/Y H:i' }}{% else %}—{% endif %}</div></div>
+        </div>
+        <p class="text-secondary small mt-3 mb-0">«Datos descartados»: lo que la sonda ha mandado de fuera de sus segmentos, que no se apunta. «Rechazados»: informes que no eran del formato. Si salen, mira el registro de la sonda (la guía, «Sondas»).</p>
+      </div>
+    </div>
+    <div class="card mb-3">
+      <div class="card-header"><h3 class="card-title">Segmentos que lee</h3></div>
+      <div class="list-group list-group-flush">
+        {% for s in segmentos %}
+          <a href="{{ s.get_absolute_url }}" class="list-group-item list-group-item-action">{{ s.red }}{% if s.descripcion %} <span class="text-secondary">· {{ s.descripcion }}</span>{% endif %}{% if not s.escanear %} <span class="badge bg-orange-lt">sin «Escanear»: no lo recorre</span>{% endif %}</a>
+        {% empty %}
+          <div class="list-group-item text-secondary">Ninguno: con «Editar» se le asignan.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Últimos informes</h3></div>
+      <div class="table-responsive">
+        <table class="table table-vcenter card-table">
+          <thead><tr><th>Recibido</th><th>Qué</th><th>Estado</th><th>Descartados</th><th>Resultado</th></tr></thead>
+          <tbody>
+            {% for i in informes %}
+              <tr>
+                <td class="text-nowrap">{{ i.recibido|date:'d/m/Y H:i' }}</td>
+                <td>{{ i.get_tipo_display }}</td>
+                <td><span class="badge bg-{% if i.estado == 'aplicado' %}green{% elif i.estado == 'error' %}red{% elif i.estado == 'descartado' %}secondary{% else %}azure{% endif %}-lt">{{ i.get_estado_display }}</span></td>
+                <td>{{ i.descartados }}</td>
+                <td class="small">{% if i.errores %}<div class="text-danger">{{ i.errores|truncatechars:300 }}</div>{% endif %}{% if i.resumen %}<details><summary>{{ i.resumen|truncatechars:90 }}</summary><pre class="small mb-0">{{ i.resumen|truncatechars:4000 }}</pre></details>{% endif %}</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="5" class="text-secondary">Aún no ha mandado ninguno.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

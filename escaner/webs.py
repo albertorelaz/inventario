@@ -698,10 +698,11 @@ def toca(web, ahora):
     return ahora - web.leida >= (REINTENTAR if fallo else RELEER)
 
 
-def lee(ips, ahora=None, abiertos=None, lector=None):
+def lee(ips, ahora=None, abiertos=None, lector=None, autor=AUTOR):
     """Lee y apunta las webs de los puertos web de esas IPs (ver el principio del módulo): primero a la IP y después por
     sus nombres. Devuelve un Resultado. Las lecturas van a la vez (SIMULTANEAS) y fuera de cualquier transacción; cada
-    web se apunta en la suya."""
+    web se apunta en la suya, firmada por autor. lector: el que lee cada una (lee_una); el de los informes de una sonda
+    (sondas/aplica.py) da lo que ella ha leído, y None en lo que no ha leído: eso no se apunta, como si no tocara."""
     from certificados.models import Certificado
     from descubrimiento.models import WebEncontrada
     ahora = ahora or timezone.now()
@@ -726,7 +727,8 @@ def lee(ips, ahora=None, abiertos=None, lector=None):
     leidas = []
     if leer:
         with ThreadPoolExecutor(max_workers=min(SIMULTANEAS, len(leer))) as hilos:
-            leidas = list(hilos.map(una, leer))
+            leidas = [(t, lectura) for t, lectura in hilos.map(una, leer) if lectura is not None]
+        resultado.leidas = len(leidas)
     de_la_ip = {t.abierto.pk: lectura for t, lectura in leidas}
 
     # por sus nombres: los que ya tienen su fila, si toca, y los nuevos de las que se acaban de leer a la IP
@@ -736,7 +738,9 @@ def lee(ips, ahora=None, abiertos=None, lector=None):
 
     trabajos = que_leer_por_nombre(objetivos, de_la_ip, ya, ahora, resultado)
     resultado.por_nombre = len(trabajos)
-    por_nombres = nombres.a_la_vez(trabajos, por_nombre, SIMULTANEAS, ip_de=lambda trabajo: trabajo[0].ip)
+    por_nombres = [(trabajo, lectura) for trabajo, lectura
+                   in nombres.a_la_vez(trabajos, por_nombre, SIMULTANEAS, ip_de=lambda trabajo: trabajo[0].ip)
+                   if lectura is not None]
 
     huellas = {lectura.huella for _, lectura in [*leidas, *por_nombres] if lectura.huella}
     por_huella = {}
@@ -746,7 +750,8 @@ def lee(ips, ahora=None, abiertos=None, lector=None):
     for t, lectura in leidas:
         if lectura.codigo is not None:
             resultado.responden += 1
-        _apunta(t, lectura, ya.get((t.abierto.pk, '')), por_huella.get(lectura.huella), ahora, resultado)
+        _apunta(t, lectura, ya.get((t.abierto.pk, '')), por_huella.get(lectura.huella), ahora, resultado,
+                autor=autor)
     for (t, nombre, _), lectura in por_nombres:
         web = ya.get((t.abierto.pk, nombre))
         por_que = sin_nada_propio(lectura, la_de_la_ip(de_la_ip.get(t.abierto.pk), ya.get((t.abierto.pk, ''))), t,
@@ -754,7 +759,8 @@ def lee(ips, ahora=None, abiertos=None, lector=None):
         if web is None and por_que:
             resultado.sin_nada_propio += 1
             continue
-        _apunta(t, lectura, web, por_huella.get(lectura.huella), ahora, resultado, nombre, sin_nada=por_que)
+        _apunta(t, lectura, web, por_huella.get(lectura.huella), ahora, resultado, nombre, sin_nada=por_que,
+                autor=autor)
     if resultado.no_valen or resultado.sin_probar:
         log.info('Webs: %s nombres de los certificados no se piden porque no valen (%s) y %s nombres se quedan sin '
                  'probar (%s)', resultado.no_valen, ', '.join(resultado.ejemplos) or '-', resultado.sin_probar,
@@ -775,10 +781,25 @@ def que_leer_por_nombre(objetivos, de_la_ip, ya, ahora, resultado):
     Con los topes de nombres.para (por puerto) y nombres.topes (por IP y por pasada): lo que no cabe se cuenta en el
     resultado (y lo que no vale de los certificados).
     """
-    from descubrimiento.models import EstadoWeb, PasoNombres
+    from descubrimiento.models import PasoNombres
     # los nombres del inventario, solo si hay alguna recién leída a la IP (si no, solo se releen los que tienen fila)
     conocidos = nombres.Conocidos([t.abierto.ip for t in objetivos]) if de_la_ip else None
     probados = nombres.probados_en(de_la_ip, PasoNombres.WEBS)
+    trabajos, candidatos = elige_por_nombre(objetivos, de_la_ip, ya, ahora, resultado, conocidos, probados)
+    pedidos = defaultdict(list)
+    for t, nombre, _ in trabajos:
+        if (t.abierto.pk, nombre) not in ya:
+            pedidos[t.abierto.pk].append(nombre)
+    nombres.apunta_probados(PasoNombres.WEBS, pedidos, candidatos, probados, ahora)
+    return trabajos
+
+
+def elige_por_nombre(objetivos, de_la_ip, ya, ahora, resultado, conocidos, probados):
+    """Lo de que_leer_por_nombre sin la base: ([(Objetivo, nombre, https primero)], {id del puerto: candidatos}).
+    ya: {(id del puerto, host): la fila (leida, error y estado)}; conocidos: los nombres del inventario (de y
+    del_puerto, como nombres.Conocidos, de t.abierto.ip); probados: nombres.probados_en. La sonda (sondas/lectura.py)
+    elige así lo que lee, con lo que le manda el servidor central en vez de las filas."""
+    from descubrimiento.models import EstadoWeb
     con_fila, descartadas = defaultdict(list), defaultdict(list)
     for (pk, host), web in ya.items():
         if host:
@@ -812,12 +833,7 @@ def que_leer_por_nombre(objetivos, de_la_ip, ya, ahora, resultado):
     trabajos, no_caben = nombres.topes(trabajos, ip_de=lambda trabajo: trabajo[0].ip,
                                        releer=lambda trabajo: (trabajo[0].abierto.pk, trabajo[1]) in ya)
     resultado.sin_probar += no_caben
-    pedidos = defaultdict(list)
-    for t, nombre, _ in trabajos:
-        if (t.abierto.pk, nombre) not in ya:
-            pedidos[t.abierto.pk].append(nombre)
-    nombres.apunta_probados(PasoNombres.WEBS, pedidos, candidatos, probados, ahora)
-    return trabajos
+    return trabajos, candidatos
 
 
 def la_de_la_ip(leida, fila):
@@ -876,10 +892,13 @@ def sin_nada_propio(por_nombre, de_la_ip, objetivo, nombre):
     return ''
 
 
-def _apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre='', sin_nada=''):
+def _apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre='', sin_nada='', autor=AUTOR):
     """apunta, con lo que no se puede apuntar en los errores del resultado."""
     try:
-        apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre, sin_nada)
+        # el autor, solo si no es el de siempre (el de los informes de una sonda): así, apunta sigue admitiendo lo
+        # mismo que antes (las pruebas la cambian por funciones con esos argumentos)
+        apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre, sin_nada,
+               **({} if autor == AUTOR else {'autor': autor}))
     except DatabaseError as e:
         resultado.errores.append((objetivo.donde(nombre), str(e).splitlines()[0] if str(e) else type(e).__name__))
 
@@ -888,14 +907,14 @@ def _apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre='',
 LEIDO = ('esquema', 'codigo', 'url', 'titulo', 'servidor', 'tipo', 'redirige_a', 'certificado_id', 'huella')
 
 
-def apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre='', sin_nada=''):
+def apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre='', sin_nada='', autor=AUTOR):
     """Apunta una lectura en la web de su puerto y su nombre ('': la de la IP; la crea si no estaba): solo lo leído,
     nunca su estado ni su revisión (una persona puede estar cambiándolos a la vez). sin_nada: la de un nombre que ya no
     enseña nada suyo (sin_nada_propio, el porqué): se queda lo de antes, con ese error, y no se ha visto ahora."""
     from descubrimiento.models import WebEncontrada
     valores = {}
     if sin_nada and web is not None:
-        with pghistory.context(usuario=AUTOR, motivo=f'Leída en {objetivo.donde(nombre)}'), transaction.atomic():
+        with pghistory.context(usuario=autor, motivo=f'Leída en {objetivo.donde(nombre)}'), transaction.atomic():
             web.leida, web.error = ahora, limpio(sin_nada, LARGO_ERROR)
             web.save(update_fields=['leida', 'error'])
         return
@@ -903,7 +922,7 @@ def apunta(objetivo, lectura, web, certificado_id, ahora, resultado, nombre='', 
         valores = {'esquema': lectura.esquema, 'codigo': lectura.codigo, 'url': lectura.url,
                    'titulo': lectura.titulo, 'servidor': lectura.servidor, 'tipo': lectura.tipo,
                    'redirige_a': lectura.redirige_a, 'certificado_id': certificado_id, 'huella': lectura.huella}
-    with pghistory.context(usuario=AUTOR, motivo=f'Leída en {objetivo.donde(nombre)}'), transaction.atomic():
+    with pghistory.context(usuario=autor, motivo=f'Leída en {objetivo.donde(nombre)}'), transaction.atomic():
         if web is None:
             try:
                 with transaction.atomic():

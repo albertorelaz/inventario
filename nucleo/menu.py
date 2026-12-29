@@ -161,6 +161,8 @@ MENU = [
         ('Campos personalizados', 'nucleo:campopersonalizado_lista', '', 'ti-forms', 'nucleo.change_campopersonalizado',
          'nucleo.campopersonalizado'),
         ('Ajustes', 'nucleo:ajustes', '', 'ti-adjustments', 'nucleo.change_ajustes', 'ajustes'),
+        # las máquinas pequeñas que leen los segmentos lejanos y se lo mandan a este servidor (sondas/)
+        ('Sondas', 'sondas:lista', '', 'ti-access-point', 'sondas.view_sonda', 'sondas'),
         # lo que hay que mirar a mano en los datos (nucleo/registros.py)
         ('Comprobación de datos', 'nucleo:comprobacion', '', 'ti-list-check', 'nucleo.change_ajustes', 'comprobacion'),
     ]),

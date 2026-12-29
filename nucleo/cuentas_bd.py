@@ -9,7 +9,8 @@ root, va con la red del servidor y lee lo que le llega de la red, así que si ca
   descubiertos, los puertos abiertos, cuándo ha pedido cada nombre nuevo de un puerto...) todo lo que hace falta; de
   las apps encontradas, solo lo que lee de cada web (su estado y su revisión son de quien las revisa); en las del
   inventario, solo las columnas que pone él (de una máquina, su estado y cuándo se vio; de Ajustes, cuándo fue el
-  último escaneo de puertos).
+  último escaneo de puertos); de los informes de las sondas, lo que sale de apuntarlos (lo que traen lo guarda la web,
+  y las huellas de sus tokens ni las lee).
 - Del historial, añade lo de lo que escribe (las tablas de los cambios de esos modelos y la de los contextos); como la
   aplicación, no cambia ni borra nada de lo que ya está.
 
@@ -23,14 +24,17 @@ from django.db import DEFAULT_DB_ALIAS, connections, transaction
 
 ESCANER = 'escaner'
 
-# las apps de lo que lee (lo de la red y del inventario de equipos, Ajustes y el historial de todo eso)
+# las apps de lo que lee (lo de la red y del inventario de equipos, Ajustes, las sondas y sus informes, y el historial
+# de todo eso)
 LEE = ('aplicaciones', 'certificados', 'conexiones', 'contenttypes', 'descubrimiento', 'escaner', 'maquinas', 'nucleo',
-       'pghistory', 'red', 'ubicaciones')
-# y lo que no, aunque sea de esas: las claves (cifradas, pero claves) y lo de las cuentas
-NO_LEE = ('descubrimiento.PerfilAcceso', 'nucleo.Dominio', 'nucleo.PreferenciaLista', 'nucleo.Nota')
+       'pghistory', 'red', 'sondas', 'ubicaciones')
+# y lo que no, aunque sea de esas: las claves (cifradas, pero claves), lo de las cuentas y las huellas de los tokens de
+# las sondas
+NO_LEE = ('descubrimiento.PerfilAcceso', 'nucleo.Dominio', 'nucleo.PreferenciaLista', 'nucleo.Nota',
+          'sondas.TokenSonda')
 
 # lo que escribe: (modelo, lo que puede en toda la tabla, las columnas que puede cambiar). Lo ha sacado de las pruebas
-# (cada consulta de escaner/motor.py, puertos.py y escucha.py) y lo comprueba escaner/tests_cuenta.py
+# (cada consulta de escaner/motor.py, puertos.py, escucha.py y sondas/aplica.py) y lo comprueba escaner/tests_cuenta.py
 ESCRIBE = (
     ('escaner.Aviso', ('INSERT', 'UPDATE'), ()),
     ('escaner.Avistamiento', ('INSERT', 'UPDATE'), ()),
@@ -50,6 +54,8 @@ ESCRIBE = (
     ('certificados.Certificado', ('INSERT',), ('huella', 'retirado', 'modificado')),
     ('certificados.Certificado_maquinas', ('INSERT',), ()),
     ('nucleo.Ajustes', (), ('ultimo_escaneo_puertos',)),
+    # de los informes de las sondas, lo que sale de apuntarlos (sondas/aplica.py); lo que traen lo pone la web
+    ('sondas.ReporteSonda', (), ('estado', 'procesado', 'descartados', 'errores', 'resumen')),
 )
 
 
