@@ -37,7 +37,13 @@ REVISA = {'descubrimiento.equipodescubierto': {'change'}, 'descubrimiento.webenc
 # lo que se puede abrir sin entrar
 PUBLICAS = {'login', 'primer_acceso', 'logout', 'nucleo:logo',
             # el código del doble factor, tras la contraseña (sin ella, manda a entrar: accesos/tests_doble_factor.py)
-            'segundo_factor'}
+            'segundo_factor',
+            # lo que piden las sondas: sin sesión, con el token de cada una (sin él o con uno que no vale, 401 sin
+            # nada más: sondas/tests_api.py)
+            'sondas:api_configuracion', 'sondas:api_informe'}
+# las únicas sin la comprobación CSRF: las de las sondas, que no usan la sesión ni las cookies (su token va en la
+# cabecera Authorization, que un navegador no manda solo desde otra web: no hay nada que falsificar)
+SIN_CSRF = {'sondas:api_configuracion', 'sondas:api_informe'}
 # las demás direcciones que no son de rutas(): quién las ve (todas piden entrar)
 #   'todos': cualquiera que haya entrado (lo que enseñan va filtrado por sus permisos)
 #   'inventario': lo de ver el inventario (las IPs para el escáner, las máquinas para Virtualización, las aplicaciones
@@ -58,6 +64,8 @@ OTRAS = {
     'escaner:segmento_avisos_exportar': 'inventario', 'escaner:ip_avisos_exportar': 'inventario',
     'escaner:conflictos_revisados_exportar': 'inventario', 'escaner:ips_en_conflicto_exportar': 'inventario',
     'escaner:cobertura_exportar': 'inventario',
+    # Servicios expuestos: los puertos abiertos con riesgo, quien ve los puertos abiertos (escaner/tests_identificacion.py)
+    'red:servicios_expuestos': 'inventario',
     # las pestañas con la lista de otra tabla (nucleo.vistas.PestanaLista): ver la ficha y ver esa tabla
     'red:segmento_ips': 'inventario', 'red:direccionip_puertos': 'inventario', 'maquinas:maquina_ips': 'inventario',
     'maquinas:maquina_macs': 'inventario', 'maquinas:maquina_puertos': 'inventario',
@@ -109,13 +117,17 @@ OTRAS = {
     # dar de alta una app encontrada (con su aplicación y su despliegue), descartarla y volver a mostrarla
     # (descubrimiento/tests_encontradas.py)
     'descubrimiento:webencontrada_alta': 'revisa', 'descubrimiento:webencontrada_descartar': 'post',
-    'descubrimiento:webencontrada_mostrar': 'post',
+    'descubrimiento:webencontrada_mostrar': 'post', 'descubrimiento:webencontrada_gestion': 'post',
+    'descubrimiento:webencontrada_descartar_varias': 'post',
     'descubrimiento:perfilacceso_probar': 'admin', 'descubrimiento:perfilacceso_clave_api': 'admin',
     'perifericos:ubicaciones_de_la_sede': 'inventario',
     'perifericos:marcar_verificados': 'post',
     # el doble factor de cada uno: la página y lo que se cambia con un código (accesos/tests_doble_factor.py)
     'doble_factor': 'todos', 'doble_factor_activar': 'post', 'doble_factor_codigos': 'post',
     'doble_factor_quitar': 'post',
+    # Administración → Sondas: solo la administración (sondas/tests_vistas.py)
+    'sondas:lista': 'admin', 'sondas:alta': 'admin', 'sondas:ficha': 'admin', 'sondas:editar': 'admin',
+    'sondas:borrar': 'admin', 'sondas:token': 'post', 'sondas:revocar': 'post',
 }
 VISTAS = ('lista', 'exportar', None, 'historial', 'historial_exportar', 'notas_exportar', 'nuevo', 'editar', 'borrar')
 ACCION = {'lista': 'view', 'exportar': 'view', None: 'view', 'historial': 'view', 'historial_exportar': 'view',
@@ -242,7 +254,8 @@ class PermisosDeCadaPagina(ConGrupos):
                 'descubrimiento:perfilacceso_clave_api': [d.perfil.pk],
                 **{f'descubrimiento:equipodescubierto_{a}': [self.descubierto.pk]
                    for a in ('alta', 'asociar', 'ignorar')},
-                'descubrimiento:webencontrada_alta': [self.web.pk]}
+                'descubrimiento:webencontrada_alta': [self.web.pk],
+                'sondas:ficha': [1], 'sondas:editar': [1], 'sondas:borrar': [1]}
         for nombre, quien in OTRAS.items():
             if quien == 'post':
                 continue
@@ -292,17 +305,23 @@ class PermisosDeCadaPagina(ConGrupos):
                                  403),
                                 (reverse('descubrimiento:webencontrada_descartar', args=[self.web.pk]), {}, 403),
                                 (reverse('descubrimiento:webencontrada_mostrar', args=[self.web.pk]), {}, 403),
+                                (reverse('descubrimiento:webencontrada_gestion', args=[self.web.pk]),
+                                 {'accion': 'confirmar', 'maquina': d.pc.pk}, 403),
+                                (reverse('descubrimiento:webencontrada_descartar_varias'),
+                                 {'filtros': '', 'confirmado': 'si'}, 403),
                                 (reverse('perifericos:marcar_verificados'), {'filtros': '', 'confirmado': 'si'}, 405),
                                 (reverse('conexiones:sugerencias_crear'), {'una': f'{d.pc.pk}-{d.pc.pk}-0'}, 405),
                                 (reverse('conexiones:sugerencias_descartar'), {'una': f'{d.pc.pk}-{d.pc.pk}-0'}, 405),
-                                (reverse('conexiones:sugerencias_recuperar'), {}, 405)):
+                                (reverse('conexiones:sugerencias_recuperar'), {}, 405),
+                                (reverse('sondas:token', args=[1]), {}, 405),
+                                (reverse('sondas:revocar', args=[1]), {}, 405)):
             with self.subTest(url=url):
                 self.assertEqual(self.client.post(url, datos).status_code, 403)
                 self.assertEqual(self.client.get(url).status_code, get)
         d.aviso.refresh_from_db()
         self.assertIsNone(d.aviso.revisado)
         self.web.refresh_from_db()
-        self.assertEqual((self.web.estado, self.web.revisada_por), ('nueva', None))
+        self.assertEqual((self.web.estado, self.web.revisada_por, self.web.maquina_gestionada), ('nueva', None, None))
         self.assertFalse(MaquinaFueraDeNagios.objects.exists())
         self.assertFalse(PuertoFueraDeNagios.objects.exists())
 
@@ -420,9 +439,9 @@ class Formularios(ConGrupos):
         self.assertFalse(MaquinaFueraDeNagios.objects.exists())
         self.assertFalse(PuertoFueraDeNagios.objects.exists())
         self.assertTrue(Ajustes.actuales().nagios_puertos)
-        # ninguna vista se salta la comprobación
+        # ninguna vista se salta la comprobación (salvo las de las sondas, sin sesión: SIN_CSRF)
         for nombre, patron in direcciones():
-            self.assertFalse(getattr(patron.callback, 'csrf_exempt', False), nombre)
+            self.assertEqual(getattr(patron.callback, 'csrf_exempt', False), nombre in SIN_CSRF, nombre)
 
     def test_volver_y_next_no_llevan_a_otra_web(self):
         d = self.d

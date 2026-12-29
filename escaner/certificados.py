@@ -3,6 +3,7 @@ Los certificados que enseñan los puertos TLS (HTTPS) de las IPs que escanea el 
 lee() va después de su transacción). Solo se miran esas IPs, las de los segmentos con «Escanear» (las de las máquinas
 excluidas del descubrimiento, nunca), y solo los puertos que acaba de ver abiertos:
 - los de un servicio TLS (https, https-alt, proxmox, winrm-https) o con un número de PUERTOS_TLS;
+- los que hablan TLS, en cualquier puerto (lo ha visto la identificación de servicios: escaner/identificacion.py);
 - el puerto de los despliegues de su máquina que responden «Sí»: un Tomcat en el 8080 con TLS también se lee.
 Se lee el certificado sin comprobar su cadena (sondas.certificado), y de él el CN (o el primer nombre DNS de sus
 otros nombres), sus otros nombres (SAN, DNS e IP), el emisor, las fechas (locales), el nº de serie y la huella SHA-256.
@@ -168,6 +169,13 @@ def _analiza(der):
         huella=hashlib.sha256(der).hexdigest().upper(), autofirmado=cert.issuer == cert.subject)
 
 
+def es_tls(servicio, puerto, tls=False, desplegado=False):
+    """¿Se lee el certificado de este puerto? Su servicio, su número, que hable TLS (identificacion.py) o que lo diga
+    un despliegue de su máquina (ver el principio del módulo). Sin la base: lo usa también la sonda remota
+    (sondas/lectura.py), para elegir lo mismo."""
+    return (servicio or '').strip().lower() in SERVICIOS_TLS or puerto in PUERTOS_TLS or bool(tls) or desplegado
+
+
 def que_leer(ips, abiertos=None):
     """[(ip, puerto, DireccionIP)] de lo que se lee. ips = {ip (texto): DireccionIP}, las que acaba de escanear el
     escaneo de puertos; abiertos = {ip: {puertos}} los que acaba de ver abiertos (sin él, los TCP de esas IPs que no
@@ -178,7 +186,7 @@ def que_leer(ips, abiertos=None):
         return []
     por_id = {o.pk: (ip, o) for ip, o in ips.items()}
     filas = (PuertoAbierto.objects.filter(ip_id__in=por_id, protocolo=Protocolo.TCP)
-             .exclude(estado=EstadoPuerto.CERRADO).values_list('ip_id', 'puerto', 'servicio'))
+             .exclude(estado=EstadoPuerto.CERRADO).values_list('ip_id', 'puerto', 'servicio', 'tls'))
     maquinas = {o.maquina_id for o in ips.values() if o.maquina_id}
     despliegues = set()
     if maquinas:
@@ -186,20 +194,21 @@ def que_leer(ips, abiertos=None):
             maquina_id__in=maquinas, responde=Responde.SI.value, puerto__isnull=False)
             .values_list('maquina_id', 'puerto'))
     salida = []
-    for ip_id, puerto, servicio in filas:
+    for ip_id, puerto, servicio, tls in filas:
         ip, o = por_id[ip_id]
         if abiertos is not None and puerto not in abiertos.get(ip, ()):
             continue
-        if (servicio or '').strip().lower() in SERVICIOS_TLS or puerto in PUERTOS_TLS \
-                or (o.maquina_id, puerto) in despliegues:
+        if es_tls(servicio, puerto, tls, (o.maquina_id, puerto) in despliegues):
             salida.append((ip, puerto, o))
     return sorted(set(salida), key=lambda t: (t[0], t[1]))
 
 
-def lee(ips, ahora=None, abiertos=None, sonda=None):
+def lee(ips, ahora=None, abiertos=None, sonda=None, autor=AUTOR):
     """Lee y apunta los certificados de los puertos TLS de esas IPs (ver el principio del módulo): a la IP y con cada
     nombre de cada puerto. Devuelve un Resultado. Las lecturas van a la vez (SIMULTANEAS; con nombre, nombres.POR_IP
-    como mucho a una misma IP) y fuera de cualquier transacción; cada certificado se apunta en la suya."""
+    como mucho a una misma IP) y fuera de cualquier transacción; cada certificado se apunta en la suya, firmado por
+    autor. sonda: la que lee cada uno (sondas.certificado); la de los informes de una sonda (sondas/aplica.py) da lo
+    que ella ha leído (None, lo que no ha leído o no enseña certificado)."""
     ahora = ahora or timezone.now()
     sonda = sonda or sondas.certificado
     objetivos = que_leer(ips, abiertos)
@@ -248,7 +257,9 @@ def lee(ips, ahora=None, abiertos=None, sonda=None):
             # cada uno en lo suyo: uno que la base no admite (o que no se puede guardar) no deja la conexión a medias
             # ni para los demás
             with transaction.atomic():
-                apunta(datos, o.maquina, donde, apuntado)
+                # el autor, solo si no es el de siempre (el de los informes de una sonda): apunta sigue admitiendo
+                # lo mismo que antes
+                apunta(datos, o.maquina, donde, apuntado, **({} if autor == AUTOR else {'autor': autor}))
         except Exception as e:  # noqa: BLE001  también un error de la base: uno no para los demás
             resultado.errores.append((donde, _mensaje(e)))
         else:       # se cuenta cuando su savepoint ha salido bien: el que se deshace no está apuntado
@@ -281,6 +292,21 @@ def que_leer_por_nombre(leidas, resultado, ahora):
     abiertos = {(ip_id, puerto): pk for pk, ip_id, puerto in PuertoAbierto.objects.filter(
         ip_id__in=direcciones, protocolo=Protocolo.TCP).values_list('pk', 'ip_id', 'puerto')}
     probados = nombres.probados_en(abiertos.values(), PasoNombres.CERTIFICADOS)
+    trabajos, candidatos = elige_por_nombre(leidas, resultado, conocidos, con_fila, descartadas, abiertos, probados)
+    pedidos = defaultdict(list)
+    for _, puerto, o, nombre in trabajos:
+        if (o.pk, puerto) in abiertos and nombre not in con_fila.get((o.pk, puerto), ()):
+            pedidos[abiertos[(o.pk, puerto)]].append(nombre)
+    nombres.apunta_probados(PasoNombres.CERTIFICADOS, pedidos, candidatos, probados, ahora)
+    return trabajos
+
+
+def elige_por_nombre(leidas, resultado, conocidos, con_fila, descartadas, abiertos, probados):
+    """Lo de que_leer_por_nombre sin la base: ([(ip, puerto, DireccionIP, nombre)], {id del puerto: candidatos}).
+    con_fila y descartadas: {(id de la IP, puerto): [hosts]} de sus webs por nombre (todas y las descartadas);
+    abiertos: {(id de la IP, puerto): id del puerto}; conocidos: los nombres del inventario (de y del_puerto, como
+    nombres.Conocidos); probados: nombres.probados_en. La sonda (sondas/lectura.py) elige así lo que lee, con lo que le
+    manda el servidor central en vez de las filas."""
     trabajos, candidatos = [], {}
     for (ip, puerto, o, _), der in leidas:
         abierto = abiertos.get((o.pk, puerto))
@@ -297,12 +323,7 @@ def que_leer_por_nombre(leidas, resultado, ahora):
     trabajos, no_caben = nombres.topes(trabajos, ip_de=lambda t: t[0],
                                        releer=lambda t: t[3] in con_fila.get((t[2].pk, t[1]), ()))
     resultado.sin_probar += no_caben
-    pedidos = defaultdict(list)
-    for _, puerto, o, nombre in trabajos:
-        if (o.pk, puerto) in abiertos and nombre not in con_fila.get((o.pk, puerto), ()):
-            pedidos[abiertos[(o.pk, puerto)]].append(nombre)
-    nombres.apunta_probados(PasoNombres.CERTIFICADOS, pedidos, candidatos, probados, ahora)
-    return trabajos
+    return trabajos, candidatos
 
 
 def _mensaje(e):
@@ -324,10 +345,10 @@ def _ya_esta(datos):
     return c
 
 
-def apunta(datos, maquina, donde, resultado):
+def apunta(datos, maquina, donde, resultado, autor=AUTOR):
     """Apunta un certificado leído (no autofirmado) en la máquina de su IP."""
     from certificados.models import Certificado
-    with pghistory.context(usuario=AUTOR, motivo=f'Leído en {donde}'):
+    with pghistory.context(usuario=autor, motivo=f'Leído en {donde}'):
         intento = Resultado()
         try:
             with transaction.atomic():

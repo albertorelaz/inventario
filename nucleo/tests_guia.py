@@ -110,20 +110,29 @@ class LoQueCuentaLaGuia(SimpleTestCase):
         for clave, nombre in Aviso.Tipo.choices:
             self.assertIn(f'**{clave} · {nombre}**', escaner)
 
+    def test_los_riesgos_de_los_servicios(self):
+        from escaner.servicios import RIESGOS
+        escaner = texto('escaner.md')
+        for titulo, _ in RIESGOS.values():
+            self.assertIn(titulo, escaner)
+
     def test_las_frecuencias_del_escaneo_de_puertos(self):
         from nucleo.models import Ajustes
         ajustes = texto('ajustes.md')
         for _, nombre in Ajustes._meta.get_field('frecuencia_puertos').choices:
             self.assertIn(nombre, ajustes)
+        for _, nombre in Ajustes._meta.get_field('frecuencia_amplio').choices:
+            self.assertIn(nombre, ajustes)
 
-    def test_los_puertos_comunes_son_casi_200(self):
+    def test_los_puertos_comunes_son_unos_260(self):
         from escaner.puertos import PUERTOS_COMUNES
 
         from .ajustes import AjustesFormulario
-        self.assertIn('casi 200', texto('ajustes.md'))
-        self.assertTrue(180 <= len(PUERTOS_COMUNES) < 200, len(PUERTOS_COMUNES))
+        self.assertIn('unos 260', texto('ajustes.md'))
+        self.assertIn('unos 260', texto('escaner.md'))
+        self.assertTrue(250 <= len(PUERTOS_COMUNES) < 275, len(PUERTOS_COMUNES))
         # y lo mismo dice la ayuda de la página de Ajustes (la que sale en la captura)
-        self.assertIn('casi 200', AjustesFormulario.base_fields['puertos_escaner'].help_text)
+        self.assertIn('unos 260', AjustesFormulario.base_fields['puertos_escaner'].help_text)
 
     def test_donde_esta_cada_cosa(self):
         """La tabla del índice: todas las secciones del menú, y «por renovar» solo donde hay esa opción."""

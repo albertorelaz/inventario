@@ -5,7 +5,7 @@ aplicación. Si el escáner necesita algo que no tiene (una tabla nueva que no e
 consulta falla aquí como fallaría en el servidor, aunque el escáner se coma el error, y la prueba lo dice.
 
 Lo que sale del escáner: las consultas con un marco de ENTRADAS en la pila (lo que lanza el contenedor descubrimiento:
-manage.py descubrimiento, escaner, puertos y escucha). Antes de cada una, SET ROLE escaner; después, RESET ROLE.
+manage.py descubrimiento, escaner, puertos, escucha e informes_sondas, que apunta lo que mandan las sondas). Antes de cada una, SET ROLE escaner; después, RESET ROLE.
 
 La lista (PRUEBAS) son las clases de pruebas cuyas consultas pasan por ENTRADAS. Una prueba nueva del escáner va en ella
 si es de una clase que no está.
@@ -23,16 +23,20 @@ from nucleo.cuentas_bd import ESCANER, da_permisos
 ENTRADAS = frozenset(str(Path(settings.BASE_DIR) / f) for f in (
     'escaner/motor.py', 'escaner/puertos.py', 'escaner/escucha.py',
     'escaner/management/commands/descubrimiento.py', 'escaner/management/commands/escaner.py',
-    'escaner/management/commands/puertos.py', 'escaner/management/commands/escucha.py'))
+    'escaner/management/commands/puertos.py', 'escaner/management/commands/escucha.py',
+    'escaner/management/commands/clasifica_webs.py',
+    'sondas/aplica.py', 'sondas/management/commands/informes_sondas.py'))
 
 PRUEBAS = (
     'escaner.tests.ControlDeCalidad', 'escaner.tests.EscaneoDePuertos', 'escaner.tests.EscuchaARP',
     'escaner.tests.EstadoConflicto', 'escaner.tests.Reglas',
     'escaner.tests_certificados.Lectura', 'escaner.tests_certificados.PorNombre',
     'escaner.tests_certificados.MalHecho', 'escaner.tests_certificados.ConCaracteresDeControl',
+    'escaner.tests_clasificacion.EnElEscaneo', 'escaner.tests_clasificacion.ElComando',
     'escaner.tests_cola.LaPasada',
     'escaner.tests_conflictos.ConflictoQueNoApuntoElEscaner',
     'escaner.tests_dns.EnElEscaneoDePuertos',
+    'escaner.tests_identificacion.ElAmplio', 'escaner.tests_identificacion.EnElEscaneo',
     'escaner.tests_mac.AltaEnlazada', 'escaner.tests_mac.FichaDeLaMaquina', 'escaner.tests_mac.MacDeOtraMaquina',
     'escaner.tests_mac.RevisarQueSeEnlaza', 'escaner.tests_mac.SinPisarLoQueSeCambiaAMano',
     'escaner.tests_parametros.LaEscucha', 'escaner.tests_parametros.LaPasada',
@@ -42,6 +46,9 @@ PRUEBAS = (
     'red.tests_importar_ips.CandidataImportadaYElEscaner', 'red.tests_principal.EnElEscaner',
     'red.tests_puertos.EscaneoPropio', 'red.tests_puertos.Importar', 'red.tests_puertos_cambios.AltasYCambios',
     'red.tests_segmentos.MetodoDeEscaneo', 'red.tests_vrf.PuertosConVRF',
+    'sondas.tests_aplica.AlApuntar', 'sondas.tests_aplica.ElBarrido', 'sondas.tests_aplica.LosPuertos',
+    'sondas.tests_aplica.LaIdentificacion', 'sondas.tests_aplica.ElCentralNoSeConecta',
+    'sondas.tests_sonda.DeLaSondaAlCentral',
 )
 
 DENEGADO = '42501'      # insufficient_privilege

@@ -451,7 +451,8 @@ class Paginas(PruebaWeb):
 
     def test_en_el_menu_y_abre_los_pendientes(self):
         opciones = dict((s, o) for s, _, o in secciones())['Descubrimiento']
-        self.assertEqual([o[0] for o in opciones], ['Equipos descubiertos', 'Apps encontradas', 'Perfiles de acceso'])
+        self.assertEqual([o[0] for o in opciones], ['Equipos descubiertos', 'Apps encontradas', 'Servicios expuestos',
+                                                    'Perfiles de acceso'])
         lista = url_de(EquipoDescubierto, 'lista')
         r = self.abre(lista)
         self.assertEqual({str(e) for e in r.context['table'].data}, {'pendiente-1'})

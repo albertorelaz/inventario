@@ -8,8 +8,10 @@ root, va con la red del servidor y lee lo que le llega de la red, así que si ca
 - Escribe solo lo de ESCRIBE: en las tablas de lo que ve en la red (sus avisos, lo que ha visto, la cola de los equipos
   descubiertos, los puertos abiertos, cuándo ha pedido cada nombre nuevo de un puerto...) todo lo que hace falta; de
   las apps encontradas, solo lo que lee de cada web (su estado y su revisión son de quien las revisa); en las del
-  inventario, solo las columnas que pone él (de una máquina, su estado y cuándo se vio; de Ajustes, cuándo fue el
-  último escaneo de puertos).
+  inventario, solo las columnas que pone él (de una máquina, su estado y cuándo se vio; de Ajustes, cuándo fueron el
+  último escaneo de puertos y el último amplio). De los puertos abiertos, también lo que ha identificado en cada uno
+  (escaner/identificacion.py). De los informes de las sondas, lo que sale de apuntarlos (lo que traen lo guarda la
+  web, y las huellas de sus tokens ni las lee).
 - Del historial, añade lo de lo que escribe (las tablas de los cambios de esos modelos y la de los contextos); como la
   aplicación, no cambia ni borra nada de lo que ya está.
 
@@ -23,14 +25,17 @@ from django.db import DEFAULT_DB_ALIAS, connections, transaction
 
 ESCANER = 'escaner'
 
-# las apps de lo que lee (lo de la red y del inventario de equipos, Ajustes y el historial de todo eso)
+# las apps de lo que lee (lo de la red y del inventario de equipos, Ajustes, las sondas y sus informes, y el historial
+# de todo eso)
 LEE = ('aplicaciones', 'certificados', 'conexiones', 'contenttypes', 'descubrimiento', 'escaner', 'maquinas', 'nucleo',
-       'pghistory', 'red', 'ubicaciones')
-# y lo que no, aunque sea de esas: las claves (cifradas, pero claves) y lo de las cuentas
-NO_LEE = ('descubrimiento.PerfilAcceso', 'nucleo.Dominio', 'nucleo.PreferenciaLista', 'nucleo.Nota')
+       'pghistory', 'red', 'sondas', 'ubicaciones')
+# y lo que no, aunque sea de esas: las claves (cifradas, pero claves), lo de las cuentas y las huellas de los tokens de
+# las sondas
+NO_LEE = ('descubrimiento.PerfilAcceso', 'nucleo.Dominio', 'nucleo.PreferenciaLista', 'nucleo.Nota',
+          'sondas.TokenSonda')
 
 # lo que escribe: (modelo, lo que puede en toda la tabla, las columnas que puede cambiar). Lo ha sacado de las pruebas
-# (cada consulta de escaner/motor.py, puertos.py y escucha.py) y lo comprueba escaner/tests_cuenta.py
+# (cada consulta de escaner/motor.py, puertos.py, escucha.py y sondas/aplica.py) y lo comprueba escaner/tests_cuenta.py
 ESCRIBE = (
     ('escaner.Aviso', ('INSERT', 'UPDATE'), ()),
     ('escaner.Avistamiento', ('INSERT', 'UPDATE'), ()),
@@ -39,7 +44,12 @@ ESCRIBE = (
     ('descubrimiento.EquipoDescubierto', ('INSERT', 'UPDATE'), ()),
     ('descubrimiento.WebEncontrada', ('INSERT',),          # lo leído (escaner/webs.py: apunta), no el estado
      ('esquema', 'codigo', 'url', 'titulo', 'servidor', 'tipo', 'redirige_a', 'certificado', 'huella', 'error',
-      'leida', 'ultima_vez', 'modificado')),
+      'leida', 'ultima_vez', 'modificado',
+      # qué es (escaner/clasificacion.py) y su máquina, si es la gestión remota de un servidor
+      # (descubrimiento/gestion.py)
+      'pistas', 'certificado_visto', 'lectura_gestion', 'cifrado_debil', 'categoria', 'producto', 'confianza',
+      'identificadores', 'clasificada', 'maquina_gestionada', 'gestion', 'gestion_motivo', 'gestion_por',
+      'gestion_el')),
     # cuándo se pidió cada nombre nuevo de un puerto (escaner/nombres.py: apunta_probados)
     ('descubrimiento.NombresProbados', ('INSERT', 'UPDATE'), ()),
     ('red.PuertoAbierto', ('INSERT', 'UPDATE'), ()),
@@ -49,7 +59,9 @@ ESCRIBE = (
     ('maquinas.Maquina', (), ('estado', 'visto_por_ultima_vez', 'ip_principal', 'modificado')),
     ('certificados.Certificado', ('INSERT',), ('huella', 'retirado', 'modificado')),
     ('certificados.Certificado_maquinas', ('INSERT',), ()),
-    ('nucleo.Ajustes', (), ('ultimo_escaneo_puertos',)),
+    ('nucleo.Ajustes', (), ('ultimo_escaneo_puertos', 'ultimo_escaneo_amplio')),
+    # de los informes de las sondas, lo que sale de apuntarlos (sondas/aplica.py); lo que traen lo pone la web
+    ('sondas.ReporteSonda', (), ('estado', 'procesado', 'descartados', 'errores', 'resumen')),
 )
 
 

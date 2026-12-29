@@ -81,6 +81,9 @@ MENU = [
          'descubrimiento.view_equipodescubierto', 'descubrimiento.equipodescubierto'),
         ('Apps encontradas', 'descubrimiento:webencontrada_lista', '', 'ti-world-search',
          'descubrimiento.view_webencontrada', 'descubrimiento.webencontrada'),
+        # los puertos abiertos con algo peligroso de tener abierto a la red (escaner/identificacion.py)
+        ('Servicios expuestos', 'red:servicios_expuestos', '', 'ti-shield-exclamation', 'red.view_puertoabierto',
+         'red.serviciosexpuestos'),
         ('Perfiles de acceso', 'descubrimiento:perfilacceso_lista', '', 'ti-key', 'descubrimiento.view_perfilacceso',
          'descubrimiento.perfilacceso'),
     ]),
@@ -161,6 +164,8 @@ MENU = [
         ('Campos personalizados', 'nucleo:campopersonalizado_lista', '', 'ti-forms', 'nucleo.change_campopersonalizado',
          'nucleo.campopersonalizado'),
         ('Ajustes', 'nucleo:ajustes', '', 'ti-adjustments', 'nucleo.change_ajustes', 'ajustes'),
+        # las máquinas pequeñas que leen los segmentos lejanos y se lo mandan a este servidor (sondas/)
+        ('Sondas', 'sondas:lista', '', 'ti-access-point', 'sondas.view_sonda', 'sondas'),
         # lo que hay que mirar a mano en los datos (nucleo/registros.py)
         ('Comprobación de datos', 'nucleo:comprobacion', '', 'ti-list-check', 'nucleo.change_ajustes', 'comprobacion'),
     ]),

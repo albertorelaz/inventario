@@ -28,7 +28,7 @@ from nucleo.pruebas import PruebaWeb, inet, red
 from nucleo.tests_id_en_la_direccion import RAROS
 from red.models import DireccionIP, Rango, Segmento
 
-from . import conflictos, periodicas, sondas, webs
+from . import conflictos, identificacion, periodicas, sondas, webs
 from .escucha import SONDA, USO, Escucha
 from .management.commands import descubrimiento
 from .models import Aviso, Avistamiento, ConflictoRevisado, EstadoSegmento, IPEnConflicto
@@ -740,13 +740,17 @@ class Descubrimiento(SimpleTestCase):
         self.assertEqual(periodicas.siguiente(300, ahora=1200), 1500)
 
     def test_bucle(self):
-        """Lanza la escucha y el escáner a su hora, relanza la escucha si se para y al final los para a todos.
-        El reloj es de mentira: cada vuelta del bucle son 10 segundos."""
+        """Lanza la escucha y el escáner a su hora, relanza la escucha si se para y al final los para a todos (y, cada
+        minuto, lo que han mandado las sondas). El reloj es de mentira: cada vuelta del bucle son 10 segundos."""
         plan = {'escucha': [{'vivo': 2, 'codigo': 1}, {'se_resiste': True}],
                 'escaner': [{'vivo': 1}, {'vivo': 0, 'codigo': 2}]}
-        lanzados, manejadores, reloj = [], {}, {'t': 1000.0, 'vueltas': 0}
+        lanzados, sondas_, manejadores, reloj = [], [], {}, {'t': 1000.0, 'vueltas': 0}
 
         def lanza(orden):
+            if orden[-1] == 'informes_sondas':
+                proceso = Proceso(orden, vivo=0)
+                sondas_.append(proceso)
+                return proceso
             proceso = Proceso(orden, **plan[orden[-1]].pop(0))
             lanzados.append(proceso)
             return proceso
@@ -773,6 +777,9 @@ class Descubrimiento(SimpleTestCase):
         self.assertIn('Parando el descubrimiento', texto)
         # al parar, la escucha que no se cierra a las buenas se mata
         self.assertTrue(lanzados[1].terminado and lanzados[1].matado)
+        # los informes de las sondas, en cada minuto de los 10
+        self.assertEqual(len(sondas_), 10)
+        self.assertIn('sondas cada 1 min', texto)
 
 
 class Paginas(PruebaWeb):
@@ -881,6 +888,7 @@ class EscaneoDePuertos(TestCase):
         with mock.patch.object(sondas, 'abiertos', side_effect=simula), \
                 mock.patch.object(sondas, 'nombres_dns', return_value={}), \
                 mock.patch.object(sondas, 'certificado', return_value=None), \
+                mock.patch.object(identificacion, 'lee', return_value=identificacion.Resultado()), \
                 mock.patch.object(webs, 'lee', return_value=webs.Resultado()):
             e = EscaneoPuertos(salida=lambda *_: None).ejecuta(self.ajustes)
         e.llamadas = llamadas

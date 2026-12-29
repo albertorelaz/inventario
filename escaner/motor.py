@@ -3,7 +3,11 @@ Una pasada del escáner de IPs (`manage.py escaner`; el descubrimiento la lanza 
 escáner» de Ajustes, 5 si no se cambian).
 
 1. Lee los segmentos que se escanean (Escanear = Sí; los contenedores no, que ya se escanean sus subsegmentos), las
-   IPs registradas y la MAC que se espera en cada una (las de su máquina o, si no tiene, la última vista).
+   IPs registradas y la MAC que se espera en cada una (las de su máquina o, si no tiene, la última vista). Los de una
+   sonda no: los barre ella, desde su segmento, y la pasada de sus informes (sondas/aplica.py: PasadaDeSonda, esta
+   misma con lo que ha leído la sonda) los apunta igual, firmados «Sonda <nombre>». Así nunca hay dos que digan cosas
+   distintas de la misma red. Lo que lee la red (lee_red, completa_con y sondea) no toca la base: lo usa también la
+   sonda.
 2. Barre la red (ver sondas.py). El método lo averigua solo: primero ARP, por la tarjeta del servidor que tiene una
    dirección en el segmento (si ninguna, por la principal, la de la ruta por defecto); si contesta alguien, el
    segmento está en el mismo cable que esa tarjeta (aunque no sea su red). Si no contesta nadie, ping y puertos. En
@@ -53,6 +57,51 @@ NOMBRES = {'asignada': 'Asignada', 'revisar': 'Revisar', 'candidata': 'Candidata
            'dhcp': 'Rango DHCP', 'conflicto': 'Conflicto de IP'}
 
 
+def lee_red(red, tarjetas, excluidas=()):
+    """El barrido de un segmento (paso 2): (método, {ip: {'macs': {mac: fabricante}, 'metodo': texto}}). Primero ARP,
+    por la tarjeta que tiene una dirección en el segmento (sondas.tarjeta_de); la propia máquina que barre, si tiene una
+    IP en él, cuenta como vista (no se oye a sí misma). Si nadie contesta, ping a todas las del segmento menos las de
+    `excluidas` (las de las máquinas con «Excluir del descubrimiento»). Lanza si falla el barrido. No toca la base: la
+    sonda (sondas/lectura.py) lo hace igual en su segmento."""
+    res = {}
+    interfaz, ip_origen, _, _ = sondas.tarjeta_de(red, tarjetas)
+    for ip, mac, fab in sondas.arp(str(red), interfaz, ip_origen):
+        res.setdefault(ip, {'macs': {}, 'metodo': 'ARP'})['macs'][mac] = fab
+    for _, ip_propia, _, mac_propia in tarjetas:
+        if ipaddress.ip_address(ip_propia) in red:
+            res[ip_propia] = {'macs': {mac_propia: ''}, 'metodo': 'Servidor del escáner'}
+    if res:
+        return 'arp', res
+    for ip in sondas.ping([str(h) for h in red.hosts() if str(h) not in excluidas]):
+        res[ip] = {'macs': {}, 'metodo': 'Ping'}
+    return 'ping', res
+
+
+def completa_con(metodo, red, tarjetas):
+    """Cómo se prueban las IPs registradas que no han contestado al barrido de un segmento (en una pasada buena): con
+    ping y puertos (True) si se barrió por ARP y el segmento no es la red de ninguna tarjeta (pueden estar detrás de un
+    router), solo con puertos (False) si se barrió con ping, y None si no se prueban."""
+    if metodo == 'arp' and not any(red.overlaps(t[2]) for t in tarjetas):
+        return True
+    return False if metodo == 'ping' else None
+
+
+def sondea(ips, excluidas=(), con_ping=True):
+    """Ping y puertos para una lista de IPs registradas (menos las de `excluidas`). {ip: {'macs': {}, 'metodo': ...}}.
+    No toca la base."""
+    res = {}
+    ips = [ip for ip in ips if ip not in excluidas]
+    if not ips:
+        return res
+    if con_ping:
+        for ip in sondas.ping(ips):
+            res[ip] = {'macs': {}, 'metodo': 'Ping'}
+    objetivos = {ip: list(sondas.PUERTOS_POR_DEFECTO) for ip in ips if ip not in res}
+    for ip, puerto in sondas.puertos(objetivos).items():
+        res[ip] = {'macs': {}, 'metodo': f'Puerto {puerto}'}
+    return res
+
+
 def _mac(limpia):
     """De la MAC limpia del escáner a lo que se guarda en la base (None si no hay)."""
     return normaliza_mac(limpia) if limpia else None
@@ -67,6 +116,9 @@ def _cuenta(limpia):
 
 
 class Pasada:
+    autor = AUTOR           # así firma en el historial (la de los informes de una sonda, «Sonda <nombre>»)
+    quien = 'El escáner'    # quién ve la red (en el aviso de un segmento que no se ve bien)
+
     def __init__(self, simular=False, salida=print, detalle=False):
         self.simular = simular
         self.out = salida
@@ -99,7 +151,10 @@ class Pasada:
         from red.models import DireccionIP, Segmento
 
         self.segmentos_todos = [(s, 'auto' if s.escanear and not s.es_contenedor else 'no')
-                                for s in Segmento.objects.filter(vrf__isnull=True).order_by('red') if s.red.version == 4]
+                                for s in self._segmentos() if s.red.version == 4]
+        # las redes de las sondas: sus IPs son de la pasada de sus informes (también sus conflictos de IP: _suya)
+        self.redes_de_sondas = [s.red for s in Segmento.objects.filter(vrf__isnull=True, sonda_asignada__isnull=False)
+                                if s.red.version == 4]
         self.ips = {}
         for o in DireccionIP.objects.filter(vrf__isnull=True).select_related('maquina').order_by('pk'):
             if o.direccion.version == 4:
@@ -115,6 +170,17 @@ class Pasada:
             self.dueno_mac[m] = dueno.nombre
 
         self.dhcp = altas.rangos_dhcp()        # los de la tabla global, como los segmentos que se recorren
+
+    def _segmentos(self):
+        """Los segmentos de la tabla global que recorre la pasada, por su red: todos menos los de una sonda (los barre
+        ella: sondas/)."""
+        from red.models import Segmento
+        return Segmento.objects.filter(vrf__isnull=True, sonda_asignada__isnull=True).order_by('red')
+
+    def _suya(self, ip):
+        """¿Es de esta pasada una IP (sus conflictos de IP)? Todas menos las de las redes de las sondas."""
+        x = ipaddress.ip_address(ip)
+        return not any(x in r for r in self.redes_de_sondas)
 
     def _esperadas(self, o):
         """MACs que se esperan en una IP: las de su máquina; si no tiene, la última MAC vista."""
@@ -134,7 +200,7 @@ class Pasada:
 
         # las tarjetas del servidor con IPv4: el ARP de cada segmento va por la que tiene una dirección en él (si
         # ninguna, por la principal)
-        tarjetas = sondas.interfaces()
+        tarjetas = self._tarjetas()
         fijos = set(Avistamiento.objects.filter(fuente='escaner', desde__lte=self.ahora - FIJO_DESDE,
                                                 hasta__gte=self.ahora - self.plazos.hueco).values_list('ip', flat=True))
         # un corte de más de un día (o de más de un hueco del histórico, si las pasadas se espacian tanto)
@@ -146,20 +212,10 @@ class Pasada:
                 self.segmentos.append((s, metodo, None, None, 0, 'Sin cobertura'))
                 continue
             red = s.red
-            cidr = str(red)
             error, res = None, {}
             try:
                 # primero ARP: si contesta alguien, está en el mismo cable que una tarjeta del servidor
-                interfaz, ip_origen, _, _ = sondas.tarjeta_de(red, tarjetas)
-                for ip, mac, fab in sondas.arp(cidr, interfaz, ip_origen):
-                    res.setdefault(ip, {'macs': {}, 'metodo': 'ARP'})['macs'][mac] = fab
-                for _, ip_propia, _, mac_propia in tarjetas:
-                    if ipaddress.ip_address(ip_propia) in red:
-                        res[ip_propia] = {'macs': {mac_propia: ''}, 'metodo': 'Servidor del escáner'}
-                metodo = 'arp' if res else 'ping'
-                if metodo == 'ping':
-                    for ip in sondas.ping([str(h) for h in red.hosts() if str(h) not in self.excluidas]):
-                        res[ip] = {'macs': {}, 'metodo': 'Ping'}
+                metodo, res = self._lee_red(red, tarjetas)
             except Exception as e:  # noqa: BLE001  cualquier fallo del barrido = pasada mala
                 error = str(e)[:200]
                 metodo = 'ping' if metodo == 'auto' else metodo
@@ -179,10 +235,9 @@ class Pasada:
             # complemento: registradas que no contestan al ARP en segmentos que no son la red del servidor
             callados = [ip for ip, o in self.ips.items()
                         if ipaddress.ip_address(ip) in red and ip not in res and o.estado != 'dhcp']
-            if bueno and metodo == 'arp' and not any(red.overlaps(t[2]) for t in tarjetas):
-                res.update(self._sondea(callados))
-            elif bueno and metodo == 'ping':
-                res.update(self._sondea(callados, con_ping=False))
+            con_ping = completa_con(metodo, red, tarjetas)
+            if bueno and con_ping is not None:
+                res.update(self._sondea(callados, con_ping=con_ping))
 
             seg = EstadoSegmento.objects.filter(segmento=s).first() or EstadoSegmento(segmento=s)
             seg.metodo, seg.ultimo_intento, seg.respuestas, seg.nota = metodo, self.ahora, n, nota
@@ -196,19 +251,16 @@ class Pasada:
             self.segmentos.append((s, metodo, seg, bueno, n, nota))
             self._aviso_e(s, bueno, nota)
 
+    # lo que se lee de la red (la pasada de los informes de una sonda lo lee de su informe: sondas/aplica.py)
+    def _tarjetas(self):
+        return sondas.interfaces()
+
+    def _lee_red(self, red, tarjetas):
+        return lee_red(red, tarjetas, self.excluidas)
+
     def _sondea(self, ips, con_ping=True):
         """Ping y puertos para una lista de IPs registradas. {ip: {'macs': {}, 'metodo': ...}}"""
-        res = {}
-        ips = [ip for ip in ips if ip not in self.excluidas]
-        if not ips:
-            return res
-        if con_ping:
-            for ip in sondas.ping(ips):
-                res[ip] = {'macs': {}, 'metodo': 'Ping'}
-        objetivos = {ip: list(sondas.PUERTOS_POR_DEFECTO) for ip in ips if ip not in res}
-        for ip, puerto in sondas.puertos(objetivos).items():
-            res[ip] = {'macs': {}, 'metodo': f'Puerto {puerto}'}
-        return res
+        return sondea(ips, self.excluidas, con_ping)
 
     # ------------------------------------------------------------------ análisis
     def _cambia(self, o, estado, texto):
@@ -240,7 +292,7 @@ class Pasada:
         self.avisos_previos = {(t, ip, mac_limpia(mac), str(red) if red else '') for t, ip, mac, red in Aviso.objects.filter(
             Q(revisado__isnull=True) | Q(creado__gte=self.ahora - REPETIR_AVISO)).values_list('tipo', 'ip', 'mac', 'red')}
         for red, nota in self.avisos_e:
-            self._aviso('E', f'El escáner no ve bien la red {red}. {nota}', red=red)
+            self._aviso('E', f'{self.quien} no ve bien la red {red}. {nota}', red=red)
 
         for s, seg in self.segmentos_buenos:
             red = s.red
@@ -267,8 +319,9 @@ class Pasada:
         pasada buena de su segmento no ve en ella ningún conflicto real."""
         from .conflictos import calcula
         from .models import IPEnConflicto
-        reales = {c['ip']: c for c in calcula(dias=7, plazos=self.plazos) if c['real']}
-        guardadas = {p.ip: p for p in IPEnConflicto.objects.all()}
+        # solo las suyas: las de las redes de una sonda, en la pasada de sus informes
+        reales = {c['ip']: c for c in calcula(dias=7, plazos=self.plazos) if c['real'] and self._suya(c['ip'])}
+        guardadas = {p.ip: p for p in IPEnConflicto.objects.all() if self._suya(p.ip)}
 
         for ip, c in reales.items():
             o = self.ips.get(ip)
@@ -419,7 +472,7 @@ class Pasada:
             guardadas = set()
             for o, texto in self.altas:
                 try:
-                    with transaction.atomic(), pghistory.context(usuario=AUTOR, motivo=texto[:500], pasada=self.id_pasada):
+                    with transaction.atomic(), pghistory.context(usuario=self.autor, motivo=texto[:500], pasada=self.id_pasada):
                         o.full_clean()
                         o.save()
                     guardadas.add(o.pk)
@@ -433,7 +486,7 @@ class Pasada:
                 self.actualizar.pop(o.pk, None)
                 resumen = f'{NOMBRES.get(antes, antes)} → {NOMBRES.get(despues, despues)}. {texto}'
                 try:
-                    with transaction.atomic(), pghistory.context(usuario=AUTOR, motivo=resumen[:500], pasada=self.id_pasada):
+                    with transaction.atomic(), pghistory.context(usuario=self.autor, motivo=resumen[:500], pasada=self.id_pasada):
                         # el estado, solo si sigue siendo el que se leyó al empezar (la fila, bloqueada mientras): si
                         # alguien lo ha cambiado a mano durante la pasada (Reservada, Rango DHCP...), no se pisa
                         ahora_es = (DireccionIP.objects.select_for_update().filter(pk=o.pk)
@@ -476,16 +529,16 @@ class Pasada:
             for a in self.avisos:
                 a.save()
             for a in self.avisos_cerrados:
-                a.revisado, a.revisado_por = self.ahora, 'Escáner (vuelve a ver la red)'
+                a.revisado, a.revisado_por = self.ahora, f'{self.autor} (vuelve a ver la red)'
                 a.save()
 
     # ------------------------------------------------------------------ la cola de equipos descubiertos
     def _apunta(self, que, **datos):
-        """Una llamada a descubrimiento.apuntar.apunta, en su punto de guardado y firmada «Escáner» (el motivo lo pone
-        apunta donde hace falta). El Apunte, o None si ha fallado: lo dice el informe y la pasada sigue."""
+        """Una llamada a descubrimiento.apuntar.apunta, en su punto de guardado y firmada «Escáner» (o la sonda; el
+        motivo lo pone apunta donde hace falta). El Apunte, o None si ha fallado: lo dice el informe y la pasada sigue."""
         from descubrimiento.apuntar import apunta
         try:
-            with transaction.atomic(), pghistory.context(usuario=AUTOR, pasada=self.id_pasada):
+            with transaction.atomic(), pghistory.context(usuario=self.autor, pasada=self.id_pasada):
                 apunte = apunta(fuente=FUENTE_COLA, ahora=self.ahora, **datos)
         except Exception as e:  # noqa: BLE001
             self.out(f'  !! No se pudo apuntar {que} en la cola de equipos descubiertos: {e}')

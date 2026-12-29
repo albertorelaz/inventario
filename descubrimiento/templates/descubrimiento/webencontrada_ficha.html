@@ -54,6 +54,80 @@
 {% endblock %}
 
 {% block derecha %}
+  {% if object.es_gestion %}
+    {# la gestión remota de un servidor: lo que dice de él (sin entrar) y la máquina del inventario que gestiona (descubrimiento/gestion.py) #}
+    <div class="card mb-3" id="gestion-remota">
+      <div class="card-header"><h3 class="card-title">Gestión remota</h3></div>
+      <div class="card-body">
+        {% if gestion_identificadores %}
+          <dl class="row mb-2">
+            {% for texto, valor, fuente in gestion_identificadores %}
+              <dt class="col-5">{{ texto }}</dt>
+              <dd class="col-7 text-break">{{ valor }}{% if fuente %} <span class="text-secondary small">({{ fuente }})</span>{% endif %}</dd>
+            {% endfor %}
+          </dl>
+        {% else %}
+          <p class="text-secondary">No dice nada de su servidor sin entrar (ni su certificado ni su página).</p>
+        {% endif %}
+        {% if object.maquina_gestionada %}
+          <p class="mb-2">
+            Gestiona a <a href="{{ object.maquina_gestionada.get_absolute_url }}">{{ object.maquina_gestionada }}</a>
+            <span class="badge bg-{% if object.gestion == 'confirmada' %}green{% else %}azure{% endif %}-lt">{{ object.get_gestion_display }}</span>
+            {% if object.gestion_motivo %}<span class="text-secondary small d-block">{{ object.gestion_motivo }}{% if object.gestion_el %} ({{ object.gestion_el|date:'d/m/Y' }}){% endif %}</span>{% endif %}
+          </p>
+          {% if puede_revisar %}
+            <div class="btn-list">
+              {% if object.gestion != 'confirmada' %}
+                <form method="post" action="{{ url_gestion }}" class="d-inline">
+                  {% csrf_token %}<input type="hidden" name="accion" value="confirmar"><input type="hidden" name="maquina" value="{{ object.maquina_gestionada_id }}">
+                  <button type="submit" class="btn btn-sm"><i class="ti ti-check" aria-hidden="true"></i> Es esta</button>
+                </form>
+              {% endif %}
+              <form method="post" action="{{ url_gestion }}" class="d-inline">
+                {% csrf_token %}<input type="hidden" name="accion" value="descartar"><input type="hidden" name="maquina" value="{{ object.maquina_gestionada_id }}">
+                <button type="submit" class="btn btn-sm" title="Se quita y no se vuelve a asociar ni a sugerir"><i class="ti ti-x" aria-hidden="true"></i> No es esta</button>
+              </form>
+              {% if puede_anadir_ip %}
+                <form method="post" action="{{ url_gestion }}" class="d-inline">
+                  {% csrf_token %}<input type="hidden" name="accion" value="anadir_ip">
+                  <button type="submit" class="btn btn-sm btn-primary" title="Su IP pasa a ser de la máquina, con su acceso «iDRAC / iLO / IPMI»"><i class="ti ti-plus" aria-hidden="true"></i> Añadir esta IP a la máquina</button>
+                </form>
+              {% endif %}
+            </div>
+            {% if gestion_ip %}<div class="text-secondary small mt-1">{{ gestion_ip }}</div>{% endif %}
+          {% endif %}
+        {% elif gestion_sugerencias %}
+          <p class="mb-1">Puede ser la de:</p>
+          <ul class="list-unstyled mb-0">
+            {% for s in gestion_sugerencias %}
+              <li class="mb-2">
+                <a href="{{ s.maquina.get_absolute_url }}">{{ s.maquina }}</a> <span class="text-secondary small">· {{ s.motivo }}</span>
+                {% if puede_revisar %}
+                  <div class="btn-list mt-1">
+                    <form method="post" action="{{ url_gestion }}" class="d-inline">
+                      {% csrf_token %}<input type="hidden" name="accion" value="confirmar"><input type="hidden" name="maquina" value="{{ s.maquina.pk }}">
+                      <button type="submit" class="btn btn-sm"><i class="ti ti-check" aria-hidden="true"></i> Es esta</button>
+                    </form>
+                    <form method="post" action="{{ url_gestion }}" class="d-inline">
+                      {% csrf_token %}<input type="hidden" name="accion" value="descartar"><input type="hidden" name="maquina" value="{{ s.maquina.pk }}">
+                      <button type="submit" class="btn btn-sm"><i class="ti ti-x" aria-hidden="true"></i> No es esta</button>
+                    </form>
+                  </div>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="mb-0">No se sabe de qué máquina es.</p>
+        {% endif %}
+        <div class="text-secondary small mt-2">
+          El escáner la asocia solo si el nº de serie de su servidor es el de una sola máquina; lo demás se sugiere
+          (se calcula al abrir la página) para que lo confirme una persona. Lo que confirma o descarta una persona no
+          lo cambia el escáner.
+        </div>
+      </div>
+    </div>
+  {% endif %}
   <div class="card mb-3">
     <div class="card-header"><h3 class="card-title">En el inventario</h3></div>
     <div class="card-body">

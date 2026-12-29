@@ -338,8 +338,8 @@ Las decisiones que más importan:
   conflicto real) se pensaron para pasadas de 5 minutos y se cuentan en pasadas: siguen valiendo si en Ajustes se
   espacian.
 
-**El escaneo de puertos** (cada 3 horas, solo TCP) intenta abrir una conexión con unos 200 puertos comunes (o con los
-de Ajustes) de cada IP registrada, y la cierra. Un puerto nuevo queda «Nuevo», con un aviso P, hasta que
+**El escaneo de puertos** (cada 3 horas, solo TCP) intenta abrir una conexión con unos 260 puertos comunes (o con los
+de Ajustes) de cada IP registrada, más los que ya tiene abiertos esa IP, y la cierra. Un puerto nuevo queda «Nuevo», con un aviso P, hasta que
 alguien lo confirma; uno que deja de responder pasa a «Cerrado», pero solo si la IP sigue viva (de un equipo apagado no
 se cierra nada). De paso, apunta el nombre DNS de cada IP (por DNS inverso), crea en la máquina el acceso que
 corresponde a un puerto de gestión (web, SSH, RDP...), lee el certificado de los puertos HTTPS y pide la página de
@@ -347,6 +347,50 @@ inicio de los puertos web (las apps encontradas: ver el descubrimiento, abajo). 
 transacción del escaneo: si fallan, los puertos ya están guardados y el resultado lo dice. Los dos piden cada puerto a
 la IP y, después, con los nombres que se le conocen (`escaner/nombres.py`, abajo): un servidor con varias webs en la
 misma IP enseña cada una, con su certificado, solo a quien la pide por su nombre.
+
+**Qué hay en cada puerto** (antes de los certificados y las webs). Dos piezas, aparte a propósito:
+
+- `escaner/servicios.py` **lee la red y no toca la base** (ni importa Django): `identifica(ip, puerto)` devuelve un
+  `Identificado` (servicio, producto, versión, lo que contesta, riesgo, si habla TLS o HTTP, la huella del
+  certificado), datos simples que van y vuelven en JSON (`como_dict()` / `de_dict()`, que vuelve a limpiar lo que
+  llega). Así lo usa también la sonda de un segmento lejano (`sondas/lectura.py`), que manda lo que ve. Por puerto: escucha lo que dice al conectar
+  (2 s) y, si calla, prueba los saludos por orden (primero los que tocan a ese número, `PISTAS`): TLS (y HTTP dentro),
+  HTTP, AJP (CPing), JDWP, Java RMI, Redis (PING y HELLO), Memcached (version), MongoDB (isMaster, buildInfo y
+  listDatabases solo con los nombres, para saber si pide usuario), AMQP (la cabecera del protocolo), MQTT (CONNECT sin
+  usuario, y DISCONNECT), RDP (la petición X.224 de conexión), Zookeeper (srvr) y PostgreSQL (SSLRequest). Cada
+  saludo en su conexión; 3 s por operación, 16 KB leídos como mucho y 25 s por puerto. Lo de HTTP se reconoce por las
+  cabeceras y la página de «/» (Docker, Kubernetes, kubelet, Elasticsearch, Jenkins...): solo etcd pide una segunda
+  ruta, `/version`, porque en «/» no dice nada. Nunca manda usuarios ni contraseñas ni nada que cambie algo; a
+  `NO_SE_TOCAN` (impresoras, protocolos industriales) no les manda nada; a `BASICOS` (SMB, LDAP, Kerberos...) solo TLS
+  y HTTP. Lo recibido se limpia como en `webs.py` (sin caracteres de control ni invisibles, con su largo) y lo que no
+  se entiende (BSON, tablas de AMQP o largos que mienten) da «no se reconoce», nunca una excepción.
+- `escaner/identificacion.py` **lo apunta**: a cada puerto abierto no cerrado, cada 20 horas como mucho (`RELEER`; el
+  que se acaba de abrir, siempre), 20 a la vez y 4 por IP, fuera de cualquier transacción; cada puerto se apunta en la
+  suya, con `select_for_update` y el motivo «Identificado en IP:puerto». Un fallo (no conecta, no acaba a tiempo) solo
+  pone al día cuándo se preguntó: se queda lo de antes. El servicio de la lista se cambia solo si estaba vacío, era el
+  del número del puerto o el que se reconoció antes (no el de una persona). Con riesgo, un aviso **S** por puerto, con
+  el prefijo «Puerto N/tcp » de los de P: no se repite (ni revisado) mientras siga el mismo riesgo; se cierra al dejar
+  de estarlo, al cambiar de riesgo (y sale el nuevo) o al cerrarse el puerto (`PuertoAbierto.save()`, como los P).
+  Los de un VRF no dan aviso (los avisos llevan la IP sola). Lo de una sonda lo apunta igual, con el lector de su
+  informe en vez de `servicios.identifica` (`lee(..., sonda=...)`, firmado «Sonda <nombre>»); la sonda decide a qué
+  puertos preguntar con `toca` y lo que quedará de cada uno con `queda` (sin la base), con lo que le dice su
+  configuración.
+
+Lo que habla TLS o HTTP (`tls`, `http`) entra después en `certificados.que_leer` y `webs.que_leer`, en cualquier
+número; un puerto de los que suelen ser web en el que se reconoció otra cosa no se pide como web. Lo deciden
+`certificados.es_tls` y `webs.como_web`, que no usan la base: la sonda elige con ellas lo mismo.
+
+**El escaneo amplio** (`EscaneoAmplio` en `escaner/puertos.py`, con `manage.py puertos --amplio`) es una tarea aparte
+(«puertos amplio», que el reloj mira cada hora), apagada en Ajustes: todos los puertos (o los de Ajustes) de las
+mismas IPs, con `sondas.abiertos_a_ritmo`, que reparte las conexiones puerto a puerto entre las IPs (`en_orden`) y no
+pasa de N por segundo (un cubo de turnos; las conexiones a la vez, las que hacen falta para ese ritmo con 1 s de
+espera). Medido en 127.0.0.1: 65.535 puertos a 5000 por segundo, 13 s y 40 MB. Apunta la fecha al empezar (si se
+para, no vuelve a empezar en una hora), no lee el DNS y lo que encuentra lo apunta como el de puertos (y después lo
+identifica, con sus certificados y sus webs). Los dos guardan con el mismo cerrojo de PostgreSQL
+(`pg_advisory_xact_lock`) y un puerto solo se cierra si no se ha visto abierto después de empezar ese escaneo: el
+amplio, que tarda horas, no cierra lo que el de puertos vio entretanto. El de puertos prueba en cada IP, además de los
+comunes, los que tiene abiertos: lo que encuentra el amplio se vigila desde entonces. Ninguno de los dos recorre los
+segmentos de una sonda; allí la sonda prueba los comunes y los que ya se conocen abiertos (el amplio no se hace).
 
 **Los avisos** son lo que una persona debería mirar. Cada uno lo revisa una persona, y uno igual no se repite mientras
 está sin revisar, ni en los 7 días siguientes:
@@ -358,12 +402,14 @@ está sin revisar, ni en los 7 días siguientes:
 | D | Una IP responde con otra MAC, o hay un conflicto de IP | Escáner |
 | E | El escáner no ve bien un segmento (pasada descartada) | Escáner |
 | P | Un puerto nuevo abierto | Escaneo de puertos |
+| S | Un servicio expuesto: algo que cualquiera puede usar sin contraseña (Redis, la API de Docker...) o que no debería estar a la vista (JDWP, AJP) | Escaneo de puertos (lo que contesta cada uno) |
 | U | Un equipo desconocido conectado a un puerto de un switch | Lectura SNMP |
 | L | Un enlace distinto del apuntado (según LLDP/CDP) | Lectura SNMP |
 
 **Dónde está.** En `escaner/`: `motor.py` (la pasada), `sondas.py` (ARP, ping, puertos, DNS y certificados: no tocan
-la base), `altas.py` (qué IP se da de alta y cómo), `conflictos.py`, `escucha.py` (la escucha de ARP), `puertos.py`,
-`certificados.py`, `webs.py` (la página de inicio de los puertos web), `nombres.py` (los nombres con los que se piden
+la base), `altas.py` (qué IP se da de alta y cómo), `conflictos.py`, `escucha.py` (la escucha de ARP), `puertos.py`
+(el escaneo de puertos y el amplio), `servicios.py` (qué hay en cada puerto: no toca la base), `identificacion.py`
+(lo apunta, con sus avisos), `certificados.py`, `webs.py` (la página de inicio de los puertos web), `nombres.py` (los nombres con los que se piden
 las webs y sus certificados), `vivas.py` (Visto y Apagada), `parametros.py`
 (los plazos) y `periodicas.py` (el reloj: cada tarea en su propio proceso y en punto, y nunca dos pasadas de la misma
 tarea a la vez). Se lanza con `manage.py descubrimiento`.

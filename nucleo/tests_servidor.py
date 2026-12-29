@@ -148,16 +148,17 @@ class Proxy(SimpleTestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_la_aplicacion_con_tls_13_y_su_certificado(self):
-        """Las dos location mandan a https://web:8000 (por la variable: el nombre se resuelve en cada petición), con
-        TLS 1.3, comprobando el certificado de web con la autoridad interna y el nombre web, y enseñando el del proxy.
-        Van en el server del 443 (para las dos); la redirección no habla con web."""
+        """Las tres location (todo, las de entrar y la de las sondas) mandan a https://web:8000 (por la variable: el
+        nombre se resuelve en cada petición), con TLS 1.3, comprobando el certificado de web con la autoridad interna y
+        el nombre web, y enseñando el del proxy. Van en el server del 443 (para las tres); la redirección no habla con
+        web."""
         conf = (PROXY / 'nginx.conf').read_text(encoding='utf-8')
         bloques = bloques_server(conf)
         [principal] = [b for b in bloques if 'listen 443 ssl default_server' in b]
         self.assertIn('set $web https://web:8000', principal)
         self.assertNotIn('http://web', conf)
         sin_comentarios = re.sub(r'#[^\n]*', '', conf)
-        self.assertEqual(re.findall(r'proxy_pass (\S+);', sin_comentarios), ['$web', '$web'])
+        self.assertEqual(re.findall(r'proxy_pass (\S+);', sin_comentarios), ['$web', '$web', '$web'])
         for directiva in ('proxy_ssl_protocols TLSv1.3', 'proxy_ssl_verify on', 'proxy_ssl_verify_depth 1',
                           'proxy_ssl_trusted_certificate /etc/nginx/certs-internos/ca.crt', 'proxy_ssl_name web',
                           'proxy_ssl_server_name on', 'proxy_ssl_session_reuse on',
@@ -3761,6 +3762,292 @@ class Disparadores(SimpleTestCase):
             self.assertNotIn('también la prueba en GitHub', texto)
             self.assertNotIn('pasa las pruebas y los exámenes pero no publica', texto)
             self.assertNotIn('prueba y examina pero no publica', texto)
+
+
+
+SONDA = DOCKER / 'sonda'
+# lo que no se instala nunca en la máquina de la sonda (solo hay Docker con su plugin compose)
+NO_EN_LA_SONDA = ('apt', 'apt-get', 'aptitude', 'dpkg', 'snap', 'pip', 'pip3', 'python3', 'systemctl', 'crontab',
+                  'update-rc.d', 'service', 'curl', 'wget', 'nmap', 'arp-scan', 'fping')
+
+
+def sin_comentarios(texto):
+    return '\n'.join(linea for linea in texto.splitlines() if not linea.lstrip().startswith('#'))
+
+
+class ComposeDeLaSonda(SimpleTestCase):
+    """docker/sonda/compose.yaml: un solo servicio, la imagen del central fijada por su huella, la red de la máquina con
+    NET_RAW y nada más, sin escribir fuera de /tmp, que arranca solo con la máquina; sin base de datos ni secretos del
+    central (solo su token, en config/.env)."""
+
+    def setUp(self):
+        self.texto = (SONDA / 'compose.yaml').read_text(encoding='utf-8')
+        self.servicios = servicios(self.texto)
+
+    def test_un_servicio_encerrado(self):
+        self.assertEqual(list(self.servicios), ['sonda'])
+        lineas = self.servicios['sonda']
+        for linea in ('image: ${INVENTARIO_IMAGEN:?falta INVENTARIO_IMAGEN en .env}',
+                      'command: ["python", "manage.py", "sonda"]', 'restart: unless-stopped', 'network_mode: host',
+                      'cap_drop: [ALL]', 'cap_add: [NET_RAW]', 'read_only: true', 'tmpfs: ["/tmp:size=16m"]',
+                      'security_opt: ["no-new-privileges:true"]', 'init: true', 'env_file: [config/.env]',
+                      '- ./config:/config:ro'):
+            with self.subTest(linea):
+                self.assertIn(linea, lineas)
+        self.assertRegex(self.texto, r'(?m)^name: sonda$')
+        # nada de lo que le daría más que la red: ni privilegios, ni el socket de Docker, ni puertos publicados (no
+        # escucha: habla ella con el central), ni otras carpetas de la máquina
+        cuerpo = sin_comentarios(self.texto)
+        for prohibido in ('privileged', 'docker.sock', 'ports:', 'pid:', 'ipc:', 'devices:', 'SYS_ADMIN', 'NET_ADMIN',
+                          'build:', 'depends_on'):
+            with self.subTest(prohibido):
+                self.assertNotIn(prohibido, cuerpo)
+        volumenes = [linea for linea in lineas if linea.startswith('- ') and ':' in linea and '/' in linea]
+        self.assertEqual(volumenes, ['- ./config:/config:ro'])
+
+    def test_sin_base_ni_secretos_del_central(self):
+        cuerpo = sin_comentarios(self.texto)
+        for prohibido in ('INVENTARIO_BD', 'INVENTARIO_CLAVE_CIFRADO', 'SNMP', 'LDAP', 'INVENTARIO_HOSTS', 'postgres'):
+            with self.subTest(prohibido):
+                self.assertNotIn(prohibido, cuerpo)
+        lineas = self.servicios['sonda']
+        entorno = lineas[lineas.index('environment:') + 1:lineas.index('volumes:')]
+        self.assertEqual(entorno, ['INVENTARIO_MODO: sonda', 'INVENTARIO_SECRET_KEY: aleatoria',
+                                   'INVENTARIO_IMAGEN: ${INVENTARIO_IMAGEN}',
+                                   'INVENTARIO_IMAGEN_ID: ${INVENTARIO_IMAGEN_ID:-}'])
+
+    def test_los_ejemplos_sin_valores(self):
+        """env.ejemplo y config.env.ejemplo: solo los nombres, vacíos (el token lo escribe la administración en la
+        sonda; ningún valor que parezca de verdad)."""
+        for fichero, nombres in (('env.ejemplo', ['INVENTARIO_IMAGEN', 'INVENTARIO_IMAGEN_ID']),
+                                 ('config.env.ejemplo', ['INVENTARIO_SONDA_SERVIDOR', 'INVENTARIO_SONDA_TOKEN',
+                                                         'INVENTARIO_SONDA_HUELLA', 'INVENTARIO_SONDA_CA'])):
+            with self.subTest(fichero):
+                lineas = [linea for linea in sin_comentarios((SONDA / fichero).read_text(encoding='utf-8')).splitlines()
+                          if linea.strip()]
+                self.assertEqual(lineas, [f'{n}=' for n in nombres])
+
+    def test_el_proxy_la_corta(self):
+        """La API de las sondas, en el proxy con su propio tope de peticiones y de tamaño: el de esquema.py."""
+        from sondas import esquema
+        conf = (PROXY / 'nginx.conf').read_text(encoding='utf-8')
+        self.assertIn('limit_req_zone $binary_remote_addr zone=sondas:10m rate=30r/m;', conf)
+        bloque = conf.split('location ^~ /sondas/api/ {', 1)[1].split('}', 1)[0]
+        directivas = [' '.join(d.split()) for d in sin_comentarios(bloque).split(';') if d.strip()]
+        self.assertIn('limit_req zone=sondas burst=30 nodelay', directivas)
+        self.assertIn('limit_req_status 429', directivas)
+        self.assertIn(f'client_max_body_size {esquema.MAXIMO_COMPRIMIDO // (1024 * 1024)}m', directivas)
+        self.assertEqual(esquema.MAXIMO_COMPRIMIDO % (1024 * 1024), 0)
+
+
+# docker (y lo que no tiene que llamar nunca: NO_EN_LA_SONDA) de mentira: apuntan desde dónde y con qué se les llama
+FALSO_SONDA = r"""#!/bin/sh
+printf '%s | %s %s\n' "$(pwd)" "$(basename "$0")" "$*" >> "$REGISTRO"
+[ "$(basename "$0") $*" != "$FALLA" ] || exit 1
+case "$(basename "$0") $*" in
+  "docker image inspect --format {{.Id}} "*) [ -z "$ID" ] || echo "$ID" ;;
+esac
+"""
+
+
+@unittest.skipUnless(shutil.which('bash'), 'sin bash')
+class InstalarLaSonda(SimpleTestCase):
+    """docker/sonda/instalar.sh, con un docker de mentira: comprueba que Docker está (si no, lo dice y para, sin
+    instalar nada), deja la carpeta (compose.yaml, .env y config/.env) y lanza docker compose pull y up -d. Nada más:
+    ni apt, ni systemctl, ni crontab."""
+    SERVIDOR = 'https://inventario.example.org'
+    HUELLA = 'AB:' * 31 + 'AB'
+    IMAGEN = 'registro.example.org/inventario@sha256:' + 'b' * 64
+    IMAGEN_ID = 'sha256:' + 'c' * 64
+    TOKEN = 'sonda-' + 'x' * 43                 # inventado: tiene la forma, nada más
+
+    def setUp(self):
+        self.carpeta = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.carpeta, ignore_errors=True)
+        self.ficheros = self.carpeta / 'docker-sonda'
+        shutil.copytree(SONDA, self.ficheros)
+        self.destino = self.carpeta / 'srv' / 'sonda'
+        (self.carpeta / 'bin').mkdir()
+        for nombre in ('docker', *NO_EN_LA_SONDA):
+            falso = self.carpeta / 'bin' / nombre
+            falso.write_text(FALSO_SONDA)
+            falso.chmod(0o755)
+        self.registro = self.carpeta / 'registro'
+        self.entorno = {**os.environ, 'PATH': f'{self.carpeta / "bin"}:{os.environ["PATH"]}',
+                        'REGISTRO': str(self.registro), 'FALLA': '', 'ID': ''}
+
+    def lanza(self, *opciones, token=None, **entorno):
+        self.registro.unlink(missing_ok=True)
+        r = subprocess.run([shutil.which('bash'), str(self.ficheros / 'instalar.sh'), '--carpeta', str(self.destino),
+                            *opciones], capture_output=True, text=True, env={**self.entorno, **entorno},
+                           cwd=self.carpeta, input=(token + '\n') if token is not None else '')
+        self.assertNotIn(self.TOKEN, r.stdout + r.stderr)
+        for nuevo in self.destino.rglob('*.nuevo') if self.destino.exists() else ():
+            self.fail(f'se ha quedado {nuevo}')
+        return r
+
+    def primera_vez(self, *mas):
+        return self.lanza('--servidor', self.SERVIDOR, '--huella', self.HUELLA, '--imagen', self.IMAGEN,
+                          '--imagen-id', self.IMAGEN_ID, *mas, token=self.TOKEN)
+
+    def llamadas(self):
+        lineas = self.registro.read_text().splitlines() if self.registro.exists() else []
+        return [(linea.split(' | ', 1)[0], linea.split(' | ', 1)[1].strip()) for linea in lineas]
+
+    def ordenes(self):
+        return [orden for _, orden in self.llamadas()]
+
+    def lee(self, fichero):
+        return [linea for linea in sin_comentarios(fichero.read_text()).splitlines() if linea.strip()]
+
+    def test_no_instala_nada_en_la_maquina(self):
+        """Ni en el texto del script ni al lanzarlo: ni paquetes (apt, pip…), ni servicios (systemctl), ni cron
+        (crontab), ni herramientas de red (van en la imagen)."""
+        texto = sin_comentarios((SONDA / 'instalar.sh').read_text(encoding='utf-8'))
+        for orden in NO_EN_LA_SONDA:
+            with self.subTest(orden):
+                self.assertNotRegex(texto, rf'(?<![\w./-]){re.escape(orden)}(?![\w-])')
+        for ruta in ('/etc/systemd', '/etc/cron', '/lib/systemd', '/etc/apt', '/etc/init.d', '.service', '.timer'):
+            self.assertNotIn(ruta, texto)
+        r = self.primera_vez()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.ordenes(), ['docker compose version', 'docker compose pull', 'docker compose up -d'])
+        # el pull y el up, desde la carpeta de la sonda (su compose.yaml y su .env)
+        self.assertEqual([donde for donde, _ in self.llamadas()][1:], [str(self.destino)] * 2)
+        self.assertIn('arranca sola con la máquina', r.stdout)
+        self.assertIn('docker compose exec sonda python manage.py sonda --comprobar', r.stdout)
+
+    def test_sin_docker_lo_dice_y_para(self):
+        sin = path_sin(self.carpeta / 'sin-docker', 'docker')
+        r = self.lanza(PATH=sin)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('Falta Docker en esta máquina', r.stdout)
+        self.assertIn('él no instala nada', r.stdout)
+        self.assertIn('No se ha cambiado nada.', r.stdout)
+        self.assertFalse(self.destino.exists())
+        self.assertEqual(self.ordenes(), [])
+
+    def test_sin_el_plugin_compose_lo_dice_y_para(self):
+        r = self.lanza(FALLA='docker compose version')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('Falta el plugin compose de Docker', r.stdout)
+        self.assertIn('No se ha cambiado nada.', r.stdout)
+        self.assertFalse(self.destino.exists())
+        self.assertEqual(self.ordenes(), ['docker compose version'])
+
+    def test_la_primera_vez(self):
+        r = self.primera_vez()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.destino / 'compose.yaml').read_text(), (SONDA / 'compose.yaml').read_text())
+        self.assertEqual(self.lee(self.destino / '.env'), [f'INVENTARIO_IMAGEN={self.IMAGEN}',
+                                                           f'INVENTARIO_IMAGEN_ID={self.IMAGEN_ID}'])
+        self.assertEqual(self.lee(self.destino / 'config' / '.env'), [
+            f'INVENTARIO_SONDA_SERVIDOR={self.SERVIDOR}', f'INVENTARIO_SONDA_TOKEN={self.TOKEN}',
+            'INVENTARIO_SONDA_HUELLA=' + 'ab' * 32])
+        # el token, solo para root
+        self.assertEqual(self.destino.stat().st_mode & 0o777, 0o755)
+        self.assertEqual((self.destino / 'config').stat().st_mode & 0o777, 0o700)
+        for fichero in ('.env', 'config/.env'):
+            self.assertEqual((self.destino / fichero).stat().st_mode & 0o777, 0o600, fichero)
+        self.assertEqual((self.destino / 'compose.yaml').stat().st_mode & 0o777, 0o644)
+
+    def test_actualizar_deja_lo_demas(self):
+        """Con la imagen nueva y nada más: el token, el servidor y la huella se quedan (no los vuelve a pedir)."""
+        self.primera_vez()
+        config = (self.destino / 'config' / '.env').read_text()
+        nueva, nuevo_id = self.IMAGEN.replace('b' * 64, 'd' * 64), 'sha256:' + 'e' * 64
+        r = self.lanza('--imagen', nueva, '--imagen-id', nuevo_id)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.destino / 'config' / '.env').read_text(), config)
+        self.assertEqual(self.lee(self.destino / '.env'),
+                         [f'INVENTARIO_IMAGEN={nueva}', f'INVENTARIO_IMAGEN_ID={nuevo_id}'])
+        self.assertEqual(self.ordenes(), ['docker compose version', 'docker compose pull', 'docker compose up -d'])
+        # y desde la propia carpeta (sin copiar compose.yaml sobre sí mismo)
+        shutil.copy(self.ficheros / 'instalar.sh', self.destino)
+        self.registro.unlink(missing_ok=True)
+        r = subprocess.run([shutil.which('bash'), str(self.destino / 'instalar.sh'), '--carpeta', str(self.destino)],
+                           capture_output=True, text=True, env=self.entorno, cwd=self.carpeta, input='')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.destino / 'config' / '.env').read_text(), config)
+
+    def test_otro_token(self):
+        self.primera_vez()
+        otro = 'sonda-' + 'y' * 43
+        r = self.lanza('--token', token=otro)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f'INVENTARIO_SONDA_TOKEN={otro}', self.lee(self.destino / 'config' / '.env'))
+
+    def test_con_la_autoridad_en_vez_de_la_huella(self):
+        ca = self.carpeta / 'ca.pem'
+        ca.write_text('-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n')
+        r = self.lanza('--servidor', self.SERVIDOR, '--ca', str(ca), '--imagen', self.IMAGEN, token=self.TOKEN)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.destino / 'config' / 'ca.crt').read_text(), ca.read_text())
+        self.assertIn('INVENTARIO_SONDA_CA=/config/ca.crt', self.lee(self.destino / 'config' / '.env'))
+        self.assertFalse([linea for linea in self.lee(self.destino / 'config' / '.env') if 'HUELLA' in linea])
+        # al actualizar, sigue con ella
+        r = self.lanza('--imagen', self.IMAGEN)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('INVENTARIO_SONDA_CA=/config/ca.crt', self.lee(self.destino / 'config' / '.env'))
+
+    def test_lo_que_no_vale_no_cambia_nada(self):
+        ca = self.carpeta / 'no-es-un-certificado.pem'
+        ca.write_text('hola\n')
+        base = {'--servidor': self.SERVIDOR, '--huella': self.HUELLA, '--imagen': self.IMAGEN}
+        casos = [
+            ({'--servidor': 'http://inventario.example.org'}, self.TOKEN, '--servidor:'),
+            ({'--servidor': 'https://inventario.example.org/sondas'}, self.TOKEN, '--servidor:'),
+            ({'--servidor': 'https://inventario.example.org;reboot'}, self.TOKEN, '--servidor:'),
+            ({'--huella': 'ab' * 31}, self.TOKEN, '--huella:'),
+            ({'--huella': None}, self.TOKEN, 'Falta --huella'),
+            ({'--ca': str(ca), '--huella': None}, self.TOKEN, 'no es un certificado PEM'),
+            ({'--ca': str(ca)}, self.TOKEN, 'O --huella o --ca'),
+            ({'--imagen': 'registro.example.org/inventario:latest'}, self.TOKEN, '--imagen:'),
+            ({'--imagen-id': 'sha256:corto'}, self.TOKEN, '--imagen-id:'),
+            ({}, 'sonda-corto', 'Ese no es un token de sonda'),
+            ({}, '', 'Ese no es un token de sonda'),
+        ]
+        for cambios, token, texto in casos:
+            with self.subTest(cambios=cambios, token=token):
+                opciones = []
+                for clave, valor in {**base, **cambios}.items():
+                    if valor is not None:
+                        opciones += [clave, valor]
+                r = self.lanza(*opciones, token=token)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(texto, r.stdout)
+                self.assertIn('No se ha cambiado nada.', r.stdout)
+                self.assertFalse(self.destino.exists())
+                self.assertEqual(self.ordenes(), ['docker compose version'])
+        r = self.lanza('--no-existe')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('«--no-existe» no es una opción', r.stdout)
+
+    def test_sin_descargar(self):
+        """Con la imagen ya cargada (docker load): no la descarga, comprueba su id y arranca sin ir al registro."""
+        imagen = 'registro.example.org/inventario:v1'
+        r = self.lanza('--servidor', self.SERVIDOR, '--huella', self.HUELLA, '--imagen', imagen, '--imagen-id',
+                       self.IMAGEN_ID, '--sin-descargar', token=self.TOKEN, ID=self.IMAGEN_ID)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.ordenes(), ['docker compose version',
+                                          f'docker image inspect --format {{{{.Id}}}} {imagen}',
+                                          'docker compose up -d --pull never'])
+        # otra imagen con ese nombre: no arranca
+        r = self.lanza('--imagen', imagen, '--imagen-id', self.IMAGEN_ID, '--sin-descargar', ID='sha256:' + 'f' * 64)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('no es la del central', r.stdout)
+        self.assertNotIn('docker compose up -d --pull never', self.ordenes())
+        # sin cargar
+        r = self.lanza('--imagen', imagen, '--imagen-id', self.IMAGEN_ID, '--sin-descargar', ID='')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('cárgala antes con docker load', r.stdout)
+        # sin su id (la primera vez), no
+        shutil.rmtree(self.destino)
+        r = self.lanza('--servidor', self.SERVIDOR, '--huella', self.HUELLA, '--imagen', imagen, '--sin-descargar',
+                       token=self.TOKEN, ID=self.IMAGEN_ID)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('--imagen-id: con --sin-descargar', r.stdout)
+        self.assertFalse(self.destino.exists())
 
 
 # la imagen de Docker no lleva docker/ (.dockerignore): ahí no hay nada que comprobar

@@ -103,6 +103,17 @@ class VRFTabla(TablaBase):
         fields = ('nombre', 'rd', 'descripcion')
 
 
+class ColumnaRiesgo(tables.Column):
+    """El riesgo de un puerto abierto (escaner/servicios.py), en rojo, con lo que pasa al pasar el ratón."""
+    def render(self, value, record):
+        from escaner.servicios import explicacion_riesgo
+        return format_html('<span class="badge bg-red-lt" title="{}">{}</span>', explicacion_riesgo(record.riesgo),
+                           record.get_riesgo_display())
+
+    def value(self, record):
+        return record.get_riesgo_display()
+
+
 class PuertoAbiertoTabla(TablaBase):
     puerto = tables.Column(linkify=True)
     ip = tables.Column(linkify=True, verbose_name='IP', order_by=('ip__direccion',))
@@ -110,14 +121,48 @@ class PuertoAbiertoTabla(TablaBase):
     maquina = tables.Column(accessor='ip__maquina', linkify=True, verbose_name='Máquina',
                             order_by=('ip__maquina__nombre',))
     estado = ColumnaEstado()
+    # lo que ha identificado el escáner (escaner/identificacion.py): el producto con su versión
+    producto = tables.Column(verbose_name='Producto', order_by=('producto', 'version'))
+    riesgo = ColumnaRiesgo()
+    tls = ColumnaSiNo(verbose_name='TLS')
+    http = ColumnaSiNo(verbose_name='HTTP')
+    identificado = ColumnaHace(verbose_name='Identificado')
     aplicacion = tables.Column(linkify=True)
     primera = ColumnaHace(verbose_name='Primera vez')
     ultima = ColumnaHace(verbose_name='Última vez')
 
+    # lo de la identificación que no sale si no se marca en «Columnas»
+    OPCIONALES = ('servicio_visto', 'detalle', 'tls', 'http', 'identificado')
+
     class Meta(TablaBase.Meta):
         model = PuertoAbierto
-        fields = ('ip', 'puerto', 'protocolo', 'servicio', 'estado', 'maquina', 'descripcion', 'aplicacion', 'primera',
+        fields = ('ip', 'puerto', 'protocolo', 'servicio', 'estado', 'maquina', 'producto', 'riesgo',
+                  'servicio_visto', 'detalle', 'tls', 'http', 'identificado', 'descripcion', 'aplicacion', 'primera',
                   'ultima')
 
     def render_puerto(self, record):
         return f'{record.puerto}/{record.protocolo}'
+
+    def render_producto(self, record):
+        return ' '.join(x for x in (record.producto, record.version) if x)
+
+    def value_producto(self, record):
+        return self.render_producto(record)
+
+    def render_detalle(self, value):
+        return format_html('<span class="text-break">{}</span>', value)
+
+
+class ServicioExpuestoTabla(PuertoAbiertoTabla):
+    """La de «Servicios expuestos»: los puertos con riesgo, con el riesgo delante y lo que contesta a la vista."""
+    OPCIONALES = ('servicio_visto', 'tls', 'http', 'descripcion', 'aplicacion', 'primera')
+
+    class Meta(PuertoAbiertoTabla.Meta):
+        fields = ('riesgo', 'ip', 'puerto', 'maquina', 'servicio', 'producto', 'detalle', 'estado', 'servicio_visto',
+                  'tls', 'http', 'identificado', 'descripcion', 'aplicacion', 'primera', 'ultima')
+        exclude = ('protocolo',)
+        empty_text = 'Ningún puerto abierto tiene nada peligroso a la vista (con estos filtros).'
+
+    @classmethod
+    def lista(cls, datos):
+        return 'red.servicioexpuesto'

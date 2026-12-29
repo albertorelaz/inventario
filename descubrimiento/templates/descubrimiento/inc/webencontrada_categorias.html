@@ -1,0 +1,10 @@
+{# cuántas hay de cada categoría con los demás filtros; cada una lleva a la lista con ella #}
+<div id="inv-categorias-web" class="mb-2"{% if oob %} hx-swap-oob="outerHTML"{% endif %}>
+  {% if categorias %}
+    <div class="d-flex flex-wrap gap-1" aria-label="Por categoría">
+      {% for clave, texto, n, url, marcada in categorias %}
+        <a href="{{ url }}" class="badge {% if marcada %}bg-primary text-white{% else %}bg-secondary-lt{% endif %}" title="Ver solo «{{ texto }}»">{{ texto }} · {{ n }}</a>
+      {% endfor %}
+    </div>
+  {% endif %}
+</div>

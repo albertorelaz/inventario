@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+{# Administración → Sondas: cómo está cada una (sondas/vistas.py: lista) #}
+
+{% block subtitulo %}<div class="text-secondary mt-1">Máquinas pequeñas en los segmentos a los que no llega el escáner del servidor: leen su red y se lo mandan a este servidor, que lo apunta como si lo hubiera leído él. Cómo se instalan: la guía, «Sondas».</div>{% endblock %}
+
+{% block acciones %}
+  {% if puede_anadir %}<a href="{% url 'sondas:alta' %}" class="btn btn-primary"><i class="ti ti-plus" aria-hidden="true"></i> Dar de alta</a>{% endif %}
+{% endblock %}
+
+{% block contenido %}
+<div class="card">
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead>
+        <tr><th>Nombre</th><th>Estado</th><th>Segmentos</th><th>Última conexión</th><th>Versión</th><th>Último informe</th><th>Por apuntar</th><th>Datos descartados ({{ dias }} días)</th><th>Rechazados</th><th>Errores ({{ dias }} días)</th></tr>
+      </thead>
+      <tbody>
+        {% for f in filas %}
+          <tr>
+            <td><a href="{{ f.s.get_absolute_url }}">{{ f.s.nombre }}</a>{% if f.s.descripcion %}<div class="text-secondary small">{{ f.s.descripcion }}</div>{% endif %}</td>
+            <td><span class="badge bg-{{ f.color }}-lt">{{ f.estado }}</span></td>
+            <td>{% for seg in f.segmentos %}<a href="{{ seg.get_absolute_url }}">{{ seg.red }}</a>{% if not forloop.last %}, {% endif %}{% empty %}<span class="text-secondary">Ninguno</span>{% endfor %}</td>
+            <td>{% if f.s.ultima_conexion %}{{ f.s.ultima_conexion|date:'d/m/Y H:i' }}{% if f.s.ultima_ip %}<div class="text-secondary small">desde {{ f.s.ultima_ip }}</div>{% endif %}{% else %}—{% endif %}</td>
+            <td>{% if f.al_dia is None %}{% if f.s.version %}<span class="text-secondary small text-break">{{ f.s.version|truncatechars:24 }}</span>{% else %}—{% endif %}{% elif f.al_dia %}<span class="badge bg-green-lt">La del servidor</span>{% else %}<span class="badge bg-orange-lt" title="{{ f.s.version }}">Otra: actualízala</span>{% endif %}</td>
+            <td>{% if f.s.ultimo_informe %}{{ f.s.ultimo_informe|date:'d/m/Y H:i' }}{% else %}—{% endif %}</td>
+            <td>{{ f.s.pendientes }}</td>
+            <td>{% if f.s.descartados_dias %}<span class="text-warning">{{ f.s.descartados_dias }}</span>{% else %}0{% endif %}</td>
+            <td>{% if f.s.rechazados %}<span class="text-warning" title="{{ f.s.ultimo_rechazo }}">{{ f.s.rechazados }}</span>{% else %}0{% endif %}</td>
+            <td>{% if f.s.errores %}<span class="text-danger">{{ f.s.errores }}</span>{% else %}0{% endif %}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="10" class="text-secondary">No hay ninguna sonda. Con «Dar de alta» se crea una y su token, que se escribe en la sonda al instalarla.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

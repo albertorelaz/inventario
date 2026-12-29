@@ -476,9 +476,105 @@ class EquipoDescubiertoPendiente(Revision):
 # ---------------------------------------------------------------------------------------------- apps encontradas
 class WebEncontradaLista(Cola):
     """«Apps encontradas»: sin filtros, las que hay que revisar (nuevas, que responden como web y no están en el
-    inventario: encontradas.py)."""
+    inventario: encontradas.py). Encima de la tabla, cuántas hay de cada categoría con los demás filtros (al filtrar,
+    htmx las cambia con la tabla), y el botón «Descartar las de este filtro» (descartar_varias)."""
+    template_name = 'descubrimiento/webencontrada_lista.html'
     por_defecto = encontradas.Situacion.POR_REVISAR
     vacia = 'No hay ninguna app encontrada por revisar.'
+
+    def get_template_names(self):
+        from nucleo.htmx import solo_la_tabla
+        if solo_la_tabla(self.request):
+            return ['descubrimiento/inc/webencontrada_tabla.html']
+        return super().get_template_names()
+
+    def get_context_data(self, **kwargs):
+        from perifericos.vistas import sin_paginar
+        ctx = super().get_context_data(**kwargs)
+        filtros = sin_paginar(self.request.GET)
+        if self.sin_filtros():
+            filtros['estado'] = self.por_defecto
+        ctx['categorias'] = por_categoria(self.request, filtros)
+        ctx['puede_revisar'] = self.request.user.has_perm(encontradas.PERMISO_REVISAR)
+        ctx['filtros_actuales'] = filtros.urlencode()
+        return ctx
+
+
+def por_categoria(request, filtros):
+    """[(categoría, texto, cuántas, URL de la lista con ella, si es la marcada)] de las webs con los demás filtros (sin
+    los de la categoría ni el producto), solo las que tienen alguna."""
+    from django.db.models import Count
+
+    from escaner.huellas_web import CATEGORIAS, SIN_CLASIFICAR
+
+    from .filtros import WebEncontradaFiltro
+    otros = filtros.copy()
+    marcadas = set(otros.getlist('categoria'))
+    for quitar in ('categoria', 'producto'):
+        otros.pop(quitar, None)
+    filtro = WebEncontradaFiltro(otros, queryset=WebEncontrada.objects.all(), request=request)
+    if not filtro.is_valid():
+        return []
+    cuentas = {}
+    for categoria, n in (WebEncontrada.objects.filter(pk__in=filtro.qs.values('pk')).exclude(esquema='')
+                         .values_list('categoria').annotate(n=Count('pk')).order_by()):
+        clave = categoria or SIN_CLASIFICAR
+        cuentas[clave] = cuentas.get(clave, 0) + n
+    salida = []
+    for clave, texto in CATEGORIAS.items():
+        if cuentas.get(clave):
+            con = otros.copy()
+            con['categoria'] = clave
+            salida.append((clave, texto, cuentas[clave], f'{request.path}?{con.urlencode()}', clave in marcadas))
+    return salida
+
+
+class WebEncontradaDescartarVarias(vistas.Comun, generic.View):
+    """«Descartar las de este filtro»: todas las que se ven en la lista con sus filtros (en todas sus páginas; llegan en
+    «filtros») que se pueden descartar (nuevas que han respondido como web), después de una confirmación que dice
+    cuántas son y de qué categorías. Lo hace una persona, con el permiso de revisarlas; queda en el historial de cada
+    una con el motivo «Descartada en bloque en «Apps encontradas»». Solo POST."""
+    accion = 'change'
+    model = WebEncontrada
+    http_method_names = ['post']
+
+    def post(self, request, *args, **kwargs):
+        from django.http import QueryDict
+        from django.shortcuts import render
+        from django.urls import reverse
+
+        from perifericos.vistas import sin_paginar
+
+        from .filtros import WebEncontradaFiltro
+        filtros = sin_paginar(QueryDict(request.POST.get('filtros', ''), mutable=True))
+        if not filtros:
+            filtros['estado'] = WebEncontradaLista.por_defecto      # como la lista sin filtros: las por revisar
+        filtro = WebEncontradaFiltro(filtros, queryset=WebEncontrada.objects.all(), request=request)
+        consulta = filtro.qs if filtro.is_valid() else WebEncontrada.objects.none()
+        webs = list(WebEncontrada.objects.filter(pk__in=consulta.values('pk'), estado=encontradas.EstadoWeb.NUEVA)
+                    .exclude(esquema='').select_related('puerto__ip').order_by('pk'))
+        lista = reverse('descubrimiento:webencontrada_lista')
+        volver = f'{lista}?{filtros.urlencode()}' if filtros else lista
+        if request.POST.get('confirmado') != 'si':
+            cuentas = {}
+            for w in webs:
+                texto = w.get_categoria_display() or 'Por clasificar'
+                cuentas[texto] = cuentas.get(texto, 0) + 1
+            return render(request, 'descubrimiento/webencontrada_descartar_varias.html', {
+                'n': len(webs), 'cuentas': sorted(cuentas.items(), key=lambda c: (-c[1], c[0])),
+                'filtros': filtros.urlencode(), 'volver': volver, 'titulo': 'Descartar las de este filtro',
+                'menu_clave': 'descubrimiento.webencontrada'})
+        n = 0
+        for w in webs:
+            try:
+                encontradas.descarta(w, request.user, motivo='Descartada en bloque en «Apps encontradas»')
+            except encontradas.NoSePuede:
+                continue            # otra persona la ha revisado mientras tanto
+            n += 1
+        messages.success(request, f'{n} app{"s" if n != 1 else ""} encontrada{"s" if n != 1 else ""} '
+                                  f'descartada{"s" if n != 1 else ""}. Siguen en la lista (Estado: Descartada) por si '
+                                  'hay que deshacerlo.')
+        return redirect(volver)
 
 
 class WebEncontradaFicha(vistas.Ficha):
@@ -496,9 +592,33 @@ class WebEncontradaFicha(vistas.Ficha):
             'puede_dar_de_alta': (revisa and all(u.has_perm(p) for p in encontradas.PERMISOS_ALTA)
                                   and encontradas.se_da_de_alta(o)),
             'puede_descartar': revisa and encontradas.se_descarta(o),
-            **{f'url_{accion}': url_de(WebEncontrada, accion, o.pk) for accion in ('alta', 'descartar', 'mostrar')},
+            **{f'url_{accion}': url_de(WebEncontrada, accion, o.pk)
+               for accion in ('alta', 'descartar', 'mostrar', 'gestion')},
         })
+        ctx.update(contexto_de_gestion(o, u))
         return ctx
+
+
+def contexto_de_gestion(web, usuario):
+    """Lo de su tarjeta «Gestión remota» (la de un servidor): sus identificadores, con de dónde sale cada uno, la
+    máquina que gestiona, las que se sugieren (gestion.sugerencias_de) y si se puede «Añadir esta IP a la máquina»."""
+    from escaner.huellas_web import FUENTES
+
+    from . import gestion
+    if not web.es_gestion:
+        return {}
+    datos = web.identificadores or {}
+    fuentes = datos.get('fuentes') or {}
+    etiquetas = {'num_serie': 'Nº de serie del servidor', 'modelo': 'Modelo', 'nombre': 'Nombre del servidor',
+                 'nombre_bmc': 'Nombre de la gestión remota', 'firmware': 'Firmware'}
+    identificadores = [(texto, datos[clave], FUENTES.get(fuentes.get(clave, ''), ''))
+                       for clave, texto in etiquetas.items() if datos.get(clave)]
+    por_que_no = gestion.ip_por_anadir(web) if web.maquina_gestionada_id else ''
+    return {'gestion_identificadores': identificadores,
+            'gestion_sugerencias': gestion.sugerencias_de([web]).get(web.pk, []),
+            'gestion_ip': por_que_no,
+            'puede_anadir_ip': (web.maquina_gestionada_id and not por_que_no
+                                and all(usuario.has_perm(p) for p in gestion.PERMISOS_IP))}
 
 
 class RevisionWeb(vistas.Comun):
@@ -587,3 +707,46 @@ class WebEncontradaMostrar(RevisionWeb, generic.View):
         else:
             messages.success(request, f'«{self.web}» vuelve a la lista.')
         return redirect(self.web.get_absolute_url())
+
+
+class WebEncontradaGestion(RevisionWeb, generic.View):
+    """Los botones de la tarjeta «Gestión remota» de su ficha (solo POST): «Es esta» (confirmar: la asocia a esa
+    máquina; el escáner ya no la cambia), «No es esta» (descartar: no se vuelve a sugerir ni a asociar; si era la
+    asociada, se quita) y «Añadir esta IP a la máquina» (anadir_ip; con los permisos de cambiar IPs y añadir accesos).
+    Solo con las máquinas que se sugieren o la asociada."""
+    http_method_names = ['post']
+
+    def post(self, request, *args, **kwargs):
+        from django.core.exceptions import PermissionDenied
+
+        from maquinas.models import Maquina
+
+        from . import gestion
+        web, accion = self.web, request.POST.get('accion', '')
+        volver = f'{web.get_absolute_url()}#gestion-remota'
+        try:
+            if accion == 'anadir_ip':
+                if not all(request.user.has_perm(p) for p in gestion.PERMISOS_IP):
+                    raise PermissionDenied
+                gestion.anade_ip(web, request.user)
+                messages.success(request, f'La IP de «{web}» es ahora de «{web.maquina_gestionada}», con su acceso de '
+                                          'gestión remota.')
+                return redirect(volver)
+            if accion not in ('confirmar', 'descartar'):
+                raise gestion.NoSePuede('No se sabe qué hacer.')
+            from nucleo.filtros import un_id
+            sugeridas = {s.maquina.pk: s for s in gestion.sugerencias_de([web]).get(web.pk, [])}
+            pk = un_id(request.POST.get('maquina'))
+            if pk is None or (pk not in sugeridas and pk != web.maquina_gestionada_id):
+                raise gestion.NoSePuede('Esa máquina no es una de las que se sugieren.')
+            maquina = Maquina.objects.get(pk=pk)
+            if accion == 'confirmar':
+                motivo = sugeridas[pk].motivo if pk in sugeridas else web.gestion_motivo
+                gestion.confirma(web, maquina, request.user, motivo)
+                messages.success(request, f'«{web}» es la gestión remota de «{maquina}».')
+            else:
+                gestion.descarta(web, maquina, request.user)
+                messages.success(request, f'«{maquina}» descartada para «{web}»: no se vuelve a sugerir.')
+        except (gestion.NoSePuede, Maquina.DoesNotExist) as e:
+            messages.error(request, str(e) or 'Esa máquina ya no está.')
+        return redirect(volver)

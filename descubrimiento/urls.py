@@ -59,4 +59,10 @@ urlpatterns = [
          name='webencontrada_descartar'),
     path(f'{WebEncontrada.URL}/<int:pk>/mostrar/', vistas.WebEncontradaMostrar.as_view(),
          name='webencontrada_mostrar'),
+    # su gestión remota: asociarla a su máquina (o descartarla) y añadir su IP a la máquina
+    path(f'{WebEncontrada.URL}/<int:pk>/gestion/', vistas.WebEncontradaGestion.as_view(),
+         name='webencontrada_gestion'),
+    # «Descartar las de este filtro», desde la lista
+    path(f'{WebEncontrada.URL}/descartar-varias/', vistas.WebEncontradaDescartarVarias.as_view(),
+         name='webencontrada_descartar_varias'),
 ]

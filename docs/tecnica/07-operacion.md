@@ -60,7 +60,10 @@ Los minutos y las horas son los de siempre: los de los escaneos y la lectura SNM
 |---|---|---|---|
 | Escucha de ARP (lo que anuncian los equipos de los segmentos del servidor) | Siempre | `descubrimiento` | Se vuelve a lanzar sola |
 | Escáner: ping y ARP de cada segmento | Cada 5 minutos, en punto (de 1 a 60) | `descubrimiento` | Lo apunta en su registro y la siguiente pasada va a su hora. Si no pasa en tres plazos seguidos, la página del escáner lo dice en rojo |
-| Escaneo de puertos, con el certificado de los puertos TLS, el nombre DNS de cada IP y la página de inicio de los puertos web (las apps encontradas) | Cada 3 horas (cada hora, 6 horas, cada día o cada semana) | `descubrimiento` | Igual que el escáner. Si falla la lectura de los certificados o de las webs, los puertos quedan guardados igual |
+| Escaneo de puertos, con lo que hay en cada puerto, el certificado de los puertos TLS, el nombre DNS de cada IP y la página de inicio de los puertos web (las apps encontradas) | Cada 3 horas (cada hora, 6 horas, cada día o cada semana) | `descubrimiento` | Igual que el escáner. Si falla la identificación, la lectura de los certificados o la de las webs, los puertos quedan guardados igual |
+| Escaneo amplio: todos los puertos TCP, a su ritmo (no en los segmentos de una sonda) | Apagado; si se enciende en Ajustes, cada día, cada semana o cada 30 días (se mira cada hora) | `descubrimiento` | Igual que el de puertos. Como apunta cuándo empezó, uno que se para a medias no vuelve a empezar hasta que vuelva a tocar: se lanza a mano con `puertos --amplio --ya` |
+| Los informes de las [sondas](02-arquitectura.md#las-sondas-de-los-segmentos-lejanos): apuntar lo que han leído en sus segmentos | Cada minuto, 20 como mucho cada vez | `descubrimiento` (`informes_sondas`) | Ese informe queda «Error», con el motivo, en la ficha de su sonda; los demás se apuntan igual |
+| Las sondas: su barrido y su escaneo de puertos (con lo que hay en cada puerto, sus certificados y sus webs), en sus segmentos | Como el escáner y el escaneo de puertos del servidor (los de Ajustes); lo que hay en cada puerto, cada 20 horas como mucho (uno nuevo o reabierto, en el momento) | Cada sonda, en su máquina (`manage.py sonda`, siempre en marcha: `restart: unless-stopped`) | Lo dice en su registro y vuelve a probar, cada vez más despacio; en el central, «Sin noticias» a los 30 minutos |
 | Lectura de los equipos de red, por SNMP o por la API del cortafuegos | Cada 60 minutos (de 5 a 1.440), 8 equipos a la vez y 300 segundos como mucho cada uno | `lecturas` | Ese equipo queda «con error» en Lecturas SNMP, con el motivo; los demás se leen igual |
 | Cola de las importaciones grandes, «Sobrescribir» y «Fusionar» | Siempre, una cada vez | `tareas` | Su tarea queda «Ha fallado» o «Interrumpida», sin nada guardado a medias |
 | Limpieza diaria | 00:00 UTC | `tareas` (con un candado: nunca van dos a la vez, aunque se lance a mano) | Se deshace solo la que falla; las demás se hacen igual |
@@ -136,6 +139,9 @@ flowchart TD
   fichero y se cargan con `docker load` ([La huella de las imágenes](../guia/huella-de-las-imagenes.md)).
 - **La lectura SNMP, en pausa si se quiere**: con `--lecturas-en-pausa` arranca todo menos ella, para ver antes lo
   que hará (`lee_snmp --simular`) y arrancarla después.
+- **Las sondas, después**: cada una sigue con su imagen hasta que se vuelve a lanzar su `instalar.sh` con la nueva
+  (`--imagen` y `--imagen-id`, las líneas del `.env` del central); la lista de Sondas avisa de las que no la llevan
+  ([la guía](../guia/sondas.md#actualizar)).
 - **Volver atrás pierde lo hecho después de actualizar**, en los dos casos: por eso conviene decidirlo pronto.
 - **Nunca** se vuelve solo a las imágenes de antes con la base ya migrada, ni se deshacen migraciones a mano: el código
   de antes no conoce lo que la base tiene de más, y alguna migración deshecha pierde datos sin avisar
@@ -189,6 +195,7 @@ Lo demás:
 |---|---|---|
 | «El escáner no ha pasado...» | `docker compose ps`: ¿está en marcha `descubrimiento`? | `docker compose logs descubrimiento`; si no está, el perfil `descubrimiento` en el `.env` y `actualizar.sh` |
 | Un segmento en el que no responde nadie | Cómo lo ve el escáner, en su página | Que los cortafuegos dejen pasar desde el servidor el ping y las conexiones del escaneo ([bastionado](../bastionado.md#1-cortafuegos-perimetral)) |
+| Una sonda «Sin noticias» o «Informes por apuntar» | Administración → Sondas; en la sonda, `docker compose logs` | Sin noticias: la máquina de la sonda y el cortafuegos de la sonda al 443 del central. Por apuntar: el descubrimiento del central ([la guía](../guia/sondas.md#si-falla)) |
 | Un equipo de red «con error» | El motivo, en Lecturas SNMP; y «Probar» en su perfil de acceso | Las credenciales, la lista de acceso del equipo (que deje la IP del servidor) y los cortafuegos (UDP 161, o el 443 de la API) ([SNMP](../guia/snmp.md)) |
 | Una importación con filas con error, o «Interrumpida» | Su página, con cada error y su fila | Corregir el Excel y volver a subirlo. Las filas con error no se guardaron (con el Excel global, ninguna) y las que sí, salen como «ya está» |
 | Alguien no puede entrar | ¿Se ha equivocado de contraseña muchas veces? | El bloqueo se quita solo a los 15 minutos. Con el dominio, «Probar conexión» en Ajustes → Dominio |

@@ -90,6 +90,13 @@ def texto(valor):
     return format_html('<span title="{}">{}</span>', valor, valor) if valor else '—'
 
 
+# el color de cada categoría (escaner/huellas_web.CATEGORIAS)
+COLORES_CATEGORIA = {'gestion_remota': 'purple', 'hipervisor': 'indigo', 'red': 'cyan', 'cortafuegos': 'red',
+                     'impresora': 'teal', 'energia': 'orange', 'almacenamiento': 'blue', 'camara': 'pink',
+                     'telefonia': 'lime', 'industrial': 'yellow', 'panel': 'azure', 'monitorizacion': 'green',
+                     'aplicaciones': 'blue', 'por_defecto': 'secondary', 'sin_clasificar': 'secondary'}
+
+
 def html_situacion(situacion, aplicaciones):
     """La situación de una web (encontradas.Situacion), con su color, y las aplicaciones del inventario con las que
     casa (enlazadas)."""
@@ -119,18 +126,58 @@ class WebEncontradaTabla(TablaBase):
     primera_vez = ColumnaHace(verbose_name='Primera vez vista')
     tipo = tables.Column(verbose_name='Tipo de contenido')
     error = tables.Column(verbose_name='Último error')
+    # qué es (escaner/huellas_web.py) y, la gestión remota de un servidor, a qué máquina gestiona (o cuántas se
+    # sugieren)
+    categoria = tables.Column(verbose_name='Categoría', empty_values=())
+    producto = tables.Column(verbose_name='Producto')
+    gestiona = tables.Column(accessor='maquina_gestionada', verbose_name='Gestiona a', empty_values=(),
+                             order_by=('maquina_gestionada__nombre',))
+    cifrado_debil = tables.Column(verbose_name='Cifrado débil')
 
-    OPCIONALES = ('host', 'ip', 'primera_vez', 'tipo', 'error')
+    OPCIONALES = ('host', 'ip', 'primera_vez', 'tipo', 'error', 'cifrado_debil')
 
     class Meta(TablaBase.Meta):
         model = WebEncontrada
-        fields = ('titulo', 'url', 'host', 'maquina', 'ip', 'puerto', 'codigo', 'servidor', 'certificado',
-                  'ultima_vez', 'estado', 'primera_vez', 'tipo', 'error')
+        fields = ('titulo', 'url', 'host', 'maquina', 'ip', 'puerto', 'codigo', 'categoria', 'producto', 'gestiona',
+                  'servidor', 'certificado', 'ultima_vez', 'estado', 'primera_vez', 'tipo', 'error', 'cifrado_debil')
 
     def precarga(self, registros):
-        # las aplicaciones con las que casa cada una, para todas las filas a la vez (encontradas.en_el_inventario)
+        # las aplicaciones con las que casa cada una, para todas las filas a la vez (encontradas.en_el_inventario), y
+        # las máquinas que se sugieren para las gestiones remotas sin asociar (gestion.sugerencias_de)
+        from . import gestion
         peticion = getattr(self, 'request', None)
         self.inventario = encontradas.en_el_inventario(registros, encontradas.indice(peticion))
+        self.sugeridas = gestion.sugerencias_de(registros)
+
+    def render_categoria(self, record):
+        if not record.categoria:
+            return format_html('<span class="text-secondary">{}</span>', 'Por clasificar' if record.esquema else '—')
+        return format_html('<span class="badge bg-{}-lt" title="Confianza: {}">{}</span>',
+                           COLORES_CATEGORIA.get(record.categoria, 'secondary'),
+                           record.get_confianza_display() or '—', record.get_categoria_display())
+
+    def value_categoria(self, record):
+        return record.get_categoria_display()
+
+    def render_producto(self, value):
+        return texto(value)
+
+    def render_gestiona(self, record):
+        if record.maquina_gestionada_id:
+            return format_html('<a href="{}">{}</a> <span class="text-secondary small">({})</span>',
+                               record.maquina_gestionada.get_absolute_url(), record.maquina_gestionada,
+                               record.get_gestion_display() or 'asociada')
+        n = len(getattr(self, 'sugeridas', {}).get(record.pk, ()))
+        if n:
+            return format_html('<a href="{}#gestion-remota" class="text-secondary">{} posible{}</a>',
+                               record.get_absolute_url(), n, 's' if n != 1 else '')
+        return '—'
+
+    def value_gestiona(self, record):
+        return str(record.maquina_gestionada) if record.maquina_gestionada_id else ''
+
+    def render_cifrado_debil(self, value):
+        return format_html('<span class="badge bg-orange-lt" title="{}">Cifrado débil</span>', value) if value else '—'
 
     def _situacion(self, record):
         """(situación, aplicaciones que se enseñan con ella): la dada de alta, con la suya; la que ya está en el

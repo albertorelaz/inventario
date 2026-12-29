@@ -174,6 +174,9 @@ class Destino:
     # si es pública, solo con huella. La del servidor de un hipervisor (hipervisores/acceso.Acceso.destino), que puede
     # ser un nombre: el DNS decide a qué IP va. La de un cortafuegos ya se elige antes (probar.donde_api)
     comprueba_ip: bool = False
+    # sin huella, la autoridad con la que se comprueba la cadena: un fichero PEM ('' = las del sistema). La de la sonda,
+    # la de la organización que firma el certificado del servidor central (sondas/cliente.py)
+    ca: str = ''
 
     def con_plazo(self, segundos):
         """El mismo destino con plazo: de aquí a esos segundos (None o 0: sin plazo)."""
@@ -225,9 +228,10 @@ def _minimo(contexto):
     return contexto
 
 
-def contexto_con_cadena():
-    """El de sin huella: la cadena y el nombre (o la IP), contra las autoridades del sistema."""
-    return _minimo(ssl.create_default_context())
+def contexto_con_cadena(ca=''):
+    """El de sin huella: la cadena y el nombre (o la IP), contra las autoridades del sistema (o, con ca, contra la de
+    ese fichero PEM)."""
+    return _minimo(ssl.create_default_context(cafile=ca or None))
 
 
 def contexto_para_la_huella():
@@ -317,7 +321,7 @@ class _Conexion(http.client.HTTPSConnection):
         # el contexto, por las huellas que se van a comparar: una huella que solo son espacios o saltos de línea no es
         # ninguna, y sin comparar nada no se puede dejar de comprobar la cadena
         huellas = huellas_de(destino.huella)
-        contexto = contexto_para_la_huella() if huellas else contexto_con_cadena()
+        contexto = contexto_para_la_huella() if huellas else contexto_con_cadena(destino.ca)
         super().__init__(destino.host, destino.puerto, timeout=destino.espera_ahora(), context=contexto)
         self._destino = destino
         self._huellas = huellas

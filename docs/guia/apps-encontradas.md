@@ -13,15 +13,21 @@ de inicio de los puertos web que acaba de ver abiertos (ver [El escáner](escane
 - **Solo la red interna**: las mismas IPs que el escaneo de puertos (las registradas de los segmentos con «Escanear»;
   nunca las de las máquinas excluidas del descubrimiento) y solo los puertos web que ha visto abiertos, también al
   seguir una redirección. Nada de internet.
-- **Los puertos web**: los de un servicio web (http, https y los demás que se abren con el navegador) y unos números
+- **Los puertos web**: los de un servicio web (http, https y los demás que se abren con el navegador), unos números
   que suelen ser una web (81 a 85, 444, 7443, 8001, 8002, 8082, 8083, 8090, 8181, 10443, los de las consolas de
-  gestión de servidores...). No los de bases de datos, impresoras, correo ni APIs. En los puertos TLS (443, 8443...)
-  se pide por HTTPS; en los demás, por HTTP.
+  gestión de servidores...) y **cualquier puerto que habla HTTP**, sea cual sea su número: el escaneo de puertos
+  pregunta antes a cada puerto qué es (ver [Qué hay en cada puerto](escaner.md#qué-hay-en-cada-puerto)), así que una
+  web en el 31337 o la de un Jenkins en el 8081 también sale aquí. No los de bases de datos, impresoras ni correo, ni
+  uno de los que suelen ser una web en el que contesta otra cosa (un SSH en el 8080). En los puertos TLS (443,
+  8443... y los que «Habla TLS») se pide por HTTPS; en los demás, por HTTP.
 - **Pocas peticiones**: «/» (la página de inicio), como la pediría un navegador con `http://192.0.2.10:8080/`, con un
   nombre de programa que dice que es el inventario. Con el cambio de esquema y las redirecciones (abajo), 5 como mucho
-  por puerto. Nunca manda cookies, usuarios ni contraseñas, ni pasa por un proxy.
+  por puerto. Nunca manda cookies, usuarios ni contraseñas, ni pasa por un proxy. Solo a la gestión remota de un
+  servidor (un iDRAC, un iLO...) se le piden además, sin entrar, una o dos páginas que su fabricante publica para
+  eso (abajo, [La gestión remota de los servidores](#la-gestión-remota-de-los-servidores)).
 - **Con límites**: 5 segundos por paso (conectar, el saludo TLS, cada lectura), 20 segundos para todo lo de un puerto
-  y, de la página, 256 KB como mucho (el título va al principio). 20 webs a la vez.
+  y, de la página, 256 KB como mucho (el título va al principio; después del título se mira, como mucho, otros 16 KB
+  para saber qué es, sin esperar más de un momento a lo que tarda en llegar). 20 webs a la vez.
 - **Si responde lo contrario** (un HTTPS que contesta que hay que entrar por HTTP, o al revés), se prueba el otro una
   vez.
 - **Redirecciones**: si la web manda a otra página de la misma IP (de http a https, a otra ruta o a otro de los
@@ -29,7 +35,10 @@ de inicio de los puertos web que acaba de ver abiertos (ver [El escáner](escane
   (`https://sso.example.org/...`) o a otro puerto de la IP (uno cerrado, o el 9100 de una impresora, que imprime lo
   que le llega), se apunta en «Redirige a» y no se sigue: no se le manda nada.
 - **En HTTPS** no se comprueba el certificado (los de la red interna suelen ser propios o autofirmados). Si su
-  certificado está en Certificados (lo apunta el escaneo de puertos justo antes), sale con su caducidad.
+  certificado está en Certificados (lo apunta el escaneo de puertos justo antes), sale con su caducidad. Si no saluda
+  con el TLS de hoy porque solo sabe el de antes (TLS 1.0, un cifrado o una clave que ya no se aceptan, como el
+  firmware de un equipo de hace años), se prueba una vez más con lo de antes y, si así responde, la web queda marcada
+  **Cifrado débil** (abajo, [Cifrado débil](#cifrado-débil)).
 - **A la IP y por sus nombres**: primero se pide a la IP y después con los nombres que se conocen de ese puerto, por
   si el servidor tiene varias webs en la misma IP (abajo, [Varias webs en la misma IP](#varias-webs-en-la-misma-ip)).
 - **Una vez al día**: una web que se leyó bien no se vuelve a leer hasta pasadas 20 horas; una que falló, 2 horas.
@@ -38,8 +47,90 @@ de inicio de los puertos web que acaba de ver abiertos (ver [El escáner](escane
 
 De cada una apunta: el **código HTTP** (200, 302, 401...), la **URL** de la última respuesta (sin lo que va detrás de
 «?», que puede llevar una sesión), el **título** de la página, lo que dice de su **servidor**, el **tipo de
-contenido**, adónde **redirige** si no se sigue, el **certificado**, el **último error** y la primera y la última
-vez que se vio. Si una lectura falla, se queda lo de la última que salió bien, con el error.
+contenido**, adónde **redirige** si no se sigue, el **certificado**, el **último error**, la primera y la última
+vez que se vio, y **qué es** (abajo). Si una lectura falla, se queda lo de la última que salió bien, con el error.
+
+## Qué es cada una
+
+Con lo que ha leído, el escáner dice qué es cada web: su **categoría**, su **producto** (con su número, si lo dice:
+«iDRAC 9», «iLO 5») y cuánta **confianza** hay en ello. Lo saca del título, de lo que dice su servidor, de adónde
+redirige, del tipo de contenido, de unas pistas del principio de su HTML (el nombre de un fichero de su panel, por
+ejemplo: no se guarda la página, solo qué pistas tenía), del certificado que enseña (también uno autofirmado, que no
+va a Certificados), del puerto y de lo que el escaneo de puertos ha visto en él. Las reglas son una tabla del escáner
+(`escaner/huellas_web.py`), cada una con sus ejemplos y sus pruebas.
+
+| Categoría | Qué es (unos ejemplos) |
+|---|---|
+| **Gestión remota de servidor** | La consola de un servidor sin su sistema: iDRAC, iLO, XClarity, IMM, BMC de Supermicro, MegaRAC, iRMC, CIMC, OpenBMC, AMT, la de un chasis |
+| **Hipervisor** | ESXi, vCenter, Proxmox VE, oVirt, Xen Orchestra, Nutanix |
+| **Equipo de red** | Switches, routers y wifi: MikroTik, UniFi, Omada, Aruba, ProCurve, Juniper, Cisco |
+| **Cortafuegos** | FortiGate, PAN-OS y GlobalProtect, pfSense, OPNsense, Sophos, SonicWall, WatchGuard, Check Point |
+| **Impresora** | HP, Brother, Kyocera, Ricoh, Xerox, Canon, Konica Minolta, Lexmark, Epson, CUPS |
+| **SAI y energía** | APC, Eaton, Vertiv, CyberPower, Raritan (SAI y regletas de energía) |
+| **Almacenamiento** | Synology, QNAP, TrueNAS, NetApp, Unisphere, PowerVault, MSA, MinIO, Proxmox Backup |
+| **Cámara y vídeo** | Hikvision, Dahua, Axis |
+| **Telefonía** | 3CX, FreePBX, Issabel, Yealink, Grandstream, Polycom, Cisco Unified CM |
+| **Climatización e industrial** | SIMATIC, Niagara, Carel, Moxa, WAGO |
+| **Panel de administración** | Webmin, Cockpit, Portainer, phpMyAdmin, pgAdmin, Plesk, cPanel, Windows Admin Center, Kubernetes, Rancher |
+| **Monitorización** | Zabbix, Grafana, Prometheus, Nagios, Icinga, Kibana, PRTG, Checkmk, LibreNMS, Observium, Uptime Kuma, Netdata |
+| **Servidor de aplicaciones** | Tomcat, WildFly, WebLogic, WebSphere, GlassFish, Jetty |
+| **Página por defecto** | La de un servidor web recién instalado: nginx, Apache, IIS, Tomcat, Caddy, OpenResty, lighttpd |
+| **Sin clasificar** | Nada de lo que enseña dice qué es |
+
+**La confianza**: alta, si lo dice algo claro (su título, su certificado de fábrica); media, si lo dice algo menos
+seguro (lo que vio el escaneo de puertos, un servidor de aplicaciones que puede llevar cualquier cosa); baja, si solo
+lo dice una palabra suelta o el puerto (un «Printer» en el título, el 631): en ese caso el producto es general
+(«Impresora», «SAI o PDU», «BMC»). Es una ayuda para revisar, no una certeza: el título y el servidor los ha escrito
+cualquiera.
+
+**Cuándo**: en cada lectura que responde. Las que ya estaban antes se clasifican con lo guardado en el siguiente
+escaneo de puertos, aunque no toque volver a leerlas. Después de cambiar las reglas, `manage.py clasifica_webs` las
+vuelve a clasificar todas con lo guardado, sin conectarse a nada (en el contenedor descubrimiento: `docker compose exec
+descubrimiento python manage.py clasifica_webs`); con `--simular` no guarda nada y solo dice cuántas habría de cada
+categoría y producto, cuántas cambiarían y cuántas siguen sin clasificar, sin IPs ni nombres. Lo que cambia queda en
+el historial de cada web, firmado por el escáner o por «clasifica_webs».
+
+## La gestión remota de los servidores
+
+La web de la gestión remota de un servidor (su iDRAC, su iLO, su BMC) dice de qué servidor es sin entrar en ella: en
+su ficha sale la tarjeta **Gestión remota**, con su **nº de serie**, su modelo, el nombre del servidor y el de la
+propia gestión remota, cada uno con de dónde sale. Nunca con usuarios ni contraseñas:
+
+- **Su nombre de fábrica**: un iDRAC sale de fábrica con el nombre `idrac-` y la etiqueta de servicio del servidor
+  (`idrac-ABC1234`) en su certificado y en su nombre DNS; un iLO, con `ILO` y el nº de serie del servidor. Si sigue
+  así, de ahí sale su nº de serie.
+- **Lo que publica para quien no ha entrado**, solo en estas y solo con un GET, sin cookies ni cabeceras de sesión:
+  la raíz de Redfish, `/redfish/v1/` (el estándar de gestión de servidores la deja abierta para que se sepa qué equipo
+  es; la de un iDRAC trae la etiqueta de servicio y la de un iLO, su nombre y el del servidor), y en un iLO, además,
+  `/xmldata?item=all` (su nº de serie, su modelo y su firmware: HPE la deja abierta por defecto y se puede cerrar en
+  el propio iLO). 64 KB como mucho de cada una, 10 segundos para todo, y solo a la web de la IP: no a la leída por un
+  nombre, ni a lo que no es una gestión remota, ni a los puertos de impresoras y equipos industriales, que no se tocan.
+  Los segmentos de una sonda los lee la sonda: el central no se conecta a ellos (ver [Sondas](sondas.md)).
+
+**Su máquina**: si su nº de serie es el de **una sola** máquina del inventario (sin mayúsculas ni espacios, y no uno
+de relleno como «0000000»), el escáner la asocia solo, y queda en el historial firmado por él con el porqué. Lo demás
+lo **sugiere**, para que lo decida una persona en la tarjeta: una máquina que se llama como el servidor que dice
+Redfish o como su nombre DNS sin «-idrac», «-ilo», «-bmc», «-mgmt»... (`srv01-idrac.example.org` sugiere `srv01`) y la
+máquina de su IP. Las sugerencias se calculan al abrir la página: no se guardan.
+
+- **Es esta**: la asocia a esa máquina. Lo que asocia una persona no lo cambia el escáner.
+- **No es esta**: esa máquina no es: no se vuelve a sugerir ni la asocia el escáner, aunque tenga su nº de serie. Si
+  era la asociada, deja de estarlo.
+- **Añadir esta IP a la máquina**: con una asociada, la IP de la web pasa a ser de su máquina (si no es de otra: entonces
+  no se toca y lo dice) y la máquina gana su acceso «iDRAC / iLO / IPMI» con la URL de la web.
+
+En la **ficha de la máquina**, en «Accesos», sale su gestión remota encontrada, con el enlace a su web, su producto y
+su IP, y la que se le sugiere, por confirmar.
+
+## Cifrado débil
+
+Una web que solo saluda con el TLS de antes (TLS 1.0 o 1.1, un cifrado o una clave que ya no se aceptan) se lee igual,
+con un segundo saludo que acepta lo de antes, y queda marcada **Cifrado débil**, con el protocolo y el cifrado con los
+que saludó (`TLSv1 · ECDHE-RSA-AES256-SHA`). Ese segundo saludo solo se prueba cuando el primero no sale por lo que
+pide el equipo (no cuando no es TLS o pide un certificado de cliente), una sola vez y con los mismos límites; no
+comprueba nada ni confía en nada, y lo que se manda dentro es el mismo GET de la página de inicio. La de la IP da el
+aviso **C · Cifrado débil** del escáner (ver [El escáner](escaner.md#los-avisos)); se cierra solo cuando ya saluda con
+el TLS de hoy o se cierra el puerto. La ficha del certificado que enseña lo dice también, con las webs que lo usan.
 
 ## Varias webs en la misma IP
 
@@ -99,8 +190,14 @@ con varios nombres se apunta una vez.
 - No busca nombres en el DNS: los nombres con los que pide una web solo van en la petición, a la misma IP. Tampoco
   adivina nombres: solo prueba los que ya conocen el inventario o el certificado.
 - No entra en ninguna web: no rellena formularios, no sigue enlaces, no ejecuta su código ni guarda la página; del
-  HTML solo busca el título.
-- No cambia nada del inventario por su cuenta: solo apunta lo leído en esta lista.
+  HTML solo busca el título y unas pistas de qué es. De la gestión remota de un servidor lee además, sin entrar, lo
+  que su fabricante publica para quien no ha entrado (arriba), nunca con usuarios ni contraseñas.
+- No cambia nada del inventario por su cuenta: solo apunta lo leído en esta lista y, en la gestión remota de un
+  servidor, la máquina que gestiona cuando su nº de serie lo dice sin dudas. Añadir su IP a la máquina, o dar de alta
+  o descartar, lo hace siempre una persona.
+- Solo avisa del cifrado débil (aviso C, arriba): lo que está expuesto sin contraseña (la API de Docker, un
+  Elasticsearch...) lo avisa el escaneo de puertos con el aviso S, y está en [Servicios
+  expuestos](escaner.md#servicios-expuestos).
 
 Lo que llega de la red lo ha escrito cualquiera: se guarda limpio y recortado (el título, como mucho 200 caracteres) y
 se enseña siempre como texto. Solo la URL de la web es un enlace, y solo si es `http://` o `https://`: se abre en otra
@@ -110,9 +207,13 @@ pestaña, sin decirle a la web de dónde vienes. «Redirige a» no es un enlace.
 
 Cada fila es una web: la de un puerto pedida a la IP y, en un servidor con varias webs, una más por cada nombre que
 enseña otra (arriba). Con el título (sin título, «Sin título»), la URL (la leída por un nombre, con ese nombre), la
-máquina de la IP, el puerto, el código HTTP, el servidor, el certificado con su caducidad, cuándo se vio por última
-vez y el estado. Con **Columnas** se añaden el **Nombre** con el que se leyó (vacío, la de la IP), la IP, la primera
-vez vista, el tipo de contenido y el último error.
+máquina de la IP, el puerto, el código HTTP, la **categoría** (con su confianza al pasar el ratón; «Por clasificar»,
+la que aún espera al siguiente escaneo), el **producto**, **Gestiona a** (la máquina de una gestión remota, o cuántas
+se sugieren), el servidor, el certificado con su caducidad, cuándo se vio por última vez y el estado. Con **Columnas**
+se añaden el **Nombre** con el que se leyó (vacío, la de la IP), la IP, la primera vez vista, el tipo de contenido, el
+último error y el **cifrado débil**.
+
+Encima de la tabla, **cuántas hay de cada categoría** con los demás filtros; cada una lleva a la lista con ella.
 
 El **Estado** no es solo el de la revisión: dice también si la web ya está en el inventario.
 
@@ -125,8 +226,10 @@ El **Estado** no es solo el de la revisión: dice también si la web ya está en
 | **Descartada** | Alguien dijo que no es una aplicación (o no interesa) |
 
 Se pueden marcar varios estados a la vez; sin ninguno marcado, salen todas. Los demás filtros: **Buscar** (el título,
-la URL, el nombre con el que se leyó, el servidor, adónde redirige, la IP, su nombre DNS y el nombre de la máquina),
-**Máquina** y **Código HTTP** (2xx, 3xx, 4xx, 5xx o sin respuesta).
+la URL, el nombre con el que se leyó, el servidor, adónde redirige, el producto, la IP, su nombre DNS, el nombre de la
+máquina y el de la que gestiona), **Máquina**, **Código HTTP** (2xx, 3xx, 4xx, 5xx o sin respuesta), **Categoría**
+(«Sin clasificar» incluye las que aún no se han clasificado), **Producto**, **Gestión remota** (asociada a su
+máquina, por el escáner, confirmada por una persona o sin asociar) y **Cifrado débil**.
 
 ### Ya en el inventario
 
@@ -192,6 +295,10 @@ Solo ellos cambian el estado y quién la revisó y cuándo; **Editar** solo camb
   nada que revisar.
 - **Volver a mostrar**: una descartada vuelve a estar nueva, sin su revisión (el historial la guarda). Una descartada
   también se puede dar de alta directamente.
+- **Descartar las de este filtro**, en la lista: descarta de una vez todas las que se ven con sus filtros (en todas
+  sus páginas) que aún no se han revisado y responden como web: todas las «Página por defecto», por ejemplo. Antes
+  dice cuántas son y de qué categorías, y hay que confirmarlo. Cada una queda en su historial con el motivo
+  «Descartada en bloque en «Apps encontradas»» y se puede volver a mostrar una a una. Nada se descarta solo.
 
 Si se borra la aplicación con la que se dio de alta, la web vuelve a estar nueva (Por revisar, si nada más del
 inventario va a ella) y su ficha dice que se dio de alta como una aplicación que luego se borró.
@@ -218,12 +325,15 @@ puertos abiertos se borran con ella, y sus apps encontradas también.
 
 ## Quién puede
 
-Las ven los dos grupos. «Uso diario» las revisa (descartar, volver a mostrar y los comentarios) y las da de alta, que
-pide además poder crear aplicaciones y despliegues (los dos, en «Uso diario»); no las borra. La administración,
-también. No hay «Añadir»: la lista la llena el escáner.
+Las ven los dos grupos. «Uso diario» las revisa (descartar, también las de un filtro, volver a mostrar, asociar la
+gestión remota a su máquina o descartarla, y los comentarios) y las da de alta, que pide además poder crear
+aplicaciones y despliegues (los dos, en «Uso diario»); «Añadir esta IP a la máquina» pide además poder cambiar IPs y
+añadir accesos (también en «Uso diario»). No las borra. La administración, también. No hay «Añadir»: la lista la
+llena el escáner.
 
 ## Exportar
 
 **Exportar** de la lista da lo leído y la revisión (con el nombre con el que se leyó cada una), con el estado de la
-tabla de arriba, en Excel o CSV. No se vuelve
+tabla de arriba, la categoría, el producto, la confianza, el nº de serie del servidor (la gestión remota), el cifrado
+débil y la máquina que gestiona, con cómo se asoció, en Excel o CSV. No se vuelve
 a importar ni va en el Excel de todo el inventario: la vuelve a llenar el escáner.

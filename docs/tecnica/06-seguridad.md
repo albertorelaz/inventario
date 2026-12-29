@@ -30,6 +30,7 @@ bastionado está preparado y probado, pero todavía no está aplicado en el serv
 | Una librería o una imagen cambiadas (cadena de suministro) | Todo va fijado por su huella y se comprueba al construir y al instalar; la lista de las huellas de las imágenes va firmada por el pipeline |
 | Un texto del inventario que acaba en la configuración de Nagios | Los textos y las URL que van a los .cfg no llevan nada que la shell interprete, así que un nombre de máquina no puede lanzar una orden en el servidor de Nagios. Las claves de SNMP no van en el .zip; en el servidor de Nagios se ven con ps mientras se hace la comprobación, y el LEEME.txt lo dice ([Exportar a Nagios](../guia/nagios.md)) |
 | El robo de una copia | Va cifrada; sin la clave privada, que solo lee root, y su contraseña, que no se guarda en el servidor, no se abre |
+| Una sonda robada o tomada, o su token | La sonda no tiene base, ni la clave de cifrado, ni credenciales: solo su token, con el que solo se pide la configuración de sus segmentos y se mandan informes de ellos, que comprueba la web y apunta el descubrimiento con la cuenta del escáner. Se revoca en el acto ([Las sondas](#las-sondas)) |
 
 El análisis completo, contenedor a contenedor y con lo que no se puede evitar, en el
 [modelo de amenazas](../bastionado.md#modelo-de-amenazas).
@@ -146,7 +147,8 @@ Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos es
 - **El escáner entra con otra cuenta**, `escaner`, con su propia contraseña, que no es dueña de nada. Es el contenedor
   que va como root, en la red del servidor y leyendo lo que llega de la red: si alguien lo tomara, solo podría leer lo
   de la red y del inventario de equipos (nada de cuentas, sesiones, personas ni credenciales, ni cifradas) y escribir
-  lo que apunta el escáner: sus avisos, lo que ve, los puertos abiertos, de las apps encontradas solo lo que lee de
+  lo que apunta el escáner: sus avisos, lo que ve, los puertos abiertos (con lo que hay en cada uno), cuándo fue
+  el último escaneo de puertos y el último amplio, de las apps encontradas solo lo que lee de
   cada web (no si está descartada o dada de alta) y cuándo ha pedido cada nombre nuevo de un puerto y, en las
   máquinas, solo el estado y cuándo se vieron. No puede
   borrar inventario ni cambiar los nombres o las notas. Esos permisos los da la aplicación al migrar
@@ -227,11 +229,11 @@ flowchart LR
         gestion["Switches, routers<br/>y cortafuegos"]
         directorio["Directorio<br/>del dominio"]
     end
-    escaner -->|"ARP, ping, DNS inverso,<br/>abrir y cerrar conexiones<br/>TCP, leer un certificado,<br/>pedir «/» a una web"| equipos
+    escaner -->|"ARP, ping, DNS inverso,<br/>abrir y cerrar conexiones<br/>TCP, saludar a cada servicio,<br/>leer un certificado,<br/>pedir «/» a una web"| equipos
     lecturas -->|"SNMP: solo GET,<br/>GETNEXT y GETBULK.<br/>API: tres<br/>consultas fijas"| gestion
     web -->|"«Probar» un perfil:<br/>lo mismo"| gestion
     web -->|"comprobar un usuario<br/>y su contraseña"| directorio
-    inventario --x|"nunca: SNMP SET, SSH,<br/>Telnet, cambios de<br/>configuración, escribir<br/>en el directorio"| lared
+    inventario --x|"nunca: SNMP SET, entrar por<br/>SSH o Telnet, contraseñas<br/>(ni las de fábrica), cambios<br/>de configuración, escribir<br/>en el directorio"| lared
 
     classDef app fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     classDef externo fill:#F1F3F4,stroke:#5F6368,color:#202124
@@ -299,6 +301,89 @@ limpio y recortado (el título, el servidor, adónde redirige), sale siempre esc
 (en otra pestaña y con `rel="noopener noreferrer"`), y el HTML de la página no se guarda, ni se ejecuta ni se muestra.
 Lo mismo un certificado: sus nombres y su emisor se guardan sin caracteres de control ni invisibles, y uno que la base
 no admite se salta sin parar la lectura de los demás.
+
+**Qué es cada web** (`escaner/huellas_web.py`) sale de lo ya leído, sin pedir nada más: el título, el servidor, el
+certificado, unas pistas de los primeros 16 KB del HTML después del título (de él solo se guardan claves cortas de una
+lista fija, nunca el texto) y lo que vio el escaneo de puertos. Las reglas son una tabla de expresiones fijas, sin nada
+que venga de la red: lo que escribe una web solo puede hacer que se clasifique mal (por eso la confianza, y nada entra
+solo en el inventario por ello salvo una asociación por un nº de serie que tiene una sola máquina, que una persona
+puede deshacer y no se repite). **La gestión remota de un servidor** (un iDRAC, un iLO) recibe además, solo si ya se
+ha clasificado así, uno o dos GET a raíces que su fabricante documenta como públicas: `/redfish/v1/` (DMTF Redfish,
+DSP0266: la raíz del servicio es lo único que se sirve sin autenticar, «para identificar el equipo») y, en un iLO,
+`/xmldata?item=all` (HPE: «XML Reply», los datos para identificarlo, abierta por defecto y que se puede cerrar en el
+iLO). Con lo mismo que lo demás (sin cookies, usuarios ni cabeceras de sesión; nunca un POST), 64 KB de cada una, 10 s
+para todo, solo a la IP (no a la leída por un nombre) y nunca a un puerto de `NO_SE_TOCAN`. Lo que responde se lee
+como datos: JSON con su tope, y XML sin DTD ni entidades (uno que las lleve no se lee). En los segmentos de una sonda
+lo hace la sonda, y al informe solo van unos pocos textos con su tope (`sondas/esquema.py`).
+
+**El TLS de antes** (`escaner/saludo_tls.py`): si el saludo de hoy no sale por lo que pide el equipo (solo TLS 1.0, un
+cifrado o una clave DH que ya no se aceptan), las webs, los certificados y la identificación del puerto prueban una vez
+más, en otra conexión, con un saludo que acepta lo de antes (`@SECLEVEL=0`, TLS 1.0 como mínimo, renegociación de
+antes). No es menos seguro que el primero: ninguno de los dos comprueba el certificado ni confía en nada de lo que
+recibe, y dentro solo va lo que ya se manda (el GET de «/», o nada para leer un certificado). Lo que cambia es que un
+tercero en la red podría leer o cambiar esa conexión, que no lleva nada secreto. No se prueba si el primero falla por
+no ser TLS o porque pide un certificado de cliente, ni en las lecturas con credenciales (las APIs de los cortafuegos y
+los hipervisores, que comprueban su certificado). Lo que se ve así queda marcado «cifrado débil» con el aviso C: es
+algo que arreglar en el equipo.
+
+**Qué hay en cada puerto** ([la guía](../guia/escaner.md#qué-hay-en-cada-puerto)) se sabe con lo que cualquier
+programa manda al conectar: escuchar el saludo, el primer paso de cada protocolo (el CPing de AJP, la cabecera de
+AMQP, la petición de conexión de RDP, el SSLRequest de PostgreSQL...) y las preguntas de «¿quién eres?» que no
+cambian nada (PING, version, isMaster, buildInfo, srvr, un GET de «/»). Nunca usuarios ni contraseñas, tampoco las de
+fábrica: «sin contraseña» quiere decir que el servicio contesta a esas preguntas sin pedirla (Redis a PING, MongoDB a
+la lista de bases solo con sus nombres, MQTT a un CONNECT sin usuario, que se cierra enseguida con DISCONNECT), no
+que se haya probado ninguna. A las impresoras y a los protocolos industriales (`NO_SE_TOCAN`) no se les manda nada, y
+a SMB, LDAP o Kerberos solo el saludo TLS y el GET. Con límites: 3 s por operación, 16 KB leídos por conexión, 25 s
+por puerto, 20 puertos a la vez y 4 de cada IP, cada 20 horas como mucho. Lo que contesta lo escribe quien controla el
+equipo: se lee con topes (de un BSON o una tabla de AMQP que dice medir más de lo que llega, lo que llega), se guarda
+sin caracteres de control ni invisibles y recortado, y sale escapado. Lo que llega de otra máquina (una sonda) se
+comprueba con su formato (sus campos, de su tipo y con su tope; un riesgo que no existe rechaza el informe) y se vuelve
+a limpiar al recibirlo y al apuntarlo (`Identificado.de_dict`); solo de los puertos que su informe trae abiertos. El
+escaneo amplio, que prueba todos los puertos, tiene su ritmo (300 conexiones por segundo, si no se cambia en Ajustes)
+para no cargar la red ni sus cortafuegos.
+
+## Las sondas
+
+Una [sonda](02-arquitectura.md#las-sondas-de-los-segmentos-lejanos) es una máquina fuera del servidor que habla con
+la aplicación. Lo que se ha hecho para que no sea una puerta de entrada:
+
+- **Solo la sonda al central, por el proxy.** La sonda no escucha en ningún puerto y el central no se conecta nunca a
+  ella; la única regla del cortafuegos es de la sonda al 443 del central. La API va por el proxy, como el resto, con
+  su propia `location` (`/sondas/api/`): 30 peticiones por minuto por IP y 2 MB por petición como mucho.
+- **La sonda comprueba al central antes de mandar nada**: su certificado, por la huella que se le da al instalarla o
+  por la autoridad que lo firma; nunca solo con las autoridades públicas. Con otro certificado no manda el token.
+- **Un token por sonda**, de 256 bits al azar (`sondas/tokens.py`): se enseña una vez, al darla de alta o al cambiarlo,
+  y en la base solo queda su huella SHA-256 (con un token tan largo y al azar no hace falta un hash lento), que se
+  busca por su índice y se compara otra vez en tiempo constante. Sin token, con uno que no vale o con el de una sonda
+  revocada, la respuesta es la misma (401 sin nada más). Revocarla vale en el acto, y lo que tenga por apuntar se
+  descarta. La API no usa la sesión ni las cookies, así que no pide el token CSRF (es lo único de la aplicación que no
+  lo pide, y una prueba lo comprueba).
+- **Lo que llega no es de fiar**, aunque traiga un token bueno: una configuración cada 20 segundos y 12 informes cada
+  10 minutos por sonda (429), 50 sin apuntar como mucho (503), JSON comprimido con gzip de 2 MB como mucho y 16 MB sin
+  comprimir (se deja de descomprimir al pasar del tope), sin claves repetidas, ni NaN, ni más anidado que el formato,
+  y cada valor de su tipo y con su tope (`sondas/esquema.py`). Lo que no es del formato rechaza el informe entero, sin
+  apuntar nada y sin repetir lo recibido en la respuesta ni en el registro.
+- **Una sonda solo ve y solo toca lo suyo.** Su configuración solo trae lo de sus segmentos (ni credenciales, ni nada
+  de otros segmentos), y de lo que manda, lo que no es de sus segmentos se quita y se cuenta («Datos descartados»): al
+  recibirlo y otra vez al apuntarlo, con los segmentos de ese momento.
+- **La ingesta va partida por privilegios.** La web, que tiene los secretos, solo comprueba y guarda el informe tal
+  cual; lo apunta el descubrimiento con la cuenta `escaner` (que en las sondas solo puede leerlas, sin su token, y
+  cambiar el estado de sus informes), con el mismo código que lo que lee el escáner: una sonda tomada puede lo mismo
+  que un equipo que mintiera al escáner en sus segmentos (IPs a «Revisar», puertos, lo que hay en ellos, avisos), y
+  nada más. Todo queda firmado «Sonda <nombre>» en el historial.
+- **El central no se conecta a los segmentos de una sonda**: ni su escaneo de puertos (tampoco a los que ya se
+  conocen abiertos), ni el amplio, ni para saber qué hay en cada puerto, ni para leer sus certificados o sus webs
+  (tampoco lo que se lee sin entrar de la gestión remota de un servidor). Lo
+  hace la sonda en su red, con las mismas reglas que el escáner (sin credenciales; a las impresoras y los equipos
+  industriales, nada), y el central lo apunta del informe. Una prueba lo comprueba con los sockets
+  (`sondas/tests_aplica.py`, `ElCentralNoSeConecta`).
+- **En la sonda, lo mínimo**: solo Docker en la máquina, y un contenedor con el disco de solo lectura, sin
+  capacidades salvo NET_RAW, sin ganar privilegios y sin base, clave de cifrado ni credenciales; su token, en un
+  fichero solo para root. La imagen es la del central, fijada por la misma huella del registro.
+
+Lo que no cubre: una sonda es tan de fiar como lo que ve en su red (como el escáner), y el bastionado del central
+todavía no tiene una lista propia para las IPs de las sondas (van en `REDES_USUARIOS`; ver
+[Limitaciones](09-limitaciones.md)).
 
 ## Los exámenes
 

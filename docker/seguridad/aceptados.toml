@@ -65,6 +65,12 @@ regla = "missing-ssl-version"
 fichero = "docker/proxy/nginx.conf"
 motivo = "Falso positivo: ssl_protocols TLSv1.2 TLSv1.3 está una vez, fuera de los server (vale para todos: nucleo/tests_seguridad_proxy.py lo comprueba)."
 
+[[aceptado]]
+examen = "semgrep"
+regla = "no-csrf-exempt"
+fichero = "sondas/api.py"
+motivo = "La API de las sondas (su configuración y sus informes) no la usa un navegador: la sonda manda su token en Authorization (Bearer), que un navegador no pone solo en una petición de otra web, y sin cookie de sesión no hay nada que falsificar. El resto de la aplicación lleva CSRF (nucleo/tests_seguridad.py comprueba que solo esas dos vistas no lo llevan)."
+
 # --- hadolint y shellcheck
 [[aceptado]]
 examen = "hadolint"

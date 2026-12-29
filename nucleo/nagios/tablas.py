@@ -200,6 +200,18 @@ PUERTOS_TCP = {
     9100: ('Impresora', 'inv-tcp'), 9200: ('Elasticsearch', 'inv-tcp'), 9443: _HTTPS, 10000: ('Webmin', 'inv-tcp'),
     10050: ('Zabbix', 'inv-tcp'), 10051: ('Zabbix', 'inv-tcp'), 10443: _HTTPS, 11211: ('Memcached', 'inv-tcp'),
     27017: ('MongoDB', 'inv-tcp'), 50000: _HTTP,
+    # los de aplicaciones y plataformas (los del escáner: escaner/puertos.py SERVICIOS); con TLS, los que lo llevan
+    # siempre (AMQPS, MQTT con TLS, el kubelet)
+    1099: ('Java RMI', 'inv-tcp'), 2181: ('Zookeeper', 'inv-tcp'), 2379: ('etcd', 'inv-tcp'),
+    2380: ('etcd', 'inv-tcp'), 4040: _HTTP, 4848: ('GlassFish', 'inv-tcp'), 5005: ('JDWP', 'inv-tcp'),
+    5044: ('Logstash', 'inv-tcp'), 5671: ('AMQPS', 'inv-tcp-tls'), 5672: ('AMQP', 'inv-tcp'), 5984: _HTTP,
+    6380: ('Redis', 'inv-tcp'), 7001: ('WebLogic', 'inv-tcp'), 7199: ('Cassandra', 'inv-tcp'), 7474: _HTTP,
+    7687: ('Neo4j', 'inv-tcp'), 8009: ('AJP', 'inv-tcp'), 8109: ('AJP', 'inv-tcp'), 8161: _HTTP,
+    8500: ('Consul', 'inv-tcp'), 8761: _HTTP, 8880: ('WebSphere', 'inv-tcp'), 8883: ('MQTT', 'inv-tcp-tls'),
+    8983: ('Solr', 'inv-tcp'), 9042: ('Cassandra', 'inv-tcp'), 9092: ('Kafka', 'inv-tcp'),
+    9093: ('Alertmanager', 'inv-tcp'), 9300: ('Elasticsearch', 'inv-tcp'), 10250: ('Kubelet', 'inv-tcp-tls'),
+    10255: ('Kubelet', 'inv-tcp'), 15672: ('RabbitMQ', 'inv-tcp'), 26379: ('Redis Sentinel', 'inv-tcp'),
+    61616: ('ActiveMQ', 'inv-tcp'),
 }
 # puerto UDP -> (cómo se llama, la orden): el resto no se puede comprobar con los plugins de serie (se cuentan)
 PUERTOS_UDP = {53: ('DNS', 'inv-dns'), 123: ('NTP', 'inv-ntp')}

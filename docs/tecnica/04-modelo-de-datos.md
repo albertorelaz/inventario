@@ -55,7 +55,7 @@ flowchart TB
 | `certificados` | Certificado | Los certificados, dónde están puestos y cuál sustituye a cuál |
 | `perifericos` | TipoPeriferico, Periferico | Monitores, impresoras, teléfonos... y a qué máquina están conectados |
 | `prestamos` | Prestamo, LineaMovil | Lo que se presta y a quién, y las líneas móviles |
-| `descubrimiento` | PerfilAcceso, EquipoDescubierto, WebEncontrada, NombresProbados | Las credenciales para leer los equipos y las colas de lo encontrado que no está en el inventario: los equipos y las webs de los puertos abiertos (las apps encontradas), y cuándo ha pedido el escáner cada nombre nuevo de un puerto |
+| `descubrimiento` | PerfilAcceso, EquipoDescubierto, WebEncontrada, GestionDescartada, NombresProbados | Las credenciales para leer los equipos y las colas de lo encontrado que no está en el inventario: los equipos y las webs de los puertos abiertos (las apps encontradas, con qué es cada una y, la gestión remota de un servidor, su máquina y las descartadas), y cuándo ha pedido el escáner cada nombre nuevo de un puerto |
 | `escaner` | Avistamiento, Aviso, IPEnConflicto, ConflictoRevisado, EstadoSegmento, LecturaSNMP, LecturaCluster, VirtualLeida | Lo que ve el escáner y lo que lee el SNMP o la API: quién responde, los avisos, los conflictos y cómo va cada segmento, cada equipo y cada clúster |
 | `importacion` | Importacion, Tarea | Los Excel subidos y la cola de tareas en segundo plano |
 
@@ -137,6 +137,15 @@ erDiagram
         macaddr mac_vista "la pone el escáner"
         timestamp ultima_respuesta "la pone el escáner"
     }
+    PuertoAbierto {
+        int puerto UK "único con su IP y protocolo"
+        text estado "Nuevo, Confirmado o Cerrado"
+        text servicio "el de una persona o el que supone el escáner"
+        text servicio_visto "lo identificado, lo pone el escáner"
+        text riesgo "da el aviso S"
+        bool tls
+        bool http
+    }
 ```
 
 - **Una IP no guarda a qué segmento pertenece: lo calcula la base.** PostgreSQL sabe si una dirección está dentro
@@ -147,6 +156,12 @@ erDiagram
   tabla global, que cuenta como un VRF más.
 - Las direcciones se guardan con los tipos de red de PostgreSQL (`inet`, `cidr`, `macaddr`): se ordenan como
   direcciones (`192.0.2.9` antes que `192.0.2.10`) y no como texto.
+- **Un puerto abierto guarda lo que el escáner ha visto en él**: lo que identificó (`servicio_visto`, `producto`,
+  `version`, `detalle`, `riesgo`, `tls`, `http` y cuándo, `identificado`). No se editan en el formulario y se exportan
+  como columnas de solo lectura («Ya está» al importar). El `servicio` sigue siendo el de la lista, que puede corregir
+  una persona; el escáner lo cambia por el identificado solo si era suyo. En el historial cuenta lo identificado, pero
+  no cuándo (`identificado`, como `ultima`, no da eventos) ni el `producto` como nombre del puerto
+  (`CAMPOS_NOMBRE_HISTORIAL`).
 
 El **estado de una IP** lo cambia una persona o el escáner, nunca los dos a lo loco: el escáner sube y baja lo que ve,
 pero liberar (borrar) una IP lo decide siempre una persona. Lo que hace el escáner con cada estado está en la guía,
@@ -385,6 +400,9 @@ erDiagram
     Certificado |o--o{ WebEncontrada : "el que enseña"
     Aplicacion |o--o{ WebEncontrada : "dada de alta como"
     Despliegue |o--o{ WebEncontrada : "con su despliegue"
+    Maquina |o--o{ WebEncontrada : "su gestión remota"
+    WebEncontrada ||--o{ GestionDescartada : "no es de esta máquina"
+    Maquina ||--o{ GestionDescartada : "descartada"
     PuertoAbierto ||--o{ NombresProbados : "cuándo se pidió cada nombre"
     PerfilAcceso {
         text tipo "SNMP v2c, SNMP v3 o la API de un cortafuegos o un hipervisor"
@@ -422,6 +440,12 @@ erDiagram
         text redirige_a "otra máquina u otro puerto: no se sigue"
         text huella "la del certificado que enseña"
         text estado "nueva, dada de alta o descartada"
+        text categoria "qué es: gestión remota, hipervisor..."
+        text producto "iDRAC 9, Proxmox VE..."
+        jsonb identificadores "nº de serie, modelo y nombre de su servidor"
+        jsonb pistas "las del HTML, para volver a clasificarla"
+        text cifrado_debil "si solo saluda con TLS de antes"
+        text gestion "asociada por el escáner o por una persona"
     }
     NombresProbados {
         text paso "webs o certificados"
@@ -485,9 +509,65 @@ aplicación, o la URL de acceso de una aplicación que va a ella; la leída por 
 nombre de una aplicación desplegada en su máquina) no se guarda: se calcula al pintar la lista, con unas pocas
 consultas (`descubrimiento/encontradas.py`). La `huella` del certificado que enseña cada una se guarda aparte del
 certificado enlazado (que puede no estar en Certificados: un autofirmado), para comparar la leída por un nombre con lo
-último de la de su IP; no va al historial. **NombresProbados** guarda, por puerto abierto y paso (las webs o los
+último de la de su IP; no va al historial.
+
+Qué es cada una (`escaner/huellas_web.py`, una tabla de reglas sin base de datos) lo apunta el escáner en cada lectura
+(`escaner/clasificacion.py`): `categoria` (vacía, aún sin clasificar), `producto`, `confianza` y, de la gestión remota
+de un servidor, `identificadores` (nº de serie, modelo, nombre del servidor y de la gestión remota, firmware, y de
+dónde sale cada uno). Para volver a clasificarlas sin leerlas (en cada escaneo de puertos, las que aún no lo están, y
+con `manage.py clasifica_webs`) se guarda lo que no estaba ya en la fila: sus `pistas` (claves cortas de qué marcas
+tenía su HTML, no el HTML), `certificado_visto` (el sujeto, el emisor y los nombres del que enseña, también uno
+autofirmado) y `lectura_gestion` (lo que dijo su gestión remota sin entrar); ni eso ni `clasificada` (cuándo) van al
+historial. `cifrado_debil` es el protocolo y el cifrado con los que saludó si solo lo hace con el TLS de antes.
+`maquina_gestionada` es el servidor del que es la gestión remota: la pone el escáner (`gestion` «automatica») si su nº
+de serie es el de una sola máquina, o una persona («confirmada», con `gestion_por`), con su porqué en `gestion_motivo`
+(`descubrimiento/gestion.py`). **GestionDescartada** apunta, por web y máquina, la que una persona dijo que no es: el
+escáner no la vuelve a asociar ni se vuelve a sugerir; se borra con la web o con la máquina. Las sugerencias (el nombre
+de su servidor, la máquina de su IP) no se guardan: se calculan al pintar. **NombresProbados** guarda, por puerto abierto y paso (las webs o los
 certificados), cuándo pidió el escáner cada nombre nuevo, para turnarlos cuando no caben todos; se borra con su
 puerto, y solo lo escribe el escáner.
+
+### Las sondas
+
+```mermaid
+erDiagram
+    Sonda ||--o{ SegmentoDeSonda : "lee"
+    Segmento ||--o| SegmentoDeSonda : "de una sonda como mucho"
+    Sonda ||--o| TokenSonda : "su token"
+    Sonda ||--o{ ReporteSonda : "sus informes"
+    Sonda {
+        text nombre "único: firma «Sonda <nombre>»"
+        datetime revocada
+        datetime ultima_conexion
+        inet ultima_ip
+        text version "la imagen que dice llevar"
+        int rechazados "informes que no eran del formato"
+    }
+    TokenSonda {
+        text huella "SHA-256 del token, única"
+        datetime creado
+    }
+    ReporteSonda {
+        text tipo "barrido o puertos"
+        datetime recibido
+        bytes contenido "el JSON comprimido, tal cual"
+        text estado "pendiente, aplicado, descartado o error"
+        int descartados "lo de fuera de sus segmentos"
+        text resumen "lo que ha apuntado"
+    }
+```
+
+Las [sondas](02-arquitectura.md#las-sondas-de-los-segmentos-lejanos) (`sondas/models.py`). **Sonda** es la máquina
+de un segmento lejano: su nombre (único, con el que firma en el historial), cuándo y desde dónde habló por última vez,
+la imagen que dice llevar y cuántos informes se le han rechazado. **SegmentoDeSonda** dice qué segmentos lee, con el
+segmento único: uno es de una sonda como mucho, y el escáner del central no recorre los que lo son. **TokenSonda**
+guarda solo la huella SHA-256 de su token (único, para buscarlo por ella): el token no se guarda en ningún sitio; al
+revocarla se borra. **ReporteSonda** es cada informe tal como llegó (comprimido, ya sin lo de fuera de sus
+segmentos), con su estado: lo guarda la web (pendiente) y lo apunta el descubrimiento, que solo puede cambiar su
+estado, cuándo se apuntó, lo descartado, sus errores y su resumen. Sonda va al historial (su alta, su nombre, cuándo
+se revoca o cambia su token; no cada conexión); SegmentoDeSonda, TokenSonda y ReporteSonda no (los segmentos de cada
+una se ven en su ficha y en el registro de la aplicación; el token no debe estar en ninguna parte, y lo que apunta
+cada informe ya va al historial de lo que cambia). La cuenta del escáner lee las sondas pero no su token.
 
 ## Las reglas que pone la propia base de datos
 
@@ -617,7 +697,8 @@ puede ser solo de una categoría; en los periféricos, solo de un tipo. Más en 
 
 - **Ajustes**: una sola fila, que crea su migración con los valores de serie (los minutos entre lecturas SNMP, los
   días para dar una IP por candidata a liberar, el formato de los números, los días sin ver un programa para
-  quitarlo, los programas que no se apuntan...).
+  quitarlo, los programas que no se apuntan, el escaneo amplio y su ritmo...). Cuándo fue el último escaneo de puertos
+  y el último amplio los escribe el escáner, con su cuenta (`ultimo_escaneo_*`), y no dan eventos en el historial.
 - **Dominio**: la conexión al directorio para entrar con las cuentas del dominio. La contraseña de la cuenta de
   lectura va cifrada como las de los perfiles, y tampoco pasa al historial.
 - **Preferencias de lista**: las columnas que elige cada persona en cada lista.
@@ -667,6 +748,7 @@ lectura SNMP, y el de una auditoría, la siguiente auditoría de esa máquina. L
 | Software instalado automático que ya no se ve | 7 días sin verse (se cambia en Ajustes), en una lectura entera de su máquina, si nadie le ha puesto comentarios, campos ni notas |
 | Software instalado de una auditoría que la siguiente ya no trae | Al importar esa auditoría, si la máquina viene en ella entera y sin errores, y nadie le ha puesto comentarios, campos ni notas |
 | Software del catálogo con alta automática (lo dio de alta la lectura o una auditoría) | Al acabar cada ronda SNMP y cada auditoría, si ya no está en ninguna máquina y nadie le ha puesto nada |
+| Informes de las sondas ya apuntados, descartados o con error | 30 días (lo que apuntaron se queda) |
 
 ## El volumen
 

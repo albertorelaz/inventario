@@ -37,7 +37,7 @@ from nucleo.models import Ajustes
 from nucleo.pruebas import inet, red
 from red.models import Segmento
 
-from . import certificados, nombres, sondas, webs
+from . import certificados, identificacion, nombres, sondas, webs
 from .puertos import EscaneoPuertos
 from .tests import equipo
 from .tests_certificados import Pki
@@ -264,6 +264,7 @@ class DeVerdadEnElEscaneo(TestCase):
                 mock.patch.object(certificados, 'PUERTOS_TLS', certificados.PUERTOS_TLS | {puerto}), \
                 mock.patch.object(webs, 'PUERTOS_WEB', webs.PUERTOS_WEB | {puerto}), \
                 mock.patch.object(webs, 'HTTPS_PRIMERO', webs.HTTPS_PRIMERO | {puerto}), \
+                mock.patch.object(identificacion, 'lee', return_value=identificacion.Resultado()), \
                 sin_resolver(self):
             e = EscaneoPuertos(salida=salida.append).ejecuta(Ajustes.actuales())
         return e, salida
@@ -362,6 +363,7 @@ class PorSuNombreEnElEscaneo(TestCase):
         with mock.patch.object(sondas, 'abiertos', side_effect=lambda o: {ip: set(abiertos.get(ip, ())) for ip in o}), \
                 mock.patch.object(sondas, 'nombres_dns', return_value={}), \
                 mock.patch.object(sondas, 'certificado', return_value=None), \
+                mock.patch.object(identificacion, 'lee', return_value=identificacion.Resultado()), \
                 mock.patch.object(webs, 'lee_una', side_effect=lector):
             e = EscaneoPuertos(salida=salida.append).ejecuta(Ajustes.actuales())
         return e, sorted(llamadas), salida

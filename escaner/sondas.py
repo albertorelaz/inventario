@@ -4,6 +4,8 @@ Sondas de red del escáner. No tocan la base de datos: solo preguntan a la red y
 - arp(): barrido ARP de un segmento del mismo cable (lo más fiable: no lo bloquea ningún firewall y da la MAC).
 - ping(): ICMP con fping, para redes enrutadas.
 - puertos(): conexión TCP; cuenta como viva si algún puerto acepta la conexión.
+- abiertos(): los puertos TCP abiertos de cada IP (el escaneo de puertos); abiertos_a_ritmo(), lo mismo para todos los
+  puertos (el escaneo amplio), a un ritmo de conexiones por segundo.
 - nombres_dns(): el nombre de cada IP por DNS inverso (lo usa el escaneo de puertos).
 - certificado(): el certificado TLS que enseña un puerto (lo usa la lectura de certificados, escaner/certificados.py).
 Las MACs van "limpias" (AABBCCDDEEFF) dentro del escáner; en la base se guardan con el tipo macaddr.
@@ -185,6 +187,68 @@ def abiertos(objetivos, espera=0.8, simultaneas=400):
     return asyncio.run(todo()) if objetivos else {}
 
 
+def en_orden(objetivos):
+    """(ip, puerto) de objetivos = {ip: [puertos]}, puerto a puerto: el primero de cada IP, luego el segundo... Así
+    ninguna IP recibe todas sus conexiones seguidas (lo que un cortafuegos o un IDS toma por un ataque). Sin hacer la
+    lista entera: con todos los puertos y muchas IPs serían millones."""
+    listas = [(ip, list(puertos)) for ip, puertos in objetivos.items()]
+    largo = max((len(puertos) for _, puertos in listas), default=0)
+    for i in range(largo):
+        for ip, puertos in listas:
+            if i < len(puertos):
+                yield ip, puertos[i]
+
+
+def abiertos_a_ritmo(objetivos, ritmo=300, espera=1.0, simultaneas=None, al_avanzar=None):
+    """Como abiertos(), pero para muchos puertos (el escaneo amplio: todos los TCP): como mucho `ritmo` conexiones
+    nuevas por segundo entre todas las IPs y `simultaneas` a la vez (sin decirlo, las que hacen falta para ir a ese
+    ritmo aunque ningún puerto conteste: ritmo × espera, y la mitad más, hasta 1000), en el orden de en_orden(), y sin
+    tener todas las conexiones pendientes en memoria (unas pocas tareas van cogiendo la siguiente).
+    al_avanzar(hechas, total), si se da, cada 10.000 (para decir por dónde va). Tarda, como poco, total / ritmo
+    segundos."""
+    total = sum(len(puertos) for puertos in objetivos.values())
+    salida = {ip: set() for ip in objetivos}
+    if not total:
+        return salida
+    ritmo = max(1, int(ritmo))
+    if simultaneas is None:
+        simultaneas = max(10, min(1000, int(ritmo * espera * 1.5) + 1))
+    pendientes = en_orden(objetivos)
+    hechas = [0]
+
+    async def todo():
+        cerrojo = asyncio.Lock()
+        inicio = time.monotonic()
+        turno = [0]         # la siguiente conexión sale en inicio + turno / ritmo
+
+        async def toca():
+            # el cubo de fichas: cada conexión espera a su turno (ritmo por segundo, sin ráfagas)
+            async with cerrojo:
+                cuando = inicio + turno[0] / ritmo
+                turno[0] += 1
+            espera_ = cuando - time.monotonic()
+            if espera_ > 0:
+                await asyncio.sleep(espera_)
+
+        async def trabajador():
+            for ip, puerto in pendientes:
+                await toca()
+                try:
+                    _, w = await asyncio.wait_for(asyncio.open_connection(ip, puerto), espera)
+                    w.close()
+                    salida[ip].add(puerto)
+                except (OSError, asyncio.TimeoutError):
+                    pass
+                hechas[0] += 1
+                if al_avanzar is not None and hechas[0] % 10000 == 0:
+                    al_avanzar(hechas[0], total)
+
+        await asyncio.gather(*(trabajador() for _ in range(max(1, min(simultaneas, total)))))
+
+    asyncio.run(todo())
+    return salida
+
+
 def inverso(ip):
     """El nombre de una IP por DNS inverso (sin el punto final), o '' si no tiene (o el DNS no contesta)."""
     try:
@@ -232,14 +296,19 @@ def certificado(ip, puerto, nombre=None, espera=5):
     lanza. Solo se mira el certificado: no se comprueba la cadena ni el nombre (se lee también el de una CA interna o
     uno autofirmado) y no se envía nada después del saludo TLS. `nombre` va como SNI (uno de los de ese puerto:
     escaner/nombres.py), porque un servidor con varios sitios enseña el de ese nombre; sin él, el que dé por defecto. La
-    conexión va siempre a la IP: el nombre no se busca en el DNS."""
-    try:
-        contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        contexto.check_hostname = False
-        contexto.verify_mode = ssl.CERT_NONE
-        with socket.create_connection((str(ip), int(puerto)), timeout=espera) as conexion:
-            conexion.settimeout(espera)
-            with contexto.wrap_socket(conexion, server_hostname=nombre or None) as tls:
-                return tls.getpeercert(binary_form=True) or None
-    except Exception:       # noqa: BLE001 — una sonda: lo que falle es que no hay certificado que leer
-        return None
+    conexión va siempre a la IP: el nombre no se busca en el DNS. Si el saludo moderno no sale por lo que pide el equipo
+    (TLS 1.0, una clave DH pequeña...), una vez más con lo de antes (escaner/saludo_tls.py: solo para leer)."""
+    from . import saludo_tls
+    for antiguo in (False, True):
+        contexto = saludo_tls.antiguo() if antiguo else saludo_tls.moderno()
+        try:
+            with socket.create_connection((str(ip), int(puerto)), timeout=espera) as conexion:
+                conexion.settimeout(espera)
+                with contexto.wrap_socket(conexion, server_hostname=nombre or None) as tls:
+                    return tls.getpeercert(binary_form=True) or None
+        except ssl.SSLError as e:
+            if antiguo or not saludo_tls.vale_el_antiguo(e):
+                return None
+        except Exception:   # noqa: BLE001 — una sonda: lo que falle es que no hay certificado que leer
+            return None
+    return None

@@ -14,6 +14,7 @@ from django.utils.html import format_html, format_html_join
 from django.utils.safestring import SafeString
 from django.utils.text import capfirst
 
+from escaner import huellas_web
 from escaner.snmp.cliente import AUTH, PRIV
 from nucleo.campos import MacField
 from nucleo.historial import seguir
@@ -650,9 +651,21 @@ class Esquema(models.TextChoices):
     HTTPS = 'https', 'HTTPS'
 
 
+# las categorías de lo que es (escaner/huellas_web.py); vacía, aún sin clasificar (nunca ha respondido como web)
+CATEGORIAS_WEB = list(huellas_web.CATEGORIAS.items())
+CONFIANZAS_WEB = list(huellas_web.CONFIANZAS.items())
+
+
+class GestionWeb(models.TextChoices):
+    """Cómo se ha asociado la gestión remota de un servidor (un iDRAC, un iLO) a su máquina."""
+    AUTOMATICA = 'automatica', 'Por su nº de serie (escáner)'
+    CONFIRMADA = 'confirmada', 'Confirmada por una persona'
+
+
 # cuándo se vio y se leyó por última vez cambian en cada pasada, y el error de la última lectura va y viene (un equipo
-# apagado un rato): no cuentan como cambio en el historial
-@seguir('ultima_vez', 'leida', 'error', 'huella')
+# apagado un rato): no cuentan como cambio en el historial. Tampoco lo que se guarda para volver a clasificarla (sus
+# pistas, el certificado que enseña, lo que dijo su gestión remota) ni cuándo se clasificó: sí lo que sale de ello
+@seguir('ultima_vez', 'leida', 'error', 'huella', 'pistas', 'certificado_visto', 'lectura_gestion', 'clasificada')
 class WebEncontrada(Base):
     """
     Una web (una página HTTP o HTTPS) que el escáner ha encontrado en un puerto abierto de la red: la cola de «Apps
@@ -703,16 +716,49 @@ class WebEncontrada(Base):
     revisada_por = models.ForeignKey(settings.AUTH_USER_MODEL, models.SET_NULL, null=True, blank=True,
                                      related_name='+', verbose_name='revisada por')
     revisada = models.DateTimeField('revisada el', null=True, blank=True)
+    # qué es (escaner/huellas_web.py): lo pone el escáner en cada lectura y, con lo guardado, clasifica_webs
+    categoria = models.CharField('categoría', max_length=20, choices=CATEGORIAS_WEB, blank=True, default='',
+                                 db_default='', help_text='Lo que es, por lo que enseña. Vacía: aún sin clasificar.')
+    producto = models.CharField('producto', max_length=100, blank=True, default='', db_default='')
+    confianza = models.CharField('confianza', max_length=5, choices=CONFIANZAS_WEB, blank=True, default='',
+                                 db_default='', help_text='Cuánto dice lo que se ha visto (un título claro: alta; una '
+                                                          'palabra suelta: baja).')
+    identificadores = models.JSONField('identificadores', default=dict, blank=True,
+                                       help_text='De la gestión remota de un servidor: su nº de serie, su modelo y su '
+                                                 'nombre, y de dónde sale cada uno.')
+    clasificada = models.DateTimeField('clasificada el', null=True, blank=True)
+    # lo que se guarda para volver a clasificarla sin leerla: las pistas de su HTML (claves de huellas_web.MARCAS), el
+    # sujeto, el emisor y los nombres del certificado que enseña (también uno autofirmado, que Certificados no guarda)
+    # y lo que dijo su gestión remota sin entrar (huellas_web.junta)
+    pistas = models.JSONField('pistas de su HTML', default=list, blank=True)
+    certificado_visto = models.JSONField('certificado que enseña', default=dict, blank=True)
+    lectura_gestion = models.JSONField('lo que dice su gestión remota', default=dict, blank=True)
+    cifrado_debil = models.CharField('cifrado débil', max_length=100, blank=True, default='', db_default='',
+                                     help_text='Solo saluda con TLS de antes: su protocolo y su cifrado.')
+    # la máquina que gestiona (la gestión remota de un servidor): la asocia el escáner si su nº de serie es el de una
+    # sola máquina, o una persona (descubrimiento/gestion.py). Lo que asoció o descartó una persona no lo toca el
+    # escáner
+    maquina_gestionada = models.ForeignKey('maquinas.Maquina', models.SET_NULL, null=True, blank=True,
+                                           related_name='gestion_remota', verbose_name='gestiona a',
+                                           help_text='El servidor del que es la gestión remota.')
+    gestion = models.CharField('asociada', max_length=12, choices=GestionWeb.choices, blank=True, default='',
+                               db_default='')
+    gestion_motivo = models.CharField('por qué', max_length=300, blank=True, default='', db_default='')
+    gestion_por = models.ForeignKey(settings.AUTH_USER_MODEL, models.SET_NULL, null=True, blank=True,
+                                    related_name='+', verbose_name='asociada por')
+    gestion_el = models.DateTimeField('asociada el', null=True, blank=True)
 
     URL = 'apps'
     ICONO = 'ti-world-search'
     COLORES_ESTADO = {'nueva': 'yellow', 'dada_de_alta': 'green', 'descartada': 'secondary'}
     RELACIONADOS = ('puerto__ip__maquina', 'certificado', 'aplicacion', 'despliegue__aplicacion',
-                    'despliegue__maquina', 'revisada_por')
-    RELACIONADO_COMO = {'aplicacion': 'dadas de alta como ella'}
+                    'despliegue__maquina', 'revisada_por', 'maquina_gestionada', 'gestion_por')
+    RELACIONADO_COMO = {'aplicacion': 'dadas de alta como ella', 'maquina_gestionada': 'su gestión remota'}
     # el estado sale arriba, con la situación (encontradas.Situacion: por revisar, ya en el inventario...); la huella,
-    # con su certificado
-    NO_FICHA = ('estado', 'huella')
+    # con su certificado; lo de la gestión remota, en su tarjeta (con sus identificadores); lo guardado para volver a
+    # clasificarla, en ninguna parte (son datos de la red, ya resumidos en lo demás)
+    NO_FICHA = ('estado', 'huella', 'identificadores', 'pistas', 'certificado_visto', 'lectura_gestion',
+                'maquina_gestionada', 'gestion', 'gestion_motivo', 'gestion_por', 'gestion_el')
     NO_SE_IMPORTA = True            # la llena el escáner: solo se exporta
     # al exportar (la importación no las lee): lo que ha leído el escáner y la revisión; el estado, con la situación
     SOLO_EXPORTACION = [
@@ -723,6 +769,9 @@ class WebEncontrada(Base):
         ('Primera vez vista', 'primera_vez'), ('Última vez vista', 'ultima_vez'), ('Leída el', 'leida'),
         ('Estado', 'situacion_texto'), ('Aplicación', 'aplicacion'), ('Revisada por', 'revisada_por_texto'),
         ('Revisada el', 'revisada'),
+        ('Categoría', 'get_categoria_display'), ('Producto', 'producto'), ('Confianza', 'get_confianza_display'),
+        ('Nº de serie del servidor', 'num_serie_gestionado'), ('Cifrado débil', 'cifrado_debil'),
+        ('Gestiona a', 'maquina_gestionada'), ('Asociada', 'get_gestion_display'),
     ]
 
     class Meta:
@@ -750,7 +799,7 @@ class WebEncontrada(Base):
         eso deja solo las relaciones que no pueden faltar (el puerto y su IP)."""
         from .encontradas import con_situacion
         return con_situacion(objetos.select_related('puerto__ip').prefetch_related(
-            'puerto__ip__maquina', 'certificado', 'aplicacion', 'revisada_por'))
+            'puerto__ip__maquina', 'certificado', 'aplicacion', 'revisada_por', 'maquina_gestionada'))
 
     @property
     def ip_texto(self):
@@ -775,6 +824,15 @@ class WebEncontrada(Base):
     def revisada_por_texto(self):
         u = self.revisada_por
         return (u.get_full_name() or u.username) if u is not None else ''
+
+    @property
+    def num_serie_gestionado(self):
+        """El nº de serie del servidor que dice su gestión remota ('' si no lo dice)."""
+        return str((self.identificadores or {}).get('num_serie') or '')
+
+    @property
+    def es_gestion(self):
+        return self.categoria == huellas_web.GESTION
 
     def situacion_texto(self):
         """La situación (encontradas.Situacion), con lo que trae de con_situacion() o, si no viene de ahí, calculada
@@ -817,6 +875,36 @@ class WebEncontrada(Base):
 
     def html_revisada_por(self):
         return self.revisada_por_texto()
+
+    def html_producto(self):
+        return _texto_de_la_red(self.producto) if self.producto else None
+
+    def html_cifrado_debil(self):
+        if not self.cifrado_debil:
+            return None
+        return format_html('<span class="badge bg-orange-lt">Cifrado débil</span> <span class="text-break">{}</span>',
+                           self.cifrado_debil)
+
+
+class GestionDescartada(models.Model):
+    """
+    Una máquina que no es la que gestiona una gestión remota (la web de un iDRAC, un iLO...): la descartó una persona
+    (la sugerencia, o la asociación que había). El escáner no la vuelve a asociar ni se vuelve a sugerir
+    (descubrimiento/gestion.py). Se borra con la web o con la máquina.
+    """
+    web = models.ForeignKey(WebEncontrada, models.CASCADE, related_name='gestion_descartada', verbose_name='web')
+    maquina = models.ForeignKey('maquinas.Maquina', models.CASCADE, related_name='+', verbose_name='máquina')
+    por = models.ForeignKey(settings.AUTH_USER_MODEL, models.SET_NULL, null=True, blank=True, related_name='+',
+                            verbose_name='descartada por')
+    cuando = models.DateTimeField('descartada el', default=timezone.now)
+
+    class Meta:
+        verbose_name = 'gestión remota descartada'
+        verbose_name_plural = 'gestiones remotas descartadas'
+        constraints = [models.UniqueConstraint(fields=['web', 'maquina'], name='gestiondescartada_web_maquina_unica')]
+
+    def __str__(self):
+        return f'{self.web_id} → {self.maquina_id}'
 
 
 class PasoNombres(models.TextChoices):

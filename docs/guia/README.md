@@ -32,8 +32,9 @@ MACs y dominios de mentira.
 - [Importar y exportar](importar-y-exportar.md). Plantillas en Excel o CSV, la revisión de cada fila antes de
   guardar, lo exportado, que se puede volver a importar, y el Excel entero en una instalación con datos: fusionar o
   sobrescribir (con su copia cifrada).
-- [El escáner](escaner.md). ARP y ping cada 5 minutos (o los de Ajustes), los estados de las IPs, los avisos y los
-  puertos abiertos.
+- [El escáner](escaner.md). ARP y ping cada 5 minutos (o los de Ajustes), los estados de las IPs, los avisos, los
+  puertos abiertos, qué hay en cada uno (y los servicios expuestos sin contraseña) y el escaneo amplio de todos los
+  puertos.
 - [Equipos descubiertos](equipos-descubiertos.md). La cola de lo que ve la red y no está en el inventario: cómo se
   apunta cada equipo, cómo se revisa (dar de alta, asociar o ignorar), lo que se calcula y cuándo desaparece.
 - [Apps encontradas](apps-encontradas.md). Las webs de los puertos abiertos de la red interna: qué lee el escáner de
@@ -87,6 +88,10 @@ MACs y dominios de mentira.
 - [Proxmox VE y vCenter](hipervisores.md). Las máquinas virtuales al día solas, por la API de su hipervisor: el token
   o la cuenta de solo lectura, qué lee y qué cambia (el host, el clúster, las vCPU, la memoria, el disco y si está
   Activa o Apagada), las nuevas a la cola de equipos descubiertos y las que ya no están, en los avisos.
+- [Sondas](sondas.md). Una máquina pequeña con solo Docker en un segmento al que no llega el escáner del servidor:
+  lee su red y se la manda al central por HTTPS, que la apunta como si la hubiera leído él. Darla de alta (su token,
+  una sola vez), instalarla con una orden, el cortafuegos (de la sonda al 443 del central, nada más), actualizarla,
+  revocarla y qué hacer si falla.
 - [Switches por SNMPv3](switches.md). Cómo preparar los Juniper EX, los HPE Aruba (ArubaOS-Switch y AOS-CX) y los
   Extreme (EXOS, Enterasys y VOSS) para leerlos por SNMPv3, de solo lectura y solo desde el servidor, con LLDP, y qué
   se lee de cada uno.
@@ -97,7 +102,7 @@ MACs y dominios de mentira.
 |---|---|
 | IPs | Segmentos (con sus IPs, su ocupación y sus avisos), conflictos de IP, puertos abiertos y avisos del escáner (desde ahí, «Lecturas SNMP»: cómo va la lectura SNMP de cada equipo) |
 | Conexiones | Los puertos de red de cada equipo (switch, router, firewall...), las MACs que ve cada switch en sus puertos y los enlaces (cables) entre equipos; el [mapa de red](mapa-de-red.md) (las ubicaciones con lo que tienen, los segmentos y cómo se unen, con más detalle al acercarse) y la vista de cables: el diagrama físico de la red con sus velocidades; y los [enlaces sugeridos](enlaces-sugeridos.md): los cables que seguramente hay y no están apuntados |
-| Descubrimiento | Equipos descubiertos (lo que ve la red y no está en el inventario; se abre con los pendientes), [apps encontradas](apps-encontradas.md) (las webs de los puertos abiertos, para darlas de alta como aplicaciones; se abre con las que hay que revisar) y perfiles de acceso: cómo entra la aplicación a leer los equipos por SNMP o, los cortafuegos y los clústeres de [Proxmox VE y vCenter](hipervisores.md), por su API |
+| Descubrimiento | Equipos descubiertos (lo que ve la red y no está en el inventario; se abre con los pendientes), [apps encontradas](apps-encontradas.md) (las webs de los puertos abiertos, para darlas de alta como aplicaciones; se abre con las que hay que revisar), [servicios expuestos](escaner.md#servicios-expuestos) (los puertos abiertos con algo que cualquiera puede usar sin contraseña) y perfiles de acceso: cómo entra la aplicación a leer los equipos por SNMP o, los cortafuegos y los clústeres de [Proxmox VE y vCenter](hipervisores.md), por su API |
 | Máquinas de usuario, Servidores, Comunicaciones y seguridad, Dispositivos | Una opción por cada categoría de máquina (en Comunicaciones y seguridad, los switches, routers, firewalls, puntos de acceso wifi, WAF...) |
 | Periféricos | Una opción por cada tipo de periférico (Monitores, Cámaras, Micrófonos, Otros periféricos... los del catálogo) y todos los periféricos |
 | Personas | Las personas (por defecto, las que siguen; las que ya no están, con el filtro Activo), sus grupos (uno dentro de otro, cada uno con su responsable: se ven por su ruta, «Informática / Sistemas»), las máquinas que tienen a su cargo y los [préstamos](prestamos.md) (lo que se les deja por un tiempo, una máquina de usuario o un periférico: los que están por devolver y los vencidos tienen su opción) |
@@ -105,7 +110,7 @@ MACs y dominios de mentira.
 | Licencias, Certificados | Cada uno con lo que está por renovar; las licencias, también a quién o a qué máquina están asignadas (las asignaciones vigentes ocupan puesto; «Liberar» le pone fin hoy sin borrarla, y la ficha de la licencia enseña quién la tuvo antes; dos periodos de la misma licencia y la misma persona o máquina no empiezan el mismo día: si una se liberó por error, cámbiala o bórrala). Una licencia que se renueva sola, mientras no caduca, sale en azul («Caduca pronto · se renueva sola»): no cuenta en las pendientes de Inicio, pero sí en «Por renovar»; lo mismo un certificado de renovación automática («Caduca pronto · renovación automática»). El importe es lo de cada pago y el coste anual lo pasa a un año según la periodicidad (las de pago único no suman); al pie de la lista, la suma de lo filtrado. El nº de serie y la huella SHA-256 de un certificado se pegan como vengan (con «:», espacios o guiones) y se guardan sin separadores; la huella, o si no la tiene, el nombre con la caducidad y el nº de serie, no se repiten. La renovación de un certificado dice a cuál sustituye: al guardarla, el anterior pasa solo a Retirado, y cada ficha enseña «Sustituye a» y «Lo renueva». El Origen (a mano o leído por el escáner) lo pone quien lo da de alta y no se cambia; la lista se filtra por él y por el proveedor. Los de Origen Escáner los da de alta el escaneo de puertos al leer el certificado de los puertos HTTPS, en la máquina de la IP; los autofirmados no se apuntan, y uno escrito a mano solo recibe su huella y la máquina, sin retirarse nunca solo (ver [El escáner](escaner.md#los-certificados-de-los-puertos-https)). Un certificado cubre su nombre (CN) y sus otros nombres (SAN); un comodín vale por una sola parte, como en los navegadores (`*.example.org` cubre `intranet.example.org`, pero no `example.org` ni `a.intranet.example.org`), y una IP solo la cubre un certificado que la lleva |
 | Todo el inventario | Equipos físicos y máquinas virtuales de todas las categorías, MACs, accesos, [líneas móviles](lineas-moviles.md) (el número y la SIM de cada móvil o router, quién la usa y su permanencia; por defecto, sin las de baja), clústeres y Virtualización (cada clúster con sus hosts y las virtuales de cada uno) |
 | Catálogos | Categorías de máquina, tipos de periférico, fabricantes, proveedores, modelos, sistemas operativos, sedes, ubicaciones, etiquetas, rangos y VRF |
-| Administración | Registro de cambios, importar, el software de la auditoría, usuarios y permisos, campos personalizados, Ajustes (con Exportar a Nagios) y comprobación de datos |
+| Administración | Registro de cambios, importar, el software de la auditoría, usuarios y permisos, campos personalizados, Ajustes (con Exportar a Nagios), las [sondas](sondas.md) de los segmentos lejanos y comprobación de datos |
 
 Cada persona ve solo las opciones que le dejan sus permisos. Arriba, el buscador busca en todas las tablas que puede
 ver lo mismo que «Buscar» de cada lista (máquinas, IPs, segmentos, personas y grupos, sedes y ubicaciones,

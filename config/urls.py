@@ -57,5 +57,6 @@ urlpatterns = [
     path('conexiones/', include('conexiones.urls')),
     path('descubrimiento/', include('descubrimiento.urls')),
     path('importar/', include('importacion.urls')),
+    path('sondas/', include('sondas.urls')),
     path('', include('nucleo.urls')),
 ]

@@ -19,6 +19,14 @@ def _lista(nombre, defecto):
 
 
 DEBUG = os.environ.get('INVENTARIO_DEBUG', '0') == '1'
+# Dónde corre: «servidor» (lo de siempre: la web, las tareas y el descubrimiento, con su base de datos) o «sonda», la
+# máquina pequeña que lee la red de un segmento lejano y se lo manda al servidor central (docker/sonda,
+# manage.py sonda, docs/guia/sondas.md). La sonda no tiene base de datos ni nada que guardar: solo la red y el token
+# con el que habla con el central
+INVENTARIO_MODO = os.environ.get('INVENTARIO_MODO', '').strip() or 'servidor'
+if INVENTARIO_MODO not in ('servidor', 'sonda'):
+    raise RuntimeError(f'INVENTARIO_MODO es «servidor» (o vacío) o «sonda»: «{INVENTARIO_MODO}» no vale')
+SONDA = INVENTARIO_MODO == 'sonda'
 SECRET_KEY = os.environ.get('INVENTARIO_SECRET_KEY', '')
 # «aleatoria»: una al azar en cada arranque, para un proceso que no firma nada que vea un usuario (el descubrimiento,
 # docker/servidor/compose.yaml): así no tiene la de la web, la que firma las sesiones
@@ -63,6 +71,8 @@ INSTALLED_APPS = [
     'conexiones',
     'descubrimiento',
     'importacion',
+    # las sondas de los segmentos lejanos: su alta, su API y sus informes (sondas/)
+    'sondas',
 ]
 
 MIDDLEWARE = [
@@ -127,6 +137,10 @@ DATABASES = {
         'OPTIONS': {'options': '-c jit=off'},
     }
 }
+if SONDA:
+    # la sonda no tiene base: lo que lee de la red se lo manda al central (sondas/lectura.py). Sin ella, cualquier
+    # consulta falla en el acto, sin buscar un servidor
+    DATABASES = {'default': {'ENGINE': 'django.db.backends.dummy'}}
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -235,5 +249,5 @@ LOGGING = {
     'handlers': {'consola': {'class': 'logging.StreamHandler', 'formatter': 'con_hora'}},
     'root': {'handlers': ['consola'], 'level': 'WARNING'},
     'loggers': {app: {'handlers': ['consola'], 'level': 'INFO', 'propagate': False}
-                for app in ('nucleo', 'escaner', 'importacion')},
+                for app in ('nucleo', 'escaner', 'importacion', 'sondas')},
 }

@@ -43,6 +43,8 @@ urlpatterns = [
     *rutas(Rango, tablas.RangoTabla, filtros.RangoFiltro, formularios.RangoFormulario),
     *[path(str(u.pattern), _solo_con_vrf(u.callback), name=u.name)
       for u in rutas(VRF, tablas.VRFTabla, filtros.VRFFiltro, formularios.VRFFormulario)],
+    # los puertos abiertos con algo peligroso a la vista (Descubrimiento → Servicios expuestos)
+    path('puertos-abiertos/expuestos/', vistas.ServiciosExpuestos.as_view(), name='servicios_expuestos'),
     # los puertos abiertos no se dan de alta a mano (los rellena el escáner o un CSV de escaneo): sin su página de alta,
     # la lista no enseña «Añadir»
     *[u for u in rutas(PuertoAbierto, tablas.PuertoAbiertoTabla, filtros.PuertoAbiertoFiltro,

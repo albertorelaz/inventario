@@ -309,6 +309,12 @@ class MaquinaFicha(Ficha):
             'conectar': conectar.opciones(m, accesos, self.request.user.has_perm('maquinas.view_acceso')),
         })
         ctx.update(avisos_de_maquina(m, self.request.user))     # tarjeta "Avisos del escáner"
+        # en «Accesos», su gestión remota encontrada (la web de su iDRAC, su iLO: descubrimiento/gestion.py), asociada o
+        # sugerida, para quien ve las apps encontradas
+        if self.request.user.has_perm('descubrimiento.view_webencontrada'):
+            from descubrimiento import gestion
+            ctx['gestion_remota'] = list(m.gestion_remota.select_related('puerto__ip').order_by('pk')[:20])
+            ctx['gestion_sugerida'] = gestion.sugeridas_para(m, tope=5)
         # tarjeta «Lectura periódica»: cuándo se leyó por última vez (por SNMP o por la API de un cortafuegos), la última
         # buena y su error, para quien ve los perfiles de acceso (como la página «Lecturas SNMP»)
         if self.request.user.has_perm('descubrimiento.view_perfilacceso'):

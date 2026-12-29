@@ -52,6 +52,15 @@ def avisos_abiertos(red=None, ip=None):
     return list(de_la_red(abiertos, red))
 
 
+def sonda_de(segmento):
+    """La sonda que lee este segmento en vez del escáner del servidor (sondas/), o None."""
+    from django.core.exceptions import ObjectDoesNotExist
+    try:
+        return segmento.sonda_asignada.sonda
+    except (ObjectDoesNotExist, AttributeError):
+        return None
+
+
 def escaner_de(segmento, ahora=None, plazos=None):
     from escaner.models import EstadoSegmento
     ahora = ahora or timezone.now()
@@ -64,6 +73,7 @@ def escaner_de(segmento, ahora=None, plazos=None):
             est = None
     return {
         'cubierto': segmento.escaneado, 'solo_global': segmento.vrf_id is not None, 'metodo': segmento.metodo_escaneo,
+        'sonda': sonda_de(segmento),
         'responden': est.respuestas if est else None, 'ultimo_ok': est.ultimo_ok if est else None,
         'desde': est.cobertura_desde if est else None,
         'candidatas_desde': (est.cobertura_desde + plazos.candidata) if est and est.cobertura_desde else None,
@@ -76,15 +86,15 @@ def escaner_de(segmento, ahora=None, plazos=None):
 
 
 def _cambios_escaner(filtro, limite=10):
-    """Últimos cambios de estado y altas que ha hecho el escáner (del historial de las IPs)."""
-    from escaner.vistas import ALTAS_Y_CAMBIOS_DE_ESTADO
+    """Últimos cambios de estado y altas que ha hecho el escáner o una sonda (del historial de las IPs)."""
+    from escaner.vistas import ALTAS_Y_CAMBIOS_DE_ESTADO, DEL_ESCANER
     from nucleo.historial import modelo_eventos
 
     from .models import DireccionIP
     evento = modelo_eventos(DireccionIP)
     if evento is None:
         return []
-    filas = (evento.objects.filter(ALTAS_Y_CAMBIOS_DE_ESTADO, pgh_context__metadata__usuario='Escáner', **filtro)
+    filas = (evento.objects.filter(ALTAS_Y_CAMBIOS_DE_ESTADO, DEL_ESCANER, **filtro)
              .select_related('pgh_context').order_by('-pgh_created_at')[:limite])
     ahora = timezone.now()
     return [{'ip': e.direccion.ip, 'id': e.pgh_obj_id, 'cuando': hace(e.pgh_created_at, ahora), 'momento': e.pgh_created_at,

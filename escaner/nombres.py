@@ -184,6 +184,14 @@ class Conocidos:
         primeros que se piden en él), por orden."""
         return sorted(self._en_el_puerto.get((ip.maquina_id, puerto), ())) if ip.maquina_id else []
 
+    def por_puerto(self, ip):
+        """{puerto: del_puerto(ip, puerto)} de los puertos de su máquina con alguna (para la sonda, que no tiene base:
+        sondas/configuracion.py)."""
+        if not ip.maquina_id:
+            return {}
+        return {puerto: sorted(nombres) for (maquina, puerto), nombres in self._en_el_puerto.items()
+                if maquina == ip.maquina_id}
+
 
 # --------------------------------------------------------------------------------------------- los de un puerto
 @dataclass

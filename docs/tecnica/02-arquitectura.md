@@ -104,7 +104,8 @@ flowchart TB
 ```
 
 Así una actualización cambia todo a la vez (no puede quedar una web de un día con un escáner de otro) y no hay
-mensajería entre procesos: se coordinan por la base. Lo que no debe ir dos veces a la vez (la limpieza diaria, una
+mensajería entre procesos: se coordinan por la base. La misma imagen tiene un papel más fuera del servidor, el de las
+[sondas](#las-sondas-de-los-segmentos-lejanos) (`manage.py sonda`, sin base). Lo que no debe ir dos veces a la vez (la limpieza diaria, una
 lectura SNMP que guarda, una importación) lo impide un candado de PostgreSQL (`pg_advisory_lock`): el segundo espera o
 sale sin hacer nada.
 
@@ -292,16 +293,81 @@ el tema claro u oscuro, y el mapa y el diagrama de la red), sin ningún script d
 |---|---|---|---|---|
 | Los navegadores | `proxy` | HTTPS, 443 (el 80 manda a https) | Usar la aplicación | Siempre |
 | `descubrimiento` | Los segmentos marcados «Escanear» | ARP, ping y, a las IPs registradas que no contestan, 7 puertos TCP comunes | Ver quién responde y con qué MAC | Cada 5 minutos |
-| `descubrimiento` | Las IPs de esos segmentos | Conectar y cerrar en unos 200 puertos TCP comunes (o los de Ajustes); DNS inverso; el certificado de los puertos HTTPS | Puertos abiertos, nombre DNS, certificados | Cada 3 horas |
+| `descubrimiento` | Las IPs de esos segmentos | Conectar y cerrar en unos 260 puertos TCP comunes (o los de Ajustes) y los que ya tienen abiertos; a cada puerto abierto, su saludo y una pregunta de «¿quién eres?», sin contraseñas; DNS inverso; el certificado de los puertos TLS; «/» de las webs | Puertos abiertos, qué hay en cada uno, nombre DNS, certificados, apps encontradas | Cada 3 horas |
+| `descubrimiento` | Las IPs de esos segmentos | Conectar y cerrar en todos los puertos TCP (o los de Ajustes), a 300 por segundo (o el ritmo de Ajustes) | El escaneo amplio: los puertos abiertos en un número raro | Apagado; cada día, semana o 30 días si se enciende |
 | `lecturas` | Los equipos con perfil de acceso | SNMP v2c o v3 (UDP 161); la API HTTPS de los cortafuegos | Puertos, MACs, vecinos, tabla ARP, software | Cada 60 minutos |
 | `lecturas` | El servidor de la API de los clústeres con perfil: un nodo de Proxmox VE (TCP 8006) o vCenter (TCP 443) | HTTPS con el certificado comprobado: solo GET (y, en vCenter, abrir y cerrar su sesión) | Los hosts y las máquinas virtuales, con su host, sus vCPU, su memoria, su disco y si están encendidas | Cada 60 minutos |
 | `web` | Un equipo, o el servidor de la API de un hipervisor | SNMP, la API de un cortafuegos o la de Proxmox VE o vCenter | El botón «Probar» de un perfil de acceso | A mano |
 | `web` | El directorio del dominio | LDAPS (636) o LDAP con StartTLS (389), siempre cifrado | Entrar con una cuenta del dominio | Si se activa |
 | El servidor | El registro de imágenes (ghcr.io) | HTTPS | Descargar las imágenes al actualizar (sin internet: se llevan en un fichero) | Al actualizar |
 | `copia_bd.sh` | La base | `pg_dump` dentro del contenedor | La copia diaria, cifrada | 02:30 |
+| Cada [sonda](#las-sondas-de-los-segmentos-lejanos) | `proxy` (`/sondas/api/`) | HTTPS, 443, con su token; el certificado del central, por su huella o su autoridad | Pedir su configuración y mandar lo que ha leído | Cada pasada |
 
 Ninguna conexión sale hacia los equipos para cambiar algo: todas preguntan o comprueban. El detalle de lo que se
 permite y lo que no, con el bastionado, en [Seguridad](06-seguridad.md#la-red-en-solo-lectura).
+
+## Las sondas de los segmentos lejanos
+
+Un segmento al que no llega el escáner (una sede lejana, una red detrás de un cortafuegos que no deja pasar el ARP)
+lo lee una **sonda**: una máquina pequeña en ese segmento (Debian 13, 1 vCPU y 1 GB) que **solo tiene Docker** y
+arranca **la misma imagen** que el servidor, fijada por la misma huella, con otra orden (`manage.py sonda`) y en modo
+sonda (`INVENTARIO_MODO=sonda`: sin base de datos). Su `compose.yaml` (`docker/sonda`) es un solo contenedor, con la
+red de la máquina y NET_RAW como el descubrimiento, el disco de solo lectura y `restart: unless-stopped`. No tiene
+base, ni la clave de cifrado, ni credenciales SNMP o de API: solo la URL del central, su token y la huella del
+certificado del central. La guía de cómo se instala, en [Sondas](../guia/sondas.md).
+
+```mermaid
+flowchart LR
+    subgraph lejos["Segmento lejano"]
+        sonda["<b>sonda</b><br/>la misma imagen<br/>manage.py sonda<br/>sin base"]
+        equipos2["Equipos del segmento"]
+    end
+    subgraph servidor["Servidor central"]
+        proxy["<b>proxy</b><br/>/sondas/api/<br/>con su tope"]
+        web["<b>web</b><br/>comprueba y guarda<br/>el informe tal cual"]
+        db[("<b>db</b><br/>ReporteSonda")]
+        descubrimiento["<b>descubrimiento</b><br/>informes_sondas<br/>cada minuto, cuenta escaner"]
+    end
+    sonda -->|"ARP, ping, puertos,<br/>qué hay en cada uno,<br/>certificados y webs"| equipos2
+    sonda -->|"HTTPS 443: GET su configuración,<br/>POST su informe (gzip)"| proxy
+    proxy --> web
+    web -->|"cuenta aplicacion"| db
+    descubrimiento -->|"apunta con el código<br/>del escáner"| db
+
+    classDef app fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
+    classDef borde fill:#F3E8FD,stroke:#7B3FC4,color:#2A0F4A
+    classDef datos fill:#FFF4E5,stroke:#C77700,color:#3D2400
+    classDef externo fill:#F1F3F4,stroke:#5F6368,color:#202124
+    class sonda,web,descubrimiento app
+    class proxy borde
+    class db datos
+    class equipos2 externo
+```
+
+- **Siempre la sonda al central**, nunca al revés: la única regla de cortafuegos es de la sonda al 443 del central.
+  Cada pasada pide su configuración (`GET /sondas/api/configuracion/`: sus segmentos, los puertos, cada cuánto, los
+  nombres de las webs, lo que se sabe de cada puerto (si está cerrado y cuándo se identificó) y la imagen que tiene
+  que llevar) y manda lo que ha leído (`POST /sondas/api/informe/`, JSON comprimido con gzip, de un formato fijo:
+  `sondas/esquema.py`).
+- **Lee con el código del escáner, sin base**: `sondas/lectura.py` llama a las mismas funciones que la pasada y el
+  escaneo de puertos (`escaner/motor.py`: `lee_red`, `completa_con` y `sondea`; `escaner/sondas.py`,
+  `servicios.py`, `certificados.py` y `webs.py`, y de `identificacion.py`, `toca` y `queda`, que no usan la base) con lo
+  que le dice su configuración en vez de las filas de la base: los mismos puertos (los de la lista y los que ya se
+  conocen abiertos), lo que hay en cada uno cuando toca (los nuevos y reabiertos en el momento, los demás cada 20
+  horas) y, con eso, los mismos certificados y webs.
+- **La ingesta va partida por privilegios**: la web (la cuenta `aplicacion`) solo comprueba el token y el formato y
+  guarda el informe tal cual (`ReporteSonda`); lo apunta el descubrimiento (`manage.py informes_sondas`, cada minuto,
+  con la cuenta `escaner`), con las mismas clases que el escáner (`sondas/aplica.py`: una `Pasada` y un
+  `EscaneoPuertos` que leen del informe en vez de la red: sus lectores de lo identificado, los certificados y las
+  webs), así que sale lo mismo que si el central hubiera leído esa red (también los avisos S), firmado «Sonda
+  <nombre>» en el historial.
+- **Un segmento es de una sonda como mucho**, y el escáner del central no recorre los segmentos de una sonda (ni sus
+  puertos, ni el escaneo amplio, ni lo que hay en cada puerto, ni sus certificados, ni sus webs, ni sus conflictos de
+  IP) ni se conecta a sus IPs, para que no se pisen. El escaneo amplio tampoco lo hace la sonda
+  ([Limitaciones](09-limitaciones.md)).
+- **Se actualiza a mano**, volviendo a lanzar `instalar.sh` con la imagen nueva (`docker compose pull` y `up -d`): que
+  se actualizara sola pediría el socket de Docker dentro del contenedor, que es root en la máquina. La lista de Sondas
+  avisa de las que no llevan la imagen del central.
 
 ## Por qué está separado así
 

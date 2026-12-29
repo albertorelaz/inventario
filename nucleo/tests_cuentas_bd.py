@@ -71,11 +71,15 @@ class LoQuePuedeElEscaner(TestCase):
     def test_en_el_inventario_solo_sus_columnas(self):
         self.assertEqual(self.permisos['maquinas_maquina'],
                          (('SELECT',), ('estado', 'ip_principal_id', 'modificado', 'visto_por_ultima_vez')))
-        self.assertEqual(self.permisos['nucleo_ajustes'], (('SELECT',), ('ultimo_escaneo_puertos',)))
+        self.assertEqual(self.permisos['nucleo_ajustes'],
+                         (('SELECT',), ('ultimo_escaneo_amplio', 'ultimo_escaneo_puertos')))
 
     def test_de_las_apps_encontradas_solo_lo_que_lee(self):
-        """Ni su estado ni su revisión, que cambia quien las revisa (a la vez que el escáner las vuelve a leer)."""
-        campos = (*LEIDO, 'error', 'leida', 'ultima_vez', 'modificado')
+        """Ni su estado ni su revisión, que cambia quien las revisa (a la vez que el escáner las vuelve a leer). Sí qué
+        es (escaner/clasificacion.py) y la máquina que gestiona (descubrimiento/gestion.py)."""
+        from descubrimiento import gestion
+        from escaner import clasificacion
+        campos = (*LEIDO, *clasificacion.ESCRITO, *gestion.ESCRITO, 'error', 'leida', 'ultima_vez', 'modificado')
         lo_leido = {WebEncontrada._meta.get_field(c).column for c in campos}
         tabla_entera, columnas = self.permisos[WebEncontrada._meta.db_table]
         self.assertEqual((tabla_entera, set(columnas)), (('INSERT', 'SELECT'), lo_leido))

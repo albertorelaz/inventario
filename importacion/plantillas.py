@@ -511,7 +511,8 @@ PUERTOS = (
     Columna('Protocolo', 'protocolo', 'Vacía: TCP.', 'Lista', 'TCP', lista='opciones:red.PuertoAbierto.protocolo',
             ancho=10),
     Columna('Servicio', 'servicio', 'Lo que hay detrás (ssh, https...). En un escaneo, sustituye al que tenía el '
-            'puerto.', ejemplo='https', ancho=14),
+            'puerto. Lo que identifica el escáner (producto, versión, riesgo...) sale al exportar, pero no se importa.',
+            ejemplo='https', ancho=14),
     Columna('Estado', 'estado', 'Solo en una exportación de la lista: con esta columna, lo que ya está no se toca y lo '
             'nuevo entra Nuevo con su aviso (uno Cerrado es un error). En un resultado de escaneo, quita la columna.',
             'Lista', 'Nuevo', lista='opciones:red.PuertoAbierto.estado', ancho=12),
