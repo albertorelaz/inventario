@@ -13,6 +13,7 @@ import zlib
 from django.test import SimpleTestCase
 
 from escaner import servicios, webs
+from escaner.tests_servicios import con_pila_grande
 
 from . import esquema, tokens
 from .esquema import EsquemaNoValido
@@ -88,6 +89,10 @@ class ElCuerpo(SimpleTestCase):
             with self.subTest(que=que):
                 with self.assertRaisesMessage(EsquemaNoValido, que):
                     esquema.lee_json(malo)
+        # también donde json.loads lo leería entero (con mucha pila no da RecursionError)
+        with self.assertRaisesMessage(EsquemaNoValido, 'anida de más'):
+            con_pila_grande(lambda: esquema.lee_json(b'[' * 100_000 + b']' * 100_000))
+        self.assertEqual(esquema.lee_json(b'{"a": "[[[[{{{{"}'), {'a': '[[[[{{{{'})
 
     def test_comprime_siempre_igual(self):
         self.assertEqual(esquema.comprime(barrido()), esquema.comprime(barrido()))
