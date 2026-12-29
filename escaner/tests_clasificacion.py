@@ -32,7 +32,7 @@ from .models import Aviso
 from .puertos import EscaneoPuertos
 from .tests import equipo
 
-IDRAC = 'C=US,O=Dell Inc.,OU=Remote Access Group,CN=idrac-ABC1234'
+IDRAC = 'C=US,O=Dell Inc.,OU=Remote Access Group,CN=idrac-ABC1234'  # gitleaks:allow
 DEBIL = 'TLSv1 · ECDHE-RSA-AES256-SHA'
 
 

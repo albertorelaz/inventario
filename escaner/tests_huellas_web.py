@@ -68,7 +68,7 @@ class LasReglas(SimpleTestCase):
 
 class ElNumeroDeSerie(SimpleTestCase):
     def test_del_certificado_de_fabrica_del_idrac(self):
-        c = h.clasifica(datos(sujeto='C=US,O=Dell Inc.,OU=Remote Access Group,CN=idrac-ABC1234'))
+        c = h.clasifica(datos(sujeto='C=US,O=Dell Inc.,OU=Remote Access Group,CN=idrac-ABC1234'))  # gitleaks:allow
         self.assertEqual(c.identificadores['num_serie'], 'ABC1234')
         self.assertEqual(c.identificadores['fuentes']['num_serie'], 'certificado')
         self.assertEqual(c.identificadores['nombre_bmc'], 'idrac-abc1234')
