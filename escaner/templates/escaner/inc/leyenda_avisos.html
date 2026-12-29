@@ -26,6 +26,11 @@
     <p>El escaneo de puertos ve abierto en una IP un puerto que no estaba apuntado, o que se había cerrado.</p>
     <p class="inv-hacer">Qué hacer: mira qué hay en él (pestaña Puertos abiertos de la IP) y confírmalo; al confirmarlo, el aviso queda revisado solo.</p>
   </div>
+  <div class="inv-ficha" style="--c:#d63939">
+    <h4><i class="ti ti-shield-exclamation inv-icono" aria-hidden="true"></i> S · Servicio expuesto</h4>
+    <p>En un puerto abierto hay algo que es peligroso tener abierto a la red: un Redis, un MongoDB o un Elasticsearch que no piden contraseña, el AJP de un Tomcat, la depuración remota de Java, la API de Docker, Telnet... Lo sabe por cómo saluda el puerto (sin entrar ni probar contraseñas).</p>
+    <p class="inv-hacer">Qué hacer: ciérralo a la red o ponle contraseña (la lista Servicios expuestos dice qué hacer con cada uno). Se queda revisado solo cuando deja de estar expuesto o el puerto se cierra.</p>
+  </div>
   <div class="inv-ficha" style="--c:#f59f00">
     <h4><i class="ti ti-device-desktop-question inv-icono" aria-hidden="true"></i> U · Equipo desconocido en un puerto</h4>
     <p>La tabla de MACs de un switch (leída por SNMP) tiene en un puerto que no es un enlace la MAC de un equipo que no es de ninguna máquina del inventario. Solo en los puertos con pocas MACs a la vez (las de «MACs por puerto sin avisar» de Ajustes, o menos): en uno con más, un punto de acceso o un hipervisor, no se avisa.</p>

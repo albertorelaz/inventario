@@ -8,9 +8,10 @@ root, va con la red del servidor y lee lo que le llega de la red, así que si ca
 - Escribe solo lo de ESCRIBE: en las tablas de lo que ve en la red (sus avisos, lo que ha visto, la cola de los equipos
   descubiertos, los puertos abiertos, cuándo ha pedido cada nombre nuevo de un puerto...) todo lo que hace falta; de
   las apps encontradas, solo lo que lee de cada web (su estado y su revisión son de quien las revisa); en las del
-  inventario, solo las columnas que pone él (de una máquina, su estado y cuándo se vio; de Ajustes, cuándo fue el
-  último escaneo de puertos); de los informes de las sondas, lo que sale de apuntarlos (lo que traen lo guarda la web,
-  y las huellas de sus tokens ni las lee).
+  inventario, solo las columnas que pone él (de una máquina, su estado y cuándo se vio; de Ajustes, cuándo fueron el
+  último escaneo de puertos y el último amplio). De los puertos abiertos, también lo que ha identificado en cada uno
+  (escaner/identificacion.py). De los informes de las sondas, lo que sale de apuntarlos (lo que traen lo guarda la
+  web, y las huellas de sus tokens ni las lee).
 - Del historial, añade lo de lo que escribe (las tablas de los cambios de esos modelos y la de los contextos); como la
   aplicación, no cambia ni borra nada de lo que ya está.
 
@@ -53,7 +54,7 @@ ESCRIBE = (
     ('maquinas.Maquina', (), ('estado', 'visto_por_ultima_vez', 'ip_principal', 'modificado')),
     ('certificados.Certificado', ('INSERT',), ('huella', 'retirado', 'modificado')),
     ('certificados.Certificado_maquinas', ('INSERT',), ()),
-    ('nucleo.Ajustes', (), ('ultimo_escaneo_puertos',)),
+    ('nucleo.Ajustes', (), ('ultimo_escaneo_puertos', 'ultimo_escaneo_amplio')),
     # de los informes de las sondas, lo que sale de apuntarlos (sondas/aplica.py); lo que traen lo pone la web
     ('sondas.ReporteSonda', (), ('estado', 'procesado', 'descartados', 'errores', 'resumen')),
 )

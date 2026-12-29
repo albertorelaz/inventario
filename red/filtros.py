@@ -122,7 +122,7 @@ class PuertoAbiertoFiltro(FiltroBase):
     # la máquina se calcula (la de su IP): su pestaña en la ficha de la máquina lleva a ?maquina=<id>
     OCULTOS = {'ip': DireccionIP, 'maquina': Maquina, 'aplicacion': Aplicacion}
     INICIALES = ('ip',)
-    BUSCAR_EN = ('servicio', 'descripcion', 'ip__maquina__nombre')
+    BUSCAR_EN = ('servicio', 'servicio_visto', 'producto', 'descripcion', 'ip__maquina__nombre')
     ip = oculto('ip', 'IP')
     maquina = oculto('ip__maquina', 'Máquina')
     aplicacion = oculto('aplicacion', 'Aplicación')
@@ -130,11 +130,28 @@ class PuertoAbiertoFiltro(FiltroBase):
     # con tope de cifras (nucleo.filtros.entero), no el NumberFilter que pondría django-filter: «-1e1500000» tardaría
     # minutos en pasarse a int()
     puerto = entero(5, label='Puerto')
+    # los de «Servicios expuestos»: con algún riesgo (escaner/identificacion.py)
+    expuesto = si_no('Expuesto', method='filtra_expuesto')
+    tls = si_no('Habla TLS')
+    http = si_no('Habla HTTP')
 
     class Meta:
         model = PuertoAbierto
-        fields = ['q', 'estado', 'segmento', 'puerto', 'ip', 'maquina', 'aplicacion']
+        fields = ['q', 'estado', 'segmento', 'puerto', 'riesgo', 'expuesto', 'tls', 'http', 'ip', 'maquina',
+                  'aplicacion']
+
+    def filtra_expuesto(self, queryset, nombre, valor):
+        if valor is None:
+            return queryset
+        return queryset.exclude(riesgo='') if valor else queryset.filter(riesgo='')
 
     def filtra_segmento(self, queryset, nombre, segmentos):
         """Los de una IP de dentro de alguno de esos segmentos (en su VRF)."""
         return alguna(queryset, (Q(ip__direccion__en_red=s.red, ip__vrf_id=s.vrf_id) for s in segmentos))
+
+
+class ServicioExpuestoFiltro(PuertoAbiertoFiltro):
+    """Los de «Servicios expuestos» (red.vistas.ServiciosExpuestos): los de los puertos abiertos que tienen sentido en
+    una lista que ya es la de los expuestos."""
+    class Meta(PuertoAbiertoFiltro.Meta):
+        fields = ['q', 'riesgo', 'estado', 'segmento', 'puerto', 'ip', 'maquina', 'aplicacion']

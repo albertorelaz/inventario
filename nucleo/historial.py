@@ -65,8 +65,10 @@ CAMPOS_NOMBRE = ('nombre', 'direccion', 'red', 'login', 'producto', 'nombre_comu
 
 
 def campos_nombre(evento):
-    """Los de CAMPOS_NOMBRE que tiene una tabla de eventos."""
-    return [c for c in CAMPOS_NOMBRE if any(f.name == c for f in evento._meta.concrete_fields)]
+    """Los de CAMPOS_NOMBRE que tiene una tabla de eventos (o los de CAMPOS_NOMBRE_HISTORIAL de su modelo: () si se
+    llama como en su ficha aunque tenga uno de esos campos, como el producto de un puerto abierto)."""
+    lista = getattr(seguido(evento), 'CAMPOS_NOMBRE_HISTORIAL', CAMPOS_NOMBRE)
+    return [c for c in lista if any(f.name == c for f in evento._meta.concrete_fields)]
 
 
 def _nombre_por_campos(e, campos):

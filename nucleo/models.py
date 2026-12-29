@@ -268,7 +268,7 @@ DOBLE_FACTOR = [
 ]
 
 
-@seguir('logo', 'ultimo_escaneo_puertos')
+@seguir('logo', 'ultimo_escaneo_puertos', 'ultimo_escaneo_amplio')
 class Ajustes(models.Model):
     """
     La ventana de Ajustes: lo que cambia el administrador desde la aplicación, sin tocar el servidor. Hay una sola
@@ -289,13 +289,29 @@ class Ajustes(models.Model):
     url_codigo = models.URLField('dirección del código fuente', blank=True, default=URL_PROYECTO)
     puertos_escaner = models.CharField(
         'puertos que busca el escáner', max_length=500, blank=True,
-        help_text='Vacío: los casi 200 más comunes (servicios, gestión, bases de datos, hipervisores...). O una lista '
-                  'con rangos: 1-1024, 3389, 8006.')
+        help_text='Vacío: unos 260, los más comunes (servicios, gestión, bases de datos, aplicaciones, hipervisores...). '
+                  'O una lista con rangos: 1-1024, 3389, 8006.')
     frecuencia_puertos = models.PositiveIntegerField(
         'frecuencia del escaneo de puertos', default=3,
         choices=[(1, 'Cada hora'), (3, 'Cada 3 horas'), (6, 'Cada 6 horas'), (24, 'Diaria'), (168, 'Semanal')],
         help_text='El ping y el ARP van en cada pasada del escáner (Minutos entre pasadas del escáner).')
     ultimo_escaneo_puertos = models.DateTimeField('último escaneo de puertos', null=True, blank=True, editable=False)
+    # el escaneo amplio (escaner/puertos.py, EscaneoAmplio): todos los puertos TCP, a su ritmo y de tarde en tarde. Con
+    # su valor en la base (db_default), como doble_factor
+    frecuencia_amplio = models.PositiveIntegerField(
+        'escaneo amplio', default=0, db_default=0,
+        choices=[(0, 'No'), (24, 'Cada día'), (168, 'Cada semana'), (720, 'Cada 30 días')],
+        help_text='Busca en todos los puertos TCP, no solo en los de arriba, para encontrar lo que se ha publicado en '
+                  'un puerto raro. Va despacio, a su ritmo: con 50 IPs, a 300 por segundo, unas 3 horas.')
+    puertos_amplio = models.CharField(
+        'puertos del escaneo amplio', max_length=500, blank=True, default='', db_default='',
+        help_text='Vacío: todos (1-65535). O una lista con rangos: 1-10000, 27017.')
+    ritmo_amplio = models.PositiveIntegerField(
+        'ritmo del escaneo amplio', default=300, db_default=300,
+        validators=[MinValueValidator(10), MaxValueValidator(5000)],
+        help_text='Conexiones por segundo, como mucho, entre todas las IPs. Más rápido acaba antes, pero carga más la '
+                  'red y sus cortafuegos.')
+    ultimo_escaneo_amplio = models.DateTimeField('último escaneo amplio', null=True, blank=True, editable=False)
     usa_vrf = models.BooleanField('usa VRF', default=False,
                                   help_text='Tablas de enrutamiento virtuales (casi ninguna organización las usa). Sin '
                                             'marcar, no sale nada de VRF: ni su página ni su columna en segmentos, '

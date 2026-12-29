@@ -190,6 +190,7 @@ baja los avisos (con el tipo elegido), el histórico de respuestas de todas las 
 | **D · Otra MAC o conflicto de IP** | Una IP Asignada responde con una MAC que no es la de su equipo, o hay un conflicto de IP que se repite | Mira la pestaña Conflictos de IP o el Histórico de la IP: un equipo cambiado, una IP puesta a mano en dos sitios... |
 | **E · Escáner sin visibilidad** | Se ha descartado una pasada de un segmento (ver arriba) | Si se repite, revisa la conexión del servidor o del segmento. Se cierra solo cuando el escáner vuelve a verlo |
 | **P · Puerto nuevo abierto** | El escaneo de puertos (o un resultado de escaneo que se importa) ve un puerto que no estaba, o uno cerrado que se abre otra vez | Mira qué es y confírmalo (ver [Puertos abiertos](#puertos-abiertos)). Se cierra solo al confirmarlo o al cerrarse el puerto |
+| **S · Servicio expuesto** | En un puerto abierto hay algo que cualquiera de la red puede usar sin contraseña (un Redis, un MongoDB, la API de Docker...) o que no debería estar a la vista (un depurador de Java, AJP): ver [Qué hay en cada puerto](#qué-hay-en-cada-puerto). Uno por puerto: no se repite en cada escaneo | Ciérralo en el cortafuegos del equipo o ponle contraseña. Se cierra solo cuando el escáner ve que ya no está expuesto o que el puerto se ha cerrado; confirmar el puerto no lo cierra |
 | **U · Equipo desconocido en un puerto** | La tabla de MACs de un switch (por SNMP) tiene, en un puerto que no es un enlace, la MAC de un equipo que no es de ninguna máquina. Solo en los puertos con pocas MACs a la vez (las de «MACs por puerto sin avisar» de [Ajustes](ajustes.md), o menos): en uno con más, un punto de acceso o un hipervisor, no se avisa | Averigua qué es (el fabricante de la MAC, el switch y el puerto del aviso) y apúntalo en el inventario con su MAC, o desconéctalo |
 | **L · Enlace distinto del apuntado (LLDP/CDP)** | Un switch anuncia por LLDP/CDP un vecino distinto del apuntado a mano o por plantilla en ese enlace. Gana lo que anuncia el equipo: el enlace se cambia (pasa a ser de LLDP/CDP) y el cambio queda en su historial | Mira el historial del enlace: si lo apuntado era lo bueno, revisa el cableado; si no, nada |
 
@@ -284,9 +285,11 @@ escaneo que se importa (ver abajo).
 siempre), Cada 6 horas, Diaria o Semanal. El ping y el ARP siguen con sus pasadas (cada 5 minutos, o los de Ajustes).
 El descubrimiento mira cada hora si ya toca.
 
-**Qué puertos**: «Puertos que busca el escáner». Vacío, los casi 200 más comunes (servicios, gestión, bases de datos,
-hipervisores, equipos de red...). O una lista con rangos: `1-1024, 3389, 8006`, hasta 20.000 puertos (con más, cada
-escaneo tardaría horas). Ver [Ajustes](ajustes.md).
+**Qué puertos**: «Puertos que busca el escáner». Vacío, unos 260, los más comunes (servicios, gestión, bases de
+datos, aplicaciones como Redis, Elasticsearch o Kafka, contenedores, hipervisores, equipos de red...). O una lista con
+rangos: `1-1024, 3389, 8006`, hasta 20.000 puertos (con más, cada escaneo tardaría horas). Además, en cada IP prueba
+siempre los puertos que ya tiene abiertos (los que encontró el [escaneo amplio](#el-escaneo-amplio) o se importaron),
+aunque no sean de la lista: así se ve si se cierran. Ver [Ajustes](ajustes.md).
 
 Cada puerto tiene un estado:
 
@@ -297,13 +300,15 @@ Cada puerto tiene un estado:
 | **Cerrado** | Dejó de verse. Solo se cierra si la IP sigue viva: si el equipo está apagado, sus puertos no se cierran |
 
 Lo que hace una persona: abrir el puerto, **Editar**, decir qué hay en él (Descripción, y la Aplicación si es de una
-del inventario) y pasarlo a Confirmado. Al confirmarlo se cierra su aviso. También puede corregir el **Servicio**, que
-el escáner solo supone por el número del puerto. La IP, el puerto y el protocolo se ven pero no se cambian, y un
+del inventario) y pasarlo a Confirmado. Al confirmarlo se cierra su aviso de puerto nuevo. También puede corregir el
+**Servicio**, que el escáner supone por el número del puerto o por lo que contesta (ver [Qué hay en cada
+puerto](#qué-hay-en-cada-puerto)). La IP, el puerto y el protocolo se ven pero no se cambian, y un
 puerto Confirmado o Cerrado ya no cambia de estado a mano: es el registro de lo que vio el escáner. Hace falta permiso
 para cambiar puertos abiertos (los superusuarios lo tienen; el grupo «Uso diario», no).
 
 El escaneo de puertos pone el servicio a los que encuentra nuevos; en uno que ya estaba, solo si no tenía (así no
-pisa el que corrigió una persona).
+pisa el que corrigió una persona). Lo que reconoce al preguntarle sí lo cambia, pero solo si el que había lo puso el
+escáner (el del número del puerto o el que reconoció antes).
 
 **Importar un resultado de escaneo** (la plantilla «Puertos abiertos»): la IP tiene que estar registrada (se busca
 por su dirección, sin la máscara, en su VRF) o darla de alta otra hoja del mismo Excel (Direcciones IP, o la columna
@@ -324,6 +329,109 @@ Así, exportar la lista y volver a importarla no cambia nada.
 Los puertos de gestión crean solos el **acceso** que les corresponde en la máquina de la IP, si no lo tenía, con la
 descripción «Lo encontró el escáner»: SSH (22), RDP (3389), web (80, 443 y 8443), la consola de Proxmox (8006) y la
 gestión remota de iLO (17988) e Intel AMT (16992).
+
+### Qué hay en cada puerto
+
+Después de buscarlos, el escaneo **pregunta a cada puerto abierto qué es**, como haría un programa que se conecta a él:
+escucha lo que dice al conectar (SSH, FTP, correo, MySQL, VNC... se presentan solos) y, si no dice nada, le manda el
+saludo de cada protocolo, uno detrás de otro, hasta que uno le contesta. Lo que reconoce se apunta en el puerto:
+
+- **Servicio identificado**: lo que es (ssh, redis, mongodb, docker, kubelet...), con el **Producto** y su **Versión**
+  si los dice (OpenSSH 9.2p1, Redis 7.2.4, nginx 1.24.0...);
+- **Lo que contesta**: un resumen en una línea (el saludo, el título de la web, el certificado, si pide contraseña);
+- **Habla TLS** y **Habla HTTP**: si el puerto va cifrado y si es una web, en cualquier número de puerto;
+- **Riesgo**: si es algo que no debería estar abierto así, con su explicación; da el aviso [S · Servicio
+  expuesto](#los-avisos);
+- **Identificado**: cuándo se le preguntó por última vez.
+
+Lo que sabe reconocer:
+
+| Qué | Cómo lo sabe |
+|---|---|
+| SSH, FTP, SMTP, POP3, IMAP, Telnet, VNC, MySQL y MariaDB, rsync | Lo que dicen al conectar |
+| PostgreSQL | Le pregunta si admite TLS (y, si sí, lee su certificado) |
+| Redis, Memcached, MongoDB, Zookeeper | Le pide su versión (PING, «version», «isMaster», «srvr») |
+| AJP (Tomcat), JDWP (el depurador de Java), Java RMI, AMQP (RabbitMQ), MQTT, RDP | El primer paso de su protocolo |
+| Cualquier puerto con TLS | El saludo TLS: lee el certificado, como en [los certificados](#los-certificados-de-los-puertos-https) |
+| Cualquier web (HTTP o HTTPS) | Un GET de «/», como en [las webs](#las-webs-de-los-puertos-abiertos) |
+| La API de Docker, Kubernetes, el kubelet, Elasticsearch y OpenSearch, etcd, Consul, Jenkins, Prometheus y sus exportadores, Grafana, Kibana, InfluxDB, CouchDB, RabbitMQ, MinIO, Tomcat, WinRM... | Lo que contesta esa web: sus cabeceras y su página |
+
+**Lo que no hace nunca**: no manda usuarios ni contraseñas (tampoco las de fábrica), no cambia nada en el equipo, no
+aprovecha ningún fallo. Solo saluda y pregunta «¿quién eres?» con lo que cualquier programa manda al conectar. Cada
+conexión espera 3 segundos como mucho, se leen como mucho 16 KB de lo que contesta y todo el puerto tiene 25
+segundos. A las impresoras (9100, 515), a los autómatas y equipos industriales (Modbus 502, S7 102, EtherNet/IP 44818,
+DNP3 20000, IEC 104 2404, OPC UA 4840) no se les manda nada: solo se escucha lo que dicen solos (una impresora puede
+imprimir lo que le llega, y un autómata puede no estar hecho para que le hablen cosas raras). Lo que contesta un
+puerto se guarda sin caracteres de control ni invisibles y cortado a su largo.
+
+Pregunta a varios puertos a la vez, pero a pocos de una misma IP, y a cada puerto, como mucho, cada 20 horas (a uno
+que se acaba de abrir, siempre). Si un puerto no contesta a tiempo, se queda lo que se sabía de él. En IPs → Puertos
+abiertos salen el Producto y el Riesgo; el servicio identificado, lo que contesta, si habla TLS o HTTP y cuándo se
+identificó son columnas que se pueden añadir (botón Columnas). Se filtra por Riesgo, Expuesto, Habla TLS y Habla HTTP,
+y la búsqueda encuentra también el producto.
+
+Lo que reconoce queda en el historial del puerto, firmado «Escáner», con «Identificado en IP:puerto». La línea
+«Servicios: …» del resultado de `manage.py puertos` dice cuántos puertos ha preguntado, cuántos ha reconocido y
+cuántos están expuestos por primera vez.
+
+**Los riesgos** (los que dan el aviso S):
+
+| Riesgo | Por qué |
+|---|---|
+| Redis sin contraseña, Memcached sin contraseña, MongoDB sin contraseña, Elasticsearch sin contraseña | Cualquiera de la red puede leer (y borrar) sus datos |
+| API de Docker sin protección, API de Kubernetes con acceso anónimo, kubelet sin autenticación, etcd sin cifrar | Quien llega a ella puede arrancar contenedores o leer los secretos: es como tener el equipo entero |
+| AJP abierto (Ghostcat) | El conector interno de Tomcat: si se usa desde fuera, puede dejar leer los ficheros de la aplicación |
+| Depuración remota de Java abierta | El depurador de Java (JDWP): quien se conecta puede ejecutar lo que quiera en el programa |
+| Java RMI abierto | Muchas versiones aceptan objetos que ejecutan código al leerlos |
+| VNC sin contraseña, Escritorio remoto sin NLA, Telnet abierto | El escritorio o la consola, sin contraseña, enseñando la pantalla de entrar a cualquiera o con la contraseña sin cifrar |
+| MQTT sin contraseña | Cualquiera puede leer y mandar los mensajes de los sensores |
+
+La explicación de cada uno sale en la ficha del puerto. El aviso se cierra solo cuando el puerto deja de estar
+expuesto (ya pide contraseña) o se cierra; si después vuelve a estarlo, sale otro. Si en el puerto aparece algo con
+otro riesgo, el aviso de antes se cierra y sale uno nuevo. Revisar el aviso no hace que vuelva a salir: si sigue
+expuesto, el puerto se queda en [Servicios expuestos](#servicios-expuestos).
+
+Lo que habla HTTP o TLS en un puerto que no es de los de siempre (un 31337 con una web dentro) también se lee después:
+su certificado va a Certificados y la web a [Apps encontradas](apps-encontradas.md). Y al revés: un puerto de los que
+suelen ser una web, pero en el que contesta otra cosa (un SSH en el 8080), no se pide como web.
+
+### Servicios expuestos
+
+**Descubrimiento → Servicios expuestos** es la lista de los puertos abiertos con un riesgo (los que tienen o tuvieron
+un aviso S), los peores primero: el riesgo, la IP y su máquina, el servicio y lo que contesta. Se filtra por riesgo,
+estado, segmento, puerto, IP, máquina y aplicación, y se exporta (CSV o Excel) con las mismas columnas que la lista de
+puertos. La ve quien puede ver los puertos abiertos. Un puerto que se cierra sale de la lista; uno que deja de estar
+expuesto, también.
+
+### El escaneo amplio
+
+El escaneo de puertos solo busca los de la lista. El **escaneo amplio** busca todos (del 1 al 65535, o los que digas)
+para encontrar lo que se ha publicado en un puerto raro. Está apagado: se enciende en Ajustes → Escaneo de puertos →
+«Escaneo amplio» (Cada día, Cada semana o Cada 30 días). Va aparte del de puertos y a su ritmo: «Ritmo del escaneo
+amplio», en conexiones por segundo, 300 si no dices otro (de 10 a 5000). «Puertos del escaneo amplio» vacío es
+1-65535; o una lista con rangos, como `1-49151`.
+
+Lo que encuentra es como lo que encuentra el de puertos: entra Nuevo con su aviso P, se pregunta qué es (y, si
+habla TLS o HTTP, se lee) y a partir de ahí el de puertos lo vigila en cada pasada (prueba siempre los que tiene
+abiertos cada IP). No lee los nombres DNS: eso lo hace el de puertos.
+
+Cuánto tarda: todas las IPs × todos los puertos ÷ el ritmo. Con el ritmo de 300 por segundo:
+
+| IPs | 1-65535 | 1-49151 |
+|---|---|---|
+| 1 | unos 4 minutos | unos 3 minutos |
+| 50 | unas 3 horas | unas 2 horas y cuarto |
+| 200 | unas 12 horas | unas 9 horas |
+| 1000 | unos 2 días y medio | casi 2 días |
+
+Al empezar, la primera línea de `manage.py puertos --amplio` dice cuánto va a tardar, y cada 10.000 conexiones,
+cuántas lleva. Con más ritmo tarda menos, pero carga más la red y los cortafuegos (algunos cortan a quien abre tantas
+conexiones). Si se para a medias (se reinicia el servidor), no empieza otra vez hasta que vuelva a tocar: la fecha
+se apunta al empezar. Si un puerto se abrió mientras tanto y el de puertos lo vio, el amplio no lo cierra.
+
+En el cortafuegos del servidor: el escaneo amplio usa todos los puertos TCP de destino. Si en el bastionado
+limitaste los puertos que puede escanear (`PUERTOS_ESCANEO` de `bastionado.conf`), tienen que incluir los del escaneo amplio (ver
+[Bastionado](../bastionado.md)).
 
 ### El nombre DNS
 
@@ -359,6 +467,7 @@ IPs (las registradas de los segmentos con «Escanear», nunca las de máquinas e
 
 - los de un servicio TLS (https, https-alt, proxmox, winrm-https) o con uno de estos números: 443, 4443, 7443, 8006,
   8443, 9443 y 10443;
+- los que «Habla TLS» (ver [Qué hay en cada puerto](#qué-hay-en-cada-puerto)), en cualquier número;
 - además, el puerto de los despliegues de la máquina que responden «Sí» (ver arriba): un 8080 con TLS también se lee.
 
 Solo se lee el certificado del saludo TLS, sin comprobar su cadena, y no se envía nada más. Se usan los mismos puertos
@@ -400,8 +509,10 @@ control de sus nombres se quitan.
 ### Las webs de los puertos abiertos
 
 Después de los certificados, el escaneo de puertos pide la página de inicio («/») de los puertos web que acaba de ver
-abiertos en esas mismas IPs: los de un servicio web (http, https y los demás que se abren con el navegador) y unos
-números que suelen ser una web (81 a 85, 8082, 10443...). Por HTTPS en los puertos TLS y por HTTP en los demás, con un
+abiertos en esas mismas IPs: los de un servicio web (http, https y los demás que se abren con el navegador), unos
+números que suelen ser una web (81 a 85, 8082, 10443...) y cualquiera que «Habla HTTP» (ver [Qué hay en cada
+puerto](#qué-hay-en-cada-puerto)); no los que suelen ser una web pero en los que contesta otra cosa. Por HTTPS en los
+puertos TLS y por HTTP en los demás, con un
 GET y nada más: sin cookies, usuarios ni contraseñas, sin proxy, 5 segundos por paso y 256 KB de la página como mucho.
 Solo sigue las redirecciones a la misma IP y a uno de los puertos web que acaba de ver abiertos en ella; la que va a
 otra máquina o a otro puerto se apunta y no se sigue. Una web leída bien no se vuelve a pedir hasta pasadas 20 horas
@@ -434,4 +545,7 @@ sudo docker compose exec descubrimiento python manage.py puertos --ya
 ```
 
 - `escaner --simular` barre y calcula, pero no guarda nada; `--detalle` añade el informe de cada segmento.
-- `puertos --ya` escanea los puertos ahora, aunque no toque (y, detrás, lee sus certificados y sus webs).
+- `puertos --ya` escanea los puertos ahora, aunque no toque (y, detrás, pregunta qué hay en cada uno y lee sus
+  certificados y sus webs).
+- `puertos --amplio --ya` hace ahora el [escaneo amplio](#el-escaneo-amplio), aunque esté apagado o no toque: tarda
+  (ver su tabla).

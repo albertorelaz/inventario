@@ -279,7 +279,8 @@ class LosPuertos(ComoLaSonda, TestCase):
         ajustes.save()
         desde = timezone.now()
         with deshecho():
-            with self.red_de_verdad(s):
+            # sin la identificación de servicios: la sonda todavía no la hace
+            with self.red_de_verdad(s), mock.patch.object(EscaneoPuertos, '_servicios'):
                 e = EscaneoPuertos(salida=lambda _: None).ejecuta(Ajustes.actuales())
             del_central = foto(desde)
         self.assertEqual(len(e.nuevos), 2)

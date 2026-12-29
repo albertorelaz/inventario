@@ -71,7 +71,8 @@ class LoQuePuedeElEscaner(TestCase):
     def test_en_el_inventario_solo_sus_columnas(self):
         self.assertEqual(self.permisos['maquinas_maquina'],
                          (('SELECT',), ('estado', 'ip_principal_id', 'modificado', 'visto_por_ultima_vez')))
-        self.assertEqual(self.permisos['nucleo_ajustes'], (('SELECT',), ('ultimo_escaneo_puertos',)))
+        self.assertEqual(self.permisos['nucleo_ajustes'],
+                         (('SELECT',), ('ultimo_escaneo_amplio', 'ultimo_escaneo_puertos')))
 
     def test_de_las_apps_encontradas_solo_lo_que_lee(self):
         """Ni su estado ni su revisión, que cambia quien las revisa (a la vez que el escáner las vuelve a leer)."""

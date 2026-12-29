@@ -20,7 +20,9 @@ from django.db.models.functions import Cast, Coalesce
 from django.db.models.query import ModelIterable
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import format_html
 
+from escaner import servicios
 from nucleo.campos import CidrField, InetField, MacField
 from nucleo.historial import seguir
 from nucleo.models import Base
@@ -569,12 +571,21 @@ class Protocolo(models.TextChoices):
     UDP = 'udp', 'UDP'
 
 
-@seguir('ultima')
+# los riesgos que puede apuntar la identificación de servicios (escaner/servicios.py, un módulo sin Django)
+RIESGOS = [(codigo, titulo) for codigo, (titulo, _) in servicios.RIESGOS.items()]
+
+
+@seguir('ultima', 'identificado')
 class PuertoAbierto(Base):
     """
     Los puertos que el escaneo de puertos encuentra abiertos en cada IP, con cuándo los vio por primera y por última
     vez. Nadie los escribe (los rellena el escáner, o un CSV de escaneo): una persona solo dice qué hay en cada uno
     y confirma los nuevos, que dan un aviso hasta entonces.
+
+    Lo que dice el propio puerto al saludarle (la identificación de servicios: escaner/identificacion.py) va aparte:
+    el servicio que se ha reconocido, el programa y su versión, lo que ha contestado, si habla TLS o HTTP y, si lo que
+    hay es peligroso tenerlo abierto (Redis sin contraseña, AJP...), su riesgo, que da un aviso «Servicio expuesto». Lo
+    escribe solo el escáner; la fecha de la última identificación no cuenta como cambio en el historial.
     """
     ip = models.ForeignKey(DireccionIP, models.CASCADE, related_name='puertos_abiertos', verbose_name='dirección IP')
     puerto = models.PositiveIntegerField('puerto', validators=[MinValueValidator(1), MaxValueValidator(65535)])
@@ -590,15 +601,39 @@ class PuertoAbierto(Base):
                                    related_name='puertos_abiertos', verbose_name='aplicación')
     primera = models.DateTimeField('primera vez visto', default=timezone.now)
     ultima = models.DateTimeField('última vez visto', default=timezone.now)
+    # la identificación de servicios (escaner/identificacion.py): solo la escribe el escáner. Con su valor en la base
+    # (db_default): el escáner de antes, mientras se migra, sigue dando de alta puertos sin ellos
+    servicio_visto = models.CharField('servicio identificado', max_length=60, blank=True, default='', db_default='',
+                                      editable=False,
+                                      help_text='El que se ha reconocido por cómo saluda el puerto.')
+    producto = models.CharField('producto', max_length=100, blank=True, default='', db_default='', editable=False,
+                                help_text='El programa que contesta (OpenSSH, Redis, Apache Tomcat...), según su saludo.')
+    version = models.CharField('versión', max_length=60, blank=True, default='', db_default='', editable=False,
+                               help_text='La que dice el propio programa (puede estar oculta o ser falsa).')
+    detalle = models.CharField('lo que contesta', max_length=300, blank=True, default='', db_default='', editable=False,
+                               help_text='Lo que dice el puerto al saludarle, limpio y recortado.')
+    riesgo = models.CharField('riesgo', max_length=20, blank=True, choices=RIESGOS, default='', db_default='',
+                              editable=False,
+                              help_text='Si lo que hay es peligroso tenerlo abierto a la red (da un aviso «Servicio '
+                                        'expuesto»).')
+    tls = models.BooleanField('habla TLS', default=False, db_default=False, editable=False)
+    http = models.BooleanField('habla HTTP', default=False, db_default=False, editable=False)
+    identificado = models.DateTimeField('identificado', null=True, blank=True, editable=False,
+                                        help_text='La última vez que se le preguntó qué es.')
 
     URL = 'puertos-abiertos'
     ICONO = 'ti-plug'
     COLORES_ESTADO = {'nuevo': 'orange', 'confirmado': 'green', 'cerrado': 'secondary'}
     RELACIONADOS = ('ip', 'ip__maquina', 'aplicacion')
     CLAVE_NATURAL = ('ip', 'puerto', 'protocolo')
-    # al exportar, además de las columnas de su plantilla (la importación no las lee): la máquina se calcula y las
-    # fechas son del escáner
-    SOLO_EXPORTACION = [('Máquina', 'maquina'), ('Primera vez visto', 'primera'), ('Última vez visto', 'ultima')]
+    # en el historial se llama como en su ficha (IP y puerto), no por su producto (nucleo.historial.campos_nombre)
+    CAMPOS_NOMBRE_HISTORIAL = ()
+    # al exportar, además de las columnas de su plantilla (la importación no las lee): la máquina se calcula, las
+    # fechas son del escáner y lo identificado lo escribe solo el escáner
+    SOLO_EXPORTACION = [('Máquina', 'maquina'), ('Primera vez visto', 'primera'), ('Última vez visto', 'ultima'),
+                        ('Servicio identificado', 'servicio_visto'), ('Producto', 'producto'), ('Versión', 'version'),
+                        ('Lo que contesta', 'detalle'), ('Riesgo', 'get_riesgo_display'), ('Habla TLS', 'tls'),
+                        ('Habla HTTP', 'http'), ('Identificado', 'identificado')]
 
     @classmethod
     def para_exportar(cls, objetos):
@@ -623,11 +658,32 @@ class PuertoAbierto(Base):
     def clave_menu(self):
         return self.ip.clave_menu() if self.ip_id else None
 
+    # lo que viene de la red se enseña como texto, partido donde haga falta (puede ser largo y sin espacios)
+    def _texto_de_la_red(self, texto):
+        return format_html('<span class="text-break">{}</span>', texto)
+
+    def html_detalle(self):
+        return self._texto_de_la_red(self.detalle)
+
+    def html_producto(self):
+        return self._texto_de_la_red(self.producto)
+
+    def html_version(self):
+        return self._texto_de_la_red(self.version)
+
+    def html_riesgo(self):
+        """El riesgo en rojo, con lo que pasa y qué hacer."""
+        return format_html('<span class="badge bg-red-lt">{}</span> <span class="text-secondary">{}</span>',
+                           self.get_riesgo_display(), servicios.explicacion_riesgo(self.riesgo))
+
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
+        if self.estado == EstadoPuerto.NUEVO or self.ip.vrf_id is not None:
+            return
         # confirmado o cerrado: su aviso de «puerto nuevo» ya está visto (solo los hay en la tabla global: el de la
-        # misma dirección en un VRF sería el de la global)
-        if self.estado != EstadoPuerto.NUEVO and self.ip.vrf_id is None:
-            from escaner.models import Aviso
-            Aviso.objects.filter(tipo='P', ip=str(self.ip.direccion.ip), revisado__isnull=True,
-                                 texto__startswith=f'Puerto {self.puerto}/{self.protocolo} ').update(revisado=timezone.now())
+        # misma dirección en un VRF sería el de la global); cerrado, tampoco está expuesto: su aviso de «servicio
+        # expuesto», revisado (escaner/identificacion.py)
+        from escaner.models import Aviso
+        tipos = ['P', 'S'] if self.estado == EstadoPuerto.CERRADO else ['P']
+        Aviso.objects.filter(tipo__in=tipos, ip=str(self.ip.direccion.ip), revisado__isnull=True,
+                             texto__startswith=f'Puerto {self.puerto}/{self.protocolo} ').update(revisado=timezone.now())

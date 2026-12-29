@@ -374,7 +374,7 @@ class UnaTareaDiaria(SimpleTestCase):
         """Arranca a las 21:00 UTC: no la lanza al arrancar, sino a las 00:00 UTC de cada uno de los tres días."""
         texto, lanzadas = self.bucle(3 * 24 + 2, [(2, 0)] * 3)
         self.assertIn('Descubrimiento en marcha: escucha de ARP y escáner cada 5 min, puertos cada 60 min, '
-                      'sondas cada 1 min, limpieza cada día', texto)
+                      'puertos amplio cada 60 min, sondas cada 1 min, limpieza cada día', texto)
         self.assertEqual([utc(t) for t, _ in lanzadas],
                          [utc(MEDIANOCHE + dia * 86400 + 17) for dia in range(3)])     # en la primera vuelta del día
         self.assertTrue(all(p.orden[-1] == 'limpieza_diaria' and p.orden[1].endswith('manage.py') for _, p in lanzadas))

@@ -293,7 +293,8 @@ el tema claro u oscuro, y el mapa y el diagrama de la red), sin ningún script d
 |---|---|---|---|---|
 | Los navegadores | `proxy` | HTTPS, 443 (el 80 manda a https) | Usar la aplicación | Siempre |
 | `descubrimiento` | Los segmentos marcados «Escanear» | ARP, ping y, a las IPs registradas que no contestan, 7 puertos TCP comunes | Ver quién responde y con qué MAC | Cada 5 minutos |
-| `descubrimiento` | Las IPs de esos segmentos | Conectar y cerrar en unos 200 puertos TCP comunes (o los de Ajustes); DNS inverso; el certificado de los puertos HTTPS | Puertos abiertos, nombre DNS, certificados | Cada 3 horas |
+| `descubrimiento` | Las IPs de esos segmentos | Conectar y cerrar en unos 260 puertos TCP comunes (o los de Ajustes) y los que ya tienen abiertos; a cada puerto abierto, su saludo y una pregunta de «¿quién eres?», sin contraseñas; DNS inverso; el certificado de los puertos TLS; «/» de las webs | Puertos abiertos, qué hay en cada uno, nombre DNS, certificados, apps encontradas | Cada 3 horas |
+| `descubrimiento` | Las IPs de esos segmentos | Conectar y cerrar en todos los puertos TCP (o los de Ajustes), a 300 por segundo (o el ritmo de Ajustes) | El escaneo amplio: los puertos abiertos en un número raro | Apagado; cada día, semana o 30 días si se enciende |
 | `lecturas` | Los equipos con perfil de acceso | SNMP v2c o v3 (UDP 161); la API HTTPS de los cortafuegos | Puertos, MACs, vecinos, tabla ARP, software | Cada 60 minutos |
 | `lecturas` | El servidor de la API de los clústeres con perfil: un nodo de Proxmox VE (TCP 8006) o vCenter (TCP 443) | HTTPS con el certificado comprobado: solo GET (y, en vCenter, abrir y cerrar su sesión) | Los hosts y las máquinas virtuales, con su host, sus vCPU, su memoria, su disco y si están encendidas | Cada 60 minutos |
 | `web` | Un equipo, o el servidor de la API de un hipervisor | SNMP, la API de un cortafuegos o la de Proxmox VE o vCenter | El botón «Probar» de un perfil de acceso | A mano |

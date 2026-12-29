@@ -147,7 +147,8 @@ Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos es
 - **El escáner entra con otra cuenta**, `escaner`, con su propia contraseña, que no es dueña de nada. Es el contenedor
   que va como root, en la red del servidor y leyendo lo que llega de la red: si alguien lo tomara, solo podría leer lo
   de la red y del inventario de equipos (nada de cuentas, sesiones, personas ni credenciales, ni cifradas) y escribir
-  lo que apunta el escáner: sus avisos, lo que ve, los puertos abiertos, de las apps encontradas solo lo que lee de
+  lo que apunta el escáner: sus avisos, lo que ve, los puertos abiertos (con lo que hay en cada uno), cuándo fue
+  el último escaneo de puertos y el último amplio, de las apps encontradas solo lo que lee de
   cada web (no si está descartada o dada de alta) y cuándo ha pedido cada nombre nuevo de un puerto y, en las
   máquinas, solo el estado y cuándo se vieron. No puede
   borrar inventario ni cambiar los nombres o las notas. Esos permisos los da la aplicación al migrar
@@ -228,11 +229,11 @@ flowchart LR
         gestion["Switches, routers<br/>y cortafuegos"]
         directorio["Directorio<br/>del dominio"]
     end
-    escaner -->|"ARP, ping, DNS inverso,<br/>abrir y cerrar conexiones<br/>TCP, leer un certificado,<br/>pedir «/» a una web"| equipos
+    escaner -->|"ARP, ping, DNS inverso,<br/>abrir y cerrar conexiones<br/>TCP, saludar a cada servicio,<br/>leer un certificado,<br/>pedir «/» a una web"| equipos
     lecturas -->|"SNMP: solo GET,<br/>GETNEXT y GETBULK.<br/>API: tres<br/>consultas fijas"| gestion
     web -->|"«Probar» un perfil:<br/>lo mismo"| gestion
     web -->|"comprobar un usuario<br/>y su contraseña"| directorio
-    inventario --x|"nunca: SNMP SET, SSH,<br/>Telnet, cambios de<br/>configuración, escribir<br/>en el directorio"| lared
+    inventario --x|"nunca: SNMP SET, entrar por<br/>SSH o Telnet, contraseñas<br/>(ni las de fábrica), cambios<br/>de configuración, escribir<br/>en el directorio"| lared
 
     classDef app fill:#E6F4EA,stroke:#2E7D32,color:#0B2E13
     classDef externo fill:#F1F3F4,stroke:#5F6368,color:#202124
@@ -300,6 +301,20 @@ limpio y recortado (el título, el servidor, adónde redirige), sale siempre esc
 (en otra pestaña y con `rel="noopener noreferrer"`), y el HTML de la página no se guarda, ni se ejecuta ni se muestra.
 Lo mismo un certificado: sus nombres y su emisor se guardan sin caracteres de control ni invisibles, y uno que la base
 no admite se salta sin parar la lectura de los demás.
+
+**Qué hay en cada puerto** ([la guía](../guia/escaner.md#qué-hay-en-cada-puerto)) se sabe con lo que cualquier
+programa manda al conectar: escuchar el saludo, el primer paso de cada protocolo (el CPing de AJP, la cabecera de
+AMQP, la petición de conexión de RDP, el SSLRequest de PostgreSQL...) y las preguntas de «¿quién eres?» que no
+cambian nada (PING, version, isMaster, buildInfo, srvr, un GET de «/»). Nunca usuarios ni contraseñas, tampoco las de
+fábrica: «sin contraseña» quiere decir que el servicio contesta a esas preguntas sin pedirla (Redis a PING, MongoDB a
+la lista de bases solo con sus nombres, MQTT a un CONNECT sin usuario, que se cierra enseguida con DISCONNECT), no
+que se haya probado ninguna. A las impresoras y a los protocolos industriales (`NO_SE_TOCAN`) no se les manda nada, y
+a SMB, LDAP o Kerberos solo el saludo TLS y el GET. Con límites: 3 s por operación, 16 KB leídos por conexión, 25 s
+por puerto, 20 puertos a la vez y 4 de cada IP, cada 20 horas como mucho. Lo que contesta lo escribe quien controla el
+equipo: se lee con topes (de un BSON o una tabla de AMQP que dice medir más de lo que llega, lo que llega), se guarda
+sin caracteres de control ni invisibles y recortado, y sale escapado. Lo que llega de otra máquina (una sonda) se
+vuelve a limpiar antes de apuntarlo (`Identificado.de_dict`). El escaneo amplio, que prueba todos los puertos, tiene
+su ritmo (300 conexiones por segundo, si no se cambia en Ajustes) para no cargar la red ni sus cortafuegos.
 
 ## Las sondas
 

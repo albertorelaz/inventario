@@ -106,10 +106,16 @@ class EscaneoPuertosDeSonda(EscaneoPuertos):
     def _puertos_que_se_miran(self, ajustes):
         return self.lista
 
+    def conocidos(self, ips):
+        """La sonda solo prueba los de su lista."""
+        return {ip: set() for ip in ips}
+
     def _lee(self, ips, puertos):
-        mirados = set(puertos)
-        return ({ip: self.leidos.get(ip, set()) & mirados for ip in ips},
+        return ({ip: self.leidos.get(ip, set()) & set(puertos.get(ip, ())) for ip in ips},
                 {ip: self.nombres_leidos[ip] for ip in ips if ip in self.nombres_leidos})
+
+    def _servicios(self, ips, abiertos):
+        """Qué hay en cada puerto lo pregunta la sonda en su red: el central no se conecta a sus IPs."""
 
     def _hecho(self, ajustes):
         """El último escaneo de Ajustes es el del central: el de cada sonda es su último informe de puertos."""

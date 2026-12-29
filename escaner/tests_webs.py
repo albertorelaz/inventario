@@ -39,7 +39,7 @@ from nucleo.models import Ajustes
 from nucleo.pruebas import inet, red
 from red.models import DireccionIP, PuertoAbierto, Segmento
 
-from . import sondas, webs
+from . import identificacion, sondas, webs
 from .puertos import PUERTOS_COMUNES, SERVICIOS, EscaneoPuertos
 from .tests import equipo
 from .tests_certificados import clave, firma, nombre
@@ -564,6 +564,7 @@ class LecturaEnElEscaneo(TestCase):
         with mock.patch.object(sondas, 'abiertos', side_effect=lambda o: {ip: set(abiertos.get(ip, ())) for ip in o}), \
                 mock.patch.object(sondas, 'nombres_dns', return_value={}), \
                 mock.patch.object(sondas, 'certificado', return_value=None), \
+                mock.patch.object(identificacion, 'lee', return_value=identificacion.Resultado()), \
                 mock.patch.object(webs, 'lee_una', side_effect=lector):
             e = EscaneoPuertos(salida=salida.append).ejecuta(Ajustes.actuales())
         self.por_nombre = sorted(por_nombre)

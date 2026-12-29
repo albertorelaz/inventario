@@ -81,6 +81,9 @@ MENU = [
          'descubrimiento.view_equipodescubierto', 'descubrimiento.equipodescubierto'),
         ('Apps encontradas', 'descubrimiento:webencontrada_lista', '', 'ti-world-search',
          'descubrimiento.view_webencontrada', 'descubrimiento.webencontrada'),
+        # los puertos abiertos con algo peligroso de tener abierto a la red (escaner/identificacion.py)
+        ('Servicios expuestos', 'red:servicios_expuestos', '', 'ti-shield-exclamation', 'red.view_puertoabierto',
+         'red.serviciosexpuestos'),
         ('Perfiles de acceso', 'descubrimiento:perfilacceso_lista', '', 'ti-key', 'descubrimiento.view_perfilacceso',
          'descubrimiento.perfilacceso'),
     ]),

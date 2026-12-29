@@ -1,7 +1,7 @@
 """
 Ajustes del escáner (horas sin responder para Apagada, MACs por puerto sin avisar y días que se guardan los
 avistamientos), los del software instalado que apunta la lectura SNMP (días sin ver un programa para quitarlo y
-programas que no se apuntan) y lo que ya estaba: el logo en PNG, JPEG o WebP y los casi 200 puertos por defecto.
+programas que no se apuntan) y lo que ya estaba: el logo en PNG, JPEG o WebP y los unos 260 puertos por defecto.
 """
 import json
 
@@ -168,5 +168,5 @@ class LoQueYaEstaba(PruebaWeb):
 
     def test_los_puertos_por_defecto_los_dice_el_modelo(self):
         # la ayuda la daba el formulario porque la del modelo se había quedado en «unos 150»
-        self.assertIn('casi 200', str(Ajustes._meta.get_field('puertos_escaner').help_text))
+        self.assertIn('unos 260', str(Ajustes._meta.get_field('puertos_escaner').help_text))
         self.assertNotIn('puertos_escaner', AjustesFormulario.Meta.__dict__.get('help_texts', {}))
