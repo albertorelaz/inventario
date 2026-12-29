@@ -270,7 +270,7 @@ REGLAS = (
        familia='idrac',
        ejemplos=(({'titulo': 'iDRAC9'}, 'iDRAC 9'),
                  ({'titulo': 'Integrated Dell Remote Access Controller 8'}, 'iDRAC 8'),
-                 ({'sujeto': 'C=US,O=Dell Inc.,OU=Remote Access Group,CN=idrac-ABC1234'}, 'iDRAC'),
+                 ({'sujeto': 'C=US,O=Dell Inc.,OU=Remote Access Group,CN=idrac-ABC1234'}, 'iDRAC'),  # gitleaks:allow
                  ({'pistas': ('idrac',)}, 'iDRAC'))),
     _r('ilo', G, 'iLO {n}',
        {'titulo': r'\bilo ?(?P<n>[2-7])\b'}, {'titulo': r'lights-out (?P<n>[2-7])\b'},
