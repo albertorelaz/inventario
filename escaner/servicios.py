@@ -782,6 +782,9 @@ def _reconoce_http(codigo, cabeceras, cuerpo, tls, puerto):
         return es('https' if tls else 'http', 'Apache Tomcat', m.group(1) if m else version)
     if puerto in (5985, 5986, 47001) and producto == 'Microsoft HTTPAPI':
         return es('winrm', 'Windows Remote Management (WinRM)', version)
+    if puerto in (5357, 5358) and producto == 'Microsoft HTTPAPI':
+        # lo que anuncia un equipo con Windows (y sus impresoras y escáneres) en la red, por HTTP.sys
+        return es('wsd', 'Web Services for Devices (WSD)', version)
     return res
 
 
@@ -862,9 +865,10 @@ def _contexto():
 def resumen_certificado(der):
     """«Certificado de web.example.org (lo emite CA de pruebas), caduca el 31/12/2027», o '' si no se entiende."""
     try:
-        from cryptography import x509
         from cryptography.x509.oid import NameOID
-        cert = x509.load_der_x509_certificate(der)
+
+        from .certificado_der import carga
+        cert = carga(der)           # también con un nº de serie que no es positivo (escaner/certificado_der.py)
 
         def atributo(nombre, oid):
             valores = nombre.get_attributes_for_oid(oid)
@@ -885,7 +889,9 @@ def resumen_certificado(der):
 def _saludo(ip, puerto, plazo, sock):
     """(conexión TLS ya saludada, cifrado débil): con el saludo moderno y, si no sale por lo que pide el otro lado
     (escaner/saludo_tls.py), una vez más, en otra conexión, con lo de antes (cifrado débil: su protocolo y su cifrado,
-    como en las webs y los certificados). Si tampoco, lanza el error del moderno."""
+    como en las webs y los certificados). Si tampoco, lanza el error del moderno, desde su propio except: guardado en
+    una variable, con su traceback, que lleva este marco, haría un ciclo con él y con el de quien llama (por su
+    f_back), que solo deshace el recolector de basura."""
     tls = saludo_tls.moderno().wrap_socket(sock, server_hostname=None, do_handshake_on_connect=False)
     try:
         tls.settimeout(plazo.ahora())
@@ -895,19 +901,26 @@ def _saludo(ip, puerto, plazo, sock):
         _cierra(tls)
         if not saludo_tls.vale_el_antiguo(e):
             raise
-        primero = e
+        antiguo = _saludo_antiguo(ip, puerto, plazo)
+        if antiguo is None:
+            raise
+    return antiguo, saludo_tls.cifrado_de(antiguo)
+
+
+def _saludo_antiguo(ip, puerto, plazo):
+    """La conexión TLS saludada con lo de antes, en otra conexión al mismo puerto, o None si no sale."""
     try:
         otro = _conecta(ip, puerto, plazo)
     except (_NoConecta, OSError):
-        raise primero from None
+        return None
     tls = saludo_tls.antiguo().wrap_socket(otro, server_hostname=None, do_handshake_on_connect=False)
     try:
         tls.settimeout(plazo.ahora())
         tls.do_handshake()
     except (OSError, ValueError):
         _cierra(tls)
-        raise primero from None
-    return tls, saludo_tls.cifrado_de(tls)
+        return None
+    return tls
 
 
 def _sonda_tls(ip, puerto, plazo):

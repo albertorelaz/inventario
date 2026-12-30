@@ -119,6 +119,10 @@ OTRAS = {
     'descubrimiento:webencontrada_alta': 'revisa', 'descubrimiento:webencontrada_descartar': 'post',
     'descubrimiento:webencontrada_mostrar': 'post', 'descubrimiento:webencontrada_gestion': 'post',
     'descubrimiento:webencontrada_descartar_varias': 'post',
+    # la lectura por Redfish de una gestión remota: su perfil, su destino y «Leer ahora» (la administración), y lo que
+    # propone para su máquina (quien cambia máquinas) (descubrimiento/tests_redfish.py)
+    'descubrimiento:webencontrada_redfish': 'post', 'descubrimiento:webencontrada_redfish_varias': 'post',
+    'descubrimiento:webencontrada_redfish_propuesta': 'post',
     'descubrimiento:perfilacceso_probar': 'admin', 'descubrimiento:perfilacceso_clave_api': 'admin',
     'perifericos:ubicaciones_de_la_sede': 'inventario',
     'perifericos:marcar_verificados': 'post',
@@ -309,6 +313,12 @@ class PermisosDeCadaPagina(ConGrupos):
                                  {'accion': 'confirmar', 'maquina': d.pc.pk}, 403),
                                 (reverse('descubrimiento:webencontrada_descartar_varias'),
                                  {'filtros': '', 'confirmado': 'si'}, 403),
+                                (reverse('descubrimiento:webencontrada_redfish', args=[self.web.pk]),
+                                 {'accion': 'quitar'}, 403),
+                                (reverse('descubrimiento:webencontrada_redfish_varias'),
+                                 {'filtros': '', 'confirmado': 'si'}, 403),
+                                (reverse('descubrimiento:webencontrada_redfish_propuesta', args=[self.web.pk]),
+                                 {'accion': 'aceptar', 'campo': 'num_serie', 'valor': 'X'}, 403),
                                 (reverse('perifericos:marcar_verificados'), {'filtros': '', 'confirmado': 'si'}, 405),
                                 (reverse('conexiones:sugerencias_crear'), {'una': f'{d.pc.pk}-{d.pc.pk}-0'}, 405),
                                 (reverse('conexiones:sugerencias_descartar'), {'una': f'{d.pc.pk}-{d.pc.pk}-0'}, 405),

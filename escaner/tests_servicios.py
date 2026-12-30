@@ -669,6 +669,12 @@ class LoQueDiceUnaWeb(SimpleTestCase):
                 ((200, b'<title>Apache Tomcat/9.0.83</title>', {}), ('http', 'Apache Tomcat', '9.0.83')),
                 ((404, b'', {'Server': 'Microsoft-HTTPAPI/2.0'}, 5985),
                  ('winrm', 'Windows Remote Management (WinRM)', '2.0')),
+                ((404, b'', {'Server': 'Microsoft-HTTPAPI/2.0'}, 47001),
+                 ('winrm', 'Windows Remote Management (WinRM)', '2.0')),
+                ((503, b'<TITLE>Service Unavailable</TITLE>', {'Server': 'Microsoft-HTTPAPI/2.0'}, 5357),
+                 ('wsd', 'Web Services for Devices (WSD)', '2.0')),
+                # en otro puerto, el mismo HTTP.sys es una web cualquiera (la lista de webs decide qué es)
+                ((503, b'', {'Server': 'Microsoft-HTTPAPI/2.0'}, 8530), ('http', 'Microsoft HTTPAPI', '2.0')),
                 ((200, b'', {'Server': 'Microsoft-IIS/10.0'}), ('http', 'Microsoft IIS', '10.0')),
         ):
             with self.subTest(que):

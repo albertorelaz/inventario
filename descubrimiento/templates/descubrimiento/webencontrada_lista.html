@@ -1,9 +1,20 @@
 {% extends 'nucleo/lista.html' %}
-{% comment %}«Apps encontradas»: la lista de siempre, con cuántas hay de cada categoría (con los demás filtros: al
-filtrar, htmx las cambia con la tabla, descubrimiento/inc/webencontrada_tabla.html) y «Descartar las de este filtro»
-(con una confirmación: descubrimiento/webencontrada_descartar_varias.html).{% endcomment %}
+{% comment %}«Apps encontradas»: la lista de siempre, con cuántas hay de cada categoría y cómo va la lectura por
+Redfish (con los demás filtros: al filtrar, htmx las cambia con la tabla, descubrimiento/inc/webencontrada_tabla.html),
+«Leer por Redfish…» (la administración: descubrimiento/webencontrada_redfish_varias.html) y «Descartar las de este
+filtro» (con una confirmación: descubrimiento/webencontrada_descartar_varias.html).{% endcomment %}
 
 {% block acciones %}
+  {% if puede_redfish %}
+    {# un perfil de Redfish para las gestiones remotas que se ven con estos filtros (pide confirmación: descubrimiento/webencontrada_redfish_varias.html) #}
+    <form method="post" action="{% url 'descubrimiento:webencontrada_redfish_varias' %}" data-inv-filtros-actuales>
+      {% csrf_token %}
+      <input type="hidden" name="filtros" value="{{ filtros_actuales }}">
+      <button type="submit" class="btn" title="Ponerles un perfil de Redfish a las gestiones remotas que se ven con estos filtros (pide confirmación)">
+        <i class="ti ti-server-cog" aria-hidden="true"></i> Leer por Redfish…
+      </button>
+    </form>
+  {% endif %}
   {% if puede_revisar %}
     {# los filtros de la lista, los de ahora: al filtrar, htmx cambia la dirección sin repintar este botón (inventario.js los copia al enviar) #}
     <form method="post" action="{% url 'descubrimiento:webencontrada_descartar_varias' %}" data-inv-filtros-actuales>

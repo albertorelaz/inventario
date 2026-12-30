@@ -88,6 +88,9 @@ MACs y dominios de mentira.
 - [Proxmox VE y vCenter](hipervisores.md). Las máquinas virtuales al día solas, por la API de su hipervisor: el token
   o la cuenta de solo lectura, qué lee y qué cambia (el host, el clúster, las vCPU, la memoria, el disco y si está
   Activa o Apagada), las nuevas a la cola de equipos descubiertos y las que ya no están, en los avisos.
+- [Gestión remota por Redfish](redfish.md). El nº de serie, el modelo, el nombre y las MAC del servidor de cada iDRAC,
+  iLO o BMC, con un usuario de solo lectura: el perfil, ponérselo a las gestiones remotas, confirmar su destino (su IP,
+  su producto y la huella de su certificado), cómo se asocia a su máquina y lo que propone para ella.
 - [Sondas](sondas.md). Una máquina pequeña con solo Docker en un segmento al que no llega el escáner del servidor:
   lee su red y se la manda al central por HTTPS, que la apunta como si la hubiera leído él. Darla de alta (su token,
   una sola vez), instalarla con una orden, el cortafuegos (de la sonda al 443 del central, nada más), actualizarla,

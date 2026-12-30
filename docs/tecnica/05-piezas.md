@@ -377,8 +377,10 @@ misma IP enseña cada una, con su certificado, solo a quien la pide por su nombr
   configuración.
 
 Lo que habla TLS o HTTP (`tls`, `http`) entra después en `certificados.que_leer` y `webs.que_leer`, en cualquier
-número; un puerto de los que suelen ser web en el que se reconoció otra cosa no se pide como web. Lo deciden
-`certificados.es_tls` y `webs.como_web`, que no usan la base: la sonda elige con ellas lo mismo.
+número; un puerto de los que suelen ser web en el que se reconoció otra cosa no se pide como web, ni los de
+`webs.NO_SON_WEB` (WSD en el 5357 y el 5358, WinRM en el 5985, el 5986 y el 47001: Windows los sirve por HTTP.sys sin
+ser una página). Lo deciden `certificados.es_tls` y `webs.como_web`, que no usan la base: la sonda elige con ellas lo
+mismo.
 
 **El escaneo amplio** (`EscaneoAmplio` en `escaner/puertos.py`, con `manage.py puertos --amplio`) es una tarea aparte
 («puertos amplio», que el reloj mira cada hora), apagada en Ajustes: todos los puertos (o los de Ajustes) de las
@@ -676,8 +678,10 @@ flowchart TB
 (qué se lee), `fabricantes.py` (lo propio de cada fabricante), `aplica.py` (el orden de guardar), `catalogo.py` y
 `software.py`. La API de los cortafuegos, en `escaner/api_panos.py` y `escaner/api_https.py`; la de Proxmox VE y
 vCenter, en `escaner/hipervisores/` (`proxmox.py` y `vcenter.py`, los clientes; `aplica.py`, lo que cambia en el
-inventario; `ronda.py`, su parte de la ronda). Lo que se guarda en las conexiones, en `conexiones/snmp.py`. Se lanza
-con `manage.py lecturas_snmp`. Las pruebas usan grabaciones de lo que contestan equipos de varios fabricantes (ficheros
+inventario; `ronda.py`, su parte de la ronda). La gestión remota de los servidores por Redfish, en `escaner/redfish.py`
+(el cliente: solo GET) y `escaner/ronda_redfish.py` (su ronda, `manage.py lee_redfish`, cada 5 minutos en el mismo
+contenedor), con lo de la web en `descubrimiento/redfish.py` y la asociación en `descubrimiento/gestion.py`. Lo que se
+guarda en las conexiones, en `conexiones/snmp.py`. Se lanza con `manage.py lecturas_snmp`. Las pruebas usan grabaciones de lo que contestan equipos de varios fabricantes (ficheros
 `.snmprec`): así se prueba la lectura sin tener los equipos; las de las API de los hipervisores, respuestas JSON
 inventadas y un servidor HTTPS de mentira en el propio equipo.
 

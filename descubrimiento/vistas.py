@@ -83,6 +83,15 @@ class PerfilAccesoFicha(ConAvisoDeClave, vistas.Ficha):
             from maquinas.models import Cluster
             ctx['clusteres_del_perfil'] = list(Cluster.objects.filter(perfil_de_acceso=self.object)
                                                .select_related('lectura_api').order_by('nombre'))
+        if self.object.es_redfish:
+            # las gestiones remotas que se leen con él, con cómo va su lectura (no se prueba desde aquí: la web no lee
+            # su contraseña, solo el contenedor lecturas)
+            from .models import estado_redfish
+            ctx['redfish_del_perfil'] = list(self.object.gestiones_redfish.select_related('web__puerto__ip')
+                                             .order_by('web__puerto__ip__direccion', 'pk')[:EQUIPOS_EN_LA_FICHA])
+            for g in ctx['redfish_del_perfil']:
+                g.insignia = estado_redfish(g)
+            ctx['n_redfish_del_perfil'] = self.object.gestiones_redfish.count()
         ctx['equipos_del_perfil'] = (None if maquinas is None else
                                      list(maquinas.select_related('lectura_snmp')[:EQUIPOS_EN_LA_FICHA]))
         ctx['n_equipos_del_perfil'] = None if maquinas is None else maquinas.count()
@@ -495,7 +504,9 @@ class WebEncontradaLista(Cola):
         if self.sin_filtros():
             filtros['estado'] = self.por_defecto
         ctx['categorias'] = por_categoria(self.request, filtros)
+        ctx['redfish_cuentas'] = por_redfish(self.request, filtros)
         ctx['puede_revisar'] = self.request.user.has_perm(encontradas.PERMISO_REVISAR)
+        ctx['puede_redfish'] = self.request.user.has_perm(probar.PERMISO)
         ctx['filtros_actuales'] = filtros.urlencode()
         return ctx
 
@@ -526,6 +537,33 @@ def por_categoria(request, filtros):
             con = otros.copy()
             con['categoria'] = clave
             salida.append((clave, texto, cuentas[clave], f'{request.path}?{con.urlencode()}', clave in marcadas))
+    return salida
+
+
+def por_redfish(request, filtros):
+    """[(estado, texto, cuántas, URL de la lista con él, si es el marcado)] de la lectura por Redfish de las webs con
+    los demás filtros (sin el de Redfish), solo los que tienen alguna; [] si ninguna se lee por Redfish."""
+    from django.db.models import Count
+
+    from .filtros import CONDICIONES_REDFISH, REDFISH, WebEncontradaFiltro
+    from .models import GestionRedfish
+    otros = filtros.copy()
+    marcados = set(otros.getlist('redfish'))
+    otros.pop('redfish', None)
+    if not GestionRedfish.objects.exists():
+        return []
+    filtro = WebEncontradaFiltro(otros, queryset=WebEncontrada.objects.all(), request=request)
+    if not filtro.is_valid():
+        return []
+    base = WebEncontrada.objects.filter(pk__in=filtro.qs.values('pk'))
+    cuentas = base.aggregate(**{clave: Count('pk', filter=condicion)
+                                for clave, condicion in CONDICIONES_REDFISH.items()})
+    salida = []
+    for clave, texto in REDFISH:
+        if cuentas.get(clave):
+            con = otros.copy()
+            con['redfish'] = clave
+            salida.append((clave, texto, cuentas[clave], f'{request.path}?{con.urlencode()}', clave in marcados))
     return salida
 
 
@@ -596,6 +634,7 @@ class WebEncontradaFicha(vistas.Ficha):
                for accion in ('alta', 'descartar', 'mostrar', 'gestion')},
         })
         ctx.update(contexto_de_gestion(o, u))
+        ctx.update(contexto_de_redfish(o, u))
         return ctx
 
 
@@ -750,3 +789,157 @@ class WebEncontradaGestion(RevisionWeb, generic.View):
         except (gestion.NoSePuede, Maquina.DoesNotExist) as e:
             messages.error(request, str(e) or 'Esa máquina ya no está.')
         return redirect(volver)
+
+
+# ---------------------------------------------------------------------------------------------- Redfish
+def contexto_de_redfish(web, usuario):
+    """Lo de su tarjeta «Redfish» (la de la gestión remota de un servidor): su GestionRedfish (con su perfil), lo que
+    hay que ver para confirmar su destino (redfish.por_confirmar), por qué no se puede leer (si es así: en un segmento
+    de una sonda, por HTTP...), los perfiles de Redfish para asignarle uno y si la persona puede hacerlo (la
+    administración)."""
+    from . import gestion, redfish
+    if not web.es_gestion:
+        return {}
+    g = getattr(web, 'redfish', None)
+    administra = usuario.has_perm(redfish.PERMISO)
+    return {'redfish': g,
+            'redfish_por_confirmar': redfish.por_confirmar(g) if g is not None else None,
+            'redfish_no_se_lee': gestion.no_se_lee_por_redfish(web, g.perfil if g is not None else None),
+            'redfish_perfiles': list(redfish.perfiles()) if administra else [],
+            'redfish_administra': administra,
+            'url_redfish': url_de(WebEncontrada, 'redfish', web.pk)}
+
+
+class WebEncontradaRedfish(vistas.Comun, generic.View):
+    """Los botones de la tarjeta «Redfish» de su ficha (solo POST; solo la administración, la que cambia los perfiles):
+    ponerle un perfil de Redfish (asignar), confirmar su destino (con la IP, el puerto y la huella que se vieron),
+    «Leer ahora» (leer: lo pide; la lee el contenedor lecturas) y quitarle el perfil (quitar)."""
+    model = PerfilAcceso
+    accion = 'change'
+    http_method_names = ['post']
+
+    def post(self, request, *args, **kwargs):
+        from nucleo.filtros import un_id
+
+        from . import redfish
+        web = get_object_or_404(WebEncontrada.objects.select_related('puerto__ip'), pk=self.kwargs['pk'])
+        accion = request.POST.get('accion', '')
+        try:
+            if accion == 'asignar':
+                perfil = redfish.perfiles().filter(pk=un_id(request.POST.get('perfil')) or 0).first()
+                if perfil is None:
+                    raise redfish.NoSePuede('Elige un perfil de Redfish.')
+                if redfish.asigna(web, perfil, request.user):
+                    messages.success(request, f'«{web}» se leerá por Redfish con el perfil «{perfil}». Antes, confirma '
+                                              'su destino: hasta entonces no se le manda nada.')
+                else:
+                    messages.info(request, f'«{web}» ya tenía el perfil «{perfil}».')
+            elif accion == 'confirmar':
+                g = redfish.confirma(web, request.POST.get('destino', ''), request.POST.get('huella', ''),
+                                     request.user)
+                messages.success(request, f'Destino confirmado: {g.destino_confirmado}, solo con el certificado de '
+                                          'huella que has visto. Se lee en los próximos 5 minutos (la lee el '
+                                          'contenedor lecturas).')
+            elif accion == 'leer':
+                redfish.pide(web, request.user)
+                messages.success(request, 'Pedida: se lee en los próximos 5 minutos (la lee el contenedor lecturas, '
+                                          'el único que usa la contraseña del perfil).')
+            elif accion == 'quitar':
+                if redfish.quita(web, request.user):
+                    messages.success(request, f'«{web}» ya no se lee por Redfish. Su asociación a su máquina, si la '
+                                              'tiene, se queda.')
+            else:
+                raise redfish.NoSePuede('No se sabe qué hacer.')
+        except redfish.NoSePuede as e:
+            messages.error(request, str(e))
+        return redirect(f'{web.get_absolute_url()}#redfish')
+
+
+class WebEncontradaRedfishVarias(vistas.Comun, generic.View):
+    """«Leer por Redfish…» en «Apps encontradas»: un perfil de Redfish para todas las gestiones remotas que se ven en la
+    lista con sus filtros (en todas sus páginas; llegan en «filtros»), después de una página que dice cuáles se pueden
+    leer y cuáles no (y por qué: por HTTP, solo TLS de antes, en un segmento de una sonda, otro puerto...). Solo la
+    administración. El destino de cada una lo confirma después una persona en su ficha. Solo POST."""
+    model = PerfilAcceso
+    accion = 'change'
+    http_method_names = ['post']
+    MAS_EN_LA_PAGINA = 200
+
+    def post(self, request, *args, **kwargs):
+        from django.http import QueryDict
+        from django.shortcuts import render
+        from django.urls import reverse
+
+        from nucleo.filtros import un_id
+        from perifericos.vistas import sin_paginar
+
+        from . import gestion, redfish
+        from .filtros import WebEncontradaFiltro
+        filtros = sin_paginar(QueryDict(request.POST.get('filtros', ''), mutable=True))
+        if not filtros:
+            filtros['estado'] = WebEncontradaLista.por_defecto
+        filtro = WebEncontradaFiltro(filtros, queryset=WebEncontrada.objects.all(), request=request)
+        consulta = filtro.qs if filtro.is_valid() else WebEncontrada.objects.none()
+        webs = list(redfish.webs_de_gestion().filter(pk__in=consulta.values('pk')).exclude(esquema='').order_by('pk'))
+        perfiles = list(redfish.perfiles())
+        perfil = next((p for p in perfiles if p.pk == un_id(request.POST.get('perfil'))), None)
+        lista = reverse('descubrimiento:webencontrada_lista')
+        volver = f'{lista}?{filtros.urlencode()}' if filtros else lista
+        filas = [(w, gestion.no_se_lee_por_redfish(w, perfil)) for w in webs]
+        se_leen = [w for w, por_que in filas if not por_que]
+        if request.POST.get('confirmado') != 'si' or perfil is None:
+            return render(request, 'descubrimiento/webencontrada_redfish_varias.html', {
+                'filas': filas[:self.MAS_EN_LA_PAGINA], 'n': len(filas), 'n_se_leen': len(se_leen),
+                'mas': len(filas) > self.MAS_EN_LA_PAGINA, 'perfiles': perfiles, 'perfil': perfil,
+                'falta_perfil': request.POST.get('confirmado') == 'si' and perfil is None,
+                'filtros': filtros.urlencode(), 'volver': volver, 'titulo': 'Leer por Redfish',
+                'menu_clave': 'descubrimiento.webencontrada'})
+        n = 0
+        for w in se_leen:
+            try:
+                n += redfish.asigna(w, perfil, request.user)
+            except redfish.NoSePuede:
+                continue
+        cuantas = '1 gestión remota' if n == 1 else f'{n} gestiones remotas'
+        messages.success(request, f'{cuantas} con el perfil «{perfil}». Antes de leer ninguna, una persona tiene que '
+                                  'confirmar el destino de '
+                                  'cada una en su ficha (su IP, su producto y la huella de su certificado): hasta '
+                                  'entonces no se les manda nada.')
+        return redirect(volver)
+
+
+class WebEncontradaRedfishPropuesta(vistas.Comun, generic.View):
+    """«Poner» o «No» en lo que propone la gestión remota leída por Redfish para su máquina (su nº de serie, su modelo:
+    gestion.propuestas_para), desde la ficha de la máquina. Con el permiso de cambiar máquinas (y, para dar de alta un
+    modelo que no está en el catálogo, el de añadir modelos). Solo POST."""
+    accion = 'change'
+    http_method_names = ['post']
+
+    @property
+    def model(self):
+        from maquinas.models import Maquina
+        return Maquina
+
+    def post(self, request, *args, **kwargs):
+        from . import gestion
+        web = get_object_or_404(WebEncontrada.objects.select_related('maquina_gestionada'), pk=self.kwargs['pk'])
+        maquina = web.maquina_gestionada
+        if maquina is None:
+            messages.error(request, f'«{web}» ya no gestiona ninguna máquina.')
+            return redirect(web.get_absolute_url())
+        accion, campo, valor = (request.POST.get(c, '') for c in ('accion', 'campo', 'valor'))
+        try:
+            if campo not in ('num_serie', 'modelo'):
+                raise gestion.NoSePuede('No se sabe qué dato es.')
+            if accion == 'aceptar':
+                gestion.acepta_propuesta(web, maquina, campo, valor, request.user,
+                                         puede_crear_modelo=request.user.has_perm(gestion.PERMISO_MODELO))
+                messages.success(request, f'Puesto en «{maquina}»: {valor}.')
+            elif accion == 'descartar':
+                gestion.descarta_propuesta(web, maquina, campo, valor)
+                messages.success(request, f'No se pone «{valor}» en «{maquina}»: no se vuelve a proponer.')
+            else:
+                raise gestion.NoSePuede('No se sabe qué hacer.')
+        except gestion.NoSePuede as e:
+            messages.error(request, str(e))
+        return redirect(f'{maquina.get_absolute_url()}#accesos')

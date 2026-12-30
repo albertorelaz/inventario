@@ -1,9 +1,17 @@
-{# cuántas hay de cada categoría con los demás filtros; cada una lleva a la lista con ella #}
+{# cuántas hay de cada categoría con los demás filtros (y, si alguna se lee por Redfish, cómo va esa lectura); cada una lleva a la lista con ella #}
 <div id="inv-categorias-web" class="mb-2"{% if oob %} hx-swap-oob="outerHTML"{% endif %}>
   {% if categorias %}
     <div class="d-flex flex-wrap gap-1" aria-label="Por categoría">
       {% for clave, texto, n, url, marcada in categorias %}
         <a href="{{ url }}" class="badge {% if marcada %}bg-primary text-white{% else %}bg-secondary-lt{% endif %}" title="Ver solo «{{ texto }}»">{{ texto }} · {{ n }}</a>
+      {% endfor %}
+    </div>
+  {% endif %}
+  {% if redfish_cuentas %}
+    <div class="d-flex flex-wrap gap-1 mt-1" aria-label="Por su lectura por Redfish">
+      <span class="small text-secondary me-1">Redfish:</span>
+      {% for clave, texto, n, url, marcada in redfish_cuentas %}
+        <a href="{{ url }}" class="badge {% if marcada %}bg-primary text-white{% else %}bg-purple-lt{% endif %}" title="Ver solo «{{ texto }}»">{{ texto }} · {{ n }}</a>
       {% endfor %}
     </div>
   {% endif %}

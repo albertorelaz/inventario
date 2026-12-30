@@ -65,4 +65,11 @@ urlpatterns = [
     # «Descartar las de este filtro», desde la lista
     path(f'{WebEncontrada.URL}/descartar-varias/', vistas.WebEncontradaDescartarVarias.as_view(),
          name='webencontrada_descartar_varias'),
+    # la lectura por Redfish de la gestión remota de un servidor: su perfil, su destino, «Leer ahora» (la
+    # administración) y lo que propone para su máquina (quien cambia las máquinas)
+    path(f'{WebEncontrada.URL}/<int:pk>/redfish/', vistas.WebEncontradaRedfish.as_view(), name='webencontrada_redfish'),
+    path(f'{WebEncontrada.URL}/redfish-varias/', vistas.WebEncontradaRedfishVarias.as_view(),
+         name='webencontrada_redfish_varias'),
+    path(f'{WebEncontrada.URL}/<int:pk>/redfish/propuesta/', vistas.WebEncontradaRedfishPropuesta.as_view(),
+         name='webencontrada_redfish_propuesta'),
 ]

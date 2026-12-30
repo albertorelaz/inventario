@@ -33,9 +33,10 @@ DE_CIFRADO = 'secreta-cifrado-1'
 # lo que no va en el informe de un error: la comunidad y las claves escritas, también con el prefijo «ventana-» (el
 # alta en la ventana de crear al vuelo, nucleo/crear.py)
 SIN_INFORME = {'nueva_comunidad', 'nueva_clave_autenticacion', 'nueva_clave_cifrado', 'nueva_clave_api',
-               'nueva_contrasena', 'nuevo_secreto_token',
+               'nueva_contrasena', 'nuevo_secreto_token', 'nueva_contrasena_redfish',
                'ventana-nueva_comunidad', 'ventana-nueva_clave_autenticacion', 'ventana-nueva_clave_cifrado',
-               'ventana-nueva_clave_api', 'ventana-nueva_contrasena', 'ventana-nuevo_secreto_token'}
+               'ventana-nueva_clave_api', 'ventana-nueva_contrasena', 'ventana-nuevo_secreto_token',
+               'ventana-nueva_contrasena_redfish'}
 
 
 @override_settings(INVENTARIO_CLAVE_CIFRADO=CLAVE)
@@ -259,8 +260,10 @@ class Paginas(ConPerfiles):
         self.assertInHTML('<option value="vcenter">API de vCenter</option>', html)
         self.assertInHTML('<option value="proxmox">API de Proxmox VE</option>', html)
         self.assertInHTML('<option value="snmp_v2c" selected>SNMP v2c</option>', html)
+        self.assertInHTML('<option value="redfish">Redfish (gestión remota de servidores)</option>', html)
         for tipo, campos in (('proxmox', {'id_token', 'nuevo_secreto_token', 'servidor'}),
-                             ('vcenter', {'cuenta', 'nueva_contrasena', 'servidor'})):
+                             ('vcenter', {'cuenta', 'nueva_contrasena', 'servidor'}),
+                             ('redfish', {'usuario_redfish', 'nueva_contrasena_redfish'})):
             with self.subTest(tipo):
                 r = self.alta(tipo=tipo)
                 self.assertEqual(set(r.context['form'].errors), campos)

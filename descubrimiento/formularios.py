@@ -8,7 +8,7 @@ from maquinas.formularios import MaquinaFormulario
 from nucleo.formularios import FormularioBase
 
 from . import cifrado
-from .models import (DE_API, DE_HIPERVISOR, DE_SERIE, DETECTADOS, MAS_ADELANTE, SECRETOS, VERSION_SNMP,
+from .models import (DE_API, DE_HIPERVISOR, DE_REDFISH, DE_SERIE, DETECTADOS, MAS_ADELANTE, SECRETOS, VERSION_SNMP,
                      EquipoDescubierto, PerfilAcceso, TipoPerfil, WebEncontrada)
 
 # el campo del formulario de cada secreto: no se llaman como los del modelo, para que no salgan en su plantilla ni en
@@ -46,27 +46,30 @@ def _secreto(etiqueta, ayuda, largo=200):
 
 def clase(tipo):
     """'api', 'proxmox' o 'snmp': la clase de un tipo de perfil, por el puerto y la espera de serie (DE_SERIE). La API
-    del cortafuegos y la de vCenter van por el 443; la de Proxmox VE, por el 8006."""
+    del cortafuegos, la de vCenter y Redfish van por el 443; la de Proxmox VE, por el 8006."""
     if tipo == TipoPerfil.PROXMOX:
         return 'proxmox'
-    return 'api' if tipo in DE_API or tipo == TipoPerfil.VCENTER else 'snmp'
+    return 'api' if tipo in DE_API or tipo in (TipoPerfil.VCENTER, TipoPerfil.REDFISH) else 'snmp'
 
 
 def campo_del_secreto(secreto, tipo):
     """El campo del formulario en el que se escribe un secreto con ese tipo de perfil: el suyo (CAMPO_SECRETO), salvo
-    el secreto del token de Proxmox VE, que se guarda en la clave de API pero se escribe en su bloque."""
+    el secreto del token de Proxmox VE, que se guarda en la clave de API pero se escribe en su bloque, y la contraseña
+    de Redfish, que se guarda en la de vCenter pero se escribe en el suyo."""
     if secreto == 'clave_api' and tipo == TipoPerfil.PROXMOX:
         return 'nuevo_secreto_token'
+    if secreto == 'contrasena' and tipo == TipoPerfil.REDFISH:
+        return 'nueva_contrasena_redfish'
     return CAMPO_SECRETO[secreto]
 
 
 # todos los campos en los que se escribe un secreto: no van en el informe de un error (descubrimiento/vistas.py)
-CAMPOS_SECRETOS = (*CAMPO_SECRETO.values(), 'nuevo_secreto_token')
+CAMPOS_SECRETOS = (*CAMPO_SECRETO.values(), 'nuevo_secreto_token', 'nueva_contrasena_redfish')
 
 
-# el usuario de cada tipo de hipervisor, con su campo en el formulario: se guarda en PerfilAcceso.usuario, pero en cada
-# uno se llama distinto (y en SNMP v3 sigue siendo el suyo)
-CAMPO_USUARIO = {TipoPerfil.PROXMOX: 'id_token', TipoPerfil.VCENTER: 'cuenta'}
+# el usuario de cada tipo de hipervisor (y el de Redfish), con su campo en el formulario: se guarda en
+# PerfilAcceso.usuario, pero en cada uno se llama distinto (y en SNMP v3 sigue siendo el suyo)
+CAMPO_USUARIO = {TipoPerfil.PROXMOX: 'id_token', TipoPerfil.VCENTER: 'cuenta', TipoPerfil.REDFISH: 'usuario_redfish'}
 
 
 class PerfilAccesoFormulario(FormularioBase):
@@ -92,6 +95,15 @@ class PerfilAccesoFormulario(FormularioBase):
                              widget=forms.TextInput(attrs={'autocomplete': 'off', 'spellcheck': 'false'}),
                              help_text='La cuenta de solo lectura de vCenter, con su dominio: '
                                        'inventario@vsphere.local.')
+    # el usuario de solo lectura de Redfish y su contraseña (se guardan en «usuario» y en la contraseña, como los de
+    # vCenter, pero tienen su bloque)
+    usuario_redfish = forms.CharField(label='usuario', required=False, max_length=100,
+                                      widget=forms.TextInput(attrs={'autocomplete': 'off', 'spellcheck': 'false'}),
+                                      help_text='El de solo lectura creado en las gestiones remotas (el mismo en '
+                                                'todas las del perfil): rol ReadOnly de Redfish; en un iDRAC, el '
+                                                'privilegio Login; en un iLO, Login.')
+    nueva_contrasena_redfish = _secreto('contraseña', 'La de ese usuario. Solo va a las gestiones remotas cuyo destino '
+                                                      f'ha confirmado una persona. {SOLO_SE_ESCRIBE}')
 
     GRUPOS = [
         ('Perfil', ['nombre', 'tipo', 'puerto', 'espera', 'reintentos']),
@@ -101,6 +113,7 @@ class PerfilAccesoFormulario(FormularioBase):
         ('API del cortafuegos', [CAMPO_SECRETO['clave_api']], TipoPerfil.PANOS),
         ('API de Proxmox VE', ['id_token', 'nuevo_secreto_token'], TipoPerfil.PROXMOX),
         ('API de vCenter', ['cuenta', CAMPO_SECRETO['contrasena']], TipoPerfil.VCENTER),
+        ('Redfish', ['usuario_redfish', 'nueva_contrasena_redfish'], TipoPerfil.REDFISH),
         # los de varios tipos, separados por espacios (inventario.js: bloquesPorTipo)
         ('Dónde está la API', ['servidor'], f'{TipoPerfil.PROXMOX} {TipoPerfil.VCENTER}'),
         ('Certificado HTTPS', ['huella_tls'], ' '.join((*DE_API, *DE_HIPERVISOR))),
@@ -118,8 +131,8 @@ class PerfilAccesoFormulario(FormularioBase):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['puerto'].help_text += (' Al cambiar de tipo, el puerto y la espera de serie del de antes (161 y '
-                                            '2 s en SNMP; 443 y 10 s en el cortafuegos y vCenter; 8006 y 10 s en '
-                                            'Proxmox VE) cambian a los del nuevo.')
+                                            '2 s en SNMP; 443 y 10 s en el cortafuegos, vCenter y Redfish; 8006 y '
+                                            '10 s en Proxmox VE) cambian a los del nuevo.')
         for tipo, campo in CAMPO_USUARIO.items():
             if self.instance.tipo == tipo and campo not in self.initial:
                 self.initial[campo] = self.instance.usuario
@@ -140,6 +153,9 @@ class PerfilAccesoFormulario(FormularioBase):
             return datos
         if tipo in DE_HIPERVISOR:
             self._hipervisor(tipo, datos)
+            return datos
+        if tipo in DE_REDFISH:
+            self._redfish(datos)
             return datos
         if tipo not in VERSION_SNMP:
             return datos                        # un tipo de más adelante: lo dice el modelo
@@ -215,9 +231,29 @@ class PerfilAccesoFormulario(FormularioBase):
             self.add_error(campo, 'Falta: ' + ('el secreto del token (lo da Proxmox VE una sola vez, al crearlo).'
                                                if tipo == TipoPerfil.PROXMOX else 'la contraseña de la cuenta.'))
 
+    def _redfish(self, datos):
+        """Lo de Redfish: el usuario, al campo «usuario» del perfil; la contraseña, que esté. Lo que no puede ir en la
+        autenticación HTTP básica no vale."""
+        from escaner.hipervisores.acceso import usuario_valido
+        usuario = (datos.get('usuario_redfish') or '').strip()
+        datos['usuario'] = usuario
+        if not usuario:
+            self.add_error('usuario_redfish', 'Falta: va con su contraseña.')
+        elif not usuario_valido(usuario):
+            self.add_error('usuario_redfish', 'El usuario no lleva «:» ni espacios u otros caracteres que no se ven.')
+        if self._valor('contrasena', 'nueva_contrasena_redfish', datos) == '':
+            self.add_error('nueva_contrasena_redfish', 'Falta: la contraseña del usuario.')
+
     def clean_nueva_contrasena(self):
         """La contraseña de vCenter, tal cual (sin quitarle espacios: pueden ser suyos), sin caracteres de control."""
-        contrasena = self.cleaned_data.get(CAMPO_SECRETO['contrasena']) or ''
+        return self._contrasena(CAMPO_SECRETO['contrasena'])
+
+    def clean_nueva_contrasena_redfish(self):
+        """La de Redfish, como la de vCenter."""
+        return self._contrasena('nueva_contrasena_redfish')
+
+    def _contrasena(self, campo):
+        contrasena = self.cleaned_data.get(campo) or ''
         if contrasena and not contrasena.isprintable():
             raise ValidationError('La contraseña lleva saltos de línea u otros caracteres que no se ven: escríbela '
                                   'otra vez.')

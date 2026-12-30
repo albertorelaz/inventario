@@ -18,8 +18,9 @@ de inicio de los puertos web que acaba de ver abiertos (ver [El escáner](escane
   gestión de servidores...) y **cualquier puerto que habla HTTP**, sea cual sea su número: el escaneo de puertos
   pregunta antes a cada puerto qué es (ver [Qué hay en cada puerto](escaner.md#qué-hay-en-cada-puerto)), así que una
   web en el 31337 o la de un Jenkins en el 8081 también sale aquí. No los de bases de datos, impresoras ni correo, ni
-  uno de los que suelen ser una web en el que contesta otra cosa (un SSH en el 8080). En los puertos TLS (443,
-  8443... y los que «Habla TLS») se pide por HTTPS; en los demás, por HTTP.
+  uno de los que suelen ser una web en el que contesta otra cosa (un SSH en el 8080), ni los de Windows que hablan
+  HTTP sin ser una página (abajo, [Lo de Windows que no es una web](#lo-de-windows-que-no-es-una-web)). En los puertos
+  TLS (443, 8443... y los que «Habla TLS») se pide por HTTPS; en los demás, por HTTP.
 - **Pocas peticiones**: «/» (la página de inicio), como la pediría un navegador con `http://192.0.2.10:8080/`, con un
   nombre de programa que dice que es el inventario. Con el cambio de esquema y las redirecciones (abajo), 5 como mucho
   por puerto. Nunca manda cookies, usuarios ni contraseñas, ni pasa por un proxy. Solo a la gestión remota de un
@@ -74,6 +75,7 @@ va a Certificados), del puerto y de lo que el escaneo de puertos ha visto en él
 | **Panel de administración** | Webmin, Cockpit, Portainer, phpMyAdmin, pgAdmin, Plesk, cPanel, Windows Admin Center, Kubernetes, Rancher |
 | **Monitorización** | Zabbix, Grafana, Prometheus, Nagios, Icinga, Kibana, PRTG, Checkmk, LibreNMS, Observium, Uptime Kuma, Netdata |
 | **Servidor de aplicaciones** | Tomcat, WildFly, WebLogic, WebSphere, GlassFish, Jetty |
+| **Servicio de Windows** | Lo que Windows sirve por HTTP sin ser una página: WSD, WinRM y HTTP.sys sin ninguna web (abajo, [Lo de Windows que no es una web](#lo-de-windows-que-no-es-una-web)) |
 | **Página por defecto** | La de un servidor web recién instalado: nginx, Apache, IIS, Tomcat, Caddy, OpenResty, lighttpd |
 | **Sin clasificar** | Nada de lo que enseña dice qué es |
 
@@ -89,6 +91,32 @@ vuelve a clasificar todas con lo guardado, sin conectarse a nada (en el contened
 descubrimiento python manage.py clasifica_webs`); con `--simular` no guarda nada y solo dice cuántas habría de cada
 categoría y producto, cuántas cambiarían y cuántas siguen sin clasificar, sin IPs ni nombres. Lo que cambia queda en
 el historial de cada web, firmado por el escáner o por «clasifica_webs».
+
+## Lo de Windows que no es una web
+
+Un equipo con Windows tiene abiertos puertos que hablan HTTP (los sirve HTTP.sys, que contesta con el servidor
+`Microsoft-HTTPAPI/2.0`) sin ser una página que se abra con el navegador. **No se leen como web** (se siguen
+escaneando, y el escaneo de puertos los identifica: ver [Qué hay en cada
+puerto](escaner.md#qué-hay-en-cada-puerto)):
+
+| Puertos | Qué es |
+|---|---|
+| **5357 y 5358** | WSD (Web Services for Devices): con lo que un Windows se anuncia en la red y encuentra impresoras y escáneres. Casi todos los equipos lo tienen abierto y contesta un 503 |
+| **5985, 5986 y 47001** | WinRM, la gestión remota de Windows (PowerShell remoto): una API, sin página |
+
+Las que ya estaban en la lista de antes (una por equipo con Windows, más o menos) no se borran ni cambian de estado
+solas: como ya no se leen, dejan de verse, y la [limpieza](#cuándo-desaparece) borra las que siguen nuevas a los 30
+días. Para quitarlas ya:
+
+1. Que tengan su categoría: el siguiente escaneo de puertos clasifica con lo guardado las de HTTP.sys (sin
+   conectarse a ellas), o en el momento `manage.py clasifica_webs` (en el contenedor descubrimiento: `docker compose
+   exec descubrimiento python manage.py clasifica_webs`). Salen como **Servicio de Windows**: «WSD (dispositivos de
+   Windows)» y «WinRM» por su puerto y su servidor, y «HTTP.sys sin web» la de HTTP.sys que en cualquier otro puerto
+   contesta su 404 o su 503 sin título o con el de su página de error («Not Found», «Service Unavailable»): un
+   HTTP.sys sin ninguna web puesta en ese puerto.
+2. En la lista, filtra **Categoría** «Servicio de Windows» (o pulsa la suya en las de encima de la tabla) y
+   **Descartar las de este filtro**, abajo en [Cómo se revisa](#cómo-se-revisa). Mira antes la lista: una web de
+   verdad detrás de HTTP.sys que hoy contesta un 503 (su aplicación parada) también sale ahí.
 
 ## La gestión remota de los servidores
 
@@ -121,6 +149,10 @@ máquina de su IP. Las sugerencias se calculan al abrir la página: no se guarda
 
 En la **ficha de la máquina**, en «Accesos», sale su gestión remota encontrada, con el enlace a su web, su producto y
 su IP, y la que se le sugiere, por confirmar.
+
+**Con un usuario de solo lectura**, por Redfish, la gestión remota dice mucho más (el nº de serie, el modelo, el
+nombre y las MAC de su servidor) y se asocia sola por una MAC o un nº de serie de una sola máquina: lo explica
+[Gestión remota por Redfish](redfish.md). Lo que asocia Redfish tampoco lo cambia el escáner.
 
 ## Cifrado débil
 
@@ -211,9 +243,11 @@ máquina de la IP, el puerto, el código HTTP, la **categoría** (con su confian
 la que aún espera al siguiente escaneo), el **producto**, **Gestiona a** (la máquina de una gestión remota, o cuántas
 se sugieren), el servidor, el certificado con su caducidad, cuándo se vio por última vez y el estado. Con **Columnas**
 se añaden el **Nombre** con el que se leyó (vacío, la de la IP), la IP, la primera vez vista, el tipo de contenido, el
-último error y el **cifrado débil**.
+último error, el **cifrado débil** y cómo va su lectura por **Redfish**.
 
-Encima de la tabla, **cuántas hay de cada categoría** con los demás filtros; cada una lleva a la lista con ella.
+Encima de la tabla, **cuántas hay de cada categoría** con los demás filtros (y, si alguna se lee por Redfish, cuántas
+hay de cada estado de esa lectura); cada una lleva a la lista con ella. La administración tiene además **Leer por
+Redfish…** (ver [Gestión remota por Redfish](redfish.md#ponérselo-a-las-gestiones-remotas)).
 
 El **Estado** no es solo el de la revisión: dice también si la web ya está en el inventario.
 
@@ -229,7 +263,8 @@ Se pueden marcar varios estados a la vez; sin ninguno marcado, salen todas. Los 
 la URL, el nombre con el que se leyó, el servidor, adónde redirige, el producto, la IP, su nombre DNS, el nombre de la
 máquina y el de la que gestiona), **Máquina**, **Código HTTP** (2xx, 3xx, 4xx, 5xx o sin respuesta), **Categoría**
 («Sin clasificar» incluye las que aún no se han clasificado), **Producto**, **Gestión remota** (asociada a su
-máquina, por el escáner, confirmada por una persona o sin asociar) y **Cifrado débil**.
+máquina, por el escáner, por su Redfish, confirmada por una persona o sin asociar), **Redfish** (sin perfil, destino
+por confirmar, aún sin leer, leída bien o con error) y **Cifrado débil**.
 
 ### Ya en el inventario
 

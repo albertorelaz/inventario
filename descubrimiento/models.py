@@ -15,6 +15,7 @@ from django.utils.safestring import SafeString
 from django.utils.text import capfirst
 
 from escaner import huellas_web
+from escaner.models import EstadoDeLectura
 from escaner.snmp.cliente import AUTH, PRIV
 from nucleo.campos import MacField
 from nucleo.historial import seguir
@@ -29,6 +30,7 @@ class TipoPerfil(models.TextChoices):
     PANOS = 'panos', 'API XML del cortafuegos (PAN-OS)'
     VCENTER = 'vcenter', 'API de vCenter'
     PROXMOX = 'proxmox', 'API de Proxmox VE'
+    REDFISH = 'redfish', 'Redfish (gestión remota de servidores)'
 
 
 # se ven en el desplegable del tipo, pero todavía no se pueden elegir (hoy, ninguno: el desplegable y el modelo siguen
@@ -41,6 +43,9 @@ DE_API = (TipoPerfil.PANOS,)
 # los de la API de un hipervisor (escaner/hipervisores): no leen una máquina sino un clúster (Cluster.perfil_de_acceso),
 # en el servidor que dice el propio perfil
 DE_HIPERVISOR = (TipoPerfil.PROXMOX, TipoPerfil.VCENTER)
+# el de Redfish (escaner/redfish.py): no va en una máquina ni en un clúster sino en la gestión remota de un servidor
+# (GestionRedfish: la web de su iDRAC, su iLO...), y solo lo lee el contenedor lecturas (no se prueba desde la web)
+DE_REDFISH = (TipoPerfil.REDFISH,)
 # los que lee la lectura periódica de las máquinas (escaner/snmp/ronda.py) y se pueden probar con una (probar.py)
 SE_LEEN = (*VERSION_SNMP, *DE_API)
 AUTENTICACIONES = [('', 'Ninguna'), *((p, p) for p in AUTH)]
@@ -122,19 +127,26 @@ class PerfilAcceso(Base):
     Uno de la API de un hipervisor (DE_HIPERVISOR) no se pone en las máquinas sino en el clúster
     (Cluster.perfil_de_acceso) y dice él mismo dónde está la API (servidor y puerto): solo la administración, la que
     cambia los perfiles, decide adónde van sus claves. Su certificado, como el del cortafuegos.
+
+    Uno de Redfish (DE_REDFISH: un usuario de solo lectura y su contraseña, el mismo en muchas gestiones remotas) no va
+    en las máquinas ni en los clústeres sino en la gestión remota de cada servidor (GestionRedfish), y solo se le manda
+    a la que una persona ha confirmado, con el certificado que tenía al confirmarla (su huella, en GestionRedfish; el
+    perfil no lleva ninguna). Lo lee solo el contenedor lecturas (escaner/ronda_redfish.py): no se prueba desde la web.
     """
     nombre = models.CharField('nombre', max_length=100,
                               help_text='Por ejemplo, «Switches de planta»: varios equipos comparten un perfil.')
     tipo = models.CharField('tipo', max_length=10, choices=TipoPerfil.choices, default=TipoPerfil.SNMP_V2C,
                             help_text='Los de SNMP y el del cortafuegos se ponen en las máquinas; los de vCenter y '
-                                      'Proxmox VE, en el clúster que leen.')
+                                      'Proxmox VE, en el clúster que leen; el de Redfish, en la gestión remota de '
+                                      'los servidores («Apps encontradas»).')
     # cifradas (cifrado.py): nunca se enseñan ni salen en un formulario; se escriben con pon()
     comunidad = models.TextField('comunidad', blank=True, editable=False, help_text='SNMP v2c. Cifrada.')
     comunidad_escrita = models.DateTimeField('comunidad (escrita el)', null=True, blank=True, editable=False)
     usuario = models.CharField('usuario', max_length=100, blank=True,
                                help_text='SNMP v3. En la API de vCenter, la cuenta de solo lectura '
                                          '(inventario@vsphere.local); en la de Proxmox VE, el ID del token '
-                                         '(inventario@pve!lectura).')
+                                         '(inventario@pve!lectura); en Redfish, el usuario de solo lectura de las '
+                                         'gestiones remotas.')
     autenticacion = models.CharField('autenticación', max_length=10, choices=AUTENTICACIONES, blank=True, default='',
                                      help_text='SNMP v3.')
     clave_autenticacion = models.TextField('clave de autenticación', blank=True, editable=False,
@@ -152,7 +164,7 @@ class PerfilAcceso(Base):
     # con db_default, el código de antes (actualizar.sh migra con los contenedores de antes en marcha) puede seguir
     # dando de alta perfiles con la base de después
     contrasena = models.TextField('contraseña', blank=True, editable=False, default='', db_default='',
-                                  help_text='API de vCenter: la de la cuenta de solo lectura. Cifrada.')
+                                  help_text='API de vCenter y Redfish: la de la cuenta de solo lectura. Cifrada.')
     contrasena_escrita = models.DateTimeField('contraseña (escrita el)', null=True, blank=True, editable=False)
     servidor = models.CharField('servidor', max_length=253, blank=True, default='', db_default='',
                                 help_text='API de vCenter o de Proxmox VE: el nombre o la IP de vCenter, o de un nodo '
@@ -165,8 +177,8 @@ class PerfilAcceso(Base):
                                             'por línea.')
     puerto = models.PositiveIntegerField('puerto', default=161,
                                          validators=[MinValueValidator(1), MaxValueValidator(65535)],
-                                         help_text='SNMP: 161. API del cortafuegos y de vCenter: 443 (su HTTPS). API '
-                                                   'de Proxmox VE: 8006.')
+                                         help_text='SNMP: 161. API del cortafuegos, de vCenter y Redfish: 443 (su '
+                                                   'HTTPS). API de Proxmox VE: 8006.')
     espera = models.PositiveSmallIntegerField('espera (s)', default=2,
                                               validators=[MinValueValidator(1), MaxValueValidator(60)],
                                               help_text='Segundos por intento, de 1 a 60 (en la API, por petición: '
@@ -220,10 +232,39 @@ class PerfilAcceso(Base):
             else:
                 errores.update(_servidor_prohibido(self.servidor))
             errores.update(self._en_uso_por_hipervisor())
+        elif self.es_redfish:
+            errores.update(self._en_uso_fuera_de_redfish())
         elif self.pk:
             errores.update(self._en_uso_por_maquinas())
+        if not self.es_redfish and self.pk:
+            errores.update(self._en_uso_por_redfish())
         if errores:
             raise ValidationError(errores)
+
+    def _en_uso_fuera_de_redfish(self):
+        """Uno de Redfish no lo puede tener una máquina ni un clúster (sus lecturas no lo saben usar): {campo:
+        mensaje}."""
+        if not self.pk:
+            return {}
+        n = self.maquinas.count()
+        if n:
+            quien = f'la máquina «{self.maquinas.first()}»' if n == 1 else f'{n} máquinas'
+            return {'tipo': f'Lo tiene {quien}: uno de Redfish va en la gestión remota de los servidores («Apps '
+                            'encontradas»), no en las máquinas. Quítaselo antes o crea otro perfil.'}
+        if self.clusteres.exists():
+            return {'tipo': f'Lo tiene el clúster «{self.clusteres.first()}»: uno de Redfish va en la gestión remota '
+                            'de los servidores, no en un clúster.'}
+        return {}
+
+    def _en_uso_por_redfish(self):
+        """Si lo tienen gestiones remotas (GestionRedfish), no puede dejar de ser de Redfish: sus credenciales irían
+        a ellas con otro tipo. {campo: mensaje}."""
+        n = self.gestiones_redfish.count()
+        if not n:
+            return {}
+        quien = 'una gestión remota' if n == 1 else f'{n} gestiones remotas'
+        return {'tipo': f'Lo tiene{"n" if n != 1 else ""} {quien} para leerla{"s" if n != 1 else ""} por Redfish: '
+                        'quítaselo antes (en su ficha de «Apps encontradas») o crea otro perfil.'}
 
     def _en_uso_por_hipervisor(self):
         """Uno de hipervisor no lo puede tener una máquina (la lectura de las máquinas no lo sabe usar) ni, si es de
@@ -257,6 +298,11 @@ class PerfilAcceso(Base):
     def es_hipervisor(self):
         """Lee un clúster por la API de vCenter o de Proxmox VE (va en el clúster, no en las máquinas)."""
         return self.tipo in DE_HIPERVISOR
+
+    @property
+    def es_redfish(self):
+        """Lee la gestión remota de los servidores por Redfish (va en GestionRedfish, no en las máquinas)."""
+        return self.tipo in DE_REDFISH
 
     @property
     def es_https(self):
@@ -299,13 +345,13 @@ class PerfilAcceso(Base):
     def usa(self, secreto):
         """El perfil, tal como está, usa ese secreto: la comunidad en SNMP v2c; las claves en v3, si tiene esa
         autenticación o ese cifrado; la clave de API en el cortafuegos y en Proxmox VE (el secreto del token); la
-        contraseña en vCenter."""
+        contraseña en vCenter y en Redfish."""
         if secreto == 'comunidad':
             return self.tipo == TipoPerfil.SNMP_V2C
         if secreto == 'clave_api':
             return self.es_api or self.tipo == TipoPerfil.PROXMOX
         if secreto == 'contrasena':
-            return self.tipo == TipoPerfil.VCENTER
+            return self.tipo in (TipoPerfil.VCENTER, TipoPerfil.REDFISH)
         if self.tipo != TipoPerfil.SNMP_V3:
             return False
         return bool(self.autenticacion if secreto == 'clave_autenticacion' else self.cifrado)
@@ -323,8 +369,9 @@ class PerfilAcceso(Base):
     def olvida_lo_que_no_usa(self):
         """No se guardan credenciales que el perfil ya no usa: la comunidad, si no es SNMP v2c; el usuario, si es v2c
         o del cortafuegos; lo de SNMP v3, si no es v3; la clave de la autenticación o del cifrado que está en
-        «Ninguno»; la clave de API, si no es del cortafuegos ni de Proxmox VE; la contraseña, si no es de vCenter; la
-        huella del certificado, si no va por HTTPS; y el servidor, si no es de un hipervisor."""
+        «Ninguno»; la clave de API, si no es del cortafuegos ni de Proxmox VE; la contraseña, si no es de vCenter ni de
+        Redfish; la huella del certificado, si no va por HTTPS con ella (la de cada gestión remota de Redfish va en su
+        GestionRedfish); y el servidor, si no es de un hipervisor."""
         if self.tipo == TipoPerfil.SNMP_V2C or self.es_api:
             self.usuario = ''
         if self.tipo != TipoPerfil.SNMP_V3:
@@ -416,6 +463,16 @@ class PerfilAcceso(Base):
             raise ErrorAPI(f'el tipo «{self.get_tipo_display()}» no es el de la API de un cortafuegos')
         return Acceso(clave=self.lee('clave_api'), puerto=self.puerto, huella=self.huella_tls,
                       espera=float(self.espera), reintentos=self.reintentos)
+
+    def acceso_redfish(self):
+        """El usuario y la contraseña de Redfish (escaner/redfish.Acceso), con la contraseña en claro. Solo lo llama la
+        lectura del contenedor lecturas (escaner/ronda_redfish.py). ErrorRedfish si el tipo no es de Redfish;
+        cifrado.SinClave o cifrado.NoSeDescifra si no se puede leer."""
+        from escaner.redfish import Acceso, ErrorRedfish
+        if not self.es_redfish:
+            raise ErrorRedfish(f'el tipo «{self.get_tipo_display()}» no es el de Redfish')
+        return Acceso(usuario=self.usuario, contrasena=self.lee('contrasena'), puerto=self.puerto,
+                      espera=float(self.espera), reintentos=min(self.reintentos, 1))
 
     # ------------------------------------------------------------------ la ficha (nucleo/ficha.valor_html)
     def _html_secreto(self, secreto):
@@ -660,6 +717,7 @@ class GestionWeb(models.TextChoices):
     """Cómo se ha asociado la gestión remota de un servidor (un iDRAC, un iLO) a su máquina."""
     AUTOMATICA = 'automatica', 'Por su nº de serie (escáner)'
     CONFIRMADA = 'confirmada', 'Confirmada por una persona'
+    REDFISH = 'redfish', 'Por lo que dice su Redfish'
 
 
 # cuándo se vio y se leyó por última vez cambian en cada pasada, y el error de la última lectura va y viene (un equipo
@@ -736,8 +794,9 @@ class WebEncontrada(Base):
     cifrado_debil = models.CharField('cifrado débil', max_length=100, blank=True, default='', db_default='',
                                      help_text='Solo saluda con TLS de antes: su protocolo y su cifrado.')
     # la máquina que gestiona (la gestión remota de un servidor): la asocia el escáner si su nº de serie es el de una
-    # sola máquina, o una persona (descubrimiento/gestion.py). Lo que asoció o descartó una persona no lo toca el
-    # escáner
+    # sola máquina, la lectura por Redfish si una MAC o el nº de serie de su servidor es de una sola, o una persona
+    # (descubrimiento/gestion.py). Lo que asoció o descartó una persona no lo toca nadie más; lo que asoció la lectura
+    # por Redfish, el escáner tampoco
     maquina_gestionada = models.ForeignKey('maquinas.Maquina', models.SET_NULL, null=True, blank=True,
                                            related_name='gestion_remota', verbose_name='gestiona a',
                                            help_text='El servidor del que es la gestión remota.')
@@ -905,6 +964,95 @@ class GestionDescartada(models.Model):
 
     def __str__(self):
         return f'{self.web_id} → {self.maquina_id}'
+
+
+# lo que cambia en cada lectura (cuándo, cómo fue, lo leído, la huella que se ha visto) no cuenta como cambio en el
+# historial: sí el perfil, el destino confirmado (con su huella, quién y cuándo) y las propuestas descartadas
+@seguir('pedida', 'ultima', 'ultima_buena', 'error', 'configuracion', 'corregir', 'rechazada', 'segundos', 'leido',
+        'huella_vista')
+class GestionRedfish(EstadoDeLectura, models.Model):
+    """
+    La gestión remota de un servidor (una app encontrada de la categoría «Gestión remota de servidor»: su iDRAC, su
+    iLO, su XCC...) que se lee por Redfish con un perfil de acceso de Redfish (un usuario de solo lectura): lo que dice
+    de su servidor (su nº de serie, su modelo, su nombre, las MACs de sus tarjetas) para asociarla a su máquina
+    (descubrimiento/gestion.py). Una fila por gestión remota con perfil; sin fila, no se lee.
+
+    Las credenciales del perfil solo van a la que una persona con permiso para cambiar los perfiles ha confirmado: su IP
+    y su puerto (destino_confirmado) y el certificado que presentaba (huella_confirmada, su SHA-256). Si cambia
+    cualquiera de los dos, no se le manda nada hasta que se vuelva a confirmar. Solo la lee el contenedor lecturas
+    (escaner/ronda_redfish.py), y solo con GET: la web no descifra nunca la contraseña de un perfil de Redfish.
+
+    Lo de cada lectura (cuándo, cómo fue, lo leído) va como en LecturaSNMP (EstadoDeLectura); unas credenciales que el
+    servidor rechaza (rechazada) no se vuelven a mandar solas hasta que cambie el perfil o alguien pida «Leer ahora»:
+    así no se bloquea la cuenta. Se borra con su web o con su perfil (o al quitárselo).
+    """
+    web = models.OneToOneField(WebEncontrada, models.CASCADE, related_name='redfish', verbose_name='gestión remota')
+    perfil = models.ForeignKey(PerfilAcceso, models.CASCADE, related_name='gestiones_redfish',
+                               verbose_name='perfil de acceso', limit_choices_to={'tipo': TipoPerfil.REDFISH})
+    destino_confirmado = models.CharField('destino confirmado', max_length=60, blank=True,
+                                          help_text='La IP y el puerto que confirmó una persona. Vacío: sin '
+                                                    'confirmar (no se le manda nada).')
+    huella_confirmada = models.CharField('certificado confirmado', max_length=95, blank=True,
+                                         help_text='La huella SHA-256 del certificado que presentaba al confirmarlo: '
+                                                   'solo se le manda algo si presenta ese.')
+    confirmado_por = models.ForeignKey(settings.AUTH_USER_MODEL, models.SET_NULL, null=True, blank=True,
+                                       related_name='+', verbose_name='confirmado por')
+    confirmado_el = models.DateTimeField('confirmado el', null=True, blank=True)
+    pedida = models.DateTimeField('lectura pedida el', null=True, blank=True,
+                                  help_text='«Leer ahora»: la lee la siguiente vuelta del contenedor lecturas.')
+    ultima = models.DateTimeField('última lectura', null=True, blank=True)
+    ultima_buena = models.DateTimeField('última buena', null=True, blank=True)
+    error = models.CharField('error', max_length=500, blank=True, help_text='Vacío si la última lectura fue bien.')
+    configuracion = models.BooleanField('aviso de configuración', default=False)
+    corregir = models.CharField('qué corregir', max_length=200, blank=True)
+    rechazada = models.BooleanField('credenciales rechazadas', default=False,
+                                    help_text='No se vuelve a leer sola hasta que cambie el perfil o se pida «Leer '
+                                              'ahora».')
+    segundos = models.FloatField('segundos', null=True, blank=True)
+    leido = models.JSONField('lo leído', default=dict, blank=True,
+                             help_text='Lo que dijo en la última lectura buena (escaner/redfish.Lectura.como_json).')
+    huella_vista = models.CharField('certificado visto', max_length=95, blank=True,
+                                    help_text='El que presentó la última vez, si no es el confirmado.')
+    propuestas_descartadas = models.JSONField('propuestas descartadas', default=list, blank=True,
+                                              help_text='Los valores que una persona no quiso poner en la máquina '
+                                                        '([campo, valor]): no se vuelven a proponer.')
+
+    class Meta:
+        verbose_name = 'gestión remota por Redfish'
+        verbose_name_plural = 'gestiones remotas por Redfish'
+
+    def __str__(self):
+        return f'Redfish de {self.web_id}'
+
+    @property
+    def destino(self):
+        """Adónde iría ahora: «IP:puerto» de su web."""
+        return f'{self.web.ip_texto}:{self.web.numero}'
+
+    @property
+    def confirmada(self):
+        """Su destino de ahora es el confirmado, con un certificado confirmado."""
+        return bool(self.huella_confirmada) and self.destino_confirmado == self.destino
+
+    @property
+    def sistemas(self):
+        return [s for s in (self.leido or {}).get('sistemas') or [] if isinstance(s, dict)]
+
+    @property
+    def gestores(self):
+        return [g for g in (self.leido or {}).get('gestores') or [] if isinstance(g, dict)]
+
+
+def estado_redfish(g):
+    """(texto, color) de cómo va la lectura por Redfish de una gestión remota (sin su web: sin consultas de más): por
+    confirmar (también con un certificado que ha cambiado), aún sin leer, leída bien o con error."""
+    if not g.destino_confirmado or not g.huella_confirmada or g.huella_vista:
+        return 'Por confirmar', 'orange'
+    if g.ultima is None:
+        return 'Sin leer', 'secondary'
+    if g.error:
+        return ('Aviso de configuración', 'orange') if g.configuracion else ('Error', 'red')
+    return 'Leída', 'green'
 
 
 class PasoNombres(models.TextChoices):

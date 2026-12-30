@@ -35,7 +35,8 @@
 #                   de los perfiles: no las usa. Entra en la base con su propia cuenta, «escaner» (su contraseña,
 #                   INVENTARIO_BD_CLAVE_ESCANER), que solo escribe lo suyo, y sin la contraseña de la aplicación.
 #   lecturas        la lectura SNMP de los equipos con perfil de acceso (manage.py lecturas_snmp, que lanza lee_snmp
-#                   cada «Minutos entre consultas SNMP» de Ajustes, una cada vez). Lleva la clave de cifrado de los
+#                   cada «Minutos entre consultas SNMP» de Ajustes, una cada vez, y lee_redfish, la gestión remota
+#                   de los servidores por Redfish, cada 5 minutos). Lleva la clave de cifrado de los
 #                   perfiles (la del .env, como web y tareas) y por eso no va en el descubrimiento: la misma imagen que
 #                   web, sin root, sin permisos y en la red de los contenedores (sus consultas salen con la IP del
 #                   servidor, como las de «Probar»). Con el descubrimiento: solo arranca si COMPOSE_PROFILES incluye

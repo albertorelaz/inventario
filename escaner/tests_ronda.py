@@ -565,7 +565,10 @@ class EnTareas(SimpleTestCase):
         self.assertFalse(hasattr(descubrimiento, 'cada_snmp'))
 
     def test_esta_en_lecturas_snmp(self):
-        self.assertEqual(lecturas_snmp.TAREAS, [('snmp', ['lee_snmp'], lecturas_snmp.cada_snmp)])
+        # con la de Redfish (escaner/ronda_redfish.py), que también lee credenciales de los perfiles
+        from escaner import ronda_redfish
+        self.assertEqual(lecturas_snmp.TAREAS, [('snmp', ['lee_snmp'], lecturas_snmp.cada_snmp),
+                                                ('redfish', ['lee_redfish'], ronda_redfish.CADA)])
 
     def test_cada_minutos_snmp(self):
         with mock.patch.object(parametros, 'minutos_snmp', return_value=15):
@@ -619,16 +622,19 @@ class EnTareas(SimpleTestCase):
         tercera espera a que acabe y va en la vuelta siguiente (nunca dos a la vez); las demás, otra vez en punto. Al
         parar, la que está en marcha se para."""
         plan = {'lee_snmp': [{'vivo': 0}, {'vivo': 20, 'codigo': 1}, {'vivo': 0}, {'vivo': 0}, {'vivo': None}]}
-        texto, lanzados = self.bucle('lecturas_snmp', plan, vueltas=80)
+        texto, todos = self.bucle('lecturas_snmp', plan, vueltas=80)
+        self.assertEqual({p.orden[-1] for _, p in todos}, {'lee_snmp', 'lee_redfish'})
+        # la de Redfish, cada 5 minutos en punto, por su lado
+        self.assertEqual([t for t, p in todos if p.orden[-1] == 'lee_redfish'][:3], [1200.0, 1500.0, 1800.0])
+        lanzados = [(t, p) for t, p in todos if p.orden[-1] == 'lee_snmp']
         cuando = [t for t, _ in lanzados]
-        self.assertTrue(all(p.orden[-1] == 'lee_snmp' for _, p in lanzados))
         self.assertEqual(lanzados[0][1].orden[0], sys.executable)
         self.assertTrue(lanzados[0][1].orden[1].endswith('manage.py'))
         self.assertEqual(cuando[:2], [1800.0, 2700.0])
         self.assertEqual(cuando[2], 2700.0 + 21 * 60)          # en la vuelta en que acaba la segunda
         self.assertEqual(cuando[3:5], [4500.0, 5400.0])
         self.assertEqual(len(cuando), 5)
-        self.assertEqual(texto.splitlines()[0], 'Lecturas SNMP en marcha: snmp cada 15 min')
+        self.assertEqual(texto.splitlines()[0], 'Lecturas SNMP en marcha: snmp cada 15 min, redfish cada 5 min')
         self.assertNotIn('AVISO', texto)
         self.assertIn('La pasada de snmp ha fallado (código 1)', texto)
         self.assertIn('Parando las lecturas SNMP', texto)
@@ -638,7 +644,7 @@ class EnTareas(SimpleTestCase):
     def test_lecturas_snmp_sin_la_clave_avisa_y_sigue(self):
         texto, lanzados = self.bucle('lecturas_snmp', {}, vueltas=20)
         self.assertIn('AVISO: Falta la clave de cifrado del servidor (INVENTARIO_CLAVE_CIFRADO', texto)
-        self.assertEqual([t for t, _ in lanzados], [1800.0])
+        self.assertEqual([t for t, p in lanzados if p.orden[-1] == 'lee_snmp'], [1800.0])
 
 
 class ElCandado(TestCase):

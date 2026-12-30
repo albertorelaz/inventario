@@ -114,10 +114,11 @@ class MaquinaFormulario(FormularioBase):
                                          f'hipervisor). {self.fields["host"].help_text}').strip()
         self._cluster_del_anfitrion()
         self._categorias_de_su_tipo(seccion, url_todas)
-        # los perfiles de la API de un hipervisor van en el clúster, no en la máquina (Maquina.clean)
-        from descubrimiento.models import DE_HIPERVISOR
+        # los perfiles de la API de un hipervisor van en el clúster, y los de Redfish en la gestión remota de los
+        # servidores, no en la máquina (Maquina.clean)
+        from descubrimiento.models import DE_HIPERVISOR, DE_REDFISH
         perfil = self.fields['perfil_de_acceso']
-        perfil.queryset = perfil.queryset.exclude(Q(tipo__in=DE_HIPERVISOR)
+        perfil.queryset = perfil.queryset.exclude(Q(tipo__in=(*DE_HIPERVISOR, *DE_REDFISH))
                                                   & ~Q(pk=self.instance.perfil_de_acceso_id or 0))
         self.fields['modelo'].queryset = Modelo.objects.select_related('fabricante')
         self._software_a_mano()

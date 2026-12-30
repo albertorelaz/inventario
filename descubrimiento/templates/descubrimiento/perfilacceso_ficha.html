@@ -61,8 +61,37 @@
           Apagada) o propone en la cola de equipos descubiertos. Lo explica la guía «Proxmox VE y vCenter».
         </p>
       {% endif %}
+      {% if object.es_redfish %}
+        <p class="mt-2 mb-0">
+          Por Redfish solo lee (peticiones GET, sin abrir sesiones: el usuario y la contraseña van en cada una) lo que
+          dice cada gestión remota de su servidor: su nº de serie, su modelo, su nombre y las MAC de sus tarjetas. Las
+          lee el contenedor lecturas, el único que usa la contraseña (aquí no hay «Probar»), una vez al día o al pedir
+          «Leer ahora», por HTTPS y solo a las que tienen su destino confirmado por una persona, con el certificado que
+          se confirmó. Lo explica la guía «Gestión remota por Redfish».
+        </p>
+      {% endif %}
     </div>
   </div>
+  {% if object.es_redfish %}
+  <div class="card mb-3">
+    <div class="card-header">
+      <h3 class="card-title">Gestiones remotas que se leen con este perfil ({{ n_redfish_del_perfil }})</h3>
+      <div class="card-actions"><a href="{% url 'descubrimiento:webencontrada_lista' %}?redfish=por_confirmar">Por confirmar</a></div>
+    </div>
+    <div class="list-group list-group-flush">
+      {% for g in redfish_del_perfil %}
+        <a href="{{ g.web.get_absolute_url }}#redfish" class="list-group-item list-group-item-action">
+          {{ g.web.producto|default:'Gestión remota' }} <span class="font-monospace small">{{ g.destino }}</span>
+          <span class="badge bg-{{ g.insignia.1 }}-lt">{{ g.insignia.0 }}</span>
+          {% if g.error %}<div class="small text-secondary text-break">{{ g.error }}</div>{% elif g.ultima_buena %}<div class="small text-secondary">leída {{ g.ultima_buena|hace }}</div>{% endif %}
+        </a>
+      {% empty %}
+        <div class="list-group-item text-secondary">Ninguna gestión remota tiene este perfil: se le pone en «Apps encontradas» (filtrando «Gestión remota de servidor», «Leer por Redfish…») o en la ficha de cada una.</div>
+      {% endfor %}
+    </div>
+    {% if n_redfish_del_perfil > equipos_en_la_ficha %}<div class="card-footer text-secondary small">Solo las {{ equipos_en_la_ficha }} primeras.</div>{% endif %}
+  </div>
+  {% endif %}
   {% if object.es_hipervisor %}
   <div class="card mb-3">
     <div class="card-header">

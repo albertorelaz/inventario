@@ -88,7 +88,7 @@
 {% block derecha %}
 {% include 'escaner/inc/avisos_maquina.html' %}
 {% include 'escaner/inc/lectura_maquina.html' %}
-<div class="card mb-3">
+<div class="card mb-3" id="accesos">
   <div class="card-header">
     <h3 class="card-title">Accesos</h3>
     {% if perms.maquinas.add_acceso %}
@@ -113,6 +113,28 @@
         <a href="{{ w.get_absolute_url }}">{{ w.producto|default:'Gestión remota' }}</a>
         <span class="font-monospace small">{{ w.ip_texto }}</span>
         <span class="text-secondary small">{{ w.get_gestion_display }}</span>
+        {% if w.estado_redfish %}<a href="{{ w.get_absolute_url }}#redfish" class="badge bg-{{ w.estado_redfish.1 }}-lt ms-auto" title="Su lectura por Redfish">Redfish: {{ w.estado_redfish.0 }}</a>{% endif %}
+      </div>
+    {% endfor %}
+    {# lo que su gestión remota leída por Redfish propone para esta máquina (descubrimiento/gestion.py: propuestas_para): solo si lo tiene vacío, y lo pone una persona #}
+    {% for p in gestion_propuestas %}
+      <div class="list-group-item">
+        <span class="badge bg-azure-lt">Propuesta</span>
+        {{ p.texto_campo|capfirst }}: <b>{{ p.valor }}</b>
+        <span class="text-secondary small">· {{ p.motivo }}</span>
+        {% if p.aviso %}<div class="text-warning small">{{ p.aviso }}</div>{% endif %}
+        {% if perms.maquinas.change_maquina %}
+          <div class="btn-list mt-1">
+            <form method="post" action="{% url 'descubrimiento:webencontrada_redfish_propuesta' p.web.pk %}" class="d-inline">
+              {% csrf_token %}<input type="hidden" name="accion" value="aceptar"><input type="hidden" name="campo" value="{{ p.campo }}"><input type="hidden" name="valor" value="{{ p.valor }}">
+              <button type="submit" class="btn btn-sm"{% if p.nuevo and not perms.maquinas.add_modelo %} disabled title="Ese modelo no está en el catálogo: lo da de alta quien puede añadir modelos"{% endif %}><i class="ti ti-check" aria-hidden="true"></i> Poner</button>
+            </form>
+            <form method="post" action="{% url 'descubrimiento:webencontrada_redfish_propuesta' p.web.pk %}" class="d-inline">
+              {% csrf_token %}<input type="hidden" name="accion" value="descartar"><input type="hidden" name="campo" value="{{ p.campo }}"><input type="hidden" name="valor" value="{{ p.valor }}">
+              <button type="submit" class="btn btn-sm"><i class="ti ti-x" aria-hidden="true"></i> No</button>
+            </form>
+          </div>
+        {% endif %}
       </div>
     {% endfor %}
     {% for w, s in gestion_sugerida %}

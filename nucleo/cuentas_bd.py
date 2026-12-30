@@ -29,10 +29,11 @@ ESCANER = 'escaner'
 # de todo eso)
 LEE = ('aplicaciones', 'certificados', 'conexiones', 'contenttypes', 'descubrimiento', 'escaner', 'maquinas', 'nucleo',
        'pghistory', 'red', 'sondas', 'ubicaciones')
-# y lo que no, aunque sea de esas: las claves (cifradas, pero claves), lo de las cuentas y las huellas de los tokens de
-# las sondas
-NO_LEE = ('descubrimiento.PerfilAcceso', 'nucleo.Dominio', 'nucleo.PreferenciaLista', 'nucleo.Nota',
-          'sondas.TokenSonda')
+# y lo que no, aunque sea de esas: las claves (cifradas, pero claves), lo de las cuentas, las huellas de los tokens de
+# las sondas y la lectura por Redfish de la gestión remota de los servidores (con qué perfil y a qué certificado van
+# sus credenciales: no lo usa y, si cayera, no sabría adónde las manda el contenedor lecturas)
+NO_LEE = ('descubrimiento.PerfilAcceso', 'descubrimiento.GestionRedfish', 'nucleo.Dominio', 'nucleo.PreferenciaLista',
+          'nucleo.Nota', 'sondas.TokenSonda')
 
 # lo que escribe: (modelo, lo que puede en toda la tabla, las columnas que puede cambiar). Lo ha sacado de las pruebas
 # (cada consulta de escaner/motor.py, puertos.py, escucha.py y sondas/aplica.py) y lo comprueba escaner/tests_cuenta.py

@@ -9,9 +9,12 @@ Pruebas, de verdad contra servidores de pruebas en 127.0.0.1 (sin red de fuera n
   tocan.
 El certificado es de pruebas, generado aquí; el nº de serie, inventado.
 """
+import gc
 import json
 import ssl
+import sys
 import tempfile
+import types
 import warnings
 from pathlib import Path
 from unittest import mock
@@ -114,6 +117,58 @@ class TLSDeAntes(SimpleTestCase):
         c = saludo_tls.antiguo()
         self.assertEqual((c.check_hostname, c.verify_mode), (False, ssl.CERT_NONE))
         self.assertIsNone(c.get_ca_certs() or None)
+
+    def recoge_la_basura(self, lee, *funciones):
+        """(lo que avisa al recogerse, los marcos de esas funciones que se quedan en un ciclo) de lee(): con el
+        recolector parado mientras lee, para que lo que deje en un ciclo se quede hasta recogerlo aquí."""
+        codigos = {f.__code__ for f in funciones}
+        ignoradas = []
+        gc.collect()
+        gc.disable()
+        self.addCleanup(gc.enable)
+        try:
+            with mock.patch.object(sys, 'unraisablehook', ignoradas.append):
+                lee()
+                gc.set_debug(gc.DEBUG_SAVEALL)
+                try:
+                    gc.collect()
+                    marcos = [o for o in gc.garbage if isinstance(o, types.FrameType) and o.f_code in codigos]
+                finally:
+                    gc.set_debug(0)
+                    gc.garbage.clear()
+        finally:
+            gc.enable()
+        avisos = [f'{u.err_msg}: {u.exc_type.__name__}: {u.exc_value}' for u in ignoradas
+                  if 'HTTPResponse' in f'{u.err_msg} {u.object!r}']
+        return avisos, [m.f_code.co_name for m in marcos]
+
+    def test_la_web_que_no_se_lee_entera_no_avisa_al_recogerse(self):
+        """Un equipo que solo saluda con lo de antes y enseña una página que no se lee entera (el 503 largo de un
+        HTTP.sys, una redirección que no se sigue): el error del saludo de hoy no deja un ciclo con lo de la lectura
+        («Exception ignored while finalizing file <http.client.HTTPResponse>: ValueError: I/O operation on closed
+        file», al recogerlo) y cada respuesta se cierra antes que su conexión."""
+        contexto, _ = antiguo(self)
+        larga = respuesta(503, b'<html><head><title>Service Unavailable</title></head>' + b'x' * 100_000,
+                          {'Content-Type': 'text/html', 'Server': 'Microsoft-HTTPAPI/2.0'})
+        a_otra = respuesta(302, b'x' * 1000, {'Location': 'https://otra.example.org/'})
+        for codigo, r in ((503, larga), (302, a_otra)):
+            with self.subTest(codigo):
+                s = Servidor(self, r, tls=contexto)
+                leidas = []
+                avisos, ciclos = self.recoge_la_basura(
+                    lambda: leidas.append(webs.lee_una('127.0.0.1', s.puerto, https_primero=True)),
+                    webs._saluda, webs._pide)
+                self.assertEqual((leidas[0].codigo, leidas[0].cifrado_debil[:5]), (codigo, 'TLSv1'))
+                self.assertEqual(avisos, [])
+                self.assertEqual(ciclos, [])
+
+    def test_el_saludo_de_antes_de_los_servicios_no_deja_ciclos(self):
+        contexto, _ = antiguo(self)
+        s = Escucha(self, http(respuesta_http(200, b'<title>Consola</title>')), tls=contexto)
+        leidos = []
+        _, ciclos = self.recoge_la_basura(lambda: leidos.append(rapido(s.puerto)), servicios._saludo)
+        self.assertIn('cifrado débil', leidos[0].detalle)
+        self.assertEqual(ciclos, [])
 
 
 REDFISH_DELL = json.dumps({'@odata.id': '/redfish/v1', 'Vendor': 'Dell',

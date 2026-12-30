@@ -310,11 +310,17 @@ class MaquinaFicha(Ficha):
         })
         ctx.update(avisos_de_maquina(m, self.request.user))     # tarjeta "Avisos del escáner"
         # en «Accesos», su gestión remota encontrada (la web de su iDRAC, su iLO: descubrimiento/gestion.py), asociada o
-        # sugerida, para quien ve las apps encontradas
+        # sugerida, para quien ve las apps encontradas; con cómo va su lectura por Redfish y lo que propone para la
+        # máquina lo que dijo (su nº de serie, su modelo, si los tiene vacíos: «Poner» o «No», quien cambia máquinas)
         if self.request.user.has_perm('descubrimiento.view_webencontrada'):
             from descubrimiento import gestion
-            ctx['gestion_remota'] = list(m.gestion_remota.select_related('puerto__ip').order_by('pk')[:20])
+            from descubrimiento.models import estado_redfish
+            ctx['gestion_remota'] = list(m.gestion_remota.select_related('puerto__ip', 'redfish').order_by('pk')[:20])
+            for w in ctx['gestion_remota']:
+                g = getattr(w, 'redfish', None)
+                w.estado_redfish = estado_redfish(g) if g is not None else None
             ctx['gestion_sugerida'] = gestion.sugeridas_para(m, tope=5)
+            ctx['gestion_propuestas'] = gestion.propuestas_para(m)
         # tarjeta «Lectura periódica»: cuándo se leyó por última vez (por SNMP o por la API de un cortafuegos), la última
         # buena y su error, para quien ve los perfiles de acceso (como la página «Lecturas SNMP»)
         if self.request.user.has_perm('descubrimiento.view_perfilacceso'):

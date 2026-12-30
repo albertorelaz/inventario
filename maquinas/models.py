@@ -861,6 +861,9 @@ class Maquina(Base):
             errores['perfil_de_acceso'] = (f'«{self.perfil_de_acceso}» es de la '
                                            f'{self.perfil_de_acceso.get_tipo_display()}: va en el clúster (que lee sus '
                                            'hosts y sus virtuales), no en una máquina.')
+        elif self.perfil_de_acceso_id and self.perfil_de_acceso.es_redfish:
+            errores['perfil_de_acceso'] = (f'«{self.perfil_de_acceso}» es de Redfish: va en la gestión remota de los '
+                                           'servidores («Apps encontradas»), no en una máquina.')
         if errores:
             raise ValidationError(errores)
 
