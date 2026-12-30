@@ -121,8 +121,10 @@ def del_certificado(der):
     la web ni el paso de los certificados."""
     from cryptography import x509
     from cryptography.x509.oid import NameOID
+
+    from .certificado_der import carga
     try:
-        cert = x509.load_der_x509_certificate(der)
+        cert = carga(der)           # también con un nº de serie que no es positivo (escaner/certificado_der.py)
     except Exception:       # noqa: BLE001 — cualquier cosa que no se entiende
         return []
     salida = []

@@ -10,6 +10,8 @@ Pruebas de los certificados leídos en los puertos TLS (escaner/certificados.py)
 - con cada nombre del puerto en el saludo TLS (SNI): el de cada nombre se apunta y el mismo, una vez; también con los
   nombres de sus webs encontradas por nombre; los que no valen no se piden; los topes (por puerto, por IP y por pasada);
 - uno mal hecho (que cryptography no sabe leer entero) no para el paso: se apunta sin sus otros nombres;
+- uno con un nº de serie cero o negativo se lee entero (y sus nombres, lo que dice de qué es la web y su resumen), sin
+  el aviso de cryptography (escaner/certificado_der.py);
 - uno con caracteres de control en sus nombres (un NUL en el CN), de un servidor TLS de verdad en 127.0.0.1: se apunta
   sin ellos y el de otra IP (127.0.0.2), también; y uno que la base no admite se salta, sin parar el paso;
 - los nombres nuevos de un puerto, por turnos (los de lo desplegado en él, primero);
@@ -23,12 +25,14 @@ import socket
 import ssl
 import tempfile
 import threading
+import warnings
 from pathlib import Path
 from unittest import mock
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.utils import CryptographyDeprecationWarning
 from cryptography.x509.oid import NameOID
 from django.db import DataError
 from django.test import SimpleTestCase, TestCase
@@ -42,7 +46,7 @@ from nucleo.models import Ajustes
 from nucleo.pruebas import red
 from red.models import Segmento
 
-from . import certificados, identificacion, nombres, sondas, webs
+from . import certificado_der, certificados, huellas_web, identificacion, nombres, servicios, sondas, webs
 from .puertos import EscaneoPuertos
 from .tests import equipo
 
@@ -546,6 +550,71 @@ class Analiza(SimpleTestCase):
         der, _ = firma(x509.Name([]), k, nombre(o='X'), k)
         self.assertIsNone(certificados.analiza(der))
         self.assertIsNone(certificados.analiza(b'no es un certificado'))
+
+
+def con_serie(der, suyo, otro):
+    """El mismo certificado (en DER) con otro nº de serie: `otro`, los bytes del entero, del mismo largo que `suyo`
+    (como un equipo que lo lleva cero o negativo). Su firma ya no casa: nadie la comprueba."""
+    antes = bytes.fromhex('a003020102') + bytes([0x02, len(suyo)]) + suyo        # la versión (v3) y el nº de serie
+    assert der.count(antes) == 1 and len(otro) == len(suyo)
+    return der.replace(antes, antes[:-len(suyo)] + otro)
+
+
+class NumeroDeSerieQueNoEsPositivo(SimpleTestCase):
+    """Un certificado con un nº de serie cero o negativo (lo prohíbe el RFC 5280, pero se ve en la red): cryptography
+    avisa al cargarlo (CryptographyDeprecationWarning) y dice que dejará de cargarlo. Se lee entero sin ese aviso, aquí
+    convertido en error, como cuando deje de cargarlo (escaner/certificado_der.py): sus nombres, su emisor, su sujeto,
+    su nº de serie de verdad y la huella del que ha llegado."""
+
+    def setUp(self):
+        k, kca = clave(), clave()
+        self.der, _ = firma(nombre('web.example.org', 'Ejemplo'), k, nombre('CA de pruebas'), kca, serie=0x7A,
+                            dns=('web.example.org', 'otra.example.org'))
+        self.largo, _ = firma(nombre('web.example.org', 'Ejemplo'), k, nombre('CA de pruebas'), kca, serie=0x7A7B,
+                              dns=('web.example.org', 'otra.example.org'))
+
+    def casos(self):
+        return ((con_serie(self.der, b'\x7a', b'\x00'), 0, '00'), (con_serie(self.der, b'\x7a', b'\xff'), -1, 'FF'),
+                (con_serie(self.largo, b'\x7a\x7b', b'\xff\x10'), -240, 'FF10'))
+
+    def test_cargado_tal_cual_cryptography_se_queja(self):
+        """Lo que se arregla: avisa (o, en una versión de cryptography que ya no lo carga, falla)."""
+        for der, _, texto in self.casos():
+            with self.subTest(texto), warnings.catch_warnings():
+                warnings.simplefilter('error')
+                with self.assertRaises((CryptographyDeprecationWarning, ValueError)):
+                    x509.load_der_x509_certificate(der)
+
+    def test_se_lee_sin_avisos(self):
+        for der, n, texto in self.casos():
+            with self.subTest(texto), warnings.catch_warnings():
+                warnings.simplefilter('error')
+                self.assertEqual((certificado_der.serie(der), certificado_der.serie_hex(der)), (n, texto))
+                datos = certificados.analiza(der)
+                self.assertEqual((datos.nombre_comun, datos.otros_nombres, datos.emisor, datos.num_serie,
+                                  datos.huella, datos.autofirmado),
+                                 ('web.example.org', ['otra.example.org'], 'CA de pruebas', texto,
+                                  hashlib.sha256(der).hexdigest().upper(), False))
+                self.assertEqual(nombres.del_certificado(der), ['web.example.org', 'web.example.org',
+                                                                'otra.example.org'])
+                self.assertEqual(huellas_web.del_certificado(der), ('O=Ejemplo,CN=web.example.org', 'CN=CA de pruebas'))
+                self.assertRegex(servicios.resumen_certificado(der),
+                                 r'^Certificado de web\.example\.org \(lo emite CA de pruebas\), caduca el ')
+
+    def test_uno_positivo_como_siempre(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            self.assertEqual(certificado_der.carga(self.der).serial_number, 0x7A)
+            self.assertEqual((certificado_der.serie(self.largo), certificados.analiza(self.largo).num_serie),
+                             (0x7A7B, '7A7B'))
+
+    def test_lo_que_no_es_un_certificado(self):
+        for malo in (b'', b'no es un certificado', b'\x30\x82\xff', b'\x30\x03\x30\x01\x02', self.der[:20]):
+            with self.subTest(malo=malo[:10]):
+                self.assertEqual((certificado_der.serie(malo), certificado_der.serie_hex(malo)), (None, ''))
+                with self.assertRaises(ValueError):
+                    certificado_der.carga(malo)
+                self.assertIsNone(certificados.analiza(malo))
 
 
 class SondaDeVerdad(SimpleTestCase):

@@ -18,8 +18,9 @@ de inicio de los puertos web que acaba de ver abiertos (ver [El escáner](escane
   gestión de servidores...) y **cualquier puerto que habla HTTP**, sea cual sea su número: el escaneo de puertos
   pregunta antes a cada puerto qué es (ver [Qué hay en cada puerto](escaner.md#qué-hay-en-cada-puerto)), así que una
   web en el 31337 o la de un Jenkins en el 8081 también sale aquí. No los de bases de datos, impresoras ni correo, ni
-  uno de los que suelen ser una web en el que contesta otra cosa (un SSH en el 8080). En los puertos TLS (443,
-  8443... y los que «Habla TLS») se pide por HTTPS; en los demás, por HTTP.
+  uno de los que suelen ser una web en el que contesta otra cosa (un SSH en el 8080), ni los de Windows que hablan
+  HTTP sin ser una página (abajo, [Lo de Windows que no es una web](#lo-de-windows-que-no-es-una-web)). En los puertos
+  TLS (443, 8443... y los que «Habla TLS») se pide por HTTPS; en los demás, por HTTP.
 - **Pocas peticiones**: «/» (la página de inicio), como la pediría un navegador con `http://192.0.2.10:8080/`, con un
   nombre de programa que dice que es el inventario. Con el cambio de esquema y las redirecciones (abajo), 5 como mucho
   por puerto. Nunca manda cookies, usuarios ni contraseñas, ni pasa por un proxy. Solo a la gestión remota de un
@@ -74,6 +75,7 @@ va a Certificados), del puerto y de lo que el escaneo de puertos ha visto en él
 | **Panel de administración** | Webmin, Cockpit, Portainer, phpMyAdmin, pgAdmin, Plesk, cPanel, Windows Admin Center, Kubernetes, Rancher |
 | **Monitorización** | Zabbix, Grafana, Prometheus, Nagios, Icinga, Kibana, PRTG, Checkmk, LibreNMS, Observium, Uptime Kuma, Netdata |
 | **Servidor de aplicaciones** | Tomcat, WildFly, WebLogic, WebSphere, GlassFish, Jetty |
+| **Servicio de Windows** | Lo que Windows sirve por HTTP sin ser una página: WSD, WinRM y HTTP.sys sin ninguna web (abajo, [Lo de Windows que no es una web](#lo-de-windows-que-no-es-una-web)) |
 | **Página por defecto** | La de un servidor web recién instalado: nginx, Apache, IIS, Tomcat, Caddy, OpenResty, lighttpd |
 | **Sin clasificar** | Nada de lo que enseña dice qué es |
 
@@ -89,6 +91,32 @@ vuelve a clasificar todas con lo guardado, sin conectarse a nada (en el contened
 descubrimiento python manage.py clasifica_webs`); con `--simular` no guarda nada y solo dice cuántas habría de cada
 categoría y producto, cuántas cambiarían y cuántas siguen sin clasificar, sin IPs ni nombres. Lo que cambia queda en
 el historial de cada web, firmado por el escáner o por «clasifica_webs».
+
+## Lo de Windows que no es una web
+
+Un equipo con Windows tiene abiertos puertos que hablan HTTP (los sirve HTTP.sys, que contesta con el servidor
+`Microsoft-HTTPAPI/2.0`) sin ser una página que se abra con el navegador. **No se leen como web** (se siguen
+escaneando, y el escaneo de puertos los identifica: ver [Qué hay en cada
+puerto](escaner.md#qué-hay-en-cada-puerto)):
+
+| Puertos | Qué es |
+|---|---|
+| **5357 y 5358** | WSD (Web Services for Devices): con lo que un Windows se anuncia en la red y encuentra impresoras y escáneres. Casi todos los equipos lo tienen abierto y contesta un 503 |
+| **5985, 5986 y 47001** | WinRM, la gestión remota de Windows (PowerShell remoto): una API, sin página |
+
+Las que ya estaban en la lista de antes (una por equipo con Windows, más o menos) no se borran ni cambian de estado
+solas: como ya no se leen, dejan de verse, y la [limpieza](#cuándo-desaparece) borra las que siguen nuevas a los 30
+días. Para quitarlas ya:
+
+1. Que tengan su categoría: el siguiente escaneo de puertos clasifica con lo guardado las de HTTP.sys (sin
+   conectarse a ellas), o en el momento `manage.py clasifica_webs` (en el contenedor descubrimiento: `docker compose
+   exec descubrimiento python manage.py clasifica_webs`). Salen como **Servicio de Windows**: «WSD (dispositivos de
+   Windows)» y «WinRM» por su puerto y su servidor, y «HTTP.sys sin web» la de HTTP.sys que en cualquier otro puerto
+   contesta su 404 o su 503 sin título o con el de su página de error («Not Found», «Service Unavailable»): un
+   HTTP.sys sin ninguna web puesta en ese puerto.
+2. En la lista, filtra **Categoría** «Servicio de Windows» (o pulsa la suya en las de encima de la tabla) y
+   **Descartar las de este filtro**, abajo en [Cómo se revisa](#cómo-se-revisa). Mira antes la lista: una web de
+   verdad detrás de HTTP.sys que hoy contesta un 503 (su aplicación parada) también sale ahí.
 
 ## La gestión remota de los servidores
 

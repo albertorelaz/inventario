@@ -94,7 +94,8 @@ def texto(valor):
 COLORES_CATEGORIA = {'gestion_remota': 'purple', 'hipervisor': 'indigo', 'red': 'cyan', 'cortafuegos': 'red',
                      'impresora': 'teal', 'energia': 'orange', 'almacenamiento': 'blue', 'camara': 'pink',
                      'telefonia': 'lime', 'industrial': 'yellow', 'panel': 'azure', 'monitorizacion': 'green',
-                     'aplicaciones': 'blue', 'por_defecto': 'secondary', 'sin_clasificar': 'secondary'}
+                     'aplicaciones': 'blue', 'windows': 'secondary', 'por_defecto': 'secondary',
+                     'sin_clasificar': 'secondary'}
 
 
 def html_situacion(situacion, aplicaciones):

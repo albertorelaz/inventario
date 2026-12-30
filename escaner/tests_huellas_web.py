@@ -61,6 +61,30 @@ class LasReglas(SimpleTestCase):
         self.assertEqual(h.extra(h.clasifica(datos(titulo='Printer status', puerto=631))), ())
         self.assertEqual(h.extra(h.clasifica(datos(titulo='Bienvenido'))), ())
 
+    def test_lo_de_windows_que_no_es_una_web(self):
+        """WSD y WinRM, por su puerto y HTTP.sys; en cualquier puerto, HTTP.sys sin web (su 404 o su 503, sin título o
+        con el de su página de error). Lo que HTTP.sys sirve de una aplicación (otro código u otro título), no."""
+        httpapi = 'Microsoft-HTTPAPI/2.0'
+        for campos, producto in (
+                ({'puerto': 5358, 'servidor': httpapi, 'codigo': 200}, 'WSD (dispositivos de Windows)'),
+                ({'puerto': 5986, 'servidor': httpapi, 'codigo': 404, 'titulo': 'Not Found'}, 'WinRM'),
+                ({'puerto': 443, 'servidor': httpapi, 'codigo': 503, 'titulo': 'Service Unavailable'},
+                 'HTTP.sys sin web'),
+                ({'puerto': 8530, 'servidor': httpapi, 'codigo': 404}, 'HTTP.sys sin web')):
+            with self.subTest(**campos):
+                c = h.clasifica(datos(**campos))
+                self.assertEqual((c.categoria, c.producto), (h.WINDOWS, producto))
+        self.assertEqual(h.CATEGORIAS[h.WINDOWS], 'Servicio de Windows')
+        for campos in ({'puerto': 80, 'servidor': httpapi, 'codigo': 401, 'titulo': 'Report Server'},
+                       {'puerto': 80, 'servidor': httpapi, 'codigo': 404, 'titulo': 'Mi aplicación'},
+                       {'puerto': 80, 'servidor': httpapi, 'codigo': 200},
+                       {'puerto': 80, 'servidor': httpapi},
+                       {'puerto': 80, 'servidor': 'Microsoft-IIS/10.0', 'codigo': 404, 'titulo': 'Not Found'},
+                       {'puerto': 5357, 'servidor': 'nginx', 'codigo': 503},
+                       {'puerto': 5985, 'servidor': '', 'codigo': 404}):
+            with self.subTest(**campos):
+                self.assertNotEqual(h.clasifica(datos(**campos)).categoria, h.WINDOWS)
+
     def test_las_rutas_que_se_leen_ademas_son_get_sin_nada_mas(self):
         # solo las raíces que sus fabricantes documentan como públicas: ni sesiones ni nada con datos de quien entra
         self.assertEqual({r for rutas in h.EXTRA.values() for r in rutas}, {'/redfish/v1/', '/xmldata?item=all'})
