@@ -472,6 +472,23 @@ class LaIdentificacion(ComoLaSonda, TestCase):
         self.assertEqual(preguntas, [(IP_SONDA, 22)])
         self.assertEqual((self.puerto(22).servicio_visto, self.puerto(22).producto), ('ssh', 'OpenSSH'))
 
+    def test_lo_de_windows_que_habla_http_no_se_lee_como_web(self):
+        """WSD y WinRM (escaner/webs.NO_SON_WEB) hablan HTTP y se identifican, pero ni la sonda ni el central los leen
+        como web: solo el 9999."""
+        self.sonda_de(self.segmento)
+        ajustes = Ajustes.actuales()
+        ajustes.puertos_escaner = '5357,5985,9999'
+        ajustes.save()
+        wsd = Identificado(servicio='wsd', producto='Web Services for Devices (WSD)', version='2.0', http=True,
+                           detalle='HTTP/1.1 503 Service Unavailable')
+        winrm = Identificado(servicio='winrm', producto='Windows Remote Management (WinRM)', version='2.0', http=True,
+                             detalle='HTTP/1.1 404 Not Found')
+        preguntas, _ = self.lo_mismo({5357, 5985, 9999}, {5357: wsd, 5985: winrm, 9999: PANEL})
+        self.assertEqual(preguntas, [(IP_SONDA, 5357), (IP_SONDA, 5985), (IP_SONDA, 9999)])
+        self.assertEqual([(self.puerto(n).servicio, self.puerto(n).http) for n in (5357, 5985)],
+                         [('wsd', True), ('winrm', True)])
+        self.assertEqual(list(WebEncontrada.objects.values_list('puerto__puerto', flat=True)), [9999])
+
 
 @override_settings(SECURE_SSL_REDIRECT=False)
 class ElCentralNoSeConecta(ComoLaSonda, TestCase):

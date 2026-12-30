@@ -51,7 +51,7 @@ def valores_de_la_lectura(lectura, web, puerto, nombre=''):
                'certificado_visto': certificado_visto(lectura) if lectura.esquema == 'https' else {},
                'cifrado_debil': str(lectura.cifrado_debil or '')[:100]}
     datos = huellas_web.Datos(titulo=lectura.titulo, servidor=lectura.servidor, tipo=lectura.tipo,
-                              redirige_a=lectura.redirige_a, pistas=tuple(valores['pistas']),
+                              codigo=lectura.codigo, redirige_a=lectura.redirige_a, pistas=tuple(valores['pistas']),
                               sujeto=valores['certificado_visto'].get('sujeto', ''),
                               emisor=valores['certificado_visto'].get('emisor', ''),
                               nombres_certificado=tuple(valores['certificado_visto'].get('nombres', ())),
@@ -72,8 +72,8 @@ def datos_de(web):
     """Los huellas_web.Datos de una WebEncontrada con lo guardado (con su puerto y su IP)."""
     puerto = web.puerto
     visto = web.certificado_visto if isinstance(web.certificado_visto, dict) else {}
-    return huellas_web.Datos(titulo=web.titulo, servidor=web.servidor, tipo=web.tipo, redirige_a=web.redirige_a,
-                             pistas=huellas_web.pistas_validas(web.pistas),
+    return huellas_web.Datos(titulo=web.titulo, servidor=web.servidor, tipo=web.tipo, codigo=web.codigo,
+                             redirige_a=web.redirige_a, pistas=huellas_web.pistas_validas(web.pistas),
                              sujeto=str(visto.get('sujeto') or ''), emisor=str(visto.get('emisor') or ''),
                              nombres_certificado=tuple(str(n) for n in visto.get('nombres') or () if n),
                              nombres=_nombres_dns(web, puerto), puerto=puerto.puerto, servicio=_servicio(puerto),

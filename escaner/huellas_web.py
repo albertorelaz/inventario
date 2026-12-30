@@ -4,12 +4,12 @@ hipervisor, una impresora, una página por defecto...), su producto («iDRAC 9»
 nginx»), con qué confianza y, de la gestión remota de un servidor (su BMC: iDRAC, iLO...), lo que dice de él sin
 entrar: su nº de serie, su modelo y su nombre.
 
-Sin la base ni la red: clasifica() mira solo lo que ya se ha leído (Datos): el título, la cabecera Server, adónde
-redirige, el tipo de contenido, las pistas del principio de su HTML (pistas_del_html: las claves de MARCAS que
-aparecen; el HTML no se guarda), el sujeto, el emisor y los nombres de su certificado, el puerto, el servicio que
-identificó escaner/servicios.py, los nombres DNS con los que se conoce su IP y lo que hayan dicho sus lecturas de la
-gestión remota (de_redfish, de_xmldata). Así se clasifica igual al leerla (escaner/webs.py, en el central y en la
-sonda) que después, con lo guardado (escaner/clasificacion.py y manage.py clasifica_webs).
+Sin la base ni la red: clasifica() mira solo lo que ya se ha leído (Datos): el título, la cabecera Server, el código
+HTTP, adónde redirige, el tipo de contenido, las pistas del principio de su HTML (pistas_del_html: las claves de
+MARCAS que aparecen; el HTML no se guarda), el sujeto, el emisor y los nombres de su certificado, el puerto, el
+servicio que identificó escaner/servicios.py, los nombres DNS con los que se conoce su IP y lo que hayan dicho sus
+lecturas de la gestión remota (de_redfish, de_xmldata). Así se clasifica igual al leerla (escaner/webs.py, en el
+central y en la sonda) que después, con lo guardado (escaner/clasificacion.py y manage.py clasifica_webs).
 
 REGLAS es la tabla: la primera que casa decide. Cada Regla dice su categoría, su producto (con «{n}», el número de su
 versión si alguna expresión lo saca con el grupo «n»), su confianza y su familia (la de un BMC: cómo se saca su nº de
@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 
 # ---------------------------------------------------------------------------------------------- las categorías
 GESTION = 'gestion_remota'
+WINDOWS = 'windows'         # lo de Windows que habla HTTP sin ser una página (WSD, WinRM, HTTP.sys sin web)
 POR_DEFECTO = 'por_defecto'
 SIN_CLASIFICAR = 'sin_clasificar'
 CATEGORIAS = {
@@ -43,6 +44,7 @@ CATEGORIAS = {
     'panel': 'Panel de administración',
     'monitorizacion': 'Monitorización',
     'aplicaciones': 'Servidor de aplicaciones',
+    WINDOWS: 'Servicio de Windows',
     POR_DEFECTO: 'Página por defecto',
     SIN_CLASIFICAR: 'Sin clasificar',
 }
@@ -183,10 +185,11 @@ def pistas_validas(pistas):
 # --------------------------------------------------------------------------------------------- el certificado
 def del_certificado(der):
     """(sujeto, emisor) de un certificado en DER, como «CN=idrac-abc1234,O=Dell Inc.» (RFC 4514), limpios y de 200
-    como mucho; ('', '') si no se entiende. Nunca lanza."""
-    from cryptography import x509
+    como mucho; ('', '') si no se entiende. Nunca lanza (tampoco con un nº de serie que no es positivo:
+    escaner/certificado_der.py)."""
+    from .certificado_der import carga
     try:
-        cert = x509.load_der_x509_certificate(der)
+        cert = carga(der)
     except Exception:       # noqa: BLE001 — uno mal hecho: como sin certificado
         return '', ''
     salida = []
@@ -208,6 +211,7 @@ class Datos:
     titulo: str = ''
     servidor: str = ''
     tipo: str = ''
+    codigo: int | None = None   # el código HTTP de la última respuesta
     redirige_a: str = ''
     pistas: tuple = ()
     sujeto: str = ''
@@ -220,7 +224,7 @@ class Datos:
 
 
 # los campos de las condiciones de una regla: el texto (en minúsculas) en el que se busca cada expresión. «pista» es
-# una clave de MARCAS (está o no) y «puerto», un conjunto de números
+# una clave de MARCAS (está o no) y «puerto» y «codigo» (el código HTTP), un conjunto de números
 CAMPOS = {
     'titulo': lambda d: d.titulo,
     'servidor': lambda d: d.servidor,
@@ -260,6 +264,7 @@ def _r(clave, categoria, producto, *si, confianza=ALTA, familia='', ejemplos=())
 
 G, H, R, C, I, E, A = GESTION, 'hipervisor', 'red', 'cortafuegos', 'impresora', 'energia', 'almacenamiento'
 V, T, Z, P, M, S, D = 'camara', 'telefonia', 'industrial', 'panel', 'monitorizacion', 'aplicaciones', POR_DEFECTO
+W = WINDOWS
 # las que casan con poco (un número de puerto, una palabra suelta) van las últimas y con confianza baja
 REGLAS = (
     # -------------------------------------------------------------------- gestión remota de servidores (BMC)
@@ -522,6 +527,24 @@ REGLAS = (
     _r('jetty', S, 'Jetty', {'servidor': r'\bjetty\b'}, confianza=MEDIA,
        ejemplos=(({'servidor': 'Jetty(9.4.z)'}, 'Jetty'),)),
 
+    # -------------------------------------------------------------------- servicios de Windows (no son una web)
+    # lo que Windows sirve con HTTP.sys (su Server: Microsoft-HTTPAPI/2.0) sin ser una página: WSD y WinRM en sus
+    # puertos (escaner/webs.NO_SON_WEB: ya no se leen; estas son las de antes, con lo guardado) y, en cualquier puerto,
+    # HTTP.sys sin ninguna web (su 404 o su 503, sin título o con el de su página de error)
+    _r('wsd', W, 'WSD (dispositivos de Windows)', {'puerto': {5357, 5358}, 'servidor': r'^microsoft-httpapi\b'},
+       ejemplos=(({'puerto': 5357, 'servidor': 'Microsoft-HTTPAPI/2.0', 'codigo': 503,
+                   'titulo': 'Service Unavailable'}, 'WSD (dispositivos de Windows)'),)),
+    _r('winrm', W, 'WinRM', {'puerto': {5985, 5986, 47001}, 'servidor': r'^microsoft-httpapi\b'},
+       ejemplos=(({'puerto': 5985, 'servidor': 'Microsoft-HTTPAPI/2.0', 'codigo': 404, 'titulo': 'Not Found'},
+                  'WinRM'),
+                 ({'puerto': 47001, 'servidor': 'Microsoft-HTTPAPI/2.0', 'codigo': 404}, 'WinRM'))),
+    _r('httpsys', W, 'HTTP.sys sin web',
+       {'servidor': r'^microsoft-httpapi\b', 'codigo': {404, 503}, 'titulo': r'^(?:not found|service unavailable)?$'},
+       confianza=MEDIA,
+       ejemplos=(({'puerto': 80, 'servidor': 'Microsoft-HTTPAPI/2.0', 'codigo': 404, 'titulo': 'Not Found'},
+                  'HTTP.sys sin web'),
+                 ({'puerto': 8530, 'servidor': 'Microsoft-HTTPAPI/2.0', 'codigo': 503}, 'HTTP.sys sin web'))),
+
     # -------------------------------------------------------------------- las de poca confianza (una palabra suelta)
     _r('impresora', I, 'Impresora', {'titulo': r'\bprinter\b|\bimpresora\b'}, {'puerto': {631}}, confianza=BAJA,
        ejemplos=(({'titulo': 'Network Printer'}, 'Impresora'),)),
@@ -556,8 +579,8 @@ def _casa(alternativa, datos, textos):
             if condicion not in datos.pistas:
                 return None
             continue
-        if campo == 'puerto':
-            if datos.puerto not in condicion:
+        if campo in ('puerto', 'codigo'):
+            if getattr(datos, campo) not in condicion:
                 return None
             continue
         m = _expresion(condicion).search(textos[campo])

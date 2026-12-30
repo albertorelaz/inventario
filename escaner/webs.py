@@ -6,7 +6,8 @@ del descubrimiento, nunca) y esos puertos: nada de internet.
 
 - Qué puertos: los TCP de un servicio web (SERVICIOS_WEB) o con un número de PUERTOS_WEB, y cualquiera que hable HTTP
   (lo ha visto la identificación de servicios, justo antes: escaner/identificacion.py); el que habla otra cosa (SSH en
-  el 8080, AJP en el 8009), no, aunque esté en un puerto web.
+  el 8080, AJP en el 8009), no, aunque esté en un puerto web. Tampoco los de NO_SON_WEB (WSD y WinRM, de Windows:
+  hablan HTTP, pero no son una página).
 - Cómo: un GET de «/» con Host = la IP (y el puerto, si no es el de siempre), un User-Agent que dice que es el
   inventario y las cabeceras de cualquier GET (Accept, Accept-Encoding: identity y Connection: close). Nada más: ni
   cookies ni credenciales de ningún tipo. Directo, sin proxy; ESPERA segundos por operación, PLAZO para todo lo de un
@@ -98,6 +99,12 @@ SERVICIOS_WEB = frozenset({'http', 'http-alt', 'https', 'https-alt', 'proxmox', 
 PUERTOS_WEB = frozenset({p for p, s in SERVICIOS.items() if s in SERVICIOS_WEB} | {
     81, 82, 83, 84, 85, 444, 1311, 2082, 2083, 2086, 2087, 2096, 2301, 2381, 4848, 7001, 7443, 8001, 8002, 8082, 8083,
     8090, 8181, 8834, 10443, 16992, 16993})
+# los que no se leen nunca como web, aunque hablen HTTP: los de Windows que van por HTTP.sys (Microsoft-HTTPAPI) sin
+# ser una página. 5357 y 5358, WSD (Web Services for Devices: lo que anuncia un equipo con Windows y sus impresoras y
+# escáneres en la red), y 5985, 5986 y 47001, WinRM (la gestión remota de Windows, que es una API). Un equipo con
+# Windows tiene el 5357 abierto casi siempre: leídos, llenaban «Apps encontradas» con un 503 por equipo. Se siguen
+# escaneando e identificando (escaner/servicios.py: wsd y winrm), solo no se piden como web
+NO_SON_WEB = frozenset({5357, 5358, 5985, 5986, 47001})
 # los que se piden primero por HTTPS: los TLS de escaner/certificados (también los de un servicio de SERVICIOS_TLS) y
 # estos de PUERTOS_WEB, que suelen ser solo HTTPS
 HTTPS_PRIMERO = certificados.PUERTOS_TLS | {444, 1311, 2083, 2087, 2096, 2381, 4848, 8834, 10000, 16993}
@@ -589,14 +596,16 @@ def _descomprime(datos, codificacion):
 def _saluda(ip, puerto, plazo, nombre):
     """(conexión TLS ya saludada, cifrado débil): con el saludo moderno y, si no sale por lo que pide el equipo
     (saludo_tls.vale_el_antiguo), una vez más, en otra conexión, con lo de antes (cifrado débil: su protocolo y su
-    cifrado). _Fallo si no sale ninguno (con el porqué del moderno)."""
-    primero = None
+    cifrado). _Fallo si no sale ninguno (con el porqué del moderno). Del moderno se guarda solo el porqué, no su error:
+    con su traceback, que lleva este marco, haría un ciclo con él y, por su f_back, con el de _pide (su respuesta, su
+    lector y su conexión), que solo deshace el recolector de basura, en cualquier orden."""
+    primero = ''
     for antiguo in (False, True):
         try:
             tcp = socket.create_connection((str(ip), puerto), timeout=plazo.ahora())
         except OSError as e:
-            otra = primero is not None
-            raise _Fallo(_por_que(primero or e, plazo), otro_esquema=otra, tls=otra) from None
+            otra = bool(primero)
+            raise _Fallo(primero or _por_que(e, plazo), otro_esquema=otra, tls=otra) from None
         sock = tcp
         try:
             sock = _contexto(antiguo).wrap_socket(tcp, server_hostname=nombre or None, do_handshake_on_connect=False)
@@ -605,22 +614,25 @@ def _saluda(ip, puerto, plazo, nombre):
         except (ssl.SSLError, ConnectionError) as e:
             sock.close()
             if not antiguo and saludo_tls.vale_el_antiguo(e):
-                primero = e
+                primero = _por_que(e, plazo)
                 continue
-            raise _Fallo(_por_que(primero or e, plazo), otro_esquema=True, tls=True) from None
+            raise _Fallo(primero or _por_que(e, plazo), otro_esquema=True, tls=True) from None
         except OSError as e:
             sock.close()
-            if primero is not None:
-                raise _Fallo(_por_que(primero, plazo), otro_esquema=True, tls=True) from None
+            if primero:
+                raise _Fallo(primero, otro_esquema=True, tls=True) from None
             raise _Fallo(_por_que(e, plazo)) from None
         return sock, saludo_tls.cifrado_de(sock) if antiguo else ''
-    raise _Fallo(_por_que(primero, plazo), otro_esquema=True, tls=True)      # no llega: el antiguo responde o falla
+    raise _Fallo(primero, otro_esquema=True, tls=True)      # no llega: el antiguo responde o falla
 
 
 def _pide(ip, puerto, esquema, ruta, plazo, nombre='', acepta=ACEPTA, todo=False, maximo=None):
     """Una petición a la IP o, con `nombre`, por ese nombre (en el saludo TLS y en Host; la conexión, a la misma IP): la
     _Respuesta, con el cuerpo solo si puede tener un <title> (no en una redirección) o, con `todo`, cualquier cuerpo
-    (hasta `maximo` bytes). _Fallo si no responde HTTP."""
+    (hasta `maximo` bytes). _Fallo si no responde HTTP. Al acabar, bien o mal, se cierra la respuesta (y con ella su
+    lector) y después la conexión: la que no se ha leído entera (una página larga, una redirección) no se queda
+    abierta para cuando la recoja el recolector de basura, que puede cerrar antes su lector y entonces el cierre de la
+    respuesta falla («Exception ignored while finalizing file <http.client.HTTPResponse>»)."""
     maximo = MAXIMO if maximo is None else maximo
     huella, der, debil = '', b'', ''
     if esquema == 'https':
@@ -632,6 +644,7 @@ def _pide(ip, puerto, esquema, ruta, plazo, nombre='', acepta=ACEPTA, todo=False
             sock = socket.create_connection((str(ip), puerto), timeout=plazo.ahora())
         except OSError as e:
             raise _Fallo(_por_que(e, plazo)) from None
+    respuesta = None
     try:
         lector = _Lector(sock, plazo, maximo + CABECERAS)
         try:
@@ -653,7 +666,13 @@ def _pide(ip, puerto, esquema, ruta, plazo, nombre='', acepta=ACEPTA, todo=False
             r.cuerpo = _descomprime(_cuerpo(respuesta, lector), respuesta.getheader('Content-Encoding'))
         return r
     finally:
-        sock.close()
+        try:
+            if respuesta is not None:
+                respuesta.close()
+        except (OSError, ValueError):
+            pass
+        finally:
+            sock.close()
 
 
 def _sigue(ip, puerto, esquema, plazo, puertos_web, nombre=''):
@@ -745,7 +764,7 @@ def lee_una(ip, puerto, https_primero=False, puertos_web=(), nombre=''):
 
 def datos_de_la_lectura(lectura, puerto=None, servicio='', nombres_dns=()):
     """Los huellas_web.Datos de una Lectura (lo que se sabe al leerla)."""
-    return huellas_web.Datos(titulo=lectura.titulo, servidor=lectura.servidor, tipo=lectura.tipo,
+    return huellas_web.Datos(titulo=lectura.titulo, servidor=lectura.servidor, tipo=lectura.tipo, codigo=lectura.codigo,
                              redirige_a=lectura.redirige_a, pistas=tuple(lectura.pistas), sujeto=lectura.sujeto,
                              emisor=lectura.emisor, nombres_certificado=tuple(lectura.nombres_certificado),
                              nombres=tuple(nombres_dns), puerto=puerto, servicio=servicio, gestion=lectura.gestion)
@@ -786,11 +805,12 @@ def lee_gestion(ip, puerto, lectura):
 def como_web(servicio, puerto, servicio_visto='', http=False, tls=False):
     """None si el puerto no se lee como web; si se lee, True si se pide primero por HTTPS. Una web es la de un servicio
     web o un puerto de PUERTOS_WEB y, en cualquier puerto, la que habla HTTP (escaner/identificacion.py); la que habla
-    otra cosa, aunque esté en un puerto web (SSH en el 8080, AJP en el 8009), no. Sin la base: lo usa también la sonda
-    remota (sondas/lectura.py), para elegir lo mismo."""
+    otra cosa, aunque esté en un puerto web (SSH en el 8080, AJP en el 8009), no, ni los de NO_SON_WEB (WSD y WinRM,
+    que hablan HTTP sin ser una página). Sin la base: lo usa también la sonda remota (sondas/lectura.py), para elegir lo
+    mismo."""
     servicio = (servicio or '').strip().lower()
     no_es_web = servicio_visto and servicio_visto != 'tls' and not http
-    if not (servicio in SERVICIOS_WEB or puerto in PUERTOS_WEB or http) or no_es_web:
+    if not (servicio in SERVICIOS_WEB or puerto in PUERTOS_WEB or http) or no_es_web or puerto in NO_SON_WEB:
         return None
     return servicio in certificados.SERVICIOS_TLS or puerto in HTTPS_PRIMERO or bool(tls)
 

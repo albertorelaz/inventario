@@ -357,7 +357,7 @@ Lo que sabe reconocer:
 | AJP (Tomcat), JDWP (el depurador de Java), Java RMI, AMQP (RabbitMQ), MQTT, RDP | El primer paso de su protocolo |
 | Cualquier puerto con TLS | El saludo TLS: lee el certificado, como en [los certificados](#los-certificados-de-los-puertos-https) |
 | Cualquier web (HTTP o HTTPS) | Un GET de «/», como en [las webs](#las-webs-de-los-puertos-abiertos) |
-| La API de Docker, Kubernetes, el kubelet, Elasticsearch y OpenSearch, etcd, Consul, Jenkins, Prometheus y sus exportadores, Grafana, Kibana, InfluxDB, CouchDB, RabbitMQ, MinIO, Tomcat, WinRM... | Lo que contesta esa web: sus cabeceras y su página |
+| La API de Docker, Kubernetes, el kubelet, Elasticsearch y OpenSearch, etcd, Consul, Jenkins, Prometheus y sus exportadores, Grafana, Kibana, InfluxDB, CouchDB, RabbitMQ, MinIO, Tomcat, WinRM, WSD... | Lo que contesta esa web: sus cabeceras y su página |
 
 **Lo que no hace nunca**: no manda usuarios ni contraseñas (tampoco las de fábrica), no cambia nada en el equipo, no
 aprovecha ningún fallo. Solo saluda y pregunta «¿quién eres?» con lo que cualquier programa manda al conectar. Cada
@@ -400,7 +400,9 @@ expuesto, el puerto se queda en [Servicios expuestos](#servicios-expuestos).
 
 Lo que habla HTTP o TLS en un puerto que no es de los de siempre (un 31337 con una web dentro) también se lee después:
 su certificado va a Certificados y la web a [Apps encontradas](apps-encontradas.md). Y al revés: un puerto de los que
-suelen ser una web, pero en el que contesta otra cosa (un SSH en el 8080), no se pide como web.
+suelen ser una web, pero en el que contesta otra cosa (un SSH en el 8080), no se pide como web. Tampoco los de Windows
+que hablan HTTP sin ser una página, aunque se identifiquen: WSD (5357 y 5358) y WinRM (5985, 5986 y 47001); ver [Lo de
+Windows que no es una web](apps-encontradas.md#lo-de-windows-que-no-es-una-web).
 
 ### Servicios expuestos
 
@@ -525,7 +527,8 @@ control de sus nombres se quitan.
 Después de los certificados, el escaneo de puertos pide la página de inicio («/») de los puertos web que acaba de ver
 abiertos en esas mismas IPs: los de un servicio web (http, https y los demás que se abren con el navegador), unos
 números que suelen ser una web (81 a 85, 8082, 10443...) y cualquiera que «Habla HTTP» (ver [Qué hay en cada
-puerto](#qué-hay-en-cada-puerto)); no los que suelen ser una web pero en los que contesta otra cosa. Por HTTPS en los
+puerto](#qué-hay-en-cada-puerto)); no los que suelen ser una web pero en los que contesta otra cosa, ni el 5357, el
+5358, el 5985, el 5986 y el 47001 (WSD y WinRM, de Windows: hablan HTTP sin ser una página). Por HTTPS en los
 puertos TLS y por HTTP en los demás, con un
 GET y nada más: sin cookies, usuarios ni contraseñas, sin proxy, 5 segundos por paso y 256 KB de la página como mucho.
 Solo sigue las redirecciones a la misma IP y a uno de los puertos web que acaba de ver abiertos en ella; la que va a

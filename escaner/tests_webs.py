@@ -15,6 +15,7 @@ Pruebas de la lectura de las webs (escaner/webs.py, la lista «Apps encontradas�
 import codecs
 import gzip
 import hashlib
+import http.client
 import ipaddress
 import os
 import socket
@@ -387,6 +388,29 @@ class LecturaDeVerdad(SimpleTestCase):
         self.assertEqual(webs.lee_una('127.0.0.1', cerrado).error, 'Rechaza la conexión.')
         self.assertEqual(webs.lee_una('no es una IP', 80).error, 'No se ha podido leer (ValueError).')
 
+    def test_cada_respuesta_se_cierra(self):
+        """La respuesta de cada petición se cierra antes que su conexión, también la que no se lee entera (una página
+        larga, una redirección) o no es HTTP: no se queda abierta para cuando la recoja el recolector de basura."""
+        respuestas = []
+
+        class Apunta(http.client.HTTPResponse):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                respuestas.append(self)
+
+        def ssh(crudo):
+            crudo.sendall(b'SSH-2.0-pruebas\r\n')
+            return True
+        larga = Servidor(self, respuesta(503, b'<title>Service Unavailable</title>' + b'x' * 100_000,
+                                         {'Content-Type': 'text/html'}))
+        a_otra = Servidor(self, respuesta(302, b'x' * 1000, {'Location': 'http://otra.example.org/'}))
+        no_http = Servidor(self, b'', antes=ssh)
+        with mock.patch.object(http.client, 'HTTPResponse', Apunta):
+            for srv, codigo in ((larga, 503), (a_otra, 302), (no_http, None)):
+                self.assertEqual(webs.lee_una('127.0.0.1', srv.puerto).codigo, codigo)
+        self.assertGreaterEqual(len(respuestas), 3)
+        self.assertEqual([r.closed for r in respuestas], [True] * len(respuestas))
+
     def test_tipos_trozos_y_compresion(self):
         casos = (
             # lo que no es HTML no se lee
@@ -518,6 +542,19 @@ class QuePuertos(SimpleTestCase):
             self.assertNotIn(p, webs.PUERTOS_WEB)
         self.assertIn(443, webs.HTTPS_PRIMERO)
         self.assertNotIn(80, webs.HTTPS_PRIMERO)
+
+    def test_lo_de_windows_que_habla_http_no_es_una_web(self):
+        """WSD y WinRM hablan HTTP (por HTTP.sys) sin ser una página: no se leen como web, aunque se haya visto que
+        hablan HTTP (o TLS) o alguien les haya puesto un servicio web. Los demás que hablan HTTP, en cualquier
+        puerto, sí."""
+        self.assertEqual(webs.NO_SON_WEB, {5357, 5358, 5985, 5986, 47001})
+        self.assertFalse(webs.NO_SON_WEB & webs.PUERTOS_WEB)
+        for puerto, servicio, visto in ((5357, '', 'wsd'), (5358, '', 'wsd'), (5985, 'winrm', 'winrm'),
+                                        (5986, 'winrm-https', 'winrm'), (47001, '', 'winrm'), (5357, 'http', 'http')):
+            with self.subTest(puerto=puerto, visto=visto):
+                self.assertIsNone(webs.como_web(servicio, puerto, visto, http=True, tls=puerto in (5358, 5986)))
+        self.assertIs(webs.como_web('', 5000, 'http', http=True), False)
+        self.assertIs(webs.como_web('', 5987, 'https', http=True, tls=True), True)
 
 
 class LecturaEnElEscaneo(TestCase):
@@ -684,6 +721,29 @@ class LecturaEnElEscaneo(TestCase):
         https = self.web('10.20.0.31', 443)
         self.assertEqual((https.titulo, https.estado, https.comentarios),
                          ('Otro título', EstadoWeb.DESCARTADA, 'No es nada'))
+
+    def test_wsd_y_winrm_no_se_leen_aunque_hablen_http(self):
+        """El 5357 (WSD) y el 5985 (WinRM) de un Windows hablan HTTP: se escanean e identifican, pero no se leen ni se
+        apuntan como web. La que ya estaba apuntada (de antes) se queda como estaba, con su estado: no se lee ni se ve,
+        y es la limpieza la que la quita si nadie la ha revisado (o se descarta con su filtro)."""
+        abiertos = {'10.20.0.31': {80, 443, 5357, 5985}}
+        self.escanea(abiertos)
+        PuertoAbierto.objects.filter(ip=self.web1, puerto=5357).update(http=True, servicio_visto='wsd')
+        PuertoAbierto.objects.filter(ip=self.web1, puerto=5985).update(http=True, servicio_visto='winrm')
+        antes = timezone.now() - timedelta(days=2)
+        de_antes = WebEncontrada.objects.create(
+            puerto=PuertoAbierto.objects.get(ip=self.web1, puerto=5357), esquema='http', codigo=503,
+            url='http://10.20.0.31:5357/', titulo='Service Unavailable', servidor='Microsoft-HTTPAPI/2.0',
+            primera_vez=antes, ultima_vez=antes, leida=antes)
+        self.hace(21)
+        e, llamadas, _ = self.escanea(abiertos)
+        self.assertEqual(llamadas, [('10.20.0.31', 80, False), ('10.20.0.31', 443, True)])
+        self.assertFalse(WebEncontrada.objects.filter(puerto__puerto=5985).exists())
+        de_antes.refresh_from_db()
+        self.assertEqual((de_antes.estado, de_antes.ultima_vez, de_antes.titulo), (EstadoWeb.NUEVA, antes,
+                                                                                   'Service Unavailable'))
+        # sin clasificar, se clasifica con lo guardado, como las demás de antes
+        self.assertEqual((de_antes.categoria, de_antes.producto), ('windows', 'WSD (dispositivos de Windows)'))
 
     def test_si_la_lectura_falla_el_escaneo_sigue(self):
         with mock.patch.object(webs, 'lee', side_effect=RuntimeError('sin red')), \

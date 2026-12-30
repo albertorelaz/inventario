@@ -139,8 +139,10 @@ def _analiza(der):
     from cryptography.x509.oid import NameOID
 
     from certificados.models import normaliza_hex
+
+    from .certificado_der import carga, serie_hex
     try:
-        cert = x509.load_der_x509_certificate(der)
+        cert = carga(der)           # también con un nº de serie que no es positivo (escaner/certificado_der.py)
     except ValueError:
         return None
 
@@ -165,7 +167,7 @@ def _analiza(der):
     return Leido(
         nombre_comun=cn[:255], otros_nombres=[n[:255] for n in otros], emisor=emisor[:150],
         inicio=_fecha_local(cert.not_valid_before_utc), caducidad=_fecha_local(cert.not_valid_after_utc),
-        num_serie=normaliza_hex(format(cert.serial_number, 'X'))[:100],
+        num_serie=normaliza_hex(serie_hex(der))[:100],
         huella=hashlib.sha256(der).hexdigest().upper(), autofirmado=cert.issuer == cert.subject)
 
 

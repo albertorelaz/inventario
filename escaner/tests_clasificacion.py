@@ -20,7 +20,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from descubrimiento import gestion
-from descubrimiento.models import GestionDescartada, WebEncontrada
+from descubrimiento.models import EstadoWeb, GestionDescartada, WebEncontrada
 from maquinas.models import Maquina
 from nucleo.historial import modelo_eventos
 from nucleo.models import Ajustes
@@ -207,6 +207,34 @@ class ElComando(ConEscaneo):
         self.assertIn('Asociadas a su máquina por su nº de serie: 1', texto.getvalue())
         eventos = modelo_eventos(WebEncontrada).objects.filter(pgh_obj_id=w.pk).select_related('pgh_context')
         self.assertIn('clasifica_webs', {ev.pgh_context.metadata['usuario'] for ev in eventos})
+
+    def test_lo_de_windows_que_ya_estaba(self):
+        """Las de WSD, WinRM y HTTP.sys sin web que ya estaban apuntadas (ya no se leen: escaner/webs.NO_SON_WEB) son
+        «Servicio de Windows» con lo guardado (su puerto, su servidor, su código y su título), sin cambiar su
+        estado: se descartan de una vez con su filtro. Una web de verdad detrás de HTTP.sys, no."""
+        ahora = timezone.now()
+        filas = {}
+        for puerto, codigo, titulo, estado in ((5357, 503, 'Service Unavailable', EstadoWeb.NUEVA),
+                                               (5985, 404, 'Not Found', EstadoWeb.DESCARTADA),
+                                               (8530, 503, '', EstadoWeb.NUEVA),
+                                               (8080, 401, 'Report Server', EstadoWeb.NUEVA)):
+            p = PuertoAbierto.objects.create(ip=self.ip_srv01, puerto=puerto)
+            filas[puerto] = WebEncontrada.objects.create(
+                puerto=p, esquema='http', codigo=codigo, url=f'http://10.20.0.40:{puerto}/', titulo=titulo,
+                servidor='Microsoft-HTTPAPI/2.0', estado=estado, leida=ahora, ultima_vez=ahora, clasificada=ahora,
+                categoria=huellas_web.SIN_CLASIFICAR)
+        texto = io.StringIO()
+        call_command('clasifica_webs', stdout=texto)
+        self.assertIn('Servicio de Windows: 3', texto.getvalue())
+        for puerto, que in ((5357, ('windows', 'WSD (dispositivos de Windows)', EstadoWeb.NUEVA)),
+                            (5985, ('windows', 'WinRM', EstadoWeb.DESCARTADA)),
+                            (8530, ('windows', 'HTTP.sys sin web', EstadoWeb.NUEVA)),
+                            (8080, (huellas_web.SIN_CLASIFICAR, '', EstadoWeb.NUEVA))):
+            with self.subTest(puerto=puerto):
+                w = filas[puerto]
+                w.refresh_from_db()
+                self.assertEqual((w.categoria, w.producto, w.estado), que)
+                self.assertIsNone(w.revisada)
 
 
 class LoGuardado(TestCase):

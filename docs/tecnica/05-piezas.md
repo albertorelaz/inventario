@@ -377,8 +377,10 @@ misma IP enseña cada una, con su certificado, solo a quien la pide por su nombr
   configuración.
 
 Lo que habla TLS o HTTP (`tls`, `http`) entra después en `certificados.que_leer` y `webs.que_leer`, en cualquier
-número; un puerto de los que suelen ser web en el que se reconoció otra cosa no se pide como web. Lo deciden
-`certificados.es_tls` y `webs.como_web`, que no usan la base: la sonda elige con ellas lo mismo.
+número; un puerto de los que suelen ser web en el que se reconoció otra cosa no se pide como web, ni los de
+`webs.NO_SON_WEB` (WSD en el 5357 y el 5358, WinRM en el 5985, el 5986 y el 47001: Windows los sirve por HTTP.sys sin
+ser una página). Lo deciden `certificados.es_tls` y `webs.como_web`, que no usan la base: la sonda elige con ellas lo
+mismo.
 
 **El escaneo amplio** (`EscaneoAmplio` en `escaner/puertos.py`, con `manage.py puertos --amplio`) es una tarea aparte
 («puertos amplio», que el reloj mira cada hora), apagada en Ajustes: todos los puertos (o los de Ajustes) de las
