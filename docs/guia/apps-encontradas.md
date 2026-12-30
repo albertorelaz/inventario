@@ -150,6 +150,10 @@ máquina de su IP. Las sugerencias se calculan al abrir la página: no se guarda
 En la **ficha de la máquina**, en «Accesos», sale su gestión remota encontrada, con el enlace a su web, su producto y
 su IP, y la que se le sugiere, por confirmar.
 
+**Con un usuario de solo lectura**, por Redfish, la gestión remota dice mucho más (el nº de serie, el modelo, el
+nombre y las MAC de su servidor) y se asocia sola por una MAC o un nº de serie de una sola máquina: lo explica
+[Gestión remota por Redfish](redfish.md). Lo que asocia Redfish tampoco lo cambia el escáner.
+
 ## Cifrado débil
 
 Una web que solo saluda con el TLS de antes (TLS 1.0 o 1.1, un cifrado o una clave que ya no se aceptan) se lee igual,
@@ -239,9 +243,11 @@ máquina de la IP, el puerto, el código HTTP, la **categoría** (con su confian
 la que aún espera al siguiente escaneo), el **producto**, **Gestiona a** (la máquina de una gestión remota, o cuántas
 se sugieren), el servidor, el certificado con su caducidad, cuándo se vio por última vez y el estado. Con **Columnas**
 se añaden el **Nombre** con el que se leyó (vacío, la de la IP), la IP, la primera vez vista, el tipo de contenido, el
-último error y el **cifrado débil**.
+último error, el **cifrado débil** y cómo va su lectura por **Redfish**.
 
-Encima de la tabla, **cuántas hay de cada categoría** con los demás filtros; cada una lleva a la lista con ella.
+Encima de la tabla, **cuántas hay de cada categoría** con los demás filtros (y, si alguna se lee por Redfish, cuántas
+hay de cada estado de esa lectura); cada una lleva a la lista con ella. La administración tiene además **Leer por
+Redfish…** (ver [Gestión remota por Redfish](redfish.md#ponérselo-a-las-gestiones-remotas)).
 
 El **Estado** no es solo el de la revisión: dice también si la web ya está en el inventario.
 
@@ -257,7 +263,8 @@ Se pueden marcar varios estados a la vez; sin ninguno marcado, salen todas. Los 
 la URL, el nombre con el que se leyó, el servidor, adónde redirige, el producto, la IP, su nombre DNS, el nombre de la
 máquina y el de la que gestiona), **Máquina**, **Código HTTP** (2xx, 3xx, 4xx, 5xx o sin respuesta), **Categoría**
 («Sin clasificar» incluye las que aún no se han clasificado), **Producto**, **Gestión remota** (asociada a su
-máquina, por el escáner, confirmada por una persona o sin asociar) y **Cifrado débil**.
+máquina, por el escáner, por su Redfish, confirmada por una persona o sin asociar), **Redfish** (sin perfil, destino
+por confirmar, aún sin leer, leída bien o con error) y **Cifrado débil**.
 
 ### Ya en el inventario
 

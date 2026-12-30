@@ -90,7 +90,20 @@ def _con_webs():
 CATEGORIAS = [(c, t) for c, t in CATEGORIAS_WEB]
 # cómo va su gestión remota: asociada a su máquina (por el escáner o por una persona) o sin asociar
 GESTIONES = [('asociada', 'Asociada a su máquina'), ('automatica', 'Asociada por el escáner'),
-             ('confirmada', 'Confirmada por una persona'), ('sin_asociar', 'Sin asociar')]
+             ('redfish', 'Asociada por su Redfish'), ('confirmada', 'Confirmada por una persona'),
+             ('sin_asociar', 'Sin asociar')]
+# cómo va su lectura por Redfish (GestionRedfish): sin perfil, por confirmar (o con un certificado que ha cambiado),
+# confirmada y aún sin leer, leída bien o con error
+REDFISH = [('sin_perfil', 'Sin perfil'), ('por_confirmar', 'Destino por confirmar'), ('sin_leer', 'Aún sin leer'),
+           ('leida', 'Leída bien'), ('con_error', 'Con error')]
+CONDICIONES_REDFISH = {
+    'sin_perfil': Q(categoria=GESTION, redfish__isnull=True),
+    'por_confirmar': Q(redfish__isnull=False) & (Q(redfish__destino_confirmado='') | ~Q(redfish__huella_vista='')),
+    'sin_leer': (Q(redfish__isnull=False) & ~Q(redfish__destino_confirmado='') & Q(redfish__huella_vista='')
+                 & Q(redfish__ultima__isnull=True)),
+    'leida': Q(redfish__ultima_buena__isnull=False, redfish__error=''),
+    'con_error': Q(redfish__isnull=False) & ~Q(redfish__error=''),
+}
 
 
 def _productos():
@@ -118,6 +131,7 @@ class WebEncontradaFiltro(FiltroBase):
     categoria = df.ChoiceFilter(label='Categoría', choices=CATEGORIAS, method='filtra_categoria', empty_label='Todas')
     producto = df.ChoiceFilter(label='Producto', choices=_productos, empty_label='Todos')
     gestion = df.ChoiceFilter(label='Gestión remota', choices=GESTIONES, method='filtra_gestion', empty_label='Todas')
+    redfish = df.ChoiceFilter(label='Redfish', choices=REDFISH, method='filtra_redfish', empty_label='Todas')
     cifrado_debil = si_no('Cifrado débil', method='filtra_cifrado')
     puerto = oculto('puerto', 'Puerto')
     certificado = oculto('certificado', 'Certificado')
@@ -127,8 +141,8 @@ class WebEncontradaFiltro(FiltroBase):
 
     class Meta:
         model = WebEncontrada
-        fields = ['q', 'estado', 'maquina', 'codigo', 'categoria', 'producto', 'gestion', 'cifrado_debil', 'puerto',
-                  'certificado', 'aplicacion', 'despliegue', 'maquina_gestionada']
+        fields = ['q', 'estado', 'maquina', 'codigo', 'categoria', 'producto', 'gestion', 'redfish', 'cifrado_debil',
+                  'puerto', 'certificado', 'aplicacion', 'despliegue', 'maquina_gestionada']
 
     @classmethod
     def busca_palabra(cls, palabra):
@@ -159,9 +173,13 @@ class WebEncontradaFiltro(FiltroBase):
     def filtra_gestion(self, queryset, nombre, valores):
         """Las gestiones remotas asociadas a su máquina (de una forma u otra) o sin asociar."""
         condiciones = {'asociada': Q(maquina_gestionada__isnull=False), 'automatica': Q(gestion='automatica'),
-                       'confirmada': Q(gestion='confirmada'),
+                       'redfish': Q(gestion='redfish'), 'confirmada': Q(gestion='confirmada'),
                        'sin_asociar': Q(categoria=GESTION, maquina_gestionada__isnull=True)}
         return alguna(queryset, (condiciones[v] for v in valores if v in condiciones))
+
+    def filtra_redfish(self, queryset, nombre, valores):
+        """Cómo va su lectura por Redfish (CONDICIONES_REDFISH)."""
+        return alguna(queryset, (CONDICIONES_REDFISH[v] for v in valores if v in CONDICIONES_REDFISH))
 
     def filtra_cifrado(self, queryset, nombre, valor):
         if valor is None:

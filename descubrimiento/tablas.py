@@ -4,7 +4,8 @@ from django.utils.html import format_html, format_html_join
 from nucleo.tablas import ColumnaEstado, ColumnaHace, TablaBase
 
 from . import catalogo, encontradas
-from .models import EquipoDescubierto, PerfilAcceso, WebEncontrada, html_certificado, html_codigo
+from .models import (EquipoDescubierto, GestionRedfish, PerfilAcceso, WebEncontrada, estado_redfish, html_certificado,
+                     html_codigo)
 
 
 class PerfilAccesoTabla(TablaBase):
@@ -133,14 +134,17 @@ class WebEncontradaTabla(TablaBase):
     producto = tables.Column(verbose_name='Producto')
     gestiona = tables.Column(accessor='maquina_gestionada', verbose_name='Gestiona a', empty_values=(),
                              order_by=('maquina_gestionada__nombre',))
+    # cómo va su lectura por Redfish (GestionRedfish), si tiene perfil
+    redfish = tables.Column(accessor='pk', verbose_name='Redfish', empty_values=(), orderable=False)
     cifrado_debil = tables.Column(verbose_name='Cifrado débil')
 
-    OPCIONALES = ('host', 'ip', 'primera_vez', 'tipo', 'error', 'cifrado_debil')
+    OPCIONALES = ('host', 'ip', 'primera_vez', 'tipo', 'error', 'cifrado_debil', 'redfish')
 
     class Meta(TablaBase.Meta):
         model = WebEncontrada
         fields = ('titulo', 'url', 'host', 'maquina', 'ip', 'puerto', 'codigo', 'categoria', 'producto', 'gestiona',
-                  'servidor', 'certificado', 'ultima_vez', 'estado', 'primera_vez', 'tipo', 'error', 'cifrado_debil')
+                  'redfish', 'servidor', 'certificado', 'ultima_vez', 'estado', 'primera_vez', 'tipo', 'error',
+                  'cifrado_debil')
 
     def precarga(self, registros):
         # las aplicaciones con las que casa cada una, para todas las filas a la vez (encontradas.en_el_inventario), y
@@ -149,6 +153,7 @@ class WebEncontradaTabla(TablaBase):
         peticion = getattr(self, 'request', None)
         self.inventario = encontradas.en_el_inventario(registros, encontradas.indice(peticion))
         self.sugeridas = gestion.sugerencias_de(registros)
+        self.de_redfish = {g.web_id: g for g in GestionRedfish.objects.filter(web__in=[r.pk for r in registros])}
 
     def render_categoria(self, record):
         if not record.categoria:
@@ -173,6 +178,18 @@ class WebEncontradaTabla(TablaBase):
             return format_html('<a href="{}#gestion-remota" class="text-secondary">{} posible{}</a>',
                                record.get_absolute_url(), n, 's' if n != 1 else '')
         return '—'
+
+    def render_redfish(self, record):
+        g = getattr(self, 'de_redfish', {}).get(record.pk)
+        if g is None:
+            return '—'
+        texto, color = estado_redfish(g)
+        return format_html('<a href="{}#redfish" class="badge bg-{}-lt">{}</a>', record.get_absolute_url(), color,
+                           texto)
+
+    def value_redfish(self, record):
+        g = getattr(self, 'de_redfish', {}).get(record.pk)
+        return estado_redfish(g)[0] if g is not None else ''
 
     def value_gestiona(self, record):
         return str(record.maquina_gestionada) if record.maquina_gestionada_id else ''

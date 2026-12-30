@@ -72,7 +72,7 @@
         {% if object.maquina_gestionada %}
           <p class="mb-2">
             Gestiona a <a href="{{ object.maquina_gestionada.get_absolute_url }}">{{ object.maquina_gestionada }}</a>
-            <span class="badge bg-{% if object.gestion == 'confirmada' %}green{% else %}azure{% endif %}-lt">{{ object.get_gestion_display }}</span>
+            <span class="badge bg-{% if object.gestion == 'confirmada' %}green{% elif object.gestion == 'redfish' %}purple{% else %}azure{% endif %}-lt">{{ object.get_gestion_display }}</span>
             {% if object.gestion_motivo %}<span class="text-secondary small d-block">{{ object.gestion_motivo }}{% if object.gestion_el %} ({{ object.gestion_el|date:'d/m/Y' }}){% endif %}</span>{% endif %}
           </p>
           {% if puede_revisar %}
@@ -121,12 +121,14 @@
           <p class="mb-0">No se sabe de qué máquina es.</p>
         {% endif %}
         <div class="text-secondary small mt-2">
-          El escáner la asocia solo si el nº de serie de su servidor es el de una sola máquina; lo demás se sugiere
-          (se calcula al abrir la página) para que lo confirme una persona. Lo que confirma o descarta una persona no
-          lo cambia el escáner.
+          El escáner la asocia solo si el nº de serie de su servidor es el de una sola máquina, y la lectura por Redfish,
+          si su servidor dice una MAC o un nº de serie de una sola; lo demás se sugiere (se calcula al abrir la página)
+          para que lo confirme una persona. Lo que confirma o descarta una persona no lo cambian ni el escáner ni
+          Redfish.
         </div>
       </div>
     </div>
+    {% include 'descubrimiento/inc/gestion_redfish.html' %}
   {% endif %}
   <div class="card mb-3">
     <div class="card-header"><h3 class="card-title">En el inventario</h3></div>

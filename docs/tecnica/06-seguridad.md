@@ -17,7 +17,7 @@ bastionado está preparado y probado, pero todavía no está aplicado en el serv
 | El mapa de la red | Segmentos, IPs, MACs, qué hay en cada puerto, puertos abiertos, versiones y certificados: lo más valioso para quien quiera moverse por la red |
 | Los datos de personas | Nombre, usuario, correo, teléfono, cargo y departamento, y qué tiene asignado cada una (RGPD) |
 | Los secretos del servidor | La clave que firma las sesiones, la de la base, la que cifra las credenciales, la clave privada del certificado HTTPS y las de los certificados entre el proxy y la aplicación |
-| Las credenciales de los perfiles de acceso | Las de SNMP y las de la API de los cortafuegos y los hipervisores: cifradas, nunca se enseñan, y de solo lectura |
+| Las credenciales de los perfiles de acceso | Las de SNMP, las de la API de los cortafuegos y los hipervisores y las de Redfish: cifradas, nunca se enseñan, y de solo lectura |
 | Las copias de la base | Todo el inventario: van cifradas y la clave para abrirlas no está en el servidor |
 
 | Amenaza | Qué la para |
@@ -135,7 +135,8 @@ Cómo se entra, el bloqueo por intentos, las cuentas del dominio y los grupos es
   servidor ni una que no es de un equipo, y una pública solo con la huella en el perfil (abajo, «Adónde van las
   credenciales de una API»). Lo comprueban la ronda, «Probar» y `lee_snmp --cluster` por igual
   (escaner/hipervisores/ronda.prepara, descubrimiento/probar.prueba_hipervisor y, al conectar,
-  escaner/api_https.Destino.comprueba_ip).
+  escaner/api_https.Destino.comprueba_ip). Las gestiones remotas que se leen por Redfish guardan cada una su destino
+  confirmado por la administración, con la huella de su certificado (abajo).
 - **La aplicación entra en la base con su propia cuenta**, `aplicacion`, que no es superusuario: no puede crear bases
   ni cuentas, ni ejecutar órdenes en el contenedor de la base, ni cambiar su configuración, ni saltarse los permisos.
   Es la dueña de la base del inventario, así que las migraciones siguen cambiando las tablas. El superusuario de la
@@ -279,6 +280,32 @@ la administración, en el perfil, y se comprueba al conectar, no solo al guardar
   una huella o al quitarlas todas, el secreto de Proxmox VE o la contraseña de vCenter hay que volver a escribirlos; la
   clave de API de un cortafuegos, sin escribirla otra vez, se borra (y se avisa: se vuelve a obtener con la huella
   nueva). Quitar una huella de varias o cambiar el puerto no lo pide.
+
+**Redfish** (la gestión remota de los servidores: [la guía](../guia/redfish.md)) va más allá, porque un perfil sirve
+para muchas gestiones remotas y cada una tiene su certificado (normalmente autofirmado):
+
+- **Solo a un destino confirmado por una persona.** Cada gestión remota guarda el suyo (GestionRedfish: IP y puerto,
+  y la huella SHA-256 del certificado), que confirma la administración en su ficha viendo su IP, su producto y esa
+  huella; solo se confirma lo que vio (si ha cambiado, no). Sin él, con otra IP o puerto o con otro perfil, no se le
+  manda nada. El certificado se compara con la huella confirmada justo después del saludo TLS y antes de mandar nada
+  (api_https.Sesion); si es otro, se apunta su huella (para enseñarla) y hay que volver a confirmarlo.
+- **Nunca por HTTP, ni con TLS de antes, ni a una sonda.** Las que solo responden por HTTP o solo saludan con TLS 1.0
+  o 1.1 (las marcadas con cifrado débil) no se pueden asignar ni leer, y con TLS 1.2 como mínimo una de esas no tiene
+  saludo, así que no se le manda nada. Tampoco a las de los segmentos de las sondas (el central no se conecta ahí y
+  las sondas no llevan credenciales) ni a las de una VRF.
+- **Solo GET, sin sesiones**: la autenticación básica va en cada petición (no queda ninguna sesión abierta en la
+  gestión remota), solo a rutas de Redfish de la misma gestión remota (un enlace a otro equipo, una URL entera o con
+  «..» no se sigue; tampoco una redirección), por la misma conexión, con topes de tamaño, de miembros, de peticiones y
+  de tiempo. Un 401 o un 403 no se reintenta: hasta que cambia el perfil o se pide «Leer ahora».
+- **La contraseña solo se descifra en el contenedor `lecturas`** (escaner/ronda_redfish.py; una prueba comprueba que
+  nada más llama a `acceso_redfish`). La web no tiene «Probar» de Redfish: «Leer ahora» solo lo pide. Nunca sale en
+  un error, el historial, lo exportado ni las páginas (el `repr` del acceso no la enseña), y la cuenta de la base del
+  escáner no lee la tabla de las gestiones por Redfish.
+
+Las pruebas (escaner/tests_redfish.py) lo comprueban contra una gestión remota de mentira en 127.0.0.1, con TLS y un
+certificado hecho en la prueba: sin confirmar, con otro certificado, por HTTP o con TLS 1.0 no le llega ninguna
+petición; un enlace a otro servidor de mentira no le llega; todo son GET con la autenticación básica; y los topes
+paran la lectura.
 
 **Las webs de la red** ([Apps encontradas](../guia/apps-encontradas.md)) se leen con lo mínimo: un GET de «/» a los
 puertos web que el escáner acaba de ver abiertos, y las redirecciones a la misma IP y a uno de esos puertos (3 como

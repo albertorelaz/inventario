@@ -1322,8 +1322,10 @@ def permiso_del_perfil(regla, l):
 
 
 def no_vale_en_una_maquina(perfil):
-    """Por qué un perfil no vale en la hoja «Máquinas» ('' si vale): el de un hipervisor va en el clúster
-    (Maquina.clean)."""
+    """Por qué un perfil no vale en la hoja «Máquinas» ('' si vale): el de un hipervisor va en el clúster y el de
+    Redfish en la gestión remota de los servidores (Maquina.clean)."""
+    if perfil.es_redfish:
+        return f'«{perfil}» es de Redfish: va en la gestión remota de los servidores, no en una máquina'
     if not perfil.es_hipervisor:
         return ''
     return f'«{perfil}» es de la {perfil.get_tipo_display()}: va en el clúster, no en una máquina'

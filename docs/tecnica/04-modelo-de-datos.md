@@ -403,14 +403,16 @@ erDiagram
     Maquina |o--o{ WebEncontrada : "su gestión remota"
     WebEncontrada ||--o{ GestionDescartada : "no es de esta máquina"
     Maquina ||--o{ GestionDescartada : "descartada"
+    WebEncontrada ||--o| GestionRedfish : "se lee por Redfish"
+    PerfilAcceso ||--o{ GestionRedfish : "con este perfil"
     PuertoAbierto ||--o{ NombresProbados : "cuándo se pidió cada nombre"
     PerfilAcceso {
-        text tipo "SNMP v2c, SNMP v3 o la API de un cortafuegos o un hipervisor"
+        text tipo "SNMP v2c, SNMP v3, la API de un cortafuegos o un hipervisor, o Redfish"
         text comunidad "cifrada"
         text clave_autenticacion "cifrada"
         text clave_cifrado "cifrada"
         text clave_api "cifrada (también el secreto del token de Proxmox VE)"
-        text contrasena "cifrada (la de vCenter)"
+        text contrasena "cifrada (la de vCenter o la de Redfish)"
         text servidor "el de la API de un hipervisor"
         text huella_tls
     }
@@ -445,7 +447,18 @@ erDiagram
         jsonb identificadores "nº de serie, modelo y nombre de su servidor"
         jsonb pistas "las del HTML, para volver a clasificarla"
         text cifrado_debil "si solo saluda con TLS de antes"
-        text gestion "asociada por el escáner o por una persona"
+        text gestion "asociada por el escáner, por su Redfish o por una persona"
+    }
+    GestionRedfish {
+        text destino_confirmado "IP:puerto que confirmó una persona"
+        text huella_confirmada "la del certificado que se confirmó"
+        timestamp pedida "Leer ahora"
+        timestamp ultima_buena
+        text error
+        bool rechazada "las credenciales no valen"
+        jsonb leido "lo que dijo, con sus MACs y sus nº de serie"
+        text huella_vista "la de otro certificado, si lo presenta"
+        jsonb propuestas_descartadas
     }
     NombresProbados {
         text paso "webs o certificados"
@@ -523,7 +536,18 @@ historial. `cifrado_debil` es el protocolo y el cifrado con los que saludó si s
 de serie es el de una sola máquina, o una persona («confirmada», con `gestion_por`), con su porqué en `gestion_motivo`
 (`descubrimiento/gestion.py`). **GestionDescartada** apunta, por web y máquina, la que una persona dijo que no es: el
 escáner no la vuelve a asociar ni se vuelve a sugerir; se borra con la web o con la máquina. Las sugerencias (el nombre
-de su servidor, la máquina de su IP) no se guardan: se calculan al pintar. **NombresProbados** guarda, por puerto abierto y paso (las webs o los
+de su servidor, la máquina de su IP) no se guardan: se calculan al pintar. **GestionRedfish** es la lectura por Redfish
+de una gestión remota, con un perfil de Redfish (`descubrimiento/redfish.py`, `escaner/ronda_redfish.py`): el destino
+que confirmó una persona (`destino_confirmado`, IP y puerto, y `huella_confirmada`, la del certificado, con quién y
+cuándo), cómo fue su última lectura (como LecturaSNMP: `error`, `configuracion`, `corregir`; y `rechazada`, si no
+valen las credenciales), lo que dijo en la última buena (`leido`, con las MACs, los nº de serie y los nombres de sus
+servidores ya como se buscan, en arrays JSON: `leido__macs__contains`) y la huella del certificado que presenta si no
+es el confirmado (`huella_vista`). Lo que cambia en cada lectura no va al historial; el perfil, la confirmación y las
+propuestas descartadas, sí. Con ella, la web se asocia sola (`gestion` «redfish», firmada por «Gestión remota
+(Redfish)») si una MAC o un nº de serie señalan a una sola máquina física; lo que propone para la máquina (su nº de
+serie y su modelo, si los tiene vacíos) se calcula al pintar y lo pone una persona. Se borra con la web o con el
+perfil. La cuenta de la base del escáner no la lee (`nucleo/cuentas_bd.py`): las credenciales no son suyas, y lo que
+asocia Redfish no lo toca. **NombresProbados** guarda, por puerto abierto y paso (las webs o los
 certificados), cuándo pidió el escáner cada nombre nuevo, para turnarlos cuando no caben todos; se borra con su
 puerto, y solo lo escribe el escáner.
 

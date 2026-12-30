@@ -678,8 +678,10 @@ flowchart TB
 (qué se lee), `fabricantes.py` (lo propio de cada fabricante), `aplica.py` (el orden de guardar), `catalogo.py` y
 `software.py`. La API de los cortafuegos, en `escaner/api_panos.py` y `escaner/api_https.py`; la de Proxmox VE y
 vCenter, en `escaner/hipervisores/` (`proxmox.py` y `vcenter.py`, los clientes; `aplica.py`, lo que cambia en el
-inventario; `ronda.py`, su parte de la ronda). Lo que se guarda en las conexiones, en `conexiones/snmp.py`. Se lanza
-con `manage.py lecturas_snmp`. Las pruebas usan grabaciones de lo que contestan equipos de varios fabricantes (ficheros
+inventario; `ronda.py`, su parte de la ronda). La gestión remota de los servidores por Redfish, en `escaner/redfish.py`
+(el cliente: solo GET) y `escaner/ronda_redfish.py` (su ronda, `manage.py lee_redfish`, cada 5 minutos en el mismo
+contenedor), con lo de la web en `descubrimiento/redfish.py` y la asociación en `descubrimiento/gestion.py`. Lo que se
+guarda en las conexiones, en `conexiones/snmp.py`. Se lanza con `manage.py lecturas_snmp`. Las pruebas usan grabaciones de lo que contestan equipos de varios fabricantes (ficheros
 `.snmprec`): así se prueba la lectura sin tener los equipos; las de las API de los hipervisores, respuestas JSON
 inventadas y un servidor HTTPS de mentira en el propio equipo.
 

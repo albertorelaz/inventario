@@ -1,0 +1,65 @@
+{% extends 'base.html' %}
+{# «Leer por Redfish…»: a qué gestiones remotas de la lista (con sus filtros) se les pone un perfil de Redfish y a cuáles no (y por qué), antes de hacerlo (descubrimiento/vistas.py: WebEncontradaRedfishVarias) #}
+
+{% block migas %}
+  <div class="page-pretitle"><a href="{{ volver }}" class="text-reset">Apps encontradas</a></div>
+{% endblock %}
+
+{% block contenido %}
+<div class="card">
+  <div class="card-body">
+    {% if not perfiles %}
+      <h3 class="card-title">Aún no hay ningún perfil de Redfish.</h3>
+      <p class="text-secondary">Créalo antes en «Perfiles de acceso» (tipo «Redfish (gestión remota de servidores)»), con el
+        usuario de solo lectura de las gestiones remotas.</p>
+      <a href="{{ volver }}" class="btn">Volver a la lista</a>
+    {% elif not n %}
+      <h3 class="card-title">No hay ninguna gestión remota con esos filtros.</h3>
+      <p class="text-secondary">Filtra la lista por «Categoría: Gestión remota de servidor».</p>
+      <a href="{{ volver }}" class="btn">Volver a la lista</a>
+    {% else %}
+      <h3 class="card-title">¿Leer por Redfish {{ n_se_leen }} de {{ n }} {% if n == 1 %}gestión remota{% else %}gestiones remotas{% endif %}?</h3>
+      <p class="text-secondary">Son las gestiones remotas que se ven en la lista con sus filtros, en todas sus páginas.
+        Se les pone el perfil elegido, y a ninguna se le manda nada todavía: una persona tiene que confirmar el destino
+        de cada una en su ficha (su IP, su producto y la huella de su certificado). Las de un segmento de una sonda no
+        se leen: el servidor central no se conecta ahí y las sondas no llevan credenciales.</p>
+      <form method="post" class="mb-3">
+        {% csrf_token %}
+        <input type="hidden" name="filtros" value="{{ filtros }}">
+        <input type="hidden" name="confirmado" value="si">
+        <div class="row g-2 align-items-end">
+          <div class="col-auto">
+            <label class="form-label" for="redfish-perfil">Perfil de Redfish</label>
+            <select name="perfil" id="redfish-perfil" class="form-select{% if falta_perfil %} is-invalid{% endif %}">
+              <option value="">—</option>
+              {% for p in perfiles %}<option value="{{ p.pk }}"{% if perfil and perfil.pk == p.pk %} selected{% endif %}>{{ p }} (puerto {{ p.puerto }})</option>{% endfor %}
+            </select>
+            {% if falta_perfil %}<div class="invalid-feedback">Elige el perfil.</div>{% endif %}
+          </div>
+          <div class="col-auto d-flex gap-2">
+            <a href="{{ volver }}" class="btn">Cancelar</a>
+            <button type="submit" class="btn btn-primary" formnovalidate><i class="ti ti-server-cog" aria-hidden="true"></i> Ponerles el perfil</button>
+          </div>
+        </div>
+        <div class="form-hint mt-1">Si cambias el perfil, la lista de abajo dice cuáles van con él al pulsar el botón (las de otro puerto no).</div>
+      </form>
+      <div class="table-responsive">
+        <table class="table table-sm table-vcenter">
+          <thead><tr><th>IP y puerto</th><th>Producto</th><th>Ahora</th><th>Con el perfil</th></tr></thead>
+          <tbody>
+            {% for w, por_que in filas %}
+              <tr>
+                <td class="font-monospace"><a href="{{ w.get_absolute_url }}#redfish">{{ w.ip_texto }}:{{ w.numero }}</a></td>
+                <td>{{ w.producto|default:'—' }}</td>
+                <td>{% if w.redfish %}{{ w.redfish.perfil }}{% else %}<span class="text-secondary">sin perfil</span>{% endif %}</td>
+                <td>{% if por_que %}<span class="text-secondary">No: {{ por_que }}</span>{% else %}<span class="badge bg-green-lt">Sí</span>{% endif %}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if mas %}<div class="text-secondary small">Solo las {{ filas|length }} primeras de {{ n }}.</div>{% endif %}
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

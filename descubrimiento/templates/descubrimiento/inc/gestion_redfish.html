@@ -1,0 +1,117 @@
+{% comment %}La tarjeta «Redfish» de la ficha de una gestión remota (descubrimiento/vistas.py: contexto_de_redfish): su
+perfil de Redfish, su destino (por confirmar: lo que hay que ver antes de mandarle las credenciales), cómo fue su última
+lectura y lo que dijo de su servidor. Los botones, solo para la administración. La web no la lee nunca: lo hace el
+contenedor lecturas (escaner/ronda_redfish.py).{% endcomment %}
+<div class="card mb-3" id="redfish">
+  <div class="card-header"><h3 class="card-title">Redfish</h3></div>
+  <div class="card-body">
+    {% if redfish %}
+      <div class="mb-2">Con el perfil {% if perms.descubrimiento.view_perfilacceso %}<a href="{{ redfish.perfil.get_absolute_url }}">{{ redfish.perfil }}</a>{% else %}{{ redfish.perfil }}{% endif %}.</div>
+      {% if redfish_no_se_lee %}
+        <div class="alert alert-warning mb-2">{{ redfish_no_se_lee }} No se le manda nada.</div>
+      {% endif %}
+      {% with c=redfish_por_confirmar %}
+        {% if redfish.confirmada and not redfish.huella_vista %}
+          <div class="mb-2">
+            <span class="badge bg-green-lt">Destino confirmado</span> {{ redfish.destino_confirmado }}{% if redfish.confirmado_por %}, por {{ redfish.confirmado_por }}{% endif %}{% if redfish.confirmado_el %} el {{ redfish.confirmado_el|date:'d/m/Y H:i' }}{% endif %}.
+            <div class="text-secondary small text-break">Solo con el certificado de huella SHA-256 <code>{{ redfish.huella_confirmada }}</code>.</div>
+          </div>
+        {% else %}
+          <div class="mb-2">
+            <span class="badge bg-orange-lt">Destino por confirmar</span>
+            {% if redfish.huella_vista %}
+              <div class="mt-1">El certificado que presenta no es el que se confirmó: no se le ha mandado nada.</div>
+            {% elif redfish.destino_confirmado %}
+              <div class="mt-1">Se confirmó {{ redfish.destino_confirmado }} y ahora iría a {{ c.destino }}.</div>
+            {% else %}
+              <div class="mt-1">Hasta que una persona lo confirme no se le manda nada.</div>
+            {% endif %}
+            <dl class="row mb-1 mt-1">
+              <dt class="col-4">Adónde</dt><dd class="col-8">{{ c.destino }}</dd>
+              <dt class="col-4">Qué es</dt><dd class="col-8">{{ c.producto }}</dd>
+              <dt class="col-4">Certificado</dt><dd class="col-8 text-break">{% if c.huella %}<code>{{ c.huella }}</code>{% if c.de_la_lectura %} <span class="text-secondary small">(el que presentó en la última lectura)</span>{% endif %}{% else %}{{ c.motivo }}{% endif %}</dd>
+            </dl>
+            {% if redfish_administra and c.huella and not redfish_no_se_lee %}
+              <form method="post" action="{{ url_redfish }}">
+                {% csrf_token %}
+                <input type="hidden" name="accion" value="confirmar">
+                <input type="hidden" name="destino" value="{{ c.destino }}">
+                <input type="hidden" name="huella" value="{{ c.huella }}">
+                <button type="submit" class="btn btn-sm btn-primary" title="Mandarle las credenciales del perfil solo a esta IP y este puerto, y solo si presenta este certificado"><i class="ti ti-shield-check" aria-hidden="true"></i> Confirmar este destino</button>
+              </form>
+              <div class="text-secondary small mt-1">Comprueba antes, en el propio servidor, que es su gestión remota y que su certificado tiene esa huella.</div>
+            {% endif %}
+          </div>
+        {% endif %}
+      {% endwith %}
+      {% if redfish.ultima %}
+        <div class="mb-2">
+          Última lectura: {{ redfish.ultima|date:'d/m/Y H:i' }}{% if redfish.segundos is not None %} ({{ redfish.segundos }} s){% endif %}.
+          {% include 'escaner/inc/estado_lectura.html' with l=redfish %}
+          {% if redfish.error and redfish.ultima_buena %}<div class="text-secondary small">La última buena, el {{ redfish.ultima_buena|date:'d/m/Y H:i' }}.</div>{% endif %}
+        </div>
+      {% elif redfish.confirmada %}
+        <div class="mb-2 text-secondary">Aún sin leer: la lee el contenedor lecturas en los próximos minutos.</div>
+      {% endif %}
+      {% if redfish.pedida %}<div class="mb-2 text-secondary small">Pedida «Leer ahora» el {{ redfish.pedida|date:'d/m/Y H:i' }}.</div>{% endif %}
+      {% if redfish.sistemas or redfish.gestores %}
+        <div class="mb-2">
+          <div class="fw-bold">Lo que dice de su servidor{% if redfish.ultima_buena %} ({{ redfish.ultima_buena|date:'d/m/Y H:i' }}){% endif %}</div>
+          {% for s in redfish.sistemas %}
+            <dl class="row mb-1">
+              {% if s.fabricante or s.modelo %}<dt class="col-4">Modelo</dt><dd class="col-8">{{ s.fabricante }} {{ s.modelo }}</dd>{% endif %}
+              {% if s.sku %}<dt class="col-4">Etiqueta (SKU)</dt><dd class="col-8">{{ s.sku }}</dd>{% endif %}
+              {% if s.num_serie %}<dt class="col-4">Nº de serie</dt><dd class="col-8">{{ s.num_serie }}</dd>{% endif %}
+              {% if s.nombre %}<dt class="col-4">Nombre</dt><dd class="col-8">{{ s.nombre }}</dd>{% endif %}
+              {% if s.uuid %}<dt class="col-4">UUID</dt><dd class="col-8 text-break">{{ s.uuid }}</dd>{% endif %}
+              {% if s.macs %}<dt class="col-4">Sus MAC</dt><dd class="col-8">{{ s.macs|join:', ' }}</dd>{% endif %}
+            </dl>
+          {% endfor %}
+          {% for m in redfish.gestores %}
+            <dl class="row mb-1">
+              <dt class="col-4">Gestión remota</dt><dd class="col-8">{{ m.modelo|default:'—' }}{% if m.firmware %}, firmware {{ m.firmware }}{% endif %}{% if m.nombre %} ({{ m.nombre }}){% endif %}</dd>
+              {% if m.macs %}<dt class="col-4">Su MAC</dt><dd class="col-8">{{ m.macs|join:', ' }}</dd>{% endif %}
+            </dl>
+          {% endfor %}
+          {% for a in redfish.leido.avisos %}<div class="text-secondary small">{{ a }}</div>{% endfor %}
+        </div>
+      {% endif %}
+      {% if redfish_administra %}
+        <div class="btn-list">
+          {% if redfish.confirmada and not redfish_no_se_lee %}
+            <form method="post" action="{{ url_redfish }}" class="d-inline">
+              {% csrf_token %}<input type="hidden" name="accion" value="leer">
+              <button type="submit" class="btn btn-sm" title="La lee el contenedor lecturas en los próximos 5 minutos"><i class="ti ti-refresh" aria-hidden="true"></i> Leer ahora</button>
+            </form>
+          {% endif %}
+          <form method="post" action="{{ url_redfish }}" class="d-inline">
+            {% csrf_token %}<input type="hidden" name="accion" value="quitar">
+            <button type="submit" class="btn btn-sm" title="No leerla por Redfish (su asociación a su máquina se queda)"><i class="ti ti-x" aria-hidden="true"></i> Quitar el perfil</button>
+          </form>
+        </div>
+      {% endif %}
+    {% elif redfish_no_se_lee %}
+      <p class="mb-0">No se puede leer por Redfish: {{ redfish_no_se_lee }}</p>
+    {% else %}
+      <p class="mb-2">No se lee por Redfish.</p>
+    {% endif %}
+    {% if redfish_administra and redfish_perfiles and not redfish_no_se_lee %}
+      <form method="post" action="{{ url_redfish }}" class="d-flex gap-2 mt-2">
+        {% csrf_token %}<input type="hidden" name="accion" value="asignar">
+        <label class="visually-hidden" for="redfish-perfil">Perfil de Redfish</label>
+        <select name="perfil" id="redfish-perfil" class="form-select form-select-sm">
+          {% for p in redfish_perfiles %}<option value="{{ p.pk }}"{% if redfish and redfish.perfil_id == p.pk %} selected{% endif %}>{{ p }}</option>{% endfor %}
+        </select>
+        <button type="submit" class="btn btn-sm text-nowrap">{% if redfish %}Cambiar el perfil{% else %}Leer con este perfil{% endif %}</button>
+      </form>
+    {% elif redfish_administra and not redfish and not redfish_no_se_lee %}
+      <p class="text-secondary small mb-0">Aún no hay ningún perfil de Redfish: créalo en «Perfiles de acceso».</p>
+    {% endif %}
+    <div class="text-secondary small mt-2">
+      Con un usuario de solo lectura, su servidor dice su nº de serie, su modelo, su nombre y las MAC de sus tarjetas,
+      y con ellas se asocia a su máquina. Solo se le mandan las credenciales por HTTPS, al destino que ha confirmado una
+      persona y con el certificado que se confirmó. Las de un segmento de una sonda no se leen: el servidor central no se
+      conecta ahí y las sondas no llevan credenciales.
+    </div>
+  </div>
+</div>
