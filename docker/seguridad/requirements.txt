@@ -27,7 +27,7 @@ attrs==26.1.0 \
 bandit==1.9.4 \
     --hash=sha256:b589e5de2afe70bd4d53fa0c1da6199f4085af666fde00e8a034f152a52cd628 \
     --hash=sha256:f89ffa663767f5a0585ea075f01020207e966a9c0f2b9ef56a57c7963a3f6f8e
-    # via -r docker/seguridad/requirements.in
+    # via -r requirements.in
 boltons==21.0.0 \
     --hash=sha256:65e70a79a731a7fe6e98592ecfb5ccf2115873d01dbc576079874629e5c90f13 \
     --hash=sha256:b9bb7b58b2b420bbe11a6025fdef6d3e5edc9f76a42fb467afe7ca212ef9948b
@@ -680,7 +680,7 @@ pip-api==0.0.35 \
 pip-audit==2.10.1 \
     --hash=sha256:1eb4565d19ebe5d48996f4b770b4d2b32887e12cb12cfa637f1a064011b55ffc \
     --hash=sha256:99ef3f600a317c1945f1e89e227ef26e1c2d618429b8bd3fa6f4f7c440c4611a
-    # via -r docker/seguridad/requirements.in
+    # via -r requirements.in
 pip-requirements-parser==32.0.1 \
     --hash=sha256:4659bc2a667783e7a15d190f6fccf8b2486685b6dba4c19c3876314769c57526 \
     --hash=sha256:b4fa3a7a0be38243123cf9d1f3518da10c51bdb165a2b2985566247f9155a7d3
@@ -1122,22 +1122,22 @@ semantic-version==2.10.0 \
     --hash=sha256:bdabb6d336998cbb378d4b9db3a4b56a1e3235701dc05ea2690d9a997ed5041c \
     --hash=sha256:de78a3b8e0feda74cabc54aab2da702113e33ac9d9eb9d2389bcf1f58b7d9177
     # via semgrep
-semgrep==1.188.0 \
-    --hash=sha256:0dbff156fc6212c4d9975927c03b986fb61c1d04b1df15058977fb0e8ee9a6d9 \
-    --hash=sha256:0e3090a2e50762f8fb2f36f298a1c2ae8dac84f5be5b2af941ad327d682fb12e \
-    --hash=sha256:3f735055464fd2d3737b479d4e965d47e93803c59c872678efce552e84c69d9f \
-    --hash=sha256:50f8a51e9bdf620772218b94c27eeb1effbbb5130ed6945aa585cab40ad88194 \
-    --hash=sha256:6ed5b3ab6542d5b6ca29d44e227362160427ab13019c52a03ebfcc8f63c4087d \
-    --hash=sha256:8d3fa81e5481ea5ca1b6992baa31eba9bf8a1e3d8b2f9357a4ea5dc087430ea5 \
-    --hash=sha256:b4cbd8064c1143446edd69e359e9561758d0d656f8293c508838fd93089b7bca
-    # via -r docker/seguridad/requirements.in
-shellcheck-py==0.11.0.1 \
-    --hash=sha256:1b274df81de5b000ff78db433e7328b87e52e3c38481c60f8e488c3095beef05 \
-    --hash=sha256:5c620c88901e8f1d3be5934b31ea99e3310065e1245253741eafd0a275c8c9cc \
-    --hash=sha256:6b88d0a244c82ed07e06a53e444da841f69330ca59ae15d4a66c391655dae7a0 \
-    --hash=sha256:784156289ecb17e91c692cd783ab5152333309588cabb10032a047331c63e759 \
-    --hash=sha256:b6a3fee28efda2e16e38d6e6d59faf7224300256456639727370d404730849e8
-    # via -r docker/seguridad/requirements.in
+semgrep==1.190.0 \
+    --hash=sha256:57972067ac56d90ab6097307920bc32a177f04c904d53c6af2dcc98a068bb05e \
+    --hash=sha256:6a93bd55b979c9bbb9297bc30d6df287e38ddb77fc4102ea03247075d751cadb \
+    --hash=sha256:ac42234b282d395bee8799512b1ef96c1b7b336a10875b915bae41aad9e36a08 \
+    --hash=sha256:bf6f2f39523476944e15e40942123b0f172e404ef0e2f9bb28a16adf0c3ff762 \
+    --hash=sha256:ca7376c3494760108044fed59025a2ea96259fb4de16d0fd1f585d4a61bc6999 \
+    --hash=sha256:ec352ef4803d0a934c72e04122d153ebcd4d4db2166e830a0bada2b5c5da5df1 \
+    --hash=sha256:fd5ce38bb72040db2abd2c90345342120084f121de451f1a18dc91bda112a699
+    # via -r requirements.in
+shellcheck-py==0.12.0.1 \
+    --hash=sha256:31ffd1104e3855bcb4801325d499bc132128830dd45d32cb867885123b9aa0ef \
+    --hash=sha256:ba81508debf530849fbfdf0abb97490ca42a5a88b4bb46372dd38f1079096be5 \
+    --hash=sha256:d704211f984dcf4a2af86fa170e93cb1dcdb175da9e2a4d14e4850a8be95b510 \
+    --hash=sha256:e9bb2348dd4bfb4a5688554aa9e7952b5a49c00c94c176c25db2c7e5bf5cec81 \
+    --hash=sha256:f0c890c1a63ac690b570c3e84c8e9f4d37cf82dd0e8166c81ffd99287f9486c7
+    # via -r requirements.in
 sortedcontainers==2.4.0 \
     --hash=sha256:25caa5a06cc30b6b83d11423433f65d1f9d76c4c6a0c90e3379eaa43b9bfdb88 \
     --hash=sha256:a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0
@@ -1219,6 +1219,7 @@ typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
     # via
+    #   anyio
     #   mcp
     #   opentelemetry-api
     #   opentelemetry-exporter-otlp-proto-http

@@ -7,8 +7,8 @@
 # bandit: fallos de seguridad típicos en el código Python
 bandit==1.9.4
 # semgrep: reglas de seguridad de Python, Django, OWASP Top 10 y secretos
-semgrep==1.188.0
+semgrep==1.190.0
 # pip-audit: librerías de Python con fallos de seguridad publicados
 pip-audit==2.10.1
 # shellcheck: errores en los scripts de bash
-shellcheck-py==0.11.0.1
+shellcheck-py==0.12.0.1

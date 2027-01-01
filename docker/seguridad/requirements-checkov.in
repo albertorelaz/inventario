@@ -6,4 +6,4 @@
 #   pip install pip-tools && pip-compile --strip-extras --generate-hashes --allow-unsafe \
 #     docker/seguridad/requirements-checkov.in
 # checkov: configuración de los Dockerfile y del pipeline de GitHub
-checkov==3.4.14
+checkov==3.4.17

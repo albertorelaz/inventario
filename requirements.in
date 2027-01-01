@@ -5,7 +5,7 @@
 #     pip-compile --strip-extras --generate-hashes --allow-unsafe requirements-dev.in
 # Dependabot (ecosistema pip) sabe ponerlos al día los dos: propone las versiones más recientes en una pull request.
 Django>=6.1.4,<6.2
-psycopg[binary]>=3.3.9,<4
+psycopg[binary]>=3.3.11,<4
 django-tables2>=3.0.1,<4
 django-filter>=26.2,<27
 django-pghistory>=3.9.2,<4
@@ -17,7 +17,7 @@ openpyxl>=3.1.5,<3.2
 # protege el expat de Python 3.15)
 defusedxml>=0.7.1,<0.8
 # SNMP (solo lectura) de switches y routers; cryptography, para el cifrado de SNMP v3
-pysnmp>=7.1.35,<8
+pysnmp>=7.1.38,<8
 cryptography>=51.0.1,<52
 # entrar con las cuentas del dominio (LDAP o Directorio Activo), opcional (Ajustes → Dominio, docs/guia/ldap.md).
 # python-ldap llega con django-auth-ldap; va escrita para fijarla: no publica ruedas para Linux y el Dockerfile la
