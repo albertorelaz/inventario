@@ -9,7 +9,7 @@
 # orden de la intercalación orden_natural): al cambiar de una a otra, los índices se rehacen una vez y se comprueban
 # con amcheck, que va en la imagen (docker/servidor/rehace_indices.sh).
 # PARCHES (el día, lo pone el pipeline) hace que la capa de los parches se rehaga cada día aunque esté en caché.
-FROM postgres:19-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54
+FROM postgres:19-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
 ARG PARCHES=
 # Arranca ya como postgres, no como root: la oficial empieza como root solo para dejar la carpeta de datos a su nombre
 # y bajar a postgres con gosu, y en un volumen de Docker ya es suya. Así gosu no se usa y se quita (es un programa de

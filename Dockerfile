@@ -9,7 +9,7 @@
 
 # --- Tabler, sus iconos, htmx y Cytoscape.js (el mapa de la red): las mismas versiones y huellas que ../vendor para
 # desarrollar fuera de Docker (README)
-FROM python:3.15-alpine3.25@sha256:48c53a5a356e3f955049f568808a1497e3d2fed2db1f792b6525218e3bf7d8c7 AS vendor
+FROM python:3.15-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b AS vendor
 # bash (la comprobación de abajo compara dos listas con diff <(...)) y curl
 RUN apk add --no-cache bash curl
 # con pipefail: si curl o printf fallan, la comprobación de las huellas (sha256sum, al final de una tubería) también
@@ -47,7 +47,7 @@ RUN set -eux; \
 # código fuente se descarga comprobando la huella de requirements.txt (su entrada, la única que se copia a ldap.txt) y
 # la rueda se hace con él; resto.txt es requirements.txt sin esa entrada, lo que la imagen final instala comprobando
 # las huellas. La imagen final solo lleva la rueda y las librerías de LDAP
-FROM python:3.15-alpine3.25@sha256:48c53a5a356e3f955049f568808a1497e3d2fed2db1f792b6525218e3bf7d8c7 AS ldap
+FROM python:3.15-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b AS ldap
 RUN apk add --no-cache cyrus-sasl-dev gcc musl-dev openldap-dev
 WORKDIR /ldap
 COPY requirements.txt .
@@ -57,7 +57,7 @@ RUN python -c "import re; t = open('requirements.txt').read(); e = re.search(r'(
     && cp resto.txt /ruedas/
 
 # --- la aplicación
-FROM python:3.15-alpine3.25@sha256:48c53a5a356e3f955049f568808a1497e3d2fed2db1f792b6525218e3bf7d8c7
+FROM python:3.15-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
